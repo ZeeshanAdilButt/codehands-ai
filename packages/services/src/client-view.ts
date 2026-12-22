@@ -1,0 +1,112 @@
+import type { DatabaseRoot } from '@ap/ports'
+
+const iso = (d: unknown) => (d ? new Date(d as any).toISOString() : null)
+const DAY = 24 * 3600_000
+
+/** The words a client sees for a run's state. */
+export function clientStatus(s: string): 'working' | 'needs-you' | 'done' | 'problem' | 'stopped' {
+  if (s === 'queued' || s === 'running') return 'working'
+  if (s === 'waiting') return 'needs-you'
+  if (s === 'finished') return 'done'
+  if (s === 'failed') return 'problem'
+  return 'stopped'
+}
+
+/**
+ * What a client sees: status, runs, the review queue, results and costs. Written as its own set of queries so
+ * that nothing here can carry code, prompts, model names, raw errors, recorded calls or wiring. Only live runs
+ * count; replays and test runs are the agency's business.
+ */
+export class ClientViewService {
+  constructor(private root: DatabaseRoot, private clock: { now(): Date } = { now: () => new Date() }) {}
+
+  /** One card per workflow: is it live, how did the last week go, what waits for the client. */
+  async overview(tenantId: string) {
+    const db = this.root.forTenant(tenantId)
+    const since = new Date(this.clock.now().getTime() - 7 * DAY).toISOString()
+    const live = await db.query(`select workflow, bundle_id from bundle_labels where label = 'live'`)
+    const known = await db.query('select distinct workflow from bundles')
+    const names = [...new Set([...known.map((r) => r.workflow as string), ...live.map((r) => r.workflow as string)])].sort()
+    const stats = await db.query(
+      `select workflow,
+         count(*)::int as runs,
+         count(*) filter (where status = 'finished')::int as finished,
+         count(*) filter (where status = 'failed')::int as failed,
+         count(*) filter (where status = 'waiting')::int as waiting,
+         count(*) filter (where status in ('queued','running'))::int as working,
+         coalesce(sum(cost_usd), 0)::float as cost, max(created_at) as last_run
+       from runs where mode = 'live' and created_at >= $1::timestamptz group by workflow`,
+      [since],
+    )
+    const open = await db.query(`select workflow, count(*)::int as n from reviews where status = 'asked' group by workflow`)
+    return {
+      workflows: names.map((name) => {
+        const s = stats.find((r) => r.workflow === name)
+        const settled = (s?.finished ?? 0) + (s?.failed ?? 0)
+        return {
+          name,
+          live: live.some((r) => r.workflow === name),
+          last7Days: {
+            runs: s?.runs ?? 0, done: s?.finished ?? 0, problems: s?.failed ?? 0, waitingForYou: s?.waiting ?? 0, working: s?.working ?? 0,
+            successRate: settled ? (s!.finished as number) / settled : null, costUsd: Number(s?.cost ?? 0), lastRunAt: iso(s?.last_run),
+          },
+          openReviews: open.find((r) => r.workflow === name)?.n ?? 0,
+        }
+      }),
+      openReviews: open.reduce((n, r) => n + r.n, 0),
+    }
+  }
+
+  async runs(tenantId: string, f: { workflow?: string; status?: string; limit?: number } = {}) {
+    const statuses = f.status ? { 'needs-you': ['waiting'], working: ['queued', 'running'], done: ['finished'], problem: ['failed'], stopped: ['cancelled'] }[f.status] ?? [f.status] : null
+    const rows = await this.root.forTenant(tenantId).query(
+      `select id, workflow, status, customer, cost_usd, created_at, finished_at from runs
+       where mode = 'live' and ($1::text is null or workflow = $1) and ($2::text[] is null or status = any($2::text[]))
+       order by created_at desc limit $3`,
+      [f.workflow ?? null, statuses, Math.min(f.limit ?? 50, 200)],
+    )
+    return rows.map((r) => ({ id: r.id as string, workflow: r.workflow as string, state: clientStatus(r.status), customer: (r.customer ?? null) as string | null, costUsd: Number(r.cost_usd), startedAt: iso(r.created_at)!, finishedAt: iso(r.finished_at) }))
+  }
+
+  /** One run: the steps in plain words with their state, what came out, and the questions that were asked. Never the inputs, prompts or errors of a step. */
+  async run(tenantId: string, runId: string) {
+    const db = this.root.forTenant(tenantId)
+    const r = (await db.query(`select id, workflow, bundle_id, status, customer, output, cost_usd, created_at, finished_at from runs where id = $1 and mode = 'live'`, [runId]))[0]
+    if (!r) return undefined
+    const bundle = r.bundle_id ? (await db.query('select ir from bundles where id = $1', [r.bundle_id]))[0] : undefined
+    const label = (id: string) => String(bundle?.ir?.nodes?.[id]?.label ?? id)
+    const nodes = await db.query('select node_id, visit, status, started_at, finished_at from node_runs where run_id = $1 order by started_at, visit', [runId])
+    const reviews = await db.query('select id, node_id, status, question, data, answer, answered_by, asked_at, answered_at from reviews where run_id = $1 order by asked_at', [runId])
+    const nodeState = (s: string) => (s === 'ok' || s === 'finished' ? 'done' : s === 'failed' ? 'problem' : s === 'waiting' ? 'needs-you' : 'working')
+    return {
+      id: r.id as string, workflow: r.workflow as string, state: clientStatus(r.status), customer: (r.customer ?? null) as string | null,
+      costUsd: Number(r.cost_usd), startedAt: iso(r.created_at)!, finishedAt: iso(r.finished_at),
+      note: r.status === 'failed' ? 'This run could not finish. Your agency has been told and can look at it.' : null,
+      steps: nodes.map((n) => ({ name: label(n.node_id), state: nodeState(n.status), startedAt: iso(n.started_at), finishedAt: iso(n.finished_at) })),
+      result: r.status === 'finished' ? (r.output ?? null) : null,
+      reviews: reviews.map((x) => ({ id: x.id as string, step: label(x.node_id), state: x.status === 'asked' ? 'open' : 'answered', question: x.question as string | null, data: x.data, answer: x.answer, answeredBy: (x.answered_by ?? null) as string | null, askedAt: iso(x.asked_at)!, answeredAt: iso(x.answered_at) })),
+    }
+  }
+
+  /** Spend: today, each of the last days, and by workflow. The daily limit is shown so the client sees how close they are. */
+  async costs(tenantId: string, days = 30) {
+    const db = this.root.forTenant(tenantId)
+    const now = this.clock.now()
+    const from = new Date(now.getTime() - (days - 1) * DAY).toISOString().slice(0, 10)
+    const daily = await db.query('select day::text as day, cost_usd, tokens, runs from usage_daily where day >= $1::date order by day', [from])
+    const by = await db.query(
+      `select workflow, count(*)::int as runs, coalesce(sum(cost_usd),0)::float as cost from runs where mode = 'live' and created_at >= $1::timestamptz group by workflow order by cost desc`,
+      [new Date(now.getTime() - days * DAY).toISOString()],
+    )
+    const lim = (await db.query(`select max_cost_usd from budgets where scope = 'tenant-day' and scope_ref = ''`))[0]
+    const today = now.toISOString().slice(0, 10)
+    const t = daily.find((d) => d.day === today)
+    return {
+      days,
+      today: { costUsd: Number(t?.cost_usd ?? 0), runs: Number(t?.runs ?? 0), dailyLimitUsd: lim?.max_cost_usd ?? null },
+      daily: daily.map((d) => ({ day: d.day as string, costUsd: Number(d.cost_usd), runs: Number(d.runs) })),
+      byWorkflow: by.map((w) => ({ workflow: w.workflow as string, runs: w.runs as number, costUsd: Number(w.cost) })),
+      totalUsd: by.reduce((n, w) => n + Number(w.cost), 0),
+    }
+  }
+}

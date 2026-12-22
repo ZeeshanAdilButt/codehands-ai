@@ -1,0 +1,10 @@
+{
+  "extends": "./.jiffy/sdk/tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true
+  },
+  "include": [
+    "clients/**/components/**/*.ts",
+    "clients/**/schemas/**/*.ts"
+  ]
+}

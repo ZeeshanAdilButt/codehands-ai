@@ -1,0 +1,19 @@
+{
+  "name": "@ap/documents",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@ap/core": "workspace:*",
+    "@ap/ports": "workspace:*", "@ap/connectors": "workspace:*",
+    "exceljs": "^4.4.0",
+    "mammoth": "^1.13.0",
+    "pdfjs-dist": "^6.5.438"
+  },
+  "devDependencies": {
+    "pdf-lib": "^1.17.1"
+  }
+}

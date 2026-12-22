@@ -1,0 +1,591 @@
+import type { Clock, Database, DatabaseRoot, Mailer } from '@ap/ports'
+import { AuthError } from './errors.ts'
+import { checkPasswordPolicy, DEFAULT_COST, hashPassword, needsRehash, verifyPassword, type ScryptCost } from './password.ts'
+import { RateLimiter } from './ratelimit.ts'
+import { hashToken, newAccountId, newToken } from './tokens.ts'
+import { isAgencyRole, isRole, type Role } from './roles.ts'
+
+const MIN = 60_000
+const HOUR = 60 * MIN
+const DAY = 24 * HOUR
+
+export interface AccountOptions {
+  clock?: Clock
+  mailer?: Mailer
+  /** Where the console lives. Invitation and reset links point here. */
+  consoleUrl?: string
+  cost?: ScryptCost
+  /** A session ends after this long without use. */
+  sessionIdleMs?: number
+  /** A session ends this long after sign-in whatever happens. */
+  sessionAbsoluteMs?: number
+  inviteTtlMs?: number
+  resetTtlMs?: number
+  loginAttempts?: { max: number; windowMs: number }
+}
+
+export interface Workspace {
+  id: string
+  name: string
+  status: 'active' | 'suspended'
+  contactEmail: string | null
+  allowPrompts: boolean
+  createdAt: string
+}
+
+export interface Membership {
+  id: string
+  role: Role
+  tenantId: string | null
+  workspace?: { id: string; name: string; status: string; allowPrompts: boolean }
+}
+
+export interface Principal {
+  userId: string
+  email: string
+  name: string
+  /** The public id of the session, safe to show and to revoke by. */
+  sessionId: string
+  memberships: Membership[]
+}
+
+export interface SessionStart {
+  token: string
+  expiresAt: string
+  principal: Principal
+}
+
+export interface MemberRow {
+  membershipId: string
+  userId: string
+  email: string
+  name: string
+  status: string
+  role: Role
+  tenantId: string | null
+  workspaceName: string | null
+  lastLoginAt: string | null
+}
+
+export interface InvitationRow {
+  id: string
+  email: string
+  role: Role
+  tenantId: string | null
+  workspaceName: string | null
+  invitedBy: string | null
+  createdAt: string
+  expiresAt: string
+}
+
+const iso = (d: unknown) => (d ? new Date(d as any).toISOString() : null)
+export const normalizeEmail = (e: string) => e.trim().toLowerCase()
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+const WORKSPACE_ID = /^[a-z0-9][a-z0-9-]{1,38}$/
+
+type Ctx = { ip?: string; userAgent?: string }
+
+/**
+ * Users, passwords, sessions, invitations, resets, members and workspaces.
+ * Uses the root handle: these tables belong to the installation, not to one tenant.
+ */
+export class AccountService {
+  private clock: Clock
+  private mailer?: Mailer
+  private consoleUrl: string
+  private cost: ScryptCost
+  private idleMs: number
+  private absoluteMs: number
+  private inviteTtl: number
+  private resetTtl: number
+  private loginFails: RateLimiter
+  private loginByIp: RateLimiter
+  private resets: RateLimiter
+  /** A hash to verify against when the email is unknown, so unknown and wrong cost the same time. */
+  private dummyHash?: Promise<string>
+
+  constructor(private root: DatabaseRoot, o: AccountOptions = {}) {
+    this.clock = o.clock ?? { now: () => new Date() }
+    this.mailer = o.mailer
+    this.consoleUrl = (o.consoleUrl ?? 'http://localhost:8787').replace(/\/$/, '')
+    this.cost = o.cost ?? DEFAULT_COST
+    this.idleMs = o.sessionIdleMs ?? 7 * DAY
+    this.absoluteMs = o.sessionAbsoluteMs ?? 30 * DAY
+    this.inviteTtl = o.inviteTtlMs ?? 7 * DAY
+    this.resetTtl = o.resetTtlMs ?? HOUR
+    const la = o.loginAttempts ?? { max: 8, windowMs: 15 * MIN }
+    this.loginFails = new RateLimiter(la.max, la.windowMs, this.clock)
+    this.loginByIp = new RateLimiter(la.max * 8, la.windowMs, this.clock)
+    this.resets = new RateLimiter(5, HOUR, this.clock)
+  }
+
+  get mailConfigured(): boolean {
+    return this.mailer?.configured === true
+  }
+
+  private now() {
+    return this.clock.now()
+  }
+  private at(ms = 0) {
+    return new Date(this.now().getTime() + ms).toISOString()
+  }
+
+  private async event(actor: string, action: string, target?: string, detail: object = {}, ip?: string, db: Database = this.root) {
+    await db.query('insert into account_events (at, actor, action, target, detail, ip) values ($1::timestamptz,$2,$3,$4,$5::jsonb,$6)', [this.at(), actor, action, target ?? null, JSON.stringify(detail), ip ?? null])
+  }
+
+  // ---- users ----
+
+  async hasUsers(): Promise<boolean> {
+    return Number((await this.root.query('select count(*)::int as n from users'))[0].n) > 0
+  }
+
+  private async insertUser(db: Database, u: { email: string; name?: string; password?: string }): Promise<string> {
+    const email = normalizeEmail(u.email)
+    if (!EMAIL.test(email)) throw new AuthError(400, 'that is not an email address')
+    if (u.password !== undefined) {
+      const why = checkPasswordPolicy(u.password, { email, name: u.name })
+      if (why) throw new AuthError(400, why, 'weak_password')
+    }
+    if ((await db.query('select 1 from users where lower(email) = $1', [email])).length) throw new AuthError(409, 'an account with this email already exists', 'exists')
+    const id = newAccountId('usr')
+    const hash = u.password !== undefined ? await hashPassword(u.password, this.cost) : null
+    await db.query('insert into users (id, email, name, password_hash, created_at) values ($1,$2,$3,$4,$5::timestamptz)', [id, email, (u.name ?? '').trim(), hash, this.at()])
+    return id
+  }
+
+  /** First-run setup and the CLI: a user with a role. Setup refuses when any user exists. */
+  async createUser(o: { email: string; name?: string; password?: string; role: Role; tenantId?: string | null }, opts: { onlyIfEmpty?: boolean; actor?: string } = {}): Promise<string> {
+    const tenantId = isAgencyRole(o.role) ? null : (o.tenantId ?? null)
+    return this.root.transaction(async (tx) => {
+      if (opts.onlyIfEmpty) {
+        await tx.query('select pg_advisory_xact_lock(7001)')
+        if (Number((await tx.query('select count(*)::int as n from users'))[0].n) > 0) throw new AuthError(409, 'setup is already done', 'setup_done')
+      }
+      if (tenantId) await this.needWorkspace(tx, tenantId)
+      const id = await this.insertUser(tx, o)
+      await tx.query('insert into memberships (id, user_id, role, tenant_id) values ($1,$2,$3,$4)', [newAccountId('mem'), id, o.role, tenantId])
+      await this.event(opts.actor ?? 'system', 'user.created', id, { email: normalizeEmail(o.email), role: o.role, tenantId }, undefined, tx)
+      return id
+    })
+  }
+
+  async userByEmail(email: string) {
+    const r = (await this.root.query('select id, email, name, password_hash, status from users where lower(email) = $1', [normalizeEmail(email)]))[0]
+    return r && { id: r.id as string, email: r.email as string, name: r.name as string, passwordHash: (r.password_hash ?? null) as string | null, status: r.status as string }
+  }
+
+  async users() {
+    const rows = await this.root.query('select id, email, name, status, created_at, last_login_at from users order by email')
+    return rows.map((u) => ({ id: u.id as string, email: u.email as string, name: u.name as string, status: u.status as string, createdAt: iso(u.created_at)!, lastLoginAt: iso(u.last_login_at) }))
+  }
+
+  private async activeOwners(db: Database = this.root): Promise<number> {
+    return Number((await db.query(`select count(*)::int as n from memberships m join users u on u.id = m.user_id where m.role = 'agency-owner' and u.status = 'active'`))[0].n)
+  }
+
+  async setUserStatus(userId: string, status: 'active' | 'disabled', actor: string) {
+    await this.root.transaction(async (tx) => {
+      const u = (await tx.query('select id from users where id = $1', [userId]))[0]
+      if (!u) throw new AuthError(404, 'user not found')
+      if (status === 'disabled') {
+        const owner = (await tx.query(`select 1 from memberships where user_id = $1 and role = 'agency-owner'`, [userId])).length > 0
+        if (owner && (await this.activeOwners(tx)) <= 1) throw new AuthError(409, 'this is the last active agency owner', 'last_owner')
+        await tx.query('delete from sessions where user_id = $1', [userId])
+      }
+      await tx.query('update users set status = $2 where id = $1', [userId, status])
+      await this.event(actor, status === 'disabled' ? 'user.disabled' : 'user.enabled', userId, {}, undefined, tx)
+    })
+  }
+
+  // ---- sessions ----
+
+  private async principalFor(userId: string, sessionId: string): Promise<Principal | undefined> {
+    const u = (await this.root.query(`select id, email, name from users where id = $1 and status = 'active'`, [userId]))[0]
+    if (!u) return undefined
+    const rows = await this.root.query(
+      `select m.id, m.role, m.tenant_id, t.name as tname, t.status as tstatus, t.allow_prompts
+       from memberships m left join tenants t on t.id = m.tenant_id where m.user_id = $1 order by m.created_at, m.id`,
+      [userId],
+    )
+    const memberships: Membership[] = rows.map((r) => ({
+      id: r.id, role: r.role as Role, tenantId: r.tenant_id ?? null,
+      workspace: r.tenant_id ? { id: r.tenant_id, name: r.tname, status: r.tstatus, allowPrompts: r.allow_prompts === true } : undefined,
+    }))
+    return { userId: u.id, email: u.email, name: u.name, sessionId, memberships }
+  }
+
+  private async startSession(userId: string, ctx: Ctx): Promise<SessionStart> {
+    const token = newToken('jfs_')
+    const id = newAccountId('ses')
+    const expires = this.at(this.idleMs)
+    await this.root.query(
+      `insert into sessions (id, token_hash, user_id, created_at, last_used_at, expires_at, absolute_expires_at, ip, user_agent)
+       values ($1,$2,$3,$4::timestamptz,$4::timestamptz,$5::timestamptz,$6::timestamptz,$7,$8)`,
+      [id, hashToken(token), userId, this.at(), expires, this.at(this.absoluteMs), ctx.ip ?? null, (ctx.userAgent ?? '').slice(0, 300) || null],
+    )
+    await this.root.query('update users set last_login_at = $2::timestamptz where id = $1', [userId, this.at()])
+    return { token, expiresAt: expires, principal: (await this.principalFor(userId, id))! }
+  }
+
+  /** Looks a session token up. Slides the idle expiry forward (at most once a minute). Returns undefined when it is unknown, expired, or the user is disabled. */
+  async authenticate(token: string): Promise<Principal | undefined> {
+    const r = (await this.root.query(
+      `select id, user_id, last_used_at, expires_at, absolute_expires_at from sessions where token_hash = $1`,
+      [hashToken(token)],
+    ))[0]
+    if (!r) return undefined
+    const now = this.now().getTime()
+    if (new Date(r.expires_at).getTime() <= now || new Date(r.absolute_expires_at).getTime() <= now) {
+      await this.root.query('delete from sessions where id = $1', [r.id])
+      return undefined
+    }
+    if (now - new Date(r.last_used_at).getTime() > MIN) {
+      const next = Math.min(now + this.idleMs, new Date(r.absolute_expires_at).getTime())
+      await this.root.query('update sessions set last_used_at = $2::timestamptz, expires_at = $3::timestamptz where id = $1', [r.id, this.at(), new Date(next).toISOString()])
+    }
+    return this.principalFor(r.user_id, r.id)
+  }
+
+  async logout(token: string) {
+    await this.root.query('delete from sessions where token_hash = $1', [hashToken(token)])
+  }
+
+  async sessions(userId: string) {
+    const rows = await this.root.query('select id, created_at, last_used_at, expires_at, ip, user_agent from sessions where user_id = $1 order by created_at desc', [userId])
+    return rows.map((s) => ({ id: s.id as string, createdAt: iso(s.created_at)!, lastUsedAt: iso(s.last_used_at)!, expiresAt: iso(s.expires_at)!, ip: (s.ip ?? null) as string | null, userAgent: (s.user_agent ?? null) as string | null }))
+  }
+
+  async revokeSession(userId: string, sessionId: string) {
+    const r = await this.root.query('delete from sessions where id = $1 and user_id = $2 returning id', [sessionId, userId])
+    if (!r.length) throw new AuthError(404, 'session not found')
+  }
+
+  // ---- sign in ----
+
+  async login(email: string, password: string, ctx: Ctx = {}): Promise<SessionStart> {
+    const key = normalizeEmail(email)
+    const ipKey = ctx.ip ?? 'unknown'
+    if (this.loginFails.blocked(key) || this.loginByIp.blocked(ipKey)) throw new AuthError(429, 'too many sign-in attempts, try again in a few minutes', 'throttled')
+    const u = await this.userByEmail(key)
+    this.dummyHash ??= hashPassword('not-a-real-password-for-timing', this.cost)
+    const ok = u?.passwordHash ? await verifyPassword(password, u.passwordHash) : (await verifyPassword(password, await this.dummyHash), false)
+    if (!u || !ok || u.status !== 'active') {
+      this.loginFails.hit(key)
+      this.loginByIp.hit(ipKey)
+      await this.event(key, 'login.failed', u?.id, {}, ctx.ip)
+      throw new AuthError(401, 'wrong email or password', 'bad_credentials')
+    }
+    this.loginFails.reset(key)
+    if (needsRehash(u.passwordHash!, this.cost)) await this.root.query('update users set password_hash = $2 where id = $1', [u.id, await hashPassword(password, this.cost)])
+    const s = await this.startSession(u.id, ctx)
+    await this.event(u.email, 'login', u.id, { method: 'password' }, ctx.ip)
+    return s
+  }
+
+  /** For OAuth: a session for a user the provider has vouched for. */
+  async startSessionFor(userId: string, method: string, ctx: Ctx = {}): Promise<SessionStart> {
+    const u = (await this.root.query(`select id, email, status from users where id = $1`, [userId]))[0]
+    if (!u || u.status !== 'active') throw new AuthError(403, 'this account is disabled', 'disabled')
+    const s = await this.startSession(userId, ctx)
+    await this.event(u.email, 'login', userId, { method }, ctx.ip)
+    return s
+  }
+
+  /** Whether this password is still the one the account has. Writes nothing and counts for no throttle: the console uses it to tell if the generated first password was replaced. */
+  async passwordMatches(email: string, password: string): Promise<boolean> {
+    const u = await this.userByEmail(normalizeEmail(email))
+    return !!u?.passwordHash && (await verifyPassword(password, u.passwordHash))
+  }
+
+  async changePassword(userId: string, current: string, next: string, keepSessionId?: string) {
+    const u = (await this.root.query('select email, name, password_hash from users where id = $1', [userId]))[0]
+    if (!u) throw new AuthError(404, 'user not found')
+    if (u.password_hash && !(await verifyPassword(current, u.password_hash))) throw new AuthError(401, 'the current password is wrong', 'bad_credentials')
+    const why = checkPasswordPolicy(next, { email: u.email, name: u.name })
+    if (why) throw new AuthError(400, why, 'weak_password')
+    await this.root.query('update users set password_hash = $2 where id = $1', [userId, await hashPassword(next, this.cost)])
+    await this.root.query('delete from sessions where user_id = $1 and id <> $2', [userId, keepSessionId ?? ''])
+    await this.event(u.email, 'password.changed', userId)
+  }
+
+  // ---- delivery of links ----
+
+  /** Sends a message, or holds it for the owner when no SMTP connection exists. Returns whether it was emailed. */
+  private async deliver(kind: 'invitation' | 'reset', to: string, subject: string, text: string, link: string): Promise<boolean> {
+    const id = newAccountId('out')
+    let status: 'sent' | 'held' | 'failed' = 'held'
+    let error: string | null = null
+    if (this.mailer?.configured) {
+      try {
+        await this.mailer.send({ to, subject, text })
+        status = 'sent'
+      } catch (e) {
+        status = 'failed'
+        error = String((e as Error).message ?? e).slice(0, 300)
+      }
+    }
+    // a sent message keeps no link: the link is a secret and the recipient has it
+    await this.root.query('insert into mail_outbox (id, to_email, subject, body, link, kind, status, error, created_at) values ($1,$2,$3,$4,$5,$6,$7,$8,$9::timestamptz)', [
+      id, to, subject, status === 'sent' ? null : text, status === 'sent' ? null : link, kind, status, error, this.at(),
+    ])
+    return status === 'sent'
+  }
+
+  /** Messages that were not emailed, with their links, for the agency owner. */
+  async outbox(limit = 50) {
+    const rows = await this.root.query(`select id, to_email, subject, link, kind, status, error, created_at from mail_outbox where status <> 'sent' order by created_at desc limit $1`, [limit])
+    return rows.map((r) => ({ id: r.id as string, to: r.to_email as string, subject: r.subject as string, link: r.link as string | null, kind: r.kind as string, status: r.status as string, error: (r.error ?? null) as string | null, createdAt: iso(r.created_at)! }))
+  }
+
+  // ---- password reset ----
+
+  private resetLink(token: string) {
+    return `${this.consoleUrl}/reset-password?token=${token}`
+  }
+
+  private async makeReset(userId: string): Promise<string> {
+    const token = newToken('jfr_')
+    await this.root.query('update password_resets set used_at = $2::timestamptz where user_id = $1 and used_at is null', [userId, this.at()])
+    await this.root.query('insert into password_resets (id, token_hash, user_id, created_at, expires_at) values ($1,$2,$3,$4::timestamptz,$5::timestamptz)', [newAccountId('rst'), hashToken(token), userId, this.at(), this.at(this.resetTtl)])
+    return token
+  }
+
+  /** The person asks for a link. The answer never says whether the email is known. */
+  async requestReset(email: string, ctx: Ctx = {}): Promise<void> {
+    const key = normalizeEmail(email)
+    if (this.resets.blocked(key) || this.resets.blocked(`ip:${ctx.ip ?? ''}`)) return
+    this.resets.hit(key)
+    this.resets.hit(`ip:${ctx.ip ?? ''}`)
+    const u = await this.userByEmail(key)
+    if (!u || u.status !== 'active') return
+    const link = this.resetLink(await this.makeReset(u.id))
+    await this.deliver('reset', u.email, 'Reset your Code Hands AI password', `Someone asked to reset the password for ${u.email}.\n\nOpen this link within ${Math.round(this.resetTtl / MIN)} minutes to choose a new one:\n${link}\n\nIf this was not you, ignore this message.`, link)
+    await this.event(u.email, 'password.reset_requested', u.id, {}, ctx.ip)
+  }
+
+  /** The owner makes a link by hand (works without mail). */
+  async resetLinkFor(userId: string, actor: string): Promise<{ link: string; expiresAt: string }> {
+    const u = (await this.root.query(`select id from users where id = $1 and status = 'active'`, [userId]))[0]
+    if (!u) throw new AuthError(404, 'user not found')
+    const link = this.resetLink(await this.makeReset(userId))
+    await this.event(actor, 'password.reset_link_made', userId)
+    return { link, expiresAt: this.at(this.resetTtl) }
+  }
+
+  async confirmReset(token: string, password: string, ctx: Ctx = {}): Promise<void> {
+    const r = (await this.root.query(
+      `select p.id, p.user_id, u.email, u.name from password_resets p join users u on u.id = p.user_id
+       where p.token_hash = $1 and p.used_at is null and p.expires_at > $2::timestamptz and u.status = 'active'`,
+      [hashToken(token), this.at()],
+    ))[0]
+    if (!r) throw new AuthError(400, 'this reset link is not valid any more', 'bad_token')
+    const why = checkPasswordPolicy(password, { email: r.email, name: r.name })
+    if (why) throw new AuthError(400, why, 'weak_password')
+    await this.root.transaction(async (tx) => {
+      await tx.query('update users set password_hash = $2 where id = $1', [r.user_id, await hashPassword(password, this.cost)])
+      await tx.query('update password_resets set used_at = $2::timestamptz where id = $1', [r.id, this.at()])
+      await tx.query('delete from sessions where user_id = $1', [r.user_id])
+      await this.event(r.email, 'password.reset', r.user_id, {}, ctx.ip, tx)
+    })
+    this.loginFails.reset(normalizeEmail(r.email))
+  }
+
+  // ---- workspaces ----
+
+  private async needWorkspace(db: Database, id: string) {
+    if (!(await db.query('select 1 from tenants where id = $1', [id])).length) throw new AuthError(404, `workspace ${id} not found`)
+  }
+
+  private ws(r: any): Workspace {
+    return { id: r.id, name: r.name, status: r.status, contactEmail: r.contact_email ?? null, allowPrompts: r.allow_prompts === true, createdAt: iso(r.created_at)! }
+  }
+
+  async workspaces(only?: string[]): Promise<Workspace[]> {
+    const rows = await this.root.query('select id, name, status, contact_email, allow_prompts, created_at from tenants order by name, id')
+    return rows.filter((r) => !only || only.includes(r.id)).map((r) => this.ws(r))
+  }
+
+  async workspace(id: string): Promise<Workspace | undefined> {
+    const r = (await this.root.query('select id, name, status, contact_email, allow_prompts, created_at from tenants where id = $1', [id]))[0]
+    return r && this.ws(r)
+  }
+
+  async createWorkspace(o: { id: string; name: string; contactEmail?: string }, actor: string): Promise<Workspace> {
+    if (!WORKSPACE_ID.test(o.id)) throw new AuthError(400, 'the workspace id must be 2 to 39 characters: lowercase letters, digits and dashes, not starting with a dash')
+    if (!o.name.trim()) throw new AuthError(400, 'the workspace needs a name')
+    if (await this.workspace(o.id)) throw new AuthError(409, 'a workspace with this id already exists')
+    await this.root.query('insert into tenants (id, name, contact_email) values ($1,$2,$3)', [o.id, o.name.trim(), o.contactEmail ?? null])
+    await this.event(actor, 'workspace.created', o.id, { name: o.name })
+    return (await this.workspace(o.id))!
+  }
+
+  async updateWorkspace(id: string, patch: { name?: string; status?: 'active' | 'suspended'; contactEmail?: string | null; allowPrompts?: boolean }, actor: string): Promise<Workspace> {
+    const cur = await this.workspace(id)
+    if (!cur) throw new AuthError(404, `workspace ${id} not found`)
+    await this.root.query('update tenants set name = $2, status = $3, contact_email = $4, allow_prompts = $5 where id = $1', [
+      id, patch.name?.trim() || cur.name, patch.status ?? cur.status, patch.contactEmail === undefined ? cur.contactEmail : patch.contactEmail, patch.allowPrompts ?? cur.allowPrompts,
+    ])
+    await this.event(actor, 'workspace.updated', id, patch)
+    return (await this.workspace(id))!
+  }
+
+  // ---- members ----
+
+  /** Seats. `tenantIds` limits to client seats of those workspaces; without it, every seat including the agency. */
+  async members(tenantIds?: string[]): Promise<MemberRow[]> {
+    const rows = await this.root.query(
+      `select m.id as mid, m.role, m.tenant_id, u.id as uid, u.email, u.name, u.status, u.last_login_at, t.name as tname
+       from memberships m join users u on u.id = m.user_id left join tenants t on t.id = m.tenant_id order by u.email, m.created_at`,
+    )
+    return rows
+      .filter((r) => !tenantIds || (r.tenant_id && tenantIds.includes(r.tenant_id)))
+      .map((r) => ({ membershipId: r.mid, userId: r.uid, email: r.email, name: r.name, status: r.status, role: r.role as Role, tenantId: r.tenant_id ?? null, workspaceName: r.tname ?? null, lastLoginAt: iso(r.last_login_at) }))
+  }
+
+  async member(membershipId: string): Promise<MemberRow | undefined> {
+    return (await this.members()).find((m) => m.membershipId === membershipId)
+  }
+
+  async setMemberRole(membershipId: string, role: Role, actor: string) {
+    await this.root.transaction(async (tx) => {
+      const m = (await tx.query('select id, user_id, role from memberships where id = $1', [membershipId]))[0]
+      if (!m) throw new AuthError(404, 'member not found')
+      if (isAgencyRole(m.role) !== isAgencyRole(role)) throw new AuthError(400, 'a seat cannot move between the agency and a client; invite the person again')
+      if (m.role === 'agency-owner' && role !== 'agency-owner' && (await this.activeOwners(tx)) <= 1) throw new AuthError(409, 'this is the last active agency owner', 'last_owner')
+      await tx.query('update memberships set role = $2 where id = $1', [membershipId, role])
+      await this.event(actor, 'member.role_changed', m.user_id, { membershipId, from: m.role, to: role }, undefined, tx)
+    })
+  }
+
+  async removeMember(membershipId: string, actor: string) {
+    await this.root.transaction(async (tx) => {
+      const m = (await tx.query('select id, user_id, role from memberships where id = $1', [membershipId]))[0]
+      if (!m) throw new AuthError(404, 'member not found')
+      if (m.role === 'agency-owner' && (await this.activeOwners(tx)) <= 1) throw new AuthError(409, 'this is the last active agency owner', 'last_owner')
+      await tx.query('delete from memberships where id = $1', [membershipId])
+      await this.event(actor, 'member.removed', m.user_id, { membershipId, role: m.role }, undefined, tx)
+    })
+  }
+
+  // ---- invitations ----
+
+  private inviteLink(token: string) {
+    return `${this.consoleUrl}/accept-invite?token=${token}`
+  }
+
+  async invite(o: { email: string; role: Role; tenantId?: string | null; by: string }): Promise<{ id: string; link: string; emailed: boolean; expiresAt: string }> {
+    const email = normalizeEmail(o.email)
+    if (!EMAIL.test(email)) throw new AuthError(400, 'that is not an email address')
+    if (!isRole(o.role)) throw new AuthError(400, 'unknown role')
+    const tenantId = isAgencyRole(o.role) ? null : (o.tenantId ?? null)
+    if (!isAgencyRole(o.role) && !tenantId) throw new AuthError(400, 'a client role needs a workspace')
+    let wsName = 'the agency'
+    if (tenantId) {
+      const w = await this.workspace(tenantId)
+      if (!w) throw new AuthError(404, `workspace ${tenantId} not found`)
+      wsName = w.name
+    }
+    const u = await this.userByEmail(email)
+    if (u && (await this.root.query(`select 1 from memberships where user_id = $1 and coalesce(tenant_id,'') = $2`, [u.id, tenantId ?? ''])).length) throw new AuthError(409, 'this person already has a seat there', 'exists')
+    await this.root.query(`update invitations set revoked_at = $3::timestamptz where lower(email) = $1 and coalesce(tenant_id,'') = $2 and accepted_at is null and revoked_at is null`, [email, tenantId ?? '', this.at()])
+    const token = newToken('jfi_')
+    const id = newAccountId('inv')
+    const expiresAt = this.at(this.inviteTtl)
+    await this.root.query('insert into invitations (id, token_hash, email, role, tenant_id, invited_by, created_at, expires_at) values ($1,$2,$3,$4,$5,$6,$7::timestamptz,$8::timestamptz)', [id, hashToken(token), email, o.role, tenantId, o.by, this.at(), expiresAt])
+    const link = this.inviteLink(token)
+    const emailed = await this.deliver('invitation', email, `You are invited to ${wsName} on Code Hands AI`, `${o.by} invited you to ${wsName} on Code Hands AI as ${o.role}.\n\nAccept within ${Math.round(this.inviteTtl / DAY)} days:\n${link}`, link)
+    await this.event(o.by, 'invitation.created', id, { email, role: o.role, tenantId })
+    return { id, link, emailed, expiresAt }
+  }
+
+  async invitations(tenantIds?: string[]): Promise<InvitationRow[]> {
+    const rows = await this.root.query(
+      `select i.id, i.email, i.role, i.tenant_id, i.invited_by, i.created_at, i.expires_at, t.name as tname from invitations i left join tenants t on t.id = i.tenant_id
+       where i.accepted_at is null and i.revoked_at is null and i.expires_at > $1::timestamptz order by i.created_at desc`,
+      [this.at()],
+    )
+    return rows.filter((r) => !tenantIds || (r.tenant_id && tenantIds.includes(r.tenant_id))).map((r) => ({ id: r.id, email: r.email, role: r.role as Role, tenantId: r.tenant_id ?? null, workspaceName: r.tname ?? null, invitedBy: r.invited_by ?? null, createdAt: iso(r.created_at)!, expiresAt: iso(r.expires_at)! }))
+  }
+
+  async revokeInvitation(id: string, actor: string) {
+    const r = await this.root.query('update invitations set revoked_at = $2::timestamptz where id = $1 and accepted_at is null and revoked_at is null returning id', [id, this.at()])
+    if (!r.length) throw new AuthError(404, 'invitation not found')
+    await this.event(actor, 'invitation.revoked', id)
+  }
+
+  /** What the accept page shows. Unknown, used, revoked and expired all look the same. */
+  async invitationInfo(token: string) {
+    const r = (await this.root.query(
+      `select i.id, i.email, i.role, i.tenant_id, t.name as tname from invitations i left join tenants t on t.id = i.tenant_id
+       where i.token_hash = $1 and i.accepted_at is null and i.revoked_at is null and i.expires_at > $2::timestamptz`,
+      [hashToken(token), this.at()],
+    ))[0]
+    if (!r) throw new AuthError(404, 'this invitation is not valid any more', 'bad_token')
+    const existing = await this.userByEmail(r.email)
+    return { id: r.id as string, email: r.email as string, role: r.role as Role, tenantId: (r.tenant_id ?? null) as string | null, workspaceName: (r.tname ?? null) as string | null, hasAccount: !!existing }
+  }
+
+  /**
+   * Accept by password. A new email gets an account. An email that already has an account must prove it with its password
+   * (holding the link alone must not attach a seat to someone else's account).
+   */
+  async acceptInvitation(token: string, o: { name?: string; password: string }, ctx: Ctx = {}): Promise<SessionStart> {
+    const inv = await this.invitationInfo(token)
+    const existing = await this.userByEmail(inv.email)
+    let userId: string
+    if (existing) {
+      if (!existing.passwordHash || !(await verifyPassword(o.password, existing.passwordHash)) || existing.status !== 'active') throw new AuthError(401, 'this email already has an account; enter its password to accept', 'bad_credentials')
+      userId = existing.id
+      await this.grant(userId, inv.id, inv.role, inv.tenantId)
+    } else {
+      userId = await this.root.transaction(async (tx) => {
+        const id = await this.insertUser(tx, { email: inv.email, name: o.name, password: o.password })
+        await this.grantIn(tx, id, inv.id, inv.role, inv.tenantId)
+        return id
+      })
+    }
+    const s = await this.startSession(userId, ctx)
+    await this.event(inv.email, 'invitation.accepted', inv.id, { role: inv.role, tenantId: inv.tenantId, method: 'password' }, ctx.ip)
+    return s
+  }
+
+  /** Accept for a person a provider has verified (OAuth). The invitation email must equal the verified email. Returns the user id. */
+  async acceptInvitationRow(inv: { id: string; email: string; role: Role; tenant_id: string | null }, verifiedEmail: string, name: string): Promise<string> {
+    if (normalizeEmail(verifiedEmail) !== normalizeEmail(inv.email)) throw new AuthError(403, `this invitation is for ${inv.email}, not ${verifiedEmail}`, 'wrong_email')
+    const existing = await this.userByEmail(inv.email)
+    const userId = await this.root.transaction(async (tx) => {
+      const id = existing?.id ?? (await this.insertUser(tx, { email: inv.email, name }))
+      await this.grantIn(tx, id, inv.id, inv.role, inv.tenant_id)
+      return id
+    })
+    await this.event(inv.email, 'invitation.accepted', inv.id, { role: inv.role, tenantId: inv.tenant_id, method: 'oauth' })
+    return userId
+  }
+
+  private async grant(userId: string, invitationId: string, role: Role, tenantId: string | null) {
+    await this.root.transaction((tx) => this.grantIn(tx, userId, invitationId, role, tenantId))
+  }
+
+  private async grantIn(tx: Database, userId: string, invitationId: string, role: Role, tenantId: string | null) {
+    const used = await tx.query('update invitations set accepted_at = $2::timestamptz where id = $1 and accepted_at is null and revoked_at is null returning id', [invitationId, this.at()])
+    if (!used.length) throw new AuthError(404, 'this invitation is not valid any more', 'bad_token')
+    await tx.query('insert into memberships (id, user_id, role, tenant_id) values ($1,$2,$3,$4) on conflict do nothing', [newAccountId('mem'), userId, role, tenantId])
+  }
+
+  // ---- OAuth identities (used by OAuthService) ----
+
+  async identity(provider: string, subject: string): Promise<string | undefined> {
+    return (await this.root.query('select user_id from oauth_identities where provider = $1 and subject = $2', [provider, subject]))[0]?.user_id
+  }
+
+  async linkIdentity(provider: string, subject: string, userId: string, email: string) {
+    await this.root.query('insert into oauth_identities (provider, subject, user_id, email) values ($1,$2,$3,$4) on conflict do nothing', [provider, subject, userId, email])
+    await this.event(email, 'identity.linked', userId, { provider })
+  }
+
+  async audit(limit = 100) {
+    const rows = await this.root.query('select at, actor, action, target, detail, ip from account_events order by id desc limit $1', [limit])
+    return rows.map((r) => ({ at: iso(r.at)!, actor: r.actor as string, action: r.action as string, target: (r.target ?? null) as string | null, detail: r.detail, ip: (r.ip ?? null) as string | null }))
+  }
+}

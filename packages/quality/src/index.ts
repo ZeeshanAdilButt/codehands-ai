@@ -1,0 +1,48 @@
+import type { Clock, DatabaseRoot, Http, Model, Replayer } from '@ap/ports'
+import type { DeploymentService, PromptService } from '@ap/services'
+import { AlertService, MemoryMailer, type Mailer } from './alerts.ts'
+import { ClusterService } from './clusters.ts'
+import { CostService } from './costs.ts'
+import { JudgeService } from './judges.ts'
+import { ProposalService } from './proposals.ts'
+import { ScheduleService, type RunStarter } from './schedules.ts'
+
+export * from './migrations.ts'
+export * from './judges.ts'
+export * from './proposals.ts'
+export * from './clusters.ts'
+export * from './alerts.ts'
+export * from './schedules.ts'
+export * from './costs.ts'
+export * from './cron.ts'
+export { QualityError } from './util.ts'
+
+export interface QualityDeps {
+  root: DatabaseRoot
+  model: Model
+  replayer: Replayer
+  prompts: PromptService
+  deployments: DeploymentService
+  starter: RunStarter
+  /** Real mail is not built yet; the default keeps messages in memory. */
+  mailer?: Mailer
+  /** Used for Slack webhooks (absolute urls). */
+  http?: Http
+  clock?: Clock
+}
+
+/** Wires the quality services. Call `migrateQuality(root)` first. */
+export function createQuality(d: QualityDeps) {
+  const costs = new CostService(d.root, d.clock)
+  const mailer = d.mailer ?? new MemoryMailer()
+  return {
+    judges: new JudgeService(d.root, d.model, d.clock),
+    proposals: new ProposalService(d.root, d.model, d.replayer, d.prompts, d.deployments, d.clock),
+    clusters: new ClusterService(d.root, d.clock),
+    alerts: new AlertService(d.root, { deployments: d.deployments, costs, mailer, http: d.http, clock: d.clock }),
+    schedules: new ScheduleService(d.root, d.starter, d.clock),
+    costs,
+    mailer,
+  }
+}
+export type QualityServices = ReturnType<typeof createQuality>

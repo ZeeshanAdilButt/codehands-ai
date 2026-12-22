@@ -1,0 +1,171 @@
+import { BadRequestError, NotFoundError } from '@ap/core'
+import type { Clock, ConnectionFactory, Database, DatabaseRoot, Http, Vault } from '@ap/ports'
+
+export interface ConnectionRow {
+  name: string
+  env: string
+  kind: string
+  settings: Record<string, any>
+  readOnly: boolean
+  secretRef?: string | null
+  rateLimitPerMin?: number | null
+}
+
+export interface DriverContext {
+  settings: Record<string, any>
+  secret?: string
+}
+/** Adapters are plugged in by the app (this layer never imports them). */
+export interface Drivers {
+  database: Record<string, (c: DriverContext) => Promise<Database>>
+  http: Record<string, (c: DriverContext) => Promise<Http>>
+}
+
+const WRITE_WORDS = /\b(insert|update|delete|merge|truncate|alter|drop|create|grant|revoke|copy|vacuum|reindex|call|do|set|reset)\b/i
+
+/** Strips comments and quoted text so keywords inside strings do not count. */
+function stripSql(sql: string): string {
+  return sql
+    .replace(/--[^\n]*/g, ' ')
+    .replace(/\/\*[\s\S]*?\*\//g, ' ')
+    .replace(/'(?:[^']|'')*'/g, "''")
+    .replace(/"(?:[^"]|"")*"/g, '""')
+    .replace(/\$\$[\s\S]*?\$\$/g, "''")
+}
+
+/** True when every statement only reads. A conservative check; Postgres read-only transactions back it up. */
+export function isReadOnlySql(sql: string): boolean {
+  const clean = stripSql(sql).trim()
+  const statements = clean.split(';').map((s) => s.trim()).filter(Boolean)
+  if (!statements.length) return false
+  for (const st of statements) {
+    const first = /^[a-z]+/i.exec(st)?.[0].toLowerCase()
+    if (!first || !['select', 'with', 'show', 'explain', 'values', 'table'].includes(first)) return false
+    if (WRITE_WORDS.test(st)) return false
+    if (/\bfor\s+(update|share|no\s+key\s+update|key\s+share)\b/i.test(st)) return false
+    if (/\binto\b/i.test(st) && first !== 'explain') return false
+  }
+  return true
+}
+
+export class ReadOnlyViolation extends Error {
+  readonly fatal = true
+  constructor(name: string, sql: string) {
+    super(`connection "${name}" is read-only; refused: ${sql.slice(0, 80)}`)
+  }
+}
+export class RateLimited extends Error {}
+
+export function readOnlyDatabase(name: string, inner: Database, o: { dryRunWrites?: boolean } = {}): Database {
+  return {
+    async query(sql, params) {
+      if (!isReadOnlySql(sql)) {
+        if (o.dryRunWrites) return []
+        throw new ReadOnlyViolation(name, sql)
+      }
+      // defence in depth: the database itself also refuses writes inside this transaction
+      return inner.transaction(async (tx) => {
+        await tx.exec('set transaction read only')
+        return tx.query(sql, params)
+      })
+    },
+    async exec(sql) {
+      if (o.dryRunWrites) return
+      throw new ReadOnlyViolation(name, sql)
+    },
+    transaction() {
+      throw new ReadOnlyViolation(name, 'transaction')
+    },
+  }
+}
+
+class Bucket {
+  private stamps: number[] = []
+  constructor(private perMin: number, private clock: Clock) {}
+  take(name: string) {
+    const now = this.clock.now().getTime()
+    this.stamps = this.stamps.filter((t) => now - t < 60_000)
+    if (this.stamps.length >= this.perMin) throw new RateLimited(`connection "${name}" is over its limit of ${this.perMin} calls a minute`)
+    this.stamps.push(now)
+  }
+}
+
+/**
+ * The connection factory. A box asks for a name; this finds the row for the tenant and environment,
+ * fetches the secret from the vault (kept in memory only), picks the adapter by kind and wraps it:
+ * read-only connections refuse writes, calls are rate limited, staging writes can be dry-run.
+ * Recording of every call is done by the harness around what this returns.
+ */
+export class ConnectionService implements ConnectionFactory {
+  private buckets = new Map<string, Bucket>()
+  constructor(private root: DatabaseRoot, private vault: Vault, private drivers: Drivers, private clock: Clock = { now: () => new Date() }) {}
+
+  async upsert(tenantId: string, c: ConnectionRow & { stagingTarget?: string }): Promise<void> {
+    if (c.secretRef && /[\s=]/.test(c.secretRef)) throw new BadRequestError('secretRef is a name in the vault, not the secret itself')
+    await this.root.forTenant(tenantId).query(
+      `insert into connections (tenant_id, name, env, kind, settings, read_only, secret_ref, rate_limit_per_min, staging_target)
+       values ($1,$2,$3,$4,$5::jsonb,$6,$7,$8,$9)
+       on conflict (tenant_id, name, env) do update set kind = excluded.kind, settings = excluded.settings, read_only = excluded.read_only,
+         secret_ref = excluded.secret_ref, rate_limit_per_min = excluded.rate_limit_per_min, staging_target = excluded.staging_target`,
+      [tenantId, c.name, c.env, c.kind, JSON.stringify(c.settings ?? {}), c.readOnly, c.secretRef ?? null, c.rateLimitPerMin ?? null, c.stagingTarget ?? null],
+    )
+  }
+
+  /** What the Connections screen shows: names and settings, never secrets. */
+  async list(tenantId: string): Promise<(ConnectionRow & { secretSet: boolean })[]> {
+    const rows = await this.root.forTenant(tenantId).query('select name, env, kind, settings, read_only, secret_ref, rate_limit_per_min from connections order by name, env')
+    const out = []
+    for (const r of rows) out.push({ name: r.name, env: r.env, kind: r.kind, settings: r.settings, readOnly: r.read_only, secretRef: r.secret_ref, rateLimitPerMin: r.rate_limit_per_min, secretSet: r.secret_ref ? !!(await this.vault.get(r.secret_ref)) : false })
+    return out
+  }
+
+  private async row(tenantId: string, name: string, env: string) {
+    const rows = await this.root.forTenant(tenantId).query('select * from connections where name = $1 and env = $2', [name, env])
+    if (!rows.length) throw new NotFoundError(`no connection "${name}" for environment "${env}"`)
+    return rows[0]
+  }
+
+  private limit(tenantId: string, name: string, env: string, perMin?: number | null) {
+    if (!perMin) return () => {}
+    const key = `${tenantId}/${name}/${env}`
+    let b = this.buckets.get(key)
+    if (!b) this.buckets.set(key, (b = new Bucket(perMin, this.clock)))
+    return () => b!.take(name)
+  }
+
+  async database(tenantId: string, name: string, env: string): Promise<Database> {
+    const r = await this.row(tenantId, name, env)
+    const make = this.drivers.database[r.kind]
+    if (!make) throw new Error(`connection "${name}": no database driver for kind "${r.kind}"`)
+    const secret = r.secret_ref ? await this.vault.get(r.secret_ref) : undefined
+    if (r.secret_ref && !secret) throw new Error(`connection "${name}": secret "${r.secret_ref}" is not set in the vault`)
+    const inner = await make({ settings: r.settings, secret })
+    const take = this.limit(tenantId, name, env, r.rate_limit_per_min)
+    const guarded: Database = r.read_only ? readOnlyDatabase(name, inner, { dryRunWrites: env === 'staging' && !!r.settings?.dryRunWrites }) : inner
+    return {
+      query: async (sql, params) => (take(), guarded.query(sql, params)),
+      exec: async (sql) => (take(), guarded.exec(sql)),
+      transaction: (fn) => guarded.transaction(fn),
+    }
+  }
+
+  async http(tenantId: string, name: string, env: string): Promise<Http> {
+    const r = await this.row(tenantId, name, env)
+    const make = this.drivers.http[r.kind]
+    if (!make) throw new Error(`connection "${name}": no http driver for kind "${r.kind}"`)
+    const secret = r.secret_ref ? await this.vault.get(r.secret_ref) : undefined
+    if (r.secret_ref && !secret) throw new Error(`connection "${name}": secret "${r.secret_ref}" is not set in the vault`)
+    const inner = await make({ settings: r.settings, secret })
+    const take = this.limit(tenantId, name, env, r.rate_limit_per_min)
+    return {
+      request: async (req) => {
+        take()
+        if (r.read_only && !['GET', 'HEAD'].includes(req.method)) {
+          if (env === 'staging' && r.settings?.dryRunWrites) return { status: 202, headers: {}, body: { dryRun: true } }
+          throw new ReadOnlyViolation(name, `${req.method} ${req.url}`)
+        }
+        return inner.request(req)
+      },
+    }
+  }
+}

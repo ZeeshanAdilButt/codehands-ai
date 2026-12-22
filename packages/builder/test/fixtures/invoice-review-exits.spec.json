@@ -1,0 +1,438 @@
+{
+  "name": "supplier-invoice-intake",
+  "title": "Supplier invoice intake",
+  "summary": "Reads supplier PDF invoices sent to ap@company.example, matches each to its purchase order and goods receipt in the ERP, posts clean matches for payment and sends exceptions to the accounts payable clerk. Duplicates are never posted.",
+  "trigger": {
+    "kind": "email",
+    "description": "A supplier emails one or more PDF invoices to ap@company.example.",
+    "outputFields": [
+      {
+        "name": "messageId",
+        "type": "string"
+      },
+      {
+        "name": "from",
+        "type": "string"
+      },
+      {
+        "name": "fromDomain",
+        "type": "string"
+      },
+      {
+        "name": "to",
+        "type": "string"
+      },
+      {
+        "name": "subject",
+        "type": "string"
+      },
+      {
+        "name": "body",
+        "type": "string"
+      },
+      {
+        "name": "attachments",
+        "type": "list"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "id": "invoices",
+      "label": "Each attached invoice",
+      "kind": "for-each",
+      "purpose": "Handle every PDF in the email as its own invoice.",
+      "use": "flow/for-each",
+      "over": "$.trigger.attachments"
+    },
+    {
+      "id": "pdf_text",
+      "label": "Read the PDF into text",
+      "kind": "code",
+      "purpose": "Turn the invoice PDF into plain text.",
+      "use": "code/attachment-text",
+      "inputs": {
+        "ref": "$.item.ref",
+        "filename": "$.item.filename",
+        "contentType": "$.item.contentType"
+      }
+    },
+    {
+      "id": "read_invoice",
+      "label": "Read the invoice",
+      "kind": "agent",
+      "purpose": "Pull out vendor, invoice number, PO number, lines and total. Rejects answers whose lines do not add up.",
+      "use": "agents/read-invoice",
+      "config": {
+        "model": "fake-reader",
+        "tries": 3,
+        "sumTolerance": 0.01
+      },
+      "inputs": {
+        "text": "$.nodes.pdf_text.text"
+      }
+    },
+    {
+      "id": "match_po",
+      "label": "Match to PO and goods receipt",
+      "kind": "code",
+      "purpose": "Find the PO by number in the ERP, compare vendor, prices and received quantities, and spot invoices already posted.",
+      "use": "code/match-purchase-order",
+      "config": {
+        "connection": "erp",
+        "priceTolerance": 0.02
+      },
+      "inputs": {
+        "invoice": "$.nodes.read_invoice"
+      }
+    },
+    {
+      "id": "not_duplicate",
+      "label": "Already posted?",
+      "kind": "decision",
+      "purpose": "Stop any invoice that was already posted, so it is never paid twice.",
+      "use": "decisions/rules",
+      "config": {
+        "rules": [
+          "data.duplicate == false"
+        ]
+      },
+      "inputs": {
+        "data": "$.nodes.match_po"
+      }
+    },
+    {
+      "id": "match_ok",
+      "label": "Does it match?",
+      "kind": "decision",
+      "purpose": "Pass only when the PO exists, the vendor matches, prices are within 2 percent and nothing was invoiced beyond what was received.",
+      "use": "decisions/rules",
+      "config": {
+        "rules": [
+          "data.poFound == true",
+          "data.vendorMatches == true",
+          "data.matched == true"
+        ]
+      },
+      "inputs": {
+        "data": "$.nodes.match_po"
+      }
+    },
+    {
+      "id": "clerk_review",
+      "label": "Clerk checks the invoice",
+      "kind": "review",
+      "purpose": "The accounts payable clerk gets an email about invoices with a missing PO, a higher price or fewer items received than invoiced, and approves or rejects.",
+      "use": "reviews/person",
+      "config": {
+        "who": "accounts payable clerk, by email",
+        "question": "This invoice does not match its purchase order. Approve it for payment or reject it?"
+      },
+      "inputs": {
+        "data": "$.nodes.match_po",
+        "why": "$.nodes.match_po.problems"
+      }
+    },
+    {
+      "id": "post_bill",
+      "label": "Post for payment",
+      "kind": "action",
+      "purpose": "Create the bill in the ERP with the match result attached.",
+      "use": "actions/post-bill",
+      "config": {
+        "connection": "erp"
+      },
+      "inputs": {
+        "invoice": "$.nodes.read_invoice",
+        "match": "$.nodes.match_po"
+      }
+    },
+    {
+      "id": "tell_duplicate",
+      "label": "Tell the clerk about a duplicate",
+      "kind": "action",
+      "purpose": "Email the clerk that an invoice already posted came in again and was not posted.",
+      "use": "actions/send-email",
+      "config": {
+        "connection": "ap-mailbox"
+      },
+      "inputs": {
+        "to": "ap-clerk@company.example",
+        "subject": "Duplicate invoice not posted",
+        "text": "$.nodes.match_po.invoiceNumber"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "start",
+      "to": "invoices"
+    },
+    {
+      "from": "invoices",
+      "port": "default",
+      "to": "pdf_text"
+    },
+    {
+      "from": "pdf_text",
+      "to": "read_invoice"
+    },
+    {
+      "from": "read_invoice",
+      "to": "match_po"
+    },
+    {
+      "from": "match_po",
+      "to": "not_duplicate"
+    },
+    {
+      "from": "not_duplicate",
+      "port": "yes",
+      "to": "match_ok"
+    },
+    {
+      "from": "not_duplicate",
+      "port": "no",
+      "to": "tell_duplicate"
+    },
+    {
+      "from": "match_ok",
+      "port": "yes",
+      "to": "post_bill"
+    },
+    {
+      "from": "match_ok",
+      "port": "no",
+      "to": "clerk_review"
+    },
+    {
+      "from": "clerk_review",
+      "port": "approved",
+      "to": "post_bill"
+    }
+  ],
+  "shapes": [],
+  "connections": [
+    {
+      "name": "ap-mailbox",
+      "kind": "smtp",
+      "purpose": "Read invoices sent to ap@company.example and send emails to the accounts payable clerk.",
+      "readOnly": false
+    },
+    {
+      "name": "erp",
+      "kind": "business system",
+      "purpose": "Look up purchase orders, goods receipts and posted bills, and post new bills for payment.",
+      "readOnly": false
+    }
+  ],
+  "tests": [
+    {
+      "name": "sample: invoice matches its PO and is posted",
+      "input": {
+        "messageId": "sample-1",
+        "from": "billing@supplier.example",
+        "fromDomain": "supplier.example",
+        "to": "ap@company.example",
+        "subject": "Invoice INV-1001 for PO 4500123",
+        "body": "Please find our invoice attached.",
+        "attachments": [
+          {
+            "filename": "INV-1001.pdf",
+            "contentType": "application/pdf",
+            "ref": "sample-ref-1"
+          }
+        ]
+      },
+      "expect": {
+        "status": "finished",
+        "path": [
+          "start",
+          "invoices",
+          "pdf_text",
+          "read_invoice",
+          "match_po",
+          "not_duplicate",
+          "match_ok",
+          "post_bill"
+        ],
+        "text": "The invoice matches the PO within 2 percent and is posted for payment."
+      }
+    },
+    {
+      "name": "sample: price above the PO waits for the clerk",
+      "input": {
+        "messageId": "sample-2",
+        "from": "billing@supplier.example",
+        "fromDomain": "supplier.example",
+        "to": "ap@company.example",
+        "subject": "Invoice INV-1002 for PO 4500124",
+        "body": "Invoice attached.",
+        "attachments": [
+          {
+            "filename": "INV-1002.pdf",
+            "contentType": "application/pdf",
+            "ref": "sample-ref-2"
+          }
+        ]
+      },
+      "expect": {
+        "status": "waiting",
+        "path": [
+          "start",
+          "invoices",
+          "pdf_text",
+          "read_invoice",
+          "match_po",
+          "not_duplicate",
+          "match_ok",
+          "clerk_review"
+        ],
+        "text": "The price is more than 2 percent above the PO, so the clerk gets an email and the run waits."
+      }
+    },
+    {
+      "name": "sample: clerk approves a mismatch and it is posted",
+      "input": {
+        "messageId": "sample-3",
+        "from": "billing@supplier.example",
+        "fromDomain": "supplier.example",
+        "to": "ap@company.example",
+        "subject": "Invoice INV-1003 for PO 4500125",
+        "body": "Invoice attached.",
+        "attachments": [
+          {
+            "filename": "INV-1003.pdf",
+            "contentType": "application/pdf",
+            "ref": "sample-ref-3"
+          }
+        ]
+      },
+      "expect": {
+        "status": "finished",
+        "path": [
+          "start",
+          "invoices",
+          "pdf_text",
+          "read_invoice",
+          "match_po",
+          "not_duplicate",
+          "match_ok",
+          "clerk_review.approved",
+          "post_bill"
+        ],
+        "text": "Fewer items were received than invoiced, the clerk approves, and the invoice is posted."
+      }
+    },
+    {
+      "name": "sample: clerk rejects a mismatch and nothing is posted",
+      "input": {
+        "messageId": "sample-4",
+        "from": "billing@supplier.example",
+        "fromDomain": "supplier.example",
+        "to": "ap@company.example",
+        "subject": "Invoice INV-1004",
+        "body": "Invoice attached, no PO number.",
+        "attachments": [
+          {
+            "filename": "INV-1004.pdf",
+            "contentType": "application/pdf",
+            "ref": "sample-ref-4"
+          }
+        ]
+      },
+      "expect": {
+        "status": "finished",
+        "path": [
+          "start",
+          "invoices",
+          "pdf_text",
+          "read_invoice",
+          "match_po",
+          "not_duplicate",
+          "match_ok",
+          "clerk_review.rejected"
+        ],
+        "text": "The PO is missing, the clerk rejects, and the invoice is not posted."
+      }
+    },
+    {
+      "name": "sample: invoice already posted is stopped",
+      "input": {
+        "messageId": "sample-5",
+        "from": "billing@supplier.example",
+        "fromDomain": "supplier.example",
+        "to": "ap@company.example",
+        "subject": "Reminder: Invoice INV-1001 for PO 4500123",
+        "body": "Sending again in case you missed it.",
+        "attachments": [
+          {
+            "filename": "INV-1001.pdf",
+            "contentType": "application/pdf",
+            "ref": "sample-ref-5"
+          }
+        ]
+      },
+      "expect": {
+        "status": "finished",
+        "path": [
+          "start",
+          "invoices",
+          "pdf_text",
+          "read_invoice",
+          "match_po",
+          "not_duplicate",
+          "tell_duplicate"
+        ],
+        "text": "The invoice was already posted, so it is not posted again and the clerk gets a short email."
+      }
+    },
+    {
+      "name": "sample: ERP does not answer when posting",
+      "input": {
+        "messageId": "sample-6",
+        "from": "billing@supplier.example",
+        "fromDomain": "supplier.example",
+        "to": "ap@company.example",
+        "subject": "Invoice INV-1006 for PO 4500126",
+        "body": "Invoice attached.",
+        "attachments": [
+          {
+            "filename": "INV-1006.pdf",
+            "contentType": "application/pdf",
+            "ref": "sample-ref-6"
+          }
+        ]
+      },
+      "expect": {
+        "status": "failed",
+        "path": [
+          "start",
+          "invoices",
+          "pdf_text",
+          "read_invoice",
+          "match_po",
+          "not_duplicate",
+          "match_ok",
+          "post_bill"
+        ],
+        "text": "The ERP does not answer after the retries, the run fails and the clerk is emailed."
+      }
+    }
+  ],
+  "facts": {
+    "volumes": "About 300 invoices a month.",
+    "failureHandling": "If the ERP does not answer, the call is retried a few times. If it still fails, the run stops and the accounts payable clerk is emailed. Duplicates are stopped before any check or review.",
+    "reviewPoints": "The accounts payable clerk gets an email for invoices with a missing PO, a price above the PO, or more items invoiced than received, and approves or rejects.",
+    "outputs": "Matching or approved invoices are posted for payment in the ERP. Rejected invoices are not posted. Duplicates are not posted and the clerk gets a short email.",
+    "notes": [
+      "Match tolerance is 2 percent on amounts, applied by the PO match box.",
+      "Each PDF in an email is handled as its own invoice.",
+      "Duplicate check runs first so the clerk cannot approve a duplicate by mistake.",
+      "ERP product not named: a general ERP connection is used, the owner picks the connector (for example Business Central, Odoo or a REST service) in the console. Bills are assumed to be posted in the same ERP that holds the POs.",
+      "Rejected invoices are assumed to end there: not posted, the clerk's comment is kept, nothing is sent to the supplier.",
+      "The clerk's email address ap-clerk@company.example is a placeholder to change in the console.",
+      "No real example was given: Code Hands AI makes up clearly labelled samples from the trigger fields."
+    ]
+  }
+}

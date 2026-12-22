@@ -1,0 +1,241 @@
+import type { DatabaseRoot } from '@ap/ports'
+import { ACCOUNT_MIGRATIONS } from './migrations-accounts.ts'
+
+/** Tables that carry tenant_id and get row-level security. */
+export const TENANT_TABLES = [
+  'runs', 'events', 'node_runs', 'checkpoints', 'checkpoint_writes', 'reviews', 'feedback',
+  'prompts', 'prompt_versions', 'prompt_labels', 'prompt_layers', 'memories', 'connections',
+  'bundles', 'bundle_labels', 'label_history', 'test_cases', 'test_results', 'budgets', 'usage_daily',
+  'rollups_hourly', 'policies', 'queue_messages', 'models', 'documents', 'audit_log', 'ingress_sources',
+] as const
+
+const m1 = `
+create table tenants (id text primary key, name text not null, created_at timestamptz not null default now());
+
+create table runs (
+  id text primary key, tenant_id text not null, workflow text not null, bundle_id text,
+  status text not null, mode text not null default 'live', trigger_kind text, dedupe_key text,
+  customer text, input jsonb, output jsonb, error text, parent_run_id text,
+  cost_usd double precision not null default 0, tokens int not null default 0, steps int not null default 0,
+  meta jsonb not null default '{}', created_at timestamptz not null default now(), started_at timestamptz, finished_at timestamptz
+);
+create unique index runs_dedupe on runs (tenant_id, workflow, dedupe_key) where dedupe_key is not null;
+create index runs_list on runs (tenant_id, workflow, created_at desc);
+
+create table events (
+  id serial primary key, tenant_id text not null, run_id text not null, seq int not null,
+  type text not null, node_id text, ts timestamptz not null, data jsonb not null default '{}', event_key text
+);
+create unique index events_seq on events (run_id, seq);
+create unique index events_key on events (run_id, event_key) where event_key is not null;
+create index events_type on events (tenant_id, type, ts);
+
+create table node_runs (
+  id text primary key, tenant_id text not null, run_id text not null, node_id text not null, visit int not null,
+  attempt int not null default 1, status text not null, input jsonb, output jsonb, error text, port text,
+  started_at timestamptz, finished_at timestamptz, ms int, model text, prompt_versions jsonb,
+  tokens_in int not null default 0, tokens_out int not null default 0, cost_usd double precision not null default 0
+);
+create unique index node_runs_visit on node_runs (run_id, node_id, visit);
+
+create table checkpoints (
+  tenant_id text not null, thread_id text not null, ns text not null default '', checkpoint_id text not null,
+  parent_id text, type text, checkpoint text not null, metadata text not null,
+  primary key (thread_id, ns, checkpoint_id)
+);
+create table checkpoint_writes (
+  tenant_id text not null, thread_id text not null, ns text not null default '', checkpoint_id text not null,
+  task_id text not null, idx int not null, channel text not null, type text, value text,
+  primary key (thread_id, ns, checkpoint_id, task_id, idx)
+);
+
+create table reviews (
+  id text primary key, tenant_id text not null, run_id text not null, node_id text not null, workflow text,
+  status text not null, question text, data jsonb, options jsonb, answer jsonb, answered_by text,
+  asked_at timestamptz not null default now(), answered_at timestamptz
+);
+create index reviews_open on reviews (tenant_id, status);
+create table feedback (
+  id text primary key, tenant_id text not null, review_id text not null, run_id text not null, node_id text not null,
+  before jsonb, after jsonb, used_later int not null default 0, created_at timestamptz not null default now()
+);
+
+create table prompts (tenant_id text not null, key text not null, description text, primary key (tenant_id, key));
+create table prompt_versions (
+  id text primary key, tenant_id text not null, key text not null, version int not null, text text not null,
+  note text, created_by text, created_at timestamptz not null default now(), unique (tenant_id, key, version)
+);
+create table prompt_labels (
+  tenant_id text not null, key text not null, label text not null, version_id text not null,
+  primary key (tenant_id, key, label)
+);
+create table prompt_layers (
+  id text primary key, tenant_id text not null, key text not null, customer text not null, text text not null,
+  active boolean not null default true, created_by text, created_at timestamptz not null default now()
+);
+
+create table memories (
+  id text primary key, tenant_id text not null, scope text not null, scope_ref text, text text not null,
+  status text not null default 'proposed', proposed_by text, approved_by text, source_run_id text,
+  uses int not null default 0, valid_from timestamptz not null default now(), valid_to timestamptz,
+  created_at timestamptz not null default now()
+);
+
+create table connections (
+  tenant_id text not null, name text not null, env text not null default 'live', kind text not null,
+  settings jsonb not null default '{}', read_only boolean not null default true, secret_ref text,
+  rate_limit_per_min int, staging_target text, primary key (tenant_id, name, env)
+);
+
+create table bundles (
+  id text primary key, tenant_id text not null, workflow text not null, ir jsonb not null, code_ref text,
+  tuning jsonb not null, test_score double precision, created_by text, created_at timestamptz not null default now()
+);
+create table bundle_labels (
+  tenant_id text not null, workflow text not null, label text not null, bundle_id text not null,
+  split_percent int not null default 100, primary key (tenant_id, workflow, label)
+);
+create table label_history (
+  id serial primary key, tenant_id text not null, workflow text not null, label text not null,
+  bundle_id text, previous_bundle_id text, by text, at timestamptz not null default now()
+);
+
+create table test_cases (
+  id text primary key, tenant_id text not null, workflow text not null, name text not null,
+  source_run_id text, input jsonb not null, expected jsonb not null, tags jsonb not null default '[]',
+  created_at timestamptz not null default now()
+);
+create table test_results (
+  id text primary key, tenant_id text not null, case_id text not null, bundle_id text not null, run_id text,
+  score double precision not null, details jsonb, created_at timestamptz not null default now()
+);
+
+create table budgets (
+  tenant_id text not null, scope text not null, scope_ref text not null default '',
+  max_cost_usd double precision, max_tokens int, max_steps int, max_seconds int,
+  primary key (tenant_id, scope, scope_ref)
+);
+create table usage_daily (
+  tenant_id text not null, day date not null, cost_usd double precision not null default 0,
+  tokens int not null default 0, runs int not null default 0, primary key (tenant_id, day)
+);
+
+create table rollups_hourly (
+  tenant_id text not null, workflow text not null, bundle_id text not null default '', node_id text not null,
+  hour timestamptz not null, runs int not null default 0, ok int not null default 0, failed int not null default 0,
+  retries int not null default 0, ms_total double precision not null default 0, cost_usd double precision not null default 0,
+  tokens int not null default 0, primary key (tenant_id, workflow, bundle_id, node_id, hour)
+);
+
+create table policies (
+  tenant_id text not null, id text not null, workflow text not null default '*', rule jsonb not null, primary key (tenant_id, id)
+);
+
+create table queue_messages (
+  id text primary key, tenant_id text not null, queue text not null, payload jsonb not null,
+  status text not null default 'ready', run_at timestamptz not null default now(), attempts int not null default 0,
+  max_attempts int not null default 3, dedupe_key text, locked_by text, locked_at timestamptz, error text,
+  created_at timestamptz not null default now()
+);
+create unique index queue_dedupe on queue_messages (tenant_id, queue, dedupe_key) where dedupe_key is not null;
+create index queue_ready on queue_messages (queue, status, run_at);
+
+create table models (
+  tenant_id text not null, name text not null, provider text not null, input_per_mtok double precision not null default 0,
+  output_per_mtok double precision not null default 0, enabled boolean not null default true, fallback text,
+  primary key (tenant_id, name)
+);
+create table documents (
+  tenant_id text not null, key text not null, run_id text, filename text, content_type text, size int,
+  created_at timestamptz not null default now(), primary key (tenant_id, key)
+);
+create table audit_log (
+  id serial primary key, tenant_id text not null, actor text not null, action text not null, target text,
+  detail jsonb not null default '{}', at timestamptz not null default now()
+);
+create table ingress_sources (
+  tenant_id text not null, name text not null, kind text not null, workflow text not null,
+  settings jsonb not null default '{}', enabled boolean not null default true, primary key (tenant_id, name)
+);
+`
+
+function rlsSql(): string {
+  const parts = [
+    `do $$ begin if not exists (select 1 from pg_roles where rolname = 'ap_app') then create role ap_app nologin; end if; end $$;`,
+    `grant ap_app to current_user;`,
+    `grant usage on schema public to ap_app;`,
+    `grant select on tenants to ap_app;`,
+  ]
+  for (const t of TENANT_TABLES) {
+    parts.push(`alter table ${t} enable row level security;`)
+    parts.push(
+      `create policy tenant_isolation on ${t} using (tenant_id = current_setting('app.tenant_id', true)) with check (tenant_id = current_setting('app.tenant_id', true));`,
+    )
+    parts.push(`grant select, insert, update, delete on ${t} to ap_app;`)
+  }
+  parts.push(`grant usage, select on all sequences in schema public to ap_app;`)
+  return parts.join('\n')
+}
+
+const m3 = `
+alter table label_history add column kind text not null default 'set';
+create index documents_run on documents (tenant_id, run_id);
+create index node_runs_run on node_runs (run_id);
+`
+
+const m4 = `
+alter table models add column if not exists capabilities jsonb not null default '[]'::jsonb;
+alter table models add column if not exists context_window int;
+`
+
+const m5 = `
+create table if not exists mcp_sources (
+  id text primary key,
+  tenant_id text not null,
+  name text not null,
+  transport_type text not null,
+  url text,
+  command text,
+  args jsonb not null default '[]'::jsonb,
+  allow_tools jsonb not null default '[]'::jsonb,
+  secret_ref text,
+  enabled boolean not null default true,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create unique index if not exists mcp_sources_tenant_name on mcp_sources (tenant_id, name);
+alter table mcp_sources enable row level security;
+create policy tenant_isolation on mcp_sources using (tenant_id = current_setting('app.tenant_id', true)) with check (tenant_id = current_setting('app.tenant_id', true));
+grant select, insert, update, delete on mcp_sources to ap_app;
+`
+
+const m6 = `
+alter table mcp_sources add column if not exists kind text;
+`
+
+export const MIGRATIONS: { id: number; name: string; sql: () => string }[] = [
+  { id: 1, name: 'core tables', sql: () => m1 },
+  { id: 2, name: 'row level security', sql: rlsSql },
+  { id: 3, name: 'label history kind, document and node run indexes', sql: () => m3 },
+  { id: 4, name: 'model capabilities and context window', sql: () => m4 },
+  { id: 5, name: 'per-tenant mcp sources with row level security', sql: () => m5 },
+  { id: 6, name: 'mcp_sources kind column', sql: () => m6 },
+]
+
+/** Core migrations and account migrations, in id order. */
+export const allMigrations = () => [...MIGRATIONS, ...ACCOUNT_MIGRATIONS].sort((a, b) => a.id - b.id)
+
+export async function migrate(root: DatabaseRoot): Promise<number[]> {
+  await root.exec(`create table if not exists schema_migrations (id int primary key, name text not null, at timestamptz not null default now())`)
+  const done = new Set((await root.query<{ id: number }>('select id from schema_migrations')).map((r) => r.id))
+  const applied: number[] = []
+  for (const m of allMigrations()) {
+    if (done.has(m.id)) continue
+    await root.transaction(async (tx) => {
+      await tx.exec(m.sql())
+      await tx.query('insert into schema_migrations (id, name) values ($1, $2)', [m.id, m.name])
+    })
+    applied.push(m.id)
+  }
+  return applied
+}

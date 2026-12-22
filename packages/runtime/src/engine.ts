@@ -1,0 +1,226 @@
+import { Command } from '@langchain/langgraph'
+import { BadRequestError, NotFoundError, newId, type ComponentRegistry, type PlatformEvent, type WorkflowIR } from '@ap/core'
+import type { Database, DatabaseRoot, HumanAnswer, TuningSnapshot } from '@ap/ports'
+import { DbCheckpointSaver } from './checkpointer.ts'
+import { CallBroker, RunTracker, buildReplaySource, type ReplayPlan } from './calls.ts'
+import { compileWorkflow, type CompiledWorkflow } from './compile.ts'
+import { isFatal, isRetryLater } from './errors.ts'
+import { buildGraph } from './graph.ts'
+import { Harness, type HarnessDeps, type RunEnv } from './harness.ts'
+import { Recorder, readEvents, type EventListener } from './recorder.ts'
+
+export interface Bundle {
+  id: string
+  workflow: string
+  ir: WorkflowIR
+  tuning: TuningSnapshot
+}
+
+/** What the engine needs to know about deployments (the service in `services` implements it). */
+export interface BundleResolver {
+  resolveLabel(tenantId: string, workflow: string, label: string, runId: string): Promise<Bundle | undefined>
+  get(tenantId: string, id: string): Promise<Bundle | undefined>
+}
+
+export interface EngineDeps extends Omit<HarnessDeps, 'sink'> {
+  root: DatabaseRoot
+  bundles: BundleResolver
+  /** Extra listeners on every event (monitoring rollups). Built per tenant handle. */
+  listeners?: (db: Database) => EventListener[]
+  /** Called when a listener throws. Defaults to a console warning. */
+  onListenerError?: (e: unknown, event: PlatformEvent) => void
+}
+
+/** Runs on these labels use the `staging` column of the Connections screen; every other label uses `live`. */
+export const STAGING_LABELS: readonly string[] = ['draft', 'staging']
+
+export interface RunRequest {
+  tenantId: string
+  workflow: string
+  input: unknown
+  triggerKind: string
+  dedupeKey?: string
+  customer?: string
+  /** Which label of the workflow's deployments to run on. */
+  label?: string
+  bundleId?: string
+}
+
+export type RunStatus = 'queued' | 'running' | 'waiting' | 'finished' | 'failed' | 'cancelled'
+
+export interface ReplayOptions {
+  tenantId: string
+  sourceRunId: string
+  bundleId?: string
+  promptTexts?: Record<string, string>
+  useBundlePrompts?: boolean
+  allowLiveModel?: boolean
+}
+
+export class RunEngine {
+  private compiled = new Map<string, CompiledWorkflow>()
+  constructor(private d: EngineDeps) {}
+
+  private recorder(db: Database): Recorder {
+    const r = new Recorder(db, this.d.onListenerError)
+    for (const l of this.d.listeners?.(db) ?? []) r.onEvent(l)
+    return r
+  }
+
+  /** Creates the run row and the `run.requested` event. A repeated dedupe key returns the first run. */
+  async createRun(req: RunRequest & { mode?: string; parentRunId?: string; meta?: Record<string, unknown> }): Promise<{ runId: string; deduped: boolean }> {
+    const db = this.d.root.forTenant(req.tenantId)
+    const id = newId('run')
+    const rows = await db.query(
+      `insert into runs (id, tenant_id, workflow, bundle_id, status, mode, trigger_kind, dedupe_key, customer, input, parent_run_id, meta)
+       values ($1,$2,$3,$4,'queued',$5,$6,$7,$8,$9::jsonb,$10,$11::jsonb)
+       on conflict (tenant_id, workflow, dedupe_key) where dedupe_key is not null do nothing returning id`,
+      [id, req.tenantId, req.workflow, req.bundleId ?? null, req.mode ?? 'live', req.triggerKind, req.dedupeKey ?? null, req.customer ?? null, JSON.stringify(req.input ?? null), req.parentRunId ?? null, JSON.stringify({ label: req.label ?? 'live', ...(req.meta ?? {}) })],
+    )
+    if (!rows.length) {
+      const existing = await db.query('select id from runs where workflow = $1 and dedupe_key = $2', [req.workflow, req.dedupeKey])
+      return { runId: existing[0].id, deduped: true }
+    }
+    await this.recorder(db).write({ tenantId: req.tenantId, runId: id, type: 'run.requested', data: { workflow: req.workflow, trigger: req.triggerKind, dedupeKey: req.dedupeKey, mode: req.mode ?? 'live' } })
+    return { runId: id, deduped: false }
+  }
+
+  private async compileFor(bundle: Bundle): Promise<CompiledWorkflow> {
+    let c = this.compiled.get(bundle.id)
+    if (!c) {
+      c = compileWorkflow(bundle.ir, this.d.registry)
+      this.compiled.set(bundle.id, c)
+    }
+    return c
+  }
+
+  /**
+   * Runs or continues one run until it finishes, fails or waits for a person.
+   * `resume` carries a review answer. A start for a run that already has checkpoints continues from the last one
+   * (this is what a worker does after a crash).
+   * `retryAt` is set when a box with `retry_for` waits for its next round: the run is queued again and the caller
+   * (the queue worker) starts it at that time; it continues from its last checkpoint.
+   */
+  async process(tenantId: string, runId: string, resume?: HumanAnswer): Promise<{ status: RunStatus; retryAt?: Date }> {
+    const db = this.d.root.forTenant(tenantId)
+    const recorder = this.recorder(db)
+    const sink = recorder
+    const [run] = await db.query('select * from runs where id = $1', [runId])
+    if (!run) throw new NotFoundError(`run ${runId} not found`)
+    if (['finished', 'failed', 'cancelled'].includes(run.status)) return { status: run.status }
+
+    const ids = { tenantId, runId }
+    // pin the bundle on the first start; later passes reuse it
+    let bundle: Bundle | undefined
+    if (run.bundle_id) bundle = await this.d.bundles.get(tenantId, run.bundle_id)
+    else {
+      bundle = await this.d.bundles.resolveLabel(tenantId, run.workflow, run.meta?.label ?? 'live', runId)
+      if (bundle) await db.query('update runs set bundle_id = $1 where id = $2', [bundle.id, runId])
+    }
+    if (!bundle) {
+      await this.failRun(db, recorder, ids, `no deployment for workflow "${run.workflow}" on label "${run.meta?.label ?? 'live'}"`)
+      return { status: 'failed' }
+    }
+
+    try {
+      const compiled = await this.compileFor(bundle)
+      const wasWaiting = run.status === 'waiting'
+      await db.query(`update runs set status = 'running', started_at = coalesce(started_at, now()) where id = $1`, [runId])
+      await recorder.write({ ...ids, type: wasWaiting ? 'run.resumed' : 'run.started', data: { bundleId: bundle.id }, key: wasWaiting ? undefined : 'run.started' })
+
+      const limits = await this.d.budgets.runLimits(tenantId, run.workflow)
+      const tracker = new RunTracker(limits, sink, ids)
+      tracker.costUsd = Number(run.cost_usd ?? 0)
+      tracker.tokens = Number(run.tokens ?? 0)
+      tracker.steps = Number(run.steps ?? 0)
+
+      let replay: ReplayPlan | undefined
+      if (run.mode === 'replay' && run.meta?.replay) {
+        const m = run.meta.replay
+        const events = await readEvents(db, m.sourceRunId)
+        replay = { source: buildReplaySource(m.sourceRunId, events), promptTexts: m.promptTexts, useBundlePrompts: m.useBundlePrompts, allowLiveModel: m.allowLiveModel !== false }
+      }
+      const broker = new CallBroker({ sink, tenantId, runId, tracker, replay })
+      const reviewIds = Object.entries(compiled.ir.nodes).filter(([, n]) => this.d.registry.get(n.use)?.kind === 'review').map(([id]) => id)
+      const env: RunEnv = {
+        tenantId, runId, workflow: run.workflow, db, customer: run.customer ?? undefined, environment: STAGING_LABELS.includes(run.meta?.label ?? 'live') ? 'staging' : 'live',
+        tuning: bundle.tuning, tracker, broker, replay, reviewIds,
+      }
+      const saver = new DbCheckpointSaver(db, tenantId)
+      const graph = buildGraph(compiled, this.d.registry, new Harness({ ...this.d, sink }), env, saver)
+      const cfg = { configurable: { thread_id: runId } }
+
+      let input: any
+      if (resume) input = new Command({ resume })
+      else {
+        const snap = await graph.getState(cfg)
+        input = snap.next?.length || snap.values?.run ? null : { request: run.input, run: { id: runId, tenantId, customer: run.customer ?? undefined } }
+      }
+      let out: any
+      try {
+        out = await graph.invoke(input, cfg)
+      } finally {
+        // what was spent is saved whether the pass ends, fails or is cut off, so the next pass and the Runs screen know
+        await db.query('update runs set cost_usd = $1, tokens = $2, steps = $3 where id = $4', [tracker.costUsd, tracker.tokens, tracker.steps, runId]).catch(() => {})
+      }
+      if (out?.__interrupt__?.length) {
+        // conditional: if an answer already woke another worker, that worker owns the status now
+        await db.query(`update runs set status = 'waiting' where id = $1 and status = 'running'`, [runId])
+        await recorder.write({ ...ids, type: 'run.waiting', data: { reason: 'review', review: out.__interrupt__[0].value } })
+        return { status: 'waiting' }
+      }
+      const output = { nodes: out.nodes }
+      await db.query(`update runs set status = 'finished', output = $1::jsonb, finished_at = now() where id = $2`, [JSON.stringify(output), runId])
+      await recorder.write({ ...ids, type: 'run.finished', data: { costUsd: tracker.costUsd, tokens: tracker.tokens, steps: tracker.steps, ms: Date.now() - new Date(run.created_at).getTime() } })
+      await this.d.budgets.record(tenantId, { costUsd: 0, tokens: 0, runs: 1 })
+      return { status: 'finished' }
+    } catch (e) {
+      if (isFatal(e)) {
+        await this.failRun(db, recorder, ids, String((e as Error).message), (e as any).code)
+        return { status: 'failed' }
+      }
+      if (isRetryLater(e)) {
+        // conditional, like a review wait: a cancel that came meanwhile wins
+        await db.query(`update runs set status = 'queued' where id = $1 and status = 'running'`, [runId])
+        await recorder.write({ ...ids, type: 'run.retry_scheduled', nodeId: e.nodeId, data: { at: e.retryAt.toISOString(), reason: e.message } })
+        return { status: 'queued', retryAt: e.retryAt }
+      }
+      throw e
+    }
+  }
+
+  async failRun(db: Database, recorder: Recorder, ids: { tenantId: string; runId: string }, error: string, code?: string) {
+    await db.query(`update runs set status = 'failed', error = $1, finished_at = now() where id = $2`, [error, ids.runId])
+    await recorder.write({ ...ids, type: 'run.failed', data: { error, code } })
+  }
+
+  /** Called by the queue worker when a run exhausted its step retries. */
+  async markFailed(tenantId: string, runId: string, error: string) {
+    const db = this.d.root.forTenant(tenantId)
+    await this.failRun(db, this.recorder(db), { tenantId, runId }, error, 'worker_gave_up')
+  }
+
+  /**
+   * Replays a finished run: same input, outside calls answered from the record, one box's prompt (or a whole
+   * bundle's tuning) changed. Runs now, in this process. Nothing outside is called except, for boxes whose
+   * prompt changed, the model gateway.
+   */
+  async replay(o: ReplayOptions): Promise<{ runId: string; status: RunStatus }> {
+    const db = this.d.root.forTenant(o.tenantId)
+    const [src] = await db.query('select * from runs where id = $1', [o.sourceRunId])
+    if (!src) throw new NotFoundError(`run ${o.sourceRunId} not found`)
+    if (o.bundleId) {
+      const b = await this.d.bundles.get(o.tenantId, o.bundleId)
+      if (!b) throw new NotFoundError(`bundle ${o.bundleId} not found`)
+      if (b.workflow !== src.workflow) throw new BadRequestError(`bundle ${o.bundleId} is not a bundle of ${src.workflow}`)
+    }
+    if (src.meta?.purged) throw new BadRequestError(`run ${o.sourceRunId} had its payloads purged by the retention policy and cannot be replayed`)
+    const { runId } = await this.createRun({
+      tenantId: o.tenantId, workflow: src.workflow, input: src.input, triggerKind: 'replay', customer: src.customer ?? undefined,
+      bundleId: o.bundleId ?? src.bundle_id ?? undefined, mode: 'replay', parentRunId: o.sourceRunId,
+      meta: { replay: { sourceRunId: o.sourceRunId, promptTexts: o.promptTexts, useBundlePrompts: o.useBundlePrompts, allowLiveModel: o.allowLiveModel !== false } },
+    })
+    const r = await this.process(o.tenantId, runId)
+    return { runId, status: r.status }
+  }
+}

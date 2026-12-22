@@ -1,0 +1,201 @@
+import { z } from 'zod'
+
+/**
+ * The process spec: everything the interview learns, in one plain document. The generators turn it into
+ * workflow.yaml, schemas, contracts, tests, prompts and connection names. No AI-written code is involved.
+ */
+
+export const FIELD_TYPES = ['string', 'number', 'boolean', 'date', 'list', 'object', 'any'] as const
+export interface Field {
+  name: string
+  type: (typeof FIELD_TYPES)[number]
+  description?: string
+  optional?: boolean
+  /** Name of a shared shape: the object itself, or the items of a list. */
+  shape?: string
+  /** Inline nested fields: the object itself, or the items of a list. */
+  fields?: Field[]
+  example?: unknown
+}
+
+export const FieldSchema: z.ZodType<Field, unknown> = z.lazy(() =>
+  z.object({
+    name: z.string().regex(/^[A-Za-z][A-Za-z0-9_]*$/, 'a field name is letters, digits and underscores'),
+    type: z.enum(FIELD_TYPES).default('string'),
+    description: z.string().optional(),
+    optional: z.boolean().optional(),
+    shape: z.string().optional(),
+    fields: z.array(FieldSchema).optional(),
+    example: z.unknown().optional(),
+  }),
+) as z.ZodType<Field, unknown>
+
+export const STEP_KINDS = ['agent', 'route', 'decision', 'code', 'review', 'action', 'for-each'] as const
+export const TRIGGER_KINDS = ['email', 'webhook', 'api', 'schedule', 'queue', 'manual'] as const
+
+/** Names the run state already uses. A box with one of these ids would clash with it inside the engine. */
+export const RESERVED_IDS = ['request', 'trigger', 'run', 'nodes', 'ports', 'visits', 'each', 'item', 'index']
+const id = z
+  .string()
+  .regex(/^[a-z][a-z0-9_]*$/, 'an id is lower case letters, digits and underscores')
+  .refine((v) => !RESERVED_IDS.includes(v), { message: `that id is reserved by the engine (${RESERVED_IDS.join(', ')}); pick another` })
+
+export const StepSchema = z.object({
+  id,
+  label: z.string().min(1),
+  kind: z.enum(STEP_KINDS),
+  /** One or two plain sentences: what this box does. */
+  purpose: z.string().optional(),
+  /** A library component that fits, such as "agents/read-order". Left out when nothing fits. */
+  use: z.string().optional(),
+  config: z.record(z.string(), z.unknown()).optional(),
+  /** Field of this box's input -> path into the run state (`$.trigger.x`, `$.nodes.other.y`, `$.item.z`) or a literal. */
+  inputs: z.record(z.string(), z.unknown()).optional(),
+  over: z.string().optional(),
+  inputFields: z.array(FieldSchema).optional(),
+  outputFields: z.array(FieldSchema).optional(),
+  /** Exit names for route, decision and review boxes. */
+  exits: z.array(z.string().regex(/^[A-Za-z0-9_-]+$/)).optional(),
+  /** First version of the prompt, for boxes that use a model. */
+  prompt: z.string().optional(),
+  connection: z.string().optional(),
+})
+export type Step = z.infer<typeof StepSchema>
+
+export const TriggerSchema = z.object({
+  id: id.optional(),
+  kind: z.enum(TRIGGER_KINDS),
+  description: z.string().optional(),
+  use: z.string().optional(),
+  config: z.record(z.string(), z.unknown()).optional(),
+  /** What the trigger hands to the first box. */
+  outputFields: z.array(FieldSchema).optional(),
+})
+export type Trigger = z.infer<typeof TriggerSchema>
+
+export const EdgeSchema = z.preprocess(
+  (v) => {
+    if (typeof v !== 'string') return v
+    const m = /^\s*([A-Za-z0-9_-]+)(?:\.([A-Za-z0-9_-]+))?\s*->\s*([A-Za-z0-9_-]+)\s*$/.exec(v)
+    if (!m) throw new Error(`bad edge "${v}", expected "a -> b" or "a.exit -> b"`)
+    return { from: m[1], port: m[2], to: m[3] }
+  },
+  z.object({ from: z.string(), port: z.string().optional(), to: z.string() }),
+)
+export type EdgeSpec = { from: string; port?: string; to: string }
+
+export const ShapeSchema = z.object({
+  name: z.string().regex(/^[A-Z][A-Za-z0-9]*$/, 'a shape name looks like OrderDraft'),
+  description: z.string().optional(),
+  fields: z.array(FieldSchema),
+})
+export type Shape = z.infer<typeof ShapeSchema>
+
+export const ConnectionSchema = z.object({
+  name: z.string().regex(/^[a-z][a-z0-9-]*$/),
+  kind: z.string(),
+  purpose: z.string().optional(),
+  readOnly: z.boolean().optional(),
+})
+export type ConnectionSpec = z.infer<typeof ConnectionSchema>
+
+export const TestCaseSchema = z.object({
+  name: z.string(),
+  /** A box id for a single-box case; without it the case is for the whole workflow. */
+  step: z.string().optional(),
+  description: z.string().optional(),
+  input: z.unknown().optional(),
+  expect: z.unknown().optional(),
+})
+export type TestCaseSpec = z.infer<typeof TestCaseSchema>
+
+export const FactsSchema = z.object({
+  volumes: z.string().optional(),
+  failureHandling: z.string().optional(),
+  reviewPoints: z.string().optional(),
+  outputs: z.string().optional(),
+  notes: z.array(z.string()).optional(),
+})
+
+export const ProcessSpecSchema = z.object({
+  name: z.string().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, 'a workflow name is lower case words joined by dashes').optional(),
+  title: z.string().optional(),
+  summary: z.string().optional(),
+  trigger: TriggerSchema.optional(),
+  steps: z.array(StepSchema).default([]),
+  edges: z.array(EdgeSchema).default([]),
+  shapes: z.array(ShapeSchema).default([]),
+  connections: z.array(ConnectionSchema).default([]),
+  tests: z.array(TestCaseSchema).default([]),
+  facts: FactsSchema.default({}),
+})
+export type ProcessSpec = z.infer<typeof ProcessSpecSchema>
+
+export const emptySpec = (): ProcessSpec => ProcessSpecSchema.parse({})
+
+/** A patch: each array item says which one it changes by its key; `remove: true` deletes it. */
+const removable = <T extends z.ZodRawShape>(shape: T) => z.object({ ...shape, remove: z.boolean().optional() })
+export const SpecPatchSchema = z.object({
+  name: ProcessSpecSchema.shape.name,
+  title: z.string().optional(),
+  summary: z.string().optional(),
+  trigger: TriggerSchema.partial().optional(),
+  steps: z.array(removable({ ...StepSchema.partial().shape, id })).optional(),
+  /** When present, replaces all edges. */
+  edges: z.array(EdgeSchema).optional(),
+  shapes: z.array(removable({ ...ShapeSchema.partial().shape, name: ShapeSchema.shape.name })).optional(),
+  connections: z.array(removable({ ...ConnectionSchema.partial().shape, name: ConnectionSchema.shape.name })).optional(),
+  tests: z.array(removable({ ...TestCaseSchema.partial().shape, name: z.string() })).optional(),
+  facts: FactsSchema.optional(),
+})
+export type SpecPatch = z.infer<typeof SpecPatchSchema>
+
+function upsert<T extends Record<string, any>>(list: T[], items: (Partial<T> & { remove?: boolean })[] | undefined, key: keyof T): T[] {
+  let out = [...list]
+  for (const item of items ?? []) {
+    const { remove, ...rest } = item as any
+    const i = out.findIndex((x) => x[key] === rest[key])
+    if (remove) {
+      if (i >= 0) out.splice(i, 1)
+    } else if (i >= 0) out[i] = { ...out[i], ...stripUndefined(rest) }
+    else out.push(stripUndefined(rest) as T)
+  }
+  return out
+}
+const stripUndefined = (o: Record<string, unknown>) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined))
+
+/** Applies a model's patch to the spec. Pure: returns a new spec and checks the result. */
+export function applyPatch(spec: ProcessSpec, patchIn: unknown): ProcessSpec {
+  const patch = SpecPatchSchema.parse(patchIn)
+  const next: any = { ...spec, facts: { ...spec.facts } }
+  if (patch.name) next.name = patch.name
+  if (patch.title) next.title = patch.title
+  if (patch.summary) next.summary = patch.summary
+  if (patch.trigger) next.trigger = { ...(spec.trigger ?? {}), ...stripUndefined(patch.trigger) }
+  next.steps = upsert(spec.steps, patch.steps as any, 'id')
+  next.shapes = upsert(spec.shapes, patch.shapes as any, 'name')
+  next.connections = upsert(spec.connections, patch.connections as any, 'name')
+  next.tests = upsert(spec.tests, patch.tests as any, 'name')
+  if (patch.edges) next.edges = patch.edges
+  // edges to a removed box are dropped with it
+  const ids = new Set<string>([...(next.steps as Step[]).map((s) => s.id), next.trigger?.id ?? 'start'])
+  next.edges = (next.edges as EdgeSpec[]).filter((e) => ids.has(e.from) && ids.has(e.to))
+  if (patch.facts) next.facts = { ...spec.facts, ...stripUndefined(patch.facts), notes: [...new Set([...(spec.facts.notes ?? []), ...(patch.facts.notes ?? [])])] }
+  return ProcessSpecSchema.parse(next)
+}
+
+export const triggerId = (s: ProcessSpec) => s.trigger?.id ?? 'start'
+export const edgePort = (e: EdgeSpec) => e.port ?? 'default'
+
+/**
+ * When no arrow leaves the trigger and exactly one box has no arrow coming in, that box is where the work starts:
+ * the trigger is joined to it. A model that rewrites the arrows sometimes drops this first one, and without it no
+ * box ever runs. Same spec, same repair. Listed under open points in the README.
+ */
+export function missingStartEdge(spec: ProcessSpec): EdgeSpec[] {
+  const tid = triggerId(spec)
+  if (!spec.trigger || !spec.steps.length || spec.edges.some((e) => e.from === tid)) return []
+  const into = new Set(spec.edges.map((e) => e.to))
+  const roots = spec.steps.filter((st) => !into.has(st.id))
+  return roots.length === 1 ? [{ from: tid, to: roots[0].id }] : []
+}

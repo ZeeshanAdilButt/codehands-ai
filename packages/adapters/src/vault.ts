@@ -1,0 +1,112 @@
+import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from 'node:crypto'
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { dirname } from 'node:path'
+import type { Vault, WritableVault } from '@ap/ports'
+
+/** Secrets from environment variables. The seam for a real vault: implement `Vault.get`. */
+export class EnvVault implements Vault {
+  constructor(private env: Record<string, string | undefined> = process.env) {}
+  async get(ref: string): Promise<string | undefined> {
+    return this.env[ref]
+  }
+}
+
+export class MemoryVault implements Vault {
+  constructor(private m: Record<string, string> = {}) {}
+  async get(ref: string) {
+    return this.m[ref]
+  }
+}
+
+/**
+ * An encrypted file of named secrets, for one machine. AES-256-GCM over the whole map; the file holds no plain text.
+ * The key is 32 random bytes in a second file (mode 600) next to it, or comes from a passphrase in `JIFFY_VAULT_KEY`.
+ * That keeps the secrets out of git, out of backups of the data folder alone, and out of any answer the server gives.
+ * It is not a hardware vault: someone who can read both files on this machine can open it. For a shared server use a real
+ * secret manager (implement `Vault.get`) and keep this for a laptop.
+ */
+export class FileVault implements WritableVault {
+  /** Why the file could not be opened, when it could not. The console shows it; `get` answers "not set" meanwhile. */
+  error?: string
+  constructor(private o: { file: string; keyFile?: string; passphrase?: string }) {}
+
+  private key(create: boolean): Buffer | undefined {
+    if (this.o.passphrase) return scryptSync(this.o.passphrase, 'jiffy-ai-vault', 32)
+    const kf = this.o.keyFile ?? this.o.file + '.key'
+    if (existsSync(kf)) return Buffer.from(readFileSync(kf, 'utf8').trim(), 'base64')
+    if (!create) return undefined
+    const k = randomBytes(32)
+    mkdirSync(dirname(kf), { recursive: true })
+    writeFileSync(kf, k.toString('base64') + String.fromCharCode(10), { mode: 0o600 })
+    return k
+  }
+
+  private read(create: boolean): Record<string, string> {
+    if (!existsSync(this.o.file)) return {}
+    const key = this.key(create)
+    if (!key) throw new Error('The vault file exists but its key file is missing, so it cannot be opened.')
+    try {
+      const j = JSON.parse(readFileSync(this.o.file, 'utf8'))
+      const d = createDecipheriv('aes-256-gcm', key, Buffer.from(j.iv, 'base64'))
+      d.setAuthTag(Buffer.from(j.tag, 'base64'))
+      const plain = Buffer.concat([d.update(Buffer.from(j.data, 'base64')), d.final()]).toString('utf8')
+      this.error = undefined
+      return JSON.parse(plain)
+    } catch {
+      throw new Error('The vault file could not be opened: the key does not match or the file is damaged.')
+    }
+  }
+
+  private write(map: Record<string, string>) {
+    const key = this.key(true)!
+    const iv = randomBytes(12)
+    const c = createCipheriv('aes-256-gcm', key, iv)
+    const data = Buffer.concat([c.update(JSON.stringify(map), 'utf8'), c.final()])
+    mkdirSync(dirname(this.o.file), { recursive: true })
+    const tmp = this.o.file + '.tmp'
+    writeFileSync(tmp, JSON.stringify({ v: 1, iv: iv.toString('base64'), tag: c.getAuthTag().toString('base64'), data: data.toString('base64') }) + String.fromCharCode(10), { mode: 0o600 })
+    renameSync(tmp, this.o.file)
+  }
+
+  async get(ref: string): Promise<string | undefined> {
+    try {
+      return this.read(false)[ref]
+    } catch (e) {
+      this.error = (e as Error).message
+      return undefined
+    }
+  }
+  /** Writing never replaces a vault that cannot be opened: that would destroy the secrets in it. */
+  async set(ref: string, value: string): Promise<void> {
+    const m = this.read(true)
+    m[ref] = value
+    this.write(m)
+  }
+  async delete(ref: string): Promise<boolean> {
+    const m = this.read(true)
+    if (!(ref in m)) return false
+    delete m[ref]
+    this.write(m)
+    return true
+  }
+  async names(): Promise<string[]> {
+    try {
+      return Object.keys(this.read(false)).sort()
+    } catch (e) {
+      this.error = (e as Error).message
+      return []
+    }
+  }
+}
+
+/** Looks in several vaults in order and answers with the first value found. Writing goes to the first writable one. */
+export class LayeredVault implements Vault {
+  constructor(private layers: Vault[]) {}
+  async get(ref: string): Promise<string | undefined> {
+    for (const l of this.layers) {
+      const v = await l.get(ref)
+      if (v !== undefined && v !== '') return v
+    }
+    return undefined
+  }
+}

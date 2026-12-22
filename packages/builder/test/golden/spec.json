@@ -1,0 +1,260 @@
+{
+  "name": "order-intake-demo",
+  "title": "Order intake",
+  "summary": "An order email arrives, the orders in its attachments are read and checked against the ERP, and created or sent to a person.",
+  "trigger": {
+    "kind": "email",
+    "description": "An order email arrives",
+    "config": {
+      "mailbox": "orders"
+    }
+  },
+  "steps": [
+    {
+      "id": "kind",
+      "label": "What kind of email is it",
+      "kind": "route",
+      "purpose": "Sorts the email into order, inquiry or other.",
+      "use": "routes/classify",
+      "config": {
+        "model": "fake-fast",
+        "classes": [
+          "order",
+          "inquiry",
+          "other"
+        ]
+      },
+      "inputs": {
+        "subject": "$.trigger.subject",
+        "body": "$.trigger.body"
+      }
+    },
+    {
+      "id": "each_file",
+      "label": "For each attachment",
+      "kind": "for-each",
+      "purpose": "Handles every attached order file.",
+      "over": "$.trigger.attachments"
+    },
+    {
+      "id": "text",
+      "label": "Get the text",
+      "kind": "code",
+      "use": "code/attachment-text",
+      "inputs": {
+        "ref": "$.item.ref",
+        "filename": "$.item.filename",
+        "contentType": "$.item.contentType"
+      }
+    },
+    {
+      "id": "read",
+      "label": "Read the order",
+      "kind": "agent",
+      "purpose": "Reads customer, PO number and lines.",
+      "use": "agents/read-order",
+      "config": {
+        "model": "fake-reader",
+        "prompt": "read-order.main",
+        "tries": 3
+      },
+      "inputs": {
+        "text": "$.nodes.text.text",
+        "customer": "$.trigger.fromDomain"
+      },
+      "prompt": "Read this purchase order for customer {{customer}}. Quantities are in pieces. Copy SKUs exactly.\n\n{{text}}\n\nReturn customerName, poNumber, currency and lines (sku, description, qty, unitPrice)."
+    },
+    {
+      "id": "verify",
+      "label": "Check against the ERP",
+      "kind": "code",
+      "use": "code/verify-erp",
+      "config": {
+        "connection": "erp"
+      },
+      "inputs": {
+        "order": "$.nodes.read"
+      },
+      "connection": "erp"
+    },
+    {
+      "id": "safe",
+      "label": "Safe to create?",
+      "kind": "decision",
+      "use": "decisions/checks",
+      "config": {
+        "checks": [
+          "all products found",
+          "customer found",
+          "total under 10000"
+        ]
+      },
+      "inputs": {
+        "verified": "$.nodes.verify"
+      }
+    },
+    {
+      "id": "desk",
+      "label": "Order desk looks at it",
+      "kind": "review",
+      "use": "reviews/person",
+      "config": {
+        "who": "order desk",
+        "question": "Something did not check out. Fix it or reject it."
+      },
+      "inputs": {
+        "data": "$.nodes.verify"
+      }
+    },
+    {
+      "id": "create",
+      "label": "Create the order",
+      "kind": "action",
+      "use": "actions/erp-create-order",
+      "config": {
+        "connection": "erp-api"
+      },
+      "inputs": {
+        "order": {
+          "first": [
+            "$.nodes.desk.data",
+            "$.nodes.verify"
+          ]
+        }
+      },
+      "connection": "erp-api"
+    },
+    {
+      "id": "summary",
+      "label": "Summarise the order",
+      "kind": "code",
+      "purpose": "Writes one line: PO number, number of lines and total.",
+      "use": "code/summarise-order",
+      "inputs": {
+        "order": "$.nodes.verify"
+      },
+      "inputFields": [
+        {
+          "name": "order",
+          "type": "object",
+          "fields": [
+            {
+              "name": "poNumber",
+              "type": "string",
+              "optional": true
+            },
+            {
+              "name": "total",
+              "type": "number"
+            },
+            {
+              "name": "lines",
+              "type": "list"
+            }
+          ]
+        }
+      ],
+      "outputFields": [
+        {
+          "name": "summary",
+          "type": "string",
+          "description": "One line for the log"
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "from": "start",
+      "to": "kind"
+    },
+    {
+      "from": "kind",
+      "port": "order",
+      "to": "each_file"
+    },
+    {
+      "from": "each_file",
+      "to": "text"
+    },
+    {
+      "from": "text",
+      "to": "read"
+    },
+    {
+      "from": "read",
+      "to": "verify"
+    },
+    {
+      "from": "verify",
+      "to": "safe"
+    },
+    {
+      "from": "safe",
+      "port": "yes",
+      "to": "create"
+    },
+    {
+      "from": "safe",
+      "port": "no",
+      "to": "desk"
+    },
+    {
+      "from": "desk",
+      "port": "approved",
+      "to": "create"
+    },
+    {
+      "from": "create",
+      "to": "summary"
+    }
+  ],
+  "shapes": [
+    {
+      "name": "OrderLine",
+      "description": "One line of an order",
+      "fields": [
+        {
+          "name": "sku",
+          "type": "string",
+          "optional": true
+        },
+        {
+          "name": "qty",
+          "type": "number"
+        }
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "name": "erp",
+      "kind": "database",
+      "purpose": "Customers and products, read only",
+      "readOnly": true
+    },
+    {
+      "name": "erp-api",
+      "kind": "http",
+      "purpose": "Creates orders",
+      "readOnly": false
+    }
+  ],
+  "tests": [
+    {
+      "name": "clean order is created",
+      "description": "A normal purchase order within limits",
+      "input": {
+        "subject": "Purchase order PO-1042"
+      },
+      "expect": "The order is created in the ERP without a review."
+    }
+  ],
+  "facts": {
+    "volumes": "About 200 order emails a day.",
+    "failureHandling": "The run stops and the email stays in the mailbox for the next try.",
+    "reviewPoints": "Unknown products and orders above 10000.",
+    "outputs": "An order in the ERP and a summary line.",
+    "notes": []
+  }
+}

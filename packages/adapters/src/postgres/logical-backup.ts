@@ -1,0 +1,77 @@
+import type { DatabaseRoot } from '@ap/ports'
+
+export interface LogicalDump {
+  format: 'jiffy-logical-v1'
+  createdAt: string
+  migrations: number[]
+  tables: Record<string, Record<string, unknown>[]>
+}
+
+/** Rows that only mean something while a person is signed in or a flow is half done. They are not worth carrying to another machine. */
+const SKIP = new Set(['schema_migrations', 'quality_migrations', 'sessions', 'oauth_states'])
+
+const q = (name: string) => `"${name.replace(/"/g, '""')}"`
+
+/** Tables in an order that satisfies foreign keys: a table comes after every table it points at. */
+async function tableOrder(root: DatabaseRoot): Promise<string[]> {
+  const tables = (await root.query(`select table_name from information_schema.tables where table_schema = 'public' and table_type = 'BASE TABLE'`)).map((r) => r.table_name as string).filter((t) => !SKIP.has(t))
+  const fks = await root.query(
+    `select c.conrelid::regclass::text as child, c.confrelid::regclass::text as parent from pg_constraint c
+     where c.contype = 'f' and c.connamespace = 'public'::regnamespace`,
+  )
+  const deps = new Map<string, Set<string>>(tables.map((t) => [t, new Set()]))
+  for (const f of fks) if (deps.has(f.child) && deps.has(f.parent) && f.child !== f.parent) deps.get(f.child)!.add(f.parent)
+  const out: string[] = []
+  const left = new Set(tables)
+  while (left.size) {
+    const ready = [...left].filter((t) => [...deps.get(t)!].every((d) => !left.has(d))).sort()
+    if (!ready.length) throw new Error('circular foreign keys between tables: ' + [...left].join(', '))
+    for (const t of ready) {
+      out.push(t)
+      left.delete(t)
+    }
+  }
+  return out
+}
+
+/**
+ * Reads every table into one JSON document. Meant for small installations, for moving between machines and for
+ * testing a restore without Postgres tools. The file holds password hashes and every client's data: keep it private.
+ * Big or production databases should use `pg_dump` (see deploy/backup.sh).
+ */
+export async function dumpLogical(root: DatabaseRoot): Promise<LogicalDump> {
+  const tables: LogicalDump['tables'] = {}
+  for (const t of await tableOrder(root)) tables[t] = (await root.query(`select coalesce(jsonb_agg(to_jsonb(t)), '[]'::jsonb) as rows from ${q(t)} t`))[0].rows
+  const migrations = (await root.query<{ id: number }>('select id from schema_migrations order by id')).map((r) => r.id)
+  return { format: 'jiffy-logical-v1', createdAt: new Date().toISOString(), migrations, tables }
+}
+
+/** Loads a dump into a database that has been migrated and is empty. Refuses otherwise, so it can never mix two installations. */
+export async function restoreLogical(root: DatabaseRoot, dump: LogicalDump): Promise<{ tables: number; rows: number }> {
+  if (dump.format !== 'jiffy-logical-v1') throw new Error('this is not a Code Hands AI logical backup')
+  const have = new Set((await root.query<{ id: number }>('select id from schema_migrations')).map((r) => r.id))
+  const missing = dump.migrations.filter((id) => !have.has(id))
+  if (missing.length) throw new Error(`the target database lacks migrations ${missing.join(', ')}; run the migrate command first`)
+  const order = await tableOrder(root)
+  for (const t of order) {
+    if (Number((await root.query(`select count(*)::int as n from ${q(t)}`))[0].n) > 0) throw new Error(`table ${t} is not empty; restore only into a fresh database`)
+  }
+  let rows = 0
+  await root.transaction(async (tx) => {
+    for (const t of order) {
+      const data = dump.tables[t] ?? []
+      if (!data.length) continue
+      await tx.query(`insert into ${q(t)} select * from jsonb_populate_recordset(null::${q(t)}, $1::jsonb)`, [JSON.stringify(data)])
+      rows += data.length
+    }
+    // serial columns must continue after the highest restored id
+    const serials = await tx.query(
+      `select table_name, column_name from information_schema.columns where table_schema = 'public' and column_default like 'nextval(%'`,
+    )
+    for (const s of serials) {
+      if (SKIP.has(s.table_name)) continue
+      await tx.query(`select setval(pg_get_serial_sequence($1, $2), greatest((select coalesce(max(${q(s.column_name)}), 0) from ${q(s.table_name)}), 1))`, [q(s.table_name), s.column_name])
+    }
+  })
+  return { tables: order.length, rows }
+}

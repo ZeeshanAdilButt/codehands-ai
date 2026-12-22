@@ -1,0 +1,636 @@
+{
+  "name": "leave-requests",
+  "title": "Leave requests",
+  "summary": "Reads leave request emails sent to hr@company.example and checks the balance in BambooHR. Short paid leave is approved automatically, longer or unpaid leave goes to the manager. Approved leave is recorded in BambooHR and the employee gets a reply.",
+  "trigger": {
+    "kind": "email",
+    "description": "An employee emails a leave request to the hr@company.example mailbox.",
+    "outputFields": [
+      {
+        "name": "messageId",
+        "type": "string"
+      },
+      {
+        "name": "from",
+        "type": "string"
+      },
+      {
+        "name": "fromDomain",
+        "type": "string"
+      },
+      {
+        "name": "to",
+        "type": "string"
+      },
+      {
+        "name": "subject",
+        "type": "string"
+      },
+      {
+        "name": "body",
+        "type": "string"
+      },
+      {
+        "name": "attachments",
+        "type": "list"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "id": "read_request",
+      "label": "Read the leave request",
+      "kind": "agent",
+      "purpose": "Pull the employee name, start date, end date and leave type out of the email.",
+      "use": "agents/extract-fields",
+      "config": {
+        "model": "fake-reader",
+        "docType": "leave request",
+        "fields": [
+          {
+            "name": "employeeName",
+            "type": "string",
+            "required": true
+          },
+          {
+            "name": "startDate",
+            "type": "date",
+            "required": true
+          },
+          {
+            "name": "endDate",
+            "type": "date",
+            "required": true
+          },
+          {
+            "name": "leaveType",
+            "type": "string",
+            "required": true,
+            "allowed": [
+              "annual",
+              "sick",
+              "unpaid"
+            ]
+          }
+        ],
+        "tries": 2
+      },
+      "inputs": {
+        "text": "$.trigger.body"
+      }
+    },
+    {
+      "id": "request_complete",
+      "label": "Is the request complete",
+      "kind": "decision",
+      "purpose": "Check that the name, both dates and the leave type were all found.",
+      "use": "decisions/rules",
+      "config": {
+        "rules": [
+          "data.missingCount == 0"
+        ]
+      },
+      "inputs": {
+        "data": "$.nodes.read_request"
+      },
+      "exits": [
+        "yes",
+        "no"
+      ]
+    },
+    {
+      "id": "ask_details",
+      "label": "Ask the employee for missing details",
+      "kind": "action",
+      "use": "actions/send-email",
+      "config": {
+        "connection": "hr-mail"
+      },
+      "inputs": {
+        "to": "$.trigger.from",
+        "subject": "Your leave request needs a few more details",
+        "text": "We could not read your full leave request. Please reply with your name, start date, end date and leave type (annual, sick or unpaid).",
+        "inReplyTo": "$.trigger.messageId"
+      },
+      "connection": "hr-mail"
+    },
+    {
+      "id": "check_balance",
+      "label": "Check balance and manager in BambooHR",
+      "kind": "code",
+      "purpose": "Find the employee in BambooHR by sender email, falling back to name. Count the working days of the request (no weekends, no public holidays), then read the remaining balance for that leave type and the employee's manager. balanceEnough is true for unpaid leave, which has no balance. It is also true when the employee is not found, so the manager decides. If BambooHR does not answer, retry for up to one hour, then leave through the down exit.",
+      "config": {
+        "retryFor": "1h",
+        "retryEvery": "5m"
+      },
+      "inputs": {
+        "senderEmail": "$.trigger.from",
+        "employeeName": "$.nodes.read_request.fields.employeeName",
+        "startDate": "$.nodes.read_request.fields.startDate",
+        "endDate": "$.nodes.read_request.fields.endDate",
+        "leaveType": "$.nodes.read_request.fields.leaveType"
+      },
+      "inputFields": [
+        {
+          "name": "senderEmail",
+          "type": "string"
+        },
+        {
+          "name": "employeeName",
+          "type": "string"
+        },
+        {
+          "name": "startDate",
+          "type": "date"
+        },
+        {
+          "name": "endDate",
+          "type": "date"
+        },
+        {
+          "name": "leaveType",
+          "type": "string"
+        }
+      ],
+      "outputFields": [
+        {
+          "name": "employeeId",
+          "type": "string"
+        },
+        {
+          "name": "employeeFound",
+          "type": "boolean"
+        },
+        {
+          "name": "employeeName",
+          "type": "string"
+        },
+        {
+          "name": "employeeEmail",
+          "type": "string"
+        },
+        {
+          "name": "managerName",
+          "type": "string"
+        },
+        {
+          "name": "managerEmail",
+          "type": "string"
+        },
+        {
+          "name": "leaveType",
+          "type": "string"
+        },
+        {
+          "name": "startDate",
+          "type": "date"
+        },
+        {
+          "name": "endDate",
+          "type": "date"
+        },
+        {
+          "name": "workingDays",
+          "type": "number"
+        },
+        {
+          "name": "balanceDays",
+          "type": "number"
+        },
+        {
+          "name": "balanceEnough",
+          "type": "boolean"
+        },
+        {
+          "name": "error",
+          "type": "string"
+        }
+      ],
+      "exits": [
+        "ok",
+        "down"
+      ],
+      "connection": "bamboohr"
+    },
+    {
+      "id": "auto_approve_check",
+      "label": "Can it be approved automatically",
+      "kind": "decision",
+      "purpose": "Approve without the manager only when the employee is found, the leave is not unpaid and it is 3 working days or less. The balance was already checked.",
+      "use": "decisions/rules",
+      "config": {
+        "rules": [
+          "data.employeeFound == true",
+          "data.leaveType != 'unpaid'",
+          "data.workingDays <= 3"
+        ]
+      },
+      "inputs": {
+        "data": "$.nodes.check_balance"
+      },
+      "exits": [
+        "yes",
+        "no"
+      ]
+    },
+    {
+      "id": "manager_review",
+      "label": "Manager approves or rejects",
+      "kind": "review",
+      "use": "reviews/person",
+      "config": {
+        "who": "the employee's manager, reached by email at the managerEmail address from BambooHR",
+        "question": "Do you approve this leave request? Reply approve or reject."
+      },
+      "inputs": {
+        "data": "$.nodes.check_balance",
+        "why": "$.nodes.auto_approve_check.failed"
+      },
+      "exits": [
+        "approved",
+        "rejected"
+      ],
+      "connection": "hr-mail"
+    },
+    {
+      "id": "record_leave",
+      "label": "Record approved leave in BambooHR",
+      "kind": "code",
+      "purpose": "Create the time off request in BambooHR for the employee and mark it approved. If BambooHR does not answer, retry for up to one hour, then leave through the down exit.",
+      "config": {
+        "retryFor": "1h",
+        "retryEvery": "5m"
+      },
+      "inputs": {
+        "employeeId": "$.nodes.check_balance.employeeId",
+        "startDate": "$.nodes.check_balance.startDate",
+        "endDate": "$.nodes.check_balance.endDate",
+        "leaveType": "$.nodes.check_balance.leaveType",
+        "approvedBy": {
+          "first": [
+            "$.nodes.manager_review.by",
+            "automatic"
+          ]
+        }
+      },
+      "inputFields": [
+        {
+          "name": "employeeId",
+          "type": "string"
+        },
+        {
+          "name": "startDate",
+          "type": "date"
+        },
+        {
+          "name": "endDate",
+          "type": "date"
+        },
+        {
+          "name": "leaveType",
+          "type": "string"
+        },
+        {
+          "name": "approvedBy",
+          "type": "string"
+        }
+      ],
+      "outputFields": [
+        {
+          "name": "timeOffId",
+          "type": "string"
+        },
+        {
+          "name": "status",
+          "type": "string"
+        },
+        {
+          "name": "error",
+          "type": "string"
+        }
+      ],
+      "exits": [
+        "ok",
+        "down"
+      ],
+      "connection": "bamboohr"
+    },
+    {
+      "id": "reply_approved",
+      "label": "Tell the employee it is approved",
+      "kind": "action",
+      "use": "actions/send-email",
+      "config": {
+        "connection": "hr-mail"
+      },
+      "inputs": {
+        "to": "$.trigger.from",
+        "subject": "Your leave request is approved",
+        "text": "Your leave request has been approved and recorded in BambooHR.",
+        "inReplyTo": "$.trigger.messageId"
+      },
+      "connection": "hr-mail"
+    },
+    {
+      "id": "reply_rejected",
+      "label": "Tell the employee it is rejected",
+      "kind": "action",
+      "use": "actions/send-email",
+      "config": {
+        "connection": "hr-mail"
+      },
+      "inputs": {
+        "to": "$.trigger.from",
+        "subject": "Your leave request was not approved",
+        "text": "Your manager did not approve this leave request. Please talk to your manager for details.",
+        "inReplyTo": "$.trigger.messageId"
+      },
+      "connection": "hr-mail"
+    },
+    {
+      "id": "notify_hr",
+      "label": "Tell HR that BambooHR is down",
+      "kind": "action",
+      "use": "actions/send-email",
+      "config": {
+        "connection": "hr-mail"
+      },
+      "inputs": {
+        "to": "hr@company.example",
+        "subject": "Leave request not processed: BambooHR did not answer for an hour",
+        "text": "A leave request could not be processed because BambooHR did not answer for an hour. Please handle it by hand."
+      },
+      "connection": "hr-mail"
+    },
+    {
+      "id": "balance_check",
+      "label": "Is the balance enough",
+      "kind": "decision",
+      "purpose": "Reject annual or sick leave when the remaining balance does not cover the working days asked for.",
+      "use": "decisions/rules",
+      "config": {
+        "rules": [
+          "data.balanceEnough == true"
+        ]
+      },
+      "inputs": {
+        "data": "$.nodes.check_balance"
+      },
+      "exits": [
+        "yes",
+        "no"
+      ]
+    },
+    {
+      "id": "reply_no_balance",
+      "label": "Tell the employee the balance is not enough",
+      "kind": "action",
+      "use": "actions/send-email",
+      "config": {
+        "connection": "hr-mail"
+      },
+      "inputs": {
+        "to": "$.trigger.from",
+        "subject": "Your leave request was not approved",
+        "text": "You don't have enough leaves",
+        "inReplyTo": "$.trigger.messageId"
+      },
+      "connection": "hr-mail"
+    }
+  ],
+  "edges": [
+    {
+      "from": "start",
+      "to": "read_request"
+    },
+    {
+      "from": "read_request",
+      "to": "request_complete"
+    },
+    {
+      "from": "request_complete",
+      "port": "yes",
+      "to": "check_balance"
+    },
+    {
+      "from": "request_complete",
+      "port": "no",
+      "to": "ask_details"
+    },
+    {
+      "from": "check_balance",
+      "port": "ok",
+      "to": "balance_check"
+    },
+    {
+      "from": "check_balance",
+      "port": "down",
+      "to": "notify_hr"
+    },
+    {
+      "from": "balance_check",
+      "port": "yes",
+      "to": "auto_approve_check"
+    },
+    {
+      "from": "balance_check",
+      "port": "no",
+      "to": "reply_no_balance"
+    },
+    {
+      "from": "auto_approve_check",
+      "port": "yes",
+      "to": "record_leave"
+    },
+    {
+      "from": "auto_approve_check",
+      "port": "no",
+      "to": "manager_review"
+    },
+    {
+      "from": "manager_review",
+      "port": "approved",
+      "to": "record_leave"
+    },
+    {
+      "from": "manager_review",
+      "port": "rejected",
+      "to": "reply_rejected"
+    },
+    {
+      "from": "record_leave",
+      "port": "ok",
+      "to": "reply_approved"
+    },
+    {
+      "from": "record_leave",
+      "port": "down",
+      "to": "notify_hr"
+    }
+  ],
+  "shapes": [
+    {
+      "name": "LeaveRequest",
+      "fields": [
+        {
+          "name": "employeeName",
+          "type": "string"
+        },
+        {
+          "name": "startDate",
+          "type": "date"
+        },
+        {
+          "name": "endDate",
+          "type": "date"
+        },
+        {
+          "name": "leaveType",
+          "type": "string"
+        }
+      ]
+    },
+    {
+      "name": "LeaveCheck",
+      "fields": [
+        {
+          "name": "employeeId",
+          "type": "string"
+        },
+        {
+          "name": "employeeFound",
+          "type": "boolean"
+        },
+        {
+          "name": "managerEmail",
+          "type": "string"
+        },
+        {
+          "name": "leaveType",
+          "type": "string"
+        },
+        {
+          "name": "workingDays",
+          "type": "number"
+        },
+        {
+          "name": "balanceDays",
+          "type": "number"
+        },
+        {
+          "name": "balanceEnough",
+          "type": "boolean"
+        }
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "name": "hr-mail",
+      "kind": "smtp",
+      "purpose": "Read the hr@company.example mailbox and send replies to employees and HR. Can be switched to gmail if the mailbox is on Google.",
+      "readOnly": false
+    },
+    {
+      "name": "bamboohr",
+      "kind": "rest",
+      "purpose": "BambooHR API: find employees, read time off balances and managers, record approved time off.",
+      "readOnly": false
+    }
+  ],
+  "tests": [
+    {
+      "name": "Short annual leave with enough balance is approved automatically",
+      "input": {
+        "messageId": "m1",
+        "from": "sara.ahmed@company.example",
+        "fromDomain": "company.com",
+        "to": "hr@company.example",
+        "subject": "Leave request",
+        "body": "Hi HR, Sara Ahmed here. I would like annual leave from 2027-01-11 to 2027-01-13. Thanks.",
+        "attachments": []
+      },
+      "expect": "Approved without the manager, recorded in BambooHR, and Sara gets an approval reply."
+    },
+    {
+      "name": "Unpaid leave always goes to the manager",
+      "input": {
+        "messageId": "m2",
+        "from": "omar.khan@company.example",
+        "fromDomain": "company.com",
+        "to": "hr@company.example",
+        "subject": "Unpaid leave",
+        "body": "Omar Khan, unpaid leave on 2027-02-01 for one day.",
+        "attachments": []
+      },
+      "expect": "Goes to Omar's manager for approval even though it is one day."
+    },
+    {
+      "name": "Long annual leave goes to the manager",
+      "input": {
+        "messageId": "m3",
+        "from": "lina.park@company.example",
+        "fromDomain": "company.com",
+        "to": "hr@company.example",
+        "subject": "Holiday",
+        "body": "Lina Park, annual leave 2027-03-01 to 2027-03-12.",
+        "attachments": []
+      },
+      "expect": "More than 3 working days, so it goes to Lina's manager. If approved, it is recorded in BambooHR and Lina gets an approval reply."
+    },
+    {
+      "name": "Missing dates get a request for details",
+      "input": {
+        "messageId": "m4",
+        "from": "tom.reyes@company.example",
+        "fromDomain": "company.com",
+        "to": "hr@company.example",
+        "subject": "Leave",
+        "body": "Hi, I need some sick leave next week. Tom",
+        "attachments": []
+      },
+      "expect": "Nothing is recorded. Tom gets a reply asking for his start date and end date."
+    },
+    {
+      "name": "BambooHR down for an hour",
+      "input": {
+        "messageId": "m5",
+        "from": "sara.ahmed@company.example",
+        "fromDomain": "company.com",
+        "to": "hr@company.example",
+        "subject": "Leave request",
+        "body": "Sara Ahmed, sick leave 2027-01-20 to 2027-01-20.",
+        "attachments": []
+      },
+      "expect": "When BambooHR does not answer for an hour, HR gets an email saying the request was not processed."
+    },
+    {
+      "name": "Not enough balance is rejected",
+      "input": {
+        "messageId": "m6",
+        "from": "omar.khan@company.example",
+        "fromDomain": "company.com",
+        "to": "hr@company.example",
+        "subject": "Annual leave",
+        "body": "Omar Khan, annual leave 2027-04-05 to 2027-04-16. I have 2 days left.",
+        "attachments": []
+      },
+      "expect": "The balance does not cover the days asked for, so nothing is recorded and the manager is not asked. Omar gets the reply \"You don't have enough leaves\"."
+    }
+  ],
+  "facts": {
+    "volumes": "About 40 leave requests a week.",
+    "failureHandling": "If BambooHR does not answer, retry every 5 minutes for one hour, then email hr@company.example. If the email is missing the name, a date or the leave type, reply to the employee asking for it.",
+    "reviewPoints": "The employee's manager gets an email and approves or rejects by email. This covers leave over 3 working days, any unpaid leave, and employees who cannot be found in BambooHR.",
+    "outputs": "Approved leave is recorded in BambooHR. The employee gets a reply email for approval, rejection, not enough balance (\"You don't have enough leaves\"), or missing details.",
+    "notes": [
+      "The 3 day limit counts working days: weekends and public holidays are not counted.",
+      "The employee is matched in BambooHR by sender email first, then by name. If no match, the request goes to manager review.",
+      "Sick leave follows the same rules as annual leave.",
+      "The mailbox connection is set as general email (IMAP and SMTP) until the owner says which provider hosts hr@company.example.",
+      "The employee is matched in BambooHR by sender email first, then by name. If there is no match, the request goes to manager review.",
+      "Annual or sick leave without enough balance is rejected before the manager is asked. Unpaid leave has no balance check.",
+      "The owner skipped the real example, so Code Hands AI makes a labelled sample from the trigger fields."
+    ]
+  }
+}

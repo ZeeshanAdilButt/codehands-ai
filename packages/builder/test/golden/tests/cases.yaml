@@ -1,0 +1,7 @@
+workflow: order-intake-demo
+cases:
+  - name: clean order is created
+    description: A normal purchase order within limits
+    input:
+      subject: Purchase order PO-1042
+    expect: The order is created in the ERP without a review.

@@ -1,0 +1,351 @@
+{
+  "name": "invoice-matching",
+  "title": "Supplier invoice matching against purchase orders",
+  "summary": "Suppliers email PDF invoices to ap@company.example. The workflow reads each PDF, matches it to its purchase order and goods receipt in the ERP, and posts it for payment when the total is within 2 percent and nothing is wrong. A missing PO, a higher price or fewer items received than invoiced goes to the accounts payable clerk. An invoice that was already posted is never posted again.",
+  "trigger": {
+    "id": "upload",
+    "kind": "email",
+    "description": "A supplier emails one or more PDF invoices to ap@company.example.",
+    "use": "triggers/email",
+    "config": {
+      "mailbox": "ap@company.example"
+    },
+    "outputFields": [
+      {
+        "name": "messageId",
+        "type": "string"
+      },
+      {
+        "name": "from",
+        "type": "string"
+      },
+      {
+        "name": "fromDomain",
+        "type": "string"
+      },
+      {
+        "name": "to",
+        "type": "string"
+      },
+      {
+        "name": "subject",
+        "type": "string"
+      },
+      {
+        "name": "body",
+        "type": "string"
+      },
+      {
+        "name": "attachments",
+        "type": "list"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "id": "text",
+      "label": "Get the text",
+      "kind": "code",
+      "purpose": "Turns one attached PDF into plain text.",
+      "use": "code/attachment-text",
+      "inputs": {
+        "ref": "$.item.ref",
+        "filename": "$.item.filename",
+        "contentType": "$.item.contentType"
+      }
+    },
+    {
+      "id": "read",
+      "label": "Read the invoice",
+      "kind": "agent",
+      "purpose": "Reads the text of a supplier invoice into vendor, invoice number, PO number, lines and total. Rejects an answer whose lines do not add up to its total.",
+      "use": "agents/read-invoice",
+      "config": {
+        "model": "fake-reader",
+        "prompt": "read-invoice.main",
+        "tries": 3
+      },
+      "inputs": {
+        "text": "$.nodes.text.text"
+      }
+    },
+    {
+      "id": "match",
+      "label": "Match to the purchase order",
+      "kind": "code",
+      "purpose": "Matches the invoice to its purchase order and goods receipt: vendor, quantities, prices, duplicates.",
+      "use": "code/match-purchase-order",
+      "config": {
+        "connection": "purchasing",
+        "priceTolerance": 0.02
+      },
+      "inputs": {
+        "invoice": "$.nodes.read"
+      }
+    },
+    {
+      "id": "fresh",
+      "label": "Not posted before?",
+      "kind": "decision",
+      "purpose": "Rules written in plain form such as \"data.total < 5000\". All pass: exit yes. Any fails: exit no, and the output says which.",
+      "use": "decisions/rules",
+      "config": {
+        "rules": [
+          "data.duplicate == false"
+        ]
+      },
+      "inputs": {
+        "data": "$.nodes.match"
+      }
+    },
+    {
+      "id": "ok",
+      "label": "Everything agrees?",
+      "kind": "decision",
+      "purpose": "Posts only when the PO was found, the vendor matches, no line has a higher price or fewer items received than invoiced, and the total is within 2 percent of the order.",
+      "use": "decisions/rules",
+      "config": {
+        "rules": [
+          "data.poFound == true",
+          "data.matched == true",
+          "data.invoiceTotal <= data.expectedTotal * 1.02"
+        ]
+      },
+      "inputs": {
+        "data": "$.nodes.match"
+      }
+    },
+    {
+      "id": "desk",
+      "label": "Accounts payable clerk checks it",
+      "kind": "review",
+      "purpose": "The clerk gets the invoice and the exact reasons by email, may correct the data, and approves or rejects.",
+      "use": "reviews/person",
+      "config": {
+        "who": "accounts payable clerk, by email",
+        "question": "This invoice does not agree with its purchase order or goods receipt. The reasons are listed. Approve it to post anyway, or reject it."
+      },
+      "inputs": {
+        "data": "$.nodes.match",
+        "why": "$.nodes.match.problems"
+      }
+    },
+    {
+      "id": "post",
+      "label": "Post the bill",
+      "kind": "action",
+      "purpose": "Creates the bill in the accounting system, with the match result attached.",
+      "use": "actions/post-bill",
+      "config": {
+        "connection": "accounting"
+      },
+      "inputs": {
+        "invoice": "$.nodes.read",
+        "match": "$.nodes.match"
+      }
+    },
+    {
+      "id": "invoices",
+      "label": "Each attached invoice",
+      "kind": "for-each",
+      "purpose": "Runs the boxes inside the loop once for each attachment, so an email with several invoices is handled invoice by invoice.",
+      "use": "flow/for-each",
+      "inputs": {
+        "items": "$.trigger.attachments"
+      }
+    },
+    {
+      "id": "dupe_note",
+      "label": "Tell accounts payable about the duplicate",
+      "kind": "action",
+      "purpose": "An invoice that was already posted is never posted again. This box emails accounts payable so they know it was stopped.",
+      "use": "actions/send-email",
+      "config": {
+        "connection": "ap-mail"
+      },
+      "inputs": {
+        "to": "ap@company.example",
+        "subject": "Duplicate supplier invoice stopped",
+        "text": "An invoice arrived that matches one already posted. It was not posted again. Check the run for the invoice number and supplier."
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "invoices",
+      "port": "default",
+      "to": "text"
+    },
+    {
+      "from": "text",
+      "to": "read"
+    },
+    {
+      "from": "read",
+      "to": "match"
+    },
+    {
+      "from": "match",
+      "to": "fresh"
+    },
+    {
+      "from": "fresh",
+      "port": "yes",
+      "to": "ok"
+    },
+    {
+      "from": "fresh",
+      "port": "no",
+      "to": "dupe_note"
+    },
+    {
+      "from": "ok",
+      "port": "yes",
+      "to": "post"
+    },
+    {
+      "from": "ok",
+      "port": "no",
+      "to": "desk"
+    },
+    {
+      "from": "desk",
+      "port": "approved",
+      "to": "post"
+    }
+  ],
+  "shapes": [],
+  "connections": [
+    {
+      "name": "purchasing",
+      "kind": "database",
+      "purpose": "Read purchase orders and goods receipts from the ERP by PO number. The owner picks the actual ERP when connecting it in the console.",
+      "readOnly": true
+    },
+    {
+      "name": "accounting",
+      "kind": "http",
+      "purpose": "Create the bill to pay in the system that pays suppliers. The owner picks the actual system when connecting it in the console.",
+      "readOnly": false
+    },
+    {
+      "name": "ap-mail",
+      "kind": "smtp",
+      "purpose": "Read the ap@company.example mailbox and email the accounts payable clerk. Works with any provider that offers IMAP and SMTP.",
+      "readOnly": false
+    }
+  ],
+  "tests": [
+    {
+      "name": "Matching invoice is posted",
+      "input": {
+        "messageId": "sample-1",
+        "from": "billing@sample-supplier.example",
+        "fromDomain": "sample-supplier.example",
+        "to": "ap@company.example",
+        "subject": "Invoice INV-1001 for PO 4500123",
+        "body": "Please find our invoice attached.",
+        "attachments": [
+          {
+            "filename": "INV-1001.pdf",
+            "contentType": "application/pdf",
+            "ref": "sample/INV-1001.pdf"
+          }
+        ]
+      },
+      "expect": "The invoice matches PO 4500123, all items were received, and the total is within 2 percent. The bill is posted with no person involved."
+    },
+    {
+      "name": "Missing PO goes to the clerk",
+      "input": {
+        "messageId": "sample-2",
+        "from": "billing@sample-supplier.example",
+        "fromDomain": "sample-supplier.example",
+        "to": "ap@company.example",
+        "subject": "Invoice INV-1002",
+        "body": "Invoice attached.",
+        "attachments": [
+          {
+            "filename": "INV-1002.pdf",
+            "contentType": "application/pdf",
+            "ref": "sample/INV-1002.pdf"
+          }
+        ]
+      },
+      "expect": "The PO number on the invoice is not in the ERP. Nothing is posted and the accounts payable clerk sees it with the reason that the PO is missing."
+    },
+    {
+      "name": "Short delivery goes to the clerk",
+      "input": {
+        "messageId": "sample-3",
+        "from": "billing@sample-supplier.example",
+        "fromDomain": "sample-supplier.example",
+        "to": "ap@company.example",
+        "subject": "Invoice INV-1003 for PO 4500124",
+        "body": "Invoice attached.",
+        "attachments": [
+          {
+            "filename": "INV-1003.pdf",
+            "contentType": "application/pdf",
+            "ref": "sample/INV-1003.pdf"
+          }
+        ]
+      },
+      "expect": "The invoice bills 100 units but only 80 were received. Nothing is posted and the clerk sees the line with the received quantity."
+    },
+    {
+      "name": "Already posted invoice is never paid twice",
+      "input": {
+        "messageId": "sample-4",
+        "from": "billing@sample-supplier.example",
+        "fromDomain": "sample-supplier.example",
+        "to": "ap@company.example",
+        "subject": "Reminder: Invoice INV-1001 for PO 4500123",
+        "body": "Resending our invoice.",
+        "attachments": [
+          {
+            "filename": "INV-1001.pdf",
+            "contentType": "application/pdf",
+            "ref": "sample/INV-1001.pdf"
+          }
+        ]
+      },
+      "expect": "INV-1001 was already posted. It is not posted again and accounts payable gets an email saying it was stopped."
+    },
+    {
+      "name": "ERP does not answer",
+      "input": {
+        "messageId": "sample-5",
+        "from": "billing@sample-supplier.example",
+        "fromDomain": "sample-supplier.example",
+        "to": "ap@company.example",
+        "subject": "Invoice INV-1004 for PO 4500125",
+        "body": "Invoice attached.",
+        "attachments": [
+          {
+            "filename": "INV-1004.pdf",
+            "contentType": "application/pdf",
+            "ref": "sample/INV-1004.pdf"
+          }
+        ]
+      },
+      "expect": "The ERP does not answer the purchase order lookup. The workflow tries again, and when it still gets no answer nothing is posted and the accounts payable clerk gets an email about the invoice."
+    }
+  ],
+  "facts": {
+    "volumes": "About 300 invoices a month.",
+    "failureHandling": "If the ERP does not answer, the workflow retries the call, then emails the accounts payable clerk and posts nothing. A PDF that cannot be read after the reader's tries also goes to the clerk.",
+    "reviewPoints": "The accounts payable clerk checks any invoice with a missing PO, a higher price than ordered, or fewer items received than invoiced. The clerk is reached by email. Duplicates are never posted and need no approval.",
+    "outputs": "A bill posted for payment in the accounting system, with the match result attached.",
+    "notes": [
+      "Started from the \"Supplier invoice matching against purchase orders\" blueprint. Problem it solves: Accounts payable compares every invoice with the purchase order by hand, and overpayments, duplicates and invoices for goods that never arrived slip through.",
+      "Three-way match: the owner checks what was received, so the goods receipt is part of the match.",
+      "Every attachment on the email is treated as one invoice. An email with several PDFs gives several invoices.",
+      "Duplicates are stopped outright, not sent for approval, because the owner said an invoice already posted must never be paid twice.",
+      "The limit of 20000 for posting without a person is a placeholder from the blueprint until the owner confirms one.",
+      "Assumption: no amount limit beyond the 2 percent match. The owner did not give one, so a matching invoice of any size is posted.",
+      "Assumption: the ERP, the paying system and the mail provider were not named. The connections are generic and the owner picks the real systems when connecting them in the console.",
+      "The owner skipped the real example. Code Hands AI makes up a clearly labelled sample from the trigger's fields."
+    ]
+  }
+}

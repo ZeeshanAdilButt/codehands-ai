@@ -1,0 +1,316 @@
+import type { ModelCapability, ModelPolicy, PlatformEvent } from '@ap/core'
+
+export * from './documents.ts'
+
+/** SQL access. Always bound to a tenant unless it is the root handle. */
+export interface Database {
+  query<T = Record<string, any>>(sql: string, params?: unknown[]): Promise<T[]>
+  exec(sql: string): Promise<void>
+  transaction<T>(fn: (tx: Database) => Promise<T>): Promise<T>
+}
+
+export interface DatabaseRoot extends Database {
+  /** A handle where Postgres row-level security only lets this tenant's rows through. */
+  forTenant(tenantId: string): Database
+  close(): Promise<void>
+}
+
+export interface HttpRequest {
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
+  url: string
+  headers?: Record<string, string>
+  body?: unknown
+  idempotencyKey?: string
+}
+export interface HttpResponse {
+  status: number
+  headers: Record<string, string>
+  body: unknown
+}
+export interface Http {
+  request(req: HttpRequest): Promise<HttpResponse>
+}
+
+export interface ModelRequest {
+  model: string
+  /** Optional multi-model policy (fallback, route, cascade). When omitted, `model` is used directly. */
+  policy?: ModelPolicy
+  system?: string
+  prompt: string
+  /** JSON schema the answer must follow (structured output). */
+  schema?: unknown
+  /** Capabilities required from the chosen model (checked against catalog metadata when available). */
+  capabilities?: ModelCapability[]
+  temperature?: number
+  /** Optional deterministic sampling seed (used by providers that support it). */
+  seed?: number
+  maxTokens?: number
+  /** Optional per-call timeout in milliseconds. */
+  timeoutMs?: number
+  /** Metadata for the recorder, router, and gateway. */
+  meta?: { promptKey?: string; nodeId?: string; tenantId?: string; customer?: string; attempt?: number; /** Which try of this one call the gateway is on (1 = first), when it retries a busy provider. */ providerTry?: number }
+}
+export interface ModelResponse {
+  text: string
+  json?: unknown
+  model: string
+  provider: string
+  tokensIn: number
+  tokensOut: number
+  costUsd: number
+  /** Routing/gateway metadata populated by ModelGateway. */
+  requestedModel?: string
+  strategy?: ModelPolicy['strategy'] | 'single'
+  triedModels?: string[]
+  fallbackReason?: string
+  latencyMs?: number
+  /** Busy-provider errors the gateway waited out and retried before this answer (one line per failed try). */
+  providerRetries?: string[]
+}
+export interface Model {
+  generate(req: ModelRequest): Promise<ModelResponse>
+}
+export interface ModelProvider {
+  name: string
+  supports(model: string): boolean
+  generate(req: ModelRequest): Promise<ModelResponse>
+}
+
+/** Object storage for files (attachments, originals). */
+export interface Documents {
+  put(key: string, data: Uint8Array | string, meta?: { contentType?: string }): Promise<void>
+  get(key: string): Promise<{ data: Uint8Array; contentType?: string } | undefined>
+  exists(key: string): Promise<boolean>
+  list(prefix: string): Promise<string[]>
+  delete(key: string): Promise<void>
+}
+
+export interface Clock {
+  now(): Date
+}
+
+/** A vault the console may write to (the browser form). Reading is the Vault part; nothing ever hands a stored value back to a browser. */
+export interface WritableVault extends Vault {
+  set(ref: string, value: string): Promise<void>
+  delete(ref: string): Promise<boolean>
+  /** The names stored, never the values. */
+  names(): Promise<string[]>
+}
+
+export interface Vault {
+  get(ref: string): Promise<string | undefined>
+}
+
+export interface QueueMessage<T = unknown> {
+  id: string
+  tenantId: string
+  queue: string
+  payload: T
+  attempts: number
+}
+export interface Queue {
+  enqueue(msg: { tenantId: string; queue: string; payload: unknown; runAt?: Date; dedupeKey?: string }): Promise<{ id: string; deduped: boolean }>
+  /** Take the next ready message, or undefined. Honours per-tenant limits. */
+  claim(queue: string, opts?: { workerId?: string }): Promise<QueueMessage | undefined>
+  complete(id: string): Promise<void>
+  /** Give a claimed message back. `final` is true when its attempts are used up and it will not run again. */
+  fail(id: string, error: string, opts?: { retryInMs?: number }): Promise<{ final: boolean }>
+  /** Says the worker is still busy, so the message is not taken back as stale. */
+  touch(id: string): Promise<void>
+}
+
+export interface EventSink {
+  write(event: Omit<PlatformEvent, 'ts'> & { ts?: string }): Promise<void>
+}
+
+export interface HumanAnswer {
+  decision: string
+  changes?: Record<string, unknown>
+  by?: string
+  comment?: string
+}
+
+export interface ModelCallOptions {
+  /** Returned to the box when the prompt was built from the store. */
+  promptVersions?: string[]
+}
+
+export interface ResolvedPrompt {
+  key: string
+  /** Final text with the values filled in. */
+  text: string
+  /** Text before values are filled in (base, customer layer, memories). Replay re-renders this. */
+  template: string
+  /** Version ids that went into the text: base, customer layer, memories. */
+  versions: string[]
+  memoryIds: string[]
+}
+
+/** What a component sees. Never a driver, a URL or a secret. */
+export interface ComponentContext {
+  runId: string
+  tenantId: string
+  nodeId: string
+  /** 1 for the first try, 2 for the first retry. */
+  attempt: number
+  /** Why earlier tries failed, for the model to read. */
+  feedback: string[]
+  customer?: string
+  /** Same for the same run and box, so outside systems can ignore a repeated write. */
+  idempotencyKey: string
+  /** True during replay and shadow runs: Actions must not write. */
+  dryRun: boolean
+  prompt(key: string, vars?: Record<string, unknown>): Promise<ResolvedPrompt>
+  model: Model
+  tools: { call<T = unknown>(name: string, input: unknown): Promise<T> }
+  connections: { database(name: string): Promise<Database>; http(name: string): Promise<Http> }
+  documents: Documents
+  /** Pause the run until a person answers. */
+  askHuman(payload: { question: string; data?: unknown; options?: string[] }): Promise<HumanAnswer>
+}
+
+/** Who is asking: lets a service narrow what it returns (a customer's memories stay with that customer). */
+export interface ToolScope {
+  tenantId: string
+  workflow: string
+  nodeId: string
+  customer?: string
+}
+
+/** Reads the approved memories that apply to the asking box. Counts no use; only prompts do. */
+export interface MemoryReader {
+  search(query: string, opts?: { limit?: number }): Promise<{ id: string; text: string; scope: string; score: number }[]>
+}
+
+/**
+ * The services a tool may use besides the file store. To give tools a new capability: add its interface here,
+ * implement it in `services`, and add one line to `toolServices` in `apps/control-api/src/platform.ts`.
+ * Tools are recorded and replayed like any outside call, so a capability added this way is replay-exact for free.
+ */
+export interface ToolServices {
+  memory?: MemoryReader
+}
+export type ToolServiceFactories = { [K in keyof ToolServices]: (scope: ToolScope) => NonNullable<ToolServices[K]> }
+
+/** Lets a long tool (a coding agent on a local runner) write progress events into the run's event log while it works. */
+export type ToolEmit = (data: Record<string, unknown>) => Promise<void>
+
+export interface ToolDeps extends ToolServices {
+  documents: Documents
+  scope: ToolScope
+  emit?: ToolEmit
+}
+
+export interface Tool {
+  name: string
+  description?: string
+  /** JSON schema of the input, when the tool has one (MCP tools do). */
+  inputSchema?: unknown
+  call(input: unknown, deps: ToolDeps): Promise<unknown>
+}
+
+/** Resolves a tenant-scoped tool dynamically (e.g. per-tenant MCP servers) without sharing across tenants. */
+export type TenantToolResolver = (tenantId: string, name: string) => Promise<Tool | undefined>
+
+/** The bits of tuning a bundle freezes. */
+export interface TuningSnapshot {
+  /** prompt key -> prompt version id */
+  prompts: Record<string, string>
+  /** box id -> config values that override the workflow file (model, tries, thresholds) */
+  nodeConfig: Record<string, Record<string, unknown>>
+}
+
+export interface PromptStore {
+  resolve(args: {
+    tenantId: string
+    key: string
+    vars?: Record<string, unknown>
+    customer?: string
+    workflow?: string
+    nodeId?: string
+    /** Version id frozen in the run's bundle. */
+    pinnedVersionId?: string
+    /** Replace the base text (replay with a changed prompt). */
+    overrideText?: string
+  }): Promise<ResolvedPrompt>
+}
+
+export interface ConnectionFactory {
+  database(tenantId: string, name: string, env: string): Promise<Database>
+  http(tenantId: string, name: string, env: string): Promise<Http>
+}
+
+export interface BudgetLimits {
+  maxCostUsd?: number
+  maxTokens?: number
+  maxSteps?: number
+  maxSeconds?: number
+}
+export interface BudgetGuard {
+  runLimits(tenantId: string, workflow: string): Promise<BudgetLimits>
+  /** Throws when the tenant is over its daily limit. */
+  checkTenant(tenantId: string): Promise<void>
+  record(tenantId: string, usage: { costUsd: number; tokens: number; runs?: number }): Promise<void>
+}
+
+export interface PolicyRule {
+  id: string
+  /** Component glob such as `actions/*`. */
+  component: string
+  /** Path into the box's input, compared to a number. */
+  when: { path: string; gt?: number; lt?: number; equals?: unknown }
+  /** `block` stops the run; `review` allows it only if a person approved earlier in the run. */
+  then: 'block' | 'review'
+  message?: string
+}
+export interface PolicyEngine {
+  rules(tenantId: string, workflow: string): Promise<PolicyRule[]>
+}
+
+export interface Mailbox {
+  /** New messages since the last call. */
+  fetchNew(): Promise<RawEmail[]>
+}
+export interface RawEmail {
+  messageId: string
+  from: string
+  to?: string
+  subject: string
+  body: string
+  attachments?: { filename: string; contentType: string; data: Uint8Array | string }[]
+}
+export interface Broker {
+  subscribe(queue: string, handler: (msg: { id: string; body: unknown }) => Promise<void>): Promise<() => void>
+  publish(queue: string, body: unknown): Promise<void>
+}
+
+export interface RunCreator {
+  createRun(req: {
+    tenantId: string
+    workflow: string
+    input: unknown
+    triggerKind: string
+    dedupeKey?: string
+    customer?: string
+    label?: string
+    bundleId?: string
+  }): Promise<{ runId: string; deduped: boolean }>
+}
+
+export interface RunProcessor {
+  /** `retryAt`: a box waits to try again; start the run again at that time. */
+  process(tenantId: string, runId: string, resume?: HumanAnswer): Promise<{ status: string; retryAt?: Date }>
+  markFailed(tenantId: string, runId: string, error: string): Promise<void>
+}
+
+export interface Replayer {
+  replay(o: {
+    tenantId: string
+    sourceRunId: string
+    bundleId?: string
+    promptTexts?: Record<string, string>
+    useBundlePrompts?: boolean
+    allowLiveModel?: boolean
+  }): Promise<{ runId: string; status: string }>
+}
+export * from './mail.ts'

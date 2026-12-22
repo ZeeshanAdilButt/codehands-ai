@@ -1,0 +1,426 @@
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { dirname, join, relative } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { findExecutable, runProcess, type AiProvider, type ProviderId } from '@ap/ai-providers'
+import { parse as parseYaml } from 'yaml'
+import type { CatalogEntry } from './catalog.ts'
+import { checkWorkflow, clientSlug, importComponent, readClientIr } from './client.ts'
+import { componentOf, freezeComponents, refreezeCode } from './freeze.ts'
+import { RECORDED_CASES, caseContext, readRecordedCases, withoutPaths } from './box-cases.ts'
+import type { ComponentRegistry, ComponentDef } from '@ap/core'
+import { tmpdir } from 'node:os'
+
+export interface FileChange {
+  path: string
+  kind: 'added' | 'changed'
+  diff: string
+  /** Inside the boxes being built, so it may be accepted. Anything else is shown but never copied back. */
+  allowed: boolean
+}
+
+export interface CheckLine {
+  name: string
+  status: 'pass' | 'fail' | 'not run'
+  detail: string
+}
+
+export type BuildStatus = 'running' | 'review' | 'accepted' | 'rejected' | 'failed'
+
+export interface BuildRecord {
+  id: string
+  client: string
+  boxes: string[]
+  provider: ProviderId
+  status: BuildStatus
+  startedAt: string
+  finishedAt?: string
+  summary?: string
+  error?: string
+  changes: FileChange[]
+  checks: CheckLine[]
+  /** Where the sandboxed working copy lives, until the owner accepts or rejects. */
+  sandbox?: string
+  /** Paths (relative to the client folder) written into the project when the owner accepted. The Commit button offers these. */
+  accepted?: string[]
+}
+
+export interface BuildEnv {
+  repoRoot: string
+  clientsDir: string
+  /** Console data folder (.data/console). Sandboxes and build records live here. */
+  dataDir: string
+  registry: ComponentRegistry
+  catalog: CatalogEntry[]
+  /** Folder with the library's component sources, shown to the model as examples. */
+  librarySrc: string
+  /** The tsconfig the working copy extends. Defaults to the repository's. A project passes its vendored SDK's. */
+  tsconfigBase?: string
+  /** The type checker to run. Defaults to the repository's own tsc, else one on PATH. The packaged app passes the one it ships. */
+  tsc?: { command: string; prefixArgs?: string[]; env?: NodeJS.ProcessEnv }
+}
+
+const AUX = ['reference', 'tsconfig.json', 'BUILD_TASK.md', '.jiffy']
+const isAux = (p: string) => AUX.some((a) => p === a || p.startsWith(a + '/'))
+
+function walk(dir: string, base = dir, out: string[] = []): string[] {
+  if (!existsSync(dir)) return out
+  for (const n of readdirSync(dir)) {
+    if (n === 'node_modules') continue
+    const p = join(dir, n)
+    if (statSync(p).isDirectory()) walk(p, base, out)
+    else out.push(relative(base, p).replace(/\\/g, '/'))
+  }
+  return out
+}
+
+const words = (s: string) => new Set(s.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 2))
+
+/** The library components closest to a box: same kind first, then shared words. */
+export function nearestComponents(catalog: CatalogEntry[], kind: string, text: string, n = 3): CatalogEntry[] {
+  const mine = words(text)
+  return catalog
+    .map((c) => ({ c, score: (c.kind === kind ? 3 : 0) + [...words(c.name + ' ' + c.description)].filter((w) => mine.has(w)).length }))
+    .filter((x) => x.score > 0)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, n)
+    .map((x) => x.c)
+}
+
+export const BUILD_SYSTEM = `You write component code for Code Hands AI, a platform that runs workflows made of boxes. You work inside one small folder. Rules you must follow:
+- Change only files under components/<folder>/<name>/ for the boxes named in BUILD_TASK.md. Write component.ts there. Do not edit contract.ts unless it is plainly wrong, and then say why.
+- A component default-exports defineComponent({...}) imported from '@ap/components'. Use the shapes in contract.ts (config, input, output). Named exits use exit('name', output) from '@ap/core'.
+- A component never imports another component, never opens a database or API itself (it asks ctx for a named connection), and never knows the rest of the workflow.
+- Look at the files in reference/ for the style of the existing library. Do not copy their names.
+- Also write tests in tests/cases.yaml if a case is missing, using plain input and expected output.
+- Do not install packages. Do not use the network. Do not write secrets. Write no em dashes.
+Finish with a short plain summary of what you wrote.`
+
+function taskText(client: string, boxes: { id: string; label: string; use: string; purpose?: string }[], nearest: Record<string, CatalogEntry[]>): string {
+  return [
+    `# Build task for ${client}`,
+    '',
+    'Build these components. Each has a folder under components/ with contract.ts, README.md and tests/cases.yaml already written. Add component.ts.',
+    `A folder may also have ${RECORDED_CASES}: real inputs and outputs saved from runs. The code must give those same outputs. Do not change that file; a change to it is not accepted.`,
+    '',
+    ...boxes.flatMap((b) => [
+      `## ${b.label} (${b.use})`,
+      b.purpose ?? '',
+      `Folder: components/${b.use}/`,
+      `Nearest library components (see reference/): ${nearest[b.id]?.map((c) => c.name).join(', ') || 'none'}`,
+      '',
+    ]),
+    'The workflow that uses them is in workflow.yaml. The data shapes are in schemas/.',
+  ].join('\n')
+}
+
+/** Makes a working copy of the client folder, with the library examples and a tsconfig, and returns its path. */
+export function prepareSandbox(env: BuildEnv, client: string, id: string, boxes: { id: string; label: string; use: string; purpose?: string; kind: string }[]): string {
+  const src = join(env.clientsDir, clientSlug(client))
+  const dir = join(env.dataDir, 'sandboxes', `${clientSlug(client)}-${id}`)
+  rmSync(dir, { recursive: true, force: true })
+  mkdirSync(dir, { recursive: true })
+  cpSync(src, dir, { recursive: true, filter: (s) => !/[\\/](node_modules|\.jiffy)([\\/]|$)/.test(s) })
+  const nearest: Record<string, CatalogEntry[]> = {}
+  const copied = new Set<string>(['define.ts', 'schemas.ts'])
+  for (const b of boxes) {
+    nearest[b.id] = nearestComponents(env.catalog, b.kind, `${b.use} ${b.label} ${b.purpose ?? ''}`)
+    for (const c of nearest[b.id]) copied.add(c.name + '.ts')
+  }
+  for (const f of copied) {
+    const from = join(env.librarySrc, f)
+    if (existsSync(from)) {
+      mkdirSync(dirname(join(dir, 'reference', f)), { recursive: true })
+      cpSync(from, join(dir, 'reference', f))
+    }
+  }
+  writeFileSync(join(dir, 'BUILD_TASK.md'), taskText(client, boxes, nearest))
+  writeFileSync(
+    join(dir, 'tsconfig.json'),
+    JSON.stringify({ extends: (env.tsconfigBase ?? join(env.repoRoot, 'tsconfig.json')).replace(/\\/g, '/'), compilerOptions: { noEmit: true }, include: ['components/**/*.ts', 'schemas/**/*.ts'] }, null, 2),
+  )
+  return dir
+}
+
+// ---- Diff and checks ----------------------------------------------------------------------------------------
+
+async function unifiedDiff(a: string | undefined, b: string, name: string): Promise<string> {
+  if (a === undefined) return b.split('\n').map((l) => '+' + l).join('\n')
+  const tmp = mkdtempSync(join(tmpdir(), 'jiffy-diff-'))
+  try {
+    writeFileSync(join(tmp, 'a'), a)
+    writeFileSync(join(tmp, 'b'), b)
+    const git = findExecutable('git')
+    if (!git) return `(changed: ${name})`
+    const r = await runProcess(git, ['diff', '--no-index', '--no-color', '-U3', 'a', 'b'], { cwd: tmp })
+    return r.stdout.split('\n').slice(4).join('\n')
+  } finally {
+    rmSync(tmp, { recursive: true, force: true })
+  }
+}
+
+export async function diffSandbox(clientDir: string, sandbox: string, allowedPrefixes: string[]): Promise<FileChange[]> {
+  const out: FileChange[] = []
+  for (const p of walk(sandbox)) {
+    if (isAux(p)) continue
+    const mine = join(sandbox, p)
+    const orig = join(clientDir, p)
+    const now = readFileSync(mine, 'utf8')
+    const before = existsSync(orig) ? readFileSync(orig, 'utf8') : undefined
+    if (before === now) continue
+    out.push({ path: p, kind: before === undefined ? 'added' : 'changed', diff: await unifiedDiff(before, now, p), allowed: allowedPrefixes.some((pre) => p.startsWith(pre)) && !p.endsWith(RECORDED_CASES) })
+  }
+  return out.sort((a, b) => a.path.localeCompare(b.path))
+}
+
+function tscCommand(repoRoot: string): string | undefined {
+  for (const n of ['tsc.cmd', 'tsc']) {
+    const f = join(repoRoot, 'node_modules', '.bin', n)
+    if (existsSync(f)) return f
+  }
+  return findExecutable('tsc')
+}
+
+export async function typeCheck(env: Pick<BuildEnv, 'repoRoot' | 'tsc'>, sandbox: string): Promise<CheckLine> {
+  const tsc = env.tsc?.command ?? tscCommand(env.repoRoot)
+  if (!tsc) return { name: 'Type check', status: 'not run', detail: 'The TypeScript compiler was not found. Run pnpm install.' }
+  const r = await runProcess(tsc, [...(env.tsc?.prefixArgs ?? []), '--noEmit', '-p', 'tsconfig.json', '--pretty', 'false'], { cwd: sandbox, timeoutMs: 240_000, ...(env.tsc?.env ? { env: env.tsc.env } : {}) })
+  if (r.code === 0) return { name: 'Type check', status: 'pass', detail: 'No type errors.' }
+  const lines = (r.stdout + r.stderr).split(/\r?\n/).filter((l) => /error TS\d+/.test(l)).map((l) => l.replace(sandbox.replace(/\\/g, '/') + '/', ''))
+  return { name: 'Type check', status: 'fail', detail: (lines.slice(0, 12).join('\n') || (r.stdout + r.stderr).slice(0, 600)).trim() }
+}
+
+type Case = { name?: string; input?: unknown; expect?: unknown }
+
+function subset(want: unknown, got: unknown): boolean {
+  if (want && typeof want === 'object' && !Array.isArray(want)) return !!got && typeof got === 'object' && Object.entries(want).every(([k, v]) => subset(v, (got as any)[k]))
+  if (Array.isArray(want)) return Array.isArray(got) && want.length === got.length && want.every((w, i) => subset(w, got[i]))
+  return want === got
+}
+
+
+/**
+ * Runs a component's own cases: the input must fit the contract, and when the case expects an object, the
+ * output must contain it. Cases written as a sentence cannot be checked by a machine and are listed as such.
+ */
+export async function runComponentCases(componentFile: string, casesFile: string | undefined, label: string): Promise<CheckLine[]> {
+  const lines: CheckLine[] = []
+  let def: ComponentDef
+  try {
+    def = (await importComponent(componentFile)).default as ComponentDef
+    if (!def?.run || !def.input || !def.output || !def.config) throw new Error('no defineComponent default export')
+    lines.push({ name: `${label}: loads`, status: 'pass', detail: `${def.name} (${def.kind})` })
+  } catch (e) {
+    return [{ name: `${label}: loads`, status: 'fail', detail: (e as Error).message }]
+  }
+  const cases: Case[] = casesFile && existsSync(casesFile) ? ((parseYaml(readFileSync(casesFile, 'utf8')) as any)?.cases ?? []) : []
+  for (const c of cases) {
+    const name = c.name?.startsWith(label) ? c.name : `${label}: ${c.name ?? 'case'}`
+    if (c.input === undefined) continue
+    const cfg = def.config.safeParse({})
+    const inp = def.input.safeParse(c.input)
+    if (!inp.success) {
+      // skeleton cases with <type> placeholders are not real inputs yet
+      lines.push({ name, status: /<\w+>/.test(JSON.stringify(c.input)) ? 'not run' : 'fail', detail: /<\w+>/.test(JSON.stringify(c.input)) ? 'The case is still a placeholder.' : `The input does not fit the contract: ${inp.error.issues.map((i) => `${i.path.join('.')} ${i.message}`).join('; ')}` })
+      continue
+    }
+    if (typeof c.expect !== 'object' || c.expect === null) {
+      lines.push({ name, status: 'not run', detail: 'The expectation is written in words, so only the contract was checked.' })
+      continue
+    }
+    if (!cfg.success) {
+      lines.push({ name, status: 'not run', detail: 'The component needs settings that a plain case does not give.' })
+      continue
+    }
+    try {
+      // a plain case gives no model or tool answers: a box that needs one is reported, not faked
+      const r: any = await def.run({ input: inp.data, config: cfg.data, ctx: caseContext() })
+      const got = r && typeof r === 'object' && '$port' in r ? r.output : r
+      lines.push(subset(c.expect, got) ? { name, status: 'pass', detail: 'Output matches.' } : { name, status: 'fail', detail: `Expected ${JSON.stringify(c.expect)} but got ${JSON.stringify(got)}` })
+    } catch (e) {
+      lines.push({ name, status: 'not run', detail: (e as Error).message })
+    }
+  }
+  // real cases saved from runs: the same input and settings must still give the same answer
+  if (casesFile) lines.push(...(await runRecordedCases(def, dirname(dirname(casesFile)), label)))
+  return lines
+}
+
+async function runRecordedCases(def: ComponentDef, componentDir: string, label: string): Promise<CheckLine[]> {
+  const lines: CheckLine[] = []
+  for (const c of readRecordedCases(componentDir)) {
+    const name = `${label}: real case "${c.name}"`
+    if (c.needs?.length) {
+      lines.push({ name, status: 'not run', detail: `In the run this box also used ${c.needs.join(', ')}, which a test case cannot give back.` })
+      continue
+    }
+    const cfg = def.config.safeParse(c.config ?? {})
+    if (!cfg.success) {
+      lines.push({ name, status: 'fail', detail: `The settings from the run no longer fit the component: ${cfg.error.issues.map((i) => `${i.path.join('.')} ${i.message}`).join('; ')}` })
+      continue
+    }
+    const inp = def.input.safeParse(c.input)
+    if (!inp.success) {
+      lines.push({ name, status: 'fail', detail: `The input from the run no longer fits the contract: ${inp.error.issues.map((i) => `${i.path.join('.')} ${i.message}`).join('; ')}` })
+      continue
+    }
+    try {
+      const r: any = await def.run({ input: inp.data, config: cfg.data, ctx: caseContext(c) })
+      const got = r && typeof r === 'object' && '$port' in r ? r.output : r
+      const want = withoutPaths(c.expect, c.ignore)
+      lines.push(subset(want, got) ? { name, status: 'pass', detail: 'Gives the same answer as in the run.' } : { name, status: 'fail', detail: `In the run it gave ${JSON.stringify(want)}, now it gives ${JSON.stringify(got)}` })
+    } catch (e) {
+      const msg = (e as Error).message
+      lines.push(/^needs /.test(msg) ? { name, status: 'not run', detail: msg } : { name, status: 'fail', detail: `It threw: ${msg}` })
+    }
+  }
+  return lines
+}
+
+// ---- The build manager --------------------------------------------------------------------------------------
+
+export class BuildManager {
+  private running = new Map<string, Promise<void>>()
+  constructor(private env: BuildEnv) {
+    mkdirSync(join(env.dataDir, 'builds'), { recursive: true })
+  }
+  private file(id: string) {
+    return join(this.env.dataDir, 'builds', id + '.json')
+  }
+  private save(r: BuildRecord) {
+    writeFileSync(this.file(r.id) + '.tmp', JSON.stringify(r, null, 2) + '\n')
+    renameSync(this.file(r.id) + '.tmp', this.file(r.id))
+  }
+  get(id: string): BuildRecord | undefined {
+    return existsSync(this.file(id)) ? (JSON.parse(readFileSync(this.file(id), 'utf8')) as BuildRecord) : undefined
+  }
+  list(client?: string): BuildRecord[] {
+    const dir = join(this.env.dataDir, 'builds')
+    return readdirSync(dir)
+      .filter((n) => n.endsWith('.json'))
+      .map((n) => JSON.parse(readFileSync(join(dir, n), 'utf8')) as BuildRecord)
+      .filter((r) => !client || r.client === client)
+      .sort((a, b) => b.startedAt.localeCompare(a.startedAt))
+  }
+  /** Resolves when a build has finished. For tests and the scripted walk-through. */
+  async idle() {
+    await Promise.all([...this.running.values()])
+  }
+
+  /** Starts a build for the boxes that need code. Returns at once; poll `get` for progress. */
+  start(client: string, boxIds: string[] | 'all', provider: AiProvider): BuildRecord {
+    const ir = readClientIr(this.env.clientsDir, client)
+    const needs = checkWorkflow(ir, this.env.registry).needsCode
+    const wanted = boxIds === 'all' ? needs : needs.filter((n) => boxIds.includes(n.nodeId))
+    if (!wanted.length) throw new Error(boxIds === 'all' ? 'No box needs code.' : 'None of those boxes needs code (or they were built already).')
+    const id = `b${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
+    const kindOf = (use: string) => ({ triggers: 'trigger', agents: 'agent', routes: 'route', decisions: 'decision', code: 'code', reviews: 'review', actions: 'action', flow: 'for-each' } as Record<string, string>)[use.split('/')[0]] ?? 'code'
+    const boxes = wanted.map((w) => ({ id: w.nodeId, label: w.label ?? w.nodeId, use: w.use, purpose: undefined as string | undefined, kind: kindOf(w.use) }))
+    try {
+      const spec = JSON.parse(readFileSync(join(this.env.clientsDir, clientSlug(client), 'spec.json'), 'utf8'))
+      for (const b of boxes) b.purpose = spec.steps?.find((s: any) => s.id === b.id)?.purpose ?? spec.trigger?.description
+    } catch {
+      /* the spec is optional here */
+    }
+    const rec: BuildRecord = { id, client: clientSlug(client), boxes: boxes.map((b) => b.id), provider: provider.id, status: 'running', startedAt: new Date().toISOString(), changes: [], checks: [] }
+    this.save(rec)
+    const p = this.run(rec, boxes, provider).catch((e) => {
+      rec.status = 'failed'
+      rec.error = (e as Error).message
+      rec.finishedAt = new Date().toISOString()
+      this.save(rec)
+    })
+    this.running.set(id, p.finally(() => this.running.delete(id)))
+    return rec
+  }
+
+  private async run(rec: BuildRecord, boxes: { id: string; label: string; use: string; purpose?: string; kind: string }[], provider: AiProvider) {
+    const clientDir = join(this.env.clientsDir, rec.client)
+    const sandbox = prepareSandbox(this.env, rec.client, rec.id, boxes)
+    rec.sandbox = sandbox
+    this.save(rec)
+    const res = await provider.build({ cwd: sandbox, system: BUILD_SYSTEM, prompt: readFileSync(join(sandbox, 'BUILD_TASK.md'), 'utf8') + '\n\nBuild every component listed above now.' })
+    rec.summary = res.text.trim().slice(0, 2000)
+    const allowed = boxes.map((b) => `components/${b.use}/`)
+    rec.changes = await diffSandbox(clientDir, sandbox, allowed)
+    const checks: CheckLine[] = []
+    const blocked = rec.changes.filter((c) => !c.allowed)
+    if (blocked.length) checks.push({ name: 'Stayed inside the boxes', status: 'fail', detail: `These files are outside the boxes being built and will not be accepted: ${blocked.map((b) => b.path).join(', ')}` })
+    else checks.push({ name: 'Stayed inside the boxes', status: 'pass', detail: 'Only files of the requested boxes changed.' })
+    for (const b of boxes) {
+      const f = join(sandbox, 'components', b.use, 'component.ts')
+      if (!existsSync(f)) checks.push({ name: `${b.label}: component.ts`, status: 'fail', detail: 'The provider did not write component.ts.' })
+    }
+    checks.push(await typeCheck(this.env, sandbox))
+    for (const b of boxes) {
+      const f = join(sandbox, 'components', b.use, 'component.ts')
+      if (existsSync(f)) checks.push(...(await runComponentCases(f, join(sandbox, 'components', b.use, 'tests', 'cases.yaml'), b.label)))
+    }
+    rec.checks = checks
+    rec.status = 'review'
+    rec.finishedAt = new Date().toISOString()
+    this.save(rec)
+  }
+
+  /** Copies the allowed files from the working copy into the client folder. Nothing is committed or pushed. */
+  accept(id: string): BuildRecord {
+    const rec = this.get(id)
+    if (!rec) throw new Error('build not found')
+    if (rec.status !== 'review') throw new Error(`This build is ${rec.status}, so it cannot be accepted.`)
+    if (!rec.sandbox || !existsSync(rec.sandbox)) throw new Error('The working copy is gone. Build again.')
+    const accepted: string[] = []
+    for (const c of rec.changes) {
+      if (!c.allowed) continue
+      accepted.push(c.path)
+      const to = join(this.env.clientsDir, rec.client, c.path)
+      mkdirSync(dirname(to), { recursive: true })
+      cpSync(join(rec.sandbox, c.path), to)
+    }
+    rmSync(rec.sandbox, { recursive: true, force: true })
+    // the accepted code, its contract and its cases are frozen from here on
+    freezeComponents(join(this.env.clientsDir, rec.client), accepted.map(componentOf).filter((u): u is string => !!u), { build: rec.id })
+    rec.status = 'accepted'
+    rec.accepted = accepted
+    rec.sandbox = undefined
+    this.save(rec)
+    return rec
+  }
+
+  /**
+   * The Code tab's Save: writes the component's file in the client folder, then checks it in a throwaway copy (type check,
+   * the component's own test cases) and returns the diff against what was there before. Nothing is committed or pushed.
+   * The new code stays in the folder even when a check fails, so the owner can fix it; `before` lets the screen offer a revert.
+   */
+  async saveCode(client: string, use: string, content: string): Promise<{ file: string; before: string; changed: boolean; diff: string; checks: CheckLine[] }> {
+    if (!/^[a-z]+(-[a-z]+)*\/[a-z0-9]+(-[a-z0-9]+)*$/.test(use)) throw new Error('That is not a component name.')
+    if (!content.trim()) throw new Error('The file would be empty.')
+    if (content.length > 200_000) throw new Error('The file is over 200 KB. Split it into smaller files.')
+    const slug = clientSlug(client)
+    const rel = `components/${use}/component.ts`
+    const file = join(this.env.clientsDir, slug, rel)
+    if (!existsSync(file)) throw new Error('This component has no code in the client folder yet. Use Build it first.')
+    const before = readFileSync(file, 'utf8')
+    const text = content.endsWith(String.fromCharCode(10)) ? content : content + String.fromCharCode(10)
+    writeFileSync(file + '.tmp', text)
+    renameSync(file + '.tmp', file)
+    refreezeCode(join(this.env.clientsDir, slug), use)
+    const diff = before === text ? '' : await unifiedDiff(before, text, rel)
+    const sandbox = prepareSandbox(this.env, slug, `save-${Date.now().toString(36)}`, [])
+    try {
+      const checks: CheckLine[] = [await typeCheck(this.env, sandbox)]
+      checks.push(...(await runComponentCases(join(sandbox, rel), join(sandbox, 'components', use, 'tests', 'cases.yaml'), use)))
+      return { file: `clients/${slug}/${rel}`, before, changed: before !== text, diff, checks }
+    } finally {
+      rmSync(sandbox, { recursive: true, force: true })
+    }
+  }
+
+  reject(id: string): BuildRecord {
+    const rec = this.get(id)
+    if (!rec) throw new Error('build not found')
+    if (rec.sandbox) rmSync(rec.sandbox, { recursive: true, force: true })
+    rec.status = 'rejected'
+    rec.sandbox = undefined
+    this.save(rec)
+    return rec
+  }
+}

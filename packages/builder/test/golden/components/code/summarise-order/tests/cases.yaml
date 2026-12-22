@@ -1,0 +1,6 @@
+box: summary
+cases:
+  - name: "Summarise the order: typical input"
+    input:
+      order: <object>
+    expect: describe the expected result

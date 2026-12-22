@@ -1,0 +1,88 @@
+/** Errors the harness must not retry: the same try would fail again. */
+export class FatalError extends Error {
+  readonly fatal = true
+  constructor(message: string, readonly code: string = 'fatal') {
+    super(message)
+  }
+}
+export class InputError extends FatalError {
+  constructor(message: string) {
+    super(message, 'input_invalid')
+  }
+}
+export class BudgetExceeded extends FatalError {
+  constructor(message: string) {
+    super(message, 'budget_exceeded')
+  }
+}
+export class PolicyBlocked extends FatalError {
+  constructor(message: string) {
+    super(message, 'policy_blocked')
+  }
+}
+export class ReplayMiss extends FatalError {
+  constructor(message: string) {
+    super(message, 'replay_miss')
+  }
+}
+export class LoopExceeded extends FatalError {
+  constructor(message: string) {
+    super(message, 'loop_exceeded')
+  }
+}
+/**
+ * A component throws this to ask the harness for another try. The message goes back to the model as feedback
+ * (`ctx.feedback`), so it should name the exact problem: a field, a row, the numbers that do not add up.
+ * Lives in core so a component can throw it without importing the runtime.
+ */
+export class RetryWithFeedback extends Error {
+  constructor(message: string, readonly problems: string[] = [message]) {
+    super(message)
+  }
+}
+
+/**
+ * The harness throws this when a box with `retry_for` failed its tries and its next round is far off: the run stops
+ * this pass and the queue starts it again at `retryAt`, from its last checkpoint. Not fatal and not the box's answer.
+ */
+export class RetryLater extends Error {
+  readonly retryLater = true
+  constructor(message: string, readonly retryAt: Date, readonly nodeId: string) {
+    super(message)
+  }
+}
+export function isRetryLater(e: unknown): e is RetryLater {
+  return !!e && typeof e === 'object' && (e as any).retryLater === true && (e as any).retryAt instanceof Date
+}
+
+export function isFatal(e: unknown): boolean {
+  return !!e && typeof e === 'object' && (e as any).fatal === true
+}
+
+/**
+ * Errors that mean something to the caller of the control API. Services throw these; the API turns them into
+ * 404, 409 and 400. Nothing matches words in a message.
+ */
+export type PlatformErrorKind = 'not_found' | 'conflict' | 'bad_request'
+export class PlatformError extends Error {
+  /** `details` lists every problem when there are several (the API sends them as `errors`). */
+  constructor(readonly kind: PlatformErrorKind, message: string, readonly details?: string[]) {
+    super(message)
+  }
+}
+export class NotFoundError extends PlatformError {
+  constructor(message: string) {
+    super('not_found', message)
+  }
+}
+/** The request is fine but the current state does not allow it (a score gate, nothing to roll back). */
+export class ConflictError extends PlatformError {
+  constructor(message: string) {
+    super('conflict', message)
+  }
+}
+export class BadRequestError extends PlatformError {
+  constructor(message: string, details?: string[]) {
+    super('bad_request', message, details)
+  }
+}

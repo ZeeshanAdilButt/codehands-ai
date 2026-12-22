@@ -1,0 +1,8 @@
+{
+  "name": "@ap/components",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": { ".": "./src/index.ts" },
+  "dependencies": { "@ap/core": "workspace:*","@ap/ports": "workspace:*" }
+}

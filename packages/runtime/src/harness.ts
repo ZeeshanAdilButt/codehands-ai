@@ -1,0 +1,438 @@
+import { interrupt } from '@langchain/langgraph'
+import { getPath, isPath, isPortResult, modelRequestTarget, portsOf, stableHash, type ComponentDef, type ComponentRegistry, type ModelPolicy, type NodeIR } from '@ap/core'
+import type {
+  BudgetGuard, ComponentContext, ConnectionFactory, Database, Documents, EventSink, Http, HumanAnswer, Model, PolicyEngine,
+  PromptStore, ResolvedPrompt, TenantToolResolver, Tool, ToolServiceFactories, ToolServices, TuningSnapshot,
+} from '@ap/ports'
+import { renderTemplate, newId, HARNESS_SETTINGS, kindInfo, parseDuration } from '@ap/core'
+import { scopedDocuments } from '@ap/ports'
+import { CallBroker, RunTracker, type ReplayPlan } from './calls.ts'
+import { isFirst } from './compile.ts'
+import { InputError, LoopExceeded, PolicyBlocked, RetryWithFeedback, RetryLater, isFatal, FatalError } from './errors.ts'
+
+export interface HarnessDeps {
+  registry: ComponentRegistry
+  sink: EventSink
+  prompts: PromptStore
+  model: Model
+  documents: Documents
+  tools: Map<string, Tool>
+  connections: ConnectionFactory
+  budgets: BudgetGuard
+  policy: PolicyEngine
+  /** Optional per-tenant tool resolver (e.g. tenant-isolated MCP servers). */
+  tenantTools?: TenantToolResolver
+  /** Services a tool may use (see `ToolServices` in ports). */
+  toolServices?: ToolServiceFactories
+}
+
+export interface RunEnv {
+  tenantId: string
+  runId: string
+  workflow: string
+  db: Database
+  customer?: string
+  /** `live` or `staging`: picks the column of the Connections screen. */
+  environment: string
+  tuning: TuningSnapshot
+  tracker: RunTracker
+  broker: CallBroker
+  replay?: ReplayPlan
+  /** Ids of review boxes, to tell whether a person looked at this run. */
+  reviewIds: string[]
+}
+
+export interface BoxResult {
+  output: unknown
+  port: string
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+/** A wait between `retry_for` rounds up to this long happens in place; a longer one ends the pass and the queue starts the run again later. */
+export const RETRY_IN_PLACE_MS = 10_000
+/** `retry_every` when only `retry_for` is given: a tenth of it, at least 5 seconds and at most 5 minutes. */
+export const defaultRetryEvery = (forMs: number) => Math.min(300_000, Math.max(5_000, Math.round(forMs / 10)))
+const words = (ms: number) => (ms % 86_400_000 === 0 ? `${ms / 86_400_000}d` : ms % 3600_000 === 0 ? `${ms / 3600_000}h` : ms % 60_000 === 0 ? `${ms / 60_000}m` : `${Math.round(ms / 1000)}s`)
+
+function withTimeout<T>(p: Promise<T>, seconds: number, label: string): Promise<T> {
+  let t: NodeJS.Timeout
+  const timer = new Promise<never>((_, rej) => {
+    t = setTimeout(() => rej(new Error(`${label} took longer than ${seconds}s`)), seconds * 1000)
+  })
+  return Promise.race([p, timer]).finally(() => clearTimeout(t))
+}
+
+function globMatch(glob: string, name: string): boolean {
+  return new RegExp('^' + glob.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*') + '$').test(name)
+}
+
+/**
+ * The steps wrapped around every box: resolve the component, check input, build the context,
+ * run, check output, retry with feedback, record. Components do none of this themselves.
+ */
+export class Harness {
+  constructor(private deps: HarnessDeps) {}
+
+  /** Where run events are written (the graph writes the for-each events through it). */
+  get sink(): EventSink {
+    return this.deps.sink
+  }
+
+  mapInput(node: NodeIR, comp: ComponentDef, root: Record<string, unknown>): unknown {
+    if (comp.kind === 'trigger') return root.request
+    const out: Record<string, unknown> = {}
+    for (const [field, src] of Object.entries(node.in)) {
+      if (isFirst(src)) out[field] = src.first.map((p) => (isPath(p) ? getPath(root, p) : p)).find((v) => v !== undefined && v !== null)
+      else out[field] = isPath(src) ? getPath(root, src) : src
+    }
+    return out
+  }
+
+  async runBox(env: RunEnv, nodeId: string, node: NodeIR, visit: number, root: Record<string, unknown>, baseConfig: any): Promise<BoxResult> {
+    const d = this.deps
+    const comp = d.registry.get(node.use)
+    if (!comp) throw new FatalError(`component "${node.use}" is not in the library`, 'no_component')
+    const ids = { tenantId: env.tenantId, runId: env.runId }
+    const started = Date.now()
+    const tuning = env.tuning.nodeConfig[nodeId] ?? {}
+    const config = comp.config.parse({ ...baseConfig, ...tuning })
+    // harness settings work on every box; the component does not have to list them. Explicit values (workflow, then tuning) win over a component default.
+    const explicit: Record<string, unknown> = {}
+    for (const k of HARNESS_SETTINGS) {
+      const v = tuning[k] ?? node.config[k] ?? (config as any)[k]
+      if (v !== undefined) explicit[k] = v
+    }
+    const tries = Math.max(1, Number(explicit.tries ?? kindInfo(comp.kind).tries))
+    const timeoutSec = Number(explicit.timeout ?? 120)
+    const onFail = String(explicit.on_fail ?? 'stop')
+    // retry_for: after its tries fail, the box gets more rounds until this much time has passed since it first started.
+    // A replay answers outside calls from the record, so waiting would change nothing there.
+    const retryFor = env.replay ? undefined : parseDuration(explicit.retry_for)
+    const retryEvery = retryFor ? parseDuration(explicit.retry_every) ?? defaultRetryEvery(retryFor) : 0
+    // an earlier pass of this run may have tried this box already and asked to be started again later
+    const [prior] = retryFor ? await env.db.query('select status, attempt, started_at from node_runs where run_id = $1 and node_id = $2 and visit = $3', [env.runId, nodeId, visit]) : []
+    // (`retrying`), or a worker may have died in the middle of one (`running`): either way the attempts and the retry_for
+    // window carry on from there, so a crash never gives the box a fresh window
+    const resumed = prior?.status === 'retrying' || prior?.status === 'running'
+    const firstStarted = resumed && prior.started_at ? new Date(prior.started_at).getTime() : started
+    const before = resumed ? Number(prior.attempt ?? 0) : 0
+    if (prior?.status === 'retrying') {
+      // started again before its time (a worker died after the pass ended and the queue gave the message out again):
+      // do not try early, ask for the same time again (the queue's dedupe key keeps one start for it)
+      const [next] = await env.db.query(`select data->>'at' as at from events where run_id = $1 and node_id = $2 and type = 'node.retry_scheduled' and (data->>'visit')::int = $3 order by seq desc limit 1`, [env.runId, nodeId, visit])
+      const at = next?.at ? new Date(next.at).getTime() : 0
+      if (at > Date.now() + 1000) throw new RetryLater(`box "${nodeId}" will try again at ${new Date(at).toISOString()}`, new Date(at), nodeId)
+    }
+
+    await d.sink.write({ ...ids, type: 'node.started', nodeId, key: `${nodeId}:${visit}:started`, data: { visit, use: node.use } })
+    // a resumed box keeps its attempt count while it runs, so a crash in this pass does not reset it
+    await this.upsertNodeRun(env, nodeId, visit, { status: 'running', started: new Date(started), ...(before ? { attempt: before } : {}) })
+    await env.tracker.add({ steps: 1 }, nodeId)
+
+    const rawInput = this.mapInput(node, comp, root)
+    const parsedIn = comp.input.safeParse(rawInput)
+    if (!parsedIn.success) {
+      const msg = `input is not valid: ${parsedIn.error.issues.map((i) => `${i.path.join('.') || 'input'} ${i.message}`).join('; ')}`
+      await this.fail(env, nodeId, visit, rawInput, msg, started)
+      throw new InputError(`box "${nodeId}": ${msg}`)
+    }
+    const input = parsedIn.data
+
+    if (kindInfo(comp.kind).writes) await this.checkPolicy(env, nodeId, node.use, input)
+
+    const feedback: string[] = []
+    const used: ResolvedPrompt[] = []
+    let lastError: unknown
+    let success: { output: unknown; port: string; attempt: number } | undefined
+    let attempt = before
+    rounds: for (;;) {
+      for (let i = 1; i <= tries; i++) {
+        attempt++
+        try {
+          const ctx = this.buildContext(env, nodeId, visit, attempt, feedback, used, comp, config)
+          const result = await withTimeout(comp.run({ input, config, ctx }), timeoutSec, `box "${nodeId}"`)
+          const exits = portsOf(comp, config)
+          let port = 'default'
+          let rawOut: unknown = result
+          if (isPortResult(result)) {
+            port = result.$port
+            rawOut = result.output
+          } else if (exits?.length && !exits.includes('default')) {
+            throw new FatalError(`box "${nodeId}" (${node.use}) must leave through one of: ${exits.join(', ')}`, 'no_port')
+          }
+          if (exits?.length && !exits.includes(port)) throw new FatalError(`box "${nodeId}" left through unknown exit "${port}"`, 'bad_port')
+          const parsedOut = comp.output.safeParse(rawOut)
+          if (!parsedOut.success) {
+            throw new RetryWithFeedback(`The answer did not match the required shape: ${parsedOut.error.issues.map((i) => `${i.path.join('.') || 'answer'} ${i.message}`).join('; ')}`)
+          }
+          success = { output: parsedOut.data, port, attempt }
+          break rounds
+        } catch (e) {
+          if (isGraphInterruptError(e)) throw e
+          if (isFatal(e)) {
+            await this.fail(env, nodeId, visit, input, String((e as Error).message), started)
+            throw e
+          }
+          lastError = e
+          const msg = String((e as Error).message ?? e)
+          if (i < tries) {
+            feedback.push(msg)
+            await d.sink.write({ ...ids, type: 'node.retried', nodeId, data: { visit, attempt, error: msg } })
+          }
+        }
+      }
+      // the tries of this round failed: wait and go again while retry_for lasts
+      if (!retryFor) break
+      const at = Date.now() + retryEvery
+      if (at - firstStarted > retryFor) break
+      const msg = String((lastError as Error)?.message ?? lastError)
+      feedback.push(msg)
+      await d.sink.write({ ...ids, type: 'node.retry_scheduled', nodeId, data: { visit, attempt, error: msg, at: new Date(at).toISOString(), until: new Date(firstStarted + retryFor).toISOString() } })
+      if (retryEvery <= RETRY_IN_PLACE_MS) {
+        await sleep(retryEvery)
+        continue
+      }
+      // a long wait does not hold a worker: the run stops here and the queue starts it again at `at`, from its checkpoint
+      await this.upsertNodeRun(env, nodeId, visit, { status: 'retrying', input, error: msg, attempt, ms: Date.now() - started })
+      throw new RetryLater(`box "${nodeId}" will try again at ${new Date(at).toISOString()}: ${msg}`, new Date(at), nodeId)
+    }
+    // Bookkeeping happens outside the try above: a database error here is not the box's fault and must not run the box again.
+    if (success) {
+      const ms = Date.now() - started
+      await d.sink.write({
+        ...ids, type: 'node.finished', nodeId, key: `${nodeId}:${visit}:finished`,
+        data: { visit, port: success.port, output: success.output, ms, attempts: success.attempt, prompts: used },
+      })
+      await this.upsertNodeRun(env, nodeId, visit, { status: 'ok', input, output: success.output, port: success.port, ms, attempt: success.attempt, prompts: used, finished: new Date() })
+      return { output: success.output, port: success.port }
+    }
+    const msg = String((lastError as Error)?.message ?? lastError)
+    await this.fail(env, nodeId, visit, input, msg, started)
+    if (onFail === 'skip') {
+      return { output: null, port: 'default' }
+    }
+    const over = retryFor ? ` over ${words(retryFor)} (retry_for)` : ''
+    throw new FatalError(`box "${nodeId}" failed after ${attempt} ${attempt === 1 ? 'try' : 'tries'}${over}: ${msg}`, 'box_failed')
+  }
+
+  private async fail(env: RunEnv, nodeId: string, visit: number, input: unknown, error: string, started: number) {
+    await this.deps.sink.write({ tenantId: env.tenantId, runId: env.runId, type: 'node.failed', nodeId, key: `${nodeId}:${visit}:failed:${stableHash(error)}`, data: { visit, error } })
+    await this.upsertNodeRun(env, nodeId, visit, { status: 'failed', input, error, ms: Date.now() - started, finished: new Date() })
+  }
+
+  private async upsertNodeRun(
+    env: RunEnv, nodeId: string, visit: number,
+    p: { status: string; started?: Date; finished?: Date; input?: unknown; output?: unknown; error?: string; port?: string; ms?: number; attempt?: number; prompts?: ResolvedPrompt[] },
+  ) {
+    const versions = (p.prompts ?? []).flatMap((x) => x.versions)
+    await env.db.query(
+      `insert into node_runs (id, tenant_id, run_id, node_id, visit, attempt, status, input, output, error, port, started_at, finished_at, ms, prompt_versions)
+       values ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9::jsonb,$10,$11,$12,$13,$14,$15::jsonb)
+       on conflict (run_id, node_id, visit) do update set status = excluded.status, attempt = excluded.attempt,
+         input = coalesce(excluded.input, node_runs.input), output = coalesce(excluded.output, node_runs.output),
+         error = excluded.error, port = coalesce(excluded.port, node_runs.port),
+         finished_at = coalesce(excluded.finished_at, node_runs.finished_at), ms = coalesce(excluded.ms, node_runs.ms),
+         prompt_versions = coalesce(excluded.prompt_versions, node_runs.prompt_versions)`,
+      [
+        newId('nr'), env.tenantId, env.runId, nodeId, visit, p.attempt ?? 1, p.status,
+        p.input === undefined ? null : JSON.stringify(p.input), p.output === undefined ? null : JSON.stringify(p.output),
+        p.error ?? null, p.port ?? null, p.started ?? null, p.finished ?? null, p.ms ?? null,
+        versions.length ? JSON.stringify(versions) : null,
+      ],
+    )
+    if (p.status === 'ok' || p.status === 'failed') {
+      // tokens and cost for this box come from its call events
+      const rows = await env.db.query(
+        `select coalesce(sum((data->>'tokensIn')::int),0)::int as tin, coalesce(sum((data->>'tokensOut')::int),0)::int as tout,
+                coalesce(sum((data->>'costUsd')::float),0)::float as cost,
+                max(coalesce(data->'output'->>'model', data->>'name')) filter (where type = 'call.model') as model
+         from events where run_id = $1 and node_id = $2 and type like 'call.%' and (data->>'visit')::int = $3`,
+        [env.runId, nodeId, visit],
+      )
+      const r = rows[0]
+      await env.db.query('update node_runs set tokens_in = $1, tokens_out = $2, cost_usd = $3, model = $4 where run_id = $5 and node_id = $6 and visit = $7', [r.tin, r.tout, r.cost, r.model ?? null, env.runId, nodeId, visit])
+    }
+  }
+
+  private async checkPolicy(env: RunEnv, nodeId: string, use: string, input: unknown) {
+    const rules = await this.deps.policy.rules(env.tenantId, env.workflow)
+    for (const rule of rules) {
+      if (!globMatch(rule.component, use)) continue
+      // the path is into the box's input: `order.total` and `$.order.total` mean the same
+      const raw = getPath(input, rule.when.path.startsWith('$') ? rule.when.path : '$.' + rule.when.path)
+      const v = typeof raw === 'string' && raw.trim() !== '' && Number.isFinite(Number(raw)) ? Number(raw) : raw
+      const hit =
+        (rule.when.gt !== undefined && typeof v === 'number' && v > rule.when.gt) ||
+        (rule.when.lt !== undefined && typeof v === 'number' && v < rule.when.lt) ||
+        (rule.when.equals !== undefined && v === rule.when.equals)
+      if (!hit) continue
+      if (rule.then === 'review' && (await this.reviewed(env))) continue
+      const message = rule.message ?? `policy ${rule.id}: ${use} blocked`
+      await this.deps.sink.write({ tenantId: env.tenantId, runId: env.runId, type: 'policy.blocked', nodeId, data: { rule: rule.id, message } })
+      throw new PolicyBlocked(message)
+    }
+  }
+
+  private async reviewed(env: RunEnv): Promise<boolean> {
+    const rows = await env.db.query(`select 1 as x from reviews where run_id = $1 and status = 'answered' and (answer->>'decision') = 'approved' limit 1`, [env.runId])
+    return rows.length > 0
+  }
+
+  private buildContext(env: RunEnv, nodeId: string, visit: number, attempt: number, feedback: string[], used: ResolvedPrompt[], comp: ComponentDef, config: unknown): ComponentContext {
+    const d = this.deps
+    const ids = { tenantId: env.tenantId, runId: env.runId }
+    const broker = env.broker
+    const isAction = kindInfo(comp.kind).writes
+    const replay = env.replay
+    const docs = scopedDocuments(d.documents, env.tenantId)
+    const scope = { tenantId: env.tenantId, workflow: env.workflow, nodeId, customer: env.customer }
+    const services: ToolServices = {}
+    for (const [k, make] of Object.entries(d.toolServices ?? {})) (services as any)[k] = (make as (s: typeof scope) => unknown)(scope)
+    const toolDeps = { documents: docs, scope, ...services }
+
+    const model: Model = {
+      generate: async (req) => {
+        await d.budgets.checkTenant(env.tenantId)
+        const cfgModel = (config as Record<string, unknown> | undefined)?.model
+        const own = cfgModel && typeof cfgModel === 'object' ? (cfgModel as ModelPolicy) : undefined
+        const policy = req.policy ?? (own && req.model === modelRequestTarget(own).model ? own : undefined)
+        const withMeta = {
+          ...req,
+          ...(policy ? { policy } : {}),
+          meta: { ...req.meta, nodeId, tenantId: env.tenantId, customer: env.customer, attempt },
+        }
+        const callName = policy ? `${policy.strategy}:${req.model}` : req.model
+        const brokerInput = {
+          model: req.model,
+          ...(policy ? { policy } : {}),
+          system: req.system,
+          prompt: req.prompt,
+          schema: req.schema,
+          temperature: req.temperature,
+          ...(policy?.strategy === 'cascade' ? { attempt } : {}),
+        }
+        return broker.call(nodeId, 'model', callName, brokerInput, async () => {
+          const r = await d.model.generate(withMeta)
+          await d.budgets.record(env.tenantId, { costUsd: r.costUsd, tokens: r.tokensIn + r.tokensOut })
+          return { output: r, costUsd: r.costUsd, tokensIn: r.tokensIn, tokensOut: r.tokensOut }
+        }, { attempt, visit })
+      },
+    }
+
+    const recordedDb = (name: string, inner: Database): Database => {
+      // in replay an Action never writes: it gets a stand-in answer, like an HTTP write does
+      const noop = isAction && replay ? () => [] as any[] : undefined
+      const rec = (op: 'query' | 'exec', sql: string, params?: unknown[]) =>
+        broker.call<any[]>(nodeId, 'connection', `${name}.${op}`, { sql, params }, async () => ({ output: op === 'query' ? await inner.query(sql, params) : (await inner.exec(sql), []) }), { attempt, visit, noop })
+      return {
+        query: (sql, params) => rec('query', sql, params),
+        exec: async (sql) => { await rec('exec', sql) },
+        transaction: () => { throw new Error('transactions are not available on a connection handed to a box') },
+      }
+    }
+    const recordedHttp = (name: string, inner: Http): Http => ({
+      request: (req) =>
+        broker.call(nodeId, 'http', `${name}.${req.method}`, { url: req.url, body: req.body, idempotencyKey: req.idempotencyKey }, async () => ({ output: await inner.request(req) }), {
+          attempt,
+          visit,
+          // in replay an Action never writes: it gets a stand-in answer
+          noop: isAction && replay ? () => ({ status: 202, headers: {}, body: { dryRun: true } }) : undefined,
+        }),
+    })
+
+    // scoped credentials: a box may only use the connections its component declares
+    const allow = (name: string) => {
+      const ok = (comp.connections ?? []).map((c) => (c.startsWith('config.') ? String((config as any)?.[c.slice(7)] ?? '') : c))
+      if (!ok.includes('*') && !ok.includes(name)) throw new FatalError(`box "${nodeId}" (${comp.name}) is not allowed to use connection "${name}"`, 'connection_not_allowed')
+    }
+
+    return {
+      runId: env.runId, tenantId: env.tenantId, nodeId, attempt, feedback: [...feedback], customer: env.customer,
+      idempotencyKey: stableHash({ run: env.runId, node: nodeId, visit }),
+      dryRun: !!replay,
+      model,
+      documents: docs,
+      prompt: async (key, vars = {}) => {
+        let rp: ResolvedPrompt
+        const rec = replay && !replay.useBundlePrompts && !replay.promptTexts?.[key] ? replay.source.prompts.get(`${nodeId}|${key}`) : undefined
+        if (rec) rp = { ...rec, text: renderTemplate(rec.template, vars) }
+        else {
+          rp = await d.prompts.resolve({
+            tenantId: env.tenantId, key, vars, customer: env.customer, workflow: env.workflow, nodeId,
+            pinnedVersionId: env.tuning.prompts[key], overrideText: replay?.promptTexts?.[key],
+          })
+        }
+        if (!used.some((u) => u.key === key)) used.push(rp)
+        if (rp.memoryIds.length && !replay) await d.sink.write({ ...ids, type: 'memory.used', nodeId, data: { key, memoryIds: rp.memoryIds } })
+        return rp
+      },
+      tools: {
+        call: async <T>(name: string, input: unknown) => {
+          const okTools = comp.tools ?? []
+          if (!okTools.includes('*') && !okTools.includes(name)) throw new FatalError(`box "${nodeId}" (${comp.name}) is not allowed to use tool "${name}"`, 'tool_not_allowed')
+          const tool = d.tools.get(name) ?? (await d.tenantTools?.(env.tenantId, name))
+          if (!tool) throw new FatalError(`tool "${name}" does not exist`, 'no_tool')
+          // a long tool (a coding agent on a local runner) can write progress events into the run log while it works
+          const emit = async (data: Record<string, unknown>) => d.sink.write({ ...ids, type: 'runner.event', nodeId, data: { tool: name, ...data } })
+          return broker.call<T>(nodeId, 'tool', name, input, async () => ({ output: (await tool.call(input, { ...toolDeps, emit })) as T }), { attempt, visit })
+        },
+      },
+      connections: {
+        database: async (name) => {
+          allow(name)
+          if (replay) return recordedDb(name, { query: async () => { throw new Error('replay never reads a database') }, exec: async () => {}, transaction: async () => { throw new Error('n/a') } } as Database)
+          return recordedDb(name, await d.connections.database(env.tenantId, name, env.environment))
+        },
+        http: async (name) => {
+          allow(name)
+          if (replay) return recordedHttp(name, { request: async () => { throw new Error('replay never calls out') } })
+          return recordedHttp(name, await d.connections.http(env.tenantId, name, env.environment))
+        },
+      },
+      askHuman: (payload) => this.askHuman(env, nodeId, visit, payload),
+    }
+  }
+
+  /** Pause the run. On the first pass this asks and pauses; after resume it returns the answer. */
+  private async askHuman(env: RunEnv, nodeId: string, visit: number, payload: { question: string; data?: unknown; options?: string[] }): Promise<HumanAnswer> {
+    const ids = { tenantId: env.tenantId, runId: env.runId }
+    if (env.replay) {
+      const rec = env.replay.source.reviews.get(`${nodeId}|${visit}`)
+      if (!rec) throw new FatalError(`replay: box "${nodeId}" asked a person, but the recording has no answer for it`, 'replay_miss')
+      await this.deps.sink.write({ ...ids, type: 'review.answered', nodeId, key: `review:${nodeId}:${visit}:answered`, data: { visit, answer: rec, replayed: true } })
+      return rec
+    }
+    const reviewId = `rev_${env.runId}_${nodeId}_${visit}`
+    const exists = await env.db.query('select status from reviews where id = $1', [reviewId])
+    if (!exists.length) {
+      await env.db.query(
+        `insert into reviews (id, tenant_id, run_id, node_id, workflow, status, question, data, options) values ($1,$2,$3,$4,$5,'asked',$6,$7::jsonb,$8::jsonb)`,
+        [reviewId, env.tenantId, env.runId, nodeId, env.workflow, payload.question, JSON.stringify(payload.data ?? null), JSON.stringify(payload.options ?? null)],
+      )
+      await this.deps.sink.write({ ...ids, type: 'review.asked', nodeId, key: `review:${nodeId}:${visit}:asked`, data: { reviewId, visit, question: payload.question, data: payload.data, options: payload.options } })
+    }
+    const answer = interrupt({ reviewId, nodeId, question: payload.question }) as HumanAnswer
+    // only reached after resume
+    await env.db.query(`update reviews set status = 'answered', answer = $2::jsonb, answered_by = $3, answered_at = coalesce(answered_at, now()) where id = $1`, [reviewId, JSON.stringify(answer), answer.by ?? null])
+    await this.deps.sink.write({ ...ids, type: 'review.answered', nodeId, key: `review:${nodeId}:${visit}:answered`, data: { reviewId, visit, answer } })
+    if (answer.changes && Object.keys(answer.changes).length) {
+      await env.db.query(`insert into feedback (id, tenant_id, review_id, run_id, node_id, before, after) values ($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb) on conflict (id) do nothing`, [
+        `fb_${reviewId}`, env.tenantId, reviewId, env.runId, nodeId, JSON.stringify(payload.data ?? null), JSON.stringify(answer.changes),
+      ])
+      await this.deps.sink.write({ ...ids, type: 'review.changed', nodeId, key: `review:${nodeId}:${visit}:changed`, data: { reviewId, changes: answer.changes } })
+    }
+    return answer
+  }
+
+  checkVisits(nodeId: string, node: NodeIR, visit: number, inLoop: boolean) {
+    const max = node.max_visits ?? (inLoop ? Infinity : 10)
+    if (visit > max) throw new LoopExceeded(`box "${nodeId}" ran ${visit} times, over its limit of ${max}`)
+  }
+}
+
+export function isGraphInterruptError(e: unknown): boolean {
+  return !!e && typeof e === 'object' && ((e as any).name === 'GraphInterrupt' || (e as any).name === 'NodeInterrupt')
+}
+
+export { sleep }

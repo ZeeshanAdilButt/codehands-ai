@@ -1,0 +1,95 @@
+import { newId } from '@ap/core'
+import type { Database, Queue, QueueMessage } from '@ap/ports'
+
+/**
+ * Run queue inside Postgres. Claiming uses FOR UPDATE SKIP LOCKED, so several workers never take the same
+ * message. Needs the ROOT database handle because it looks across tenants (see docs/spikes.md for why this
+ * is not pg-boss yet). Per-tenant concurrency stops one client from taking every worker. Messages that name the same `runId` never run at
+ * the same time (a resume waits for the start of its run to finish), so two workers never drive one run.
+ */
+export class PgQueue implements Queue {
+  constructor(
+    private db: Database,
+    private o: {
+      maxPerTenant?: number
+      maxAttempts?: number
+      staleAfterMs?: number
+      /** Called for a message that was given up because its worker kept dying (the run must be marked failed). */
+      onGiveUp?: (msg: QueueMessage) => Promise<void>
+    } = {},
+  ) {}
+
+  async enqueue(msg: { tenantId: string; queue: string; payload: unknown; runAt?: Date; dedupeKey?: string }) {
+    const id = newId('msg')
+    const rows = await this.db.query(
+      `insert into queue_messages (id, tenant_id, queue, payload, run_at, dedupe_key, max_attempts) values ($1,$2,$3,$4::jsonb,$5,$6,$7)
+       on conflict (tenant_id, queue, dedupe_key) where dedupe_key is not null do nothing returning id`,
+      [id, msg.tenantId, msg.queue, JSON.stringify(msg.payload), (msg.runAt ?? new Date()).toISOString(), msg.dedupeKey ?? null, this.o.maxAttempts ?? 3],
+    )
+    if (rows.length) return { id, deduped: false }
+    const ex = await this.db.query('select id from queue_messages where tenant_id = $1 and queue = $2 and dedupe_key = $3', [msg.tenantId, msg.queue, msg.dedupeKey])
+    return { id: ex[0].id as string, deduped: true }
+  }
+
+  async claim(queue: string, opts: { workerId?: string } = {}): Promise<QueueMessage | undefined> {
+    await this.reclaimStale(queue)
+    const rows = await this.db.query(
+      `update queue_messages set status = 'active', locked_by = $2, locked_at = now(), attempts = attempts + 1
+       where id = (
+         select q.id from queue_messages q
+         where q.queue = $1 and q.status = 'ready' and q.run_at <= now()
+           and (select count(*) from queue_messages a where a.tenant_id = q.tenant_id and a.queue = q.queue and a.status = 'active') < $3
+           and not exists (select 1 from queue_messages r where r.tenant_id = q.tenant_id and r.queue = q.queue and r.status = 'active'
+                           and r.payload->>'runId' is not null and r.payload->>'runId' = q.payload->>'runId')
+         order by q.run_at, q.created_at limit 1 for update skip locked)
+       returning id, tenant_id, queue, payload, attempts`,
+      [queue, opts.workerId ?? 'worker', this.o.maxPerTenant ?? 4],
+    )
+    const r = rows[0]
+    return r ? { id: r.id, tenantId: r.tenant_id, queue: r.queue, payload: r.payload, attempts: r.attempts } : undefined
+  }
+
+  async complete(id: string) {
+    await this.db.query(`update queue_messages set status = 'done', locked_by = null where id = $1`, [id])
+  }
+
+  async fail(id: string, error: string, opts: { retryInMs?: number } = {}) {
+    const rows = await this.db.query(
+      `update queue_messages set error = $2, locked_by = null,
+         status = case when attempts >= max_attempts then 'failed' else 'ready' end,
+         run_at = now() + ($3 || ' milliseconds')::interval where id = $1 returning status`,
+      [id, error, String(opts.retryInMs ?? 0)],
+    )
+    return { final: rows[0]?.status === 'failed' }
+  }
+
+  async touch(id: string) {
+    await this.db.query(`update queue_messages set locked_at = now() where id = $1 and status = 'active'`, [id])
+  }
+
+  /**
+   * A worker that died leaves its message `active`; after a while another worker may take it. A message
+   * whose attempts are used up is given up instead (a message that keeps killing its worker must stop).
+   * Workers that are alive keep calling `touch`, so a long run is never taken.
+   */
+  async reclaimStale(queue: string) {
+    const stale = String(this.o.staleAfterMs ?? 5 * 60_000)
+    const dead = await this.db.query(
+      `update queue_messages set status = 'failed', locked_by = null, error = 'the worker was lost and the attempts are used up'
+       where queue = $1 and status = 'active' and locked_at < now() - ($2 || ' milliseconds')::interval and attempts >= max_attempts
+       returning id, tenant_id, queue, payload, attempts`,
+      [queue, stale],
+    )
+    await this.db.query(
+      `update queue_messages set status = 'ready', locked_by = null
+       where queue = $1 and status = 'active' and locked_at < now() - ($2 || ' milliseconds')::interval`,
+      [queue, stale],
+    )
+    for (const r of dead) await this.o.onGiveUp?.({ id: r.id, tenantId: r.tenant_id, queue: r.queue, payload: r.payload, attempts: r.attempts })
+  }
+
+  async stats(queue: string): Promise<Record<string, number>> {
+    const rows = await this.db.query('select status, count(*)::int as n from queue_messages where queue = $1 group by status', [queue])
+    return Object.fromEntries(rows.map((r) => [r.status, r.n]))
+  }
+}
