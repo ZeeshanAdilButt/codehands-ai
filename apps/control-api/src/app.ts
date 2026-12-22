@@ -1,0 +1,505 @@
+import { Hono, type Context } from 'hono'
+import { streamSSE } from 'hono/streaming'
+import { z, ZodError } from 'zod'
+import { PlatformError, type ComponentDef, modelCapabilitySchema, parseWorkflow, parseWorkflowYaml, portsOf } from '@ap/core'
+import { CompileError, analyzeWorkflow, toJson } from '@ap/runtime'
+import { cors } from 'hono/cors'
+import { AuthError, BUNDLE_LABELS, can } from '@ap/services'
+import { QualityError } from '@ap/quality'
+import { allMigrations } from '@ap/adapters'
+import type { Platform } from './platform.ts'
+import type { BlueprintRegistry } from '@ap/blueprints'
+import { prepareBuildJobs } from './builder.ts'
+import { CONNECTOR_LIBRARY, DOCUMENT_INPUTS, kindOf } from './connector-library.ts'
+import { mountQuality } from './quality-routes.ts'
+import { HttpError, type Env } from './context.ts'
+import { installAuth } from './auth.ts'
+import { registerAccountRoutes } from './account-routes.ts'
+import { registerClientRoutes } from './client-routes.ts'
+import { mountHumanRoutes, type HumanRoutes } from './human-routes.ts'
+
+export { HttpError } from './context.ts'
+
+const Label = z.enum(BUNDLE_LABELS)
+const STATUS = { not_found: 404, conflict: 409, bad_request: 400 } as const
+const Query = {
+  limit: z.coerce.number().int().min(1).max(500).default(50),
+  after: z.coerce.number().int().min(0).default(0),
+}
+
+/**
+ * The control API: everything the prototype's screens need. Plain JSON over HTTP.
+ *
+ * Who may call what lives in `permissions.ts` (one gate per route) and `auth.ts` (the guard that runs first).
+ * People sign in with a session (cookie or `Authorization: Bearer jfs_...`); machines may use the shared key
+ * `AP_API_KEY` with `x-tenant-id` and an optional `x-role`. See docs/accounts.md and docs/api.md.
+ */
+/** The exits of a component for the palette. A function of the config is tried with an empty config; if it cannot answer, the UI must ask per box. */
+function staticPorts(d: ComponentDef): string[] | null {
+  if (typeof d.ports !== 'function') return d.ports ?? ['default']
+  try {
+    return portsOf(d, d.config.safeParse({}).data ?? {}) ?? null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Where the API listens. The roles come from headers, so without a key it only listens on this machine;
+ * listening on other addresses needs `AP_API_KEY`.
+ */
+export function resolveBindHost(host: string | undefined, apiKey: string | undefined): string {
+  const h = host ?? '127.0.0.1'
+  const local = h === '127.0.0.1' || h === 'localhost' || h === '::1'
+  if (!local && !apiKey) throw new Error(`refusing to listen on ${h} without AP_API_KEY: anyone who can reach the port could claim any role`)
+  return h
+}
+
+/** One read-only call per connection kind for the Test button. `null`: nothing safe to call. */
+const PROBES: Record<string, string | null> = { gmail: '/users/me/profile', hubspot: '/crm/v3/objects/contacts?limit=1', 'business-central': '/companies', smtp: null, odoo: null, slack: '/auth.test' }
+
+export interface AppOptions {
+  /** Shared machine key. Defaults to AP_API_KEY. */
+  apiKey?: string
+  /** Browser origins allowed to send the session cookie (the console in development). Defaults to AP_CORS_ORIGINS, comma separated. */
+  corsOrigins?: string[]
+  /** When set, first-run setup needs this value. Defaults to AP_SETUP_TOKEN. */
+  setupToken?: string
+  cookieSecure?: boolean
+  /** Reviews answered in Slack, by email link and in WhatsApp: public paths, each checked by its own signature. */
+  humans?: HumanRoutes
+  /** Adds routes to the app (the console's /api). Their gates go in with `registerRoutes` before the app is created. */
+  mount?: (app: Hono<Env>) => void
+  /** The blueprint library (ready-made workflows); the builder's interview starts from the closest one. */
+  blueprints?: BlueprintRegistry
+}
+
+export function createApp(p: Platform, o: AppOptions = {}) {
+  const app = new Hono<Env>()
+  const s = p.services
+  const apiKey = o.apiKey ?? process.env.AP_API_KEY
+  const origins = o.corsOrigins ?? (process.env.AP_CORS_ORIGINS ?? '').split(',').map((x) => x.trim()).filter(Boolean)
+
+  app.onError((e, c) => {
+    if (e instanceof HttpError) return c.json({ error: e.message }, e.status)
+    if (e instanceof AuthError) return c.json({ error: e.message, code: e.code }, e.status)
+    if (e instanceof QualityError) return c.json({ error: e.message }, e.status)
+    if (e instanceof QualityError) return c.json({ error: e.message }, e.status)
+    if (e instanceof ZodError) return c.json({ error: 'bad request', issues: e.issues.map((i) => `${i.path.join('.') || 'body'}: ${i.message}`) }, 400)
+    if (e instanceof CompileError) return c.json({ error: 'workflow does not compile', errors: e.errors, warnings: e.warnings }, 400)
+    if (e instanceof PlatformError) return c.json({ error: e.message, ...(e.details ? { errors: e.details } : {}) }, STATUS[e.kind])
+    const msg = String((e as Error).message ?? e)
+    return c.json({ error: msg }, 500)
+  })
+
+  // CORS first, so a preflight never reaches the guard
+  if (origins.length) app.use('/v1/*', cors({ origin: origins, credentials: true, allowHeaders: ['content-type', 'authorization', 'x-tenant-id', 'x-role', 'x-actor', 'idempotency-key'], allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] }))
+
+  /** Liveness: the process answers. */
+  app.get('/healthz', (c) => c.json({ ok: true }))
+  // reviews answered in Slack, email links and WhatsApp (public paths, each checked by its own signature)
+  if (o.humans) mountHumanRoutes(app, p.root, o.humans)
+  /** Readiness: the database answers and every migration is applied. Load balancers and `docker compose` use this. */
+  app.get('/readyz', async (c) => {
+    try {
+      await p.root.query('select 1')
+      const applied = new Set((await p.root.query<{ id: number }>('select id from schema_migrations')).map((r) => r.id))
+      const missing = allMigrations().map((m) => m.id).filter((id) => !applied.has(id))
+      if (missing.length) return c.json({ ok: false, database: 'up', missingMigrations: missing }, 503)
+      return c.json({ ok: true, database: 'up', migrations: applied.size })
+    } catch {
+      return c.json({ ok: false, database: 'down' }, 503)
+    }
+  })
+
+  installAuth(app, p.accounts, { apiKey, trustedOrigins: origins })
+  registerAccountRoutes(app, { accounts: p.accounts, oauth: p.oauth, consoleUrl: p.consoleUrl, setupToken: o.setupToken ?? process.env.AP_SETUP_TOKEN, cookieSecure: o.cookieSecure })
+  registerClientRoutes(app, p)
+
+  const t = (c: Context<Env>) => c.get('tenant')
+  const json = async <T>(c: Context<Env>, schema: z.ZodType<T>): Promise<T> => schema.parse(await c.req.json().catch(() => ({})))
+
+  // ---- Components and workflows (Workflows and Builder screens) ----
+  app.get('/v1/components', (c) =>
+    c.json(
+      p.registry.list().map((d) => ({
+        name: d.name, kind: d.kind, description: d.description ?? '',
+        ports: staticPorts(d),
+        portsFromConfig: typeof d.ports === 'function', prompts: d.prompts ?? [], tools: d.tools ?? [], connections: d.connections ?? [],
+        config: toJson(d.config, 'input'), input: toJson(d.input, 'input'), output: toJson(d.output, 'output'),
+      })),
+    ),
+  )
+
+  /** Where a component is used: every workflow label that has a box of it. Shown before a shared component is edited. */
+  app.get('/v1/components/:folder/:name/usage', async (c) => c.json(await s.deployments.usage(t(c), `${c.req.param('folder')}/${c.req.param('name')}`)))
+  // The blueprint library: ready-made workflows by business type. The builder's interview starts from the closest one.
+  const blueprintCard = (b: import('@ap/blueprints').Blueprint) => ({ name: b.meta.name, title: b.meta.title, summary: b.meta.summary, problem: b.meta.problem, businessTypes: b.meta.business_types, tags: b.meta.tags, componentsUsed: b.componentsUsed, systems: b.meta.systems, peopleInTheLoop: b.meta.people_in_the_loop, interview: b.meta.interview, cases: b.cases.length })
+  app.get('/v1/blueprints', (c) => {
+    if (!o.blueprints) return c.json([])
+    const uses = c.req.query('uses')
+    const hits = o.blueprints.search({ text: c.req.query('q') || undefined, businessType: c.req.query('businessType') || undefined, uses: uses ? uses.split(',').map((x) => x.trim()).filter(Boolean) : undefined })
+    return c.json(hits.map((h) => ({ ...blueprintCard(h.blueprint), score: h.score, why: h.why })))
+  })
+  app.get('/v1/blueprints/:name', (c) => {
+    const b = o.blueprints?.get(c.req.param('name'))
+    if (!b) throw new HttpError(404, 'blueprint not found')
+    return c.json({ ...blueprintCard(b), workflow: b.workflowYaml, prompts: b.prompts })
+  })
+
+  app.get('/v1/workflows', async (c) => {
+    const bundles = await s.deployments.list(t(c))
+    const names = [...new Set(bundles.map((b) => b.workflow))]
+    const out = []
+    for (const name of names) {
+      const labels = await s.deployments.labels(t(c), name)
+      out.push({ name, labels, bundles: bundles.filter((b) => b.workflow === name).length, summary: await s.monitoring.workflowSummary(t(c), name) })
+    }
+    return c.json(out)
+  })
+
+  app.get('/v1/workflows/:name', async (c) => {
+    const name = c.req.param('name')
+    const labels = await s.deployments.labels(t(c), name)
+    const pick = labels[c.req.query('label') ?? 'live'] ?? labels.draft ?? Object.values(labels)[0]
+    if (!pick) throw new HttpError(404, `workflow ${name} not found`)
+    const b = (await s.deployments.get(t(c), pick.bundleId))!
+    const a = analyzeWorkflow(b.ir, p.registry)
+    return c.json({ name, bundle: { id: b.id, createdAt: b.createdAt, testScore: b.testScore, codeRef: b.codeRef }, labels, ir: b.ir, tuning: b.tuning, diagnostics: { errors: a.errors, warnings: a.warnings, needsCode: a.missing } })
+  })
+
+  /** Check a draft workflow without saving it: every mapping type error, missing component and unreachable box. */
+  app.post('/v1/workflows/validate', async (c) => {
+    const b = await json(c, z.object({ yaml: z.string().optional(), ir: z.unknown().optional() }))
+    const ir = b.yaml ? parseWorkflowYaml(b.yaml) : parseWorkflow(b.ir)
+    const a = analyzeWorkflow(ir, p.registry)
+    return c.json({ ok: a.errors.length === 0, errors: a.errors, warnings: a.warnings, needsCode: a.missing, buildJobs: prepareBuildJobs(ir, p.registry) })
+  })
+
+  /** Builder stub: boxes with no component yet, each with its contract. Prepares only; nothing is built. */
+  app.get('/v1/workflows/:name/needs-code', async (c) => {
+    const labels = await s.deployments.labels(t(c), c.req.param('name'))
+    const pick = labels[c.req.query('label') ?? 'draft'] ?? Object.values(labels)[0]
+    if (!pick) throw new HttpError(404, 'workflow not found')
+    const b = (await s.deployments.get(t(c), pick.bundleId))!
+    return c.json(prepareBuildJobs(b.ir, p.registry))
+  })
+
+  // ---- Deployments ----
+  /** The box drawer's Runs tab. */
+  app.get('/v1/workflows/:name/boxes/:nodeId/runs', async (c) => c.json(await s.runs.boxHistory(t(c), c.req.param('name'), c.req.param('nodeId'), Query.limit.parse(c.req.query('limit')))))
+
+  /** Version compare: boxes, arrows, per-box settings and prompt texts between two bundles. */
+  app.get('/v1/workflows/:name/compare', async (c) => {
+    const q = z.object({ from: z.string(), to: z.string() }).parse({ from: c.req.query('from'), to: c.req.query('to') })
+    return c.json(await s.deployments.compare(t(c), c.req.param('name'), q.from, q.to))
+  })
+
+  app.get('/v1/workflows/:name/deployments', async (c) => {
+    const name = c.req.param('name')
+    const history = await p.root.forTenant(t(c)).query('select label, bundle_id, previous_bundle_id, by, at, kind from label_history where workflow = $1 order by id desc limit 50', [name])
+    return c.json({ labels: await s.deployments.labels(t(c), name), bundles: (await s.deployments.list(t(c), name)).map((b) => ({ id: b.id, createdAt: b.createdAt, createdBy: b.createdBy, codeRef: b.codeRef, testScore: b.testScore, labels: b.labels, promptVersions: b.tuning.prompts })), history })
+  })
+
+  app.post('/v1/workflows/:name/bundles', async (c) => {
+    const name = c.req.param('name')
+    const b = await json(c, z.object({
+      yaml: z.string().optional(), baseBundleId: z.string().optional(),
+      prompts: z.record(z.string(), z.string()).optional(), nodeConfig: z.record(z.string(), z.record(z.string(), z.unknown())).optional(), codeRef: z.string().optional(),
+    }))
+    if (b.yaml) {
+      const ir = parseWorkflowYaml(b.yaml)
+      if (ir.workflow !== name) throw new HttpError(400, `the file is for workflow "${ir.workflow}", not "${name}"`)
+      const nb = await s.deployments.createBundle(t(c), { workflow: name, ir, codeRef: b.codeRef, by: c.get('actor') })
+      await s.deployments.setLabel(t(c), name, 'draft', nb.id, { by: c.get('actor') })
+      return c.json({ id: nb.id }, 201)
+    }
+    if (b.baseBundleId) {
+      const nb = await s.deployments.retune(t(c), b.baseBundleId, { prompts: b.prompts, nodeConfig: b.nodeConfig }, c.get('actor'))
+      await s.deployments.setLabel(t(c), name, 'draft', nb.id, { by: c.get('actor') })
+      return c.json({ id: nb.id }, 201)
+    }
+    throw new HttpError(400, 'send "yaml" for new wiring, or "baseBundleId" with prompt or setting changes')
+  })
+
+  app.post('/v1/workflows/:name/labels', async (c) => {
+    const b = await json(c, z.object({ label: Label, bundleId: z.string(), minScore: z.number().optional(), splitPercent: z.number().int().min(1).max(100).optional() }))
+    // builders may use draft, staging and canary; only an owner puts a bundle live
+    if (b.label === 'live' && !can(c.get('role'), 'live.promote')) throw new HttpError(403, 'only an agency owner can put a bundle live')
+    await s.deployments.promote(t(c), c.req.param('name'), b.bundleId, b.label, { by: c.get('actor'), minScore: b.minScore, splitPercent: b.splitPercent })
+    return c.json({ ok: true })
+  })
+
+  app.post('/v1/workflows/:name/rollback', async (c) => {
+    const b = await json(c, z.object({ label: Label.default('live') }))
+    return c.json({ bundleId: await s.deployments.rollback(t(c), c.req.param('name'), b.label, c.get('actor')) })
+  })
+
+  // ---- Runs ----
+  app.get('/v1/runs', async (c) => c.json(await s.runs.list(t(c), { workflow: c.req.query('workflow'), status: c.req.query('status'), mode: c.req.query('mode'), limit: Query.limit.parse(c.req.query('limit')) })))
+  /** The Runs screen: filters, paging, counts per status, filter choices and failures grouped by cause. */
+  app.get('/v1/run-list', async (c) => {
+    const q = c.req.query()
+    const num = (v: string | undefined) => (v === undefined || v === '' ? undefined : Number(v))
+    const sorts = ['newest', 'oldest', 'cost', 'duration'] as const
+    if (q.sort && !(sorts as readonly string[]).includes(q.sort)) throw new HttpError(400, `sort must be one of: ${sorts.join(', ')}`)
+    return c.json(await s.runs.search(t(c), { status: q.status, workflow: q.workflow, trigger: q.trigger, customer: q.customer, mode: q.mode, from: q.from, to: q.to, q: q.q, sort: q.sort as (typeof sorts)[number] | undefined, limit: num(q.limit), offset: num(q.offset) }))
+  })
+  app.get('/v1/runs/:id', async (c) => {
+    const r = await s.runs.get(t(c), c.req.param('id'))
+    if (!r) throw new HttpError(404, 'run not found')
+    return c.json(r)
+  })
+  app.get('/v1/runs/:id/events', async (c) => c.json(await s.runs.eventsAfter(t(c), c.req.param('id'), Query.after.parse(c.req.query('after')))))
+  /** Live view: server-sent events until the run finishes, fails, or waits. */
+  app.get('/v1/runs/:id/stream', async (c) => {
+    if (!(await s.runs.get(t(c), c.req.param('id')))) throw new HttpError(404, 'run not found')
+    return streamSSE(c, async (stream) => {
+      let after = Query.after.parse(c.req.query('after'))
+      for (let i = 0; i < 600 && !stream.aborted; i++) {
+        const evs = await s.runs.eventsAfter(t(c), c.req.param('id'), after)
+        for (const e of evs) {
+          await stream.writeSSE({ event: e.type, data: JSON.stringify(e), id: String(e.seq) })
+          after = e.seq
+        }
+        if (evs.some((e) => ['run.finished', 'run.failed', 'run.waiting', 'run.cancelled'].includes(e.type))) break
+        await stream.sleep(300)
+      }
+    })
+  })
+  app.post('/v1/workflows/:name/runs', async (c) => {
+    const b = await json(c, z.object({ input: z.unknown(), requestId: z.string().optional(), customer: z.string().optional(), label: z.string().optional() }))
+    const labels = await s.deployments.labels(t(c), c.req.param('name'))
+    if (!labels[b.label ?? 'live']) throw new HttpError(404, `workflow ${c.req.param('name')} has no deployment on label "${b.label ?? 'live'}"`)
+    return c.json(await s.ingress.api(t(c), c.req.param('name'), b.input, { requestId: b.requestId ?? c.req.header('idempotency-key'), customer: b.customer, label: b.label }), 202)
+  })
+  // ---- Sources: what starts runs (email boxes, webhooks, queues) ----
+  app.get('/v1/sources', async (c) => c.json(await s.ingress.sources(t(c))))
+  app.put('/v1/sources/:name', async (c) => {
+    const b = await json(c, z.object({ kind: z.string().min(1), workflow: z.string().min(1), settings: z.record(z.string(), z.unknown()).default({}) }))
+    await s.ingress.defineSource(t(c), { name: c.req.param('name'), ...b })
+    return c.json({ ok: true })
+  })
+  app.post('/v1/ingress/:source', async (c) => {
+    const body = await c.req.json().catch(() => ({}))
+    return c.json(await s.ingress.webhook(t(c), c.req.param('source'), body, Object.fromEntries(c.req.raw.headers)), 202)
+  })
+  app.post('/v1/runs/:id/replay', async (c) => {
+    const b = await json(c, z.object({ promptTexts: z.record(z.string(), z.string()).optional(), bundleId: z.string().optional(), useBundlePrompts: z.boolean().optional() }))
+    return c.json(await p.engine.replay({ tenantId: t(c), sourceRunId: c.req.param('id'), ...b }))
+  })
+  app.post('/v1/runs/:id/cancel', async (c) => {
+    return c.json({ cancelled: await s.runs.cancel(t(c), c.req.param('id')) })
+  })
+
+  // ---- Review ----
+  app.get('/v1/reviews', async (c) => c.json(await s.runs.openReviews(t(c))))
+  /** Reviews people have answered: what they decided, changed, how long it waited, and whether the correction was reused. */
+  app.get('/v1/reviews/history', async (c) => c.json(await s.runs.reviewHistory(t(c), { limit: Number(c.req.query('limit')) || undefined, offset: Number(c.req.query('offset')) || undefined, workflow: c.req.query('workflow') })))
+  app.get('/v1/reviews/:id', async (c) => c.json(await s.runs.review(t(c), c.req.param('id'))))
+  app.get('/v1/feedback', async (c) => c.json(await s.runs.feedback(t(c), Query.limit.parse(c.req.query('limit')))))
+  app.post('/v1/reviews/:id/answer', async (c) => {
+    const b = await json(c, z.object({ decision: z.string(), changes: z.record(z.string(), z.unknown()).optional(), comment: z.string().optional() }))
+    return c.json(await s.runs.answerReview(t(c), c.req.param('id'), { ...b, by: c.get('actor') }))
+  })
+
+  // ---- Tests ----
+  app.get('/v1/workflows/:name/tests', async (c) => c.json(await s.tests.cases(t(c), c.req.param('name'))))
+  app.get('/v1/workflows/:name/test-matrix', async (c) => c.json(await s.tests.matrix(t(c), c.req.param('name'), { bundles: Number(c.req.query('bundles')) || undefined })))
+  app.get('/v1/workflows/:name/test-compare', async (c) => {
+    const raw = c.req.query('bundles')
+    const bundleIds = raw ? raw.split(',').map((x) => x.trim()).filter(Boolean) : undefined
+    return c.json(await s.tests.compareBundles(t(c), c.req.param('name'), bundleIds))
+  })
+  app.post('/v1/runs/:id/mark-correct', async (c) => {
+    const b = await json(c, z.object({ name: z.string(), expected: z.unknown().optional(), tags: z.array(z.string()).optional() }))
+    return c.json({ caseId: await s.tests.createCaseFromRun(t(c), c.req.param('id'), b) }, 201)
+  })
+  app.post('/v1/workflows/:name/bundles/:bundleId/score', async (c) => {
+    const r = await s.tests.scoreBundle(t(c), c.req.param('name'), c.req.param('bundleId'))
+    return c.json(r)
+  })
+  app.get('/v1/bundles/:id/test-results', async (c) => c.json(await s.tests.resultsFor(t(c), c.req.param('id'))))
+
+  // ---- Prompts (the Prompt tab) ----
+  app.get('/v1/prompts', async (c) => c.json(await s.prompts.list(t(c))))
+  app.get('/v1/prompts/:key', async (c) => c.json({ versions: await s.prompts.versions(t(c), c.req.param('key')), layers: await s.prompts.layers(t(c), c.req.param('key')) }))
+  // how each version did: runs, pass rate, retries, review corrections, tokens, cost, test score (Box drawer History, Quality > Prompts)
+  app.get('/v1/prompts/:key/metrics', async (c) => {
+    const key = c.req.param('key')
+    return c.json((await s.prompts.metrics(t(c), { key, workflow: c.req.query('workflow') }))[0] ?? { key, versions: [] })
+  })
+  app.get('/v1/prompt-metrics', async (c) => c.json(await s.prompts.metrics(t(c), { workflow: c.req.query('workflow') })))
+  app.post('/v1/prompts/:key/versions', async (c) => {
+    const b = await json(c, z.object({ text: z.string().min(1), note: z.string().optional() }))
+    return c.json(await s.prompts.addVersion(t(c), c.req.param('key'), b.text, { by: c.get('actor'), note: b.note }), 201)
+  })
+  app.put('/v1/prompts/:key/labels/:label', async (c) => {
+    const b = await json(c, z.object({ version: z.number().int() }))
+    await s.prompts.setLabel(t(c), c.req.param('key'), c.req.param('label'), b.version, c.get('actor'))
+    return c.json({ ok: true })
+  })
+  app.put('/v1/prompts/:key/layers/:customer', async (c) => {
+    const b = await json(c, z.object({ text: z.string().min(1) }))
+    return c.json({ id: await s.prompts.setLayer(t(c), c.req.param('key'), c.req.param('customer'), b.text, c.get('actor')) })
+  })
+
+  // ---- Memory ----
+  app.get('/v1/memories', async (c) => c.json(await s.memory.list(t(c), c.req.query('status'), { scope: c.req.query('scope'), q: c.req.query('q') })))
+  app.post('/v1/memories', async (c) => {
+    const b = await json(c, z.object({ scope: z.enum(['global', 'workflow', 'node', 'customer']), scopeRef: z.string().optional(), text: z.string().min(1), sourceRunId: z.string().optional() }))
+    return c.json({ id: await s.memory.propose(t(c), { ...b, by: c.get('actor') }) }, 201)
+  })
+  for (const action of ['approve', 'reject', 'retire'] as const) {
+    app.post(`/v1/memories/:id/${action}`, async (c) => {
+      await s.memory.setStatus(t(c), c.req.param('id'), action === 'approve' ? 'approved' : action === 'reject' ? 'rejected' : 'retired', c.get('actor'))
+      return c.json({ ok: true })
+    })
+  }
+
+  // ---- Connections and models ----
+  app.get('/v1/connections', async (c) => c.json(await s.connections.list(t(c))))
+  app.get('/v1/mcp-sources', async (c) => c.json(await s.mcp.listSources(t(c))))
+  app.put('/v1/mcp-sources/:name', async (c) => {
+    const b = await json(
+      c,
+      z.object({
+        transportType: z.literal('http'),
+        url: z.string().url(),
+        allowTools: z.array(z.string()).optional(),
+        token: z.string().optional(),
+        enabled: z.boolean().optional(),
+      }),
+    )
+    return c.json(await s.mcp.upsertSource(t(c), { name: c.req.param('name'), ...b }))
+  })
+  app.delete('/v1/mcp-sources/:name', async (c) => c.json({ removed: await s.mcp.removeSource(t(c), c.req.param('name')) }))
+  app.put('/v1/connections/:name', async (c) => {
+    const b = await json(c, z.object({ env: z.string().default('live'), kind: z.string(), settings: z.record(z.string(), z.unknown()).default({}), readOnly: z.boolean().default(true), secretRef: z.string().optional(), rateLimitPerMin: z.number().int().positive().optional() }))
+    await s.connections.upsert(t(c), { name: c.req.param('name'), ...b, settings: b.settings as Record<string, any> })
+    return c.json({ ok: true })
+  })
+  /** What can be connected, in plain words (the Connections screen and the Ask AI interview read this). */
+  app.get('/v1/connector-library', (c) => c.json({ connectors: CONNECTOR_LIBRARY, documents: DOCUMENT_INPUTS }))
+  /**
+   * Opens the connection and asks it one harmless question: a database gets `select 1`, a web service one read-only
+   * call. This talks to the real system the connection points at, so the console asks before it calls this.
+   */
+  app.post('/v1/connections/:name/test', async (c) => {
+    const b = await json(c, z.object({ env: z.string().default('live') }))
+    const name = c.req.param('name')
+    const row = (await s.connections.list(t(c))).find((x) => x.name === name && x.env === b.env)
+    if (!row) throw new HttpError(404, `connection ${name} (${b.env}) not found`)
+    if (row.secretRef && !row.secretSet) return c.json({ ok: false, detail: `The secret is not set. Type it into this connection on the Connectors screen, or set the environment variable ${row.secretRef} on the machine that runs the API.` })
+    const started = Date.now()
+    try {
+      if (kindOf(row.kind)?.port === 'database' || ['pglite', 'postgres'].includes(row.kind)) {
+        await (await s.connections.database(t(c), name, b.env)).query('select 1 as ok')
+      } else {
+        // WhatsApp's read-only probe names the phone number of this connection
+        const probe = row.kind === 'whatsapp' ? `/${encodeURIComponent(String(row.settings?.phoneNumberId ?? ''))}` : PROBES[row.kind]
+        const http = await s.connections.http(t(c), name, b.env)
+        if (probe === null) return c.json({ ok: true, detail: 'Opened. This kind has no safe test call, so nothing was sent.', ms: Date.now() - started })
+        const r = await http.request({ method: 'GET', url: probe ?? '/' })
+        if (r.status >= 400) return c.json({ ok: false, detail: `The system answered ${r.status}.`, ms: Date.now() - started })
+        // Slack answers 200 and says no inside the body
+        if (row.kind === 'slack' && (r.body as any)?.ok === false) return c.json({ ok: false, detail: `Slack said: ${String((r.body as any).error ?? 'no')}.`, ms: Date.now() - started })
+      }
+      return c.json({ ok: true, detail: 'It answered.', ms: Date.now() - started })
+    } catch (e) {
+      return c.json({ ok: false, detail: String((e as Error).message ?? e).slice(0, 300), ms: Date.now() - started })
+    }
+  })
+  app.get('/v1/models', async (c) => c.json(await s.admin.models(t(c))))
+  const ALLOWED_EMAIL_SCOPES = new Set(['openid', 'email', 'https://www.googleapis.com/auth/gmail.readonly'])
+  app.get('/v1/oauth/google/email/start', async (c) => {
+    const scopes = c.req.query('scopes')?.split(',').map((x) => x.trim()).filter(Boolean)
+    if (scopes?.some((sc) => !ALLOWED_EMAIL_SCOPES.has(sc))) {
+      throw new HttpError(400, 'unsupported Google email scope requested')
+    }
+    const { url } = await p.oauth.startEmailConnect(t(c), { redirect: c.req.query('redirect'), ...(scopes?.length ? { scopes } : {}) })
+    if (c.req.query('format') === 'json') return c.json({ url })
+    return c.redirect(url, 302)
+  })
+  app.get('/v1/oauth/google/email/callback', async (c) => {
+    try {
+      const res = await p.oauth.callbackEmailConnect({ code: c.req.query('code'), state: c.req.query('state'), error: c.req.query('error') })
+      const env = process.env
+      const transportType = env.EMAIL_MCP_COMMAND ? 'stdio' : 'http'
+      const expiresAt = res.tokens.expiresIn ? Date.now() + res.tokens.expiresIn * 1000 : undefined
+      await s.mcp.upsertSource(res.tenantId, {
+        name: 'email',
+        ...(transportType === 'http' && !env.EMAIL_MCP_URL ? { kind: 'gmail' } : {}),
+        transportType,
+        ...(transportType === 'http'
+          ? { url: env.EMAIL_MCP_URL ?? 'https://gmail.googleapis.com/gmail/v1' }
+          : { command: env.EMAIL_MCP_COMMAND!, args: env.EMAIL_MCP_ARGS ? env.EMAIL_MCP_ARGS.split(' ').filter(Boolean) : [] }),
+        allowTools: ['search_messages', 'read_message'],
+        secretRef: `mcp:${res.tenantId}:email`,
+        token: JSON.stringify({
+          ...res.tokens,
+          ...(expiresAt ? { expiresAt } : {}),
+          ...(res.email ? { email: res.email } : {}),
+        }),
+        enabled: true,
+      })
+      return c.redirect(`${p.consoleUrl}${res.redirect}`, 302)
+    } catch (e) {
+      if (e instanceof AuthError) return c.redirect(`${p.consoleUrl}/connections?oauth_error=${encodeURIComponent(e.message)}`, 302)
+      throw e
+    }
+  })
+  app.put('/v1/models/:name', async (c) => {
+    const b = await json(
+      c,
+      z.object({
+        provider: z.string(),
+        inputPerMTok: z.number().optional(),
+        outputPerMTok: z.number().optional(),
+        enabled: z.boolean().optional(),
+        fallback: z.string().optional(),
+        capabilities: z.array(modelCapabilitySchema).optional(),
+        contextWindow: z.number().int().positive().optional(),
+      }),
+    )
+    await s.admin.upsertModel(t(c), { name: c.req.param('name'), ...b })
+    return c.json({ ok: true })
+  })
+
+  // ---- Monitoring, budgets, audit ----
+  app.get('/v1/monitoring/alerts', async (c) => c.json(await s.monitoring.alerts(t(c))))
+  // live runs of the canary and live bundles (or any listed) side by side; without ?bundles= it compares live and canary
+  app.get('/v1/monitoring/:workflow/compare', async (c) => {
+    const wf = c.req.param('workflow')
+    const raw = c.req.query('bundles')
+    const labels = await s.deployments.labels(t(c), wf)
+    const ids = raw ? raw.split(',').map((x) => x.trim()).filter(Boolean) : [labels.live?.bundleId, labels.canary?.bundleId].filter((x): x is string => !!x)
+    // like for like: by default only runs since the canary was set, so both columns saw the same stretch of traffic
+    const set = labels.canary && !raw ? (await p.root.forTenant(t(c)).query(`select max(at) as at from label_history where workflow = $1 and label = 'canary' and bundle_id = $2`, [wf, labels.canary.bundleId]))[0]?.at : null
+    const since = c.req.query('since') ? new Date(String(c.req.query('since'))) : set ? new Date(set) : undefined
+    return c.json({ labels, since: since?.toISOString() ?? null, bundles: await s.monitoring.compareLive(t(c), wf, [...new Set(ids)], since) })
+  })
+  app.get('/v1/monitoring/:workflow', async (c) => {
+    const w = c.req.param('workflow')
+    const bucket = c.req.query('bucket') === 'day' ? 'day' : 'hour'
+    return c.json({ summary: await s.monitoring.workflowSummary(t(c), w), byBox: await s.monitoring.byBox(t(c), { workflow: w, bucket, bundleId: c.req.query('bundleId') }) })
+  })
+  app.get('/v1/budgets', async (c) => c.json({ limits: await s.budgets.list(t(c)), usageToday: await s.budgets.usageToday(t(c)) }))
+  app.put('/v1/budgets/:scope', async (c) => {
+    const scope = z.enum(['run', 'tenant-day']).parse(c.req.param('scope'))
+    const b = await json(c, z.object({ scopeRef: z.string().optional(), maxCostUsd: z.number().optional(), maxTokens: z.number().int().optional(), maxSteps: z.number().int().optional(), maxSeconds: z.number().int().optional() }))
+    await s.budgets.set(t(c), scope, b)
+    return c.json({ ok: true })
+  })
+  app.post('/v1/retention/purge', async (c) => {
+    const b = await json(c, z.object({ fullDays: z.number().int().positive().optional(), keptDays: z.number().int().positive().optional() }))
+    return c.json(await s.retention.purge(t(c), b))
+  })
+  app.get('/v1/audit', async (c) => c.json(await s.admin.audit(t(c))))
+  app.get('/v1/queue', async (c) => c.json(await p.queue.stats('runs')))
+
+  mountQuality(app, p, { t, json, HttpError })
+
+  o.mount?.(app)
+  return app
+}

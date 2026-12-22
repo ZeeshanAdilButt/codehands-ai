@@ -1,0 +1,93 @@
+
+/**
+ * The navigation, grouped by what a person is doing (Build, Operate, Setup), not by feature. Pure data and pure functions, so the
+ * grouping, the highlighted item and the command palette search can be tested without a browser.
+ */
+export type NavGroup = 'Home' | 'Build' | 'Operate' | 'Setup'
+export interface NavItem {
+  path: string
+  label: string
+  /** The name of an icon in icons.tsx. */
+  icon: string
+  group: NavGroup
+  /** `owner` items are for the agency owner only; `desktop` items exist only in the desktop app. */
+  who: 'agency' | 'owner'
+  desktop?: boolean
+  /** Other paths that keep this item highlighted. */
+  also?: string[]
+  badge?: 'reviews' | 'alerts'
+  keywords?: string
+  /** A key after `g` that jumps here. */
+  go?: string
+}
+
+export const GROUPS: NavGroup[] = ['Home', 'Build', 'Operate', 'Setup']
+
+export const NAV: NavItem[] = [
+  { path: '/', label: 'Home', icon: 'home', group: 'Home', who: 'agency', go: 'h', keywords: 'start overview checklist' },
+  { path: '/projects', label: 'Projects', icon: 'folder', group: 'Build', who: 'agency', desktop: true, go: 'p', keywords: 'folder repository git' },
+  { path: '/ask', label: 'Ask AI', icon: 'sparkles', group: 'Build', who: 'agency', go: 'a', keywords: 'interview build describe' },
+  { path: '/blueprints', label: 'Blueprints', icon: 'layout', group: 'Build', who: 'agency', go: 'b', keywords: 'templates ready made' },
+  { path: '/workflows', label: 'Workflows', icon: 'workflow', group: 'Build', who: 'agency', go: 'w', also: ['/workflow', '/clients'], keywords: 'canvas client folders boxes' },
+  { path: '/runs', label: 'Runs', icon: 'play', group: 'Operate', who: 'agency', go: 'r', keywords: 'executions history' },
+  { path: '/review', label: 'Review queue', icon: 'inbox', group: 'Operate', who: 'agency', badge: 'reviews', go: 'q', keywords: 'approve waiting people' },
+  { path: '/feedback', label: 'Feedback', icon: 'sparkles', group: 'Operate', who: 'agency', keywords: 'corrections reviews learned' },
+  { path: '/tests', label: 'Tests', icon: 'flask', group: 'Operate', who: 'agency', go: 't', keywords: 'cases score' },
+  { path: '/deployments', label: 'Deployments', icon: 'rocket', group: 'Operate', who: 'agency', go: 'd', keywords: 'live draft staging labels rollback' },
+  { path: '/schedules', label: 'Schedules', icon: 'clock', group: 'Operate', who: 'agency', go: 's', keywords: 'cron interval' },
+  { path: '/alerts', label: 'Alerts', icon: 'bell', group: 'Operate', who: 'agency', badge: 'alerts', keywords: 'rules failing' },
+  { path: '/cost', label: 'Cost', icon: 'coins', group: 'Operate', who: 'agency', go: 'c', keywords: 'budget spend money' },
+  { path: '/judges', label: 'Quality', icon: 'gauge', group: 'Operate', who: 'agency', also: ['/proposals', '/prompts'], keywords: 'judges prompt proposals prompt versions pass rate' },
+  { path: '/connections', label: 'Connections', icon: 'plug', group: 'Setup', who: 'agency', keywords: 'connectors secrets gmail erp' },
+  { path: '/models', label: 'Models', icon: 'cpu', group: 'Setup', who: 'agency' },
+  { path: '/memory', label: 'Memory', icon: 'database', group: 'Setup', who: 'agency', keywords: 'rules facts' },
+  { path: '/people', label: 'People', icon: 'users', group: 'Setup', who: 'owner', keywords: 'invite team access' },
+  { path: '/settings', label: 'AI settings', icon: 'settings', group: 'Setup', who: 'owner', keywords: 'provider key claude codex billing login' },
+]
+
+/** What a client sees: their own workspace only. */
+export const CLIENT_NAV: NavItem[] = [
+  { path: '/', label: 'Overview', icon: 'home', group: 'Home', who: 'agency', also: ['/overview'] },
+  { path: '/runs', label: 'Runs', icon: 'play', group: 'Operate', who: 'agency' },
+  { path: '/review', label: 'Waiting for you', icon: 'inbox', group: 'Operate', who: 'agency', badge: 'reviews' },
+  { path: '/costs', label: 'Costs', icon: 'coins', group: 'Operate', who: 'agency', also: ['/cost'] },
+  { path: '/people', label: 'People', icon: 'users', group: 'Setup', who: 'owner' },
+]
+
+export function navFor(o: { owner: boolean; desktop: boolean }): NavItem[] {
+  return NAV.filter((n) => (n.who === 'agency' || o.owner) && (!n.desktop || o.desktop))
+}
+
+/** The nav item a screen address belongs to (`/workflow/x` is Workflows, `/proposals` is Quality). */
+export function activeItem(items: NavItem[], address: string): NavItem | undefined {
+  const path = '/' + (address.split('?')[0].split('/').filter(Boolean)[0] ?? '')
+  return items.find((n) => n.path === path || n.also?.includes(path))
+}
+
+const words = (s: string) => s.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean)
+
+/**
+ * Orders the palette's choices for what was typed. Every typed word has to match; a label that starts with it ranks first,
+ * then a word of the label that starts with it, then anywhere in the label, then the extra keywords.
+ */
+export function rankCommands<T extends { label: string; keywords?: string; group?: string }>(items: T[], query: string): T[] {
+  const q = words(query)
+  if (!q.length) return items
+  const scored: [number, number, T][] = []
+  items.forEach((it, i) => {
+    const label = it.label.toLowerCase()
+    const lw = words(it.label)
+    let total = 0
+    for (const t of q) {
+      let s: number
+      if (label.startsWith(t)) s = 0
+      else if (lw.some((w) => w.startsWith(t))) s = 1
+      else if (label.includes(t)) s = 2
+      else if ((it.keywords ?? '').toLowerCase().includes(t) || (it.group ?? '').toLowerCase().startsWith(t)) s = 3
+      else return
+      total += s
+    }
+    scored.push([total, i, it])
+  })
+  return scored.sort((a, b) => a[0] - b[0] || a[1] - b[1]).map((x) => x[2])
+}

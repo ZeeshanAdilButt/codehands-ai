@@ -1,0 +1,261 @@
+import { randomBytes } from 'node:crypto'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { ChatApiProvider, ProviderRegistry, ScriptedProvider, SettingsStore, type AiProvider } from '@ap/ai-providers'
+import * as zodNs from 'zod'
+import * as coreNs from '@ap/core'
+import * as portsNs from '@ap/ports'
+import * as componentsNs from '@ap/components'
+import { BuildManager, InterviewStore, ProjectRegistry, catalogOf, esbuildImporter, loadClientComponents, registerHostModules, setComponentImporter, type SdkSources } from '@ap/builder'
+import { combinedFakeModel, createPlatform, EnvVault, FileVault, LayeredVault, registerDemoSystems, seedOrderIntake, type Platform } from '@ap/control-api'
+import type { FetchFn } from '@ap/connectors'
+import type { BlueprintRegistry } from '@ap/blueprints'
+import type { ComponentDef } from '@ap/core'
+import { ProjectManager } from './projects.ts'
+import { systemLauncher, type Launcher } from './launcher.ts'
+import { blueprints as allBlueprints, createBlueprintRegistry } from '../../../blueprints/index.ts'
+
+export const DEMO_TENANT = 'demo-shop'
+
+/** Where blueprint stand-in systems (fake ERPs) keep their data, beside the platform database. */
+export const standInsDir = (dataDir: string) => join(dataDir, 'platform', 'stand-ins')
+
+export interface ConsoleContext {
+  p: Platform
+  tenant: string
+  repoRoot: string
+  dataDir: string
+  /** The folder the workspaces live in: `<project>/clients` in the desktop app, the repository's `clients` otherwise. Throws NoProjectError when no project is open. */
+  readonly clientsDir: string
+  /** The project folder, and the app's per project data (interviews, builds, run index). */
+  projects: ProjectManager
+  /** Where this project's interviews, working copies and scratch live. Under `dataDir/projects/KEY` in the desktop app. */
+  readonly projectData: string
+  env: NodeJS.ProcessEnv
+  settings: SettingsStore
+  /** Secrets typed into the Connectors screen: an encrypted file under the data folder, outside git. Environment variables are looked at first. */
+  vault: FileVault
+  /** API credentials stay separate from user-defined connector secret references. */
+  aiVault: FileVault
+  providers: ProviderRegistry
+  readonly interviews: InterviewStore
+  /** Sources of the shared component library, shown read only in the Code tab and as examples to a build. */
+  librarySrc: string
+  /** Opens the project folder and Claude Code on this machine (a stand-in in tests). */
+  launcher: Launcher
+  /** One build manager per workspace: its client folders are clients/<workspace>/. */
+  buildsFor: (tenant: string) => BuildManager
+  blueprints: BlueprintRegistry
+  catalog: () => ReturnType<typeof catalogOf>
+  /** The platform's own components (library and blueprints), without any built in a client folder. Generate uses only these, so accepting a Build never changes what a spec generates. */
+  baseCatalog: () => ReturnType<typeof catalogOf>
+  close: () => Promise<void>
+}
+
+export interface ConsoleOptions {
+  repoRoot?: string
+  dataDir?: string
+  clientsDir?: string
+  /** Desktop projects mode: the project the owner opened is the root of the clients folder. Off for `pnpm start`. */
+  projects?: { registryFile?: string; sdk?: SdkSources; gitEnv?: NodeJS.ProcessEnv; /** The project to open at start, besides the remembered one. */ open?: string }
+  /** Replaces the part that opens Explorer and a terminal (tests). */
+  launcher?: Launcher
+  /** How the type check is run and where the component library sources are (the packaged app has no source checkout). */
+  tools?: { tsc?: { command: string; prefixArgs?: string[]; env?: NodeJS.ProcessEnv }; librarySrc?: string }
+  /** Keep the database in memory (tests). */
+  memory?: boolean
+  env?: NodeJS.ProcessEnv
+  /** A script of model replies. Adds a "Scripted replies (testing only)" choice. */
+  scriptFile?: string
+  /** Replaces the network for connections (tests answer from a stand-in). */
+  connectorFetch?: FetchFn
+  extraProviders?: AiProvider[]
+  providerOverrides?: ConstructorParameters<typeof ProviderRegistry>[0]['overrides']
+  anthropicBaseUrl?: string
+  modelFetch?: typeof fetch
+  claude?: { command?: string; prefixArgs?: string[] }
+  codex?: { command?: string; prefixArgs?: string[] }
+}
+
+export const defaultRepoRoot = fileURLToPath(new URL('../../../', import.meta.url))
+
+/** Everything the console needs on one machine: the platform with the demo workspace, the AI choices, the interview and build stores. */
+export async function createConsoleContext(o: ConsoleOptions = {}): Promise<ConsoleContext> {
+  const repoRoot = o.repoRoot ?? defaultRepoRoot
+  const dataDir = o.dataDir ?? join(repoRoot, '.data', 'console')
+  const fixedClientsDir = o.clientsDir ?? join(repoRoot, 'clients')
+  mkdirSync(dataDir, { recursive: true })
+  if (!o.projects) mkdirSync(fixedClientsDir, { recursive: true })
+  const env = o.env ?? process.env
+
+  if (!o.memory) mkdirSync(join(dataDir, 'platform'), { recursive: true })
+  // every blueprint's boxes and stand-in model are part of the platform, so a blueprint-based workflow compiles in any workspace
+  const seen = new Set<string>()
+  const components: ComponentDef[] = allBlueprints.flatMap((b) => b.components).filter((d) => !seen.has(d.name) && !!seen.add(d.name))
+  // links in invitation and reset mail point at this console
+  const here = env.AP_CONSOLE_URL ?? `http://127.0.0.1:${env.PORT ?? 8788}`
+  const vault = new FileVault({ file: join(dataDir, 'vault.enc.json'), keyFile: join(dataDir, 'vault.key'), passphrase: env.JIFFY_VAULT_KEY })
+  const aiVault = new FileVault({ file: join(dataDir, 'ai-keys.enc.json'), keyFile: join(dataDir, 'ai-keys.key'), passphrase: env.JIFFY_VAULT_KEY })
+  const p = await createPlatform({
+    modelFetch: o.modelFetch,
+    savedChatKey: async (id) => {
+      const saved = await aiVault.get(id)
+      return saved ? JSON.parse(saved) : undefined
+    },
+    vault: new LayeredVault([new EnvVault(env), vault]),
+    connectorFetch: o.connectorFetch,
+    consoleUrl: here,
+    publicUrl: here,
+    components,
+    fakeModel: combinedFakeModel(allBlueprints.map((b) => b.fakeModel)),
+    worker: { retryInMs: 200 },
+    // a busy model provider is waited out twice (0.5 s, then 1 s) before its fallback; every try counts for the breaker
+    modelRetries: { retries: 2, backoffMs: 500 },
+    dataDir: o.memory ? undefined : join(dataDir, 'platform', 'db'),
+    documentsDir: o.memory ? undefined : join(dataDir, 'platform', 'files'),
+    env,
+  })
+  const seeded = (await p.services.admin.tenants()).some((t: any) => t.id === DEMO_TENANT)
+  if (!seeded) await seedOrderIntake(p, DEMO_TENANT)
+  else await registerDemoSystems(p) // the stand-in ERP lives in this process, so a restart registers it again
+  // blueprints whose stand-in systems keep their data on disk register them again for every workspace they were set up in
+  const standIns = o.memory ? undefined : standInsDir(dataDir)
+  for (const t of await p.services.admin.tenants()) for (const b of allBlueprints) if (b.restore) await b.restore(p, t.id, { dataDir: standIns })
+
+  const settings = new SettingsStore(join(dataDir, 'settings.json'))
+  const extra: AiProvider[] = [
+    ...p.chatProviders.map((api) => new ChatApiProvider(api, () => settings.read()[`${api.id}Model`])),
+    ...(o.extraProviders ?? []),
+  ]
+  if (o.scriptFile && existsSync(o.scriptFile)) extra.push(new ScriptedProvider(JSON.parse(readFileSync(o.scriptFile, 'utf8'))))
+  const providers = new ProviderRegistry({ settings, env, extra, overrides: o.providerOverrides, anthropicBaseUrl: o.anthropicBaseUrl, claude: o.claude, codex: o.codex })
+
+  const catalog = () => catalogOf(p.registry)
+  const baseNames = new Set(p.registry.list().map((d) => d.name))
+  const baseCatalog = () => catalog().filter((e) => baseNames.has(e.name))
+  const projects = new ProjectManager({
+    enabled: !!o.projects,
+    fixedClientsDir,
+    dataDir,
+    registry: new ProjectRegistry(o.projects?.registryFile ?? join(dataDir, 'projects.json')),
+    sdk: o.projects?.sdk ?? { root: repoRoot, zodDir: join(repoRoot, 'node_modules', 'zod') },
+    components: p.registry,
+    gitEnv: o.projects?.gitEnv,
+    baseNames,
+  })
+  if (o.projects) {
+    // components of a project folder are compiled here and use this process's own zod and platform (one copy of each)
+    registerHostModules({ zod: zodNs, '@ap/core': coreNs, '@ap/ports': portsNs, '@ap/components': componentsNs })
+    setComponentImporter(esbuildImporter({ cacheDir: join(dataDir, 'component-cache') }))
+  }
+  const buildManagers = new Map<string, BuildManager>()
+  const buildsFor = (tenant: string) => {
+    const root = projects.root()
+    const k = `${projects.tag() ?? ''}|${tenant}`
+    let b = buildManagers.get(k)
+    if (!b) {
+      const cdir = projects.clientsDir()
+      mkdirSync(join(cdir, tenant), { recursive: true })
+      b = new BuildManager({
+        repoRoot,
+        clientsDir: join(cdir, tenant),
+        dataDir: join(projects.dataDir(), 'tenants', tenant),
+        registry: p.registry,
+        catalog: catalog(),
+        librarySrc: o.tools?.librarySrc ?? join(repoRoot, 'packages', 'components', 'src'),
+        // a project type-checks against its own vendored SDK, with no internet and no global install
+        ...(root ? { tsconfigBase: join(root, '.jiffy', 'sdk', 'tsconfig.base.json') } : {}),
+        ...(o.tools?.tsc ? { tsc: o.tools.tsc } : {}),
+      })
+      buildManagers.set(k, b)
+    }
+    return b
+  }
+  const interviewStores = new Map<string, InterviewStore>()
+  const interviewsNow = () => {
+    const d = join(projects.dataDir(), 'interviews')
+    let i = interviewStores.get(d)
+    if (!i) interviewStores.set(d, (i = new InterviewStore(d)))
+    return i
+  }
+  if (o.projects) {
+    // the project that was open last time (or the one asked for) is opened again; its components load with it
+    await projects.restore()
+    if (o.projects.open) await projects.open(o.projects.open)
+  } else {
+    // accepted client components of every workspace are loaded again on start
+    for (const t of readdirSync(fixedClientsDir, { withFileTypes: true }).filter((d) => d.isDirectory())) await loadClientComponents(join(fixedClientsDir, t.name), p.registry)
+  }
+  void providers.readiness().catch(() => {}) // warm the readiness check so the first screen is quick
+
+  return {
+    p, env, vault, aiVault, tenant: DEMO_TENANT, repoRoot, dataDir, librarySrc: o.tools?.librarySrc ?? join(repoRoot, 'packages', 'components', 'src'), launcher: o.launcher ?? systemLauncher, settings, providers, projects, buildsFor, blueprints: createBlueprintRegistry(), catalog, baseCatalog, close: () => p.close(),
+    get clientsDir() { return projects.clientsDir() },
+    get projectData() { return projects.dataDir() },
+    get interviews() { return interviewsNow() },
+  }
+}
+
+export interface FirstOwner {
+  email: string
+  /** Only set when the password was generated just now (a password given in the environment is never echoed). It is never stored in clear. */
+  password?: string
+  created: boolean
+}
+
+/**
+ * First start on a machine: makes one agency owner so there is someone to sign in as. The password comes from
+ * JIFFY_OWNER_PASSWORD, else it is generated and shown once. Later starts leave the accounts alone.
+ */
+export async function ensureFirstOwner(c: ConsoleContext, o: { email?: string; password?: string; /** Desktop mode: nobody types this password, so it is not saved to a file. */ desktop?: boolean } = {}): Promise<FirstOwner> {
+  const email = o.email ?? c.env.JIFFY_OWNER_EMAIL ?? 'owner@jiffy.local'
+  const n = Number((await c.p.root.query('select count(*)::int as n from users'))[0].n)
+  if (n > 0) return { email, created: false }
+  const given = o.password ?? c.env.JIFFY_OWNER_PASSWORD
+  // a generated password can by chance trip the password rules (it may not contain the email name): draw another
+  for (let attempt = 0; ; attempt++) {
+    const password = given ?? randomBytes(12).toString('base64url')
+    try {
+      await c.p.accounts.createUser({ email, name: 'Owner', password, role: 'agency-owner' }, { onlyIfEmpty: true, actor: 'first start' })
+      if (!given && !o.desktop) saveFirstLogin(c.dataDir, email, password)
+      return { email, ...(given ? {} : { password }), created: true }
+    } catch (e) {
+      if (given || attempt > 5 || (e as { code?: string }).code !== 'weak_password') throw e
+    }
+  }
+}
+
+export const FIRST_LOGIN_FILE = 'first-login.txt'
+
+/** The generated first password is kept in a file outside git (mode 600) until the owner changes it. */
+export function saveFirstLogin(dataDir: string, email: string, password: string): string | undefined {
+  const f = join(dataDir, FIRST_LOGIN_FILE)
+  try {
+    writeFileSync(f, email + String.fromCharCode(10) + password + String.fromCharCode(10), { mode: 0o600 })
+    return f
+  } catch {
+    return undefined
+  }
+}
+
+export function readFirstLogin(dataDir: string): { email: string; password: string } | undefined {
+  try {
+    const [email, password] = readFileSync(join(dataDir, FIRST_LOGIN_FILE), "utf8").split(String.fromCharCode(10)).map((l) => l.trim())
+    return email && password ? { email, password } : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Is the generated first password still the owner's password? When it is not (changed, or reset), the file is deleted:
+ * it would otherwise hold an old secret for no reason. Returns whether the owner still has to change it.
+ */
+export async function firstLoginPending(c: ConsoleContext): Promise<{ pending: boolean; email?: string }> {
+  const f = readFirstLogin(c.dataDir)
+  if (!f) return { pending: false }
+  if (await c.p.accounts.passwordMatches(f.email, f.password)) return { pending: true, email: f.email }
+  rmSync(join(c.dataDir, FIRST_LOGIN_FILE), { force: true })
+  return { pending: false }
+}

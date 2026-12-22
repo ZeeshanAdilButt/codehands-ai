@@ -1,0 +1,19 @@
+{
+  "name": "@ap/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "The Code Hands AI desktop app: an Electron shell around the console, the API, the workers and the schedules loop.",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "package": "node scripts/package.mjs"
+  },
+  "dependencies": {
+    "@ap/console": "workspace:*"
+  },
+  "devDependencies": {
+    "@electron/packager": "^20.3.0",
+    "electron": "45.3.2",
+    "esbuild": "^0.28.2"
+  }
+}

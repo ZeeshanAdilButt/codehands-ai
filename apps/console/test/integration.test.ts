@@ -1,0 +1,149 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { ScriptedProvider } from '@ap/ai-providers'
+import { ROUTES } from '@ap/control-api'
+import { createConsoleApp, createConsoleContext, ensureFirstOwner, type ConsoleContext } from '../src/index.ts'
+
+const repoRoot = join(fileURLToPath(new URL('.', import.meta.url)), '..', '..', '..')
+const PASS = 'a long test passphrase'
+let c: ConsoleContext
+let app: ReturnType<typeof createConsoleApp>
+let scratch: string
+let scripted: ScriptedProvider
+const tokens: Record<string, string> = {}
+
+const KNOWN = Object.fromEntries(['trigger', 'inputs', 'systems', 'decisions', 'review', 'outputs', 'failures'].map((t) => [t, { status: 'known', note: 'taken from the blueprint' }]))
+const REPLY = { say: 'I started from the support blueprint. It fits what you described.', spec_patch: {}, checklist: KNOWN, questions: [], ready: true }
+
+const call = async (who: string, method: string, path: string, body?: unknown, tenant = 'acme-support') => {
+  const res = await app.request(path, { method, headers: { 'content-type': 'application/json', authorization: `Bearer ${tokens[who]}`, 'x-tenant-id': tenant }, body: body === undefined ? undefined : JSON.stringify(body) })
+  const text = await res.text()
+  return { status: res.status, body: text ? JSON.parse(text) : null }
+}
+
+beforeAll(async () => {
+  mkdirSync(join(repoRoot, '.data'), { recursive: true })
+  scratch = mkdtempSync(join(repoRoot, '.data', 'ci-'))
+  scripted = new ScriptedProvider([REPLY])
+  c = await createConsoleContext({ repoRoot, dataDir: join(scratch, 'data'), clientsDir: join(scratch, 'clients'), memory: true, env: { PATH: process.env.PATH }, extraProviders: [scripted] })
+  app = createConsoleApp(c)
+  const first = await ensureFirstOwner(c, { email: 'owner@test.local', password: PASS })
+  expect(first.created).toBe(true)
+  expect((await ensureFirstOwner(c)).created).toBe(false)
+  const acc = c.p.accounts
+  await acc.createWorkspace({ id: 'acme-support', name: 'Acme Support' }, 'test')
+  await acc.createUser({ email: 'builder@test.local', password: PASS, role: 'agency-builder' })
+  await acc.createUser({ email: 'client@test.local', password: PASS, role: 'client-admin', tenantId: 'acme-support' })
+  await acc.createUser({ email: 'staff@test.local', password: PASS, role: 'client-staff', tenantId: 'acme-support' })
+  for (const [k, e] of Object.entries({ owner: 'owner@test.local', builder: 'builder@test.local', client: 'client@test.local', staff: 'staff@test.local' })) tokens[k] = (await acc.login(e, PASS)).token
+}, 60000)
+afterAll(async () => {
+  await c.close()
+  rmSync(scratch, { recursive: true, force: true })
+})
+
+describe('console routes and roles', () => {
+  it('every route of the console app has a permission entry', () => {
+    const missing = app.routes.filter((r) => r.method !== 'ALL' && /^\/(v1|api)\//.test(r.path) && !ROUTES[`${r.method} ${r.path}`]).map((r) => `${r.method} ${r.path}`)
+    expect(missing).toEqual([])
+  })
+
+  it('serves the sign-in answers next to the built web app (a catch-all route must not hide the real one)', async () => {
+    const dir = join(scratch, 'dist')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'index.html'), '<!doctype html><title>x</title>')
+    const withStatic = createConsoleApp(c, { staticDir: dir })
+    const r = await withStatic.request('/v1/auth/status')
+    expect(r.status).toBe(200)
+    expect((await r.json()).needsSetup).toBe(false)
+    expect((await withStatic.request('/v1/runs', { headers: { 'x-tenant-id': 'acme-support' } })).status).toBe(401)
+    expect((await withStatic.request('/some/page')).status).toBe(200)
+  })
+
+  it('refuses everything without a sign-in', async () => {
+    const r = await app.request('/api/interviews', { headers: { 'x-tenant-id': 'acme-support' } })
+    expect(r.status).toBe(401)
+  })
+
+  it('keeps the builder for the agency: clients and staff get 403 on every builder route', async () => {
+    for (const who of ['client', 'staff']) {
+      expect((await call(who, 'GET', '/api/interviews')).status, who).toBe(403)
+      expect((await call(who, 'POST', '/api/interviews', { client: 'x', provider: 'scripted', text: 'hi' })).status, who).toBe(403)
+      expect((await call(who, 'GET', '/api/clients')).status, who).toBe(403)
+      expect((await call(who, 'GET', '/api/ai')).status, who).toBe(403)
+      expect((await call(who, 'GET', '/v1/blueprints')).status, who).toBe(403)
+      expect((await call(who, 'GET', '/v1/connector-library')).status, who).toBe(403)
+    }
+    expect((await call('client', 'GET', '/api/about')).body.workspace).toBe('Acme Support')
+    expect((await call('client', 'GET', '/v1/client/overview')).status).toBe(200)
+  })
+
+  it('lets a builder use Ask AI but only the owner change the AI key', async () => {
+    expect((await call('builder', 'GET', '/api/ai')).status).toBe(200)
+    expect((await call('builder', 'PUT', '/api/ai/settings', { anthropicApiKey: 'sk-x' })).status).toBe(403)
+    expect((await call('owner', 'PUT', '/api/ai/settings', { anthropicApiKey: null })).status).toBe(200)
+  })
+})
+
+describe('Ask AI from a blueprint, with connectors and documents, in a client workspace', () => {
+  it('starts from the closest blueprint, tells the model about connectors and documents, generates, deploys and runs a sample', async () => {
+    const lib = (await call('owner', 'GET', '/v1/connector-library')).body
+    expect(lib.connectors.map((k: any) => k.kind)).toEqual(expect.arrayContaining(['gmail', 'smtp', 'hubspot', 'odoo', 'business-central', 'rest', 'sql-postgres']))
+    expect(lib.documents.map((d: any) => d.kind)).toContain('pdf')
+    const found = (await call('owner', 'GET', '/v1/blueprints?q=' + encodeURIComponent('answer our support emails with suggested replies'))).body
+    expect(found[0].name).toBe('support-ticket-triage')
+
+    const first = await call('owner', 'POST', '/api/interviews', { client: 'Acme Support', provider: 'scripted', text: 'We answer support emails and want suggested replies.' })
+    expect(first.status).toBe(200)
+    expect(first.body.interview.blueprint.name).toBe('support-ticket-triage')
+    expect(first.body.interview.tenant).toBe('acme-support')
+    expect(first.body.graph.nodes.map((n: any) => n.id)).toEqual(expect.arrayContaining(['ticket', 'triage', 'find', 'draft']))
+    const prompt = scripted.calls[0].prompt
+    expect(prompt).toMatch(/STARTING POINT: this interview started from the blueprint/)
+    expect(prompt).toMatch(/CONNECTOR LIBRARY/)
+    expect(prompt).toMatch(/hubspot/)
+    expect(prompt).toMatch(/DOCUMENTS the process can take in/)
+    expect(first.body.can.ok).toBe(true)
+
+    // the demo workspace does not see this interview
+    expect((await call('owner', 'GET', '/api/interviews', undefined, 'demo-shop')).body).toEqual([])
+    expect((await call('owner', 'GET', `/api/interviews/${first.body.interview.id}`, undefined, 'demo-shop')).status).toBe(404)
+
+    const id = first.body.interview.id
+    const gen = await call('owner', 'POST', `/api/interviews/${id}/generate`)
+    expect(gen.status).toBe(200)
+    expect(gen.body.report.dir).toBe('clients/acme-support/acme-support')
+    expect(gen.body.check.ok).toBe(true)
+    expect(gen.body.check.needsCode).toEqual([])
+
+    const dep = await call('owner', 'POST', '/api/clients/acme-support/deploy')
+    expect(dep.status).toBe(201)
+    expect(dep.body.sampleSystems).toEqual(expect.arrayContaining(['knowledge', 'helpdesk']))
+    const samples = (await call('owner', 'GET', '/api/clients/acme-support/samples')).body
+    expect(samples[0].label).toMatch(/Blueprint sample/)
+    const run = await call('owner', 'POST', '/api/clients/acme-support/run', { input: samples[0].input })
+    expect(run.status).toBe(202)
+    await c.p.worker.drain()
+    const view = (await call('owner', 'GET', `/v1/runs/${run.body.runId}`)).body
+    expect([view.run.status, view.run.error]).toEqual(['finished', null])
+
+    // the client sees the run in their own view, without code or prompts, and the agency sees the cost
+    const runs = (await call('client', 'GET', '/v1/client/runs')).body
+    expect(JSON.stringify(runs)).toContain(run.body.runId)
+    expect((await call('client', 'GET', `/v1/client/runs/${run.body.runId}`)).status).toBe(200)
+    expect((await call('client', 'GET', `/v1/runs/${run.body.runId}`)).status).toBe(403)
+    expect((await call('owner', 'GET', '/v1/cost/dashboard')).status).toBe(200)
+  }, 120000)
+
+  it('tests a connection and says plainly when its secret is not set', async () => {
+    expect((await call('owner', 'PUT', '/v1/connections/hubspot-crm', { kind: 'hubspot', settings: {}, readOnly: false, secretRef: 'HUBSPOT_TOKEN_TEST' })).status).toBe(200)
+    const r = await call('owner', 'POST', '/v1/connections/hubspot-crm/test', {})
+    expect(r.body.ok).toBe(false)
+    expect(r.body.detail).toMatch(/HUBSPOT_TOKEN_TEST/)
+    const sample = await call('owner', 'POST', '/v1/connections/knowledge/test', { env: 'live' })
+    expect(sample.body.ok).toBe(true)
+    expect((await call('client', 'POST', '/v1/connections/knowledge/test', {})).status).toBe(403)
+  })
+})

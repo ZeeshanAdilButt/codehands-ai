@@ -1,0 +1,345 @@
+// Checks the built app the way the owner would use it, with stand-in models and CLIs only (nothing paid, nothing real).
+//   npx tsx apps/desktop/scripts/verify.ts --exe "<...>\Code Hands AI.exe" [--out DIR]     the packaged app, its real window
+//   npx tsx apps/desktop/scripts/verify.ts --server "<...>\server.mjs"                  the bundled server on plain Node
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createConnection } from 'node:net'
+import { basename, dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { findExecutable } from '@ap/ai-providers'
+import { COMPONENT_TS, SCRIPT_REPLIES } from '../../../packages/builder/test/fixture.ts'
+import { ServerProcess, findFreePort, mintSession } from '../src/shell-lib.ts'
+import { BLUEPRINT_REPLY, runFlow, runTestRunFlow, type Call, type Ui } from '../test/e2e-flow.ts'
+
+const here = dirname(fileURLToPath(import.meta.url))
+const arg = (n: string) => {
+  const i = process.argv.indexOf(`--${n}`)
+  return i >= 0 ? process.argv[i + 1] : undefined
+}
+const exe = arg('exe')
+const serverJs = arg('server')
+const outDir = resolve(arg('out') ?? join(here, '..', '.build', 'verify'))
+if (!exe && !serverJs) throw new Error('Give --exe or --server.')
+mkdirSync(outDir, { recursive: true })
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+const results: [string, boolean, string][] = []
+const check = (name: string, ok: boolean, detail = '') => {
+  results.push([name, ok, detail])
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? '  ' + detail : ''}`)
+}
+const portOpen = (port: number) =>
+  new Promise<boolean>((res) => {
+    const s = createConnection({ port, host: '127.0.0.1' }, () => (s.destroy(), res(true)))
+    s.on('error', () => res(false))
+  })
+
+// ---- a scratch area under C:\work, removed at the end ----------------------------------------------------------
+const scratch = mkdtempSync(join('C:\\work', 'jv-'))
+const userData = join(scratch, 'userdata')
+const projects = join(scratch, 'projects')
+const cfg = join(scratch, 'gitconfig')
+writeFileSync(cfg, '')
+writeFileSync(join(scratch, 'script.json'), JSON.stringify(SCRIPT_REPLIES))
+writeFileSync(join(scratch, 'component.ts'), COMPONENT_TS)
+const sys = process.env.SystemRoot ?? 'C:\\Windows'
+const fakes = join(here, '..', 'test', 'fakes')
+const PATH = [fakes, dirname(findExecutable('git')!), dirname(process.execPath), join(sys, 'System32')].join(';')
+const identity = { name: 'Verify Owner', email: 'verify@example.com' }
+const env: NodeJS.ProcessEnv = {
+  PATH, Path: PATH, PATHEXT: process.env.PATHEXT, SystemRoot: sys, ComSpec: process.env.ComSpec, TEMP: process.env.TEMP, TMP: process.env.TMP, APPDATA: join(scratch, 'appdata'), LOCALAPPDATA: process.env.LOCALAPPDATA,
+  USERPROFILE: scratch, HOME: scratch, GIT_CONFIG_GLOBAL: cfg, GIT_CONFIG_NOSYSTEM: '1',
+  JIFFY_USER_DATA: userData, JIFFY_DATA_DIR: join(userData, 'data'), JIFFY_PROJECTS_DIR: projects, JIFFY_AI_SCRIPT: join(scratch, 'script.json'), FAKE_COMPONENT_FILE: join(scratch, 'component.ts'),
+}
+
+// ---- Chrome DevTools Protocol, to look at and drive the real window ---------------------------------------------
+class Cdp {
+  private id = 0
+  private pending = new Map<number, (v: any) => void>()
+  private ws!: WebSocket
+  static async connect(debugPort: number, urlStartsWith: string): Promise<Cdp> {
+    for (let i = 0; i < 240; i++) {
+      try {
+        const list = (await (await fetch(`http://127.0.0.1:${debugPort}/json`)).json()) as { type: string; url: string; webSocketDebuggerUrl: string }[]
+        const page = list.find((t) => t.type === 'page' && t.url.startsWith(urlStartsWith))
+        if (page) {
+          const c = new Cdp()
+          c.ws = new WebSocket(page.webSocketDebuggerUrl)
+          await new Promise<void>((res, rej) => ((c.ws.onopen = () => res()), (c.ws.onerror = () => rej(new Error('cdp socket')))))
+          c.ws.onmessage = (m) => {
+            const j = JSON.parse(String(m.data))
+            if (j.id && c.pending.has(j.id)) (c.pending.get(j.id)!(j), c.pending.delete(j.id))
+          }
+          return c
+        }
+      } catch {
+        /* the app is still starting */
+      }
+      await sleep(500)
+    }
+    throw new Error('the window never showed the console')
+  }
+  send(method: string, params: object = {}): Promise<any> {
+    const id = ++this.id
+    // a window that stops answering (hidden, hung) must fail the check with a name, not hang the run
+    return new Promise((res, rej) => {
+      const t = setTimeout(() => (this.pending.delete(id), rej(new Error(`the window did not answer ${method} within 90 s`))), 90_000)
+      this.pending.set(id, (v) => (clearTimeout(t), res(v)))
+      this.ws.send(JSON.stringify({ id, method, params }))
+    })
+  }
+  async eval<T = any>(expression: string): Promise<T> {
+    const r = await this.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true })
+    if (r.result?.exceptionDetails) throw new Error(JSON.stringify(r.result.exceptionDetails).slice(0, 400))
+    return r.result?.result?.value as T
+  }
+  async shot(name: string, width?: number, height?: number) {
+    if (width) await this.send('Emulation.setDeviceMetricsOverride', { width, height: height ?? 900, deviceScaleFactor: 1, mobile: width < 500 })
+    await sleep(600)
+    const r = await this.send('Page.captureScreenshot', { format: 'png' })
+    writeFileSync(join(outDir, name), Buffer.from(r.result.data, 'base64'))
+    if (width) await this.send('Emulation.clearDeviceMetricsOverride')
+  }
+  close() {
+    this.ws.close()
+  }
+}
+const pageCall = (c: Cdp): Call => async (method, path, body) => {
+  const r = await c.eval(`(async () => { const r = await fetch(${JSON.stringify(path)}, { method: ${JSON.stringify(method)}, headers: { 'content-type': 'application/json', 'x-tenant-id': 'demo-shop' }, body: ${body === undefined ? 'undefined' : JSON.stringify(JSON.stringify(body))} }); const t = await r.text(); return { status: r.status, body: t ? JSON.parse(t) : null } })()`)
+  if (!r) throw new Error(`no answer from the window for ${method} ${path}`)
+  return r
+}
+
+// ---- running the packaged app ----------------------------------------------------------------------------------
+let DEBUG = 9333 // the first app's DevTools port can linger a moment after it quits, so the second start uses another
+let app: ChildProcess | undefined
+const launch = (extra: string[] = [], e: NodeJS.ProcessEnv = env) => spawn(exe!, [`--remote-debugging-port=${DEBUG}`, ...extra], { env: e, stdio: 'ignore', windowsHide: false })
+const exited = (p: ChildProcess, ms: number) => new Promise<number | null | 'timeout'>((res) => { if (p.exitCode !== null) return res(p.exitCode); const t = setTimeout(() => res('timeout'), ms); p.once('exit', (c) => (clearTimeout(t), res(c))) })
+const lastPort = () => JSON.parse(readFileSync(join(userData, 'shell-settings.json'), 'utf8')).lastPort as number
+
+async function runExe() {
+  // first start
+  let t0 = Date.now()
+  app = launch()
+  let cdp = await Cdp.connect(DEBUG, 'http://127.0.0.1:')
+  const firstLoad = Date.now() - t0
+  const port = lastPort()
+  check('first start: the window loads the console', true, `${(firstLoad / 1000).toFixed(1)} s from launch`)
+  check('server answers health on 127.0.0.1', (await fetch(`http://127.0.0.1:${port}/healthz`)).ok)
+  check('data lives in the user data folder', existsSync(join(userData, 'data', 'platform')) && existsSync(join(userData, 'shell-settings.json')), userData)
+  check('no source checkout needed: the app folder holds the server', existsSync(join(dirname(exe!), 'resources', 'app', 'server.mjs')))
+  // With no project open the shell shows Projects whatever the address is. It fills in after its requests answer,
+  // so wait for its own headings rather than a fixed pause.
+  const bodyText = () => cdp.eval<string>("(document.body && document.body.innerText) || ''")
+  for (let i = 0; i < 40 && !/Open an existing project/.test(await bodyText()); i++) await sleep(500)
+  const info = await cdp.eval<{ title: string; shell: string; text: string }>(`({ title: document.title, shell: typeof (window.jiffyDesktop && window.jiffyDesktop.pickFolder), text: document.body.innerText })`)
+  check('with no project open the window shows Projects: New project and Open an existing project', /New project/.test(info.text) && /Open an existing project/.test(info.text), info.title + ' | ' + info.text.replace(/\s+/g, ' ').slice(0, 160))
+  check('the page can reach the shell (folder picker bridge)', info.shell === 'function')
+  check('no password page: signed in by the shell', !/Sign in|Forgot your password/.test(info.text))
+  const me = await pageCall(cdp)('GET', '/v1/auth/me')
+  check('signed in as the owner from the window', me.status === 200 && me.body.user.email === 'owner@jiffy.local')
+  const bare = await fetch(`http://127.0.0.1:${port}/v1/auth/me`)
+  check('a plain request without the window cookie is refused', bare.status === 401)
+  const evil = await fetch(`http://127.0.0.1:${port}/api/projects`, { headers: { origin: 'https://evil.example', 'sec-fetch-site': 'cross-site' } })
+  check('a request from another site is refused', evil.status === 403)
+  const loc = await fetch(`http://localhost:${port}/healthz`)
+  check('the name localhost is refused (host check)', loc.status === 403)
+  await cdp.shot('01-projects-desktop.png')
+  await cdp.shot('02-projects-375.png', 375, 800)
+
+  // the whole job, through the window
+  const flow = await runFlow({ call: pageCall(cdp), location: projects, project: 'Acme Orders', identity, log: (m) => console.log('      ' + m), gitEnv: env })
+  check('new project scaffolded and committed', /Verify Owner <verify@example.com>\|Start the Acme Orders project/.test(flow.firstCommitSubject), flow.root)
+  check('interview with the scripted model wrote files into the project', existsSync(join(flow.clientDir, 'workflow.yaml')))
+  check('Build it with the stand-in claude gave a diff, type check passed', flow.buildChecks.some((c) => c.name === 'Type check' && c.status === 'pass'), flow.buildChecks.map((c) => `${c.name}:${c.status}`).join(', '))
+  check('Accept wrote into the project and Commit committed only those files', flow.commitFiles.join() === flow.accepted.join(), flow.commitFiles.join())
+  check('deploy and a sample run from the project files finished', flow.runStatus === 'finished')
+  // look at the app again with a project open
+  await cdp.eval('location.hash = "/clients/demo-orders"; location.reload()')
+  await sleep(3000)
+  await cdp.shot('03-client-desktop.png')
+  await cdp.shot('04-client-375.png', 375, 800)
+  await cdp.eval('location.hash = "/projects"; location.reload()')
+  await sleep(2500)
+  await cdp.shot('05-project-desktop.png')
+  await cdp.shot('06-project-375.png', 375, 800)
+  const overflow = await cdp.eval<boolean>('document.documentElement.scrollWidth > document.documentElement.clientWidth')
+  check('no sideways scroll at the window width', !overflow)
+  cdp.close()
+
+  // a second launch brings the first one forward and does not start a second server
+  const second = launch()
+  const sc = await exited(second, 30_000)
+  check('a second launch exits at once (single instance)', sc === 0, String(sc))
+  check('and there is still one healthy server', (await fetch(`http://127.0.0.1:${port}/healthz`)).ok)
+
+  // Quit stops the server
+  const quit = launch(['--quit'])
+  await exited(quit, 30_000)
+  const qStart = Date.now()
+  const ac = await exited(app, 60_000)
+  console.log(`      quit took ${((Date.now() - qStart) / 1000).toFixed(1)} s after the --quit call returned`)
+  check('Quit: the app exits', ac === 0, String(ac))
+  await sleep(500)
+  check('Quit: the server is gone and the port is free', !(await portOpen(port)))
+  check('Quit: the database lock file is released', !existsSync(join(userData, 'data', 'server.pid')))
+
+  // second start reuses the data
+  DEBUG = 9335
+  t0 = Date.now()
+  app = launch()
+  cdp = await Cdp.connect(DEBUG, 'http://127.0.0.1:')
+  const secondLoad = Date.now() - t0
+  const port2 = lastPort()
+  await sleep(2000)
+  const call = pageCall(cdp)
+  const projectsNow = (await call('GET', '/api/projects')).body
+  check('second start reuses the data: the project is open again', projectsNow.current?.name === 'Acme Orders' && projectsNow.recent.length === 1, `${(secondLoad / 1000).toFixed(1)} s, port ${port2}${port2 === port ? ' (same address)' : ''}`)
+  check('the built component and the runs are still there', ((await call('GET', '/api/clients')).body as { name: string; ok: boolean }[])[0]?.ok === true && (await call('GET', '/api/projects/current/runs')).body.length === 2)
+  // with the project open again the first screen is Home: first-run checklist and Needs you; Projects is one click away
+  for (let i = 0; i < 40 && !/Needs you/.test(await cdp.eval<string>("(document.body && document.body.innerText) || ''")); i++) await sleep(500)
+  const home = await cdp.eval<string>("(document.body && document.body.innerText) || ''")
+  check('with a project open the window shows Home: the checklist and Needs you', /Next step, \d+ of \d+|Everything is set up/.test(home) && /Needs you/.test(home), home.replace(/\s+/g, ' ').slice(0, 160))
+  await cdp.shot('07-home-desktop.png')
+  await cdp.shot('08-home-375.png', 375, 800)
+  const toProjects = await cdp.eval<boolean>(`(() => { const a = [...document.querySelectorAll('a')].find((x) => (x.getAttribute('href') || '').endsWith('#/projects')); if (!a) return false; a.click(); return true })()`)
+  for (let i = 0; i < 20 && !/Open an existing project/.test(await cdp.eval<string>("(document.body && document.body.innerText) || ''")); i++) await sleep(500)
+  const projText = await cdp.eval<string>("(document.body && document.body.innerText) || ''")
+  check('Projects is reachable from Home and shows New project and Open an existing project', toProjects && /New project/.test(projText) && /Open an existing project/.test(projText), toProjects ? '' : 'no link to #/projects on Home')
+  await cdp.shot('09-projects-from-home.png')
+  await cdp.shot('10-second-start.png')
+  cdp.close()
+  const q2 = launch(['--quit'])
+  await exited(q2, 30_000)
+  check('second Quit stops the server too', (await exited(app, 60_000)) === 0 && !(await portOpen(port2)))
+}
+
+/** Drives the real window: the same keys and clicks a person would use, through the page itself. */
+const windowUi = (c: Cdp): Ui => {
+  const q = (s: string) => JSON.stringify(s)
+  const waitFor = async (sel: string, ms = 30_000) => {
+    const end = Date.now() + ms
+    while (Date.now() < end) {
+      if (await c.eval<boolean>(`!!document.querySelector(${q(sel)})`)) return true
+      await sleep(300)
+    }
+    return false
+  }
+  return {
+    waitFor,
+    async open(hash) {
+      // a reload every time: the window learns about a project made through the API only when it loads again
+      await c.eval(`location.hash = ${q(hash)}; location.reload()`)
+      await sleep(1500)
+      await waitFor('.main', 30_000)
+      await sleep(500)
+    },
+    async click(sel) {
+      if (!(await c.eval<boolean>(`(() => { const e = document.querySelector(${q(sel)}); if (!e) return false; e.click(); return true })()`))) throw new Error(`nothing to click: ${sel}`)
+    },
+    text: (sel) => c.eval<string>(sel ? `(document.querySelector(${q(sel)}) || document.body).innerText` : "(document.body && document.body.innerText) || ''"),
+    async select(sel, match) {
+      const done = await c.eval<boolean>(`(() => { const el = document.querySelector(${q(sel)}); if (!el) return false; const o = [...el.options].find((x) => new RegExp(${q(match.source)}, 'i').test(x.text)); if (!o) return false; Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(el, o.value); el.dispatchEvent(new Event('change', { bubbles: true })); return true })()`)
+      if (!done) throw new Error(`no option matching ${match} in ${sel}`)
+      await sleep(300)
+    },
+  }
+}
+
+/**
+ * The job the owner could not do: run a test of a workflow. A second launch of the packaged app on an EMPTY data folder:
+ * New project, an Ask AI interview from the order intake blueprint with the scripted stand-in model, Generate files (the folder must
+ * have the blueprint's cases and fixtures), open the workflow page and press Run a test in the window, see a finished run in Runs.
+ * Then the same on a temporary copy of the Northwind folder (no sample cases), using "Add the blueprint's sample cases".
+ */
+async function runExeTestRun() {
+  const s2 = join(scratch, 'testrun')
+  mkdirSync(s2, { recursive: true })
+  const ud = join(s2, 'userdata')
+  const script = join(s2, 'script.json')
+  writeFileSync(script, JSON.stringify([BLUEPRINT_REPLY]))
+  const env2: NodeJS.ProcessEnv = { ...env, APPDATA: join(s2, 'appdata'), USERPROFILE: s2, HOME: s2, JIFFY_USER_DATA: ud, JIFFY_DATA_DIR: join(ud, 'data'), JIFFY_PROJECTS_DIR: join(s2, 'projects'), JIFFY_AI_SCRIPT: script }
+  const northwind = arg('northwind') ?? 'clients\\demo-shop\\northwind-supplies'
+  const haveNorthwind = existsSync(join(northwind, 'workflow.yaml'))
+  DEBUG = 9337
+  const wasEmpty = !existsSync(ud)
+  const t0 = Date.now()
+  app = launch([], env2)
+  const cdp = await Cdp.connect(DEBUG, 'http://127.0.0.1:')
+  check('test run: the app starts on an EMPTY data folder and loads the console', wasEmpty, `${((Date.now() - t0) / 1000).toFixed(1)} s`)
+  for (let i = 0; i < 40 && !/Open an existing project/.test(await cdp.eval<string>("(document.body && document.body.innerText) || ''")); i++) await sleep(500)
+  check('test run: nothing is set up yet (Projects asks for New project)', /New project/.test(await cdp.eval<string>("(document.body && document.body.innerText) || ''")))
+  try {
+    const r = await runTestRunFlow({ call: pageCall(cdp), ui: windowUi(cdp), location: join(s2, 'projects'), project: 'Northwind Check', identity, northwind: haveNorthwind ? northwind : undefined, log: (m) => console.log('      ' + m) })
+    check('test run: interview from the order intake blueprint generated 7 cases and 6 fixtures into the folder', r.casesGenerated === 7 && r.fixturesGenerated === 6, `${r.casesGenerated} cases, ${r.fixturesGenerated} fixtures`)
+    check('test run: Run a test on the workflow page deployed a draft, said so, and the clean order finished', /Finished/.test(r.firstResult) && /deployed one/.test(r.firstResult), r.firstResult.slice(0, 140))
+    check('test run: the unknown product waits for a person and links to the Review queue', /Waiting for a person/.test(r.waitResult) && /Review queue/.test(r.waitResult), r.waitResult.slice(0, 140))
+    check('test run: Runs shows a finished run of order-intake', r.runsFinished >= 1, `${r.runsFinished} finished`)
+    check(`test run: ${haveNorthwind ? 'a copy of the Northwind folder' : 'a folder made like Northwind'} had no sample and offered Add the blueprint's sample cases`, r.northwindBefore.samples === 0 && r.northwindBefore.canAdd)
+    check('test run: Add sample cases added the 7 cases and a test run on it finished', r.northwindAdded === 7 && /Finished/.test(r.northwindResult), r.northwindResult.slice(0, 140))
+    if (haveNorthwind) check('test run: the original Northwind folder was not touched', r.northwindSourceUntouched)
+    await cdp.eval('location.hash = "/workflow/order-intake"')
+    await sleep(1500)
+    await cdp.shot('11-run-a-test.png')
+  } catch (e) {
+    check('test run: the whole flow ran to the end', false, (e as Error).message)
+  }
+  cdp.close()
+  const q = launch(['--quit'], env2)
+  await exited(q, 30_000)
+  check('test run: Quit stops this app too', (await exited(app!, 60_000)) === 0)
+}
+
+async function runServer() {
+  const secret = 'verify-secret-'.padEnd(48, 'x')
+  const port = await findFreePort([], [9100, 9199])
+  const mk = () => new ServerProcess({ execPath: process.execPath, script: resolve(serverJs!), cwd: dirname(resolve(serverJs!)), env: { ...env, JIFFY_PORT: String(port), JIFFY_DESKTOP_SECRET: secret, JIFFY_TSC: join(dirname(resolve(serverJs!)), 'tools', 'tsc', 'lib', 'tsc.exe') }, logFile: join(scratch, 'server.log'), readyTimeoutMs: 120_000 })
+  const s = mk()
+  await s.start()
+  const { token } = await mintSession(port, secret)
+  const call: Call = async (method, path, body) => {
+    const res = await fetch(`http://127.0.0.1:${port}${path}`, { method, headers: { 'content-type': 'application/json', 'x-tenant-id': 'demo-shop', authorization: `Bearer ${token}` }, body: body === undefined ? undefined : JSON.stringify(body) })
+    const text = await res.text()
+    return { status: res.status, body: text ? JSON.parse(text) : null }
+  }
+  const flow = await runFlow({ call, location: projects, project: 'Acme Orders', identity, log: (m) => console.log('      ' + m), gitEnv: env })
+  check('bundled server: whole job runs (project, interview, build, accept, commit, run)', flow.runStatus === 'finished', flow.root)
+  check('bundled server: stops cleanly', (await s.stop()) === 0 && !(await portOpen(port)))
+  const s2 = mk()
+  await s2.start()
+  const t2 = (await mintSession(port, secret)).token
+  const again = await (await fetch(`http://127.0.0.1:${port}/api/projects`, { headers: { authorization: `Bearer ${t2}` } })).json()
+  check('bundled server: second start reuses the data', again.current?.name === 'Acme Orders')
+  await s2.stop()
+}
+
+try {
+  if (exe) {
+    await runExe()
+    await runExeTestRun()
+  }
+  else await runServer()
+} catch (e) {
+  check('verification ran to the end', false, (e as Error).message)
+} finally {
+  try {
+    app?.kill()
+  } catch {
+    /* already gone */
+  }
+  await sleep(1500)
+  try {
+    for (const f of [join(userData, 'logs', 'server.log'), join(userData, 'logs', 'shell.log'), join(scratch, 'server.log')]) if (existsSync(f)) writeFileSync(join(outDir, 'copy-' + basename(f)), readFileSync(f))
+  } catch {
+    /* no log to keep */
+  }
+  // the verify scratch is ours: remove it (git objects of the throwaway projects live inside it)
+  try {
+    rmSync(scratch, { recursive: true, force: true })
+  } catch {
+    /* a file may still be in use; the next run's folder name differs */
+  }
+}
+const bad = results.filter((r) => !r[1])
+console.log(`\n${results.length - bad.length} of ${results.length} checks passed.`)
+process.exit(bad.length ? 1 : 0)

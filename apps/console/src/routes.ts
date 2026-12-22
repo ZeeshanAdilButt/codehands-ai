@@ -1,0 +1,1067 @@
+import { createHash } from 'node:crypto'
+import { AsyncLocalStorage } from 'node:async_hooks'
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { Hono } from 'hono'
+import { CHAT_APIS, chatBaseUrl, type Env } from '@ap/control-api'
+import { z, ZodError } from 'zod'
+import { parse as parseYaml } from 'yaml'
+import { insideRoot, type ProviderId } from '@ap/ai-providers'
+import {
+  EditError, editWorkflowYaml, canGenerate, checkClient, checkWorkflow, clientSlug, generateFolder, rebuildCheck, writeRebuildRecord, diffSpecs, frozenWrites, frozenDrift, markStale, readFrozen, lockedBoxes, setLock, planWrite, emptySpec, ProcessSpecSchema, irToGraph, listClientFiles, loadClientComponents, newInterview, readClientIr, specToIr,
+  takeTurn, writeClientFiles, addRecordedCase, readRecordedCases, runComponentCases, type RecordedCall, specFromBlueprint, refOf, TOPICS, readBlueprintSamples, blueprintSampleFiles, readCases, sampleCases, hasUsableCases, upsertCaseYaml, type InterviewState, type OwnerInput,
+} from '@ap/builder'
+import { describeOutcome } from './outcome.ts'
+import { repeatScore } from './repeat.ts'
+import { HARNESS_SETTINGS, modelsInSpec, modelSpecSchema, parseWorkflow, parseWorkflowYaml, stableStringify, type ModelSpec } from '@ap/core'
+import { loadEmails, prepareWorkspaceForBlueprint, resolveFiles, connectorLibraryText, kindOf, settingsFor, missingSettings, buildSecret } from '@ap/control-api'
+import { firstLoginPending, type ConsoleContext } from './context.ts'
+import { HttpError } from './errors.ts'
+import { NoProjectError } from './projects.ts'
+import { projectRoutes } from './project-routes.ts'
+
+
+const NL = String.fromCharCode(10)
+const Provider = z.enum(['anthropic', 'claude-cli', 'codex-cli', 'scripted', ...CHAT_APIS])
+const Answers = z.array(z.object({ questionId: z.string(), text: z.string().optional(), skipped: z.boolean().optional() }))
+
+/** The routes the console adds on top of the control API: AI choice, interviews, client folders, builds, deploy and run. */
+export function builderRoutes(c: ConsoleContext) {
+  const api = new Hono<Env>()
+  const busy = new Set<string>()
+  /** Who is asking, per request: the workspace (from x-tenant-id) decides the folders, the builds and every platform call. */
+  const als = new AsyncLocalStorage<{ T: string }>()
+  const scope = () => {
+    const st = als.getStore()!
+    return { T: st.T, /** The build manager of this workspace in the open project. Throws when no project is open. */ get builds() { return c.buildsFor(st.T) } }
+  }
+  const TT = () => scope().T
+  const cdir = () => {
+    const d = join(c.clientsDir, scope().T)
+    mkdirSync(d, { recursive: true })
+    return d
+  }
+  api.use('*', async (ctx, next) => {
+    const T = ctx.get('tenant')
+    await als.run({ T }, () => next())
+  })
+
+  api.onError((e, ctx) => {
+    if (e instanceof NoProjectError) return ctx.json({ error: e.message, noProject: true }, 409)
+    if (e instanceof HttpError) return ctx.json({ error: e.message, ...e.extra }, e.status as any)
+    if (e instanceof ZodError) return ctx.json({ error: 'The request was not understood: ' + e.issues.map((i) => `${i.path.join('.') || 'body'} ${i.message}`).join('; ') }, 400)
+    return ctx.json({ error: (e as Error).message }, 500)
+  })
+
+  const body = async <S extends z.ZodTypeAny>(ctx: { req: { json: () => Promise<unknown> } }, s: S): Promise<z.infer<S>> => s.parse(await ctx.req.json().catch(() => ({})))
+  const interview = (id: string) => {
+    const s = c.interviews.get(id)
+    // a workspace sees only its own interviews
+    if (!s || (s.tenant ?? c.tenant) !== TT()) throw new HttpError(404, 'That interview was not found.')
+    return s
+  }
+  const clientDir = (name: string) => join(cdir(), clientSlug(name))
+  const needClient = (name: string) => {
+    if (!existsSync(clientDir(name))) throw new HttpError(404, `There is no client folder called ${name}.`)
+  }
+  /** A blueprint's files as Generate copies them into a folder. */
+  const blueprintSource = (name: string) => {
+    const bp = c.blueprints.get(name)
+    return bp ? { name: bp.meta.name, title: bp.meta.title, samples: readBlueprintSamples(bp.dir), prompts: bp.prompts } : undefined
+  }
+
+  // ---- AI providers ("Ask with") ----
+  const aiView = async (fresh = false) => {
+    const readiness = await c.providers.readiness(fresh)
+    return { providers: readiness, pick: await c.providers.defaultPick(), last: c.providers.last() ?? null, settings: c.settings.publicView(c.env) }
+  }
+  api.get('/ai', async (ctx) => ctx.json(await aiView()))
+  api.put('/ai/settings', async (ctx) => {
+    const { chatApi, ...settings } = await body(ctx, z.object({
+      anthropicApiKey: z.string().nullable().optional(), anthropicModel: z.string().optional(),
+      claudeModel: z.string().optional(), codexModel: z.string().optional(), claudeUseEnvKey: z.boolean().optional(),
+      chatApi: z.object({
+        id: z.enum(CHAT_APIS), model: z.string().trim().max(256).optional(),
+        apiKey: z.string().trim().min(1).max(8192).regex(/^[!-~]+$/).nullable().optional(),
+        baseUrl: z.string().trim().max(2048).optional(),
+      }).optional(),
+    }))
+    if (chatApi) {
+      const { id, model, apiKey, baseUrl } = chatApi
+      if (baseUrl !== undefined && (id !== 'compatible' || !apiKey)) throw new HttpError(400, 'Enter a new compatible API key when changing the endpoint.')
+      if (apiKey === null) {
+        await c.aiVault.delete(id)
+      } else if (apiKey) {
+        if (c.env[id.toUpperCase() + '_API_KEY']?.trim()) throw new HttpError(400, 'An environment key is already active. Remove it before saving another key.')
+        const url = id === 'compatible' && baseUrl ? chatBaseUrl(baseUrl) : undefined
+        if (id === 'compatible' && (!url || !model)) throw new HttpError(400, 'Enter a model ID and an HTTPS base URL without credentials or query parameters. Localhost also accepts HTTP.')
+        await c.aiVault.set(id, JSON.stringify({ apiKey, baseUrl: url }))
+      }
+      if (model !== undefined) c.settings.update({ [`${id}Model`]: model })
+    }
+    if (Object.keys(settings).length) c.settings.update(settings as any)
+    return ctx.json(await aiView(true))
+  })
+  api.put('/ai/last', async (ctx) => {
+    const b = await body(ctx, z.object({ provider: Provider }))
+    c.providers.remember(b.provider)
+    return ctx.json({ ok: true })
+  })
+  api.post('/ai/test', async (ctx) => {
+    const b = await body(ctx, z.object({ provider: Provider }))
+    return ctx.json(await c.providers.test(b.provider))
+  })
+
+  // ---- Interviews ----
+  /** Boxes of the interview whose code is built in its client folder (a component.ts under the box's component). */
+  const builtOf = (s: InterviewState) => {
+    const dir = join(cdir(), clientSlug(s.client), 'components')
+    if (!existsSync(dir)) return []
+    try {
+      return specToIr(s.spec, c.baseCatalog()).boxes.filter((b) => b.needsCode && existsSync(join(dir, ...b.use.split('/'), 'component.ts'))).map((b) => b.id)
+    } catch {
+      return []
+    }
+  }
+  /** Box id and label of each box that uses one of these components. */
+  const boxesUsing = (s: InterviewState, uses: string[]) => {
+    try {
+      const want = new Set(uses)
+      return specToIr(s.spec, c.baseCatalog()).boxes.filter((b) => want.has(b.use)).map((b) => ({ id: b.id, label: s.spec.steps.find((x) => x.id === b.id)?.label ?? b.id, use: b.use }))
+    } catch {
+      return []
+    }
+  }
+  /** Built boxes whose contract Generate changed with the owner's leave: their code must be built again. */
+  const staleOf = (s: InterviewState) => boxesUsing(s, Object.keys(readFrozen(clientDir(s.client)).stale)).map((b) => b.id)
+  const viewOf = (s: InterviewState) => {
+    let graph = null as ReturnType<typeof irToGraph> | null
+    let graphError: string | undefined
+    try {
+      const { ir } = specToIr(s.spec, c.catalog())
+      graph = irToGraph(parseWorkflow(ir), c.p.registry)
+    } catch (e) {
+      graphError = (e as Error).message
+    }
+    const built = builtOf(s)
+    return { interview: s, graph, graphError, topics: TOPICS, can: canGenerate(s), built, locked: lockedBoxes(s, built), stale: staleOf(s) }
+  }
+  const models = async () => {
+    // a new workspace has no models yet: give it the two stand-ins, which cost nothing and call nothing
+    if (!(await c.p.services.admin.models(TT())).length) {
+      await c.p.services.admin.upsertModel(TT(), { name: 'fake-fast', provider: 'fake', inputPerMTok: 0.25, outputPerMTok: 1.25 })
+      await c.p.services.admin.upsertModel(TT(), { name: 'fake-reader', provider: 'fake', inputPerMTok: 3, outputPerMTok: 15, fallback: 'fake-fast' })
+    }
+    return (await c.p.services.admin.models(TT())).map((m: any) => m.name as string)
+  }
+
+  api.get('/interviews', (ctx) => ctx.json(c.interviews.list().filter((s) => (s.tenant ?? c.tenant) === TT()).map((s) => ({ id: s.id, client: s.client, title: s.title, phase: s.phase, updatedAt: s.updatedAt, steps: s.spec.steps.length, known: Object.values(s.topics).filter((t) => t.status === 'known').length, topics: Object.keys(s.topics).length, blueprint: s.blueprint?.title ?? null }))))
+
+  api.post('/interviews', async (ctx) => {
+    const b = await body(ctx, z.object({ id: z.string().regex(/^iv-[a-z0-9]{6,16}$/).optional(), client: z.string().min(1), title: z.string().optional(), provider: Provider, text: z.string().min(1), blueprint: z.string().optional() }))
+    const slug = clientSlug(b.client)
+    if (!slug) throw new HttpError(400, 'Give the client a name with letters or digits.')
+    const id = b.id ?? `iv-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`
+    if (c.interviews.get(id)) throw new HttpError(409, 'That interview already exists.')
+    // start from the closest blueprint unless the owner chose one or none
+    const wanted = b.blueprint ?? 'auto'
+    const hit = wanted === 'none' ? undefined : wanted === 'auto' ? c.blueprints.closest(b.text)?.blueprint : c.blueprints.get(wanted)
+    let spec
+    try {
+      spec = hit ? specFromBlueprint(hit, c.catalog()) : undefined
+    } catch {
+      spec = undefined
+    }
+    const s = newInterview({ id, client: slug, title: b.title ?? b.client, provider: b.provider, tenant: TT(), ...(hit && spec ? { blueprint: refOf(hit), spec } : {}) })
+    c.interviews.save(s)
+    c.providers.remember(b.provider)
+    return runTurn(ctx, s, { text: b.text }, b.provider)
+  })
+
+  /** What the provider is doing right now, per interview, so the screen can show it is working. Kept in memory only. */
+  const progress = new Map<string, { provider: string; startedAt: number; events: { at: number; text: string }[]; done: boolean }>()
+  api.get('/interviews/:id/progress', (ctx) => {
+    const p = progress.get(ctx.req.param('id'))
+    if (!p) return ctx.json({ busy: false, events: [], elapsedMs: 0 })
+    return ctx.json({ busy: !p.done, provider: p.provider, startedAt: p.startedAt, elapsedMs: Date.now() - p.startedAt, events: p.events })
+  })
+
+  const runTurn = async (ctx: { json: (o: unknown, s?: any) => Response }, s: InterviewState, input: OwnerInput, provider: ProviderId, extra?: string) => {
+    if (busy.has(s.id)) throw new HttpError(409, 'The builder is still thinking about the last message.')
+    busy.add(s.id)
+    const prog = { provider, startedAt: Date.now(), events: [] as { at: number; text: string }[], done: false }
+    progress.set(s.id, prog)
+    const note = (text: string) => {
+      const last = prog.events.at(-1)
+      // "Writing the reply, 300 characters" updates one line instead of adding hundreds
+      if (last && last.text.startsWith('Writing the reply') && text.startsWith('Writing the reply')) prog.events[prog.events.length - 1] = { at: Date.now() - prog.startedAt, text }
+      else prog.events.push({ at: Date.now() - prog.startedAt, text })
+      if (prog.events.length > 40) prog.events.splice(0, prog.events.length - 40)
+    }
+    try {
+      const next = await takeTurn(s, input, { provider: c.providers.get(provider), catalog: c.catalog(), models: await models(), connectors: connectorLibraryText(), sessionDir: join(c.projectData, 'scratch', s.id, provider), onProgress: note, built: builtOf(s) }, extra)
+      c.interviews.save(next)
+      c.providers.remember(provider)
+      return ctx.json(viewOf(next))
+    } catch (e) {
+      const kept = (e as any).state as InterviewState | undefined
+      if (kept) c.interviews.save(kept)
+      throw new HttpError(502, (e as Error).message, kept ? viewOf(kept) : {})
+    } finally {
+      prog.done = true
+      busy.delete(s.id)
+    }
+  }
+
+  api.get('/interviews/:id', (ctx) => ctx.json(viewOf(interview(ctx.req.param('id')))))
+
+  api.post('/interviews/:id/turn', async (ctx) => {
+    const b = await body(ctx, z.object({ provider: Provider, text: z.string().optional(), answers: Answers.optional() }))
+    return runTurn(ctx, interview(ctx.req.param('id')), { text: b.text, answers: b.answers }, b.provider)
+  })
+
+  /** Sends the compiler's complaints back to the builder as the next turn. */
+  api.post('/interviews/:id/fix', async (ctx) => {
+    const b = await body(ctx, z.object({ provider: Provider }))
+    const s = interview(ctx.req.param('id'))
+    const check = checkClient(cdir(), s.client, c.p.registry)
+    if (check.ok) throw new HttpError(409, 'The workflow has no compile errors, so there is nothing to fix.')
+    const lines = check.errors.map((e) => `- ${e.text}${e.hint ? ` (${e.hint})` : ''}`).join('\n')
+    return runTurn(ctx, s, { text: `The compiler found these problems in the workflow you described. Please fix them in spec_patch:\n${lines}` }, b.provider)
+  })
+
+  /** What Generate would make from the interview as it is now. */
+  const generationOf = (s: InterviewState) => {
+    const can = canGenerate(s)
+    const open = [
+      ...(s.spec.facts.notes ?? []),
+      ...s.questions.filter((q) => q.status === 'skipped').map((q) => `Skipped by the owner: ${q.text}`),
+      ...can.gaps.map((g) => `Not discussed yet: ${g}`),
+      ...can.partial.map((g) => `Only partly discussed: ${g}`),
+    ]
+    const spec = { ...s.spec, name: s.spec.name ?? clientSlug(s.client) }
+    // a blueprint brings its first prompts, its test cases and the fixtures they use, so the boxes it kept can run a sample at once
+    return { can, spec, g: generateFolder(spec, c.baseCatalog(), { notes: open }, s.blueprint ? blueprintSource(s.blueprint.name) : undefined) }
+  }
+  /** The spec the last Generate wrote into the client folder, or none. */
+  const lastGenerated = (s: InterviewState) => {
+    const f = join(clientDir(s.client), 'spec.json')
+    try {
+      return existsSync(f) ? ProcessSpecSchema.parse(JSON.parse(readFileSync(f, 'utf8'))) : undefined
+    } catch {
+      return undefined
+    }
+  }
+  /** Built boxes (accepted code) whose contract or test cases these planned writes would change. Accepted code is frozen. */
+  const frozenHits = (s: InterviewState, plan: ReturnType<typeof planWrite>) => {
+    const hits = frozenWrites(clientDir(s.client), plan)
+    return boxesUsing(s, hits.map((h) => h.use)).map((b) => ({ id: b.id, label: b.label, use: b.use, files: hits.find((h) => h.use === b.use)!.files }))
+  }
+  /** What changed since the last Generate, which files Generate would write, and built boxes whose contract changed. */
+  const changesOf = (s: InterviewState) => {
+    const { g, spec } = generationOf(s)
+    const before = lastGenerated(s)
+    const changes = diffSpecs(before ?? emptySpec(), ProcessSpecSchema.parse(spec))
+    const plan = planWrite(clientDir(s.client), g.files)
+    return { generatedBefore: !!before, changes, files: plan.filter((f) => f.status !== 'same'), rebuild: frozenHits(s, plan), stale: staleOf(s) }
+  }
+
+  api.get('/interviews/:id/changes', (ctx) => ctx.json(changesOf(interview(ctx.req.param('id')))))
+
+  api.put('/interviews/:id/lock', async (ctx) => {
+    const b = await body(ctx, z.object({ box: z.string(), locked: z.boolean() }))
+    const s = interview(ctx.req.param('id'))
+    let next: InterviewState
+    try {
+      next = setLock(s, b.box, b.locked)
+    } catch (e) {
+      throw new HttpError(400, (e as Error).message)
+    }
+    c.interviews.save(next)
+    return ctx.json(viewOf(next))
+  })
+
+  api.post('/interviews/:id/generate', async (ctx) => {
+    // `rebuild`: built boxes whose contract the owner agrees to change; their code is then marked to be built again
+    const b = await body(ctx, z.object({ rebuild: z.array(z.string()).optional() }))
+    const s = interview(ctx.req.param('id'))
+    const { can, spec, g } = generationOf(s)
+    if (!can.ok) throw new HttpError(400, can.blockers.join(' '))
+    const changes = diffSpecs(lastGenerated(s) ?? emptySpec(), ProcessSpecSchema.parse(spec))
+    // accepted code is frozen: Generate does not rewrite its contract or cases unless the owner names those boxes
+    const hits = frozenHits(s, planWrite(clientDir(s.client), g.files))
+    const agreed = new Set(b.rebuild ?? [])
+    const refused = hits.filter((h) => !agreed.has(h.id))
+    if (refused.length)
+      throw new HttpError(
+        409,
+        `Generate would change the contract of built code: ${refused.map((h) => h.label).join(', ')}. That code was accepted for the old contract. Generate again and agree to build ${refused.length > 1 ? 'them' : 'it'} again, or undo the change.`,
+        { frozen: refused },
+      )
+    const report = writeClientFiles(cdir(), s.client, g.files)
+    writeRebuildRecord(clientDir(s.client), g.record)
+    markStale(clientDir(s.client), [...new Set(hits.map((h) => h.use))])
+    await loadClientComponents(cdir(), c.p.registry, clientSlug(s.client))
+    c.interviews.save({ ...s, phase: 'generated', generatedAt: new Date().toISOString(), spec })
+    return ctx.json({ report: { dir: `clients/${TT()}/${clientSlug(s.client)}`, written: report.written, kept: report.kept }, changes, rebuild: hits.map((h) => ({ id: h.id, label: h.label })), check: checkClient(cdir(), s.client, c.p.registry), boxes: g.boxes })
+  })
+
+  api.delete('/interviews/:id', (ctx) => {
+    interview(ctx.req.param('id'))
+    rmSync(join(c.projectData, 'interviews', ctx.req.param('id') + '.json'), { force: true })
+    rmSync(join(c.projectData, 'scratch', ctx.req.param('id')), { recursive: true, force: true })
+    progress.delete(ctx.req.param('id'))
+    return ctx.json({ ok: true })
+  })
+
+  // ---- Client folders ----
+  const casesOf = (name: string) => {
+    const f = join(clientDir(name), 'tests', 'cases.yaml')
+    return existsSync(f) ? (((parseYaml(readFileSync(f, 'utf8')) as any)?.cases ?? []) as unknown[]) : []
+  }
+  const blueprintOf = (name: string): string | undefined => {
+    const f = join(clientDir(name), 'blueprint.json')
+    try {
+      return existsSync(f) ? (JSON.parse(readFileSync(f, 'utf8')).name as string) : undefined
+    } catch {
+      return undefined
+    }
+  }
+  const connectionsOf = async (name: string) => {
+    const f = join(clientDir(name), 'connections.yaml')
+    const wanted = existsSync(f) ? (((parseYaml(readFileSync(f, 'utf8')) as any)?.connections ?? []) as { name: string; kind: string; purpose?: string; readOnly?: boolean }[]) : []
+    const have = new Set((await c.p.services.connections.list(TT())).map((x: any) => x.name))
+    return wanted.map((w) => ({ ...w, connected: have.has(w.name) }))
+  }
+
+  api.get('/clients', (ctx) =>
+    ctx.json(
+      existsSync(cdir())
+        ? readdirSync(cdir())
+            .filter((n) => statSync(join(cdir(), n)).isDirectory() && existsSync(join(cdir(), n, 'workflow.yaml')))
+            .map((n) => {
+              const ir = readClientIr(cdir(), n)
+              const ck = checkWorkflow(ir, c.p.registry)
+              return { name: n, workflow: ir.workflow, boxes: Object.keys(ir.nodes).length, ok: ck.ok, needsCode: ck.needsCode.length, errors: ck.errors.length, built: scope().builds.list(clientSlug(n)).filter((b: { status: string }) => b.status === 'accepted').length }
+            })
+        : [],
+    ),
+  )
+
+  api.get('/clients/:name', async (ctx) => {
+    const name = ctx.req.param('name')
+    needClient(name)
+    const check = checkClient(cdir(), name, c.p.registry)
+    let graph = null
+    let ir = null
+    try {
+      ir = readClientIr(cdir(), name)
+      graph = irToGraph(ir, c.p.registry)
+    } catch {
+      /* no workflow yet */
+    }
+    return ctx.json({ name: clientSlug(name), workflow: ir?.workflow ?? null, description: ir?.description ?? '', ir, graph, check, files: listClientFiles(clientDir(name)), cases: casesOf(name), connections: await connectionsOf(name), builds: scope().builds.list(clientSlug(name)) })
+  })
+
+  api.get('/clients/:name/file', (ctx) => {
+    const name = ctx.req.param('name')
+    const rel = ctx.req.query('path') ?? ''
+    needClient(name)
+    if (!insideRoot(clientDir(name), rel) || rel.startsWith('.jiffy')) throw new HttpError(403, 'That path is outside the client folder.')
+    const f = resolve(clientDir(name), rel)
+    if (!existsSync(f) || !statSync(f).isFile()) throw new HttpError(404, 'No such file.')
+    return ctx.json({ path: rel, content: readFileSync(f, 'utf8') })
+  })
+
+  /** Makes the folder's files again from spec.json and the inputs of the last Generate, and says whether they come out the same. */
+  api.get('/clients/:name/rebuild-check', (ctx) => {
+    needClient(ctx.req.param('name'))
+    const dir = clientDir(ctx.req.param('name'))
+    // accepted code that changed outside the console (not by Generate, not by the Code tab's Save) is reported too
+    return ctx.json({ ...rebuildCheck(dir, c.baseCatalog(), blueprintSource), frozenDrift: frozenDrift(dir) })
+  })
+
+  api.post('/clients/:name/check', (ctx) => {
+    needClient(ctx.req.param('name'))
+    return ctx.json(checkClient(cdir(), ctx.req.param('name'), c.p.registry))
+  })
+
+  // ---- Canvas editing: every change is an edit of workflow.yaml, then the compiler checks it ----
+  const Edit = z.discriminatedUnion('op', [
+    z.object({ op: z.literal('add-box'), use: z.string(), label: z.string().max(80).optional() }),
+    z.object({ op: z.literal('connect'), from: z.string(), port: z.string().optional(), to: z.string() }),
+    z.object({ op: z.literal('disconnect'), from: z.string(), port: z.string().optional(), to: z.string() }),
+    z.object({ op: z.literal('delete-box'), id: z.string() }),
+    z.object({ op: z.literal('set-model'), id: z.string(), model: modelSpecSchema, models: z.record(z.string(), modelSpecSchema).optional() }),
+    z.object({ op: z.literal('set-input'), id: z.string(), in: z.record(z.string(), z.unknown()), over: z.string().optional() }),
+    z.object({ op: z.literal('set-config'), id: z.string(), label: z.string().max(80).optional(), config: z.record(z.string(), z.unknown()) }),
+  ])
+  api.post('/clients/:name/edit', async (ctx) => {
+    const name = ctx.req.param('name')
+    needClient(name)
+    const b = await body(ctx, z.object({ edit: Edit }))
+    const file = join(clientDir(name), 'workflow.yaml')
+    let edit = b.edit
+    // an arrow from a box with one exit does not need the exit named; a box with several must say which
+    if ((edit.op === 'connect' || edit.op === 'disconnect') && !edit.port) {
+      const fromId = edit.from
+      const from = irToGraph(readClientIr(cdir(), name), c.p.registry).nodes.find((n) => n.id === fromId)
+      if (from && from.exits.length > 1) throw new HttpError(400, `The box ${from.label} has several exits (${from.exits.join(', ')}). Say which exit the arrow starts from.`)
+      edit = { ...edit, port: from?.exits[0] ?? 'default' }
+    }
+    let out
+    try {
+      out = editWorkflowYaml(readFileSync(file, 'utf8'), edit, c.p.registry)
+      parseWorkflowYaml(out.text) // never write a file the platform could not read back
+    } catch (e) {
+      throw new HttpError(400, e instanceof EditError ? e.message : `The change would make workflow.yaml unreadable: ${(e as Error).message}`)
+    }
+    writeFileSync(file + '.tmp', out.text)
+    renameSync(file + '.tmp', file)
+    const ir = readClientIr(cdir(), name)
+    return ctx.json({ id: out.id, notes: out.notes, ir, graph: irToGraph(ir, c.p.registry), check: checkClient(cdir(), name, c.p.registry), deployedNote: 'This changes the client folder only. Deploy as draft to run it.' })
+  })
+
+  // ---- Build it ----
+  api.post('/clients/:name/builds', async (ctx) => {
+    const name = ctx.req.param('name')
+    needClient(name)
+    const b = await body(ctx, z.object({ provider: Provider, boxes: z.union([z.literal('all'), z.array(z.string()).min(1)]).default('all') }))
+    try {
+      const rec = scope().builds.start(name, b.boxes, c.providers.get(b.provider))
+      c.providers.remember(b.provider)
+      return ctx.json(rec, 202)
+    } catch (e) {
+      throw new HttpError(400, (e as Error).message)
+    }
+  })
+  api.get('/builds/:id', (ctx) => {
+    const r = scope().builds.get(ctx.req.param('id'))
+    if (!r) throw new HttpError(404, 'That build was not found.')
+    return ctx.json(r)
+  })
+  api.post('/builds/:id/accept', async (ctx) => {
+    try {
+      const r = scope().builds.accept(ctx.req.param('id'))
+      const loaded = await loadClientComponents(cdir(), c.p.registry, r.client)
+      return ctx.json({ build: r, loaded, check: checkClient(cdir(), r.client, c.p.registry) })
+    } catch (e) {
+      throw new HttpError(409, (e as Error).message)
+    }
+  })
+  api.post('/builds/:id/reject', (ctx) => {
+    try {
+      return ctx.json(scope().builds.reject(ctx.req.param('id')))
+    } catch (e) {
+      throw new HttpError(409, (e as Error).message)
+    }
+  })
+
+  // ---- Deploy as draft, and run ----
+  /** Deploys a client folder as the draft: the check, the prompts, the stand-in systems and a bundle labelled draft. Used by Deploy and by a test run that finds no draft. */
+  const deployFolder = async (name: string) => {
+    needClient(name)
+    await loadClientComponents(cdir(), c.p.registry, clientSlug(name))
+    const check = checkClient(cdir(), name, c.p.registry)
+    if (!check.ok) throw new HttpError(409, 'The workflow does not compile yet, so it cannot be deployed.', { check })
+    if (check.needsCode.length) throw new HttpError(409, `These boxes still need code: ${check.needsCode.map((n) => n.label ?? n.nodeId).join(', ')}. Use Build it first.`, { check })
+    const dir = clientDir(name)
+    const ir = parseWorkflowYaml(readFileSync(join(dir, 'workflow.yaml'), 'utf8'))
+    const seeded: string[] = []
+    const pdir = join(dir, 'prompts')
+    if (existsSync(pdir)) {
+      for (const f of readdirSync(pdir).filter((n) => n.endsWith('.md'))) {
+        const key = f.slice(0, -3)
+        const text = readFileSync(join(pdir, f), 'utf8').trim()
+        const have = await c.p.services.prompts.versions(TT(), key)
+        if (!have.length || have[0].text !== text) {
+          await c.p.services.prompts.addVersion(TT(), key, text, { by: 'builder', note: `from clients/${clientSlug(name)}`, label: 'draft' })
+          seeded.push(key)
+        }
+      }
+    }
+    const bpName = blueprintOf(name)
+    const bp = bpName ? c.blueprints.get(bpName) : undefined
+    // the blueprint's stand-in systems (fake databases and web services) so a sample run can work; real connections replace them later
+    const samples = bp ? await prepareWorkspaceForBlueprint(c.p, bp, TT()) : undefined
+    // a draft runs against staging connections. The stand-in systems are safe to share, so they get a staging copy;
+    // a real system never does: its staging connection is the owner's to set up.
+    const conns = await c.p.services.connections.list(TT())
+    const haveStaging = new Set(conns.filter((x) => x.env === 'staging').map((x) => x.name))
+    const needsStaging: string[] = []
+    for (const x of conns.filter((y) => y.env === 'live' && !haveStaging.has(y.name))) {
+      if (['pglite', 'fake'].includes(x.kind)) await c.p.services.connections.upsert(TT(), { ...x, env: 'staging' })
+      else needsStaging.push(x.name)
+    }
+    const bundle = await c.p.services.deployments.createBundle(TT(), { workflow: ir.workflow, ir, codeRef: `${c.projects.tag() ? `projects/${c.projects.tag()}/` : ''}clients/${TT()}/${clientSlug(name)}`, by: 'console', promptLabel: 'draft' })
+    await c.p.services.deployments.setLabel(TT(), ir.workflow, 'draft', bundle.id, { by: 'console' })
+    c.projects.recordRun({ kind: 'deploy', client: clientSlug(name), workspace: TT(), workflow: ir.workflow, bundleId: bundle.id })
+    return { workflow: ir.workflow, bundleId: bundle.id, promptsSeeded: seeded, needsStaging, ...(samples ? { sampleSystems: samples.systems } : {}) }
+  }
+  api.post('/clients/:name/deploy', async (ctx) => ctx.json(await deployFolder(ctx.req.param('name')), 201))
+
+  /** Stores a sample's attachments the way email ingress does: the files go to storage first, the run holds a reference. */
+  const stageInput = async (raw: Record<string, unknown>) => {
+    const input: Record<string, any> = { ...raw }
+    if (Array.isArray(input.attachments)) {
+      const staged = []
+      for (const a of input.attachments as any[]) {
+        if (a && typeof a.data === 'string') {
+          const ref = `${TT()}/console/${createHash('sha256').update(String(input.messageId ?? a.filename) + a.data).digest('hex').slice(0, 12)}/${a.filename}`
+          await c.p.documents.put(ref, a.data, { contentType: a.contentType })
+          await c.p.root.forTenant(TT()).query('insert into documents (tenant_id, key, filename, content_type, size) values ($1,$2,$3,$4,$5) on conflict do nothing', [TT(), ref, a.filename, a.contentType, a.data.length])
+          staged.push({ filename: a.filename, contentType: a.contentType, ref })
+        } else if (a && typeof a.ref === 'string' && !a.ref.startsWith(`${TT()}/`)) {
+          // a made-up reference such as "sample-ref-1" names no stored file: say so before the run, not as a storage error inside it
+          throw new HttpError(400, `The attachment "${a.filename ?? a.ref}" in this sample points at "${a.ref}", which is not a stored file. In tests/cases.yaml give it the document's text in "data" (with contentType text/plain) instead of "ref", or start the interview from a blueprint, which brings sample files.`)
+        } else staged.push(a)
+      }
+      input.attachments = staged
+    }
+    return input
+  }
+  const startRun = async (workflow: string, input: Record<string, unknown>, label: string, client?: string, test = false) => {
+    const r = await c.p.services.ingress.api(TT(), workflow, await stageInput(input), { label, requestId: `console-${test ? 'test-' : ''}${Date.now()}-${Math.random().toString(36).slice(2, 6)}` })
+    c.projects.recordRun({ kind: 'run', client: client ?? workflow, workspace: TT(), workflow, runId: (r as any)?.runId ?? (r as any)?.id })
+    return r as { runId: string }
+  }
+
+  api.post('/clients/:name/run', async (ctx) => {
+    const name = ctx.req.param('name')
+    needClient(name)
+    const b = await body(ctx, z.object({ input: z.record(z.string(), z.unknown()) }))
+    const ir = readClientIr(cdir(), name)
+    const labels = await c.p.services.deployments.labels(TT(), ir.workflow)
+    if (!labels.draft) throw new HttpError(409, 'Deploy the workflow as a draft first.')
+    return ctx.json(await startRun(ir.workflow, b.input, 'draft', clientSlug(name)), 202)
+  })
+
+  // ---- Test runs: one place that knows where a workflow's samples are, deploys a draft when there is none, and says what happened ----
+  type Blueprint = NonNullable<ReturnType<ConsoleContext['blueprints']['get']>>
+  type Source = { kind: 'folder'; name: string; dir: string; blueprint?: string } | { kind: 'blueprint'; bp: Blueprint; dir: string } | { kind: 'deployed' }
+  const sourceOf = (workflow: string): Source => {
+    if (existsSync(cdir())) {
+      for (const n of readdirSync(cdir())) {
+        const dir = join(cdir(), n)
+        if (!statSync(dir).isDirectory() || !existsSync(join(dir, 'workflow.yaml'))) continue
+        try {
+          if (readClientIr(cdir(), n).workflow === workflow) return { kind: 'folder', name: n, dir, blueprint: blueprintOf(n) }
+        } catch {
+          /* a folder whose workflow.yaml does not read is not a match */
+        }
+      }
+    }
+    const bp = c.blueprints.get(workflow)
+    return bp ? { kind: 'blueprint', bp, dir: bp.dir } : { kind: 'deployed' }
+  }
+  const expectedOf = (e: unknown): { status?: 'finished' | 'waiting' | 'failed'; text: string } => {
+    if (typeof e === 'string') return { text: e }
+    const st = (e as any)?.status
+    // a generated case says in its own words what should happen; the status alone is the fallback
+    const own = typeof (e as any)?.text === 'string' && (e as any).text.trim() ? `Expected: ${(e as any).text.trim()}` : undefined
+    if (st === 'waiting') return { status: 'waiting', text: own ?? 'Expected: it waits for a person.' }
+    if (st === 'finished') return { status: 'finished', text: own ?? 'Expected: it finishes without a person.' }
+    if (st === 'failed') return { status: 'failed', text: own ?? 'Expected: it fails.' }
+    return { text: '' }
+  }
+  interface Sample { id: string; label: string; input: Record<string, unknown>; expectedStatus?: string; expected: string; madeUp: boolean }
+  const samplesOf = async (src: Source): Promise<Sample[]> => {
+    if (src.kind === 'deployed') return []
+    const bpName = src.kind === 'blueprint' ? src.bp.meta.name : src.blueprint
+    const holder = { dir: src.dir, meta: { name: src.kind === 'blueprint' ? src.bp.meta.name : `client-${src.name}` } }
+    const trig = Object.entries((src.kind === 'blueprint' ? src.bp.ir : readClientIr(cdir(), src.name)).nodes).find(([, n]) => n.use.startsWith('triggers/'))?.[1]
+    const schema = trig ? c.p.registry.get(trig.use)?.input : undefined
+    // does the input have the shape the trigger takes? (attachments are checked as the references they become)
+    const fits = (input: Record<string, unknown>) => {
+      if (!schema) return true
+      const probe = Array.isArray(input.attachments) ? { ...input, attachments: (input.attachments as any[]).map((a) => ({ filename: a?.filename ?? 'f', contentType: a?.contentType ?? 'text/plain', ref: 'x' })) } : input
+      return schema.safeParse(probe).success
+    }
+    const good: Sample[] = []
+    const odd: Sample[] = []
+    for (const x of sampleCases(src.dir)) {
+      const e = expectedOf(x.expect)
+      const input = (await resolveFiles(c.p, holder, TT(), x.input)) as Record<string, unknown>
+      const ok = fits(input)
+      ;(ok ? good : odd).push({ id: `case:${x.index}`, label: `${x.madeUp ? x.name : `${bpName ? 'Blueprint sample' : 'Test case'}: ${x.name}`}${ok ? '' : ' (may not fit what the trigger takes)'}`, input, expectedStatus: e.status, expected: e.text, madeUp: x.madeUp })
+    }
+    const mails: Sample[] = []
+    // an older folder with no usable case and an email trigger: the synthetic emails of the demo
+    if (!good.length && !bpName && trig?.use === 'triggers/email') loadEmails().forEach((m, i) => mails.push({ id: `email:${i}`, label: `Synthetic email: ${m.subject}`, input: m as any, expected: '', madeUp: false }))
+    const out = [...good, ...mails, ...odd]
+    return out
+  }
+
+  api.get('/clients/:name/samples', async (ctx) => {
+    const name = ctx.req.param('name')
+    needClient(name)
+    return ctx.json(await samplesOf({ kind: 'folder', name: clientSlug(name), dir: clientDir(name), blueprint: blueprintOf(name) }))
+  })
+
+  api.post('/clients/:name/cases', async (ctx) => {
+    const name = ctx.req.param('name')
+    needClient(name)
+    const b = await body(
+      ctx,
+      z.object({
+        name: z.string().trim().min(1).max(120),
+        description: z.string().trim().max(300).optional(),
+        input: z.record(z.string(), z.unknown()),
+        expect: z.union([z.string(), z.record(z.string(), z.unknown())]).optional(),
+      }),
+    )
+    const dir = clientDir(name)
+    const casesFile = join(dir, 'tests', 'cases.yaml')
+    const existing = existsSync(casesFile) ? readFileSync(casesFile, 'utf8') : undefined
+    const { content, replaced } = upsertCaseYaml(existing, b)
+    mkdirSync(join(dir, 'tests'), { recursive: true })
+    writeFileSync(casesFile + '.tmp', content)
+    renameSync(casesFile + '.tmp', casesFile)
+    return ctx.json({ replaced, cases: casesOf(name) }, replaced ? 200 : 201)
+  })
+
+  /** Copies the blueprint's sample cases and fixtures into a folder that has none a run can use. Never overwrites a case the owner wrote. */
+  api.post('/clients/:name/add-samples', async (ctx) => {
+    const name = ctx.req.param('name')
+    needClient(name)
+    const dir = clientDir(name)
+    const bpName = blueprintOf(name)
+    if (!bpName) throw new HttpError(409, 'This folder did not start from a blueprint, so there are no ready-made samples to add. Add a test case with a real input to tests/cases.yaml, or start a new interview and give one real example.')
+    const bp = c.blueprints.get(bpName)
+    if (!bp) throw new HttpError(404, `The blueprint ${bpName} is not in this version of Code Hands AI, so its samples cannot be added.`)
+    if (hasUsableCases(dir)) return ctx.json({ added: [], fixtures: [], note: 'This folder already has sample cases, so nothing was added.' })
+    const casesFile = join(dir, 'tests', 'cases.yaml')
+    const existing = existsSync(casesFile) ? readFileSync(casesFile, 'utf8') : undefined
+    const files = blueprintSampleFiles(readBlueprintSamples(bp.dir), existing)
+    const fixtures: string[] = []
+    let added: string[] = []
+    for (const f of files) {
+      const full = join(dir, f.path)
+      if (f.path === 'tests/cases.yaml') {
+        const before = new Set(readCases(dir).map((x) => String(x?.name)))
+        mkdirSync(join(dir, 'tests'), { recursive: true })
+        writeFileSync(full, f.content)
+        added = readCases(dir).map((x) => String(x?.name)).filter((n) => !before.has(n))
+      } else if (!existsSync(full)) {
+        mkdirSync(join(full, '..'), { recursive: true })
+        writeFileSync(full, f.content)
+        fixtures.push(f.path)
+      }
+    }
+    return ctx.json({ added, fixtures, note: added.length ? `Added ${added.length} sample case${added.length === 1 ? '' : 's'} from the ${bp.meta.title} blueprint.` : 'Nothing to add.' })
+  })
+
+  /** Deploys the blueprint's own workflow as the draft of this workspace (the demo workspace already has it live). */
+  const deployBlueprintDraft = async (bp: Blueprint) => {
+    const s = c.p.services
+    await prepareWorkspaceForBlueprint(c.p, bp, TT())
+    const seeded: string[] = []
+    for (const [key, text] of Object.entries(bp.prompts)) {
+      const have = await s.prompts.versions(TT(), key)
+      if (!have.length) {
+        await s.prompts.addVersion(TT(), key, text, { by: 'builder', note: `from the ${bp.meta.name} blueprint`, label: 'draft' })
+        seeded.push(key)
+      }
+    }
+    const bundle = await s.deployments.createBundle(TT(), { workflow: bp.ir.workflow, ir: bp.ir, codeRef: `blueprint:${bp.meta.name}`, by: 'console', promptLabel: 'draft' })
+    await s.deployments.setLabel(TT(), bp.ir.workflow, 'draft', bundle.id, { by: 'console' })
+    return { workflow: bp.ir.workflow, bundleId: bundle.id, promptsSeeded: seeded }
+  }
+  /** A draft and a staging run use staging connections. The stand-in systems are safe to share, so they get a staging copy. */
+  const stagingCopies = async () => {
+    const conns = await c.p.services.connections.list(TT())
+    const have = new Set(conns.filter((x: any) => x.env === 'staging').map((x: any) => x.name))
+    for (const x of conns.filter((y: any) => y.env === 'live' && !have.has(y.name) && ['pglite', 'fake'].includes(y.kind))) await c.p.services.connections.upsert(TT(), { ...x, env: 'staging' })
+  }
+  /** Real systems (anything but the stand-ins) that a test run would call: a test never does that. */
+  const realSystemsUsed = async (ir: unknown, label: string) => {
+    const env = ['draft', 'staging'].includes(label) ? 'staging' : 'live'
+    const text = JSON.stringify(ir)
+    return (await c.p.services.connections.list(TT())).filter((x: any) => x.env === env && !['pglite', 'fake'].includes(x.kind) && text.includes(JSON.stringify(x.name))).map((x: any) => x.name as string)
+  }
+
+  api.get('/workflows/:name/samples', async (ctx) => {
+    const name = ctx.req.param('name')
+    const src = sourceOf(name)
+    const samples = await samplesOf(src)
+    const labels = Object.keys(await c.p.services.deployments.labels(TT(), name))
+    return ctx.json({
+      source: src.kind,
+      folder: src.kind === 'folder' ? src.name : undefined,
+      blueprint: src.kind === 'blueprint' ? src.bp.meta.name : src.kind === 'folder' ? src.blueprint ?? null : null,
+      labels,
+      samples: samples.map(({ input: _i, ...x }) => x),
+      canAddSamples: src.kind === 'folder' && !!src.blueprint && !hasUsableCases(src.dir),
+    })
+  })
+
+  api.post('/workflows/:name/test-run', async (ctx) => {
+    const name = ctx.req.param('name')
+    const b = await body(ctx, z.object({ sample: z.string().optional(), input: z.record(z.string(), z.unknown()).optional(), label: z.enum(['draft', 'staging', 'live']).optional() }))
+    const src = sourceOf(name)
+    const samples = await samplesOf(src)
+    const picked = b.sample ? samples.find((x) => x.id === b.sample) : samples[0]
+    if (b.sample && !picked) throw new HttpError(404, 'That sample is not in this workflow any more. Reload the page and pick another.', { refusal: 'no-sample' })
+    const input = b.input ?? picked?.input
+    if (!input) throw new HttpError(409, src.kind === 'folder' && src.blueprint ? 'This folder has no sample to run yet. Use "Add the blueprint\'s sample cases".' : 'There is no sample input for this workflow yet. Add a test case with a real input, or start an interview and give one real example.', { refusal: 'no-sample' })
+    const labels = await c.p.services.deployments.labels(TT(), name)
+    const label = b.label ?? 'draft'
+    let deployed: { bundleId: string; promptsSeeded: string[] } | undefined
+    if (!labels[label]) {
+      if (label !== 'draft') throw new HttpError(409, `There is no ${label} deployment of this workflow yet. Run the test on the draft, or move the draft to ${label} on the Deployments screen first.`, { refusal: 'not-deployed' })
+      if (src.kind === 'folder') {
+        try {
+          deployed = await deployFolder(src.name)
+        } catch (e) {
+          if (e instanceof HttpError) throw new HttpError(409, `The test could not deploy a draft first. ${e.message}`, { ...e.extra, refusal: 'cannot-deploy' })
+          throw e
+        }
+      } else if (src.kind === 'blueprint') deployed = await deployBlueprintDraft(src.bp)
+      else throw new HttpError(409, 'This workflow has no draft and Code Hands AI has no files to deploy one from.', { refusal: 'cannot-deploy' })
+    }
+    if (src.kind === 'blueprint') await prepareWorkspaceForBlueprint(c.p, src.bp, TT())
+    if (label !== 'live') await stagingCopies()
+    const bundleId = deployed?.bundleId ?? (await c.p.services.deployments.labels(TT(), name))[label]?.bundleId
+    const bundle = bundleId ? await c.p.services.deployments.get(TT(), bundleId) : undefined
+    const real = bundle ? await realSystemsUsed(bundle.ir, label) : []
+    if (real.length) throw new HttpError(409, `A test run never calls a real system, and this workflow is connected to ${real.join(', ')}. Connect a stand-in for the test, or switch that connection to a stand-in.`, { refusal: 'real-system' })
+    const r = await startRun(name, input, label, src.kind === 'folder' ? src.name : undefined, true)
+    return ctx.json({ runId: r.runId, label, deployedNow: !!deployed, promptsSeeded: deployed?.promptsSeeded ?? [], sample: picked ? { id: picked.id, label: picked.label, expectedStatus: picked.expectedStatus ?? null, expected: picked.expected, madeUp: picked.madeUp } : null }, 202)
+  })
+
+  /** What a run did, in plain words (the test result panel polls this). */
+  api.get('/runs/:id/outcome', async (ctx) => {
+    const view = await c.p.services.runs.get(TT(), ctx.req.param('id'))
+    if (!view) throw new HttpError(404, 'That run was not found.')
+    const bundle = view.run.bundleId ? await c.p.services.deployments.get(TT(), view.run.bundleId) : undefined
+    const outcome = describeOutcome(view as any, bundle?.ir as any)
+    let comparison
+    if (outcome.kind === 'finished' && ctx.req.query('compare') === 'previous') {
+      // Compare records only. A test must never start another run just to check its output.
+      const db = c.p.root.forTenant(TT())
+      const [previous] = await db.query(
+        `select prev.id from runs cur join runs prev on prev.tenant_id = cur.tenant_id
+         and prev.workflow = cur.workflow and prev.bundle_id = cur.bundle_id and prev.input = cur.input
+         and prev.meta->>'label' = cur.meta->>'label'
+         where cur.id = $1 and cur.dedupe_key like 'api:console-test-%' and prev.dedupe_key like 'api:console-test-%'
+         and prev.status = 'finished' and prev.created_at < cur.created_at order by prev.created_at desc limit 1`,
+        [view.run.id],
+      )
+      const before = previous && await c.p.services.runs.get(TT(), previous.id)
+      if (before) {
+        const signature = (v: typeof view) => stableStringify({
+          output: v.run.output,
+          steps: v.nodes.map((n) => [n.nodeId, n.visit, n.status, n.port, n.output]),
+        })
+        comparison = { runId: before.run.id, match: signature(before) === signature(view) }
+      }
+    }
+    return ctx.json({ ...outcome, workflow: view.run.workflow, comparison })
+  })
+
+  // ---- Repeat score: how often the same test gave the same result, from the records only ----
+  /**
+   * This test run and the earlier test runs with the same input, deployment and label (as the comparison above matches
+   * them), scored box by box: how many ended the same way, took the same path, and gave the same answer, and why a box
+   * that differed did (an earlier box, an outside system, the model, or its own code). It never starts a run: pressing
+   * Run it again is how a person adds one.
+   */
+  api.get('/runs/:id/repeat-score', async (ctx) => {
+    const last = Math.min(10, Math.max(2, Number(ctx.req.query('last') ?? 5) || 5))
+    const view = await c.p.services.runs.get(TT(), ctx.req.param('id'))
+    if (!view) throw new HttpError(404, 'That run was not found.')
+    const db = c.p.root.forTenant(TT())
+    const earlier = await db.query(
+      `select prev.id from runs cur join runs prev on prev.tenant_id = cur.tenant_id
+       and prev.workflow = cur.workflow and prev.bundle_id = cur.bundle_id and prev.input = cur.input
+       and prev.meta->>'label' = cur.meta->>'label'
+       where cur.id = $1 and cur.dedupe_key like 'api:console-test-%' and prev.dedupe_key like 'api:console-test-%'
+       and prev.status in ('finished', 'failed', 'waiting') and prev.created_at < cur.created_at order by prev.created_at desc limit $2`,
+      [view.run.id, last - 1],
+    )
+    const views = [view, ...(await Promise.all(earlier.map((r: any) => c.p.services.runs.get(TT(), r.id))))].filter(Boolean).reverse()
+    if (views.length < 2) return ctx.json({ runs: 1, runIds: [view.run.id], enough: false, headline: 'There is no earlier test with the same input and deployment yet. Run it again to see whether it gives the same result.' })
+    const bundle = view.run.bundleId ? await c.p.services.deployments.get(TT(), view.run.bundleId) : undefined
+    return ctx.json({ runIds: views.map((v) => v!.run.id), enough: true, ...repeatScore(views as any, bundle?.ir as any) })
+  })
+
+  // ---- Rerun from one box of a finished run ----
+  /** What a box of a run used: the prompt texts (the versions it really ran with) and the model it called. */
+  const boxOfRun = async (runId: string, nodeId: string) => {
+    const db = c.p.root.forTenant(TT())
+    const run = (await db.query('select id, workflow, status, bundle_id from runs where id = $1', [runId]))[0]
+    if (!run) throw new HttpError(404, 'That run was not found.')
+    const nr = await db.query('select node_id, status, model, prompt_versions from node_runs where run_id = $1 and node_id = $2 order by visit', [runId, nodeId])
+    if (!nr.length) throw new HttpError(404, 'This box did not run in that run, so there is nothing to rerun from it.')
+    const ids = [...new Set(nr.flatMap((n: any) => (Array.isArray(n.prompt_versions) ? (n.prompt_versions as string[]) : [])))]
+    const rows = ids.length ? await db.query('select id, key, version, text from prompt_versions where id = any($1::text[])', [ids]) : []
+    return { run, model: (nr.find((n: any) => n.model)?.model as string | undefined) ?? null, prompts: rows.map((r: any) => ({ key: r.key as string, version: r.version as number, text: r.text as string })) }
+  }
+  // ---- Real test cases of a box, saved from a run ----
+  /** The client folder of a run's workflow, and the boxes of that run whose code lives in the folder (the ones that can keep real cases). */
+  const caseBoxesOf = async (runId: string) => {
+    const view = await c.p.services.runs.get(TT(), runId)
+    if (!view) throw new HttpError(404, 'That run was not found.')
+    const src = sourceOf(view.run.workflow)
+    if (src.kind !== 'folder') return { view, client: null as string | null, boxes: [] as { id: string; use: string; dir: string }[] }
+    const ir = readClientIr(cdir(), src.name)
+    const boxes = Object.entries(ir.nodes)
+      .map(([id, n]) => ({ id, use: n.use, dir: join(src.dir, 'components', ...n.use.split('/')) }))
+      .filter((b) => existsSync(join(b.dir, 'component.ts')))
+    return { view, client: src.name, boxes }
+  }
+  api.get('/runs/:id/case-boxes', async (ctx) => {
+    const { client, boxes } = await caseBoxesOf(ctx.req.param('id'))
+    return ctx.json({ client, boxes: boxes.map((b) => b.id) })
+  })
+  /** Saves what one box got and gave in this run as a real test case of that box, then runs the box's cases with the code as it is. */
+  api.post('/runs/:id/boxes/:node/case', async (ctx) => {
+    const b = await body(ctx, z.object({ visit: z.number().int().min(1).optional(), name: z.string().max(120).optional(), ignore: z.array(z.string().max(200)).max(50).optional() }))
+    const nodeId = ctx.req.param('node')
+    const { view, client, boxes } = await caseBoxesOf(ctx.req.param('id'))
+    const box = boxes.find((x) => x.id === nodeId)
+    if (!client || !box) throw new HttpError(409, 'Real test cases are kept for boxes whose code is in the client folder. This box uses a library component, or its code is not built yet.')
+    const row = view.nodes.filter((n: any) => n.nodeId === nodeId && (b.visit === undefined || n.visit === b.visit)).at(-1)
+    if (!row) throw new HttpError(404, 'This box did not run in that run.')
+    if (row.status !== 'ok') throw new HttpError(409, 'This box did not finish in that run, so there is no answer to keep. Save a case from a run where it worked.')
+    const bundle = view.run.bundleId ? await c.p.services.deployments.get(TT(), view.run.bundleId) : undefined
+    const raw = { ...((bundle?.ir.nodes[nodeId]?.config as Record<string, unknown>) ?? readClientIr(cdir(), client).nodes[nodeId]?.config ?? {}), ...(bundle?.tuning.nodeConfig[nodeId] ?? {}) }
+    const config = Object.fromEntries(Object.entries(raw).filter(([k]) => !(HARNESS_SETTINGS as readonly string[]).includes(k)))
+    const calls: RecordedCall[] = []
+    const needs = new Set<string>()
+    for (const e of view.events as any[]) {
+      if (e.node_id !== nodeId || !e.type.startsWith('call.') || (e.data?.visit ?? row.visit) !== row.visit || e.data?.error) continue
+      // only the try that worked: the calls of failed tries gave answers the box did not use
+      if (e.data?.attempt !== undefined && e.data.attempt !== row.attempt) continue
+      if (e.type === 'call.model' || e.type === 'call.tool') calls.push({ kind: e.type === 'call.model' ? 'model' : 'tool', name: e.data.name, output: e.data.output })
+      else needs.add(e.type === 'call.http' ? `the web connection ${e.data.name}` : `the database connection ${e.data.name}`)
+    }
+    const r = addRecordedCase(box.dir, nodeId, {
+      name: b.name?.trim() || `run ${view.run.id.slice(-8)}${row.visit > 1 ? `, visit ${row.visit}` : ''}`,
+      from: { run: view.run.id, visit: row.visit, at: row.finishedAt ?? undefined },
+      ...(Object.keys(config).length ? { config } : {}),
+      input: row.input,
+      expect: row.output,
+      ...(b.ignore?.length ? { ignore: b.ignore } : {}),
+      ...(calls.length ? { calls } : {}),
+      ...(needs.size ? { needs: [...needs] } : {}),
+    })
+    const checks = await runComponentCases(join(box.dir, 'component.ts'), join(box.dir, 'tests', 'cases.yaml'), nodeId)
+    return ctx.json({ ...r, client, file: `clients/${TT()}/${client}/components/${box.use}/tests/recorded.yaml`, checks }, r.added ? 201 : 200)
+  })
+  /** Runs one box's test cases (the generated ones and the real ones) against its code as it is now. */
+  api.post('/clients/:name/boxes/:box/cases/run', async (ctx) => {
+    const name = ctx.req.param('name')
+    needClient(name)
+    const node = readClientIr(cdir(), name).nodes[ctx.req.param('box')]
+    if (!node) throw new HttpError(404, 'There is no box with that id in this workflow.')
+    const dir = join(clientDir(name), 'components', ...node.use.split('/'))
+    if (!existsSync(join(dir, 'component.ts'))) throw new HttpError(409, 'This box has no code in the client folder, so there is nothing to test. Build it first.')
+    const checks = await runComponentCases(join(dir, 'component.ts'), join(dir, 'tests', 'cases.yaml'), ctx.req.param('box'))
+    return ctx.json({ box: ctx.req.param('box'), real: readRecordedCases(dir).length, checks })
+  })
+
+  /** The prompts a whole run used, with the text of the versions it ran with (the Replay dialog starts from these). */
+  api.get('/runs/:id/prompts', async (ctx) => {
+    const rows = await c.p.root.forTenant(TT()).query(`select distinct pv.key, pv.version, pv.text from node_runs n cross join lateral jsonb_array_elements_text(coalesce(n.prompt_versions, '[]'::jsonb)) as vid join prompt_versions pv on pv.id = vid.value where n.run_id = $1 order by pv.key, pv.version`, [ctx.req.param('id')])
+    return ctx.json(rows.map((r: any) => ({ key: r.key, version: r.version, text: r.text })))
+  })
+  api.get('/runs/:id/box/:node', async (ctx) => {
+    const b = await boxOfRun(ctx.req.param('id'), ctx.req.param('node'))
+    return ctx.json({ model: b.model, prompts: b.prompts, models: await models() })
+  })
+  /**
+   * Plays a finished run again with one box changed: another model, another prompt text, or both. It is the existing replay
+   * (outside systems answered from the record, nothing written anywhere); only this box and the ones after it can differ.
+   * A model other than a stand-in is really called, so it costs what that model costs.
+   */
+  api.post('/runs/:id/rerun-box', async (ctx) => {
+    const b = await body(ctx, z.object({ nodeId: z.string(), model: modelSpecSchema.optional(), promptKey: z.string().optional(), promptText: z.string().max(60000).optional() }))
+    const box = await boxOfRun(ctx.req.param('id'), b.nodeId)
+    if (['queued', 'running'].includes(box.run.status)) throw new HttpError(409, 'That run is still going. Rerun it when it has finished.')
+    if (!b.model && b.promptText === undefined) throw new HttpError(400, 'Choose another model or change the prompt. With neither, the rerun would give the same answer.')
+    let promptTexts: Record<string, string> | undefined
+    if (b.promptText !== undefined) {
+      const key = b.promptKey ?? box.prompts[0]?.key
+      if (!key || !box.prompts.some((p: any) => p.key === key)) throw new HttpError(400, 'This box did not use that prompt.')
+      promptTexts = { [key]: b.promptText }
+    }
+    let bundleId = (box.run.bundle_id as string | null) ?? undefined
+    if (b.model) {
+      const known = await models()
+      for (const m of modelsInSpec(b.model)) {
+        if (!known.includes(m)) throw new HttpError(400, `There is no model called ${m} in this workspace. Models are listed on the Models screen.`)
+      }
+      if (!bundleId) throw new HttpError(409, 'That run has no deployment recorded, so a model cannot be swapped.')
+      const base = await c.p.services.deployments.get(TT(), bundleId)
+      const nb = await c.p.services.deployments.retune(TT(), bundleId, { nodeConfig: { [b.nodeId]: { ...(base?.tuning.nodeConfig[b.nodeId] ?? {}), model: b.model } } }, ctx.get('actor'))
+      bundleId = nb.id
+    }
+    try {
+      const r = await c.p.engine.replay({ tenantId: TT(), sourceRunId: ctx.req.param('id'), ...(bundleId ? { bundleId } : {}), ...(promptTexts ? { promptTexts } : {}) })
+      const summaryModel = b.model ? (typeof b.model === 'string' ? b.model : `${b.model.strategy}:${modelsInSpec(b.model)[0] ?? ''}`) : box.model
+      return ctx.json({ ...r, from: b.nodeId, model: summaryModel, changedPrompt: promptTexts ? Object.keys(promptTexts)[0] : null })
+    } catch (e) {
+      throw new HttpError(400, (e as Error).message)
+    }
+  })
+
+  /**
+   * What a rerun from one box would cost, before anything is run. The boxes before it answer from the record and cost nothing;
+   * this box and the ones after it are priced at the tokens they used in the source run, on the model each would use
+   * (this box on the chosen model, the others as before). A stand-in model is free in reality; the estimate still shows its list price.
+   */
+  api.post('/runs/:id/rerun-box/estimate', async (ctx) => {
+    const b = await body(ctx, z.object({ nodeId: z.string(), model: modelSpecSchema.optional() }))
+    const db = c.p.root.forTenant(TT())
+    const run = (await db.query('select id from runs where id = $1', [ctx.req.param('id')]))[0]
+    if (!run) throw new HttpError(404, 'That run was not found.')
+    const nodes = await db.query('select node_id, visit, model, tokens_in, tokens_out, cost_usd from node_runs where run_id = $1 order by started_at nulls last, visit', [ctx.req.param('id')])
+    const from = nodes.findIndex((n: any) => n.node_id === b.nodeId)
+    if (from < 0) throw new HttpError(404, 'This box did not run in that run, so there is nothing to rerun from it.')
+    const prices = await c.p.services.admin.models(TT())
+    const price = (name: string | null | undefined) => prices.find((m: any) => m.name === name) as { inputPerMTok: number; outputPerMTok: number; provider: string } | undefined
+    const primaryModel = b.model ? modelsInSpec(b.model)[0] : undefined
+    if (b.model) {
+      for (const m of modelsInSpec(b.model)) {
+        if (!price(m)) throw new HttpError(400, `There is no model called ${m} in this workspace.`)
+      }
+    }
+    const rows = nodes.slice(from).map((n: any) => {
+      const model: string | null = n.node_id === b.nodeId && primaryModel ? primaryModel : n.model
+      const p = price(model)
+      const usd = p ? (n.tokens_in * p.inputPerMTok + n.tokens_out * p.outputPerMTok) / 1_000_000 : 0
+      return { nodeId: n.node_id as string, model, tokensIn: n.tokens_in as number, tokensOut: n.tokens_out as number, usd, beforeUsd: n.cost_usd as number }
+    })
+    const real = !!b.model && modelsInSpec(b.model).some((m) => !m.startsWith('fake') && price(m)?.provider !== 'fake')
+    const label = b.model ? (typeof b.model === 'string' ? b.model : `${b.model.strategy} (${modelsInSpec(b.model).join(', ')})`) : (nodes[from].model ?? null)
+    return ctx.json({
+      from: b.nodeId, model: label, boxes: rows, skipped: from,
+      estimateUsd: rows.reduce((a: number, r: any) => a + r.usd, 0), beforeUsd: rows.reduce((a: number, r: any) => a + r.beforeUsd, 0), real,
+      note: rows.every((r: any) => r.tokensIn + r.tokensOut === 0) ? 'These boxes recorded no tokens, so there is nothing to price. A box that calls no model costs nothing.' : null,
+    })
+  })
+
+  // ---- Graphs for the canvas ----
+  api.get('/workflows/:name/graph', async (ctx) => {
+    const name = ctx.req.param('name')
+    const labels = await c.p.services.deployments.labels(TT(), name)
+    const bundleId = ctx.req.query('bundle')
+    const pick = labels[ctx.req.query('label') ?? 'live'] ?? labels.draft ?? Object.values(labels)[0]
+    if (!pick && !bundleId) throw new HttpError(404, `Workflow ${name} was not found.`)
+    const b = await c.p.services.deployments.get(TT(), bundleId ?? pick.bundleId)
+    if (!b) throw new HttpError(404, 'That deployment was not found.')
+    const ck = checkWorkflow(b.ir, c.p.registry)
+    return ctx.json({ name, bundleId: b.id, graph: irToGraph(b.ir, c.p.registry), ir: b.ir, check: ck })
+  })
+
+  /** Source of a component, for the Code tab. Library components come from packages/components; accepted client components from clients/. */
+  api.get('/components/source', (ctx) => {
+    const name = ctx.req.query('name') ?? ''
+    if (!/^[a-z]+(-[a-z]+)*\/[a-z0-9]+(-[a-z0-9]+)*$/.test(name)) throw new HttpError(400, 'That is not a component name.')
+    const lib = join(c.librarySrc, name + '.ts')
+    if (existsSync(lib)) return ctx.json({ name, origin: 'library', editable: false, file: `packages/components/src/${name}.ts`, content: readFileSync(lib, 'utf8') })
+    for (const cl of existsSync(cdir()) ? readdirSync(cdir()) : []) {
+      const f = join(cdir(), cl, 'components', name, 'component.ts')
+      if (existsSync(f)) return ctx.json({ name, origin: 'client', client: cl, editable: true, file: `clients/${TT()}/${cl}/components/${name}/component.ts`, content: readFileSync(f, 'utf8') })
+    }
+    throw new HttpError(404, 'There is no code for this component yet. It still needs to be built.')
+  })
+
+  // ---- Connections with secrets ----
+  // The secret goes browser -> this server -> the encrypted vault file. Nothing here answers with a secret, ever:
+  // the answers carry the name it is stored under and whether it is set.
+  const Parts = z.record(z.string(), z.string().max(8000))
+  const CName = /^[a-z][a-z0-9-]{0,39}$/
+  const vaultRef = (name: string, env: string) => `ws/${TT()}/${name}/${env}`
+  const existing = async (name: string, env: string) => (await c.p.services.connections.list(TT())).find((x: any) => x.name === name && x.env === env)
+
+  api.get('/vault', async (ctx) => {
+    const names = await c.vault.names()
+    return ctx.json({ ok: !c.vault.error, error: c.vault.error ?? null, stored: names.length, where: 'an encrypted file in the data folder of this machine, outside git', key: c.env.JIFFY_VAULT_KEY ? 'a passphrase from JIFFY_VAULT_KEY' : 'a key file next to it (vault.key)' })
+  })
+
+  api.put('/connections/:name', async (ctx) => {
+    const name = ctx.req.param('name')
+    if (!CName.test(name)) throw new HttpError(400, 'The name is lower case letters, digits and dashes, starting with a letter.')
+    const b = await body(ctx, z.object({ env: z.enum(['live', 'staging']).default('live'), kind: z.string(), values: Parts.default({}), secret: Parts.optional(), readOnly: z.boolean().default(true), envRef: z.string().regex(/^[A-Z][A-Z0-9_]{1,63}$/).optional() }))
+    const k = kindOf(b.kind)
+    if (!k) throw new HttpError(400, `There is no connector kind called ${b.kind}.`)
+    const missing = missingSettings(b.kind, b.values)
+    if (missing.length) throw new HttpError(400, `Fill in: ${missing.join(', ')}.`)
+    const typed = b.secret && Object.values(b.secret).some((v) => v.trim())
+    let secretRef = (await existing(name, b.env))?.secretRef ?? undefined
+    if (b.envRef) secretRef = b.envRef
+    if (typed) {
+      let value: string
+      try {
+        value = buildSecret(b.kind, b.values, b.secret!)
+      } catch (e) {
+        throw new HttpError(400, (e as Error).message)
+      }
+      secretRef = vaultRef(name, b.env)
+      try {
+        await c.vault.set(secretRef, value)
+      } catch (e) {
+        throw new HttpError(500, (e as Error).message)
+      }
+    }
+    await c.p.services.connections.upsert(TT(), { name, env: b.env, kind: b.kind, settings: settingsFor(b.kind, b.values) as Record<string, any>, readOnly: k.canWrite ? b.readOnly : true, ...(secretRef ? { secretRef } : {}) })
+    return ctx.json({ ok: true, name, env: b.env, secretRef: secretRef ?? null, secretStored: !!secretRef && !!(await c.p.vault.get(secretRef)) })
+  })
+
+  api.put('/connections/:name/secret', async (ctx) => {
+    const name = ctx.req.param('name')
+    const b = await body(ctx, z.object({ env: z.enum(['live', 'staging']).default('live'), secret: Parts }))
+    const row = await existing(name, b.env)
+    if (!row) throw new HttpError(404, `There is no connection called ${name} for ${b.env}.`)
+    let value: string
+    try {
+      value = buildSecret(row.kind, { authType: (row.settings as any)?.auth?.type }, b.secret)
+    } catch (e) {
+      throw new HttpError(400, (e as Error).message)
+    }
+    const ref = vaultRef(name, b.env)
+    await c.vault.set(ref, value)
+    await c.p.services.connections.upsert(TT(), { ...row, secretRef: ref })
+    return ctx.json({ ok: true, secretRef: ref, secretStored: true })
+  })
+
+  api.delete('/connections/:name/secret', async (ctx) => {
+    const name = ctx.req.param('name')
+    const env = z.enum(['live', 'staging']).default('live').parse(ctx.req.query('env') ?? undefined)
+    const row = await existing(name, env)
+    if (!row) throw new HttpError(404, `There is no connection called ${name} for ${env}.`)
+    const removed = row.secretRef?.startsWith(`ws/${TT()}/`) ? await c.vault.delete(row.secretRef) : false
+    return ctx.json({ ok: true, removed })
+  })
+
+  /**
+   * Save from the Code tab. Only a client's own component can be edited here: library code is shared by every client and
+   * changes through a pull request. The file is written in the client folder, then type-checked and tested in a copy.
+   */
+  api.put('/components/source', async (ctx) => {
+    const b = await body(ctx, z.object({ name: z.string(), content: z.string() }))
+    if (!/^[a-z]+(-[a-z]+)*\/[a-z0-9]+(-[a-z0-9]+)*$/.test(b.name)) throw new HttpError(400, 'That is not a component name.')
+    if (existsSync(join(c.librarySrc, b.name + '.ts'))) throw new HttpError(403, 'This is a library component, shared by every client. Change it in the repository with a pull request. To change it for one client only, build a new component for that client.')
+    const owner = (existsSync(cdir()) ? readdirSync(cdir()) : []).find((cl) => existsSync(join(cdir(), cl, 'components', b.name, 'component.ts')))
+    if (!owner) throw new HttpError(404, 'There is no code for this component in a client folder of this workspace.')
+    let saved
+    try {
+      saved = await scope().builds.saveCode(owner, b.name, b.content)
+    } catch (e) {
+      throw new HttpError(400, (e as Error).message)
+    }
+    // the platform uses the new code at once, so a run after this Save runs it
+    const load = await loadClientComponents(cdir(), c.p.registry, owner)
+    return ctx.json({ ...saved, file: `clients/${TT()}/${owner}/components/${b.name}/component.ts`, saved: true, client: owner, load, check: checkClient(cdir(), owner, c.p.registry) })
+  })
+
+  api.get('/about', async (ctx) => {
+    const fl = await firstLoginPending(c)
+    return ctx.json({ name: 'Code Hands AI', firstLoginPending: fl.pending && fl.email === ctx.get('caller').user?.email, tenant: TT(), workspace: (await c.p.accounts.workspace(TT()))?.name ?? TT(), demo: TT() === c.tenant, clientsDir: `clients/${TT()}`, desktop: c.projects.enabled, project: c.projects.current ? { name: c.projects.current.name, root: c.projects.current.root } : null })
+  })
+
+  api.route('/projects', projectRoutes(c))
+  return api
+}

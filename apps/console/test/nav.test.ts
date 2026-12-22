@@ -1,0 +1,52 @@
+import { describe, expect, it } from 'vitest'
+import { CLIENT_NAV, GROUPS, NAV, activeItem, navFor, rankCommands } from '../web/src/nav.ts'
+
+describe('navigation', () => {
+  it('groups every item under one of the four task groups', () => {
+    for (const n of NAV) expect(GROUPS).toContain(n.group)
+    expect(NAV.filter((n) => n.group === 'Build').map((n) => n.label)).toEqual(['Projects', 'Ask AI', 'Blueprints', 'Workflows'])
+    expect(NAV.filter((n) => n.group === 'Operate').map((n) => n.label)).toEqual(['Runs', 'Review queue', 'Feedback', 'Tests', 'Deployments', 'Schedules', 'Alerts', 'Cost', 'Quality'])
+    expect(NAV.filter((n) => n.group === 'Setup').map((n) => n.label)).toEqual(['Connections', 'Models', 'Memory', 'People', 'AI settings'])
+  })
+  it('hides owner and desktop items from people who cannot use them', () => {
+    const labels = (o: { owner: boolean; desktop: boolean }) => navFor(o).map((n) => n.label)
+    expect(labels({ owner: false, desktop: false })).not.toContain('People')
+    expect(labels({ owner: false, desktop: false })).not.toContain('Projects')
+    expect(labels({ owner: true, desktop: true })).toContain('People')
+    expect(labels({ owner: true, desktop: true })).toContain('Projects')
+  })
+  it('keeps the right item highlighted on a nested screen', () => {
+    const items = navFor({ owner: true, desktop: true })
+    expect(activeItem(items, '/')?.label).toBe('Home')
+    expect(activeItem(items, '/workflow/order-intake?x=1')?.label).toBe('Workflows')
+    expect(activeItem(items, '/clients/acme')?.label).toBe('Workflows')
+    expect(activeItem(items, '/proposals')?.label).toBe('Quality')
+    expect(activeItem(items, '/runs/abc')?.label).toBe('Runs')
+    expect(activeItem(items, '/nowhere')).toBeUndefined()
+  })
+  it('gives clients only their own screens', () => {
+    expect(CLIENT_NAV.map((n) => n.label)).toEqual(['Overview', 'Runs', 'Waiting for you', 'Costs', 'People'])
+  })
+  it('has no two items that use the same go key', () => {
+    const keys = NAV.map((n) => n.go).filter(Boolean)
+    expect(new Set(keys).size).toBe(keys.length)
+  })
+})
+
+describe('command search', () => {
+  const items = [
+    { label: 'Runs', keywords: 'executions' }, { label: 'Review queue', keywords: 'approve' }, { label: 'Ask AI' }, { label: 'Order intake', group: 'Workflows' }, { label: 'Open full screen canvas' },
+  ]
+  it('returns everything for an empty query', () => expect(rankCommands(items, '  ')).toHaveLength(5))
+  it('ranks a label that starts with the word before one that only contains it', () => {
+    expect(rankCommands(items, 'r').map((i) => i.label)).toEqual(['Runs', 'Review queue', 'Order intake', 'Open full screen canvas'])
+  })
+  it('needs every word to match', () => {
+    expect(rankCommands(items, 'full canvas').map((i) => i.label)).toEqual(['Open full screen canvas'])
+    expect(rankCommands(items, 'full banana')).toEqual([])
+  })
+  it('finds an item by its keywords and its group', () => {
+    expect(rankCommands(items, 'approve')[0].label).toBe('Review queue')
+    expect(rankCommands(items, 'workflows')[0].label).toBe('Order intake')
+  })
+})

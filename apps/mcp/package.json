@@ -1,0 +1,7 @@
+{
+  "name": "@ap/mcp",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": { "@ap/connectors": "workspace:*", "@ap/control-api": "workspace:*", "@modelcontextprotocol/sdk": "^1.32.2" }
+}

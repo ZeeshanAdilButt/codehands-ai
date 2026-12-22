@@ -1,0 +1,220 @@
+import { useEffect, useMemo, useState } from 'react'
+import { POST, getTenant, go, useGet } from '../api'
+import { AskWith } from '../AskWith'
+import { Canvas } from '../Canvas'
+import { UndoStack } from '../history'
+import { Button, Card, Chip, Dialog, Diff, EmptyState, ErrorBox, IconButton, Input, LinkButton, Loading, Notice, PageHeader, Select, Skeleton, Spinner, Field, Textarea, confirmDialog, toast, useDialog } from '../ui'
+import { BoxDrawer } from './Workflows'
+import { RunTest } from '../RunTest'
+import { CommitDialog, type ProjectsInfo } from './Projects'
+import { AddBoxDialog, CanvasEditor, useEditor } from './CanvasEditor'
+
+const tenantOf = () => getTenant()
+const chk = (s: string): 'success' | 'danger' | undefined => (s === 'pass' ? 'success' : s === 'fail' ? 'danger' : undefined)
+
+export function Client({ name }: { name: string }) {
+  const c = useGet<any>(`/api/clients/${name}`, { every: 4000 })
+  const [provider, setProvider] = useState<string | null>(null)
+  const [sel, setSel] = useState<string | null>(null)
+  const [file, setFile] = useState<string | null>(null)
+  const [busy, setBusy] = useState<string | null>(null)
+  const [buildId, setBuildId] = useState<string | null>(null)
+  const [edge, setEdge] = useState<string | null>(null)
+  const [adding, setAdding] = useState(false)
+  const history = useMemo(() => new UndoStack(), [name])
+  const ed = useEditor(name, () => { setEdge(null); c.reload() }, history)
+  const build = useGet<any>(buildId ? `/api/builds/${buildId}` : null, { every: buildId ? 1500 : undefined })
+  const proj = useGet<ProjectsInfo>('/api/projects')
+  const [committing, setCommitting] = useState(false)
+  const [addingCase, setAddingCase] = useState(false)
+
+  useEffect(() => {
+    // keep the last build on screen after a reload
+    const latest = c.data?.builds?.[0]
+    if (!buildId && latest && ['running', 'review'].includes(latest.status)) setBuildId(latest.id)
+  }, [c.data?.builds?.[0]?.id])
+
+  if (c.error && !c.data) return <><PageHeader title={name} breadcrumbs={[{ label: 'Workflows', href: '#/workflows' }, { label: name }]} /><ErrorBox error={c.error} onRetry={c.reload} /></>
+  if (!c.data) return <><PageHeader title={name} breadcrumbs={[{ label: 'Workflows', href: '#/workflows' }, { label: name }]} /><Skeleton h={420} /></>
+  const d = c.data
+  const check = d.check
+  const rec = build.data
+
+  const startBuild = async (boxes: string[] | 'all') => {
+    setBusy('build')
+    try {
+      const r = await POST(`/api/clients/${name}/builds`, { provider, boxes })
+      setBuildId(r.id)
+    } catch (e) {
+      toast((e as Error).message, true)
+    } finally {
+      setBusy(null)
+    }
+  }
+  const decide = async (a: 'accept' | 'reject') => {
+    if (a === 'reject' && !(await confirmDialog({ title: 'Reject this build?', body: 'The sandboxed working copy is deleted. Nothing in the client folder changes.', confirmLabel: 'Reject the build', tone: 'danger' }))) return
+    setBusy(a)
+    try {
+      await POST(`/api/builds/${buildId}/${a}`)
+      toast(a === 'accept' ? 'Accepted. The files are in the client folder. Nothing was committed or pushed.' : 'Rejected. The working copy was removed.')
+      build.reload()
+      c.reload()
+    } catch (e) {
+      toast((e as Error).message, true)
+    } finally {
+      setBusy(null)
+    }
+  }
+  const deploy = async () => {
+    setBusy('deploy')
+    try {
+      const r = await POST(`/api/clients/${name}/deploy`)
+      toast(`Deployed as draft${r.promptsSeeded.length ? `, ${r.promptsSeeded.length} prompt(s) added` : ''}.`)
+      c.reload()
+    } catch (e) {
+      toast((e as Error).message, true)
+    } finally {
+      setBusy(null)
+    }
+  }
+  const deleteBoxes = async (ids: string[]) => {
+    const labels = ids.map((i) => `"${d.ir.nodes[i]?.label ?? i}"`)
+    const ok = await confirmDialog({
+      title: ids.length === 1 ? `Delete the box ${labels[0]}?` : `Delete ${ids.length} boxes?`,
+      body: <><p>{labels.join(', ')} will be removed from <code>workflow.yaml</code>, and so will every arrow that touches {ids.length === 1 ? 'it' : 'them'}. Boxes that read {ids.length === 1 ? 'its' : 'their'} output will show a problem to fix.</p><p className="muted small">This cannot be undone from here. If the folder is in git, you can restore the file from there.</p></>,
+      confirmLabel: ids.length === 1 ? 'Delete the box' : `Delete ${ids.length} boxes`, tone: 'danger',
+    })
+    if (!ok) return
+    for (const id of ids) await ed.run({ op: 'delete-box', id }, { record: false })
+    history.clear()
+    setSel(null)
+  }
+  const deleteEdge = async (id: string) => {
+    const e = d.graph.edges.find((x: any) => x.id === id)
+    if (!e) return
+    await ed.run({ op: 'disconnect', from: e.from, port: e.port, to: e.to })
+    setEdge(null)
+  }
+
+  const drawer = sel && d.ir?.nodes[sel] ? (
+    <BoxDrawer id={sel} ir={d.ir} onClose={() => setSel(null)} extraLabel="Manage" extra={<div className="col"><p className="muted small">Removing a box rewrites <code>workflow.yaml</code>. Arrows that touch it are removed.</p><div className="row"><Button variant="danger" icon="trash" disabled={ed.busy} onClick={() => void deleteBoxes([sel])}>Delete this box</Button></div></div>} />
+  ) : null
+  return (
+    <>
+      <PageHeader title={d.name} breadcrumbs={[{ label: 'Workflows', href: '#/workflows' }, { label: d.name }]} description={d.description || 'A client folder written by Ask AI.'}
+        actions={<>
+          {d.workflow && <LinkButton href={`#/workflow/${d.workflow}`} icon="workflow">Open workflow</LinkButton>}
+          <Button variant="primary" icon="rocket" loading={busy === 'deploy'} disabled={!!busy || !check.ok || check.needsCode.length > 0} onClick={deploy} title={check.needsCode.length ? 'Build the boxes that need code first' : !check.ok ? 'Fix the compiler problems first' : undefined}>{busy === 'deploy' ? 'Deploying' : 'Deploy as draft'}</Button>
+        </>} />
+
+      <Card title="Compiler check" actions={<Chip status={check.ok ? 'success' : 'danger'}>{check.ok ? 'Compiles' : `${check.errors.length} problem${check.errors.length > 1 ? 's' : ''}`}</Chip>}>
+        {check.errors.length > 0 && <ul style={{ margin: 0, paddingLeft: 'var(--s4)' }}>{check.errors.map((e: any, i: number) => <li key={i}>{e.text}{e.hint && <span className="muted"> {e.hint}</span>}</li>)}</ul>}
+        {check.warnings.length > 0 && <ul className="muted" style={{ margin: 0, paddingLeft: 'var(--s4)' }}>{check.warnings.map((e: any, i: number) => <li key={i}>{e.text}</li>)}</ul>}
+        {check.ok && check.warnings.length === 0 && <p className="muted">Every arrow, mapping and setting checks out against the component library.</p>}
+        {!check.ok && check.needsCode.length > 0 && <p className="muted small">{check.needsCode.length} box{check.needsCode.length > 1 ? 'es need' : ' needs'} code. Build {check.needsCode.length > 1 ? 'them' : 'it'} below.</p>}
+      </Card>
+
+      {d.graph && <Canvas graph={d.graph} selected={sel} onSelect={setSel} history={history} layoutKey={`client:${tenantOf()}:${name}`} editing={{ onConnect: (from, port, to) => void ed.run({ op: 'connect', from, port, to }), selectedEdge: edge, onSelectEdge: setEdge, onAddBox: () => setAdding(true), onDeleteBoxes: (ids) => void deleteBoxes(ids), onDeleteEdge: (id) => void deleteEdge(id) }} drawer={drawer} />}
+      {adding && <AddBoxDialog ed={ed} onClose={() => setAdding(false)} />}
+      {d.graph && <CanvasEditor graph={d.graph} ir={d.ir} selectedBoxId={sel} ed={ed} selectedEdge={d.graph.edges.find((e: any) => e.id === edge)} onClearEdge={() => setEdge(null)} />}
+
+      <Card title="Build the boxes that need code" actions={check.needsCode.length > 1 ? <Button size="sm" disabled={!!busy || !provider || rec?.status === 'running'} onClick={() => startBuild('all')}>Build all</Button> : undefined}>
+        {check.needsCode.length === 0 ? <p className="muted">Nothing needs code. Every box is a library component or was already built.</p> : (
+          <>
+            <p className="muted">The AI works in a sandboxed copy of this folder and sees the contract, the README, the test cases and the nearest library components. It cannot touch anything else. You see the diff, the type check and the tests before anything is copied back. Nothing is committed or pushed.</p>
+            <AskWith value={provider} onChange={setProvider} />
+            <div className="list" style={{ border: '1px solid var(--line)', borderRadius: 'var(--r1)' }}>
+              {check.needsCode.map((n: any) => (
+                <div key={n.nodeId} className="list-item"><span className="col" style={{ gap: 0 }}><b>{n.label ?? n.nodeId}</b><span className="small muted"><code>{n.use}</code></span></span><Button size="sm" variant="primary" disabled={!!busy || !provider || rec?.status === 'running'} onClick={() => startBuild([n.nodeId])}>Build it</Button></div>
+              ))}
+            </div>
+          </>
+        )}
+        {rec && (
+          <div className="col" style={{ marginTop: 'var(--s2)' }} aria-live="polite">
+            <div className="card-head"><h3>Build {rec.id.slice(-5)} with {rec.provider}</h3><Chip status={rec.status === 'review' ? 'accent' : rec.status === 'accepted' ? 'success' : rec.status === 'failed' ? 'danger' : 'warning'}>{rec.status === 'review' ? 'Ready for your review' : rec.status}</Chip></div>
+            {rec.status === 'running' && <div className="row muted"><Spinner /> Working in a sandboxed copy. This can take a few minutes.</div>}
+            {rec.error && <Notice tone="bad">{rec.error}</Notice>}
+            {rec.summary && <p>{rec.summary}</p>}
+            {rec.checks.length > 0 && <div className="list" style={{ border: '1px solid var(--line)', borderRadius: 'var(--r1)' }}>{rec.checks.map((k: any, i: number) => <div key={i} className="list-item"><span className="col" style={{ gap: 0 }}><b>{k.name}</b><span className="small muted" style={{ whiteSpace: 'pre-wrap' }}>{k.detail}</span></span><Chip status={chk(k.status)}>{k.status}</Chip></div>)}</div>}
+            {rec.changes.map((f: any) => <details key={f.path} open={rec.status === 'review'}><summary><code>{f.path}</code> <Chip status={f.allowed ? undefined : 'danger'}>{f.allowed ? f.kind : 'outside the box, will not be accepted'}</Chip></summary><Diff text={f.diff} /></details>)}
+            {rec.status === 'accepted' && proj.data?.enabled && rec.accepted?.length > 0 && <div className="row"><Button variant="primary" onClick={() => setCommitting(true)}>Commit these changes</Button><span className="small muted">Commits only the {rec.accepted.length} accepted file{rec.accepted.length === 1 ? '' : 's'}, under your own git identity. Nothing is pushed.</span></div>}
+            {committing && rec.accepted && <CommitDialog files={rec.accepted.map((p: string) => ({ path: `clients/${tenantOf()}/${d.name}/${p}` }))} initial={rec.accepted.map((p: string) => `clients/${tenantOf()}/${d.name}/${p}`)} identity={proj.data?.git.identity ?? {}} defaultMessage={`Add ${rec.boxes.join(', ')} for ${d.name}`} onClose={() => setCommitting(false)} onDone={() => { setCommitting(false); toast('Committed. Nothing was pushed.') }} />}
+            {rec.status === 'review' && <div className="row"><Button variant="primary" loading={busy === 'accept'} disabled={!!busy} onClick={() => decide('accept')}>Accept the changes</Button><Button disabled={!!busy} onClick={() => decide('reject')}>Reject</Button><span className="small muted">Accepting copies the files into <code>clients/{d.name}</code>. Review them, then commit when you are happy.</span></div>}
+          </div>
+        )}
+      </Card>
+
+      {d.workflow && d.check.ok && <RunTest workflow={d.workflow} title="Run a test" />}
+
+      <div className="split">
+        <Card title="Files" flush>
+          <div className="list">{d.files.map((f: string) => <button key={f} className="list-item" onClick={() => setFile(f)} style={{ minHeight: 44 }}><code>{f}</code></button>)}</div>
+        </Card>
+        <Card title="Connections it asks for">
+          {d.connections.length === 0 ? <p className="muted">None.</p> : <div className="row">{d.connections.map((x: any) => <Chip key={x.name} status={x.connected ? 'success' : 'warning'}>{x.name}: {x.connected ? 'connected' : 'placeholder'}</Chip>)}</div>}
+          <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+            <h2 style={{ margin: 0 }}>Test cases</h2>
+            <Button size="sm" icon="plus" onClick={() => setAddingCase(true)}>Add test case</Button>
+          </div>
+          {d.cases.length === 0 ? <p className="muted">None yet. Use Run a test above to add the blueprint's samples, or add one here.</p> : d.cases.map((t: any, i: number) => <div key={i}><b>{t.name}</b><div className="small muted">{typeof t.expect === 'string' ? t.expect : JSON.stringify(t.expect)}</div></div>)}
+        </Card>
+      </div>
+      {addingCase && <AddCaseDialog name={name} onClose={() => setAddingCase(false)} onSaved={() => { setAddingCase(false); c.reload() }} />}
+      {file && <FileView name={name} path={file} onClose={() => setFile(null)} />}
+    </>
+  )
+}
+
+function AddCaseDialog({ name, onClose, onSaved }: { name: string; onClose: () => void; onSaved: () => void }) {
+  const [caseName, setCaseName] = useState('')
+  const [inputJson, setInputJson] = useState('{\n  "subject": "",\n  "body": ""\n}')
+  const [expectText, setExpectText] = useState('finished')
+  const [busy, setBusy] = useState(false)
+  const save = async () => {
+    let input: Record<string, unknown>
+    try {
+      const parsed = JSON.parse(inputJson)
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return toast('Input must be a JSON object.', true)
+      input = parsed as Record<string, unknown>
+    } catch (e) {
+      return toast(`Invalid input JSON: ${(e as Error).message}`, true)
+    }
+    setBusy(true)
+    try {
+      const r = await POST<{ replaced: boolean }>(`/api/clients/${name}/cases`, { name: caseName.trim(), input, ...(expectText.trim() ? { expect: expectText.trim() } : {}) })
+      toast(r.replaced ? 'Test case updated in tests/cases.yaml.' : 'Test case added to tests/cases.yaml.')
+      onSaved()
+    } catch (e) {
+      toast((e as Error).message, true)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <Dialog title="Add test case" description="Saves a sample input to tests/cases.yaml so you can run and verify determinism." onClose={onClose}
+      footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" loading={busy} disabled={!caseName.trim()} onClick={save}>Save test case</Button></>}>
+      <div className="col">
+        <Field label="Case name"><Input type="text" value={caseName} onChange={(e) => setCaseName(e.target.value)} placeholder="Clean order email" /></Field>
+        <Field label="Expected outcome" help="e.g. finished, waiting, or a short description."><Input type="text" value={expectText} onChange={(e) => setExpectText(e.target.value)} /></Field>
+        <Field label="Trigger input (JSON)"><Textarea className="mono" rows={7} value={inputJson} onChange={(e) => setInputJson(e.target.value)} spellCheck={false} /></Field>
+      </div>
+    </Dialog>
+  )
+}
+
+function FileView({ name, path, onClose }: { name: string; path: string; onClose: () => void }) {
+  const dialog = useDialog<HTMLElement>({ modal: false })
+  const f = useGet<{ content: string }>(`/api/clients/${name}/file?path=${encodeURIComponent(path)}`)
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => e.key === 'Escape' && !document.querySelector('.modal') && onClose()
+    addEventListener('keydown', k)
+    return () => removeEventListener('keydown', k)
+  }, [onClose])
+  return (
+    <aside ref={dialog} className="drawer" role="dialog" aria-label={path}>
+      <div className="dhead"><code>{path}</code><IconButton icon="x" label="Close" onClick={onClose} autoFocus /></div>
+      <div className="dbody">{f.error ? <Notice tone="bad">{f.error}</Notice> : !f.data ? <Loading /> : <pre className="json" style={{ maxHeight: 'none' }} tabIndex={0}>{f.data.content}</pre>}</div>
+    </aside>
+  )
+}

@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Code Hands AI</title>
+<style>
+  :root { color-scheme: light dark; --bg: #f7f7f5; --ink: #1a1a18; --muted: #6b6b66; --accent: #1a1a18; --line: #dcdcd6; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #141413; --ink: #f0f0ec; --muted: #9a9a94; --accent: #f0f0ec; --line: #34342f; } }
+  html, body { height: 100%; margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 system-ui, "Segoe UI", sans-serif; }
+  main { min-height: 100%; display: grid; place-content: center; justify-items: center; gap: 16px; padding: 24px; text-align: center; }
+  svg { width: 56px; height: 56px; }
+  h1 { font-size: 20px; margin: 0; }
+  p { margin: 0; max-width: 46ch; color: var(--muted); overflow-wrap: anywhere; }
+  button { font: inherit; padding: 8px 16px; border-radius: 8px; border: 1px solid var(--accent); background: var(--accent); color: var(--bg); cursor: pointer; }
+  .spin { width: 20px; height: 20px; border: 3px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: s 0.8s linear infinite; }
+  @keyframes s { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
+  [hidden] { display: none; }
+</style>
+</head>
+<body>
+<main>
+  <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="currentColor"/><path d="M18 5L8 18h7l-1 9 10-13h-7z" fill="var(--bg)"/></svg>
+  <h1 id="title">Starting Code Hands AI</h1>
+  <div class="spin" id="spin" role="status" aria-label="Working"></div>
+  <p id="msg"></p>
+  <button id="go" hidden>Start Code Hands AI</button>
+</main>
+<script>
+  const q = new URLSearchParams(location.search)
+  const state = q.get('state') || 'starting'
+  const msg = q.get('message') || ''
+  const title = document.getElementById('title')
+  const go = document.getElementById('go')
+  document.getElementById('msg').textContent = msg
+  if (state === 'starting') { document.getElementById('msg').textContent = 'The first start takes a few seconds while the local database opens.' }
+  if (state === 'stopped') { title.textContent = 'Code Hands AI is stopped'; document.getElementById('spin').hidden = true; document.getElementById('msg').textContent = 'Nothing is running. Your projects and data are untouched.'; go.hidden = false }
+  if (state === 'error') { title.textContent = 'Code Hands AI could not start'; document.getElementById('spin').hidden = true; go.hidden = false; go.textContent = 'Try again' }
+  go.addEventListener('click', () => { go.disabled = true; window.jiffyDesktop && window.jiffyDesktop.start() })
+</script>
+</body>
+</html>

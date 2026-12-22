@@ -1,0 +1,62 @@
+import type { ReactNode } from 'react'
+import { go } from './api'
+import { Design } from './Design'
+import { Home } from './Home'
+import { People } from './People'
+import { AskInterview, AskList } from './screens/AskAI'
+import { Deployments, Memory, Models, Settings } from './screens/Admin'
+import { Client } from './screens/Client'
+import { Blueprints } from './screens/Library'
+import { Connectors } from './screens/Connectors'
+import { Alerts, Cost, Judges, Proposals, Schedules } from './screens/Ops'
+import { Feedback } from './screens/Feedback'
+import { Prompts } from './screens/PromptMetrics'
+import { RunDetail, Review, Runs, Tests } from './screens/Runs'
+import { Builder, Workflows } from './screens/Workflows'
+import { Projects, type ProjectsInfo } from './screens/Projects'
+import { Card, EmptyState, LinkButton, Tabs } from './ui'
+
+export interface RouteRole { owner: boolean; tenant: string; projects?: { info: ProjectsInfo; reload: () => void } }
+
+const OwnerOnly = ({ what }: { what: string }) => <Card flush><EmptyState icon="lock" title="Owner only">{what}</EmptyState></Card>
+
+/** Judges, prompt numbers and prompt proposals are views of one thing, quality, so they share a small tab strip above their own screens. */
+function Quality({ tab, children }: { tab: 'judges' | 'prompts' | 'proposals'; children: ReactNode }) {
+  return (
+    <>
+      <Tabs label="Quality" value={tab} onChange={(t) => go(`/${t}`)} tabs={[['judges', 'Judges'], ['prompts', 'Prompts'], ['proposals', 'Prompt proposals']]} />
+      {children}
+    </>
+  )
+}
+
+/** The agency console's screens. `key` says which navigation item is current, `el` is the screen. */
+export function agencyRoute(path: string, role: RouteRole): { key: string; el: ReactNode } {
+  const [p] = path.split('?')
+  const [a, b] = p.split('/').filter(Boolean)
+  if (a === 'projects' && role.projects) return { key: '/projects', el: <Projects info={role.projects.info} reload={role.projects.reload} /> }
+  if (!a) return { key: '/', el: <Home projects={role.projects?.info} owner={role.owner} /> }
+  if (a === 'design') return { key: '/design', el: <Design /> }
+  if (a === 'workflows') return { key: '/workflows', el: <Workflows /> }
+  if (a === 'ask') return { key: '/ask', el: b ? <AskInterview key={b} id={b} /> : <AskList /> }
+  if (a === 'blueprints') return { key: '/blueprints', el: <Blueprints /> }
+  if (a === 'workflow' && b) return { key: '/workflows', el: <Builder key={b} name={b} /> }
+  if (a === 'clients' && b) return { key: '/workflows', el: <Client key={b} name={b} /> }
+  if (a === 'runs') return { key: '/runs', el: b ? <RunDetail key={b} id={b} /> : <Runs /> }
+  if (a === 'review') return { key: '/review', el: <Review /> }
+  if (a === 'feedback') return { key: '/feedback', el: <Feedback /> }
+  if (a === 'tests') return { key: '/tests', el: <Tests /> }
+  if (a === 'deployments') return { key: '/deployments', el: <Deployments name={b} /> }
+  if (a === 'schedules') return { key: '/schedules', el: <Schedules /> }
+  if (a === 'alerts') return { key: '/alerts', el: <Alerts canEdit={role.owner} /> }
+  if (a === 'cost') return { key: '/cost', el: <Cost canEdit={role.owner} /> }
+  if (a === 'judges') return { key: '/judges', el: <Quality tab="judges"><Judges /></Quality> }
+  if (a === 'proposals') return { key: '/judges', el: <Quality tab="proposals"><Proposals /></Quality> }
+  if (a === 'prompts') return { key: '/judges', el: <Quality tab="prompts"><Prompts /></Quality> }
+  if (a === 'connections') return { key: '/connections', el: <Connectors canEdit /> }
+  if (a === 'models') return { key: '/models', el: <Models /> }
+  if (a === 'memory') return { key: '/memory', el: <Memory /> }
+  if (a === 'people') return { key: '/people', el: role.owner ? <People key={role.tenant} workspace={role.tenant} mine="agency-owner" /> : <OwnerOnly what="Only the agency owner invites people to the agency and to every workspace." /> }
+  if (a === 'settings') return { key: '/settings', el: role.owner ? <Settings /> : <OwnerOnly what="Only the agency owner changes the AI settings and the saved key." /> }
+  return { key: '', el: <Card flush><EmptyState icon="search" title="There is no screen here" action={<LinkButton variant="primary" href="#/">Go to Home</LinkButton>}>The address may be old or mistyped.</EmptyState></Card> }
+}

@@ -1,0 +1,330 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { POST, getTenant, setTenant, useGet, useHash } from './api'
+import { useAttention } from './attention'
+import { ChangePassword, FirstPasswordBanner } from './Account'
+import { ClientHome } from './ClientView'
+import { CLIENT_NAV, GROUPS, activeItem, navFor, type NavGroup, type NavItem } from './nav'
+import { Palette, navCommands, type Command } from './Palette'
+import { agencyRoute } from './Routes'
+import { Projects, ProjectHeader, type ProjectsInfo } from './screens/Projects'
+import { Avatar, Button, ConfirmHost, Dialog, EmptyState, Card, Field, Icon, IconButton, Input, KeyHint, Menu, Toaster, Tooltip, toast, useMedia, usePersisted, useScrollHints, type IconName, type MenuItem } from './ui'
+
+interface Me {
+  user: { id: string; email: string; name: string }
+  memberships: { id: string; role: string; tenantId: string | null; workspace?: { id: string; name: string } }[]
+}
+
+export const Logo = () => (
+  <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="var(--accent)" /><path d="M18 5L8 18h7l-1 9 10-13h-7z" fill="var(--accent-ink)" /></svg>
+)
+
+type Theme = 'light' | 'dark' | 'auto'
+function getTheme(): Theme {
+  try {
+    const t = localStorage.getItem('jiffy-theme')
+    return t === 'light' || t === 'dark' ? t : 'auto'
+  } catch {
+    return 'auto'
+  }
+}
+
+const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 39)
+
+const typing = (t: EventTarget | null) => t instanceof HTMLElement && (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName))
+
+const SHORTCUTS: [string, string[]][][] = [
+  [['Open the command palette', ['Ctrl', 'K']], ['Open the command palette', ['/']], ['Show this list', ['?']], ['Close a dialog, drawer or menu', ['Esc']]] as [string, string[]][],
+  [['Go to Home', ['g', 'h']], ['Go to Ask AI', ['g', 'a']], ['Go to Workflows', ['g', 'w']], ['Go to Runs', ['g', 'r']], ['Go to the Review queue', ['g', 'q']], ['Go to Cost', ['g', 'c']]] as [string, string[]][],
+  [['Full screen canvas', ['F']], ['Delete the selected box or arrow', ['Delete']], ['Undo a move or an arrow', ['Ctrl', 'Z']], ['Redo', ['Ctrl', 'Shift', 'Z']], ['Select several boxes', ['Shift', 'drag']]] as [string, string[]][],
+  [['Send an answer in Ask AI', ['Ctrl', 'Enter']]] as [string, string[]][],
+]
+const SHORTCUT_TITLES = ['Anywhere', 'Go to (press g, then the key)', 'On a canvas', 'Ask AI']
+
+export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
+  return (
+    <Dialog title="Keyboard shortcuts" description="They work when you are not typing in a field." onClose={onClose} footer={<Button variant="primary" onClick={onClose}>Done</Button>}>
+      <div className="shortcuts">
+        {SHORTCUTS.map((g, i) => (
+          <div key={i} style={{ display: 'contents' }}>
+            <h3>{SHORTCUT_TITLES[i]}</h3>
+            {g.map(([label, keys]) => <div key={label + keys.join('')} style={{ display: 'contents' }}><span>{label}</span><KeyHint keys={keys} /></div>)}
+          </div>
+        ))}
+      </div>
+    </Dialog>
+  )
+}
+
+function NewWorkspace({ onClose, onMade }: { onClose: () => void; onMade: (id: string, name: string) => void }) {
+  const [name, setName] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<string>()
+  const id = slug(name)
+  const make = async () => {
+    if (id.length < 2) return setErr('Give the client a name of at least 2 letters.')
+    setBusy(true)
+    setErr(undefined)
+    try {
+      await POST('/v1/workspaces', { id, name: name.trim() })
+      toast(`Workspace ${name.trim()} created.`)
+      onMade(id, name.trim())
+    } catch (e) {
+      setErr((e as Error).message)
+      setBusy(false)
+    }
+  }
+  return (
+    <Dialog
+      as="form" onSubmit={() => void make()} busy={busy} onClose={onClose} title="New client workspace" description="One workspace per client. Their data, runs and costs stay apart from every other client's."
+      footer={<><Button onClick={onClose} disabled={busy}>Cancel</Button><Button variant="primary" type="submit" loading={busy} disabled={id.length < 2}>Create the workspace</Button></>}
+    >
+      <Field label="Client name" error={err} help={`Workspace id: ${id || '...'}. It is used in file paths, so it cannot change later.`}><Input type="text" autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="Acme Support" /></Field>
+    </Dialog>
+  )
+}
+
+/** The frame around every signed-in screen: navigation by task, switchers, command palette, phone bar, and the screen itself. */
+export function Shell({ me, reloadMe }: { me: Me; reloadMe: () => Promise<void> }) {
+  const hash = useHash()
+  const [theme, setTheme] = useState(getTheme)
+  const [menu, setMenu] = useState(false)
+  const [railPref, setRail] = usePersisted('jiffy-rail', false)
+  const [closed, setClosed] = usePersisted<string[]>('jiffy-nav-closed', [])
+  const phone = useMedia('(max-width: 860px)')
+  const rail = railPref && !phone
+  const isAgency = me.memberships.some((m) => m.role.startsWith('agency-'))
+  const isOwner = me.memberships.some((m) => m.role === 'agency-owner')
+  const spaces = useGet<any[]>('/v1/workspaces')
+  const [tenant, setT] = useState(getTenant())
+  const [adding, setAdding] = useState(false)
+  const [changing, setChanging] = useState(false)
+  const [palette, setPalette] = useState(false)
+  const [help, setHelp] = useState(false)
+  const about = useGet<any>(tenant ? '/api/about' : null)
+  const projectsGet = useGet<ProjectsInfo>(isAgency ? '/api/projects' : null)
+  const desktop = !!projectsGet.data?.enabled
+  const projects = desktop ? { info: projectsGet.data!, reload: () => { projectsGet.reload(); about.reload() } } : undefined
+  const mainRef = useRef<HTMLElement>(null)
+  useScrollHints()
+  const attention = useAttention(!!tenant, tenant, isAgency)
+  // a workspace just made may not be in the list yet, so it is kept here until the list catches up
+  const [made, setMade] = useState<{ id: string; name: string }[]>([])
+
+  const mine = me.memberships.filter((m) => m.tenantId)
+  const listed: { id: string; name: string }[] = isAgency ? (spaces.data ?? []).map((w) => ({ id: w.id, name: w.name })) : mine.map((m) => ({ id: m.tenantId!, name: m.workspace?.name ?? m.tenantId! }))
+  const options = isAgency ? [...listed, ...made.filter((m) => !listed.some((l) => l.id === m.id))] : listed
+  useEffect(() => {
+    if (!options.length) return
+    if (!options.some((o) => o.id === tenant)) {
+      const pick = options.find((o) => o.id === getTenant())?.id ?? options[0].id
+      setTenant(pick)
+      setT(pick)
+    }
+  }, [options.map((o) => o.id).join(','), tenant])
+  const choose = (id: string) => {
+    setTenant(id)
+    setT(id)
+    location.hash = '/'
+  }
+
+  useEffect(() => {
+    const r = document.documentElement
+    if (theme === 'auto') r.removeAttribute('data-theme')
+    else r.setAttribute('data-theme', theme)
+    try {
+      theme === 'auto' ? localStorage.removeItem('jiffy-theme') : localStorage.setItem('jiffy-theme', theme)
+    } catch {
+      /* storage can be blocked; the theme still applies for this visit */
+    }
+  }, [theme])
+  useEffect(() => setMenu(false), [hash])
+  // a dialog opening over the phone menu closes the menu, so the next tap does not land on it
+  useEffect(() => { if (adding || changing || help) setMenu(false) }, [adding, changing, help])
+  useEffect(() => { if (menu && phone) document.documentElement.classList.add('dialog-open'); return () => document.documentElement.classList.remove('dialog-open') }, [menu, phone])
+
+  const signOut = async () => {
+    await POST('/v1/auth/logout').catch(() => undefined)
+    await reloadMe()
+  }
+  const cycleTheme = () => setTheme(theme === 'auto' ? 'dark' : theme === 'dark' ? 'light' : 'auto')
+
+  const items = useMemo(() => (isAgency ? navFor({ owner: isOwner, desktop }) : CLIENT_NAV.filter((n) => n.who === 'agency' || me.memberships.some((m) => m.role === 'client-admin' && m.tenantId === tenant))), [isAgency, isOwner, desktop, me.memberships, tenant])
+  const [first, second] = hash.split('?')[0].split('/').filter(Boolean)
+  const needProject = desktop && !projectsGet.data!.current
+  const routed = isAgency && !needProject ? agencyRoute(hash, { owner: isOwner, tenant, projects }) : undefined
+  const currentKey = needProject ? '/projects' : isAgency ? routed!.key : first ? `/${first}` : '/'
+  const current = isAgency ? activeItem(items, currentKey) : items.find((n) => n.path === currentKey || n.also?.includes(currentKey)) ?? items[0]
+  const view = needProject ? <Projects info={projectsGet.data!} reload={projects!.reload} /> : !tenant ? (
+    <Card flush><EmptyState icon="users" title="No workspace yet">{isAgency ? 'Create the first client workspace with the New client workspace button in the sidebar.' : 'Your account has no workspace yet. Ask your agency.'}</EmptyState></Card>
+  ) : isAgency ? routed!.el : <ClientHome tab={first ?? 'overview'} id={second} admin={me.memberships.some((m) => m.role === 'client-admin' && m.tenantId === tenant)} workspace={tenant} />
+  const wide = /^\/ask\/.+/.test(hash.split('?')[0])
+
+  const currentSpace = options.find((o) => o.id === tenant)
+  const openProject = useCallback(async (root: string) => {
+    try {
+      await POST('/api/projects/open', { root })
+      projectsGet.reload()
+      about.reload()
+      location.hash = '/'
+    } catch (e) {
+      toast((e as Error).message, true)
+    }
+  }, [])
+
+  /* commands for the palette: screens, then actions that make sense on this screen */
+  const commands: Command[] = useMemo(() => {
+    const acts: Command[] = []
+    if (isAgency) {
+      if (desktop) acts.push({ id: 'a:project', label: 'New project', group: 'Actions', icon: 'plus', keywords: 'create folder', run: () => { location.hash = '/projects' } })
+      acts.push({ id: 'a:interview', label: 'New interview', group: 'Actions', icon: 'sparkles', keywords: 'ask ai build describe start', run: () => { location.hash = '/ask' } })
+      if (isOwner) acts.push({ id: 'a:workspace', label: 'New client workspace', group: 'Actions', icon: 'plus', keywords: 'client create', run: () => setAdding(true) })
+    }
+    if (document.querySelector('.stage')) acts.push({ id: 'a:full', label: 'Open full screen canvas', group: 'Actions', icon: 'expand', hint: 'F', keywords: 'fullscreen workflow picture', run: () => dispatchEvent(new CustomEvent('jiffy:fullscreen')) })
+    acts.push(
+      { id: 'a:theme', label: `Change the theme (now ${theme})`, group: 'Actions', icon: 'moon', keywords: 'dark light auto', run: cycleTheme },
+      { id: 'a:keys', label: 'Show keyboard shortcuts', group: 'Actions', icon: 'keyboard', hint: '?', run: () => setHelp(true) },
+    )
+    if (!desktop) acts.push({ id: 'a:out', label: 'Sign out', group: 'Actions', icon: 'logout', run: () => void signOut() })
+    return [...navCommands(items), ...acts]
+  }, [items, isAgency, isOwner, desktop, theme, palette])
+
+  /* keyboard: Ctrl+K and / open the palette, ? the help, g then a letter goes somewhere */
+  const gAt = useRef(0)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const dialogOpen = !!document.querySelector('.modal, .palette-scrim')
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); if (!document.querySelector('.modal')) setPalette((p) => !p); return }
+      if (e.ctrlKey || e.metaKey || e.altKey || typing(e.target) || dialogOpen) return
+      if (e.key === '/') { e.preventDefault(); setPalette(true) }
+      else if (e.key === '?') { e.preventDefault(); setHelp(true) }
+      else if (e.key === 'g' && !e.repeat) gAt.current = Date.now()
+      else if (Date.now() - gAt.current < 1200) {
+        const hit = items.find((n) => n.go === e.key)
+        gAt.current = 0
+        if (hit) { e.preventDefault(); location.hash = hit.path }
+      }
+    }
+    addEventListener('keydown', onKey)
+    return () => removeEventListener('keydown', onKey)
+  }, [items])
+  useEffect(() => { if (menu) { const k = (e: KeyboardEvent) => e.key === 'Escape' && setMenu(false); addEventListener('keydown', k); return () => removeEventListener('keydown', k) } }, [menu])
+
+  const toggleGroup = (g: string) => setClosed(closed.includes(g) ? closed.filter((x) => x !== g) : [...closed, g])
+  const badgeOf = (n: NavItem) => (n.badge === 'reviews' ? attention.reviews : n.badge === 'alerts' ? attention.alerts : 0)
+
+  const switcherItems: MenuItem[] = [
+    { label: isAgency ? 'Client workspace' : 'Your workspace', heading: true },
+    ...options.map((o) => ({ id: o.id, label: o.name, checked: o.id === tenant, onSelect: () => choose(o.id) })),
+    ...(isOwner ? [{ label: '', separator: true } as MenuItem, { label: 'New client workspace', icon: 'plus' as const, onSelect: () => setAdding(true) }] : []),
+  ]
+  const projectItems: MenuItem[] = desktop ? [
+    { label: 'Projects', heading: true },
+    ...(projectsGet.data!.recent.slice(0, 6).map((p) => ({ id: p.root, label: p.name, checked: p.root === projectsGet.data!.current?.root, onSelect: () => void openProject(p.root) }))),
+    { label: '', separator: true }, { label: 'All projects', icon: 'folder', href: '#/projects' },
+  ] : []
+  const themeItems: MenuItem[] = [
+    { label: 'Theme', heading: true },
+    ...(['auto', 'light', 'dark'] as Theme[]).map((t) => ({ id: t, label: t === 'auto' ? 'Match my system' : t === 'light' ? 'Light' : 'Dark', icon: (t === 'auto' ? 'monitor' : t === 'light' ? 'sun' : 'moon') as 'monitor', checked: theme === t, onSelect: () => setTheme(t) })),
+    { label: '', separator: true },
+    { label: 'Keyboard shortcuts', icon: 'keyboard', hint: '?', onSelect: () => setHelp(true) },
+    ...(!desktop ? [{ label: 'Change password', icon: 'key' as const, onSelect: () => setChanging(true) }, { label: 'Sign out', icon: 'logout' as const, danger: true, onSelect: () => void signOut() }] : []),
+  ]
+
+  const navLink = (n: NavItem) => {
+    const count = badgeOf(n)
+    const a = (
+      <a key={n.path} href={`#${n.path}`} aria-current={current?.path === n.path ? 'page' : undefined} aria-label={rail && count ? `${n.label}, ${count} waiting` : rail ? n.label : undefined}>
+        <Icon name={n.icon as IconName} size={17} />
+        <span className="nav-label">{n.label}</span>
+        {count > 0 && <span className={`count ${n.badge === 'alerts' ? '' : ''}`} aria-label={`${count} waiting`}>{count > 99 ? '99+' : count}</span>}
+        {count > 0 && <span className="nav-badge-dot" aria-hidden="true" />}
+      </a>
+    )
+    return rail ? <Tooltip key={n.path} text={count ? `${n.label} (${count})` : n.label} side="right">{a}</Tooltip> : a
+  }
+  const grouped = GROUPS.map((g) => [g, items.filter((n) => n.group === g)] as [NavGroup, NavItem[]]).filter(([, l]) => l.length)
+  const waiting = attention.reviews + attention.alerts
+
+  const bottom: { path?: string; label: string; icon: Parameters<typeof Icon>[0]['name']; badge?: number; onClick?: () => void }[] = isAgency
+    ? [{ path: '/', label: 'Home', icon: 'home' }, { path: '/ask', label: 'Ask AI', icon: 'sparkles' }, { path: '/runs', label: 'Runs', icon: 'play' }, { path: '/review', label: 'Review', icon: 'inbox', badge: attention.reviews }, { label: 'More', icon: 'menu', onClick: () => setMenu(true) }]
+    : [{ path: '/', label: 'Overview', icon: 'home' }, { path: '/runs', label: 'Runs', icon: 'play' }, { path: '/review', label: 'Waiting', icon: 'inbox', badge: attention.reviews }, { path: '/costs', label: 'Costs', icon: 'coins' }, { label: 'More', icon: 'menu', onClick: () => setMenu(true) }]
+
+  return (
+    <div className={`shell ${rail ? 'rail' : ''}`}>
+      <button className="skip" onClick={() => mainRef.current?.focus()}>Skip to the page</button>
+      <header className="topbar">
+        <IconButton icon="menu" label="Open the menu" aria-expanded={menu} onClick={() => setMenu(true)} tip={false} />
+        <a className="brand" href="#/"><Logo /><span>Code Hands AI</span></a>
+        <IconButton icon="search" label="Search and jump to" onClick={() => setPalette(true)} tip={false} />
+      </header>
+      {menu && <div className="scrim" onClick={() => setMenu(false)} />}
+      <aside className={`side ${menu ? 'open' : ''}`} aria-label="Main navigation" {...(phone && !menu ? { inert: true } : {})}>
+        <div className="side-top">
+          <a className="brand" href="#/" aria-label="Code Hands AI home"><Logo /><span>Code Hands AI</span></a>
+          {phone ? <IconButton icon="x" label="Close the menu" onClick={() => setMenu(false)} tip={false} /> : <IconButton icon="panelLeft" label={rail ? 'Expand the sidebar' : 'Collapse the sidebar'} size="sm" onClick={() => setRail(!railPref)} />}
+        </div>
+        <div className="side-scroll">
+          <div className="col" style={{ gap: 'var(--s2)' }}>
+            {rail ? (
+              <Tooltip text={`Client: ${currentSpace?.name ?? '...'}`} side="right"><span style={{ display: 'flex', width: '100%' }}><Menu label="Switch client workspace" items={switcherItems} triggerClass="switcher" trigger={<Avatar name={currentSpace?.name ?? '?'} />} /></span></Tooltip>
+            ) : (
+              <Menu label={isAgency ? 'Switch client workspace' : 'Your workspace'} items={switcherItems} triggerClass="switcher"
+                trigger={<><Avatar name={currentSpace?.name ?? '?'} /><span className="grow"><span className="sw-label">{isAgency ? 'Client' : 'Workspace'}</span><span className="sw-name">{currentSpace?.name ?? 'Loading'}</span></span>{(options.length > 1 || isOwner) && <Icon name="chevronsUpDown" size={14} />}</>} />
+            )}
+            {desktop && !rail && (
+              <Menu label="Switch project" items={projectItems} triggerClass="switcher"
+                trigger={<><span className="avatar" style={{ width: 28, height: 28, background: 'var(--accent-soft)', color: 'var(--ink)' }}><Icon name="folder" size={15} /></span><span className="grow"><span className="sw-label">Project</span><span className="sw-name">{projectsGet.data!.current?.name ?? 'None open'}</span></span><Icon name="chevronsUpDown" size={14} /></>} />
+            )}
+            {isAgency && (
+              <button className="jump" onClick={() => setPalette(true)} aria-label="Search and jump to" aria-keyshortcuts="Control+K">
+                <Icon name="search" size={16} /><span className="grow">Search or jump to</span><KeyHint keys={['Ctrl', 'K']} />
+              </button>
+            )}
+          </div>
+          <nav className="nav" aria-label="Screens">
+            {grouped.map(([g, list]) => {
+              const open = g === 'Home' || rail || !closed.includes(g) || list.some((n) => n.path === current?.path)
+              return (
+                <div key={g} className="nav-group">
+                  {g !== 'Home' && (rail ? <div className="nav-rule" role="separator" /> : (
+                    <button className="nav-group-head" aria-expanded={open} onClick={() => toggleGroup(g)}>
+                      <Icon name="chevronDown" size={12} /><span>{g}</span>
+                    </button>
+                  ))}
+                  {open && list.map(navLink)}
+                </div>
+              )
+            })}
+          </nav>
+        </div>
+        <div className="side-foot">
+          <Menu label="Account and theme" items={themeItems} triggerClass="userbtn" align="start" width={248}
+            trigger={<><Avatar name={me.user.name || me.user.email} /><span className="who"><b>{me.user.name || me.user.email}</b><span>{desktop ? 'This computer' : me.user.email}</span></span><Icon name="more" size={16} /></>} />
+        </div>
+      </aside>
+
+      <div className="content">
+        <main id="main" ref={mainRef} tabIndex={-1} className={`main ${wide ? 'wide' : ''}`} key={`${tenant}:${projectsGet.data?.current?.key ?? ''}:${currentKey}:${wide ? first + second : ''}`}>
+          {desktop && !needProject && <ProjectHeader info={projectsGet.data!} />}
+          {!desktop && about.data?.firstLoginPending && <FirstPasswordBanner onChange={() => setChanging(true)} />}
+          {view}
+        </main>
+      </div>
+
+      <nav className="bottombar" aria-label="Quick links">
+        {bottom.map((b) => b.path ? (
+          <a key={b.label} href={`#${b.path}`} aria-current={current?.path === b.path ? 'page' : undefined}><Icon name={b.icon} size={20} />{b.label}{!!b.badge && <span className="count" aria-label={`${b.badge} waiting`}>{b.badge}</span>}</a>
+        ) : (
+          <button key={b.label} onClick={b.onClick} aria-expanded={menu}><Icon name={b.icon} size={20} />{b.label}{waiting > 0 && <span className="count" aria-label={`${waiting} waiting`}>{waiting}</span>}</button>
+        ))}
+      </nav>
+
+      {palette && <Palette commands={commands} projects={desktop ? projectsGet.data!.recent : []} openProject={(r) => void openProject(r)} onClose={() => setPalette(false)} />}
+      {help && <ShortcutsDialog onClose={() => setHelp(false)} />}
+      {changing && <ChangePassword first={!!about.data?.firstLoginPending} onClose={() => setChanging(false)} onDone={() => { setChanging(false); about.reload() }} />}
+      {adding && <NewWorkspace onClose={() => setAdding(false)} onMade={(id, name) => { setAdding(false); setMade([...made, { id, name }]); spaces.reload(); choose(id) }} />}
+      <Toaster />
+      <ConfirmHost />
+    </div>
+  )
+}

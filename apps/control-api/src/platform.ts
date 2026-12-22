@@ -1,0 +1,272 @@
+import { BadRequestError, ComponentRegistry, parseWorkflowYaml, type ComponentDef } from '@ap/core'
+import { applyConnectorMigrations, connectMcp, connectMcpSources, connectorDrivers, createGmailMcpTools, createJiffyMcpServer, inMemoryMcpTransport, ReviewDispatcher, type FetchFn, type McpVaultSourceConfig, type ReviewChannel } from '@ap/connectors'
+import { ReaderChain, DocumentStore, applyDocumentMigrations, createDocumentTools, type DocumentReader } from '@ap/documents'
+import type { Clock, Database, DatabaseRoot, Documents, Http, Mailer, ModelProvider, Tool, Vault } from '@ap/ports'
+import {
+  AnthropicProvider, EnvVault, mailerFromEnv, FakeProvider, FetchHttp, LocalFolderDocuments, MemoryDocuments, ModelGateway, PgQueue,
+  createPgDatabase, createPgliteDatabase, migrate, type FakeHandler,
+} from '@ap/adapters'
+import { RunEngine, analyzeWorkflow, validateTuning, type EngineDeps } from '@ap/runtime'
+import {
+  AdminService, BudgetService, ConnectionService, DeploymentService, IngressService, McpService, MemoryService, MonitoringService, PolicyService,
+  PromptService, RetentionService, RunsService, TestService, Worker, type BundleLabel, type BundleValidator, type Drivers,
+  AccountService, ClientViewService, OAuthService, type FetchLike, type McpConnector, type ScryptCost,
+} from '@ap/services'
+import { createQuality, migrateQuality, type Mailer as AlertMailer } from '@ap/quality'
+import { createRegistry, tools as libraryTools, orderIntakeModel } from '@ap/components'
+import { chatApis, type ChatApiId, type SavedChatKey } from './chat-apis.ts'
+
+export interface PlatformOptions {
+  /** Real Postgres. Without it, embedded PGlite is used (in memory, or in `dataDir`). */
+  databaseUrl?: string
+  dataDir?: string
+  /**
+   * Use this database instead of opening one. The caller owns it: `close()` leaves it open. A second platform on the
+   * same database knows nothing the first one knew in memory, which is what a restarted worker looks like.
+   */
+  database?: DatabaseRoot
+  /** Apply migrations on start (default). Production processes turn this off and let the migrate command do it once. */
+  autoMigrate?: boolean
+  /** Folder for stored files. Without it, files stay in memory. */
+  documentsDir?: string
+  env?: Record<string, string | undefined>
+  /** Plays every model whose name starts with `fake`. Defaults to the order-intake demo model. */
+  fakeModel?: FakeHandler
+  extraProviders?: ModelProvider[]
+  savedChatKey?: (id: ChatApiId) => Promise<SavedChatKey | undefined>
+  modelFetch?: typeof fetch
+  /** A complete registry. Most callers want `components` instead, which adds to the library. */
+  registry?: ComponentRegistry
+  /** Components added to the built-in library (a client repo's own boxes). */
+  components?: ComponentDef[]
+  /** Tools added to the built-in ones. */
+  tools?: Tool[]
+  /** Connection kinds added to the built-in ones (`postgres`, `pglite`, `fetch`, `fake`). */
+  drivers?: { database?: Drivers['database']; http?: Drivers['http'] }
+  vault?: Vault
+  worker?: { retryInMs?: number }
+  /** Accounts: outgoing mail (default: SMTP_URL from the environment, else none), the console address for links, scrypt cost, clock. */
+  mailer?: Mailer
+  consoleUrl?: string
+  publicUrl?: string
+  accountCost?: ScryptCost
+  clock?: Clock
+  /** Only tests: a stand-in for the outside calls OAuth makes. */
+  oauthFetch?: FetchLike
+  /** Sends alert emails. Without one, alerts use the account mailer when it is configured, else mail stays in memory. */
+  alertMailer?: AlertMailer
+  /** Webhook calls for alerts. Defaults to real fetch, so tests pass a fake. */
+  alertHttp?: Http
+  /** Time for schedules, alerts and cost periods. Tests pass a fixed clock. */
+  qualityClock?: Clock
+  /** The network for connectors (Gmail, HubSpot, REST...). Tests pass a fake; default is global fetch. */
+  connectorFetch?: FetchFn
+  /** Document reader. Default: Docling when DOCLING_PYTHON is set, else the pure JavaScript reader. */
+  reader?: DocumentReader
+  /** Extra tools, for example from MCP servers. */
+  extraTools?: Tool[]
+  /** External MCP server sources (e.g. Email, Slack) connected on startup with Vault secret resolution. */
+  mcpSources?: McpVaultSourceConfig[]
+  /** Custom per-tenant MCP connector (defaults to `connectMcp` over stdio/http). */
+  mcpConnector?: McpConnector
+  /** Retries of a model on a busy-provider error, with exponential backoff, before its fallback. Off unless set. */
+  modelRetries?: { retries: number; backoffMs: number }
+}
+
+/** Every migration of every package, in one call: core and accounts, quality, connectors, documents. The migrate command, restore and tests use this too. */
+export async function migrateAll(root: DatabaseRoot): Promise<number[]> {
+  const done = await migrate(root)
+  await migrateQuality(root)
+  done.push(...(await applyConnectorMigrations(root)), ...(await applyDocumentMigrations(root)))
+  return done
+}
+
+export type Platform = Awaited<ReturnType<typeof createPlatform>>
+
+/** Wires every layer together. The one place that knows about all of them. */
+export async function createPlatform(o: PlatformOptions = {}) {
+  const env = o.env ?? process.env
+  const root: DatabaseRoot = o.database ?? (o.databaseUrl ?? env.DATABASE_URL ? createPgDatabase((o.databaseUrl ?? env.DATABASE_URL)!) : await createPgliteDatabase({ dataDir: o.dataDir }))
+  if (o.autoMigrate !== false) await migrateAll(root)
+  const documents: Documents = o.documentsDir ? new LocalFolderDocuments(o.documentsDir) : new MemoryDocuments()
+  const vault = o.vault ?? new EnvVault(env)
+
+  const admin = new AdminService(root)
+  const memory = new MemoryService(root)
+  const prompts = new PromptService(root, memory)
+  const budgets = new BudgetService(root)
+  const policy = new PolicyService(root)
+  const monitoring = new MonitoringService(root)
+  const registry = o.registry ?? createRegistry(o.components)
+  const validateBundle: BundleValidator = (b, label) => {
+    const a = analyzeWorkflow(b.ir, registry)
+    const errors = [...validateTuning(b.ir, registry, b.tuning.nodeConfig), ...a.errors]
+    if (label !== 'draft') for (const m of a.missing) errors.push(`box "${m.nodeId}": component "${m.use}" does not exist`)
+    if (errors.length) throw new BadRequestError(`the bundle cannot be used as ${label}: ${errors.join('; ')}`, errors)
+  }
+  const deployments = new DeploymentService(root, prompts, validateBundle)
+  const retention = new RetentionService(root, documents)
+
+  // connections: adapters are chosen by kind, instances are registered by name (demo ERP, tests)
+  const dbInstances = new Map<string, Database>()
+  const httpInstances = new Map<string, Http>()
+  const drivers: Drivers = {
+    database: {
+      postgres: async ({ secret }) => {
+        if (!secret) throw new Error('postgres connection needs a secret (a connection string in the vault)')
+        return createPgDatabase(secret)
+      },
+      pglite: async ({ settings }) => {
+        const d = dbInstances.get(settings.instance)
+        if (!d) throw new Error(`no embedded database registered as "${settings.instance}"`)
+        return d
+      },
+    },
+    http: {
+      fetch: async ({ settings, secret }) => new FetchHttp({ baseUrl: settings.baseUrl, headers: secret ? { authorization: `Bearer ${secret}` } : {} }),
+      fake: async ({ settings }) => {
+        const h = httpInstances.get(settings.instance)
+        if (!h) throw new Error(`no fake http system registered as "${settings.instance}"`)
+        return h
+      },
+    },
+  }
+  // connector drivers by kind: rest, gmail, smtp, hubspot, odoo, business-central, mysql, mssql, sql-postgres
+  const extra = connectorDrivers({ fetch: o.connectorFetch })
+  for (const [k, v] of Object.entries(extra.database)) drivers.database[k] ??= v
+  for (const [k, v] of Object.entries(extra.http)) drivers.http[k] ??= v
+  // kinds a caller adds win over the built-in ones
+  drivers.database = { ...drivers.database, ...(o.drivers?.database ?? {}) }
+  drivers.http = { ...drivers.http, ...(o.drivers?.http ?? {}) }
+  const connections = new ConnectionService(root, vault, drivers)
+
+  // models: the fake provider always; real providers only when a key is in the vault (never called in tests)
+  const fake = new FakeProvider(o.fakeModel ?? orderIntakeModel)
+  const providers: ModelProvider[] = [fake, ...(o.extraProviders ?? [])]
+  providers.push(new AnthropicProvider({ apiKey: () => vault.get('ANTHROPIC_API_KEY') }))
+  const chatProviders = chatApis(env, vault, o)
+  providers.push(...chatProviders)
+  const model = new ModelGateway(providers, (name, tenantId) => (tenantId ? admin.modelInfo(tenantId, name) : Promise.resolve(undefined)), o.modelRetries ?? {})
+
+  // documents: convert-to-text now reads PDF, Word, Excel (and scans with Docling) and keeps the pages
+  const documentStore = new DocumentStore({ root, documents, reader: o.reader ?? ReaderChain.fromEnv(env) })
+  const mcp = o.mcpSources?.length ? await connectMcpSources(o.mcpSources, vault) : undefined
+  const ALLOWED_STDIO_ENV = new Set(['SLACK_BOT_TOKEN', 'SLACK_TEAM_ID'])
+  const mcpConnector: McpConnector =
+    o.mcpConnector ??
+    (async (src, secret) => {
+      const allow = src.allowTools.length ? src.allowTools : undefined
+      if (src.kind === 'gmail' && secret) {
+        const server = createJiffyMcpServer({
+          tools: createGmailMcpTools({
+            secret,
+            vault,
+            secretRef: src.secretRef ?? undefined,
+            clientId: env.AP_GOOGLE_CLIENT_ID,
+            clientSecret: env.AP_GOOGLE_CLIENT_SECRET,
+            deps: o.connectorFetch ? { fetch: o.connectorFetch } : undefined,
+          }),
+          documents,
+          scope: { tenantId: src.tenantId, workflow: 'mcp', nodeId: src.name },
+        })
+        const transport = await inMemoryMcpTransport(server)
+        return connectMcp({ name: src.name, allow, transport })
+      }
+      if (src.transportType === 'http') {
+        return connectMcp({
+          name: src.name,
+          allow,
+          server: { type: 'http', url: src.url!, ...(secret ? { headers: { authorization: `Bearer ${secret}` } } : {}) },
+        })
+      }
+      const stdioEnv: Record<string, string> = {}
+      if (secret) {
+        let parsed: Record<string, unknown> | undefined
+        try {
+          const j = JSON.parse(secret)
+          if (j && typeof j === 'object' && !Array.isArray(j)) parsed = j as Record<string, unknown>
+        } catch {
+          // plain token string
+        }
+        if (parsed) {
+          if (typeof parsed.botToken === 'string') stdioEnv.SLACK_BOT_TOKEN = parsed.botToken
+          if (typeof parsed.teamId === 'string') stdioEnv.SLACK_TEAM_ID = parsed.teamId
+          for (const [k, v] of Object.entries(parsed)) {
+            if (typeof v === 'string' && ALLOWED_STDIO_ENV.has(k)) stdioEnv[k] = v
+          }
+        } else if (src.name === 'slack') {
+          stdioEnv.SLACK_BOT_TOKEN = secret
+          if (env.SLACK_TEAM_ID) stdioEnv.SLACK_TEAM_ID = env.SLACK_TEAM_ID
+        } else {
+          stdioEnv.MCP_SECRET = secret
+        }
+      }
+      return connectMcp({
+        name: src.name,
+        allow,
+        server: { type: 'stdio', command: src.command!, args: src.args, ...(Object.keys(stdioEnv).length ? { env: stdioEnv } : {}) },
+      })
+    })
+  const mcpService = new McpService(root, vault, mcpConnector)
+  const toolMap = new Map<string, Tool>(libraryTools.map((t) => [t.name, t]))
+  for (const t of [...createDocumentTools(documentStore), ...(o.tools ?? []), ...(o.extraTools ?? []), ...(mcp?.tools ?? [])]) toolMap.set(t.name, t)
+  const engineDeps: EngineDeps = {
+    root, registry, prompts, model, documents, tools: toolMap, connections, budgets, policy,
+    tenantTools: (tenantId, name) => mcpService.resolveTool(tenantId, name),
+    // what tools may use besides files: one line per capability (see ToolServices in ports)
+    toolServices: { memory: (scope) => memory.reader(scope) },
+    bundles: deployments, listeners: (db: Database) => [monitoring.listener(db)],
+  }
+  const engine = new RunEngine(engineDeps)
+
+  const queue = new PgQueue(root, {
+    onGiveUp: async (m) => {
+      const runId = (m.payload as { runId?: string }).runId
+      if (runId) await engine.markFailed(m.tenantId, runId, 'worker lost: the attempts for this run are used up')
+    },
+  })
+  const runs = new RunsService(root, queue)
+  const tests = new TestService(root, engine)
+  const ingress = new IngressService(root, engine, queue, documents)
+  const mailer = o.mailer ?? mailerFromEnv(env)
+  const publicUrl = o.publicUrl ?? env.AP_PUBLIC_URL ?? 'http://localhost:8787'
+  const consoleUrl = o.consoleUrl ?? env.AP_CONSOLE_URL ?? publicUrl
+  const accounts = new AccountService(root, { mailer, consoleUrl, cost: o.accountCost, clock: o.clock })
+  const oauth = new OAuthService(root, accounts, {
+    publicUrl, clock: o.clock, fetch: o.oauthFetch,
+    providers: {
+      github: { clientId: env.AP_GITHUB_CLIENT_ID ?? '', clientSecret: env.AP_GITHUB_CLIENT_SECRET ?? '' },
+      google: { clientId: env.AP_GOOGLE_CLIENT_ID ?? '', clientSecret: env.AP_GOOGLE_CLIENT_SECRET ?? '' },
+    },
+  })
+  const clientView = new ClientViewService(root, o.clock)
+  // alerts send through the account mailer when one is configured (one message per address)
+  const alertMailer: AlertMailer | undefined = o.alertMailer ?? (mailer.configured ? { send: async (m) => { for (const to of m.to) await mailer.send({ to, subject: m.subject, text: m.body }) } } : undefined)
+  const quality = createQuality({ root, model, replayer: engine, prompts, deployments, starter: ingress, http: o.alertHttp ?? new FetchHttp(), mailer: alertMailer, clock: o.qualityClock })
+  const worker = new Worker(queue, engine, { retryInMs: o.worker?.retryInMs ?? 200 })
+
+  return {
+    root, registry, engine, engineDeps, queue, worker, documents, vault, fake, chatProviders, accounts, oauth, mailer, consoleUrl, publicUrl, quality, documentStore, tools: toolMap,
+    /**
+     * Parses a workflow file, stores it as a bundle (checked against the library) and points a label at it.
+     * The one call every seed, CLI and test uses to put a workflow in place.
+     */
+    deployWorkflow: async (tenantId: string, yaml: string, d: { label?: BundleLabel; by?: string; codeRef?: string } = {}) => {
+      const ir = parseWorkflowYaml(yaml)
+      const bundle = await deployments.createBundle(tenantId, { workflow: ir.workflow, ir, codeRef: d.codeRef ?? 'local', by: d.by })
+      await deployments.promote(tenantId, ir.workflow, bundle.id, d.label ?? 'live', { by: d.by })
+      return bundle
+    },
+    /** Reviews reaching Slack, email and WhatsApp. Answers go to the same call the console uses. */
+    createReviewDispatcher: (d: { channels: ReviewChannel[]; linkSecret: string; baseUrl: string; authorize?: ConstructorParameters<typeof ReviewDispatcher>[0]['authorize'] }) =>
+      new ReviewDispatcher({ root, answer: (t, r, a) => runs.answerReview(t, r, a), ...d }),
+    registerDatabase: (name: string, db: Database) => void dbInstances.set(name, db),
+    registerHttp: (name: string, h: Http) => void httpInstances.set(name, h),
+    services: { clientView, admin, retention, memory, prompts, budgets, policy, monitoring, deployments, connections, runs, tests, ingress, mcp: mcpService },
+    close: async () => {
+      await mcpService.close()
+      await mcp?.close()
+      if (!o.database) await root.close()
+    },
+  }
+}

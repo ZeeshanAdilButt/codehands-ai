@@ -1,0 +1,3 @@
+#!/bin/sh
+# The same stand-in as claude.cmd, for Linux and macOS.
+exec node "${0%/*}/fake-claude.mjs" "$@"
