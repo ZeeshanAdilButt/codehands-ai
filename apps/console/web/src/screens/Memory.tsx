@@ -38,7 +38,8 @@ export function Memory() {
   }
   const widen = async () => {
     if (!widening) return
-    const done = widening.to === 'workflow' ? 'Shared with the whole workflow.' : 'Shared with every workflow.'
+    const where = widening.to === 'workflow' ? 'Shared with the whole workflow.' : 'Shared with every workflow.'
+    const done = widening.m.status === 'approved' ? `${where} It needs approval again before any prompt uses it.` : where
     if (await act(widening.m.id, () => POST(`/v1/memories/${widening.m.id}/widen`, { to: widening.to }), done)) setWidening(undefined)
   }
 
@@ -108,7 +109,7 @@ export function Memory() {
           <p className="op-wrap">"{widening.m.text}"</p>
           <p className="small muted">
             {widening.to === 'workflow' ? `Now it applies to ${scopeWords(widening.m).toLowerCase()}. After this it applies to every box of the workflow ${(widening.m.scopeRef ?? '').split('/')[0]}.` : `Now it applies to ${scopeWords(widening.m).toLowerCase()}. After this it applies to every workflow in this workspace.`}
-            {widening.m.status === 'approved' ? ' It is already approved, so prompts start using it in the wider place straight away.' : ' It still needs your approval before any prompt uses it.'} The change is written to the audit log.
+            {widening.m.status === 'approved' ? ' It is approved for its current place only, so it goes back for approval and no prompt uses it until someone approves it again.' : ' It still needs your approval before any prompt uses it.'} The change is written to the audit log.
           </p>
         </Confirm>
       )}

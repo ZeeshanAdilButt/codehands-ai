@@ -164,14 +164,6 @@ Every route is refused with `503` if it has no entry in `apps/control-api/src/pe
 | `POST /v1/auth/logout` | | `{ ok }`; ends this session, clears the cookie |
 | `GET /v1/auth/me` | | `{ user: { id, email, name }, memberships: [{ id, role, tenantId, workspace? }] }`. With the machine key: `{ service: true, role }` |
 | `POST /v1/auth/password` | `{ current, next }` | `{ ok }`; ends every other session |
-    // widening an approved memory sends it back for approval
-    const wide = await POST('/v1/memories', { scope: 'workflow', scopeRef: 'order-intake', text: 'Widen me.' })
-    const admin = { 'x-role': 'client-admin', 'x-actor': 'boss' }
-    await POST(`/v1/memories/${wide.body.id}/approve`, {}, admin)
-    expect((await POST(`/v1/memories/${wide.body.id}/widen`, { to: 'global' }, admin)).status).toBe(200)
-    const after = (await GET('/v1/memories?status=proposed')).body.find((m: any) => m.id === wide.body.id)
-    expect(after).toMatchObject({ scope: 'global', status: 'proposed', approvedBy: null })
-    await POST(`/v1/memories/${wide.body.id}/retire`, {}, admin)
 | `GET /v1/auth/sessions` | | `[{ id, createdAt, lastUsedAt, expiresAt, ip, userAgent, current }]` |
 | `DELETE /v1/auth/sessions/:id` | | `{ ok }` |
 
