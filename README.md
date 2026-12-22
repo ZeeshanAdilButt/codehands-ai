@@ -162,3 +162,7 @@ The dated, complete table is section 16 of [architecture.md](architecture.md#16-
 | Find any other document | [docs/README.md](docs/README.md) |
 | Add a box, tool, connector or workflow | [docs/extending.md](docs/extending.md) |
 | Deploy for a client | [docs/deploy.md](docs/deploy.md) |
+
+## Licence
+
+[Apache-2.0](LICENSE).
