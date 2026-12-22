@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 
 const here = fileURLToPath(new URL('.', import.meta.url))
 
-/** Order intake: the first blueprint, modelled on a real distributor. Uses only shared components. */
+/** Order intake: the first blueprint, for a typical distributor. Uses only shared components. */
 export default defineBlueprint(import.meta.url, {
   fakeModel: orderIntakeModel,
   async setup(p, tenantId) {
