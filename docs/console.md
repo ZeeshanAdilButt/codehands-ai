@@ -76,6 +76,8 @@ They sit behind the same guard as `/v1`, one entry each in `apps/console/src/gat
 | `POST /api/builds/:id/accept`, `POST /api/clients/:name/deploy`, `POST /api/clients/:name/run` | `build.write` (agency) |
 | `GET /api/workflows/:name/graph`, `GET /api/components/source` | `platform.read` (agency) |
 
+`POST /api/builds/:id/accept` takes `{ reason? }` (up to 2000 characters). When a check of the build failed, a reason that is not blank is required, else the answer is `409` and nothing is copied.
+
 ## From a blueprint to a running draft
 
 1. **Ask AI** with the first description: the closest blueprint (search over its type, tags and text) becomes the starting spec, so the canvas is already a working workflow. The model is told which blueprint it started from, what the blueprint's author would ask, which connector kinds exist and that documents are inputs.

@@ -42,6 +42,8 @@ export interface BuildRecord {
   sandbox?: string
   /** Paths (relative to the client folder) written into the project when the owner accepted. The Commit button offers these. */
   accepted?: string[]
+  /** Set when the owner accepted although checks had failed: why, which checks, who and when. */
+  override?: { reason: string; failed: CheckLine[]; at: string; by?: string }
 }
 
 export interface BuildEnv {
@@ -366,12 +368,21 @@ export class BuildManager {
     this.save(rec)
   }
 
-  /** Copies the allowed files from the working copy into the client folder. Nothing is committed or pushed. */
-  accept(id: string): BuildRecord {
+  /**
+   * Copies the allowed files from the working copy into the client folder. Nothing is committed or pushed.
+   * A build with a failed check needs a reason, which stays on the record. A check that did not run is not a failure.
+   */
+  accept(id: string, o: { reason?: string; by?: string } = {}): BuildRecord {
     const rec = this.get(id)
     if (!rec) throw new Error('build not found')
     if (rec.status !== 'review') throw new Error(`This build is ${rec.status}, so it cannot be accepted.`)
     if (!rec.sandbox || !existsSync(rec.sandbox)) throw new Error('The working copy is gone. Build again.')
+    const failed = rec.checks.filter((c) => c.status === 'fail')
+    if (failed.length) {
+      const reason = o.reason?.trim()
+      if (!reason) throw new Error(`This build has failed checks (${failed.map((c) => c.name).join(', ')}). Give a reason to accept it anyway, or reject it.`)
+      rec.override = { reason, failed, at: new Date().toISOString(), ...(o.by ? { by: o.by } : {}) }
+    }
     const accepted: string[] = []
     for (const c of rec.changes) {
       if (!c.allowed) continue

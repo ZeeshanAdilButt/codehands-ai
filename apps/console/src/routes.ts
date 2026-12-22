@@ -441,8 +441,10 @@ export function builderRoutes(c: ConsoleContext) {
     return ctx.json(r)
   })
   api.post('/builds/:id/accept', async (ctx) => {
+    // the reason is needed only when a check failed; the build manager decides that
+    const b = await body(ctx, z.object({ reason: z.string().max(2000).optional() }))
     try {
-      const r = scope().builds.accept(ctx.req.param('id'))
+      const r = scope().builds.accept(ctx.req.param('id'), { reason: b.reason, by: ctx.get('actor') })
       const loaded = await loadClientComponents(cdir(), c.p.registry, r.client)
       return ctx.json({ build: r, loaded, check: checkClient(cdir(), r.client, c.p.registry) })
     } catch (e) {
