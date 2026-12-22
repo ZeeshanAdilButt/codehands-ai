@@ -40,8 +40,10 @@ export function planPrompt(versions: SyncVersion[], file: string, note: string):
   const text = fileText(file)
   const same = (v: SyncVersion) => fileText(v.text) === text
   if (same(current)) return { action: fromFiles(current) ? 'none' : 'record' }
+  // words a person typed stay theirs after a folder took them over, so a second folder with the same key cannot drop them
+  const typed = versions.some((v) => !fromFiles(v) && fileText(v.text) === fileText(current.text))
   // another folder's text, or a blueprint's first one: nothing a person wrote, so this folder's file applies
-  if (fromFiles(current) && current.note !== note) return { action: 'import' }
+  if (!typed && fromFiles(current) && current.note !== note) return { action: 'import' }
   const taken = versions.find((v) => v.createdBy === 'builder' && v.note === note)
   if (!taken) return versions.some(same) ? { action: 'keep' } : { action: 'conflict', current }
   if (same(taken)) return { action: 'keep' }

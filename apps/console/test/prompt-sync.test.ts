@@ -70,6 +70,12 @@ describe('planPrompt', () => {
     expect(plan(list(imported('a', ['draft']), imported('a2')), 'a3')).toBe('conflict')
   })
 
+  it('does not let a second folder with the same key replace words typed on screen, even once another folder took them', () => {
+    const v = list(imported('a'), screen('s'), imported('s', ['draft']))
+    expect(planPrompt(v, 'a', 'from clients/other').action).toBe('keep')
+    expect(planPrompt(v, 'x', 'from clients/other').action).toBe('conflict')
+  })
+
   it('takes the file when the current text came from another folder or a blueprint seed', () => {
     expect(plan(list(['seeded', 'seed', 'first version', ['draft']]), 'a')).toBe('import')
     expect(plan(list(imported('a'), ['other', 'builder', 'from clients/other', ['draft']]), 'a')).toBe('import')

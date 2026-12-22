@@ -122,7 +122,7 @@ function CustomerTexts({ k, layers, reload }: { k: string; layers: Layer[]; relo
   return (
     <div className="col">
       <h3>Extra text for one customer</h3>
-      <span className="small muted">Added after the prompt when a run is for that customer. It applies at once, also to live runs, and is not part of a version or a deployment.</span>
+      <span className="small muted">Added after the prompt when a run is for that customer. It applies at once, also to live runs, and is not part of a version or a deployment. Only a run started with a customer name gets it: a webhook that sends x-customer, or the API with a customer. Email, Slack and Run a test do not set one.</span>
       {layers.length === 0 ? <p className="muted small">No customer has extra text for this prompt.</p> : (
         <div className="list">
           {layers.map((l) => (

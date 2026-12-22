@@ -244,7 +244,7 @@ Every `node.finished` event stores the final text, the template and every versio
 
 **Files and screen.** Deploy as draft also reads `prompts/*.md` from the client folder. A file that did not change since it was last taken never replaces a screen edit. If both changed, the console shows the two texts and asks which to deploy.
 
-**Limits.** A screen edit is not written back into the file. A customer layer can be added and changed on screen but not switched off.
+**Limits.** A screen edit is not written back into the file. A customer layer can be added and changed on screen but not switched off, and only runs started with a customer (a webhook `x-customer` header or the API's `customer` field) get it.
 
 ---
 
