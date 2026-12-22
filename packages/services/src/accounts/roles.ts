@@ -43,6 +43,7 @@ export const PERMISSIONS = {
   'ingress.webhook': AGENCY,
   // the agency owner
   'live.promote': OWNER,
+  'recording.write': OWNER,
   'models.write': OWNER,
   'budgets.write': OWNER,
   'retention.purge': OWNER,

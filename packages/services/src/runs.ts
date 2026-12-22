@@ -1,8 +1,10 @@
 import { BadRequestError, ConflictError, NotFoundError } from '@ap/core'
+import { openState, sealState } from '@ap/ports'
+import { recording, redactor } from '@ap/ports'
 import type { HumanAnswer, DatabaseRoot, Queue, RunProcessor } from '@ap/ports'
 
 export const RUN_QUEUE = 'runs'
-export type RunJob = { type: 'start'; runId: string } | { type: 'resume'; runId: string; answer: HumanAnswer }
+export type RunJob = { type: 'start'; runId: string } | { type: 'resume'; runId: string; answer: HumanAnswer } | { type: 'sealedResume'; runId: string; state: string }
 
 const iso = (d: unknown) => (d ? new Date(d as any).toISOString() : null)
 
@@ -36,7 +38,7 @@ const ESCAPE_LIKE = /[\\%_]/g
 
 /** Read views for the Runs and Review screens, and the review answer that resumes a paused run. */
 export class RunsService {
-  constructor(private root: DatabaseRoot, private queue: Queue) {}
+  constructor(private root: DatabaseRoot, private queue: Queue, private executionKey?: Buffer) {}
 
   async list(tenantId: string, f: { workflow?: string; status?: string; limit?: number; mode?: string } = {}) {
     const rows = await this.root.forTenant(tenantId).query(
@@ -249,19 +251,27 @@ export class RunsService {
     if (r.status === 'cancelled') throw new ConflictError(`review ${reviewId} was closed because its run was cancelled`)
     const options = (r.options ?? []) as string[]
     if (options.length && !options.includes(answer.decision)) throw new BadRequestError(`decision "${answer.decision}" is not one of the review options: ${options.join(', ')}`)
+    const safe = await recording(db, tenantId)
+    const recorded = safe.json(answer)
+    const pending = recorded === JSON.stringify(answer) ? null : sealState([tenantId, r.run_id, 'resume'], JSON.stringify(answer), this.executionKey)
     const won = await db.query(
-      `update reviews set status = 'answered', answer = $2::jsonb, answered_by = $3, answered_at = now() where id = $1 and status = 'asked' returning id`,
-      [reviewId, JSON.stringify(answer), answer.by ?? null],
+      `update reviews set status = 'answered', answer = $2::jsonb, answered_by = $3, pending_answer = $4, answered_at = now() where id = $1 and status = 'asked' returning id`,
+      [reviewId, recorded, answer.by ? safe.text(answer.by) : null, pending],
     )
-    const stored: HumanAnswer = won.length ? answer : (await db.query('select answer from reviews where id = $1', [reviewId]))[0].answer
-    await this.queue.enqueue({ tenantId, queue: RUN_QUEUE, payload: { type: 'resume', runId: r.run_id, answer: stored } satisfies RunJob, dedupeKey: `resume:${reviewId}` })
+    const stored = won.length ? { answer, pending_answer: pending }
+      : (await db.query('select answer, pending_answer from reviews where id = $1', [reviewId]))[0]
+    const payload: RunJob = stored.pending_answer
+      ? { type: 'sealedResume', runId: r.run_id, state: stored.pending_answer }
+      : { type: 'resume', runId: r.run_id, answer: stored.answer }
+    await this.queue.enqueue({ tenantId, queue: RUN_QUEUE, payload, dedupeKey: `resume:${reviewId}` })
+    if (stored.pending_answer) await db.query('update reviews set pending_answer = null where id = $1', [reviewId])
     return { runId: r.run_id }
   }
 
   /** Cancels a queued or waiting run and closes its open reviews. A run that is running or over is left alone. Returns whether anything changed. */
   async cancel(tenantId: string, runId: string): Promise<boolean> {
     return this.root.forTenant(tenantId).transaction(async (tx) => {
-      const rows = await tx.query(`update runs set status = 'cancelled', finished_at = now() where id = $1 and status in ('queued','waiting') returning id`, [runId])
+      const rows = await tx.query(`update runs set status = 'cancelled', active_state = null, finished_at = now() where id = $1 and status in ('queued','waiting') returning id`, [runId])
       if (!rows.length) return false
       await tx.query(`update reviews set status = 'cancelled' where run_id = $1 and status = 'asked'`, [runId])
       await tx.query(`insert into events (tenant_id, run_id, seq, type, ts, data) select $1, $2, coalesce(max(seq),0)+1, 'run.cancelled', now(), '{}'::jsonb from events where run_id = $2`, [tenantId, runId])
@@ -279,6 +289,7 @@ export class Worker {
     private queue: Queue,
     private engine: RunProcessor,
     private o: {
+      executionKey?: Buffer
       workerId?: string
       retryInMs?: number
       /** How often a busy worker tells the queue it is alive (must be well under the queue's stale time). */
@@ -295,12 +306,15 @@ export class Worker {
     const job = msg.payload as RunJob
     const beat = setInterval(() => void this.queue.touch(msg.id).catch(() => {}), this.o.heartbeatMs ?? 30_000)
     try {
-      const r = await this.engine.process(msg.tenantId, job.runId, job.type === 'resume' ? job.answer : undefined)
+      const resume = job.type === 'sealedResume'
+        ? JSON.parse(openState([msg.tenantId, job.runId, 'resume'], job.state, this.o.executionKey))
+        : job.type === 'resume' ? job.answer : undefined
+      const r = await this.engine.process(msg.tenantId, job.runId, resume)
       // a box with retry_for waits for its next round: the run starts again then, from its checkpoint
       if (r.retryAt) await this.queue.enqueue({ tenantId: msg.tenantId, queue: RUN_QUEUE, payload: { type: 'start', runId: job.runId } satisfies RunJob, runAt: r.retryAt, dedupeKey: `retry:${job.runId}:${r.retryAt.toISOString()}` })
       await this.queue.complete(msg.id)
     } catch (e) {
-      const text = String((e as Error).message ?? e)
+      const text = redactor().text(String((e as Error).message ?? e))
       const { final } = await this.queue.fail(msg.id, text, { retryInMs: this.o.retryInMs ?? 1000 })
       if (final) await this.engine.markFailed(msg.tenantId, job.runId, `worker gave up: ${text}`)
     } finally {

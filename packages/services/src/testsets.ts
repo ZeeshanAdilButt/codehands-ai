@@ -1,4 +1,5 @@
 import { BadRequestError, ConflictError, NotFoundError, newId } from '@ap/core'
+import { recording } from '@ap/ports'
 import type { DatabaseRoot, Replayer } from '@ap/ports'
 
 /** Fraction of leaf values in `expected` that `actual` matches (1 = identical on every expected field). */
@@ -43,8 +44,9 @@ export class TestService {
     if (run.status !== 'finished') throw new ConflictError('only a finished run can become a test case')
     const expected = o.expected ?? (o.pick ? o.pick(run.output) : run.output)
     if (scoreOutput(expected, expected).total === 0) throw new BadRequestError('the expected output has no fields to compare; check what you picked from the run output')
+    const safe = await recording(db, tenantId)
     const id = newId('case')
-    await db.query('insert into test_cases (id, tenant_id, workflow, name, source_run_id, input, expected, tags) values ($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb,$8::jsonb)', [id, tenantId, run.workflow, o.name, runId, JSON.stringify(run.input), JSON.stringify(expected), JSON.stringify(o.tags ?? [])])
+    await db.query('insert into test_cases (id, tenant_id, workflow, name, source_run_id, input, expected, tags) values ($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb,$8::jsonb)', [id, tenantId, run.workflow, safe.text(o.name), runId, safe.json(run.input), safe.json(expected), safe.json(o.tags ?? [])])
     return id
   }
 
@@ -111,7 +113,7 @@ export class TestService {
       } catch (e) {
         misses = [String((e as Error).message)]
       }
-      await db.query('insert into test_results (id, tenant_id, case_id, bundle_id, run_id, score, details) values ($1,$2,$3,$4,$5,$6,$7::jsonb)', [newId('tr'), tenantId, c.id, bundleId, runId ?? null, score, JSON.stringify({ misses, status })])
+      await db.query('insert into test_results (id, tenant_id, case_id, bundle_id, run_id, score, details) values ($1,$2,$3,$4,$5,$6,$7::jsonb)', [newId('tr'), tenantId, c.id, bundleId, runId ?? null, score, (await recording(db, tenantId)).json({ misses, status })])
       results.push({ caseId: c.id, name: c.name, score, runId, status, misses })
     }
     const mean = results.length ? results.reduce((a, r) => a + r.score, 0) / results.length : null

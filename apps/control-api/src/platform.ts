@@ -1,3 +1,6 @@
+import { readFileSync, writeFileSync } from 'node:fs'
+import { randomBytes } from 'node:crypto'
+import { executionKey } from '@ap/ports'
 import { BadRequestError, ComponentRegistry, parseWorkflowYaml, type ComponentDef } from '@ap/core'
 import {
   applyConnectorMigrations, connectMcp, connectMcpSources, connectorDrivers, createGmailHttp, createGmailMcpTools,
@@ -216,7 +219,23 @@ export async function createPlatform(o: PlatformOptions = {}) {
   const mcpService = new McpService(root, vault, mcpConnector)
   const toolMap = new Map<string, Tool>(libraryTools.map((t) => [t.name, t]))
   for (const t of [...createDocumentTools(documentStore), ...(o.tools ?? []), ...(o.extraTools ?? []), ...(mcp?.tools ?? [])]) toolMap.set(t.name, t)
+  // The embedded database and its key must survive separate desktop sessions.
+  let configuredKey = env.AP_EXECUTION_KEY ?? process.env.AP_EXECUTION_KEY
+  if (!configuredKey && (o.databaseUrl || env.DATABASE_URL)) {
+    throw new Error('Set AP_EXECUTION_KEY to the same 64 hexadecimal characters on the API and every PostgreSQL worker')
+  }
+  if (!configuredKey && o.dataDir) {
+    const file = o.dataDir + '.execution-key'
+    try {
+      writeFileSync(file, randomBytes(32).toString('hex'), { flag: 'wx', mode: 0o600 })
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e
+    }
+    configuredKey = readFileSync(file, 'utf8').trim()
+  }
+  const key = executionKey(configuredKey)
   const engineDeps: EngineDeps = {
+    executionKey: key,
     root, registry, prompts, model, documents, tools: toolMap, connections, budgets, policy,
     tenantTools: (tenantId, name) => mcpService.resolveTool(tenantId, name),
     // what tools may use besides files: one line per capability (see ToolServices in ports)
@@ -231,7 +250,7 @@ export async function createPlatform(o: PlatformOptions = {}) {
       if (runId) await engine.markFailed(m.tenantId, runId, 'worker lost: the attempts for this run are used up')
     },
   })
-  const runs = new RunsService(root, queue)
+  const runs = new RunsService(root, queue, key)
   const tests = new TestService(root, engine)
   const ingress = new IngressService(root, engine, queue, documents)
   const mailer = o.mailer ?? mailerFromEnv(env)
@@ -249,7 +268,7 @@ export async function createPlatform(o: PlatformOptions = {}) {
   // alerts send through the account mailer when one is configured (one message per address)
   const alertMailer: AlertMailer | undefined = o.alertMailer ?? (mailer.configured ? { send: async (m) => { for (const to of m.to) await mailer.send({ to, subject: m.subject, text: m.body }) } } : undefined)
   const quality = createQuality({ root, model, replayer: engine, prompts, deployments, starter: ingress, http: o.alertHttp ?? new FetchHttp(), mailer: alertMailer, clock: o.qualityClock })
-  const worker = new Worker(queue, engine, { retryInMs: o.worker?.retryInMs ?? 200 })
+  const worker = new Worker(queue, engine, { executionKey: key, retryInMs: o.worker?.retryInMs ?? 200 })
   const defaultMailboxFactory = async (tenantId: string, src: { name: string; settings: Record<string, any> }): Promise<Mailbox | undefined> => {
     const secretRef = `mcp:${tenantId}:email`
     const secret = await vault.get(secretRef)
@@ -269,8 +288,8 @@ export async function createPlatform(o: PlatformOptions = {}) {
     })
   }
   const mailboxFactory = o.mailboxFactory ?? defaultMailboxFactory
-  const pollMailboxes = () => ingress.pollEnabledEmails(mailboxFactory, (tid, sname, err) => console.error(`mailbox poll failed (${tid}/${sname}):`, err))
-  const startMailboxPolling = (intervalMs = 60_000) => ingress.loop(mailboxFactory, intervalMs, (tid, sname, err) => console.error(`mailbox poll failed (${tid}/${sname}):`, err))
+  const pollMailboxes = () => ingress.pollEnabledEmails(mailboxFactory, () => console.error('mailbox poll failed'))
+  const startMailboxPolling = (intervalMs = 60_000) => ingress.loop(mailboxFactory, intervalMs, () => console.error('mailbox poll failed'))
 
   return {
     root, registry, engine, engineDeps, queue, worker, documents, vault, fake, chatProviders, accounts, oauth, mailer, consoleUrl, publicUrl, quality, documentStore, tools: toolMap,

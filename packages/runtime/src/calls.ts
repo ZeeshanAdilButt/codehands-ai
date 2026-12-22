@@ -1,10 +1,12 @@
 import { stableHash, type CallRecord } from '@ap/core'
+import { hasRedaction } from '@ap/ports'
 import type { BudgetLimits, EventSink, HumanAnswer, ResolvedPrompt } from '@ap/ports'
 import { BudgetExceeded, ReplayMiss } from './errors.ts'
 
 /** What a finished run recorded, indexed for replay. */
 export interface ReplaySource {
   runId: string
+  recordedEmail?: { nodeId: string; output: unknown }
   /** node id -> recorded outside calls, in order */
   calls: Map<string, (CallRecord & { used?: boolean })[]>
   /** `${nodeId}|${promptKey}` -> the prompt as it was resolved */
@@ -97,6 +99,9 @@ export class CallBroker {
     if (replay) {
       const list = replay.source.calls.get(nodeId) ?? []
       const rec = list.find((r) => !r.used && r.kind === kind && r.name === name && r.inputHash === inputHash)
+      if (hasRedaction(input) || (rec && hasRedaction(rec.output))) {
+        throw new ReplayMiss('Cannot replay a call that needs redacted historical data.')
+      }
       if (rec) {
         rec.used = true
         await this.o.sink.write({ ...ids, type: `call.${kind}` as any, nodeId, data: { ...rec, used: undefined, replayed: true, costUsd: 0, attempt: opts.attempt, visit: opts.visit } })

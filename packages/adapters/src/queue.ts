@@ -50,7 +50,7 @@ export class PgQueue implements Queue {
   }
 
   async complete(id: string) {
-    await this.db.query(`update queue_messages set status = 'done', locked_by = null where id = $1`, [id])
+    await this.db.query(`update queue_messages set status = 'done', payload = case when payload->>'type' = 'sealedResume' then payload - 'state' else payload end, locked_by = null where id = $1`, [id])
   }
 
   async fail(id: string, error: string, opts: { retryInMs?: number } = {}) {

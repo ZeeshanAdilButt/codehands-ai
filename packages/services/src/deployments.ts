@@ -1,3 +1,4 @@
+import { recording } from '@ap/ports'
 import { BadRequestError, ConflictError, NotFoundError, newId, stableHash, type WorkflowIR } from '@ap/core'
 import type { DatabaseRoot, TuningSnapshot } from '@ap/ports'
 import type { PromptService } from './prompts.ts'
@@ -180,7 +181,8 @@ export class DeploymentService {
   }
 
   private async audit(tenantId: string, actor: string | undefined, action: string, target: string, detail: object) {
-    await this.root.forTenant(tenantId).query(`insert into audit_log (tenant_id, actor, action, target, detail) values ($1,$2,$3,$4,$5::jsonb)`, [tenantId, actor ?? 'system', action, target, JSON.stringify(detail)])
+    const safe = await recording(this.root.forTenant(tenantId), tenantId)
+    await this.root.forTenant(tenantId).query(`insert into audit_log (tenant_id, actor, action, target, detail) values ($1,$2,$3,$4,$5::jsonb)`, [tenantId, safe.text(actor ?? 'system'), action, target, safe.json(detail)])
   }
 }
 

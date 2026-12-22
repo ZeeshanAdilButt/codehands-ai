@@ -35,7 +35,7 @@ const build = () =>
     },
     // every call from an outside client is written to the audit log
     onCall: async (c) => {
-      await p.root.forTenant(tenant).query(`insert into audit_log (tenant_id, actor, action, target, detail) values ($1,'mcp',$2,$3,$4::jsonb)`, [tenant, c.error ? 'mcp.call.failed' : 'mcp.call', c.tool, JSON.stringify({ ms: c.ms, input: c.input, error: c.error })])
+      await p.services.admin.writeAudit(tenant, 'mcp', c.error ? 'mcp.call.failed' : 'mcp.call', c.tool, { ms: c.ms, input: c.input, error: c.error })
     },
   })
 

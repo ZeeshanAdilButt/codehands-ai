@@ -28,20 +28,18 @@ const loop = c.p.worker.loop(300)
 const scheduleLoop = c.p.quality.schedules.loop(15_000)
 const mailLoop = c.p.startMailboxPolling(Number(process.env.AP_MAIL_POLL_MS ?? 60_000))
 const alertTimer = setInterval(async () => {
-  for (const t of await c.p.services.admin.tenants()) await c.p.quality.alerts.evaluate(t.id).catch((e) => console.error('alert check failed', e))
+  for (const t of await c.p.services.admin.tenants()) await c.p.quality.alerts.evaluate(t.id).catch(() => console.error('alert check failed'))
 }, 60_000)
 
 const server = serve({ fetch: createConsoleApp(c, { staticDir }).fetch, port, hostname: '127.0.0.1' })
 const url = `http://127.0.0.1:${port}`
 console.log(`Code Hands AI is running: ${url}`)
 if (owner.created && owner.password) {
-  console.log(`First start: an agency owner was created. Email: ${owner.email}  Password: ${owner.password}`)
-  console.log('Shown once. Change it after you sign in, or set JIFFY_OWNER_PASSWORD before the first start.')
-  console.log(`Also saved to ${join(c.dataDir, FIRST_LOGIN_FILE)} (outside git). It is deleted when you change the password, and the console asks you to change it after you sign in.`)
+  console.log(`Find the new agency owner login in ${join(c.dataDir, FIRST_LOGIN_FILE)} (outside git). It is deleted when you change the password, and the console asks you to change it after you sign in.`)
 } else if (owner.created) {
-  console.log(`First start: an agency owner was created. Email: ${owner.email}  Password: the one in JIFFY_OWNER_PASSWORD`)
+  console.log('An agency owner was created using the configured login.')
 } else {
-  console.log(`Sign in as ${owner.email} (the password was shown on the first start). Lost it? pnpm ops reset-link --email ${owner.email}`)
+  console.log('Sign in with the agency owner account. For password recovery use pnpm ops reset-link --email <address>.')
 }
 console.log('Workers, schedules and alerts run in this process. Your client folders are in clients/<workspace>/. Press Ctrl+C to stop.')
 

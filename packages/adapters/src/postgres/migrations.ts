@@ -220,6 +220,14 @@ export const MIGRATIONS: { id: number; name: string; sql: () => string }[] = [
   { id: 4, name: 'model capabilities and context window', sql: () => m4 },
   { id: 5, name: 'per-tenant mcp sources with row level security', sql: () => m5 },
   { id: 6, name: 'mcp_sources kind column', sql: () => m6 },
+  { id: 102, name: 'tenant recording policy and active run state', sql: () => `
+create table recording_policies (tenant_id text primary key, policy jsonb not null);
+alter table recording_policies enable row level security;
+create policy tenant_isolation on recording_policies using (tenant_id = current_setting('app.tenant_id', true)) with check (tenant_id = current_setting('app.tenant_id', true));
+grant select, insert, update on recording_policies to ap_app;
+alter table runs add column active_state text;
+alter table reviews add column pending_answer text;
+` },
 ]
 
 /** Core migrations and account migrations, in id order. */

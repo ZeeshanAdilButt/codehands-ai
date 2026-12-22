@@ -28,11 +28,11 @@ export class RetentionService {
       await tx.query(`update runs set input = null, output = null, meta = meta || '{"purged": true}'::jsonb where id = any($1::text[])`, [ids])
       await tx.query('update node_runs set input = null, output = null where run_id = any($1::text[])', [ids])
       await tx.query(`update events set data = jsonb_build_object('purged', true) where run_id = any($1::text[]) and (type like 'call.%' or type like 'node.%' or type like 'review.%')`, [ids])
-      await tx.query(`update reviews set data = null, answer = null where run_id = any($1::text[])`, [ids])
+      await tx.query(`update reviews set data = null, answer = null, pending_answer = null where run_id = any($1::text[])`, [ids])
       await tx.query(`update feedback set before = null, after = null where run_id = any($1::text[])`, [ids])
       await tx.query('delete from checkpoint_writes where thread_id = any($1::text[])', [ids])
       await tx.query('delete from checkpoints where thread_id = any($1::text[])', [ids])
-      await tx.query(`update queue_messages set payload = payload - 'answer' where status in ('done','failed') and payload->>'runId' = any($1::text[])`, [ids])
+      await tx.query(`update queue_messages set payload = case when payload->>'type' = 'sealedResume' then payload - 'state' else payload - 'answer' end where status in ('done','failed') and payload->>'runId' = any($1::text[])`, [ids])
       const files = await tx.query('select key from documents where run_id = any($1::text[])', [ids])
       // files first: if one cannot be removed the purge fails and the rows stay, so the next run tries again
       for (const f of files) await this.docs?.delete(f.key as string)

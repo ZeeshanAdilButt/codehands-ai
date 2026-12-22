@@ -1,3 +1,4 @@
+import { categories, recordingPolicy } from '@ap/ports'
 import { Hono, type Context } from 'hono'
 import { streamSSE } from 'hono/streaming'
 import { z, ZodError } from 'zod'
@@ -455,6 +456,19 @@ export function createApp(p: Platform, o: AppOptions = {}) {
     } catch (e) {
       return c.json({ ok: false, detail: String((e as Error).message ?? e).slice(0, 300), ms: Date.now() - started })
     }
+  })
+  app.get('/v1/recording-policy', async (c) => c.json(await recordingPolicy(p.root.forTenant(t(c)), t(c))))
+  app.put('/v1/recording-policy', async (c) => {
+    const policy = await json(c, z.strictObject({
+      disabled: z.array(z.enum(categories)).optional(),
+      fields: z.array(z.string().trim().min(1).max(100)).max(100).optional(),
+    }))
+    const tenant = t(c)
+    await p.root.forTenant(tenant).query(
+      'insert into recording_policies (tenant_id, policy) values ($1,$2::jsonb) on conflict (tenant_id) do update set policy = excluded.policy',
+      [tenant, JSON.stringify(policy)],
+    )
+    return c.json(policy)
   })
   app.get('/v1/models', async (c) => c.json(await s.admin.models(t(c))))
   const ALLOWED_EMAIL_SCOPES = new Set(['openid', 'email', 'https://www.googleapis.com/auth/gmail.readonly'])
