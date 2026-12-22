@@ -110,6 +110,7 @@ Who may write: in the tables below `owner` means the agency (`agency-owner`; mos
 | `GET /v1/memories?status=&scope=&q=` | any | memories with scope, use count, who proposed and approved them, the run they came from and their dates |
 | `POST /v1/memories` | any | propose (`global`, `workflow`, `node`, `customer`) |
 | `POST /v1/memories/:id/approve`, `POST /v1/memories/:id/reject`, `POST /v1/memories/:id/retire` | client-admin | change status |
+| `POST /v1/memories/:id/widen` | client-admin | `{ to }` is `workflow` or `global`: shares a box or workflow memory wider. An approved memory goes back to `proposed` and needs approval again. 400 when that move is not possible |
 
 ### Connections, Models, Sources
 
@@ -298,6 +299,7 @@ Two rules sit on top: only an owner may put a bundle on the `live` label (builde
 | `POST /v1/memories/:id/approve` | `memory.decide` | owner, builder, client admin |
 | `POST /v1/memories/:id/reject` | `memory.decide` | owner, builder, client admin |
 | `POST /v1/memories/:id/retire` | `memory.decide` | owner, builder, client admin |
+| `POST /v1/memories/:id/widen` | `memory.decide` | owner, builder, client admin |
 | `GET /v1/audit` | `audit.read` | owner, builder, client admin |
 | `GET /v1/prompts` | `prompts.read` | owner, builder, client admin (client admin only if the workspace allows prompts) |
 | `GET /v1/prompts/:key` | `prompts.read` | owner, builder, client admin (client admin only if the workspace allows prompts) |

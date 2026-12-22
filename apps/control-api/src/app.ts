@@ -396,6 +396,13 @@ export function createApp(p: Platform, o: AppOptions = {}) {
     })
   }
 
+    app.post('/v1/memories/:id/widen', async (c) => {
+    const b = await json(c, z.object({ to: z.enum(['workflow', 'global']) }))
+    const ok = await s.memory.widen(t(c), c.req.param('id'), b.to, c.get('actor'))
+    if (!ok) return c.json({ error: `this memory cannot be widened to ${b.to}` }, 400)
+    return c.json({ ok: true })
+  })
+
   // ---- Connections and models ----
   app.get('/v1/connections', async (c) => c.json(await s.connections.list(t(c))))
   app.get('/v1/mcp-sources', async (c) => c.json(await s.mcp.listSources(t(c))))
