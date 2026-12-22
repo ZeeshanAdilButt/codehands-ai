@@ -208,7 +208,7 @@ edges: []
     process.env.SLACK_SIGNING_SECRET = 'platform-secret'
     const store = new Map([['slack-signing:acme:slack-orders', 'slack-sec-1']])
     const p = await createPlatform({
-      vault: { get: async (ref: string) => store.get(ref), set: async () => {}, delete: async () => false, names: async () => [...store.keys()] },
+      vault: { get: async (ref: string) => store.get(ref) },
     })
     try {
       await p.services.admin.ensureTenant('acme')
