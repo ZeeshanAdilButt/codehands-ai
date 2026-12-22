@@ -52,6 +52,35 @@ export class MemoryService {
     return this.setStatus(tenantId, id, 'approved', by)
   }
 
+  /**
+   * Moves a memory to a wider scope: a box memory to its whole workflow (`to: 'workflow'`), or a box or workflow memory to
+   * everywhere (`to: 'global'`). An approved memory goes back to proposed, because an approval is for one scope.
+   * Returns false when that move does not make sense for the memory. Logged like a decision.
+   */
+  async widen(tenantId: string, id: string, to: 'workflow' | 'global', by: string): Promise<boolean> {
+    const db = this.root.forTenant(tenantId)
+    const cur = (await db.query('select scope, scope_ref from memories where id = $1', [id]))[0]
+    if (!cur) throw new NotFoundError(`memory ${id} not found`)
+    const ref = String(cur.scope_ref ?? '')
+    let next: string | null
+    if (to === 'workflow') {
+      if (cur.scope !== 'node' || !ref.includes('/')) return false
+      next = ref.slice(0, ref.indexOf('/'))
+    } else {
+      if (cur.scope !== 'node' && cur.scope !== 'workflow') return false
+      next = null
+    }
+    await db.query(
+      `update memories set scope = $2, scope_ref = $3,
+         status = case when status = 'approved' then 'proposed' else status end,
+         approved_by = case when status = 'approved' then null else approved_by end
+       where id = $1`,
+      [id, to, next],
+    )
+    await db.query(`insert into audit_log (tenant_id, actor, action, target) values ($1,$2,$3,$4)`, [tenantId, by, `memory.widen.${to}`, id])
+    return true
+  }
+
   async list(tenantId: string, status?: string, f: { scope?: string; q?: string } = {}): Promise<Memory[]> {
     const rows = await this.root.forTenant(tenantId).query(
       `select id, scope, scope_ref, text, status, uses, proposed_by, approved_by, source_run_id, valid_from, valid_to, created_at from memories

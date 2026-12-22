@@ -160,6 +160,14 @@ describe('control API', () => {
     expect((await POST(`/v1/memories/${mem.body.id}/approve`, {}, { 'x-role': 'client-staff' })).status).toBe(403)
     expect((await POST(`/v1/memories/${mem.body.id}/approve`, {}, { 'x-role': 'client-admin', 'x-actor': 'boss' })).status).toBe(200)
     expect((await GET('/v1/memories?status=approved')).body[0]).toMatchObject({ scope: 'workflow', status: 'approved' })
+    // widening an approved memory sends it back for approval
+    const wide = await POST('/v1/memories', { scope: 'workflow', scopeRef: 'order-intake', text: 'Widen me.' })
+    const admin = { 'x-role': 'client-admin', 'x-actor': 'boss' }
+    await POST(`/v1/memories/${wide.body.id}/approve`, {}, admin)
+    expect((await POST(`/v1/memories/${wide.body.id}/widen`, { to: 'global' }, admin)).status).toBe(200)
+    const after = (await GET('/v1/memories?status=proposed')).body.find((m: any) => m.id === wide.body.id)
+    expect(after).toMatchObject({ scope: 'global', status: 'proposed', approvedBy: null })
+    await POST(`/v1/memories/${wide.body.id}/retire`, {}, admin)
     const conns = (await GET('/v1/connections')).body
     expect(conns.map((c: any) => c.name).sort()).toEqual(['erp', 'erp-api'])
     expect(JSON.stringify(conns)).not.toMatch(/password|secret-value/)
