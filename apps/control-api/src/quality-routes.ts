@@ -46,6 +46,7 @@ export function mountQuality<E extends { Variables: { tenant: string; role: stri
     return c.json(await q.judges.calibrate(t(c), c.req.param('id'), b))
   })
   app.get('/v1/judges/:id/calibrations', async (c) => c.json(await q.judges.calibrations(t(c), c.req.param('id'))))
+  app.get('/v1/runs/:id/human-label', async (c) => c.json(await q.judges.getHumanLabel(t(c), c.req.param('id'))))
   app.put('/v1/runs/:id/human-label', async (c) => {
     const b = await json(c, z.object({ label: z.enum(['pass', 'fail']), nodeId: z.string().optional(), note: z.string().optional() }))
     await q.judges.setHumanLabel(t(c), c.req.param('id'), b.label, { nodeId: b.nodeId, note: b.note, by: c.get('actor') })

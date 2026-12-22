@@ -116,6 +116,14 @@ export class JudgeService {
     )
   }
 
+  /** The saved hand label for a whole run. All three fields are null when nobody has rated it yet. */
+  async getHumanLabel(tenantId: string, runId: string): Promise<{ label: Verdict | null; note: string | null; savedAt: string | null }> {
+    const db = this.root.forTenant(tenantId)
+    if (!(await db.query('select 1 from runs where id = $1', [runId])).length) throw new NotFoundError(`run ${runId} not found`)
+    const row = (await db.query(`select label, note, created_at from human_labels where run_id = $1 and node_id = ''`, [runId]))[0]
+    return { label: row?.label ?? null, note: row?.note ?? null, savedAt: row?.created_at ? new Date(row.created_at).toISOString() : null }
+  }
+
   /** Run one judge version on one run. The verdict is stored once per judge version and run. */
   async grade(tenantId: string, judgeId: string, runId: string, o: { version?: number; force?: boolean } = {}): Promise<{ verdict: Verdict; reason: string | null; cached: boolean; version: number }> {
     const db = this.root.forTenant(tenantId)

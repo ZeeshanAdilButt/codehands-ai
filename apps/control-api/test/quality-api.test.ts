@@ -46,9 +46,12 @@ describe('quality API: judges', () => {
 
   it('lets anyone who reviews give a hand label', async () => {
     const r = await runMsg(p, 'refund too')
+    expect((await GET(`/v1/runs/${r}/human-label`)).body).toMatchObject({ label: null })
     expect((await call('PUT', `/v1/runs/${r}/human-label`, { label: 'fail', note: 'wrong' }, staff)).status).toBe(200)
+    expect((await GET(`/v1/runs/${r}/human-label`)).body).toMatchObject({ label: 'fail', note: 'wrong' })
     expect((await call('PUT', `/v1/runs/${r}/human-label`, { label: 'maybe' }, staff)).status).toBe(400)
     expect((await call('PUT', `/v1/runs/run_nope/human-label`, { label: 'pass' }, staff)).status).toBe(404)
+    expect((await GET('/v1/runs/run_nope/human-label')).status).toBe(404)
   })
 })
 
