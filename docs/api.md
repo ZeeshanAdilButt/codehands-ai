@@ -348,6 +348,7 @@ Two rules sit on top: only an owner may put a bundle on the `live` label (builde
 | `PUT /v1/models/:name` | `models.write` | owner |
 | `PUT /v1/budgets/:scope` | `budgets.write` | owner |
 | `POST /v1/retention/purge` | `retention.purge` | owner |
+| `GET /v1/recording-policy`, `PUT /v1/recording-policy` | `recording.write` | owner |
 | `GET /v1/judges`, `GET /v1/judges/warnings`, `GET /v1/judges/:id`, `GET /v1/judges/:id/calibrations` | `quality.read` | owner, builder, client admin |
 | `POST /v1/judges`, `POST /v1/judges/:id/versions`, `POST /v1/judges/:id/grade`, `POST /v1/judges/:id/calibrate` | `quality.write` | owner, builder, client admin |
 | `PUT /v1/runs/:id/human-label` | `review.answer` | all roles |

@@ -21,6 +21,7 @@ const mailsTo = (to: string) => fakes.mail.at('/send').filter((r: any) => r.body
 beforeAll(async () => {
   p = await platformFor(leave)
   fakes = (await seedBlueprint(p, leave, T)).fakes
+  await p.root.forTenant(T).query('insert into recording_policies (tenant_id, policy) values ($1, $2::jsonb)', [T, JSON.stringify({ disabled: ['email'] })])
 })
 afterAll(() => p.close())
 
