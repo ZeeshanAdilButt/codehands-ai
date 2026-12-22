@@ -26,7 +26,12 @@ describe('planPrompt', () => {
 
   it('does nothing when the file and the screen say the same', () => {
     expect(plan(list(imported('a', ['draft'])), 'a')).toBe('none')
-    expect(plan(list(imported('a'), screen('b', ['draft'])), 'b')).toBe('none')
+  })
+
+  it('records a screen edit that was copied into the file as taken, so a later change asks only if both moved', () => {
+    expect(plan(list(imported('a'), screen('b', ['draft'])), 'b')).toBe('record')
+    const after = list(imported('a'), screen('b'), imported('b', ['draft']))
+    expect(plan(after, 'b2')).toBe('import')
   })
 
   it('ignores Windows line endings and outer blank lines', () => {

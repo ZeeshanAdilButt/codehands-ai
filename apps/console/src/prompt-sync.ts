@@ -17,6 +17,8 @@ export type PromptPlan =
   | { action: 'none' }
   /** The current text stays and the file is left aside: it has not changed since it was last taken. */
   | { action: 'keep' }
+  /** The file says what a person wrote on screen: note that it was taken, so the next file change is compared with it. */
+  | { action: 'record' }
   /** The file becomes a new version. */
   | { action: 'import' }
   /** Both changed. */
@@ -37,7 +39,7 @@ export function planPrompt(versions: SyncVersion[], file: string, note: string):
   if (!current) return { action: 'import' }
   const text = fileText(file)
   const same = (v: SyncVersion) => fileText(v.text) === text
-  if (same(current)) return { action: 'none' }
+  if (same(current)) return { action: fromFiles(current) ? 'none' : 'record' }
   // another folder's text, or a blueprint's first one: nothing a person wrote, so this folder's file applies
   if (fromFiles(current) && current.note !== note) return { action: 'import' }
   const taken = versions.find((v) => v.createdBy === 'builder' && v.note === note)

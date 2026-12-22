@@ -130,6 +130,28 @@ describe('Deploy as draft and a prompt edited on screen', () => {
     expect(await pinned(r.body.bundleId)).toBe(original)
   })
 
+  it('does not ask after a screen edit was copied into the file and the screen changed again', async () => {
+    await editOnScreen('Copied into the file')
+    writePrompt('Copied into the file')
+    expect((await deploy()).status).toBe(201)
+    await editOnScreen('Screen edit three')
+    const r = await deploy()
+    expect(r.status).toBe(201)
+    expect(r.body.promptsKept).toEqual([KEY])
+    expect(await pinned(r.body.bundleId)).toBe('Screen edit three')
+  })
+
+  it('keeps one current text per customer, added to the prompt of that customer only', async () => {
+    const customer = encodeURIComponent('Nord Foods / EU')
+    expect((await call('PUT', `/v1/prompts/${KEY}/layers/${customer}`, { text: 'Quantities are in boxes.' })).status).toBe(200)
+    expect((await call('PUT', `/v1/prompts/${KEY}/layers/${customer}`, { text: 'Quantities are in pallets.' })).status).toBe(200)
+    const layers = (await call('GET', `/v1/prompts/${KEY}`)).body.layers.filter((l: any) => l.active)
+    expect(layers).toEqual([expect.objectContaining({ customer: 'Nord Foods / EU', text: 'Quantities are in pallets.' })])
+    const resolve = (who?: string) => c.p.services.prompts.resolve({ tenantId: T, key: KEY, vars: {}, customer: who, workflow: 'order-intake', nodeId: 'read' })
+    expect((await resolve('Nord Foods / EU')).template).toContain('Quantities are in pallets.')
+    expect((await resolve('someone else')).template).not.toContain('Quantities are in pallets.')
+  })
+
   it('a test run that finds no draft says where to choose', async () => {
     writePrompt('File change four')
     await c.p.root.forTenant(T).query(`delete from bundle_labels where workflow = 'order-intake' and label = 'draft'`)

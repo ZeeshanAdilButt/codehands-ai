@@ -76,12 +76,12 @@ export function PromptEditor({ k, onSaved }: { k: string; /** For a page that sh
                   </span>
                 )}
               </div>
-              {compare === v.id && v.id !== draft.id && (
+              {compare === v.id && v.id !== draft.id && (v.text === draft.text ? <p className="muted small">Same text as the draft (version {draft.version}).</p> : (
                 <div className="col" style={{ gap: 'var(--s1)' }}>
                   <span className="small muted">From version {v.version} to the draft (version {draft.version}): - only in version {v.version}, + only in the draft.</span>
                   <TextDiff a={v.text} b={draft.text} />
                 </div>
-              )}
+              ))}
             </div>
           ))}
         </div>

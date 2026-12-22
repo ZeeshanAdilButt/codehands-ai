@@ -493,6 +493,8 @@ export function builderRoutes(c: ConsoleContext) {
       if (plan.action === 'import') {
         await add(key, text, 'builder', note)
         seeded.push(key)
+      } else if (plan.action === 'record') {
+        await add(key, text, 'builder', note)
       } else if (plan.action === 'keep') {
         kept.push(key)
         if (!keepScreen) continue
