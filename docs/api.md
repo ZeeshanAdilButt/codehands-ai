@@ -110,6 +110,7 @@ Who may write: in the tables below `owner` means the agency (`agency-owner`; mos
 | `GET /v1/memories?status=&scope=&q=` | any | memories with scope, use count, who proposed and approved them, the run they came from and their dates |
 | `POST /v1/memories` | any | propose (`global`, `workflow`, `node`, `customer`) |
 | `POST /v1/memories/:id/approve`, `POST /v1/memories/:id/reject`, `POST /v1/memories/:id/retire` | client-admin | change status |
+| `POST /v1/memories/:id/widen` | client-admin | `{ to }` is `workflow` or `global`: shares a box or workflow memory wider. An approved memory goes back to `proposed` and needs approval again. 400 when that move is not possible |
 
 ### Connections, Models, Sources
 
@@ -163,6 +164,14 @@ Every route is refused with `503` if it has no entry in `apps/control-api/src/pe
 | `POST /v1/auth/logout` | | `{ ok }`; ends this session, clears the cookie |
 | `GET /v1/auth/me` | | `{ user: { id, email, name }, memberships: [{ id, role, tenantId, workspace? }] }`. With the machine key: `{ service: true, role }` |
 | `POST /v1/auth/password` | `{ current, next }` | `{ ok }`; ends every other session |
+    // widening an approved memory sends it back for approval
+    const wide = await POST('/v1/memories', { scope: 'workflow', scopeRef: 'order-intake', text: 'Widen me.' })
+    const admin = { 'x-role': 'client-admin', 'x-actor': 'boss' }
+    await POST(`/v1/memories/${wide.body.id}/approve`, {}, admin)
+    expect((await POST(`/v1/memories/${wide.body.id}/widen`, { to: 'global' }, admin)).status).toBe(200)
+    const after = (await GET('/v1/memories?status=proposed')).body.find((m: any) => m.id === wide.body.id)
+    expect(after).toMatchObject({ scope: 'global', status: 'proposed', approvedBy: null })
+    await POST(`/v1/memories/${wide.body.id}/retire`, {}, admin)
 | `GET /v1/auth/sessions` | | `[{ id, createdAt, lastUsedAt, expiresAt, ip, userAgent, current }]` |
 | `DELETE /v1/auth/sessions/:id` | | `{ ok }` |
 
@@ -298,6 +307,7 @@ Two rules sit on top: only an owner may put a bundle on the `live` label (builde
 | `POST /v1/memories/:id/approve` | `memory.decide` | owner, builder, client admin |
 | `POST /v1/memories/:id/reject` | `memory.decide` | owner, builder, client admin |
 | `POST /v1/memories/:id/retire` | `memory.decide` | owner, builder, client admin |
+| `POST /v1/memories/:id/widen` | `memory.decide` | owner, builder, client admin |
 | `GET /v1/audit` | `audit.read` | owner, builder, client admin |
 | `GET /v1/prompts` | `prompts.read` | owner, builder, client admin (client admin only if the workspace allows prompts) |
 | `GET /v1/prompts/:key` | `prompts.read` | owner, builder, client admin (client admin only if the workspace allows prompts) |
