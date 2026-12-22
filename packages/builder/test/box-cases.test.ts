@@ -78,6 +78,19 @@ describe('real test cases of a box', () => {
     ])
   })
 
+  it('a plain case fails when the box crashes, and is "not run" only when it needs something a case cannot give', async () => {
+    const other = join(dir, '..', 'plain')
+    mkdirSync(join(other, 'tests'), { recursive: true })
+    writeFileSync(join(other, 'tests', 'cases.yaml'), 'cases:\n  - name: ten\n    input: { total: 10 }\n    expect: { total: 10 }\n')
+    const run = async (file: string, code: string) => {
+      writeFileSync(join(other, file), code)
+      const lines = await runComponentCases(join(other, file), join(other, 'tests', 'cases.yaml'), 'p')
+      return lines.slice(1).map((l) => [l.status, l.detail])
+    }
+    expect(await run('asks.ts', CODE)).toEqual([['not run', 'needs a model answer that this case did not record']])
+    expect(await run('crashes.ts', CODE.replace('const note = ', "throw new Error('no such field')\n    const note = "))).toEqual([['fail', 'It threw: no such field']])
+  })
+
   it('a case context gives plain values and recorded answers in order, and refuses the rest', async () => {
     const ctx: any = caseContext({ calls: [{ kind: 'tool', name: 'a', output: 1 }, { kind: 'tool', name: 'b', output: 2 }, { kind: 'tool', name: 'a', output: 3 }] })
     expect([ctx.attempt, ctx.dryRun]).toEqual([1, true])

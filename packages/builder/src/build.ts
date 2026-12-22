@@ -198,6 +198,12 @@ function subset(want: unknown, got: unknown): boolean {
 }
 
 
+/** A case that threw: "not run" when it needed something a case cannot give back (see caseContext), else a failure. */
+function thrown(name: string, e: unknown): CheckLine {
+  const msg = (e as Error).message
+  return /^needs /.test(msg) ? { name, status: 'not run', detail: msg } : { name, status: 'fail', detail: `It threw: ${msg}` }
+}
+
 /**
  * Runs a component's own cases: the input must fit the contract, and when the case expects an object, the
  * output must contain it. Cases written as a sentence cannot be checked by a machine and are listed as such.
@@ -237,7 +243,7 @@ export async function runComponentCases(componentFile: string, casesFile: string
       const got = r && typeof r === 'object' && '$port' in r ? r.output : r
       lines.push(subset(c.expect, got) ? { name, status: 'pass', detail: 'Output matches.' } : { name, status: 'fail', detail: `Expected ${JSON.stringify(c.expect)} but got ${JSON.stringify(got)}` })
     } catch (e) {
-      lines.push({ name, status: 'not run', detail: (e as Error).message })
+      lines.push(thrown(name, e))
     }
   }
   // real cases saved from runs: the same input and settings must still give the same answer
@@ -269,8 +275,7 @@ async function runRecordedCases(def: ComponentDef, componentDir: string, label: 
       const want = withoutPaths(c.expect, c.ignore)
       lines.push(subset(want, got) ? { name, status: 'pass', detail: 'Gives the same answer as in the run.' } : { name, status: 'fail', detail: `In the run it gave ${JSON.stringify(want)}, now it gives ${JSON.stringify(got)}` })
     } catch (e) {
-      const msg = (e as Error).message
-      lines.push(/^needs /.test(msg) ? { name, status: 'not run', detail: msg } : { name, status: 'fail', detail: `It threw: ${msg}` })
+      lines.push(thrown(name, e))
     }
   }
   return lines
