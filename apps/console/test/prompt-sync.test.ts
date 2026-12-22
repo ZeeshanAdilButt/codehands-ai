@@ -50,7 +50,8 @@ describe('planPrompt', () => {
   })
 
   it('counts a kept file text as seen, so the same file does not ask again', () => {
-    const v = list(imported('a'), screen('b', ['draft']), imported('c', ['file']))
+    // "keep the screen text" records the file text and saves the screen text again on top of it
+    const v = list(imported('a'), screen('b'), imported('c'), screen('b', ['draft']))
     expect(plan(v, 'c')).toBe('keep')
     expect(plan(v, 'd')).toBe('conflict')
   })
