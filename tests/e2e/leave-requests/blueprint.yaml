@@ -1,0 +1,11 @@
+name: leave-requests
+title: Leave requests (end-to-end test)
+summary: The leave-requests workflow that Ask AI generated, run end to end in the engine with stand-ins for BambooHR, the HR mailbox and the model. Not a blueprint for clients; it lives under tests/ so the registry never lists it.
+problem: Proves that a generated workflow really runs, box by box, and gives the same result every time.
+business_types: [hr]
+tags: [test, leave, hr, end-to-end]
+systems:
+  - { name: bamboohr, kind: http, why: employees, balances, managers and recorded time off (a stand-in here) }
+  - { name: hr-mail, kind: http, why: replies to employees and alerts to HR (a stand-in here) }
+people_in_the_loop:
+  - The employee's manager, for long or unpaid leave

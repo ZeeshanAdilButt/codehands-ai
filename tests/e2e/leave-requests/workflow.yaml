@@ -1,0 +1,159 @@
+workflow: leave-requests
+description: Reads leave request emails sent to hr@company.example and checks the balance in BambooHR. Short paid leave is approved automatically, longer or unpaid leave goes to the manager. Approved leave is recorded in BambooHR and the employee gets a reply.
+nodes:
+  start:
+    use: triggers/email
+    label: An employee emails a leave request to the hr@...
+  read_request:
+    use: agents/extract-fields
+    label: Read the leave request
+    config:
+      model: fake-reader
+      docType: leave request
+      fields:
+        - name: employeeName
+          type: string
+          required: true
+        - name: startDate
+          type: date
+          required: true
+        - name: endDate
+          type: date
+          required: true
+        - name: leaveType
+          type: string
+          required: true
+          allowed:
+            - annual
+            - sick
+            - unpaid
+      tries: 2
+    in:
+      text: $.trigger.body
+  request_complete:
+    use: decisions/rules
+    label: Is the request complete
+    config:
+      rules:
+        - data.missingCount == 0
+    in:
+      data: $.nodes.read_request
+  ask_details:
+    use: actions/send-email
+    label: Ask the employee for missing details
+    config:
+      connection: hr-mail
+    in:
+      to: $.trigger.from
+      subject: Your leave request needs a few more details
+      text: We could not read your full leave request. Please reply with your name, start date, end date and leave type (annual, sick or unpaid).
+      inReplyTo: $.trigger.messageId
+  check_balance:
+    use: code/check-balance
+    label: Check balance and manager in BambooHR
+    config:
+      retryFor: 1h
+      retryEvery: 5m
+      connection: bamboohr
+    in:
+      senderEmail: $.trigger.from
+      employeeName: $.nodes.read_request.fields.employeeName
+      startDate: $.nodes.read_request.fields.startDate
+      endDate: $.nodes.read_request.fields.endDate
+      leaveType: $.nodes.read_request.fields.leaveType
+  auto_approve_check:
+    use: decisions/rules
+    label: Can it be approved automatically
+    config:
+      rules:
+        - data.employeeFound == true
+        - data.leaveType != 'unpaid'
+        - data.workingDays <= 3
+    in:
+      data: $.nodes.check_balance
+  manager_review:
+    use: reviews/person
+    label: Manager approves or rejects
+    config:
+      who: the employee's manager, reached by email at the managerEmail address from BambooHR
+      question: Do you approve this leave request? Reply approve or reject.
+    in:
+      data: $.nodes.check_balance
+      why: $.nodes.auto_approve_check.failed
+  record_leave:
+    use: code/record-leave
+    label: Record approved leave in BambooHR
+    config:
+      retryFor: 1h
+      retryEvery: 5m
+      connection: bamboohr
+    in:
+      employeeId: $.nodes.check_balance.employeeId
+      startDate: $.nodes.check_balance.startDate
+      endDate: $.nodes.check_balance.endDate
+      leaveType: $.nodes.check_balance.leaveType
+      # CHANGED from the generated file: "first" takes paths only, so the literal "automatic" was refused.
+      # record-leave now uses "automatic" when no manager answered.
+      approvedBy: $.nodes.manager_review.by
+  reply_approved:
+    use: actions/send-email
+    label: Tell the employee it is approved
+    config:
+      connection: hr-mail
+    in:
+      to: $.trigger.from
+      subject: Your leave request is approved
+      text: Your leave request has been approved and recorded in BambooHR.
+      inReplyTo: $.trigger.messageId
+  reply_rejected:
+    use: actions/send-email
+    label: Tell the employee it is rejected
+    config:
+      connection: hr-mail
+    in:
+      to: $.trigger.from
+      subject: Your leave request was not approved
+      text: Your manager did not approve this leave request. Please talk to your manager for details.
+      inReplyTo: $.trigger.messageId
+  notify_hr:
+    use: actions/send-email
+    label: Tell HR that BambooHR is down
+    config:
+      connection: hr-mail
+    in:
+      to: hr@company.example
+      subject: "Leave request not processed: BambooHR did not answer for an hour"
+      text: A leave request could not be processed because BambooHR did not answer for an hour. Please handle it by hand.
+  balance_check:
+    use: decisions/rules
+    label: Is the balance enough
+    config:
+      rules:
+        - data.balanceEnough == true
+    in:
+      data: $.nodes.check_balance
+  reply_no_balance:
+    use: actions/send-email
+    label: Tell the employee the balance is not enough
+    config:
+      connection: hr-mail
+    in:
+      to: $.trigger.from
+      subject: Your leave request was not approved
+      text: You don't have enough leaves
+      inReplyTo: $.trigger.messageId
+edges:
+  - start -> read_request
+  - read_request -> request_complete
+  - request_complete.yes -> check_balance
+  - request_complete.no -> ask_details
+  - check_balance.ok -> balance_check
+  - check_balance.down -> notify_hr
+  - balance_check.yes -> auto_approve_check
+  - balance_check.no -> reply_no_balance
+  - auto_approve_check.yes -> record_leave
+  - auto_approve_check.no -> manager_review
+  - manager_review.approved -> record_leave
+  - manager_review.rejected -> reply_rejected
+  - record_leave.ok -> reply_approved
+  - record_leave.down -> notify_hr

@@ -1,0 +1,125 @@
+# Email test cases with real PDF attachments. The console stores each $file before the run.
+cases:
+  - name: "invoice matches its PO and is posted"
+    input:
+      messageId: pdf-test-1
+      from: billing@supplier.example
+      fromDomain: supplier.example
+      to: ap@company.example
+      subject: "Invoice INV-7781 for PO-5001"
+      body: Please find our invoice attached.
+      attachments:
+        - { $file: fixtures/inv-clean.pdf, contentType: application/pdf }
+    expect:
+      status: finished
+      path: [start, pdf_text, read_invoice, match_po, not_duplicate, match_ok, post_bill]
+      outputs: { post_bill.status: "created", match_po.matched: true, match_po.expectedTotal: 130 }
+      text: "The invoice matches PO-5001 (1000 bolts at 0.11 and 500 nuts at 0.04, total 130.00) and is posted with no person involved."
+  - name: "price above the PO waits for the clerk"
+    input:
+      messageId: pdf-test-2
+      from: billing@supplier.example
+      fromDomain: supplier.example
+      to: ap@company.example
+      subject: "Invoice INV-7782 for PO-5001"
+      body: Please find our invoice attached.
+      attachments:
+        - { $file: fixtures/inv-price-up.pdf, contentType: application/pdf }
+    expect:
+      status: waiting
+      path: [start, pdf_text, read_invoice, match_po, not_duplicate, match_ok, clerk_review]
+      outputs: { match_po.matched: false }
+      text: "Bolts are billed at 0.12, the PO says 0.11 (more than 2 percent). The clerk gets it and the run waits."
+  - name: "clerk approves the higher price and it is posted"
+    input:
+      messageId: pdf-test-3
+      from: billing@supplier.example
+      fromDomain: supplier.example
+      to: ap@company.example
+      subject: "Invoice INV-7782 for PO-5001"
+      body: Please find our invoice attached.
+      attachments:
+        - { $file: fixtures/inv-price-up.pdf, contentType: application/pdf }
+    answers:
+      - { decision: approved, by: ap clerk }
+    expect:
+      status: finished
+      path: [start, pdf_text, read_invoice, match_po, not_duplicate, match_ok, clerk_review, post_bill]
+      outputs: { post_bill.status: "created" }
+      text: "The clerk approves the price change and the invoice is posted."
+  - name: "unknown PO is rejected by the clerk and nothing is posted"
+    input:
+      messageId: pdf-test-4
+      from: billing@supplier.example
+      fromDomain: supplier.example
+      to: ap@company.example
+      subject: "Invoice INV-8800 for PO-9999"
+      body: Please find our invoice attached.
+      attachments:
+        - { $file: fixtures/inv-unknown-po.pdf, contentType: application/pdf }
+    answers:
+      - { decision: rejected, by: ap clerk }
+    expect:
+      status: finished
+      path: [start, pdf_text, read_invoice, match_po, not_duplicate, match_ok, clerk_review]
+      text: "PO-9999 is not in the ERP. The clerk rejects and nothing is posted."
+  - name: "an invoice already posted is held as a possible duplicate"
+    input:
+      messageId: pdf-test-5
+      from: billing@supplier.example
+      fromDomain: supplier.example
+      to: ap@company.example
+      subject: "Invoice INV-7000 for PO-5001"
+      body: Please find our invoice attached.
+      attachments:
+        - { $file: fixtures/inv-duplicate.pdf, contentType: application/pdf }
+    expect:
+      status: waiting
+      path: [start, pdf_text, read_invoice, match_po, not_duplicate, dupe_review]
+      outputs: { match_po.duplicate: true }
+      text: "INV-7000 was already posted, so it goes to the clerk as a possible duplicate and is not posted."
+  - name: "billed for more than was received waits for the clerk"
+    input:
+      messageId: pdf-test-6
+      from: billing@supplier.example
+      fromDomain: supplier.example
+      to: ap@company.example
+      subject: "Invoice INV-6120 for PO-5002"
+      body: Please find our invoice attached.
+      attachments:
+        - { $file: fixtures/inv-over-received.pdf, contentType: application/pdf }
+    expect:
+      status: waiting
+      path: [start, pdf_text, read_invoice, match_po, not_duplicate, match_ok, clerk_review]
+      outputs: { match_po.matched: false }
+      text: "20 steel plates are billed but only 10 were received. The clerk gets it and the run waits."
+  - name: "a total with a decimal comma is read again and posted"
+    input:
+      messageId: pdf-test-7
+      from: billing@supplier.example
+      fromDomain: supplier.example
+      to: ap@company.example
+      subject: "Invoice INV-7790 for PO-5001"
+      body: Please find our invoice attached.
+      attachments:
+        - { $file: fixtures/inv-decimal-comma.pdf, contentType: application/pdf }
+    expect:
+      status: finished
+      path: [start, pdf_text, read_invoice, match_po, not_duplicate, match_ok, post_bill]
+      outputs: { read_invoice.total: 110, post_bill.status: "created" }
+      text: "The total 110,00 is first misread, the reader is told the lines do not add up, reads 110.00 and the invoice is posted."
+  - name: "two invoices in one email: the clean one is posted, the other waits"
+    input:
+      messageId: pdf-test-8
+      from: billing@supplier.example
+      fromDomain: supplier.example
+      to: ap@company.example
+      subject: "Invoices INV-7781 and INV-6120"
+      body: Two invoices attached.
+      attachments:
+        - { $file: fixtures/inv-clean.pdf, contentType: application/pdf }
+        - { $file: fixtures/inv-over-received.pdf, contentType: application/pdf }
+    expect:
+      status: waiting
+      path: [start, pdf_text, read_invoice, match_po, not_duplicate, match_ok, post_bill, pdf_text, read_invoice, match_po, not_duplicate, match_ok, clerk_review]
+      text: "Each PDF is handled on its own. INV-7781 is posted; INV-6120 bills 20 plates when 10 were received, so the clerk gets it and the run waits."

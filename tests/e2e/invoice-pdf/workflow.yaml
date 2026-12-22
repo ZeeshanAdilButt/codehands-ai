@@ -1,0 +1,89 @@
+workflow: invoice-pdf-test
+description: Suppliers email PDF invoices to ap@company.example. Each PDF is read, matched to its purchase order and goods receipt, and posted for payment when everything agrees. A mismatch or a possible duplicate goes to accounts payable. A test kit that runs on the stand-in systems of the invoice matching blueprint.
+nodes:
+  start:
+    use: triggers/email
+    label: A supplier emails PDF invoices to ap@company.example
+    config:
+      mailbox: ap@company.example
+  invoices:
+    use: flow/for-each
+    label: Each attached invoice
+    over: $.trigger.attachments
+  pdf_text:
+    use: code/attachment-text
+    label: Read the PDF into text
+    in:
+      ref: $.item.ref
+      filename: $.item.filename
+      contentType: $.item.contentType
+  read_invoice:
+    use: agents/read-invoice
+    label: Read the invoice
+    config:
+      model: fake-reader
+      prompt: read-invoice.main
+      tries: 3
+    in:
+      text: $.nodes.pdf_text.text
+  match_po:
+    use: code/match-purchase-order
+    label: Match to PO and goods receipt
+    config:
+      connection: purchasing
+      priceTolerance: 0.02
+    in:
+      invoice: $.nodes.read_invoice
+  not_duplicate:
+    use: decisions/rules
+    label: Not posted before?
+    config:
+      rules:
+        - data.duplicate == false
+    in:
+      data: $.nodes.match_po
+  match_ok:
+    use: decisions/rules
+    label: Does it match?
+    config:
+      rules:
+        - data.matched == true
+        - data.invoiceTotal < 20000
+    in:
+      data: $.nodes.match_po
+  clerk_review:
+    use: reviews/person
+    label: Clerk checks the invoice
+    config:
+      who: accounts payable clerk
+      question: This invoice does not match its purchase order. Approve it for payment or reject it?
+    in:
+      data: $.nodes.match_po
+  dupe_review:
+    use: reviews/person
+    label: Possible duplicate
+    config:
+      who: accounts payable clerk
+      question: This looks like an invoice that was already posted. Approve only if it should still be posted.
+    in:
+      data: $.nodes.match_po
+  post_bill:
+    use: actions/post-bill
+    label: Post for payment
+    config:
+      connection: accounting
+    in:
+      invoice: $.nodes.read_invoice
+      match: $.nodes.match_po
+edges:
+  - start -> invoices
+  - invoices -> pdf_text
+  - pdf_text -> read_invoice
+  - read_invoice -> match_po
+  - match_po -> not_duplicate
+  - not_duplicate.yes -> match_ok
+  - not_duplicate.no -> dupe_review
+  - dupe_review.approved -> post_bill
+  - match_ok.yes -> post_bill
+  - match_ok.no -> clerk_review
+  - clerk_review.approved -> post_bill

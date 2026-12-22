@@ -1,0 +1,10 @@
+note: Stand-in systems of the invoice matching blueprint. The console sets them up on deploy; nothing outside this machine is called.
+connections:
+  - name: purchasing
+    kind: database (read only)
+    purpose: Purchase orders, goods received and invoices already posted. Stand-in holds PO-5001 (Acme Fasteners) and PO-5002 (Steelworks Ltd).
+    readOnly: true
+  - name: accounting
+    kind: http
+    purpose: Creates the bill to pay, with an idempotency key so a retry never posts twice.
+    readOnly: false

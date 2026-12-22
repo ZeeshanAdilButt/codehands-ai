@@ -1,0 +1,115 @@
+# The six cases Ask AI wrote (same inputs), with the expected result written so the engine can check it,
+# plus one where the manager rejects. Case "BambooHR down" needs the stand-in switched off: the test file does that.
+cases:
+  - name: Short annual leave with enough balance is approved automatically
+    input:
+      messageId: m1
+      from: sara.ahmed@company.example
+      fromDomain: company.com
+      to: hr@company.example
+      subject: Leave request
+      body: Hi HR, Sara Ahmed here. I would like annual leave from 2027-01-11 to 2027-01-13. Thanks.
+      attachments: []
+    expect:
+      status: finished
+      path: [start, read_request, request_complete, check_balance, balance_check, auto_approve_check, record_leave, reply_approved]
+      outputs:
+        read_request.fields.employeeName: Sara Ahmed
+        check_balance.workingDays: 3
+        check_balance.balanceDays: 12
+        record_leave.status: approved
+        reply_approved.sent: true
+
+  - name: Unpaid leave always goes to the manager
+    input:
+      messageId: m2
+      from: omar.khan@company.example
+      fromDomain: company.com
+      to: hr@company.example
+      subject: Unpaid leave
+      body: Omar Khan, unpaid leave on 2027-02-01 for one day.
+      attachments: []
+    answers: [{ decision: approved, by: nadia.ali@company.example }]
+    expect:
+      status: finished
+      path: [start, read_request, request_complete, check_balance, balance_check, auto_approve_check, manager_review, record_leave, reply_approved]
+      outputs:
+        check_balance.workingDays: 1
+        manager_review.decision: approved
+        record_leave.status: approved
+
+  - name: Long annual leave goes to the manager
+    input:
+      messageId: m3
+      from: lina.park@company.example
+      fromDomain: company.com
+      to: hr@company.example
+      subject: Holiday
+      body: Lina Park, annual leave 2027-03-01 to 2027-03-12.
+      attachments: []
+    answers: [{ decision: approved, by: bilal.raza@company.example }]
+    expect:
+      status: finished
+      path: [start, read_request, request_complete, check_balance, balance_check, auto_approve_check, manager_review, record_leave, reply_approved]
+      outputs:
+        check_balance.workingDays: 10
+        check_balance.managerEmail: bilal.raza@company.example
+
+  - name: The manager rejects long leave
+    input:
+      messageId: m3b
+      from: lina.park@company.example
+      fromDomain: company.com
+      to: hr@company.example
+      subject: Holiday
+      body: Lina Park, annual leave 2027-05-03 to 2027-05-14.
+      attachments: []
+    answers: [{ decision: rejected, by: bilal.raza@company.example, comment: Busy month, please pick other dates }]
+    expect:
+      status: finished
+      path: [start, read_request, request_complete, check_balance, balance_check, auto_approve_check, manager_review, reply_rejected]
+
+  - name: Missing dates get a request for details
+    input:
+      messageId: m4
+      from: tom.reyes@company.example
+      fromDomain: company.com
+      to: hr@company.example
+      subject: Leave
+      body: Hi, I need some sick leave next week. Tom
+      attachments: []
+    expect:
+      status: finished
+      path: [start, read_request, request_complete, ask_details]
+      outputs:
+        read_request.missingCount: 3
+        ask_details.sent: true
+
+  - name: BambooHR down for an hour
+    input:
+      messageId: m5
+      from: sara.ahmed@company.example
+      fromDomain: company.com
+      to: hr@company.example
+      subject: Leave request
+      body: Sara Ahmed, sick leave 2027-01-20 to 2027-01-20.
+      attachments: []
+    expect:
+      status: finished
+      path: [start, read_request, request_complete, check_balance, notify_hr]
+
+  - name: Not enough balance is rejected
+    input:
+      messageId: m6
+      from: omar.khan@company.example
+      fromDomain: company.com
+      to: hr@company.example
+      subject: Annual leave
+      body: Omar Khan, annual leave 2027-04-05 to 2027-04-16. I have 2 days left.
+      attachments: []
+    expect:
+      status: finished
+      path: [start, read_request, request_complete, check_balance, balance_check, reply_no_balance]
+      outputs:
+        check_balance.workingDays: 10
+        check_balance.balanceEnough: false
