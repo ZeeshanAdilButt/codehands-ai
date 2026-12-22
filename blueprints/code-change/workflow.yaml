@@ -1,0 +1,65 @@
+workflow: code-change
+description: A change request arrives. A plan is written and approved. A coding agent on the local runner writes the code in a private copy, the tests run (and the agent tries again with the failure when they fail), the diff is reviewed and approved, and a pull request is opened.
+nodes:
+  task:
+    use: triggers/code-task
+    label: Change requested
+    config: { source: tickets }
+  plan:
+    use: agents/plan-change
+    label: Write a plan
+    config: { model: fake-reader, prompt: plan-change.main }
+    in: { task: $.trigger }
+  plan_ok:
+    use: reviews/person
+    label: Approve the plan
+    config: { who: tech lead, question: "Approve this plan before any code is written?" }
+    in: { data: $.nodes.plan }
+  code:
+    use: code/run-coding-job
+    label: Write the code on the local runner
+    config: { tool: code-runner, timeoutSec: 900 }
+    max_visits: 6
+    in: { task: $.trigger, plan: $.nodes.plan, previous: $.nodes.code }
+  tests:
+    use: decisions/rules
+    label: Did the tests pass?
+    config: { rules: [data.agentOk == true, data.tests.passed == true] }
+    in: { data: $.nodes.code }
+  gate:
+    use: decisions/rules
+    label: Tries left?
+    config: { rules: [data.attempt < 3] }
+    in: { data: $.nodes.code }
+  stuck_desk:
+    use: reviews/person
+    label: Tests keep failing
+    config: { who: tech lead, question: "The agent could not get the tests to pass in 3 tries. Approve one more try, or reject to stop." }
+    in: { data: $.nodes.code }
+  review:
+    use: agents/review-diff
+    label: Review the diff
+    config: { model: fake-reader, prompt: review-diff.main }
+    in: { task: $.trigger, job: $.nodes.code }
+  diff_ok:
+    use: reviews/person
+    label: Approve the change
+    config: { who: tech lead, question: "Approve this change and open a pull request?" }
+    in: { data: $.nodes.review }
+  pr:
+    use: actions/open-pull-request
+    label: Open the pull request
+    config: { connection: github, base: main }
+    in: { repo: $.trigger.repo, title: $.trigger.title, job: $.nodes.code, plan: $.nodes.plan, review: $.nodes.review }
+edges:
+  - task -> plan
+  - plan -> plan_ok
+  - plan_ok.approved -> code
+  - code -> tests
+  - tests.yes -> review
+  - tests.no -> gate
+  - gate.yes -> code
+  - gate.no -> stuck_desk
+  - stuck_desk.approved -> code
+  - review -> diff_ok
+  - diff_ok.approved -> pr

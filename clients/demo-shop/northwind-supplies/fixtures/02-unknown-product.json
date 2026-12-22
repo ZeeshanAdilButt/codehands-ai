@@ -1,0 +1,13 @@
+{
+  "messageId": "<m1002@contoso.example>",
+  "from": "Sam Ortiz <sam@contoso.example>",
+  "subject": "PO-2210 for next week",
+  "body": "Attached is our purchase order PO-2210.",
+  "attachments": [
+    {
+      "filename": "po-2210.txt",
+      "contentType": "text/plain",
+      "data": "PURCHASE ORDER PO-2210\nCustomer: Contoso Hardware\nItem: PLATE-200 | Steel plate 200mm | qty 4 | price 45.00\nItem: WIDGET-9 | Widget nine | qty 15 | price 3.00\n"
+    }
+  ]
+}

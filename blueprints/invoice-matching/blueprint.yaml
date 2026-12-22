@@ -1,0 +1,17 @@
+name: invoice-matching
+title: Supplier invoice matching against purchase orders
+summary: Supplier invoices arrive by email or upload. The workflow reads each one, checks it against the purchase order and what was actually received, and posts it for payment when everything agrees. Anything that does not agree goes to accounts payable with the exact reasons.
+problem: Accounts payable compares every invoice with the purchase order by hand, and overpayments, duplicates and invoices for goods that never arrived slip through.
+business_types: [wholesale, distribution, manufacturing, construction, retail, agency]
+tags: [invoices, accounts payable, purchase orders, three-way match, finance, duplicates]
+systems:
+  - { name: purchasing, kind: database (read only), why: purchase orders, goods received and invoices already posted }
+  - { name: accounting, kind: http, why: to create the bill to pay, with an idempotency key so a retry never posts twice }
+people_in_the_loop:
+  - Accounts payable, when the invoice does not match its purchase order, goes over the limit, or looks like a duplicate
+interview:
+  - Where do invoices arrive (a shared mailbox, a portal, a folder) and in what format?
+  - How far may a price or quantity differ before a person must look (percent or amount)?
+  - Do you match against goods received (three-way) or only against the order (two-way)?
+  - What is the largest invoice that may be posted without a person?
+  - Which system holds purchase orders, and which one pays suppliers?

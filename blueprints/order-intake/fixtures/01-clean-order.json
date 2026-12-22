@@ -1,0 +1,13 @@
+{
+  "messageId": "<m1001@northwind.example>",
+  "from": "Pat Lee <pat@northwind.example>",
+  "subject": "Purchase order PO-1042",
+  "body": "Hi, please find our order attached. Thanks, Pat",
+  "attachments": [
+    {
+      "filename": "po-1042.txt",
+      "contentType": "text/plain",
+      "data": "PURCHASE ORDER PO-1042\nCustomer: Northwind Traders\nDate: 2026-11-02\nItem: BOLT-M8 | Hex bolt M8 | qty 200 | price 0.12\nItem: NUT-M8 | Hex nut M8 | qty 200 | price 0.05\n"
+    }
+  ]
+}

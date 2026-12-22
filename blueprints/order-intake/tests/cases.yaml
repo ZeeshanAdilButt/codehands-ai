@@ -1,0 +1,37 @@
+cases:
+  - name: clean order is created without a person
+    start: { email: fixtures/01-clean-order.json }
+    expect:
+      status: finished
+      path: [email, kind, text, read, verify, safe, create]
+      outputs: { read.poNumber: PO-1042, safe.passed: true }
+  - name: unknown product goes to the order desk and waits
+    start: { email: fixtures/02-unknown-product.json }
+    expect:
+      status: waiting
+      path: [email, kind, text, read, verify, safe, desk]
+  - name: order desk rejects the unknown product
+    start: { email: fixtures/02-unknown-product.json }
+    answers: [{ decision: rejected, by: desk, comment: we do not sell this }]
+    expect:
+      status: finished
+      path: [email, kind, text, read, verify, safe, desk]
+  - name: big order waits for a person
+    start: { email: fixtures/03-big-order.json }
+    expect:
+      status: waiting
+      path: [email, kind, text, read, verify, safe, desk]
+  - name: a question is answered without creating an order
+    start: { email: fixtures/04-inquiry.json }
+    expect:
+      status: finished
+      path: [email, kind]
+  - name: messy sheet is read again with feedback and then created
+    start: { email: fixtures/05-messy-sheet.json }
+    expect:
+      status: finished
+      outputs: { read.lines.0.qty: 20 }
+  - name: two attachments make two orders
+    start: { email: fixtures/06-two-orders.json }
+    expect:
+      status: finished

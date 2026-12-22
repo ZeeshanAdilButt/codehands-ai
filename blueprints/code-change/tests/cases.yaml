@@ -1,0 +1,48 @@
+cases:
+  - name: a change goes from plan to pull request with two approvals
+    input: { title: "Add a farewell function", description: "Add farewell.js so check.js passes. [fake:greeting]", repo: shop, agent: claude }
+    answers: [{ decision: approved, by: tech lead }, { decision: approved, by: tech lead }]
+    expect:
+      status: finished
+      path: [task, plan, plan_ok, code, tests, review, diff_ok, pr]
+      outputs: { code.agent: claude, code.tests.passed: true, code.files: [farewell.js], review.verdict: approve, pr.status: created }
+  - name: failing tests send the agent back with the failure, and the second try passes
+    input: { title: "Add a farewell function", description: "Add farewell.js so check.js passes. [fake:wrong-first]", repo: shop, agent: claude }
+    answers: [{ decision: approved }, { decision: approved }]
+    expect:
+      status: finished
+      path: [task, plan, plan_ok, code, tests, gate, code, tests, review, diff_ok, pr]
+      outputs: { code.attempt: 2, code.tests.passed: true }
+  - name: the agent is chosen per task
+    input: { title: "Add a farewell function with Codex", description: "Add farewell.js so check.js passes. [fake:greeting]", repo: shop, agent: codex }
+    answers: [{ decision: approved }, { decision: approved }]
+    expect:
+      status: finished
+      outputs: { code.agent: codex, code.summary: Added farewell.js. }
+  - name: a rejected plan stops before any code is written
+    input: { title: "Rework payment retries", description: "Change the payment retry logic. [fake:greeting]", repo: shop, agent: claude }
+    answers: [{ decision: rejected, by: tech lead, comment: too risky for this sprint }]
+    expect:
+      status: finished
+      path: [task, plan, plan_ok]
+      outputs: { plan.risk: high }
+  - name: a rejected diff opens no pull request
+    input: { title: "Add a farewell function", description: "Add farewell.js so check.js passes. [fake:greeting]", repo: shop, agent: claude }
+    answers: [{ decision: approved }, { decision: rejected, comment: wrong place }]
+    expect:
+      status: finished
+      path: [task, plan, plan_ok, code, tests, review, diff_ok]
+  - name: tests that never pass are held for the tech lead after three tries
+    input: { title: "Add a farewell function", description: "Add farewell.js. [fake:always-wrong]", repo: shop, agent: claude }
+    answers: [{ decision: approved }]
+    expect:
+      status: waiting
+      path: [task, plan, plan_ok, code, tests, gate, code, tests, gate, code, tests, gate, stuck_desk]
+      outputs: { code.attempt: 3, code.tests.passed: false }
+  - name: a crashing agent is retried and then held
+    input: { title: "Add a farewell function", description: "Add farewell.js. [fake:crash]", repo: shop, agent: claude }
+    answers: [{ decision: approved }, { decision: rejected }]
+    expect:
+      status: finished
+      path: [task, plan, plan_ok, code, tests, gate, code, tests, gate, code, tests, gate, stuck_desk]
+      outputs: { code.agentOk: false }

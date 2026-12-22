@@ -1,0 +1,202 @@
+{
+  "name": "order-intake",
+  "title": "Order intake from email",
+  "summary": "Customers email purchase orders as attachments. The workflow reads each order, checks the customer, products and prices against your ERP, creates the order when everything checks out, and asks your order desk when something does not.",
+  "trigger": {
+    "id": "email",
+    "kind": "email",
+    "description": "An order email arrives in the orders@ mailbox with PDF or Excel attachments",
+    "use": "triggers/email",
+    "config": {
+      "mailbox": "orders@"
+    }
+  },
+  "steps": [
+    {
+      "id": "kind",
+      "label": "What kind of email is it",
+      "kind": "route",
+      "purpose": "A model decides which kind of message this is and the run leaves through that exit.",
+      "use": "routes/classify",
+      "config": {
+        "prompt": "route.kind",
+        "model": "fake-fast",
+        "classes": [
+          "order",
+          "inquiry",
+          "other"
+        ]
+      },
+      "inputs": {
+        "subject": "$.trigger.subject",
+        "body": "$.trigger.body"
+      }
+    },
+    {
+      "id": "each_file",
+      "label": "For each attachment",
+      "kind": "for-each",
+      "purpose": "Runs the boxes inside the loop once for each item of a list.",
+      "use": "flow/for-each",
+      "over": "$.trigger.attachments"
+    },
+    {
+      "id": "text",
+      "label": "Get the text",
+      "kind": "code",
+      "purpose": "Turns one attachment into plain text. PDF, Word and Excel keep their pages and the reader used.",
+      "use": "code/attachment-text",
+      "inputs": {
+        "ref": "$.item.ref",
+        "filename": "$.item.filename",
+        "contentType": "$.item.contentType"
+      }
+    },
+    {
+      "id": "read",
+      "label": "Read the order",
+      "kind": "agent",
+      "purpose": "Reads the text of an order into customer, PO number and lines.",
+      "use": "agents/read-order",
+      "config": {
+        "model": "fake-reader",
+        "prompt": "read-order.main",
+        "tries": 3
+      },
+      "inputs": {
+        "text": "$.nodes.text.text",
+        "customer": "$.trigger.fromDomain"
+      }
+    },
+    {
+      "id": "verify",
+      "label": "Check against the ERP",
+      "kind": "code",
+      "purpose": "Matches the customer and every line against the ERP and computes the total.",
+      "use": "code/verify-erp",
+      "config": {
+        "connection": "erp"
+      },
+      "inputs": {
+        "order": "$.nodes.read"
+      }
+    },
+    {
+      "id": "safe",
+      "label": "Safe to create?",
+      "kind": "decision",
+      "purpose": "Several checks written in plain words. All pass: exit yes. Any fails: exit no.",
+      "use": "decisions/checks",
+      "config": {
+        "checks": [
+          "all products found",
+          "customer found",
+          "total under 10000"
+        ]
+      },
+      "inputs": {
+        "verified": "$.nodes.verify"
+      }
+    },
+    {
+      "id": "desk",
+      "label": "Order desk looks at it",
+      "kind": "review",
+      "purpose": "A person looks at the data, may change it, and approves or rejects.",
+      "use": "reviews/person",
+      "config": {
+        "who": "order desk",
+        "question": "Something did not check out. Fix it or reject it."
+      },
+      "inputs": {
+        "data": "$.nodes.verify"
+      }
+    },
+    {
+      "id": "create",
+      "label": "Create the order",
+      "kind": "action",
+      "purpose": "POSTs the verified order to the ERP.",
+      "use": "actions/erp-create-order",
+      "config": {
+        "connection": "erp-api"
+      },
+      "inputs": {
+        "order": {
+          "first": [
+            "$.nodes.desk.data",
+            "$.nodes.verify"
+          ]
+        }
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "email",
+      "to": "kind"
+    },
+    {
+      "from": "kind",
+      "port": "order",
+      "to": "each_file"
+    },
+    {
+      "from": "each_file",
+      "to": "text"
+    },
+    {
+      "from": "text",
+      "to": "read"
+    },
+    {
+      "from": "read",
+      "to": "verify"
+    },
+    {
+      "from": "verify",
+      "to": "safe"
+    },
+    {
+      "from": "safe",
+      "port": "yes",
+      "to": "create"
+    },
+    {
+      "from": "safe",
+      "port": "no",
+      "to": "desk"
+    },
+    {
+      "from": "desk",
+      "port": "approved",
+      "to": "create"
+    }
+  ],
+  "shapes": [],
+  "connections": [
+    {
+      "name": "erp",
+      "kind": "database",
+      "purpose": "to look up customers",
+      "readOnly": true
+    },
+    {
+      "name": "erp-api",
+      "kind": "http",
+      "purpose": "to create the order",
+      "readOnly": false
+    }
+  ],
+  "tests": [],
+  "facts": {
+    "volumes": "About 120 orders a day",
+    "reviewPoints": "Order desk reviews anything that does not check out (unknown customer or product, price off, or total over the auto-create limit)",
+    "notes": [
+      "Started from the \"Order intake from email\" blueprint. Problem it solves: Someone on the team retypes every emailed order into the ERP, and mistakes in quantities, prices or customer names cost money.",
+      "Started from the \"Order intake from email\" blueprint. Problem it solves: two people retype every emailed order into the ERP, and mistakes in quantities or wrong product codes cost money in returns.",
+      "Orders arrive as PDF or Excel attachments to orders@. Each attachment is read into text by code/attachment-text before the order reader works on it.",
+      "Volume is about 120 orders a day."
+    ]
+  }
+}

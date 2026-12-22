@@ -1,0 +1,35 @@
+cases:
+  - name: a strong lead from a known account is filed hot and sales is told
+    input: { name: "Dana Cole", email: "Dana@Globex.com", company: "Globex", message: "We would like a demo and a quote this quarter.", budget: 8000, teamSize: 40, source: "pricing page" }
+    expect:
+      status: finished
+      path: [form, crm, score, hot, file_hot, tell_sales]
+      outputs: { crm.knownAccount: true, crm.accountOwner: Priya, score.fit: hot, file_hot.status: hot }
+  - name: a curious person on a free mailbox is filed for nurturing
+    input: { name: "Sam Reed", email: "sam.reed@gmail.com", message: "Curious about pricing for a small team.", teamSize: 5 }
+    expect:
+      status: finished
+      path: [form, crm, score, hot, worth, file_nurture]
+      outputs: { score.fit: cold, file_nurture.status: nurture }
+  - name: a warm lead is filed for nurturing
+    input: { name: "Lin Wu", email: "lin@acme-labs.example", company: "Acme Labs", message: "Can you send more information?", budget: 1500, teamSize: 6 }
+    expect:
+      status: finished
+      path: [form, crm, score, hot, worth, file_nurture]
+      outputs: { score.fit: warm }
+  - name: spam is dropped and nothing is filed
+    input: { name: "Seo Master", email: "seo.master@gmail.com", message: "Buy cheap SEO backlinks and guest post packages today", source: "contact" }
+    expect:
+      status: finished
+      path: [form, crm, score, hot, worth]
+      outputs: { score.score: 0 }
+  - name: a label that does not match the score is corrected on the second try
+    input: { name: "Jo Park", email: "jo@parkdesign.example", company: "Park Design", message: "Just looking around for now.", budget: 1500, teamSize: 6 }
+    expect:
+      status: finished
+      path: [form, crm, score, hot, worth, file_nurture]
+      outputs: { score.fit: warm }
+  - name: a form with a bad email address is stopped at the door
+    input: { name: "No Mail", email: "not-an-email", message: "hello" }
+    expect:
+      status: failed

@@ -1,0 +1,20 @@
+workflow: claim-check
+description: Checks the sentences of an incoming email against what the business has confirmed (approved memories). Anything unsupported goes to a person.
+nodes:
+  email:
+    use: triggers/email
+    label: Email arrives
+    config: { mailbox: claims }
+  check:
+    use: decisions/fact-check
+    label: Is each sentence supported?
+    config: { minOverlap: 2 }
+    in: { text: $.trigger.body }
+  desk:
+    use: reviews/person
+    label: A person looks at the unsupported sentences
+    config: { who: fact desk, question: Some sentences are not backed by anything we have confirmed. Approve the email or reject it. }
+    in: { data: $.nodes.check }
+edges:
+  - email -> check
+  - check.unsupported -> desk

@@ -1,0 +1,5 @@
+INVOICE INV-6120
+Vendor: Steelworks Ltd
+PO: PO-5002
+Line: PLATE-200 | Steel plate 200mm | qty 20 | unit 44.00
+Total: 880.00

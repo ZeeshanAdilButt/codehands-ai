@@ -1,0 +1,16 @@
+name: document-intake
+title: Document intake, contracts and forms to structured data
+summary: Contracts and forms arrive as files. The workflow works out what each one is, pulls the key fields out as structured data, and stores the record when nothing is missing. Missing or unsure fields go to a person, with the original file always kept.
+problem: Someone reads every contract or form and retypes dates, names and amounts into a spreadsheet or system, and errors and missed renewals follow.
+business_types: [legal, property, insurance, hr, recruiting, construction, finance, services, education]
+tags: [documents, contracts, forms, extraction, structured data, data entry, ocr, renewals]
+systems:
+  - { name: records, kind: http, why: to store the structured record with a pointer to the original file }
+people_in_the_loop:
+  - Back office, when a required field is missing or the reading is unsure
+interview:
+  - Which document types do you receive, and how do they arrive (email, upload, shared folder)?
+  - Which fields matter for each type, and which are required?
+  - Where should the record go (a database, a spreadsheet, a contract system)?
+  - Are the files text, scanned images or PDFs? (scans need a reader component)
+  - What should happen to a document that is neither a contract nor a form?

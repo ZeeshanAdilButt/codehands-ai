@@ -1,0 +1,6 @@
+INVOICE INV-7781
+Vendor: Acme Fasteners
+PO: PO-5001
+Line: BOLT-M8 | Hex bolt M8 | qty 1000 | unit 0.11
+Line: NUT-M8 | Hex nut M8 | qty 500 | unit 0.04
+Total: 130.00

@@ -1,0 +1,87 @@
+workflow: order-intake
+description: Customers email purchase orders as attachments. The workflow reads each order, checks the customer, products and prices against your ERP, creates the order when everything checks out, and asks your order desk when something does not.
+nodes:
+  email:
+    use: triggers/email
+    label: An order email arrives in the orders@ mailbox...
+    config:
+      mailbox: orders@
+  kind:
+    use: routes/classify
+    label: What kind of email is it
+    config:
+      prompt: route.kind
+      model: fake-fast
+      classes:
+        - order
+        - inquiry
+        - other
+    in:
+      subject: $.trigger.subject
+      body: $.trigger.body
+  each_file:
+    use: flow/for-each
+    label: For each attachment
+    over: $.trigger.attachments
+  text:
+    use: code/attachment-text
+    label: Get the text
+    in:
+      ref: $.item.ref
+      filename: $.item.filename
+      contentType: $.item.contentType
+  read:
+    use: agents/read-order
+    label: Read the order
+    config:
+      model: fake-reader
+      prompt: read-order.main
+      tries: 3
+    in:
+      text: $.nodes.text.text
+      customer: $.trigger.fromDomain
+  verify:
+    use: code/verify-erp
+    label: Check against the ERP
+    config:
+      connection: erp
+    in:
+      order: $.nodes.read
+  safe:
+    use: decisions/checks
+    label: Safe to create?
+    config:
+      checks:
+        - all products found
+        - customer found
+        - total under 10000
+    in:
+      verified: $.nodes.verify
+  desk:
+    use: reviews/person
+    label: Order desk looks at it
+    config:
+      who: order desk
+      question: Something did not check out. Fix it or reject it.
+    in:
+      data: $.nodes.verify
+  create:
+    use: actions/erp-create-order
+    label: Create the order
+    config:
+      connection: erp-api
+    in:
+      order:
+        first:
+          - $.nodes.desk.data
+          - $.nodes.verify
+edges:
+  - email -> kind
+  - kind.order -> each_file
+  - each_file -> text
+  - text -> read
+  - read -> verify
+  - verify -> safe
+  - safe.yes -> create
+  - safe.no -> desk
+  - desk.approved -> create

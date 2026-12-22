@@ -1,0 +1,18 @@
+name: support-ticket-triage
+title: Support ticket triage with suggested replies
+summary: Support emails are sorted by topic and urgency, matched to your own help articles, and answered with a suggested reply that a person sends. Urgent tickets and drafts that are not well supported go to a senior agent first.
+problem: Your support inbox is first come first served, urgent problems wait behind simple questions, and agents retype the same answers all day.
+business_types: [software, e-commerce, retail, agency, services, saas]
+tags: [support, tickets, helpdesk, triage, replies, knowledge base, customer service]
+systems:
+  - { name: knowledge, kind: database (read only), why: your published help articles }
+  - { name: helpdesk, kind: http, why: to put the suggested reply (and an assignment) on the ticket; it never emails the customer }
+people_in_the_loop:
+  - Support agent, who sends or edits every suggested reply (the workflow never sends to a customer)
+  - Senior support, when the ticket is urgent or the draft has no good source
+interview:
+  - Which mailbox or help desk do tickets arrive in?
+  - What counts as urgent for your customers?
+  - Where do your help articles live, and are they up to date?
+  - Should some topics (refunds, legal) always go to a person, whatever the draft says?
+  - How should replies sound (formal, friendly, short)?

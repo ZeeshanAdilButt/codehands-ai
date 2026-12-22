@@ -1,0 +1,45 @@
+cases:
+  - name: a clean contract becomes a record without a person
+    input: { $file: fixtures/contract-services.txt }
+    expect:
+      status: finished
+      path: [upload, text, kind, extract_contract, complete, store]
+      outputs: { extract_contract.fields.fee: 24000, extract_contract.fields.autoRenewal: true, extract_contract.fields.effectiveDate: "2026-03-01", store.status: created }
+  - name: a clean form becomes a record
+    input: { $file: fixtures/form-application.txt }
+    expect:
+      status: finished
+      path: [upload, text, kind, extract_form, complete, store]
+      outputs: { extract_form.fields.applicantName: Maya Singh, extract_form.fields.agreedToTerms: true }
+  - name: a date in the footer is found on the second look
+    input: { $file: fixtures/contract-footer-date.txt }
+    expect:
+      status: finished
+      path: [upload, text, kind, extract_contract, complete, store]
+      outputs: { extract_contract.fields.effectiveDate: "2026-05-15" }
+  - name: a contract with no fee waits for the back office
+    input: { $file: fixtures/contract-missing-fee.txt }
+    expect:
+      status: waiting
+      path: [upload, text, kind, extract_contract, complete, desk]
+      outputs: { extract_contract.missing: [fee] }
+  - name: the back office fills the missing fee and the record is stored
+    input: { $file: fixtures/contract-missing-fee.txt }
+    answers:
+      - decision: approved
+        by: back office
+        changes: { fields: { parties: Fabrikam Supply and Roof Fix Ltd, effectiveDate: "2026-07-01", termMonths: 24, autoRenewal: true, fee: 18000, governingLaw: Scotland } }
+    expect:
+      status: finished
+      path: [upload, text, kind, extract_contract, complete, desk, store]
+  - name: the back office rejects a document
+    input: { $file: fixtures/contract-missing-fee.txt }
+    answers: [{ decision: rejected, by: back office }]
+    expect:
+      status: finished
+      path: [upload, text, kind, extract_contract, complete, desk]
+  - name: a document that is neither contract nor form is left alone
+    input: { $file: fixtures/memo.txt }
+    expect:
+      status: finished
+      path: [upload, text, kind]

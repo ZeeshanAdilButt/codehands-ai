@@ -1,0 +1,16 @@
+name: order-intake
+title: Order intake from email
+summary: Customers email purchase orders as attachments. The workflow reads each order, checks the customer, products and prices against your ERP, creates the order when everything checks out, and asks your order desk when something does not.
+problem: Someone on the team retypes every emailed order into the ERP, and mistakes in quantities, prices or customer names cost money.
+business_types: [wholesale, distribution, manufacturing, trading]
+tags: [orders, email, erp, purchase order, data entry]
+systems:
+  - { name: erp, kind: database (read only), why: to look up customers, products and prices }
+  - { name: erp-api, kind: http, why: to create the order, with an idempotency key so a retry never makes a second order }
+people_in_the_loop:
+  - Order desk, when a product or customer is unknown, a price is off, or the total is above the limit
+interview:
+  - Which mailbox do orders arrive in, and do customers send PDFs, spreadsheets or plain text?
+  - What is the largest order the system may create without a person looking?
+  - How do you recognise a customer and a product (name, code, customer part number)?
+  - What should happen to an email that is a question and not an order?

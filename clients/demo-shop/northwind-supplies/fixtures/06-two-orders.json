@@ -1,0 +1,18 @@
+{
+  "messageId": "<m1006@contoso.example>",
+  "from": "Sam Ortiz <sam@contoso.example>",
+  "subject": "Two purchase orders",
+  "body": "Please find our orders attached.",
+  "attachments": [
+    {
+      "filename": "po-2301.txt",
+      "contentType": "text/plain",
+      "data": "PURCHASE ORDER PO-2301\nCustomer: Contoso Hardware\nItem: WASHER-M8 | Washer M8 | qty 1000 | price 0.02\n"
+    },
+    {
+      "filename": "po-2302.txt",
+      "contentType": "text/plain",
+      "data": "PURCHASE ORDER PO-2302\nCustomer: Contoso Hardware\nItem: NUT-M8 | Hex nut M8 | qty 500 | price 0.05\n"
+    }
+  ]
+}

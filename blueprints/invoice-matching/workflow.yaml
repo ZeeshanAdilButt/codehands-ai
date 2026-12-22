@@ -1,0 +1,57 @@
+workflow: invoice-matching
+description: A supplier invoice arrives. It is read, matched to its purchase order and goods receipt, and posted to accounting when everything agrees. Anything off goes to accounts payable.
+nodes:
+  upload:
+    use: triggers/document
+    label: Invoice arrives
+    config: { source: ap-mailbox }
+  text:
+    use: code/attachment-text
+    label: Get the text
+    in: { ref: $.trigger.ref, filename: $.trigger.filename, contentType: $.trigger.contentType }
+  read:
+    use: agents/read-invoice
+    label: Read the invoice
+    config: { model: fake-reader, prompt: read-invoice.main, tries: 3 }
+    in: { text: $.nodes.text.text }
+  match:
+    use: code/match-purchase-order
+    label: Match to the purchase order
+    config: { connection: purchasing, priceTolerance: 0.02 }
+    in: { invoice: $.nodes.read }
+  fresh:
+    use: decisions/rules
+    label: Not posted before?
+    config: { rules: [data.duplicate == false] }
+    in: { data: $.nodes.match }
+  ok:
+    use: decisions/rules
+    label: Everything agrees?
+    config: { rules: [data.matched == true, data.invoiceTotal < 20000] }
+    in: { data: $.nodes.match }
+  desk:
+    use: reviews/person
+    label: Accounts payable looks at it
+    config: { who: accounts payable, question: "The invoice does not match its purchase order. Approve it to post anyway, or reject it." }
+    in: { data: $.nodes.match }
+  dupe_desk:
+    use: reviews/person
+    label: Possible duplicate
+    config: { who: accounts payable, question: "This looks like an invoice that was already posted. Approve only if it should still be posted." }
+    in: { data: $.nodes.match }
+  post:
+    use: actions/post-bill
+    label: Post the bill
+    config: { connection: accounting }
+    in: { invoice: $.nodes.read, match: $.nodes.match }
+edges:
+  - upload -> text
+  - text -> read
+  - read -> match
+  - match -> fresh
+  - fresh.yes -> ok
+  - fresh.no -> dupe_desk
+  - dupe_desk.approved -> post
+  - ok.yes -> post
+  - ok.no -> desk
+  - desk.approved -> post

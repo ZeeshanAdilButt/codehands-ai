@@ -1,0 +1,70 @@
+workflow: document-intake
+description: A contract or form arrives as a file. It is read, the key fields are pulled out as structured data, and the record is stored when nothing is missing. Gaps go to a person.
+nodes:
+  upload:
+    use: triggers/document
+    label: Document arrives
+    config: { source: inbox }
+  text:
+    use: code/attachment-text
+    label: Get the text
+    in: { ref: $.trigger.ref, filename: $.trigger.filename, contentType: $.trigger.contentType }
+  kind:
+    use: routes/classify
+    label: What kind of document is it
+    config: { prompt: doc.kind, model: fake-fast, classes: [contract, form, other] }
+    in: { subject: $.trigger.filename, body: $.nodes.text.text }
+  extract_contract:
+    use: agents/extract-fields
+    label: Read the contract
+    config:
+      model: fake-reader
+      docType: contract
+      tries: 2
+      fields:
+        - { name: parties, label: Parties, type: string }
+        - { name: effectiveDate, label: Effective date, type: date }
+        - { name: termMonths, label: Term in months, type: number }
+        - { name: autoRenewal, label: Auto renewal, type: boolean }
+        - { name: fee, label: Fee, type: number }
+        - { name: governingLaw, label: Governing law, type: string, required: false }
+    in: { text: $.nodes.text.text, filename: $.trigger.filename }
+  extract_form:
+    use: agents/extract-fields
+    label: Read the form
+    config:
+      model: fake-reader
+      docType: application-form
+      tries: 2
+      fields:
+        - { name: applicantName, label: Applicant, type: string }
+        - { name: email, label: Email, type: string }
+        - { name: phone, label: Phone, type: string, required: false }
+        - { name: startDate, label: Requested start, type: date }
+        - { name: agreedToTerms, label: Agree to terms, type: boolean }
+    in: { text: $.nodes.text.text, filename: $.trigger.filename }
+  complete:
+    use: decisions/rules
+    label: Nothing missing and sure enough?
+    config: { rules: [data.missingCount == 0, data.confidence >= 0.8] }
+    in: { data: { first: [$.nodes.extract_contract, $.nodes.extract_form] } }
+  desk:
+    use: reviews/person
+    label: Back office fills the gaps
+    config: { who: back office, question: "Some fields are missing or unsure. Fill them in under fields, or reject the document." }
+    in: { data: { first: [$.nodes.extract_contract, $.nodes.extract_form] } }
+  store:
+    use: actions/store-record
+    label: Store the record
+    config: { connection: records }
+    in: { filename: $.trigger.filename, ref: $.trigger.ref, doc: { first: [$.nodes.desk.data, $.nodes.extract_contract, $.nodes.extract_form] } }
+edges:
+  - upload -> text
+  - text -> kind
+  - kind.contract -> extract_contract
+  - kind.form -> extract_form
+  - extract_contract -> complete
+  - extract_form -> complete
+  - complete.yes -> store
+  - complete.no -> desk
+  - desk.approved -> store

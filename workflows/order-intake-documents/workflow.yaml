@@ -1,0 +1,60 @@
+workflow: order-intake-documents
+description: Order intake that reads PDF, Word, Excel and scanned orders into pages, and links every extracted field to its page and position. Same shape as order-intake with one extra box, "Link fields to the page".
+nodes:
+  email:
+    use: triggers/email
+    label: Email arrives
+    config: { mailbox: orders }
+  kind:
+    use: routes/classify
+    label: What kind of email is it
+    config: { prompt: route.kind, model: fake-fast, classes: [order, inquiry, other] }
+    in: { subject: $.trigger.subject, body: $.trigger.body }
+  each_file:
+    use: flow/for-each
+    label: For each attachment
+    over: $.trigger.attachments
+  text:
+    use: code/attachment-text
+    label: Read the document
+    in: { ref: $.item.ref, filename: $.item.filename, contentType: $.item.contentType }
+  read:
+    use: agents/read-order
+    label: Read the order
+    config: { model: fake-reader, prompt: read-order.main, tries: 3 }
+    in: { text: $.nodes.text.text, customer: $.trigger.fromDomain }
+  link:
+    use: code/link-fields
+    label: Link fields to the page
+    in: { documentId: $.nodes.text.documentId, fields: $.nodes.read }
+  verify:
+    use: code/verify-erp
+    label: Check against the ERP
+    config: { connection: erp }
+    in: { order: $.nodes.read }
+  safe:
+    use: decisions/checks
+    label: Safe to create?
+    config: { checks: [all products found, customer found, total under 10000] }
+    in: { verified: $.nodes.verify }
+  desk:
+    use: reviews/person
+    label: Order desk looks at it
+    config: { who: order desk, question: Something did not check out. Fix it or reject it. }
+    in: { data: $.nodes.verify }
+  create:
+    use: actions/erp-create-order
+    label: Create the order
+    config: { connection: erp-api }
+    in: { order: { first: [$.nodes.desk.data, $.nodes.verify] } }
+edges:
+  - email -> kind
+  - kind.order -> each_file
+  - each_file -> text
+  - text -> read
+  - read -> link
+  - link -> verify
+  - verify -> safe
+  - safe.yes -> create
+  - safe.no -> desk
+  - desk.approved -> create

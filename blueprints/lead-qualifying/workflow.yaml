@@ -1,0 +1,50 @@
+workflow: lead-qualifying
+description: A web form is submitted. The lead is checked against the CRM, scored against your ideal customer, and filed as hot (sales is told), nurture, or dropped as noise.
+nodes:
+  form:
+    use: triggers/lead-form
+    label: Form submitted
+    config: { form: contact }
+  crm:
+    use: code/check-crm
+    label: Already in the CRM?
+    config: { connection: crm }
+    in: { email: $.trigger.email, emailDomain: $.trigger.emailDomain, freeMail: $.trigger.freeMail }
+  score:
+    use: agents/score-lead
+    label: Score the lead
+    config: { model: fake-reader, prompt: score-lead.main, tries: 3, hotFrom: 70, warmFrom: 40 }
+    in: { lead: $.trigger, crm: $.nodes.crm }
+  hot:
+    use: decisions/rules
+    label: Hot lead?
+    config: { rules: [data.fit == hot] }
+    in: { data: $.nodes.score }
+  file_hot:
+    use: actions/crm-upsert-lead
+    label: File as hot in the CRM
+    config: { connection: crm-api, status: hot }
+    in: { lead: $.trigger, scoring: $.nodes.score, crm: $.nodes.crm }
+  tell_sales:
+    use: actions/notify-sales
+    label: Tell sales
+    config: { connection: chat, channel: "#sales-leads" }
+    in: { lead: $.trigger, scoring: $.nodes.score, crm: $.nodes.crm }
+  worth:
+    use: decisions/rules
+    label: Worth keeping?
+    config: { rules: [data.score >= 20] }
+    in: { data: $.nodes.score }
+  file_nurture:
+    use: actions/crm-upsert-lead
+    label: File for nurturing
+    config: { connection: crm-api, status: nurture }
+    in: { lead: $.trigger, scoring: $.nodes.score, crm: $.nodes.crm }
+edges:
+  - form -> crm
+  - crm -> score
+  - score -> hot
+  - hot.yes -> file_hot
+  - file_hot -> tell_sales
+  - hot.no -> worth
+  - worth.yes -> file_nurture

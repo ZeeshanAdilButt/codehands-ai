@@ -1,0 +1,13 @@
+{
+  "messageId": "<m1003@fabrikam.example>",
+  "from": "Ana Roy <ana@fabrikam.example>",
+  "subject": "Purchase order PO-3300",
+  "body": "Please find our order attached, PO-3300.",
+  "attachments": [
+    {
+      "filename": "po-3300.txt",
+      "contentType": "text/plain",
+      "data": "PURCHASE ORDER PO-3300\nCustomer: Fabrikam Supply\nItem: PLATE-200 | Steel plate 200mm | qty 300 | price 45.00\n"
+    }
+  ]
+}

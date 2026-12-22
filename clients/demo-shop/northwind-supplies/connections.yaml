@@ -1,0 +1,10 @@
+note: Names and kinds only. Secrets are never written here; set them in the console, which keeps them outside git.
+connections:
+  - name: erp
+    kind: database
+    purpose: to look up customers
+    readOnly: true
+  - name: erp-api
+    kind: http
+    purpose: to create the order
+    readOnly: false

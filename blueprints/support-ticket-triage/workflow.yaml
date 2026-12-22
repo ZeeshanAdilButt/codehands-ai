@@ -1,0 +1,50 @@
+workflow: support-ticket-triage
+description: A support email arrives. It is sorted, matched to help articles, and a suggested reply is put on the ticket. Urgent or unsure tickets go to senior support first.
+nodes:
+  ticket:
+    use: triggers/email
+    label: Support email arrives
+    config: { mailbox: support }
+  triage:
+    use: agents/triage-ticket
+    label: Sort the ticket
+    config: { model: fake-fast, prompt: triage-ticket.main }
+    in: { subject: $.trigger.subject, body: $.trigger.body }
+  find:
+    use: code/find-answers
+    label: Find help articles
+    config: { connection: knowledge, max: 3 }
+    in: { category: $.nodes.triage.category, summary: $.nodes.triage.summary }
+  draft:
+    use: agents/draft-reply
+    label: Draft a reply
+    config: { model: fake-reader, prompt: draft-reply.main, tries: 3 }
+    in: { subject: $.trigger.subject, body: $.trigger.body, triage: $.nodes.triage, articles: $.nodes.find.articles }
+  safe:
+    use: decisions/rules
+    label: Safe to suggest as is?
+    config: { rules: [data.confidence >= 0.7, data.priority != urgent] }
+    in: { data: $.nodes.draft }
+  suggest:
+    use: actions/helpdesk-reply
+    label: Put the suggestion on the ticket
+    config: { connection: helpdesk, mode: suggest }
+    in: { ticketRef: $.trigger.messageId, draft: $.nodes.draft }
+  senior:
+    use: reviews/person
+    label: Senior support looks at it
+    config: { who: senior support, question: "This ticket is urgent or the draft is not well supported. Fix the reply or reject it." }
+    in: { data: $.nodes.draft }
+  escalate:
+    use: actions/helpdesk-reply
+    label: Assign to senior support with the draft
+    config: { connection: helpdesk, mode: escalate }
+    in: { ticketRef: $.trigger.messageId, draft: { first: [$.nodes.senior.data, $.nodes.draft] } }
+edges:
+  - ticket -> triage
+  - triage -> find
+  - find -> draft
+  - draft -> safe
+  - safe.yes -> suggest
+  - safe.no -> senior
+  - senior.approved -> escalate

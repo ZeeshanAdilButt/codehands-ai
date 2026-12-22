@@ -1,0 +1,19 @@
+name: code-change
+title: Code change with plan, tests and pull request
+summary: A change request becomes a pull request. A plan is written and a person approves it, a coding agent on your own machine writes the code in a private copy of the repository, the tests run (and the agent tries again with the failure when they fail), the diff is reviewed, a person approves it, and only then is a pull request opened.
+problem: Small changes wait weeks for a developer, and handing them to a coding agent without a plan, tests and a human gate produces changes nobody trusts.
+business_types: [software-team, agency, saas, startup, it-services]
+tags: [code, pull request, coding agent, claude code, codex, tests, review, code hands, developer]
+systems:
+  - { name: code-runner, kind: local runner (Code Hands), why: runs Claude Code or Codex in a private clone on a machine you control; never writes to your repository }
+  - { name: github, kind: http, why: to open the pull request, with an idempotency key so a retry never opens two }
+people_in_the_loop:
+  - Tech lead, who approves the plan before any code is written
+  - Tech lead, who approves the diff before a pull request is opened
+  - Tech lead, when the tests still fail after three tries (one more try, or stop)
+interview:
+  - Which repositories may the runner touch, and how are their tests run (the command)?
+  - Claude Code or Codex for which kinds of change? (chosen per task)
+  - Who approves plans and diffs, and what is too risky to run without a second person?
+  - How many tries may the agent have, and what may a single job cost?
+  - How should a pull request be named, and which branch is the base?

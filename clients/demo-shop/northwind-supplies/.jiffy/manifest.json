@@ -1,0 +1,11 @@
+{
+  "workflow.yaml": "4e128c57fa285dade77d7900baddab987d761c389f72138474a788c8ef2c7357",
+  "schemas/index.ts": "06bbbfe589a7d52750fa3a4e50074dce1e2fc4f74e26193b1834c8a76fecc315",
+  "tests/cases.yaml": "fddc54e983e0b63cdf6ea6f75eb138865b4830f90a202e4c9b3629a55476c1aa",
+  "connections.yaml": "6c81464d24acae8cfdcca35397853722df448de99dc82be8af81f10c7fd7b0b3",
+  "README.md": "a5db37c1fd10b8c3595001cda30ba6277bc9e7c26b6cc217053100425107b328",
+  "spec.json": "8bb20cca54c9c1c0a550e356a9eb884b0d3a925508c54ee4d232fb2ea3c3eef1",
+  "prompts/read-order.main.md": "467f13d0ae725b4fc136a2c938dfc09121c85329822291927381e44378cd9033",
+  "prompts/route.kind.md": "9102a5950cce70c7ac5ffe99d1023748264e47db9154d833387618e172d1df59",
+  "blueprint.json": "6b893f06cd3037d4ca639f09d655849933da8193f350b1aa8420f593af001afc"
+}

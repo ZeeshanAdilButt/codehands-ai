@@ -1,0 +1,13 @@
+{
+  "messageId": "<m1005@northwind.example>",
+  "from": "Pat Lee <pat@northwind.example>",
+  "subject": "PO-1050",
+  "body": "Attached order PO-1050.",
+  "attachments": [
+    {
+      "filename": "po-1050.txt",
+      "contentType": "text/plain",
+      "data": "PURCHASE ORDER PO-1050\nCustomer: Northwind Traders\nItem: PIPE-50 | Steel pipe 50mm | qty 20 pcs | price 12.50\n"
+    }
+  ]
+}

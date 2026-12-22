@@ -1,0 +1,9 @@
+{
+  "messageId": "<m3107@northwind.example>",
+  "from": "Pat Lee <pat@northwind.example>",
+  "subject": "Purchase order PO-3107",
+  "body": "Hi, please find our purchase order attached as a PDF. Thanks, Pat",
+  "attachments": [
+    { "filename": "po-3107.pdf", "contentType": "application/pdf", "file": "documents/po-3107.pdf" }
+  ]
+}

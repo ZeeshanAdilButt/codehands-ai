@@ -1,0 +1,40 @@
+cases:
+  - name: a matching invoice is posted without a person
+    input: { $file: fixtures/inv-clean.txt }
+    expect:
+      status: finished
+      path: [upload, text, read, match, fresh, ok, post]
+      outputs: { match.matched: true, match.expectedTotal: 130, post.status: created }
+  - name: a price above the order goes to accounts payable, who approve it
+    input: { $file: fixtures/inv-price-up.txt }
+    answers: [{ decision: approved, by: ap clerk, comment: supplier raised the price, agreed by phone }]
+    expect:
+      status: finished
+      path: [upload, text, read, match, fresh, ok, desk, post]
+      outputs: { match.matched: false, post.status: created }
+  - name: an invoice for a purchase order that does not exist waits for a person
+    input: { $file: fixtures/inv-unknown-po.txt }
+    expect:
+      status: waiting
+      path: [upload, text, read, match, fresh, ok, desk]
+  - name: accounts payable rejects an invoice with no purchase order
+    input: { $file: fixtures/inv-unknown-po.txt }
+    answers: [{ decision: rejected, by: ap clerk }]
+    expect:
+      status: finished
+      path: [upload, text, read, match, fresh, ok, desk]
+  - name: an invoice already posted is held as a possible duplicate
+    input: { $file: fixtures/inv-duplicate.txt }
+    expect:
+      status: waiting
+      path: [upload, text, read, match, fresh, dupe_desk]
+  - name: invoiced quantity above what was received is held
+    input: { $file: fixtures/inv-over-received.txt }
+    expect:
+      status: waiting
+      path: [upload, text, read, match, fresh, ok, desk]
+  - name: a decimal comma total is read again with feedback and then posted
+    input: { $file: fixtures/inv-decimal-comma.txt }
+    expect:
+      status: finished
+      outputs: { read.total: 110, match.matched: true }

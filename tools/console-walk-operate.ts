@@ -1,0 +1,118 @@
+/**
+ * The Operate screens in the console walk: runs, review, tests, deployments, schedules, alerts, cost, judges, proposals, models,
+ * memory and blueprints, at their busiest (tools/walk-operate.ts makes the data). `operateRoutes` lists the addresses to open and
+ * `walkOperate` clicks through filters, tabs, keyboard shortcuts and confirmations. Both use the helpers of console-walk.ts.
+ */
+import { mkdirSync } from 'node:fs'
+import { resolve } from 'node:path'
+import type { Browser, BrowserContext, Page } from 'playwright-core'
+
+export interface Combo { name: string; width: number; height: number; scheme: 'light' | 'dark' }
+export interface Helpers {
+  base: string
+  shots: string | null
+  api: (page: Page, path: string, workspace: string) => Promise<any>
+  watch: (page: Page, where: () => string) => void
+  inspect: (page: Page, where: string) => Promise<void>
+  signIn: (page: Page, email: string, password: string, workspace: string) => Promise<void>
+  newContext: (browser: Browser, o: Parameters<Browser['newContext']>[0]) => Promise<BrowserContext>
+  report: (where: string, kind: string, detail: string) => void
+}
+
+const W = 'demo-shop'
+
+/** Addresses of the Operate screens with filters, tabs and a run of every status. */
+export async function operateRoutes(page: Page, h: Helpers): Promise<string[]> {
+  const one = async (q: string) => (await h.api(page, `/v1/run-list?${q}&limit=1`, W)).items?.[0]?.id as string | undefined
+  const [failed, waiting, running, finished, cancelled] = await Promise.all(['failed', 'waiting', 'running', 'finished', 'cancelled'].map((x) => one(`status=${x}&workflow=order-intake&mode=live`)))
+  const replay = await one('mode=replay')
+  const withRuns = [failed, waiting, running, finished, cancelled, replay].filter(Boolean) as string[]
+  return [
+    '/runs?status=failed', '/runs?status=waiting', '/runs?q=zzz-nothing-matches', '/runs?range=24h&sort=cost', '/runs?replays=1&o=50', '/runs?customer=acme&trigger=email',
+    ...withRuns.map((r) => `/runs/${r}`), ...(failed ? [`/runs/${failed}?box=read`] : []), ...(finished ? [`/runs/${finished}?box=read&tab=rerun`] : []),
+    '/tests?workflow=order-intake', '/deployments/order-intake', '/memory', '/blueprints?q=invoice', '/blueprints?q=zzzz-nothing',
+  ]
+}
+
+/** Click through the Operate screens. Each step is checked like a screen; what must close with Esc is checked to close. */
+export async function walkOperate(browser: Browser, combo: Combo, creds: { owner: string; password: string }, h: Helpers) {
+  const ctx = await h.newContext(browser, { viewport: { width: combo.width, height: combo.height }, colorScheme: combo.scheme })
+  const page = await ctx.newPage()
+  let where = `operate @ ${combo.name}`
+  page.setDefaultTimeout(6000)
+  h.watch(page, () => where)
+  await h.signIn(page, creds.owner, creds.password, W)
+  const step = async (label: string, fn: () => Promise<void>) => {
+    where = `${label} @ ${combo.name}`
+    try { await fn(); await h.inspect(page, where) } catch (e) { h.report(where, 'step failed', (e as Error).message.split('\n')[0].slice(0, 160)) }
+    if (h.shots) { mkdirSync(h.shots, { recursive: true }); await page.screenshot({ path: resolve(h.shots, `${combo.name}-op-${label.replace(/[^a-z0-9]+/gi, '-')}.png`) }).catch(() => undefined) }
+  }
+  const go = async (r: string) => { await page.goto(`${h.base}/#${r}`); await page.waitForSelector('.main'); await page.waitForTimeout(400) }
+  const closed = async (what: string, sel = '.modal') => { if (await page.locator(sel).count()) h.report(where, 'does not close', `${what} is still open after Esc`) }
+  const first = async (q: string) => (await h.api(page, `/v1/run-list?${q}&limit=1`, W)).items?.[0]?.id as string
+  const esc = async (what: string) => { await page.keyboard.press('Escape'); await page.waitForTimeout(200); await closed(what) }
+  const confirmOpens = async (button: string, what: string) => { await page.locator(button).first().click(); await page.waitForSelector('.modal'); await esc(what) }
+
+  await step('runs: a status tab', async () => { await go('/runs'); await page.click('.segmented button:has-text("Failed")'); await page.waitForSelector('.dt tbody tr, .op-rowcard', { timeout: 5000 }).catch(() => { throw new Error('no failed runs listed') }) })
+  await step('runs: search', async () => { await page.fill('input[role=searchbox]', 'timeout'); await page.waitForTimeout(900) })
+  await step('runs: clear the filters', async () => { await page.click('button:has-text("Clear filters")') })
+  await step('runs: a saved view', async () => { await page.click('.op-view button:has-text("Needs attention")'); await page.waitForTimeout(500) })
+  await step('runs: next page', async () => { await go('/runs'); await page.click('button:has-text("Next")'); await page.waitForTimeout(500) })
+  await step('runs: open a run from the list', async () => { await go('/runs'); await page.locator('.dt tbody tr a').first().click(); await page.waitForSelector('.op-stats') })
+
+  const failed = await first('status=failed&workflow=order-intake&mode=live')
+  const finished = await first('status=finished&workflow=order-intake&mode=live')
+  await step('run: tabs', async () => {
+    await go(`/runs/${finished}`)
+    for (const t of ['Flow', 'Input and result', 'Events', 'Replays', 'Timeline']) { await page.click(`[role=tab]:has-text("${t}")`); await page.waitForTimeout(400); await h.inspect(page, `${where} ${t}`) }
+  })
+  await step('run: a box and its tabs', async () => {
+    await page.locator('.op-step-head button').nth(3).click()
+    for (const t of ['Input', 'Output', 'Prompt', 'Calls', 'What changed']) { const tab = page.locator(`.op-step-body [role=tab]:has-text("${t}")`); if (await tab.count()) { await tab.first().click(); await page.waitForTimeout(200) } }
+  })
+  await step('run: rerun estimate and confirmation', async () => {
+    await page.locator('.op-step-body [role=tab]:has-text("Rerun")').click()
+    await page.selectOption('.op-step-body select >> nth=0', { index: 1 })
+    await page.waitForSelector('.op-estimate:has-text("Estimated cost")')
+    await page.click('.op-step-body button.pri')
+    await page.waitForSelector('.modal:has-text("Rerun")')
+  })
+  await step('run: the rerun confirmation closes with Esc', async () => { await esc('the confirmation') })
+  await step('run: a failed run', async () => { await go(`/runs/${failed}`); await page.waitForSelector('.notice.bad'); await page.click('button:has-text("Show that box")'); await page.waitForTimeout(300) })
+  await step('run: save as a test case dialog', async () => { await go(`/runs/${finished}`); await page.click('button:has-text("Save as a test case")'); await page.waitForSelector('.modal'); await esc('the dialog') })
+
+  await step('review: move with J and K', async () => { await go('/review'); await page.waitForSelector('.rv-detail'); await page.keyboard.press('j'); await page.waitForTimeout(200); await page.keyboard.press('k') })
+  await step('review: change then cancel', async () => { await page.keyboard.press('e'); await page.waitForSelector('.rv-fields input, .rv-fields textarea'); await page.keyboard.press('Escape') })
+  await step('review: reject asks for a reason', async () => {
+    await page.keyboard.press('r')
+    await page.waitForSelector('.rv-reject')
+    if (!(await page.locator('.rv-actions button.op-danger').isDisabled())) throw new Error('reject can be sent with no reason')
+    await page.fill('.rv-reject textarea', 'Duplicate order')
+    await page.locator('.rv-reject textarea').blur()
+    await page.keyboard.press('Escape')
+  })
+  await step('review: approve one item', async () => {
+    await page.waitForTimeout(600)
+    const n = await page.locator('.rv-item').count()
+    await page.click('.rv-actions button.pri')
+    await page.waitForTimeout(1500)
+    if ((await page.locator('.rv-item').count()) >= n) throw new Error('the item is still in the queue after approving')
+  })
+  await step('review: answered', async () => { await page.click('[role=tab]:has-text("Answered")'); await page.waitForSelector('.op-rowcard') })
+
+  await step('tests: why a case failed', async () => { await go('/tests?workflow=order-intake'); await page.locator('button:has-text("Why it failed")').first().click(); await page.waitForTimeout(500) })
+  await step('tests: run now confirmation', async () => { await confirmOpens('button:has-text("Run now"), button:has-text("Run again")', 'the confirmation') })
+  await step('deployments: what changed, make live', async () => { await go('/deployments/order-intake'); await page.locator('button:has-text("What changed")').first().click(); await page.waitForSelector('#cmp'); await confirmOpens('button:has-text("Make live")', 'the confirmation') })
+  await step('deployments: roll back confirmation', async () => { await confirmOpens('button:has-text("Roll back")', 'the confirmation') })
+  await step('schedules: remove confirmation', async () => { await go('/schedules'); await confirmOpens('button:has-text("Remove")', 'the confirmation') })
+  await step('alerts: rule limits', async () => { await go('/alerts'); await page.locator('button:has-text("Change limits")').first().click(); await page.waitForTimeout(300) })
+  await step('cost: filter by workflow', async () => { await go('/cost'); await page.selectOption('select >> nth=1', { index: 1 }); await page.waitForTimeout(500) })
+  await step('judges: where it disagrees', async () => { await go('/judges'); await page.locator('button:has-text("Show where it disagrees")').first().click(); await page.waitForSelector('.jg-table') })
+  await step('proposals: compare and request', async () => { await go('/proposals'); await page.locator('button:has-text("Compare the wording")').first().click(); await page.waitForTimeout(300); await page.locator('button:has-text("Request a proposal")').first().click(); await page.waitForSelector('#request') })
+  await step('proposals: approve confirmation', async () => { await confirmOpens('.op-rowcard button:has-text("Approve")', 'the confirmation') })
+  await step('models', async () => { await go('/models') })
+  await step('memory: approve confirmation', async () => { await go('/memory'); await confirmOpens('button:has-text("Approve")', 'the confirmation') })
+  await step('memory: forget confirmation', async () => { await page.click('.segmented button:has-text("In use")'); await page.waitForTimeout(500); await confirmOpens('button:has-text("Forget it")', 'the confirmation') })
+  await step('blueprints: details', async () => { await go('/blueprints'); await page.locator('button:has-text("See how it works")').first().click(); await page.waitForTimeout(400) })
+  await ctx.close()
+}

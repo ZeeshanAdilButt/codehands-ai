@@ -1,0 +1,44 @@
+cases:
+  - name: a billing question gets a suggested reply from the right article
+    input: { messageId: "<t1@shop.example>", from: "Sam <sam@customer.example>", subject: "I was charged twice for my order", body: "Hi, I see two charges on my card for one order. Can you check?" }
+    expect:
+      status: finished
+      path: [ticket, triage, find, draft, safe, suggest]
+      outputs: { triage.category: billing, draft.usedArticles: [KB-101], suggest.mode: suggest }
+  - name: a password question gets a suggested reply
+    input: { messageId: "<t2@shop.example>", from: "Ana <ana@customer.example>", subject: "I forgot my password", body: "I cannot log in. How do I reset my password?" }
+    expect:
+      status: finished
+      path: [ticket, triage, find, draft, safe, suggest]
+      outputs: { triage.category: account, draft.usedArticles: [KB-201] }
+  - name: an outage goes to senior support and waits
+    input: { messageId: "<t3@shop.example>", from: "Lee <lee@customer.example>", subject: "Our site is down and we are losing orders", body: "Urgent: the export of orders fails with a timeout and checkout is broken." }
+    expect:
+      status: waiting
+      path: [ticket, triage, find, draft, safe, senior]
+      outputs: { triage.priority: urgent }
+  - name: senior support fixes the reply and the ticket is escalated with it
+    input: { messageId: "<t4@shop.example>", from: "Lee <lee@customer.example>", subject: "Our production site is down", body: "Urgent: the export fails with a timeout and we are losing orders." }
+    answers: [{ decision: approved, by: senior agent, changes: { reply: "We are on it right now. Calling you in 10 minutes." } }]
+    expect:
+      status: finished
+      path: [ticket, triage, find, draft, safe, senior, escalate]
+      outputs: { escalate.mode: escalate }
+  - name: a question with no help article gets a low confidence draft and a senior look
+    input: { messageId: "<t5@shop.example>", from: "Kim <kim@customer.example>", subject: "Do you sponsor hackathons", body: "We run a student hackathon next month and would love your support." }
+    expect:
+      status: waiting
+      path: [ticket, triage, find, draft, safe, senior]
+      outputs: { find.articles: [], draft.confidence: 0.3 }
+  - name: senior support rejects a draft with no source
+    input: { messageId: "<t6@shop.example>", from: "Kim <kim@customer.example>", subject: "Sponsorship request for a hackathon", body: "We run a student hackathon and would love your support." }
+    answers: [{ decision: rejected, by: senior agent }]
+    expect:
+      status: finished
+      path: [ticket, triage, find, draft, safe, senior]
+  - name: an invented article is rejected and the draft is rewritten from the real ones
+    input: { messageId: "<t7@shop.example>", from: "Joe <joe@customer.example>", subject: "Warranty on my hardware", body: "How long is the warranty on the hardware I bought?" }
+    expect:
+      status: finished
+      path: [ticket, triage, find, draft, safe, suggest]
+      outputs: { draft.usedArticles: [KB-501] }

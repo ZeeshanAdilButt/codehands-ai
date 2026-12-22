@@ -1,0 +1,9 @@
+SERVICES AGREEMENT
+Parties: Contoso Hardware and Pixel Works
+Term in months: 6 months
+Auto renewal: no
+Fee: 9,500
+Governing law: Delaware
+
+Signed by both parties.
+Dated: 2026-05-15

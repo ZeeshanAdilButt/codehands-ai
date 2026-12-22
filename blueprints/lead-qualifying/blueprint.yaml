@@ -1,0 +1,18 @@
+name: lead-qualifying
+title: Lead qualifying from a web form
+summary: Every contact or demo form submission is checked against your CRM, scored against your ideal customer, and filed. Hot leads reach the sales channel within seconds, others go to nurturing, and spam is dropped.
+problem: Leads sit in an inbox until someone has time, hot ones go cold, and sales wastes hours on spam and people who were never a fit.
+business_types: [software, saas, agency, services, b2b, consulting, manufacturing]
+tags: [leads, sales, crm, web form, qualification, scoring, spam]
+systems:
+  - { name: crm, kind: database (read only), why: to see whether the person or their company is already known, and who owns the account }
+  - { name: crm-api, kind: http, why: to create or update the lead (an upsert by email, never a duplicate) }
+  - { name: chat, kind: http, why: to tell the sales channel about a hot lead }
+people_in_the_loop:
+  - Sales, who are told about hot leads and make the first contact (the workflow never writes to the lead)
+interview:
+  - Who is your ideal customer, in plain words (size, industry, budget, need)?
+  - What does the form ask, and which fields do people actually fill in?
+  - How fast must a hot lead reach sales, and in which channel?
+  - What should happen when the person is already a customer or has an account owner?
+  - What should nurturing mean for you (newsletter, sequence, nothing yet)?

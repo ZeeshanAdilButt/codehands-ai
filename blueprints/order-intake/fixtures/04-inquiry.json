@@ -1,0 +1,7 @@
+{
+  "messageId": "<m1004@northwind.example>",
+  "from": "Pat Lee <pat@northwind.example>",
+  "subject": "Do you stock M10 bolts?",
+  "body": "Hello, do you stock M10 bolts, and can you send the price list?",
+  "attachments": []
+}

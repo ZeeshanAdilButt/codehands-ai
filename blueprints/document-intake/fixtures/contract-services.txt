@@ -1,0 +1,7 @@
+SERVICES AGREEMENT
+Parties: Northwind Traders and Brightwave Studio
+Effective date: 2026-03-01
+Term in months: 12 months
+Auto renewal: yes
+Fee: 24,000
+Governing law: England and Wales
