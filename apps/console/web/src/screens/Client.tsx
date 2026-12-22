@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { POST, getTenant, go, useGet } from '../api'
+import { ApiError, POST, getTenant, go, useGet } from '../api'
 import { AskWith } from '../AskWith'
 import { Canvas } from '../Canvas'
 import { UndoStack } from '../history'
@@ -8,6 +8,7 @@ import { BoxDrawer } from './Workflows'
 import { RunTest } from '../RunTest'
 import { CommitDialog, type ProjectsInfo } from './Projects'
 import { AddBoxDialog, CanvasEditor, useEditor } from './CanvasEditor'
+import { PromptConflicts, type PromptChoices, type PromptConflict } from '../PromptConflicts'
 
 const tenantOf = () => getTenant()
 const chk = (s: string): 'success' | 'danger' | undefined => (s === 'pass' ? 'success' : s === 'fail' ? 'danger' : undefined)
@@ -27,6 +28,9 @@ export function Client({ name }: { name: string }) {
   const proj = useGet<ProjectsInfo>('/api/projects')
   const [committing, setCommitting] = useState(false)
   const [addingCase, setAddingCase] = useState(false)
+  // prompts that changed on screen and in the file, and what was already answered for earlier ones
+  const [conflicts, setConflicts] = useState<PromptConflict[]>([])
+  const [answers, setAnswers] = useState<PromptChoices>({})
 
   useEffect(() => {
     // keep the last build on screen after a reload
@@ -65,14 +69,20 @@ export function Client({ name }: { name: string }) {
       setBusy(null)
     }
   }
-  const deploy = async () => {
+  const deploy = async (promptChoices: PromptChoices = {}) => {
     setBusy('deploy')
     try {
-      const r = await POST(`/api/clients/${name}/deploy`)
-      toast(`Deployed as draft${r.promptsSeeded.length ? `, ${r.promptsSeeded.length} prompt(s) added` : ''}.`)
+      const r = await POST(`/api/clients/${name}/deploy`, { promptChoices })
+      setConflicts([])
+      setAnswers({})
+      toast(`Deployed as draft${r.promptsSeeded.length ? `, ${r.promptsSeeded.length} prompt(s) added from files` : ''}${r.promptsKept.length ? `. Kept the screen text of ${r.promptsKept.join(', ')}` : ''}.`)
       c.reload()
     } catch (e) {
-      toast((e as Error).message, true)
+      const found: PromptConflict[] | undefined = e instanceof ApiError ? e.body?.promptConflicts : undefined
+      if (found) {
+        setAnswers(promptChoices)
+        setConflicts(found)
+      } else toast((e as Error).message, true)
     } finally {
       setBusy(null)
     }
@@ -104,7 +114,7 @@ export function Client({ name }: { name: string }) {
       <PageHeader title={d.name} breadcrumbs={[{ label: 'Workflows', href: '#/workflows' }, { label: d.name }]} description={d.description || 'A client folder written by Ask AI.'}
         actions={<>
           {d.workflow && <LinkButton href={`#/workflow/${d.workflow}`} icon="workflow">Open workflow</LinkButton>}
-          <Button variant="primary" icon="rocket" loading={busy === 'deploy'} disabled={!!busy || !check.ok || check.needsCode.length > 0} onClick={deploy} title={check.needsCode.length ? 'Build the boxes that need code first' : !check.ok ? 'Fix the compiler problems first' : undefined}>{busy === 'deploy' ? 'Deploying' : 'Deploy as draft'}</Button>
+          <Button variant="primary" icon="rocket" loading={busy === 'deploy'} disabled={!!busy || !check.ok || check.needsCode.length > 0} onClick={() => void deploy()} title={check.needsCode.length ? 'Build the boxes that need code first' : !check.ok ? 'Fix the compiler problems first' : undefined}>{busy === 'deploy' ? 'Deploying' : 'Deploy as draft'}</Button>
         </>} />
 
       <Card title="Compiler check" actions={<Chip status={check.ok ? 'success' : 'danger'}>{check.ok ? 'Compiles' : `${check.errors.length} problem${check.errors.length > 1 ? 's' : ''}`}</Chip>}>
@@ -160,6 +170,7 @@ export function Client({ name }: { name: string }) {
           {d.cases.length === 0 ? <p className="muted">None yet. Use Run a test above to add the blueprint's samples, or add one here.</p> : d.cases.map((t: any, i: number) => <div key={i}><b>{t.name}</b><div className="small muted">{typeof t.expect === 'string' ? t.expect : JSON.stringify(t.expect)}</div></div>)}
         </Card>
       </div>
+      {conflicts.length > 0 && <PromptConflicts conflicts={conflicts} busy={busy === 'deploy'} onClose={() => { setConflicts([]); setAnswers({}) }} onChoose={(picked) => void deploy({ ...answers, ...picked })} />}
       {addingCase && <AddCaseDialog name={name} onClose={() => setAddingCase(false)} onSaved={() => { setAddingCase(false); c.reload() }} />}
       {file && <FileView name={name} path={file} onClose={() => setFile(null)} />}
     </>
