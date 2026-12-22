@@ -145,6 +145,7 @@ export const ROUTES: Record<string, Gate> = {
   'POST /v1/judges/:id/versions': P('quality.write'),
   'POST /v1/judges/:id/grade': P('quality.write'),
   'POST /v1/judges/:id/calibrate': P('quality.write'),
+  'GET /v1/runs/:id/human-label': P('review.read'),
   'PUT /v1/runs/:id/human-label': P('review.answer'),
   'POST /v1/workflows/:name/prompt-proposals': P('prompts.write'),
   'GET /v1/prompt-proposals': P('prompts.read'),

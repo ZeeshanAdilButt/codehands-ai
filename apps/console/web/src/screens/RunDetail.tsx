@@ -443,6 +443,7 @@ function NameCaseDialog({ id, suggested, onClose }: { id: string; suggested: str
 
 /** Lets a person mark a finished run as good (pass) or bad (fail). Saved through the existing human-label API. */
 function RunVerdict({ id }: { id: string }) {
+  const earlier = useGet<{ label: 'pass' | 'fail' | null; note: string | null }>(`/v1/runs/${id}/human-label`)
   const [saved, setSaved] = useState<'pass' | 'fail'>()
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState<string>()
@@ -465,7 +466,7 @@ function RunVerdict({ id }: { id: string }) {
         <button className="sm" disabled={!!busy} onClick={() => save('pass')}>{busy === 'pass' ? <Spinner /> : 'Pass'}</button>
         <button className="sm op-danger" disabled={!!busy} onClick={() => save('fail')}>{busy === 'fail' ? <Spinner /> : 'Fail'}</button>
         <input type="text" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Optional note" aria-label="Note" style={{ minWidth: 220 }} />
-        {saved && <Tag tone={saved === 'pass' ? 'g' : 'w'}>Saved: {saved}</Tag>}
+        {(saved ?? earlier.data?.label) && <Tag tone={(saved ?? earlier.data?.label) === 'pass' ? 'g' : 'w'}>Saved: {saved ?? earlier.data?.label}</Tag>}
       </div>
       <span className="small muted">Your answer is kept and used when judges are checked against human opinion.</span>
     </section>

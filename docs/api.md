@@ -351,6 +351,7 @@ Two rules sit on top: only an owner may put a bundle on the `live` label (builde
 | `GET /v1/judges`, `GET /v1/judges/warnings`, `GET /v1/judges/:id`, `GET /v1/judges/:id/calibrations` | `quality.read` | owner, builder, client admin |
 | `POST /v1/judges`, `POST /v1/judges/:id/versions`, `POST /v1/judges/:id/grade`, `POST /v1/judges/:id/calibrate` | `quality.write` | owner, builder, client admin |
 | `PUT /v1/runs/:id/human-label` | `review.answer` | all roles |
+| `GET /v1/runs/:id/human-label` | `review.read` | owner, builder, client admin, client staff |
 | `POST /v1/workflows/:name/prompt-proposals`, `POST /v1/prompt-proposals/:id/approve`, `POST /v1/prompt-proposals/:id/reject` | `prompts.write` | owner, builder, client admin (when the workspace allows prompts) |
 | `GET /v1/prompt-proposals`, `GET /v1/prompt-proposals/:id` | `prompts.read` | owner, builder, client admin (when the workspace allows prompts) |
 | `GET /v1/workflows/:name/failure-clusters` | `quality.read` | owner, builder, client admin |
@@ -380,6 +381,7 @@ What these routes do is explained in [quality.md](quality.md). Who may call them
 | `POST /v1/judges/:id/calibrate` | admin | `version?, limit?` | `{samples, agreement, kappa, confusion, warning, disagreements}` |
 | `GET /v1/judges/:id/calibrations` | any | | history, newest first |
 | `PUT /v1/runs/:id/human-label` | any | `label: pass or fail, nodeId?, note?` | `{ok}` |
+| `GET /v1/runs/:id/human-label` | any | | `{label, note, savedAt}`; all three are `null` when nobody has rated the run; 404 for an unknown run |
 
 ### Prompt proposals
 
