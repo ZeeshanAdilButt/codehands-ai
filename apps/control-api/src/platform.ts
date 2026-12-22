@@ -1,7 +1,11 @@
 import { BadRequestError, ComponentRegistry, parseWorkflowYaml, type ComponentDef } from '@ap/core'
-import { applyConnectorMigrations, connectMcp, connectMcpSources, connectorDrivers, createGmailMcpTools, createJiffyMcpServer, inMemoryMcpTransport, ReviewDispatcher, type FetchFn, type McpVaultSourceConfig, type ReviewChannel } from '@ap/connectors'
+import {
+  applyConnectorMigrations, connectMcp, connectMcpSources, connectorDrivers, createGmailHttp, createGmailMcpTools,
+  createJiffyMcpServer, DbCursorStore, GmailClient, GmailMailbox, inMemoryMcpTransport, ReviewDispatcher,
+  type FetchFn, type McpVaultSourceConfig, type ReviewChannel,
+} from '@ap/connectors'
 import { ReaderChain, DocumentStore, applyDocumentMigrations, createDocumentTools, type DocumentReader } from '@ap/documents'
-import type { Clock, Database, DatabaseRoot, Documents, Http, Mailer, ModelProvider, Tool, Vault } from '@ap/ports'
+import type { Clock, Database, DatabaseRoot, Documents, Http, Mailbox, Mailer, ModelProvider, Tool, Vault } from '@ap/ports'
 import {
   AnthropicProvider, EnvVault, mailerFromEnv, FakeProvider, FetchHttp, LocalFolderDocuments, MemoryDocuments, ModelGateway, PgQueue,
   createPgDatabase, createPgliteDatabase, migrate, type FakeHandler,
@@ -69,6 +73,8 @@ export interface PlatformOptions {
   mcpSources?: McpVaultSourceConfig[]
   /** Custom per-tenant MCP connector (defaults to `connectMcp` over stdio/http). */
   mcpConnector?: McpConnector
+  /** Custom mailbox factory for background email polling (defaults to Gmail OAuth Vault credentials). */
+  mailboxFactory?: (tenantId: string, source: { name: string; settings: Record<string, any> }) => Promise<Mailbox | undefined>
   /** Retries of a model on a busy-provider error, with exponential backoff, before its fallback. Off unless set. */
   modelRetries?: { retries: number; backoffMs: number }
 }
@@ -244,9 +250,31 @@ export async function createPlatform(o: PlatformOptions = {}) {
   const alertMailer: AlertMailer | undefined = o.alertMailer ?? (mailer.configured ? { send: async (m) => { for (const to of m.to) await mailer.send({ to, subject: m.subject, text: m.body }) } } : undefined)
   const quality = createQuality({ root, model, replayer: engine, prompts, deployments, starter: ingress, http: o.alertHttp ?? new FetchHttp(), mailer: alertMailer, clock: o.qualityClock })
   const worker = new Worker(queue, engine, { retryInMs: o.worker?.retryInMs ?? 200 })
+  const defaultMailboxFactory = async (tenantId: string, src: { name: string; settings: Record<string, any> }): Promise<Mailbox | undefined> => {
+    const secretRef = `mcp:${tenantId}:email`
+    const secret = await vault.get(secretRef)
+    if (!secret) return undefined
+    const http = createGmailHttp({
+      secret,
+      vault,
+      secretRef,
+      clientId: env.AP_GOOGLE_CLIENT_ID,
+      clientSecret: env.AP_GOOGLE_CLIENT_SECRET,
+      deps: o.connectorFetch ? { fetch: o.connectorFetch } : undefined,
+    })
+    return new GmailMailbox(new GmailClient(http), {
+      cursor: new DbCursorStore(root.forTenant(tenantId), tenantId),
+      cursorKey: `gmail:${src.name}`,
+      ...(src.settings?.labelId ? { labelId: String(src.settings.labelId) } : {}),
+    })
+  }
+  const mailboxFactory = o.mailboxFactory ?? defaultMailboxFactory
+  const pollMailboxes = () => ingress.pollEnabledEmails(mailboxFactory, (tid, sname, err) => console.error(`mailbox poll failed (${tid}/${sname}):`, err))
+  const startMailboxPolling = (intervalMs = 60_000) => ingress.loop(mailboxFactory, intervalMs, (tid, sname, err) => console.error(`mailbox poll failed (${tid}/${sname}):`, err))
 
   return {
     root, registry, engine, engineDeps, queue, worker, documents, vault, fake, chatProviders, accounts, oauth, mailer, consoleUrl, publicUrl, quality, documentStore, tools: toolMap,
+    pollMailboxes, startMailboxPolling,
     /**
      * Parses a workflow file, stores it as a bundle (checked against the library) and points a label at it.
      * The one call every seed, CLI and test uses to put a workflow in place.

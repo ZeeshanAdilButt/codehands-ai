@@ -19,10 +19,38 @@ function SecretInput({ label, help, value, onChange }: { label: string; help?: s
   )
 }
 
+interface McpSource {
+  id: string
+  name: string
+  kind: string | null
+  transportType: 'stdio' | 'http'
+  url: string | null
+  allowTools: string[]
+  secretRef: string | null
+  enabled: boolean
+}
+
 export function Connectors({ canEdit }: { canEdit: boolean }) {
   const conns = useGet<any[]>('/v1/connections')
+  const mcp = useGet<McpSource[]>('/v1/mcp-sources')
+  const sources = useGet<{ name: string; kind: string; workflow: string; enabled: boolean }[]>('/v1/sources')
+  const workflows = useGet<{ name: string }[]>('/v1/workflows')
   const lib = useGet<{ connectors: Kind[]; documents: any[] }>('/v1/connector-library')
   const vault = useGet<any>(canEdit ? '/api/vault' : null)
+  const [mcpName, setMcpName] = useState('')
+  const [mcpUrl, setMcpUrl] = useState('')
+  const [mcpAllow, setMcpAllow] = useState('')
+  const [mcpToken, setMcpToken] = useState('')
+  const [mcpBusy, setMcpBusy] = useState(false)
+  const [mcpErr, setMcpErr] = useState<string>()
+  const [srcName, setSrcName] = useState('')
+  const [srcKind, setSrcKind] = useState<'email' | 'slack'>('email')
+  const [srcWorkflow, setSrcWorkflow] = useState('')
+  const [srcSecret, setSrcSecret] = useState('')
+  const [srcBusy, setSrcBusy] = useState(false)
+  const [srcErr, setSrcErr] = useState<string>()
+  const [polling, setPolling] = useState(false)
+  const oauthError = new URLSearchParams(window.location.search).get('oauth_error') || undefined
   const [kind, setKind] = useState('')
   const [name, setName] = useState('')
   const [touched, setTouched] = useState(false)
@@ -102,10 +130,187 @@ export function Connectors({ canEdit }: { canEdit: boolean }) {
     }
   }
 
+  const saveMcp = async () => {
+    setMcpErr(undefined)
+    const n = mcpName.trim().toLowerCase()
+    const u = mcpUrl.trim()
+    if (!SAFE_NAME.test(n)) return setMcpErr('MCP source name must use lowercase letters, digits and dashes, starting with a letter.')
+    if (!u) return setMcpErr('Enter the remote HTTP MCP URL.')
+    setMcpBusy(true)
+    try {
+      const allowTools = mcpAllow.split(',').map((s) => s.trim()).filter(Boolean)
+      await PUT(`/v1/mcp-sources/${n}`, {
+        transportType: 'http',
+        url: u,
+        allowTools,
+        ...(mcpToken.trim() ? { token: mcpToken.trim() } : {}),
+        enabled: true,
+      })
+      toast(`MCP source ${n} saved.`)
+      setMcpName('')
+      setMcpUrl('')
+      setMcpAllow('')
+      setMcpToken('')
+      mcp.reload()
+    } catch (e) {
+      setMcpErr((e as Error).message)
+    } finally {
+      setMcpBusy(false)
+    }
+  }
+  const removeMcp = async (m: McpSource) => {
+    if (!(await confirmDialog({ title: `Remove MCP source ${m.name}?`, body: <p>Workflows using <code>mcp.{m.name}.*</code> will no longer be able to call it.</p>, confirmLabel: 'Remove', tone: 'danger' }))) return
+    try {
+      await DEL(`/v1/mcp-sources/${m.name}`)
+      toast(`MCP source ${m.name} removed.`)
+      mcp.reload()
+    } catch (e) {
+      toast((e as Error).message, true)
+    }
+  }
+  const emailMcp = (mcp.data ?? []).find((x) => x.name === 'email' && x.enabled)
+  const saveSource = async () => {
+    setSrcErr(undefined)
+    const n = srcName.trim().toLowerCase()
+    const wf = srcWorkflow.trim()
+    if (!SAFE_NAME.test(n)) return setSrcErr('Trigger name must use lowercase letters, digits and dashes, starting with a letter.')
+    if (!wf) return setSrcErr('Pick a workflow to trigger.')
+    setSrcBusy(true)
+    try {
+      await PUT(`/v1/sources/${n}`, {
+        kind: srcKind,
+        workflow: wf,
+        settings: {},
+        ...(srcKind === 'slack' && srcSecret.trim() ? { signingSecret: srcSecret.trim() } : {}),
+      })
+      toast(`Inbound trigger ${n} saved for ${wf}.`)
+      setSrcName('')
+      setSrcSecret('')
+      sources.reload()
+    } catch (e) {
+      setSrcErr((e as Error).message)
+    } finally {
+      setSrcBusy(false)
+    }
+  }
+  const pollNow = async () => {
+    setPolling(true)
+    try {
+      const r = await POST<{ polled: number; started: number; failed: number }>('/v1/ingress/poll', {})
+      toast(`Polled ${r.polled} mailbox(es): ${r.started} run(s) started${r.failed ? `, ${r.failed} failed` : ''}.`)
+    } catch (e) {
+      toast((e as Error).message, true)
+    } finally {
+      setPolling(false)
+    }
+  }
+
   return (
     <>
       <PageHeader title="Connections" description="The outside systems this workspace can talk to. A secret you type here is stored encrypted on this machine, outside git, and is never shown again." />
+      {oauthError && <Notice tone="bad">{oauthError}</Notice>}
       {vault.data && !vault.data.ok && <Notice tone="bad">The secret store could not be opened: {vault.data.error}</Notice>}
+      <Card
+        title="MCP Sources (Gmail & Remote HTTP MCP)"
+        description={<>Connect Gmail via OAuth or add remote HTTP MCP servers (such as Slack HTTP MCP). Workflows call them as <code>mcp.&lt;name&gt;.&lt;tool&gt;</code> via <code>code/call-tool</code>.</>}
+      >
+        <div className="col" style={{ gap: 'var(--s3)' }}>
+          <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 'var(--s2)' }}>
+            <div className="row" style={{ alignItems: 'center', gap: 'var(--s2)' }}>
+              <b>Gmail (OAuth)</b>
+              <StatusText tone={emailMcp ? 'g' : 'w'}>{emailMcp ? 'Connected (mcp.email.*)' : 'Not connected'}</StatusText>
+            </div>
+            {canEdit && (
+              <Button variant="primary" onClick={() => window.location.assign('/v1/oauth/google/email/start?redirect=/connections')}>
+                {emailMcp ? 'Reconnect Gmail (OAuth)' : 'Connect Gmail (OAuth)'}
+              </Button>
+            )}
+          </div>
+          {mcp.data && mcp.data.length > 0 && (
+            <div className="list">
+              {mcp.data.map((m) => (
+                <div key={m.id} className="list-item" style={{ justifyContent: 'space-between', alignItems: 'center', gap: 'var(--s2)' }}>
+                  <div className="col" style={{ gap: 2 }}>
+                    <div className="row" style={{ gap: 'var(--s2)', alignItems: 'center' }}>
+                      <b>{m.name}</b>
+                      <Chip>{m.kind ?? m.transportType}</Chip>
+                      {m.allowTools.length > 0 && <span className="small muted">tools: {m.allowTools.join(', ')}</span>}
+                    </div>
+                    {m.url && <span className="small muted">{m.url}</span>}
+                  </div>
+                  {canEdit && <Button size="sm" variant="danger" onClick={() => void removeMcp(m)}>Remove</Button>}
+                </div>
+              ))}
+            </div>
+          )}
+          {canEdit && (
+            <form className="col" onSubmit={(e) => { e.preventDefault(); void saveMcp() }} autoComplete="off" noValidate>
+              <h3>Add or update HTTP MCP source (e.g. Slack)</h3>
+              <div className="form-grid">
+                <Field label="Source name" help="Tools become mcp.<name>.<tool>"><Input type="text" value={mcpName} onChange={(e) => setMcpName(e.target.value.toLowerCase())} placeholder="slack" /></Field>
+                <Field label="HTTP MCP URL"><Input type="url" value={mcpUrl} onChange={(e) => setMcpUrl(e.target.value)} placeholder="https://mcp.slack.com/mcp" /></Field>
+                <Field label="Allowed tools (comma-separated)" help="Leave blank to expose all tools from the server."><Input type="text" value={mcpAllow} onChange={(e) => setMcpAllow(e.target.value)} placeholder="slack_list_channels, slack_get_channel_history" /></Field>
+                <SecretInput label="Bearer token (optional)" help="Stored encrypted in Vault under mcp:<workspace>:<name>." value={mcpToken} onChange={setMcpToken} />
+              </div>
+              <ErrorBox error={mcpErr} />
+              <div className="row"><Button type="submit" variant="primary" loading={mcpBusy} disabled={!mcpName.trim() || !mcpUrl.trim()}>Save MCP source</Button></div>
+            </form>
+          )}
+        </div>
+      </Card>
+      <Card
+        title="Inbound Triggers (Email & Slack)"
+        description="Start workflows automatically when new Gmail messages arrive (background polling) or when Slack Events API sends a signed webhook."
+      >
+        <div className="col" style={{ gap: 'var(--s3)' }}>
+          {sources.data && sources.data.length > 0 && (
+            <div className="list">
+              {sources.data.map((src) => (
+                <div key={src.name} className="list-item" style={{ justifyContent: 'space-between', alignItems: 'center', gap: 'var(--s2)' }}>
+                  <div className="col" style={{ gap: 2 }}>
+                    <div className="row" style={{ gap: 'var(--s2)', alignItems: 'center' }}>
+                      <b>{src.name}</b>
+                      <Chip>{src.kind}</Chip>
+                      <span className="small muted">→ workflow: <code>{src.workflow}</code></span>
+                    </div>
+                    {src.kind === 'slack' && (
+                      <span className="small muted">Webhook path: <code>/v1/ingress/slack/&lt;workspace&gt;/{src.name}</code></span>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+          {canEdit && (
+            <form className="col" onSubmit={(e) => { e.preventDefault(); void saveSource() }} autoComplete="off" noValidate>
+              <h3>Add or update inbound trigger</h3>
+              <div className="form-grid">
+                <Field label="Trigger name"><Input type="text" value={srcName} onChange={(e) => setSrcName(e.target.value.toLowerCase())} placeholder={srcKind === 'email' ? 'inbox' : 'slack-events'} /></Field>
+                <Field label="Kind">
+                  <Select value={srcKind} onChange={(e) => setSrcKind(e.target.value as 'email' | 'slack')}>
+                    <option value="email">email (Gmail polling)</option>
+                    <option value="slack">slack (Events API webhook)</option>
+                  </Select>
+                </Field>
+                <Field label="Target workflow">
+                  <Select value={srcWorkflow} onChange={(e) => setSrcWorkflow(e.target.value)}>
+                    <option value="">Pick a workflow</option>
+                    {(workflows.data ?? []).map((w) => <option key={w.name} value={w.name}>{w.name}</option>)}
+                  </Select>
+                </Field>
+                {srcKind === 'slack' && (
+                  <SecretInput label="Slack Signing Secret" help="Stored encrypted in Vault under slack-signing:<workspace>:<name>." value={srcSecret} onChange={setSrcSecret} />
+                )}
+              </div>
+              <ErrorBox error={srcErr} />
+              <div className="row" style={{ gap: 'var(--s2)' }}>
+                <Button type="submit" variant="primary" loading={srcBusy} disabled={!srcName.trim() || !srcWorkflow.trim()}>Save inbound trigger</Button>
+                <Button type="button" loading={polling} onClick={() => void pollNow()}>Poll Gmail now</Button>
+              </div>
+            </form>
+          )}
+        </div>
+      </Card>
       <Card title="In this workspace" flush>
         {!conns.data ? <Loading what="connections" /> : conns.data.length === 0 ? <EmptyState icon="plug" title="No connections yet">A connection is how a workflow reaches an outside system, such as a mailbox or an ERP. {canEdit ? 'Connect your first system below.' : 'Your agency sets them up.'}</EmptyState> : (
           <div className="list">

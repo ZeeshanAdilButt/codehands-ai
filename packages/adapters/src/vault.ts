@@ -100,13 +100,35 @@ export class FileVault implements WritableVault {
 }
 
 /** Looks in several vaults in order and answers with the first value found. Writing goes to the first writable one. */
-export class LayeredVault implements Vault {
+export class LayeredVault implements WritableVault {
   constructor(private layers: Vault[]) {}
+  private writable(): WritableVault | undefined {
+    return this.layers.find((l): l is WritableVault => typeof (l as WritableVault).set === 'function')
+  }
   async get(ref: string): Promise<string | undefined> {
     for (const l of this.layers) {
       const v = await l.get(ref)
       if (v !== undefined && v !== '') return v
     }
     return undefined
+  }
+  async set(ref: string, value: string): Promise<void> {
+    const w = this.writable()
+    if (!w) throw new Error('LayeredVault has no writable layer')
+    await w.set(ref, value)
+  }
+  async delete(ref: string): Promise<boolean> {
+    const w = this.writable()
+    if (!w) return false
+    return w.delete(ref)
+  }
+  async names(): Promise<string[]> {
+    const all = new Set<string>()
+    for (const l of this.layers) {
+      if (typeof (l as WritableVault).names === 'function') {
+        for (const n of await (l as WritableVault).names()) all.add(n)
+      }
+    }
+    return [...all].sort()
   }
 }

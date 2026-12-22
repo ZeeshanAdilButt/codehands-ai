@@ -118,7 +118,7 @@ Who may write: in the tables below `owner` means the agency (`agency-owner`; mos
 | `GET /v1/connections`, `PUT /v1/connections/:name` | any / owner | names, kinds and settings, whether a secret is set; never the secret |
 | `GET /v1/mcp-sources`, `PUT /v1/mcp-sources/:name`, `DELETE /v1/mcp-sources/:name` | any / client-admin | per-tenant HTTP MCP servers (`transportType: "http"` only via API), allow-lists, and server-scoped Vault tokens (`mcp:<tenantId>:<name>`) |
 | `GET /v1/models`, `PUT /v1/models/:name` | any / owner | price list, switched-off models, fallback |
-| `GET /v1/sources`, `PUT /v1/sources/:name` | any / owner | what starts runs: email boxes, webhooks, queues |
+| `GET /v1/sources`, `PUT /v1/sources/:name` | any / owner | what starts runs: email boxes, webhooks, queues (`PUT` also accepts optional `signingSecret` stored in Vault as `slack-signing:<tenantId>:<name>`) |
 
 ### Monitoring, budgets, audit
 
@@ -340,6 +340,8 @@ Two rules sit on top: only an owner may put a bundle on the `live` label (builde
 | `POST /v1/workflows/:name/labels` | `build.write` | owner, builder |
 | `PUT /v1/connections/:name` | `connections.write` | owner, builder |
 | `POST /v1/ingress/:source` | `ingress.webhook` | owner, builder |
+| `POST /v1/ingress/poll` | `connections.write` | owner, builder |
+| `POST /v1/ingress/slack/:tenantId/:source` | none (Slack HMAC signature) | Slack Events API |
 | `POST /v1/workflows/:name/rollback` | `live.promote` | owner |
 | `PUT /v1/models/:name` | `models.write` | owner |
 | `PUT /v1/budgets/:scope` | `budgets.write` | owner |

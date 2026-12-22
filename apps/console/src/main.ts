@@ -26,6 +26,7 @@ const owner = await ensureFirstOwner(c)
 // everything one machine needs: the worker for runs, the schedules loop, and a check of the alert rules every minute
 const loop = c.p.worker.loop(300)
 const scheduleLoop = c.p.quality.schedules.loop(15_000)
+const mailLoop = c.p.startMailboxPolling(Number(process.env.AP_MAIL_POLL_MS ?? 60_000))
 const alertTimer = setInterval(async () => {
   for (const t of await c.p.services.admin.tenants()) await c.p.quality.alerts.evaluate(t.id).catch((e) => console.error('alert check failed', e))
 }, 60_000)
@@ -55,6 +56,7 @@ if (!flag('no-open') && !process.env.CI) {
 
 const stop = async () => {
   clearInterval(alertTimer)
+  mailLoop.stop()
   await scheduleLoop.stop()
   await loop.stop()
   server.close()

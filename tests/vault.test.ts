@@ -51,6 +51,12 @@ describe('the encrypted local vault', () => {
     expect(await v.get('A')).toBe('from-env')
     expect(await v.get('B')).toBe('from-file')
     expect(await v.get('C')).toBeUndefined()
+    await v.set('C', 'written-via-layered')
+    expect(await file.get('C')).toBe('written-via-layered')
+    expect(await v.get('C')).toBe('written-via-layered')
+    expect(await v.names()).toEqual(['A', 'B', 'C'])
+    expect(await v.delete('C')).toBe(true)
+    expect(await file.get('C')).toBeUndefined()
   })
 })
 
