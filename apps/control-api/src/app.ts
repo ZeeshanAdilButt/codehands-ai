@@ -305,10 +305,10 @@ export function createApp(p: Platform, o: AppOptions = {}) {
     const tenantId = c.req.param('tenantId')
     const source = c.req.param('source')
     const rawBody = await c.req.text()
+    // Only secrets stored for this workspace: the workspace comes from the URL, so a shared secret would open every one.
     const signingSecret =
       (await p.vault.get(`slack-signing:${tenantId}:${source}`)) ??
-      (await p.vault.get(`mcp:${tenantId}:slack-signing`)) ??
-      process.env.SLACK_SIGNING_SECRET
+      (await p.vault.get(`mcp:${tenantId}:slack-signing`))
     if (!signingSecret || !verifySlackSignature(signingSecret, Object.fromEntries(c.req.raw.headers), rawBody)) {
       throw new HttpError(401, 'invalid or missing Slack signature')
     }

@@ -202,4 +202,27 @@ edges: []
       await p.close()
     }
   })
+
+  it('accepts only a secret that belongs to the workspace in the URL', async () => {
+    const before = process.env.SLACK_SIGNING_SECRET
+    process.env.SLACK_SIGNING_SECRET = 'platform-secret'
+    const store = new Map([['slack-signing:acme:slack-orders', 'slack-sec-1']])
+    const p = await createPlatform({
+      vault: { get: async (ref: string) => store.get(ref), set: async () => {}, delete: async () => false, names: async () => [...store.keys()] },
+    })
+    try {
+      await p.services.admin.ensureTenant('acme')
+      await p.services.admin.ensureTenant('other')
+      const app = createApp(p, { apiKey: 'k-test' })
+      const body = JSON.stringify({ type: 'url_verification', challenge: 'abc' })
+      for (const secret of ['platform-secret', 'slack-sec-1']) {
+        const res = await app.request('/v1/ingress/slack/other/slack-orders', { method: 'POST', headers: signSlack(secret, body), body })
+        expect(res.status, secret).toBe(401)
+      }
+    } finally {
+      await p.close()
+      if (before === undefined) delete process.env.SLACK_SIGNING_SECRET
+      else process.env.SLACK_SIGNING_SECRET = before
+    }
+  })
 })
