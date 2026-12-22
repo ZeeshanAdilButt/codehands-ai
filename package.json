@@ -1,0 +1,45 @@
+{
+  "name": "codehands-ai",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.24.0",
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p apps/console/web/tsconfig.json",
+    "lint:layers": "tsx tools/check-layers.ts",
+    "verify:models": "tsx tools/verify-live-models.ts",
+    "verify:mcp": "tsx tools/verify-live-mcp.ts",
+    "blueprints": "tsx tools/blueprints.ts",
+    "rebuild:check": "tsx tools/rebuild-check.ts",
+    "demo": "tsx apps/cli/src/main.ts demo",
+    "api": "tsx apps/cli/src/main.ts serve",
+    "ops": "tsx apps/cli/src/ops.ts",
+    "migrate": "tsx apps/cli/src/ops.ts migrate",
+    "mcp": "tsx apps/mcp/src/main.ts",
+    "start": "pnpm console:build && tsx apps/console/src/main.ts",
+    "console:build": "pnpm --filter @ap/console build",
+    "console:dev": "pnpm --filter @ap/console dev",
+    "console": "tsx apps/console/src/main.ts",
+    "console:walk": "tsx tools/console-walk.ts",
+    "desktop:package": "node apps/desktop/scripts/package.mjs",
+    "desktop:verify": "tsx apps/desktop/scripts/verify.ts --exe \"apps/desktop/.build/out/Code Hands AI-win32-x64/Code Hands AI.exe\""
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "@types/pg": "^8.23.1",
+    "playwright-core": "^1.65.1",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.0"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "^0.5.16",
+    "@hono/node-server": "^2.1.8",
+    "@langchain/core": "^1.4.1",
+    "@langchain/langgraph": "^1.7.4",
+    "hono": "^4.13.18",
+    "pg": "^8.23.1",
+    "yaml": "^2.9.1",
+    "zod": "^4.6.7"
+  }
+}

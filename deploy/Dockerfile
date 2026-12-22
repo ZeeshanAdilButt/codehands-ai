@@ -1,0 +1,46 @@
+# One image for the control API, the worker and the one-off commands (migrate, backup, create-owner).
+# The code runs from TypeScript source through tsx, the same way `pnpm api` does on a laptop.
+FROM node:22.11-slim
+
+ENV PNPM_HOME=/pnpm \
+    PATH=/pnpm:$PATH \
+    NODE_ENV=production \
+    CI=true
+# pnpm comes from npm at the exact version package.json pins (packageManager). corepack in this node image
+# cannot verify the current npm signing keys ("Cannot find matching keyid"), so it is not used. Keep in sync.
+RUN npm install -g pnpm@10.24.0 && npm cache clean --force
+
+WORKDIR /app
+# dependencies first, so a code change does not reinstall them
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY packages/core/package.json packages/core/
+COPY packages/ports/package.json packages/ports/
+COPY packages/runtime/package.json packages/runtime/
+COPY packages/adapters/package.json packages/adapters/
+COPY packages/services/package.json packages/services/
+COPY packages/components/package.json packages/components/
+COPY packages/quality/package.json packages/quality/
+COPY packages/connectors/package.json packages/connectors/
+COPY packages/documents/package.json packages/documents/
+COPY packages/blueprints/package.json packages/blueprints/
+COPY packages/ai-providers/package.json packages/ai-providers/
+COPY packages/builder/package.json packages/builder/
+COPY apps/control-api/package.json apps/control-api/
+COPY apps/cli/package.json apps/cli/
+COPY apps/mcp/package.json apps/mcp/
+COPY apps/console/package.json apps/console/
+COPY apps/desktop/package.json apps/desktop/
+# tsx is a dev dependency and is what runs the code, so install everything
+RUN pnpm install --frozen-lockfile --prod=false
+
+COPY tsconfig.json ./
+COPY packages packages
+COPY apps apps
+COPY workflows workflows
+COPY fixtures fixtures
+
+RUN mkdir -p /data && chown -R node:node /data /app
+USER node
+EXPOSE 8787 8788
+# the compose file sets the command: `pnpm ops api` or `pnpm ops worker`
+CMD ["pnpm", "ops", "api"]

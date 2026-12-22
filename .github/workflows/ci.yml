@@ -1,0 +1,89 @@
+name: ci
+
+on:
+  push:
+    branches: [main, "feat/**", "fix/**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: install, types, layers, tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm lint:layers
+      # tests use embedded Postgres (PGlite) and fakes; nothing leaves the runner
+      - run: pnpm test
+
+  deploy-files:
+    name: compose file and image
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: validate docker-compose.yml with the example environment
+        run: |
+          cp deploy/env/agency-cloud.env.example .env
+          sed -i 's/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=ci-password-0123456789/' .env
+          docker compose config --quiet
+      - name: build the image
+        run: docker build -f deploy/Dockerfile -t jiffy-ai:ci .
+      - name: shell scripts parse
+        run: |
+          for f in deploy/*.sh; do sh -n "$f"; done
+
+  real-postgres:
+    name: migrations, sign-in setup and backup against real Postgres
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16.4-alpine
+        env:
+          POSTGRES_USER: jiffy
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: jiffy
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U jiffy -d jiffy"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+    env:
+      DATABASE_URL: postgres://jiffy:ci@localhost:5432/jiffy
+      AP_OWNER_PASSWORD: ci-owner-passphrase-1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm ops migrate
+      - run: pnpm ops migrate --status
+      - run: pnpm ops create-owner --email ci@example.test
+      - run: pnpm ops backup --out "$RUNNER_TEMP/backup.json"
+      # The runner's own postgresql-client is newer than the server (Postgres 18 writes "SET transaction_timeout",
+      # which Postgres 16 refuses to restore). So the scripts run inside the same image the compose file uses for
+      # the backup service, which is also what production runs. Host networking reaches the service on localhost.
+      - name: pg_dump and the restore test script, with the same Postgres image as the server
+        run: |
+          mkdir -p "$RUNNER_TEMP/dumps"
+          docker run --rm --network host --user "$(id -u):$(id -g)" \
+            -e PGHOST=localhost -e PGUSER=jiffy -e PGPASSWORD=ci -e PGDATABASE=jiffy -e BACKUP_DIR=/backups \
+            -v "$GITHUB_WORKSPACE/deploy:/deploy:ro" -v "$RUNNER_TEMP/dumps:/backups" \
+            --entrypoint /bin/sh postgres:16.4-alpine -c 'pg_dump --version && sh /deploy/backup.sh && sh /deploy/restore-test.sh'

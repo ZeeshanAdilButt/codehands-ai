@@ -1,0 +1,30 @@
+# The front door. With SITE_ADDRESS set to a domain name (for example app.client.example) Caddy gets and renews
+# a TLS certificate by itself. With the default ":80" it serves plain HTTP, for a first try on one machine.
+{$SITE_ADDRESS::80} {
+	encode zstd gzip
+
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		-Server
+	}
+
+	# the control API: sign-in, workspaces, runs, reviews, the client view
+	handle /v1/* {
+		reverse_proxy api:8787
+	}
+	handle /healthz {
+		reverse_proxy api:8787
+	}
+	handle /readyz {
+		reverse_proxy api:8787
+	}
+
+	# the console goes here once it has its own container:
+	# handle {
+	#	reverse_proxy console:3000
+	# }
+	handle {
+		respond "Code Hands AI control API. The console is not part of this stack yet." 200
+	}
+}

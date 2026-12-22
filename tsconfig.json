@@ -1,0 +1,69 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "esModuleInterop": true,
+    "resolveJsonModule": true,
+    "allowImportingTsExtensions": true,
+    "types": [
+      "node"
+    ],
+    "paths": {
+      "@ap/core": [
+        "./packages/core/src/index.ts"
+      ],
+      "@ap/ports": [
+        "./packages/ports/src/index.ts"
+      ],
+      "@ap/runtime": [
+        "./packages/runtime/src/index.ts"
+      ],
+      "@ap/adapters": [
+        "./packages/adapters/src/index.ts"
+      ],
+      "@ap/services": [
+        "./packages/services/src/index.ts"
+      ],
+      "@ap/quality": [
+        "./packages/quality/src/index.ts"
+      ],
+      "@ap/components": [
+        "./packages/components/src/index.ts"
+      ],
+      "@ap/connectors": [
+        "./packages/connectors/src/index.ts"
+      ],
+      "@ap/documents": [
+        "./packages/documents/src/index.ts"
+      ],
+      "@ap/blueprints": [
+        "./packages/blueprints/src/index.ts"
+      ],
+      "@ap/ai-providers": [
+        "./packages/ai-providers/src/index.ts"
+      ],
+      "@ap/builder": [
+        "./packages/builder/src/index.ts"
+      ],
+      "@ap/control-api": [
+        "./apps/control-api/src/index.ts"
+      ],
+      "@ap/console": [
+        "./apps/console/src/index.ts"
+      ]
+    }
+  },
+  "include": [
+    "packages/*/src",
+    "packages/*/test",
+    "apps/*/src",
+    "apps/*/test",
+    "tools",
+    "tests",
+    "blueprints"
+  ]
+}
