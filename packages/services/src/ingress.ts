@@ -106,4 +106,96 @@ export class IngressService {
       await this.accept({ tenantId, workflow: s.workflow, kind: 'rabbitmq', payload: msg.body, dedupeKey: `rabbit:${queueName}:${msg.id}` })
     })
   }
+
+  /**
+   * Slack Events API: normalizes an incoming event_callback payload, skips bot messages to prevent loops,
+   * and starts one deduped run per `event_id`.
+   */
+  async slackEvent(tenantId: string, sourceName: string, body: any): Promise<{ ignored?: boolean; reason?: string; runId?: string; deduped?: boolean }> {
+    const s = await this.source(tenantId, sourceName)
+    const ev = body?.event
+    if (body?.type !== 'event_callback' || !ev || typeof ev !== 'object') {
+      return { ignored: true, reason: 'not_event_callback' }
+    }
+    if (ev.bot_id || ev.subtype === 'bot_message') {
+      return { ignored: true, reason: 'bot_message' }
+    }
+    const eventId = String(body.event_id ?? `${ev.channel ?? 'ch'}:${ev.ts ?? ev.event_ts ?? Date.now()}`)
+    const payload = {
+      eventId,
+      type: String(ev.type ?? 'message'),
+      channel: String(ev.channel ?? ''),
+      user: String(ev.user ?? ''),
+      text: String(ev.text ?? ''),
+      ...(ev.thread_ts ? { threadTs: String(ev.thread_ts) } : {}),
+      ...(ev.ts ?? ev.event_ts ? { ts: String(ev.ts ?? ev.event_ts) } : {}),
+      ...(body.team_id ? { teamId: String(body.team_id) } : {}),
+    }
+    const r = await this.accept({
+      tenantId,
+      workflow: s.workflow,
+      kind: 'slack',
+      payload,
+      dedupeKey: `slack:${sourceName}:${eventId}`,
+    })
+    return r
+  }
+
+  /** Polls every enabled `kind = 'email'` ingress source across all tenants. */
+  async pollEnabledEmails(
+    buildMailbox: (tenantId: string, source: { name: string; settings: Record<string, any> }) => Promise<Mailbox | undefined>,
+    onError?: (tenantId: string, sourceName: string, err: unknown) => void,
+  ): Promise<{ polled: number; started: number; failed: number }> {
+    const tenants = await this.root.query<{ id: string }>('select id from tenants order by id')
+    let polled = 0
+    let started = 0
+    let failed = 0
+    for (const { id: tenantId } of tenants) {
+      const sources = await this.root.forTenant(tenantId).query<{ name: string; settings: Record<string, any> }>(
+        `select name, settings from ingress_sources where kind = 'email' and enabled`,
+      )
+      for (const src of sources) {
+        try {
+          const mb = await buildMailbox(tenantId, src)
+          if (!mb) continue
+          polled++
+          const res = await this.pollMailbox(tenantId, src.name, mb)
+          started += res.filter((r) => !r.deduped).length
+          failed += res.failed.length
+        } catch (err) {
+          failed++
+          onError?.(tenantId, src.name, err)
+        }
+      }
+    }
+    return { polled, started, failed }
+  }
+
+  /** Runs `pollEnabledEmails` on a non-overlapping interval until `stop()` is called. */
+  loop(
+    buildMailbox: (tenantId: string, source: { name: string; settings: Record<string, any> }) => Promise<Mailbox | undefined>,
+    intervalMs = 60_000,
+    onError?: (tenantId: string, sourceName: string, err: unknown) => void,
+  ): { stop(): void } {
+    let busy = false
+    let stopped = false
+    const tick = async () => {
+      if (busy || stopped) return
+      busy = true
+      try {
+        await this.pollEnabledEmails(buildMailbox, onError)
+      } catch (e) {
+        onError?.('*', '*', e)
+      } finally {
+        busy = false
+      }
+    }
+    const t = setInterval(() => void tick(), intervalMs)
+    return {
+      stop: () => {
+        stopped = true
+        clearInterval(t)
+      },
+    }
+  }
 }

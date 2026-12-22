@@ -37,6 +37,7 @@ export const ROUTES: Record<string, Gate> = {
   'GET /v1/auth/oauth/:provider/callback': 'public',
   'GET /v1/oauth/google/email/start': P('connections.write'),
   'GET /v1/oauth/google/email/callback': 'public',
+  'POST /v1/ingress/slack/:tenantId/:source': 'public',
   'POST /v1/auth/logout': 'session',
   'GET /v1/auth/me': 'session',
   'POST /v1/auth/password': 'session',
@@ -133,6 +134,7 @@ export const ROUTES: Record<string, Gate> = {
   'GET /v1/connector-library': P('platform.read'),
   'PUT /v1/sources/:name': P('connections.write'),
   'POST /v1/ingress/:source': P('ingress.webhook'),
+  'POST /v1/ingress/poll': P('connections.write'),
 
   // ---- quality, schedules and cost ----
   'GET /v1/judges': P('quality.read'),

@@ -53,10 +53,10 @@ export interface GmailVaultToken {
 }
 
 /**
- * Creates `search_messages` and `read_message` tools backed by `GmailClient` + automatic OAuth token refresh
- * against `GOOGLE_TOKEN_URL`, updating `Vault` whenever a refreshed `accessToken` is obtained.
+ * Creates a Gmail REST `Http` client with automatic OAuth2 `refresh_token` exchange against
+ * `GOOGLE_TOKEN_URL`, updating `Vault` whenever a refreshed `accessToken` is obtained.
  */
-export function createGmailMcpTools(o: {
+export function createGmailHttp(o: {
   secret: string
   vault?: Vault
   secretRef?: string
@@ -64,7 +64,7 @@ export function createGmailMcpTools(o: {
   clientSecret?: string
   deps?: Deps
   now?: () => number
-}): Tool[] {
+}): Http {
   let creds: GmailVaultToken
   try {
     creds = JSON.parse(o.secret) as GmailVaultToken
@@ -106,7 +106,7 @@ export function createGmailMcpTools(o: {
     return creds.accessToken
   }
 
-  const http = createRestHttp({
+  return createRestHttp({
     ...(o.deps ?? {}),
     baseUrl: GMAIL_BASE,
     auth: {
@@ -120,6 +120,21 @@ export function createGmailMcpTools(o: {
     },
     userAgent: 'CodeHandsAI/0.1',
   })
+}
+
+/**
+ * Creates `search_messages` and `read_message` tools backed by `GmailClient` + automatic OAuth token refresh.
+ */
+export function createGmailMcpTools(o: {
+  secret: string
+  vault?: Vault
+  secretRef?: string
+  clientId?: string
+  clientSecret?: string
+  deps?: Deps
+  now?: () => number
+}): Tool[] {
+  const http = createGmailHttp(o)
   const client = new GmailClient(http)
 
   return [

@@ -7,6 +7,7 @@ import { cors } from 'hono/cors'
 import { AuthError, BUNDLE_LABELS, can } from '@ap/services'
 import { QualityError } from '@ap/quality'
 import { allMigrations } from '@ap/adapters'
+import { verifySlackSignature } from '@ap/connectors'
 import type { Platform } from './platform.ts'
 import type { BlueprintRegistry } from '@ap/blueprints'
 import { prepareBuildJobs } from './builder.ts'
@@ -276,13 +277,51 @@ export function createApp(p: Platform, o: AppOptions = {}) {
   // ---- Sources: what starts runs (email boxes, webhooks, queues) ----
   app.get('/v1/sources', async (c) => c.json(await s.ingress.sources(t(c))))
   app.put('/v1/sources/:name', async (c) => {
-    const b = await json(c, z.object({ kind: z.string().min(1), workflow: z.string().min(1), settings: z.record(z.string(), z.unknown()).default({}) }))
-    await s.ingress.defineSource(t(c), { name: c.req.param('name'), ...b })
+    const b = await json(
+      c,
+      z.object({
+        kind: z.string().min(1),
+        workflow: z.string().min(1),
+        settings: z.record(z.string(), z.unknown()).default({}),
+        signingSecret: z.string().min(1).optional(),
+      }),
+    )
+    const tenantId = t(c)
+    const name = c.req.param('name')
+    if (b.signingSecret) {
+      const v = p.vault as { set?: (ref: string, val: string) => Promise<void> }
+      if (typeof v.set !== 'function') throw new HttpError(400, 'vault is read-only; cannot store signingSecret')
+      await v.set(`slack-signing:${tenantId}:${name}`, b.signingSecret)
+    }
+    await s.ingress.defineSource(tenantId, { name, kind: b.kind, workflow: b.workflow, settings: b.settings })
     return c.json({ ok: true })
   })
+  app.post('/v1/ingress/poll', async (c) => c.json(await p.pollMailboxes()))
   app.post('/v1/ingress/:source', async (c) => {
     const body = await c.req.json().catch(() => ({}))
     return c.json(await s.ingress.webhook(t(c), c.req.param('source'), body, Object.fromEntries(c.req.raw.headers)), 202)
+  })
+  app.post('/v1/ingress/slack/:tenantId/:source', async (c) => {
+    const tenantId = c.req.param('tenantId')
+    const source = c.req.param('source')
+    const rawBody = await c.req.text()
+    // Only secrets stored for this workspace: the workspace comes from the URL, so a shared secret would open every one.
+    const signingSecret =
+      (await p.vault.get(`slack-signing:${tenantId}:${source}`)) ??
+      (await p.vault.get(`mcp:${tenantId}:slack-signing`))
+    if (!signingSecret || !verifySlackSignature(signingSecret, Object.fromEntries(c.req.raw.headers), rawBody)) {
+      throw new HttpError(401, 'invalid or missing Slack signature')
+    }
+    let body: any
+    try {
+      body = JSON.parse(rawBody)
+    } catch {
+      throw new HttpError(400, 'invalid Slack JSON payload')
+    }
+    if (body?.type === 'url_verification' && typeof body.challenge === 'string') {
+      return c.json({ challenge: body.challenge })
+    }
+    return c.json(await s.ingress.slackEvent(tenantId, source, body), 202)
   })
   app.post('/v1/runs/:id/replay', async (c) => {
     const b = await json(c, z.object({ promptTexts: z.record(z.string(), z.string()).optional(), bundleId: z.string().optional(), useBundlePrompts: z.boolean().optional() }))
