@@ -1,0 +1,100 @@
+# Accounts, roles and workspaces
+
+How people get into Code Hands AI and what each of them can touch. This replaces the old stub where the caller named their own role in a header. The routes are in [api.md](api.md).
+
+## The model
+
+- **One agency per installation.** The agency is us: the people who build and run agent systems.
+- **One workspace per client.** A workspace is a tenant. Every tenant table has a `tenant_id` and Postgres row-level security (RLS), so the database itself refuses another client's rows. A workspace has a name, a status (`active` or `suspended`), a contact email and a switch `allowPrompts`.
+- **A person** has an account (email, name, password hash) and one or more **seats**. A seat is a role, and for client roles a workspace.
+
+| Role | Scope | In short |
+| --- | --- | --- |
+| `agency-owner` | all workspaces | everything, including people, workspaces, models, budgets, going live |
+| `agency-builder` | all workspaces | builds: workflows, bundles, connections, tests, runs. Cannot put a bundle on `live`, manage people or workspaces, change models or budgets, purge data |
+| `client-admin` | their workspace | the client view, review answers, runs, replays and cancels, tests, memories, their own people. Prompts only if the workspace allows |
+| `client-staff` | their workspace | the client view, answers the review queue, starts runs, proposes memories |
+
+The agency sees all its clients. A client user sees only their workspace: asking for another one is `403`, and an unknown one looks the same.
+
+## Where the checks are
+
+1. `apps/control-api/src/permissions.ts` gives every route one gate: `public`, `session`, or a permission.
+2. `apps/control-api/src/auth.ts` runs before every `/v1` handler: it finds the route's gate, authenticates, picks the workspace, and checks the role holds the permission. A route with no entry is refused (`503`), so a forgotten route is never open.
+3. `packages/services/src/accounts/roles.ts` holds the matrix (permission to roles) and the rules for who may grant which role.
+4. Handlers do not test roles. The few that narrow lists (members, invitations) use the caller's seats. The one extra rule, only an owner puts a bundle on `live`, is in the labels handler.
+5. RLS in Postgres is the backstop: services use a handle bound to the tenant from step 2, and the database enforces it even if a handler had a bug.
+
+Tests: `tests/accounts.test.ts` (accounts, matrix, grants), `tests/auth-api.test.ts` (sign-in over HTTP, and every route against every role and the machine key, 300 pairs, plus a check that no route lacks a gate), `tests/client-view.test.ts` (what clients see and cannot see), `tests/oauth.test.ts`, `tests/smtp.test.ts`.
+
+## Passwords and sessions
+
+- Passwords are hashed with **scrypt** (N=2^15, r=8, p=1, 16 byte random salt, 64 byte key), built into Node, no native module. The cost is stored in the hash, so it can be raised and old hashes are upgraded at the next sign-in. Passwords are normalised (NFKC) before hashing.
+- A password must be 12 to 200 characters, not a common one, not just a few repeated characters, and must not contain the email name. Length matters more than symbols.
+- Sign-in answers the same for a wrong password and an unknown email, and does the same work for both. After 8 failures per email (or 64 per address) in 15 minutes it answers `429` until the window passes. This counter is in memory, per process.
+- A session is a random token (`jfs_...`). Only its SHA-256 hash is stored. It lives 7 days idle and 30 days at most. A password change or reset ends the other sessions; disabling a user ends all of theirs.
+- The token travels as an HttpOnly, SameSite=Lax cookie (Secure when the console address is https) or as a bearer token. A cookie used for a write from a foreign `Origin` is refused.
+- Every sign-in, failed sign-in, password change, invitation, role change and so on writes a row to `account_events` (the owner reads it at `GET /v1/account-events`).
+
+## Becoming the first owner
+
+A fresh installation has no users. Either:
+
+```bash
+# on the server, password from the environment so it never shows in a process list
+AP_OWNER_PASSWORD='...' pnpm ops create-owner --email you@agency.example --name "Your Name"
+```
+
+or open the console and use first-run setup (`POST /v1/auth/setup`). When `AP_SETUP_TOKEN` is set, setup needs that value too, so nobody who finds the address first can claim the installation. Both work only while there are no users (the CLI takes `--another` to add a second owner).
+
+## Invitations
+
+An owner invites anyone: `{ email, role, workspace }`. A client admin invites `client-admin` or `client-staff` into their own workspace only. The answer holds the link. With an SMTP connection it is also emailed; without one it is only in the answer and in the outbox. The person opens `{AP_CONSOLE_URL}/accept-invite?token=...`, sees the workspace and role, and sets a password, or signs in with GitHub or Google using the same email.
+
+- The link works once, for 7 days; a newer invitation to the same email and workspace cancels the older one; an owner or client admin can revoke it.
+- Only the hash of the token is stored.
+- An email that already has an account must prove it with that account's password (or with OAuth) to accept. Holding the link alone never attaches a seat to someone else's account.
+- You cannot change or remove your own seat, and the agency can never be left without an active owner.
+
+## Password reset
+
+`POST /v1/auth/password-reset/request` always answers `202`, so it cannot be used to find out who has an account. At most 5 requests per email per hour.
+
+- **With SMTP**: the link is emailed. The message is not kept; the outbox keeps only messages that were not sent.
+- **Without SMTP** (a laptop, a first install): the link is held in the outbox. The owner sees it at `GET /v1/outbox` or with `pnpm ops outbox`, and can also make one by hand: `POST /v1/users/:id/reset-link` or `pnpm ops reset-link --email x`. The owner gives the link to the person. If the owner is the one locked out, `pnpm ops reset-link` on the server does it, because whoever holds the database holds the installation.
+- The link works once and for one hour. Using it ends every session of that person.
+
+## Email (SMTP)
+
+Set `SMTP_URL` and `SMTP_FROM`:
+
+| URL | Meaning |
+| --- | --- |
+| `smtps://user:pass@host:465` | encrypted from the start |
+| `smtp://user:pass@host:587` | STARTTLS (the default for `smtp://`); refuses to continue, and never sends the password, if the server does not offer it |
+| `smtp://host:25?security=none` | plain text, for a relay on the same machine; credentials are refused for a remote host |
+
+The client is `packages/adapters/src/mail.ts`, with no dependencies: EHLO, optional STARTTLS, AUTH PLAIN or LOGIN, one message per connection, base64 body, header injection stripped. It is tested against a local fake server (plain text, refused recipient, STARTTLS missing). The TLS paths use Node's `tls` module and have not been tried against a real provider. If a send fails, the link is kept in the outbox with the error, so the invitation or reset is not lost.
+
+## Sign in with GitHub or Google
+
+Optional. Create an OAuth app with each provider, register the redirect address `{AP_PUBLIC_URL}/v1/auth/oauth/github/callback` (or `.../google/callback`), and set `AP_GITHUB_CLIENT_ID` and `_SECRET` (or the Google pair). The sign-in page reads `GET /v1/auth/status` to know which buttons to show.
+
+- Authorization code flow with PKCE (S256). The state is random, stored hashed, single use, and expires in 10 minutes. The place to go afterwards must be a path on this site.
+- Only an email the provider marks **verified** counts. A provider never creates an account alone: the email must already have an account, or the person must come with an invitation sent to that same email (a mismatch is refused and the invitation stays pending).
+- After the first sign-in the provider account id is linked, and later sign-ins use the id (an email change at the provider does not matter).
+- A disabled user cannot sign in this way either.
+- Tests use a stand-in for the provider's three endpoints. No real GitHub or Google call has been made.
+
+## What a client user sees
+
+Client users get the client view (`/v1/client/...`), the review queue and run starts. They do not get workflows, wiring, components, prompts, connections, models, budgets, monitoring, raw runs (which hold every recorded call), the queue, or other workspaces. A client admin gets prompts only when the owner switches `allowPrompts` on for that workspace.
+
+## Choices to know about
+
+- **The machine key** (`AP_API_KEY`) is the old shared key, kept for scripts, webhooks and the existing tests. With no `x-role` it acts as `client-staff`, the least powerful role (a review finding: no header never means the most powerful one); a caller that needs more sends `x-role: agency-owner` or another role. It can claim any role: treat it as an owner credential and keep it out of browsers. Leave it empty to switch it off.
+- **Seats are checked on every request** from the database, so removing someone or suspending a workspace takes effect at once.
+- **The login throttle is in memory.** With several API replicas each counts alone. A shared counter is a later step.
+- **Accounts tables carry no tenant id** and no RLS: they belong to the installation and are reached only by the account service. The `tenants` table became the workspace table (status, contact email, `allow_prompts`).
+- **No self-service sign-up.** Every account comes from setup, the CLI or an invitation.
+- **No two-factor sign-in, no SSO (SAML/OIDC for a client's own identity provider), no account lockout beyond the throttle.** All are reasonable next steps for a client who asks.

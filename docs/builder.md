@@ -1,0 +1,107 @@
+# The Ask AI builder
+
+Code Hands AI builds a workflow from a conversation. The owner describes a business process, the builder asks questions, and the answers become files in a client folder that the compiler checks. AI writes code only when the owner presses Build it, and only for boxes that no library component covers.
+
+## The flow
+
+```mermaid
+flowchart LR
+  A[Owner describes the process] --> B[Interview: questions and answers]
+  B --> C[Process spec: one JSON document]
+  C --> D[Generators, no AI]
+  D --> E[clients/NAME/ files]
+  E --> F[Compiler check, errors in plain words]
+  F -->|a box has no component| G[Build it: AI in a sandbox]
+  G --> H[Type check, tests, diff]
+  H -->|owner accepts| E
+  F -->|compiles, nothing needs code| I[Deploy as draft, run a sample]
+```
+
+Everything between the interview and the compiler check is deterministic. The same spec always gives the same files (the generators have golden file tests).
+
+## Who answers what
+
+Every place that asks an AI shows an **Ask with** choice and remembers the last pick:
+
+| Choice | How it is called | Notes |
+| --- | --- | --- |
+| Anthropic API key | Messages API with `ANTHROPIC_API_KEY`, or a key saved in AI settings | Returns files as JSON for builds; Code Hands AI writes them inside the working copy only |
+| DeepSeek, OpenAI, OpenAI-compatible | Chat Completions with a key from the environment or the local AI vault | [Setup and workflow routing](../README.md#choose-a-provider-for-ask-ai). Builds use the same JSON file checks as Anthropic. |
+| Claude Code CLI | `claude -p --output-format json --no-session-persistence`, prompt on stdin | Chat: `--tools ""`. Build: `--tools Read,Write,Edit,Glob,Grep --permission-mode acceptEdits` in the working copy. Runs without `ANTHROPIC_API_KEY` so it uses the Claude subscription sign-in, unless you tick the box in AI settings |
+| Codex CLI | `codex exec --skip-git-repo-check --ephemeral -s read-only` (chat) or `-s workspace-write` (build), `-C DIR`, `-o FILE`, prompt on stdin | |
+
+To use Ask AI with a ChatGPT login, select **Codex CLI** under **Ask with**. You can leave the Anthropic key and Codex model fields empty. On Windows, Code Hands AI checks `PATH` first, then looks for the Codex executable bundled with the registered OpenAI extension in `%USERPROFILE%\.vscode\extensions`. A blank model or `default` lets Codex choose its own model. Check **AI settings** to see which login is active. Individual workflow steps use their own model settings.
+
+The flags were read from `claude --help` and `codex exec --help` on claude 2.1.314 and codex-cli 0.164.0. Readiness is checked without spending anything (`--version`, `claude auth status`, `codex login status`). The Test button makes one tiny real call.
+
+## The interview
+
+State lives in `.data/console/interviews/ID.json`, so an interview can be stopped and resumed. The state machine is in `packages/builder/src/interview.ts`.
+
+**Checklist.** Nine topics: what starts it, what comes in, systems and connections, decisions and their criteria, where a person reviews, what it produces, when something fails, volumes, data shapes. Each is `missing`, `partial`, `known` or `skipped`. The model proposes a status; the code checks it. A topic is only `known` when the spec backs it up or the model gave a reason ("no person review needed, owner confirmed"). `skipped` is only accepted after the owner skipped a question of that topic.
+
+**Question discipline** (borrowed from the `client-writer` and `project-orchestrator` agents):
+
+- Ask only what the owner alone can answer: their business, systems, rules and preferences. Box names, shapes and which library component fits are decided by the builder.
+- Never bound their choices: examples are welcome, closed menus are not.
+- At most three questions per turn, never one that was asked before (the code removes repeats and questions about topics that are already known).
+- A skipped question is never asked again. The builder writes the assumption it will use into the README's open points.
+- Questions come with the reason only the owner can answer them.
+
+**Each turn.** The prompt carries the library catalog, the current spec, the checklist, the whole question log and the last messages. The model answers one JSON object: `say`, `spec_patch`, `checklist`, `questions`, `ready`. If the reply is not usable the builder tells the model why and asks once more; if that fails the owner's message is kept and the error is shown in plain words.
+
+**The canvas** is drawn from the spec after every turn, so the workflow forms while the owner answers.
+
+## The process spec
+
+`packages/builder/src/spec.ts`. One document: trigger, steps (kind, label, library component or none, config, input mapping, contract fields, exits, prompt, connection), edges, shapes, connections, tests and facts (volumes, failure handling, review points, notes). The model sends patches; arrays are updated by `id` or `name`, `remove: true` deletes. Box ids may not be `request`, `trigger`, `run`, `nodes`, `ports`, `visits`, `each`, `item` or `index`: the engine uses those names for run state and a box with one of them cannot be built into a graph.
+
+## What gets written
+
+Into `clients/NAME/` (the folder name is the client name in lower case):
+
+| File | What it is |
+| --- | --- |
+| `workflow.yaml` | Boxes, arrows and the mapping of what each box receives. Library components are used where the contract fits; the rest point at a new name and are marked "needs code" |
+| `schemas/NAME.ts`, `schemas/index.ts` | Shared data shapes (Zod), one file per shape |
+| `components/FOLDER/NAME/contract.ts` | For each box that needs code: Zod `config`, `input`, `output` |
+| `components/FOLDER/NAME/README.md` | What the box receives, returns, exits, prompt key and the rules for its code |
+| `components/FOLDER/NAME/tests/cases.yaml` | Test cases for that box |
+| `tests/cases.yaml` | Workflow level test cases. When the interview started from a blueprint these are the blueprint's cases, copied as written, and its `fixtures/` folder comes along so every `start: { email: fixtures/x.json }` resolves inside the folder. Without a blueprint it holds the one real example the owner gave (the interview asks once, one tap skips it) or, when skipped, a case marked `madeUp` that is built from the trigger's fields and labelled "Made up sample" |
+| `prompts/KEY.md` | First version of each prompt. The live text lives in the prompt store; Deploy adds it as a new version |
+| `connections.yaml` | Connection names and kinds only. No secret is ever written |
+| `README.md` | The boxes, connections, volumes, failure handling, open points, and test coverage: every place a run can end and which ones a test case reaches |
+| `spec.json` | What the interview learned. Everything above is generated from it |
+| `.jiffy/manifest.json` | Hashes of the generated files |
+
+A workflow test the interview gives with a path (`expect: { status, path, text }`) is made checkable without a model (`packages/builder/src/cases.ts`): the path is checked against the arrows, the trigger is added when left out, the answers to person reviews are read off the arrows taken, and the status follows from where the path ends. The result has the shape of a blueprint case, so the same runner checks it. A path the workflow does not have is kept as plain words and listed under open points.
+
+The compiler check also checks a box that still needs code against its generated contract (`packages/builder/src/contracts.ts`), so a mapping its code could never accept shows up at Generate, not at deploy. A `contract.ts` edited by hand is trusted and skipped.
+
+Regenerating overwrites a file only if it still matches what was written last time. A file you edited is kept and listed.
+
+## Compile errors
+
+The same compiler the platform uses runs over `workflow.yaml` (every mapping type checked against the contracts). Errors name the box by its label and carry a hint. The Ask AI screen has "Ask the builder to fix this", which sends the errors back as the next turn.
+
+## Build it
+
+`BuildManager` in `packages/builder/src/build.ts`.
+
+1. A **sandboxed working copy** of the client folder is made under `.data/console/sandboxes/`. It gets `BUILD_TASK.md`, a `tsconfig.json`, and `reference/` with the nearest library components (same kind first, then shared words) as style examples.
+2. The chosen provider runs in that folder. The CLIs get only file tools and cannot run commands. The API provider returns files that Code Hands AI writes, refusing any path outside the folder.
+3. Checks: the changed files are listed and anything outside `components/FOLDER/NAME/` of the requested boxes is flagged and will not be accepted; the type check (`tsc`) runs in the working copy; each component is loaded and its test cases run (a case written as a sentence only checks the contract, a case that needs a model or connection is reported as not run).
+4. The owner sees the summary, the checks and the diff, then **Accept** or **Reject**. Accept copies the allowed files into the client folder. Nothing is committed and nothing is pushed. Reject deletes the working copy.
+5. After accepting, the component is loaded into the platform and the workflow compiles with no box missing.
+
+## Deploy and run
+
+Deploy as draft adds the prompt seeds as new prompt versions, creates a bundle and points the `draft` label at it. Run a test (on the workflow page, the client folder page and Deployments) deploys the draft first when there is none and says so, then runs a sample with a result in plain words: finished, waiting for a person (with a link to the Review queue), failed (the box and the cause) or refused (budget, input that does not fit, a rule, a missing connection). A folder from a blueprint that has no usable case offers "Add the blueprint's sample cases" (`POST /api/clients/:name/add-samples`, which never overwrites a case the owner wrote and does nothing the second time). A test never calls a real system. The run runs the draft in the demo workspace: the model and the ERP are the stand-ins that ship with the backend, so nothing outside the machine is called.
+
+## Tests
+
+- `packages/builder/test/interview.test.ts`: state machine, patches, question rules.
+- `packages/builder/test/generate-build.test.ts`: golden files, folder writes, compiler errors, build with a scripted provider (type check really runs), accept, reject, stray files.
+- `packages/ai-providers/test/providers.test.ts`: all three providers with a fake executable and a fake HTTP server.
+- `apps/console/test/console.test.ts`: the routes, ending with a scripted interview that generates the folder, builds the missing box, deploys it and runs it in the engine.
+- `tools/make-walkthrough-script.ts` writes the same scripted replies to a file so the console can be walked by hand (see [console.md](console.md)).

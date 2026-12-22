@@ -1,0 +1,54 @@
+# Code Hands AI documentation
+
+Everything in this folder, grouped by what you want to do. If you are new, read the first three rows in order.
+
+## Start here
+
+| Read | You get |
+| --- | --- |
+| [../README.md](../README.md) | What Code Hands AI is, the five-minute run, the map of the repository |
+| [why.md](why.md) | **Why every technique in an agentic AI system exists**, in plain words, with one running story. Read this to understand the ideas before the code |
+| [../architecture.md](../architecture.md) | How the whole system works: flows, structure, when and where code is created, prompts, models, observability, security, cost, deployments, and a table of what is real, stubbed or untried |
+
+## Use it
+
+| Read | You get |
+| --- | --- |
+| [console.md](console.md) | The local web console: every screen and what it is for |
+| [desktop.md](desktop.md) | The Windows desktop app: projects, data folder, start with Windows |
+| [builder.md](builder.md) | Ask AI, the interview, generated files, Build it, Accept |
+| [blueprints.md](blueprints.md) | Six ready-made workflows and how to start from one |
+
+## Understand a part in depth
+
+| Read | You get |
+| --- | --- |
+| [quality.md](quality.md) | Test sets, judges, calibration, prompt proposals, failure clusters, alerts |
+| [connectors.md](connectors.md) | Connections: Gmail, IMAP and SMTP, REST, SQL, HubSpot, Odoo, Business Central, MCP, Slack and WhatsApp reviews |
+| [long-running.md](long-running.md) | The long-running agent: plan, checkpoint, hand off, stop on a budget |
+| [accounts.md](accounts.md) | People, roles, client workspaces, invitations |
+
+## Run it for a client
+
+| Read | You get |
+| --- | --- |
+| [deploy.md](deploy.md) | Docker Compose, environments, backups, running it in a client's own cloud |
+| [api.md](api.md) | The control API, by screen |
+| [operate-screens.md](operate-screens.md) | The Operate screens: Runs, Review, Tests, Deployments, Schedules, Alerts, Cost, Judges, Models, Memory |
+
+## Change it
+
+| Read | You get |
+| --- | --- |
+| [extending.md](extending.md) | Add a component, tool, adapter, connection kind, trigger or workflow |
+| [design-system.md](design-system.md) | The console's design system and the `#/design` page |
+
+## Reviews and background
+
+| Read | You get |
+| --- | --- |
+| [review.md](review.md) | A "fresh eyes" code review: 40-odd findings, most fixed and proved by tests |
+| [spikes.md](spikes.md) | What was checked about LangGraph and the queue |
+| [open-source.md](open-source.md) | Open source projects studied and what was taken from them |
+| [reading.md](reading.md) | A reading list of links, checked on 15 November 2026 |
+| [architecture.md](architecture.md) | The earlier design document. Section 17 of the root `architecture.md` lists where it differs from what was built |

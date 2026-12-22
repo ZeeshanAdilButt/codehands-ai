@@ -1,0 +1,157 @@
+# Running Code Hands AI for a client
+
+Two ways, with the same image and the same commands: in our cloud, or in the client's. See [architecture.md](architecture.md) for the two planes; this page is only about getting one client's stack up and keeping it safe.
+
+What is in the repo for this:
+
+| File | What it is |
+| --- | --- |
+| `docker-compose.yml` | Postgres, the migration job, the control API, workers, the Caddy ingress, scheduled backups |
+| `deploy/Dockerfile` | one image for the API, the worker and the one-off commands |
+| `deploy/Caddyfile` | the front door: TLS, `/v1` to the API |
+| `deploy/env/agency-cloud.env.example`, `client-cloud.env.example` | every setting, with what it means |
+| `deploy/backup.sh`, `backup-loop.sh`, `restore-test.sh` | Postgres dump on a schedule, and the proof that a dump restores |
+| `.github/workflows/ci.yml` | install, type check, layer lint, tests, compose check, image build, real Postgres smoke |
+| `apps/cli/src/ops.ts` (`pnpm ops ...`) | migrate, api, worker, create-owner, reset-link, outbox, backup, restore |
+
+Docker was not running on the machine where this was written. The compose file is checked statically (`tests/deploy.test.ts`: services, dependencies, health checks, published ports, volumes, every variable it reads exists in the env template) and everything else is tested on embedded Postgres (PGlite). **Nothing here has been started with Docker or run against a real Postgres yet.** The first-run checklist near the end is what to run once Docker is up.
+
+## The pieces
+
+```
+internet -> ingress (Caddy, TLS) -> api (control API) -> postgres
+                                    worker x N        -> postgres
+                          migrate (once)   backup (every 24 h)
+```
+
+- **postgres**: Postgres 16, data on the `pgdata` volume, reachable only inside the compose network.
+- **migrate**: `pnpm ops migrate`. Runs once and exits; the API, worker and backup wait for it. Migrations are SQL in `packages/adapters/src/postgres/migrations*.ts`, recorded in `schema_migrations`. Re-running it is harmless.
+- **api**: `pnpm ops api` on port 8787 inside the network. Does not run runs.
+- **worker**: `pnpm ops worker`. Takes run jobs off the Postgres queue. Scale with `docker compose up -d --scale worker=3`; the queue hands each job to one worker. Port 8788 serves its health.
+- **ingress**: Caddy on 80 and 443. With a domain name in `SITE_ADDRESS` it gets and renews a certificate itself.
+- **backup**: `pg_dump` into the `backups` volume every `BACKUP_INTERVAL_HOURS`, keeping `BACKUP_KEEP_DAYS` days.
+
+Health: `GET /healthz` (the process answers) and `GET /readyz` (the database answers and every migration is applied; `503` otherwise) on the API; the same two on the worker's port. The compose health checks use `/readyz`, so the ingress starts only when the API is ready, and the load balancer in front of a client's cloud should use it too.
+
+## Our cloud
+
+One VM (or one small instance) per client keeps clients apart without extra work. A shared stack with many workspaces also works (the code is multi-tenant, with row-level security), but one stack per client is the simpler promise to make.
+
+1. A Linux machine with Docker and the compose plugin, a DNS name pointing at it, ports 80 and 443 open, 2 GB RAM to start.
+2. Get the code (the private repo) onto it, then in its folder:
+   ```bash
+   cp deploy/env/agency-cloud.env.example .env
+   chmod 600 .env
+   # edit .env: SITE_ADDRESS, AP_PUBLIC_URL, AP_CONSOLE_URL, then every CHANGE
+   # make secrets with: openssl rand -hex 24
+   docker compose up -d --build
+   ```
+   The `api` and `worker` commands refuse to start while a setting still says `CHANGE`.
+3. Create the first owner (see below), open `https://SITE_ADDRESS`, sign in.
+4. Create the client's workspace and invite their admin (`POST /v1/workspaces`, `POST /v1/invitations`, or the console).
+5. Add the model keys to `.env` (`ANTHROPIC_API_KEY`), `docker compose up -d` again to apply.
+
+Update: `git pull`, `docker compose up -d --build`. The migration job runs first. Roll back code by checking out the earlier commit; migrations only add, so the older code still runs on a newer schema (a migration that removes something would say so in its commit).
+
+## The client's cloud
+
+The client owns the machines, the database and the keys; we own the image and the instructions. Same image, same commands, their infrastructure:
+
+- **Database**: their Postgres 14 or newer (RDS, Cloud SQL, Azure Database, or their own). Create a database `jiffy` and a user that owns it, not a superuser. Require TLS: `DATABASE_URL=postgres://jiffy:...@host:5432/jiffy?sslmode=require`. The migration creates a role `ap_app` (the row-level security role) and needs `CREATE ROLE` once; if their policy forbids it, create `ap_app` (`NOLOGIN`) for them first and let the user be a member of it.
+- **Where the containers run**: either the same compose file on a VM the client owns (their disk, their network; simplest, and the `postgres` and `backup` containers come with it), or their container platform (ECS, Cloud Run, Azure Container Apps, Kubernetes) with their managed Postgres. For the second, build `deploy/Dockerfile` into their registry and run
+  - a one-off task `pnpm ops migrate` before each release,
+  - a service `pnpm ops api` (port 8787, health check `GET /readyz`) behind their load balancer with TLS,
+  - a service `pnpm ops worker` with 2 or more instances (health on 8788 `/readyz`),
+  - all with the env from `deploy/env/client-cloud.env.example`, put in their secret manager.
+- **Files** (attachments, originals) go to the folder in `AP_FILES_DIR`, which every API and worker container must share (a mounted volume or file share). An object storage adapter is not written yet; until it is, use one VM or a shared volume.
+- **Secrets**: they come from the environment. Put the model keys and `DATABASE_URL` in the client's secret manager and inject them. A `Vault` adapter for a cloud secret manager is not written yet (see assumption 17).
+- **Their identity**: sign-in is by password, GitHub or Google. SSO with their own identity provider is not built.
+- **Backups**: their database service's own snapshots are the backup; add `deploy/backup.sh` as a scheduled job too if they want dumps (it needs `pg_dump` and the usual `PG*` variables). Run `deploy/restore-test.sh` against a copy once.
+- **Handover of control**: nothing phones home. We reach the stack only through what the client opens to us (a VPN, or an invited agency account in their workspace).
+
+## First owner
+
+```bash
+docker compose run --rm -e AP_OWNER_PASSWORD='a long passphrase' api pnpm ops create-owner --email you@agency.example --name "Your Name"
+```
+
+Or open the console and use first-run setup with `AP_SETUP_TOKEN`. After that, people come by invitation. Without a mail server, invitations and resets show their link to the owner (the console shows them, or `docker compose run --rm api pnpm ops outbox`).
+
+## Migrations as a command
+
+```bash
+docker compose run --rm migrate                       # apply what is pending
+docker compose run --rm migrate pnpm ops migrate --status   # list applied and PENDING
+pnpm migrate                                          # the same, from a checkout, with DATABASE_URL set
+```
+
+Run one migrator at a time: the compose file does, and on other platforms run it as a single task before starting the new API and workers. The API and worker do not migrate on their own (`autoMigrate` is off for them); they wait up to two minutes for the migrations to appear.
+
+## Backups
+
+Two layers, both for Postgres:
+
+1. **Scheduled dumps.** The `backup` service writes `jiffy-YYYYMMDDTHHMMSSZ.dump` (custom format) and a `.sha256` into the `backups` volume every 24 hours (first one a minute after start), and deletes dumps older than 14 days. The dump goes to a `.part` file first, so a half-written file is never taken for a good one. **A volume on the same machine is not a backup against losing the machine.** Copy the dumps elsewhere: a nightly `rclone` or `aws s3 sync` of the volume's folder to storage the client or we own, or a disk snapshot of the VM. Do not rely on the one volume.
+2. **A logical copy**, for small installations and for moving between machines: `pnpm ops backup --out file.json` and `pnpm ops restore --in file.json` (into a fresh, migrated database). It is tested (`tests/backup.test.ts`: every table, sign-in still works, tenants still apart, ids continue). It skips sessions. The file holds password hashes and all client data: keep it as private as the database.
+
+Run a dump by hand: `docker compose run --rm --no-deps --entrypoint /bin/sh backup /deploy/backup.sh`.
+
+Restore into the running database (this replaces its contents):
+```bash
+docker compose stop api worker ingress
+docker compose run --rm --no-deps --entrypoint /bin/sh backup -c 'ls -1t /backups/*.dump | head -3'   # pick one
+docker compose run --rm --no-deps --entrypoint /bin/sh backup -c 'pg_restore --no-owner --clean --if-exists --exit-on-error -d jiffy /backups/jiffy-20261115T020000Z.dump'
+docker compose up -d
+```
+Files in `AP_FILES_DIR` are not in the dump; back that folder up as well.
+
+**Restore test.** A backup nobody has restored is a hope. `deploy/restore-test.sh` restores the newest dump into a scratch database (`jiffy_restore_test`), compares the restored data with the data inside the dump by checksum, checks every migration and every row-level security policy came back, and drops the scratch database. It never touches the live one.
+
+```bash
+docker compose run --rm --no-deps --entrypoint /bin/sh backup /deploy/restore-test.sh
+# prints "RESTORE TEST PASSED for /backups/jiffy-....dump" or exits non-zero
+```
+Run it after the first backup, then monthly, and after any Postgres upgrade. The CI job `real-postgres` runs the same script against a Postgres service.
+
+## When Docker is up: the first-run checklist
+
+Run these in order on a machine with Docker. Each says what to expect. Tell us about anything that differs: it is the first time they run.
+
+```bash
+# 0. static check of the compose file with the example settings
+cp deploy/env/agency-cloud.env.example .env
+sed -i 's/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD='"$(openssl rand -hex 24)"'/' .env
+docker compose config --quiet                 # silent = valid
+# 1. build the image
+docker compose build                          # ends with the image jiffy-ai:local
+# 2. fill in the CHANGE lines (AP_SETUP_TOKEN, AP_API_KEY), then start
+docker compose up -d
+docker compose ps                             # postgres, api, worker, ingress, backup "healthy"/"running"; migrate "exited (0)"
+docker compose logs migrate                   # "applied migrations: 1, 2, 100"
+# 3. health
+curl -fsS http://localhost/healthz            # {"ok":true}
+curl -fsS http://localhost/readyz             # {"ok":true,"database":"up","migrations":3}
+docker compose exec worker node -e "fetch('http://127.0.0.1:8788/readyz').then(r=>r.text()).then(console.log)"
+# 4. first owner and sign in
+docker compose run --rm -e AP_OWNER_PASSWORD='a long passphrase' api pnpm ops create-owner --email you@example.test
+curl -fsS -X POST http://localhost/v1/auth/login -H 'content-type: application/json' -d '{"email":"you@example.test","password":"a long passphrase"}'
+# 5. scale workers
+docker compose up -d --scale worker=3 && docker compose ps worker
+# 6. a backup and its restore test (do not wait a day)
+docker compose run --rm --no-deps --entrypoint /bin/sh backup /deploy/backup.sh
+docker compose run --rm --no-deps --entrypoint /bin/sh backup /deploy/restore-test.sh   # RESTORE TEST PASSED
+# 7. the schema survives a restart of Postgres
+docker compose restart postgres && sleep 10 && curl -fsS http://localhost/readyz
+# 8. clean up if this was only a trial
+docker compose down -v
+```
+
+On Windows with Docker Desktop use WSL or Git Bash for the `sed` and `curl` lines.
+
+## Not done yet
+
+- A console container (the Caddyfile has the place for it) and the console's pages for accept-invite and reset-password.
+- Object storage for files, a cloud secret manager adapter, a shared (not per process) login throttle.
+- pg-boss as the queue; today the Postgres queue in `packages/adapters/src/queue.ts` runs.
+- Zero-downtime deploys: `docker compose up -d --build` replaces the API and workers one service at a time with a short gap. Runs in flight resume from their checkpoints.
+- Alerting on a failed backup beyond the container log. Point the client's monitoring at the `backup` container's log, or at the age of the newest file in the volume.

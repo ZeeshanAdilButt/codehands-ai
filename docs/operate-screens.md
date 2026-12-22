@@ -1,0 +1,81 @@
+# The Operate screens
+
+The screens where a business owner watches and steers the running system: Runs, Review queue, Tests, Deployments, Schedules, Alerts, Cost, Judges, Prompt proposals, Models, Memory and Blueprints. Each answers one question first, uses plain words, and handles loading (placeholder lines), nothing to show (an empty state that says what the place is and what to do), failure (the reason and Try again), long values, a phone width (rows become stacked cards, or a table says it scrolls sideways) and the keyboard. State is never only a colour: statuses carry an icon and a word.
+
+Code: `apps/console/web/src/screens/*.tsx` (one file per screen; `Ops.tsx` and `Admin.tsx` only re-export names the app imports), shared pieces in `operate-ui.tsx` (money, durations, status, filters in the address, confirmations, charts, field-by-field comparisons) and styles in `operate.css` (tokens only). They sit on the shared design system (`ui.tsx`: Dialog, DataTable, Chip, SegmentedControl, EmptyState, InlineError, Tabs).
+
+## Runs
+
+Question: what happened, and what needs me? `GET /v1/run-list` returns one page plus counts per status, the choices each filter offers, the total cost of the match and failures grouped by cause.
+
+- Status tabs with counts (All, Needs you, Failed, Running, Finished, Cancelled); filters for workflow, what started it, customer, date range (or between two dates), search (run id, customer, workflow, error text) and order (newest, oldest, most expensive, slowest). Replays and reruns are hidden unless asked for.
+- Saved views: four built in (needs attention, failed in the last day, most expensive this week, slowest) and your own (kept in this browser). Every filter lives in the address, so a view or a search can be linked.
+- Columns: status, run, workflow, customer, started by, started, duration, cost, and where it stopped (the box, and the reason for a failure or "waiting for a person for 6 h"). A waiting run shows the time its boxes ran, not the time it waited.
+- "Why runs failed": failures grouped by cause with ids and numbers ignored ("order 12 not found" and "order 98 not found" are one cause), the box, share, last seen and example runs.
+- Live: refreshes every 5 seconds while the page is open (switch it off with Live: on), new rows are marked.
+
+### Run detail
+
+Header with status, cancel, save as a test case, and rerun from a box. A failure banner names the box, the number of tries and the reason. Numbers: time taken, cost and tokens, boxes that ran, retries, what started it and the deployment.
+
+- Timeline: every box visit in order with status, exit taken, tries, a bar showing when it ran and for how long, time and cost. Open a box (the address keeps it: `?box=read`) for its model, tokens, prompt version, and tabs: What changed (a field by field comparison of what it was given and what it produced), Input, Output, Prompt (the stored prompt with its version and the exact text sent to the model, with the model's answer), Calls, and Rerun from here.
+- Rerun from here: choose another model, another prompt text, or both. The cost is estimated before anything runs (`POST /api/runs/:id/rerun-box/estimate`: this box and the ones after it, at the tokens they used, on the model each would use), a real model gets a warning, and a confirmation says exactly what happens: a new run is made, the earlier boxes answer from the record, nothing outside is called or written, the original is unchanged.
+- Flow (the workflow picture with each box's status), Input and result (including a comparison with the original when this run is a replay), Events (everything recorded, in words, with details), Replays (runs made from this one).
+
+## Review queue
+
+Question: what does a person need to decide? `GET /v1/reviews` carries the question, the data to check, the run's own input (the email or document), who it is for and what started it.
+
+Queue on the left (oldest first or by workflow, overdue marked), the original and what the system understood side by side, then Approve (`A`), Change it (`E`, fields become editable, only changed fields are sent), Reject (`R`, a reason is required, quick reasons offered). `J` and `K` move. Field level confidence is shown when the box reports it (a `confidence` number for the whole item, or a map per field; a `missing` list marks absent fields). The target answer time is the "review waits too long" alert rule (24 hours by default) with a bar for the time already waited. There is no approve all: each answer is for the item on screen, and a half second pause after an item opens stops a key meant for the last one answering this one.
+
+The Answered tab (`GET /v1/reviews/history`) shows decision, who, how long it waited, the reason, what was changed and whether the correction was reused: a correction can be made a memory, and once that memory is approved its uses are counted.
+
+## Tests
+
+`GET /v1/workflows/:name/test-matrix` returns the cases (input, expected result), the newest deployments with labels and score, and the newest result of each case on each deployment. A case passes when every field it expects is reproduced.
+
+Before and after (live against the newest scored draft or staging deployment), pass rate per deployment and what it fixed or broke against the one before, cases with their result on the chosen deployment, and Why it failed (the fields that differ, expected against produced). Run now scores a deployment (confirmation with an estimate; a real model costs what it costs). Add a case from a real run in one click lists recent finished runs.
+
+## Deployments
+
+The labels as a flow: Draft, Staging, Live, and the previous live (the target of Roll back), each with its deployment, age, test cases passing and what to do next. Moving to live checks the score gate (the deployment must pass at least as large a share of the test cases as the live one): when it is not met, the confirmation says so and needs an explicit tick. Every move and roll back has a confirmation that states the exact effect (new runs follow the label, started runs finish where they started, nothing is deleted). Only the agency owner can put live or roll back. What changed compares two deployments: prompt wording as a line comparison, model and box settings, boxes, arrows and the code reference. All deployments and History (including rollbacks) follow.
+
+## Schedules
+
+Question: what starts on a timer? Plain timing ("Every weekday at 08:00") for cron and intervals, next and last run, active or paused, the rule for times missed while the server was off (run once, skip, catch up), customer. Presets for new schedules (every 15 minutes, hourly, daily, weekdays, a cron line, every N seconds), a preview of the next five runs and removal behind a confirmation. Runs a schedule starts have the trigger `schedule`, so Runs can filter them.
+
+## Alerts
+
+What fired (open or all, with a count, mark as seen, links to the runs and deployments) and the rules in words, with their numbers ("hours a review may wait: 24") that the owner can change, turn off or remove. New rules have a number field per type, an email, and for success and time rules an opt in to roll live back.
+
+## Cost
+
+Spend per day as a bar chart with labelled axis and a text table for screen readers, by workflow, customer, box and model, most expensive runs, filters for period, workflow and customer. Budgets show a meter with the amount used, the warning percent and state (within, close to the limit, over); the owner sets them for the workspace, a workflow or a customer.
+
+## Judges
+
+A judge, how much it agrees with the person's marks (meter against the needed share), and Show where it disagrees: the confusion table in words (you said pass, the judge said fail: too strict; you said fail, the judge said pass: too lenient and risky), what agreement and kappa mean, and the runs where it disagreed with the judge's reason.
+
+## Prompt proposals
+
+Request a proposal (workflow, prompt, model; shows how many test cases will be replayed and warns about a real model), then each proposal shows now against proposed with the score difference and the number of cases, the wording as a line comparison and a case by case table. Approve and reject have confirmations; approval saves a version labelled proposed and never moves a label.
+
+## Models
+
+Model, kind (stand-in or real and billed), prices per million tokens, fallback, last 30 days of use and an on or off switch; add or change a model below.
+
+## Memory
+
+Status tabs, scope filter and search; each memory shows where it applies (everywhere, a workflow, a box, a customer), its source (a correction on a run, or by hand, and who), its approval and use count. Approve, Reject and Forget (the note stays in the audit log) all confirm. `GET /v1/memories` accepts `status`, `scope` and `q`.
+
+## Blueprints
+
+Search in plain words, kind of business and system filters, a card per blueprint with the problem it solves, the systems it needs, who it asks and how many sample cases test it, See how it works (boxes, the questions Ask AI will ask, the workflow file) and Start Ask AI from this.
+
+## Server changes behind the screens
+
+`GET /v1/run-list`, `GET /v1/reviews/history`, `GET /v1/workflows/:name/test-matrix`, `POST /api/runs/:id/rerun-box/estimate`; `GET /v1/runs/:id` also returns the prompt texts and the replays; `GET /v1/reviews` carries the run input; memories carry source and approval; deployment history carries the kind of move; runs started by a schedule are recorded with the trigger `schedule` (they were recorded as `api`). Tests: `tests/operate-api.test.ts`, the estimate test in `apps/console/test/workbench.test.ts`.
+
+## Checking them
+
+`pnpm console:walk` opens every screen with `tools/walk-operate.ts` data (about 420 runs over 30 days with failures of several causes, 26 waiting reviews some overdue, answered reviews, cases scored on four deployments, judges, proposals, budgets, schedules, alerts, 40 memories) at 1280 and 375 wide, light and dark, and `tools/console-walk-operate.ts` clicks through filters, tabs, J and K, change and reject, confirmations and what must close with Esc. It fails on a console error, a failed request, sideways scrolling, a control with no name or a spinner that never stops.

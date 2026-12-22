@@ -1,0 +1,158 @@
+# The Code Hands AI console
+
+The web app for the agency and its clients. It runs on one machine on top of the control API (real sign-in, roles and workspaces), adds the Ask AI builder, and starts everything one machine needs.
+
+## Start it
+
+```bash
+pnpm install
+pnpm start          # builds the web app, then starts the API, the workers, the schedules loop and the console on http://127.0.0.1:8788
+```
+
+Add `--no-open` to keep the browser from opening. Other commands:
+
+```bash
+pnpm console:build  # build the web app only (apps/console/dist)
+pnpm console        # start without building (needs a build)
+pnpm console:dev    # Vite dev server on :5188, forwarding /v1 and /api to :8788
+```
+
+Environment: `PORT`, `JIFFY_DATA_DIR`, `JIFFY_CLIENTS_DIR`, `JIFFY_OWNER_EMAIL`, `JIFFY_OWNER_PASSWORD`, `ANTHROPIC_API_KEY`, `AP_API_KEY` (a machine key for scripts), `DOCLING_PYTHON` (reading scans), and the names of the secrets that connections point at. The server listens on `127.0.0.1` only, refuses other `Host` values and refuses writes from other sites.
+
+### The login the first start creates
+
+On the first start (no users yet) one **agency owner** is created: `owner@jiffy.local` (or `JIFFY_OWNER_EMAIL`). Its password is `JIFFY_OWNER_PASSWORD` when that is set. Otherwise one is generated, printed once and saved to `.data/console/first-login.txt` (outside git; delete it after you change the password). Lost it: `pnpm ops reset-link --email owner@jiffy.local` prints a reset link.
+
+## Who sees what
+
+| Who | Sees |
+| --- | --- |
+| Agency owner | Everything: all client workspaces (switcher in the sidebar, "New client workspace"), the builder, going live, AI settings and the saved key, alert rules, budgets |
+| Agency builder | The builder and the operating screens; cannot put a bundle live, or change AI settings, alert rules or budgets |
+| Client admin, client staff | Their own workspace only, and only the client view: overview, runs, the questions waiting for them (they can answer), costs. No code, prompts, wiring or other clients |
+
+Sign-in, accept-invitation (`/accept-invite?token=`) and reset-password (`/reset-password?token=`, asked for under "Forgot your password?") are pages of the console. Without a mail server the agency owner reads the link from `GET /v1/outbox` or `pnpm ops outbox`.
+
+## What is stored where
+
+| What | Where | In git |
+| --- | --- | --- |
+| Client folders written by Ask AI | `clients/WORKSPACE/NAME/` | yes, commit them when you are happy |
+| Database (embedded Postgres) and stored files | `.data/console/platform/` | no |
+| Interviews, build records, sandboxes | `.data/console/interviews/`, `.data/console/tenants/WORKSPACE/` | no |
+| Settings and a saved API key | `.data/console/settings.json` | no |
+
+## Screens
+
+| Screen | What it does | Backed by |
+| --- | --- | --- |
+| Home | The first screen: one next step, a first-run checklist that follows what really exists (AI provider ready, project or workspace, interview, generated files, a built box, a deployed and run sample), what needs you (reviews, failed runs, alerts, prompt proposals, folders that do not compile) and the busiest workflows | `/api/ai`, `/api/interviews`, `/api/clients`, `/v1/workflows`, `/v1/runs`, `/v1/reviews`, `/v1/alerts`, `/v1/prompt-proposals` |
+| Workflows | Deployed workflows and client folders | `/v1/workflows`, `/api/clients` |
+| Ask AI | The interview, the checklist, the canvas, generate, fix. Lists what each turn changed, keeps locked and built boxes out of the builder's reach, and asks before Generate changes the contract of accepted code (that box then needs a new build). Starts from the closest blueprint (or one you pick, or none), knows the connector library and that PDF, Word and Excel can be inputs | `/api/interviews/*`, `/v1/blueprints` |
+| Client folder | Compiler check, files, Build it, diff, accept or reject, deploy as draft, Run a test | `/api/clients/*`, `/api/builds/*`, `/api/workflows/:name/samples`, `/api/workflows/:name/test-run`, `/api/runs/:id/outcome` |
+| Blueprints | The six ready-made workflows: search, what they need, questions they ask, "Start Ask AI from this" | `/v1/blueprints` |
+| Connections | Connections of the workspace; connect Gmail, IMAP and SMTP, REST, SQL, HubSpot, Odoo or Business Central; Test | `/v1/connector-library`, `/v1/connections`, `/v1/connections/:name/test` |
+| Runs, Review queue, Tests, Deployments | As before | `/v1/runs`, `/v1/reviews`, `/v1/workflows/*` |
+| Schedules | Cron or interval, preview of the next runs, pause, resume, remove | `/v1/schedules` |
+| Alerts | What fired, rules (the owner edits), check now | `/v1/alerts`, `/v1/alert-rules` |
+| Cost | Totals, per day, box and model, top runs, budgets (the owner edits) | `/v1/cost/*` |
+| Quality (Judges, Prompt proposals) | One navigation item, two tabs. Create a judge and check it against your pass and fail marks; compare, approve or reject a proposed prompt | `/v1/judges` |
+| Prompt proposals | Compare, approve (saved under the label `proposed`) or reject | `/v1/prompt-proposals` |
+| Models, Memory | As before | `/v1/models`, `/v1/memories` |
+| AI settings | Provider readiness, connection tests, API keys and model names (owner) | `/api/ai/*` |
+
+Built since: the Ask AI session per interview with live progress and the login that is billed; People (invitations with a role, pending list, copy link, revoke); Password and the first-password bar; Code tab editing for a client component (library code stays read only); canvas editing (palette, drag or form arrows, delete a box) on the client folder page; Rerun from this box on a run; Connectors with secrets in an encrypted local vault (`vault.enc.json` and `vault.key` in the data folder, or `JIFFY_VAULT_KEY`). Never committed or pushed by any of it. Still not built: editing the canvas from the Ask AI interview picture, editing library code, SSO.
+
+## The console's own routes
+
+They sit behind the same guard as `/v1`, one entry each in `apps/console/src/gates.ts`, and every call works in the workspace named by `x-tenant-id`.
+
+| Routes | Needs |
+| --- | --- |
+| `GET /api/about` | any seat |
+| `GET /api/ai`, `PUT /api/ai/last`, `POST /api/ai/test` | `builder.use` (agency) |
+| `PUT /api/ai/settings` | `ai.configure` (agency owner) |
+| interviews, `GET /api/clients...`, `POST /api/clients/:name/check`, `GET /api/clients/:name/rebuild-check`, `GET /api/interviews/:id/changes`, `PUT /api/interviews/:id/lock`, `POST /api/clients/:name/builds`, `GET /api/builds/:id`, `POST /api/builds/:id/reject`, `GET /api/clients/:name/samples` | `builder.use` |
+| `POST /api/builds/:id/accept`, `POST /api/clients/:name/deploy`, `POST /api/clients/:name/run` | `build.write` (agency) |
+| `GET /api/workflows/:name/graph`, `GET /api/components/source` | `platform.read` (agency) |
+
+## From a blueprint to a running draft
+
+1. **Ask AI** with the first description: the closest blueprint (search over its type, tags and text) becomes the starting spec, so the canvas is already a working workflow. The model is told which blueprint it started from, what the blueprint's author would ask, which connector kinds exist and that documents are inputs.
+2. **Generate** writes `clients/WORKSPACE/NAME/` (workflow, contracts, tests, prompts, `connections.yaml`, `blueprint.json`).
+3. **Build it** writes the boxes the library lacks, with the provider chosen under "Ask with" (the same choice the interview used), in a sandboxed copy. You see the diff and the checks, then **Accept**.
+4. **Deploy as draft** seeds the prompts, gives the workspace the blueprint's stand-in systems (fake databases and web services that live in this server), copies stand-in connections to staging, and labels the bundle `draft`. A real system never gets an automatic staging copy: set one up under Connectors.
+5. **Run a test** (workflow page, client folder, Deployments; the Home checklist step opens it) runs the draft on a sample and shows the path, outputs, cost and duration. It times out after a minute with Try again. It shows in Runs and Cost and, for the client, in their own view.
+
+## Look and feel
+
+Black accent on true neutrals, calm and quiet. Light, dark and auto themes (follows the system, the account menu in the sidebar overrides it), layouts checked at 375 px wide with no sideways scrolling, no outside fonts or requests. The scales (spacing 4, 8, 12, 16, 24, 32; radius 6, 8, 12; type 12 to 24), every shared piece (Button, Chip, Card, PageHeader, DataTable, EmptyState, Field, Dialog, confirmDialog, Toast, Tabs, Menu, Tooltip and the rest), the colour tokens and the rules for using them are in [design-system.md](design-system.md). A live copy of every piece in the light and the dark theme is at `#/design` (not in the navigation).
+
+State never depends on colour alone (a coloured badge carries an icon, a failed field carries an icon and words), focus is a 2 px outline, motion is short and switched off by the system's reduced motion setting, and the browser's own confirm, alert and prompt boxes are never used.
+
+## Navigation and keyboard
+
+The sidebar is grouped by task: Home, Build (Projects in the desktop app, Ask AI, Blueprints, Workflows), Operate (Runs, Review queue, Tests, Deployments, Schedules, Alerts, Cost, Quality) and Setup (Connections, Models, Memory, People, AI settings). Groups collapse and the choice is remembered; the rail button collapses the whole sidebar to icons. Reviews waiting and alerts nobody has seen show as counts. The client workspace (and in the desktop app the project) is switched from the top of the sidebar. On a phone the groups sit in a drawer behind a bottom bar (Home, Ask AI, Runs, Review, More).
+
+| Keys | What they do |
+| --- | --- |
+| Ctrl+K or / | Command palette: jump to a screen, project, workflow, client folder, run or interview, or run an action (new project, new interview, new client workspace, open the canvas full screen, change theme) |
+| ? | List of shortcuts |
+| g then h, a, w, r, q, c, p, b, t, d, s | Go to Home, Ask AI, Workflows, Runs, Review queue, Cost, Projects, Blueprints, Tests, Deployments, Schedules |
+| F, Esc | Full screen canvas, leave it |
+| Ctrl+Z, Ctrl+Shift+Z | Undo and redo on a canvas (moves, tidy, align, and on a client folder arrows and added boxes) |
+| Delete | Delete the selected arrow (undoable) or box (asks first) on a client folder canvas |
+| Ctrl+Enter | Send in Ask AI |
+
+## The canvas
+
+The workflow picture (Workflows, a run, a client folder, the interview) fits itself to its frame on load, on resize and when boxes change, never below a readable zoom (a longer flow shows its first part; pan or press Fit). Long flows wrap into rows to the width of the frame, branches stack, a single column on a phone runs top to bottom. Each box shows its kind (icon), name, component, state in a run, and, on a workflow page, its model, success rate and cost. The toolbar has Add box (client folder only), Tidy, Fit, Undo, Redo, Snap, Align (two or more selected boxes) and Full screen. Drag a box to move it, Shift and drag selects several, Ctrl and click adds one; moves are remembered in this browser. The box inspector has Prompt, Tools, Output, Behaviour, Code and History tabs. Only the client folder page can change boxes and arrows. The layout and fit code is `apps/console/web/src/layout.ts`.
+
+## Ask AI
+
+A workbench: the conversation on the left (each turn labelled, long answers fold and scroll inside their own box, answers are kept in this browser as you type, Skip is one click on the question, a failed send shows the error in the conversation with Try again and keeps what you typed, while the builder works the real elapsed time and the program's own progress lines show), and on the right what is known (the nine topics as a rail), the live workflow and Generate. "Ask with" is one line that says who answers and who is billed, and opens to change it.
+
+## Check every screen
+
+```bash
+pnpm console:walk            # builds, starts the walk server on :8832, opens every screen at 1280 and 375 wide, light and dark
+pnpm console:walk -- --quick # one size, light only
+pnpm console:walk -- --shots .data/walk-shots
+```
+
+Fails on a console error, a failed request, sideways scrolling, clipped text, a control or field with no name, text under 12 px, a focusable control with no visible focus outline, a browser confirm, alert or prompt box, or a spinner that never stops. It also opens the command palette, the shortcut list, the collapsible rail, the phone bottom bar, the switcher, the dialogs and the confirm dialogs. Needs Chrome or Edge (`JIFFY_BROWSER` names another). What it found and fixed:
+
+## Walk it with a scripted model
+
+```bash
+npx tsx tools/make-walkthrough-script.ts .data/walk/script.json support
+JIFFY_AI_SCRIPT=.data/walk/script.json JIFFY_DATA_DIR=.data/walk/data JIFFY_CLIENTS_DIR=.data/walk/clients JIFFY_OWNER_PASSWORD="pick a long one" pnpm start
+```
+
+This adds "Scripted replies (testing only)" to the Ask with choice. Make a client workspace, start an interview with that choice, press Generate, Build it, Accept, Deploy as draft and Run it. Keep the data and clients folders inside the repository so the sandbox type check can find `node_modules`. The `orders` mode of the script tool plays the older three-turn order intake interview instead.
+
+## What needs you
+
+Pressing Test on the real AI providers (Anthropic API key, Claude Code CLI, Codex CLI) and on a real connection. Nothing in the tests or in this walk-through calls a real model or system.
+
+## New console routes
+
+| Routes | Needs |
+| --- | --- |
+| `GET /api/interviews/:id/progress` | `builder.use` |
+| `PUT /api/components/source`, `POST /api/clients/:name/edit` | `build.write` |
+| `GET /api/runs/:id/prompts`, `GET /api/runs/:id/box/:node`, `GET /api/runs/:id/case-boxes` | `platform.read` |
+| `GET /api/runs/:id/repeat-score` (this test and the earlier ones with the same input, box by box, from the records) | `platform.read` |
+| `POST /api/runs/:id/boxes/:node/case` (keep a box's real input and answer as its test case), `POST /api/clients/:name/boxes/:box/cases/run` | `builder.use` |
+| `POST /api/runs/:id/rerun-box` | `run.replay` |
+| `POST /api/runs/:id/rerun-box/estimate` | `platform.read` |
+| `GET /api/vault`, `PUT /api/connections/:name`, `PUT` and `DELETE /api/connections/:name/secret` | `connections.write` |
+
+## Look at every screen without spending anything
+
+```bash
+pnpm --filter @ap/console exec vite build --outDir ../../../.data/walk-dist --emptyOutDir
+npx tsx tools/walk-server.ts --port 8791 --data .data/walk --dist .data/walk-dist
+```
+
+Stand-in Claude Code and Codex programs (slow on purpose), a scripted model, a stand-in network, and a client folder already built and run. It uses its own data folder and port, so it can run beside `pnpm start`.

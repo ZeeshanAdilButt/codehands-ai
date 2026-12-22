@@ -1,0 +1,157 @@
+# Extending Code Hands AI
+
+How to add things to the framework, as checklists that name the exact files. Every checklist here was
+followed literally to build the `claim-check` workflow (see "The proof" at the end), and
+`tests/extending.test.ts` keeps it honest. Read [architecture.md](architecture.md) first for the layers:
+
+```
+core  ->  ports  ->  runtime / adapters / services  ->  components  ->  apps
+```
+
+A package may only import the ones listed for it in `tools/check-layers.ts` (`pnpm lint:layers`). The two rules that
+matter when you add things: **components import only `core` and `ports`**, and **a component never imports another
+component**. Share code through `packages/components/src/schemas.ts` or `define.ts`, never between component files.
+
+## Words that mean one thing here
+
+| Word | Meaning | Where you see it |
+| --- | --- | --- |
+| box | one node of a workflow, an instance of a component | `nodes:` in `workflow.yaml` |
+| component | the code of a box: contract plus one function | `packages/components/src/<kind folder>/<name>.ts` |
+| exit | a named way out of a box (`yes`, `no`, `approved`); one arrow per exit | `exits` of a route, decision or review; in code and the database it is still called `port` |
+| port (hexagonal) | an interface the core depends on (`Database`, `Http`, `Model`) | `packages/ports/src/index.ts` |
+| adapter | a real implementation of a port | `packages/adapters/src` |
+| service | logic over the database that is not a box (prompts, memory, deployments) | `packages/services/src` |
+| tool | a function a box may call through `ctx.tools.call`; recorded and replayed | `packages/components/src/tools/` |
+| connection | a named outside system (an ERP database or API) with a kind, settings and a secret name | Connections screen, `ctx.connections` |
+| bundle | one workflow version plus frozen tuning; labels (`draft`, `staging`, `live`, `canary`) point at bundles | `DeploymentService` |
+
+## 1. A new component
+
+A component is one file with a contract (config, input, output) and one function.
+
+1. **Create** `packages/components/src/<folder>/<name>.ts` where `<folder>` is the folder of its kind
+   (`triggers`, `agents`, `routes`, `decisions`, `code`, `actions`, `reviews`, `flow`; the table is `KIND_INFO` in
+   `packages/core/src/component.ts`). Export `defineComponent({ kind, name: '<folder>/<name>', config, input, output, run })`
+   using `defineComponent` from `../define.ts`. The name must start with the folder; a test checks it.
+2. **Declare what it uses**: `tools: [...]` (tool names), `connections: [...]` (connection names, or `config.<key>` for a
+   name the box's config holds), `prompts: [...]` (prompt keys, for the palette). A box can only use what it declares.
+3. **Exits**: for a route, decision or review add `ports: ['a', 'b']` (or a function of the config) and return
+   `exit('a', output)` from `run`.
+4. **Register**: in `packages/components/src/index.ts` add one `import` and add the component to the `library` array.
+   A client repo does not edit this file: it passes `createPlatform({ components: [...] })`.
+5. **Test**: a component is tested through a workflow: `miniPlatform([...])` and `deploy`/`runOnce` from
+   `tests/helpers.ts`, or `createPlatform({ components })`. See `tests/extending.test.ts`.
+
+What you get without writing it: input and output checks, retries with feedback (`tries`), `timeout`, `on_fail`,
+recorded model/tool/connection calls, replay, cost per box, per-box rollups, the contract in `GET /v1/components`.
+`tries`, `timeout`, `on_fail`, `retry_for` and `retry_every` work on every box; do not declare them unless you want a default.
+`retry_for: 10m` keeps trying a box that fails its tries (a system that is down for a while) until 10 minutes have
+passed since it first started, waiting `retry_every` between rounds (default a tenth of `retry_for`, 5 s to 5 min).
+A wait over 10 seconds does not hold a worker: the run is queued again for that time and continues from its checkpoint.
+
+`ctx` (`ComponentContext` in `packages/ports/src/index.ts`): `prompt(key, vars)`, `model.generate`, `tools.call`,
+`connections.database/http`, `documents`, `askHuman`, plus `runId`, `tenantId`, `attempt`, `feedback`, `customer`,
+`idempotencyKey` and `dryRun`. An Action passes `ctx.idempotencyKey` to the outside system.
+
+## 2. A new component kind
+
+Only when a box needs different *treatment*, not just a different job. Most new things are a new component of an existing kind.
+
+1. Add a line to `KIND_INFO` in `packages/core/src/component.ts`: `folder`, default `tries`, and `writes` (true when the
+   box changes something outside; policy rules then apply to it and replay gives it stand-in answers).
+2. Create the folder `packages/components/src/<folder>/` (the layer lint picks it up from `KIND_INFO`).
+3. If the kind changes how the graph is built (like `trigger` and `for-each`), also change
+   `packages/runtime/src/compile.ts` and `graph.ts`; plain kinds need nothing else.
+4. The builder (`apps/control-api/src/builder.ts`) and the palette read the table; nothing to edit there.
+
+## 3. A new tool
+
+A tool is a function boxes call as `ctx.tools.call('name', input)`. It is recorded, so replay never runs it again.
+
+1. Create `packages/components/src/tools/<name>.ts` exporting a `Tool` (`name`, `call(input, deps)`). `deps` has
+   `documents` (the tenant's own folder), `scope` (tenant, workflow, box, customer) and the services below.
+2. Add it to the array in `packages/components/src/tools/index.ts`. A client repo passes `createPlatform({ tools: [...] })`.
+3. A component lists it in its `tools: [...]`.
+
+**A tool that needs a new service** (reading memory was the first): add the interface to `ToolServices` in
+`packages/ports/src/index.ts`, implement it in `packages/services/src`, and add one line to `toolServices` in
+`apps/control-api/src/platform.ts`. Nothing in the harness changes, and the tool is replay-exact.
+
+## 4. A new adapter
+
+An adapter implements a port in `packages/ports/src/index.ts`.
+
+| Port | Example | Files |
+| --- | --- | --- |
+| `Database` | MySQL for a client's ERP | `packages/adapters/src/<x>/<name>.ts`; export it from `packages/adapters/src/index.ts`; plug it in as a connection kind (section 5) |
+| `Http` | a client's API with its own auth | same |
+| `ModelProvider` | another model host | implement `supports(model)` and `generate`; pass `createPlatform({ extraProviders: [...] })`; add its models with `PUT /v1/models/:name` |
+| `Documents` | S3 or R2 | implement `put/get/exists/list/delete`; pass it where `createPlatform` builds `documents` (`documentsDir` today; add an option next to it) |
+| `Queue` | pg-boss | implement `enqueue/claim/complete/fail/touch`; one place in `platform.ts` |
+| `Vault` | a cloud secret manager | implement `get(ref)`; `createPlatform({ vault })` |
+
+Adapters import only `core` and `ports`. Tests use the fakes (`FakeProvider`, `FakeHttp`, `MemoryDocuments`); nothing in the suite calls out.
+
+## 5. A new connection kind
+
+A connection kind is how a named connection (a row on the Connections screen) turns into an adapter.
+
+1. Write the adapter (section 4), a function `(ctx: { settings, secret }) => Promise<Database | Http>`.
+2. Plug it in: `createPlatform({ drivers: { database: { 'my-kind': factory } } })` (or `http`). The built-in kinds
+   (`postgres`, `pglite`, `fetch`, `fake`) are in `platform.ts`.
+3. A tenant gets one with `PUT /v1/connections/:name` `{ kind: 'my-kind', settings, readOnly, secretRef }`. The factory
+   adds read-only enforcement, rate limits and staging dry-run on top; the harness adds recording and replay.
+
+## 6. A new trigger
+
+A trigger has two halves: the **component** that shapes the payload, and the **ingress** that receives it.
+
+1. Component `packages/components/src/triggers/<name>.ts` (kind `trigger`): its `input` is the payload the ingress sends,
+   its `output` is what later boxes read as `$.trigger`. Register it (section 1).
+2. Ingress: call `ingress.accept({ tenantId, workflow, kind: '<your kind>', payload, dedupeKey })`
+   (`packages/services/src/ingress.ts`). The **dedupe key is the important part**: use whatever the source guarantees
+   to be unique per event (an email's Message-ID, a queue message id), so a repeated delivery starts no second run. For a
+   source that polls or listens, add a method next to `webhook`, `pollMailbox` and `consume`; large payloads go to the
+   tenant's storage first and the payload holds a reference. The kind is a free string; no type changes.
+3. A tenant adds a source with `PUT /v1/sources/:name` `{ kind, workflow, settings }`.
+
+## 7. A new workflow
+
+A workflow is a file: boxes, arrows, and where each box's input comes from.
+
+1. Create `workflows/<name>/workflow.yaml`. Format (parsed by `packages/core/src/ir.ts`):
+   `workflow` (name), `nodes` (id to `{ use, label?, config?, in?, over?, max_visits? }`), `edges` (`a -> b` or
+   `a.exit -> b`). Exactly one trigger. `in` maps each input field to a path (`$.trigger.x`, `$.nodes.<box>.x`,
+   `$.item`, `$.index`, `$.run.id`), to `{ first: [path, path] }` (first one that exists), or to a literal. A literal may
+   not contain paths. Box ids may not be `request`, `trigger`, `run`, `nodes`, `ports`, `visits`, `each`, `item`, `index`.
+2. Check it: `POST /v1/workflows/validate` (or `analyzeWorkflow` from `@ap/runtime`) reports every type error, missing
+   component, unknown setting and unreachable box at once.
+3. Deploy it: `platform.deployWorkflow(tenantId, yaml)` or `POST /v1/workflows/:name/bundles` then `/labels`.
+   A draft may have boxes whose component does not exist yet ("needs code"); staging and live may not.
+4. Tell it what to run on: prompts (`prompts.addVersion`), models (`PUT /v1/models/:name`), connections, a source.
+   `apps/control-api/src/demo.ts` shows one tenant set up for order intake; copy that, not the workflow.
+5. Test it with `createPlatform()` plus `deployWorkflow` and `ingress.api` or `runOnce`, as in `tests/extending.test.ts`.
+
+## The proof
+
+The `claim-check` workflow was built by following sections 1, 3 and 7 literally: a new decision `decisions/fact-check`,
+a new tool `search-memory` that reads approved memories, and `workflows/claim-check/workflow.yaml`.
+
+Files touched, with the tool reading memory for the first time: `decisions/fact-check.ts` (new),
+`tools/search-memory.ts` (new), `tools/index.ts` (1 line), `components/src/index.ts` (2 lines), `ports/src/index.ts`
+(the `MemoryReader` interface), `services/src/memory.ts` (the search), `platform.ts` (1 line), `workflow.yaml` (new),
+the test. For the next component that only uses an existing tool the list is: its file, 2 lines in `index.ts`, its test.
+
+What the first attempt needed that the first draft of this guide did not say, and what was changed so that it does:
+
+| Found | Why it was a smell | Change |
+| --- | --- | --- |
+| A tool could only reach `documents`; reading memory meant editing the harness, the engine deps, the ports and the platform | five places for one capability | `ToolServices` and `toolServices`: one interface, one implementation, one line |
+| A tool got no idea who was asking | memory of one customer would leak into another customer's check | tools receive `scope` (tenant, workflow, box, customer); the memory search honours it |
+| The kinds of box were listed in four places (core, builder, lint, harness `=== 'action'`) | a new kind meant four edits | one table, `KIND_INFO` |
+| `tools/` was both a folder of boxes in the design and a flat file of tools in the code | which one is a `tools/fact-check`? | `tools/` holds callable tools only; a box lives in the folder of its kind (`decisions/fact-check`) |
+| Putting a workflow in place meant copying 12 lines out of `seedOrderIntake` | every new workflow repeated them | `platform.deployWorkflow` |
+| A client repo could not add a component, tool or connection kind without editing `platform.ts` | the framework is meant to be reused | `createPlatform({ components, tools, drivers })` |
+| `IngressKind` was a closed list that included a `schedule` that does not exist | a new trigger meant a type edit; the list lied | an open string; `schedule` removed from the list |
+| `tries`, `timeout` and `on_fail` had to be re-declared by every component, and a typo in any setting was dropped silently | surprising, and silent | harness settings work on every box; unknown settings are compile errors |
