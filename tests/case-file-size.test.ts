@@ -18,6 +18,16 @@ const call = (method: string, path: string, body?: unknown) =>
   app.request(path, { method, headers: { authorization: 'Bearer sekret', 'x-tenant-id': T, 'x-role': 'agency-owner', 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) })
 
 describe('a large test set', () => {
+  it('a file of the largest allowed size gets through the request limit, and a larger one is told what to do', async () => {
+    // quotes are doubled on the way, so the request is about twice the file
+    const at = await call('POST', '/v1/workflows/order-intake/tests/import', { format: 'json', text: '"'.repeat(10_000_000) })
+    expect(at.status).toBe(400)
+    expect(JSON.stringify(await at.json())).not.toContain('10,000,000')
+    const over = await call('POST', '/v1/workflows/order-intake/tests/import', { format: 'json', text: 'x'.repeat(10_000_001) })
+    expect(over.status).toBe(400)
+    expect(JSON.stringify(await over.json())).toContain('split it into smaller files')
+  })
+
   for (const format of ['csv', 'json'] as const) {
     it(`round trips 1010 cases as ${format}`, async () => {
       const db = p.root.forTenant(T)
