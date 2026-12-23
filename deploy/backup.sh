@@ -12,7 +12,8 @@ mkdir -p "$BACKUP_DIR"
 umask 077
 
 # write to a .part file first, so a half-written dump is never mistaken for a good one
-pg_dump --format=custom --no-owner --file="$FILE.part"
+# mail_outbox holds invitation and reset links that still work: the table is in the dump, its rows are not
+pg_dump --format=custom --no-owner --exclude-table-data=public.mail_outbox --file="$FILE.part"
 mv "$FILE.part" "$FILE"
 (cd "$BACKUP_DIR" && sha256sum "jiffy-$STAMP.dump" > "jiffy-$STAMP.dump.sha256")
 echo "backup written: $FILE ($(wc -c < "$FILE") bytes)"

@@ -348,15 +348,30 @@ export class AccountService {
         error = String((e as Error).message ?? e).slice(0, 300)
       }
     }
-    // a sent message keeps no link: the link is a secret and the recipient has it
-    await this.root.query('insert into mail_outbox (id, to_email, subject, body, link, kind, status, error, created_at) values ($1,$2,$3,$4,$5,$6,$7,$8,$9::timestamptz)', [
-      id, to, subject, status === 'sent' ? null : text, status === 'sent' ? null : link, kind, status, error, this.at(),
+    // a sent message keeps no link: the link is a secret and the recipient has it. The text is never kept: it holds the link.
+    await this.dropDeadLinks()
+    await this.root.query('insert into mail_outbox (id, to_email, subject, body, link, kind, status, error, created_at) values ($1,$2,$3,null,$4,$5,$6,$7,$8::timestamptz)', [
+      id, to, subject, status === 'sent' ? null : link, kind, status, error, this.at(),
     ])
     return status === 'sent'
   }
 
+  /** A held link signs somebody up or changes a password, so it goes as soon as it no longer works. */
+  private async dropDeadLinks() {
+    // earlier versions kept the text of a message that was not sent
+    await this.root.query('update mail_outbox set body = null where body is not null')
+    for (const row of await this.root.query<{ id: string; kind: string; link: string }>('select id, kind, link from mail_outbox where link is not null')) {
+      const works = row.kind === 'reset'
+        ? 'select 1 from password_resets where token_hash = $1 and used_at is null and expires_at > $2::timestamptz'
+        : 'select 1 from invitations where token_hash = $1 and accepted_at is null and revoked_at is null and expires_at > $2::timestamptz'
+      const token = /[?&]token=([^&]+)/.exec(row.link)?.[1] ?? ''
+      if (!(await this.root.query(works, [hashToken(token), this.at()])).length) await this.root.query('delete from mail_outbox where id = $1', [row.id])
+    }
+  }
+
   /** Messages that were not emailed, with their links, for the agency owner. */
   async outbox(limit = 50) {
+    await this.dropDeadLinks()
     const rows = await this.root.query(`select id, to_email, subject, link, kind, status, error, created_at from mail_outbox where status <> 'sent' order by created_at desc limit $1`, [limit])
     return rows.map((r) => ({ id: r.id as string, to: r.to_email as string, subject: r.subject as string, link: r.link as string | null, kind: r.kind as string, status: r.status as string, error: (r.error ?? null) as string | null, createdAt: iso(r.created_at)! }))
   }
@@ -422,6 +437,7 @@ export class AccountService {
       await tx.query('delete from sessions where user_id = $1', [r.user_id])
       await this.event(r.email, 'password.reset', r.user_id, {}, ctx.ip, tx)
     })
+    await this.dropDeadLinks()
     // whoever can use a reset link owns the account: a lock left by guessing does not keep them out
     this.loginFails.reset(r.email)
     this.loginFails.reset(normalizeEmail(r.email))
@@ -547,6 +563,7 @@ export class AccountService {
   async revokeInvitation(id: string, actor: string) {
     const r = await this.root.query('update invitations set revoked_at = $2::timestamptz where id = $1 and accepted_at is null and revoked_at is null returning id', [id, this.at()])
     if (!r.length) throw new AuthError(404, 'invitation not found')
+    await this.dropDeadLinks()
     await this.event(actor, 'invitation.revoked', id)
   }
 
@@ -583,6 +600,7 @@ export class AccountService {
         return id
       })
     }
+    await this.dropDeadLinks()
     const s = await this.startSession(userId, ctx)
     await this.event(inv.email, 'invitation.accepted', inv.id, { role: inv.role, tenantId: inv.tenantId, method: 'password' }, ctx.ip)
     return s
@@ -597,6 +615,7 @@ export class AccountService {
       await this.grantIn(tx, id, inv.id, inv.role, inv.tenant_id)
       return id
     })
+    await this.dropDeadLinks()
     await this.event(inv.email, 'invitation.accepted', inv.id, { role: inv.role, tenantId: inv.tenant_id, method: 'oauth' })
     return userId
   }
