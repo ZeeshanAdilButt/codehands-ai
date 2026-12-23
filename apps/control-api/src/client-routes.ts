@@ -10,7 +10,7 @@ import { HttpError, type Env } from './context.ts'
 export function registerClientRoutes(app: Hono<Env>, p: Platform) {
   const v = p.services.clientView
   app.get('/v1/client/overview', async (c) => c.json(await v.overview(c.get('tenant'))))
-  app.get('/v1/client/runs', async (c) => c.json(await v.runs(c.get('tenant'), { workflow: c.req.query('workflow'), status: c.req.query('state'), limit: Number(c.req.query('limit') ?? 50) })))
+  app.get('/v1/client/runs', async (c) => c.json(await v.runs(c.get('tenant'), { workflow: c.req.query('workflow'), status: c.req.query('state'), limit: Number(c.req.query('limit') ?? 50), offset: Number(c.req.query('offset') ?? 0) })))
   app.get('/v1/client/runs/:id', async (c) => {
     const r = await v.run(c.get('tenant'), c.req.param('id'))
     if (!r) throw new HttpError(404, 'run not found')
