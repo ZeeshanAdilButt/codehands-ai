@@ -353,6 +353,7 @@ export function gmailMailHttp(inner: Http): Http {
   const client = new GmailClient(inner)
   return {
     async request(req) {
+      req.signal?.throwIfAborted()
       if (req.method === 'POST' && req.url === '/send') {
         const m = req.body as OutgoingMail & { threadId?: string }
         const fixedId = m.messageId ?? (req.idempotencyKey ? `<${req.idempotencyKey}@jiffy.local>` : undefined)

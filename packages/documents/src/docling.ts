@@ -47,7 +47,7 @@ export class DoclingReader implements DocumentReader {
       const outFile = join(dir, 'out.json')
       await writeFile(inFile, input.data)
       await new Promise<void>((resolve, reject) => {
-        execFile(this.o.python, ['-I', SCRIPT, inFile, outFile], { timeout: this.o.timeoutMs ?? 600_000, maxBuffer: 16 * 1024 * 1024, env: { ...process.env, ...(this.o.env ?? {}), PYTHONIOENCODING: 'utf-8' } }, (e, _out, err) => {
+        execFile(this.o.python, ['-I', SCRIPT, inFile, outFile], { signal: input.signal, timeout: this.o.timeoutMs ?? 600_000, maxBuffer: 16 * 1024 * 1024, env: { ...process.env, ...(this.o.env ?? {}), PYTHONIOENCODING: 'utf-8' } }, (e, _out, err) => {
           if (e) reject(new Error(`docling failed: ${String(err || e.message).split('\n').slice(-5).join(' | ').slice(0, 600)}`))
           else resolve()
         })

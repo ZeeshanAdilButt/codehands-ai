@@ -161,7 +161,7 @@ export class RunEngine {
         const events = m.sourceRunId ? await readEvents(db, m.sourceRunId) : []
         replay = { source: buildReplaySource(m.sourceRunId ?? null, events), promptTexts: m.promptTexts, useBundlePrompts: m.useBundlePrompts, allowLiveModel: m.allowLiveModel !== false }
       }
-      const broker = new CallBroker({ sink, tenantId, runId, tracker, replay })
+      const broker = new CallBroker({ sink, tenantId, runId, tracker, replay, signal: opts.signal })
       const reviewIds = Object.entries(compiled.ir.nodes).filter(([, n]) => this.d.registry.get(n.use)?.kind === 'review').map(([id]) => id)
       const env: RunEnv = {
         tenantId, runId, workflow: run.workflow, db, customer: run.customer ?? undefined, environment: STAGING_LABELS.includes(run.meta?.label ?? 'live') ? 'staging' : 'live',
@@ -180,7 +180,8 @@ export class RunEngine {
         out = await graph.invoke(input, cfg)
       } finally {
         // what was spent is saved whether the pass ends, fails or is cut off, so the next pass and the Runs screen know
-        await db.query('update runs set cost_usd = $1, tokens = $2, steps = $3 where id = $4', [tracker.costUsd, tracker.tokens, tracker.steps, runId]).catch(() => {})
+        // a pass that lost the run leaves the counts to the pass that has it
+        if (!opts.signal?.aborted) await db.query('update runs set cost_usd = $1, tokens = $2, steps = $3 where id = $4', [tracker.costUsd, tracker.tokens, tracker.steps, runId]).catch(() => {})
       }
       if (out?.__interrupt__?.length) {
         // conditional: if an answer already woke another worker, that worker owns the status now

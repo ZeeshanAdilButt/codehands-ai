@@ -46,6 +46,11 @@ A component is one file with a contract (config, input, output) and one function
 What you get without writing it: input and output checks, retries with feedback (`tries`), `timeout`, `on_fail`,
 recorded model/tool/connection calls, replay, cost per box, per-box rollups, the contract in `GET /v1/components`.
 `tries`, `timeout`, `on_fail`, `retry_for` and `retry_every` work on every box; do not declare them unless you want a default.
+
+When a try takes longer than `timeout`, `ctx.signal` fires. Model calls, HTTP connections, MCP tools and the code runner
+end what they are doing, everything else on `ctx` refuses from then on, and an answer that still arrives is not recorded
+(the call shows in the run as stopped). A query already sent to a database cannot be taken back. A box that waits on
+something of its own should watch `ctx.signal` too, and a tool gets the same signal as `deps.signal`.
 `retry_for: 10m` keeps trying a box that fails its tries (a system that is down for a while) until 10 minutes have
 passed since it first started, waiting `retry_every` between rounds (default a tenth of `retry_for`, 5 s to 5 min).
 A wait over 10 seconds does not hold a worker: the run is queued again for that time and continues from its checkpoint.

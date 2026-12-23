@@ -1,4 +1,4 @@
-import { stableHash, type ModelCapability, type ModelPolicy, type ModelRouteRule } from '@ap/core'
+import { stableHash, untilAborted, type ModelCapability, type ModelPolicy, type ModelRouteRule } from '@ap/core'
 import type { Model, ModelProvider, ModelRequest, ModelResponse } from '@ap/ports'
 
 export interface ModelInfo {
@@ -93,17 +93,19 @@ export class ModelGateway implements Model {
         let res: ModelResponse
         for (let i = 0; ; i++) {
           try {
-            res = await withTimeout(provider.generate({ ...req, model, temperature: req.temperature ?? 0, meta: { ...req.meta, providerTry: i + 1 } }), timeoutMs, `model ${model}`)
+            res = await ask(provider, { ...req, model, temperature: req.temperature ?? 0, meta: { ...req.meta, providerTry: i + 1 } }, timeoutMs)
             break
           } catch (e) {
             const msg = e instanceof Error ? e.message : String(e)
+            // the caller stopped waiting: that says nothing about the model
+            req.signal?.throwIfAborted()
             // only a busy provider is worth waiting for; the breaker still counts every such failure
             if (i >= (this.opts.retries ?? 0) || !isTransientError(msg)) throw e
             this.recordFailure(model, req.meta?.tenantId)
             if (this.isCircuitOpen(model, req.meta?.tenantId)) throw e
             const wait = (this.opts.backoffMs ?? 500) * 2 ** i
             retried.push(`${model} try ${i + 1}: ${msg} (waited ${wait} ms)`)
-            await (this.opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms))))(wait)
+            await untilAborted((this.opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms))))(wait), req.signal)
           }
         }
         this.recordSuccess(model, req.meta?.tenantId)
@@ -119,6 +121,7 @@ export class ModelGateway implements Model {
           latencyMs: Date.now() - t0,
         }
       } catch (e) {
+        req.signal?.throwIfAborted()
         lastError = e
         const msg = e instanceof Error ? e.message : String(e)
         reasons.push(`${model}: ${msg}`)
@@ -135,6 +138,7 @@ export class ModelGateway implements Model {
     const settled = await Promise.allSettled(
       policy.models.map((m) => this.callSingle(m, req)),
     )
+    req.signal?.throwIfAborted()
     const successes: ModelResponse[] = []
     const errors: string[] = []
     for (let i = 0; i < settled.length; i++) {
@@ -161,6 +165,7 @@ export class ModelGateway implements Model {
         schema: { type: 'object', properties: { winner: { type: 'integer' } }, required: ['winner'] },
         meta: req.meta,
         timeoutMs: req.timeoutMs,
+        signal: req.signal,
       })
       tokensIn += judgeRes.tokensIn
       tokensOut += judgeRes.tokensOut
@@ -216,13 +221,13 @@ export class ModelGateway implements Model {
     if (!provider) throw new Error(`no provider for model "${model}"`)
     try {
       const timeoutMs = req.timeoutMs ?? this.opts.timeoutMs ?? 120_000
-      const res = await withTimeout(provider.generate({ ...req, model }), timeoutMs, `model ${model}`)
+      const res = await ask(provider, { ...req, model }, timeoutMs)
       this.recordSuccess(model, req.meta?.tenantId)
       const cost = res.costUsd || (info ? (res.tokensIn * info.inputPerMTok + res.tokensOut * info.outputPerMTok) / 1_000_000 : 0)
       return { ...res, costUsd: cost }
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
-      if (isTransientError(msg)) this.recordFailure(model, req.meta?.tenantId)
+      if (!req.signal?.aborted && isTransientError(msg)) this.recordFailure(model, req.meta?.tenantId)
       throw e
     }
   }
@@ -306,10 +311,10 @@ function isTransientError(msg: string): boolean {
   return /\b(429|500|502|503|529)\b|rate[- ]?limit|overloaded|timed out|timeout|temporarily unavailable/i.test(msg)
 }
 
-function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
-  let t: NodeJS.Timeout
-  const timer = new Promise<never>((_, rej) => {
-    t = setTimeout(() => rej(new Error(`${label} timed out after ${ms} ms`)), ms)
-  })
-  return Promise.race([p, timer]).finally(() => clearTimeout(t))
+/** One provider call. Its signal fires when the caller gives up or the time is over, so the request itself ends. */
+function ask(provider: ModelProvider, req: ModelRequest, ms: number): Promise<ModelResponse> {
+  const own = new AbortController()
+  const signal = req.signal ? AbortSignal.any([req.signal, own.signal]) : own.signal
+  const t = setTimeout(() => own.abort(new Error(`model ${req.model} timed out after ${ms} ms`)), ms)
+  return untilAborted(provider.generate({ ...req, signal }), signal).finally(() => clearTimeout(t))
 }

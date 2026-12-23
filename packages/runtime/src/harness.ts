@@ -4,7 +4,7 @@ import type {
   BudgetGuard, ComponentContext, ConnectionFactory, Database, Documents, EventSink, Http, HumanAnswer, Model, PolicyEngine,
   PromptStore, ResolvedPrompt, TenantToolResolver, Tool, ToolServiceFactories, ToolServices, TuningSnapshot,
 } from '@ap/ports'
-import { renderTemplate, newId, HARNESS_SETTINGS, kindInfo, parseDuration } from '@ap/core'
+import { renderTemplate, newId, HARNESS_SETTINGS, kindInfo, parseDuration, untilAborted } from '@ap/core'
 import { scopedDocuments } from '@ap/ports'
 import { CallBroker, RunTracker, type ReplayPlan } from './calls.ts'
 import { isFirst } from './compile.ts'
@@ -57,12 +57,25 @@ export const RETRY_IN_PLACE_MS = 10_000
 export const defaultRetryEvery = (forMs: number) => Math.min(300_000, Math.max(5_000, Math.round(forMs / 10)))
 const words = (ms: number) => (ms % 86_400_000 === 0 ? `${ms / 86_400_000}d` : ms % 3600_000 === 0 ? `${ms / 3600_000}h` : ms % 60_000 === 0 ? `${ms / 60_000}m` : `${Math.round(ms / 1000)}s`)
 
-function withTimeout<T>(p: Promise<T>, seconds: number, label: string): Promise<T> {
-  let t: NodeJS.Timeout
-  const timer = new Promise<never>((_, rej) => {
-    t = setTimeout(() => rej(new Error(`${label} took longer than ${seconds}s`)), seconds * 1000)
-  })
-  return Promise.race([p, timer]).finally(() => clearTimeout(t))
+/** One try of a box, for at most `seconds`. Over that, the try's signal fires and its answer is left behind. */
+function withTimeout<T>(p: Promise<T>, seconds: number, label: string, own: AbortController, signal: AbortSignal): Promise<T> {
+  const t = setTimeout(() => own.abort(new Error(`${label} took longer than ${seconds}s`)), seconds * 1000)
+  return untilAborted(p, signal).finally(() => clearTimeout(t))
+}
+
+/** The box's view of the file store: nothing is read or written once its try is over. */
+function guarded(docs: Documents, signal: AbortSignal): Documents {
+  const live = <T>(run: () => Promise<T>) => {
+    signal.throwIfAborted()
+    return run()
+  }
+  return {
+    put: async (key, data, meta) => live(() => docs.put(key, data, meta)),
+    get: async (key) => live(() => docs.get(key)),
+    exists: async (key) => live(() => docs.exists(key)),
+    list: async (prefix) => live(() => docs.list(prefix)),
+    delete: async (key) => live(() => docs.delete(key)),
+  }
 }
 
 /** A statement that asks for data (comments and brackets before the first word are skipped). */
@@ -155,9 +168,11 @@ export class Harness {
     rounds: for (;;) {
       for (let i = 1; i <= tries; i++) {
         attempt++
+        const own = new AbortController()
+        const signal = env.signal ? AbortSignal.any([env.signal, own.signal]) : own.signal
         try {
-          const ctx = this.buildContext(env, nodeId, visit, attempt, feedback, used, comp, config)
-          const result = await withTimeout(comp.run({ input, config, ctx }), timeoutSec, `box "${nodeId}"`)
+          const ctx = this.buildContext(env, nodeId, visit, attempt, feedback, used, comp, config, signal)
+          const result = await withTimeout(comp.run({ input, config, ctx }), timeoutSec, `box "${nodeId}"`, own, signal)
           const exits = portsOf(comp, config)
           let port = 'default'
           let rawOut: unknown = result
@@ -177,6 +192,7 @@ export class Harness {
         } catch (e) {
           if (isGraphInterruptError(e)) throw e
           env.signal?.throwIfAborted()
+          await env.broker.settle(signal)
           if (isFatal(e)) {
             await this.fail(env, nodeId, visit, input, String((e as Error).message), started)
             throw e
@@ -187,6 +203,10 @@ export class Harness {
             feedback.push(msg)
             await d.sink.write({ ...ids, type: 'node.retried', nodeId, data: { visit, attempt, error: msg } })
           }
+        } finally {
+          // whatever the try left running is stopped too, and written down as stopped before the run goes on
+          own.abort(new Error(`box "${nodeId}": this try is over`))
+          await env.broker.settle(signal)
         }
       }
       // the tries of this round failed: wait and go again while retry_for lasts
@@ -287,20 +307,21 @@ export class Harness {
     return rows.length > 0
   }
 
-  private buildContext(env: RunEnv, nodeId: string, visit: number, attempt: number, feedback: string[], used: ResolvedPrompt[], comp: ComponentDef, config: unknown): ComponentContext {
+  private buildContext(env: RunEnv, nodeId: string, visit: number, attempt: number, feedback: string[], used: ResolvedPrompt[], comp: ComponentDef, config: unknown, signal: AbortSignal): ComponentContext {
     const d = this.deps
     const ids = { tenantId: env.tenantId, runId: env.runId }
     const broker = env.broker
     const isAction = kindInfo(comp.kind).writes
     const replay = env.replay
-    const docs = scopedDocuments(d.documents, env.tenantId)
+    const docs = guarded(scopedDocuments(d.documents, env.tenantId), signal)
     const scope = { tenantId: env.tenantId, workflow: env.workflow, nodeId, customer: env.customer, environment: env.environment === 'live' ? 'live' as const : 'staging' as const }
     const services: ToolServices = {}
     for (const [k, make] of Object.entries(d.toolServices ?? {})) (services as any)[k] = (make as (s: typeof scope) => unknown)(scope)
-    const toolDeps = { documents: docs, scope, ...services }
+    const toolDeps = { documents: docs, scope, signal, ...services }
 
     const model: Model = {
       generate: async (req) => {
+        signal.throwIfAborted()
         await d.budgets.checkTenant(env.tenantId)
         const cfgModel = (config as Record<string, unknown> | undefined)?.model
         const own = cfgModel && typeof cfgModel === 'object' ? (cfgModel as ModelPolicy) : undefined
@@ -309,6 +330,7 @@ export class Harness {
           ...req,
           ...(policy ? { policy } : {}),
           meta: { ...req.meta, nodeId, tenantId: env.tenantId, customer: env.customer, attempt },
+          signal,
         }
         const callName = policy ? `${policy.strategy}:${req.model}` : req.model
         const brokerInput = {
@@ -324,7 +346,7 @@ export class Harness {
           const r = await d.model.generate(withMeta)
           await d.budgets.record(env.tenantId, { costUsd: r.costUsd, tokens: r.tokensIn + r.tokensOut })
           return { output: r, costUsd: r.costUsd, tokensIn: r.tokensIn, tokensOut: r.tokensOut }
-        }, { attempt, visit })
+        }, { attempt, visit, signal })
       },
     }
 
@@ -334,7 +356,7 @@ export class Harness {
     const recordedDb = (name: string, inner: Database): Database => {
       const rec = (op: 'query' | 'exec', sql: string, params?: unknown[]) => {
         const noop = standsIn(isSqlRead(sql)) ? () => [] as any[] : undefined
-        return broker.call<any[]>(nodeId, 'connection', `${name}.${op}`, { sql, params }, async () => ({ output: op === 'query' ? await inner.query(sql, params) : (await inner.exec(sql), []) }), { attempt, visit, noop })
+        return broker.call<any[]>(nodeId, 'connection', `${name}.${op}`, { sql, params }, async () => ({ output: op === 'query' ? await inner.query(sql, params) : (await inner.exec(sql), []) }), { attempt, visit, noop, signal })
       }
       return {
         query: (sql, params) => rec('query', sql, params),
@@ -344,9 +366,10 @@ export class Harness {
     }
     const recordedHttp = (name: string, inner: Http): Http => ({
       request: (req) =>
-        broker.call(nodeId, 'http', `${name}.${req.method}`, { url: req.url, body: req.body, idempotencyKey: req.idempotencyKey }, async () => ({ output: await inner.request(req) }), {
+        broker.call(nodeId, 'http', `${name}.${req.method}`, { url: req.url, body: req.body, idempotencyKey: req.idempotencyKey }, async () => ({ output: await inner.request({ ...req, signal }) }), {
           attempt,
           visit,
+          signal,
           noop: standsIn(/^(get|head)$/i.test(req.method)) ? () => ({ status: 202, headers: {}, body: { dryRun: true } }) : undefined,
         }),
     })
@@ -358,12 +381,13 @@ export class Harness {
     }
 
     return {
-      runId: env.runId, tenantId: env.tenantId, nodeId, attempt, feedback: [...feedback], customer: env.customer,
+      runId: env.runId, tenantId: env.tenantId, nodeId, attempt, feedback: [...feedback], customer: env.customer, signal,
       idempotencyKey: stableHash({ run: env.runId, node: nodeId, visit }),
       dryRun: !!replay,
       model,
       documents: docs,
       prompt: async (key, vars = {}) => {
+        signal.throwIfAborted()
         let rp: ResolvedPrompt
         const rec = replay && !replay.useBundlePrompts && !replay.promptTexts?.[key] ? replay.source.prompts.get(`${nodeId}|${key}`) : undefined
         if (rec) rp = { ...rec, text: renderTemplate(rec.template, vars) }
@@ -373,35 +397,44 @@ export class Harness {
             pinnedVersionId: env.tuning.prompts[key], overrideText: replay?.promptTexts?.[key],
           })
         }
+        signal.throwIfAborted()
         if (!used.some((u) => u.key === key)) used.push(rp)
         if (rp.memoryIds.length && !replay) await d.sink.write({ ...ids, type: 'memory.used', nodeId, data: { key, memoryIds: rp.memoryIds } })
         return rp
       },
       tools: {
         call: async <T>(name: string, input: unknown) => {
+          signal.throwIfAborted()
           const okTools = comp.tools ?? []
           if (!okTools.includes('*') && !okTools.includes(name)) throw new FatalError(`box "${nodeId}" (${comp.name}) is not allowed to use tool "${name}"`, 'tool_not_allowed')
           const tool = d.tools.get(name) ?? (await d.tenantTools?.(env.tenantId, name))
           if (!tool) throw new FatalError(`tool "${name}" does not exist`, 'no_tool')
           // a long tool (a coding agent on a local runner) can write progress events into the run log while it works
-          const emit = async (data: Record<string, unknown>) => d.sink.write({ ...ids, type: 'runner.event', nodeId, data: { tool: name, ...data } })
+          const emit = async (data: Record<string, unknown>) => {
+            if (!signal.aborted) await d.sink.write({ ...ids, type: 'runner.event', nodeId, data: { tool: name, ...data } })
+          }
           const noop = tool.standIn && standsIn(!!tool.standIn.read) ? () => tool.standIn!.answer as T : undefined
-          return broker.call<T>(nodeId, 'tool', name, input, async () => ({ output: (await tool.call(input, { ...toolDeps, emit })) as T }), { attempt, visit, noop })
+          return broker.call<T>(nodeId, 'tool', name, input, async () => ({ output: (await tool.call(input, { ...toolDeps, emit })) as T }), { attempt, visit, noop, signal })
         },
       },
       connections: {
         database: async (name) => {
+          signal.throwIfAborted()
           allow(name)
           if (replay) return recordedDb(name, { query: async () => { throw new Error('replay never reads a database') }, exec: async () => {}, transaction: async () => { throw new Error('n/a') } } as Database)
           return recordedDb(name, await d.connections.database(env.tenantId, name, env.environment))
         },
         http: async (name) => {
+          signal.throwIfAborted()
           allow(name)
           if (replay) return recordedHttp(name, { request: async () => { throw new Error('replay never calls out') } })
           return recordedHttp(name, await d.connections.http(env.tenantId, name, env.environment))
         },
       },
-      askHuman: (payload) => this.askHuman(env, nodeId, visit, payload),
+      askHuman: async (payload) => {
+        signal.throwIfAborted()
+        return this.askHuman(env, nodeId, visit, payload)
+      },
     }
   }
 

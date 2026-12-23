@@ -16,7 +16,7 @@ export function createDocumentTools(store: DocumentStore): Tool[] {
     name: 'convert-to-text',
     description: 'Turns a stored file into text. Reads PDF, Word, Excel and plain text; scans and images when OCR (Docling) is set up. Keeps the pages and the reader used.',
     inputSchema: { type: 'object', properties: { ref: { type: 'string', description: 'storage key of the file' }, contentType: { type: 'string' }, filename: { type: 'string' } }, required: ['ref'] },
-    async call(input, { documents, scope }) {
+    async call(input, { documents, scope, signal }) {
       const { ref, contentType, filename } = input as { ref: string; contentType?: string; filename?: string }
       const doc = await documents.get(ref)
       if (!doc) throw new Error(`file ${ref} not found`)
@@ -25,7 +25,7 @@ export function createDocumentTools(store: DocumentStore): Tool[] {
         return { text: dec.decode(doc.data).replace(/<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>/g, ' ').replace(/<[^>]+>/g, ' ').replace(/[ \t]+/g, ' ').trim() }
       }
       if (type.startsWith('text/') || type === 'application/json' || type === 'application/csv') return { text: dec.decode(doc.data) }
-      const r = await store.read({ tenantId: scope.tenantId, key: ref, filename, contentType: type })
+      const r = await store.read({ tenantId: scope.tenantId, key: ref, filename, contentType: type, signal })
       return { text: r.text, documentId: r.documentId, reader: r.reader, ocr: r.ocr, pages: r.pages.length, warnings: r.warnings }
     },
   }

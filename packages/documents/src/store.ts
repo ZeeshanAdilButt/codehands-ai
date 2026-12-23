@@ -135,7 +135,7 @@ export class DocumentStore {
   }
 
   /** Reads a stored file (once per distinct content) and saves pages. The original stays where ingress put it. */
-  async read(a: { tenantId: string; key: string; filename?: string; contentType?: string; runId?: string }): Promise<StoredDocument> {
+  async read(a: { tenantId: string; key: string; filename?: string; contentType?: string; runId?: string; signal?: AbortSignal }): Promise<StoredDocument> {
     const file = await this.o.documents.get(a.key)
     if (!file) throw new Error(`file ${a.key} not found`)
     const sha = createHash('sha256').update(file.data).digest('hex')
@@ -148,7 +148,9 @@ export class DocumentStore {
     }
     const filename = a.filename ?? a.key.split('/').pop() ?? 'file'
     const contentType = a.contentType ?? file.contentType ?? ''
-    const res: ReadResult = await this.o.reader.read({ data: file.data, filename, contentType })
+    const res: ReadResult = await this.o.reader.read({ data: file.data, filename, contentType, signal: a.signal })
+    // nobody is waiting for this any more: keep nothing of it
+    a.signal?.throwIfAborted()
     await db.query(
       `insert into document_reads (tenant_id, id, key, filename, content_type, size, sha256, reader, reader_version, ocr, page_count, warnings) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb) on conflict do nothing`,
       [a.tenantId, id, a.key, filename, contentType, file.data.byteLength, sha, res.reader, res.readerVersion ?? null, res.ocr, res.pages.length, JSON.stringify(res.warnings)],

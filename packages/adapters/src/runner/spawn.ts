@@ -69,7 +69,7 @@ export interface Captured {
 }
 
 /** Runs a shell command and collects its output. Used for git and for the repository's test command. */
-export function runCapture(command: string, args: string[], o: { cwd: string; env?: Record<string, string | undefined>; timeoutMs?: number; shell?: boolean; input?: string }): Promise<Captured> {
+export function runCapture(command: string, args: string[], o: { cwd: string; env?: Record<string, string | undefined>; timeoutMs?: number; shell?: boolean; input?: string; signal?: AbortSignal }): Promise<Captured> {
   return new Promise((resolve) => {
     const child = spawn(command, args, { cwd: o.cwd, env: (o.env ?? process.env) as NodeJS.ProcessEnv, shell: o.shell, stdio: ['pipe', 'pipe', 'pipe'] })
     let stdout = ''
@@ -81,6 +81,10 @@ export function runCapture(command: string, args: string[], o: { cwd: string; en
           killTree(child)
         }, o.timeoutMs)
       : undefined
+    const stop = () => killTree(child)
+    if (o.signal?.aborted) stop()
+    else o.signal?.addEventListener('abort', stop, { once: true })
+    child.on('close', () => o.signal?.removeEventListener('abort', stop))
     child.stdout!.on('data', (d) => (stdout += d))
     child.stderr!.on('data', (d) => (stderr += d))
     child.on('error', (e) => {

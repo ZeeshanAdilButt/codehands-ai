@@ -74,6 +74,7 @@ export class AnthropicProvider implements ModelProvider {
     const objSchema = asObjectSchema(req.schema)
     const res = await f((this.o.baseUrl ?? 'https://api.anthropic.com') + '/v1/messages', {
       method: 'POST',
+      signal: req.signal,
       headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01' },
       body: JSON.stringify({
         model: req.model,
@@ -132,7 +133,7 @@ export class OpenAICompatProvider implements ModelProvider {
     const res = await f(this.o.baseUrl.replace(/\/$/, '') + '/chat/completions', {
       method: 'POST',
       redirect: 'error',
-      signal,
+      signal: signal ?? req.signal,
       headers: { 'content-type': 'application/json', ...(key ? { authorization: `Bearer ${key}` } : {}) },
       body: JSON.stringify({
         model: req.model,

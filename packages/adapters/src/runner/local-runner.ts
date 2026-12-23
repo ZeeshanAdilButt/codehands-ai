@@ -99,7 +99,8 @@ export class LocalRunner {
     ].join('\n')
   }
 
-  async run(rawJob: CodingJob, onEvent?: (e: RunnerEvent) => Promise<void> | void): Promise<CodingResult> {
+  async run(rawJob: CodingJob, onEvent?: (e: RunnerEvent) => Promise<void> | void, o: { signal?: AbortSignal } = {}): Promise<CodingResult> {
+    o.signal?.throwIfAborted()
     const parsed = codingJobSchema.parse(rawJob)
     const job = { ...parsed, id: parsed.id ?? `job-${randomBytes(5).toString('hex')}` }
     const repo = this.o.repos[job.repo]
@@ -154,6 +155,10 @@ export class LocalRunner {
       const env = { ...sanitizeEnv(process.env, this.o.passEnv), ...(this.o.env ?? {}), CI: '1' }
       const child = startProcess(exec, this.agentArgs(job, workdir, lastMessageFile), { cwd: workdir, env })
       let final: { summary?: string; costUsd?: number; isError?: boolean } = {}
+      // the box stopped waiting: the agent and everything it started stop too
+      const stop = () => killTree(child)
+      if (o.signal?.aborted) stop()
+      else o.signal?.addEventListener('abort', stop, { once: true })
       let timedOut = false
       let stderrShown = 0
       let buf = ''
@@ -187,6 +192,8 @@ export class LocalRunner {
         child.on('close', (code) => res(code))
       })
       clearTimeout(timer)
+      o.signal?.removeEventListener('abort', stop)
+      o.signal?.throwIfAborted()
       if (buf.trim()) line(buf)
       if (timedOut) emit({ agent: 'runner', kind: 'error', text: `stopped after ${job.timeoutSec ?? this.o.defaultTimeoutSec ?? 1800} seconds` })
 
@@ -203,7 +210,8 @@ export class LocalRunner {
       const diff = diffTruncated ? diffFull.slice(0, maxDiff) : diffFull
       emit({ agent: 'runner', kind: 'diff', text: `${files.length} file${files.length === 1 ? '' : 's'} changed`, data: { files } }, true)
 
-      const tests = await this.runTests(workdir, testCommand, env, job.timeoutSec)
+      const tests = await this.runTests(workdir, testCommand, env, job.timeoutSec, o.signal)
+      o.signal?.throwIfAborted()
       emit({ agent: 'runner', kind: 'tests', text: tests.ran ? `${tests.command}: ${tests.passed ? 'passed' : `failed (exit ${tests.exitCode})`}` : 'no tests were run', data: { passed: tests.passed, exitCode: tests.exitCode } }, true)
       if (hidden) emit({ agent: 'runner', kind: 'raw', text: `${hidden} more events were not written` }, true)
       await chain
@@ -223,9 +231,9 @@ export class LocalRunner {
     }
   }
 
-  private async runTests(workdir: string, command: string | undefined, env: Record<string, string>, timeoutSec?: number): Promise<TestOutcome> {
+  private async runTests(workdir: string, command: string | undefined, env: Record<string, string>, timeoutSec?: number, signal?: AbortSignal): Promise<TestOutcome> {
     if (!command) return { ran: false, command: null, passed: false, exitCode: null, outputTail: 'no test command is configured for this repository' }
-    const r = await runCapture(command, [], { cwd: workdir, env, shell: true, timeoutMs: (this.o.testTimeoutSec ?? Math.min(timeoutSec ?? 600, 600)) * 1000 })
+    const r = await runCapture(command, [], { cwd: workdir, env, shell: true, signal, timeoutMs: (this.o.testTimeoutSec ?? Math.min(timeoutSec ?? 600, 600)) * 1000 })
     const out = `${r.stdout}${r.stderr ? `\n${r.stderr}` : ''}`.trim()
     return { ran: true, command, passed: r.code === 0 && !r.timedOut, exitCode: r.code, outputTail: r.timedOut ? `${tail(out, 3500)}\n(the tests were stopped for taking too long)` : tail(out, 4000) }
   }

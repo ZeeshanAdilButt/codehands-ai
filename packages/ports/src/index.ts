@@ -21,6 +21,8 @@ export interface HttpRequest {
   headers?: Record<string, string>
   body?: unknown
   idempotencyKey?: string
+  /** Fires when whoever asked has stopped waiting: end the request. */
+  signal?: AbortSignal
 }
 export interface HttpResponse {
   status: number
@@ -47,6 +49,8 @@ export interface ModelRequest {
   maxTokens?: number
   /** Optional per-call timeout in milliseconds. */
   timeoutMs?: number
+  /** Fires when whoever asked has stopped waiting: a provider ends its request. */
+  signal?: AbortSignal
   /** Metadata for the recorder, router, and gateway. */
   meta?: { promptKey?: string; nodeId?: string; tenantId?: string; customer?: string; attempt?: number; /** Which try of this one call the gateway is on (1 = first), when it retries a busy provider. */ providerTry?: number }
 }
@@ -157,6 +161,11 @@ export interface ComponentContext {
   /** Why earlier tries failed, for the model to read. */
   feedback: string[]
   customer?: string
+  /**
+   * Fires when this try is over: it took longer than the box's `timeout`, or the pass stopped. Every other member here
+   * already refuses from then on; a box that waits on something of its own should watch it too.
+   */
+  signal: AbortSignal
   /** Same for the same run and box, so outside systems can ignore a repeated write. */
   idempotencyKey: string
   /** True during replay and shadow runs: Actions must not write. */
@@ -218,6 +227,8 @@ export interface ToolDeps extends ToolServices {
   documents: Documents
   scope: ToolScope
   emit?: ToolEmit
+  /** Fires when the box stops waiting for this call. A long tool stops its work. */
+  signal?: AbortSignal
 }
 
 export interface Tool {

@@ -94,6 +94,15 @@ describe('local runner (fake agent executable)', () => {
     expect(r).toMatchObject({ timedOut: true, agentOk: false })
   })
 
+  it('stops the agent when whoever asked for the job stops waiting', async () => {
+    const ctl = new AbortController()
+    setTimeout(() => ctl.abort(new Error('the box timed out')), 1000)
+    const t = Date.now()
+    await expect(make().run(job({ id: 'abort', task: 'hang [fake:hang]', timeoutSec: 60 }), undefined, { signal: ctl.signal })).rejects.toThrow('the box timed out')
+    expect(Date.now() - t).toBeLessThan(15000)
+    expect(existsSync(join(root, 'work', 'abort'))).toBe(false)
+  })
+
   it('notes a crash: exit code, stderr as an event, no diff', async () => {
     const events: RunnerEvent[] = []
     const r = await make().run(job({ id: 'crash', task: 'crash [fake:crash]' }), (e) => void events.push(e))
