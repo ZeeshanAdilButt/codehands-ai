@@ -66,7 +66,7 @@ export function startReviewDispatch(d: ReviewDispatcher, tenants: () => Promise<
     if (busy) return
     busy = true
     try {
-      for (const tenant of await tenants()) await d.tick(tenant)
+      for (const tenant of await tenants()) await d.tick(tenant).catch((e) => o.onError?.(e))
     } catch (e) {
       o.onError?.(e)
     } finally {

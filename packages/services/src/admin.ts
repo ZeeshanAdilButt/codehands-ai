@@ -14,6 +14,11 @@ export class AdminService {
     return this.root.query('select id, name, created_at from tenants order by id')
   }
 
+  /** The workspaces that automatic work runs for: a suspended one is left alone. */
+  async activeTenants() {
+    return this.root.query(`select id, name, created_at from tenants where status <> 'suspended' order by id`)
+  }
+
   async upsertModel(
     tenantId: string,
     m: { name: string; provider: string; inputPerMTok?: number; outputPerMTok?: number; enabled?: boolean; fallback?: string; capabilities?: ModelCapability[]; contextWindow?: number },
