@@ -77,6 +77,15 @@ docker compose run --rm -e AP_OWNER_PASSWORD='a long passphrase' api pnpm ops cr
 
 Or open the console and use first-run setup with `AP_SETUP_TOKEN`. After that, people come by invitation. Without a mail server, invitations and resets show their link to the owner (the console shows them, or `docker compose run --rm api pnpm ops outbox`).
 
+## Secrets of connections
+
+A connection never holds its secret, only the name it is kept under. Two names are allowed:
+
+- the one the Connectors screen uses when you type the secret on your own machine;
+- a variable in the server environment whose name starts with `AP_CONNECTION_`, for example `AP_CONNECTION_ERP_PASSWORD`. Set it in `.env`, run `docker compose up -d`, then give that name as the connection's `secretRef`.
+
+Everything else is refused, so that a connection cannot send the platform's own settings (database address, machine key, setup token, mail server, model keys, sign-in client secrets) to another system. A connection saved before this rule, under an ordinary name such as `CRM_TOKEN`, keeps working.
+
 ## What the hosted console can do
 
 `https://SITE_ADDRESS` serves the console's web page. Signing in, the review queue, runs, schedules, alerts, tests, deployments, cost and people work there. What builds or connects needs the console on your own machine (`pnpm start`): Ask AI, client folders (their data tables too), AI settings, the Database screen (a hosted stack takes its database from `DATABASE_URL`), connecting a connector, and test runs from a run or folder screen. On a hosted stack Home leaves those parts out and says where building is done; on the other screens for them those parts do not work: some show an error, others (the interview list, the client folder list, AI settings, Database) keep showing the loading placeholder.

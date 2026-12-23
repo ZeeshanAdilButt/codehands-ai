@@ -140,7 +140,7 @@ A rule whose type does not fit the expected value (a tolerance on a text) is com
 
 | Call | Role | What it gives the screen |
 | --- | --- | --- |
-| `GET /v1/connections`, `PUT /v1/connections/:name` | any / owner | names, kinds and settings, whether a secret is set; never the secret |
+| `GET /v1/connections`, `PUT /v1/connections/:name` | any / owner | names, kinds and settings, whether a secret is set; never the secret. `secretRef` may only be the secret typed for that connection (`ws/<workspace>/<name>/<env>`) or an environment name that starts with `AP_CONNECTION_`; anything else answers 400 (see [deploy.md](deploy.md#secrets-of-connections)) |
 | `GET /v1/mcp-sources`, `PUT /v1/mcp-sources/:name`, `DELETE /v1/mcp-sources/:name` | any / client-admin | per-tenant HTTP MCP servers (`transportType: "http"` only via API), allow-lists, and server-scoped Vault tokens (`mcp:<tenantId>:<name>`) |
 | `GET /v1/models`, `PUT /v1/models/:name` | any / owner | price list, switched-off models, fallback, `contextWindow` (largest input in tokens; absent means the published figure) |
 | `GET /v1/sources`, `PUT /v1/sources/:name` | any / owner | what starts runs: email boxes, webhooks, queues (`PUT` also accepts optional `signingSecret` stored in Vault as `slack-signing:<tenantId>:<name>`) |

@@ -485,6 +485,7 @@ export function createApp(p: Platform, o: AppOptions = {}) {
     const name = c.req.param('name')
     const row = (await s.connections.list(t(c))).find((x) => x.name === name && x.env === b.env)
     if (!row) throw new HttpError(404, `connection ${name} (${b.env}) not found`)
+    if (row.secretRefused) return c.json({ ok: false, detail: row.secretRefused })
     if (row.secretRef && !row.secretSet) return c.json({ ok: false, detail: `The secret is not set. Type it into this connection on the Connectors screen, or set the environment variable ${row.secretRef} on the machine that runs the API.` })
     const started = Date.now()
     try {
