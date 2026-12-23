@@ -1,5 +1,5 @@
 import { useGet, when } from './api'
-import { checklist, homeState, nextStep, stepNumber, type HomeFacts } from './checklist'
+import { aiReady, checklist, homeState, nextStep, stepNumber, type HomeFacts } from './checklist'
 import type { ProjectsInfo } from './screens/Projects'
 import { Button, Card, Chip, DataTable, EmptyState, Icon, LinkButton, Notice, PageHeader, ProgressBar, Skeleton, SkeletonLines, Stat, type Column, type IconName } from './ui'
 
@@ -28,7 +28,7 @@ export function Home({ projects, owner }: { projects?: ProjectsInfo; owner: bool
   const builder = state !== 'no-builder'
   const deployed = new Set((workflows.data ?? []).map((w) => w.name))
   const facts: HomeFacts = {
-    aiReady: !!ai.data?.providers?.some((p: any) => p.ready && p.id !== 'scripted'),
+    aiReady: aiReady(ai.data?.providers),
     desktop,
     hasProject: desktop ? !!projects?.current : true,
     interviews: interviews.data?.length ?? 0,

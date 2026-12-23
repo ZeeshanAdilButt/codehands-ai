@@ -32,6 +32,9 @@ export function checklist(f: HomeFacts): Step[] {
   ]
 }
 
+/** A provider Ask AI could use now. The scripted one is for tests. */
+export const aiReady = (providers: { id: string; ready: boolean }[] | undefined): boolean => !!providers?.some((p) => p.ready && p.id !== 'scripted')
+
 interface Load { data?: unknown; status?: number }
 
 /**
