@@ -118,9 +118,28 @@ pnpm desktop:verify         # drives the packaged app (see below)
 
 `apps/desktop/scripts/verify.ts` launches the packaged exe with a temporary data folder, stand-in models and a stand-in `claude` on the PATH (nothing paid or real is called), drives the real window through the DevTools protocol and checks: health, the window loads, no password page, the origin and host checks, a new project is scaffolded and committed, an interview with a scripted model generates files into the project, Build it produces a diff that Accept writes and Commit commits, a sample run finishes, a second launch is refused, and a second app start on an empty data folder does the job the owner could not: New project, an interview from the order intake blueprint, Generate files (7 cases and 6 fixtures must be there), Run a test pressed on the workflow page in the window (finished, and the unknown product waits for a person), a finished run in Runs, then the same on a copy of the Northwind folder through "Add the blueprint's sample cases", Quit stops the server and frees the lock, a second start reuses the data. It saves screenshots at desktop width and 375 px.
 
+## Installer, signing and updates: what is needed
+
+None of these is built. The app is an unsigned folder.
+
+**Unsigned installer** (needs no certificate)
+
+- Add `@electron/windows-installer` (Squirrel.Windows) as a development dependency and run it on the packaged folder.
+- In `main.ts`, before the single instance lock, handle the `--squirrel-install`, `--squirrel-updated`, `--squirrel-uninstall` and `--squirrel-obsolete` starts: do the step and exit.
+- Use the user model id Squirrel gives the shortcut, and point Start with Windows at `Update.exe --processStart "Code Hands AI.exe"`, because the program's folder changes with every version.
+
+**Automatic updates**
+
+- A code-signing certificate: Azure Trusted Signing, or an OV or EV certificate whose key is on a hardware token or in a cloud key store.
+- A release address: a folder on an HTTPS server holding `RELEASES` and the `.nupkg` files, or public GitHub releases read through `update.electronjs.org`.
+- A new version number in `apps/desktop/package.json` for every release.
+- In the app: Electron's `autoUpdater` pointed at that address, stopping the server before `quitAndInstall`. The database is already copied aside before an upgrade.
+- Signing through the `windowsSign` option of both `@electron/packager` and `@electron/windows-installer`.
+
+The installer, the squirrel starts and an update from a local folder can be built and tested without a certificate. Only the publisher name and the SmartScreen reputation need the real one.
+
 ## Not done
 
-- Code signing and an installer (the folder runs as it is).
+- Code signing, an installer and automatic updates (see above).
 - Linux and macOS builds.
 - One database per project: runs share the platform database and are indexed per project.
-- Auto update.
