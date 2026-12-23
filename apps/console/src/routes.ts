@@ -14,7 +14,7 @@ import {
 import { describeOutcome } from './outcome.ts'
 import { fileText, planPrompt, type PromptPlan, type SyncVersion } from './prompt-sync.ts'
 import { repeatScore } from './repeat.ts'
-import { HARNESS_SETTINGS, modelsInSpec, modelSpecSchema, parseWorkflow, parseWorkflowYaml, stableStringify, type ModelSpec } from '@ap/core'
+import { HARNESS_SETTINGS, modelsInSpec, modelSpecSchema, parseClientTables, parseWorkflow, parseWorkflowYaml, PlatformError, stableStringify, TABLES_FILE, type ModelSpec } from '@ap/core'
 import { loadEmails, prepareWorkspaceForBlueprint, resolveFiles, connectorLibraryText, kindOf, settingsFor, missingSettings, buildSecret } from '@ap/control-api'
 import { firstLoginPending, type ConsoleContext } from './context.ts'
 import { HttpError } from './errors.ts'
@@ -51,6 +51,7 @@ export function builderRoutes(c: ConsoleContext) {
   api.onError((e, ctx) => {
     if (e instanceof NoProjectError) return ctx.json({ error: e.message, noProject: true }, 409)
     if (e instanceof HttpError) return ctx.json({ error: e.message, ...e.extra }, e.status as any)
+    if (e instanceof PlatformError) return ctx.json({ error: e.message }, e.kind === 'not_found' ? 404 : e.kind === 'conflict' ? 409 : 400)
     if (e instanceof ZodError) return ctx.json({ error: 'The request was not understood: ' + e.issues.map((i) => `${i.path.join('.') || 'body'} ${i.message}`).join('; ') }, 400)
     return ctx.json({ error: (e as Error).message }, 500)
   })
@@ -386,6 +387,54 @@ export function builderRoutes(c: ConsoleContext) {
   api.post('/clients/:name/check', (ctx) => {
     needClient(ctx.req.param('name'))
     return ctx.json(checkClient(cdir(), ctx.req.param('name'), c.p.registry))
+  })
+
+  // ---- The client's own data tables: declared in tables.yaml, applied by the owner ----
+  const tablesFile = (name: string) => join(clientDir(name), TABLES_FILE)
+  /** The folder as the change log knows it, so another folder or project cannot take over a table by using its name. */
+  const folderRef = (name: string) => `${c.projects.tag() ? `projects/${c.projects.tag()}/` : ''}clients/${TT()}/${clientSlug(name)}`
+  const declaredIn = (text: string | null) => {
+    try {
+      return parseClientTables(text ?? '')
+    } catch (e) {
+      throw new HttpError(400, `${TABLES_FILE}: ${(e as Error).message}`)
+    }
+  }
+  const tablesText = (name: string) => (existsSync(tablesFile(name)) ? readFileSync(tablesFile(name), 'utf8') : null)
+  const tablesView = async (name: string) => {
+    const content = tablesText(name)
+    const folder = folderRef(name)
+    const service = c.p.services.clientTables
+    const mine = (await service.applied(TT())).filter((t) => t.folder === folder)
+    const rest = { tables: mine.map((t) => t.definition), history: await service.history(TT(), folder) }
+    try {
+      const { changes, statements, refused, hash } = await service.plan(TT(), folder, declaredIn(content))
+      return { content, plan: { changes, statements, refused, hash }, ...rest }
+    } catch (e) {
+      // a file edited by hand that does not read is still shown, with what is wrong with it
+      if (!(e instanceof HttpError)) throw e
+      return { content, error: e.message, ...rest }
+    }
+  }
+  api.get('/clients/:name/tables', async (ctx) => {
+    needClient(ctx.req.param('name'))
+    return ctx.json(await tablesView(ctx.req.param('name')))
+  })
+  api.put('/clients/:name/tables', async (ctx) => {
+    const name = ctx.req.param('name')
+    needClient(name)
+    const { content } = await body(ctx, z.object({ content: z.string().max(100_000) }))
+    declaredIn(content) // never save a file that cannot be read
+    writeFileSync(tablesFile(name) + '.tmp', content)
+    renameSync(tablesFile(name) + '.tmp', tablesFile(name))
+    return ctx.json(await tablesView(name))
+  })
+  api.post('/clients/:name/tables/apply', async (ctx) => {
+    const name = ctx.req.param('name')
+    needClient(name)
+    const { hash } = await body(ctx, z.object({ hash: z.string() }))
+    await c.p.services.clientTables.apply(TT(), folderRef(name), declaredIn(tablesText(name)), { hash, by: ctx.get('actor') })
+    return ctx.json(await tablesView(name))
   })
 
   // ---- Canvas editing: every change is an edit of workflow.yaml, then the compiler checks it ----
