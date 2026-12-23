@@ -137,6 +137,24 @@ describe('a key in Claude Code itself, with "use the key" off', () => {
     expect(readFileSync(rec, 'utf8').split('\n').filter((l) => l.includes('"-p"'))).toEqual([])
   })
 
+  it('makes no call either when Claude Code does not say which account pays', async () => {
+    const rec = join(dir, 'unsaid.jsonl')
+    const probe = join(dir, 'unsaid.mjs')
+    writeFileSync(rec, '')
+    writeFileSync(probe, `import { appendFileSync } from 'node:fs'
+const a = process.argv.slice(2)
+if (a.includes('-p')) { appendFileSync(${JSON.stringify(rec)}, 'called\\n'); console.log(JSON.stringify({ result: 'ok' })) }
+else console.log('You are signed in.')
+`)
+    const p = new ClaudeCliProvider({ command: process.execPath, prefixArgs: [probe], model: () => undefined, allowKey: () => false })
+    const r = await p.check()
+    expect(r.ready).toBe(false)
+    expect(r.detail).toMatch(/did not say which account pays.*claude auth login/)
+    await expect(p.chat({ system: '', prompt: 'x' })).rejects.toThrow(/which account pays/)
+    await expect(p.build({ cwd: dir, system: '', prompt: 'x' })).rejects.toThrow(/which account pays/)
+    expect(readFileSync(rec, 'utf8')).toBe('')
+  })
+
   it('the registry also hides the cloud switches, unless the box is ticked', async () => {
     const rec = join(dir, 'cloud.jsonl')
     const probe = join(dir, 'probe.mjs')

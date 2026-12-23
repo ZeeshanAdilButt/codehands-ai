@@ -100,9 +100,10 @@ export class ClaudeCliProvider implements AiProvider {
     }
   }
 
-  /** Why this login must not be used: it bills an API key and the owner has not said it may. */
+  /** Why this login must not be used: unless the owner said a key may be billed, only a login known to be a subscription is. */
   private keyBlocked(login: LoginInfo | undefined): string | undefined {
-    if (login?.billing !== 'api-key' || this.o.allowKey?.()) return
+    if (this.o.allowKey?.() || login?.billing === 'subscription') return
+    if (!login) return 'Claude Code did not say which account pays, so it is not used. Try again, or run "claude auth login" and choose your Claude account.'
     return `Claude Code would be billed to an API key (${login.source}), so it is not used. ${login.howToSwitch} To pay with that key on purpose, tick "Let Claude Code use ANTHROPIC_API_KEY" in AI settings.`
   }
 
