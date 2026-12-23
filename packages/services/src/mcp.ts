@@ -79,6 +79,12 @@ export class McpService {
     if (input.secretRef && !input.secretRef.startsWith(expectedPrefix)) {
       throw new BadRequestError(`secretRef must start with "${expectedPrefix}"`)
     }
+    if (!input.secretRef && !input.token) {
+      const saved = await this.getSource(tenantId, input.name)
+      if (saved?.secretRef && (saved.url ?? '') !== (input.url ?? '')) {
+        throw new BadRequestError(`the address of "${input.name}" changed, and its saved token belongs to the old one: give the token again, or remove the source and add it anew if the new address needs none`)
+      }
+    }
     const secretRef = input.secretRef ?? (input.token ? `${expectedPrefix}${input.name}` : null)
     if (input.token) {
       if (!isWritableVault(this.vault)) {
