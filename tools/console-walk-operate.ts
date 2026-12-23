@@ -147,7 +147,8 @@ export async function walkOperate(browser: Browser, combo: Combo, creds: { owner
   })
   await step('tests: a case with no recording cannot be checked', async () => {
     await page.locator('button:has-text("Run now"), button:has-text("Run again")').first().click(); await page.waitForSelector('.modal:has-text("no recording")')
-    await page.click('.modal button:has-text("Run now")'); await gone('.modal')
+    // the dialog stays until every case is scored
+    await page.click('.modal button:has-text("Run now")'); await page.waitForSelector('.modal', { state: 'detached', timeout: 60_000 })
     await page.waitForSelector('li:has([aria-label="Edit walk import"]) button:has-text("Why it failed")', { timeout: 60_000 })
     await page.click('li:has([aria-label="Edit walk import"]) button:has-text("Why it failed")')
     await page.waitForSelector('li:has([aria-label="Edit walk import"]) .notice.bad:has-text("Cannot be checked")'); await shoot('cannot-be-checked')
