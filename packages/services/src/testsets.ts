@@ -1,32 +1,7 @@
 import { BadRequestError, ConflictError, NotFoundError, newId, stableHash } from '@ap/core'
 import type { Database, DatabaseRoot, Replayer } from '@ap/ports'
 import { checkCase, cleanTags, expectedProblem, formatCases, nameProblem, parseCases, tagsProblem, type CaseContent, type CaseFormat } from './case-files.ts'
-
-/** Fraction of leaf values in `expected` that `actual` matches (1 = identical on every expected field). */
-export function scoreOutput(expected: unknown, actual: unknown): { score: number; matched: number; total: number; misses: string[] } {
-  const misses: string[] = []
-  let matched = 0
-  let total = 0
-  const walk = (e: unknown, a: unknown, path: string) => {
-    if (e !== null && typeof e === 'object') {
-      if (Array.isArray(e)) {
-        if (!Array.isArray(a)) { total += Math.max(1, countLeaves(e)); misses.push(path); return }
-        if (a.length !== e.length) misses.push(`${path}.length`)
-        total += a.length !== e.length ? 1 : 0
-        e.forEach((x, i) => walk(x, a[i], `${path}[${i}]`))
-        return
-      }
-      for (const [k, v] of Object.entries(e as Record<string, unknown>)) walk(v, (a as Record<string, unknown> | null | undefined)?.[k], path ? `${path}.${k}` : k)
-      return
-    }
-    total++
-    if (JSON.stringify(e) === JSON.stringify(a)) matched++
-    else misses.push(path)
-  }
-  const countLeaves = (v: unknown): number => (v !== null && typeof v === 'object' ? Object.values(v as object).reduce((n: number, x) => n + countLeaves(x), 0) : 1)
-  walk(expected, actual, '')
-  return { score: total ? matched / total : 1, matched, total, misses }
-}
+import { scoreOutput } from './scoring.ts'
 
 const refuse = (problems: (string | undefined)[]) => {
   const bad = problems.filter((p): p is string => !!p)
