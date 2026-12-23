@@ -102,12 +102,12 @@ export class LearningService {
     const db = this.root.forTenant(tenantId)
     const corrections = await db.query(
       `select f.id, f.run_id, f.node_id, f.review_id, f.before, f.after, f.created_at, r.workflow, v.answer
-       from feedback f join runs r on r.id = f.run_id and r.mode = 'live' left join reviews v on v.id = f.review_id
+       from feedback f join runs r on r.id = f.run_id and r.mode <> 'replay' left join reviews v on v.id = f.review_id
        where f.after is not null order by f.created_at desc, f.id limit $1`,
       [SCAN],
     )
     const labels = await db.query(
-      `select h.run_id, h.node_id, h.note, h.created_at, r.workflow from human_labels h join runs r on r.id = h.run_id and r.mode = 'live'
+      `select h.run_id, h.node_id, h.note, h.created_at, r.workflow from human_labels h join runs r on r.id = h.run_id and r.mode <> 'replay'
        where h.label = 'fail' order by h.created_at desc, h.run_id limit $1`,
       [SCAN],
     )

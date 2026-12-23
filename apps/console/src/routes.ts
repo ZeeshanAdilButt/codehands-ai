@@ -620,7 +620,7 @@ export function builderRoutes(c: ConsoleContext) {
     return input
   }
   const startRun = async (workflow: string, input: Record<string, unknown>, label: string, client?: string, test = false) => {
-    const r = await c.p.services.ingress.api(TT(), workflow, await stageInput(input), { label, requestId: `console-${test ? 'test-' : ''}${Date.now()}-${Math.random().toString(36).slice(2, 6)}` })
+    const r = await c.p.services.ingress.api(TT(), workflow, await stageInput(input), { label, test, requestId: `console-${test ? 'test-' : ''}${Date.now()}-${Math.random().toString(36).slice(2, 6)}` })
     c.projects.recordRun({ kind: 'run', client: client ?? workflow, workspace: TT(), workflow, runId: (r as any)?.runId ?? (r as any)?.id })
     return r as { runId: string }
   }

@@ -296,6 +296,8 @@ export function createApp(p: Platform, o: AppOptions = {}) {
   })
   app.post('/v1/workflows/:name/runs', async (c) => {
     const b = await json(c, z.object({ input: z.unknown(), requestId: z.string().optional(), customer: z.string().optional(), label: z.string().optional() }))
+    // anything but the live version is for those who build: it is work not yet approved
+    if (b.label && b.label !== 'live' && !can(c.get('role'), 'build.write')) throw new HttpError(403, 'only the agency can run a version that is not live')
     const labels = await s.deployments.labels(t(c), c.req.param('name'))
     if (!labels[b.label ?? 'live']) throw new HttpError(404, `workflow ${c.req.param('name')} has no deployment on label "${b.label ?? 'live'}"`)
     return c.json(await s.ingress.api(t(c), c.req.param('name'), b.input, { requestId: b.requestId ?? c.req.header('idempotency-key'), customer: b.customer, label: b.label }), 202)
@@ -358,9 +360,9 @@ export function createApp(p: Platform, o: AppOptions = {}) {
   })
 
   // ---- Review ----
-  app.get('/v1/reviews', async (c) => c.json(await s.runs.openReviews(t(c))))
+  app.get('/v1/reviews', async (c) => c.json(await s.runs.openReviews(t(c), { liveOnly: !can(c.get('role'), 'build.write') })))
   /** Reviews people have answered: what they decided, changed, how long it waited, and whether the correction was reused. */
-  app.get('/v1/reviews/history', async (c) => c.json(await s.runs.reviewHistory(t(c), { limit: Number(c.req.query('limit')) || undefined, offset: Number(c.req.query('offset')) || undefined, workflow: c.req.query('workflow'), show: z.enum(['corrected', 'rejected']).optional().parse(c.req.query('show')) })))
+  app.get('/v1/reviews/history', async (c) => c.json(await s.runs.reviewHistory(t(c), { limit: Number(c.req.query('limit')) || undefined, offset: Number(c.req.query('offset')) || undefined, workflow: c.req.query('workflow'), show: z.enum(['corrected', 'rejected']).optional().parse(c.req.query('show')), liveOnly: !can(c.get('role'), 'build.write') })))
   app.get('/v1/reviews/:id', async (c) => c.json(await s.runs.review(t(c), c.req.param('id'))))
   app.get('/v1/feedback', async (c) => c.json(await s.runs.feedback(t(c), Query.limit.parse(c.req.query('limit')), Number(c.req.query('offset')) || 0)))
   app.post('/v1/reviews/:id/answer', async (c) => {
@@ -387,7 +389,7 @@ export function createApp(p: Platform, o: AppOptions = {}) {
     return c.json({ caseId: await s.tests.addCase(t(c), c.req.param('name'), b, c.get('actor')) }, 201)
   })
   app.post('/v1/workflows/:name/tests/import', async (c) => {
-    const b = await json(c, z.object({ format: CaseFormatName, text: z.string().max(5_000_000) }))
+    const b = await json(c, z.object({ format: CaseFormatName, text: z.string().max(20_000_000) }))
     return c.json(await s.tests.importCases(t(c), c.req.param('name'), b.text, b.format, c.get('actor')), 201)
   })
   app.get('/v1/workflows/:name/tests/export', async (c) => {

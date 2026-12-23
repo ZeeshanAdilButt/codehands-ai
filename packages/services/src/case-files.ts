@@ -11,7 +11,7 @@ export interface CaseContent {
 }
 
 export type CaseFormat = 'json' | 'csv'
-export const MAX_IMPORT_CASES = 1000
+export const MAX_IMPORT_CASES = 10_000
 
 const isObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v)
 
@@ -117,7 +117,7 @@ export function parseCases(text: string, format: CaseFormat): { cases: CaseConte
     }
     const list = isObject(data) && Array.isArray(data.cases) ? data.cases : data
     if (!Array.isArray(list)) return fail('The JSON must be a list of cases, each with name, input, expected and optionally tags.')
-    if (list.length > MAX_IMPORT_CASES) return fail(`A file may hold at most ${MAX_IMPORT_CASES} cases; this one has ${list.length}.`)
+    if (list.length > MAX_IMPORT_CASES) return fail(`A file may hold at most ${MAX_IMPORT_CASES} cases; this one has ${list.length}. Split it into smaller files.`)
     list.forEach((item, i) => (isObject(item) ? take(`Case ${i + 1}`, item) : errors.push(`Case ${i + 1}: it is not an object with name, input and expected`)))
   } else {
     let rows: string[][]
@@ -131,7 +131,7 @@ export function parseCases(text: string, format: CaseFormat): { cases: CaseConte
     const columns = head.map((h) => h.trim().toLowerCase())
     const at = (k: string) => columns.indexOf(k)
     if (['name', 'input', 'expected'].some((k) => at(k) < 0)) return fail('The first line must name the columns name, input and expected (tags is optional), separated by commas.')
-    if (data.length > MAX_IMPORT_CASES) return fail(`A file may hold at most ${MAX_IMPORT_CASES} cases; this one has ${data.length} rows.`)
+    if (data.length > MAX_IMPORT_CASES) return fail(`A file may hold at most ${MAX_IMPORT_CASES} cases; this one has ${data.length} rows. Split it into smaller files.`)
     data.forEach((cells, i) => {
       if (cells.every((c) => !c.trim())) return
       // the number a spreadsheet shows: the header is row 1

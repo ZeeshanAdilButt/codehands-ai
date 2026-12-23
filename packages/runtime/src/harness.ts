@@ -40,6 +40,8 @@ export interface RunEnv {
   replay?: ReplayPlan
   /** Aborted when this pass no longer holds the run: stop, and record nothing more. */
   signal?: AbortSignal
+  /** Throws when the run has been cancelled, so a late answer is never recorded. */
+  checkCancelled?: () => Promise<void>
   /** Set inside a for-each that runs items at once: nothing there can pause the run. */
   noPause?: boolean
   /** Ids of review boxes, to tell whether a person looked at this run. */
@@ -253,6 +255,7 @@ export class Harness {
       throw new RetryLater(`box "${nodeId}" will try again at ${new Date(at).toISOString()}: ${msg}`, new Date(at), nodeId)
     }
     // Bookkeeping happens outside the try above: a database error here is not the box's fault and must not run the box again.
+    await env.checkCancelled?.()
     env.signal?.throwIfAborted()
     if (success) {
       const ms = Date.now() - started

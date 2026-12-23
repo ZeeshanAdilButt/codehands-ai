@@ -14,6 +14,10 @@ function needsRecording(nodeId: string, data: { kind: string; name: string }): s
   return `Cannot be checked: ${what}, and this case has no recording of it. Save a finished run as a test case to cover this path.`
 }
 
+/** The status of a result that says nothing about the bundle: the retention policy removed the case's recording. */
+const PURGED = 'purged'
+const PURGED_REASON = 'Cannot be checked: the retention policy removed the recording of the run this case came from. It is left out of the score. Save a newer finished run as a test case to check this path again.'
+
 /**
  * Test sets. A case is an input and the output expected for it. It comes from a run a person marked as correct
  * (then it has that run's recording), or it is written by hand or imported (then it has none). A bundle is scored
@@ -69,7 +73,7 @@ export class TestService {
     if (!run) throw new NotFoundError(`run ${runId} not found`)
     if (run.status !== 'finished') throw new ConflictError('only a finished run can become a test case')
     // a replay has no recording of its own to trust: the scoring run of a case without one holds stand-ins and unanswered calls
-    if (run.mode !== 'live') throw new ConflictError('only a finished live run can become a test case')
+    if (run.mode === 'replay') throw new ConflictError('a replay cannot become a test case: only a finished live run, or a test run, can')
     const expected = o.expected ?? (o.pick ? o.pick(run.output) : run.output)
     if (scoreOutput(expected, expected).total === 0) throw new BadRequestError('the expected output has no fields to compare; check what you picked from the run output')
     const id = newId('case')
@@ -135,7 +139,7 @@ export class TestService {
       const gone = await db.query('delete from test_results where case_id = $1 returning bundle_id', [caseId])
       // only bundles that have a score: one that lost it because a case changed must still be scored again
       await db.query(
-        `update bundles b set test_score = (select avg(x.score) from (select distinct on (r.case_id) r.score from test_results r where r.bundle_id = b.id order by r.case_id, r.created_at desc, r.id desc) x)
+        `update bundles b set test_score = (select avg(x.score) filter (where x.status is distinct from '${PURGED}') from (select distinct on (r.case_id) r.score, r.details->>'status' as status from test_results r where r.bundle_id = b.id order by r.case_id, r.created_at desc, r.id desc) x)
          where b.id = any($1::text[]) and b.test_score is not null`,
         [gone.map((r) => r.bundle_id)],
       )
@@ -165,7 +169,7 @@ export class TestService {
 
   async cases(tenantId: string, workflow: string) {
     const rows = await this.root.forTenant(tenantId).query(
-      `select c.id, c.name, c.source_run_id, c.tags, (select score from test_results r where r.case_id = c.id order by created_at desc limit 1) as last_score from test_cases c where c.workflow = $1 order by c.created_at`,
+      `select c.id, c.name, c.source_run_id, c.tags, (select case when r.details->>'status' = '${PURGED}' then null else r.score end from test_results r where r.case_id = c.id order by created_at desc limit 1) as last_score from test_cases c where c.workflow = $1 order by c.created_at`,
       [workflow],
     )
     return rows.map((r) => ({ id: r.id, name: r.name, sourceRunId: r.source_run_id, tags: r.tags, lastScore: r.last_score }))
@@ -220,7 +224,11 @@ export class TestService {
       let runId: string | undefined
       let status = 'error'
       const recorded = c.source_run_id !== null
-      try {
+      const purged = recorded && !!(await db.query(`select 1 as x from runs where id = $1 and meta->>'purged' = 'true'`, [c.source_run_id])).length
+      if (purged) {
+        status = PURGED
+        misses = [PURGED_REASON]
+      } else try {
         const rep = recorded
           ? await this.replayer.replay({ tenantId, sourceRunId: c.source_run_id, bundleId, useBundlePrompts: true, allowLiveModel: true })
           : await this.replayer.replayInput({ tenantId, workflow, input: c.input, bundleId })
@@ -246,8 +254,10 @@ export class TestService {
       await db.query('insert into test_results (id, tenant_id, case_id, bundle_id, run_id, score, details) values ($1,$2,$3,$4,$5,$6,$7::jsonb)', [newId('tr'), tenantId, c.id, bundleId, runId ?? null, score, JSON.stringify({ misses, ...(reasons ? { reasons } : {}), status, ...(recorded ? {} : { recorded }) })])
       results.push({ caseId: c.id, name: c.name, score, runId, status, misses, ...(reasons ? { reasons } : {}), recorded })
     }
-    const mean = results.length ? results.reduce((a, r) => a + r.score, 0) / results.length : null
-    if (mean !== null) await db.query('update bundles set test_score = $2 where id = $1', [bundleId, mean])
+    const checked = results.filter((r) => r.status !== PURGED)
+    const mean = checked.length ? checked.reduce((a, r) => a + r.score, 0) / checked.length : null
+    // with cases but none that can be checked, an earlier score would no longer be true
+    if (results.length) await db.query('update bundles set test_score = $2 where id = $1', [bundleId, mean])
     return { bundleId, score: mean, results }
   }
 
@@ -289,7 +299,7 @@ export class TestService {
     for (const b of bundles) {
       const latest = await db.query(
         `select distinct on (r.case_id) r.case_id, r.run_id
-         from test_results r where r.bundle_id = $1 order by r.case_id, r.created_at desc, r.id desc`,
+         from test_results r where r.bundle_id = $1 and r.details->>'status' is distinct from '${PURGED}' order by r.case_id, r.created_at desc, r.id desc`,
         [b.id],
       )
       const runIds = latest.map((r) => r.run_id as string | null).filter((id): id is string => !!id)

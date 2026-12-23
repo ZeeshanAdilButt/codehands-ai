@@ -40,6 +40,8 @@ export function buildReplaySource(runId: string | null, events: { type: string; 
   return src
 }
 
+const withoutKey = (input: unknown) => ({ ...(input as Record<string, unknown>), idempotencyKey: undefined })
+
 /** Per-run totals checked against the budget after every outside call and box. */
 export class RunTracker {
   costUsd = 0
@@ -124,7 +126,9 @@ export class CallBroker {
     const replay = this.o.replay
     if (replay) {
       const list = replay.source.calls.get(nodeId) ?? []
-      const rec = list.find((r) => !r.used && r.kind === kind && r.name === name && r.inputHash === inputHash)
+      const free = list.filter((r) => !r.used && r.kind === kind && r.name === name)
+      // an HTTP call's idempotency key is made from the run id, so it is left out of what is matched, on both sides
+      const rec = free.find((r) => r.inputHash === inputHash) ?? (kind === 'http' ? free.find((r) => !!r.input && stableHash(withoutKey(r.input)) === stableHash(withoutKey(input))) : undefined)
       if (rec) {
         rec.used = true
         await this.o.sink.write({ ...ids, type: `call.${kind}` as any, nodeId, data: { ...rec, used: undefined, replayed: true, costUsd: 0, attempt: opts.attempt, visit: opts.visit } })

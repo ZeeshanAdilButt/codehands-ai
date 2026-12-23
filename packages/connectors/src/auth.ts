@@ -54,9 +54,16 @@ class TokenCache {
   }
 }
 
-async function postForm(fetchFn: typeof realFetch, url: string, form: Record<string, string>, headers: Record<string, string> = {}) {
-  const res = await fetchFn(url, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json', ...headers }, body: new URLSearchParams(form).toString() })
-  const text = await res.text()
+async function postForm(fetchFn: typeof realFetch, url: string, form: Record<string, string>, headers: Record<string, string> = {}, timeoutMs = 30_000) {
+  let res: Response
+  let text: string
+  try {
+    res = await fetchFn(url, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json', ...headers }, body: new URLSearchParams(form).toString(), signal: AbortSignal.timeout(timeoutMs) })
+    text = await res.text()
+  } catch (e: any) {
+    if (e?.name !== 'TimeoutError' && e?.name !== 'AbortError') throw e
+    throw new Error(`token request timed out (the sign-in server did not answer within ${timeoutMs / 1000} s)`)
+  }
   let body: any
   try {
     body = JSON.parse(text)
@@ -73,6 +80,8 @@ async function postForm(fetchFn: typeof realFetch, url: string, form: Record<str
 export function createAuthenticator(cfg: AuthConfig, deps: Deps = {}): Authenticator {
   const fetchFn = deps.fetch ?? realFetch
   const now = deps.now ?? Date.now
+  // the connection's own time limit, when it has one, is the token request's too
+  const timeoutMs = (deps as { timeoutMs?: number }).timeoutMs
   switch (cfg.type) {
     case 'none':
       return { apply: async (r) => r, invalidate() {} }
@@ -101,13 +110,13 @@ export function createAuthenticator(cfg: AuthConfig, deps: Deps = {}): Authentic
           form.client_id = cfg.clientId
           form.client_secret = cfg.clientSecret
         }
-        return postForm(fetchFn, cfg.tokenUrl, form, headers)
+        return postForm(fetchFn, cfg.tokenUrl, form, headers, timeoutMs)
       }, now)
       return { async apply(r) { return { url: r.url, headers: { ...r.headers, authorization: `Bearer ${await cache.get()}` } } }, invalidate: () => cache.clear() }
     }
     case 'oauth2_refresh': {
       const cache = new TokenCache(
-        () => postForm(fetchFn, cfg.tokenUrl, { grant_type: 'refresh_token', refresh_token: cfg.refreshToken, client_id: cfg.clientId, client_secret: cfg.clientSecret, ...(cfg.scope ? { scope: cfg.scope } : {}) }),
+        () => postForm(fetchFn, cfg.tokenUrl, { grant_type: 'refresh_token', refresh_token: cfg.refreshToken, client_id: cfg.clientId, client_secret: cfg.clientSecret, ...(cfg.scope ? { scope: cfg.scope } : {}) }, {}, timeoutMs),
         now,
       )
       return { async apply(r) { return { url: r.url, headers: { ...r.headers, authorization: `Bearer ${await cache.get()}` } } }, invalidate: () => cache.clear() }

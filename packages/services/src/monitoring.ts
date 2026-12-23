@@ -78,7 +78,7 @@ export class MonitoringService {
     const by = Object.fromEntries(runs.map((r) => [r.status, r.n]))
     const finished = by.finished ?? 0
     const failed = by.failed ?? 0
-    const waiting = (await db.query(`select count(*)::int as n, coalesce(min(asked_at), now()) as oldest from reviews where status = 'asked' and workflow = $1`, [workflow]))[0]
+    const waiting = (await db.query(`select count(*)::int as n, coalesce(min(asked_at), now()) as oldest from reviews v where v.status = 'asked' and not exists (select 1 from runs r where r.id = v.run_id and r.mode <> 'live') and v.workflow = $1`, [workflow]))[0]
     return {
       workflow,
       runs: Object.values(by).reduce((a: number, b) => a + (b as number), 0),
@@ -127,7 +127,7 @@ export class MonitoringService {
   async alerts(tenantId: string, o: { reviewWaitingHours?: number; dropPoints?: number; minRuns?: number } = {}) {
     const db = this.root.forTenant(tenantId)
     const out: { type: string; workflow?: string; message: string }[] = []
-    const old = await db.query(`select workflow, count(*)::int as n from reviews where status = 'asked' and asked_at < now() - ($1 || ' hours')::interval group by workflow`, [String(o.reviewWaitingHours ?? 24)])
+    const old = await db.query(`select v.workflow, count(*)::int as n from reviews v where v.status = 'asked' and not exists (select 1 from runs r where r.id = v.run_id and r.mode <> 'live') and v.asked_at < now() - ($1 || ' hours')::interval group by v.workflow`, [String(o.reviewWaitingHours ?? 24)])
     for (const r of old) out.push({ type: 'review_waiting', workflow: r.workflow, message: `${r.n} review(s) waiting more than ${o.reviewWaitingHours ?? 24} hours` })
     const live = await db.query(`select workflow, label, bundle_id from bundle_labels where label = 'live'`)
     for (const l of live) {

@@ -38,7 +38,7 @@ export class ClientViewService {
        from runs where mode = 'live' and created_at >= $1::timestamptz group by workflow`,
       [since],
     )
-    const open = await db.query(`select workflow, count(*)::int as n from reviews where status = 'asked' group by workflow`)
+    const open = await db.query(`select v.workflow, count(*)::int as n from reviews v where v.status = 'asked' and not exists (select 1 from runs r where r.id = v.run_id and r.mode <> 'live') group by v.workflow`)
     return {
       workflows: names.map((name) => {
         const s = stats.find((r) => r.workflow === name)
@@ -93,7 +93,11 @@ export class ClientViewService {
     const db = this.root.forTenant(tenantId)
     const now = this.clock.now()
     const from = new Date(now.getTime() - (days - 1) * DAY).toISOString().slice(0, 10)
-    const daily = await db.query('select day::text as day, cost_usd, tokens, runs from usage_daily where day >= $1::date order by day', [from])
+    const daily = await db.query(
+      `select to_char(created_at at time zone 'UTC', 'YYYY-MM-DD') as day, count(*)::int as runs, coalesce(sum(cost_usd),0)::float as cost_usd
+       from runs where mode = 'live' and created_at >= $1::timestamptz group by 1 order by 1`,
+      [`${from}T00:00:00Z`],
+    )
     const by = await db.query(
       `select workflow, count(*)::int as runs, coalesce(sum(cost_usd),0)::float as cost from runs where mode = 'live' and created_at >= $1::timestamptz group by workflow order by cost desc`,
       [new Date(now.getTime() - days * DAY).toISOString()],

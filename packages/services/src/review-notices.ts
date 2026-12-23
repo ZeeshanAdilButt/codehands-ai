@@ -180,7 +180,7 @@ export class ReviewNoticeService {
       `select v.id, v.workflow, v.node_id from reviews v
          join runs u on u.id = v.run_id
          join review_notice_settings s on s.tenant_id = v.tenant_id
-        where s.tenant_id = $1 and v.status = 'asked' and u.mode = 'live' and v.asked_at >= s.enabled_at
+        where s.tenant_id = $1 and v.status = 'asked' and u.mode <> 'replay' and v.asked_at >= s.enabled_at
           and coalesce(u.meta->>'label', 'live') <> 'draft' and coalesce(u.dedupe_key, '') not like 'api:console-test-%'
         order by v.asked_at`,
       [tenantId],

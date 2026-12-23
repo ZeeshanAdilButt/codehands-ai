@@ -16,14 +16,14 @@ export interface TimerOptions {
 export function startTimers(p: Platform, o: TimerOptions = {}): { stop: () => Promise<void> } {
   let stopped = false
   const running = new Set<Promise<void>>()
-  const every = (ms: number, what: string, pass: (tenantId: string) => Promise<unknown>) => {
+  const every = (ms: number, what: string, pass: (tenantId: string) => Promise<unknown>, workspaces = () => p.services.admin.activeTenants()) => {
     let busy = false
     const tick = () => {
       if (busy || stopped) return
       busy = true
       const task = (async () => {
         try {
-          for (const t of await p.services.admin.tenants()) {
+          for (const t of await workspaces()) {
             if (stopped) break
             await pass(t.id).catch((error) => p.log.error(`${what} failed`, { workspace: t.id, error }))
           }
@@ -40,7 +40,7 @@ export function startTimers(p: Platform, o: TimerOptions = {}): { stop: () => Pr
   }
   const schedules = p.quality.schedules.loop(o.scheduleMs ?? 15_000, (error) => p.log.error('schedules failed', { workspace: (error as { workspace?: string }).workspace, error }))
   const mail = p.startMailboxPolling(o.mailMs ?? 60_000)
-  const retention = every(o.retentionMs ?? 10 * 60_000, 'retention purge', (t) => p.services.retention.runDue(t))
+  const retention = every(o.retentionMs ?? 10 * 60_000, 'retention purge', (t) => p.services.retention.runDue(t), () => p.services.admin.tenants())
   // once soon after the start too: a desktop app may not stay open until the first interval is over
   const firstPurge = setTimeout(retention.tick, Math.min(o.retentionMs ?? 30_000, 30_000))
   const timers = [

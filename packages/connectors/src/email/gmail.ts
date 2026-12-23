@@ -90,6 +90,7 @@ export function createGmailHttp(o: {
         client_id: clientId,
         client_secret: clientSecret,
       }).toString(),
+      signal: AbortSignal.timeout(30_000),
     })
     const body = (await res.json().catch(() => ({}))) as { access_token?: string; expires_in?: number; error?: string }
     if (res.status >= 300 || !body.access_token) {
@@ -290,11 +291,18 @@ export interface GmailMailboxOptions {
 
 /**
  * Gmail as a `Mailbox` for ingress. First poll lists by query and stores the mailbox history id; later polls ask
- * `history.list` for added messages. The cursor moves only after every message was fetched, so a crash repeats
- * messages (ingress dedupes by Message-ID) and never skips one.
+ * `history.list` for added messages. The cursor moves only on `commit`, after every message was taken in, so a crash
+ * or a failed intake repeats messages (ingress dedupes by Message-ID) and never skips one.
  */
 export class GmailMailbox implements Mailbox {
   constructor(private client: GmailClient, private o: GmailMailboxOptions) {}
+
+  private next: string | undefined
+
+  async commit(): Promise<void> {
+    if (this.next) await this.o.cursor.set(this.key, this.next)
+    this.next = undefined
+  }
 
   private get key() {
     return this.o.cursorKey ?? 'gmail:history'
@@ -327,7 +335,7 @@ export class GmailMailbox implements Mailbox {
       if (m.labelIds.includes('SENT') || m.labelIds.includes('DRAFT')) continue
       out.push({ ...(await parseMime(m.raw, `gmail-${id}`)), gmailId: id, gmailThreadId: m.threadId } as RawEmail)
     }
-    if (nextCursor) await this.o.cursor.set(this.key, nextCursor)
+    this.next = nextCursor
     return out
   }
 }
@@ -358,7 +366,10 @@ export function gmailMailHttp(inner: Http): Http {
         const m = req.body as OutgoingMail & { threadId?: string }
         const fixedId = m.messageId ?? (req.idempotencyKey ? `<${req.idempotencyKey}@jiffy.local>` : undefined)
         if (fixedId && (await client.hasMessageId(fixedId))) return { status: 200, headers: {}, body: { alreadySent: true, messageId: fixedId } }
-        const sent = await client.send(await composeMime({ ...m, messageId: fixedId }), m.threadId)
+        const raw = await composeMime({ ...m, messageId: fixedId })
+        // looking up earlier mail takes time: a run stopped meanwhile sends nothing
+        req.signal?.throwIfAborted()
+        const sent = await client.send(raw, m.threadId)
         return { status: 200, headers: {}, body: { ...sent, messageId: fixedId } }
       }
       if (req.method === 'POST' && req.url === '/label') {

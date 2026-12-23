@@ -65,22 +65,22 @@ Who may write: in the tables below `owner` means the agency (`agency-owner`; mos
 | Call | Role | What it gives the screen |
 | --- | --- | --- |
 | `GET /v1/runs?workflow=&status=&mode=&limit=` | any | the list |
-| `GET /v1/run-list?status=&workflow=&trigger=&customer=&mode=&from=&to=&q=&sort=&limit=&offset=` | agency | the Runs screen: `{ items, total, totalCostUsd, counts, workflows, triggers, customers, causes }`. `status` may list several (`failed,waiting`); `sort` is `newest`, `oldest`, `cost` or `duration`; `items` carry duration, box count and the box a run stopped at; `causes` group failed runs by reason |
+| `GET /v1/run-list?status=&workflow=&trigger=&customer=&mode=&from=&to=&q=&sort=&limit=&offset=` | agency | the Runs screen: `{ items, total, totalCostUsd, counts, workflows, triggers, customers, causes }`. `status` and `mode` (`live`, `test`, `replay`) may list several (`failed,waiting`); `sort` is `newest`, `oldest`, `cost` or `duration`; `items` carry duration, box count and the box a run stopped at; `causes` group failed runs by reason |
 | `GET /v1/runs/:id` | any | the run, a row per box visit (input, output, exit, cost, tokens, model, prompt versions), its reviews and its events |
 | `GET /v1/runs/:id/events?after=` | any | new events after a sequence number (polling) |
 | `GET /v1/runs/:id/stream?after=` | any | the same as server-sent events, until the run finishes, fails, waits or is cancelled |
-| `POST /v1/workflows/:name/runs` | any | `{ input, requestId?, customer?, label? }`. Same `requestId` returns the same run. 404 when the workflow has no deployment on that label |
+| `POST /v1/workflows/:name/runs` | any | `{ input, requestId?, customer?, label? }`. Same `requestId` returns the same run. A `label` other than `live` needs `build.write` (403 otherwise). 404 when the workflow has no deployment on that label. A run on `draft` or `staging`, like a test run from the console, has `mode: test`: it runs for real but is left out of client views, costs, success rates and alerts |
 | `POST /v1/runs/:id/replay` | client-admin | `{ promptTexts?, bundleId?, useBundlePrompts? }` replays with outside calls answered from the record. "Rerun with another model" is: save a bundle with new `nodeConfig`, then replay with its `bundleId` |
-| `POST /v1/runs/:id/cancel` | any | `{ cancelled: boolean }`; only queued and waiting runs; closes their reviews |
-| `POST /v1/runs/:id/mark-correct` | any | `{ name, expected?, tags? }` makes a finished live run a test case; a replay is refused with 409 |
+| `POST /v1/runs/:id/cancel` | any | `{ cancelled: boolean }`; a queued, running or waiting run; a working box gets the stop signal and nothing it returns afterwards is recorded; closes its reviews |
+| `POST /v1/runs/:id/mark-correct` | any | `{ name, expected?, tags? }` makes a finished live or test run a test case; a replay is refused with 409 |
 | `POST /v1/ingress/:source` | any | a webhook into a configured source |
 
 ### Review queue
 
 | Call | Role | What it gives the screen |
 | --- | --- | --- |
-| `GET /v1/reviews` | any | open reviews with their data, options, the run's own input (`source`), who it is for and how many corrections the box had before |
-| `GET /v1/reviews/history?limit=&offset=&workflow=&show=` | any | `show=corrected` or `rejected` filters on the server. answered reviews: decision, changes, comment, how long it waited, and whether the correction was reused (`reuse`) |
+| `GET /v1/reviews` | any | open reviews with their data, options, the run's own input (`source`), who it is for and how many corrections the box had before. Client roles see only the reviews of live runs |
+| `GET /v1/reviews/history?limit=&offset=&workflow=&show=` | any | answered reviews: decision, changes, comment, how long it waited, and whether the correction was reused (`reuse`). `show=corrected` or `rejected` filters on the server. Client roles see only live runs |
 | `GET /v1/reviews/:id` | any | one review with its run status, answer and who answered |
 | `POST /v1/reviews/:id/answer` | any | `{ decision, changes?, comment? }`; `decision` must be one of the options; the first answer wins; repeating the same decision is harmless; another decision, or different changes, after it gets `409` with who answered; resumes the run |
 | `GET /v1/feedback?limit=&offset=` | any | what people changed in reviews (for memory proposals), newest first |
@@ -95,11 +95,11 @@ Who may write: in the tables below `owner` means the agency (`agency-owner`; mos
 | `POST /v1/workflows/:name/tests` | client-admin | `{ name, input, expected, tags? }` adds a case by hand (no recorded run). `expected` is a run result: `{"nodes": {"<box>": {...}}}`. 400 with `errors` listing each problem, 404 when the workflow has no deployment |
 | `PATCH /v1/tests/:id` | client-admin | `{ name?, expected?, tags? }` (the input cannot change). A new `expected` removes that case's results and clears the score of every bundle that was scored with it |
 | `DELETE /v1/tests/:id` | client-admin | removes the case and its results; a bundle's score becomes the mean of the cases that are left |
-| `POST /v1/workflows/:name/tests/import` | client-admin | `{ format: "json" \| "csv", text }` adds up to 1000 cases, or none: 400 with `errors`, one line per bad row. JSON is a list of `{ name, input, expected, tags? }`. CSV has the columns `name,input,expected,tags`, with JSON in `input` and `expected` and tags separated by `;` |
+| `POST /v1/workflows/:name/tests/import` | client-admin | `{ format: "json" \| "csv", text }` adds up to 10,000 cases (20 MB of text), or none: 400 with `errors`, one line per bad row. JSON is a list of `{ name, input, expected, tags? }`. CSV has the columns `name,input,expected,tags`, with JSON in `input` and `expected` and tags separated by `;` |
 | `GET /v1/workflows/:name/tests/export?format=json\|csv` | client-admin | every case as a file that import reads back. In CSV a name or tag that a spreadsheet would run as a formula is written with a leading `'`, which import removes |
 | `GET /v1/workflows/:name/test-rules` | client-admin | `{ rules }`: how this workflow's test cases are compared, field by field. See "Scoring rules" below |
 | `PUT /v1/workflows/:name/test-rules` | client-admin | `{ rules }` replaces them and returns `{ rules, changed }`. A change removes the workflow's results and clears the score of its bundles. 400 with `errors`, 404 when the workflow has no deployment |
-| `POST /v1/workflows/:name/bundles/:bundleId/score` | client-admin | replays every case on a bundle; stores and returns the scores. See "Cases with no recording" below |
+| `POST /v1/workflows/:name/bundles/:bundleId/score` | client-admin | replays every case on a bundle; stores and returns the scores. A case whose run was removed by retention has status `purged` and is left out of the score (`score` is `null` when no case can be checked). See "Cases with no recording" below |
 | `GET /v1/bundles/:id/test-results` | any | results per case for one bundle |
 
 **Scoring rules.** With no rules every expected field must be exactly equal. A rule is `{ path, type }` for one field of `expected`, such as `nodes.read.total`; `[*]` means that field in every item of a list (`nodes.read.lines[*].sku`).
@@ -134,7 +134,7 @@ A rule whose type does not fit the expected value (a tolerance on a text) is com
 | `GET /v1/memory-suggestions` | any | `{ boxes, unplaced }`: review corrections and runs marked wrong that no memory was made from yet, per box. No model is called. See [quality.md](quality.md) |
 | `POST /v1/memory-suggestions` | client-admin | `{ workflow, nodeId, model }`: the model writes one rule from that box's evidence, stored as a `proposed` memory of the box. `201 { id, text, corrections, fails }`; 400 when there is nothing to learn or the model cannot be used; 409 when it repeats a rule or one is already being written |
 | `POST /v1/memories` | any | propose (`global`, `workflow`, `node`, `customer`) |
-| `POST /v1/memories/:id/approve`, `POST /v1/memories/:id/reject`, `POST /v1/memories/:id/retire` | client-admin | change status |
+| `POST /v1/memories/:id/approve`, `POST /v1/memories/:id/reject`, `POST /v1/memories/:id/retire` | client-admin | change status. Approve and reject apply only to a `proposed` memory, retire only to an `approved` one; anything else is a 409 that says how it stands |
 | `POST /v1/memories/:id/widen` | client-admin | `{ to }` is `workflow` or `global`: shares a box or workflow memory wider. An approved memory goes back to `proposed` and needs approval again. 400 when that move is not possible |
 
 ### Connections, Models, Sources
@@ -258,7 +258,7 @@ For connecting a workspace's Gmail account to its `email` MCP source, `GET /v1/o
 
 ### The client view
 
-For `client-admin` and `client-staff` (and the agency, to see what the client sees). Nothing here can carry code, prompts, model names, recorded calls, raw errors or wiring. Only live runs.
+For `client-admin` and `client-staff` (and the agency, to see what the client sees). Nothing here can carry code, prompts, model names, recorded calls, raw errors or wiring. Only live runs: the costs of draft, staging, test and replay runs are not shown here, though their model spend still counts against the daily limit.
 
 States are `working`, `needs-you`, `done`, `problem`, `stopped`.
 
@@ -449,7 +449,7 @@ What these routes do is explained in [quality.md](quality.md). Who may call them
 | Route | Role | Body or query | Result |
 | --- | --- | --- | --- |
 | `GET /v1/alert-rules` | any | | rules (Slack URLs masked) |
-| `POST /v1/alert-rules` | owner | `type, workflow?, params?, channels?, autoRollback?, cooldownMinutes?, enabled?` | `201 {id}`. Types: `success_drop, time_doubling, review_waiting, connection_failures, budget`. Channels: `{kind:"console"}`, `{kind:"email", to:[...]}`, `{kind:"slack", url?:"https://..."}` (without `url` it posts to the webhook saved for review notices). `autoRollback` (default false) needs a named workflow and a `success_drop` or `time_doubling` rule |
+| `POST /v1/alert-rules` | owner | `type, workflow?, params?, channels?, autoRollback?, cooldownMinutes?, enabled?` | `201 {id}`. Types: `success_drop, time_doubling, review_waiting, connection_failures, budget`. Channels: `{kind:"console"}`, `{kind:"email", to:[...]}`, `{kind:"slack", url?:"https://..."}` (without `url` it posts to the webhook saved for review notices; a `url` is kept in the vault and only its host is ever shown again, and a server that cannot store secrets refuses it). `autoRollback` (default false) needs a named workflow and a `success_drop` or `time_doubling` rule |
 | `PUT /v1/alert-rules/:id` | owner | any of `workflow, params, channels, autoRollback, cooldownMinutes, enabled` | `{ok}` |
 | `DELETE /v1/alert-rules/:id` | owner | | `{ok}` |
 | `POST /v1/alerts/evaluate` | admin | | the alerts fired by this call, with delivery results and `rolledBackTo` |
