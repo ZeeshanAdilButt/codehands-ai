@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { DEL, GET, POST, useGet, when } from './api'
+import { emailOk } from './email'
 import { Button, Card, Chip, EmptyState, ErrorBox, Field, Input, Loading, Notice, PageHeader, Select, confirmDialog, toast } from './ui'
 
 export const ROLE_LABEL: Record<string, string> = { 'agency-owner': 'Agency owner', 'agency-builder': 'Agency builder', 'client-admin': 'Client admin', 'client-staff': 'Client staff' }
@@ -45,7 +46,7 @@ export function People({ workspace, mine }: { workspace: string; mine: 'agency-o
   const [made, setMade] = useState<{ link: string; emailed: boolean; email: string }>()
   const agencyRole = role.startsWith('agency-')
   const [touched, setTouched] = useState(false)
-  const emailOk = /^[^s@]+@[^s@]+.[^s@]+$/.test(email.trim())
+  const valid = emailOk(email)
 
   const invite = async () => {
     setBusy(true)
@@ -85,13 +86,13 @@ export function People({ workspace, mine }: { workspace: string; mine: 'agency-o
       <span className="row"><Chip>{ROLE_LABEL[m.role] ?? m.role}</Chip>{m.status !== 'active' && <Chip status="warning">{m.status}</Chip>}</span>
     </div>
   )
-  const emailError = touched && email.trim() && !emailOk ? 'That does not look like an email address. Check for a missing @ or dot.' : undefined
+  const emailError = touched && email.trim() && !valid ? 'That does not look like an email address. Check for a missing @ or dot.' : undefined
 
   return (
     <>
       <PageHeader title="People" description={mine === 'agency-owner' ? 'Who can sign in to this workspace, and the agency team. Invite by email, with a role.' : 'Who can sign in to your workspace. Invite your colleagues, with a role.'} />
       <Card title="Invite someone" description="They get a link to choose a password. It works once and for 7 days.">
-        <form className="col" noValidate onSubmit={(e) => { e.preventDefault(); setTouched(true); if (emailOk) void invite() }}>
+        <form className="col" noValidate onSubmit={(e) => { e.preventDefault(); setTouched(true); if (valid) void invite() }}>
           <div className="form-grid">
             <Field label="Email" help="Where the invitation goes." error={emailError}><Input type="text" inputMode="email" autoComplete="off" value={email} onBlur={() => setTouched(true)} onChange={(e) => setEmail(e.target.value)} placeholder="name@company.com" /></Field>
             <Field label="Role"><Select value={role} onChange={(e) => setRole(e.target.value)}>{roles.map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}</Select></Field>
