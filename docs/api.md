@@ -95,7 +95,7 @@ Who may write: in the tables below `owner` means the agency (`agency-owner`; mos
 | `POST /v1/workflows/:name/tests` | client-admin | `{ name, input, expected, tags? }` adds a case by hand (no recorded run). `expected` is a run result: `{"nodes": {"<box>": {...}}}`. 400 with `errors` listing each problem, 404 when the workflow has no deployment |
 | `PATCH /v1/tests/:id` | client-admin | `{ name?, expected?, tags? }` (the input cannot change). A new `expected` removes that case's results and clears the score of every bundle that was scored with it |
 | `DELETE /v1/tests/:id` | client-admin | removes the case and its results; a bundle's score becomes the mean of the cases that are left |
-| `POST /v1/workflows/:name/tests/import` | client-admin | `{ format: "json" \| "csv", text }` adds up to 10,000 cases (20 MB of text), or none: 400 with `errors`, one line per bad row. JSON is a list of `{ name, input, expected, tags? }`. CSV has the columns `name,input,expected,tags`, with JSON in `input` and `expected` and tags separated by `;` |
+| `POST /v1/workflows/:name/tests/import` | client-admin | `{ format: "json" \| "csv", text }` adds up to 10,000 cases (10,000,000 characters; the whole request may be 25 MB), or none: 400 with `errors`, one line per bad row. JSON is a list of `{ name, input, expected, tags? }`. CSV has the columns `name,input,expected,tags`, with JSON in `input` and `expected` and tags separated by `;` |
 | `GET /v1/workflows/:name/tests/export?format=json\|csv` | client-admin | every case as a file that import reads back. In CSV a name or tag that a spreadsheet would run as a formula is written with a leading `'`, which import removes |
 | `GET /v1/workflows/:name/test-rules` | client-admin | `{ rules }`: how this workflow's test cases are compared, field by field. See "Scoring rules" below |
 | `PUT /v1/workflows/:name/test-rules` | client-admin | `{ rules }` replaces them and returns `{ rules, changed }`. A change removes the workflow's results and clears the score of its bundles. 400 with `errors`, 404 when the workflow has no deployment |
@@ -142,7 +142,7 @@ A rule whose type does not fit the expected value (a tolerance on a text) is com
 | Call | Role | What it gives the screen |
 | --- | --- | --- |
 | `GET /v1/connections`, `PUT /v1/connections/:name` | any / owner | names, kinds and settings, whether a secret is set; never the secret. `secretRef` may only be the secret typed for that connection (`ws/<workspace>/<name>/<env>`) or an environment name that starts with `AP_CONNECTION_`; anything else answers 400 (see [deploy.md](deploy.md#secrets-of-connections)) |
-| `GET /v1/mcp-sources`, `PUT /v1/mcp-sources/:name`, `DELETE /v1/mcp-sources/:name` | any / client-admin | per-tenant HTTP MCP servers (`transportType: "http"` only via API), allow-lists, and server-scoped Vault tokens (`mcp:<tenantId>:<name>`) |
+| `GET /v1/mcp-sources`, `PUT /v1/mcp-sources/:name`, `DELETE /v1/mcp-sources/:name` | any / client-admin | per-tenant HTTP MCP servers (`transportType: "http"` only via API), allow-lists, and server-scoped Vault tokens (`mcp:<tenantId>:<name>`). A changed `url` needs the `token` again: a saved token is not sent to another address |
 | `GET /v1/models`, `PUT /v1/models/:name` | any / owner | price list, switched-off models, fallback, `contextWindow` (largest input in tokens; absent means the published figure) |
 | `GET /v1/sources`, `PUT /v1/sources/:name` | any / owner | what starts runs: email boxes, webhooks, queues (`PUT` also accepts optional `signingSecret` stored in Vault as `slack-signing:<tenantId>:<name>`) |
 
@@ -276,7 +276,7 @@ States are `working`, `needs-you`, `done`, `problem`, `stopped`.
 
 ### Health
 
-`GET /healthz` is liveness: the process answers. `GET /readyz` is readiness: `200 { ok, database: "up", migrations }` when the database answers and every migration is applied, else `503 { ok: false, ... }`. Neither needs sign-in. The worker serves the same two paths on `HEALTH_PORT` (8788).
+`GET /healthz` is liveness: the process answers. `GET /readyz` is readiness: `200 { ok, database: "up", migrations }` when the database answers and every migration is applied, else `503 { ok: false, ... }`. Neither needs sign-in. The worker serves the same two paths on `HEALTH_PORT` (8788); its `/readyz` also gives `currentJobSeconds`, how long the job in hand has been going (`null` between jobs). A long job does not make the worker unready and nothing stops it, so watch that number if a hung job would matter to you.
 
 ### Who may call what
 

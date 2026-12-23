@@ -130,6 +130,17 @@ pnpm migrate                                          # the same, from a checkou
 
 Run one migrator at a time: the compose file does, and on other platforms run it as a single task before starting the new API and workers. The API and worker do not migrate on their own (`autoMigrate` is off for them); they wait up to two minutes for the migrations to appear.
 
+## Upgrading
+
+1. Take a dump (see Backups) and copy it off the machine.
+2. **Connection secrets.** A connection whose `secretRef` looks like one of the platform's own settings is refused after the upgrade: names that start with `AP_` (except `AP_CONNECTION_`), `POSTGRES_`, `SMTP_URL` and its like, `PGHOST` and its like, `DATABASE_URL`, `JIFFY_`, `ANTHROPIC_`, `OPENAI_`, `DEEPSEEK_`, `COMPATIBLE_` or `CLAUDE_`. Find them before you upgrade:
+   ```bash
+   docker compose exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "select tenant_id, name, env, secret_ref from connections where secret_ref is not null"'
+   ```
+   For each one, add the same value to `.env` as `AP_CONNECTION_<NAME>` and save the connection again (`PUT /v1/connections/:name`) with that name as `secretRef`. One you missed says so on the Connections screen and in the run that needs it; nothing else stops. Names such as `CRM_TOKEN` keep working.
+3. Put the new version in place and run `docker compose up -d --build`. The `migrate` service applies the new migrations before the API and the worker start.
+4. **Slack addresses on alert rules.** An older version kept them readable in the database. A console or desktop app moves them into its secret store at the first start. A hosted stack cannot store secrets, so they stay as they are, still work, and the API log says `a Slack address on an alert rule is still stored in plain text`. To get them out, set `AP_NOTIFY_SLACK_WEBHOOK` (see "Telling reviewers that a run waits"), then save each such rule with the channel `{ "kind": "slack" }` and no `url`. Dumps taken before still hold the old address, so make a new one in Slack.
+
 ## How long run data is kept
 
 Nothing is removed until the agency owner turns it on for a workspace, under Data retention in the console. The process that runs the timers (the `api` service, the console or the desktop app) then removes what is past its age every 10 minutes and writes what it removed to the audit log: how many runs and files, the days used, and the first 200 run ids. What goes: inputs, outputs, recorded calls, saved run state, review data, edited data and uploaded files. What stays: the run's status, cost, timings and error message (which can quote what an outside system answered), and what people or models wrote about runs elsewhere (test case files, memories, judge reasons, prompt proposals). Rows that boxes wrote into a client's own data tables are not run data and are never purged, even when they hold the same values as a purged run. Backups taken before still hold the data until they age out.
