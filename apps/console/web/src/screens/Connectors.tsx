@@ -316,7 +316,7 @@ export function Connectors({ canEdit }: { canEdit: boolean }) {
         </div>
       </Card>
       <Card title="In this workspace" flush>
-        {!conns.data ? <Loading what="connections" /> : conns.data.length === 0 ? <EmptyState icon="plug" title="No connections yet">A connection is how a workflow reaches an outside system, such as a mailbox or an ERP. {build ? 'Connect your first system below.' : canEdit ? 'Connections are set up in the console on your own machine.' : 'Your agency sets them up.'}</EmptyState> : (
+        {!conns.data ? <Loading what="connections" /> : conns.data.length === 0 ? <EmptyState icon="plug" title="No connections yet">A connection is how a workflow reaches an outside system, such as a mailbox or an ERP. {build ? 'Connect your first system below.' : canEdit ? 'This screen cannot save a connection on a hosted server. The API guide says how to add one.' : 'Your agency sets them up.'}</EmptyState> : (
           <div className="list">
             {conns.data.map((c: any) => {
               const key = `${c.name}/${c.env}`
@@ -403,7 +403,7 @@ export function Connectors({ canEdit }: { canEdit: boolean }) {
             </>
           )}
         </Card>
-      ) : <Notice>{canEdit ? 'Connections and their secrets are set up in the console on your own machine.' : 'Only the agency sets up connections.'}</Notice>}
+      ) : <Notice>{canEdit ? 'This screen cannot save a connection on a hosted server. Add one with PUT /v1/connections/<name> (see the API guide), giving as secretRef the name of the environment variable that holds the secret.' : 'Only the agency sets up connections.'}</Notice>}
       <Notice tone="warn">Test talks to the real system the connection points at, with one read-only call. Nothing in this console does that unless you press Test and confirm.</Notice>
     </>
   )
