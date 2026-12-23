@@ -1,4 +1,4 @@
-import { InputTooLarge, estimateTokens, modelFacts } from '@ap/core'
+import { InputTooLarge, modelFacts } from '@ap/core'
 import type { ModelProvider, ModelRequest, ModelResponse } from '@ap/ports'
 import type { FetchLike } from '../http/http.ts'
 
@@ -64,8 +64,8 @@ function isStrictObjectSchema(schema: Record<string, unknown>): boolean {
 }
 
 /**
- * Request options a provider has refused for a model at an endpoint, so later calls leave them out at once.
- * Shared, because a provider object may live for one call only.
+ * Request options a provider does not take for a model at an endpoint, so later calls leave them out at once.
+ * Added only when the call then succeeded without them. Shared, because a provider object may live for one call only.
  */
 const refusals = new Map<string, Set<string>>()
 function refusedFor(endpoint: string, model: string): Set<string> {
@@ -77,6 +77,18 @@ function refusedFor(endpoint: string, model: string): Set<string> {
 
 /** The wording providers use when the input does not fit. */
 const TOO_LONG = /prompt is too long|maximum context length|context[ _]length[ _]exceeded|exceeds? context limit|context window/i
+
+/** The refusal is about the option itself, not about the value this one request gave it. */
+const saysUnsupported = (e: { message: string; code?: string }) =>
+  e.code === 'unsupported_parameter' || e.code === 'unsupported_value' || /unsupported|not supported|does not support|deprecated|not compatible|not allowed|may only|unknown|unrecognized/i.test(e.message)
+
+/** The provider's "too long" answer, keeping only its two figures: the rest of an error body is never repeated. */
+function tooLong(model: string, message: string): InputTooLarge {
+  const figure = (re: RegExp) => Number(re.exec(message)?.[1]?.replaceAll(',', '')) || undefined
+  const tokens = figure(/([\d,]+) tokens? > [\d,]+ maximum/) ?? figure(/([\d,]+) in the messages/) ?? figure(/(?:resulted in|you requested) ([\d,]+) tokens/)
+  const limit = figure(/[\d,]+ tokens? > ([\d,]+) maximum/) ?? figure(/maximum context length is ([\d,]*\d)/) ?? modelFacts(model).maxInput
+  return new InputTooLarge(model, tokens, limit, true)
+}
 
 /** The `error` object of an error body, whatever else the body is. */
 function errorOf(raw: string): { message: string; param?: string; code?: string } {
@@ -104,14 +116,15 @@ export class AnthropicProvider implements ModelProvider {
     const f: FetchLike = this.o.fetch ?? (globalThis.fetch as any)
     const endpoint = this.o.baseUrl ?? 'https://api.anthropic.com'
     const facts = modelFacts(req.model)
-    const refused = refusedFor(endpoint, req.model)
+    const known = refusedFor(endpoint, req.model)
+    const dropped = new Set(known)
     const objSchema = asObjectSchema(req.schema)
     const maxTokens = req.maxTokens ?? facts.defaultMaxTokens
     let raw: string
     let status: number
     for (;;) {
-      const forced = facts.forcedTool && !refused.has('tool_choice')
-      const sampling = facts.temperature && !refused.has('temperature')
+      const forced = facts.forcedTool && !dropped.has('tool_choice')
+      const sampling = facts.temperature && !dropped.has('temperature')
       const suffix = !req.schema ? '' : objSchema && !forced ? toolInstruction(req.schema) : jsonInstruction(req.schema)
       // a breakpoint after the fixed opening: what follows it changes from call to call and is never written to the cache
       const head = req.prompt.slice(0, req.cachePrefixChars ?? 0)
@@ -138,14 +151,16 @@ export class AnthropicProvider implements ModelProvider {
       raw = await res.text()
       status = res.status
       if (status !== 400) break
-      const { message } = errorOf(raw)
-      if (TOO_LONG.test(message)) throw new InputTooLarge(req.model, estimateTokens(req), facts.maxInput, true)
+      const error = errorOf(raw)
+      if (TOO_LONG.test(error.message)) throw tooLong(req.model, error.message)
+      if (!saysUnsupported(error)) break
       // each turn of this loop leaves one more option out, so it ends
-      if (sampling && message.includes('temperature')) refused.add('temperature')
-      else if (objSchema && forced && message.includes('tool_choice')) refused.add('tool_choice')
+      if (sampling && error.message.includes('temperature')) dropped.add('temperature')
+      else if (objSchema && forced && error.message.includes('tool_choice')) dropped.add('tool_choice')
       else break
     }
     if (status >= 300) throw new Error(`anthropic ${status}: ${raw.slice(0, 300)}`)
+    for (const option of dropped) known.add(option)
     const j = JSON.parse(raw)
     const blocks = Array.isArray(j.content) ? j.content : []
     const toolBlock = blocks.find((c: any) => c?.type === 'tool_use' && c?.name === 'structured_output')
@@ -197,17 +212,18 @@ export class OpenAICompatProvider implements ModelProvider {
         : undefined
     // other servers that take OpenAI's requests name their models as they like, so only OpenAI's own are looked up
     const reasoning = this.name === 'openai' && !modelFacts(req.model).temperature
-    const refused = refusedFor(endpoint, req.model)
+    const known = refusedFor(endpoint, req.model)
+    const dropped = new Set(known)
     let raw: string
     let status: number
     for (;;) {
       const body: Record<string, unknown> = {
         model: req.model,
         messages,
-        ...(reasoning || refused.has('temperature') ? {} : { temperature: req.temperature ?? 0 }),
-        ...(req.seed === undefined || refused.has('seed') ? {} : { seed: req.seed }),
-        ...(req.maxTokens === undefined ? {} : { [reasoning || refused.has('max_tokens') ? 'max_completion_tokens' : 'max_tokens']: req.maxTokens }),
-        ...(!responseFormat || refused.has('response_format') ? {} : { response_format: responseFormat }),
+        ...(reasoning || dropped.has('temperature') ? {} : { temperature: req.temperature ?? 0 }),
+        ...(req.seed === undefined || dropped.has('seed') ? {} : { seed: req.seed }),
+        ...(req.maxTokens === undefined ? {} : { [reasoning || dropped.has('max_tokens') ? 'max_completion_tokens' : 'max_tokens']: req.maxTokens }),
+        ...(!responseFormat || dropped.has('response_format') ? {} : { response_format: responseFormat }),
       }
       const res = await f(endpoint + '/chat/completions', {
         method: 'POST',
@@ -220,10 +236,11 @@ export class OpenAICompatProvider implements ModelProvider {
       status = res.status
       if (status !== 400 && status !== 422) break
       const error = errorOf(raw)
-      if (error.code === 'context_length_exceeded' || TOO_LONG.test(error.message)) throw new InputTooLarge(req.model, estimateTokens(req), modelFacts(req.model).maxInput, true)
+      if (error.code === 'context_length_exceeded' || TOO_LONG.test(error.message)) throw tooLong(req.model, error.message)
       const option = ['temperature', 'seed', 'max_tokens', 'response_format'].find((o) => o in body && (error.param ? error.param === o : error.message.includes(o)))
-      if (!option) break
-      refused.add(option)
+      // a length limit is only renamed when the server names the field it wants instead
+      if (!option || !saysUnsupported(error) || (option === 'max_tokens' && !error.message.includes('max_completion_tokens'))) break
+      dropped.add(option)
     }
     // A gateway can echo Authorization or prompt data in its error body.
     if (status >= 300) {
@@ -231,6 +248,8 @@ export class OpenAICompatProvider implements ModelProvider {
         status === 429 ? 'Rate limit reached. Try again later.' : 'Check the model, endpoint and account balance.'
       throw new Error(`${this.name} ${status}. ${reason}`)
     }
+    // a schema a server cannot take is that box's schema, so the format is never left out for other calls
+    for (const option of dropped) if (option !== 'response_format') known.add(option)
     let j
     try { j = JSON.parse(raw) } catch { throw new Error(`${this.name} returned an invalid Chat Completions response.`) }
     const text = j?.choices?.[0]?.message?.content

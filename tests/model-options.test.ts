@@ -115,12 +115,36 @@ describe('request options follow what the model takes', () => {
     await expect(chat().generate({ model: 'other-model', prompt: 'x' })).rejects.toThrow(expect.objectContaining({ message: expect.not.stringContaining('SECRET-ECHO') }))
   })
 
-  it('turns the provider saying the input is too long into a plain message', async () => {
-    answer = () => badRequest('prompt is too long: 210000 tokens > 200000 maximum')
-    await expect(claude().generate({ model: 'claude-haiku-4-5', prompt: 'x' })).rejects.toThrow(/input is too large for claude-haiku-4-5/i)
-    answer = () => badRequest("This model's maximum context length is 8192 tokens. SECRET-ECHO", { code: 'context_length_exceeded' })
-    await expect(chat().generate({ model: 'small', prompt: 'x' })).rejects.toThrow(/input is too large for small/i)
+  it('does not give up an option for the model because one request’s value was refused', async () => {
+    const nested = { type: 'object', properties: { a: { type: 'object', properties: {} } }, required: ['a'] }
+    answer = () => badRequest("Invalid schema for response_format 'structured_output': 'additionalProperties' is required.", { param: 'response_format' })
+    await expect(chat().generate({ model: 'picky', prompt: 'x', schema: nested })).rejects.toThrow(/compatible 400/)
+    answer = () => badRequest('max_tokens is too large: 900000.', { param: 'max_tokens', code: 'invalid_value' })
+    await expect(chat().generate({ model: 'picky', prompt: 'x', maxTokens: 900_000 })).rejects.toThrow(/compatible 400/)
     expect(seen).toHaveLength(2)
+    answer = () => chatSaid('{"label":"order"}')
+    await chat().generate({ model: 'picky', prompt: 'x', schema, maxTokens: 50 })
+    expect(seen[2].response_format.type).toBe('json_schema')
+    expect(seen[2].max_tokens).toBe(50)
+  })
+
+  it('leaves structured output off only for the request a server could not take it on', async () => {
+    answer = (body) => (body.response_format ? badRequest('response_format is not supported.', { param: 'response_format' }) : chatSaid('{"label":"order"}'))
+    await chat().generate({ model: 'plain-model', prompt: 'x', schema })
+    await chat().generate({ model: 'plain-model', prompt: 'x', schema })
+    expect(seen.map((b) => !!b.response_format)).toEqual([true, false, true, false])
+  })
+
+  it('turns the provider saying the input is too long into a plain message with its figures', async () => {
+    answer = () => badRequest('prompt is too long: 210000 tokens > 200000 maximum')
+    await expect(claude().generate({ model: 'claude-haiku-4-5', prompt: 'x' })).rejects.toThrow(/input is too large for claude-haiku-4-5.*210,000 tokens.*at most 200,000/i)
+    answer = () => badRequest("This model's maximum context length is 8192 tokens. However, your messages resulted in 10000 tokens. SECRET-ECHO", { code: 'context_length_exceeded' })
+    const e = await chat().generate({ model: 'small', prompt: 'x' }).catch((x) => x)
+    expect(e.message).toMatch(/input is too large for small.*10,000 tokens.*at most 8,192/i)
+    expect(e.message).not.toContain('SECRET-ECHO')
+    answer = () => badRequest('prompt is too long')
+    await expect(chat().generate({ model: 'small', prompt: 'x' })).rejects.toThrow(/refused it as longer than the model takes\. /)
+    expect(seen).toHaveLength(3)
   })
 })
 
