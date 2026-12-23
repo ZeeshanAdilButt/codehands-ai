@@ -184,7 +184,7 @@ Every route is refused with `503` if it has no entry in `apps/control-api/src/pe
 | --- | --- | --- |
 | `GET /v1/auth/status` | | `{ needsSetup, setupTokenRequired, oauth: ["github","google"], mailConfigured }`. The login page reads this to decide what to show |
 | `POST /v1/auth/setup` | `{ email, name?, password, setupToken? }` | `201` session. Works once, when there are no users. The first person becomes agency owner. `403` without the right `setupToken` when `AP_SETUP_TOKEN` is set |
-| `POST /v1/auth/login` | `{ email, password }` | `{ token, expiresAt, user, memberships }` and the cookie. `401 bad_credentials` for a wrong password or unknown email (same answer), `429 throttled` after 8 failures per email in 15 minutes |
+| `POST /v1/auth/login` | `{ email, password }` | `{ token, expiresAt, user, memberships }` and the cookie. `401 bad_credentials` for a wrong password or unknown email (same answer), `429 throttled` after 8 failures per email, or 64 per address, in 15 minutes (the same for an unknown email) |
 | `POST /v1/auth/logout` | | `{ ok }`; ends this session, clears the cookie |
 | `GET /v1/auth/me` | | `{ user: { id, email, name }, memberships: [{ id, role, tenantId, workspace? }] }`. With the machine key: `{ service: true, role }` |
 | `POST /v1/auth/password` | `{ current, next }` | `{ ok }`; ends every other session |

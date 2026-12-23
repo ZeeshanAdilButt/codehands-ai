@@ -2,6 +2,20 @@ import type { ModelCapability, ModelPolicy, PlatformEvent } from '@ap/core'
 
 export * from './documents.ts'
 
+/** What a log line says besides what happened. `error` is turned into its message; the error object is never written. */
+export interface LogFields {
+  workspace?: string
+  run?: string
+  error?: unknown
+  [name: string]: unknown
+}
+/** Server logs: one line per event. Never pass a password, a token or a request body. */
+export interface Logger {
+  info(event: string, fields?: LogFields): void
+  warn(event: string, fields?: LogFields): void
+  error(event: string, fields?: LogFields): void
+}
+
 /** SQL access. Always bound to a tenant unless it is the root handle. */
 export interface Database {
   query<T = Record<string, any>>(sql: string, params?: unknown[]): Promise<T[]>
