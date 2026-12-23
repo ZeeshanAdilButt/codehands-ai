@@ -6,7 +6,7 @@ The web app for the agency and its clients. It runs on one machine on top of the
 
 ```bash
 pnpm install
-pnpm start          # builds the web app, then starts the API, the workers, the schedules loop and the console on http://127.0.0.1:8788
+pnpm start          # builds the web app, then starts the API, the workers, the timers (schedules, mail, alerts, review notices) and the console on http://127.0.0.1:8788
 ```
 
 Add `--no-open` to keep the browser from opening. Other commands:
@@ -54,7 +54,7 @@ Sign-in, accept-invitation (`/accept-invite?token=`) and reset-password (`/reset
 | Connections | Connections of the workspace; connect Gmail, IMAP and SMTP, REST, SQL, HubSpot, Odoo or Business Central; Test | `/v1/connector-library`, `/v1/connections`, `/v1/connections/:name/test` |
 | Runs, Review queue, Tests, Deployments | As before | `/v1/runs`, `/v1/reviews`, `/v1/workflows/*` |
 | Schedules | Cron or interval, preview of the next runs, pause, resume, remove | `/v1/schedules` |
-| Alerts | What fired, rules (the owner edits), check now | `/v1/alerts`, `/v1/alert-rules` |
+| Alerts | What fired, rules (the owner edits), check now, and who is told when a run waits for a person (email, Slack, a test message) | `/v1/alerts`, `/v1/alert-rules`, `/v1/review-notices` |
 | Cost | Totals, per day, box and model, top runs, budgets (the owner edits) | `/v1/cost/*` |
 | Quality (Judges, Prompt proposals) | One navigation item, two tabs. Create a judge and check it against your pass and fail marks; compare, approve or reject a proposed prompt | `/v1/judges` |
 | Prompt proposals | Compare, approve (saved under the label `proposed`) or reject | `/v1/prompt-proposals` |

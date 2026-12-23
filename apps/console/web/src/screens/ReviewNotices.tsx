@@ -1,0 +1,95 @@
+import { useState } from 'react'
+import { POST, PUT, type Loaded } from '../api'
+import { Spinner } from '../ui'
+import { Async, Section, Tag, ago, exact, useAct } from '../operate-ui'
+
+export interface NoticeView {
+  enabled: boolean
+  emails: string[]
+  slack: { configured: boolean; from: 'saved' | 'env' | null; envName?: string }
+  canStoreSecret: boolean
+  mailConfigured: boolean
+  linkBase: string
+  linkLocalOnly: boolean
+  people: { email: string; name: string; role: string }[]
+  failures: { reviewId: string; channel: string; recipient: string; attempts: number; error: string; at: string }[]
+}
+
+interface Result { channel: string; to: string; ok: boolean; error?: string }
+
+/** Who is told, by email and Slack, when a run stops to wait for a person. */
+export function ReviewNotices({ state }: { state: Loaded<NoticeView> }) {
+  return (
+    <Section id="notices" title="Tell reviewers" hint="When a run stops to wait for a person, send an email or a Slack message with a link to the review. The message holds no data from the run, and answering still needs a sign-in.">
+      <Async state={state} what="review notices" rows={3}>{() => <Form view={state.data!} reload={state.reload} />}</Async>
+    </Section>
+  )
+}
+
+const lines = (s: string) => [...new Set(s.split(/[\s,;]+/).map((x) => x.trim().toLowerCase()).filter(Boolean))]
+
+function Form({ view, reload }: { view: NoticeView; reload: () => void }) {
+  const [on, setOn] = useState(view.enabled)
+  const [emails, setEmails] = useState(view.emails.join('\n'))
+  const [hook, setHook] = useState('')
+  const [results, setResults] = useState<Result[]>()
+  const { busy, act } = useAct(reload)
+  const dirty = on !== view.enabled || lines(emails).join() !== view.emails.join() || hook.trim() !== ''
+  const webhook = () => (!hook.trim() ? {} : view.canStoreSecret ? { webhookUrl: hook.trim() } : { webhookEnv: hook.trim() })
+  const save = async () => {
+    setResults(undefined)
+    if (await act('save', () => PUT('/v1/review-notices', { enabled: on, emails: lines(emails), ...webhook() }), on ? 'Saved. Runs that start waiting from now on are announced.' : 'Saved. Nothing is sent while this is off.')) setHook('')
+  }
+  const removeHook = () => {
+    setResults(undefined)
+    const off = lines(emails).length === 0
+    if (off) setOn(false)
+    void act('remove', () => PUT('/v1/review-notices', { webhookUrl: null, emails: lines(emails), ...(off ? { enabled: false } : {}) }), 'Slack webhook removed.')
+  }
+  const addPeople = () => setEmails(lines([emails, ...view.people.map((p) => p.email)].join('\n')).join('\n'))
+  const nothing = !view.emails.length && !view.slack.from
+
+  return (
+    <div className="col" style={{ gap: 'var(--s3)' }}>
+      {!view.mailConfigured && <div className="notice warn">No mail server is set up, so no email can be sent. Set SMTP_URL where the server runs and restart it. Slack works without it.</div>}
+      {view.linkLocalOnly && <div className="notice warn">The link in a message starts with {view.linkBase}, so it opens only on the computer this server runs on. To tell other people, run it where they can reach it and set AP_CONSOLE_URL to that address.</div>}
+
+      <label className="row"><input type="checkbox" checked={on} onChange={(e) => setOn(e.target.checked)} /> <span>Send a notice when a run waits for a person</span></label>
+
+      <label className="field">Email these addresses (one per line). Each person needs a sign-in here to answer.
+        <textarea rows={3} value={emails} onChange={(e) => setEmails(e.target.value)} placeholder="reviewer@example.com" autoComplete="off" />
+      </label>
+      {view.people.length > 0 && <div className="row"><button className="sm" onClick={addPeople}>Add the people who can sign in to this workspace</button></div>}
+
+      <label className="field">{view.canStoreSecret ? 'Slack incoming webhook address (optional)' : 'Name of the server variable that holds the Slack webhook (optional)'}
+        <input type={view.canStoreSecret ? 'password' : 'text'} value={hook} onChange={(e) => setHook(e.target.value)} autoComplete="off" placeholder={view.canStoreSecret ? (view.slack.configured ? 'Saved. Type a new one to replace it.' : 'https://hooks.slack.com/services/...') : 'AP_NOTIFY_SLACK_WEBHOOK'} />
+      </label>
+      {view.slack.from && (
+        <div className="row small">
+          {view.slack.configured ? <Tag tone="g">Slack is set up</Tag> : <Tag tone="b">The saved webhook cannot be read</Tag>}
+          <span className="muted">{view.slack.from === 'env' ? `Read from ${view.slack.envName}.` : 'Kept in the secret store and never shown again.'}</span>
+          <button className="sm quiet" disabled={busy === 'remove'} onClick={removeHook}>Remove the webhook</button>
+        </div>
+      )}
+
+      <div className="row">
+        <button className="pri" disabled={!dirty || busy === 'save'} onClick={() => void save()}>{busy === 'save' ? <Spinner /> : 'Save'}</button>
+        <button disabled={dirty || nothing || busy === 'test'} onClick={() => { setResults(undefined); void act('test', async () => setResults((await POST<{ results: Result[] }>('/v1/review-notices/test')).results)) }}>{busy === 'test' ? <><Spinner /> Sending</> : 'Send a test message'}</button>
+        {dirty && <span className="small muted">Save before testing.</span>}
+      </div>
+
+      {results && (
+        <ul className="col" role="status" style={{ margin: 0, padding: 0, listStyle: 'none', gap: 'var(--s2)' }}>
+          {results.map((r) => <li key={`${r.channel}:${r.to}`} className={`notice ${r.ok ? 'good' : 'bad'}`}><span className="notice-body">{r.ok ? `Sent to ${r.to}.` : `Not sent to ${r.to}: ${r.error}`}</span></li>)}
+        </ul>
+      )}
+
+      {view.failures.length > 0 && (
+        <div className="col" style={{ gap: 4 }}>
+          <b className="small">Notices that did not arrive</b>
+          {view.failures.map((f) => <span key={`${f.reviewId}:${f.channel}:${f.recipient}`} className="small op-wrap" title={exact(f.at)}>{f.channel === 'slack' ? 'Slack' : f.recipient}, {ago(f.at)}: {f.error}{f.attempts >= 5 ? ' (given up)' : ''} <a href={`#/review/${f.reviewId}`}>See the review</a></span>)}
+        </div>
+      )}
+    </div>
+  )
+}

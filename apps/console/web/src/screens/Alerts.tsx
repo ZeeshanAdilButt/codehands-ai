@@ -2,9 +2,10 @@ import { useState } from 'react'
 import { DEL, POST, PUT, useGet } from '../api'
 import { DataTable, PageHead, Spinner, toast, type Column } from '../ui'
 import { Async, Confirm, EmptyState, Section, Segmented, Stat, Tag, WorkflowSelect, ago, exact, plural, useAct } from '../operate-ui'
+import { ReviewNotices, type NoticeView } from './ReviewNotices'
 
 interface Rule { id: string; type: string; workflow: string | null; params: Record<string, number>; channels: { kind: string; to?: string[] }[]; autoRollback: boolean; enabled: boolean; cooldownMinutes: number }
-interface Fired { id: string; type: string; workflow: string | null; message: string; firedAt: string; acknowledged: boolean; rolledBackTo?: string | null }
+interface Fired { id: string; type: string; workflow: string | null; message: string; firedAt: string; acknowledged: boolean; rolledBackTo?: string | null; delivery?: { channel: string; ok: boolean; error?: string }[] }
 
 const TYPES: Record<string, { name: string; says: string; params: [string, string, number][] }> = {
   success_drop: { name: 'Success rate drops', says: 'Fires when the live version succeeds noticeably less often than the one before it.', params: [['dropPoints', 'Drop in points (percent)', 5], ['minRuns', 'Runs needed on each version', 5]] },
@@ -26,6 +27,7 @@ export function Alerts({ canEdit }: { canEdit: boolean }) {
   const alerts = useGet<Fired[]>(`/v1/alerts?limit=100${show === 'open' ? '&open=true' : ''}`, { every: 10000 })
   const all = useGet<Fired[]>('/v1/alerts?limit=100&open=true', { every: 10000 })
   const reload = () => (rules.reload(), alerts.reload(), all.reload())
+  const notices = useGet<NoticeView>(canEdit ? '/v1/review-notices' : null)
   const { busy, act } = useAct(reload)
   const [removing, setRemoving] = useState<Rule>()
   const [editing, setEditing] = useState<string>()
@@ -55,6 +57,7 @@ export function Alerts({ canEdit }: { canEdit: boolean }) {
               <li key={a.id}><div className="op-rowcard">
                 <span className="top"><span className="row">{a.acknowledged ? <Tag>Seen</Tag> : <Tag tone="w">New</Tag>}<b>{TYPES[a.type]?.name ?? a.type}</b></span><span className="small muted" title={exact(a.firedAt)}>{ago(a.firedAt)}</span></span>
                 <span className="op-wrap">{a.message}</span>
+                {a.delivery?.filter((d) => !d.ok).map((d) => <span key={d.channel} className="small op-wrap" style={{ color: 'var(--bad)' }}>Not sent by {d.channel}: {d.error}</span>)}
                 <span className="meta">{a.workflow && <><a href={`#/runs?workflow=${a.workflow}`}>See its runs</a><a href={`#/deployments/${a.workflow}`}>Deployments</a></>}{a.rolledBackTo && <Tag tone="w">Live was rolled back</Tag>}{!a.acknowledged && <button className="sm" disabled={busy === a.id} onClick={() => act(a.id, () => POST(`/v1/alerts/${a.id}/ack`), 'Marked as seen.')}>Mark as seen</button>}</span>
               </div></li>
             ))}
@@ -71,7 +74,8 @@ export function Alerts({ canEdit }: { canEdit: boolean }) {
         )}</Async>
       </Section>
 
-      {canEdit ? <NewRule onCreated={reload} /> : <div className="notice">Only the agency owner changes alert rules.</div>}
+      {canEdit ? <NewRule onCreated={reload} slackReady={!!notices.data?.slack.configured} /> : <div className="notice">Only the agency owner changes alert rules.</div>}
+      {canEdit && <ReviewNotices state={notices} />}
       {removing && (
         <Confirm title="Remove this alert rule?" confirm="Remove the rule" danger busy={busy === removing.id} onCancel={() => setRemoving(undefined)} onConfirm={async () => { if (await act(removing.id, () => DEL(`/v1/alert-rules/${removing.id}`), 'Rule removed.')) setRemoving(undefined) }}>
           <p>{TYPES[removing.type]?.name ?? removing.type}{removing.workflow ? ` on ${removing.workflow}` : ''} stops being watched. Alerts it already raised stay in the list.</p>
@@ -105,12 +109,13 @@ function EditParams({ r, onDone }: { r: Rule; onDone: () => void }) {
   )
 }
 
-function NewRule({ onCreated }: { onCreated: () => void }) {
+function NewRule({ onCreated, slackReady }: { onCreated: () => void; slackReady: boolean }) {
   const [type, setType] = useState('review_waiting')
   const [workflow, setWorkflow] = useState('')
   const [email, setEmail] = useState('')
   const [v, setV] = useState<Record<string, string>>({})
   const [rollback, setRollback] = useState(false)
+  const [slack, setSlack] = useState(false)
   const { busy, act } = useAct(onCreated)
   const meta = TYPES[type]
   const badEmail = email.trim() !== '' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())
@@ -125,7 +130,8 @@ function NewRule({ onCreated }: { onCreated: () => void }) {
         <label className="field">Also email (optional)<input type="text" inputMode="email" autoComplete="off" aria-invalid={badEmail} value={email} onChange={(e) => setEmail(e.target.value)} placeholder="ops@example.com" />{badEmail && <span className="small" style={{ color: 'var(--bad)' }}>That does not look like an email address.</span>}</label>
       </div>
       {canRoll && <label className="row"><input type="checkbox" checked={rollback} onChange={(e) => setRollback(e.target.checked)} /> <span>Also roll live back to the previous version when this fires. Off unless you turn it on.</span></label>}
-      <div className="row"><button className="pri" disabled={busy === 'create' || badEmail || Object.values(params).some((x) => !(x > 0))} onClick={() => act('create', () => POST('/v1/alert-rules', { type, ...(workflow ? { workflow } : {}), params, channels: [{ kind: 'console' }, ...(email.trim() ? [{ kind: 'email', to: [email.trim()] }] : [])], ...(rollback && canRoll ? { autoRollback: true } : {}) }), 'Rule created.')}>{busy === 'create' ? <Spinner /> : 'Create the rule'}</button><span className="small muted">Every rule also shows on this screen. Mail needs a mail server (see the deploy notes).</span></div>
+      <label className="row"><input type="checkbox" checked={slack && slackReady} disabled={!slackReady} onChange={(e) => setSlack(e.target.checked)} /> <span>Also post to Slack{slackReady ? '' : ' (save a webhook under Tell reviewers first)'}</span></label>
+      <div className="row"><button className="pri" disabled={busy === 'create' || badEmail || Object.values(params).some((x) => !(x > 0))} onClick={() => act('create', () => POST('/v1/alert-rules', { type, ...(workflow ? { workflow } : {}), params, channels: [{ kind: 'console' }, ...(email.trim() ? [{ kind: 'email', to: [email.trim()] }] : []), ...(slack && slackReady ? [{ kind: 'slack' }] : [])], ...(rollback && canRoll ? { autoRollback: true } : {}) }), 'Rule created.')}>{busy === 'create' ? <Spinner /> : 'Create the rule'}</button><span className="small muted">Every rule also shows on this screen. Mail needs a mail server (see the deploy notes).</span></div>
     </Section>
   )
 }

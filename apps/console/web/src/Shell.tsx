@@ -121,6 +121,14 @@ export function Shell({ me, reloadMe }: { me: Me; reloadMe: () => Promise<void> 
       setT(pick)
     }
   }, [options.map((o) => o.id).join(','), tenant])
+  // a link in a message names its workspace (`?workspace=`): switch to it, so the review it points at is there
+  const wanted = new URLSearchParams(hash.split('?')[1] ?? '').get('workspace')
+  useEffect(() => {
+    if (wanted && options.some((o) => o.id === wanted)) {
+      setTenant(wanted)
+      setT(wanted)
+    }
+  }, [wanted, options.map((o) => o.id).join(',')])
   const choose = (id: string) => {
     setTenant(id)
     setT(id)
@@ -154,7 +162,10 @@ export function Shell({ me, reloadMe }: { me: Me; reloadMe: () => Promise<void> 
   const routed = isAgency && !needProject ? agencyRoute(hash, { owner: isOwner, tenant, projects }) : undefined
   const currentKey = needProject ? '/projects' : isAgency ? routed!.key : first ? `/${first}` : '/'
   const current = isAgency ? activeItem(items, currentKey) : items.find((n) => n.path === currentKey || n.also?.includes(currentKey)) ?? items[0]
-  const view = needProject ? <Projects info={projectsGet.data!} reload={projects!.reload} /> : !tenant ? (
+  // until the workspace of a link is the current one, its screen is not shown: it would ask the wrong workspace
+  const view = needProject ? <Projects info={projectsGet.data!} reload={projects!.reload} /> : wanted && wanted !== tenant && options.length ? (
+    <Card flush><EmptyState icon="users" title="Another workspace">{options.some((o) => o.id === wanted) ? 'Opening it...' : 'This link is for a workspace your account has no seat in.'}</EmptyState></Card>
+  ) : !tenant ? (
     <Card flush><EmptyState icon="users" title="No workspace yet">{isAgency ? 'Create the first client workspace with the New client workspace button in the sidebar.' : 'Your account has no workspace yet. Ask your agency.'}</EmptyState></Card>
   ) : isAgency ? routed!.el : <ClientHome tab={first ?? 'overview'} id={second} admin={me.memberships.some((m) => m.role === 'client-admin' && m.tenantId === tenant)} workspace={tenant} />
   const wide = /^\/ask\/.+/.test(hash.split('?')[0])

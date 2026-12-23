@@ -49,7 +49,8 @@ const fromText = (orig: unknown, t: string): { ok: boolean; value: unknown } => 
   return { ok: true, value: t }
 }
 
-export function Review() {
+/** `linked`: the review a message pointed at (`#/review/<id>`). */
+export function Review({ linked }: { linked?: string }) {
   const [tab, setTab] = useState<'queue' | 'history'>('queue')
   const q = useGet<Item[]>('/v1/reviews', { every: 5000 })
   const rules = useGet<any[]>('/v1/alert-rules')
@@ -57,19 +58,26 @@ export function Review() {
   const slaHours = Number(sla) > 0 ? Number(sla) : DEFAULT_SLA_HOURS
   const [gone, setGone] = useState<Set<string>>(new Set())
   const items = (q.data ?? []).filter((x) => !gone.has(x.id))
+  // a new link while this screen is open: the list in hand may be older than the review it points at
+  useEffect(() => { if (linked) q.reload() }, [linked])
+  // a link to a review that is over must not fall through to another item with a live Approve button
+  const over = !!linked && !!q.data && !gone.has(linked) && !items.some((x) => x.id === linked)
   return (
     <>
       <PageHead title="Review queue" sub={"Look at the original and what the system understood, then approve it, fix it or reject it with a reason. Each answer is for one item only."}>
         <Tabs label="Review views" value={tab} onChange={setTab} tabs={[['queue', `Waiting${q.data ? ` (${items.length})` : ''}`], ['history', 'Answered']]} />
       </PageHead>
-      {tab === 'queue' ? <Queue state={q} items={items} slaHours={slaHours} slaIsDefault={!rules.data?.some((r) => r.type === 'review_waiting')} onAnswered={(id) => setGone((g) => new Set(g).add(id))} /> : <History />}
+      {tab !== 'queue' ? <History /> : over ? (
+        <section className="card"><EmptyState title="This review is not waiting any more" action={<a href="#/review"><button>Show what is waiting</button></a>}>It was already answered, or its run was stopped. Nothing is needed from you.</EmptyState></section>
+      ) : <Queue state={q} items={items} linked={linked} slaHours={slaHours} slaIsDefault={!rules.data?.some((r) => r.type === 'review_waiting')} onAnswered={(id) => { setGone((g) => new Set(g).add(id)); if (linked) location.hash = '#/review' }} />}
     </>
   )
 }
 
-function Queue({ state, items, slaHours, slaIsDefault, onAnswered }: { state: { data: Item[] | undefined; error?: string; reload: () => void }; items: Item[]; slaHours: number; slaIsDefault: boolean; onAnswered: (id: string) => void }) {
+function Queue({ state, items, linked, slaHours, slaIsDefault, onAnswered }: { state: { data: Item[] | undefined; error?: string; reload: () => void }; items: Item[]; linked?: string; slaHours: number; slaIsDefault: boolean; onAnswered: (id: string) => void }) {
   const narrow = useNarrow(900)
-  const [sel, setSel] = useState<string>()
+  const [sel, setSel] = useState<string | undefined>(linked)
+  useEffect(() => { if (linked) setSel(linked) }, [linked])
   const [order, setOrder] = useState<'oldest' | 'workflow'>('oldest')
   const [wf, setWf] = useState('')
   const [now, setNow] = useState(Date.now())

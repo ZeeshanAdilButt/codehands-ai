@@ -35,7 +35,7 @@ export const NAV: NavItem[] = [
   { path: '/tests', label: 'Tests', icon: 'flask', group: 'Operate', who: 'agency', go: 't', keywords: 'cases score' },
   { path: '/deployments', label: 'Deployments', icon: 'rocket', group: 'Operate', who: 'agency', go: 'd', keywords: 'live draft staging labels rollback' },
   { path: '/schedules', label: 'Schedules', icon: 'clock', group: 'Operate', who: 'agency', go: 's', keywords: 'cron interval' },
-  { path: '/alerts', label: 'Alerts', icon: 'bell', group: 'Operate', who: 'agency', badge: 'alerts', keywords: 'rules failing' },
+  { path: '/alerts', label: 'Alerts', icon: 'bell', group: 'Operate', who: 'agency', badge: 'alerts', keywords: 'rules failing email slack notify reviewers' },
   { path: '/cost', label: 'Cost', icon: 'coins', group: 'Operate', who: 'agency', go: 'c', keywords: 'budget spend money' },
   { path: '/judges', label: 'Quality', icon: 'gauge', group: 'Operate', who: 'agency', also: ['/proposals', '/prompts'], keywords: 'judges prompt proposals prompt versions pass rate' },
   { path: '/connections', label: 'Connections', icon: 'plug', group: 'Setup', who: 'agency', keywords: 'connectors secrets gmail erp' },
