@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { parse as parseYaml } from 'yaml'
 import { ScriptedProvider, type ChatRequest, type ChatResult } from '@ap/ai-providers'
 import { createRegistry } from '@ap/components'
-import { BuildManager, catalogOf, generateClientFiles, markStale, newInterview, readFrozen, takeTurn, writeClientFiles, type InterviewState } from '../src/index.ts'
+import { BuildManager, catalogOf, generateClientFiles, generateFolder, markStale, newInterview, planWrite, readFrozen, rebuildCheck, takeTurn, writeClientFiles, writeRebuildRecord, type InterviewState } from '../src/index.ts'
 import { COMPONENT_TS, SCRIPT_REPLIES } from './fixture.ts'
 
 /** Before code is written the provider is asked for more test cases per box. They are added, marked, and must pass. */
@@ -43,14 +43,15 @@ beforeAll(async () => {
 }, 30000)
 afterAll(() => rmSync(scratch, { recursive: true, force: true }))
 
-const setup = (cases: string = OWNER) => {
+/** `cases: null` leaves the cases file as Generate wrote it. */
+const setup = (cases: string | null = OWNER) => {
   const root = mkdtempSync(join(scratch, 's-'))
   const clientsDir = join(root, 'clients')
   writeClientFiles(clientsDir, 'Demo Shop', generateClientFiles(state.spec, catalog).files)
   const folder = join(clientsDir, 'demo-shop')
   const client = (p: string) => join(folder, p)
   const casesFile = client(`${BOX}/tests/cases.yaml`)
-  writeFileSync(casesFile, cases)
+  if (cases !== null) writeFileSync(casesFile, cases)
   const mgr = new BuildManager({ repoRoot, clientsDir, dataDir: join(root, 'data'), registry: createRegistry(), catalog, librarySrc: join(repoRoot, 'packages', 'components', 'src') })
   const build = async (provider: ScriptedProvider, o?: { repairs?: number }) => {
     const rec = mgr.start('Demo Shop', 'all', provider, o)
@@ -184,6 +185,31 @@ describe('extra test cases asked for before the code is written', () => {
     expect(readFileSync(join(rec.sandbox!, BOX, 'tests', 'cases.yaml'), 'utf8')).toBe('cases: [unclosed\n')
     expect(existsSync(torn.casesFile)).toBe(true)
   }, 300000)
+
+  it('does not make Generate or the rebuild check take the added cases for a hand edit', async () => {
+    const { mgr, folder, casesFile, build, boxCases } = setup(null)
+    writeRebuildRecord(folder, generateFolder(state.spec, catalog, { notes: [] }).record)
+    mgr.accept((await build(new ScriptedProvider([CASES, GOOD]))).id)
+    const rel = `${BOX}/tests/cases.yaml`
+    const statusOf = (spec: typeof state.spec) => planWrite(folder, generateClientFiles(spec, catalog).files).find((f) => f.path === rel)!.status
+
+    // the same interview gives the same file: it is left alone, with its added cases
+    expect(statusOf(state.spec)).toBe('same')
+    const before = readFileSync(casesFile, 'utf8')
+    expect(writeClientFiles(join(folder, '..'), 'Demo Shop', generateClientFiles(state.spec, catalog).files).kept).not.toContain(rel)
+    expect(readFileSync(casesFile, 'utf8')).toBe(before)
+    expect(rebuildCheck(folder, catalog, () => undefined).editedByHand).not.toContain(rel)
+
+    // a new test from the interview is written as before (the console asks first, since the code is frozen)
+    const more = { ...state.spec, tests: [...state.spec.tests, { name: 'from the interview', step: 'summary', input: { order: { total: 3, lines: [] } }, expect: 'a line' }] }
+    expect(statusOf(more)).toBe('changed')
+    writeClientFiles(join(folder, '..'), 'Demo Shop', generateClientFiles(more, catalog).files)
+    expect(boxCases().map((c) => c.name)).toEqual(['from the interview'])
+
+    // a file the owner did edit is still kept
+    writeFileSync(casesFile, readFileSync(casesFile, 'utf8') + '# mine\n')
+    expect(statusOf(state.spec)).toBe('kept')
+  }, 180000)
 
   it('counts what asking for the cases used in the total of the build', async () => {
     const { build } = setup()

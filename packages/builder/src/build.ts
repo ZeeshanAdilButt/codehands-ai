@@ -9,7 +9,8 @@ import { checkWorkflow, clientSlug, importComponent, readClientIr } from './clie
 import { componentOf, freezeComponents, refreezeCode } from './freeze.ts'
 import { codeRuleBreaks, isCodeFile, notLoadable } from './code-rules.ts'
 import { RECORDED_CASES, caseContext, readRecordedCases, withoutPaths } from './box-cases.ts'
-import { addExtraCases, casesOfText, casesPath, keptCases, textOf, type BoxCase as Case, type ExtraCases } from './ai-cases.ts'
+import { addExtraCases, type ExtraCases } from './ai-cases.ts'
+import { casesOfText, casesPath, keptCases, textOf, type BoxCase as Case } from './case-file.ts'
 import type { ComponentRegistry, ComponentDef } from '@ap/core'
 import { tmpdir } from 'node:os'
 

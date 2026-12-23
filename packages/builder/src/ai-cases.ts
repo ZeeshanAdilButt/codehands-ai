@@ -1,18 +1,15 @@
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { Document, isMap, isSeq, parse as parseYaml, parseDocument, type YAMLSeq } from 'yaml'
 import { tryParseJson, type AiProvider, type ProviderError, type Usage } from '@ap/ai-providers'
 import { importComponent } from './client.ts'
 import { readFrozen } from './freeze.ts'
+import { addTo, canAddTo, casesOfText, casesPath, textOf, withoutAiCases, type BoxCase } from './case-file.ts'
 
 /**
  * Extra test cases for a box, asked of the provider before it writes the box's code. They go into the box's
  * tests/cases.yaml, marked `writtenBy: AI`; the cases already there are never changed. The code must pass them.
  */
-
-/** One case of a box. `refused`: bad input, so the contract must reject it or `run` must throw. */
-export type BoxCase = { name?: string; input?: unknown; expect?: unknown; refused?: unknown; writtenBy?: unknown; kind?: unknown }
 
 export const CASE_KINDS = ['normal', 'edge', 'bad input'] as const
 export const MAX_AI_CASES = 8
@@ -27,58 +24,6 @@ export interface ExtraCases {
   /** False when the provider was not called for this box. */
   asked: boolean
   usage?: Usage
-}
-
-export const casesPath = (dir: string, use: string) => join(dir, 'components', use, 'tests', 'cases.yaml')
-export const textOf = (file: string) => (existsSync(file) ? readFileSync(file, 'utf8') : undefined)
-
-/** The cases of a cases.yaml text, or none when there is no text or it cannot be read. */
-export function casesOfText(text: string | undefined): BoxCase[] {
-  try {
-    const cases = (parseYaml(text ?? '') as { cases?: unknown } | null)?.cases
-    return Array.isArray(cases) ? (cases as BoxCase[]).filter(Boolean) : []
-  } catch {
-    return []
-  }
-}
-
-/** Whether cases can be added to this text without losing anything in it. */
-function canAddTo(text: string | undefined): boolean {
-  if (!text?.trim()) return true
-  const doc = parseDocument(text)
-  if (doc.errors.length || (doc.contents !== null && !isMap(doc.contents))) return false
-  const cases = doc.get('cases')
-  return cases === undefined || cases === null || isSeq(cases)
-}
-
-/** The same text with these cases at the end. What is there, comments included, stays. Call only when `canAddTo`. */
-function addTo(text: string | undefined, box: string, cases: BoxCase[]): string {
-  const doc: Document = text?.trim() ? parseDocument(text) : new Document({ box, cases: [] })
-  if (!isSeq(doc.get('cases'))) doc.set('cases', doc.createNode([]))
-  const seq = doc.get('cases') as YAMLSeq
-  seq.flow = false
-  for (const c of cases) seq.add(doc.createNode(c))
-  return doc.toString({ lineWidth: 0 })
-}
-
-function withoutAiCases(text: string): string {
-  const doc = parseDocument(text)
-  const seq = doc.get('cases')
-  if (!isSeq(seq)) return text
-  seq.items = seq.items.filter((i) => !(isMap(i) && i.get('writtenBy') === 'AI'))
-  return doc.toString({ lineWidth: 0 })
-}
-
-/**
- * What a box's cases.yaml must hold after the code writer has worked: exactly what it held before, plus the cases the
- * writer added, marked as written by AI. So nothing it changed or removed stays changed or removed.
- */
-export function keptCases(before: string | undefined, after: string | undefined, box: string): string | undefined {
-  const have = casesOfText(before)
-  const extra = casesOfText(after)
-    .filter((a) => a.input !== undefined && !have.some((h) => isDeepStrictEqual(h.input, a.input)))
-    .map((a) => ({ ...a, writtenBy: 'AI' }))
-  return extra.length && canAddTo(before) ? addTo(before, box, extra) : before
 }
 
 export const CASES_SYSTEM = `You write test cases for one box of a workflow in Code Hands AI, before its code exists. You get its contract and its rules. Write cases that a correct implementation must pass.

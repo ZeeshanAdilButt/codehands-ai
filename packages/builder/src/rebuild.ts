@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { asGenerated } from './case-file.ts'
 import type { CatalogEntry } from './catalog.ts'
 import { generateClientFiles, type Generated, type GeneratedFile } from './generate.ts'
 import type { BlueprintSamples } from './samples.ts'
@@ -124,7 +125,7 @@ export function rebuildCheck(dir: string, catalog: CatalogEntry[], findBlueprint
   for (const path of Object.keys(rec.files)) if (!now.has(path)) report.differs.push({ path, was: 'gone' })
   for (const [path, hash] of Object.entries(rec.files)) {
     const f = join(dir, path)
-    if (path !== 'spec.json' && existsSync(f) && !sameAs(readFileSync(f, 'utf8'), hash)) report.editedByHand.push(path)
+    if (path !== 'spec.json' && existsSync(f) && !sameAs(asGenerated(path, readFileSync(f, 'utf8')), hash)) report.editedByHand.push(path)
   }
   report.checked = now.size
   report.differs.sort((a, b) => a.path.localeCompare(b.path))
