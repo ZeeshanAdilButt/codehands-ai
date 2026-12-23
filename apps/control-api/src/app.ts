@@ -379,7 +379,7 @@ export function createApp(p: Platform, o: AppOptions = {}) {
     return c.json({ caseId: await s.tests.addCase(t(c), c.req.param('name'), b, c.get('actor')) }, 201)
   })
   app.post('/v1/workflows/:name/tests/import', async (c) => {
-    const b = await json(c, z.object({ format: CaseFormatName, text: z.string().max(5_000_000) }))
+    const b = await json(c, z.object({ format: CaseFormatName, text: z.string().max(20_000_000) }))
     return c.json(await s.tests.importCases(t(c), c.req.param('name'), b.text, b.format, c.get('actor')), 201)
   })
   app.get('/v1/workflows/:name/tests/export', async (c) => {

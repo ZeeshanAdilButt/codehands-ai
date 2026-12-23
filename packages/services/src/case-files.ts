@@ -11,7 +11,7 @@ export interface CaseContent {
 }
 
 export type CaseFormat = 'json' | 'csv'
-export const MAX_IMPORT_CASES = 1000
+export const MAX_IMPORT_CASES = 10_000
 
 const isObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v)
 
