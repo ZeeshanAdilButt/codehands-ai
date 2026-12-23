@@ -31,6 +31,21 @@ export class LoopExceeded extends FatalError {
   }
 }
 /**
+ * The input does not fit the model. The same input cannot fit on a second try, so the harness does not make one
+ * (`noRetry`); the box's `on_fail` still applies. `refused`: the provider said so, rather than the check before the call.
+ */
+export class InputTooLarge extends Error {
+  readonly noRetry = true
+  constructor(model: string, tokens: number, limit?: number, refused = false) {
+    const n = (v: number) => v.toLocaleString('en-US')
+    const size = refused
+      ? `the provider refused it as longer than the model takes (about ${n(tokens)} tokens or more${limit ? `, limit ${n(limit)}` : ''})`
+      : `about ${n(tokens)} tokens, and the model takes at most ${n(limit ?? 0)}`
+    super(`The input is too large for ${model}: ${size}. Shorten the input, or set a larger model as this model's fallback on the Models screen.`)
+  }
+}
+
+/**
  * A component throws this to ask the harness for another try. The message goes back to the model as feedback
  * (`ctx.feedback`), so it should name the exact problem: a field, a row, the numbers that do not add up.
  * Lives in core so a component can throw it without importing the runtime.

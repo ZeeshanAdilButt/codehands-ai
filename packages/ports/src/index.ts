@@ -59,6 +59,8 @@ export interface ModelRequest {
   /** Optional deterministic sampling seed (used by providers that support it). */
   seed?: number
   maxTokens?: number
+  /** The first this many characters of `prompt` are the same from call to call, so a provider may cache them. */
+  cachePrefixChars?: number
   /** Optional per-call timeout in milliseconds. */
   timeoutMs?: number
   /** Metadata for the recorder, router, and gateway. */
@@ -72,6 +74,9 @@ export interface ModelResponse {
   tokensIn: number
   tokensOut: number
   costUsd: number
+  /** The part of `tokensIn` the provider read from its prompt cache, and the part it wrote to it. */
+  cachedTokens?: number
+  cacheWriteTokens?: number
   /** Routing/gateway metadata populated by ModelGateway. */
   requestedModel?: string
   strategy?: ModelPolicy['strategy'] | 'single'
