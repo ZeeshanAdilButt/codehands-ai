@@ -1,10 +1,11 @@
 import { createRequire } from 'node:module'
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { serve } from '@hono/node-server'
 import { createConsoleApp, createConsoleContext, DatabaseStartError, ensureFirstOwner, startTimers } from '@ap/console'
-import { READY_MARK } from './shell-lib.ts'
+import { RUN_QUEUE } from '@ap/services'
+import { BUSY_MARK, lockFolder, READY_MARK, STEP_MARK } from './shell-lib.ts'
 
 /**
  * The console server of the desktop app, in one process: the API, the console routes, the workers, the timers
@@ -32,19 +33,16 @@ const require = createRequire(import.meta.url)
 const zodDir = env.JIFFY_ZOD_DIR ?? dirname(require.resolve('zod/package.json'))
 
 mkdirSync(dataDir, { recursive: true })
-// one server per data folder: two would open the same database files
+// one server per data folder: two would open the same database files. server.pid only says which process to name.
 const pidFile = join(dataDir, 'server.pid')
-const alive = (pid: number) => {
+if (!(await lockFolder(dataDir))) {
+  let other = ''
   try {
-    process.kill(pid, 0)
-    return true
+    other = ` (process ${Number(readFileSync(pidFile, 'utf8').trim())})`
   } catch {
-    return false
+    /* it has not written the file yet */
   }
-}
-if (existsSync(pidFile)) {
-  const old = Number(readFileSync(pidFile, 'utf8').trim())
-  if (old && old !== process.pid && alive(old)) fail(`Another Code Hands AI server (process ${old}) is using ${dataDir}. Quit it first.`, 4)
+  fail(`Another Code Hands AI server${other} is using ${dataDir}. Quit it first.`, 4)
 }
 writeFileSync(pidFile, String(process.pid))
 
@@ -57,16 +55,21 @@ const c = await createConsoleContext({
   dataDir,
   scriptFile: env.JIFFY_AI_SCRIPT,
   port,
+  keepCopyBeforeUpgrade: true,
+  onProgress: (step) => console.log(STEP_MARK + step),
   projects: { registryFile: join(dataDir, 'projects.json'), sdk: { root: repoRoot, zodDir }, open: env.JIFFY_OPEN_PROJECT || undefined },
   tools: { librarySrc: join(repoRoot, 'packages', 'components', 'src'), ...(tsc ? { tsc } : {}) },
 }).catch((e) => {
   // one plain line, because the shell shows the last lines of this output to the owner
   if (!(e instanceof DatabaseStartError)) throw e
   rmSync(pidFile, { force: true })
-  return fail(e.message, 5)
+  // 5: another database could be used instead. 6: it is the built-in one that failed.
+  return fail(e.message, e.builtin ? 6 : 5)
 })
 const owner = await ensureFirstOwner(c, { desktop: true })
 
+// the built-in database is ours alone, so work still marked as running was cut off when the app last ended
+if (c.database.source === 'builtin') await c.p.queue.releaseActive(RUN_QUEUE)
 const workers = c.p.worker.loop(300)
 const timers = startTimers(c.p)
 
@@ -95,6 +98,7 @@ const stop = async () => {
 process.stdin.setEncoding('utf8')
 process.stdin.on('data', (d) => {
   if (String(d).includes('stop')) void stop()
+  else if (String(d).includes('busy?')) void c.p.queue.stats(RUN_QUEUE).then((s) => console.log(BUSY_MARK + (s.active ?? 0)), () => console.log(BUSY_MARK + 0))
 })
 process.stdin.on('end', () => void stop())
 process.stdin.on('close', () => void stop())

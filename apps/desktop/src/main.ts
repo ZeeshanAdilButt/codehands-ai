@@ -1,8 +1,8 @@
 import { randomBytes } from 'node:crypto'
-import { appendFileSync, mkdirSync } from 'node:fs'
+import { appendFileSync, existsSync as fileExists, mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, session, shell, Tray, type IpcMainInvokeEvent } from 'electron'
-import { findFreePort, healthy, mintSession, ServerProcess, SettingsFile } from './shell-lib.ts'
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, session, shell, Tray, type IpcMainInvokeEvent, type MessageBoxOptions } from 'electron'
+import { backupData, findFreePort, healthy, LOGIN_ITEM, loginItemOn as isLoginItem, mintSession, rotate, ServerProcess, setLoginItem, SettingsFile, useBuiltInDatabase } from './shell-lib.ts'
 
 /**
  * The Code Hands AI desktop shell. It owns a window and a tray icon and runs the console server (API, workers, schedules,
@@ -10,6 +10,8 @@ import { findFreePort, healthy, mintSession, ServerProcess, SettingsFile } from 
  * or registry unless the owner turns "Start with Windows" on and confirms the dialog that says exactly what changes.
  */
 app.setName('Code Hands AI')
+// the startup entry is found again by this id
+app.setAppUserModelId(LOGIN_ITEM)
 const userData = process.env.JIFFY_USER_DATA || join(app.getPath('appData'), 'Code Hands AI')
 app.setPath('userData', userData)
 
@@ -26,6 +28,7 @@ let origin = ''
 let quitting = false
 
 const shellLog = join(userData, 'logs', 'shell.log')
+rotate(shellLog)
 const log = (m: string) => {
   console.log(`[jiffy] ${m}`)
   try {
@@ -42,7 +45,7 @@ if (!app.requestSingleInstanceLock()) {
   app.quit()
 } else {
   // a second launch brings the window forward; `Code Hands AI.exe --quit` asks the running app to stop everything and exit
-  app.on('second-instance', (_e, argv) => (argv.includes('--quit') ? void quit() : showWindow()))
+  app.on('second-instance', (_e, argv) => (argv.includes('--quit') ? void quit(true) : showWindow()))
 }
 
 function makeServer(port: number) {
@@ -64,6 +67,8 @@ function makeServer(port: number) {
     logFile: join(userData, 'logs', 'server.log'),
   })
   s.on('state', () => updateTray())
+  s.on('warning', (w: string) => log(w))
+  s.on('step', (step: string) => showStep(step))
   s.on('crashed', (why: string) => {
     log(why)
     showStatus('error', `${why} The log is in ${join(userData, 'logs', 'server.log')}.`)
@@ -86,7 +91,8 @@ async function startServer(): Promise<void> {
     log(`running at ${origin}`)
   } catch (e) {
     log(`start failed: ${(e as Error).message}`)
-    showStatus('error', (e as Error).message)
+    // exit 5: a database other than the built-in one could not be used
+    showStatus('error', (e as Error).message, server.exitCode === 5)
   }
   updateTray()
 }
@@ -156,8 +162,14 @@ function showWindow() {
   win!.focus()
 }
 
-function showStatus(state: 'starting' | 'stopped' | 'error', message = '') {
-  void win?.loadFile(statusPage, { query: { state, message } })
+function showStatus(state: 'starting' | 'stopped' | 'error', message = '', builtIn = false) {
+  void win?.loadFile(statusPage, { query: { state, message, ...(builtIn ? { builtIn: '1' } : {}) } })
+}
+
+/** Written into the status page that is already showing: loading it again for each step could end after the console has loaded. */
+function showStep(step: string) {
+  if (!win || win.isDestroyed() || !win.webContents.getURL().startsWith('file:')) return
+  void win.webContents.executeJavaScript(`{ const e = document.getElementById('step'); if (e) e.textContent = ${JSON.stringify(step)} }`).catch(() => {})
 }
 
 // ---- tray and menu -------------------------------------------------------------------------------------------
@@ -173,6 +185,7 @@ function trayMenu() {
     { type: 'separator' },
     { label: 'Start with Windows', type: 'checkbox', checked: loginItemOn(), click: () => void toggleStartOnLogin() },
     { label: 'Open data folder', click: () => void shell.openPath(userData) },
+    { label: 'Back up data', enabled: !busy, click: () => void backUp() },
     { type: 'separator' },
     { label: 'Quit', click: () => void quit() },
   ])
@@ -186,10 +199,43 @@ function updateTray() {
 
 const loginItemOn = () => {
   try {
-    return app.getLoginItemSettings().openAtLogin
+    return isLoginItem(app)
   } catch {
     return false
   }
+}
+
+/** A dialog over the window when it is showing, else on its own. */
+const ask = (o: MessageBoxOptions) => (win && !win.isDestroyed() && win.isVisible() ? dialog.showMessageBox(win, o) : dialog.showMessageBox(o))
+
+/** Stops the server so the files are at rest, copies the data folder, and starts it again. */
+async function backUp() {
+  const picked = await dialog.showOpenDialog({ title: 'Choose where to keep the backup', properties: ['openDirectory', 'createDirectory'] })
+  const parent = picked.filePaths[0]
+  if (picked.canceled || !parent) return
+  const wasRunning = server?.state === 'running'
+  try {
+    if (wasRunning && !(await mayStop('Back up and stop it', 'Backing up stops the server for a moment. The work starts again afterwards.'))) return
+    await stopServer()
+    showStatus('stopped')
+    const to = backupData(dataDir, parent)
+    log(`backup made at ${to}`)
+    const elsewhere = process.env.DATABASE_URL || fileExists(join(dataDir, 'database.enc.json'))
+    await ask({ type: 'info', title: 'Back up data', message: 'The backup is complete.', detail: `${to}\n\nIt holds your keys and passwords with what opens them, so keep it as private as this computer. Your project folders are not part of it.${elsewhere ? ' Your own Postgres database is not part of it either: back that up with its own tools.' : ''}` })
+  } catch (e) {
+    log(`backup failed: ${(e as Error).message}`)
+    await ask({ type: 'error', title: 'Back up data', message: 'The backup was not made.', detail: `${(e as Error).message}\n\nNothing in your data was changed. Choose another folder, or free some disk space, and try again.` })
+  } finally {
+    if (wasRunning && server?.state === 'stopped') await startServer()
+  }
+}
+
+/** True when nothing is running, or the owner agrees to cut it off. */
+async function mayStop(yes: string, what: string): Promise<boolean> {
+  const n = (await server?.busy()) ?? 0
+  if (!n) return true
+  const r = await ask({ type: 'warning', title: 'Work is running', message: `${n === 1 ? '1 run is' : `${n} runs are`} still working.`, detail: what, buttons: [yes, 'Keep running'], defaultId: 1, cancelId: 1 })
+  return r.response === 0
 }
 
 /** Off by default. Turning it on asks first and says exactly what changes. Turning it off asks too. */
@@ -207,13 +253,20 @@ async function toggleStartOnLogin() {
     cancelId: 1,
   })
   if (r.response !== 0) return updateTray()
-  app.setLoginItemSettings({ openAtLogin: turnOn, args: ['--hidden'] })
+  setLoginItem(app, turnOn)
   settings.set({ startOnLogin: turnOn })
   updateTray()
 }
 
-async function quit() {
-  if (quitting) return
+let asking = false
+/** `now` is for `--quit`, which must not wait for a person. */
+async function quit(now = false) {
+  if (quitting || asking) return
+  if (!now) {
+    asking = true
+    const yes = await mayStop('Quit anyway', 'Quitting stops it part way. It carries on from where it was the next time the app starts.').finally(() => (asking = false))
+    if (!yes) return
+  }
   quitting = true
   log(`quit: stopping the server (${server?.state ?? 'none'})`)
   const code = await stopServer().then(() => 'ok', (e) => String(e))
@@ -240,6 +293,14 @@ ipcMain.handle('jiffy:start', async (e) => {
   return true
 })
 
+ipcMain.handle('jiffy:use-built-in', async (e) => {
+  if (!e.senderFrame?.url.startsWith('file:')) return false
+  useBuiltInDatabase(dataDir, process.env)
+  log('switched to the built-in database')
+  await startServer()
+  return true
+})
+
 // ---- start ---------------------------------------------------------------------------------------------------
 app.on('window-all-closed', () => undefined) // the tray keeps the app running
 app.on('before-quit', (e) => {
@@ -258,7 +319,7 @@ void app.whenReady().then(async () => {
   updateTray()
   Menu.setApplicationMenu(
     Menu.buildFromTemplate([
-      { label: 'Code Hands AI', submenu: [{ label: 'Start with Windows', type: 'checkbox', checked: loginItemOn(), click: () => void toggleStartOnLogin() }, { label: 'Open data folder', click: () => void shell.openPath(userData) }, { type: 'separator' }, { label: 'Quit', accelerator: 'Ctrl+Q', click: () => void quit() }] },
+      { label: 'Code Hands AI', submenu: [{ label: 'Start with Windows', type: 'checkbox', checked: loginItemOn(), click: () => void toggleStartOnLogin() }, { label: 'Open data folder', click: () => void shell.openPath(userData) }, { type: 'separator' }, { label: 'Back up data', click: () => void backUp() }, { type: 'separator' }, { label: 'Quit', accelerator: 'Ctrl+Q', click: () => void quit() }] },
       { label: 'View', submenu: [{ role: 'reload' }, { role: 'toggleDevTools' }, { type: 'separator' }, { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }] },
     ]),
   )

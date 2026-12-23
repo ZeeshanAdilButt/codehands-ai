@@ -26,7 +26,10 @@
   <h1 id="title">Starting Code Hands AI</h1>
   <div class="spin" id="spin" role="status" aria-label="Working"></div>
   <p id="msg"></p>
+  <p id="step" role="status" aria-live="polite"></p>
   <button id="go" hidden>Start Code Hands AI</button>
+  <p id="other" hidden>Nothing is deleted. Work kept in the built-in database from before is there again, and its schedules run again.</p>
+  <button id="builtin" hidden>Use the built-in database</button>
 </main>
 <script>
   const q = new URLSearchParams(location.search)
@@ -35,9 +38,12 @@
   const title = document.getElementById('title')
   const go = document.getElementById('go')
   document.getElementById('msg').textContent = msg
-  if (state === 'starting') { document.getElementById('msg').textContent = 'The first start takes a few seconds while the local database opens.' }
+  if (state === 'starting') { document.getElementById('msg').textContent = 'The first start can take a few minutes while the local database is set up.' }
   if (state === 'stopped') { title.textContent = 'Code Hands AI is stopped'; document.getElementById('spin').hidden = true; document.getElementById('msg').textContent = 'Nothing is running. Your projects and data are untouched.'; go.hidden = false }
   if (state === 'error') { title.textContent = 'Code Hands AI could not start'; document.getElementById('spin').hidden = true; go.hidden = false; go.textContent = 'Try again' }
+  const builtin = document.getElementById('builtin')
+  if (q.get('builtIn')) { builtin.hidden = false; document.getElementById('other').hidden = false }
+  builtin.addEventListener('click', () => { builtin.disabled = true; window.jiffyDesktop && window.jiffyDesktop.useBuiltInDatabase() })
   go.addEventListener('click', () => { go.disabled = true; window.jiffyDesktop && window.jiffyDesktop.start() })
 </script>
 </body>
