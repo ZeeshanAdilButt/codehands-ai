@@ -13,7 +13,7 @@ export interface RouteKit<E extends { Variables: { tenant: string; role: string;
 const Channel = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('console') }),
   z.object({ kind: z.literal('email'), to: z.array(z.string()).min(1) }),
-  z.object({ kind: z.literal('slack'), url: z.string() }),
+  z.object({ kind: z.literal('slack'), url: z.string().optional() }),
 ])
 
 /**

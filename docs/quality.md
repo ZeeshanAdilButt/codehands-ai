@@ -39,7 +39,7 @@ Each cluster has its count, its share of all finished and failed runs in the win
 
 ## 4. Alerts
 
-Rules are per workflow (or `*`), with a type, numbers, channels and a cool-down. `POST /v1/alerts/evaluate` checks every enabled rule; `pnpm api` calls it for every tenant once a minute.
+Rules are per workflow (or `*`), with a type, numbers, channels and a cool-down. `POST /v1/alerts/evaluate` checks every enabled rule; the console, `pnpm api` and `ops api` call it for every tenant once a minute.
 
 | Type | Fires when | Numbers (defaults) |
 | --- | --- | --- |
@@ -49,11 +49,11 @@ Rules are per workflow (or `*`), with a type, numbers, channels and a cool-down.
 | `connection_failures` | one connection failed `count` times within `windowMinutes` (`call.http` and `call.connection` events with an error) | `count` 3, `windowMinutes` 60 |
 | `budget` | a cost budget (section 6) is at its warning percent or over | none |
 
-Channels: `console` (the stored alert list, `GET /v1/alerts`), `email` (a list of addresses, through a `Mailer`), `slack` (an https incoming webhook, called with the HTTP port). Webhook URLs are secrets: the API never returns the whole URL. A failed delivery is recorded on the alert and does not lose it. The same cause does not fire again inside the rule's cool-down (default 60 minutes).
+Channels: `console` (the stored alert list, `GET /v1/alerts`), `email` (a list of addresses, through a `Mailer`), `slack` (an https incoming webhook, called with the HTTP port; without a `url` it is the webhook saved for review notices, see [deploy.md](deploy.md)). Webhook URLs are secrets: the API never returns the whole URL. A failed delivery is recorded on the alert and does not lose it. The same cause does not fire again inside the rule's cool-down (default 60 minutes).
 
 **Automatic rollback is off by default.** A `success_drop` or `time_doubling` rule with `autoRollback: true` and a named workflow moves the `live` label back to the previous bundle when the live bundle is the one that misbehaved. It is written to the audit log with the actor `alert:<rule id>` and noted in the alert text. Creating such a rule needs the owner role.
 
-Not built: a real mail sender (the default `MemoryMailer` only keeps messages; give `createPlatform` a `mailer`), paging services, and escalation.
+Alert email goes through the server's mail relay (`SMTP_URL`); without one the delivery is recorded as failed. Not built: paging services and escalation.
 
 ## 5. Schedules
 

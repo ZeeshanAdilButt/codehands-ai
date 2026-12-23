@@ -13,6 +13,7 @@ import type { BlueprintRegistry } from '@ap/blueprints'
 import { prepareBuildJobs } from './builder.ts'
 import { CONNECTOR_LIBRARY, DOCUMENT_INPUTS, kindOf } from './connector-library.ts'
 import { mountQuality } from './quality-routes.ts'
+import { mountReviewNotices } from './notice-routes.ts'
 import { HttpError, type Env } from './context.ts'
 import { installAuth } from './auth.ts'
 import { registerAccountRoutes } from './account-routes.ts'
@@ -578,6 +579,7 @@ export function createApp(p: Platform, o: AppOptions = {}) {
   app.get('/v1/queue', async (c) => c.json(await p.queue.stats('runs')))
 
   mountQuality(app, p, { t, json, HttpError })
+  mountReviewNotices(app, p, { t, json })
 
   o.mount?.(app)
   return app

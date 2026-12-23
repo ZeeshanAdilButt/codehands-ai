@@ -1,0 +1,54 @@
+import type { Platform } from './platform.ts'
+
+export interface TimerOptions {
+  scheduleMs?: number
+  alertMs?: number
+  noticeMs?: number
+  mailMs?: number
+}
+
+/**
+ * Everything that happens by the clock: due schedules, Gmail polling, alert rules and telling reviewers that a run
+ * waits. One process per installation runs these (the console, `ops api`, or `serve`); run workers are separate.
+ * A failed pass is logged and tried again on the next tick.
+ */
+export function startTimers(p: Platform, o: TimerOptions = {}): { stop: () => Promise<void> } {
+  let stopped = false
+  const running = new Set<Promise<void>>()
+  const every = (ms: number, what: string, pass: (tenantId: string) => Promise<unknown>) => {
+    let busy = false
+    return setInterval(() => {
+      if (busy || stopped) return
+      busy = true
+      const task = (async () => {
+        try {
+          for (const t of await p.services.admin.tenants()) {
+            if (stopped) break
+            await pass(t.id).catch((e) => console.error(`${what} failed (${t.id}):`, e))
+          }
+        } catch (e) {
+          console.error(`${what} failed:`, e)
+        } finally {
+          busy = false
+        }
+      })()
+      running.add(task)
+      void task.finally(() => running.delete(task))
+    }, ms)
+  }
+  const schedules = p.quality.schedules.loop(o.scheduleMs ?? 15_000)
+  const mail = p.startMailboxPolling(o.mailMs ?? 60_000)
+  const timers = [
+    every(o.alertMs ?? 60_000, 'alert check', (t) => p.quality.alerts.evaluate(t)),
+    every(o.noticeMs ?? 15_000, 'review notices', (t) => p.reviewNotices.send(t)),
+  ]
+  return {
+    stop: async () => {
+      stopped = true
+      for (const t of timers) clearInterval(t)
+      mail.stop()
+      await schedules.stop()
+      await Promise.all(running)
+    },
+  }
+}

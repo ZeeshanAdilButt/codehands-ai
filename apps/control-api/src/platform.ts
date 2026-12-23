@@ -14,7 +14,7 @@ import { RunEngine, analyzeWorkflow, validateTuning, type EngineDeps } from '@ap
 import {
   AdminService, BudgetService, ConnectionService, DeploymentService, IngressService, McpService, MemoryService, MonitoringService, PolicyService,
   PromptService, RetentionService, RunsService, TestService, Worker, type BundleLabel, type BundleValidator, type Drivers,
-  AccountService, ClientViewService, OAuthService, type FetchLike, type McpConnector, type ScryptCost,
+  AccountService, ClientViewService, OAuthService, ReviewNoticeService, type FetchLike, type McpConnector, type ScryptCost,
 } from '@ap/services'
 import { createQuality, migrateQuality, type Mailer as AlertMailer } from '@ap/quality'
 import { createRegistry, tools as libraryTools, orderIntakeModel } from '@ap/components'
@@ -250,9 +250,17 @@ export async function createPlatform(o: PlatformOptions = {}) {
     },
   })
   const clientView = new ClientViewService(root, o.clock)
-  // alerts send through the account mailer when one is configured (one message per address)
-  const alertMailer: AlertMailer | undefined = o.alertMailer ?? (mailer.configured ? { send: async (m) => { for (const to of m.to) await mailer.send({ to, subject: m.subject, text: m.body }) } } : undefined)
-  const quality = createQuality({ root, model, replayer: engine, prompts, deployments, memory, starter: ingress, http: o.alertHttp ?? new FetchHttp(), mailer: alertMailer, clock: o.qualityClock })
+  // alerts send through the account mailer (one message per address); without one, an email alert is reported as not sent
+  const alertMailer: AlertMailer = o.alertMailer ?? {
+    send: async (m) => {
+      if (!mailer.configured) throw new Error('no mail server is set up (SMTP_URL)')
+      for (const to of m.to) await mailer.send({ to, subject: m.subject, text: m.body })
+    },
+  }
+  const outHttp = o.alertHttp ?? new FetchHttp()
+  // telling reviewers that a run waits, by the same mail server and a Slack incoming webhook kept in the vault
+  const reviewNotices = new ReviewNoticeService(root, { mailer, vault, http: outHttp, consoleUrl, now: o.clock ? () => o.clock!.now() : undefined })
+  const quality = createQuality({ root, model, replayer: engine, prompts, deployments, memory, starter: ingress, http: outHttp, mailer: alertMailer, clock: o.qualityClock, slackWebhook: (tenantId) => reviewNotices.slackUrl(tenantId) })
   const worker = new Worker(queue, engine, { retryInMs: o.worker?.retryInMs ?? 200 })
   const defaultMailboxFactory = async (tenantId: string, src: { name: string; settings: Record<string, any> }): Promise<Mailbox | undefined> => {
     const secretRef = `mcp:${tenantId}:email`
@@ -278,7 +286,7 @@ export async function createPlatform(o: PlatformOptions = {}) {
 
   return {
     root, registry, engine, engineDeps, queue, worker, documents, vault, fake, chatProviders, accounts, oauth, mailer, consoleUrl, publicUrl, quality, documentStore, tools: toolMap,
-    pollMailboxes, startMailboxPolling,
+    pollMailboxes, startMailboxPolling, reviewNotices,
     /**
      * Parses a workflow file, stores it as a bundle (checked against the library) and points a label at it.
      * The one call every seed, CLI and test uses to put a workflow in place.

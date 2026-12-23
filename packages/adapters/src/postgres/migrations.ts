@@ -229,6 +229,29 @@ const m9 = `
 alter table memories add column if not exists evidence jsonb;
 `
 
+/**
+ * Telling reviewers that a run waits (docs/review.md). One settings row per workspace, and one row per review and
+ * recipient, claimed before anything is sent, so each is told once. The Slack webhook address is never stored here,
+ * only where to read it from.
+ */
+const m15 = `
+create table if not exists review_notice_settings (
+  tenant_id text primary key, enabled boolean not null default false, enabled_at timestamptz,
+  emails jsonb not null default '[]'::jsonb, slack_ref text, updated_at timestamptz not null default now()
+);
+create table if not exists review_notices (
+  tenant_id text not null, review_id text not null, channel text not null, recipient text not null,
+  status text not null, attempts int not null default 1, error text, updated_at timestamptz not null default now(),
+  primary key (tenant_id, review_id, channel, recipient)
+);
+alter table review_notice_settings enable row level security;
+alter table review_notices enable row level security;
+create policy tenant_isolation on review_notice_settings using (tenant_id = current_setting('app.tenant_id', true)) with check (tenant_id = current_setting('app.tenant_id', true));
+create policy tenant_isolation on review_notices using (tenant_id = current_setting('app.tenant_id', true)) with check (tenant_id = current_setting('app.tenant_id', true));
+grant select, insert, update, delete on review_notice_settings to ap_app;
+grant select, insert, update, delete on review_notices to ap_app;
+`
+
 export const MIGRATIONS: { id: number; name: string; sql: () => string }[] = [
   { id: 1, name: 'core tables', sql: () => m1 },
   { id: 2, name: 'row level security', sql: rlsSql },
@@ -238,6 +261,7 @@ export const MIGRATIONS: { id: number; name: string; sql: () => string }[] = [
   { id: 6, name: 'mcp_sources kind column', sql: () => m6 },
   { id: 8, name: 'field rules of test sets', sql: () => m8 },
   { id: 9, name: 'what a memory was learned from', sql: () => m9 },
+  { id: 15, name: 'telling reviewers that a run waits', sql: () => m15 },
 ]
 
 /** Core migrations and account migrations, in id order. */

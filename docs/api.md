@@ -391,6 +391,7 @@ Two rules sit on top: only an owner may put a bundle on the `live` label (builde
 | `GET /v1/alert-rules`, `GET /v1/alerts` | `quality.read` | owner, builder, client admin |
 | `POST /v1/alert-rules`, `PUT /v1/alert-rules/:id`, `DELETE /v1/alert-rules/:id` | `alerts.write` | owner |
 | `POST /v1/alerts/evaluate`, `POST /v1/alerts/:id/ack` | `quality.write` | owner, builder, client admin |
+| `GET /v1/review-notices`, `PUT /v1/review-notices`, `POST /v1/review-notices/test` | `alerts.write` | owner |
 | `GET /v1/schedules`, `POST /v1/schedules/preview`, `GET /v1/schedules/:id` | `quality.read` | owner, builder, client admin |
 | `POST /v1/schedules`, `PATCH /v1/schedules/:id`, `POST /v1/schedules/:id/pause`, `POST /v1/schedules/:id/resume`, `DELETE /v1/schedules/:id` | `quality.write` | owner, builder, client admin |
 | `POST /v1/schedules/tick` | `schedules.tick` | owner |
@@ -435,7 +436,7 @@ What these routes do is explained in [quality.md](quality.md). Who may call them
 | Route | Role | Body or query | Result |
 | --- | --- | --- | --- |
 | `GET /v1/alert-rules` | any | | rules (Slack URLs masked) |
-| `POST /v1/alert-rules` | owner | `type, workflow?, params?, channels?, autoRollback?, cooldownMinutes?, enabled?` | `201 {id}`. Types: `success_drop, time_doubling, review_waiting, connection_failures, budget`. Channels: `{kind:"console"}`, `{kind:"email", to:[...]}`, `{kind:"slack", url:"https://..."}`. `autoRollback` (default false) needs a named workflow and a `success_drop` or `time_doubling` rule |
+| `POST /v1/alert-rules` | owner | `type, workflow?, params?, channels?, autoRollback?, cooldownMinutes?, enabled?` | `201 {id}`. Types: `success_drop, time_doubling, review_waiting, connection_failures, budget`. Channels: `{kind:"console"}`, `{kind:"email", to:[...]}`, `{kind:"slack", url?:"https://..."}` (without `url` it posts to the webhook saved for review notices). `autoRollback` (default false) needs a named workflow and a `success_drop` or `time_doubling` rule |
 | `PUT /v1/alert-rules/:id` | owner | any of `workflow, params, channels, autoRollback, cooldownMinutes, enabled` | `{ok}` |
 | `DELETE /v1/alert-rules/:id` | owner | | `{ok}` |
 | `POST /v1/alerts/evaluate` | admin | | the alerts fired by this call, with delivery results and `rolledBackTo` |
@@ -443,6 +444,16 @@ What these routes do is explained in [quality.md](quality.md). Who may call them
 | `POST /v1/alerts/:id/ack` | any | | `{ok}` |
 
 `GET /v1/monitoring/alerts` (older, computed on request, nothing stored) still exists.
+
+### Review notices
+
+Who is told, per workspace, when a run waits for a person. Setting it up is described in [deploy.md](deploy.md).
+
+| Route | Role | Body | Result |
+| --- | --- | --- | --- |
+| `GET /v1/review-notices` | owner | | `{enabled, emails, slack: {configured, from, envName?}, canStoreSecret, mailConfigured, linkBase, linkLocalOnly, failures, people}`. The webhook address is never returned |
+| `PUT /v1/review-notices` | owner | `enabled?, emails?, webhookUrl?, webhookEnv?` | the same view. `webhookUrl` (a `https://hooks.slack.com/` address) is stored as a secret; where the secret store is read only, give `webhookEnv`, the name of an `AP_NOTIFY_...` environment variable that holds it. `null` removes the webhook |
+| `POST /v1/review-notices/test` | owner | | `{results: [{channel, to, ok, error?}]}`, a test message to everyone listed |
 
 ### Schedules
 
