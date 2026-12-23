@@ -40,7 +40,7 @@ export const EVENT_INFO = {
   'review.changed': 'the person changed the data (also stored as feedback)',
   'replay.unanswered': 'a replay with no recording needed an outside answer or a person, and there was none',
   'memory.used': 'approved memories went into a prompt',
-  'memory.proposed': 'not written yet: the learning loop will propose a memory',
+  'memory.proposed': 'not written as an event: a suggested memory is recorded in audit_log',
   'budget.exceeded': 'a run limit was passed and the run stopped',
   'policy.blocked': 'a policy rule stopped an Action',
   audit: 'not written yet: control-plane changes are in audit_log for now',

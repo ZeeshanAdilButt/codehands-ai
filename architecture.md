@@ -153,10 +153,11 @@ Everything below runs in **one Node process** (in the desktop app, a child of th
 | Worker | `worker.loop(300)` in the same process | Takes run jobs from the Postgres queue, polls every 300 ms when idle |
 | Schedules | `quality.schedules.loop(15000)` | Checks every 15 seconds which cron or interval schedules are due and starts runs |
 | Alert check | `setInterval` every 60 seconds | Evaluates every alert rule of every workspace |
+| Mail poll (`pnpm start` only) | `startMailboxPolling`, every 60 seconds (`AP_MAIL_POLL_MS`) | Reads new Gmail messages for enabled email sources that have a stored sign-in, and starts runs |
 | The window (desktop) | Electron `BrowserWindow` | Context isolation on, sandbox on, no node integration, navigation locked to the console |
 | AI coding tools | Child processes, only when you press Send, Build it or Test | `claude` or `codex`, found on the `PATH` |
 
-What is **not** started by `pnpm start` or the desktop app: polling a mailbox (Gmail or IMAP), the RabbitMQ consumer, the review dispatcher that sends questions to Slack, email and WhatsApp, an MCP server, and a real coding-agent runner. The code for each exists (sections 5 and 13) but no running process calls it; the order-intake demo (`pnpm demo`) polls a fake mailbox in its own script. This matters: today a client's incoming email does not start a run on its own.
+What is **not** started by `pnpm start` or the desktop app: the RabbitMQ consumer, the review dispatcher that sends questions to Slack, email and WhatsApp, an MCP server, and a real coding-agent runner. The code for each exists (sections 5 and 13) but no running process calls it. The desktop app and `pnpm api` also do not poll a mailbox, and IMAP is polled nowhere, so there a client's incoming email does not start a run on its own.
 
 ### The planes
 
@@ -264,11 +265,11 @@ The short version: **no code is written by AI until you press Build it, and then
 | 5d | Real test cases of a box (`components/<box>/tests/recorded.yaml`) | Fixed code | No | On the Run screen, a box whose code is in the client folder can keep what it got and gave in that run as a test case (`POST /api/runs/:id/boxes/:node/case`): the input, its settings in that run, the output, and the model and tool answers of the try that worked. Database and web calls cannot be given back, so such a case is reported "not run". The same input is kept once. Generate never writes the file and a Build may not change it (`diffSandbox`); every Build, Code tab Save and `POST /api/clients/:name/boxes/:box/cases/run` runs these cases and says what the code gives now against what it gave in the run. `ignore` lists fields that change every run (`packages/builder/src/box-cases.ts`) | 0 |
 | 6 | Compile check (`POST /api/clients/:name/check`) | Fixed code | No | The same compiler the engine uses runs over `workflow.yaml`; every mapping is type-checked against the box contracts; errors name the box by its label with a hint. **Ask the builder to fix this** sends the errors back as another interview turn | 0 (1 if you press the fix button) |
 | 7 | "Needs code" boxes | Fixed code | No | A box whose `use` names a component that is not in the registry is listed as needing code. A box that uses a library component (for example `agents/read-order`, `reviews/person`) needs none | 0 |
-| 8 | **Build it** (`POST /api/clients/:name/builds`) | The chosen provider | **Yes** | Details below. Writes `component.ts` for each needing-code box, in a working copy | 1 provider run for all boxes |
-| 9 | Accept or Reject (`POST /api/builds/:id/accept`, `.../reject`) | You | No | Accept copies the allowed files into the client folder and deletes the working copy. Reject deletes it. **Nothing is committed or pushed** | 0 |
+| 8 | **Build it** (`POST /api/clients/:name/builds`) | The chosen provider | **Yes** | Details below. Adds test cases to each box, then writes `component.ts` for each needing-code box, in a working copy | 1 per box for test cases, 1 run for all boxes, up to 3 more runs to repair |
+| 9 | Accept or Reject (`POST /api/builds/:id/accept`, `.../reject`) | You | No | Accept copies the allowed files into the client folder and deletes the working copy. A build with a failed check needs a written reason. Reject deletes it. **Nothing is committed or pushed** | 0 |
 | 10 | Edit by hand (Code tab, canvas) | You | No | The Code tab saves one client component file to disk (`PUT /api/components/source`) and type-checks and tests it in a throwaway copy. The canvas editor adds a box, connects, disconnects or deletes a box by editing `workflow.yaml` (`POST /api/clients/:name/edit`; `packages/builder/src/edit.ts`). Library code is read-only | 0 |
 | 11 | Commit and push (desktop projects only) | You | No | **Commit these changes** commits only the files you pick, with a message you edit (`POST /api/projects/current/commit`). **Create a private GitHub repo and push** runs `gh repo create ... --push` after a confirm dialog naming the account, repo and visibility. **Push** is a separate button. See "The git side" below | 0 |
-| 12 | **Deploy as draft** (`POST /api/clients/:name/deploy`) | Fixed code | No | Checks the folder, adds each `prompts/*.md` as a new prompt version when its text differs from the newest version, gives a blueprint-based folder its stand-in systems (fake databases and web services that live in the server), copies stand-in connections to staging, creates a **bundle** and points the `draft` label at it. A real system never gets an automatic staging copy | 0 |
+| 12 | **Deploy as draft** (`POST /api/clients/:name/deploy`) | Fixed code | No | Checks the folder, takes each `prompts/*.md` that changed since it was last taken (a screen edit is never replaced by an unchanged file; when both changed it writes nothing and asks which to keep), gives a blueprint-based folder its stand-in systems (fake databases and web services that live in the server), copies stand-in connections to staging, creates a **bundle** and points the `draft` label at it. A real system never gets an automatic staging copy | 0 |
 | 13 | **Run a test** (`POST /api/workflows/:name/test-run`) | The engine | Only if the boxes call a model | Runs the draft on a sample (from the folder's `tests/cases.yaml`, the blueprint's cases, or a made-up one) on the `draft` label, which uses the **staging** connections. The result is shown in words: finished, waiting for a person, failed (box and cause) or refused (budget, input, rule, missing connection). Times out after a minute | 1 or more per model box (section 11) |
 | 13b | Repeat score (`GET /api/runs/:id/repeat-score?last=5`) | Fixed code | No | Under a test's result, this test and up to four earlier tests with the same input, deployment and label (matched as the previous-test comparison matches them) are compared from their records; no run is started, **Run it again** adds one. It says how many ended the same way (status and where), took the same path, and, box by box, gave the same answer, leaving out the run's own id and timestamps. A box that differed gets a cause: an earlier box gave it something else, an outside system answered differently (a new order number each time, which is expected), the model answered differently, or its own code did. **Repeatable** means every run ended and travelled the same way and no box differed because of the model or its code (`apps/console/src/repeat.ts`) | 0 |
 | 14 | Move the bundle to staging or live | You (owner for live) | No | Deployments screen (`POST /v1/workflows/:name/labels`). Only an agency owner can set `live` or roll back | 0 |
@@ -300,14 +301,15 @@ Into `clients/<workspace>/<name>/` (or the desktop project), all by `generateCli
 `BuildManager` in `packages/builder/src/build.ts`.
 
 1. **A working copy** of the client folder is made at `.data/console/tenants/<workspace>/sandboxes/<client>-<id>/` (without `node_modules` and `.jiffy`). It gets `BUILD_TASK.md` (the contracts and rules), a `tsconfig.json`, and `reference/` with the nearest library components (same kind first, then shared words) as style examples.
-2. **One provider run** covers every needing-code box. The provider is whatever you picked under **Ask with**:
+2. **Extra test cases first.** The provider is asked once per box for normal, edge and bad input cases (`packages/builder/src/ai-cases.ts`). They are added to the box's `tests/cases.yaml` marked `writtenBy: AI`; the cases already there are not changed, the code must pass them, and accepted code keeps them. Then **one provider run** covers every needing-code box. The provider is whatever you picked under **Ask with**:
    - Claude Code CLI: `claude -p --output-format json --no-session-persistence [--model M] --tools Read,Write,Edit,Glob,Grep --permission-mode acceptEdits`, working folder = the copy, prompt on stdin, 15 minute limit. No shell tool, so it cannot run commands. It runs **without** `ANTHROPIC_API_KEY` by default, so it bills your Claude subscription (`packages/ai-providers/src/registry.ts`).
-   - Codex CLI: `codex exec --skip-git-repo-check --ephemeral -s workspace-write -C <copy> -o <file> [-m M] -`.
+   - Codex CLI: `codex exec --skip-git-repo-check --ephemeral --json -s workspace-write -C <copy> -o <file> [-m M] -`.
    - Anthropic API key: one Messages API request (`max_tokens` 8192) that must answer a JSON object of files; Code Hands AI writes them, refusing any path outside the copy. It cannot open `reference/` itself.
-3. **Checks** (`runComponentCases`, `typeCheck`, `diffSandbox`): the changed files are listed, and anything outside `components/<box>/` of the requested boxes is flagged and will not be accepted; `tsc` runs in the copy; each new component is loaded and its `tests/cases.yaml` cases run with a stub context (a case written as a sentence only checks the contract; a case that needs a model or connection is reported "not run").
-4. You see the summary, the checks and a diff, then **Accept** or **Reject**. After Accept the component is loaded into the running platform (`loadClientComponents`) and the workflow compiles with no box missing.
+3. **Checks** (`runComponentCases`, `typeCheck`, `diffSandbox`): the changed files are listed, and anything outside `components/<box>/` of the requested boxes is flagged and will not be accepted; `tsc` runs in the copy; **Code rules** (`code-rules.ts`) reads the code and fails imports, network, file or environment access a component may not have; each component that passes is loaded and its `tests/cases.yaml` cases run with a stub context (a case written as a sentence only checks the contract; a case that needs a model or connection is reported "not run", shown as not tested).
+4. **Repair.** When a check fails, the same provider gets the failing lines and the current files in the same copy and everything is checked again: 2 extra attempts unless changed (0 to 3). Changing or removing a test case fails the build. Every attempt and its checks stay on the build record (`attempts`).
+5. You see the summary, the attempts, the checks, what stays untested, the tokens and cost (or that the cost is unknown) and a diff, then **Accept** or **Reject**. A failed check needs a reason ("Accept anyway"), kept on the record as `override`. Accept is refused when a file it would write changed in the client folder since the build started, and never copies files outside the boxes. After Accept the component is loaded into the running platform (`loadClientComponents`) and the workflow compiles with no box missing.
 
-Important honest limits, from the code: the "sandbox" is a copy of the folder plus the provider's own tool limits, not an operating-system sandbox. The checks **import and run the new `component.ts` inside the server process** (`importComponent`), so AI-written code executes with the server's privileges before you have read the diff; section 10 lists this as a gap. The platform records the time and checks of a build but **not its cost or tokens** (`packages/builder/src/build.ts` and `packages/ai-providers` keep no usage).
+Important honest limits, from the code: the "sandbox" is a copy of the folder plus the provider's own tool limits, not an operating-system sandbox. The checks **import and run the new `component.ts` inside the server process** (`importComponent`), so AI-written code executes with the server's privileges before you have read the diff; section 10 lists this as a gap. Code that breaks a code rule is not loaded, but the rules are **not a security boundary**: code written to hide what it does can pass. Tokens and cost are stored per attempt and per build as the provider reports them (Claude Code reports both; Codex and the API providers report tokens only, so their cost shows as unknown). `pnpm build:eval` runs Build it on three fixed specs to measure it (`docs/builder.md`); it has only run with prepared answers.
 
 ### Where the library code comes from
 
@@ -404,7 +406,7 @@ Step retries are only safe because of **idempotency**: every box gets `ctx.idemp
 | Webhook | `POST /v1/ingress/:source` | `Idempotency-Key` or `X-Request-Id` header, else a hash of the body | Yes |
 | API call, console test run, MCP `jiffy_start_run` | `POST /v1/workflows/:name/runs`, `ingress.api` | `requestId` or `Idempotency-Key` | Yes |
 | Schedule | the schedules loop through the same path | `sched:<schedule id>:<scheduled time>` | Yes |
-| Email | `pollMailbox(tenant, source, mailbox)` | the `Message-ID` header | The code exists (Gmail, IMAP); **no running process calls it**; only the demo polls a fake mailbox |
+| Email | `pollMailbox(tenant, source, mailbox)` | the `Message-ID` header | Gmail: `pnpm start` polls enabled email sources. IMAP, the desktop app and `pnpm api`: no running process calls it |
 | RabbitMQ | `consume(tenant, source, broker, queue)` | the queue message id | Fake broker only |
 
 ### Schedules
@@ -446,7 +448,7 @@ Per run (a workflow's row, else the workspace default) and per workspace per UTC
 | Seed text | `clients/<workspace>/<name>/prompts/<key>.md` (blueprints: `blueprints/<name>/prompts/<key>.md`; the demo's: `defaultPrompts` in `packages/components/src/demo/fake-model.ts`; the long-run agent's: `packages/components/src/long-run/prompts.ts`) | The interview's model writes the words, the generator writes the file. A key looks like `read-order.main`. Placeholders are `{{name}}` or `{{a.b}}` (`renderTemplate` in `packages/core/src/paths.ts`); an unknown placeholder is left as written |
 | Stored text | Tables `prompts` (one row per key), `prompt_versions` (immutable: `version` 1, 2, 3, text, note, who), `prompt_labels` (key, label, version id) | `PromptService` in `packages/services/src/prompts.ts`. Every edit is a new version; nothing is overwritten |
 | Labels | `draft`, `staging`, `live` (`PROMPT_LABELS`), plus `proposed` (set when a prompt proposal is approved) | The first version of a key gets `live`; later versions get `draft` unless you name a label. Moving a label is one call (`PUT /v1/prompts/:key/labels/:label`) and is written to `audit_log` |
-| Customer layer | Table `prompt_layers` (key, customer, text, active) | One active layer per key and customer, added to the end of the prompt only when the run has that `customer`. API only (`PUT /v1/prompts/:key/layers/:customer`); no screen |
+| Customer layer | Table `prompt_layers` (key, customer, text, active) | One active layer per key and customer, added to the end of the prompt only when the run has that `customer`. Added and edited under a box's **Prompt** tab or Quality, Prompts, or with `PUT /v1/prompts/:key/layers/:customer`; there is no switch-off on screen |
 | Memories | Table `memories` (scope `global`, `workflow`, `node` or `customer`; status `proposed`, `approved`, `rejected`, `retired`; use count) | Only **approved** memories are used; at most five per prompt (a constructor option; the limit is not a stored setting) |
 
 ### The exact resolution order
@@ -466,11 +468,11 @@ Scope of the freeze: a bundle pins the **base version** of each prompt and the p
 
 A prompt edit alone never changes a running bundle. In the console:
 
-1. Workflows, open the workflow, click a box, **Prompt**, edit, **Save as a new version** (a new version, label `draft`). The screen says "It is not live until you make it live".
-2. **Make version N live** moves the `live` label. That affects only bundles created from now on, and prompts a bundle does not pin; runs already started keep the version they began with.
+1. Workflows, open the workflow, click a box, **Prompt**, edit, **Save as a new version** (a new version, label `draft`). Version history under it compares any version with the draft and can go back to it.
+2. **Label version N live** moves the `live` label. That affects only bundles created from now on, and prompts a bundle does not pin; runs already started keep the version they began with.
 3. To use the change on a deployment, make a new bundle that pins it: **Deploy as draft** on the client folder (which snapshots the `draft` labels), or `POST /v1/workflows/:name/bundles` with `baseBundleId` and `prompts` (this "retune" keeps the same workflow and code and swaps the prompt version ids; it points the `draft` label at the new bundle). Then move the bundle to staging or live on the Deployments screen.
 
-Gotcha, from `deployFolder` in `apps/console/src/routes.ts`: **Deploy as draft re-reads the `prompts/*.md` files** and adds a new version whenever a file's text differs from the newest version. If you edited a prompt on the screen and the file in the folder still holds the old words, the next Deploy as draft makes the file's text the newest version and the bundle uses it. Edit the file (or edit on the screen and copy the text back to the file) to keep them in step.
+**Deploy as draft and the `prompts/*.md` files** (`apps/console/src/prompt-sync.ts`): a file is taken only when it changed since it was last taken, so an unchanged file never replaces a screen edit (the answer lists those keys in `promptsKept`). When both the screen and the file changed, nothing is written and the console shows both texts and asks which to keep. A screen edit is not written back into the file.
 
 ### Prompt proposals and replay scoring
 
@@ -480,13 +482,14 @@ Gotcha, from `deployFolder` in `apps/console/src/routes.ts`: **Deploy as draft r
 
 | You can | Where |
 | --- | --- |
-| Read and edit a box's prompt, save a new version, make a version live, load an older version into the box | Workflows, a box, **Prompt** tab |
+| Read and edit a box's prompt, save a new version, label it live, compare versions and go back to one, add or edit a customer's extra text | Workflows, a box, **Prompt** tab; Quality, Prompts |
 | See the exact text a run sent and the version it used | Runs, a run, a box, **Prompt** tab |
 | Compare two deployments' prompts as a line diff | Deployments, **What changed** |
 | Try another prompt text on one box of a finished run | Runs, a run, a box, **Rerun from here** |
 | Request, compare, approve or reject proposals | Quality, Prompt proposals |
 | Approve or reject memories, see where each applies and how often it was used | Memory |
-| Not on any screen | Customer layers, moving the `staging` label, hand labels for judges |
+| Mark a finished run Pass or Fail (hand labels for judges and the learning loop) | Runs, a run |
+| Not on any screen | Removing a customer's extra text, moving the `staging` label |
 
 ## 8. Models and multi-model
 
@@ -501,10 +504,10 @@ Code: `packages/ai-providers`. Used by Ask AI (interview turns, "fix this") and 
 | **Anthropic API key** (`anthropic.ts`) | `POST https://api.anthropic.com/v1/messages`, header `x-api-key`, `anthropic-version: 2023-06-01`, model `claude-sonnet-5-5` unless changed in AI settings, `max_tokens` 8192, 3 minute timeout. Every turn sends the full context (no sessions) | One request that must answer a JSON list of files; Code Hands AI writes them, refusing paths outside the copy | The API key: `ANTHROPIC_API_KEY` in the environment, or the key saved in AI settings (`settings.json`). The environment wins | The model cannot run or read anything itself; it only returns text |
 | **Claude Code CLI** (`claude-cli.ts`) | First turn: `claude -p --output-format stream-json --verbose --include-partial-messages --session-id <id> [--model M] --tools "" --permission-mode dontAsk`, in an empty scratch folder per interview so no project file or `CLAUDE.md` leaks in. Later turns use `--resume <id>` and send only what changed; a lost session restarts with the full context. A one-off chat uses `--no-session-persistence` | `claude -p --output-format json --no-session-persistence [--model M] --tools Read,Write,Edit,Glob,Grep --permission-mode acceptEdits` with the copy as working folder, prompt on stdin, 15 minute limit | **Your Claude subscription by default**: `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` are removed from the child's environment unless you tick "Let Claude Code use ANTHROPIC_API_KEY" in AI settings. The screen reports who is billed from `claude auth status`, and warns when the key comes from Claude's own settings file | Chat has no tools. Build has file tools only, no shell, no web |
 | **DeepSeek, OpenAI, OpenAI-compatible** | Chat Completions through chatApis() | Returns proposed files as JSON for Code Hands AI to write | The provider's environment key takes priority over the owner's saved key in the encrypted AI vault. Workflow steps assigned to the provider share this credential. | The provider receives prompts and returns text |
-| **Codex CLI** (`codex-cli.ts`) | First turn `codex exec -s read-only -C <scratch folder> --skip-git-repo-check --json -o <file> [-m M] -`; later turns `codex exec resume ... <thread id> -`, so only what changed is sent. A one-off chat is `codex exec --skip-git-repo-check --ephemeral -s read-only -C <dir> -o <file> [-m M] -`. Prompt on stdin | The same with `-s workspace-write` | Whatever `codex login status` says: your ChatGPT plan or an OpenAI API key | Codex's own sandbox: edits only the copy |
+| **Codex CLI** (`codex-cli.ts`) | First turn `codex exec -s read-only -C <scratch folder> --skip-git-repo-check --json -o <file> [-m M] -`; later turns `codex exec resume ... <thread id> -`, so only what changed is sent. A one-off chat is `codex exec --skip-git-repo-check --ephemeral --json -s read-only -C <dir> -o <file> [-m M] -`. Prompt on stdin | The same with `-s workspace-write` | Whatever `codex login status` says: your ChatGPT plan or an OpenAI API key | Codex's own sandbox: edits only the copy |
 | Scripted (`scripted.ts`) | Replays a JSON file of replies | | Nothing | Tests and the walk-through only (`JIFFY_AI_SCRIPT`) |
 
-The flags were read from `claude --help` (2.1.314) and `codex exec --help` (0.164.0) at the time. The real CLIs were only checked for readiness; no automated check ever made a real call (section 16). The platform does not record the tokens or cost of these calls.
+The flags were read from `claude --help` (2.1.314) and `codex exec --help` (0.164.0) at the time. The real CLIs were only checked for readiness; no automated check ever made a real call (section 16). Build it records the tokens and cost a provider reports, on the build record and the build screen; interview turns are not recorded.
 
 ### 8b. Models used inside running workflows
 
@@ -528,9 +531,9 @@ A box calls `ctx.model.generate({ model, system, prompt, schema, temperature, se
 
 Each box's `model:` setting accepts `ModelSpec` (`string | ModelPolicy`, `packages/core/src/models.ts`): either a single model name or a policy (`fallback`, `route`, `cascade`, or `consensus`). `agents/long-run` also accepts per-role `models` (`plan`, `step`, `subagent`, `compact`, `replan`). Models in the catalog can declare `capabilities` (`json`, `vision`, `tools`, `long_context`) and `ModelGateway` enforces them along with a server-wide per-model circuit breaker (opens for 30s after 3 transient/429 failures). There are still no first-class "variants". The pieces that exist, from cheapest to most thorough:
 
-1. **Choose per box.** Put a different `model:` on each box in `workflow.yaml`, for example a cheap model on `routes/classify` and a stronger one on `agents/read-order`. The console canvas editor does not edit box settings, so edit the file in the client folder (or have the interview pick from the workspace's models when it generates).
+1. **Choose per box.** Put a different `model:` on each box in `workflow.yaml`, for example a cheap model on `routes/classify` and a stronger one on `agents/read-order`. On screen: the client folder, **Box model policy**, picks the model or policy of a box and writes it to that file (the interview can also pick from the workspace's models when it generates).
 2. **Rerun from a box** (Runs, a run, a box, **Rerun from here**). Choose another model, another prompt text, or both. The dialog estimates the cost first (`POST /api/runs/:id/rerun-box/estimate`: this box and the ones after it at the tokens they used, on the model each would use) and warns when the model is real. It makes a retuned **bundle** (not labelled) with that box's model changed and a new run in `replay` mode linked to the original (`parent_run_id`); earlier boxes answer from the recording, nothing outside is called or written, the original is untouched. A different model means a different recorded call name, so that box (and any later box whose input changed) really calls its model. The run page shows the two results side by side.
-3. **Score bundles on a test set.** Mark good runs as test cases (Runs, **Save as a test case**), make bundles that differ in a box's model (`POST /v1/workflows/:name/bundles` with `baseBundleId` and `nodeConfig`; API only), then **Run now** on the Tests screen scores each bundle by replaying every case. The Tests screen shows pass rate per deployment and what each change fixed or broke. Scoring really calls the changed model, so it costs real money.
+3. **Score bundles on a test set.** Mark good runs as test cases (Runs, **Save as a test case**, or add and import cases on the Tests screen), make bundles that differ in a box's model (`POST /v1/workflows/:name/bundles` with `baseBundleId` and `nodeConfig`; API only), then **Run now** on the Tests screen scores each bundle by replaying every case. The Tests screen shows pass rate per deployment and what each change fixed or broke. Scoring really calls the changed model, so it costs real money.
 4. **What-if cost.** `POST /v1/workflows/:name/cost-estimate` with `model` answers "what would a run cost if every model box used this model" from the recorded test-case runs and the Models price list.
 5. **Compare live.** Give a `canary` label a bundle with another model and a share of live runs (`splitPercent`); compare `GET /v1/monitoring/:workflow?bundleId=` per bundle (success, retries, time, cost per box, from `rollups_hourly`).
 6. **Judges.** A judge is a model-graded pass or fail on one box, calibrated against people's marks (section 14); it can grade runs of different bundles.
@@ -539,12 +542,13 @@ Each box's `model:` setting accepts `ModelSpec` (`string | ModelPolicy`, `packag
 
 ### The event log
 
-Table `events` (append-only; columns `run_id`, `seq`, `type`, `node_id`, `ts`, `data` JSON, optional `event_key`; unique on `(run_id, seq)` and `(run_id, event_key)`), written by `Recorder` (`packages/runtime/src/recorder.ts`). The recorder refuses a type not listed in `EVENT_INFO` (`packages/core/src/events.ts`). The 24 types:
+Table `events` (append-only; columns `run_id`, `seq`, `type`, `node_id`, `ts`, `data` JSON, optional `event_key`; unique on `(run_id, seq)` and `(run_id, event_key)`), written by `Recorder` (`packages/runtime/src/recorder.ts`). The recorder refuses a type not listed in `EVENT_INFO` (`packages/core/src/events.ts`). The 27 types:
 
 | Type | When |
 | --- | --- |
-| `run.requested`, `run.started`, `run.waiting`, `run.resumed`, `run.finished`, `run.failed`, `run.cancelled` | Run life |
-| `node.started`, `node.finished`, `node.failed`, `node.retried` | Each box visit |
+| `run.requested`, `run.started`, `run.waiting`, `run.resumed`, `run.finished`, `run.failed`, `run.cancelled`, `run.retry_scheduled` | Run life |
+| `node.started`, `node.finished`, `node.failed`, `node.retried`, `node.retry_scheduled` | Each box visit |
+| `replay.unanswered` | A replay of a case with no recording needed an outside answer or a person, and there was none |
 | `call.model`, `call.tool`, `call.connection`, `call.http` | Every outside call, with input, output, time, cost and tokens |
 | `runner.event` | Progress from a long tool such as a coding agent on the local runner (capped at 400 per job, then counted) |
 | `review.asked`, `review.answered`, `review.changed` | People |
@@ -695,9 +699,9 @@ Scaling it, **assumed** sizes (not measured): a real attachment of 2,000 input t
 
 | | Building | Running |
 | --- | --- | --- |
-| What spends | Ask AI turns (1 model call each, 2 if the reply is unusable; with a Claude Code or Codex session later turns send only what changed; with the API key every turn sends the full catalog, spec, question log and recent messages) and Build it (one provider run for all boxes; a CLI may make many model calls inside that one run) | Model boxes in live runs, retries (each retry is another model call), test runs, replays that change a prompt or model, judge grading, prompt proposals, long-run agents |
+| What spends | Ask AI turns (1 model call each, 2 if the reply is unusable; with a Claude Code or Codex session later turns send only what changed; with the API key every turn sends the full catalog, spec, question log and recent messages) and Build it (one call per box for test cases, one provider run for all boxes, up to 3 repair runs; a CLI may make many model calls inside one run) | Model boxes in live runs, retries (each retry is another model call), test runs, replays that change a prompt or model, judge grading, prompt proposals, long-run agents |
 | Who is billed | The login or API key selected under Ask with (section 8a) | The credential for the workflow model's provider (section 8b) |
-| Recorded by Code Hands AI | **No** (time only) | **Yes**, per call, box, run, workflow, customer, model and day |
+| Recorded by Code Hands AI | Build it: tokens and cost as the provider reports them, per attempt and build. Ask AI turns: **no** | **Yes**, per call, box, run, workflow, customer, model and day |
 | Spend cap | A 15 minute timeout on Build it and 3 to 5 minutes per chat turn; no token or dollar cap (the builder does not pass Claude's `--max-budget-usd`) | Run and daily budgets, per-box `tries` and `timeout` |
 
 **API key versus subscription.** Claude Code runs on your Claude subscription by default and the AI settings screen shows which login is billed; Codex uses your ChatGPT plan or an OpenAI key per `codex login status`; the Anthropic option always bills an API key. The Test button on each provider "costs a few cents". Workflow runs never use a subscription: they use API keys.
@@ -801,9 +805,10 @@ The rule behind all of it: a model may suggest, score and warn, but a person app
 
 | Piece | What it does | How |
 | --- | --- | --- |
-| **Test sets** | A case is a finished run a person marked correct: its input, its recording and the expected output. A bundle is scored by replaying every case on it and comparing | Runs, a finished live run, **Save as a test case** (`POST /v1/runs/:id/mark-correct`). `scoreOutput` returns the share of expected leaf values the replay reproduced; a case passes at score 1; the bundle's score is the mean, stored in `bundles.test_score`. A client folder's `tests/cases.yaml` samples feed **Run a test**; they are **not** scored test cases |
+| **Test sets** | A case is an input and an expected output. It comes from a finished live run a person marked correct (which also has the run's recording), or is written by hand or imported on the Tests screen. A bundle is scored by running every case on it and comparing. A case with no recording calls the models; writes by Action boxes get a stand-in, and if it needs any other outside answer or a person it scores 0 as "cannot be checked" | Runs, a finished live run, **Save as a test case** (`POST /v1/runs/:id/mark-correct`); Tests, add, edit, delete, import and export (JSON, CSV). `scoreOutput` returns the share of expected leaf values reproduced; a case passes at score 1; the bundle's score is the mean, stored in `bundles.test_score`. Per workflow, **Scoring rules** can relax a field: ignore, number tolerance, text ignoring case and spaces, contains, any order, or ask a judge. A client folder's `tests/cases.yaml` samples feed **Run a test**; they are **not** scored test cases |
 | **Replay** | Same input, outside calls answered from the record, one prompt or model changed. Nothing outside is called except the model for boxes whose input changed. Works after old checkpoints are pruned, because it needs only the old run's events | `RunEngine.replay`; section 15 |
-| **Judges and calibration** | A judge is a model-graded pass or fail on one box with its own versioned prompt (`{{input}}`, `{{output}}`). Calibration grades every labelled live run and stores agreement, Cohen's kappa, a confusion table and the runs where it disagrees; below `minAgreement` (default 0.8, with at least `minSamples`, default 5) it warns | Quality, Judges. People's labels come from review answers (approved with no change is a pass; reject or any change is a fail) and from hand labels (`PUT /v1/runs/:id/human-label`, API only). Calibration runs when a person starts it |
+| **Judges and calibration** | A judge is a model-graded pass or fail on one box with its own versioned prompt (`{{input}}`, `{{output}}`). Calibration grades every labelled live run and stores agreement, Cohen's kappa, a confusion table and the runs where it disagrees; below `minAgreement` (default 0.8, with at least `minSamples`, default 5) it warns | Quality, Judges. People's labels come from review answers (approved with no change is a pass; reject or any change is a fail) and from hand labels (Pass or Fail on a finished run, `PUT /v1/runs/:id/human-label`). Calibration runs when a person starts it |
+| **Learning loop** | Review corrections and runs marked wrong become one proposed memory for the box that made the mistake; a person approves or rejects it, and no prompt gets it before that | Feedback, **Learn from these**, then Memory (`packages/quality/src/learning.ts`, `GET` and `POST /v1/memory-suggestions`). A review rejected with only a reason is not used |
 | **Prompt proposals** | A model suggests a better prompt; replay scores before and after; a person approves | Section 7 |
 | **Failure clusters** | Groups failed and corrected runs by cause | Section 9 |
 | **Hardness** (how often a case fails across versions) | **Not built.** Test results per bundle are stored, so it could be computed | |
@@ -858,14 +863,19 @@ sequenceDiagram
   participant Fold as Client folder
   Owner->>Srv: Build it
   Srv->>Box: Copy the folder, add BUILD_TASK.md and reference files
-  Srv->>AI: One run for all boxes that need code
-  AI->>Box: Write component.ts files
-  AI-->>Srv: Summary
-  Srv->>Chk: List changed files, flag strays
-  Srv->>Chk: tsc type check in the copy
-  Srv->>Chk: Load each component and run its cases
-  Chk-->>Owner: Diff and checks
-  alt Accept
+  Srv->>AI: Ask for extra test cases, once per box
+  AI-->>Srv: Normal, edge and bad input cases
+  Srv->>Box: Add them to tests/cases.yaml
+  loop Until no check fails, at most 1 run and 3 repairs
+    Srv->>AI: One run for all boxes that need code, or the failing check lines
+    AI->>Box: Write component.ts files
+    AI-->>Srv: Summary, tokens and cost if reported
+    Srv->>Chk: List changed files, flag strays
+    Srv->>Chk: tsc type check and code rules
+    Srv->>Chk: Load each component and run its cases
+  end
+  Chk-->>Owner: Attempts, checks, untested list, cost and diff
+  alt Accept (a failed check needs a reason)
     Owner->>Srv: Accept
     Srv->>Fold: Copy the allowed files
     Srv->>Srv: Load the components into the registry
@@ -999,11 +1009,12 @@ Status words: **Built and tested with fakes** (works in tests and the walk-throu
 | Run queue | Built and tested with fakes | `PgQueue` on embedded Postgres. pg-boss: not built. Claiming on real Postgres: not verified |
 | Real Postgres | Partly tried | CI job `real-postgres` applied the migrations, created an owner, wrote a logical backup and a `pg_dump` on Postgres 16 (run `47070503898`). The full suite and the RLS tests have never run against it |
 | Row-level security | Built and tested with fakes | Embedded Postgres; not run under a non-superuser app role on a real server |
-| Prompt store, labels, customer layers, memories | Built and tested with fakes | Layers and human labels have no screen. Learning loop (feedback to proposed memories): not built |
+| Prompt store, labels, customer layers, memories | Built and tested with fakes | Screens: version history with a comparison and going back, customer text (add and edit; it cannot be removed on screen), Pass or Fail on a finished run. Deploy as draft never replaces a screen edit with an unchanged file, and asks when both changed (section 7) |
+| Learning loop (corrections and fail marks to a proposed memory) | Built and tested with fakes | Feedback, **Learn from these**, then approve or reject on Memory. No rule has been written by a real model. The stand-in models cannot write one, so the request fails with a plain message and stores nothing |
 | Bundles, labels, score gate, promote, rollback, canary | Built and tested with fakes | Shadow mode: not built. Pinning library versions per workflow: not built |
-| Test sets, judges, proposals, clusters, alerts, schedules, cost dashboards | Built and tested with fakes | Hardness: not built; no paging service |
+| Test sets, judges, proposals, clusters, alerts, schedules, cost dashboards | Built and tested with fakes | Cases from live runs, by hand or imported (JSON, CSV), with per-field scoring rules. A case with no recording that needs an outside answer or a person scores 0 as "cannot be checked". Proposals and cost estimates use only recorded cases. Hardness: not built; no paging service |
 | Ask AI interview, generators, compile check | Built and tested with fakes | Scripted provider and golden files; the interview has never run on a real provider in any test |
-| Build it | Built and tested with fakes | Scripted provider and fake executables; the type check really runs. Real Claude Code, Codex and API never called by a test |
+| Build it | Built and tested with fakes | Extra AI-written test cases, code rules, repair attempts, an accept gate and recorded tokens and cost. Scripted provider and fake executables; the type check really runs. Real Claude Code, Codex and API never called by a test, so how good the code is with a real AI is not known. `pnpm build:eval` measures it and has only run with prepared answers |
 | Anthropic and OpenAI-compatible model providers | Built, never called | Unit-tested with a stub `fetch` only |
 | Claude Code and Codex CLIs | Readiness checked only | `--version` and auth status; flags read from `--help`. Whether the owner has pressed Test since: not verified |
 | Console web app | Tried for real in a browser | `pnpm console:walk` drives Chrome over every screen at two widths and two themes with stand-ins |
@@ -1011,7 +1022,7 @@ Status words: **Built and tested with fakes** (works in tests and the walk-throu
 | Desktop GitHub create and push | Stubbed | A stand-in `gh`; the tests pass on Windows and on the Linux CI runner |
 | Accounts, sessions, invitations, reset | Built and tested with fakes | SMTP TLS paths and real GitHub or Google sign-in never run |
 | Connectors (REST, SQL, Gmail, IMAP, SMTP, HubSpot, Odoo, Business Central, Slack, WhatsApp) | Built and tested with fakes | Docs-verified; none ever run against a real account |
-| Mailbox polling in a running server | Not wired | Code exists; only the demo polls (a fake mailbox) |
+| Mailbox polling in a running server | Built and tested with fakes | `pnpm start` polls Gmail for enabled email sources. The desktop app and `pnpm api` do not poll; IMAP is not polled; never run against a real mailbox |
 | RabbitMQ ingress | Stubbed | Fake broker |
 | Review answers from Slack, email links, WhatsApp | Built, not wired | Routes and dispatcher exist; no process starts them |
 | MCP server and MCP tool sources | Built and tested with fakes | Not tried with a real client; tool sources not configurable from the console |
@@ -1034,10 +1045,12 @@ Status words: **Built and tested with fakes** (works in tests and the walk-throu
 ### Known limits and open issues
 
 - In the console, DeepSeek, OpenAI and compatible keys saved in AI settings also pay for workflow steps assigned to that provider. The saved Anthropic key serves the builder. Configure ANTHROPIC_API_KEY on the worker for Anthropic workflow calls.
-- Setting a box's model is not on any screen; edit `workflow.yaml` or use the API (section 8).
-- A prompt edited on a screen can be superseded by Deploy as draft re-reading the file (section 7).
-- No long-input handling; no cost recording for building; no prompt caching.
-- Customer layers, hand labels and page links have no screen.
+- A box's model is set on the client folder screen (**Box model policy**); the Workflows screen only shows it (section 8).
+- A prompt edited on a screen is not written back into `prompts/*.md` (section 7).
+- No long-input handling; no prompt caching. Ask AI interview turns record no tokens or cost (Build it does).
+- Page links have no screen.
+- Build it: the code rules are not a security boundary. Real saved cases (`tests/recorded.yaml`) edited by the provider are not put back before that attempt's checks (the build still fails "Stayed inside the boxes" and the edit is never copied). Accept notices changed client files only among the files it is about to write.
+- A test case marked from a run with a hand-given expected output outside `nodes` exports but cannot be imported again (API and CLI only).
 - Known engine issues written down on purpose in `docs/review.md`: event `seq` collisions on real Postgres, the per-tenant queue limit race, an uncancellable timed-out box, a paused box counting a step again on resume, memory `uses` counted for retries, and the exit being called `port` in code and the database.
 
 ## 17. The design document versus the built system

@@ -147,9 +147,9 @@ The full map, including where to find a prompt, a run event, a secret or a cost,
 
 Be clear about what has and has not been proven.
 
-- **Built and tested against stand-ins.** The whole system works against a fake model, a fake ERP, fake mail, a fake coding agent and an embedded Postgres. There are 63 test files. CI runs three jobs: types, layers and tests; the Docker image build; a real Postgres 16 for migrations and the backup restore test.
+- **Built and tested against stand-ins.** The whole system works against a fake model, a fake ERP, fake mail, a fake coding agent and an embedded Postgres. There are 94 test files. CI runs three jobs: types, layers and tests; the Docker image build; a real Postgres 16 for migrations and the backup restore test.
 - **Never called for real by any test:** Claude Code, Codex, Anthropic and OpenAI models, Gmail, HubSpot, Odoo, Business Central, Slack, WhatsApp, SMTP, GitHub and Google sign-in.
-- **Known gaps, in short:** AI-written component code runs inside the server process, so read the diff before you accept it. The Docker stack has never been started from its image. Mailbox polling exists as code but no running process calls it. There is no OpenTelemetry, no per-client redaction of recorded data, and no outside security review.
+- **Known gaps, in short:** AI-written component code runs inside the server process, so read the diff before you accept it. The Docker stack has never been started from its image. Gmail polling runs only under `pnpm start`, not in the desktop app, and has never read a real mailbox. How good Build it is with a real AI has not been measured. There is no OpenTelemetry, no per-client redaction of recorded data, and no outside security review.
 
 The dated, complete table is section 16 of [architecture.md](architecture.md#16-real-stubbed-or-untried). Before real use: change the first password, sign in the providers and connect real systems.
 
