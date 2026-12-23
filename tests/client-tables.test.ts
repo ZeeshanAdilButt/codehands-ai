@@ -1,9 +1,10 @@
 import { describe, it, expect, afterAll, beforeAll } from 'vitest'
 import { parseClientTables } from '@ap/core'
+import { BUILD_SYSTEM } from '@ap/builder'
 import { createPgliteDatabase, dumpLogical, restoreLogical } from '@ap/adapters'
 import { createPlatform, migrateAll, type Platform } from '@ap/control-api'
 import { ClientTableService } from '@ap/services'
-import { defineComponent } from '@ap/components'
+import { defineComponent, tools } from '@ap/components'
 import { z } from 'zod'
 import { deploy, manual, miniPlatform, runOnce, T } from './helpers.ts'
 
@@ -84,6 +85,7 @@ describe('client data tables', () => {
 
     const plan = await tables.plan('a', FOLDER, declared)
     await tables.apply('a', FOLDER, declared, { hash: plan.hash, by: 'owner@test' })
+    expect(Object.keys((await tables.applied('a'))[0].definition.columns)).toEqual(Object.keys(declared[0].columns))
     const [change] = await tables.history('a', FOLDER)
     expect(change).toMatchObject({ table: 'orders', by: 'owner@test', statements: plan.statements })
     const after = await tables.plan('a', FOLDER, declared)
@@ -209,6 +211,12 @@ describe('client data tables', () => {
 })
 
 describe('a box and client data tables', () => {
+  it('tells the code writing AI about every table tool, and that there is no SQL', () => {
+    const names = tools.map((t) => t.name).filter((n) => n.startsWith('table-'))
+    expect(names).toHaveLength(3)
+    for (const n of [...names, 'tables.yaml']) expect(BUILD_SYSTEM).toContain(n)
+  })
+
   const save = defineComponent({
     kind: 'action',
     name: 'actions/save-order',

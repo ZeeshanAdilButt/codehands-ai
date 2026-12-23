@@ -7,6 +7,7 @@ import { usageText } from '../usage'
 import { testSummary } from '../tests-text'
 import { Button, Card, Chip, Dialog, Diff, EmptyState, ErrorBox, IconButton, Input, LinkButton, Loading, Notice, PageHeader, Select, Skeleton, Spinner, Field, Textarea, confirmDialog, toast, useDialog } from '../ui'
 import { BoxDrawer } from './Workflows'
+import { DataTables } from '../DataTables'
 import { RunTest } from '../RunTest'
 import { CommitDialog, type ProjectsInfo } from './Projects'
 import { AddBoxDialog, CanvasEditor, useEditor } from './CanvasEditor'
@@ -15,7 +16,7 @@ import { PromptConflicts, type PromptChoices, type PromptConflict } from '../Pro
 const tenantOf = () => getTenant()
 const chk = (s: string): 'success' | 'danger' | undefined => (s === 'pass' ? 'success' : s === 'fail' ? 'danger' : undefined)
 
-export function Client({ name }: { name: string }) {
+export function Client({ name, owner }: { name: string; owner: boolean }) {
   const c = useGet<any>(`/api/clients/${name}`, { every: 4000 })
   const [provider, setProvider] = useState<string | null>(null)
   const [sel, setSel] = useState<string | null>(null)
@@ -207,6 +208,8 @@ export function Client({ name }: { name: string }) {
           </div>
         )}
       </Card>
+
+      <DataTables key={name} name={name} owner={owner} />
 
       {d.workflow && d.check.ok && <RunTest workflow={d.workflow} title="Run a test" />}
 

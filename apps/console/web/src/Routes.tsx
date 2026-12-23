@@ -42,7 +42,7 @@ export function agencyRoute(path: string, role: RouteRole): { key: string; el: R
   if (a === 'ask') return { key: '/ask', el: b ? <AskInterview key={b} id={b} /> : <AskList /> }
   if (a === 'blueprints') return { key: '/blueprints', el: <Blueprints /> }
   if (a === 'workflow' && b) return { key: '/workflows', el: <Builder key={b} name={b} /> }
-  if (a === 'clients' && b) return { key: '/workflows', el: <Client key={b} name={b} /> }
+  if (a === 'clients' && b) return { key: '/workflows', el: <Client key={b} name={b} owner={role.owner} /> }
   if (a === 'runs') return { key: '/runs', el: b ? <RunDetail key={b} id={b} /> : <Runs /> }
   if (a === 'review') return { key: '/review', el: <Review /> }
   if (a === 'feedback') return { key: '/feedback', el: <Feedback /> }

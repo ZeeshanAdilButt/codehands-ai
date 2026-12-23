@@ -134,6 +134,7 @@ export const BUILD_SYSTEM = `You write component code for Code Hands AI, a platf
 - The test cases in tests/cases.yaml are written already and your code must pass them. Do not change or remove a test case that is already there.
 - Import only 'zod', '@ap/core', '@ap/components', '@ap/ports', files in the component's own folder and '../../../schemas/'. A build that imports anything else fails.
 - Do not use process, fetch, WebSocket, require, eval, Function or globalThis, and import no node: module. Settings come from config, outside systems from ctx.connections and ctx.tools.
+- When the client folder has tables.yaml, those are the client's own database tables. A box reaches them only through ctx.tools.call, never with SQL: table-insert {table, row} returns {inserted} (false when the key is already there); table-find {table, where?, limit?} returns {rows}; table-update {table, key, set} returns {updated}. Name the ones you use in the component's tools field, and prefer writing from an action box. Dates are YYYY-MM-DD and timestamps carry their zone. Do not change tables.yaml.
 - Do not install packages. Do not use the network. Do not write secrets. Write no em dashes.
 Finish with a short plain summary of what you wrote.`
 

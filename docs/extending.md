@@ -74,6 +74,8 @@ A tool is a function boxes call as `ctx.tools.call('name', input)`. It is record
 2. Add it to the array in `packages/components/src/tools/index.ts`. A client repo passes `createPlatform({ tools: [...] })`.
 3. A component lists it in its `tools: [...]`.
 
+The built-in `table-insert`, `table-find` and `table-update` tools are the only way a box reaches a client's [data tables](console.md#data-tables).
+
 **A tool that needs a new service** (reading memory was the first): add the interface to `ToolServices` in
 `packages/ports/src/index.ts`, implement it in `packages/services/src`, and add one line to `toolServices` in
 `apps/control-api/src/platform.ts`. Nothing in the harness changes, and the tool is replay-exact.

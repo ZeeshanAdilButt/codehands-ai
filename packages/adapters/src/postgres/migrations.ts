@@ -232,12 +232,12 @@ alter table memories add column if not exists evidence jsonb;
 /**
  * What has been applied of each workspace's own tables (see ClientTableService): one row per change, with the exact SQL
  * and the declaration as it was afterwards. The tables themselves are not in the core migrations. Only the database
- * owner writes here.
+ * owner writes here. `definition` is json, not jsonb, to keep the columns in the order they were declared.
  */
 const m10 = `
 create table if not exists client_table_changes (
   id serial primary key, tenant_id text not null, folder text not null, table_name text not null, physical_name text not null,
-  definition jsonb not null, statements jsonb not null, applied_by text, applied_at timestamptz not null default now()
+  definition json not null, statements jsonb not null, applied_by text, applied_at timestamptz not null default now()
 );
 create index if not exists client_table_changes_table on client_table_changes (tenant_id, table_name, id);
 alter table client_table_changes enable row level security;

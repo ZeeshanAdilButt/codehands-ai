@@ -143,7 +143,7 @@ export class ClientTableService {
       if (plan.hash !== o.hash) throw new ConflictError('The tables changed since this SQL was shown. Look at it again, then apply.')
       for (const s of steps) {
         for (const statement of s.statements) await tx.exec(statement)
-        await tx.query('insert into client_table_changes (tenant_id, folder, table_name, physical_name, definition, statements, applied_by) values ($1,$2,$3,$4,$5::jsonb,$6::jsonb,$7)', [
+        await tx.query('insert into client_table_changes (tenant_id, folder, table_name, physical_name, definition, statements, applied_by) values ($1,$2,$3,$4,$5::json,$6::jsonb,$7)', [
           tenantId, folder, s.table, s.physical, JSON.stringify(s.definition), JSON.stringify(s.statements), o.by ?? null,
         ])
       }
