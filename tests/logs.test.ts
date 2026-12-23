@@ -70,6 +70,20 @@ describe('log lines', () => {
     for (const s of ['abcdefg.hijk', '0123456789abcdef', 's3cretpass', 'abc123def', 'hunter2', 'abcdefghijklmnop', 'xoxb-1111', 'XXXXXXXX', 'Ann']) expect(out).not.toContain(s)
     expect(maskSecrets('the ERP said no: customer 4711 is blocked')).toBe('the ERP said no: customer 4711 is blocked')
   })
+
+  it('does not repeat what another system answered or a model said, which can quote what was sent', () => {
+    const messages = [
+      'erp create failed with 422: {"customer":"Ann Lee","total":4000}',
+      'ERP answered 400: {"customer":"Ann Lee"}',
+      'crm answered 409 for POST /contacts: {"email":"ann@x.test","name":"Ann Lee"}',
+      'Anthropic answered 400: {"error":"prompt mentions Ann Lee"}',
+      'whatsapp send failed: 400 "Ann Lee is not a valid recipient"',
+      'mcp tool mail.send failed: could not deliver to Ann Lee',
+      'label must be one of order, other, got "a letter from Ann Lee"',
+    ]
+    for (const m of messages) expect(maskSecrets(m)).not.toMatch(/Ann/)
+    expect(maskSecrets(messages[0])).toBe('erp create failed with 422: [answer not logged]')
+  })
 })
 
 describe('what the server logs', () => {

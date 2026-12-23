@@ -7,6 +7,8 @@ const MASKS: [RegExp, string][] = [
   // a JSON parse error quotes the text it was given, which can be a request body
   [/(Unexpected [^,]*,\s*)[\s\S]*( is not valid JSON)/g, '$1[input]$2'],
   [/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/gi, '$1 ***'],
+  // what another system answered, or a model said, can repeat what was sent to it: the run record keeps it, the log does not
+  [/\b((?:failed with|answered|anthropic) \d{3}\b[^:]*:|send failed: \d{3}|mcp tool \S+ failed:|label must be one of [^"]*, got) .*/gi, '$1 [answer not logged]'],
   // the platform's own session, invitation and reset tokens
   [/\bjf[sir]_[A-Za-z0-9_-]+/g, '***'],
   // provider keys and tokens: OpenAI and Anthropic, Slack, GitHub, Google, and signed JSON tokens

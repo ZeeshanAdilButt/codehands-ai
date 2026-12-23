@@ -41,7 +41,7 @@ function Form({ view, reload }: { view: View; reload: () => void }) {
 
   return (
     <>
-      <Section id="keep" title="Keep run data for" hint="Removed: the inputs, outputs, recorded calls, saved run state, review data and uploaded files of a run. Kept: that it ran, its status, cost and timings. A run whose data is removed cannot be replayed.">
+      <Section id="keep" title="Keep run data for" hint="Removed: the inputs, outputs, recorded calls, saved run state, review data and uploaded files of a run. Kept: that it ran, its status, cost, timings and error message. A run whose data is removed cannot be replayed.">
         <div className="col" style={{ gap: 'var(--s3)' }}>
           {!view.enabled && <div className="notice warn">Nothing is removed by itself yet: run data is kept until you turn this on.</div>}
           <label className="row"><input type="checkbox" checked={on} onChange={(e) => setOn(e.target.checked)} /> <span>Remove old data automatically</span></label>
