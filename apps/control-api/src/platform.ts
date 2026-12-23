@@ -274,7 +274,11 @@ export async function createPlatform(o: PlatformOptions = {}) {
   const outHttp = o.alertHttp ?? new FetchHttp()
   // telling reviewers that a run waits, by the same mail server and a Slack incoming webhook kept in the vault
   const reviewNotices = new ReviewNoticeService(root, { mailer, vault, http: outHttp, consoleUrl, now: o.clock ? () => o.clock!.now() : undefined })
-  const quality = createQuality({ root, model, replayer: engine, prompts, deployments, memory, starter: ingress, http: outHttp, mailer: alertMailer, clock: o.qualityClock, slackWebhook: (tenantId) => reviewNotices.slackUrl(tenantId) })
+  const quality = createQuality({ root, model, replayer: engine, prompts, deployments, memory, starter: ingress, http: outHttp, mailer: alertMailer, clock: o.qualityClock, slackWebhook: (tenantId) => reviewNotices.slackUrl(tenantId), vault })
+  // addresses an earlier version kept in plain text on alert rules go to the vault (nothing to do before `migrate` made the table)
+  for (const { id } of await root.query<{ id: string }>(`select distinct tenant_id as id from alert_rules where channels::text like '%"url"%'`).catch(() => [])) {
+    await quality.alerts.hideStoredWebhooks(id).catch((error) => log.error('a Slack address on an alert rule is still stored in plain text', { workspace: id, error }))
+  }
   const worker = new Worker(queue, engine, { retryInMs: o.worker?.retryInMs ?? 200, log })
   const defaultMailboxFactory = async (tenantId: string, src: { name: string; settings: Record<string, any> }): Promise<Mailbox | undefined> => {
     const secretRef = `mcp:${tenantId}:email`

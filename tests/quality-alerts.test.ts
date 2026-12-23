@@ -1,16 +1,21 @@
 import { describe, it, expect } from 'vitest'
-import { FakeHttp, FixedClock } from '@ap/adapters'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { FakeHttp, FileVault, FixedClock } from '@ap/adapters'
 import { MemoryMailer } from '@ap/quality'
 import { deploy, T } from './helpers.ts'
 import { review, runMsg, triagePlatform, TRIAGE_YAML } from './quality-helpers.ts'
 
 const NOW = new Date('2026-11-15T12:00:00Z')
+/** A rule with its own Slack address needs a vault that can store it. */
+const vault = () => new FileVault({ file: join(mkdtempSync(join(tmpdir(), 'alerts-')), 'v.json') })
 
 async function twoBundles(o: { goodRuns?: number; badFails?: number } = {}) {
   const clock = new FixedClock(new Date(NOW))
   const mailer = new MemoryMailer()
   const http = new FakeHttp().on('POST', '/services/T000/B000/xyz', () => ({ status: 200, headers: {}, body: 'ok' }))
-  const p = await triagePlatform({ qualityClock: clock, alertMailer: mailer, alertHttp: http })
+  const p = await triagePlatform({ qualityClock: clock, alertMailer: mailer, alertHttp: http, vault: vault() })
   const a = (await p.services.deployments.labels(T, 'triage')).live.bundleId
   for (let i = 0; i < (o.goodRuns ?? 6); i++) await runMsg(p, `refund ${i}`)
   const b = await deploy(p, TRIAGE_YAML)

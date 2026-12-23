@@ -448,7 +448,7 @@ What these routes do is explained in [quality.md](quality.md). Who may call them
 | Route | Role | Body or query | Result |
 | --- | --- | --- | --- |
 | `GET /v1/alert-rules` | any | | rules (Slack URLs masked) |
-| `POST /v1/alert-rules` | owner | `type, workflow?, params?, channels?, autoRollback?, cooldownMinutes?, enabled?` | `201 {id}`. Types: `success_drop, time_doubling, review_waiting, connection_failures, budget`. Channels: `{kind:"console"}`, `{kind:"email", to:[...]}`, `{kind:"slack", url?:"https://..."}` (without `url` it posts to the webhook saved for review notices). `autoRollback` (default false) needs a named workflow and a `success_drop` or `time_doubling` rule |
+| `POST /v1/alert-rules` | owner | `type, workflow?, params?, channels?, autoRollback?, cooldownMinutes?, enabled?` | `201 {id}`. Types: `success_drop, time_doubling, review_waiting, connection_failures, budget`. Channels: `{kind:"console"}`, `{kind:"email", to:[...]}`, `{kind:"slack", url?:"https://..."}` (without `url` it posts to the webhook saved for review notices; a `url` is kept in the vault and only its host is ever shown again, and a server that cannot store secrets refuses it). `autoRollback` (default false) needs a named workflow and a `success_drop` or `time_doubling` rule |
 | `PUT /v1/alert-rules/:id` | owner | any of `workflow, params, channels, autoRollback, cooldownMinutes, enabled` | `{ok}` |
 | `DELETE /v1/alert-rules/:id` | owner | | `{ok}` |
 | `POST /v1/alerts/evaluate` | admin | | the alerts fired by this call, with delivery results and `rolledBackTo` |
