@@ -20,8 +20,9 @@ afterAll(() => {
 describe('a database that never answers', () => {
   it('fails after the connect timeout and says so, for a query and for a transaction', async () => {
     const db = createPgDatabase(url, { connectTimeoutMs: 500 })
-    for (const attempt of [db.query('select 1'), db.transaction(async () => 1)]) {
-      const error = await attempt.then(() => undefined, (e: Error) => e)
+    // started one at a time: a promise nobody is waiting on yet must not fail
+    for (const attempt of [() => db.query('select 1'), () => db.transaction(async () => 1)]) {
+      const error = await attempt().then(() => undefined, (e: Error) => e)
       expect(error?.message).toMatch(/database did not answer within 0.5 s/)
       expect(error?.message).not.toContain('hunter2')
     }

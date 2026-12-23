@@ -3,7 +3,7 @@ import type { DatabaseRoot } from '@ap/ports'
 import { createLogger } from '../log.ts'
 import { createRoot, type SqlDriver } from './database.ts'
 
-/** Real Postgres through DATABASE_URL. Not exercised by the tests (no server on the test machine). */
+/** Real Postgres through DATABASE_URL. The tests run on it with tools/postgres-tests.sh. */
 export function createPgDatabase(connectionString: string, o: { connectTimeoutMs?: number } = {}): DatabaseRoot {
   // without a limit, a server that accepts the connection and then says nothing hangs the caller for ever
   const timeout = o.connectTimeoutMs ?? 10_000
