@@ -182,6 +182,14 @@ export class AlertService {
     return rows.map((r) => ({ id: r.id as string, workflow: r.workflow as string, type: r.type as AlertType, params: { ...DEFAULTS[r.type as AlertType], ...r.params }, channels: maskChannels(r.channels), autoRollback: r.auto_rollback as boolean, enabled: r.enabled as boolean, cooldownMinutes: r.cooldown_minutes as number }))
   }
 
+  /** Puts something the server itself noticed on the alert list. No rule is behind it, so it is only shown there. */
+  async raise(tenantId: string, a: { type: string; workflow?: string; key: string; message: string; detail?: unknown }): Promise<void> {
+    await this.root.forTenant(tenantId).query(
+      `insert into alerts (tenant_id, id, rule_id, type, workflow, alert_key, message, detail, fired_at) values ($1,$2,'',$3,$4,$5,$6,$7::jsonb,$8)`,
+      [tenantId, newId('al'), a.type, a.workflow ?? null, a.key, a.message, JSON.stringify(a.detail ?? {}), this.clock.now().toISOString()],
+    )
+  }
+
   async list(tenantId: string, f: { open?: boolean; limit?: number } = {}) {
     const rows = await this.root.forTenant(tenantId).query('select * from alerts where ($1::boolean is not true or not acknowledged) order by fired_at desc limit $2', [f.open ?? null, f.limit ?? 100])
     return rows.map((a) => ({ id: a.id as string, ruleId: a.rule_id as string, type: a.type as AlertType, workflow: a.workflow as string | null, message: a.message as string, detail: a.detail, delivery: a.delivery, rolledBackTo: a.rolled_back_to as string | null, acknowledged: a.acknowledged as boolean, firedAt: iso(a.fired_at)! }))

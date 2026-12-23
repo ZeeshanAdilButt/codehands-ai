@@ -11,8 +11,15 @@ export function safeFileName(name: string): string {
   return clean || 'attachment'
 }
 
-/** The messages that started (or were deduped to) a run; `failed` lists the ones that could not be taken in. */
-export type PolledMessages = { messageId: string; runId: string; deduped: boolean }[] & { failed: { messageId: string; error: string }[] }
+interface FailedMessage { messageId: string; error: string }
+/** Told once about messages that keep failing. */
+type OnStuck = (tenantId: string, sourceName: string, stuck: FailedMessage[]) => Promise<void>
+
+/**
+ * The messages that started (or were deduped to) a run; `failed` lists the ones that could not be taken in, `stuck` those
+ * of them that have now failed often enough to tell somebody.
+ */
+export type PolledMessages = { messageId: string; runId: string; deduped: boolean }[] & { failed: FailedMessage[]; stuck: FailedMessage[] }
 
 /** What started a run. A new trigger picks its own name; nothing here has to change. */
 export type IngressKind = 'webhook' | 'api' | 'email' | 'rabbitmq' | (string & {})
@@ -88,9 +95,10 @@ export class IngressService {
   async pollMailbox(tenantId: string, sourceName: string, mailbox: Mailbox) {
     const s = await this.source(tenantId, sourceName)
     const docs = scopedDocuments(this.docs, tenantId)
-    const out: PolledMessages = Object.assign([] as { messageId: string; runId: string; deduped: boolean }[], { failed: [] as { messageId: string; error: string }[] })
+    const out: PolledMessages = Object.assign([] as { messageId: string; runId: string; deduped: boolean }[], { failed: [], stuck: [] })
     for (const m of await mailbox.fetchNew()) {
       try {
+        if (m.unreadable) throw new Error(m.unreadable)
         const attachments = []
         const used = new Set<string>()
         for (const [i, a] of (m.attachments ?? []).entries()) {
@@ -115,8 +123,9 @@ export class IngressService {
         out.failed.push({ messageId: m.messageId, error: String((e as Error).message ?? e) })
       }
     }
-    // the mailbox moves on only when nothing was left behind: what did not get in is read again
-    if (!out.failed.length) await mailbox.commit?.()
+    // the mailbox moves on and keeps what did not get in, to offer it again
+    const stuck = new Set((await mailbox.commit?.(out.failed.map((f) => f.messageId))) ?? [])
+    out.stuck = out.failed.filter((f) => stuck.has(f.messageId))
     return out
   }
 
@@ -166,6 +175,7 @@ export class IngressService {
   async pollEnabledEmails(
     buildMailbox: (tenantId: string, source: { name: string; settings: Record<string, any> }) => Promise<Mailbox | undefined>,
     onError?: (tenantId: string, sourceName: string, err: unknown) => void,
+    onStuck?: OnStuck,
   ): Promise<{ polled: number; started: number; failed: number }> {
     const tenants = await this.root.query<{ id: string }>(`select id from tenants where status <> 'suspended' order by id`)
     let polled = 0
@@ -189,6 +199,7 @@ export class IngressService {
           started += res.filter((r) => !r.deduped).length
           failed += res.failed.length
           for (const f of res.failed) onError?.(tenantId, src.name, new Error(`message ${f.messageId} was not taken in and will be read again: ${f.error}`))
+          if (res.stuck.length) await onStuck?.(tenantId, src.name, res.stuck)
         } catch (err) {
           failed++
           onError?.(tenantId, src.name, err)
@@ -203,6 +214,7 @@ export class IngressService {
     buildMailbox: (tenantId: string, source: { name: string; settings: Record<string, any> }) => Promise<Mailbox | undefined>,
     intervalMs = 60_000,
     onError?: (tenantId: string, sourceName: string, err: unknown) => void,
+    onStuck?: OnStuck,
   ): { stop(): void } {
     let busy = false
     let stopped = false
@@ -210,7 +222,7 @@ export class IngressService {
       if (busy || stopped) return
       busy = true
       try {
-        await this.pollEnabledEmails(buildMailbox, onError)
+        await this.pollEnabledEmails(buildMailbox, onError, onStuck)
       } catch (e) {
         onError?.('*', '*', e)
       } finally {

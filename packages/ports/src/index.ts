@@ -324,10 +324,16 @@ export interface PolicyEngine {
 export interface Mailbox {
   /** New messages since the last committed call. */
   fetchNew(): Promise<RawEmail[]>
-  /** Called once every message of the last `fetchNew` was taken in. Without it, the same messages come again. */
-  commit?(): Promise<void>
+  /**
+   * Called after the last `fetchNew` was worked through, with the ids of the messages that could not be taken in. The
+   * mailbox moves on and offers those again later; without this call, all of them come again. Returns the ones that
+   * have now failed often enough to tell somebody, each once.
+   */
+  commit?(failed: string[]): Promise<string[]>
 }
 export interface RawEmail {
+  /** Set when the message itself could not be read; it counts as failed. */
+  unreadable?: string
   messageId: string
   from: string
   to?: string

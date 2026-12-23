@@ -289,19 +289,30 @@ export interface GmailMailboxOptions {
   cursorKey?: string
 }
 
+/** A message still to be taken in, and how often that failed. */
+interface Waiting { id: string; tries: number }
+/** So many failed tries (about ten minutes of polling) are not a passing problem any more: somebody is told. */
+const TELL_AFTER = 10
+
 /**
  * Gmail as a `Mailbox` for ingress. First poll lists by query and stores the mailbox history id; later polls ask
- * `history.list` for added messages. The cursor moves only on `commit`, after every message was taken in, so a crash
- * or a failed intake repeats messages (ingress dedupes by Message-ID) and never skips one.
+ * `history.list` for added messages. Everything is saved in one value, and only on `commit`, so a crash repeats
+ * messages (ingress dedupes by Message-ID) and never skips one. The history id always moves on; messages over the limit
+ * of one poll, and those that could not be taken in, are kept beside it until they are.
  */
 export class GmailMailbox implements Mailbox {
   constructor(private client: GmailClient, private o: GmailMailboxOptions) {}
 
-  private next: string | undefined
+  private last?: { historyId: string; offered: { messageId: string; w: Waiting }[]; rest: Waiting[] }
 
-  async commit(): Promise<void> {
-    if (this.next) await this.o.cursor.set(this.key, this.next)
-    this.next = undefined
+  async commit(failed: string[] = []): Promise<string[]> {
+    if (!this.last) return []
+    const { historyId, offered, rest } = this.last
+    const again = offered.filter((o) => failed.includes(o.messageId)).map((o) => ({ messageId: o.messageId, w: { id: o.w.id, tries: o.w.tries + 1 } }))
+    const waiting = [...rest, ...again.map((o) => o.w)]
+    await this.o.cursor.set(this.key, waiting.length ? JSON.stringify({ historyId, waiting }) : historyId)
+    this.last = undefined
+    return again.filter((o) => o.w.tries === TELL_AFTER).map((o) => o.messageId)
   }
 
   private get key() {
@@ -309,33 +320,34 @@ export class GmailMailbox implements Mailbox {
   }
 
   async fetchNew(): Promise<RawEmail[]> {
-    const start = await this.o.cursor.get(this.key)
+    const max = this.o.maxPerPoll ?? 50
+    const kept = await this.o.cursor.get(this.key)
+    const at: { historyId?: string; waiting: Waiting[] } = kept?.startsWith('{') ? JSON.parse(kept) : { historyId: kept, waiting: [] }
+    const h = at.historyId ? await this.client.history(at.historyId, { labelId: this.o.labelId }) : undefined
     let ids: string[]
     let next: string
-    if (start) {
-      const h = await this.client.history(start, { labelId: this.o.labelId })
-      if (h.expired) return this.fullSync()
+    if (h && !h.expired) {
       ids = h.ids
-      next = h.historyId ?? start
-    } else return this.fullSync()
-    return this.load(ids.slice(0, this.o.maxPerPoll ?? 50), ids.length > (this.o.maxPerPoll ?? 50) ? undefined : next)
-  }
-
-  private async fullSync(): Promise<RawEmail[]> {
-    const before = (await this.client.profile()).historyId
-    const l = await this.client.list({ q: this.o.query ?? 'in:inbox', maxResults: this.o.maxPerPoll ?? 50 })
-    return this.load(l.ids, before)
-  }
-
-  private async load(ids: string[], nextCursor: string | undefined): Promise<RawEmail[]> {
+      next = h.historyId ?? at.historyId!
+    } else {
+      next = (await this.client.profile()).historyId
+      ids = (await this.client.list({ q: this.o.query ?? 'in:inbox', maxResults: max })).ids
+    }
+    // what never failed goes first, so messages that keep failing cannot hold up new mail
+    const known = new Set(at.waiting.map((w) => w.id))
+    const todo = [...at.waiting, ...ids.filter((id) => !known.has(id)).map((id) => ({ id, tries: 0 }))].sort((a, b) => a.tries - b.tries)
+    const now = todo.slice(0, max)
     const out: RawEmail[] = []
-    for (const id of ids) {
-      const m = await this.client.getRaw(id)
+    const offered: { messageId: string; w: Waiting }[] = []
+    for (const w of now) {
+      const m = await this.client.getRaw(w.id)
       if (!m) continue
       if (m.labelIds.includes('SENT') || m.labelIds.includes('DRAFT')) continue
-      out.push({ ...(await parseMime(m.raw, `gmail-${id}`)), gmailId: id, gmailThreadId: m.threadId } as RawEmail)
+      const mail = await parseMime(m.raw, `gmail-${w.id}`).catch((e): RawEmail => ({ messageId: `gmail-${w.id}`, from: '', subject: '', body: '', unreadable: `the message cannot be read: ${(e as Error).message}` }))
+      offered.push({ messageId: mail.messageId, w })
+      out.push({ ...mail, gmailId: w.id, gmailThreadId: m.threadId } as RawEmail)
     }
-    this.next = nextCursor
+    this.last = { historyId: next, offered, rest: todo.slice(max) }
     return out
   }
 }

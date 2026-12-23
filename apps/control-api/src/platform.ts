@@ -300,8 +300,13 @@ export async function createPlatform(o: PlatformOptions = {}) {
   }
   const mailboxFactory = o.mailboxFactory ?? defaultMailboxFactory
   const mailboxFailed = (workspace: string, source: string, error: unknown) => log.error('mailbox poll failed', { workspace: workspace === '*' ? undefined : workspace, source: source === '*' ? undefined : source, error })
-  const pollMailboxes = () => ingress.pollEnabledEmails(mailboxFactory, mailboxFailed)
-  const startMailboxPolling = (intervalMs = 60_000) => ingress.loop(mailboxFactory, intervalMs, mailboxFailed)
+  const mailStuck = (workspace: string, source: string, stuck: { messageId: string; error: string }[]) => quality.alerts.raise(workspace, {
+    type: 'mail_intake', key: `${source}:${stuck[0].messageId}`,
+    message: `${stuck.length === 1 ? 'An email' : `${stuck.length} emails`} for "${source}" could not be taken in, so no run was started for ${stuck.length === 1 ? 'it' : 'them'}: ${stuck.slice(0, 3).map((m) => m.messageId).join(', ')} (${stuck[0].error}). Other mail goes on, and ${stuck.length === 1 ? 'this one is' : 'these are'} tried again at every poll.`,
+    detail: { source, messages: stuck },
+  })
+  const pollMailboxes = () => ingress.pollEnabledEmails(mailboxFactory, mailboxFailed, mailStuck)
+  const startMailboxPolling = (intervalMs = 60_000) => ingress.loop(mailboxFactory, intervalMs, mailboxFailed, mailStuck)
 
   return {
     root, registry, engine, engineDeps, queue, worker, documents, vault, fake, chatProviders, accounts, oauth, mailer, consoleUrl, publicUrl, quality, documentStore, tools: toolMap,
