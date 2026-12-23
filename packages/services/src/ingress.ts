@@ -98,6 +98,8 @@ export class IngressService {
         out.failed.push({ messageId: m.messageId, error: String((e as Error).message ?? e) })
       }
     }
+    // the mailbox moves on only when nothing was left behind: what did not get in is read again
+    if (!out.failed.length) await mailbox.commit?.()
     return out
   }
 
@@ -164,6 +166,7 @@ export class IngressService {
           const res = await this.pollMailbox(tenantId, src.name, mb)
           started += res.filter((r) => !r.deduped).length
           failed += res.failed.length
+          for (const f of res.failed) onError?.(tenantId, src.name, new Error(`message ${f.messageId} was not taken in and will be read again: ${f.error}`))
         } catch (err) {
           failed++
           onError?.(tenantId, src.name, err)

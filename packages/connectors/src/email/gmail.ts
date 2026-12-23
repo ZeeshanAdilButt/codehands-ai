@@ -290,11 +290,18 @@ export interface GmailMailboxOptions {
 
 /**
  * Gmail as a `Mailbox` for ingress. First poll lists by query and stores the mailbox history id; later polls ask
- * `history.list` for added messages. The cursor moves only after every message was fetched, so a crash repeats
- * messages (ingress dedupes by Message-ID) and never skips one.
+ * `history.list` for added messages. The cursor moves only on `commit`, after every message was taken in, so a crash
+ * or a failed intake repeats messages (ingress dedupes by Message-ID) and never skips one.
  */
 export class GmailMailbox implements Mailbox {
   constructor(private client: GmailClient, private o: GmailMailboxOptions) {}
+
+  private next: string | undefined
+
+  async commit(): Promise<void> {
+    if (this.next) await this.o.cursor.set(this.key, this.next)
+    this.next = undefined
+  }
 
   private get key() {
     return this.o.cursorKey ?? 'gmail:history'
@@ -327,7 +334,7 @@ export class GmailMailbox implements Mailbox {
       if (m.labelIds.includes('SENT') || m.labelIds.includes('DRAFT')) continue
       out.push({ ...(await parseMime(m.raw, `gmail-${id}`)), gmailId: id, gmailThreadId: m.threadId } as RawEmail)
     }
-    if (nextCursor) await this.o.cursor.set(this.key, nextCursor)
+    this.next = nextCursor
     return out
   }
 }

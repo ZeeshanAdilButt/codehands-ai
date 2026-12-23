@@ -322,8 +322,10 @@ export interface PolicyEngine {
 }
 
 export interface Mailbox {
-  /** New messages since the last call. */
+  /** New messages since the last committed call. */
   fetchNew(): Promise<RawEmail[]>
+  /** Called once every message of the last `fetchNew` was taken in. Without it, the same messages come again. */
+  commit?(): Promise<void>
 }
 export interface RawEmail {
   messageId: string

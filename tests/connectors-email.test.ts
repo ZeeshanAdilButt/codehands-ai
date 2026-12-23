@@ -65,9 +65,12 @@ describe('Gmail', () => {
     const mb = new GmailMailbox(new GmailClient(http), { cursor, query: 'in:inbox is:unread' })
     const first = await mb.fetchNew()
     expect(first.map((m) => m.messageId)).toEqual(['<one@acme.example>', '<two@acme.example>', '<three@acme.example>'])
+    expect(await cursor.get('gmail:history')).toBeUndefined() // not before the messages are taken in
+    await mb.commit()
     expect(await cursor.get('gmail:history')).toBe('100')
     const second = await mb.fetchNew()
     expect(second.map((m) => m.messageId)).toEqual(['<two@acme.example>', '<three@acme.example>']) // m2 listed twice in history, fetched once
+    await mb.commit()
     expect(await cursor.get('gmail:history')).toBe('120')
     // the refresh token was exchanged once and reused
     expect(f.seen.filter((s) => s.url.includes('oauth2.googleapis.com'))).toHaveLength(1)
@@ -80,7 +83,9 @@ describe('Gmail', () => {
     const http = await gmailDriver({ fetch: f.fetch, sleep: noSleep })({ settings: {}, secret })
     const cursor = new MemoryCursorStore()
     await cursor.set('gmail:history', '5')
-    const got = await new GmailMailbox(new GmailClient(http), { cursor }).fetchNew()
+    const mb = new GmailMailbox(new GmailClient(http), { cursor })
+    const got = await mb.fetchNew()
+    await mb.commit()
     expect(got).toHaveLength(1)
     expect(await cursor.get('gmail:history')).toBe('100')
   })
