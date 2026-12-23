@@ -72,10 +72,14 @@ describe('docker-compose.yml', () => {
     const ops = read('apps/cli/src/ops.ts')
     for (const s of ['api', 'worker', 'migrate']) {
       const cmd = services[s].command as string[]
-      expect(cmd.slice(0, 2)).toEqual(['pnpm', 'ops'])
-      expect(ops).toContain(`cmd === '${cmd[2]}'`)
+      expect(cmd.slice(0, -1)).toEqual(s === 'migrate' ? ['pnpm', 'ops'] : ['node', '--import', 'tsx', 'apps/cli/src/ops.ts'])
+      expect(ops).toContain(`cmd === '${cmd.at(-1)}'`)
     }
     expect(JSON.parse(read('package.json')).scripts.ops).toContain('apps/cli/src/ops.ts')
+  })
+
+  it('gives the worker time to finish the job in hand before it is killed', () => {
+    expect(services.worker.stop_grace_period).toBe('5m')
   })
 
   it('has a Caddyfile that sends /v1 to the API port the API listens on', () => {
@@ -83,6 +87,15 @@ describe('docker-compose.yml', () => {
     expect(c).toContain('handle /v1/*')
     expect(c).toContain('reverse_proxy api:8787')
     expect(services.api.environment.PORT).toBe('8787')
+  })
+})
+
+describe('the front door', () => {
+  it('forbids framing, asks for TLS only when it serves TLS, and limits bodies', () => {
+    const c = read('deploy/Caddyfile')
+    expect(c).toContain(`Content-Security-Policy "frame-ancestors 'none'"`)
+    expect(c).toMatch(/@tls protocol https\s+header @tls Strict-Transport-Security "max-age=\d+"/)
+    expect(c).toMatch(/request_body \{\s+max_size 25MB/)
   })
 })
 
@@ -120,10 +133,19 @@ describe('Dockerfile', () => {
     expect(d).toMatch(/pnpm install --frozen-lockfile/)
     expect(d).toMatch(/^USER node/m)
   })
+
+  // Docker creates a mount point that the image lacks as root, and the app user then cannot write into it
+  it('creates every folder a volume is mounted on, owned by the user the app runs as', () => {
+    const d = read('deploy/Dockerfile')
+    const made = /mkdir -p ([^&\n]+)&& chown -R node:node/.exec(d)![1].trim().split(/\s+/)
+    for (const s of ['api', 'worker']) {
+      for (const v of services[s].volumes) expect(made, `${s}: ${v}`).toContain(String(v).split(':')[1])
+    }
+  })
 })
 
 describe('backup scripts', () => {
-  const scripts = ['deploy/backup.sh', 'deploy/backup-loop.sh', 'deploy/restore-test.sh']
+  const scripts = ['deploy/backup.sh', 'deploy/backup-loop.sh', 'deploy/restore-test.sh', 'deploy/restore.sh']
   it('parse as shell', () => {
     const sh = spawnSync('sh', ['-c', 'exit 0'])
     if (sh.error) return // no shell on this machine; the CI job runs `sh -n`
@@ -139,6 +161,10 @@ describe('backup scripts', () => {
     expect(b).toContain('sha256sum')
     expect(b).toContain('-mtime')
     expect(b).toContain('set -eu')
+    // held invitation and reset links stay out of the dump
+    expect(b).toContain('--exclude-table-data=public.mail_outbox')
+    // and the restore test does not count the missing rows as a difference
+    expect(read('deploy/restore-test.sh')).toContain('--exclude-table-data=public.mail_outbox')
   })
   it('the restore test restores into a scratch database, compares the data, checks the schema, and cleans up', () => {
     const r = read('deploy/restore-test.sh')
@@ -148,6 +174,13 @@ describe('backup scripts', () => {
     expect(r).toContain('pg_policies')
     expect(r).toContain('trap cleanup EXIT')
     expect(r).not.toMatch(/drop database[^\n]*PGDATABASE/) // never the live one
+  })
+  it('the restore creates the role a dump cannot hold, before it restores, and checks the dump before removing anything', () => {
+    const r = read('deploy/restore.sh')
+    expect(r.indexOf('create role ap_app')).toBeGreaterThan(0)
+    expect(r.indexOf('create role ap_app')).toBeLessThan(r.indexOf('pg_restore --no-owner'))
+    expect(r.indexOf('pg_restore --list')).toBeLessThan(r.indexOf('dropdb'))
+    expect(read('docs/deploy.md')).toContain('/deploy/restore.sh')
   })
   it('the loop runs the backup script that the compose file mounts', () => {
     expect(read('deploy/backup-loop.sh')).toContain('/deploy/backup.sh')

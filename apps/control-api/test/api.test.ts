@@ -171,7 +171,7 @@ describe('control API', () => {
     const conns = (await GET('/v1/connections')).body
     expect(conns.map((c: any) => c.name).sort()).toEqual(['erp', 'erp-api'])
     expect(JSON.stringify(conns)).not.toMatch(/password|secret-value/)
-    expect((await call('PUT', '/v1/connections/crm', { kind: 'fetch', settings: { baseUrl: 'https://crm.example' }, readOnly: true, secretRef: 'CRM_KEY' }, auth)).status).toBe(200)
+    expect((await call('PUT', '/v1/connections/crm', { kind: 'fetch', settings: { baseUrl: 'https://crm.example' }, readOnly: true, secretRef: 'AP_CONNECTION_CRM' }, auth)).status).toBe(200)
     expect((await call('PUT', '/v1/models/fake-big', { provider: 'fake', inputPerMTok: 1, outputPerMTok: 2, fallback: 'fake-fast' }, auth)).status).toBe(200)
     expect((await GET('/v1/models')).body.map((m: any) => m.name)).toContain('fake-big')
     expect((await call('PUT', '/v1/budgets/tenant-day', { maxCostUsd: 3 }, auth)).status).toBe(200)

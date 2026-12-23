@@ -169,7 +169,7 @@ function rlsSql(): string {
   for (const t of TENANT_TABLES) {
     parts.push(`alter table ${t} enable row level security;`)
     parts.push(
-      `create policy tenant_isolation on ${t} using (tenant_id = current_setting('app.tenant_id', true)) with check (tenant_id = current_setting('app.tenant_id', true));`,
+      `drop policy if exists tenant_isolation on ${t}; create policy tenant_isolation on ${t} using (tenant_id = current_setting('app.tenant_id', true)) with check (tenant_id = current_setting('app.tenant_id', true));`,
     )
     parts.push(`grant select, insert, update, delete on ${t} to ap_app;`)
   }
@@ -205,7 +205,7 @@ create table if not exists mcp_sources (
 );
 create unique index if not exists mcp_sources_tenant_name on mcp_sources (tenant_id, name);
 alter table mcp_sources enable row level security;
-create policy tenant_isolation on mcp_sources using (tenant_id = current_setting('app.tenant_id', true)) with check (tenant_id = current_setting('app.tenant_id', true));
+drop policy if exists tenant_isolation on mcp_sources; create policy tenant_isolation on mcp_sources using (tenant_id = current_setting('app.tenant_id', true)) with check (tenant_id = current_setting('app.tenant_id', true));
 grant select, insert, update, delete on mcp_sources to ap_app;
 `
 
@@ -220,7 +220,7 @@ create table if not exists test_rules (
   updated_at timestamptz not null default now(), primary key (tenant_id, workflow)
 );
 alter table test_rules enable row level security;
-create policy tenant_isolation on test_rules using (tenant_id = current_setting('app.tenant_id', true)) with check (tenant_id = current_setting('app.tenant_id', true));
+drop policy if exists tenant_isolation on test_rules; create policy tenant_isolation on test_rules using (tenant_id = current_setting('app.tenant_id', true)) with check (tenant_id = current_setting('app.tenant_id', true));
 grant select, insert, update, delete on test_rules to ap_app;
 `
 
@@ -241,7 +241,7 @@ create table if not exists client_table_changes (
 );
 create index if not exists client_table_changes_table on client_table_changes (tenant_id, table_name, id);
 alter table client_table_changes enable row level security;
-create policy tenant_isolation on client_table_changes using (tenant_id = current_setting('app.tenant_id', true)) with check (tenant_id = current_setting('app.tenant_id', true));
+drop policy if exists tenant_isolation on client_table_changes; create policy tenant_isolation on client_table_changes using (tenant_id = current_setting('app.tenant_id', true)) with check (tenant_id = current_setting('app.tenant_id', true));
 grant select on client_table_changes to ap_app;
 `
 
@@ -262,8 +262,8 @@ create table if not exists review_notices (
 );
 alter table review_notice_settings enable row level security;
 alter table review_notices enable row level security;
-create policy tenant_isolation on review_notice_settings using (tenant_id = current_setting('app.tenant_id', true)) with check (tenant_id = current_setting('app.tenant_id', true));
-create policy tenant_isolation on review_notices using (tenant_id = current_setting('app.tenant_id', true)) with check (tenant_id = current_setting('app.tenant_id', true));
+drop policy if exists tenant_isolation on review_notice_settings; create policy tenant_isolation on review_notice_settings using (tenant_id = current_setting('app.tenant_id', true)) with check (tenant_id = current_setting('app.tenant_id', true));
+drop policy if exists tenant_isolation on review_notices; create policy tenant_isolation on review_notices using (tenant_id = current_setting('app.tenant_id', true)) with check (tenant_id = current_setting('app.tenant_id', true));
 grant select, insert, update, delete on review_notice_settings to ap_app;
 grant select, insert, update, delete on review_notices to ap_app;
 `
@@ -278,7 +278,7 @@ create table if not exists retention_settings (
   updated_by text, updated_at timestamptz not null default now(), last_run_at timestamptz
 );
 alter table retention_settings enable row level security;
-create policy tenant_isolation on retention_settings using (tenant_id = current_setting('app.tenant_id', true)) with check (tenant_id = current_setting('app.tenant_id', true));
+drop policy if exists tenant_isolation on retention_settings; create policy tenant_isolation on retention_settings using (tenant_id = current_setting('app.tenant_id', true)) with check (tenant_id = current_setting('app.tenant_id', true));
 grant select, insert, update, delete on retention_settings to ap_app;
 `
 
@@ -286,6 +286,11 @@ grant select, insert, update, delete on retention_settings to ap_app;
 const m17 = `
 alter table node_runs add column if not exists tokens_cached int not null default 0;
 alter table node_runs add column if not exists tokens_cache_write int not null default 0;
+`
+
+/** A webhook sender's own token for one source. Only its hash is kept. */
+const m20 = `
+alter table ingress_sources add column if not exists token_hash text;
 `
 
 /** The corrections and reviews of a run are looked up by the run. */
@@ -312,6 +317,7 @@ export const MIGRATIONS: { id: number; name: string; sql: () => string }[] = [
   { id: 15, name: 'telling reviewers that a run waits', sql: () => m15 },
   { id: 16, name: 'how long run data is kept', sql: () => m16 },
   { id: 17, name: 'cached input tokens of a box', sql: () => m17 },
+  { id: 20, name: 'per-source webhook tokens', sql: () => m20 },
   { id: 25, name: 'corrections and reviews by run', sql: () => m25 },
   { id: 26, name: 'test runs are not live runs', sql: () => m26 },
 ]

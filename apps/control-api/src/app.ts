@@ -5,6 +5,7 @@ import { z, ZodError } from 'zod'
 import { PlatformError, type ComponentDef, modelCapabilitySchema, parseWorkflow, parseWorkflowYaml, portsOf, irToGraph } from '@ap/core'
 import { CompileError, analyzeWorkflow, toJson } from '@ap/runtime'
 import { cors } from 'hono/cors'
+import { bodyLimit } from 'hono/body-limit'
 import { AuthError, BUNDLE_LABELS, can } from '@ap/services'
 import { QualityError } from '@ap/quality'
 import { allMigrations } from '@ap/adapters'
@@ -17,7 +18,7 @@ import { mountQuality } from './quality-routes.ts'
 import { mountReviewNotices } from './notice-routes.ts'
 import { HttpError, type Env } from './context.ts'
 import { installAuth } from './auth.ts'
-import { registerAccountRoutes } from './account-routes.ts'
+import { bindOAuthState, registerAccountRoutes, requireSameBrowser } from './account-routes.ts'
 import { registerClientRoutes } from './client-routes.ts'
 import { mountHumanRoutes, type HumanRoutes } from './human-routes.ts'
 
@@ -112,6 +113,13 @@ export function createApp(p: Platform, o: AppOptions = {}) {
   // CORS first, so a preflight never reaches the guard
   if (origins.length) app.use('/v1/*', cors({ origin: origins, credentials: true, allowHeaders: ['content-type', 'authorization', 'x-tenant-id', 'x-role', 'x-actor', 'idempotency-key'], allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] }))
 
+  // A body is read into memory, so it has a limit: small where anyone may post, larger behind a sign-in.
+  const limit = (mb: number) => bodyLimit({ maxSize: mb * 1024 * 1024, onError: (c) => c.json({ error: `the request body is larger than ${mb} MB` }, 413) })
+  const anyones = limit(1)
+  const signedIn = limit(25)
+  app.use('/hr/*', anyones)
+  app.use('/hooks/*', anyones)
+
   /** Liveness: the process answers. */
   app.get('/healthz', (c) => c.json({ ok: true }))
   // reviews answered in Slack, email links and WhatsApp (public paths, each checked by its own signature)
@@ -129,7 +137,9 @@ export function createApp(p: Platform, o: AppOptions = {}) {
     }
   })
 
-  installAuth(app, p.accounts, { apiKey, trustedOrigins: origins })
+  installAuth(app, p.accounts, { apiKey, trustedOrigins: origins, sourceToken: (tenant, source, token) => s.ingress.sourceTokenMatches(tenant, source, token) })
+  // after the guard, so an unknown caller is turned away from a protected route without its body being read
+  app.use('/v1/*', (c, next) => (/^\/v1\/(auth|ingress\/slack)\//.test(c.req.path) ? anyones : signedIn)(c, next))
   registerAccountRoutes(app, { accounts: p.accounts, oauth: p.oauth, consoleUrl: p.consoleUrl, setupToken: o.setupToken ?? process.env.AP_SETUP_TOKEN, cookieSecure: o.cookieSecure })
   registerClientRoutes(app, p)
 
@@ -304,6 +314,11 @@ export function createApp(p: Platform, o: AppOptions = {}) {
   })
   // ---- Sources: what starts runs (email boxes, webhooks, queues) ----
   app.get('/v1/sources', async (c) => c.json(await s.ingress.sources(t(c))))
+  app.post('/v1/sources/:name/token', async (c) => c.json({ token: await s.ingress.newSourceToken(t(c), c.req.param('name')) }, 201))
+  app.delete('/v1/sources/:name/token', async (c) => {
+    await s.ingress.setSourceToken(t(c), c.req.param('name'), null)
+    return c.json({ ok: true })
+  })
   app.put('/v1/sources/:name', async (c) => {
     const b = await json(
       c,
@@ -497,6 +512,7 @@ export function createApp(p: Platform, o: AppOptions = {}) {
     const name = c.req.param('name')
     const row = (await s.connections.list(t(c))).find((x) => x.name === name && x.env === b.env)
     if (!row) throw new HttpError(404, `connection ${name} (${b.env}) not found`)
+    if (row.secretRefused) return c.json({ ok: false, detail: row.secretRefused })
     if (row.secretRef && !row.secretSet) return c.json({ ok: false, detail: `The secret is not set. Type it into this connection on the Connectors screen, or set the environment variable ${row.secretRef} on the machine that runs the API.` })
     const started = Date.now()
     try {
@@ -525,11 +541,13 @@ export function createApp(p: Platform, o: AppOptions = {}) {
       throw new HttpError(400, 'unsupported Google email scope requested')
     }
     const { url } = await p.oauth.startEmailConnect(t(c), { redirect: c.req.query('redirect'), ...(scopes?.length ? { scopes } : {}) })
+    bindOAuthState(c, url, o.cookieSecure ?? p.consoleUrl.startsWith('https:'))
     if (c.req.query('format') === 'json') return c.json({ url })
     return c.redirect(url, 302)
   })
   app.get('/v1/oauth/google/email/callback', async (c) => {
     try {
+      requireSameBrowser(c)
       const res = await p.oauth.callbackEmailConnect({ code: c.req.query('code'), state: c.req.query('state'), error: c.req.query('error') })
       const env = process.env
       const transportType = env.EMAIL_MCP_COMMAND ? 'stdio' : 'http'

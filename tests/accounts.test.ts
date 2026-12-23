@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { FixedClock, MemoryMailer, NoMailer, createPgliteDatabase, migrate } from '@ap/adapters'
+import { FixedClock, MemoryMailer, NoMailer, createPgliteDatabase, dumpLogical, migrate } from '@ap/adapters'
 import { AccountService, AuthError, can, canGrant, checkPasswordPolicy, hashPassword, needsRehash, verifyPassword, PERMISSIONS, ROLES, type Role } from '@ap/services'
 import type { DatabaseRoot } from '@ap/ports'
 
@@ -295,5 +295,34 @@ describe('workspaces, members and invitations', () => {
     await acc.login('o@a.test', PW)
     const actions = (await acc.audit()).map((e) => e.action)
     expect(actions).toEqual(expect.arrayContaining(['login', 'workspace.created', 'user.created']))
+  })
+})
+
+describe('links held for the owner', () => {
+  const stored = () => root.query<{ body: string | null; link: string | null }>('select body, link from mail_outbox order by created_at')
+  const token = (link: string) => link.split('token=')[1]!
+
+  it('are kept only while they work, never as part of a message, and stay out of a backup', async () => {
+    const acc = await setup({ mailer: new NoMailer() })
+    await acc.createUser({ email: 'o@a.test', password: PW, role: 'agency-owner' })
+    const used = await acc.invite({ email: 'used@a.test', role: 'agency-builder', by: 'o' })
+    const revoked = await acc.invite({ email: 'revoked@a.test', role: 'agency-builder', by: 'o' })
+    const open = await acc.invite({ email: 'open@a.test', role: 'agency-builder', by: 'o' })
+    expect((await stored()).map((r) => r.body)).toEqual([null, null, null])
+    expect((await stored()).map((r) => r.link)).toEqual([used.link, revoked.link, open.link])
+
+    await acc.acceptInvitation(token(used.link), { password: PW })
+    await acc.revokeInvitation(revoked.id, 'o')
+    expect((await stored()).map((r) => r.link)).toEqual([open.link])
+
+    await acc.requestReset('o@a.test')
+    const reset = (await acc.outbox()).find((r) => r.kind === 'reset')!.link!
+    await acc.confirmReset(token(reset), 'another long passphrase')
+    expect((await stored()).map((r) => r.link)).toEqual([open.link])
+
+    expect(Object.keys((await dumpLogical(root)).tables)).not.toContain('mail_outbox')
+    clock.advance(8 * 24 * 3600_000)
+    expect(await acc.outbox()).toEqual([])
+    expect(await stored()).toEqual([])
   })
 })

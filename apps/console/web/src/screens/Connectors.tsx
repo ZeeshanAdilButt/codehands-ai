@@ -391,7 +391,7 @@ export function Connectors({ canEdit }: { canEdit: boolean }) {
                   <p className="small muted"><Icon name="lock" size={13} /> It holds {k.secret}. It is encrypted into a file on this machine (<code>vault.enc.json</code>, outside git) and the page cannot read it back. You can leave it empty and add it later.</p>
                   <details>
                     <summary className="small muted">Advanced: use an environment variable instead</summary>
-                    <div style={{ marginTop: 'var(--s2)' }}><Field label="Name of the environment variable" help="For a server where the secret is set by the host. Typing a secret above takes priority."><Input type="text" value={envRef} onChange={(e) => setEnvRef(e.target.value.toUpperCase())} placeholder="CRM_TOKEN" /></Field></div>
+                    <div style={{ marginTop: 'var(--s2)' }}><Field label="Name of the environment variable" help="For a server where the secret is set by the host. The name starts with AP_CONNECTION_. Typing a secret above takes priority."><Input type="text" value={envRef} onChange={(e) => setEnvRef(e.target.value.toUpperCase())} placeholder="AP_CONNECTION_CRM_TOKEN" /></Field></div>
                   </details>
                   {k.canWrite && <label className="check-row"><input type="checkbox" checked={!readOnly} onChange={(e) => setReadOnly(!e.target.checked)} /><span>Let workflows change things in this system<br /><span className="small muted">Leave this off unless a box has to write. Read only is the safer default.</span></span></label>}
                   <span className="small muted">Test on this kind: {k.testCall}.</span>

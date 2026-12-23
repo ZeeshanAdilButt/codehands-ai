@@ -1,0 +1,8 @@
+# Used by tools/compose-smoke.mjs: one box that waits for a person. No model and no outside system.
+workflow: smoke
+version: 1
+nodes:
+  start: { use: triggers/email }
+  check: { use: reviews/person, in: { data: $.trigger.subject } }
+edges:
+  - start -> check

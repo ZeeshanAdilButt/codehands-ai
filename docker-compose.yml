@@ -46,7 +46,8 @@ services:
 
   api:
     <<: *app
-    command: ["pnpm", "ops", "api"]
+    # node directly, so the stop signal reaches the program and not only a package manager in front of it
+    command: ["node", "--import", "tsx", "apps/cli/src/ops.ts", "api"]
     environment:
       <<: *app-env
       PORT: "8787"
@@ -64,7 +65,9 @@ services:
 
   worker:
     <<: *app
-    command: ["pnpm", "ops", "worker"]
+    command: ["node", "--import", "tsx", "apps/cli/src/ops.ts", "worker"]
+    # on stop or update the worker finishes the job in hand (model calls take minutes) before it goes
+    stop_grace_period: 5m
     environment:
       <<: *app-env
       HEALTH_PORT: "8788"

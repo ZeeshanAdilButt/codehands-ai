@@ -35,7 +35,10 @@ echo "check 1 ok: restore finished without errors"
 
 # 2. same data in and out
 IN="$(pg_restore --data-only --no-owner -f - "$DUMP" | grep -v -e '^--' -e '^.restrict' -e '^.unrestrict' | sort | sha256sum | cut -d' ' -f1)"
-OUT="$(pg_dump --data-only --no-owner "$SCRATCH" | grep -v -e '^--' -e '^.restrict' -e '^.unrestrict' | sort | sha256sum | cut -d' ' -f1)"
+# a dump made without the rows of mail_outbox (backup.sh) has nothing for that table: leave it out here too
+SKIP=""
+pg_restore --list "$DUMP" | grep -q "TABLE DATA public mail_outbox" || SKIP="--exclude-table-data=public.mail_outbox"
+OUT="$(pg_dump --data-only --no-owner $SKIP "$SCRATCH" | grep -v -e '^--' -e '^.restrict' -e '^.unrestrict' | sort | sha256sum | cut -d' ' -f1)"
 if [ "$IN" != "$OUT" ]; then
   echo "check 2 FAILED: the restored data differs from the dump ($IN vs $OUT)" >&2
   exit 1

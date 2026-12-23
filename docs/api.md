@@ -10,7 +10,7 @@ Code Hands AI control API (Hono, JSON over HTTP). Code: `apps/control-api/src/ap
 | Role | Sign in with a session (cookie or `Authorization: Bearer jfs_...`), see "Accounts, workspaces and the client view". A machine using the shared key sends `x-role`: `agency-owner`, `agency-builder`, `client-admin`, `client-staff` (`owner` is accepted as `agency-owner`). **No `x-role` means `client-staff`.** A person's role comes from their seat in the workspace. |
 | Actor | `x-actor` (a name) is written to the audit log and to prompt, memory and label changes. |
 | Key | A machine sends `authorization: Bearer <AP_API_KEY>`. The server only listens on 127.0.0.1 unless `AP_API_KEY` is set. |
-| Errors | `{ "error": "text" }` and, when there are several problems, `"errors": ["..."]`. 400 bad input or a workflow that does not pass its checks, 401 key, 403 role, 404 not found, 409 the state does not allow it (score gate, nothing to roll back, wrong workflow), 500 a bug. |
+| Errors | `{ "error": "text" }` and, when there are several problems, `"errors": ["..."]`. 400 bad input or a workflow that does not pass its checks, 401 key, 403 role, 404 not found, 409 the state does not allow it (score gate, nothing to roll back, wrong workflow), 413 a body over 1 MB (sign-in and Slack routes) or 25 MB (the rest), 500 a bug. |
 | Lists | `?limit=` is 1 to 500 (default 50). Anything that is not a number is a 400. |
 | Live | `GET /v1/runs/:id/stream` is server-sent events; each event has the event type as its name and the event row as data. |
 
@@ -141,10 +141,12 @@ A rule whose type does not fit the expected value (a tolerance on a text) is com
 
 | Call | Role | What it gives the screen |
 | --- | --- | --- |
-| `GET /v1/connections`, `PUT /v1/connections/:name` | any / owner | names, kinds and settings, whether a secret is set; never the secret |
+| `GET /v1/connections`, `PUT /v1/connections/:name` | any / owner | names, kinds and settings, whether a secret is set; never the secret. `secretRef` may only be the secret typed for that connection (`ws/<workspace>/<name>/<env>`) or an environment name that starts with `AP_CONNECTION_`; anything else answers 400 (see [deploy.md](deploy.md#secrets-of-connections)) |
 | `GET /v1/mcp-sources`, `PUT /v1/mcp-sources/:name`, `DELETE /v1/mcp-sources/:name` | any / client-admin | per-tenant HTTP MCP servers (`transportType: "http"` only via API), allow-lists, and server-scoped Vault tokens (`mcp:<tenantId>:<name>`) |
 | `GET /v1/models`, `PUT /v1/models/:name` | any / owner | price list, switched-off models, fallback, `contextWindow` (largest input in tokens; absent means the published figure) |
 | `GET /v1/sources`, `PUT /v1/sources/:name` | any / owner | what starts runs: email boxes, webhooks, queues (`PUT` also accepts optional `signingSecret` stored in Vault as `slack-signing:<tenantId>:<name>`) |
+
+**A token for a webhook sender.** Do not give an outside system `AP_API_KEY`: whoever holds it can act in any role. `POST /v1/sources/:name/token` answers `201 { token }` (`jfw_...`, shown once; only its hash is stored). The sender calls `POST /v1/ingress/:name` with `authorization: Bearer jfw_...` and `x-tenant-id`. The token starts that source and opens nothing else; `x-role` is ignored. A new token replaces the earlier one, `DELETE /v1/sources/:name/token` removes it.
 
 ### Model calls
 
@@ -365,6 +367,8 @@ Two rules sit on top: only an owner may put a bundle on the `live` label (builde
 | `GET /v1/connector-library` | `platform.read` | owner, builder |
 | `POST /v1/connections/:name/test` | `connections.write` | owner, builder |
 | `PUT /v1/sources/:name` | `connections.write` | owner, builder |
+| `POST /v1/sources/:name/token` | `connections.write` | owner, builder |
+| `DELETE /v1/sources/:name/token` | `connections.write` | owner, builder |
 | `GET /v1/reviews/:id` | `review.read` | owner, builder, client admin, client staff |
 | `GET /v1/feedback` | `memory.read` | owner, builder, client admin |
 | `GET /v1/workflows/:name/deployments` | `platform.read` | owner, builder |

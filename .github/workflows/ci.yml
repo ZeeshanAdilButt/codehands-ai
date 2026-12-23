@@ -91,3 +91,43 @@ jobs:
             -e PGHOST=localhost -e PGUSER=jiffy -e PGPASSWORD=ci -e PGDATABASE=jiffy -e BACKUP_DIR=/backups \
             -v "$GITHUB_WORKSPACE/deploy:/deploy:ro" -v "$RUNNER_TEMP/dumps:/backups" \
             --entrypoint /bin/sh postgres:16.4-alpine -c 'pg_dump --version && sh /deploy/backup.sh && sh /deploy/restore-test.sh'
+
+  compose-smoke:
+    name: compose stack starts, runs, waits, is approved, survives a restart and restores
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # generates its own secrets, prints the service logs when it fails, and removes the stack either way
+      - run: node tools/compose-smoke.mjs
+
+  postgres-tests:
+    name: tests on real Postgres under a normal user
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:16.4-alpine
+        env:
+          POSTGRES_USER: admin
+          POSTGRES_PASSWORD: ci
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U admin"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: sh tools/postgres-tests.sh
+        env:
+          PGHOST: localhost
+          PGUSER: admin
+          PGPASSWORD: ci

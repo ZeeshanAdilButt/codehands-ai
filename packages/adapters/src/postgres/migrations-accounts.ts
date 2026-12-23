@@ -67,10 +67,10 @@ create table account_events (
  */
 const m101 = `
 alter table memberships enable row level security;
-create policy tenant_isolation on memberships using (tenant_id = current_setting('app.tenant_id', true)) with check (tenant_id = current_setting('app.tenant_id', true));
+drop policy if exists tenant_isolation on memberships; create policy tenant_isolation on memberships using (tenant_id = current_setting('app.tenant_id', true)) with check (tenant_id = current_setting('app.tenant_id', true));
 grant select on memberships to ap_app;
 alter table invitations enable row level security;
-create policy tenant_isolation on invitations using (tenant_id = current_setting('app.tenant_id', true)) with check (tenant_id = current_setting('app.tenant_id', true));
+drop policy if exists tenant_isolation on invitations; create policy tenant_isolation on invitations using (tenant_id = current_setting('app.tenant_id', true)) with check (tenant_id = current_setting('app.tenant_id', true));
 grant select on invitations to ap_app;
 `
 

@@ -39,10 +39,10 @@ describe('read-only connections', () => {
     const clock = new FixedClock(new Date('2026-01-01T00:00:00Z'))
     const target = await createPgliteDatabase()
     await target.exec('create table x (a int)')
-    const vault = new MemoryVault({ ERP_PW: 'secret-value' })
+    const vault = new MemoryVault({ AP_CONNECTION_ERP: 'secret-value' })
     let seen: string | undefined
     const cs = new ConnectionService(p.root, vault, { database: { mem: async (c) => ((seen = c.secret), target) }, http: {} }, clock)
-    await cs.upsert(T, { name: 'rl', env: 'live', kind: 'mem', settings: {}, readOnly: true, secretRef: 'ERP_PW', rateLimitPerMin: 2 })
+    await cs.upsert(T, { name: 'rl', env: 'live', kind: 'mem', settings: {}, readOnly: true, secretRef: 'AP_CONNECTION_ERP', rateLimitPerMin: 2 })
     await cs.upsert(T, { name: 'rl', env: 'staging', kind: 'mem', settings: { dryRunWrites: true }, readOnly: true })
     await expect(cs.upsert(T, { name: 'bad', env: 'live', kind: 'mem', settings: {}, readOnly: true, secretRef: 'pw=hunter2' })).rejects.toThrow(/name in the vault/)
     const db = await cs.database(T, 'rl', 'live')

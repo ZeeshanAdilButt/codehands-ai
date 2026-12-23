@@ -1,3 +1,4 @@
+import { hashToken, newToken } from './accounts/tokens.ts'
 import { stableHash } from '@ap/core'
 import { BadRequestError, NotFoundError } from '@ap/core'
 import { scopedDocuments, type Broker, type Documents, type DatabaseRoot, type Mailbox, type Queue, type RunCreator } from '@ap/ports'
@@ -30,6 +31,22 @@ export class IngressService {
        on conflict (tenant_id, name) do update set kind = excluded.kind, workflow = excluded.workflow, settings = excluded.settings`,
       [tenantId, s.name, s.kind, s.workflow, JSON.stringify(s.settings ?? {})],
     )
+  }
+
+  /** A new token that may start this source and nothing else. It replaces the earlier one and is shown only now. */
+  async newSourceToken(tenantId: string, name: string): Promise<string> {
+    const token = newToken('jfw_')
+    await this.setSourceToken(tenantId, name, hashToken(token))
+    return token
+  }
+
+  async setSourceToken(tenantId: string, name: string, hash: string | null): Promise<void> {
+    const r = await this.root.forTenant(tenantId).query('update ingress_sources set token_hash = $2 where name = $1 returning name', [name, hash])
+    if (!r.length) throw new NotFoundError(`no ingress source "${name}"`)
+  }
+
+  async sourceTokenMatches(tenantId: string, name: string, token: string): Promise<boolean> {
+    return (await this.root.forTenant(tenantId).query('select 1 from ingress_sources where name = $1 and token_hash = $2 and enabled', [name, hashToken(token)])).length > 0
   }
 
   async sources(tenantId: string) {

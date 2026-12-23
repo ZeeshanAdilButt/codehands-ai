@@ -146,10 +146,10 @@ describe('Ask AI from a blueprint, with connectors and documents, in a client wo
   }, 120000)
 
   it('tests a connection and says plainly when its secret is not set', async () => {
-    expect((await call('owner', 'PUT', '/v1/connections/hubspot-crm', { kind: 'hubspot', settings: {}, readOnly: false, secretRef: 'HUBSPOT_TOKEN_TEST' })).status).toBe(200)
+    expect((await call('owner', 'PUT', '/v1/connections/hubspot-crm', { kind: 'hubspot', settings: {}, readOnly: false, secretRef: 'AP_CONNECTION_HUBSPOT_TEST' })).status).toBe(200)
     const r = await call('owner', 'POST', '/v1/connections/hubspot-crm/test', {})
     expect(r.body.ok).toBe(false)
-    expect(r.body.detail).toMatch(/HUBSPOT_TOKEN_TEST/)
+    expect(r.body.detail).toMatch(/AP_CONNECTION_HUBSPOT_TEST/)
     const sample = await call('owner', 'POST', '/v1/connections/knowledge/test', { env: 'live' })
     expect(sample.body.ok).toBe(true)
     expect((await call('client', 'POST', '/v1/connections/knowledge/test', {})).status).toBe(403)

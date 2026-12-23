@@ -41,7 +41,7 @@ export function rlsFor(tables: string[]): string {
   return tables
     .map(
       (t) => `alter table ${t} enable row level security;
-create policy tenant_isolation on ${t} using (tenant_id = current_setting('app.tenant_id', true)) with check (tenant_id = current_setting('app.tenant_id', true));
+drop policy if exists tenant_isolation on ${t}; create policy tenant_isolation on ${t} using (tenant_id = current_setting('app.tenant_id', true)) with check (tenant_id = current_setting('app.tenant_id', true));
 grant select, insert, update, delete on ${t} to ap_app;`,
     )
     .join('\n')

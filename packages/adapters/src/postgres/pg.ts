@@ -3,9 +3,15 @@ import type { DatabaseRoot } from '@ap/ports'
 import { createLogger } from '../log.ts'
 import { createRoot, type SqlDriver } from './database.ts'
 
-/** Real Postgres through DATABASE_URL. Not exercised by the tests (no server on the test machine). */
-export function createPgDatabase(connectionString: string): DatabaseRoot {
-  const pool = new pg.Pool({ connectionString, max: 10 })
+/** Real Postgres through DATABASE_URL. The tests run on it with tools/postgres-tests.sh. */
+export function createPgDatabase(connectionString: string, o: { connectTimeoutMs?: number } = {}): DatabaseRoot {
+  // without a limit, a server that accepts the connection and then says nothing hangs the caller for ever
+  const timeout = o.connectTimeoutMs ?? 10_000
+  const pool = new pg.Pool({ connectionString, max: 10, connectionTimeoutMillis: timeout, keepAlive: true })
+  const explain = (e: unknown): never => {
+    if (!/timeout exceeded when trying to connect|due to connection timeout|timeout expired/i.test((e as Error)?.message ?? '')) throw e
+    throw new Error(`the database did not answer within ${timeout / 1000} s: check DATABASE_URL, that the server is running and reachable, and that it has a free connection`)
+  }
   // A restarted server or a dropped network closes connections. Without listeners that ends the process, and the error
   // object carries the whole client, password included: log only the code. The pool connects again on the next query.
   const log = createLogger()
@@ -13,13 +19,13 @@ export function createPgDatabase(connectionString: string): DatabaseRoot {
   pool.on('connect', (client) => client.on('error', () => {}))
   const driver: SqlDriver = {
     async query(sql, params) {
-      return (await pool.query(sql, params as any[])).rows
+      return (await pool.query(sql, params as any[]).catch(explain)).rows
     },
     async exec(sql) {
-      await pool.query(sql)
+      await pool.query(sql).catch(explain)
     },
     async tx(fn) {
-      const c = await pool.connect()
+      const c = await pool.connect().catch(explain)
       try {
         await c.query('begin')
         const out = await fn({

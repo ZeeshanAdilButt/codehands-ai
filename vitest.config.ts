@@ -11,6 +11,8 @@ export default defineConfig({
   resolve: { alias },
   test: {
     include: ['packages/*/test/**/*.test.ts', 'apps/*/test/**/*.test.ts', 'tests/**/*.test.ts'],
+    // does nothing unless AP_TEST_ON_POSTGRES is set
+    setupFiles: [fileURLToPath(new URL('./tests/outside-db.ts', import.meta.url))],
     testTimeout: 180000,
     hookTimeout: 180000,
     pool: 'forks',

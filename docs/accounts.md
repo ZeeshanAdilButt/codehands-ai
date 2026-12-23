@@ -89,6 +89,8 @@ Optional. Create an OAuth app with each provider, register the redirect address 
 - A disabled user cannot sign in this way either.
 - Tests use a stand-in for the provider's three endpoints. No real GitHub or Google call has been made.
 
+The way back from the provider is accepted only in the browser that started: the start also sets a short-lived `HttpOnly` cookie holding the state. Connecting a Gmail account works the same way, so the address from `GET /v1/oauth/google/email/start` has to be opened in the browser that asked for it. `AP_PUBLIC_URL` must be the address people actually use, or the cookie does not come back. On the local console that address is `http://127.0.0.1:8788`, not `localhost`.
+
 ## What a client user sees
 
 Client users get the client view (`/v1/client/...`), the review queue and run starts. They do not get workflows, wiring, components, prompts, connections, models, budgets, monitoring, raw runs (which hold every recorded call), the queue, or other workspaces. A client admin gets prompts only when the owner switches `allowPrompts` on for that workspace.
@@ -97,7 +99,7 @@ Client users get the client view (`/v1/client/...`), the review queue and run st
 
 - **The machine key** (`AP_API_KEY`) is the old shared key, kept for scripts, webhooks and the existing tests. With no `x-role` it acts as `client-staff`, the least powerful role (a review finding: no header never means the most powerful one); a caller that needs more sends `x-role: agency-owner` or another role. It can claim any role: treat it as an owner credential and keep it out of browsers. Leave it empty to switch it off.
 - **Seats are checked on every request** from the database, so removing someone or suspending a workspace takes effect at once.
-- **The login throttle is in memory.** With several API replicas each counts alone. A shared counter is a later step.
+- **The login throttle is in memory.** The counts of wrong passwords (8 per email, 64 per address, in 15 minutes) and of reset requests (5 per email per hour) live in the API process. A restart sets them to zero, and with several API replicas each counts alone, so the real limit is the number times the replicas. Run one API instance (docs/deploy.md), or put a rate limit on `/v1/auth/*` in front of it. A counter shared through Postgres is a later step.
 - **Accounts tables carry no tenant id** and no RLS: they belong to the installation and are reached only by the account service. The `tenants` table became the workspace table (status, contact email, `allow_prompts`).
 - **No self-service sign-up.** Every account comes from setup, the CLI or an invitation.
 - **No two-factor sign-in, no SSO (SAML/OIDC for a client's own identity provider), no account lockout beyond the throttle.** All are reasonable next steps for a client who asks.

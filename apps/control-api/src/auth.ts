@@ -11,6 +11,8 @@ export interface AuthOptions {
   apiKey?: string
   /** Origins a browser may call from with the session cookie. The API's own origin is always allowed. */
   trustedOrigins?: string[]
+  /** Whether this is the token of that workspace's webhook source (`jfw_...`). It opens that one source and nothing else. */
+  sourceToken?: (tenantId: string, source: string, token: string) => Promise<boolean>
 }
 
 const LEGACY_ROLES: Record<string, Role> = { owner: 'agency-owner' }
@@ -43,6 +45,21 @@ export function installAuth(app: Hono<Env>, accounts: AccountService, o: AuthOpt
     if (gate === 'public') return next()
 
     const { bearer, cookie } = tokenOf(c)
+    if (bearer?.startsWith('jfw_') && `${c.req.method} ${route.path}` === 'POST /v1/ingress/:source') {
+      const tenant = c.req.header('x-tenant-id')?.trim() ?? ''
+      let source = c.req.path.slice(c.req.path.lastIndexOf('/') + 1)
+      try {
+        source = decodeURIComponent(source)
+      } catch {
+        // not an escaped name: it is looked up as written, and is not found
+      }
+      if (!TENANT_ID.test(tenant) || !(await o.sourceToken?.(tenant, source, bearer))) throw new HttpError(401, 'this token does not open that source of that workspace')
+      c.set('caller', { kind: 'service', role: 'client-staff', memberships: [] })
+      c.set('role', 'client-staff')
+      c.set('actor', `webhook:${source}`)
+      c.set('tenant', tenant)
+      return next()
+    }
     let caller: Caller | undefined
     if (bearer && o.apiKey && safeEqual(bearer, o.apiKey)) {
       const asked = c.req.header('x-role')

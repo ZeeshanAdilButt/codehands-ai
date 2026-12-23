@@ -64,6 +64,10 @@ export class McpService {
     if (!VALID_NAME.test(input.name)) {
       throw new BadRequestError(`invalid mcp source name "${input.name}": use lowercase letters, digits, - and _`)
     }
+    // `mcp:<workspace>:slack-signing` is where the Slack signing secret is kept: a source of that name would replace it
+    if (input.name === 'slack-signing' || input.secretRef?.endsWith(':slack-signing')) {
+      throw new BadRequestError('"slack-signing" is reserved; give the source another name')
+    }
     if (input.transportType === 'http' && !input.url) {
       throw new BadRequestError(`mcp source "${input.name}": http transport requires url`)
     }

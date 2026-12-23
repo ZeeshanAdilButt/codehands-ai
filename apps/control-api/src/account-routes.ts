@@ -1,7 +1,7 @@
 import type { Context, Hono } from 'hono'
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
 import { z } from 'zod'
-import { AuthError, canGrant, isAgencyRole, ROLES, type AccountService, type OAuthService, type Role, type SessionStart } from '@ap/services'
+import { AuthError, canGrant, isAgencyRole, ROLES, safeEqual, type AccountService, type OAuthService, type Role, type SessionStart } from '@ap/services'
 import { SESSION_COOKIE } from './auth.ts'
 import { HttpError, type Env } from './context.ts'
 
@@ -38,6 +38,23 @@ export function clientAddress(c: Context<Env>): string | undefined {
   const peer = (c.env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined)?.incoming?.socket?.remoteAddress
   const forwarded = c.req.header('x-forwarded-for')?.split(',').at(-1)?.trim()
   return forwarded && (!peer || NEARBY.test(peer)) ? forwarded : peer
+}
+
+/**
+ * The state of an OAuth round trip is also kept in a short-lived cookie, and the way back is accepted only with it.
+ * Otherwise a person who starts a sign-in could hand the return address to somebody else and have their browser
+ * finish it. Lax, not Strict: the browser arrives back from the provider's site.
+ */
+const STATE_COOKIE = 'jiffy_oauth'
+
+export function bindOAuthState(c: Context<Env>, authorizeUrl: string, secure: boolean) {
+  setCookie(c, STATE_COOKIE, new URL(authorizeUrl).searchParams.get('state') ?? '', { httpOnly: true, sameSite: 'Lax', secure, path: '/v1', maxAge: 10 * 60 })
+}
+
+export function requireSameBrowser(c: Context<Env>) {
+  const state = c.req.query('state')
+  const kept = getCookie(c, STATE_COOKIE)
+  if (state && (!kept || !safeEqual(kept, state))) throw new AuthError(400, 'this was not started in this browser, or too long ago; start again', 'bad_state')
 }
 
 export function registerAccountRoutes(app: Hono<Env>, o: AccountRouteOptions) {
@@ -109,7 +126,7 @@ export function registerAccountRoutes(app: Hono<Env>, o: AccountRouteOptions) {
   app.post('/v1/auth/password-reset/request', async (c) => {
     const b = await body(c, z.object({ email: Email }))
     await a.requestReset(b.email, ctxOf(c))
-    return c.json({ ok: true, message: 'If this email has an account, a reset link was sent. Without a mail server, ask the agency owner for it.' }, 202)
+    return c.json({ ok: true, message: 'If this email has an account, a reset link was sent. Without a mail server nothing is emailed: ask the agency owner for the link. If you are the owner, run `pnpm ops reset-link --email you@example.com` on the server. A password nobody has changed since the first start from source is in first-login.txt in the data folder.' }, 202)
   })
   app.post('/v1/auth/password-reset/confirm', async (c) => {
     const b = await body(c, z.object({ token: z.string(), password: z.string() }))
@@ -129,6 +146,7 @@ export function registerAccountRoutes(app: Hono<Env>, o: AccountRouteOptions) {
     if (!o.oauth) throw new HttpError(404, 'sign-in with GitHub or Google is not set up')
     try {
       const { url } = await o.oauth.start(c.req.param('provider'), { redirect: c.req.query('redirect'), invitation: c.req.query('invitation') })
+      bindOAuthState(c, url, secure)
       return c.redirect(url, 302)
     } catch (e) {
       if (e instanceof AuthError) return c.redirect(`${o.consoleUrl}/login?oauth_error=${encodeURIComponent(e.message)}`, 302)
@@ -138,6 +156,7 @@ export function registerAccountRoutes(app: Hono<Env>, o: AccountRouteOptions) {
   app.get('/v1/auth/oauth/:provider/callback', async (c) => {
     if (!o.oauth) throw new HttpError(404, 'sign-in with GitHub or Google is not set up')
     try {
+      requireSameBrowser(c)
       const s = await o.oauth.callback(c.req.param('provider'), { code: c.req.query('code'), state: c.req.query('state'), error: c.req.query('error') }, ctxOf(c))
       startSession(c, s)
       return c.redirect(`${o.consoleUrl}${s.redirect}`, 302)
