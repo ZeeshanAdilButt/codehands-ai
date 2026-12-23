@@ -163,7 +163,8 @@ export class PromptService implements PromptStore {
     const scored = bundles.filter((b) => b.test_score !== null)
     const results = scored.length
       ? await db.query(
-          `select distinct on (bundle_id, case_id) bundle_id, case_id, score from test_results where bundle_id = any($1::text[]) order by bundle_id, case_id, created_at desc, id desc`,
+          // the newest result of each case; one that could not be checked is neither passed nor failed
+          `select * from (select distinct on (bundle_id, case_id) bundle_id, case_id, score, details->>'status' as status from test_results where bundle_id = any($1::text[]) order by bundle_id, case_id, created_at desc, id desc) x where status is distinct from 'purged'`,
           [scored.map((b) => b.id)],
         )
       : []

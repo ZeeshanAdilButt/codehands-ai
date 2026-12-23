@@ -98,7 +98,7 @@ Who may write: in the tables below `owner` means the agency (`agency-owner`; mos
 | `GET /v1/workflows/:name/tests/export?format=json\|csv` | client-admin | every case as a file that import reads back. In CSV a name or tag that a spreadsheet would run as a formula is written with a leading `'`, which import removes |
 | `GET /v1/workflows/:name/test-rules` | client-admin | `{ rules }`: how this workflow's test cases are compared, field by field. See "Scoring rules" below |
 | `PUT /v1/workflows/:name/test-rules` | client-admin | `{ rules }` replaces them and returns `{ rules, changed }`. A change removes the workflow's results and clears the score of its bundles. 400 with `errors`, 404 when the workflow has no deployment |
-| `POST /v1/workflows/:name/bundles/:bundleId/score` | client-admin | replays every case on a bundle; stores and returns the scores. See "Cases with no recording" below |
+| `POST /v1/workflows/:name/bundles/:bundleId/score` | client-admin | replays every case on a bundle; stores and returns the scores. A case whose run was removed by retention has status `purged` and is left out of the score (`score` is `null` when no case can be checked). See "Cases with no recording" below |
 | `GET /v1/bundles/:id/test-results` | any | results per case for one bundle |
 
 **Scoring rules.** With no rules every expected field must be exactly equal. A rule is `{ path, type }` for one field of `expected`, such as `nodes.read.total`; `[*]` means that field in every item of a list (`nodes.read.lines[*].sku`).

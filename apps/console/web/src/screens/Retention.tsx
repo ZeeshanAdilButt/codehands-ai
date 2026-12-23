@@ -32,7 +32,7 @@ function Form({ view, reload }: { view: View; reload: () => void }) {
   const save = async () => {
     if (removesMore && !(await confirmDialog({
       title: 'Remove old run data?',
-      body: <p>Within a few minutes, the data of runs that ended more than {plural(fullDays, 'day')} ago is removed ({plural(keptDays, 'day')} for reviewed runs and test cases), and from then on as runs get that old. It cannot be brought back.</p>,
+      body: <p>Within a few minutes, the data of runs that ended more than {plural(fullDays, 'day')} ago is removed ({plural(keptDays, 'day')} for reviewed runs and test cases), and from then on as runs get that old. It cannot be brought back. Test cases saved from those runs can no longer be checked. Rows in the client's own data tables stay.</p>,
       confirmLabel: 'Turn it on',
       tone: 'danger',
     }))) return
@@ -41,7 +41,7 @@ function Form({ view, reload }: { view: View; reload: () => void }) {
 
   return (
     <>
-      <Section id="keep" title="Keep run data for" hint="Removed: the inputs, outputs, recorded calls, saved run state, review data and uploaded files of a run. Kept: that it ran, its status, cost, timings and error message. A run whose data is removed cannot be replayed.">
+      <Section id="keep" title="Keep run data for" hint="Removed: the inputs, outputs, recorded calls, saved run state, review data and uploaded files of a run. Kept: that it ran, its status, cost, timings and error message. A run whose data is removed cannot be replayed, and a test case saved from it can no longer be checked: it is left out of the score. Rows that boxes wrote into a client's own data tables are never removed here.">
         <div className="col" style={{ gap: 'var(--s3)' }}>
           {!view.enabled && <div className="notice warn">Nothing is removed by itself yet: run data is kept until you turn this on.</div>}
           <label className="row"><input type="checkbox" checked={on} onChange={(e) => setOn(e.target.checked)} /> <span>Remove old data automatically</span></label>
