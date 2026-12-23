@@ -34,7 +34,7 @@ export function RunDetail({ id }: { id: string }) {
   const status = run.data?.run.status
   useEffect(() => { if (status) setPace(['queued', 'running'].includes(status) ? 1500 : status === 'waiting' ? 5000 : undefined) }, [status])
   const wf = run.data?.run.workflow
-  const g = useGet<{ graph: Graph; ir: any }>(wf ? `/api/workflows/${wf}/graph?bundle=${run.data!.run.bundleId}` : null)
+  const g = useGet<{ graph: Graph; ir: any }>(wf ? `/v1/workflows/${wf}/graph?bundle=${run.data!.run.bundleId}` : null)
   const parent = useGet<RunView>(run.data?.run.parentRunId ? `/v1/runs/${run.data.run.parentRunId}` : null)
   const [tab, setTab] = useState<Tab>('timeline')
   const [naming, setNaming] = useState(false)

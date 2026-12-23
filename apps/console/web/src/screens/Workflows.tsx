@@ -247,7 +247,7 @@ function CodeTab({ name }: { name: string }) {
 export function Builder({ name }: { name: string }) {
   const [label, setLabel] = useState<string | null>(null)
   const wf = useGet<any>(`/v1/workflows/${name}`)
-  const g = useGet<{ bundleId: string; graph: Graph; ir: any; check: any }>(label ? `/api/workflows/${name}/graph?label=${label}` : null)
+  const g = useGet<{ bundleId: string; graph: Graph; ir: any; check: any }>(label ? `/v1/workflows/${name}/graph?label=${label}` : null)
   const mon = useGet<{ byBox: any[] }>(`/v1/monitoring/${encodeURIComponent(name)}`)
   const [sel, setSel] = useState<string | null>(null)
   const labels = Object.keys(wf.data?.labels ?? {})
