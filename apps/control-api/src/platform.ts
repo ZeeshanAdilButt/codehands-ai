@@ -240,7 +240,8 @@ export async function createPlatform(o: PlatformOptions = {}) {
   const ingress = new IngressService(root, engine, queue, documents)
   const mailer = o.mailer ?? mailerFromEnv(env)
   const publicUrl = o.publicUrl ?? env.AP_PUBLIC_URL ?? 'http://localhost:8787'
-  const consoleUrl = o.consoleUrl ?? env.AP_CONSOLE_URL ?? publicUrl
+  // `AP_CONSOLE_URL=` left blank in .env means "not set"
+  const consoleUrl = o.consoleUrl ?? (env.AP_CONSOLE_URL || publicUrl)
   const accounts = new AccountService(root, { mailer, consoleUrl, cost: o.accountCost, clock: o.clock })
   const oauth = new OAuthService(root, accounts, {
     publicUrl, clock: o.clock, fetch: o.oauthFetch,

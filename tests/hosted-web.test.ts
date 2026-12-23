@@ -49,4 +49,14 @@ describe('the hosted app', () => {
     expect((await app.request('/healthz')).status).toBe(200)
     expect((await app.request('/')).status).toBe(404)
   })
+
+  it('treats a blank AP_CONSOLE_URL in .env as not set', async () => {
+    const q = await createPlatform({ env: { AP_CONSOLE_URL: '', AP_PUBLIC_URL: 'https://app.example.test' } })
+    try {
+      expect(q.consoleUrl).toBe('https://app.example.test')
+      expect((await createHostedApp(q, dist).request('/')).status).toBe(200)
+    } finally {
+      await q.close()
+    }
+  })
 })
