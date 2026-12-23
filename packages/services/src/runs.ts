@@ -235,7 +235,7 @@ export class RunsService {
          (select count(*)::int from memories m where ((m.evidence is null and m.source_run_id = v.run_id) or m.evidence @> jsonb_build_array(jsonb_build_object('id', f.id))) and m.status = 'approved') as memories_approved
        from reviews v join runs u on u.id = v.run_id left join feedback f on f.review_id = v.id
        where v.status = 'answered' and ($3::text is null or v.workflow = $3)
-         and ($4::text is null or case $4 when 'corrected' then coalesce(v.answer->'changes', '{}'::jsonb) <> '{}'::jsonb else coalesce(v.answer->>'decision', '') ilike '%reject%' end)
+         and ($4::text is null or case $4 when 'corrected' then jsonb_typeof(v.answer->'changes') = 'object' and v.answer->'changes' <> '{}'::jsonb else coalesce(v.answer->>'decision', '') ilike '%reject%' end)
        order by v.answered_at desc nulls last, v.id desc limit $1 offset $2`,
       [Math.min(Math.max(o.limit ?? 50, 1), 200), Math.max(o.offset ?? 0, 0), o.workflow ?? null, o.show ?? null],
     )

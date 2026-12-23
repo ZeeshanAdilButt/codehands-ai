@@ -24,7 +24,7 @@ beforeAll(async () => {
   for (let i = 0; i < 5; i++) runs.push(await runMsg(p, `refund ${i}`, 'acme'))
   await review(p, runs[0], { decision: 'approved', changes: { label: 'other' } })
   await review(p, runs[1], { decision: 'rejected' })
-  for (const r of runs.slice(2)) await review(p, r, { decision: 'approved' })
+  for (const r of runs.slice(2)) await review(p, r, { decision: 'approved', changes: null })
   for (let i = 0; i < 5; i++) await p.services.admin.writeAudit(T, 'dana', `did.${i}`)
 }, 120000)
 afterAll(() => p.close())
