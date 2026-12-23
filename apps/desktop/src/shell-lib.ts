@@ -173,9 +173,12 @@ export class ServerProcess extends EventEmitter {
           }
         }
       })
-      child.once('exit', (code) => {
+      // 'close', not 'exit': by then everything the server said has arrived
+      child.once('close', (code) => {
         done()
-        reject(new Error(`The server stopped while starting (exit code ${code}). ${tail.trim().split('\n').slice(-6).join(' | ')}`))
+        // 4, 5 and 6 are reasons the server explains itself in one line: show that line alone
+        const said = tail.trim().split('\n').slice(code === 4 || code === 5 || code === 6 ? -1 : -6)
+        reject(new Error(`The server stopped while starting (exit code ${code}). ${said.join(' | ')}`))
       })
       child.once('error', (e) => {
         done()

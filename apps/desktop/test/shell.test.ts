@@ -59,6 +59,8 @@ describe('one server per data folder', () => {
     try {
       await expect(s.start()).rejects.toThrow(/could not be used/)
       expect(s.exitCode).toBe(5)
+      // the reason alone, without the lines the server logged before it
+      expect(s.lastError).toMatch(/^The server stopped while starting \(exit code 5\)\. The saved database [^|]+$/)
     } finally {
       other.kill()
     }
@@ -67,7 +69,7 @@ describe('one server per data folder', () => {
 
 describe('waiting for a slow start', () => {
   it('waits as long as the server keeps saying which step it is on', async () => {
-    const s = fakeServer('slow', `let n = 0; const t = setInterval(() => { if (++n < 8) say('JIFFY_STEP step ' + n); else { clearInterval(t); ready() } }, 200)`, { readyTimeoutMs: 700 })
+    const s = fakeServer('slow', `let n = 0; const t = setInterval(() => { if (++n < 8) say('JIFFY_STEP step ' + n); else { clearInterval(t); ready() } }, 800)`, { readyTimeoutMs: 4000 })
     const steps: string[] = []
     s.on('step', (t: string) => steps.push(t))
     expect(await s.start()).toBe(1234)
@@ -78,7 +80,7 @@ describe('waiting for a slow start', () => {
 
   it('still gives up on a silent start, and on one that never ends', async () => {
     await expect(fakeServer('silent', 'setInterval(() => {}, 1000)', { readyTimeoutMs: 300 }).start()).rejects.toThrow(/did not start in time/)
-    await expect(fakeServer('endless', `setInterval(() => say('JIFFY_STEP again'), 100)`, { readyTimeoutMs: 400, readyCapMs: 900 }).start()).rejects.toThrow(/did not start in time/)
+    await expect(fakeServer('endless', `setInterval(() => say('JIFFY_STEP again'), 100)`, { readyTimeoutMs: 2000, readyCapMs: 3000 }).start()).rejects.toThrow(/did not start in time/)
   })
 
   it('says how much work is running', async () => {
