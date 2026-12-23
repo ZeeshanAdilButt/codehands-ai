@@ -6,6 +6,9 @@ import { ProviderError, type AiProvider, type BuildRequest, type BuildResult, ty
 export type ScriptReply = string | object
 export type ScriptHandler = (req: { kind: 'chat' | 'build'; system: string; prompt: string; call: number }) => ScriptReply | Promise<ScriptReply>
 
+/** A reply that answers a request for extra test cases. In a list of replies these are kept apart from the others. */
+const isCases = (r: ScriptReply) => typeof r === 'object' && Array.isArray((r as { cases?: unknown }).cases)
+
 /**
  * Plays the model from a script. For tests and for the scripted walk-through only: it is listed in the console
  * only when JIFFY_AI_SCRIPT points at a script file, and it says so in its label.
@@ -14,7 +17,14 @@ export class ScriptedProvider implements AiProvider {
   id = 'scripted' as const
   label = 'Scripted replies (testing only)'
   calls: { kind: 'chat' | 'build'; system: string; prompt: string }[] = []
-  constructor(private handler: ScriptHandler | ScriptReply[]) {}
+  /** The requests for extra test cases. They are not in `calls` and do not move the script on. */
+  caseCalls: { system: string; prompt: string }[] = []
+  private handler: ScriptHandler | ScriptReply[]
+  private cases: ScriptReply[]
+  constructor(handler: ScriptHandler | ScriptReply[]) {
+    this.cases = Array.isArray(handler) ? handler.filter(isCases) : []
+    this.handler = Array.isArray(handler) ? handler.filter((r) => !isCases(r)) : handler
+  }
 
   async check(): Promise<Readiness> {
     return { id: this.id, label: this.label, ready: true, detail: 'Answers from a prepared script. No model is called.', buildMode: 'returns files' }
@@ -32,6 +42,13 @@ export class ScriptedProvider implements AiProvider {
 
   async chat(req: ChatRequest): Promise<ChatResult> {
     const t = Date.now()
+    if (req.purpose === 'test-cases') {
+      this.caseCalls.push({ system: req.system, prompt: req.prompt })
+      // a script with nothing to say about test cases gives none, and nothing was used
+      const r = (this.cases[Math.min(this.caseCalls.length, this.cases.length) - 1] ?? { cases: [], usage: { tokensIn: 0, tokensOut: 0, costUsd: 0 } }) as { usage?: object }
+      const usage = usageOf(r.usage)
+      return { text: JSON.stringify(r), provider: this.id, ms: Date.now() - t, ...(usage ? { usage } : {}) }
+    }
     return { text: await this.next('chat', req.system, req.prompt), provider: this.id, ms: Date.now() - t }
   }
 

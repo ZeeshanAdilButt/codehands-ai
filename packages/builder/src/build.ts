@@ -9,6 +9,7 @@ import { checkWorkflow, clientSlug, importComponent, readClientIr } from './clie
 import { componentOf, freezeComponents, refreezeCode } from './freeze.ts'
 import { codeRuleBreaks, isCodeFile, notLoadable } from './code-rules.ts'
 import { RECORDED_CASES, caseContext, readRecordedCases, withoutPaths } from './box-cases.ts'
+import { addExtraCases, casesOfText, casesPath, keptCases, textOf, type BoxCase as Case, type ExtraCases } from './ai-cases.ts'
 import type { ComponentRegistry, ComponentDef } from '@ap/core'
 import { tmpdir } from 'node:os'
 
@@ -65,7 +66,9 @@ export interface BuildRecord {
   repairs?: number
   /** Every attempt with its own checks, oldest first. Absent on builds made before repairs existed. */
   attempts?: BuildAttempt[]
-  /** Tokens and cost of the whole build. A figure is here only when every attempt reported it: absent means unknown. */
+  /** The extra test cases asked for before the code was written, per box. Absent on builds made before. */
+  extraCases?: ExtraCases[]
+  /** Tokens and cost of the whole build. A figure is here only when every call reported it: absent means unknown. */
   usage?: Usage
   /** Where the sandboxed working copy lives, until the owner accepts or rejects. */
   sandbox?: string
@@ -122,7 +125,7 @@ export const BUILD_SYSTEM = `You write component code for Code Hands AI, a platf
 - A component default-exports defineComponent({...}) imported from '@ap/components'. Use the shapes in contract.ts (config, input, output). Named exits use exit('name', output) from '@ap/core'.
 - A component never imports another component, never opens a database or API itself (it asks ctx for a named connection), and never knows the rest of the workflow.
 - Look at the files in reference/ for the style of the existing library. Do not copy their names.
-- Also write tests in tests/cases.yaml if a case is missing, using plain input and expected output. Do not change or remove a test case that is already there.
+- The test cases in tests/cases.yaml are written already and your code must pass them. Do not change or remove a test case that is already there.
 - Import only 'zod', '@ap/core', '@ap/components', '@ap/ports', files in the component's own folder and '../../../schemas/'. A build that imports anything else fails.
 - Do not use process, fetch, WebSocket, require, eval, Function or globalThis, and import no node: module. Settings come from config, outside systems from ctx.connections and ctx.tools.
 - Do not install packages. Do not use the network. Do not write secrets. Write no em dashes.
@@ -221,9 +224,6 @@ export async function typeCheck(env: Pick<BuildEnv, 'repoRoot' | 'tsc'>, sandbox
   const lines = (r.stdout + r.stderr).split(/\r?\n/).filter((l) => /error TS\d+/.test(l)).map((l) => l.replace(sandbox.replace(/\\/g, '/') + '/', ''))
   return { name: 'Type check', status: 'fail', detail: (lines.slice(0, 12).join('\n') || (r.stdout + r.stderr).slice(0, 600)).trim() }
 }
-
-/** `refused`: bad input, so the contract must reject it or `run` must throw. `writtenBy: AI`: asked for before a Build. */
-type Case = { name?: string; input?: unknown; expect?: unknown; refused?: unknown; writtenBy?: unknown; kind?: unknown }
 
 const caseName = (label: string, name: unknown) => (typeof name === 'string' && name.startsWith(label) ? name : `${label}: ${name ?? 'case'}`)
 
@@ -367,8 +367,9 @@ async function codeRules(dir: string, boxes: { use: string }[]): Promise<{ line:
 
 const NOT_RUN = 'The code breaks a code rule, so it was not loaded or run.'
 
-/** A figure for the whole build, only when every attempt reported it. */
-function totalUsage(attempts: BuildAttempt[]): Usage | undefined {
+/** A figure for the whole build, only when every call to the provider reported it. */
+function totalUsage(rec: BuildRecord): Usage | undefined {
+  const attempts: { usage?: Usage }[] = [...(rec.extraCases ?? []).filter((x) => x.asked), ...(rec.attempts ?? [])]
   const out: Usage = {}
   for (const k of ['tokensIn', 'tokensOut', 'costUsd'] as const) {
     if (attempts.every((a) => a.usage?.[k] !== undefined)) out[k] = attempts.reduce((sum, a) => sum + a.usage![k]!, 0)
@@ -378,28 +379,21 @@ function totalUsage(attempts: BuildAttempt[]): Usage | undefined {
 
 // ---- Repair after failed checks -----------------------------------------------------------------------------
 
-/** The cases of a component's cases.yaml, or none when there is no file or it cannot be read. */
-function casesIn(file: string): Case[] {
-  try {
-    const cases = (parseYaml(readFileSync(file, 'utf8')) as { cases?: unknown } | null)?.cases
-    return Array.isArray(cases) ? (cases as Case[]).filter(Boolean) : []
-  } catch {
-    return []
-  }
-}
+const casesIn = (file: string) => casesOfText(textOf(file))
 
 /**
  * The test cases a machine can check, and the real cases saved from runs, must survive the build: checks that pass
- * because a test was changed or removed prove nothing. Returns what was lost, or undefined.
+ * because a test was changed or removed prove nothing. `before` is the cases.yaml the code writer started from.
+ * Returns what was lost, or undefined.
  */
-function lostCases(clientDir: string, sandbox: string, use: string): string | undefined {
+function lostCases(clientDir: string, sandbox: string, use: string, before: string | undefined): string | undefined {
   const dir = `components/${use}`
-  const after = casesIn(join(sandbox, dir, 'tests', 'cases.yaml'))
-  const lost = casesIn(join(clientDir, dir, 'tests', 'cases.yaml')).filter(
-    (c) => typeof c.expect === 'object' && c.expect !== null && c.input !== undefined && !/<\w+>/.test(JSON.stringify(c.input))
-      && !after.some((a) => isDeepStrictEqual(a.input, c.input) && isDeepStrictEqual(a.expect, c.expect)),
+  const after = casesIn(casesPath(sandbox, use))
+  const lost = casesOfText(before).filter(
+    (c) => (c.refused === true || (typeof c.expect === 'object' && c.expect !== null)) && c.input !== undefined && !/<\w+>/.test(JSON.stringify(c.input))
+      && !after.some((a) => isDeepStrictEqual(a.input, c.input) && isDeepStrictEqual(a.expect, c.expect) && a.refused === c.refused),
   )
-  if (lost.length) return `These test cases were changed or removed from tests/cases.yaml: ${lost.map((c) => c.name ?? 'case').join(', ')}. Keep them as they were.`
+  if (lost.length) return `These test cases were changed or removed from tests/cases.yaml: ${lost.map((c) => c.name ?? 'case').join(', ')}. They were put back. Keep them as they are.`
   if (existsSync(join(clientDir, dir, RECORDED_CASES)) && !existsSync(join(sandbox, dir, RECORDED_CASES))) return `${RECORDED_CASES} was removed.`
   return undefined
 }
@@ -418,6 +412,13 @@ function putBack(clientDir: string, sandbox: string, paths: string[]) {
       cpSync(from, to)
     }
   }
+}
+
+/** For the first prompt: an API provider sees nothing of the working copy but what is written in the prompt. */
+function casesSection(before: Map<string, string | undefined>): string {
+  const blocks = [...before].filter(([, text]) => casesOfText(text).length).flatMap(([use, text]) => [`### components/${use}/tests/cases.yaml`, '```yaml', text!.slice(0, 20_000), '```'])
+  if (!blocks.length) return ''
+  return ['', '', '## Test cases your code must pass', 'A case with "refused: true" passes when the contract rejects the input or run throws an Error with a plain message. A crash such as a TypeError does not count.', ...blocks].join('\n')
 }
 
 /**
@@ -512,7 +513,15 @@ export class BuildManager {
     const allowed = boxes.map((b) => `components/${b.use}/`)
     const task = readFileSync(join(sandbox, 'BUILD_TASK.md'), 'utf8')
     const tsconfig = readFileSync(join(sandbox, 'tsconfig.json'), 'utf8')
-    let prompt = task + '\n\nBuild every component listed above now.'
+    // before any code is written, so the cases come from the contract and the rules and not from the code
+    rec.extraCases = []
+    for (const box of boxes) {
+      rec.extraCases.push(await addExtraCases({ provider, sandbox, clientDir, box }))
+      rec.usage = totalUsage(rec)
+      this.save(rec)
+    }
+    const before = new Map(boxes.map((b) => [b.use, textOf(casesPath(sandbox, b.use))]))
+    let prompt = task + casesSection(before) + '\n\nBuild every component listed above now.'
     for (let n = 1; ; n++) {
       const attempt: BuildAttempt = { n, startedAt: new Date().toISOString(), checks: [] }
       rec.attempts!.push(attempt)
@@ -521,28 +530,40 @@ export class BuildManager {
         const res = await provider.build({ cwd: sandbox, system: BUILD_SYSTEM, prompt })
         attempt.summary = rec.summary = res.text.trim().slice(0, 2000)
         attempt.usage = res.usage
-        rec.usage = totalUsage(rec.attempts!)
+        rec.usage = totalUsage(rec)
       } catch (e) {
         attempt.error = (e as Error).message
         attempt.usage = (e as ProviderError).usage
-        rec.usage = totalUsage(rec.attempts!)
+        rec.usage = totalUsage(rec)
         // nothing was built yet: the build failed. During a repair there is work to show, so it is checked again as it is
         if (n === 1) throw e
         rec.error = `The AI stopped with an error on attempt ${n}: ${attempt.error}`
       }
       // the type check's settings are ours, whatever the provider did to them
       writeFileSync(join(sandbox, 'tsconfig.json'), tsconfig)
+      // the cases are put right before they are run, and before Accept could copy them
+      const lost = new Map<string, string>()
+      for (const b of boxes) {
+        const why = lostCases(clientDir, sandbox, b.use, before.get(b.use))
+        if (why) lost.set(b.use, why)
+        const file = casesPath(sandbox, b.use)
+        const keep = keptCases(before.get(b.use), textOf(file), b.use.split('/')[1])
+        if (keep !== undefined && keep !== textOf(file)) {
+          mkdirSync(dirname(file), { recursive: true })
+          writeFileSync(file, keep)
+        }
+      }
       rec.changes = await diffSandbox(clientDir, sandbox, allowed)
-      rec.checks = attempt.checks = await this.check(clientDir, sandbox, boxes, rec.changes, n)
+      rec.checks = attempt.checks = await this.check(sandbox, boxes, rec.changes, n, lost)
       attempt.finishedAt = new Date().toISOString()
       const failed = rec.checks.filter((c) => c.status === 'fail')
       if (attempt.error || !failed.length || n > rec.repairs!) break
       const restored = [
         ...rec.changes.filter((c) => !c.allowed).map((c) => c.path),
-        ...boxes.filter((b) => lostCases(clientDir, sandbox, b.use)).flatMap((b) => ['tests/cases.yaml', RECORDED_CASES].map((f) => `components/${b.use}/${f}`).filter((p) => existsSync(join(clientDir, p)))),
+        ...[...lost.keys()].map((use) => `components/${use}/${RECORDED_CASES}`).filter((p) => existsSync(join(clientDir, p))),
       ]
       putBack(clientDir, sandbox, restored)
-      prompt = repairPrompt(task, sandbox, boxes, rec.changes, failed, [...new Set(restored)])
+      prompt = repairPrompt(task, sandbox, boxes, rec.changes, failed, [...new Set([...restored, ...[...lost.keys()].map((use) => `components/${use}/tests/cases.yaml`)])])
     }
     rec.status = 'review'
     rec.finishedAt = new Date().toISOString()
@@ -550,7 +571,7 @@ export class BuildManager {
   }
 
   /** Everything that is checked, on the working copy as it is now. */
-  private async check(clientDir: string, sandbox: string, boxes: { label: string; use: string }[], changes: FileChange[], attempt: number): Promise<CheckLine[]> {
+  private async check(sandbox: string, boxes: { label: string; use: string }[], changes: FileChange[], attempt: number, lost: Map<string, string>): Promise<CheckLine[]> {
     const checks: CheckLine[] = []
     const blocked = changes.filter((c) => !c.allowed)
     if (blocked.length) checks.push({ name: 'Stayed inside the boxes', status: 'fail', detail: `These files are outside the boxes being built and will not be accepted: ${blocked.map((b) => b.path).join(', ')}` })
@@ -558,8 +579,8 @@ export class BuildManager {
     for (const b of boxes) {
       const f = join(sandbox, 'components', b.use, 'component.ts')
       if (!existsSync(f)) checks.push({ name: `${b.label}: component.ts`, status: 'fail', detail: 'The provider did not write component.ts.' })
-      const lost = lostCases(clientDir, sandbox, b.use)
-      if (lost) checks.push({ name: `${b.label}: kept its test cases`, status: 'fail', detail: lost })
+      const why = lost.get(b.use)
+      if (why) checks.push({ name: `${b.label}: kept its test cases`, status: 'fail', detail: why })
     }
     checks.push(await typeCheck(this.env, sandbox))
     // A loaded module stays in memory under its path, so a file that component.ts imports would be checked as an earlier

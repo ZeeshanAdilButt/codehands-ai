@@ -42,6 +42,8 @@ export interface ChatRequest {
   timeoutMs?: number
   signal?: AbortSignal
   session?: ChatSession
+  /** Set when the call is not a turn of a conversation. Only the scripted provider reads it. */
+  purpose?: 'test-cases'
   /** Plain-words progress while the provider works. */
   onProgress?: (text: string) => void
 }
