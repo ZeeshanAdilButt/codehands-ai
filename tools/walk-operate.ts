@@ -179,9 +179,10 @@ export async function seedOperate(c: ConsoleContext) {
     const run = i < 8 ? done[i * 2 % Math.max(1, done.length)]?.id : undefined
     const id = await p.services.memory.propose(T, { scope: scope as any, scopeRef: ref || undefined, text: i < texts.length ? text! : `${text} (variant ${i})`, by: pick(people), sourceRunId: run })
     memIds.push(id)
-    if (i % 3 !== 0) await p.services.memory.approve(T, id, 'owner@jiffy.local')
-    if (i % 7 === 0) await p.services.memory.setStatus(T, id, 'retired', 'owner@jiffy.local')
+    // a waiting one is approved or rejected, and only an approved one is retired
     if (i % 11 === 5) await p.services.memory.setStatus(T, id, 'rejected', 'owner@jiffy.local')
+    else if (i % 3 !== 0 || i % 7 === 0) await p.services.memory.approve(T, id, 'owner@jiffy.local')
+    if (i % 7 === 0 && i % 11 !== 5) await p.services.memory.setStatus(T, id, 'retired', 'owner@jiffy.local')
   }
   await db.query(`update memories set uses = (abs(hashtext(id)) % 40) where status in ('approved', 'retired')`)
   await db.query(`update memories set created_at = now() - (abs(hashtext(id)) % 25 || ' days')::interval where true`)
