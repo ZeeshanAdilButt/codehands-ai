@@ -391,8 +391,14 @@ export function builderRoutes(c: ConsoleContext) {
 
   // ---- The client's own data tables: declared in tables.yaml, applied by the owner ----
   const tablesFile = (name: string) => join(clientDir(name), TABLES_FILE)
-  /** The folder as the change log knows it, so another folder or project cannot take over a table by using its name. */
-  const folderRef = (name: string) => `${c.projects.tag() ? `projects/${c.projects.tag()}/` : ''}clients/${TT()}/${clientSlug(name)}`
+  /**
+   * The folder as the change log knows it, so another folder or project cannot take over a table by using its name.
+   * It must not depend on where the project sits on disk, or moving it would lock the owner out of their own tables.
+   */
+  const folderRef = (name: string) => {
+    const project = c.projects.identity()
+    return `${project ? `projects/${project}/` : ''}clients/${TT()}/${clientSlug(name)}`
+  }
   const declaredIn = (text: string | null) => {
     try {
       return parseClientTables(text ?? '')

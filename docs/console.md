@@ -115,7 +115,7 @@ tables:
 ```
 
 - **Allowed changes:** a new table, a new column that may be empty, and letting a required column be empty. Everything that would drop or rewrite data is refused with the reason (removing or renaming a table or column, another type, another key, a new required column), and then nothing in the file is applied.
-- **Walls:** each workspace gets its own table in the database, with `tenant_id` and row level security. A name belongs to one client folder of the workspace.
+- **Walls:** each workspace gets its own table in the database, with `tenant_id` and row level security. A name belongs to one client folder of the workspace. In the desktop app the folder is known by its project (the creation time in `jiffy.project.json`), its workspace and its own name, so moving, renaming or cloning the project keeps its tables.
 - **Test and live rows** are kept apart by the `env` column: draft and staging runs see only what draft and staging runs wrote.
 - **Boxes** use three tools and never SQL. List the ones a component calls in its `tools` field. The library box `code/call-tool` can call them too.
 
