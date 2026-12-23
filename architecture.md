@@ -372,7 +372,7 @@ The **run state** (`RunState` in `graph.ts`) has these channels: `request` (the 
 
 ### Routes, decisions and loops
 
-A route, decision or review returns `exit('name', output)`; a conditional edge sends the run along the arrow named `box.exit`. Loops are ordinary arrows that go back; a box that is not inside a for-each may run at most `max_visits` times (default 10) or the run fails with `LoopExceeded`. **For each** runs its body **one item at a time** (a cursor loop, `graph.ts`), is not allowed to nest, and a review inside the body works with plain checkpoints. With `parallel` (2 to 8) one graph step takes that many items through the body at once; `compile.ts` refuses it for a body that asks a person, has an Action, a cycle or `retry_for`.
+A route, decision or review returns `exit('name', output)`; a conditional edge sends the run along the arrow named `box.exit`. Loops are ordinary arrows that go back; a box that is not inside a for-each may run at most `max_visits` times (default 10) or the run fails with `LoopExceeded`. **For each** runs its body **one item at a time** (a cursor loop, `graph.ts`), is not allowed to nest, and a review inside the body works with plain checkpoints. With `parallel` (2 to 8) one graph step takes that many items through the body at once; `compile.ts` refuses it for a body with a review, a long-running agent, an Action, a cycle or `retry_for`.
 
 ### Review pauses and resume
 
@@ -1005,7 +1005,7 @@ Status words: **Built and tested with fakes** (works in tests and the walk-throu
 | Harness, recording, replay, budgets, policy | Built and tested with fakes | Replay proven by counters on the ERP database, ERP API and model |
 | Review pause surviving a restart | Built and tested with fakes | Closed and reopened embedded database; never on real Postgres |
 | Crash recovery (next worker continues, cut-off box repeats with the same key) | Built and tested with fakes | `tests/harness.test.ts` |
-| For-each | Built and tested with fakes | One item at a time unless the box sets `parallel` (2 to 8). Refused when the loop asks a person, has an Action or a cycle, or uses `retry_for`; a code box that writes through a connection is not detected. No nesting |
+| For-each | Built and tested with fakes | One item at a time unless the box sets `parallel` (2 to 8). Refused when the loop can wait for a person (a review or a long-running agent), has an Action or a cycle, or uses `retry_for`; a code box that writes through a connection is not detected. No nesting |
 | Box time limit | Built and tested with fakes | A try over its `timeout` is told to stop through `ctx.signal` and its late answer is never recorded. A statement or email already being sent cannot be recalled (Gmail's `/send` checks only on the way in), a box that reads `ctx.signal` cannot run its test cases in Build it, and cancelling a run does not stop the box that is running |
 | Run queue | Built; races tried on real Postgres | `PgQueue`. `tests/postgres-races.test.ts` (two workers on one run, one event twice, two reviewers on one review) passed against Postgres 16 in a local container and skips without `AP_TEST_POSTGRES_URL`; its new CI step has not run yet. pg-boss: not built |
 | Real Postgres | Partly tried | CI job `real-postgres` applied the migrations, created an owner, wrote a logical backup and a `pg_dump` on Postgres 16 (run `47070503898`). The race tests, the Database screen's check, and a client table with its logical dump were also run against a local Postgres 16. The full suite and the RLS tests have never run against it |
@@ -1026,7 +1026,7 @@ Status words: **Built and tested with fakes** (works in tests and the walk-throu
 | Accounts, sessions, invitations, reset | Built and tested with fakes | Too many wrong passwords lock an account or an address for a while (counted in memory, per process). SMTP TLS paths and real GitHub or Google sign-in never run |
 | Connectors (REST, SQL, Gmail, IMAP, SMTP, HubSpot, Odoo, Business Central, Slack, WhatsApp) | Built and tested with fakes | Docs-verified; none ever run against a real account |
 | Mailbox polling in a running server | Built and tested with fakes | The process that runs the timers (`pnpm start`, the desktop app, `pnpm api`, `ops api`) polls Gmail for enabled email sources, beside schedules, alert rules, review notices and the retention purge. IMAP is not polled; never run against a real mailbox |
-| Telling reviewers that a run waits (email, Slack webhook) | Built and tested with fakes | Set up per workspace under **Alerts**, with a test message; once per review and recipient, live runs only. No real email or Slack message has been sent |
+| Telling reviewers that a run waits (email, Slack webhook) | Built and tested with fakes | Set up per workspace under **Alerts**, with a test message; once per review and recipient, not for draft or console test runs. No real email or Slack message has been sent |
 | RabbitMQ ingress | Stubbed | Fake broker |
 | Review answers from Slack, email links, WhatsApp | Built, not wired | Routes and dispatcher exist; no process starts them. The review notices above carry a link that needs a sign-in |
 | MCP server and MCP tool sources | Built and tested with fakes | Not tried with a real client; tool sources not configurable from the console |
@@ -1036,7 +1036,7 @@ Status words: **Built and tested with fakes** (works in tests and the walk-throu
 | Object storage | Built (local folder, memory) | S3 or R2: not built |
 | Long-running agent | Built and tested with fakes | Scripted models; no UI |
 | Observability: events, run views, rollups, alerts | Built and tested with fakes | Server logs are one JSON line per event with known secret shapes masked. OpenTelemetry or tracing: not built |
-| Retention purge | Built and tested with fakes | Per workspace, off until the owner turns it on under **Data retention**; the timers purge every 10 minutes and write an audit entry. Redaction per client: not built |
+| Retention purge | Built and tested with fakes | Per workspace, off until the owner turns it on under **Data retention**; the timers purge every 10 minutes and write an audit entry. Rows in client data tables are never purged. Redaction per client: not built |
 | Docker Compose stack | Stubbed | Compose file validates; never started. The image now also builds the web app, and that change has not been built |
 | Hosted gaps | Not built | Building on a hosted stack (Ask AI, client folders, AI settings, the Database screen, connecting a connector), workflows with their own client-folder boxes, saving a Gmail sign-in, shared login throttle |
 | Backups | Partly tried | Logical backup and restore tested; the restore test passes in CI against a real Postgres 16 |
