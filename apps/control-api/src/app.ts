@@ -354,6 +354,34 @@ export function createApp(p: Platform, o: AppOptions = {}) {
     const b = await json(c, z.object({ name: z.string(), expected: z.unknown().optional(), tags: z.array(z.string()).optional() }))
     return c.json({ caseId: await s.tests.createCaseFromRun(t(c), c.req.param('id'), b) }, 201)
   })
+  // cases written by hand or imported; the service says what is wrong with one, so the schemas here stay loose
+  const CaseFormatName = z.enum(['json', 'csv'])
+  app.post('/v1/workflows/:name/tests', async (c) => {
+    const b = await json(c, z.object({ name: z.unknown(), input: z.unknown(), expected: z.unknown(), tags: z.unknown() }).partial())
+    return c.json({ caseId: await s.tests.addCase(t(c), c.req.param('name'), b, c.get('actor')) }, 201)
+  })
+  app.post('/v1/workflows/:name/tests/import', async (c) => {
+    const b = await json(c, z.object({ format: CaseFormatName, text: z.string().max(5_000_000) }))
+    return c.json(await s.tests.importCases(t(c), c.req.param('name'), b.text, b.format, c.get('actor')), 201)
+  })
+  app.get('/v1/workflows/:name/tests/export', async (c) => {
+    const format = CaseFormatName.parse(c.req.query('format') ?? 'json')
+    const name = c.req.param('name')
+    return c.body(await s.tests.exportCases(t(c), name, format), 200, {
+      'content-type': format === 'csv' ? 'text/csv; charset=utf-8' : 'application/json; charset=utf-8',
+      'content-disposition': `attachment; filename="${name.replace(/[^\w.-]/g, '_')}-test-cases.${format}"`,
+    })
+  })
+  app.patch('/v1/tests/:id', async (c) => {
+    // strict: the input of a recorded case belongs to its run, so a change to it is refused, not silently dropped
+    const b = await json(c, z.strictObject({ name: z.unknown(), expected: z.unknown(), tags: z.unknown() }).partial())
+    await s.tests.updateCase(t(c), c.req.param('id'), b, c.get('actor'))
+    return c.json({ ok: true })
+  })
+  app.delete('/v1/tests/:id', async (c) => {
+    await s.tests.deleteCase(t(c), c.req.param('id'), c.get('actor'))
+    return c.json({ ok: true })
+  })
   app.post('/v1/workflows/:name/bundles/:bundleId/score', async (c) => {
     const r = await s.tests.scoreBundle(t(c), c.req.param('name'), c.req.param('bundleId'))
     return c.json(r)

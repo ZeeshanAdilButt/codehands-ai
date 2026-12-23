@@ -93,7 +93,7 @@ export class ProposalService {
     const bundleId = o.bundleId ?? (await this.deployments.labels(tenantId, o.workflow)).live?.bundleId
     if (!bundleId) throw new QualityError(400, `workflow ${o.workflow} has no live bundle to score against; pass bundleId`)
     const cases = await db.query('select id, name, source_run_id, input, expected from test_cases where workflow = $1 and source_run_id is not null order by created_at', [o.workflow])
-    if (!cases.length) throw new QualityError(400, `workflow ${o.workflow} has no test cases; mark some runs as correct first`)
+    if (!cases.length) throw new QualityError(400, `workflow ${o.workflow} has no test cases with a recorded run; mark some runs as correct first`)
     const versions = await this.prompts.versions(tenantId, o.key)
     if (!versions.length) throw new NotFoundError(`prompt ${o.key} not found`)
     const bundle = await this.deployments.get(tenantId, bundleId)
