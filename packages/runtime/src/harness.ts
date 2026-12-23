@@ -5,12 +5,13 @@ import type {
   PromptStore, ResolvedPrompt, TenantToolResolver, Tool, ToolServiceFactories, ToolServices, TuningSnapshot,
 } from '@ap/ports'
 import { renderTemplate, newId, HARNESS_SETTINGS, kindInfo, parseDuration, untilAborted } from '@ap/core'
-import { hasRedaction, recording, scopedDocuments } from '@ap/ports'
+import { hasRedaction, privateValues, recording, scopedDocuments } from '@ap/ports'
 import { CallBroker, RunTracker, type ReplayPlan } from './calls.ts'
 import { isFirst } from './compile.ts'
 import { InputError, LoopExceeded, PolicyBlocked, RetryWithFeedback, RetryLater, isFatal, FatalError } from './errors.ts'
 
 export interface HarnessDeps {
+  executionKey?: Buffer
   registry: ComponentRegistry
   sink: EventSink
   prompts: PromptStore
@@ -121,6 +122,10 @@ export class Harness {
   /** Where run events are written (the graph writes the for-each events through it). */
   get sink(): EventSink {
     return this.deps.sink
+  }
+
+  get executionKey(): Buffer | undefined {
+    return this.deps.executionKey
   }
 
   mapInput(node: NodeIR, comp: ComponentDef, root: Record<string, unknown>): unknown {
@@ -289,17 +294,22 @@ export class Harness {
   ) {
     const safe = await recording(env.db, env.tenantId)
     const versions = (p.prompts ?? []).flatMap((x) => x.versions)
+    const displayedIn = p.input === undefined ? null : safe.json(p.input)
+    const displayedOut = p.output === undefined ? null : safe.json(p.output)
+    const privateIn = p.input === undefined ? null : privateValues([env.tenantId, env.runId, nodeId, String(visit), 'input'], p.input, displayedIn!, this.deps.executionKey)
+    const privateOut = p.output === undefined ? null : privateValues([env.tenantId, env.runId, nodeId, String(visit), 'output'], p.output, displayedOut!, this.deps.executionKey)
     await env.db.query(
-      `insert into node_runs (id, tenant_id, run_id, node_id, visit, attempt, status, input, output, error, port, started_at, finished_at, ms, prompt_versions)
-       values ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9::jsonb,$10,$11,$12,$13,$14,$15::jsonb)
+      `insert into node_runs (id, tenant_id, run_id, node_id, visit, attempt, status, input, output, private_input, private_output, error, port, started_at, finished_at, ms, prompt_versions)
+       values ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9::jsonb,$10,$11,$12,$13,$14,$15,$16,$17::jsonb)
        on conflict (run_id, node_id, visit) do update set status = excluded.status, attempt = excluded.attempt,
          input = coalesce(excluded.input, node_runs.input), output = coalesce(excluded.output, node_runs.output),
+         private_input = coalesce(excluded.private_input, node_runs.private_input), private_output = coalesce(excluded.private_output, node_runs.private_output),
          error = excluded.error, port = coalesce(excluded.port, node_runs.port),
          finished_at = coalesce(excluded.finished_at, node_runs.finished_at), ms = coalesce(excluded.ms, node_runs.ms),
          prompt_versions = coalesce(excluded.prompt_versions, node_runs.prompt_versions)`,
       [
         newId('nr'), env.tenantId, env.runId, nodeId, visit, p.attempt ?? 1, p.status,
-        p.input === undefined ? null : safe.json(p.input), p.output === undefined ? null : safe.json(p.output),
+        displayedIn, displayedOut, privateIn, privateOut,
         p.error ? safe.text(p.error) : null, p.port ?? null, p.started ?? null, p.finished ?? null, p.ms ?? null,
         versions.length ? safe.json(versions) : null,
       ],
@@ -511,9 +521,11 @@ export class Harness {
     const safe = await recording(env.db, env.tenantId)
     const exists = await env.db.query('select status from reviews where id = $1', [reviewId])
     if (!exists.length) {
+      const displayedData = safe.json(payload.data ?? null)
+      const privateData = privateValues([env.tenantId, reviewId, 'data'], payload.data ?? null, displayedData, this.deps.executionKey)
       await env.db.query(
-        `insert into reviews (id, tenant_id, run_id, node_id, workflow, status, question, data, options) values ($1,$2,$3,$4,$5,'asked',$6,$7::jsonb,$8::jsonb) on conflict (id) do nothing`,
-        [reviewId, env.tenantId, env.runId, nodeId, env.workflow, safe.text(payload.question), safe.json(payload.data ?? null), safe.json(payload.options ?? null)],
+        `insert into reviews (id, tenant_id, run_id, node_id, workflow, status, question, data, private_data, options) values ($1,$2,$3,$4,$5,'asked',$6,$7::jsonb,$8,$9::jsonb) on conflict (id) do nothing`,
+        [reviewId, env.tenantId, env.runId, nodeId, env.workflow, safe.text(payload.question), displayedData, privateData, safe.json(payload.options ?? null)],
       )
       await this.deps.sink.write({ ...ids, type: 'review.asked', nodeId, key: `review:${nodeId}:${visit}:asked`, data: { reviewId, visit, question: payload.question, data: payload.data, options: payload.options } })
     }

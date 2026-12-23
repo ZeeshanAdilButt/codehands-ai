@@ -1,9 +1,11 @@
 import { expect, it, vi } from 'vitest'
+import { z } from 'zod'
 import { createApp } from '@ap/control-api'
-import { openState, sealState, redactor, categories, recordingPolicy } from '@ap/ports'
+import { defineComponent, library } from '@ap/components'
+import { openState, sealState, redactor, categories, recordingPolicy, workingValue } from '@ap/ports'
 import { scoreOutput } from '@ap/services'
 import { Recorder } from '@ap/runtime'
-import { T } from './helpers.ts'
+import { deploy, miniPlatform, T } from './helpers.ts'
 import { review, runMsg, triagePlatform } from './quality-helpers.ts'
 
 it('masks nested credentials even when every optional category is disabled', () => {
@@ -135,6 +137,117 @@ it('preserves actors, pre-upgrade mail identities and distinct case expectations
     const result = await tests.scoreBundle(T, 'triage', run.bundle_id)
     expect(Object.fromEntries(result.results.map(r => [r.name, r.score]))).toEqual({ same: 1, different: 0 })
     expect(JSON.stringify(await tests.matrix(T, 'triage'))).not.toContain('@example.org')
+  } finally {
+    await p.close()
+  }
+})
+
+it('shows real review data to reviewers, refuses redacted changes, and keeps real fields on partial edit', async () => {
+  const trigger = defineComponent({
+    kind: 'trigger', name: 'triggers/order-in', config: z.object({}),
+    input: z.object({ fields: z.object({ email: z.string(), phone: z.string(), total: z.number() }) }),
+    output: z.object({ fields: z.object({ email: z.string(), phone: z.string(), total: z.number() }) }),
+    async run({ input }) { return input },
+  })
+  const echo = defineComponent({
+    kind: 'code', name: 'code/echo-order', config: z.object({}),
+    input: z.object({ data: z.any() }), output: z.object({ data: z.any() }),
+    async run({ input }) { return { data: input.data } },
+  })
+  const p = await miniPlatform([...library, trigger, echo])
+  try {
+    await deploy(p, `
+workflow: order-review
+nodes:
+  start: { use: triggers/order-in }
+  ask: { use: reviews/person, config: { who: desk, question: Check order }, in: { data: $.trigger } }
+  send: { use: code/echo-order, in: { data: $.nodes.ask.data } }
+edges:
+  - start -> ask
+  - ask.approved -> send
+`)
+    const payload = { fields: { email: 'buyer@acme.test', phone: '+1 415 555 0123', total: 100 } }
+    const { runId } = await p.services.ingress.api(T, 'order-review', payload)
+    await p.worker.drain()
+
+    const db = p.root.forTenant(T)
+    const [rawRev] = await db.query('select id, data from reviews where run_id = $1', [runId])
+    expect(JSON.stringify(rawRev.data)).toContain('[REDACTED_EMAIL]')
+    expect(JSON.stringify(rawRev.data)).toContain('[REDACTED_PHONE]')
+
+    const open = await p.services.runs.openReviews(T)
+    expect(open[0].data).toEqual(payload)
+    expect((await p.services.runs.review(T, rawRev.id)).data).toEqual(payload)
+
+    await expect(p.services.runs.answerReview(T, rawRev.id, {
+      decision: 'approved', by: 'reviewer@acme.test',
+      changes: { fields: { email: '[REDACTED_EMAIL]', phone: '+1 415 555 0123', total: 120 } },
+    })).rejects.toThrow(/redacted/i)
+
+    await p.services.runs.answerReview(T, rawRev.id, {
+      decision: 'approved', by: 'reviewer@acme.test',
+      changes: { fields: { ...open[0].data.fields, total: 120 } },
+    })
+    await p.worker.drain()
+
+    const [runRow] = await db.query('select status, output, private_output from runs where id = $1', [runId])
+    expect(runRow.status).toBe('finished')
+    const unsealed = workingValue([T, runId, 'output'], runRow.output, runRow.private_output, p.engineDeps.executionKey)
+    expect(unsealed.nodes.send.data).toEqual({ fields: { email: 'buyer@acme.test', phone: '+1 415 555 0123', total: 120 } })
+  } finally {
+    await p.close()
+  }
+})
+
+it('preserves real node_runs output when a parallel for-each resumes after failure', async () => {
+  const trigger = defineComponent({
+    kind: 'trigger', name: 'triggers/list-in', config: z.object({}),
+    input: z.object({ items: z.array(z.string()) }),
+    output: z.object({ items: z.array(z.string()) }),
+    async run({ input }) { return input },
+  })
+  const makeEmail = defineComponent({
+    kind: 'code', name: 'code/make-email', config: z.object({}),
+    input: z.object({ email: z.string() }), output: z.object({ email: z.string() }),
+    async run({ input }) { return { email: input.email } },
+  })
+  let failOnce = true
+  let seenEmail: string | undefined
+  const useEmail = defineComponent({
+    kind: 'code', name: 'code/use-email', config: z.object({}),
+    input: z.object({ email: z.string() }), output: z.object({ seen: z.string() }),
+    async run({ input }) {
+      if (failOnce) { failOnce = false; throw new Error('transient failure') }
+      seenEmail = input.email
+      return { seen: input.email }
+    },
+  })
+  const p = await miniPlatform([...library, trigger, makeEmail, useEmail])
+  try {
+    await deploy(p, `
+workflow: parallel-pii
+nodes:
+  start: { use: triggers/list-in }
+  loop: { use: flow/for-each, over: $.trigger.items, config: { parallel: 2 } }
+  make: { use: code/make-email, in: { email: $.item } }
+  use: { use: code/use-email, in: { email: $.nodes.make.email }, config: { tries: 1 } }
+edges:
+  - start -> loop
+  - loop -> make
+  - make -> use
+`)
+    const { runId } = await p.engine.createRun({ tenantId: T, workflow: 'parallel-pii', input: { items: ['alice@acme.test'] }, triggerKind: 'api' })
+    const first = await p.engine.process(T, runId)
+    expect(first.status).toBe('failed')
+
+    const db = p.root.forTenant(T)
+    const [nr] = await db.query(`select output from node_runs where run_id = $1 and node_id = 'make'`, [runId])
+    expect(nr.output).toEqual({ email: '[REDACTED_EMAIL]' })
+
+    await db.query(`update runs set status = 'queued' where id = $1`, [runId])
+    const second = await p.engine.process(T, runId)
+    expect(second.status).toBe('finished')
+    expect(seenEmail).toBe('alice@acme.test')
   } finally {
     await p.close()
   }

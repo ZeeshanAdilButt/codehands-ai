@@ -306,6 +306,8 @@ alter table runs add column private_input text, add column private_output text;
 alter table events add column private_data text;
 alter table test_cases add column private_expected text;
 alter table reviews add column if not exists pending_answer text;
+alter table reviews add column if not exists private_data text;
+alter table node_runs add column if not exists private_input text, add column if not exists private_output text;
 ` },
   { id: 8, name: 'field rules of test sets', sql: () => m8 },
   { id: 9, name: 'what a memory was learned from', sql: () => m9 },

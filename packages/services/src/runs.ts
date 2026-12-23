@@ -1,5 +1,5 @@
 import { BadRequestError, ConflictError, NotFoundError, stableHash } from '@ap/core'
-import { openState, recording, redactor, sealState } from '@ap/ports'
+import { hasRedaction, openState, recording, redactor, sealState, workingValue } from '@ap/ports'
 import type { HumanAnswer, DatabaseRoot, Logger, Queue, RunProcessor } from '@ap/ports'
 
 export const RUN_QUEUE = 'runs'
@@ -190,12 +190,12 @@ export class RunsService {
   /** One review with the run it belongs to (the Review screen's detail pane). */
   async review(tenantId: string, reviewId: string) {
     const r = (await this.root.forTenant(tenantId).query(
-      `select v.id, v.run_id, v.node_id, v.workflow, v.status, v.question, v.data, v.options, v.answer, v.answered_by, v.asked_at, v.answered_at, u.customer, u.status as run_status
+      `select v.id, v.run_id, v.node_id, v.workflow, v.status, v.question, v.data, v.private_data, v.options, v.answer, v.answered_by, v.asked_at, v.answered_at, u.customer, u.status as run_status
        from reviews v join runs u on u.id = v.run_id where v.id = $1`,
       [reviewId],
     ))[0]
     if (!r) throw new NotFoundError(`review ${reviewId} not found`)
-    return { id: r.id, runId: r.run_id, nodeId: r.node_id, workflow: r.workflow, status: r.status, question: r.question, data: r.data, options: r.options, answer: r.answer, answeredBy: r.answered_by, askedAt: iso(r.asked_at), answeredAt: iso(r.answered_at), customer: r.customer, runStatus: r.run_status }
+    return { id: r.id, runId: r.run_id, nodeId: r.node_id, workflow: r.workflow, status: r.status, question: r.question, data: workingValue([tenantId, r.id, 'data'], r.data, r.private_data, this.executionKey), options: r.options, answer: r.answer, answeredBy: r.answered_by, askedAt: iso(r.asked_at), answeredAt: iso(r.answered_at), customer: r.customer, runStatus: r.run_status }
   }
 
   /** What people changed in reviews: the raw material for memory and prompt proposals. */
@@ -216,11 +216,17 @@ export class RunsService {
    */
   async openReviews(tenantId: string) {
     const rows = await this.root.forTenant(tenantId).query(
-      `select r.id, r.run_id, r.node_id, r.workflow, r.question, r.data, r.options, r.asked_at, u.customer, u.trigger_kind, u.input as run_input,
+      `select r.id, r.run_id, r.node_id, r.workflow, r.question, r.data, r.private_data, r.options, r.asked_at, u.customer, u.trigger_kind, u.input as run_input, u.private_input,
          (select count(*)::int from feedback f join runs fr on fr.id = f.run_id where fr.workflow = r.workflow and f.node_id = r.node_id) as corrections_before
        from reviews r join runs u on u.id = r.run_id where r.status = 'asked' order by r.asked_at`,
     )
-    return rows.map((r) => ({ id: r.id, runId: r.run_id, nodeId: r.node_id, workflow: r.workflow, question: r.question, data: r.data, options: r.options, askedAt: iso(r.asked_at), customer: r.customer, trigger: r.trigger_kind as string | null, source: r.run_input, correctionsBefore: r.corrections_before as number }))
+    return rows.map((r) => ({
+      id: r.id, runId: r.run_id, nodeId: r.node_id, workflow: r.workflow, question: r.question,
+      data: workingValue([tenantId, r.id, 'data'], r.data, r.private_data, this.executionKey),
+      options: r.options, askedAt: iso(r.asked_at), customer: r.customer, trigger: r.trigger_kind as string | null,
+      source: workingValue([tenantId, r.run_id, 'input'], { input: r.run_input }, r.private_input, this.executionKey).input,
+      correctionsBefore: r.corrections_before as number,
+    }))
   }
 
   /**
@@ -265,6 +271,7 @@ export class RunsService {
     if (r.status === 'cancelled') throw new ConflictError(`review ${reviewId} was closed because its run was cancelled`)
     const options = (r.options ?? []) as string[]
     if (options.length && !options.includes(answer.decision)) throw new BadRequestError(`decision "${answer.decision}" is not one of the review options: ${options.join(', ')}`)
+    if (answer.changes && hasRedaction(answer.changes)) throw new BadRequestError('Cannot submit redacted placeholder values in review changes.')
     const safe = await recording(db, tenantId)
     const recorded = safe.json(answer)
     const pending = recorded === JSON.stringify(answer) ? null : sealState([tenantId, r.run_id, 'resume'], JSON.stringify(answer), this.executionKey)

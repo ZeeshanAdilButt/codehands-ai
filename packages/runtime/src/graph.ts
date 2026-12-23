@@ -1,5 +1,6 @@
 import { Annotation, END, START, StateGraph } from '@langchain/langgraph'
 import { getPath, type ComponentRegistry, type NodeIR } from '@ap/core'
+import { workingValue } from '@ap/ports'
 import type { CompiledWorkflow } from './compile.ts'
 import { FatalError } from './errors.ts'
 import type { Harness, RunEnv } from './harness.ts'
@@ -67,9 +68,9 @@ export function buildGraph(compiled: CompiledWorkflow, registry: ComponentRegist
         const box = ir.nodes[at]
         const n = base[at] + index + 1
         if (box.max_visits) harness.checkVisits(at, box, n)
-        const [done] = await env.db.query(`select output, port from node_runs where run_id = $1 and node_id = $2 and visit = $3 and status = 'ok'`, [env.runId, at, n])
+        const [done] = await env.db.query(`select output, private_output, port from node_runs where run_id = $1 and node_id = $2 and visit = $3 and status = 'ok'`, [env.runId, at, n])
         const res = done
-          ? { output: done.output, port: done.port as string }
+          ? { output: workingValue([env.tenantId, env.runId, at, String(n), 'output'], done.output, done.private_output, harness.executionKey), port: done.port as string }
           : await harness.runBox(itemEnv, at, box, n, rootOf({ ...s, nodes: { ...s.nodes, ...clear, ...nodes }, item: items[index], index }), compiled.configs[at])
         nodes[at] = res.output
         ports[at] = res.port

@@ -333,7 +333,7 @@ export async function createPlatform(o: PlatformOptions = {}) {
     },
     /** Reviews reaching Slack, email and WhatsApp. Answers go to the same call the console uses. */
     createReviewDispatcher: (d: { channels: ReviewChannel[]; linkSecret: string; baseUrl: string; authorize?: ConstructorParameters<typeof ReviewDispatcher>[0]['authorize'] }) =>
-      new ReviewDispatcher({ root, answer: (t, r, a) => runs.answerReview(t, r, a), ...d }),
+      new ReviewDispatcher({ root, executionKey: key, answer: (t, r, a) => runs.answerReview(t, r, a), ...d }),
     registerDatabase: (name: string, db: Database) => void dbInstances.set(name, db),
     registerHttp: (name: string, h: Http) => void httpInstances.set(name, h),
     services: { clientTables, clientView, admin, retention,memory, prompts, budgets, policy, monitoring, deployments, connections, runs, tests, ingress, mcp: mcpService },

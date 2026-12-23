@@ -94,9 +94,9 @@ export class RetentionService {
       const ids = rows.map((r) => r.id as string)
       if (!ids.length) return { runs: 0 }
       await tx.query(`update runs set input = null, output = null, private_input = null, private_output = null, meta = meta || '{"purged": true}'::jsonb where id = any($1::text[])`, [ids])
-      await tx.query('update node_runs set input = null, output = null where run_id = any($1::text[])', [ids])
+      await tx.query('update node_runs set input = null, output = null, private_input = null, private_output = null where run_id = any($1::text[])', [ids])
       await tx.query(`update events set private_data = null, data = jsonb_build_object('purged', true) where run_id = any($1::text[]) and (type like 'call.%' or type like 'node.%' or type like 'review.%')`, [ids])
-      await tx.query(`update reviews set data = null, answer = null, pending_answer = null where run_id = any($1::text[])`, [ids])
+      await tx.query(`update reviews set data = null, private_data = null, answer = null, pending_answer = null where run_id = any($1::text[])`, [ids])
       await tx.query(`update feedback set before = null, after = null where run_id = any($1::text[])`, [ids])
       await tx.query('update test_cases set private_expected = null where source_run_id = any($1::text[])', [ids])
       await tx.query('delete from checkpoint_writes where thread_id = any($1::text[])', [ids])
