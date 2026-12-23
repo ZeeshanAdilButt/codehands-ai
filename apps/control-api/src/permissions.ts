@@ -97,6 +97,8 @@ export const ROUTES: Record<string, Gate> = {
   'POST /v1/memories/:id/reject': P('memory.decide'),
   'POST /v1/memories/:id/retire': P('memory.decide'),
   'POST /v1/memories/:id/widen': P('memory.decide'),
+  'GET /v1/memory-suggestions': P('memory.read'),
+  'POST /v1/memory-suggestions': P('memory.decide'),
   'GET /v1/audit': P('audit.read'),
   'GET /v1/prompts': P('prompts.read'),
   'GET /v1/prompts/:key': P('prompts.read'),
