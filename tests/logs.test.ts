@@ -1,4 +1,9 @@
 import { describe, it, expect, afterEach } from 'vitest'
+import { spawn } from 'node:child_process'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
 import { createLogger, maskSecrets } from '@ap/adapters'
 import { createApp, startTimers, type Platform } from '@ap/control-api'
@@ -168,4 +173,30 @@ describe('what the server logs', () => {
     await timers.stop()
     expect(read().find((l) => l.event === 'alert check failed')).toMatchObject({ level: 'error', workspace: T, error: 'mail relay down' })
   })
+
+  it('a hosted process that waits for the migrations says so in the same shape', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ap-wait-'))
+    const env = { ...process.env, AP_DATA_DIR: dir, DATABASE_URL: '' }
+    const child = spawn(process.execPath, ['--import', 'tsx', 'apps/cli/src/ops.ts', 'worker'], { cwd: fileURLToPath(new URL('..', import.meta.url)), env })
+    let text = ''
+    const said = new Promise<string>((resolve) => {
+      const take = (chunk: Buffer) => {
+        text += chunk.toString('utf8')
+        const line = text.split('\n').slice(0, -1).find((l) => l.includes('waiting for database migrations'))
+        if (line) resolve(line)
+      }
+      child.stdout.on('data', take)
+      child.stderr.on('data', take)
+      child.on('exit', () => resolve(text))
+    })
+    try {
+      expect(JSON.parse(await said)).toMatchObject({ level: 'info', event: 'waiting for database migrations' })
+    } finally {
+      child.removeAllListeners('exit')
+      const gone = new Promise((r) => (child.exitCode === null ? child.once('exit', r) : r(null)))
+      child.kill()
+      await gone
+      rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+    }
+  }, 90_000)
 })

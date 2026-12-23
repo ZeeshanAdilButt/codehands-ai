@@ -1,13 +1,15 @@
 import pg from 'pg'
 import type { DatabaseRoot } from '@ap/ports'
+import { createLogger } from '../log.ts'
 import { createRoot, type SqlDriver } from './database.ts'
 
 /** Real Postgres through DATABASE_URL. Not exercised by the tests (no server on the test machine). */
 export function createPgDatabase(connectionString: string): DatabaseRoot {
   const pool = new pg.Pool({ connectionString, max: 10 })
   // A restarted server or a dropped network closes connections. Without listeners that ends the process, and the error
-  // object carries the whole client, password included: say only the code. The pool connects again on the next query.
-  pool.on('error', (e: Error & { code?: string }) => console.error(`A database connection was lost${e.code ? ` (${e.code})` : ''}. It is opened again when needed.`))
+  // object carries the whole client, password included: log only the code. The pool connects again on the next query.
+  const log = createLogger()
+  pool.on('error', (e: Error & { code?: string }) => log.warn('database connection lost', { code: e.code }))
   pool.on('connect', (client) => client.on('error', () => {}))
   const driver: SqlDriver = {
     async query(sql, params) {

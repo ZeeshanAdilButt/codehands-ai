@@ -156,13 +156,15 @@ describe('a Postgres that drops a connection', () => {
       })
     })
     const port = await new Promise<number>((done) => server.listen(0, '127.0.0.1', () => done((server.address() as { port: number }).port)))
-    const said = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const written: string[] = []
+    const said = vi.spyOn(process.stderr, 'write').mockImplementation((s) => (written.push(String(s)), true))
     const root = createPgDatabase(`postgres://jiffy:hunter2@127.0.0.1:${port}/jiffy`)
     try {
       await root.query('select 1')
       sockets[0].destroy()
       await vi.waitFor(() => expect(said).toHaveBeenCalled())
-      expect(said.mock.calls).toEqual([[expect.stringMatching(/^A database connection was lost/)]])
+      expect(written.map((l) => JSON.parse(l))).toEqual([expect.objectContaining({ level: 'warn', event: 'database connection lost' })])
+      expect(written.join('')).not.toContain('hunter2')
       expect(await root.query('select 1')).toEqual([])
       expect(sockets).toHaveLength(2)
     } finally {

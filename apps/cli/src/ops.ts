@@ -2,7 +2,7 @@ import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { dirname, join } from 'node:path'
 import { serve } from '@hono/node-server'
-import { allMigrations, createPgDatabase, createPgliteDatabase, dumpLogical, migrate, restoreLogical } from '@ap/adapters'
+import { allMigrations, createLogger, createPgDatabase, createPgliteDatabase, dumpLogical, migrate, restoreLogical } from '@ap/adapters'
 import { AuthError, AccountService } from '@ap/services'
 import { createPlatform, migrateAll, registerDemoSystems, seedOrderIntake, startTimers, type Platform } from '@ap/control-api'
 import { fileURLToPath } from 'node:url'
@@ -63,7 +63,7 @@ async function waitForMigrations(root: DatabaseRoot, seconds = 120) {
   for (let i = 0; i < seconds; i++) {
     const have = new Set((await root.query<{ id: number }>('select id from schema_migrations').catch(() => [])).map((r) => r.id))
     if (want.every((id) => have.has(id))) return
-    if (i === 0) log('waiting for database migrations (run the migrate command)...')
+    if (i === 0) createLogger().info('waiting for database migrations', { hint: 'run the migrate command' })
     await new Promise((r) => setTimeout(r, 1000))
   }
   die('the database is still missing migrations; run: ops migrate')
