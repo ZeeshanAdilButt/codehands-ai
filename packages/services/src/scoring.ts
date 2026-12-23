@@ -1,3 +1,5 @@
+import type { Database } from '@ap/ports'
+
 /**
  * How a replay's output is compared with what a test case expects. With no rules every expected field must be
  * exactly equal. A test set (the cases of one workflow) can set a rule for a field, by its path in the expected
@@ -71,7 +73,7 @@ function failsRule(rule: FieldRule, e: any, a: unknown, judged?: Judged): string
 
 /**
  * Fraction of the values in `expected` that `actual` matches (1 = every expected field passes). `judged` holds the
- * judge's answer for each field with a judge rule, by path; see `scoreRun` in testsets.ts, which asks it.
+ * judge's answer for each field with a judge rule, by path; `scoreRun` asks for them.
  */
 export function scoreOutput(expected: unknown, actual: unknown, rules: FieldRule[] = [], judged: Record<string, Judged> = {}): Score {
   const byPath = new Map(rules.map((r) => [r.path, r]))
@@ -146,6 +148,30 @@ export function scoreOutput(expected: unknown, actual: unknown, rules: FieldRule
   // ignoring every field must not turn into a pass
   if (!t.total && ignored && !looked) return { score: 0, matched: 0, total: 0, misses: ['(nothing to compare)'], reasons: { '(nothing to compare)': 'the scoring rules ignore every field this case expects' } }
   return { score: t.total ? t.matched / t.total : 1, matched: t.matched, total: t.total, misses: t.misses, ...(rules.length ? { reasons: t.reasons } : {}) }
+}
+
+/** `scoreOutput` for the output of a run, after asking the judge about each judged field whose text is not the expected one. */
+export async function scoreRun(o: { tenantId: string; runId: string; expected: unknown; actual: unknown; rules: FieldRule[]; judge?: BoxJudge }): Promise<Score> {
+  const judged: Record<string, Judged> = {}
+  for (const r of o.rules) {
+    if (r.type !== 'judge') continue
+    const e = valueAt(o.expected, r.path)
+    const a = valueAt(o.actual, r.path)
+    if (typeof e !== 'string' || typeof a !== 'string' || !a.trim() || a === e) continue
+    try {
+      if (!o.judge) throw new Error('no judge is set up')
+      const g = await o.judge.grade(o.tenantId, r.judgeId, o.runId)
+      judged[r.path] = { pass: g.verdict === 'pass', reason: `the judge said no: ${g.reason ?? 'no reason given'}` }
+    } catch (err) {
+      judged[r.path] = { pass: false, reason: `the judge could not answer: ${(err as Error).message}` }
+    }
+  }
+  return scoreOutput(o.expected, o.actual, o.rules, judged)
+}
+
+/** The rules of one workflow's test set. */
+export async function testRules(db: Database, workflow: string): Promise<FieldRule[]> {
+  return ((await db.query('select rules from test_rules where workflow = $1', [workflow]))[0]?.rules ?? []) as FieldRule[]
 }
 
 /** The rules as they are stored, and every reason one of them cannot be. */

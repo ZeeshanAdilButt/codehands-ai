@@ -35,9 +35,10 @@ export interface QualityDeps {
 export function createQuality(d: QualityDeps) {
   const costs = new CostService(d.root, d.clock)
   const mailer = d.mailer ?? new MemoryMailer()
+  const judges = new JudgeService(d.root, d.model, d.clock)
   return {
-    judges: new JudgeService(d.root, d.model, d.clock),
-    proposals: new ProposalService(d.root, d.model, d.replayer, d.prompts, d.deployments, d.clock),
+    judges,
+    proposals: new ProposalService(d.root, d.model, d.replayer, d.prompts, d.deployments, d.clock, judges),
     clusters: new ClusterService(d.root, d.clock),
     alerts: new AlertService(d.root, { deployments: d.deployments, costs, mailer, http: d.http, clock: d.clock }),
     schedules: new ScheduleService(d.root, d.starter, d.clock),

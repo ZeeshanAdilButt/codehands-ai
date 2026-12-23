@@ -1,7 +1,7 @@
 import { BadRequestError, ConflictError, NotFoundError, newId, stableHash } from '@ap/core'
 import type { Database, DatabaseRoot, Replayer } from '@ap/ports'
 import { checkCase, cleanTags, expectedProblem, formatCases, nameProblem, parseCases, tagsProblem, type CaseContent, type CaseFormat } from './case-files.ts'
-import { scoreOutput } from './scoring.ts'
+import { parseRules, scoreOutput, scoreRun, testRules, type BoxJudge, type FieldRule } from './scoring.ts'
 
 const refuse = (problems: (string | undefined)[]) => {
   const bad = problems.filter((p): p is string => !!p)
@@ -21,7 +21,46 @@ function needsRecording(nodeId: string, data: { kind: string; name: string }): s
  * calls are answered from the recording; a case that has none and needs one does not pass.
  */
 export class TestService {
-  constructor(private root: DatabaseRoot, private replayer: Replayer) {}
+  constructor(private root: DatabaseRoot, private replayer: Replayer, private judge?: BoxJudge) {}
+
+  /** The field rules of a workflow's test set. */
+  async rules(tenantId: string, workflow: string): Promise<FieldRule[]> {
+    return testRules(this.root.forTenant(tenantId), workflow)
+  }
+
+  /**
+   * Replaces the field rules. A change makes every earlier result of the workflow untrue, so they are removed and
+   * its bundles have to be scored again.
+   */
+  async setRules(tenantId: string, workflow: string, raw: unknown, by?: string): Promise<{ rules: FieldRule[]; changed: boolean }> {
+    const { rules, problems } = parseRules(raw)
+    const db = this.root.forTenant(tenantId)
+    await this.requireWorkflow(db, workflow)
+    problems.push(...(await this.judgeProblems(tenantId, workflow, rules)))
+    if (problems.length) throw new BadRequestError(`these rules cannot be saved: ${problems.join('; ')}`, problems)
+    const changed = await db.transaction(async (tx) => {
+      if (stableHash(await testRules(tx, workflow)) === stableHash(rules)) return false
+      await tx.query(`insert into test_rules (tenant_id, workflow, rules) values ($1,$2,$3::jsonb) on conflict (tenant_id, workflow) do update set rules = excluded.rules, updated_at = now()`, [tenantId, workflow, JSON.stringify(rules)])
+      await tx.query('delete from test_results where case_id in (select id from test_cases where workflow = $1)', [workflow])
+      await tx.query('update bundles set test_score = null where workflow = $1', [workflow])
+      await this.audit(tx, tenantId, by, 'test.rules.changed', workflow, { rules })
+      return true
+    })
+    return { rules, changed }
+  }
+
+  private async judgeProblems(tenantId: string, workflow: string, rules: FieldRule[]): Promise<string[]> {
+    const judged = rules.filter((r) => r.type === 'judge')
+    if (!judged.length) return []
+    const judges = new Map((await this.judge?.list(tenantId, workflow))?.map((j) => [j.id, j]))
+    return judged.flatMap((r) => {
+      const j = judges.get(r.judgeId)
+      if (!j) return [`${r.path}: this workflow has no judge ${r.judgeId}`]
+      if (r.path.includes('[')) return [`${r.path}: a judge cannot check a field inside a list`]
+      if (!r.path.startsWith(`nodes.${j.nodeId}.`)) return [`${r.path}: this judge reads box "${j.nodeId}", so it can only check a field under nodes.${j.nodeId}.`]
+      return []
+    })
+  }
 
   /** "Mark this run as correct": the run's output (or the one given) becomes the expected output. */
   async createCaseFromRun(tenantId: string, runId: string, o: { name: string; expected?: unknown; tags?: string[]; pick?: (output: any) => unknown }): Promise<string> {
@@ -150,10 +189,10 @@ export class TestService {
           [ids],
         )
       : []
-    const by: Record<string, Record<string, { score: number; misses: string[]; status: string | null; recorded: boolean; runId: string | null; at: string }>> = {}
+    const by: Record<string, Record<string, { score: number; misses: string[]; reasons?: Record<string, string>; status: string | null; recorded: boolean; runId: string | null; at: string }>> = {}
     for (const r of results) {
-      const d = (r.details ?? {}) as { misses?: string[]; status?: string; recorded?: boolean }
-      ;(by[r.bundle_id] ??= {})[r.case_id] = { score: r.score as number, misses: d.misses ?? [], status: d.status ?? null, recorded: d.recorded !== false, runId: (r.run_id as string | null) ?? null, at: new Date(r.created_at).toISOString() }
+      const d = (r.details ?? {}) as { misses?: string[]; reasons?: Record<string, string>; status?: string; recorded?: boolean }
+      ;(by[r.bundle_id] ??= {})[r.case_id] = { score: r.score as number, misses: d.misses ?? [], ...(d.reasons ? { reasons: d.reasons } : {}), status: d.status ?? null, recorded: d.recorded !== false, runId: (r.run_id as string | null) ?? null, at: new Date(r.created_at).toISOString() }
     }
     return {
       cases: cases.map((c) => ({ id: c.id as string, name: c.name as string, sourceRunId: c.source_run_id as string | null, input: c.input, expected: c.expected, tags: c.tags as string[], createdAt: new Date(c.created_at).toISOString() })),
@@ -170,10 +209,12 @@ export class TestService {
   async scoreBundle(tenantId: string, workflow: string, bundleId: string, o: { pick?: (output: any) => unknown } = {}) {
     const db = this.root.forTenant(tenantId)
     const cases = await db.query('select id, name, source_run_id, input, expected from test_cases where workflow = $1 order by created_at, id', [workflow])
-    const results: { caseId: string; name: string; score: number; runId?: string; status: string; misses: string[]; recorded: boolean }[] = []
+    const rules = await testRules(db, workflow)
+    const results: { caseId: string; name: string; score: number; runId?: string; status: string; misses: string[]; reasons?: Record<string, string>; recorded: boolean }[] = []
     for (const c of cases) {
       let score = 0
       let misses: string[] = ['replay did not finish']
+      let reasons: Record<string, string> | undefined
       let runId: string | undefined
       let status = 'error'
       const recorded = c.source_run_id !== null
@@ -189,9 +230,10 @@ export class TestService {
           misses = [needsRecording(unanswered.node_id, unanswered.data)]
         } else if (rep.status === 'finished') {
           const out = (await db.query('select output from runs where id = $1', [rep.runId]))[0].output
-          const s = scoreOutput(c.expected, o.pick ? o.pick(out) : out)
+          const s = await scoreRun({ tenantId, runId: rep.runId, expected: c.expected, actual: o.pick ? o.pick(out) : out, rules, judge: this.judge })
           score = s.score
           misses = s.misses
+          reasons = s.reasons
         } else {
           const why = recorded ? undefined : (await db.query('select error from runs where id = $1', [rep.runId]))[0]?.error
           misses = [`replay ended as ${rep.status}${why ? `: ${why}` : ''}`]
@@ -199,8 +241,8 @@ export class TestService {
       } catch (e) {
         misses = [String((e as Error).message)]
       }
-      await db.query('insert into test_results (id, tenant_id, case_id, bundle_id, run_id, score, details) values ($1,$2,$3,$4,$5,$6,$7::jsonb)', [newId('tr'), tenantId, c.id, bundleId, runId ?? null, score, JSON.stringify(recorded ? { misses, status } : { misses, status, recorded })])
-      results.push({ caseId: c.id, name: c.name, score, runId, status, misses, recorded })
+      await db.query('insert into test_results (id, tenant_id, case_id, bundle_id, run_id, score, details) values ($1,$2,$3,$4,$5,$6,$7::jsonb)', [newId('tr'), tenantId, c.id, bundleId, runId ?? null, score, JSON.stringify({ misses, ...(reasons ? { reasons } : {}), status, ...(recorded ? {} : { recorded }) })])
+      results.push({ caseId: c.id, name: c.name, score, runId, status, misses, ...(reasons ? { reasons } : {}), recorded })
     }
     const mean = results.length ? results.reduce((a, r) => a + r.score, 0) / results.length : null
     if (mean !== null) await db.query('update bundles set test_score = $2 where id = $1', [bundleId, mean])

@@ -89,6 +89,8 @@ export const ROUTES: Record<string, Gate> = {
   'GET /v1/workflows/:name/tests/export': P('tests.read'),
   'PATCH /v1/tests/:id': P('tests.mark'),
   'DELETE /v1/tests/:id': P('tests.mark'),
+  'GET /v1/workflows/:name/test-rules': P('tests.read'),
+  'PUT /v1/workflows/:name/test-rules': P('tests.mark'),
   'POST /v1/workflows/:name/bundles/:bundleId/score': P('tests.score'),
   'GET /v1/memories': P('memory.read'),
   'POST /v1/memories/:id/approve': P('memory.decide'),

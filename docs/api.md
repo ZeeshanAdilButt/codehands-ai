@@ -96,8 +96,23 @@ Who may write: in the tables below `owner` means the agency (`agency-owner`; mos
 | `DELETE /v1/tests/:id` | client-admin | removes the case and its results; a bundle's score becomes the mean of the cases that are left |
 | `POST /v1/workflows/:name/tests/import` | client-admin | `{ format: "json" \| "csv", text }` adds up to 1000 cases, or none: 400 with `errors`, one line per bad row. JSON is a list of `{ name, input, expected, tags? }`. CSV has the columns `name,input,expected,tags`, with JSON in `input` and `expected` and tags separated by `;` |
 | `GET /v1/workflows/:name/tests/export?format=json\|csv` | client-admin | every case as a file that import reads back. In CSV a name or tag that a spreadsheet would run as a formula is written with a leading `'`, which import removes |
+| `GET /v1/workflows/:name/test-rules` | client-admin | `{ rules }`: how this workflow's test cases are compared, field by field. See "Scoring rules" below |
+| `PUT /v1/workflows/:name/test-rules` | client-admin | `{ rules }` replaces them and returns `{ rules, changed }`. A change removes the workflow's results and clears the score of its bundles. 400 with `errors`, 404 when the workflow has no deployment |
 | `POST /v1/workflows/:name/bundles/:bundleId/score` | client-admin | replays every case on a bundle; stores and returns the scores. See "Cases with no recording" below |
 | `GET /v1/bundles/:id/test-results` | any | results per case for one bundle |
+
+**Scoring rules.** With no rules every expected field must be exactly equal. A rule is `{ path, type }` for one field of `expected`, such as `nodes.read.total`; `[*]` means that field in every item of a list (`nodes.read.lines[*].sku`).
+
+| `type` | The field passes when |
+| --- | --- |
+| `ignore` | it is not looked at, whatever is under it. A case whose every field is ignored does not pass |
+| `number` | with `tolerance` (0 or more): the output is a number no further than that from the expected one |
+| `text` | the text is the same ignoring case and all spaces |
+| `contains` | the output text contains the expected text, ignoring case and with runs of spaces counted as one. An empty expected text only matches an empty one |
+| `unordered` | the list holds the same items in any order; rules on the items still apply |
+| `judge` | with `judgeId`: the text is exactly the same, or the workflow's judge passes the replay. The judge reads the whole output of its box, so the field must be under `nodes.<box>.` and not inside a list. A judge that fails to answer does not pass the field. Each such field whose text differs costs a model call |
+
+A rule whose type does not fit the expected value (a tolerance on a text) is compared exactly. When there are rules, each result also has `reasons`, one sentence per missed field. Prompt proposals score with the same rules. A new version of a judge's prompt does not remove earlier results; score again to apply it.
 
 **Cases with no recording.** A case written by hand or imported has no run to replay. It is run on its input with an empty record: models are called (for real, on every box, unless the model is a stand-in) and a write by an Action box gets a stand-in answer. When the run needs any other outside answer (a database, an HTTP read, a tool) or a person, the case scores 0 with status `needs_recording` and says which box, even if the box caught the error and finished. Its results carry `recorded: false`. To cover such a path, mark a finished run correct. Prompt proposals and cost estimates use only cases that have a recorded run.
 
@@ -306,6 +321,8 @@ Two rules sit on top: only an owner may put a bundle on the `live` label (builde
 | `GET /v1/workflows/:name/tests/export` | `tests.read` | owner, builder, client admin |
 | `PATCH /v1/tests/:id` | `tests.mark` | owner, builder, client admin |
 | `DELETE /v1/tests/:id` | `tests.mark` | owner, builder, client admin |
+| `GET /v1/workflows/:name/test-rules` | `tests.read` | owner, builder, client admin |
+| `PUT /v1/workflows/:name/test-rules` | `tests.mark` | owner, builder, client admin |
 | `POST /v1/workflows/:name/bundles/:bundleId/score` | `tests.score` | owner, builder, client admin |
 | `GET /v1/memories` | `memory.read` | owner, builder, client admin |
 | `POST /v1/memories/:id/approve` | `memory.decide` | owner, builder, client admin |

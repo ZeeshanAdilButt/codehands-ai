@@ -382,6 +382,11 @@ export function createApp(p: Platform, o: AppOptions = {}) {
     await s.tests.deleteCase(t(c), c.req.param('id'), c.get('actor'))
     return c.json({ ok: true })
   })
+  app.get('/v1/workflows/:name/test-rules', async (c) => c.json({ rules: await s.tests.rules(t(c), c.req.param('name')) }))
+  app.put('/v1/workflows/:name/test-rules', async (c) => {
+    const b = await json(c, z.object({ rules: z.unknown() }))
+    return c.json(await s.tests.setRules(t(c), c.req.param('name'), b.rules, c.get('actor')))
+  })
   app.post('/v1/workflows/:name/bundles/:bundleId/score', async (c) => {
     const r = await s.tests.scoreBundle(t(c), c.req.param('name'), c.req.param('bundleId'))
     return c.json(r)

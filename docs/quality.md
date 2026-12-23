@@ -21,7 +21,7 @@ A judge is a model-graded check on one box of one workflow ("did `read` get the 
 `POST /v1/workflows/:name/prompt-proposals {key, model}` does this:
 
 1. Takes the prompt version the live bundle uses (or the `live` label).
-2. Replays every test case that has a recorded run (not the ones written by hand or imported) on the live bundle with the current prompt. Cases that do not score 1 become the evidence, together with recent failed runs.
+2. Replays every test case that has a recorded run (not the ones written by hand or imported) on the live bundle with the current prompt, scored with the workflow's [scoring rules](api.md) (judge rules included). Cases that do not score 1 become the evidence, together with recent failed runs.
 3. Asks the model (gateway) for a better full prompt. The proposal is refused when the model returns the same text or drops a `{{placeholder}}` the box fills in.
 4. Replays every test case again with the new text (replay changes only that prompt; outside calls are answered from the recording, nothing is written).
 5. Stores the proposal with both mean scores, the **score difference** and a per-case table.

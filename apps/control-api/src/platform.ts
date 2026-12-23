@@ -232,7 +232,11 @@ export async function createPlatform(o: PlatformOptions = {}) {
     },
   })
   const runs = new RunsService(root, queue)
-  const tests = new TestService(root, engine)
+  // the judges are part of `quality`, made further down; they are only reached while a set with a judge rule is used
+  const tests = new TestService(root, engine, {
+    list: (tenantId, workflow) => quality.judges.list(tenantId, workflow),
+    grade: (tenantId, judgeId, runId) => quality.judges.grade(tenantId, judgeId, runId),
+  })
   const ingress = new IngressService(root, engine, queue, documents)
   const mailer = o.mailer ?? mailerFromEnv(env)
   const publicUrl = o.publicUrl ?? env.AP_PUBLIC_URL ?? 'http://localhost:8787'
