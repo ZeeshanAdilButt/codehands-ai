@@ -168,7 +168,7 @@ async function walkAgency(browser: Browser, combo: Combo, creds: { owner: string
   const routes = [
     '/', ...(desktop ? ['/projects'] : []), '/workflows', '/design', '/workflow/order-intake-demo', '/workflow/order-intake', '/clients/demo-orders', '/ask', ...(interviews[0] ? [`/ask/${interviews[0].id}`] : []), '/blueprints',
     '/runs', ...(runs[0] ? [`/runs/${runs[0].id}`] : []), '/review', '/tests', '/deployments', '/deployments/order-intake-demo', '/schedules', '/alerts', '/cost', '/judges',
-    '/proposals', '/connections', '/models', '/memory', '/people', '/settings', '/nowhere', ...operate,
+    '/proposals', '/connections', '/models', '/memory', '/people', '/retention', '/settings', '/database', '/nowhere', ...operate,
   ]
   for (const r of routes) {
     where = `#${r} @ ${combo.name}`
