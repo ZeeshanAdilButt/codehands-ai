@@ -32,13 +32,17 @@ The Answered tab (`GET /v1/reviews/history`) shows decision, who, how long it wa
 
 ## Tests
 
-`GET /v1/workflows/:name/test-matrix` returns the cases (input, expected result), the newest deployments with labels and score, and the newest result of each case on each deployment. A case passes when every field it expects is reproduced.
+`GET /v1/workflows/:name/test-matrix` returns the cases (input, expected result), the newest deployments with labels and score, and the newest result of each case on each deployment. A case passes when every field it expects is reproduced, or meets the scoring rule set for that field.
+
+Scoring rules (a button above the cases) sets, per field and for the whole workflow: ignore it, a number within a tolerance, the same text ignoring case and spaces, text that contains the expected words, a list in any order, or ask an existing judge about a free-text field. Saving a change removes the earlier results, so the deployments are scored again. Why it failed shows the reason for each missed field. The rules and the routes are described in [api.md](api.md).
 
 Before and after (live against the newest scored draft or staging deployment), pass rate per deployment and what it fixed or broke against the one before, cases with their result on the chosen deployment, and Why it failed (the fields that differ, expected against produced). Run now scores a deployment (confirmation with an estimate; a real model costs what it costs). Add a case from a real run in one click lists recent finished runs.
 
+Cases can also be written by hand (Add a case), imported from a CSV or JSON file (all rows or none, with the reason for each bad row) and exported. Edit changes the name, the expected output and the tags; Delete asks first. A case with no recorded run is labelled No recording, and shows Cannot be checked when the version needs an outside answer or a person to run it (see api.md).
+
 ## Deployments
 
-The labels as a flow: Draft, Staging, Live, and the previous live (the target of Roll back), each with its deployment, age, test cases passing and what to do next. Moving to live checks the score gate (the deployment must pass at least as large a share of the test cases as the live one): when it is not met, the confirmation says so and needs an explicit tick. Every move and roll back has a confirmation that states the exact effect (new runs follow the label, started runs finish where they started, nothing is deleted). Only the agency owner can put live or roll back. What changed compares two deployments: prompt wording as a line comparison, model and box settings, boxes, arrows and the code reference. All deployments and History (including rollbacks) follow.
+The labels as a flow: Draft, Staging, Live, and the previous live (the target of Roll back), each with its deployment, age, test cases passing and what to do next. Moving to live checks the score gate (every case must be scored on the deployment, and it must pass at least as large a share of them as the live one): when it is not met, the confirmation says so and needs an explicit tick. Every move and roll back has a confirmation that states the exact effect (new runs follow the label, started runs finish where they started, nothing is deleted). Only the agency owner can put live or roll back. What changed compares two deployments: prompt wording as a line comparison, model and box settings, boxes, arrows and the code reference. All deployments and History (including rollbacks) follow.
 
 ## Schedules
 
@@ -46,7 +50,9 @@ Question: what starts on a timer? Plain timing ("Every weekday at 08:00") for cr
 
 ## Alerts
 
-What fired (open or all, with a count, mark as seen, links to the runs and deployments) and the rules in words, with their numbers ("hours a review may wait: 24") that the owner can change, turn off or remove. New rules have a number field per type, an email, and for success and time rules an opt in to roll live back.
+What fired (open or all, with a count, mark as seen, links to the runs and deployments) and the rules in words, with their numbers ("hours a review may wait: 24") that the owner can change, turn off or remove. New rules have a number field per type, an email, a Slack tick (once a webhook is saved), and for success and time rules an opt in to roll live back. A delivery that failed is shown under the alert.
+
+Tell reviewers (owner only, same screen): email addresses and a Slack webhook that are told when a run starts waiting for a person, a test button with the result per recipient, and the notices that did not arrive. The link in a message (`#/review/<id>?workspace=<id>`) opens that review after sign-in; an answered one says it is not waiting any more.
 
 ## Cost
 
@@ -64,9 +70,13 @@ Request a proposal (workflow, prompt, model; shows how many test cases will be r
 
 Model, kind (stand-in or real and billed), prices per million tokens, fallback, last 30 days of use and an on or off switch; add or change a model below.
 
+## Feedback
+
+Question: what can the system learn from what people found? "Learn from these" lists, per box, the review corrections and runs marked wrong that no memory was made from yet (`GET /v1/memory-suggestions`), each with a link to its run. Suggest a memory asks which model writes the rule, says what it is sent and warns about a real model; the rule then waits on the Memory screen for approval. The table below lists every correction and whether it was used later. See [quality.md](quality.md).
+
 ## Memory
 
-Status tabs, scope filter and search; each memory shows where it applies (everywhere, a workflow, a box, a customer), its source (a correction on a run, or by hand, and who), its approval and use count. Approve, Reject and Forget (the note stays in the audit log) all confirm. `GET /v1/memories` accepts `status`, `scope` and `q`.
+Status tabs, scope filter and search; each memory shows where it applies (everywhere, a workflow, a box, a customer), its source (what it was suggested from, a correction on a run, or by hand, and who), its approval and use count. Approve, Reject and Forget (the note stays in the audit log) all confirm. `GET /v1/memories` accepts `status`, `scope` and `q`.
 
 ## Blueprints
 

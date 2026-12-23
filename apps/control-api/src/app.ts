@@ -1,6 +1,7 @@
 import { categories, recordingPolicy } from '@ap/ports'
 import { Hono, type Context } from 'hono'
 import { streamSSE } from 'hono/streaming'
+import { routePath } from 'hono/route'
 import { z, ZodError } from 'zod'
 import { PlatformError, type ComponentDef, modelCapabilitySchema, parseWorkflow, parseWorkflowYaml, portsOf } from '@ap/core'
 import { CompileError, analyzeWorkflow, toJson } from '@ap/runtime'
@@ -14,6 +15,7 @@ import type { BlueprintRegistry } from '@ap/blueprints'
 import { prepareBuildJobs } from './builder.ts'
 import { CONNECTOR_LIBRARY, DOCUMENT_INPUTS, kindOf } from './connector-library.ts'
 import { mountQuality } from './quality-routes.ts'
+import { mountReviewNotices } from './notice-routes.ts'
 import { HttpError, type Env } from './context.ts'
 import { installAuth } from './auth.ts'
 import { registerAccountRoutes } from './account-routes.ts'
@@ -76,6 +78,16 @@ export interface AppOptions {
   blueprints?: BlueprintRegistry
 }
 
+/**
+ * What a log line says about a request. The route as it is registered, never the address that was called: tokens
+ * travel in paths and queries (invitations, OAuth). Nothing from the body or the headers but the workspace.
+ */
+export function requestFields(c: Context<any>, error: unknown, status: number) {
+  const route = routePath(c)
+  const tenant = c.get('tenant') as string | undefined
+  return { workspace: tenant || undefined, run: /\/runs\/:id/.test(route) ? c.req.param('id') : undefined, route: `${c.req.method} ${route}`, status, error }
+}
+
 export function createApp(p: Platform, o: AppOptions = {}) {
   const app = new Hono<Env>()
   const s = p.services
@@ -84,13 +96,17 @@ export function createApp(p: Platform, o: AppOptions = {}) {
 
   app.onError((e, c) => {
     if (e instanceof HttpError) return c.json({ error: e.message }, e.status)
-    if (e instanceof AuthError) return c.json({ error: e.message, code: e.code }, e.status)
+    if (e instanceof AuthError) {
+      if (e.status === 429) p.log.warn('sign-in refused', requestFields(c, e, 429))
+      return c.json({ error: e.message, code: e.code }, e.status)
+    }
     if (e instanceof QualityError) return c.json({ error: e.message }, e.status)
     if (e instanceof QualityError) return c.json({ error: e.message }, e.status)
     if (e instanceof ZodError) return c.json({ error: 'bad request', issues: e.issues.map((i) => `${i.path.join('.') || 'body'}: ${i.message}`) }, 400)
     if (e instanceof CompileError) return c.json({ error: 'workflow does not compile', errors: e.errors, warnings: e.warnings }, 400)
     if (e instanceof PlatformError) return c.json({ error: e.message, ...(e.details ? { errors: e.details } : {}) }, STATUS[e.kind])
     const msg = String((e as Error).message ?? e)
+    p.log.error('request failed', requestFields(c, e, 500))
     return c.json({ error: msg }, 500)
   })
 
@@ -267,7 +283,7 @@ export function createApp(p: Platform, o: AppOptions = {}) {
         if (evs.some((e) => ['run.finished', 'run.failed', 'run.waiting', 'run.cancelled'].includes(e.type))) break
         await stream.sleep(300)
       }
-    })
+    }, async (error) => p.log.error('request failed', requestFields(c, error, 500)))
   })
   app.post('/v1/workflows/:name/runs', async (c) => {
     const b = await json(c, z.object({ input: z.unknown(), requestId: z.string().optional(), customer: z.string().optional(), label: z.string().optional() }))
@@ -354,6 +370,39 @@ export function createApp(p: Platform, o: AppOptions = {}) {
   app.post('/v1/runs/:id/mark-correct', async (c) => {
     const b = await json(c, z.object({ name: z.string(), expected: z.unknown().optional(), tags: z.array(z.string()).optional() }))
     return c.json({ caseId: await s.tests.createCaseFromRun(t(c), c.req.param('id'), b) }, 201)
+  })
+  // cases written by hand or imported; the service says what is wrong with one, so the schemas here stay loose
+  const CaseFormatName = z.enum(['json', 'csv'])
+  app.post('/v1/workflows/:name/tests', async (c) => {
+    const b = await json(c, z.object({ name: z.unknown(), input: z.unknown(), expected: z.unknown(), tags: z.unknown() }).partial())
+    return c.json({ caseId: await s.tests.addCase(t(c), c.req.param('name'), b, c.get('actor')) }, 201)
+  })
+  app.post('/v1/workflows/:name/tests/import', async (c) => {
+    const b = await json(c, z.object({ format: CaseFormatName, text: z.string().max(5_000_000) }))
+    return c.json(await s.tests.importCases(t(c), c.req.param('name'), b.text, b.format, c.get('actor')), 201)
+  })
+  app.get('/v1/workflows/:name/tests/export', async (c) => {
+    const format = CaseFormatName.parse(c.req.query('format') ?? 'json')
+    const name = c.req.param('name')
+    return c.body(await s.tests.exportCases(t(c), name, format), 200, {
+      'content-type': format === 'csv' ? 'text/csv; charset=utf-8' : 'application/json; charset=utf-8',
+      'content-disposition': `attachment; filename="${name.replace(/[^\w.-]/g, '_')}-test-cases.${format}"`,
+    })
+  })
+  app.patch('/v1/tests/:id', async (c) => {
+    // strict: the input of a recorded case belongs to its run, so a change to it is refused, not silently dropped
+    const b = await json(c, z.strictObject({ name: z.unknown(), expected: z.unknown(), tags: z.unknown() }).partial())
+    await s.tests.updateCase(t(c), c.req.param('id'), b, c.get('actor'))
+    return c.json({ ok: true })
+  })
+  app.delete('/v1/tests/:id', async (c) => {
+    await s.tests.deleteCase(t(c), c.req.param('id'), c.get('actor'))
+    return c.json({ ok: true })
+  })
+  app.get('/v1/workflows/:name/test-rules', async (c) => c.json({ rules: await s.tests.rules(t(c), c.req.param('name')) }))
+  app.put('/v1/workflows/:name/test-rules', async (c) => {
+    const b = await json(c, z.object({ rules: z.unknown() }))
+    return c.json(await s.tests.setRules(t(c), c.req.param('name'), b.rules, c.get('actor')))
   })
   app.post('/v1/workflows/:name/bundles/:bundleId/score', async (c) => {
     const r = await s.tests.scoreBundle(t(c), c.req.param('name'), c.req.param('bundleId'))
@@ -553,12 +602,20 @@ export function createApp(p: Platform, o: AppOptions = {}) {
   })
   app.post('/v1/retention/purge', async (c) => {
     const b = await json(c, z.object({ fullDays: z.number().int().positive().optional(), keptDays: z.number().int().positive().optional() }))
-    return c.json(await s.retention.purge(t(c), b))
+    return c.json(await s.retention.purge(t(c), { ...b, actor: c.get('actor') }))
+  })
+  const retentionView = async (tenant: string) => ({ ...(await s.retention.settings(tenant)), purges: await s.retention.purges(tenant) })
+  app.get('/v1/retention', async (c) => c.json(await retentionView(t(c))))
+  app.put('/v1/retention', async (c) => {
+    const b = await json(c, z.object({ enabled: z.boolean(), fullDays: z.number(), keptDays: z.number() }))
+    await s.retention.save(t(c), b, c.get('actor'))
+    return c.json(await retentionView(t(c)))
   })
   app.get('/v1/audit', async (c) => c.json(await s.admin.audit(t(c))))
   app.get('/v1/queue', async (c) => c.json(await p.queue.stats('runs')))
 
   mountQuality(app, p, { t, json, HttpError })
+  mountReviewNotices(app, p, { t, json })
 
   o.mount?.(app)
   return app

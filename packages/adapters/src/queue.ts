@@ -33,7 +33,12 @@ export class PgQueue implements Queue {
 
   async claim(queue: string, opts: { workerId?: string } = {}): Promise<QueueMessage | undefined> {
     await this.reclaimStale(queue)
-    const rows = await this.db.query(
+    // One claim of a queue at a time. Without this, two workers each see no other message as active and can take the
+    // start and the resume of one run together, or go over the per-workspace limit. The lock is its own statement so
+    // that the update after it reads what the worker before it committed.
+    const rows = await this.db.transaction(async (tx) => {
+      await tx.query('select pg_advisory_xact_lock(1, hashtext($1))', [queue])
+      return tx.query(
       `update queue_messages set status = 'active', locked_by = $2, locked_at = now(), attempts = attempts + 1
        where id = (
          select q.id from queue_messages q
@@ -43,28 +48,35 @@ export class PgQueue implements Queue {
                            and r.payload->>'runId' is not null and r.payload->>'runId' = q.payload->>'runId')
          order by q.run_at, q.created_at limit 1 for update skip locked)
        returning id, tenant_id, queue, payload, attempts`,
-      [queue, opts.workerId ?? 'worker', this.o.maxPerTenant ?? 4],
-    )
+        [queue, opts.workerId ?? 'worker', this.o.maxPerTenant ?? 4],
+      )
+    })
     const r = rows[0]
     return r ? { id: r.id, tenantId: r.tenant_id, queue: r.queue, payload: r.payload, attempts: r.attempts } : undefined
   }
 
-  async complete(id: string) {
-    await this.db.query(`update queue_messages set status = 'done', payload = case when payload->>'type' = 'sealedResume' then payload - 'state' else payload end, locked_by = null where id = $1`, [id])
+  // `attempts` is the number the claim came with. A worker whose message was taken back and claimed again no longer
+  // matches, so it cannot finish, fail or keep alive the message another worker now holds.
+  async complete(id: string, attempts?: number) {
+    await this.db.query(
+      `update queue_messages set status = 'done', payload = case when payload->>'type' = 'sealedResume' then payload - 'state' else payload end, locked_by = null where id = $1 and ($2::int is null or (status = 'active' and attempts = $2))`,
+      [id, attempts ?? null],
+    )
   }
 
-  async fail(id: string, error: string, opts: { retryInMs?: number } = {}) {
+  async fail(id: string, error: string, opts: { retryInMs?: number; attempts?: number } = {}) {
     const rows = await this.db.query(
       `update queue_messages set error = $2, locked_by = null,
          status = case when attempts >= max_attempts then 'failed' else 'ready' end,
-         run_at = now() + ($3 || ' milliseconds')::interval where id = $1 returning status`,
-      [id, error, String(opts.retryInMs ?? 0)],
+         run_at = now() + ($3 || ' milliseconds')::interval where id = $1 and ($4::int is null or (status = 'active' and attempts = $4)) returning status`,
+      [id, error, String(opts.retryInMs ?? 0), opts.attempts ?? null],
     )
     return { final: rows[0]?.status === 'failed' }
   }
 
-  async touch(id: string) {
-    await this.db.query(`update queue_messages set locked_at = now() where id = $1 and status = 'active'`, [id])
+  async touch(id: string, attempts?: number) {
+    const rows = await this.db.query(`update queue_messages set locked_at = now() where id = $1 and status = 'active' and ($2::int is null or attempts = $2) returning id`, [id, attempts ?? null])
+    return rows.length > 0
   }
 
   /**

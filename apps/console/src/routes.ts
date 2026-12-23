@@ -3,22 +3,24 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { Hono } from 'hono'
-import { CHAT_APIS, chatBaseUrl, type Env } from '@ap/control-api'
+import { CHAT_APIS, chatBaseUrl, requestFields, type Env } from '@ap/control-api'
 import { z, ZodError } from 'zod'
 import { parse as parseYaml } from 'yaml'
 import { insideRoot, type ProviderId } from '@ap/ai-providers'
 import {
   EditError, editWorkflowYaml, canGenerate, checkClient, checkWorkflow, clientSlug, generateFolder, rebuildCheck, writeRebuildRecord, diffSpecs, frozenWrites, frozenDrift, markStale, readFrozen, lockedBoxes, setLock, planWrite, emptySpec, ProcessSpecSchema, irToGraph, listClientFiles, loadClientComponents, newInterview, readClientIr, specToIr,
-  takeTurn, writeClientFiles, addRecordedCase, readRecordedCases, runComponentCases, type RecordedCall, specFromBlueprint, refOf, TOPICS, readBlueprintSamples, blueprintSampleFiles, readCases, sampleCases, hasUsableCases, upsertCaseYaml, type InterviewState, type OwnerInput,
+  takeTurn, writeClientFiles, addRecordedCase, readRecordedCases, runComponentCases, type RecordedCall, specFromBlueprint, refOf, TOPICS, readBlueprintSamples, blueprintSampleFiles, readCases, sampleCases, hasUsableCases, upsertCaseYaml, type InterviewState, type OwnerInput, MAX_REPAIRS,
 } from '@ap/builder'
 import { describeOutcome } from './outcome.ts'
+import { fileText, planPrompt, type PromptPlan, type SyncVersion } from './prompt-sync.ts'
 import { repeatScore } from './repeat.ts'
-import { HARNESS_SETTINGS, modelsInSpec, modelSpecSchema, parseWorkflow, parseWorkflowYaml, stableStringify, type ModelSpec } from '@ap/core'
+import { HARNESS_SETTINGS, modelsInSpec, modelSpecSchema, parseClientTables, parseWorkflow, parseWorkflowYaml, PlatformError, stableStringify, TABLES_FILE, type ModelSpec } from '@ap/core'
 import { loadEmails, prepareWorkspaceForBlueprint, resolveFiles, connectorLibraryText, kindOf, settingsFor, missingSettings, buildSecret } from '@ap/control-api'
 import { firstLoginPending, type ConsoleContext } from './context.ts'
 import { HttpError } from './errors.ts'
 import { NoProjectError } from './projects.ts'
 import { projectRoutes } from './project-routes.ts'
+import { databaseRoutes } from './database-routes.ts'
 
 
 const NL = String.fromCharCode(10)
@@ -49,7 +51,9 @@ export function builderRoutes(c: ConsoleContext) {
   api.onError((e, ctx) => {
     if (e instanceof NoProjectError) return ctx.json({ error: e.message, noProject: true }, 409)
     if (e instanceof HttpError) return ctx.json({ error: e.message, ...e.extra }, e.status as any)
+    if (e instanceof PlatformError) return ctx.json({ error: e.message }, e.kind === 'not_found' ? 404 : e.kind === 'conflict' ? 409 : 400)
     if (e instanceof ZodError) return ctx.json({ error: 'The request was not understood: ' + e.issues.map((i) => `${i.path.join('.') || 'body'} ${i.message}`).join('; ') }, 400)
+    c.p.log.error('request failed', requestFields(ctx, e, 500))
     return ctx.json({ error: (e as Error).message }, 500)
   })
 
@@ -386,6 +390,60 @@ export function builderRoutes(c: ConsoleContext) {
     return ctx.json(checkClient(cdir(), ctx.req.param('name'), c.p.registry))
   })
 
+  // ---- The client's own data tables: declared in tables.yaml, applied by the owner ----
+  const tablesFile = (name: string) => join(clientDir(name), TABLES_FILE)
+  /**
+   * The folder as the change log knows it, so another folder or project cannot take over a table by using its name.
+   * It must not depend on where the project sits on disk, or moving it would lock the owner out of their own tables.
+   */
+  const folderRef = (name: string) => {
+    const project = c.projects.identity()
+    return `${project ? `projects/${project}/` : ''}clients/${TT()}/${clientSlug(name)}`
+  }
+  const declaredIn = (text: string | null) => {
+    try {
+      return parseClientTables(text ?? '')
+    } catch (e) {
+      throw new HttpError(400, `${TABLES_FILE}: ${(e as Error).message}`)
+    }
+  }
+  const tablesText = (name: string) => (existsSync(tablesFile(name)) ? readFileSync(tablesFile(name), 'utf8') : null)
+  const tablesView = async (name: string) => {
+    const content = tablesText(name)
+    const folder = folderRef(name)
+    const service = c.p.services.clientTables
+    const mine = (await service.applied(TT())).filter((t) => t.folder === folder)
+    const rest = { tables: mine.map((t) => t.definition), history: await service.history(TT(), folder) }
+    try {
+      const { changes, statements, refused, hash } = await service.plan(TT(), folder, declaredIn(content))
+      return { content, plan: { changes, statements, refused, hash }, ...rest }
+    } catch (e) {
+      // a file edited by hand that does not read is still shown, with what is wrong with it
+      if (!(e instanceof HttpError)) throw e
+      return { content, error: e.message, ...rest }
+    }
+  }
+  api.get('/clients/:name/tables', async (ctx) => {
+    needClient(ctx.req.param('name'))
+    return ctx.json(await tablesView(ctx.req.param('name')))
+  })
+  api.put('/clients/:name/tables', async (ctx) => {
+    const name = ctx.req.param('name')
+    needClient(name)
+    const { content } = await body(ctx, z.object({ content: z.string().max(100_000) }))
+    declaredIn(content) // never save a file that cannot be read
+    writeFileSync(tablesFile(name) + '.tmp', content)
+    renameSync(tablesFile(name) + '.tmp', tablesFile(name))
+    return ctx.json(await tablesView(name))
+  })
+  api.post('/clients/:name/tables/apply', async (ctx) => {
+    const name = ctx.req.param('name')
+    needClient(name)
+    const { hash } = await body(ctx, z.object({ hash: z.string() }))
+    await c.p.services.clientTables.apply(TT(), folderRef(name), declaredIn(tablesText(name)), { hash, by: ctx.get('actor') })
+    return ctx.json(await tablesView(name))
+  })
+
   // ---- Canvas editing: every change is an edit of workflow.yaml, then the compiler checks it ----
   const Edit = z.discriminatedUnion('op', [
     z.object({ op: z.literal('add-box'), use: z.string(), label: z.string().max(80).optional() }),
@@ -426,9 +484,10 @@ export function builderRoutes(c: ConsoleContext) {
   api.post('/clients/:name/builds', async (ctx) => {
     const name = ctx.req.param('name')
     needClient(name)
-    const b = await body(ctx, z.object({ provider: Provider, boxes: z.union([z.literal('all'), z.array(z.string()).min(1)]).default('all') }))
+    // repairs: how many more times the provider may try when checks fail; the build manager has the default
+    const b = await body(ctx, z.object({ provider: Provider, boxes: z.union([z.literal('all'), z.array(z.string()).min(1)]).default('all'), repairs: z.number().int().min(0).max(MAX_REPAIRS).optional() }))
     try {
-      const rec = scope().builds.start(name, b.boxes, c.providers.get(b.provider))
+      const rec = scope().builds.start(name, b.boxes, c.providers.get(b.provider), { repairs: b.repairs })
       c.providers.remember(b.provider)
       return ctx.json(rec, 202)
     } catch (e) {
@@ -441,8 +500,10 @@ export function builderRoutes(c: ConsoleContext) {
     return ctx.json(r)
   })
   api.post('/builds/:id/accept', async (ctx) => {
+    // the reason is needed only when a check failed; the build manager decides that
+    const b = await body(ctx, z.object({ reason: z.string().max(2000).optional() }))
     try {
-      const r = scope().builds.accept(ctx.req.param('id'))
+      const r = scope().builds.accept(ctx.req.param('id'), { reason: b.reason, by: ctx.get('actor') })
       const loaded = await loadClientComponents(cdir(), c.p.registry, r.client)
       return ctx.json({ build: r, loaded, check: checkClient(cdir(), r.client, c.p.registry) })
     } catch (e) {
@@ -458,8 +519,55 @@ export function builderRoutes(c: ConsoleContext) {
   })
 
   // ---- Deploy as draft, and run ----
+  /** The owner's answer to a prompt that changed both on screen and in the file. `seen` ties it to the two texts that were shown. */
+  type PromptChoices = Record<string, { take: 'screen' | 'file'; seen: string }>
+  /**
+   * Takes the folder's prompt files into the prompt store. A screen edit is never replaced by a file that did not change.
+   * Every file is judged before the first write, so a conflict leaves nothing half taken in.
+   */
+  const takePrompts = async (name: string, choices: PromptChoices) => {
+    const pdir = join(clientDir(name), 'prompts')
+    const note = `from clients/${clientSlug(name)}`
+    const plans: { key: string; text: string; plan: PromptPlan; keepScreen?: SyncVersion }[] = []
+    const conflicts: { key: string; id: string; version: number; screenText: string; fileText: string }[] = []
+    for (const f of existsSync(pdir) ? readdirSync(pdir).filter((n) => n.endsWith('.md')) : []) {
+      const key = f.slice(0, -3)
+      const text = fileText(readFileSync(join(pdir, f), 'utf8'))
+      const plan = planPrompt(await c.p.services.prompts.versions(TT(), key), text, note)
+      if (plan.action !== 'conflict') {
+        plans.push({ key, text, plan })
+        continue
+      }
+      const id = createHash('sha256').update(`${plan.current.id}\n${text}`).digest('hex').slice(0, 16)
+      const choice = choices[key]
+      if (choice?.seen !== id) conflicts.push({ key, id, version: plan.current.version, screenText: plan.current.text, fileText: text })
+      else if (choice.take === 'file') plans.push({ key, text, plan: { action: 'import' } })
+      else plans.push({ key, text, plan: { action: 'keep' }, keepScreen: plan.current })
+    }
+    if (conflicts.length)
+      throw new HttpError(409, `The text of ${conflicts.map((x) => x.key).join(', ')} changed both on screen and in the file. Open the client folder, press Deploy as draft and choose which text to keep.`, { promptConflicts: conflicts })
+    const seeded: string[] = []
+    const kept: string[] = []
+    const add = (key: string, text: string, by: string, why: string) => c.p.services.prompts.addVersion(TT(), key, text, { by, note: why, label: 'draft' })
+    for (const { key, text, plan, keepScreen } of plans) {
+      if (plan.action === 'import') {
+        await add(key, text, 'builder', note)
+        seeded.push(key)
+      } else if (plan.action === 'record') {
+        await add(key, text, 'builder', note)
+      } else if (plan.action === 'keep') {
+        kept.push(key)
+        if (!keepScreen) continue
+        // the file text goes into the history first, so the same file is not asked about again; the screen text goes back on top
+        await add(key, text, 'builder', note)
+        await add(key, keepScreen.text, 'console', `kept the screen text of version ${keepScreen.version} over the file`)
+      }
+    }
+    return { seeded, kept }
+  }
+
   /** Deploys a client folder as the draft: the check, the prompts, the stand-in systems and a bundle labelled draft. Used by Deploy and by a test run that finds no draft. */
-  const deployFolder = async (name: string) => {
+  const deployFolder = async (name: string, choices: PromptChoices = {}) => {
     needClient(name)
     await loadClientComponents(cdir(), c.p.registry, clientSlug(name))
     const check = checkClient(cdir(), name, c.p.registry)
@@ -467,19 +575,7 @@ export function builderRoutes(c: ConsoleContext) {
     if (check.needsCode.length) throw new HttpError(409, `These boxes still need code: ${check.needsCode.map((n) => n.label ?? n.nodeId).join(', ')}. Use Build it first.`, { check })
     const dir = clientDir(name)
     const ir = parseWorkflowYaml(readFileSync(join(dir, 'workflow.yaml'), 'utf8'))
-    const seeded: string[] = []
-    const pdir = join(dir, 'prompts')
-    if (existsSync(pdir)) {
-      for (const f of readdirSync(pdir).filter((n) => n.endsWith('.md'))) {
-        const key = f.slice(0, -3)
-        const text = readFileSync(join(pdir, f), 'utf8').trim()
-        const have = await c.p.services.prompts.versions(TT(), key)
-        if (!have.length || have[0].text !== text) {
-          await c.p.services.prompts.addVersion(TT(), key, text, { by: 'builder', note: `from clients/${clientSlug(name)}`, label: 'draft' })
-          seeded.push(key)
-        }
-      }
-    }
+    const { seeded, kept } = await takePrompts(name, choices)
     const bpName = blueprintOf(name)
     const bp = bpName ? c.blueprints.get(bpName) : undefined
     // the blueprint's stand-in systems (fake databases and web services) so a sample run can work; real connections replace them later
@@ -496,9 +592,12 @@ export function builderRoutes(c: ConsoleContext) {
     const bundle = await c.p.services.deployments.createBundle(TT(), { workflow: ir.workflow, ir, codeRef: `${c.projects.tag() ? `projects/${c.projects.tag()}/` : ''}clients/${TT()}/${clientSlug(name)}`, by: 'console', promptLabel: 'draft' })
     await c.p.services.deployments.setLabel(TT(), ir.workflow, 'draft', bundle.id, { by: 'console' })
     c.projects.recordRun({ kind: 'deploy', client: clientSlug(name), workspace: TT(), workflow: ir.workflow, bundleId: bundle.id })
-    return { workflow: ir.workflow, bundleId: bundle.id, promptsSeeded: seeded, needsStaging, ...(samples ? { sampleSystems: samples.systems } : {}) }
+    return { workflow: ir.workflow, bundleId: bundle.id, promptsSeeded: seeded, promptsKept: kept, needsStaging, ...(samples ? { sampleSystems: samples.systems } : {}) }
   }
-  api.post('/clients/:name/deploy', async (ctx) => ctx.json(await deployFolder(ctx.req.param('name')), 201))
+  api.post('/clients/:name/deploy', async (ctx) => {
+    const b = await body(ctx, z.object({ promptChoices: z.record(z.string(), z.object({ take: z.enum(['screen', 'file']), seen: z.string() })).optional() }))
+    return ctx.json(await deployFolder(ctx.req.param('name'), b.promptChoices), 201)
+  })
 
   /** Stores a sample's attachments the way email ingress does: the files go to storage first, the run holds a reference. */
   const stageInput = async (raw: Record<string, unknown>) => {
@@ -751,7 +850,8 @@ export function builderRoutes(c: ConsoleContext) {
       if (before) {
         const signature = (v: typeof view) => stableStringify({
           output: v.run.output,
-          steps: v.nodes.map((n) => [n.nodeId, n.visit, n.status, n.port, n.output]),
+          // by box and visit: items a for-each takes at once start in any order
+          steps: [...v.nodes].sort((a, b) => a.nodeId.localeCompare(b.nodeId) || a.visit - b.visit).map((n) => [n.nodeId, n.visit, n.status, n.port, n.output]),
         })
         comparison = { runId: before.run.id, match: signature(before) === signature(view) }
       }
@@ -1063,5 +1163,6 @@ export function builderRoutes(c: ConsoleContext) {
   })
 
   api.route('/projects', projectRoutes(c))
+  api.route('/database', databaseRoutes(c))
   return api
 }

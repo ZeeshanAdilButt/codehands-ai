@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { loadClientComponents, openProject, createProject, projectKey, readProject, type NewProjectOptions, type ProjectMeta, type ProjectRegistry, type SdkSources } from '@ap/builder'
@@ -77,6 +78,14 @@ export class ProjectManager {
   /** A tag for runs, deployments and builds made from this project. */
   tag(): string | undefined {
     return this.cur?.key
+  }
+  /**
+   * Names the project by what is committed in it, so it stays the same when the folder is moved, renamed or cloned
+   * (`tag()` follows the path). A marker written by hand without a creation time falls back to the tag.
+   */
+  identity(): string | undefined {
+    const made = this.cur?.meta.createdAt
+    return made ? createHash('sha256').update(made).digest('hex').slice(0, 16) : this.tag()
   }
 
   /** Brings the remembered project back at start, if its folder is still there. */

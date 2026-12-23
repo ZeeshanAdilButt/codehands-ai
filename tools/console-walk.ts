@@ -43,7 +43,8 @@ const report = (where: string, kind: string, detail: string) => {
 
 /** Answers that are the right answer: a made up invitation or reset token is refused. */
 let badToken = false
-const expectedFailure = (url: string, status: number) => badToken && status >= 400 && status < 500 && /\/v1\/auth\/(invitations|reset)/.test(url)
+let refusing = false
+const expectedFailure = (url: string, status: number) => (refusing && status === 400 && /\/tests(\/import)?$/.test(url)) || badToken && status >= 400 && status < 500 && /\/v1\/auth\/(invitations|reset)/.test(url)
 
 async function findBrowser(): Promise<Browser> {
   const exe = process.env.JIFFY_BROWSER
@@ -153,7 +154,7 @@ const newContext = async (browser: Browser, o: Parameters<Browser['newContext']>
 interface Combo { name: string; width: number; height: number; scheme: 'light' | 'dark' }
 
 /** What the Operate walk (console-walk-operate.ts) borrows from this file. */
-const helpers = (): Helpers => ({ base, shots, api, watch, inspect, signIn, newContext, report })
+const helpers = (): Helpers => ({ base, shots, api, watch, inspect, signIn, newContext, report, refusing: (on) => { refusing = on } })
 
 async function walkAgency(browser: Browser, combo: Combo, creds: { owner: string; password: string }) {
   const ctx = await newContext(browser, { viewport: { width: combo.width, height: combo.height }, colorScheme: combo.scheme })
@@ -167,7 +168,7 @@ async function walkAgency(browser: Browser, combo: Combo, creds: { owner: string
   const routes = [
     '/', ...(desktop ? ['/projects'] : []), '/workflows', '/design', '/workflow/order-intake-demo', '/workflow/order-intake', '/clients/demo-orders', '/ask', ...(interviews[0] ? [`/ask/${interviews[0].id}`] : []), '/blueprints',
     '/runs', ...(runs[0] ? [`/runs/${runs[0].id}`] : []), '/review', '/tests', '/deployments', '/deployments/order-intake-demo', '/schedules', '/alerts', '/cost', '/judges',
-    '/proposals', '/connections', '/models', '/memory', '/people', '/settings', '/nowhere', ...operate,
+    '/proposals', '/connections', '/models', '/memory', '/people', '/retention', '/settings', '/database', '/nowhere', ...operate,
   ]
   for (const r of routes) {
     where = `#${r} @ ${combo.name}`

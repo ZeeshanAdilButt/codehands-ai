@@ -45,7 +45,9 @@ export class IngressService {
   /** The common path: create the run (deduped) and queue it. */
   async accept(a: { tenantId: string; workflow: string; kind: IngressKind; payload: unknown; dedupeKey: string; customer?: string; label?: string }) {
     const { runId, deduped } = await this.runs.createRun({ tenantId: a.tenantId, workflow: a.workflow, input: a.payload, triggerKind: a.kind, dedupeKey: a.dedupeKey, customer: a.customer, label: a.label })
-    if (!deduped) await this.queue.enqueue({ tenantId: a.tenantId, queue: RUN_QUEUE, payload: { type: 'start', runId } satisfies RunJob, dedupeKey: `start:${runId}` })
+    // also for a repeat: the first delivery may have died between the run row and the queue. The key keeps it at one
+    // message, and a start for a run that is over does nothing.
+    await this.queue.enqueue({ tenantId: a.tenantId, queue: RUN_QUEUE, payload: { type: 'start', runId } satisfies RunJob, dedupeKey: `start:${runId}` })
     return { runId, deduped }
   }
 

@@ -1,10 +1,17 @@
-import { BadRequestError, ConflictError, NotFoundError } from '@ap/core'
-import { openState, sealState } from '@ap/ports'
-import { recording, redactor } from '@ap/ports'
-import type { HumanAnswer, DatabaseRoot, Queue, RunProcessor } from '@ap/ports'
+import { BadRequestError, ConflictError, NotFoundError, stableHash } from '@ap/core'
+import { openState, recording, redactor, sealState } from '@ap/ports'
+import type { HumanAnswer, DatabaseRoot, Logger, Queue, RunProcessor } from '@ap/ports'
 
 export const RUN_QUEUE = 'runs'
-export type RunJob = { type: 'start'; runId: string } | { type: 'resume'; runId: string; answer: HumanAnswer } | { type: 'sealedResume'; runId: string; state: string }
+/** `reviewId` says which review the answer is for, so a message delivered twice can never answer a later one. */
+export type RunJob = { type: 'start'; runId: string } | { type: 'resume'; runId: string; answer: HumanAnswer; reviewId?: string } | { type: 'sealedResume'; runId: string; state: string; reviewId?: string }
+
+/**
+ * Whether a later answer loses nothing by the stored one having won: the same decision, and no correction of its own
+ * that differs. Who answered and the comment do not change what the run does.
+ */
+const agreesWith = (later: HumanAnswer, stored: HumanAnswer) =>
+  later.decision === stored.decision && (!Object.keys(later.changes ?? {}).length || stableHash(later.changes) === stableHash(stored.changes ?? {}))
 
 const iso = (d: unknown) => (d ? new Date(d as any).toISOString() : null)
 
@@ -145,7 +152,7 @@ export class RunsService {
     const db = this.root.forTenant(tenantId)
     const run = (await db.query('select * from runs where id = $1', [runId]))[0]
     if (!run) return undefined
-    const nodes = await db.query('select node_id, visit, attempt, status, input, output, error, port, started_at, finished_at, ms, model, prompt_versions, tokens_in, tokens_out, cost_usd from node_runs where run_id = $1 order by started_at, visit', [runId])
+    const nodes = await db.query('select node_id, visit, attempt, status, input, output, error, port, started_at, finished_at, ms, model, prompt_versions, tokens_in, tokens_out, tokens_cached, tokens_cache_write, cost_usd from node_runs where run_id = $1 order by started_at, visit', [runId])
     const reviews = await db.query('select id, node_id, status, question, data, answer, answered_by, asked_at, answered_at from reviews where run_id = $1 order by asked_at', [runId])
     const events = await db.query('select seq, type, node_id, ts, data from events where run_id = $1 order by seq', [runId])
     const versionIds = [...new Set(nodes.flatMap((n) => (Array.isArray(n.prompt_versions) ? (n.prompt_versions as string[]) : [])))]
@@ -153,7 +160,7 @@ export class RunsService {
     const replays = await db.query('select id, status, mode, cost_usd, created_at from runs where parent_run_id = $1 order by created_at desc limit 20', [runId])
     return {
       run: { startedAt: iso(run.started_at), id: run.id, workflow: run.workflow, bundleId: run.bundle_id, status: run.status, mode: run.mode, parentRunId: run.parent_run_id, trigger: run.trigger_kind, customer: run.customer, input: run.input, output: run.output, error: run.error, costUsd: run.cost_usd, tokens: run.tokens, steps: run.steps, createdAt: iso(run.created_at), finishedAt: iso(run.finished_at) },
-      nodes: nodes.map((n) => ({ nodeId: n.node_id, visit: n.visit, attempt: n.attempt, status: n.status, input: n.input, output: n.output, error: n.error, port: n.port, startedAt: iso(n.started_at), finishedAt: iso(n.finished_at), ms: n.ms, model: n.model, promptVersions: n.prompt_versions, tokensIn: n.tokens_in, tokensOut: n.tokens_out, costUsd: n.cost_usd })),
+      nodes: nodes.map((n) => ({ nodeId: n.node_id, visit: n.visit, attempt: n.attempt, status: n.status, input: n.input, output: n.output, error: n.error, port: n.port, startedAt: iso(n.started_at), finishedAt: iso(n.finished_at), ms: n.ms, model: n.model, promptVersions: n.prompt_versions, tokensIn: n.tokens_in, tokensOut: n.tokens_out, cachedTokens: n.tokens_cached, cacheWriteTokens: n.tokens_cache_write, costUsd: n.cost_usd })),
       reviews: reviews.map((r) => ({ id: r.id, nodeId: r.node_id, status: r.status, question: r.question, data: r.data, answer: r.answer, answeredBy: r.answered_by, askedAt: iso(r.asked_at), answeredAt: iso(r.answered_at) })),
       events: events.map((e) => ({ seq: e.seq, type: e.type, nodeId: e.node_id, ts: iso(e.ts), data: e.data })),
       /** The prompt texts the boxes ran with, by version id (a box's promptVersions lists the ids). */
@@ -193,7 +200,13 @@ export class RunsService {
 
   /** What people changed in reviews: the raw material for memory and prompt proposals. */
   async feedback(tenantId: string, limit = 50) {
-    const rows = await this.root.forTenant(tenantId).query('select id, review_id, run_id, node_id, before, after, used_later, created_at from feedback order by created_at desc limit $1', [limit])
+    // used later: also the times a memory learned from the correction went into a prompt
+    const rows = await this.root.forTenant(tenantId).query(
+      `select f.id, f.review_id, f.run_id, f.node_id, f.before, f.after, f.created_at,
+         greatest(f.used_later, (select coalesce(sum(m.uses),0)::int from memories m where m.evidence @> jsonb_build_array(jsonb_build_object('id', f.id)))) as used_later
+       from feedback f order by f.created_at desc limit $1`,
+      [limit],
+    )
     return rows.map((r) => ({ id: r.id, reviewId: r.review_id, runId: r.run_id, nodeId: r.node_id, before: r.before, after: r.after, usedLater: r.used_later, createdAt: iso(r.created_at) }))
   }
 
@@ -218,9 +231,9 @@ export class RunsService {
     const rows = await this.root.forTenant(tenantId).query(
       `select v.id, v.run_id, v.node_id, v.workflow, v.question, v.data, v.answer, v.answered_by, v.asked_at, v.answered_at, u.customer, u.trigger_kind, u.input as run_input,
          f.before as fb_before, f.after as fb_after, f.used_later,
-         (select count(*)::int from memories m where m.source_run_id = v.run_id) as memories_made,
-         (select coalesce(sum(m.uses),0)::int from memories m where m.source_run_id = v.run_id and m.status = 'approved') as memory_uses,
-         (select count(*)::int from memories m where m.source_run_id = v.run_id and m.status = 'approved') as memories_approved
+         (select count(*)::int from memories m where ((m.evidence is null and m.source_run_id = v.run_id) or m.evidence @> jsonb_build_array(jsonb_build_object('id', f.id))) and m.status <> 'rejected') as memories_made,
+         (select coalesce(sum(m.uses),0)::int from memories m where ((m.evidence is null and m.source_run_id = v.run_id) or m.evidence @> jsonb_build_array(jsonb_build_object('id', f.id))) and m.status = 'approved') as memory_uses,
+         (select count(*)::int from memories m where ((m.evidence is null and m.source_run_id = v.run_id) or m.evidence @> jsonb_build_array(jsonb_build_object('id', f.id))) and m.status = 'approved') as memories_approved
        from reviews v join runs u on u.id = v.run_id left join feedback f on f.review_id = v.id
        where v.status = 'answered' and ($3::text is null or v.workflow = $3)
        order by v.answered_at desc nulls last limit $1 offset $2`,
@@ -240,7 +253,8 @@ export class RunsService {
 
   /**
    * Records the answer and puts a resume message on the queue. The first answer wins: the row is updated only
-   * while it is still `asked`, and a later or repeated call wakes the run with the stored answer. The queue
+   * while it is still `asked`, and a later or repeated call wakes the run with the stored answer. A later call with a
+   * different decision or a correction that differs is told it lost (a conflict), never that it was taken. The queue
    * message is added on every call (its dedupe key makes that harmless), so a call that died between the two
    * steps is repaired by the next one.
    */
@@ -258,13 +272,23 @@ export class RunsService {
       `update reviews set status = 'answered', answer = $2::jsonb, answered_by = $3, pending_answer = $4, answered_at = now() where id = $1 and status = 'asked' returning id`,
       [reviewId, recorded, answer.by ?? null, pending],
     )
-    const stored = won.length ? { answer, pending_answer: pending }
-      : (await db.query('select answer, pending_answer from reviews where id = $1', [reviewId]))[0]
-    const payload: RunJob = stored.pending_answer
-      ? { type: 'sealedResume', runId: r.run_id, state: stored.pending_answer }
-      : { type: 'resume', runId: r.run_id, answer: stored.answer }
-    await this.queue.enqueue({ tenantId, queue: RUN_QUEUE, payload, dedupeKey: `resume:${reviewId}` })
-    if (stored.pending_answer) await db.query('update reviews set pending_answer = null where id = $1', [reviewId])
+    let stored: HumanAnswer | null = answer
+    let sealed: string | null = pending
+    let by: string | null = null
+    if (!won.length) {
+      const now = (await db.query('select status, answer, pending_answer, answered_by from reviews where id = $1', [reviewId]))[0]
+      // a cancel can land between the read above and the update
+      if (now.status === 'cancelled') throw new ConflictError(`review ${reviewId} was closed because its run was cancelled`)
+      stored = now.answer
+      sealed = now.pending_answer
+      by = now.answered_by
+    }
+    const payload: RunJob | null = sealed
+      ? { type: 'sealedResume', runId: r.run_id, state: sealed, reviewId }
+      : stored ? { type: 'resume', runId: r.run_id, answer: stored, reviewId } : null
+    if (payload) await this.queue.enqueue({ tenantId, queue: RUN_QUEUE, payload, dedupeKey: `resume:${reviewId}` })
+    if (sealed) await db.query('update reviews set pending_answer = null where id = $1', [reviewId])
+    if (!stored || !agreesWith(answer, stored)) throw new ConflictError(`review ${reviewId} was already answered${by ? ` by ${by}` : ''}${stored ? `: ${stored.decision}` : ''}`)
     return { runId: r.run_id }
   }
 
@@ -274,6 +298,8 @@ export class RunsService {
       const rows = await tx.query(`update runs set status = 'cancelled', active_state = null, finished_at = now() where id = $1 and status in ('queued','waiting') returning id`, [runId])
       if (!rows.length) return false
       await tx.query(`update reviews set status = 'cancelled' where run_id = $1 and status = 'asked'`, [runId])
+      // the same lock the event recorder takes (see lockRunLog), before the last sequence number is read
+      await tx.query('select pg_advisory_xact_lock(2, hashtext($1))', [runId])
       await tx.query(`insert into events (tenant_id, run_id, seq, type, ts, data) select $1, $2, coalesce(max(seq),0)+1, 'run.cancelled', now(), '{}'::jsonb from events where run_id = $2`, [tenantId, runId])
       return true
     })
@@ -296,6 +322,7 @@ export class Worker {
       heartbeatMs?: number
       /** Ignored: the queue decides when a message has used its attempts. */
       maxAttempts?: number
+      log?: Logger
     } = {},
   ) {}
 
@@ -304,18 +331,22 @@ export class Worker {
     const msg = await this.queue.claim(RUN_QUEUE, { workerId: this.o.workerId })
     if (!msg) return false
     const job = msg.payload as RunJob
-    const beat = setInterval(() => void this.queue.touch(msg.id).catch(() => {}), this.o.heartbeatMs ?? 30_000)
+    // another worker may have taken the message (this one looked dead for too long): then this pass must stop
+    const lost = new AbortController()
+    const beat = setInterval(() => void this.queue.touch(msg.id, msg.attempts).then((mine) => { if (mine === false) lost.abort(new Error('another worker took this run over')) }).catch(() => {}), this.o.heartbeatMs ?? 30_000)
     try {
       const resume = job.type === 'sealedResume'
         ? JSON.parse(openState([msg.tenantId, job.runId, 'resume'], job.state, this.o.executionKey))
         : job.type === 'resume' ? job.answer : undefined
-      const r = await this.engine.process(msg.tenantId, job.runId, resume)
+      const reviewId = job.type === 'resume' || job.type === 'sealedResume' ? job.reviewId : undefined
+      const r = await this.engine.process(msg.tenantId, job.runId, resume, { signal: lost.signal, ...(reviewId ? { reviewId } : {}) })
       // a box with retry_for waits for its next round: the run starts again then, from its checkpoint
       if (r.retryAt) await this.queue.enqueue({ tenantId: msg.tenantId, queue: RUN_QUEUE, payload: { type: 'start', runId: job.runId } satisfies RunJob, runAt: r.retryAt, dedupeKey: `retry:${job.runId}:${r.retryAt.toISOString()}` })
-      await this.queue.complete(msg.id)
+      await this.queue.complete(msg.id, msg.attempts)
     } catch (e) {
       const text = redactor().text(String((e as Error).message ?? e))
-      const { final } = await this.queue.fail(msg.id, text, { retryInMs: this.o.retryInMs ?? 1000 })
+      const { final } = await this.queue.fail(msg.id, text, { retryInMs: this.o.retryInMs ?? 1000, attempts: msg.attempts })
+      this.o.log?.warn('run job failed', { workspace: msg.tenantId, run: job.runId, final, error: text })
       if (final) await this.engine.markFailed(msg.tenantId, job.runId, `worker gave up: ${text}`)
     } finally {
       clearInterval(beat)
@@ -329,12 +360,28 @@ export class Worker {
     return n
   }
 
+  private lastTrouble?: { text: string; at: number }
+
+  /** `tick` for a loop that must go on: a queue that cannot be read is logged, at most once a minute for one message. */
+  async safeTick(): Promise<boolean> {
+    try {
+      return await this.tick()
+    } catch (e) {
+      const text = String((e as Error).message ?? e)
+      if (this.lastTrouble?.text !== text || Date.now() - this.lastTrouble.at >= 60_000) {
+        this.lastTrouble = { text, at: Date.now() }
+        this.o.log?.error('worker could not take a job', { error: e })
+      }
+      return false
+    }
+  }
+
   /** Poll until `stop()` is called. */
   loop(pollMs = 500): { stop: () => Promise<void> } {
     let stopped = false
     const done = (async () => {
       while (!stopped) {
-        const did = await this.tick().catch(() => false)
+        const did = await this.safeTick()
         if (!did) await new Promise((r) => setTimeout(r, pollMs))
       }
     })()

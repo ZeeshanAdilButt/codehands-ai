@@ -1,9 +1,20 @@
 import { useState } from 'react'
 import { POST, useGet } from '../api'
 import { PageHead, Spinner } from '../ui'
-import { Async, Confirm, EmptyState, Section, Segmented, SearchBox, Tag, WorkflowSelect, ago, exact, plural, short, useAct } from '../operate-ui'
+import { Async, Confirm, EmptyState, Section, Segmented, SearchBox, Tag, WorkflowSelect, ago, exact, learnedFrom, plural, short, useAct } from '../operate-ui'
 
-interface Mem { id: string; scope: 'global' | 'workflow' | 'node' | 'customer'; scopeRef: string | null; text: string; status: 'proposed' | 'approved' | 'rejected' | 'retired'; uses: number; proposedBy: string | null; approvedBy: string | null; sourceRunId: string | null; validFrom: string | null; validTo: string | null; createdAt: string | null }
+interface Mem { id: string; scope: 'global' | 'workflow' | 'node' | 'customer'; scopeRef: string | null; text: string; status: 'proposed' | 'approved' | 'rejected' | 'retired'; uses: number; proposedBy: string | null; approvedBy: string | null; sourceRunId: string | null; evidence: { kind: 'correction' | 'label'; runId: string }[] | null; validFrom: string | null; validTo: string | null; createdAt: string | null }
+
+/** Where a memory came from: what it was learned from, the one run a person wrote it from, or nowhere but a person. */
+function Source({ m }: { m: Mem }) {
+  if (m.evidence?.length) {
+    const count = (kind: string) => m.evidence!.filter((e) => e.kind === kind).length
+    const runs = [...new Set(m.evidence.map((e) => e.runId))]
+    return <>Suggested from {learnedFrom(count('correction'), count('label'))}: {runs.map((r) => <a key={r} className="op-mono" style={{ marginRight: 'var(--s2)' }} href={`#/runs/${r}`}>{short(r)}</a>)}</>
+  }
+  if (m.sourceRunId) return <>A correction on run <a className="op-mono" href={`#/runs/${m.sourceRunId}`}>{short(m.sourceRunId)}</a></>
+  return <>Written by hand</>
+}
 
 const SCOPES: Record<string, string> = { global: 'Everywhere', workflow: 'One workflow', node: 'One box', customer: 'One customer' }
 const scopeWords = (m: Mem) => (m.scope === 'global' ? 'Every workflow in this workspace' : m.scope === 'workflow' ? `Workflow ${m.scopeRef}` : m.scope === 'node' ? `Box ${m.scopeRef}` : `Customer ${m.scopeRef}`)
@@ -48,7 +59,7 @@ export function Memory() {
       <span className="top"><span className="row"><Tag tone={STATUS[x.status][1]}>{STATUS[x.status][0]}</Tag><Tag>{scopeWords(x)}</Tag></span><span className="small muted" title={exact(x.createdAt)}>Proposed {ago(x.createdAt)}</span></span>
       <b className="op-wrap" style={{ fontWeight: 600 }}>{x.text}</b>
       <dl className="op-kv small">
-        <dt>Source</dt><dd>{x.sourceRunId ? <>A correction on run <a className="op-mono" href={`#/runs/${x.sourceRunId}`}>{short(x.sourceRunId)}</a></> : 'Written by hand'}{x.proposedBy ? ` by ${x.proposedBy}` : ''}</dd>
+        <dt>Source</dt><dd><Source m={x} />{x.proposedBy ? ` by ${x.proposedBy}` : ''}</dd>
         <dt>Approval</dt><dd>{x.status === 'proposed' ? 'Not approved yet, so no prompt uses it.' : x.status === 'rejected' ? 'Rejected. It was never used.' : `Approved${x.approvedBy ? ` by ${x.approvedBy}` : ''}${x.validFrom ? `, from ${new Date(x.validFrom).toLocaleDateString()}` : ''}${x.validTo ? `. Forgotten on ${new Date(x.validTo).toLocaleDateString()}` : ''}`}</dd>
         <dt>Used</dt><dd>{x.uses === 0 ? 'Not yet' : `${plural(x.uses, 'time')} in prompts`}</dd>
       </dl>
@@ -80,7 +91,7 @@ export function Memory() {
         </div>
         <Async state={m} what="memories" rows={4}>{() => m.data!.length === 0 ? (
           q || scope ? <EmptyState title="Nothing matches" action={<button onClick={() => { setQ(''); setScope('') }}>Clear the search</button>}>Try other words, or look under another status.</EmptyState>
-            : status === 'proposed' ? <EmptyState title="Nothing needs your approval">When a reviewer corrects something and chooses Make it a memory, or you propose one below, it waits here until you approve it.</EmptyState>
+            : status === 'proposed' ? <EmptyState title="Nothing needs your approval">A memory you propose below, write from a reviewed correction, or ask for on the Feedback screen waits here until you approve it.</EmptyState>
             : <EmptyState title="Nothing here yet">Add a note below, for example how one customer writes quantities. Once approved it is added to the prompts it applies to.</EmptyState>
         ) : group === 'workflow' ? (
           <div>

@@ -1,4 +1,4 @@
-import type { Clock, Database, DatabaseRoot, Mailer } from '@ap/ports'
+import type { Clock, Database, DatabaseRoot, Logger, Mailer } from '@ap/ports'
 import { AuthError } from './errors.ts'
 import { checkPasswordPolicy, DEFAULT_COST, hashPassword, needsRehash, verifyPassword, type ScryptCost } from './password.ts'
 import { RateLimiter } from './ratelimit.ts'
@@ -22,6 +22,9 @@ export interface AccountOptions {
   inviteTtlMs?: number
   resetTtlMs?: number
   loginAttempts?: { max: number; windowMs: number }
+  /** How long a password reset request takes to answer, for a real email and an unknown one alike. */
+  resetAnswerMs?: number
+  log?: Logger
 }
 
 export interface Workspace {
@@ -101,6 +104,8 @@ export class AccountService {
   private loginFails: RateLimiter
   private loginByIp: RateLimiter
   private resets: RateLimiter
+  private resetAnswerMs: number
+  private log?: Logger
   /** A hash to verify against when the email is unknown, so unknown and wrong cost the same time. */
   private dummyHash?: Promise<string>
 
@@ -117,6 +122,8 @@ export class AccountService {
     this.loginFails = new RateLimiter(la.max, la.windowMs, this.clock)
     this.loginByIp = new RateLimiter(la.max * 8, la.windowMs, this.clock)
     this.resets = new RateLimiter(5, HOUR, this.clock)
+    this.resetAnswerMs = o.resetAnswerMs ?? 300
+    this.log = o.log
   }
 
   get mailConfigured(): boolean {
@@ -263,20 +270,32 @@ export class AccountService {
 
   // ---- sign in ----
 
+  /**
+   * One try at a password, counted against the account and the address before the (slow) check, so tries sent at the
+   * same moment cannot all get in. Call what it returns when the password was right: that clears the account and gives
+   * the address its try back. Unknown emails are counted like real ones, so a lock says nothing about who has an account.
+   */
+  private passwordTry(email: string, ip: string | undefined): () => void {
+    if (this.loginFails.blocked(email) || (ip && this.loginByIp.blocked(ip))) throw new AuthError(429, 'too many sign-in attempts, try again in a few minutes', 'throttled')
+    this.loginFails.hit(email)
+    if (ip) this.loginByIp.hit(ip)
+    return () => {
+      this.loginFails.reset(email)
+      if (ip) this.loginByIp.undo(ip)
+    }
+  }
+
   async login(email: string, password: string, ctx: Ctx = {}): Promise<SessionStart> {
     const key = normalizeEmail(email)
-    const ipKey = ctx.ip ?? 'unknown'
-    if (this.loginFails.blocked(key) || this.loginByIp.blocked(ipKey)) throw new AuthError(429, 'too many sign-in attempts, try again in a few minutes', 'throttled')
+    const passed = this.passwordTry(key, ctx.ip)
     const u = await this.userByEmail(key)
     this.dummyHash ??= hashPassword('not-a-real-password-for-timing', this.cost)
     const ok = u?.passwordHash ? await verifyPassword(password, u.passwordHash) : (await verifyPassword(password, await this.dummyHash), false)
     if (!u || !ok || u.status !== 'active') {
-      this.loginFails.hit(key)
-      this.loginByIp.hit(ipKey)
       await this.event(key, 'login.failed', u?.id, {}, ctx.ip)
       throw new AuthError(401, 'wrong email or password', 'bad_credentials')
     }
-    this.loginFails.reset(key)
+    passed()
     if (needsRehash(u.passwordHash!, this.cost)) await this.root.query('update users set password_hash = $2 where id = $1', [u.id, await hashPassword(password, this.cost)])
     const s = await this.startSession(u.id, ctx)
     await this.event(u.email, 'login', u.id, { method: 'password' }, ctx.ip)
@@ -298,10 +317,14 @@ export class AccountService {
     return !!u?.passwordHash && (await verifyPassword(password, u.passwordHash))
   }
 
-  async changePassword(userId: string, current: string, next: string, keepSessionId?: string) {
+  async changePassword(userId: string, current: string, next: string, keepSessionId?: string, ctx: Ctx = {}) {
     const u = (await this.root.query('select email, name, password_hash from users where id = $1', [userId]))[0]
     if (!u) throw new AuthError(404, 'user not found')
-    if (u.password_hash && !(await verifyPassword(current, u.password_hash))) throw new AuthError(401, 'the current password is wrong', 'bad_credentials')
+    if (u.password_hash) {
+      const passed = this.passwordTry(u.email, ctx.ip)
+      if (!(await verifyPassword(current, u.password_hash))) throw new AuthError(401, 'the current password is wrong', 'bad_credentials')
+      passed()
+    }
     const why = checkPasswordPolicy(next, { email: u.email, name: u.name })
     if (why) throw new AuthError(400, why, 'weak_password')
     await this.root.query('update users set password_hash = $2 where id = $1', [userId, await hashPassword(next, this.cost)])
@@ -352,16 +375,27 @@ export class AccountService {
   }
 
   /** The person asks for a link. The answer never says whether the email is known. */
+  /**
+   * Answers after the same time whether or not the email has an account: a slow mail server must not show which
+   * addresses are real. A message still on its way when the time is up is sent after the answer.
+   */
   async requestReset(email: string, ctx: Ctx = {}): Promise<void> {
+    const floor = new Promise<void>((done) => setTimeout(done, this.resetAnswerMs))
     const key = normalizeEmail(email)
-    if (this.resets.blocked(key) || this.resets.blocked(`ip:${ctx.ip ?? ''}`)) return
+    const ipKey = ctx.ip ? `ip:${ctx.ip}` : undefined
+    if (this.resets.blocked(key) || (ipKey && this.resets.blocked(ipKey))) return floor
     this.resets.hit(key)
-    this.resets.hit(`ip:${ctx.ip ?? ''}`)
+    if (ipKey) this.resets.hit(ipKey)
     const u = await this.userByEmail(key)
-    if (!u || u.status !== 'active') return
+    if (!u || u.status !== 'active') return floor
     const link = this.resetLink(await this.makeReset(u.id))
-    await this.deliver('reset', u.email, 'Reset your Code Hands AI password', `Someone asked to reset the password for ${u.email}.\n\nOpen this link within ${Math.round(this.resetTtl / MIN)} minutes to choose a new one:\n${link}\n\nIf this was not you, ignore this message.`, link)
-    await this.event(u.email, 'password.reset_requested', u.id, {}, ctx.ip)
+    const sending = this.deliver('reset', u.email, 'Reset your Code Hands AI password', `Someone asked to reset the password for ${u.email}.\n\nOpen this link within ${Math.round(this.resetTtl / MIN)} minutes to choose a new one:\n${link}\n\nIf this was not you, ignore this message.`, link)
+      .then(() => this.event(u.email, 'password.reset_requested', u.id, {}, ctx.ip))
+      .catch((e) => this.log?.error('password reset message was not recorded', { error: e }))
+    // without a mail server there is nothing slow to wait for: the link is in the outbox when this returns
+    if (!this.mailer?.configured) await sending
+    else await Promise.race([sending, floor])
+    await floor
   }
 
   /** The owner makes a link by hand (works without mail). */
@@ -388,6 +422,8 @@ export class AccountService {
       await tx.query('delete from sessions where user_id = $1', [r.user_id])
       await this.event(r.email, 'password.reset', r.user_id, {}, ctx.ip, tx)
     })
+    // whoever can use a reset link owns the account: a lock left by guessing does not keep them out
+    this.loginFails.reset(r.email)
     this.loginFails.reset(normalizeEmail(r.email))
   }
 
@@ -535,7 +571,9 @@ export class AccountService {
     const existing = await this.userByEmail(inv.email)
     let userId: string
     if (existing) {
+      const passed = this.passwordTry(existing.email, ctx.ip)
       if (!existing.passwordHash || !(await verifyPassword(o.password, existing.passwordHash)) || existing.status !== 'active') throw new AuthError(401, 'this email already has an account; enter its password to accept', 'bad_credentials')
+      passed()
       userId = existing.id
       await this.grant(userId, inv.id, inv.role, inv.tenantId)
     } else {

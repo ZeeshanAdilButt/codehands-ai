@@ -1,7 +1,7 @@
 import { useGet, when } from './api'
-import { checklist, nextStep, type HomeFacts } from './checklist'
+import { checklist, homeState, nextStep, type HomeFacts } from './checklist'
 import type { ProjectsInfo } from './screens/Projects'
-import { Button, Card, Chip, DataTable, EmptyState, Icon, LinkButton, PageHeader, ProgressBar, Skeleton, SkeletonLines, Stat, type Column, type IconName } from './ui'
+import { Button, Card, Chip, DataTable, EmptyState, Icon, LinkButton, Notice, PageHeader, ProgressBar, Skeleton, SkeletonLines, Stat, type Column, type IconName } from './ui'
 
 const usd = (n: number) => `$${(n ?? 0).toFixed(n < 1 ? 4 : 2)}`
 
@@ -23,7 +23,9 @@ export function Home({ projects, owner }: { projects?: ProjectsInfo; owner: bool
   const about = useGet<any>('/api/about')
   const desktop = !!projects?.enabled
 
-  const loaded = ai.data && interviews.data && clients.data && workflows.data && runs.data
+  const state = homeState({ ai, interviews, clients, workflows, runs })
+  const loaded = state === 'ready'
+  const builder = state !== 'no-builder'
   const deployed = new Set((workflows.data ?? []).map((w) => w.name))
   const facts: HomeFacts = {
     aiReady: !!ai.data?.providers?.some((p: any) => p.ready && p.id !== 'scripted'),
@@ -68,7 +70,9 @@ export function Home({ projects, owner }: { projects?: ProjectsInfo; owner: bool
     <>
       <PageHeader title="Home" description={`What to do next, what needs you, and how ${name ?? 'everything'} is doing.${about.data?.demo ? ' This is the Demo workspace: its data is sample data, and the model and ERP are stand-ins that run in this server.' : ''}`} />
 
-      {!loaded ? <Skeleton h={96} /> : next ? (
+      {!builder ? (
+        <Notice>Building is done in the console on your own machine. This server runs the workflows and takes the reviews.</Notice>
+      ) : !loaded ? <Skeleton h={96} /> : next ? (
         <div className="hero">
           <div className="col" style={{ gap: 4 }}>
             <span className="small" style={{ opacity: 0.75 }}>Next step, {doneCount + 1} of {steps.length}</span>
@@ -84,7 +88,7 @@ export function Home({ projects, owner }: { projects?: ProjectsInfo; owner: bool
         </div>
       )}
 
-      <div className="home-grid">
+      <div className={builder ? 'home-grid' : undefined}>
         <Card title="Needs you" description="Things that wait for a person." flush>
           {!needsLoaded ? <div className="loading"><SkeletonLines n={3} /></div> : needs.length === 0 ? (
             <EmptyState icon="checkCircle" title="Nothing needs you">Reviews, failed runs, alerts and prompt proposals show up here when there is something to decide.</EmptyState>
@@ -97,47 +101,53 @@ export function Home({ projects, owner }: { projects?: ProjectsInfo; owner: bool
           ))}
         </Card>
 
-        <Card title="Getting started" description={loaded ? `${doneCount} of ${steps.length} done. This follows what really exists, not what you clicked.` : undefined} flush>
-          {!loaded ? <div className="loading"><SkeletonLines n={4} /></div> : (
-            <>
-              <div style={{ padding: '0 var(--s4) var(--s3)' }}><ProgressBar value={doneCount} max={steps.length} label="Setup steps done" /></div>
-              <ol className="steps">
-                {steps.map((s, i) => (
-                  <li key={s.id} className={`step ${s.done ? 'done' : s === next ? 'next' : ''}`}>
-                    <span className="step-mark">{s.done ? <Icon name="check" size={14} /> : i + 1}</span>
-                    <span className="step-body">
-                      <span className="step-title">{s.title}{s.done && <span className="sr"> (done)</span>}</span>
-                      {!s.done && <span className="step-note">{s.why}</span>}
-                      {s === next && <span><a href={s.href} className="small"><b>{s.cta}</b></a></span>}
-                    </span>
-                  </li>
-                ))}
-              </ol>
-            </>
-          )}
-        </Card>
+        {builder && (
+          <Card title="Getting started" description={loaded ? `${doneCount} of ${steps.length} done. This follows what really exists, not what you clicked.` : undefined} flush>
+            {!loaded ? <div className="loading"><SkeletonLines n={4} /></div> : (
+              <>
+                <div style={{ padding: '0 var(--s4) var(--s3)' }}><ProgressBar value={doneCount} max={steps.length} label="Setup steps done" /></div>
+                <ol className="steps">
+                  {steps.map((s, i) => (
+                    <li key={s.id} className={`step ${s.done ? 'done' : s === next ? 'next' : ''}`}>
+                      <span className="step-mark">{s.done ? <Icon name="check" size={14} /> : i + 1}</span>
+                      <span className="step-body">
+                        <span className="step-title">{s.title}{s.done && <span className="sr"> (done)</span>}</span>
+                        {!s.done && <span className="step-note">{s.why}</span>}
+                        {s === next && <span><a href={s.href} className="small"><b>{s.cta}</b></a></span>}
+                      </span>
+                    </li>
+                  ))}
+                </ol>
+              </>
+            )}
+          </Card>
+        )}
       </div>
 
       <Card title="Workflows" description="The ones with the most runs. Success rate and cost are from the runs recorded so far." actions={<LinkButton size="sm" href="#/workflows" variant="quiet" iconRight="arrowRight">All workflows</LinkButton>} flush>
         {!workflows.data ? <div className="loading"><SkeletonLines n={3} /></div> : (
           <DataTable caption="Workflows with the most runs" columns={cols} rows={wfRows} rowKey={(w) => w.name} rowHref={(w) => `#/workflow/${w.name}`}
-            empty={<EmptyState icon="workflow" title="No workflow is deployed yet" action={<LinkButton variant="primary" size="sm" href="#/ask" icon="sparkles">Ask AI to build one</LinkButton>}>A workflow is a flow of boxes that does one business process. Describe the process and Ask AI builds it, or start from a ready-made blueprint.</EmptyState>} />
+            empty={builder
+              ? <EmptyState icon="workflow" title="No workflow is deployed yet" action={<LinkButton variant="primary" size="sm" href="#/ask" icon="sparkles">Ask AI to build one</LinkButton>}>A workflow is a flow of boxes that does one business process. Describe the process and Ask AI builds it, or start from a ready-made blueprint.</EmptyState>
+              : <EmptyState icon="workflow" title="No workflow is deployed yet">A workflow appears here once it has been deployed to this server.</EmptyState>} />
         )}
       </Card>
 
-      <div className="home-grid">
-        <Card title="Interviews in progress" flush actions={<LinkButton size="sm" variant="quiet" href="#/ask" iconRight="arrowRight">Ask AI</LinkButton>}>
-          {!interviews.data ? <div className="loading"><SkeletonLines n={2} /></div> : openIv.length === 0 ? (
-            <EmptyState icon="sparkles" title="No interview open" action={<LinkButton size="sm" href="#/ask" icon="plus">New interview</LinkButton>}>An interview is a conversation that ends with a workflow. You can stop and come back any time.</EmptyState>
-          ) : (
-            <div className="list">{openIv.map((i) => (
-              <a key={i.id} className="list-item" href={`#/ask/${i.id}`}>
-                <span className="col" style={{ gap: 2 }}><b>{i.title}</b><span className="small muted">{when(i.updatedAt)} · {i.known} of {i.topics} topics known</span></span>
-                <Icon name="chevronRight" size={16} />
-              </a>
-            ))}</div>
-          )}
-        </Card>
+      <div className={builder ? 'home-grid' : undefined}>
+        {builder && (
+          <Card title="Interviews in progress" flush actions={<LinkButton size="sm" variant="quiet" href="#/ask" iconRight="arrowRight">Ask AI</LinkButton>}>
+            {!interviews.data ? <div className="loading"><SkeletonLines n={2} /></div> : openIv.length === 0 ? (
+              <EmptyState icon="sparkles" title="No interview open" action={<LinkButton size="sm" href="#/ask" icon="plus">New interview</LinkButton>}>An interview is a conversation that ends with a workflow. You can stop and come back any time.</EmptyState>
+            ) : (
+              <div className="list">{openIv.map((i) => (
+                <a key={i.id} className="list-item" href={`#/ask/${i.id}`}>
+                  <span className="col" style={{ gap: 2 }}><b>{i.title}</b><span className="small muted">{when(i.updatedAt)} · {i.known} of {i.topics} topics known</span></span>
+                  <Icon name="chevronRight" size={16} />
+                </a>
+              ))}</div>
+            )}
+          </Card>
+        )}
         {desktop ? (
           <Card title="Recent projects" flush actions={<LinkButton size="sm" variant="quiet" href="#/projects" iconRight="arrowRight">All projects</LinkButton>}>
             {projects!.recent.length === 0 ? <EmptyState icon="folder" title="No project yet" action={<LinkButton size="sm" href="#/projects" icon="plus">New project</LinkButton>}>A project is a folder with its own git history. Everything you build is saved in it.</EmptyState> : (
@@ -153,7 +163,7 @@ export function Home({ projects, owner }: { projects?: ProjectsInfo; owner: bool
           <Card title="This workspace">
             <div className="row" style={{ gap: 'var(--s5)' }}>
               <Stat label="Workflows" value={workflows.data?.length ?? '...'} />
-              <Stat label="Client folders" value={clients.data?.length ?? '...'} />
+              {builder && <Stat label="Client folders" value={clients.data?.length ?? '...'} />}
               <Stat label="Runs, recent" value={runs.data?.length ?? '...'} />
             </div>
             {owner && <div className="row"><Button size="sm" onClick={() => { location.hash = '/people' }} icon="users">People</Button><Button size="sm" onClick={() => { location.hash = '/connections' }} icon="plug">Connections</Button></div>}

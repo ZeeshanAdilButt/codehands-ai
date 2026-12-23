@@ -3,7 +3,7 @@ import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { serve } from '@hono/node-server'
 import { FakeBroker, FakeMailbox } from '@ap/adapters'
-import { createApp, createPlatform, resolveBindHost, loadEmails, registerDemoSystems, seedOrderIntake, prepareBuildJobs, WORKFLOW_FILE } from '@ap/control-api'
+import { createApp, createPlatform, startTimers, resolveBindHost, loadEmails, registerDemoSystems, seedOrderIntake, prepareBuildJobs, WORKFLOW_FILE } from '@ap/control-api'
 import { parseWorkflowYaml } from '@ap/core'
 import { readFileSync } from 'node:fs'
 import type { Platform } from '@ap/control-api'
@@ -113,10 +113,7 @@ async function serveApi() {
   if (flag('seed') || !(await p.services.admin.tenants()).length) await seedOrderIntake(p, T)
   else await registerDemoSystems(p) // the stand-in ERP lives in this process, so a restart registers it again
   const loop = p.worker.loop(500)
-  const scheduleLoop = p.quality.schedules.loop(15_000)
-  const alertTimer = setInterval(async () => {
-    for (const t of await p.services.admin.tenants()) await p.quality.alerts.evaluate(t.id).catch(e => console.error('alert check failed', errorMessage(e)))
-  }, 60_000)
+  const timers = startTimers(p)
   const port = Number(opt('port') ?? process.env.PORT ?? 8787)
   const host = resolveBindHost(opt('host') ?? process.env.HOST, process.env.AP_API_KEY)
   // local demo: a machine key so scripts can call it; people sign in through /v1/auth (see docs/accounts.md)
@@ -125,8 +122,7 @@ async function serveApi() {
   line(`control API on http://${host}:${port}`)
   const stop = async () => {
     await loop.stop()
-    clearInterval(alertTimer)
-    await scheduleLoop.stop()
+    await timers.stop()
     server.close()
     await p.close()
     process.exit(0)

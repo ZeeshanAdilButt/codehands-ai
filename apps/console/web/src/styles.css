@@ -116,6 +116,9 @@ input[type='checkbox'], input[type='radio'] { width: 16px; height: 16px; accent-
 label.field, .fieldset { display: flex; flex-direction: column; gap: var(--s1); font-size: var(--t-sm); font-weight: 500; color: var(--ink); min-width: 0; }
 label.field { color: var(--muted); }
 .field-label { font-size: var(--t-sm); font-weight: 500; color: var(--ink); }
+/* one input mapping: the field and its value wrap on a narrow screen, so a path stays readable */
+.map-row { gap: var(--s1); align-items: flex-end; }
+.map-row > .fieldset { flex: 1 1 160px; }
 .field-help { font-size: var(--t-xs); color: var(--muted); }
 .field-error { display: flex; font-weight: 500; align-items: flex-start; gap: var(--s1); font-size: var(--t-xs); color: var(--bad); font-weight: 500; }
 .field-error .ico { margin-top: 2px; }
@@ -274,7 +277,7 @@ th[aria-sort='ascending'], th[aria-sort='descending'] { color: var(--ink); }
 }
 
 .drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(580px, 100vw); z-index: 60; background: var(--surface); border-left: 1px solid var(--line); box-shadow: var(--shadow); display: flex; flex-direction: column; }
-.stage .drawer { position: absolute; z-index: 5; }
+.stage .drawer { position: absolute; z-index: 5; max-width: 100%; }
 @keyframes slide { from { transform: translateX(24px); opacity: 0; } }
 .drawer .dhead { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); padding: var(--s3) var(--s4); border-bottom: 1px solid var(--line); }
 .drawer .dbody { padding: var(--s4); overflow: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: var(--s4); flex: 1; min-height: 0; }

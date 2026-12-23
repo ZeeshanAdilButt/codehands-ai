@@ -71,7 +71,7 @@ Who may write: in the tables below `owner` means the agency (`agency-owner`; mos
 | `POST /v1/workflows/:name/runs` | any | `{ input, requestId?, customer?, label? }`. Same `requestId` returns the same run. 404 when the workflow has no deployment on that label |
 | `POST /v1/runs/:id/replay` | client-admin | `{ promptTexts?, bundleId?, useBundlePrompts? }` replays with outside calls answered from the record. "Rerun with another model" is: save a bundle with new `nodeConfig`, then replay with its `bundleId` |
 | `POST /v1/runs/:id/cancel` | any | `{ cancelled: boolean }`; only queued and waiting runs; closes their reviews |
-| `POST /v1/runs/:id/mark-correct` | any | `{ name, expected?, tags? }` makes the run a test case |
+| `POST /v1/runs/:id/mark-correct` | any | `{ name, expected?, tags? }` makes a finished live run a test case; a replay is refused with 409 |
 | `POST /v1/ingress/:source` | any | a webhook into a configured source |
 
 ### Review queue
@@ -81,7 +81,7 @@ Who may write: in the tables below `owner` means the agency (`agency-owner`; mos
 | `GET /v1/reviews` | any | open reviews with their data, options, the run's own input (`source`), who it is for and how many corrections the box had before |
 | `GET /v1/reviews/history?limit=&offset=&workflow=` | any | answered reviews: decision, changes, comment, how long it waited, and whether the correction was reused (`reuse`) |
 | `GET /v1/reviews/:id` | any | one review with its run status, answer and who answered |
-| `POST /v1/reviews/:id/answer` | any | `{ decision, changes?, comment? }`; `decision` must be one of the options; the first answer wins and a repeat is harmless; resumes the run |
+| `POST /v1/reviews/:id/answer` | any | `{ decision, changes?, comment? }`; `decision` must be one of the options; the first answer wins; repeating the same decision is harmless; another decision, or different changes, after it gets `409` with who answered; resumes the run |
 | `GET /v1/feedback` | any | what people changed in reviews (for memory proposals) |
 
 ### Tests
@@ -91,8 +91,30 @@ Who may write: in the tables below `owner` means the agency (`agency-owner`; mos
 | `GET /v1/workflows/:name/tests` | any | cases and last scores |
 | `GET /v1/workflows/:name/test-matrix?bundles=` | any | cases (input, expected output), the newest bundles with labels and score, and the newest result of every case on every bundle |
 | `GET /v1/workflows/:name/test-compare?bundles=` | any | per-box model usage, latency, cost, and score comparison across scored bundles |
-| `POST /v1/workflows/:name/bundles/:bundleId/score` | client-admin | replays every case on a bundle; stores and returns the scores |
+| `POST /v1/workflows/:name/tests` | client-admin | `{ name, input, expected, tags? }` adds a case by hand (no recorded run). `expected` is a run result: `{"nodes": {"<box>": {...}}}`. 400 with `errors` listing each problem, 404 when the workflow has no deployment |
+| `PATCH /v1/tests/:id` | client-admin | `{ name?, expected?, tags? }` (the input cannot change). A new `expected` removes that case's results and clears the score of every bundle that was scored with it |
+| `DELETE /v1/tests/:id` | client-admin | removes the case and its results; a bundle's score becomes the mean of the cases that are left |
+| `POST /v1/workflows/:name/tests/import` | client-admin | `{ format: "json" \| "csv", text }` adds up to 1000 cases, or none: 400 with `errors`, one line per bad row. JSON is a list of `{ name, input, expected, tags? }`. CSV has the columns `name,input,expected,tags`, with JSON in `input` and `expected` and tags separated by `;` |
+| `GET /v1/workflows/:name/tests/export?format=json\|csv` | client-admin | every case as a file that import reads back. In CSV a name or tag that a spreadsheet would run as a formula is written with a leading `'`, which import removes |
+| `GET /v1/workflows/:name/test-rules` | client-admin | `{ rules }`: how this workflow's test cases are compared, field by field. See "Scoring rules" below |
+| `PUT /v1/workflows/:name/test-rules` | client-admin | `{ rules }` replaces them and returns `{ rules, changed }`. A change removes the workflow's results and clears the score of its bundles. 400 with `errors`, 404 when the workflow has no deployment |
+| `POST /v1/workflows/:name/bundles/:bundleId/score` | client-admin | replays every case on a bundle; stores and returns the scores. See "Cases with no recording" below |
 | `GET /v1/bundles/:id/test-results` | any | results per case for one bundle |
+
+**Scoring rules.** With no rules every expected field must be exactly equal. A rule is `{ path, type }` for one field of `expected`, such as `nodes.read.total`; `[*]` means that field in every item of a list (`nodes.read.lines[*].sku`).
+
+| `type` | The field passes when |
+| --- | --- |
+| `ignore` | it is not looked at, whatever is under it. A case whose every field is ignored does not pass |
+| `number` | with `tolerance` (0 or more): the output is a number no further than that from the expected one |
+| `text` | the text is the same ignoring case and all spaces |
+| `contains` | the output text contains the expected text, ignoring case and with runs of spaces counted as one. An empty expected text only matches an empty one |
+| `unordered` | the list holds the same items in any order; rules on the items still apply |
+| `judge` | with `judgeId`: the text is exactly the same, or the workflow's judge passes the replay. The judge reads the input and the whole output of its box (it does not see the expected text), so the field must be under `nodes.<box>.` and not inside a list. A judge that fails to answer does not pass the field. Each such field whose text differs costs a model call |
+
+A rule whose type does not fit the expected value (a tolerance on a text) is compared exactly. When there are rules, each result also has `reasons`, one sentence per missed field. Prompt proposals score with the same rules. A new version of a judge's prompt does not remove earlier results; score again to apply it.
+
+**Cases with no recording.** A case written by hand or imported has no run to replay. It is run on its input with an empty record: models are called (for real, on every box, unless the model is a stand-in) and a write by an Action box gets a stand-in answer. When the run needs any other outside answer (a database, an HTTP read, a tool) or a person, the case scores 0 with status `needs_recording` and says which box, even if the box caught the error and finished. Its results carry `recorded: false`. To cover such a path, mark a finished run correct. Prompt proposals and cost estimates use only cases that have a recorded run.
 
 ### Deployments
 
@@ -107,7 +129,9 @@ Who may write: in the tables below `owner` means the agency (`agency-owner`; mos
 
 | Call | Role | What it gives the screen |
 | --- | --- | --- |
-| `GET /v1/memories?status=&scope=&q=` | any | memories with scope, use count, who proposed and approved them, the run they came from and their dates |
+| `GET /v1/memories?status=&scope=&q=` | any | memories with scope, use count, who proposed and approved them, the run they came from, what they were learned from (`evidence`) and their dates |
+| `GET /v1/memory-suggestions` | any | `{ boxes, unplaced }`: review corrections and runs marked wrong that no memory was made from yet, per box. No model is called. See [quality.md](quality.md) |
+| `POST /v1/memory-suggestions` | client-admin | `{ workflow, nodeId, model }`: the model writes one rule from that box's evidence, stored as a `proposed` memory of the box. `201 { id, text, corrections, fails }`; 400 when there is nothing to learn or the model cannot be used; 409 when it repeats a rule or one is already being written |
 | `POST /v1/memories` | any | propose (`global`, `workflow`, `node`, `customer`) |
 | `POST /v1/memories/:id/approve`, `POST /v1/memories/:id/reject`, `POST /v1/memories/:id/retire` | client-admin | change status |
 | `POST /v1/memories/:id/widen` | client-admin | `{ to }` is `workflow` or `global`: shares a box or workflow memory wider. An approved memory goes back to `proposed` and needs approval again. 400 when that move is not possible |
@@ -118,8 +142,18 @@ Who may write: in the tables below `owner` means the agency (`agency-owner`; mos
 | --- | --- | --- |
 | `GET /v1/connections`, `PUT /v1/connections/:name` | any / owner | names, kinds and settings, whether a secret is set; never the secret |
 | `GET /v1/mcp-sources`, `PUT /v1/mcp-sources/:name`, `DELETE /v1/mcp-sources/:name` | any / client-admin | per-tenant HTTP MCP servers (`transportType: "http"` only via API), allow-lists, and server-scoped Vault tokens (`mcp:<tenantId>:<name>`) |
-| `GET /v1/models`, `PUT /v1/models/:name` | any / owner | price list, switched-off models, fallback |
+| `GET /v1/models`, `PUT /v1/models/:name` | any / owner | price list, switched-off models, fallback, `contextWindow` (largest input in tokens; absent means the published figure) |
 | `GET /v1/sources`, `PUT /v1/sources/:name` | any / owner | what starts runs: email boxes, webhooks, queues (`PUT` also accepts optional `signingSecret` stored in Vault as `slack-signing:<tenantId>:<name>`) |
+
+### Model calls
+
+What the model gateway and the two adapters (Anthropic, and OpenAI-compatible for OpenAI, DeepSeek and others) do with each call:
+
+- **Request options.** `modelFacts` (`packages/core/src/model-facts.ts`) says whether a model takes `temperature` and a forced tool choice. Newer Claude models and OpenAI reasoning models are asked without them. When a provider still refuses an option as unsupported, the call is made again without it, and, if that works, later calls leave it out (a refused response format is only left out of that one call).
+- **Input size.** The gateway estimates the input (four characters to a token, on purpose low) and compares it with the model's `contextWindow`, or the published figure. A model that cannot take it is skipped: its `fallback` or the next model of the box's policy is tried, and with none the box fails before any call, naming the size and the limit. It is not retried, and `on_fail` applies. A provider's own "too long" answer is reported the same way. A model with neither figure is not checked.
+- **Prompt caching.** For Claude, the system text and the part of a stored prompt before its first `{{placeholder}}` are marked for the cache; a part under the model's minimum (512 to 4,096 tokens) is not cached and costs nothing extra. Above it, writing the cache costs 25% more than plain input on that call and pays back only when the same opening is used again within five minutes, so a workflow that runs rarely pays slightly more. OpenAI and DeepSeek cache by themselves. `tokensIn` counts cached input too, and each box records how much was read from and written to the cache. Cost prices those parts by `modelFacts`, unless the provider reports a cost itself. Higher price tiers for very long prompts are not modelled.
+
+Request shapes and figures come from these public pages, read in December 2026: platform.claude.com/docs (`build-with-claude/prompt-caching`, `build-with-claude/context-windows`, `about-claude/models/overview`, `api/versioning`, the Sonnet 5.6 and Haiku 5.5 migration guides), developers.openai.com/api/docs (`guides/prompt-caching`, `guides/reasoning`, `pricing`, the model pages) and api-docs.deepseek.com (`guides/kv_cache`, `guides/thinking_mode`, `quick_start/pricing`). Check them again when adding a model.
 
 ### Monitoring, budgets, audit
 
@@ -129,7 +163,9 @@ Who may write: in the tables below `owner` means the agency (`agency-owner`; mos
 | `GET /v1/monitoring/:workflow/compare?bundles=a,b&since=` | any | live runs of bundles side by side (default: the live and canary bundles, runs since the canary was set): runs, finished, waiting, failed, share that needed a person, review corrections, box retries per run, cost and time per run; also the labels with the canary split |
 | `GET /v1/monitoring/alerts` | any | alerts computed now |
 | `GET /v1/budgets`, `PUT /v1/budgets/:scope` | any / owner | limits and today's usage (`run`, `tenant-day`) |
-| `POST /v1/retention/purge` | owner | removes payloads, run state and stored files past their age |
+| `GET /v1/retention` | owner | `{ enabled, fullDays, keptDays, updatedBy, updatedAt, lastRunAt, purges }`: how long this workspace keeps run data and the latest removals |
+| `PUT /v1/retention` | owner | `{ enabled, fullDays, keptDays }`: days from 1 to 3650, `keptDays` (reviewed runs and test cases) not under `fullDays`. While enabled, the server removes what is past its age every 10 minutes |
+| `POST /v1/retention/purge` | owner | removes payloads, run state and stored files past their age now; `{ fullDays?, keptDays? }`, else the saved days, else 30 and 90 |
 | `GET /v1/audit` | any | who changed what |
 | `GET /v1/queue` | any | queue counts by status |
 
@@ -160,7 +196,7 @@ Every route is refused with `503` if it has no entry in `apps/control-api/src/pe
 | --- | --- | --- |
 | `GET /v1/auth/status` | | `{ needsSetup, setupTokenRequired, oauth: ["github","google"], mailConfigured }`. The login page reads this to decide what to show |
 | `POST /v1/auth/setup` | `{ email, name?, password, setupToken? }` | `201` session. Works once, when there are no users. The first person becomes agency owner. `403` without the right `setupToken` when `AP_SETUP_TOKEN` is set |
-| `POST /v1/auth/login` | `{ email, password }` | `{ token, expiresAt, user, memberships }` and the cookie. `401 bad_credentials` for a wrong password or unknown email (same answer), `429 throttled` after 8 failures per email in 15 minutes |
+| `POST /v1/auth/login` | `{ email, password }` | `{ token, expiresAt, user, memberships }` and the cookie. `401 bad_credentials` for a wrong password or unknown email (same answer), `429 throttled` after 8 failures per email, or 64 per address, in 15 minutes (the same for an unknown email) |
 | `POST /v1/auth/logout` | | `{ ok }`; ends this session, clears the cookie |
 | `GET /v1/auth/me` | | `{ user: { id, email, name }, memberships: [{ id, role, tenantId, workspace? }] }`. With the machine key: `{ service: true, role }` |
 | `POST /v1/auth/password` | `{ current, next }` | `{ ok }`; ends every other session |
@@ -294,12 +330,21 @@ Two rules sit on top: only an owner may put a bundle on the `live` label (builde
 | `GET /v1/workflows/:name/test-compare` | `tests.read` | owner, builder, client admin |
 | `GET /v1/bundles/:id/test-results` | `tests.read` | owner, builder, client admin |
 | `POST /v1/runs/:id/mark-correct` | `tests.mark` | owner, builder, client admin |
+| `POST /v1/workflows/:name/tests` | `tests.mark` | owner, builder, client admin |
+| `POST /v1/workflows/:name/tests/import` | `tests.mark` | owner, builder, client admin |
+| `GET /v1/workflows/:name/tests/export` | `tests.read` | owner, builder, client admin |
+| `PATCH /v1/tests/:id` | `tests.mark` | owner, builder, client admin |
+| `DELETE /v1/tests/:id` | `tests.mark` | owner, builder, client admin |
+| `GET /v1/workflows/:name/test-rules` | `tests.read` | owner, builder, client admin |
+| `PUT /v1/workflows/:name/test-rules` | `tests.mark` | owner, builder, client admin |
 | `POST /v1/workflows/:name/bundles/:bundleId/score` | `tests.score` | owner, builder, client admin |
 | `GET /v1/memories` | `memory.read` | owner, builder, client admin |
 | `POST /v1/memories/:id/approve` | `memory.decide` | owner, builder, client admin |
 | `POST /v1/memories/:id/reject` | `memory.decide` | owner, builder, client admin |
 | `POST /v1/memories/:id/retire` | `memory.decide` | owner, builder, client admin |
 | `POST /v1/memories/:id/widen` | `memory.decide` | owner, builder, client admin |
+| `GET /v1/memory-suggestions` | `memory.read` | owner, builder, client admin |
+| `POST /v1/memory-suggestions` | `memory.decide` | owner, builder, client admin |
 | `GET /v1/audit` | `audit.read` | owner, builder, client admin |
 | `GET /v1/prompts` | `prompts.read` | owner, builder, client admin (client admin only if the workspace allows prompts) |
 | `GET /v1/prompts/:key` | `prompts.read` | owner, builder, client admin (client admin only if the workspace allows prompts) |
@@ -347,17 +392,19 @@ Two rules sit on top: only an owner may put a bundle on the `live` label (builde
 | `POST /v1/workflows/:name/rollback` | `live.promote` | owner |
 | `PUT /v1/models/:name` | `models.write` | owner |
 | `PUT /v1/budgets/:scope` | `budgets.write` | owner |
-| `POST /v1/retention/purge` | `retention.purge` | owner |
+| `GET /v1/retention`, `PUT /v1/retention`, `POST /v1/retention/purge` | `retention.purge` | owner |
 | `GET /v1/recording-policy`, `PUT /v1/recording-policy` | `recording.write` | owner |
 | `GET /v1/judges`, `GET /v1/judges/warnings`, `GET /v1/judges/:id`, `GET /v1/judges/:id/calibrations` | `quality.read` | owner, builder, client admin |
 | `POST /v1/judges`, `POST /v1/judges/:id/versions`, `POST /v1/judges/:id/grade`, `POST /v1/judges/:id/calibrate` | `quality.write` | owner, builder, client admin |
 | `PUT /v1/runs/:id/human-label` | `review.answer` | all roles |
+| `GET /v1/runs/:id/human-label` | `review.read` | owner, builder, client admin, client staff |
 | `POST /v1/workflows/:name/prompt-proposals`, `POST /v1/prompt-proposals/:id/approve`, `POST /v1/prompt-proposals/:id/reject` | `prompts.write` | owner, builder, client admin (when the workspace allows prompts) |
 | `GET /v1/prompt-proposals`, `GET /v1/prompt-proposals/:id` | `prompts.read` | owner, builder, client admin (when the workspace allows prompts) |
 | `GET /v1/workflows/:name/failure-clusters` | `quality.read` | owner, builder, client admin |
 | `GET /v1/alert-rules`, `GET /v1/alerts` | `quality.read` | owner, builder, client admin |
 | `POST /v1/alert-rules`, `PUT /v1/alert-rules/:id`, `DELETE /v1/alert-rules/:id` | `alerts.write` | owner |
 | `POST /v1/alerts/evaluate`, `POST /v1/alerts/:id/ack` | `quality.write` | owner, builder, client admin |
+| `GET /v1/review-notices`, `PUT /v1/review-notices`, `POST /v1/review-notices/test` | `alerts.write` | owner |
 | `GET /v1/schedules`, `POST /v1/schedules/preview`, `GET /v1/schedules/:id` | `quality.read` | owner, builder, client admin |
 | `POST /v1/schedules`, `PATCH /v1/schedules/:id`, `POST /v1/schedules/:id/pause`, `POST /v1/schedules/:id/resume`, `DELETE /v1/schedules/:id` | `quality.write` | owner, builder, client admin |
 | `POST /v1/schedules/tick` | `schedules.tick` | owner |
@@ -381,6 +428,7 @@ What these routes do is explained in [quality.md](quality.md). Who may call them
 | `POST /v1/judges/:id/calibrate` | admin | `version?, limit?` | `{samples, agreement, kappa, confusion, warning, disagreements}` |
 | `GET /v1/judges/:id/calibrations` | any | | history, newest first |
 | `PUT /v1/runs/:id/human-label` | any | `label: pass or fail, nodeId?, note?` | `{ok}` |
+| `GET /v1/runs/:id/human-label` | any | | `{label, note, savedAt}`; all three are `null` when nobody has rated the run; 404 for an unknown run |
 
 ### Prompt proposals
 
@@ -401,7 +449,7 @@ What these routes do is explained in [quality.md](quality.md). Who may call them
 | Route | Role | Body or query | Result |
 | --- | --- | --- | --- |
 | `GET /v1/alert-rules` | any | | rules (Slack URLs masked) |
-| `POST /v1/alert-rules` | owner | `type, workflow?, params?, channels?, autoRollback?, cooldownMinutes?, enabled?` | `201 {id}`. Types: `success_drop, time_doubling, review_waiting, connection_failures, budget`. Channels: `{kind:"console"}`, `{kind:"email", to:[...]}`, `{kind:"slack", url:"https://..."}`. `autoRollback` (default false) needs a named workflow and a `success_drop` or `time_doubling` rule |
+| `POST /v1/alert-rules` | owner | `type, workflow?, params?, channels?, autoRollback?, cooldownMinutes?, enabled?` | `201 {id}`. Types: `success_drop, time_doubling, review_waiting, connection_failures, budget`. Channels: `{kind:"console"}`, `{kind:"email", to:[...]}`, `{kind:"slack", url?:"https://..."}` (without `url` it posts to the webhook saved for review notices). `autoRollback` (default false) needs a named workflow and a `success_drop` or `time_doubling` rule |
 | `PUT /v1/alert-rules/:id` | owner | any of `workflow, params, channels, autoRollback, cooldownMinutes, enabled` | `{ok}` |
 | `DELETE /v1/alert-rules/:id` | owner | | `{ok}` |
 | `POST /v1/alerts/evaluate` | admin | | the alerts fired by this call, with delivery results and `rolledBackTo` |
@@ -409,6 +457,16 @@ What these routes do is explained in [quality.md](quality.md). Who may call them
 | `POST /v1/alerts/:id/ack` | any | | `{ok}` |
 
 `GET /v1/monitoring/alerts` (older, computed on request, nothing stored) still exists.
+
+### Review notices
+
+Who is told, per workspace, when a run waits for a person. Test runs are not announced: a run on the draft, or one started with Run a test in the console. Setting it up is described in [deploy.md](deploy.md).
+
+| Route | Role | Body | Result |
+| --- | --- | --- | --- |
+| `GET /v1/review-notices` | owner | | `{enabled, emails, slack: {configured, from, envName?}, canStoreSecret, mailConfigured, linkBase, linkLocalOnly, failures, people}`. The webhook address is never returned |
+| `PUT /v1/review-notices` | owner | `enabled?, emails?, webhookUrl?, webhookEnv?` | the same view. `webhookUrl` (a `https://hooks.slack.com/` address) is stored as a secret; where the secret store is read only, give `webhookEnv`, the name of an `AP_NOTIFY_...` environment variable that holds it. `null` removes the webhook |
+| `POST /v1/review-notices/test` | owner | | `{results: [{channel, to, ok, error?}]}`, a test message to everyone listed |
 
 ### Schedules
 

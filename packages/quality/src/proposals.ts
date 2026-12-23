@@ -1,7 +1,7 @@
 import { workingValue } from '@ap/ports'
 import { NotFoundError, newId } from '@ap/core'
 import type { Clock, DatabaseRoot, Model, Replayer } from '@ap/ports'
-import { scoreOutput, type DeploymentService, type PromptService } from '@ap/services'
+import { scoreRun, testRules, type BoxJudge, type DeploymentService, type FieldRule, type PromptService } from '@ap/services'
 import { QualityError, iso, parseModelJson, pickPath } from './util.ts'
 
 export interface CaseDelta {
@@ -57,6 +57,7 @@ export class ProposalService {
     private prompts: PromptService,
     private deployments: DeploymentService,
     private clock: Clock = { now: () => new Date() },
+    private judge?: BoxJudge,
     private executionKey?: Buffer,
   ) {}
 
@@ -70,7 +71,7 @@ export class ProposalService {
   }
 
   /** Replays the test set on a bundle, with one prompt's text replaced when `candidate` is given. */
-  private async scoreSet(tenantId: string, cases: any[], bundleId: string, key: string, candidate: string | undefined, pick?: string) {
+  private async scoreSet(tenantId: string, cases: any[], rules: FieldRule[], bundleId: string, key: string, candidate: string | undefined, pick?: string) {
     const db = this.root.forTenant(tenantId)
     const scores = new Map<string, { score: number; misses: string[] }>()
     for (const c of cases) {
@@ -81,7 +82,7 @@ export class ProposalService {
           const [row] = await db.query('select output, private_output from runs where id = $1', [rep.runId])
           const out = workingValue([tenantId, rep.runId, 'output'], row.output, row.private_output, this.executionKey)
           const expected = workingValue([tenantId, c.id, 'expected'], c.expected, c.private_expected, this.executionKey)
-          const s = scoreOutput(expected, pickPath(out, pick))
+          const s = await scoreRun({ tenantId, runId: rep.runId, expected, actual: pickPath(out, pick), rules, judge: this.judge })
           r = { score: s.score, misses: s.misses }
         } else r.misses = [`replay ended as ${rep.status}`]
       } catch (e) {
@@ -97,14 +98,15 @@ export class ProposalService {
     const bundleId = o.bundleId ?? (await this.deployments.labels(tenantId, o.workflow)).live?.bundleId
     if (!bundleId) throw new QualityError(400, `workflow ${o.workflow} has no live bundle to score against; pass bundleId`)
     const cases = await db.query('select id, name, source_run_id, input, expected, private_expected from test_cases where workflow = $1 and source_run_id is not null order by created_at', [o.workflow])
-    if (!cases.length) throw new QualityError(400, `workflow ${o.workflow} has no test cases; mark some runs as correct first`)
+    if (!cases.length) throw new QualityError(400, `workflow ${o.workflow} has no test cases with a recorded run; mark some runs as correct first`)
     const versions = await this.prompts.versions(tenantId, o.key)
     if (!versions.length) throw new NotFoundError(`prompt ${o.key} not found`)
     const bundle = await this.deployments.get(tenantId, bundleId)
     const pinned = bundle?.tuning.prompts[o.key]
     const base = versions.find((v) => v.id === pinned) ?? versions.find((v) => v.labels.includes('live')) ?? versions[0]
 
-    const before = await this.scoreSet(tenantId, cases, bundleId, o.key, undefined, o.pick)
+    const rules = await testRules(db, o.workflow)
+    const before = await this.scoreSet(tenantId, cases, rules, bundleId, o.key, undefined, o.pick)
     const missing = cases.filter((c) => (before.get(c.id)?.score ?? 0) < 1).map((c) => ({ name: c.name, input: c.input, expected: c.expected, score: before.get(c.id)!.score, misses: before.get(c.id)!.misses }))
     const ev = await this.evidence(tenantId, o.workflow, missing, o.maxFailures ?? 8)
     const res = await this.model.generate({
@@ -120,7 +122,7 @@ export class ProposalService {
     const dropped = [...placeholders(base.text)].filter((p) => !placeholders(candidate).has(p))
     if (dropped.length) throw new QualityError(400, `the proposed prompt drops placeholders the box fills in: ${dropped.map((d) => `{{${d}}}`).join(', ')}`)
 
-    const after = await this.scoreSet(tenantId, cases, bundleId, o.key, candidate, o.pick)
+    const after = await this.scoreSet(tenantId, cases, rules, bundleId, o.key, candidate, o.pick)
     const details: CaseDelta[] = cases.map((c) => ({ caseId: c.id, name: c.name, baseline: before.get(c.id)?.score ?? 0, candidate: after.get(c.id)?.score ?? 0, diff: (after.get(c.id)?.score ?? 0) - (before.get(c.id)?.score ?? 0) }))
     const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length
     const baselineScore = mean(details.map((d) => d.baseline))

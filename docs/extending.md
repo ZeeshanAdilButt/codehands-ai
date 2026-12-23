@@ -46,6 +46,19 @@ A component is one file with a contract (config, input, output) and one function
 What you get without writing it: input and output checks, retries with feedback (`tries`), `timeout`, `on_fail`,
 recorded model/tool/connection calls, replay, cost per box, per-box rollups, the contract in `GET /v1/components`.
 `tries`, `timeout`, `on_fail`, `retry_for` and `retry_every` work on every box; do not declare them unless you want a default.
+
+When a try takes longer than `timeout`, `ctx.signal` fires. Model calls, HTTP connections, MCP tools and the code runner
+end what they are doing, everything else on `ctx` refuses from then on, and an answer that still arrives is not recorded
+(the call shows in the run as stopped). A query already sent to a database, or an email that is already being sent,
+cannot be taken back. A box that waits on something of its own should watch `ctx.signal` too, and a tool gets the same
+signal as `deps.signal`.
+
+A for-each takes its items one after another. Its setting `parallel` (1 to 8, default 1) takes that many at once; in the
+console it goes into the for-each box's component settings, for example `{ "parallel": 4 }`. Results stay in the order
+of the list. It is refused (with the reason) when a box in the loop asks a person, writes to another system (an Action),
+has `retry_for` or is part of a cycle. After one item fails no more boxes are started, and the ones already running
+finish first. If the worker dies half way, boxes already finished are not run again. Budgets are checked before each
+model call, so several calls in flight can go a little over a limit together. A replay takes the items one at a time.
 `retry_for: 10m` keeps trying a box that fails its tries (a system that is down for a while) until 10 minutes have
 passed since it first started, waiting `retry_every` between rounds (default a tenth of `retry_for`, 5 s to 5 min).
 A wait over 10 seconds does not hold a worker: the run is queued again for that time and continues from its checkpoint.
@@ -73,6 +86,8 @@ A tool is a function boxes call as `ctx.tools.call('name', input)`. It is record
    `documents` (the tenant's own folder), `scope` (tenant, workflow, box, customer) and the services below.
 2. Add it to the array in `packages/components/src/tools/index.ts`. A client repo passes `createPlatform({ tools: [...] })`.
 3. A component lists it in its `tools: [...]`.
+
+The built-in `table-insert`, `table-find` and `table-update` tools are the only way a box reaches a client's [data tables](console.md#data-tables).
 
 **A tool that needs a new service** (reading memory was the first): add the interface to `ToolServices` in
 `packages/ports/src/index.ts`, implement it in `packages/services/src`, and add one line to `toolServices` in

@@ -29,6 +29,7 @@ export class Recorder implements EventSink {
     const sealed = replayData && privateValues([event.tenantId, event.runId, event.type, event.nodeId ?? ''], replayData, safe.json(replayData), this.executionKey)
     const full: PlatformEvent = { ...event, ts, data: JSON.parse(data) }
     const stored = await this.db.transaction(async (tx) => {
+      await lockRunLog(tx, event.runId)
       if (event.key) {
         const dup = await tx.query('select 1 as x from events where run_id = $1 and event_key = $2', [event.runId, event.key])
         if (dup.length) return false
@@ -49,6 +50,14 @@ export class Recorder implements EventSink {
       }
     }
   }
+}
+
+/**
+ * Held until the transaction ends. Every writer of a run's log takes it before reading the last sequence number, so
+ * two processes never pick the same one. It must be its own statement, before the one that reads.
+ */
+export async function lockRunLog(tx: Database, runId: string): Promise<void> {
+  await tx.query('select pg_advisory_xact_lock(2, hashtext($1))', [runId])
 }
 
 export async function readEvents(db: Database, runId: string, replay?: { key?: Buffer }): Promise<(PlatformEvent & { seq: number })[]> {

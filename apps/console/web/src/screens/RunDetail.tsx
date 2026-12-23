@@ -7,7 +7,7 @@ import { ModelPolicyEditor, modelsUsedInSpec, type ModelSpecUI } from './ModelPo
 
 interface NodeRow {
   nodeId: string; visit: number; attempt: number; status: string; input: unknown; output: unknown; error: string | null; port: string | null
-  startedAt: string | null; finishedAt: string | null; ms: number | null; model: string | null; promptVersions: string[] | null; tokensIn: number; tokensOut: number; costUsd: number
+  startedAt: string | null; finishedAt: string | null; ms: number | null; model: string | null; promptVersions: string[] | null; tokensIn: number; tokensOut: number; cachedTokens: number; cacheWriteTokens: number; costUsd: number
 }
 interface EventRow { seq: number; type: string; nodeId: string | null; ts: string; data: any }
 interface RunView {
@@ -193,7 +193,7 @@ function BoxDetail({ n, run, meta, initialTab }: { n: NodeRow; run: RunView; met
         {meta && <><dt>Kind</dt><dd>{KIND_LABEL[meta.kind] ?? meta.kind}{meta.use ? <> · <code>{meta.use}</code></> : null}</dd></>}
         <dt>Time</dt><dd>{dur(n.ms)}{n.startedAt ? <span className="muted"> · started {exact(n.startedAt)}</span> : null}</dd>
         {n.model && <><dt>Model</dt><dd>{n.model}</dd></>}
-        {(n.tokensIn > 0 || n.tokensOut > 0) && <><dt>Tokens</dt><dd>{num(n.tokensIn)} in, {num(n.tokensOut)} out</dd></>}
+        {(n.tokensIn > 0 || n.tokensOut > 0) && <><dt>Tokens</dt><dd>{num(n.tokensIn)} in, {num(n.tokensOut)} out{n.cachedTokens > 0 && <span className="muted"> · {num(n.cachedTokens)} read from cache</span>}{n.cacheWriteTokens > 0 && <span className="muted"> · {num(n.cacheWriteTokens)} written to it</span>}</dd></>}
         {n.costUsd > 0 && <><dt>Cost</dt><dd>{usd(n.costUsd)}</dd></>}
         {prompts.length > 0 && <><dt>Prompt version</dt><dd>{prompts.map((p) => `${p.key} v${p.version}`).join(', ')}</dd></>}
         <dt>Tries</dt><dd>{n.attempt}{n.attempt > 1 ? ' (the earlier tries failed)' : ''}</dd>
@@ -443,6 +443,7 @@ function NameCaseDialog({ id, suggested, onClose }: { id: string; suggested: str
 
 /** Lets a person mark a finished run as good (pass) or bad (fail). Saved through the existing human-label API. */
 function RunVerdict({ id }: { id: string }) {
+  const earlier = useGet<{ label: 'pass' | 'fail' | null; note: string | null }>(`/v1/runs/${id}/human-label`)
   const [saved, setSaved] = useState<'pass' | 'fail'>()
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState<string>()
@@ -465,7 +466,7 @@ function RunVerdict({ id }: { id: string }) {
         <button className="sm" disabled={!!busy} onClick={() => save('pass')}>{busy === 'pass' ? <Spinner /> : 'Pass'}</button>
         <button className="sm op-danger" disabled={!!busy} onClick={() => save('fail')}>{busy === 'fail' ? <Spinner /> : 'Fail'}</button>
         <input type="text" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Optional note" aria-label="Note" style={{ minWidth: 220 }} />
-        {saved && <Tag tone={saved === 'pass' ? 'g' : 'w'}>Saved: {saved}</Tag>}
+        {(saved ?? earlier.data?.label) && <Tag tone={(saved ?? earlier.data?.label) === 'pass' ? 'g' : 'w'}>Saved: {saved ?? earlier.data?.label}</Tag>}
       </div>
       <span className="small muted">Your answer is kept and used when judges are checked against human opinion.</span>
     </section>

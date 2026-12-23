@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import { envOf, type CliOptions } from './claude-cli.ts'
 import { findExecutable, runProcess } from './process.ts'
+import { usageOf, type Usage } from './usage.ts'
 import { ProviderError, SessionLostError, type AiProvider, type BuildRequest, type BuildResult, type ChatRequest, type ChatResult, type LoginInfo, type Readiness } from './types.ts'
 
 const first = (s: string) => s.trim().split(/\r?\n/)[0] ?? ''
@@ -54,6 +55,24 @@ export function readCodexLine(line: string): { thread?: string; progress?: strin
   return undefined
 }
 
+/** What a whole `codex exec --json` run said besides its answer: tokens (codex gives no cost), the last message and the error. */
+export function readCodexRun(stdout: string): { usage?: Usage; message?: string; error?: string } {
+  const out: { usage?: Usage; message?: string; error?: string } = {}
+  for (const line of stdout.split(/\r?\n/)) {
+    let j: any
+    try {
+      j = JSON.parse(line)
+    } catch {
+      continue
+    }
+    if (j?.type === 'turn.completed') out.usage = usageOf({ tokensIn: j.usage?.input_tokens, tokensOut: j.usage?.output_tokens })
+    if (j?.type === 'item.completed' && j.item?.type === 'agent_message' && typeof j.item.text === 'string') out.message = j.item.text
+    const error = j?.type === 'error' ? j.message : j?.type === 'turn.failed' ? j.error?.message : undefined
+    if (typeof error === 'string') out.error = error
+  }
+  return out
+}
+
 /**
  * Codex CLI, non-interactive (`codex exec`). Flags checked against `codex exec --help` and `codex exec resume --help` on codex-cli 0.164.0:
  * --skip-git-repo-check lets it run in a plain folder; --ephemeral keeps no session files; -s picks the sandbox
@@ -102,18 +121,19 @@ export class CodexCliProvider implements AiProvider {
     try {
       const r = await runProcess(
         exe,
-        [...this.args(), 'exec', '--skip-git-repo-check', '--ephemeral', '-s', sandbox, '-C', cwd, '-o', outFile, ...(model ? ['-m', model] : []), '-'],
+        [...this.args(), 'exec', '--skip-git-repo-check', '--ephemeral', '--json', '-s', sandbox, '-C', cwd, '-o', outFile, ...(model ? ['-m', model] : []), '-'],
         { cwd, stdin: prompt, timeoutMs, env: envOf(this.o.env), signal },
       )
       if (r.timedOut) throw new ProviderError(this.id, 'Codex did not finish in time.')
+      const said = readCodexRun(r.stdout)
       let text = ''
       try {
         text = readFileSync(outFile, 'utf8')
       } catch {
-        text = r.stdout
+        text = said.message ?? ''
       }
-      if (r.code !== 0) throw new ProviderError(this.id, `Codex failed: ${first(r.stderr || text) || 'no message'}`)
-      return { text, ms: Date.now() - started }
+      if (r.code !== 0) throw new ProviderError(this.id, `Codex failed: ${first(said.error || r.stderr || text) || 'no message'}`, said.usage)
+      return { text, ms: Date.now() - started, ...(said.usage ? { usage: said.usage } : {}) }
     } finally {
       rmSync(out, { recursive: true, force: true })
     }

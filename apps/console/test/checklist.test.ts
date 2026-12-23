@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { checklist, nextStep, type HomeFacts } from '../web/src/checklist.ts'
+import { checklist, homeState, nextStep, type HomeFacts } from '../web/src/checklist.ts'
 
 const none: HomeFacts = { aiReady: false, hasProject: false, desktop: true, interviews: 0, generated: 0, builtBox: false, ranSample: false }
 
@@ -25,5 +25,27 @@ describe('first-run checklist', () => {
   it('words the project step for the browser and the desktop app', () => {
     expect(checklist(none)[1].title).toBe('Create or open a project')
     expect(checklist({ ...none, desktop: false })[1].title).toBe('Pick a client workspace')
+  })
+})
+
+describe('what Home can show', () => {
+  const loading = {}
+  const got = { data: [] }
+  const all = { ai: got, interviews: got, clients: got, workflows: got, runs: got }
+
+  it('waits until everything has answered', () => {
+    expect(homeState({ ...all, ai: loading })).toBe('loading')
+    expect(homeState({ ...all, runs: loading })).toBe('loading')
+    expect(homeState(all)).toBe('ready')
+  })
+  it('a hosted server has no builder routes: the rest is shown without waiting for them', () => {
+    const gone = { status: 404 }
+    expect(homeState({ ai: gone, interviews: gone, clients: gone, workflows: got, runs: got })).toBe('no-builder')
+    expect(homeState({ ai: gone, interviews: loading, clients: loading, workflows: got, runs: got })).toBe('no-builder')
+    expect(homeState({ ai: gone, interviews: gone, clients: gone, workflows: loading, runs: got })).toBe('loading')
+  })
+  it('a server error or a later failed reload does not take the builder away', () => {
+    expect(homeState({ ...all, ai: { status: 502 } })).toBe('loading')
+    expect(homeState({ ...all, clients: { data: [], status: 404 } })).toBe('ready')
   })
 })

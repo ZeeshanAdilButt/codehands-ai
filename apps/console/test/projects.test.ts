@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -265,4 +265,39 @@ describe('GitHub is opt in', () => {
     expect(readFileSync(log, 'utf8')).toMatch(/repo create test-owner\/acme-orders --private --source \. --remote origin --push/)
     expect((await call('POST', '/api/projects/current/github', { ...plan, confirmed: true })).status).toBe(409) // already has a remote
   })
+})
+
+describe('data tables belong to the project, not to the path it sits at', () => {
+  const YAML = 'tables:\n  orders:\n    columns: { order_no: text }\n    key: [order_no]\n'
+  const newProject = async (name: string) => {
+    const root: string = (await call('POST', '/api/projects', { name, identity: OWNER })).body.project.root
+    mkdirSync(join(root, 'clients', 'demo-shop', 'shop'), { recursive: true })
+    return root
+  }
+  const save = async (content: string) => (await call('PUT', '/api/clients/shop/tables', { content })).body
+  const apply = (hash: string) => call('POST', '/api/clients/shop/tables/apply', { hash })
+
+  it('keeps them when the folder is moved, and still walls off another project', async () => {
+    const made = await newProject('Movable')
+    expect((await apply((await save(YAML)).plan.hash)).status).toBe(200)
+
+    await call('POST', '/api/projects/close')
+    const moved = join(scratch, 'elsewhere', 'renamed-project')
+    mkdirSync(dirname(moved), { recursive: true })
+    renameSync(made, moved)
+    expect((await call('POST', '/api/projects/open', { root: moved })).status).toBe(200)
+
+    const view = (await call('GET', '/api/clients/shop/tables')).body
+    expect(view.tables.map((t: any) => t.name)).toEqual(['orders'])
+    expect(view.history).toHaveLength(1)
+    expect(view.plan).toMatchObject({ refused: [], statements: [] })
+    const wider = await save(YAML.replace('order_no: text', 'order_no: text, note: text'))
+    expect(wider.plan.refused).toEqual([])
+    expect((await apply(wider.plan.hash)).status).toBe(200)
+
+    // the same workspace and folder name in another project does not take the table over
+    await newProject('Another')
+    expect((await save(YAML)).plan.refused).toEqual([expect.stringMatching(/table "orders" belongs to /)])
+    await call('POST', '/api/projects/close')
+  }, 60000)
 })

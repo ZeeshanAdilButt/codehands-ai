@@ -20,6 +20,8 @@ export class DbCheckpointSaver extends MemorySaver {
     private db: Database,
     private tenantId: string,
     private executionKey?: Buffer,
+    /** Aborted when this pass no longer holds the run: nothing more is saved for it. */
+    private signal?: AbortSignal,
   ) {
     super()
   }
@@ -62,6 +64,7 @@ export class DbCheckpointSaver extends MemorySaver {
   override async put(config: any, checkpoint: any, metadata: any) {
     const threadId = config.configurable?.thread_id
     await this.hydrate(threadId)
+    this.signal?.throwIfAborted()
     const out = await super.put(config, checkpoint, metadata)
     const ns = config.configurable?.checkpoint_ns ?? ''
     const st = (this as any).storage as Record<string, Record<string, Record<string, any>>>
@@ -78,6 +81,7 @@ export class DbCheckpointSaver extends MemorySaver {
   override async putWrites(config: any, writes: any[], taskId: string, taskPath?: string) {
     const threadId = config.configurable?.thread_id
     await this.hydrate(threadId)
+    this.signal?.throwIfAborted()
     await super.putWrites(config, writes, taskId, taskPath)
     const ns = config.configurable?.checkpoint_ns ?? ''
     const cpId = config.configurable?.checkpoint_id

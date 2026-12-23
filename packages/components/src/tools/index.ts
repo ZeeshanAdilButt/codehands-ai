@@ -1,6 +1,7 @@
 import type { Tool } from '@ap/ports'
 import { convertToText } from './convert-to-text.ts'
 import { searchMemory } from './search-memory.ts'
+import { tableFind, tableInsert, tableUpdate } from './client-tables.ts'
 
 /** The callable tools. A component lists the ones it may call in its `tools` field. */
-export const tools: Tool[] = [convertToText, searchMemory]
+export const tools: Tool[] = [convertToText, searchMemory, tableInsert, tableFind, tableUpdate]

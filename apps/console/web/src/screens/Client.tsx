@@ -1,18 +1,22 @@
 import { useEffect, useMemo, useState } from 'react'
-import { POST, getTenant, go, useGet } from '../api'
+import { ApiError, POST, getTenant, go, useGet } from '../api'
 import { AskWith } from '../AskWith'
 import { Canvas } from '../Canvas'
 import { UndoStack } from '../history'
+import { usageText } from '../usage'
+import { testSummary } from '../tests-text'
 import { Button, Card, Chip, Dialog, Diff, EmptyState, ErrorBox, IconButton, Input, LinkButton, Loading, Notice, PageHeader, Select, Skeleton, Spinner, Field, Textarea, confirmDialog, toast, useDialog } from '../ui'
 import { BoxDrawer } from './Workflows'
+import { DataTables } from '../DataTables'
 import { RunTest } from '../RunTest'
 import { CommitDialog, type ProjectsInfo } from './Projects'
 import { AddBoxDialog, CanvasEditor, useEditor } from './CanvasEditor'
+import { PromptConflicts, type PromptChoices, type PromptConflict } from '../PromptConflicts'
 
 const tenantOf = () => getTenant()
 const chk = (s: string): 'success' | 'danger' | undefined => (s === 'pass' ? 'success' : s === 'fail' ? 'danger' : undefined)
 
-export function Client({ name }: { name: string }) {
+export function Client({ name, owner }: { name: string; owner: boolean }) {
   const c = useGet<any>(`/api/clients/${name}`, { every: 4000 })
   const [provider, setProvider] = useState<string | null>(null)
   const [sel, setSel] = useState<string | null>(null)
@@ -27,7 +31,13 @@ export function Client({ name }: { name: string }) {
   const proj = useGet<ProjectsInfo>('/api/projects')
   const [committing, setCommitting] = useState(false)
   const [addingCase, setAddingCase] = useState(false)
+  const [reason, setReason] = useState('')
+  const [repairs, setRepairs] = useState(2)
+  // prompts that changed on screen and in the file, and what was already answered for earlier ones
+  const [conflicts, setConflicts] = useState<PromptConflict[]>([])
+  const [answers, setAnswers] = useState<PromptChoices>({})
 
+  useEffect(() => setReason(''), [buildId])
   useEffect(() => {
     // keep the last build on screen after a reload
     const latest = c.data?.builds?.[0]
@@ -39,11 +49,19 @@ export function Client({ name }: { name: string }) {
   const d = c.data
   const check = d.check
   const rec = build.data
+  const failed: any[] = rec?.checks.filter((k: any) => k.status === 'fail') ?? []
+  // test cases that did not run are listed with their reasons under the counts
+  const untested: any[] = rec?.checks.filter((k: any) => k.status === 'not run' && !k.testCase) ?? []
+  const tests = testSummary(rec ?? {})
+  const names = (list: any[]) => list.map((k) => k.name).join(', ')
+  // builds made before repairs existed have no attempts
+  const attempts: any[] = rec?.attempts ?? []
+  const checked = attempts.filter((a) => a.finishedAt).at(-1)
 
   const startBuild = async (boxes: string[] | 'all') => {
     setBusy('build')
     try {
-      const r = await POST(`/api/clients/${name}/builds`, { provider, boxes })
+      const r = await POST(`/api/clients/${name}/builds`, { provider, boxes, repairs })
       setBuildId(r.id)
     } catch (e) {
       toast((e as Error).message, true)
@@ -55,8 +73,10 @@ export function Client({ name }: { name: string }) {
     if (a === 'reject' && !(await confirmDialog({ title: 'Reject this build?', body: 'The sandboxed working copy is deleted. Nothing in the client folder changes.', confirmLabel: 'Reject the build', tone: 'danger' }))) return
     setBusy(a)
     try {
-      await POST(`/api/builds/${buildId}/${a}`)
-      toast(a === 'accept' ? 'Accepted. The files are in the client folder. Nothing was committed or pushed.' : 'Rejected. The working copy was removed.')
+      const r = await POST(`/api/builds/${buildId}/${a}`, a === 'accept' && failed.length ? { reason } : {})
+      const broken = a === 'accept' ? r.loaded.failed : []
+      if (broken.length) toast(`Accepted, but this code does not load: ${broken.map((f: any) => `${f.file}: ${f.error}`).join('; ')}`, true)
+      else toast(a === 'accept' ? 'Accepted. The files are in the client folder. Nothing was committed or pushed.' : 'Rejected. The working copy was removed.')
       build.reload()
       c.reload()
     } catch (e) {
@@ -65,14 +85,20 @@ export function Client({ name }: { name: string }) {
       setBusy(null)
     }
   }
-  const deploy = async () => {
+  const deploy = async (promptChoices: PromptChoices = {}) => {
     setBusy('deploy')
     try {
-      const r = await POST(`/api/clients/${name}/deploy`)
-      toast(`Deployed as draft${r.promptsSeeded.length ? `, ${r.promptsSeeded.length} prompt(s) added` : ''}.`)
+      const r = await POST(`/api/clients/${name}/deploy`, { promptChoices })
+      setConflicts([])
+      setAnswers({})
+      toast(`Deployed as draft${r.promptsSeeded.length ? `, ${r.promptsSeeded.length} prompt(s) added from files` : ''}${r.promptsKept.length ? `. Kept the screen text of ${r.promptsKept.join(', ')}` : ''}.`)
       c.reload()
     } catch (e) {
-      toast((e as Error).message, true)
+      const found: PromptConflict[] | undefined = e instanceof ApiError ? e.body?.promptConflicts : undefined
+      if (found) {
+        setAnswers(promptChoices)
+        setConflicts(found)
+      } else toast((e as Error).message, true)
     } finally {
       setBusy(null)
     }
@@ -104,7 +130,7 @@ export function Client({ name }: { name: string }) {
       <PageHeader title={d.name} breadcrumbs={[{ label: 'Workflows', href: '#/workflows' }, { label: d.name }]} description={d.description || 'A client folder written by Ask AI.'}
         actions={<>
           {d.workflow && <LinkButton href={`#/workflow/${d.workflow}`} icon="workflow">Open workflow</LinkButton>}
-          <Button variant="primary" icon="rocket" loading={busy === 'deploy'} disabled={!!busy || !check.ok || check.needsCode.length > 0} onClick={deploy} title={check.needsCode.length ? 'Build the boxes that need code first' : !check.ok ? 'Fix the compiler problems first' : undefined}>{busy === 'deploy' ? 'Deploying' : 'Deploy as draft'}</Button>
+          <Button variant="primary" icon="rocket" loading={busy === 'deploy'} disabled={!!busy || !check.ok || check.needsCode.length > 0} onClick={() => void deploy()} title={check.needsCode.length ? 'Build the boxes that need code first' : !check.ok ? 'Fix the compiler problems first' : undefined}>{busy === 'deploy' ? 'Deploying' : 'Deploy as draft'}</Button>
         </>} />
 
       <Card title="Compiler check" actions={<Chip status={check.ok ? 'success' : 'danger'}>{check.ok ? 'Compiles' : `${check.errors.length} problem${check.errors.length > 1 ? 's' : ''}`}</Chip>}>
@@ -122,7 +148,16 @@ export function Client({ name }: { name: string }) {
         {check.needsCode.length === 0 ? <p className="muted">Nothing needs code. Every box is a library component or was already built.</p> : (
           <>
             <p className="muted">The AI works in a sandboxed copy of this folder and sees the contract, the README, the test cases and the nearest library components. It cannot touch anything else. You see the diff, the type check and the tests before anything is copied back. Nothing is committed or pushed.</p>
+            <p className="muted small">Before it writes code, the AI is asked once per box for extra test cases (normal, edge and bad input). That is one more call for each box. They are added to the box's <code>tests/cases.yaml</code>, marked as written by AI, and the code must pass them. Your own cases are not changed.</p>
             <AskWith value={provider} onChange={setProvider} />
+            <Field label="If the checks fail" help="The AI gets the failed checks and tries again in the same copy, until they pass. Each try is one more call to it.">
+              <Select value={repairs} onChange={(e) => setRepairs(Number(e.target.value))}>
+                <option value={0}>Do not try again</option>
+                <option value={1}>Try again once</option>
+                <option value={2}>Try again up to 2 times</option>
+                <option value={3}>Try again up to 3 times</option>
+              </Select>
+            </Field>
             <div className="list" style={{ border: '1px solid var(--line)', borderRadius: 'var(--r1)' }}>
               {check.needsCode.map((n: any) => (
                 <div key={n.nodeId} className="list-item"><span className="col" style={{ gap: 0 }}><b>{n.label ?? n.nodeId}</b><span className="small muted"><code>{n.use}</code></span></span><Button size="sm" variant="primary" disabled={!!busy || !provider || rec?.status === 'running'} onClick={() => startBuild([n.nodeId])}>Build it</Button></div>
@@ -133,17 +168,48 @@ export function Client({ name }: { name: string }) {
         {rec && (
           <div className="col" style={{ marginTop: 'var(--s2)' }} aria-live="polite">
             <div className="card-head"><h3>Build {rec.id.slice(-5)} with {rec.provider}</h3><Chip status={rec.status === 'review' ? 'accent' : rec.status === 'accepted' ? 'success' : rec.status === 'failed' ? 'danger' : 'warning'}>{rec.status === 'review' ? 'Ready for your review' : rec.status}</Chip></div>
-            {rec.status === 'running' && <div className="row muted"><Spinner /> Working in a sandboxed copy. This can take a few minutes.</div>}
+            {rec.status === 'running' && <div className="row muted"><Spinner /> {attempts.length === 0 ? 'Asking for extra test cases before any code is written.' : attempts.length > 1 ? `Some checks failed, so the AI is fixing them (attempt ${attempts.length} of ${rec.repairs + 1}).` : 'Working in a sandboxed copy. This can take a few minutes.'}</div>}
             {rec.error && <Notice tone="bad">{rec.error}</Notice>}
             {rec.summary && <p>{rec.summary}</p>}
-            {rec.checks.length > 0 && <div className="list" style={{ border: '1px solid var(--line)', borderRadius: 'var(--r1)' }}>{rec.checks.map((k: any, i: number) => <div key={i} className="list-item"><span className="col" style={{ gap: 0 }}><b>{k.name}</b><span className="small muted" style={{ whiteSpace: 'pre-wrap' }}>{k.detail}</span></span><Chip status={chk(k.status)}>{k.status}</Chip></div>)}</div>}
+            {rec.status !== 'running' && <p className="small muted">{usageText(rec)}</p>}
+            {attempts.length > 1 && (
+              <>
+                <h4>Attempts</h4>
+                {attempts.map((a: any) => {
+                  const bad = a.checks.filter((k: any) => k.status === 'fail').length
+                  return (
+                    <details key={a.n}>
+                      <summary>Attempt {a.n} <Chip status={a.error || bad ? 'danger' : a.finishedAt ? 'success' : 'warning'}>{a.error ? 'the AI stopped with an error' : !a.finishedAt ? 'working' : bad ? `${bad} failed` : 'no failed checks'}</Chip></summary>
+                      {a.error && <p className="small">{a.error}</p>}
+                      {a.summary && <p className="small">{a.summary}</p>}
+                      {(a.finishedAt || a.error) && <p className="small muted">{usageText({ provider: rec.provider, usage: a.usage })}</p>}
+                      <Checks list={a.checks} />
+                    </details>
+                  )
+                })}
+                {checked && <h4>Checks after attempt {checked.n}</h4>}
+              </>
+            )}
+            {rec.status !== 'running' && tests.counts && <p><b>Test cases:</b> {tests.counts}</p>}
+            <Checks list={rec.checks} />
+            {rec.status !== 'running' && tests.untested.length > 0 && <Notice tone="warn"><b>Stays untested:</b><ul style={{ margin: 0, paddingLeft: 'var(--s4)' }}>{tests.untested.map((t, i) => <li key={i}>{t}</li>)}</ul></Notice>}
+            {untested.length > 0 && <Notice tone="warn"><b>Not tested:</b> {names(untested)}. {untested.length === 1 ? 'This check' : 'These checks'} did not run, so {untested.length === 1 ? 'it has' : 'they have'} not passed.</Notice>}
+            {rec.override && <Notice tone="warn"><b>Accepted with failed checks</b> ({names(rec.override.failed)}){rec.override.by ? ` by ${rec.override.by}` : ''}. Reason: {rec.override.reason}</Notice>}
             {rec.changes.map((f: any) => <details key={f.path} open={rec.status === 'review'}><summary><code>{f.path}</code> <Chip status={f.allowed ? undefined : 'danger'}>{f.allowed ? f.kind : 'outside the box, will not be accepted'}</Chip></summary><Diff text={f.diff} /></details>)}
             {rec.status === 'accepted' && proj.data?.enabled && rec.accepted?.length > 0 && <div className="row"><Button variant="primary" onClick={() => setCommitting(true)}>Commit these changes</Button><span className="small muted">Commits only the {rec.accepted.length} accepted file{rec.accepted.length === 1 ? '' : 's'}, under your own git identity. Nothing is pushed.</span></div>}
             {committing && rec.accepted && <CommitDialog files={rec.accepted.map((p: string) => ({ path: `clients/${tenantOf()}/${d.name}/${p}` }))} initial={rec.accepted.map((p: string) => `clients/${tenantOf()}/${d.name}/${p}`)} identity={proj.data?.git.identity ?? {}} defaultMessage={`Add ${rec.boxes.join(', ')} for ${d.name}`} onClose={() => setCommitting(false)} onDone={() => { setCommitting(false); toast('Committed. Nothing was pushed.') }} />}
-            {rec.status === 'review' && <div className="row"><Button variant="primary" loading={busy === 'accept'} disabled={!!busy} onClick={() => decide('accept')}>Accept the changes</Button><Button disabled={!!busy} onClick={() => decide('reject')}>Reject</Button><span className="small muted">Accepting copies the files into <code>clients/{d.name}</code>. Review them, then commit when you are happy.</span></div>}
+            {rec.status === 'review' && failed.length > 0 && (
+              <>
+                <Notice tone="bad"><b>{failed.length === 1 ? 'A check failed' : `${failed.length} checks failed`}:</b> {names(failed)}. Reject the build, or say why it is all right to accept it. The reason is saved with the build.</Notice>
+                <Field label="Why accept it anyway?"><Textarea rows={3} maxLength={2000} value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
+              </>
+            )}
+            {rec.status === 'review' && <div className="row">{failed.length > 0 ? <Button variant="danger" loading={busy === 'accept'} disabled={!!busy || !reason.trim()} onClick={() => decide('accept')}>Accept anyway</Button> : <Button variant="primary" loading={busy === 'accept'} disabled={!!busy} onClick={() => decide('accept')}>Accept the changes</Button>}<Button disabled={!!busy} onClick={() => decide('reject')}>Reject</Button><span className="small muted">Accepting copies the files into <code>clients/{d.name}</code>. Files outside the boxes are never copied. Review them, then commit when you are happy.</span></div>}
           </div>
         )}
       </Card>
+
+      <DataTables key={name} name={name} owner={owner} />
 
       {d.workflow && d.check.ok && <RunTest workflow={d.workflow} title="Run a test" />}
 
@@ -160,10 +226,16 @@ export function Client({ name }: { name: string }) {
           {d.cases.length === 0 ? <p className="muted">None yet. Use Run a test above to add the blueprint's samples, or add one here.</p> : d.cases.map((t: any, i: number) => <div key={i}><b>{t.name}</b><div className="small muted">{typeof t.expect === 'string' ? t.expect : JSON.stringify(t.expect)}</div></div>)}
         </Card>
       </div>
+      {conflicts.length > 0 && <PromptConflicts conflicts={conflicts} busy={busy === 'deploy'} onClose={() => { setConflicts([]); setAnswers({}) }} onChoose={(picked) => void deploy({ ...answers, ...picked })} />}
       {addingCase && <AddCaseDialog name={name} onClose={() => setAddingCase(false)} onSaved={() => { setAddingCase(false); c.reload() }} />}
       {file && <FileView name={name} path={file} onClose={() => setFile(null)} />}
     </>
   )
+}
+
+function Checks({ list }: { list: any[] }) {
+  if (!list.length) return null
+  return <div className="list" style={{ border: '1px solid var(--line)', borderRadius: 'var(--r1)' }}>{list.map((k, i) => <div key={i} className="list-item"><span className="col" style={{ gap: 0 }}><span className="row"><b>{k.name}</b>{k.testCase === 'ai' && <Chip>AI-written</Chip>}</span><span className="small muted" style={{ whiteSpace: 'pre-wrap' }}>{k.detail}</span></span><Chip status={chk(k.status)}>{k.status === 'not run' ? 'not tested' : k.status}</Chip></div>)}</div>
 }
 
 function AddCaseDialog({ name, onClose, onSaved }: { name: string; onClose: () => void; onSaved: () => void }) {

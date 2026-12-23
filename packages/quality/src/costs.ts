@@ -29,7 +29,7 @@ export class CostService {
       `select r.workflow, n.node_id, count(*)::int as visits, sum(n.cost_usd)::float as cost, sum(n.tokens_in + n.tokens_out)::bigint::float as tokens
        from node_runs n join runs r on r.id = n.run_id where ${where} group by r.workflow, n.node_id order by cost desc, n.node_id`, args)
     const perModel = await db.query(
-      `select coalesce(n.model, 'none') as model, count(*)::int as calls, sum(n.cost_usd)::float as cost, sum(n.tokens_in)::bigint::float as tokens_in, sum(n.tokens_out)::bigint::float as tokens_out
+      `select coalesce(n.model, 'none') as model, count(*)::int as calls, sum(n.cost_usd)::float as cost, sum(n.tokens_in)::bigint::float as tokens_in, sum(n.tokens_out)::bigint::float as tokens_out, sum(n.tokens_cached)::bigint::float as tokens_cached, sum(n.tokens_cache_write)::bigint::float as tokens_cache_write
        from node_runs n join runs r on r.id = n.run_id where ${where} and n.model is not null group by 1 order by cost desc, 1`, args)
     const perClient = await db.query(`select coalesce(r.customer, '(none)') as client, count(*)::int as runs, sum(r.cost_usd)::float as cost from runs r where ${where} group by 1 order by cost desc, 1`, args)
     const perWorkflow = await db.query(`select r.workflow, count(*)::int as runs, sum(r.cost_usd)::float as cost from runs r where ${where} group by 1 order by cost desc, 1`, args)
@@ -39,7 +39,7 @@ export class CostService {
       total: { runs: total.runs as number, costUsd: round(total.cost), tokens: total.tokens as number, perRunUsd: total.runs ? round(total.cost / total.runs) : 0 },
       perDay: perDay.map((r) => ({ day: r.day as string, runs: r.runs as number, costUsd: round(r.cost ?? 0), tokens: r.tokens as number })),
       perBox: perBox.map((r) => ({ workflow: r.workflow as string, nodeId: r.node_id as string, visits: r.visits as number, costUsd: round(r.cost ?? 0), tokens: r.tokens as number })),
-      perModel: perModel.map((r) => ({ model: r.model as string, calls: r.calls as number, costUsd: round(r.cost ?? 0), tokensIn: r.tokens_in as number, tokensOut: r.tokens_out as number })),
+      perModel: perModel.map((r) => ({ model: r.model as string, calls: r.calls as number, costUsd: round(r.cost ?? 0), tokensIn: r.tokens_in as number, tokensOut: r.tokens_out as number, cachedTokens: r.tokens_cached as number, cacheWriteTokens: r.tokens_cache_write as number })),
       perClient: perClient.map((r) => ({ client: r.client as string, runs: r.runs as number, costUsd: round(r.cost ?? 0) })),
       perWorkflow: perWorkflow.map((r) => ({ workflow: r.workflow as string, runs: r.runs as number, costUsd: round(r.cost ?? 0) })),
       topRuns: top.map((r) => ({ runId: r.id as string, workflow: r.workflow as string, customer: r.customer as string | null, status: r.status as string, costUsd: round(r.cost ?? 0), tokens: r.tokens as number })),

@@ -116,9 +116,11 @@ describe('build it: sandbox, provider, checks, accept or reject', () => {
     // the prompt the provider got carried the contract task and the nearest library components
     expect(provider.calls[0].prompt).toContain('code/summarise-order')
     expect(existsSync(join(clientsDir, 'demo-shop', 'components/code/summarise-order/component.ts'))).toBe(false)
-    mgr.accept(rec.id)
+    // nothing failed, so no reason is asked for and none is kept
+    mgr.accept(rec.id, { reason: 'not needed' })
     expect(existsSync(join(clientsDir, 'demo-shop', 'components/code/summarise-order/component.ts'))).toBe(true)
     expect(mgr.get(rec.id)!.status).toBe('accepted')
+    expect(mgr.get(rec.id)!.override).toBeUndefined()
     // after accepting, the component loads into the registry and the whole workflow compiles with no box missing
     const loaded = await loadClientComponents(clientsDir, reg)
     expect(loaded.loaded).toEqual(['code/summarise-order'])
@@ -139,18 +141,33 @@ describe('build it: sandbox, provider, checks, accept or reject', () => {
     expect(() => mgr.accept(rec.id)).toThrow(/rejected/)
   }, 120000)
 
-  it('flags a type error and a write outside the box, and will not accept the stray file', async () => {
+  it('flags a type error and a write outside the box, refuses to accept without a reason, and never copies the stray file', async () => {
     const { clientsDir, mgr } = setup()
+    const built = join(clientsDir, 'demo-shop', 'components/code/summarise-order/component.ts')
     const rec = mgr.start('Demo Shop', 'all', new ScriptedProvider([{ files: [
       { path: 'components/code/summarise-order/component.ts', content: COMPONENT_TS.replace("return { summary:", "return { summary: 5, nope:") },
       { path: 'workflow.yaml', content: 'workflow: hacked\n' },
-    ], notes: 'x' }]))
+    ], notes: 'x' }]), { repairs: 0 })
     await mgr.idle()
     const done = mgr.get(rec.id)!
     const by = Object.fromEntries(done.checks.map((c) => [c.name, c]))
     expect(by['Stayed inside the boxes'].status).toBe('fail')
     expect(by['Type check'].status).toBe('fail')
-    mgr.accept(rec.id)
+
+    for (const none of [undefined, {}, { reason: '' }, { reason: '  \n ' }]) {
+      expect(() => mgr.accept(rec.id, none)).toThrow(/Stayed inside the boxes, Type check.*reason/)
+    }
+    expect(existsSync(built)).toBe(false)
+    expect(existsSync(done.sandbox!)).toBe(true)
+    expect(mgr.get(rec.id)!.status).toBe('review')
+
+    mgr.accept(rec.id, { reason: '  The type error is in a field nobody reads.  ', by: 'owner@test.local' })
+    const kept = mgr.get(rec.id)!
+    expect(kept.status).toBe('accepted')
+    expect(kept.override).toMatchObject({ reason: 'The type error is in a field nobody reads.', by: 'owner@test.local', at: expect.any(String) })
+    expect(kept.override!.failed).toEqual(done.checks.filter((c) => c.status === 'fail'))
+    expect(kept.accepted).toEqual(['components/code/summarise-order/component.ts'])
+    expect(existsSync(built)).toBe(true)
     expect(readFileSync(join(clientsDir, 'demo-shop', 'workflow.yaml'), 'utf8')).not.toContain('hacked')
   }, 120000)
 

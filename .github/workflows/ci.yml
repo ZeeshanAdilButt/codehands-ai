@@ -48,7 +48,7 @@ jobs:
           for f in deploy/*.sh; do sh -n "$f"; done
 
   real-postgres:
-    name: migrations, sign-in setup and backup against real Postgres
+    name: migrations, sign-in setup, backup and races against real Postgres
     runs-on: ubuntu-latest
     timeout-minutes: 20
     services:
@@ -75,6 +75,10 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm ops migrate
       - run: pnpm ops migrate --status
+      # the embedded database has one connection, so races only show here; the file makes and drops its own database
+      - run: pnpm exec vitest run tests/postgres-races.test.ts
+        env:
+          AP_TEST_POSTGRES_URL: postgres://jiffy:ci@localhost:5432/jiffy
       - run: pnpm ops create-owner --email ci@example.test
       - run: pnpm ops backup --out "$RUNNER_TEMP/backup.json"
       # The runner's own postgresql-client is newer than the server (Postgres 18 writes "SET transaction_timeout",

@@ -1,5 +1,5 @@
 import type { ComponentDef, ComponentRegistry, EdgeIR, NodeIR, WorkflowIR } from '@ap/core'
-import { HARNESS_SETTINGS, MAX_RETRY_MS, RESERVED_NODE_IDS, isPath, parseDuration, portsOf as componentPorts, splitPath } from '@ap/core'
+import { HARNESS_SETTINGS, MAX_RETRY_MS, RESERVED_NODE_IDS, isPath, kindInfo, parseDuration, portsOf as componentPorts, splitPath } from '@ap/core'
 import { CompileError } from './errors.ts'
 import { assignable, describe, literalSchema, toJson, typeAtPath, type JSchema } from './typecheck.ts'
 
@@ -165,6 +165,21 @@ export function analyzeWorkflow(ir: WorkflowIR, registry: ComponentRegistry): An
       if (comps.get(b)?.kind === 'for-each') errors.push(`for-each "${b}" inside for-each "${id}": nesting is not supported yet`)
     }
     loops.set(id, body)
+
+    // Items run at once outside the graph's saved steps: a box in the body cannot pause the run, cannot be asked to
+    // wait, and must be safe to run again if the worker dies half way.
+    if ((configs[id]?.parallel ?? 1) > 1) {
+      for (const b of body) {
+        const comp = comps.get(b)
+        const why = !comp ? undefined
+          : comp.kind === 'review' || comp.kind === 'long-agent' ? 'it can wait for a person'
+          : kindInfo(comp.kind).writes ? 'it writes to another system'
+          : ir.nodes[b].config.retry_for !== undefined || configs[b]?.retry_for !== undefined ? 'retry_for puts the whole run to sleep'
+          : reach(b, out, (from) => !body.has(from)).has(b) ? 'it is part of a cycle'
+          : undefined
+        if (why) errors.push(`for-each "${id}": "${b}" cannot run items at once because ${why}; take out "parallel" (or set it to 1)`)
+      }
+    }
   }
 
   if (triggerId) {

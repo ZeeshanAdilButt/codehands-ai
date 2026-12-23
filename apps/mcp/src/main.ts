@@ -20,7 +20,8 @@ await p.services.admin.ensureTenant(tenant)
 
 const build = () =>
   createJiffyMcpServer({
-    tools: [...p.tools.values()],
+    // client data tables are for boxes of workflows only: outside clients do not get to write them
+    tools: [...p.tools.values()].filter((t) => !t.name.startsWith('table-')),
     // the outside client acts as one tenant and sees only that tenant's files
     documents: scopedDocuments(p.documents, tenant),
     scope: { tenantId: tenant, workflow: 'mcp', nodeId: 'mcp' },

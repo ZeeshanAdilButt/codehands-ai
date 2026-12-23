@@ -13,7 +13,7 @@ export interface RouteKit<E extends { Variables: { tenant: string; role: string;
 const Channel = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('console') }),
   z.object({ kind: z.literal('email'), to: z.array(z.string()).min(1) }),
-  z.object({ kind: z.literal('slack'), url: z.string() }),
+  z.object({ kind: z.literal('slack'), url: z.string().optional() }),
 ])
 
 /**
@@ -46,10 +46,18 @@ export function mountQuality<E extends { Variables: { tenant: string; role: stri
     return c.json(await q.judges.calibrate(t(c), c.req.param('id'), b))
   })
   app.get('/v1/judges/:id/calibrations', async (c) => c.json(await q.judges.calibrations(t(c), c.req.param('id'))))
+  app.get('/v1/runs/:id/human-label', async (c) => c.json(await q.judges.getHumanLabel(t(c), c.req.param('id'))))
   app.put('/v1/runs/:id/human-label', async (c) => {
     const b = await json(c, z.object({ label: z.enum(['pass', 'fail']), nodeId: z.string().optional(), note: z.string().optional() }))
     await q.judges.setHumanLabel(t(c), c.req.param('id'), b.label, { nodeId: b.nodeId, note: b.note, by: c.get('actor') })
     return c.json({ ok: true })
+  })
+
+  // ---- learning from corrections and fail labels: the result is a proposed memory, approved on the Memory screen ----
+  app.get('/v1/memory-suggestions', async (c) => c.json(await q.learning.list(t(c))))
+  app.post('/v1/memory-suggestions', async (c) => {
+    const b = await json(c, z.object({ workflow: z.string(), nodeId: z.string(), model: z.string() }))
+    return c.json(await q.learning.suggest(t(c), { ...b, by: c.get('actor') }), 201)
   })
 
   // ---- prompt improvement proposals ----

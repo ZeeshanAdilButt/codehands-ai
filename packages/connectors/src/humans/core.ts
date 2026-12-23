@@ -236,7 +236,13 @@ export class ReviewDispatcher {
     const route = this.routeFor(await db.query('select * from review_routes where enabled'), { workflow: rev.workflow, nodeId: rev.node_id })
     if (route?.allowed_users && !(route.allowed_users as string[]).includes(a.by)) return { ok: false, message: 'You are not on the list of people who may answer this review.' }
     const decision = a.decision === 'reject' ? 'rejected' : 'approved'
-    await this.o.answer(a.tenantId, a.reviewId, { decision, by: `${a.channel}:${a.by}`, comment: a.comment, changes: a.decision === 'change' && a.changes && Object.keys(a.changes).length ? a.changes : undefined })
+    try {
+      await this.o.answer(a.tenantId, a.reviewId, { decision, by: `${a.channel}:${a.by}`, comment: a.comment, changes: a.decision === 'change' && a.changes && Object.keys(a.changes).length ? a.changes : undefined })
+    } catch (e) {
+      // someone else answered between the check above and now
+      if ((e as { kind?: string }).kind === 'conflict') return { ok: true, alreadyAnswered: true, message: 'Already answered by someone else.' }
+      throw e
+    }
     return { ok: true, message: decision === 'approved' ? (a.decision === 'change' ? 'Approved with your changes. The run continues.' : 'Approved. The run continues.') : 'Rejected. The run continues on the rejected path.' }
   }
 

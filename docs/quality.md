@@ -21,7 +21,7 @@ A judge is a model-graded check on one box of one workflow ("did `read` get the 
 `POST /v1/workflows/:name/prompt-proposals {key, model}` does this:
 
 1. Takes the prompt version the live bundle uses (or the `live` label).
-2. Replays every test case on the live bundle with the current prompt. Cases that do not score 1 become the evidence, together with recent failed runs.
+2. Replays every test case that has a recorded run (not the ones written by hand or imported) on the live bundle with the current prompt, scored with the workflow's [scoring rules](api.md) (judge rules included). Cases that do not score 1 become the evidence, together with recent failed runs.
 3. Asks the model (gateway) for a better full prompt. The proposal is refused when the model returns the same text or drops a `{{placeholder}}` the box fills in.
 4. Replays every test case again with the new text (replay changes only that prompt; outside calls are answered from the recording, nothing is written).
 5. Stores the proposal with both mean scores, the **score difference** and a per-case table.
@@ -39,7 +39,7 @@ Each cluster has its count, its share of all finished and failed runs in the win
 
 ## 4. Alerts
 
-Rules are per workflow (or `*`), with a type, numbers, channels and a cool-down. `POST /v1/alerts/evaluate` checks every enabled rule; `pnpm api` calls it for every tenant once a minute.
+Rules are per workflow (or `*`), with a type, numbers, channels and a cool-down. `POST /v1/alerts/evaluate` checks every enabled rule; the console, `pnpm api` and `ops api` call it for every tenant once a minute.
 
 | Type | Fires when | Numbers (defaults) |
 | --- | --- | --- |
@@ -49,11 +49,11 @@ Rules are per workflow (or `*`), with a type, numbers, channels and a cool-down.
 | `connection_failures` | one connection failed `count` times within `windowMinutes` (`call.http` and `call.connection` events with an error) | `count` 3, `windowMinutes` 60 |
 | `budget` | a cost budget (section 6) is at its warning percent or over | none |
 
-Channels: `console` (the stored alert list, `GET /v1/alerts`), `email` (a list of addresses, through a `Mailer`), `slack` (an https incoming webhook, called with the HTTP port). Webhook URLs are secrets: the API never returns the whole URL. A failed delivery is recorded on the alert and does not lose it. The same cause does not fire again inside the rule's cool-down (default 60 minutes).
+Channels: `console` (the stored alert list, `GET /v1/alerts`), `email` (a list of addresses, through a `Mailer`), `slack` (an https incoming webhook, called with the HTTP port; without a `url` it is the webhook saved for review notices, see [deploy.md](deploy.md)). Webhook URLs are secrets: the API never returns the whole URL. A failed delivery is recorded on the alert and does not lose it. The same cause does not fire again inside the rule's cool-down (default 60 minutes).
 
 **Automatic rollback is off by default.** A `success_drop` or `time_doubling` rule with `autoRollback: true` and a named workflow moves the `live` label back to the previous bundle when the live bundle is the one that misbehaved. It is written to the audit log with the actor `alert:<rule id>` and noted in the alert text. Creating such a rule needs the owner role.
 
-Not built: a real mail sender (the default `MemoryMailer` only keeps messages; give `createPlatform` a `mailer`), paging services, and escalation.
+Alert email goes through the server's mail relay (`SMTP_URL`); without one the delivery is recorded as failed. Not built: paging services and escalation.
 
 ## 5. Schedules
 
@@ -75,6 +75,19 @@ A schedule is a cron expression or an interval, per workflow, with an input, an 
 **Budgets with warnings** (`PUT /v1/cost/budgets`) watch spend per tenant, workflow or client (the run's customer) per day or month, with a warning percent (default 80). The state is `ok`, `warning` or `exceeded`. They only warn (and feed the `budget` alert rule). The hard limits that stop a run stay in the core budget service (`/v1/budgets`).
 
 **Estimate for a new workflow** (`POST /v1/workflows/:name/cost-estimate`): from the recorded runs behind the workflow's test cases, the cost per run (mean, p90, max), per box, and a projection for `runsPerDay` per day and per month. `model` answers "what if every model box used this model", with prices from the Models table or sent in `prices`.
+
+## 7. Learning from corrections
+
+Corrections made in review and runs marked wrong are the best record of what a box gets wrong. `GET /v1/memory-suggestions` lists what no memory was made from yet, per box; `POST /v1/memory-suggestions {workflow, nodeId, model}` turns one box's evidence into one rule. On screen: Feedback, "Learn from these".
+
+- **Which box.** The box that asked a person is usually a review box with no prompt, so a memory there would never be read. Each corrected field goes to the nearest earlier box of that run that used a prompt and produced a field of that name (the rule prompt metrics use). One correction can therefore count for two boxes. A field that no such box produced is not guessed and is left out; a correction where no field could be placed is counted as `unplaced`.
+- **Runs marked wrong** (the hand label `fail`). A mark on one box counts for that box, and beats a mark on the whole run (a box marked `pass` is not offered). A mark on the whole run is offered under every other box of the run that used a prompt, and the person picks; the model is told the mistake may belong to another box and may answer that there is nothing to learn.
+- Only live runs count (no replays). Corrections cleared by retention are left out.
+- **The request** holds up to 8 of the newest pieces of evidence for the box: its input and output (cut to a few hundred characters), the changed fields before and after, the reviewer's reason or the label's note, and the rules the box already has or a person turned down. The data of those runs goes to the model that was picked.
+- **The answer** must be one short rule (400 characters at most, no `{{`, not a repeat). It is stored as a **proposed** memory of the box (`scope: node`) with what it was learned from (`memories.evidence`: ids only). A person approves or rejects it on the Memory screen, the same as any other memory, and no prompt gets it before approval.
+- Evidence behind a proposed, approved or retired memory is not offered again for that box. Rejecting a memory gives its evidence back.
+
+Nothing asks the model by itself: a person presses the button.
 
 ## Shared files changed
 

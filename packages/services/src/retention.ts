@@ -1,19 +1,87 @@
+import { BadRequestError } from '@ap/core'
 import type { DatabaseRoot, Documents } from '@ap/ports'
+
+export interface RetentionSettings {
+  /** Whether old data is removed on a schedule. */
+  enabled: boolean
+  /** Days after a run ends that its data is kept. */
+  fullDays: number
+  /** The same for runs that became test cases or were looked at by a person. Never less than `fullDays`. */
+  keptDays: number
+  updatedBy: string | null
+  updatedAt: string | null
+  lastRunAt: string | null
+}
+
+/** One purge that removed something, as the audit log has it. */
+export interface PurgeRecord {
+  at: string
+  actor: string
+  trigger: 'schedule' | 'manual'
+  runs: number
+  files: number
+  fullDays: number
+  keptDays: number
+}
+
+export const RETENTION_DEFAULTS = { fullDays: 30, keptDays: 90 }
+const MAX_DAYS = 3650
+/** Run ids named in one audit entry. The counts are always of everything. */
+const NAMED = 200
+
+const iso = (v: unknown): string | null => (v ? new Date(v as string).toISOString() : null)
 
 /**
  * Retention for run payloads and recordings (questions 24 and 25). Defaults: 30 days of full payloads,
  * 90 days for runs that became test cases or were looked at by a person. After that the inputs, outputs and
  * recorded calls are removed and only the summary stays (status, cost, tokens, timings, event types).
  * Every copy goes: run rows, node rows, event payloads, saved run state (checkpoints), edited-data feedback,
- * review answers waiting in the queue, and the stored attachments. A purged run can no longer be replayed. Run it on a schedule; it is safe to run twice.
+ * review answers waiting in the queue, and the stored attachments. A purged run can no longer be replayed.
+ * It is safe to run twice. The timers run it for every workspace whose owner turned it on.
  */
 export class RetentionService {
   constructor(private root: DatabaseRoot, private docs?: Documents) {}
 
-  async purge(tenantId: string, o: { fullDays?: number; keptDays?: number } = {}): Promise<{ runs: number }> {
+  async settings(tenantId: string): Promise<RetentionSettings> {
+    const r = (await this.root.forTenant(tenantId).query('select enabled, full_days, kept_days, updated_by, updated_at, last_run_at from retention_settings where tenant_id = $1', [tenantId]))[0]
+    if (!r) return { enabled: false, ...RETENTION_DEFAULTS, updatedBy: null, updatedAt: null, lastRunAt: null }
+    return { enabled: r.enabled === true, fullDays: Number(r.full_days), keptDays: Number(r.kept_days), updatedBy: r.updated_by ?? null, updatedAt: iso(r.updated_at), lastRunAt: iso(r.last_run_at) }
+  }
+
+  async save(tenantId: string, s: { enabled: boolean; fullDays: number; keptDays: number }, actor: string): Promise<RetentionSettings> {
+    for (const days of [s.fullDays, s.keptDays]) if (!Number.isInteger(days) || days < 1 || days > MAX_DAYS) throw new BadRequestError(`give a whole number of days from 1 to ${MAX_DAYS}`)
+    if (s.keptDays < s.fullDays) throw new BadRequestError('runs that were reviewed or became test cases cannot be kept for fewer days than other runs')
+    await this.root.forTenant(tenantId).transaction(async (tx) => {
+      await tx.query(
+        `insert into retention_settings (tenant_id, enabled, full_days, kept_days, updated_by) values ($1,$2,$3,$4,$5)
+         on conflict (tenant_id) do update set enabled = $2, full_days = $3, kept_days = $4, updated_by = $5, updated_at = now()`,
+        [tenantId, s.enabled, s.fullDays, s.keptDays, actor],
+      )
+      await tx.query(`insert into audit_log (tenant_id, actor, action, detail) values ($1,$2,'retention.settings',$3::jsonb)`, [tenantId, actor, JSON.stringify({ enabled: s.enabled, fullDays: s.fullDays, keptDays: s.keptDays })])
+    })
+    return this.settings(tenantId)
+  }
+
+  /** The latest purges that removed something, newest first. */
+  async purges(tenantId: string, limit = 10): Promise<PurgeRecord[]> {
+    const rows = await this.root.forTenant(tenantId).query(`select actor, detail, at from audit_log where tenant_id = $1 and action = 'retention.purge' order by id desc limit $2`, [tenantId, limit])
+    return rows.map((r) => ({ at: iso(r.at)!, actor: r.actor as string, trigger: r.detail.trigger ?? 'manual', runs: r.detail.runs, files: r.detail.files ?? 0, fullDays: r.detail.fullDays, keptDays: r.detail.keptDays }))
+  }
+
+  /** What the timers call: purges a workspace that asked for it, with its own days. */
+  async runDue(tenantId: string): Promise<{ runs: number }> {
+    if (!(await this.settings(tenantId)).enabled) return { runs: 0 }
+    const r = await this.purge(tenantId, { trigger: 'schedule' })
+    await this.root.forTenant(tenantId).query('update retention_settings set last_run_at = now() where tenant_id = $1', [tenantId])
+    return r
+  }
+
+  /** Removes what is past its age now. Without days it uses the workspace's own, or the defaults. */
+  async purge(tenantId: string, o: { fullDays?: number; keptDays?: number; actor?: string; trigger?: PurgeRecord['trigger'] } = {}): Promise<{ runs: number }> {
     const db = this.root.forTenant(tenantId)
-    const full = String(o.fullDays ?? 30)
-    const kept = String(o.keptDays ?? 90)
+    const saved = await this.settings(tenantId)
+    const fullDays = o.fullDays ?? saved.fullDays
+    const keptDays = o.keptDays ?? Math.max(saved.keptDays, fullDays)
     return db.transaction(async (tx) => {
       const rows = await tx.query(
         `select r.id from runs r
@@ -21,7 +89,7 @@ export class RetentionService {
            and r.finished_at < now() - (case when exists (select 1 from test_cases c where c.source_run_id = r.id)
                                               or exists (select 1 from reviews v where v.run_id = r.id)
                                          then $2 else $1 end || ' days')::interval`,
-        [full, kept],
+        [String(fullDays), String(keptDays)],
       )
       const ids = rows.map((r) => r.id as string)
       if (!ids.length) return { runs: 0 }
@@ -38,7 +106,8 @@ export class RetentionService {
       // files first: if one cannot be removed the purge fails and the rows stay, so the next run tries again
       for (const f of files) await this.docs?.delete(f.key as string)
       await tx.query('delete from documents where run_id = any($1::text[])', [ids])
-      await tx.query(`insert into audit_log (tenant_id, actor, action, detail) values ($1,'system','retention.purge',$2::jsonb)`, [tenantId, JSON.stringify({ runs: ids.length })])
+      const removed = { runs: ids.length, files: files.length, fullDays, keptDays, trigger: o.trigger ?? 'manual', runIds: ids.slice(0, NAMED) }
+      await tx.query(`insert into audit_log (tenant_id, actor, action, detail) values ($1,$2,'retention.purge',$3::jsonb)`, [tenantId, o.actor ?? 'system', JSON.stringify(removed)])
       return { runs: ids.length }
     })
   }

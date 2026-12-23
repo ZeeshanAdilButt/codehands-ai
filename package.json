@@ -12,6 +12,7 @@
     "verify:mcp": "tsx tools/verify-live-mcp.ts",
     "blueprints": "tsx tools/blueprints.ts",
     "rebuild:check": "tsx tools/rebuild-check.ts",
+    "build:eval": "tsx tools/build-eval.ts",
     "demo": "tsx apps/cli/src/main.ts demo",
     "api": "tsx apps/cli/src/main.ts serve",
     "ops": "tsx apps/cli/src/ops.ts",

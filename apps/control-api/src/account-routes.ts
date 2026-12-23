@@ -27,9 +27,22 @@ function scopeOf(c: Context<Env>): 'all' | string[] {
 
 const inScope = (scope: 'all' | string[], tenantId: string | null) => scope === 'all' || (tenantId !== null && scope.includes(tenantId))
 
+/** This machine, and the private networks a proxy next to the server (Caddy in docker compose) connects from. */
+const NEARBY = /^(::1$|f[cd][0-9a-f]{2}:|(::ffff:)?(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.))/i
+
+/**
+ * The address a request comes from, for the sign-in limits and the session list. Anyone can write `x-forwarded-for`,
+ * so it is believed only from a proxy next to the server, and then only its last entry: the one that proxy added.
+ */
+export function clientAddress(c: Context<Env>): string | undefined {
+  const peer = (c.env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined)?.incoming?.socket?.remoteAddress
+  const forwarded = c.req.header('x-forwarded-for')?.split(',').at(-1)?.trim()
+  return forwarded && (!peer || NEARBY.test(peer)) ? forwarded : peer
+}
+
 export function registerAccountRoutes(app: Hono<Env>, o: AccountRouteOptions) {
   const a = o.accounts
-  const ctxOf = (c: Context<Env>) => ({ ip: c.req.header('x-forwarded-for')?.split(',')[0]?.trim() || undefined, userAgent: c.req.header('user-agent') })
+  const ctxOf = (c: Context<Env>) => ({ ip: clientAddress(c), userAgent: c.req.header('user-agent') })
   const body = async <T>(c: Context<Env>, schema: z.ZodType<T>): Promise<T> => schema.parse(await c.req.json().catch(() => ({})))
   const secure = o.cookieSecure ?? o.consoleUrl.startsWith('https:')
 
@@ -76,7 +89,7 @@ export function registerAccountRoutes(app: Hono<Env>, o: AccountRouteOptions) {
     const k = c.get('caller')
     if (!k.user) throw new HttpError(400, 'the API key has no password')
     const b = await body(c, z.object({ current: z.string(), next: z.string() }))
-    await a.changePassword(k.user.userId, b.current, b.next, k.user.sessionId)
+    await a.changePassword(k.user.userId, b.current, b.next, k.user.sessionId, ctxOf(c))
     return c.json({ ok: true })
   })
 

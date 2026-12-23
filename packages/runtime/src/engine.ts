@@ -59,6 +59,12 @@ export interface ReplayOptions {
   allowLiveModel?: boolean
 }
 
+/**
+ * Steps one pass of a run may take before LangGraph stops it. Its own default is 25, which a for-each over a dozen
+ * items already passes. Real cycles are stopped much earlier by each box's visit limit.
+ */
+const RECURSION_LIMIT = 100_000
+
 export class RunEngine {
   private compiled = new Map<string, CompiledWorkflow>()
   constructor(private d: EngineDeps) {}
@@ -117,7 +123,7 @@ export class RunEngine {
    * `retryAt` is set when a box with `retry_for` waits for its next round: the run is queued again and the caller
    * (the queue worker) starts it at that time; it continues from its last checkpoint.
    */
-  async process(tenantId: string, runId: string, resume?: HumanAnswer): Promise<{ status: RunStatus; retryAt?: Date }> {
+  async process(tenantId: string, runId: string, resume?: HumanAnswer, opts: { reviewId?: string; signal?: AbortSignal } = {}): Promise<{ status: RunStatus; retryAt?: Date }> {
     const db = this.d.root.forTenant(tenantId)
     const recorder = this.recorder(db)
     const sink = recorder
@@ -143,7 +149,22 @@ export class RunEngine {
     try {
       const compiled = await this.compileFor(bundle)
       const wasWaiting = run.status === 'waiting'
-      await db.query(`update runs set status = 'running', started_at = coalesce(started_at, now()) where id = $1`, [runId])
+      const saver = new DbCheckpointSaver(db, tenantId, this.d.executionKey, opts.signal)
+      const cfg = { configurable: { thread_id: runId }, recursionLimit: RECURSION_LIMIT }
+
+      // An answer is for one review. A message delivered again after the run moved on must not answer the next one.
+      if (resume && opts.reviewId) {
+        const tuple = await saver.getTuple(cfg)
+        const asked = (tuple?.pendingWrites ?? []).filter(([, channel]) => channel === '__interrupt__').flatMap(([, , value]) => value as { value?: { reviewId?: string } }[])
+        if (!asked.some((i) => i.value?.reviewId === opts.reviewId)) {
+          if (wasWaiting) return { status: 'waiting' }
+          resume = undefined
+        }
+      }
+
+      // only from a status a pass may start from: a cancel that came since the read above wins
+      const [taken] = await db.query(`update runs set status = 'running', started_at = coalesce(started_at, now()) where id = $1 and status in ('queued','waiting','running') returning id`, [runId])
+      if (!taken) return { status: (await db.query('select status from runs where id = $1', [runId]))[0].status }
       await recorder.write({ ...ids, type: wasWaiting ? 'run.resumed' : 'run.started', data: { bundleId: bundle.id }, key: wasWaiting ? undefined : 'run.started' })
 
       const limits = await this.d.budgets.runLimits(tenantId, run.workflow)
@@ -155,8 +176,8 @@ export class RunEngine {
       let replay: ReplayPlan | undefined
       if (run.mode === 'replay' && run.meta?.replay) {
         const m = run.meta.replay
-        const events = await readEvents(db, m.sourceRunId, { key: this.d.executionKey })
-        const source = buildReplaySource(m.sourceRunId, events)
+        const events = m.sourceRunId ? await readEvents(db, m.sourceRunId, { key: this.d.executionKey }) : []
+        const source = buildReplaySource(m.sourceRunId ?? null, events)
         if (hasRedaction(run.input)) {
           const trigger = compiled.triggerId
           const prior = events.find(e => e.nodeId === trigger && e.type === 'node.finished')
@@ -167,15 +188,13 @@ export class RunEngine {
         }
         replay = { source, promptTexts: m.promptTexts, useBundlePrompts: m.useBundlePrompts, allowLiveModel: m.allowLiveModel !== false }
       }
-      const broker = new CallBroker({ sink, tenantId, runId, tracker, replay })
+      const broker = new CallBroker({ sink, tenantId, runId, tracker, replay, signal: opts.signal })
       const reviewIds = Object.entries(compiled.ir.nodes).filter(([, n]) => this.d.registry.get(n.use)?.kind === 'review').map(([id]) => id)
       const env: RunEnv = {
         tenantId, runId, workflow: run.workflow, db, customer: run.customer ?? undefined, environment: STAGING_LABELS.includes(run.meta?.label ?? 'live') ? 'staging' : 'live',
-        tuning: bundle.tuning, tracker, broker, replay, reviewIds,
+        tuning: bundle.tuning, tracker, broker, replay, reviewIds, signal: opts.signal,
       }
-      const saver = new DbCheckpointSaver(db, tenantId, this.d.executionKey)
       const graph = buildGraph(compiled, this.d.registry, new Harness({ ...this.d, sink }), env, saver)
-      const cfg = { configurable: { thread_id: runId } }
 
       let input: any
       if (resume) input = new Command({ resume })
@@ -188,7 +207,8 @@ export class RunEngine {
         out = await graph.invoke(input, cfg)
       } finally {
         // what was spent is saved whether the pass ends, fails or is cut off, so the next pass and the Runs screen know
-        await db.query('update runs set cost_usd = $1, tokens = $2, steps = $3 where id = $4', [tracker.costUsd, tracker.tokens, tracker.steps, runId]).catch(() => {})
+        // a pass that lost the run leaves the counts to the pass that has it
+        if (!opts.signal?.aborted) await db.query('update runs set cost_usd = $1, tokens = $2, steps = $3 where id = $4', [tracker.costUsd, tracker.tokens, tracker.steps, runId]).catch(() => {})
       }
       if (out?.__interrupt__?.length) {
         // conditional: if an answer already woke another worker, that worker owns the status now
@@ -196,14 +216,19 @@ export class RunEngine {
         await recorder.write({ ...ids, type: 'run.waiting', data: { reason: 'review', review: out.__interrupt__[0].value } })
         return { status: 'waiting' }
       }
+      opts.signal?.throwIfAborted()
       const output = { nodes: out.nodes }
       const displayed = safe.json(output)
       const privateOutput = privateValues([tenantId, runId, 'output'], output, displayed, this.d.executionKey)
-      await db.query(`update runs set status = 'finished', active_state = null, output = $1::jsonb, private_output = $3, finished_at = now() where id = $2`, [displayed, runId, privateOutput])
+      // only the pass that holds the run ends it: never over a cancel or a failure that was recorded meanwhile
+      const [ended] = await db.query(`update runs set status = 'finished', active_state = null, output = $1::jsonb, private_output = $3, finished_at = now() where id = $2 and status = 'running' returning id`, [displayed, runId, privateOutput])
+      if (!ended) return { status: (await db.query('select status from runs where id = $1', [runId]))[0].status }
       await recorder.write({ ...ids, type: 'run.finished', data: { costUsd: tracker.costUsd, tokens: tracker.tokens, steps: tracker.steps, ms: Date.now() - new Date(run.created_at).getTime() } })
       await this.d.budgets.record(tenantId, { costUsd: 0, tokens: 0, runs: 1 })
       return { status: 'finished' }
     } catch (e) {
+      // the run is someone else's now: write nothing more about it
+      if (opts.signal?.aborted) throw opts.signal.reason
       if (isFatal(e)) {
         await this.failRun(db, recorder, ids, String((e as Error).message), (e as any).code)
         return { status: 'failed' }
@@ -219,8 +244,8 @@ export class RunEngine {
   }
 
   async failRun(db: Database, recorder: Recorder, ids: { tenantId: string; runId: string }, error: string, code?: string) {
-    await db.query(`update runs set status = 'failed', active_state = null, error = $1, finished_at = now() where id = $2`, [(await recording(db, ids.tenantId)).text(error), ids.runId])
-    await recorder.write({ ...ids, type: 'run.failed', data: { error, code } })
+    const [failed] = await db.query(`update runs set status = 'failed', active_state = null, error = $1, finished_at = now() where id = $2 and status not in ('finished','failed','cancelled') returning id`, [(await recording(db, ids.tenantId)).text(error), ids.runId])
+    if (failed) await recorder.write({ ...ids, type: 'run.failed', data: { error, code } })
   }
 
   /** Called by the queue worker when a run exhausted its step retries. */
@@ -253,6 +278,23 @@ export class RunEngine {
       tenantId: o.tenantId, workflow: src.workflow, input, triggerKind: 'replay', customer: values.customer ?? undefined,
       bundleId: o.bundleId ?? src.bundle_id ?? undefined, mode: 'replay', parentRunId: o.sourceRunId,
       meta: { replay: { sourceRunId: o.sourceRunId, promptTexts: o.promptTexts, useBundlePrompts: o.useBundlePrompts, allowLiveModel: o.allowLiveModel !== false } },
+    })
+    const r = await this.process(o.tenantId, runId)
+    return { runId, status: r.status }
+  }
+
+  /**
+   * Runs a bundle on an input that has no recorded run, as a replay with an empty record: models are called, a write
+   * by an Action box gets a stand-in answer, and any other outside call or question to a person fails the box and is
+   * noted as `replay.unanswered`. Used to score test cases written by hand or imported.
+   */
+  async replayInput(o: { tenantId: string; workflow: string; input: unknown; bundleId: string; allowLiveModel?: boolean }): Promise<{ runId: string; status: RunStatus }> {
+    const b = await this.d.bundles.get(o.tenantId, o.bundleId)
+    if (!b) throw new NotFoundError(`bundle ${o.bundleId} not found`)
+    if (b.workflow !== o.workflow) throw new BadRequestError(`bundle ${o.bundleId} is not a bundle of ${o.workflow}`)
+    const { runId } = await this.createRun({
+      tenantId: o.tenantId, workflow: o.workflow, input: o.input, triggerKind: 'replay', bundleId: o.bundleId, mode: 'replay',
+      meta: { replay: { sourceRunId: null, useBundlePrompts: true, allowLiveModel: o.allowLiveModel !== false } },
     })
     const r = await this.process(o.tenantId, runId)
     return { runId, status: r.status }

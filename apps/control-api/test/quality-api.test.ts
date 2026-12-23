@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
+import { MemoryMailer } from '@ap/quality'
 import { createApp, type Platform } from '../src/index.ts'
 import { T } from '../../../tests/helpers.ts'
 import { reviewedRuns, runMsg, triagePlatform } from '../../../tests/quality-helpers.ts'
@@ -6,6 +7,7 @@ import { reviewedRuns, runMsg, triagePlatform } from '../../../tests/quality-hel
 let p: Platform
 let app: ReturnType<typeof createApp>
 let runs: Awaited<ReturnType<typeof reviewedRuns>>
+const alertMail = new MemoryMailer()
 
 const call = async (method: string, path: string, body?: unknown, headers: Record<string, string> = {}) => {
   const res = await app.request(path, { method, headers: { authorization: 'Bearer k', 'x-tenant-id': T, 'x-role': 'owner', 'content-type': 'application/json', ...headers }, body: body === undefined ? undefined : JSON.stringify(body) })
@@ -17,7 +19,7 @@ const POST = (path: string, b?: unknown, h = {}) => call('POST', path, b ?? {}, 
 const staff = { 'x-role': 'client-staff' }
 
 beforeAll(async () => {
-  p = await triagePlatform()
+  p = await triagePlatform({ alertMailer: alertMail })
   app = createApp(p, { apiKey: 'k' })
   runs = await reviewedRuns(p)
   const expected = { r1: 'refund', r2: 'other', r3: 'refund', r4: 'refund', r5: 'other', r6: 'refund' } as const
@@ -46,9 +48,12 @@ describe('quality API: judges', () => {
 
   it('lets anyone who reviews give a hand label', async () => {
     const r = await runMsg(p, 'refund too')
+    expect((await GET(`/v1/runs/${r}/human-label`)).body).toMatchObject({ label: null })
     expect((await call('PUT', `/v1/runs/${r}/human-label`, { label: 'fail', note: 'wrong' }, staff)).status).toBe(200)
+    expect((await GET(`/v1/runs/${r}/human-label`)).body).toMatchObject({ label: 'fail', note: 'wrong' })
     expect((await call('PUT', `/v1/runs/${r}/human-label`, { label: 'maybe' }, staff)).status).toBe(400)
     expect((await call('PUT', `/v1/runs/run_nope/human-label`, { label: 'pass' }, staff)).status).toBe(404)
+    expect((await GET('/v1/runs/run_nope/human-label')).status).toBe(404)
   })
 })
 
@@ -92,7 +97,7 @@ describe('quality API: alerts', () => {
     const ev = await POST('/v1/alerts/evaluate')
     expect(ev.body).toHaveLength(1)
     expect(ev.body[0].delivery.map((d: any) => d.ok)).toEqual([true, true])
-    expect((p.quality.mailer as any).outbox).toHaveLength(1)
+    expect(alertMail.outbox).toHaveLength(1)
     const list = await GET('/v1/alerts?open=true')
     expect(list.body).toHaveLength(1)
     expect((await POST(`/v1/alerts/${list.body[0].id}/ack`)).status).toBe(200)

@@ -28,6 +28,7 @@ export class ReaderChain implements DocumentReader {
         try {
           return await d.read(input)
         } catch (e: any) {
+          input.signal?.throwIfAborted()
           why = String(e?.message ?? e)
         }
       } else why = 'docling is configured but not importable in that Python'
