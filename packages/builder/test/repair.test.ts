@@ -154,6 +154,58 @@ describe('repair after failed checks', () => {
     expect(fine.checks.find((c) => c.name === 'Summarise the order: empty order')!.status).toBe('pass')
   }, 300000)
 
+  it('runs the saved real cases of the client folder, not ones the code writer edited or made up', async () => {
+    const saved = (summary: string) => `box: summary\ncases:\n  - name: from a run\n    input: { order: { total: 5, lines: [] } }\n    expect: { summary: '${summary}' }\n`
+    const recorded = (content: string) => ({ path: `${BOX}/tests/recorded.yaml`, content })
+    const wrong = [code(USES_WORDS), words('wrong')]
+    const name = 'Summarise the order: real case "from a run"'
+
+    const edited = setup()
+    mkdirSync(edited.client(`${BOX}/tests`), { recursive: true })
+    writeFileSync(edited.client(`${BOX}/tests/recorded.yaml`), saved('right'))
+    const done = await edited.build(new ScriptedProvider([reply(...wrong, recorded(saved('wrong')))]), { repairs: 0 })
+    expect(done.checks.find((c) => c.name === name)!.status).toBe('fail')
+    // the edit is still shown and still counts against the build
+    expect(done.changes.find((c) => c.path === `${BOX}/tests/recorded.yaml`)!.allowed).toBe(false)
+    expect(failed(done.checks)).toContain('Stayed inside the boxes')
+    edited.mgr.reject(done.id)
+
+    const invented = setup()
+    const made = await invented.build(new ScriptedProvider([reply(...wrong, recorded(saved('wrong')))]), { repairs: 0 })
+    expect(made.checks.filter((c) => c.name === name)).toEqual([])
+    expect(failed(made.checks)).toContain('Stayed inside the boxes')
+    invented.mgr.reject(made.id)
+  }, 300000)
+
+  it('does not accept when any file of a built box changed in the client folder since the build started', async () => {
+    const { mgr, client, build } = setup()
+    const done = await build(new ScriptedProvider([GOOD]), { repairs: 0 })
+    expect(done.changes.map((c) => c.path)).toEqual([`${BOX}/component.ts`])
+    const contract = client(`${BOX}/contract.ts`)
+    const readme = client(`${BOX}/README.md`)
+    const added = client(`${BOX}/helper.ts`)
+    const refused = (file: string) => {
+      for (const o of [{}, { reason: 'I know' }]) expect(() => mgr.accept(done.id, o)).toThrow(new RegExp(`changed in the client folder.*${file}`))
+      expect(existsSync(client(`${BOX}/component.ts`))).toBe(false)
+    }
+
+    const before = readFileSync(contract, 'utf8')
+    writeFileSync(contract, before + '// tightened while the build ran\n')
+    refused('contract\\.ts')
+    writeFileSync(contract, before)
+
+    writeFileSync(added, 'export const x = 1\n')
+    refused('helper\\.ts')
+    rmSync(added)
+
+    const words = readFileSync(readme, 'utf8')
+    rmSync(readme)
+    refused('README\\.md')
+    writeFileSync(readme, words)
+
+    expect(mgr.accept(done.id).status).toBe('accepted')
+  }, 300000)
+
   it('does not let the checks pass because a test case was changed or the cases file was broken', async () => {
     const { build } = setup(CASES)
     const cases = (content: string) => ({ path: `${BOX}/tests/cases.yaml`, content })
