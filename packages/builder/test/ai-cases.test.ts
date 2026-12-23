@@ -119,6 +119,30 @@ describe('extra test cases asked for before the code is written', () => {
     mgr.reject(third.id)
   }, 300000)
 
+  it('does not accept over a file that changed in the client folder after the build started, with or without a reason', async () => {
+    const { mgr, client, casesFile, build, boxCases } = setup()
+    const done = await build(new ScriptedProvider([CASES, GOOD]))
+    const component = client(`${BOX}/component.ts`)
+    const added = OWNER + '  - name: OWNER ADDED DURING REVIEW\n    input: { order: { total: 3, lines: [] } }\n    expect: { summary: "no PO: 0 line(s), total 3" }\n'
+    writeFileSync(casesFile, added)
+
+    for (const o of [{}, { reason: 'I know' }]) expect(() => mgr.accept(done.id, o)).toThrow(/changed in the client folder.*tests\/cases\.yaml/)
+    expect(readFileSync(casesFile, 'utf8')).toBe(added)
+    expect(existsSync(component)).toBe(false)
+    expect(mgr.get(done.id)).toMatchObject({ status: 'review', sandbox: done.sandbox })
+
+    // a file that was not there before counts too
+    writeFileSync(casesFile, OWNER)
+    writeFileSync(component, '// written by hand\n')
+    expect(() => mgr.accept(done.id)).toThrow(/changed in the client folder.*component\.ts/)
+    expect(readFileSync(component, 'utf8')).toBe('// written by hand\n')
+
+    // with the folder as it was when the build started, it is accepted
+    rmSync(component)
+    expect(mgr.accept(done.id).status).toBe('accepted')
+    expect(boxCases()).toHaveLength(4)
+  }, 300000)
+
   it('makes the code pass the added cases, and refuses a plain Accept while one fails', async () => {
     const repaired = setup()
     const provider = new ScriptedProvider([CASES, WRONG, GOOD])

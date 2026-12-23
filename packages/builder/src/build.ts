@@ -6,7 +6,7 @@ import { findExecutable, runProcess, type AiProvider, type ProviderError, type P
 import { parse as parseYaml } from 'yaml'
 import type { CatalogEntry } from './catalog.ts'
 import { checkWorkflow, clientSlug, importComponent, readClientIr } from './client.ts'
-import { componentOf, freezeComponents, refreezeCode } from './freeze.ts'
+import { componentOf, freezeComponents, refreezeCode, sha } from './freeze.ts'
 import { codeRuleBreaks, isCodeFile, notLoadable } from './code-rules.ts'
 import { CaseNeeds, RECORDED_CASES, caseContext, readRecordedCases, withoutPaths } from './box-cases.ts'
 import { addExtraCases, contractOf, type ExtraCases } from './ai-cases.ts'
@@ -73,6 +73,8 @@ export interface BuildRecord {
   usage?: Usage
   /** Where the sandboxed working copy lives, until the owner accepts or rejects. */
   sandbox?: string
+  /** Hash of each file of the built boxes as the client folder had it when the working copy was made. Absent on builds made before. */
+  startedFrom?: Record<string, string>
   /** Paths (relative to the client folder) written into the project when the owner accepted. The Commit button offers these. */
   accepted?: string[]
   /** Set when the owner accepted although checks had failed: why, which checks, who and when. */
@@ -107,6 +109,9 @@ function walk(dir: string, base = dir, out: string[] = []): string[] {
   }
   return out
 }
+
+/** The hash of a file, or undefined when there is no such file. */
+const hashOf = (file: string) => (existsSync(file) ? sha(readFileSync(file, 'utf8')) : undefined)
 
 const words = (s: string) => new Set(s.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 2))
 
@@ -523,8 +528,10 @@ export class BuildManager {
     const clientDir = join(this.env.clientsDir, rec.client)
     const sandbox = prepareSandbox(this.env, rec.client, rec.id, boxes)
     rec.sandbox = sandbox
-    this.save(rec)
     const allowed = boxes.map((b) => `components/${b.use}/`)
+    // taken now, before anything is written in the working copy: it is still the client folder as it was
+    rec.startedFrom = Object.fromEntries(allowed.flatMap((dir) => walk(join(sandbox, dir)).map((p) => [dir + p, hashOf(join(sandbox, dir, p))!])))
+    this.save(rec)
     const task = readFileSync(join(sandbox, 'BUILD_TASK.md'), 'utf8')
     const tsconfig = readFileSync(join(sandbox, 'tsconfig.json'), 'utf8')
     // before any code is written, so the cases come from the contract and the rules and not from the code
@@ -635,12 +642,16 @@ export class BuildManager {
   /**
    * Copies the allowed files from the working copy into the client folder. Nothing is committed or pushed.
    * A build with a failed check needs a reason, which stays on the record. A check that did not run is not a failure.
+   * Nothing is copied, reason or not, when a file to be written changed in the client folder since the build started.
    */
   accept(id: string, o: { reason?: string; by?: string } = {}): BuildRecord {
     const rec = this.get(id)
     if (!rec) throw new Error('build not found')
     if (rec.status !== 'review') throw new Error(`This build is ${rec.status}, so it cannot be accepted.`)
     if (!rec.sandbox || !existsSync(rec.sandbox)) throw new Error('The working copy is gone. Build again.')
+    const since = rec.startedFrom
+    const edited = since ? rec.changes.filter((c) => c.allowed && hashOf(join(this.env.clientsDir, rec.client, c.path)) !== since[c.path]).map((c) => c.path) : []
+    if (edited.length) throw new Error(`These files changed in the client folder after this build started, and accepting would overwrite them: ${edited.join(', ')}. Reject this build and build again, or put them back as they were.`)
     const failed = rec.checks.filter((c) => c.status === 'fail')
     if (failed.length) {
       const reason = o.reason?.trim()
