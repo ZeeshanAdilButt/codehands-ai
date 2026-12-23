@@ -79,6 +79,10 @@ export interface ConsoleOptions {
   /** How a Postgres from DATABASE_URL or the Database screen is reached and opened (tests pass stand-ins). */
   postgres?: PostgresAccess
   env?: NodeJS.ProcessEnv
+  /** Told which step of the start is under way, so a slow first start can be waited for and shown. */
+  onProgress?: (step: string) => void
+  /** Copy the built-in database aside before this version upgrades it (the desktop app). */
+  keepCopyBeforeUpgrade?: boolean
   /** A script of model replies. Adds a "Scripted replies (testing only)" choice. */
   scriptFile?: string
   /** Replaces the network for connections (tests answer from a stand-in). */
@@ -110,8 +114,9 @@ export async function createConsoleContext(o: ConsoleOptions = {}): Promise<Cons
   const here = env.AP_CONSOLE_URL || `http://127.0.0.1:${o.port ?? env.PORT ?? 8788}`
   const vault = new FileVault({ file: join(dataDir, 'vault.enc.json'), keyFile: join(dataDir, 'vault.key'), passphrase: env.JIFFY_VAULT_KEY })
   const aiVault = new FileVault({ file: join(dataDir, 'ai-keys.enc.json'), keyFile: join(dataDir, 'ai-keys.key'), passphrase: env.JIFFY_VAULT_KEY })
+  o.onProgress?.('Setting up the database')
   // DATABASE_URL, else the database saved on the Database screen, else the built-in one
-  const chosen = await openOnChosenDatabase({ dataDir, env, postgres: o.postgres }, (database) => createPlatform({
+  const chosen = await openOnChosenDatabase({ dataDir, env, postgres: o.postgres, keepCopy: o.keepCopyBeforeUpgrade }, (database) => createPlatform({
     ...database,
     modelFetch: o.modelFetch,
     savedChatKey: async (id) => {
@@ -132,6 +137,7 @@ export async function createConsoleContext(o: ConsoleOptions = {}): Promise<Cons
     env,
   }))
   const p = chosen.platform
+  o.onProgress?.('Loading the sample workspace')
   const seeded = (await p.services.admin.tenants()).some((t: any) => t.id === DEMO_TENANT)
   if (!seeded) await seedOrderIntake(p, DEMO_TENANT)
   else await registerDemoSystems(p) // the stand-in ERP lives in this process, so a restart registers it again
@@ -205,6 +211,7 @@ export async function createConsoleContext(o: ConsoleOptions = {}): Promise<Cons
     if (!i) interviewStores.set(d, (i = new InterviewStore(d)))
     return i
   }
+  o.onProgress?.('Loading your projects')
   if (o.projects) {
     // the project that was open last time (or the one asked for) is opened again; its components load with it
     await projects.restore()
