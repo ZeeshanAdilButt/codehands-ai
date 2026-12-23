@@ -68,9 +68,13 @@ Request a proposal (workflow, prompt, model; shows how many test cases will be r
 
 Model, kind (stand-in or real and billed), prices per million tokens, fallback, last 30 days of use and an on or off switch; add or change a model below.
 
+## Feedback
+
+Question: what can the system learn from what people found? "Learn from these" lists, per box, the review corrections and runs marked wrong that no memory was made from yet (`GET /v1/memory-suggestions`), each with a link to its run. Suggest a memory asks which model writes the rule, says what it is sent and warns about a real model; the rule then waits on the Memory screen for approval. The table below lists every correction and whether it was used later. See [quality.md](quality.md).
+
 ## Memory
 
-Status tabs, scope filter and search; each memory shows where it applies (everywhere, a workflow, a box, a customer), its source (a correction on a run, or by hand, and who), its approval and use count. Approve, Reject and Forget (the note stays in the audit log) all confirm. `GET /v1/memories` accepts `status`, `scope` and `q`.
+Status tabs, scope filter and search; each memory shows where it applies (everywhere, a workflow, a box, a customer), its source (what it was suggested from, a correction on a run, or by hand, and who), its approval and use count. Approve, Reject and Forget (the note stays in the audit log) all confirm. `GET /v1/memories` accepts `status`, `scope` and `q`.
 
 ## Blueprints
 

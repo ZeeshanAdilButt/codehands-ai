@@ -76,6 +76,19 @@ A schedule is a cron expression or an interval, per workflow, with an input, an 
 
 **Estimate for a new workflow** (`POST /v1/workflows/:name/cost-estimate`): from the recorded runs behind the workflow's test cases, the cost per run (mean, p90, max), per box, and a projection for `runsPerDay` per day and per month. `model` answers "what if every model box used this model", with prices from the Models table or sent in `prices`.
 
+## 7. Learning from corrections
+
+Corrections made in review and runs marked wrong are the best record of what a box gets wrong. `GET /v1/memory-suggestions` lists what no memory was made from yet, per box; `POST /v1/memory-suggestions {workflow, nodeId, model}` turns one box's evidence into one rule. On screen: Feedback, "Learn from these".
+
+- **Which box.** The box that asked a person is usually a review box with no prompt, so a memory there would never be read. Each corrected field goes to the nearest earlier box of that run that used a prompt and produced a field of that name (the rule prompt metrics use). One correction can therefore count for two boxes. A field that no such box produced is not guessed: it is counted as `unplaced`.
+- **Runs marked wrong** (the hand label `fail`). A mark on one box counts for that box. A mark on the whole run is offered under every box of the run that used a prompt, and the person picks; the model is told the mistake may belong to another box and may answer that there is nothing to learn.
+- Only live runs count (no replays). Corrections cleared by retention are left out.
+- **The request** holds up to 8 of the newest pieces of evidence for the box: its input and output (cut to a few hundred characters), the changed fields before and after, the reviewer's reason or the label's note, and the rules the box already has or a person turned down. The data of those runs goes to the model that was picked.
+- **The answer** must be one short rule (400 characters at most, no `{{`, not a repeat). It is stored as a **proposed** memory of the box (`scope: node`) with what it was learned from (`memories.evidence`: ids only). A person approves or rejects it on the Memory screen, the same as any other memory, and no prompt gets it before approval.
+- Evidence behind a proposed, approved or retired memory is not offered again for that box. Rejecting a memory gives its evidence back.
+
+Nothing asks the model by itself: a person presses the button.
+
 ## Shared files changed
 
 `apps/control-api/src/platform.ts` (migrate, wire services, three options), `apps/control-api/src/app.ts` (mount routes, one error branch), `apps/control-api/package.json`, `apps/cli/src/main.ts` (schedule loop), `tools/check-layers.ts` (the `quality` layer may use core, ports, services), `tsconfig.json`, `vitest.config.ts`, `pnpm-lock.yaml`.

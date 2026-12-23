@@ -296,9 +296,11 @@ A worked example from `pnpm demo`: one clean order cost 0.00114 USD with the sta
 
 **In Code Hands AI.** The `memories` table has a scope (`global`, `workflow`, `node` or `customer`) and a status (`proposed`, `approved`, `rejected`, `retired`). Only approved memories enter a prompt, at most five per prompt, under the heading "Things to remember (approved by a person)". Each use writes a `memory.used` event, and the Memory screen shows how often each one was used.
 
-**See it.** The Memory screen, and `memory.used` in a run's events.
+A proposal can be written by hand, or suggested by a model from what people corrected in reviews and marked wrong (Feedback screen, [quality.md](quality.md) section 7).
 
-**Limits.** Nothing writes `memory.proposed` events yet. The five-memory limit is a constructor option, not a setting.
+**See it.** The Feedback and Memory screens, and `memory.used` in a run's events.
+
+**Limits.** Nothing writes `memory.proposed` events yet (a proposal made from corrections is written to the audit log instead). The five-memory limit is a constructor option, not a setting.
 
 ---
 
