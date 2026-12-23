@@ -6,7 +6,7 @@ import { allMigrations, createLogger, createPgDatabase, createPgliteDatabase, du
 import { AuthError, AccountService } from '@ap/services'
 import { createPlatform, migrateAll, registerDemoSystems, seedOrderIntake, startTimers, type Platform } from '@ap/control-api'
 import { fileURLToPath } from 'node:url'
-import { createHostedApp } from './web.ts'
+import { addressProblem, createHostedApp } from './web.ts'
 import { workerHealth } from './health.ts'
 import type { DatabaseRoot } from '@ap/ports'
 
@@ -54,6 +54,10 @@ function refuseTemplateValues() {
 
 async function openPlatform(): Promise<Platform> {
   refuseTemplateValues()
+  // blank means not set, as .env files write it
+  if (process.env.AP_PUBLIC_URL === '') delete process.env.AP_PUBLIC_URL
+  const wrong = addressProblem(process.env)
+  if (wrong) die(wrong)
   const dir = dataDir()
   // the migrate service has already run; the API and the worker only check (see docs/deploy.md)
   return createPlatform({ autoMigrate: false, dataDir: dir && !process.env.DATABASE_URL ? join(dir, 'db') : undefined, documentsDir: process.env.AP_FILES_DIR ?? (dir ? join(dir, 'files') : undefined) })
@@ -107,6 +111,7 @@ function shutdown(fn: () => Promise<void>) {
 
 async function main() {
   if (cmd === 'migrate') {
+    refuseTemplateValues()
     const root = await openRoot()
     if (flag('status')) {
       const have = await appliedMigrations(root)

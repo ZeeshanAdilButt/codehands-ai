@@ -46,7 +46,8 @@ One VM (or one small instance) per client keeps clients apart without extra work
    # make secrets with: openssl rand -hex 24
    docker compose up -d --build
    ```
-   The `api` and `worker` commands refuse to start while a setting still says `CHANGE`.
+   The `migrate`, `api` and `worker` commands refuse to start while a setting still says `CHANGE`, and compose does not start while `POSTGRES_PASSWORD` is empty.
+   Postgres stores that password when its volume is first made. If the stack was once started with a wrong one and you corrected `.env` afterwards, set it in the database too: `docker compose exec postgres psql -U jiffy -c "alter user jiffy password 'THE_ONE_IN_ENV'"`.
 3. Create the first owner (see below), open `https://SITE_ADDRESS`, sign in.
 4. Create the client's workspace and invite their admin (`POST /v1/workspaces`, `POST /v1/invitations`, or the console).
 5. Add the model keys to `.env` (`ANTHROPIC_API_KEY`), `docker compose up -d` again to apply.
@@ -57,7 +58,7 @@ Update: `git pull`, `docker compose up -d --build`. The migration job runs first
 
 The client owns the machines, the database and the keys; we own the image and the instructions. Same image, same commands, their infrastructure:
 
-- **Database**: their Postgres 14 or newer (RDS, Cloud SQL, Azure Database, or their own). Create a database `jiffy` and a user that owns it, not a superuser. Require TLS: `DATABASE_URL=postgres://jiffy:...@host:5432/jiffy?sslmode=require`. The migration creates a role `ap_app` (the row-level security role) and needs `CREATE ROLE` once; if their policy forbids it, create `ap_app` (`NOLOGIN`) for them first and grant it to the user `WITH ADMIN OPTION` (the migration grants the role itself, so plain membership is not enough).
+- **Database**: their Postgres 14 or newer (RDS, Cloud SQL, Azure Database, or their own). Create a database `jiffy` and a user that owns it, not a superuser. Require TLS: `DATABASE_URL=postgres://jiffy:...@host:5432/jiffy?sslmode=verify-full&sslrootcert=/certs/ca.pem`, where `ca.pem` is the provider's certificate authority file (RDS and Cloud SQL publish theirs; it is not among the ones Node trusts, so `sslmode=require` alone fails with a certificate error). Mount the file into every container that reaches the database (with compose: `- ./ca.pem:/certs/ca.pem:ro` under `volumes`). A provider whose certificate comes from a public authority needs only `?sslmode=verify-full`. The migration creates a role `ap_app` (the row-level security role) and needs `CREATE ROLE` once; if their policy forbids it, create `ap_app` (`NOLOGIN`) for them first and grant it to the user `WITH ADMIN OPTION` (the migration grants the role itself, so plain membership is not enough).
 - **Where the containers run**: either the same compose file on a VM the client owns (their disk, their network; simplest, and the `postgres` and `backup` containers come with it), or their container platform (ECS, Cloud Run, Azure Container Apps, Kubernetes) with their managed Postgres. For the second, build `deploy/Dockerfile` into their registry and run
   - a one-off task `pnpm ops migrate` before each release,
   - a service `pnpm ops api` with one instance (port 8787, health check `GET /readyz`) behind their load balancer with TLS,
@@ -150,7 +151,7 @@ The API, the worker, the console and the desktop server write one JSON object pe
 Two layers, both for Postgres:
 
 1. **Scheduled dumps.** The `backup` service writes `jiffy-YYYYMMDDTHHMMSSZ.dump` (custom format) and a `.sha256` into the `backups` volume every 24 hours (first one a minute after start), and deletes dumps older than 14 days. The dump goes to a `.part` file first, so a half-written file is never taken for a good one. **A volume on the same machine is not a backup against losing the machine.** Copy the dumps elsewhere: a nightly `rclone` or `aws s3 sync` of the volume's folder to storage the client or we own, or a disk snapshot of the VM. Do not rely on the one volume.
-2. **A logical copy**, for small installations and for moving between machines: `pnpm ops backup --out file.json` and `pnpm ops restore --in file.json` (into a fresh, migrated database). It is tested (`tests/backup.test.ts`: every table, sign-in still works, tenants still apart, ids continue). It skips sessions. The file holds password hashes and all client data: keep it as private as the database.
+2. **A logical copy**, for small installations and for moving between machines: `pnpm ops backup --out file.json` and `pnpm ops restore --in file.json` (into a fresh, migrated database). It is tested (`tests/backup.test.ts`: every table, sign-in still works, tenants still apart, ids continue). It skips sessions and the held invitation and reset links (make new ones after a restore); the `pg_dump` backups leave the links out too. The file holds password hashes and all client data: keep it as private as the database.
 
 Run a dump by hand: `docker compose run --rm --no-deps --entrypoint /bin/sh backup /deploy/backup.sh`.
 
@@ -196,22 +197,27 @@ Run it after the first backup, then monthly, and after any Postgres upgrade. The
 
 ## When Docker is up: the first-run checklist
 
-Run these in order on a machine with Docker. Each says what to expect. Tell us about anything that differs: it is the first time they run.
+Run these in order on a machine with Docker. Each says what to expect. `node tools/compose-smoke.mjs` does the important part by itself (CI runs it): in a checkout without a `.env` it starts the stack under its own project name, runs a workflow that waits for a person, restarts, approves, backs up, restores onto an empty server and removes everything. Tell us about anything that differs: it is the first time they run.
 
 ```bash
 # 0. static check of the compose file with the example settings
 cp deploy/env/agency-cloud.env.example .env
 sed -i 's/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD='"$(openssl rand -hex 24)"'/' .env
+sed -i 's/^AP_SETUP_TOKEN=.*/AP_SETUP_TOKEN='"$(openssl rand -hex 24)"'/' .env
+sed -i 's/^AP_API_KEY=.*/AP_API_KEY='"$(openssl rand -hex 24)"'/' .env
+# a trial on this machine, over plain http: without these three, Caddy asks for a certificate for app.example.com,
+# and the sign-in cookie is marked for https only
+sed -i 's|^SITE_ADDRESS=.*|SITE_ADDRESS=:80|; s|^AP_PUBLIC_URL=.*|AP_PUBLIC_URL=http://localhost|; s|^AP_CONSOLE_URL=.*|AP_CONSOLE_URL=http://localhost|' .env
 docker compose config --quiet                 # silent = valid
 # 1. build the image
 docker compose build                          # ends with the image jiffy-ai:local
-# 2. fill in the CHANGE lines (AP_SETUP_TOKEN, AP_API_KEY), then start
+# 2. start
 docker compose up -d
 docker compose ps                             # postgres, api, worker, ingress, backup "healthy"/"running"; migrate "exited (0)"
-docker compose logs migrate                   # "applied migrations: 1, 2, 100"
+docker compose logs migrate                   # "applied migrations: 1, 2, 3, ..." and no error
 # 3. health
 curl -fsS http://localhost/healthz            # {"ok":true}
-curl -fsS http://localhost/readyz             # {"ok":true,"database":"up","migrations":3}
+curl -fsS http://localhost/readyz             # {"ok":true,"database":"up","migrations":N} with no missing ones
 docker compose exec worker node -e "fetch('http://127.0.0.1:8788/readyz').then(r=>r.text()).then(console.log)"
 # 4. first owner and sign in
 docker compose run --rm -e AP_OWNER_PASSWORD='a long passphrase' api pnpm ops create-owner --email you@example.test

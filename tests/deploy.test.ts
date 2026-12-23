@@ -90,6 +90,15 @@ describe('docker-compose.yml', () => {
   })
 })
 
+describe('the front door', () => {
+  it('forbids framing, asks for TLS only when it serves TLS, and limits bodies', () => {
+    const c = read('deploy/Caddyfile')
+    expect(c).toContain(`Content-Security-Policy "frame-ancestors 'none'"`)
+    expect(c).toMatch(/@tls protocol https\s+header @tls Strict-Transport-Security "max-age=\d+"/)
+    expect(c).toMatch(/request_body \{\s+max_size 25MB/)
+  })
+})
+
 describe('environment templates', () => {
   it('hold no real secrets: every CHANGE marker is still a marker', () => {
     for (const f of ['deploy/env/agency-cloud.env.example', 'deploy/env/client-cloud.env.example']) {
@@ -152,6 +161,8 @@ describe('backup scripts', () => {
     expect(b).toContain('sha256sum')
     expect(b).toContain('-mtime')
     expect(b).toContain('set -eu')
+    // held invitation and reset links stay out of the dump
+    expect(b).toContain('--exclude-table-data=public.mail_outbox')
   })
   it('the restore test restores into a scratch database, compares the data, checks the schema, and cleans up', () => {
     const r = read('deploy/restore-test.sh')

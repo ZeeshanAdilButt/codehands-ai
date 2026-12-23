@@ -11,8 +11,14 @@
 	header {
 		X-Content-Type-Options nosniff
 		Referrer-Policy strict-origin-when-cross-origin
+		# no other site may show these pages inside a frame
+		Content-Security-Policy "frame-ancestors 'none'"
 		-Server
 	}
+
+	# once a browser has come over TLS, it is to keep doing so
+	@tls protocol https
+	header @tls Strict-Transport-Security "max-age=31536000"
 
 	# the control API: sign-in, workspaces, runs, reviews, the client view
 	handle /v1/* {
