@@ -13,8 +13,11 @@ describe('worker health', () => {
     const job = h.tick(() => new Promise<boolean>((done) => (finish = () => done(true))))
     now += 10 * 60_000
     expect(h.alive()).toBe(true)
+    // so that a job that hangs can be seen from outside
+    expect(h.currentJobSeconds()).toBe(600)
     finish()
     expect(await job).toBe(true)
+    expect(h.currentJobSeconds()).toBeNull()
     expect(h.alive()).toBe(true)
     now += 61_000
     expect(h.alive()).toBe(false)

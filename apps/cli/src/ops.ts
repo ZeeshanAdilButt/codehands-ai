@@ -160,7 +160,7 @@ async function main() {
       if (req.url === '/readyz') {
         const fresh = state.alive()
         const db = await p.root.query('select 1').then(() => true, () => false)
-        return send(fresh && db ? 200 : 503, { ok: fresh && db, database: db ? 'up' : 'down', lastLoopSecondsAgo: state.secondsSinceLastLoop() })
+        return send(fresh && db ? 200 : 503, { ok: fresh && db, database: db ? 'up' : 'down', lastLoopSecondsAgo: state.secondsSinceLastLoop(), currentJobSeconds: state.currentJobSeconds() })
       }
       send(404, { error: 'not found' })
     }).listen(port, '0.0.0.0')
