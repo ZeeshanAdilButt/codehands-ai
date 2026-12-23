@@ -191,3 +191,19 @@ describe('IMAP and SMTP', () => {
     expect((await http.request({ method: 'GET', url: '/nope' })).status).toBe(404)
   })
 })
+
+describe('a send that was stopped', () => {
+  it('is not sent when the stop comes while earlier mail is being looked up', async () => {
+    const stop = new AbortController()
+    const posts: string[] = []
+    const http = gmailMailHttp({
+      async request(req) {
+        if (req.method === 'POST') posts.push(req.url)
+        else stop.abort(new Error('stopped'))
+        return { status: 200, headers: {}, body: {} }
+      },
+    })
+    await expect(http.request({ method: 'POST', url: '/send', idempotencyKey: 'k', signal: stop.signal, body: { to: ['a@example.test'], subject: 's', text: 't' } })).rejects.toThrow('stopped')
+    expect(posts).toEqual([])
+  })
+})

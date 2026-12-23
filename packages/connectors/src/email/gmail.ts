@@ -366,7 +366,10 @@ export function gmailMailHttp(inner: Http): Http {
         const m = req.body as OutgoingMail & { threadId?: string }
         const fixedId = m.messageId ?? (req.idempotencyKey ? `<${req.idempotencyKey}@jiffy.local>` : undefined)
         if (fixedId && (await client.hasMessageId(fixedId))) return { status: 200, headers: {}, body: { alreadySent: true, messageId: fixedId } }
-        const sent = await client.send(await composeMime({ ...m, messageId: fixedId }), m.threadId)
+        const raw = await composeMime({ ...m, messageId: fixedId })
+        // looking up earlier mail takes time: a run stopped meanwhile sends nothing
+        req.signal?.throwIfAborted()
+        const sent = await client.send(raw, m.threadId)
         return { status: 200, headers: {}, body: { ...sent, messageId: fixedId } }
       }
       if (req.method === 'POST' && req.url === '/label') {
