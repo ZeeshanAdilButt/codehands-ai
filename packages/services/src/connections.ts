@@ -153,7 +153,7 @@ export class ConnectionService implements ConnectionFactory {
   }
 
   /** The secret of a stored row, if it may name one. The only place a connection secret is read for use. */
-  private async secretOf(tenantId: string, r: { name: string; env: string; secret_ref?: string | null }): Promise<string | undefined> {
+  private async secretOf(tenantId: string, r: Record<string, any>): Promise<string | undefined> {
     if (!r.secret_ref) return undefined
     const refused = secretRefusal(r.secret_ref, { tenantId, name: r.name, env: r.env, stored: true })
     if (refused) throw new Error(refused)
