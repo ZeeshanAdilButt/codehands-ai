@@ -153,11 +153,11 @@ Everything below runs in **one Node process** (in the desktop app, a child of th
 | Worker | `worker.loop(300)` in the same process | Takes run jobs from the Postgres queue, polls every 300 ms when idle |
 | Schedules | `quality.schedules.loop(15000)` | Checks every 15 seconds which cron or interval schedules are due and starts runs |
 | Alert check | `setInterval` every 60 seconds | Evaluates every alert rule of every workspace |
-| Mail poll (`pnpm start` only) | `startMailboxPolling`, every 60 seconds (`AP_MAIL_POLL_MS`) | Reads new Gmail messages for enabled email sources that have a stored sign-in, and starts runs |
+| Mail poll | `startMailboxPolling`, every 60 seconds (`AP_MAIL_POLL_MS` under `pnpm start`) | Reads new Gmail messages for enabled email sources that have a stored sign-in, and starts runs |
 | The window (desktop) | Electron `BrowserWindow` | Context isolation on, sandbox on, no node integration, navigation locked to the console |
 | AI coding tools | Child processes, only when you press Send, Build it or Test | `claude` or `codex`, found on the `PATH` |
 
-What is **not** started by `pnpm start` or the desktop app: the RabbitMQ consumer, the review dispatcher that sends questions to Slack, email and WhatsApp, an MCP server, and a real coding-agent runner. The code for each exists (sections 5 and 13) but no running process calls it. The desktop app and `pnpm api` also do not poll a mailbox, and IMAP is polled nowhere, so there a client's incoming email does not start a run on its own.
+What is **not** started by `pnpm start` or the desktop app: the RabbitMQ consumer, the review dispatcher that sends questions to Slack, email and WhatsApp, an MCP server, and a real coding-agent runner. The code for each exists (sections 5 and 13) but no running process calls it. IMAP is polled nowhere, so email that arrives that way does not start a run on its own.
 
 ### The planes
 
@@ -166,7 +166,7 @@ The design splits the product into a **control plane** (UI, API, builder, regist
 | Plane or mode | What exists | What does not |
 | --- | --- | --- |
 | Local, one person | Everything above in one process | |
-| Hosted or client cloud | `docker-compose.yml`: `postgres`, a one-off `migrate`, `api` (`pnpm ops api`, does not run runs), `worker` (`pnpm ops worker`, scalable), `ingress` (Caddy, TLS), `backup` (scheduled `pg_dump`). Same image, same commands for a client's own cloud. See section 12 | The console is not in the stack. The schedules loop and alert check are not run by `ops api` or `ops worker`. |
+| Hosted or client cloud | `docker-compose.yml`: `postgres`, a one-off `migrate`, `api` (`pnpm ops api`: the API, the console's web page and the timers; does not run runs), `worker` (`pnpm ops worker`, scalable), `ingress` (Caddy, TLS), `backup` (scheduled `pg_dump`). Same image, same commands for a client's own cloud. See section 12 | Building (Ask AI, client folders, Build it) is not available on a hosted stack. |
 | Local runner ("Code Hands" in the design) | `LocalRunner` in `packages/adapters/src/runner`: runs a coding agent in a private `git clone --local`, returns a diff and test result; used by the `code-change` blueprint through the `code-runner` tool | Tested with a fake agent program only; no server wires a real one; the real `claude` and `codex` output formats were never parsed from real runs |
 
 ## 3. Repository map
@@ -233,7 +233,7 @@ The layer rule (`tools/check-layers.ts`, table `ALLOWED`): a package may import 
 | Where are the run events? | Table `events` (one row per event, `seq` per run). Screen: Runs, open a run, **Events**. API: `GET /v1/runs/:id/events`, live `GET /v1/runs/:id/stream` |
 | Where are per-box inputs and outputs? | Table `node_runs` (input, output, exit, tries, tokens, cost, model, prompt versions). Screen: Runs, open a run, click a box |
 | Where are secrets? | Server environment variables, the encrypted connector vault (vault.enc.json), the encrypted AI vault for DeepSeek, OpenAI and compatible APIs (ai-keys.enc.json), and the legacy Anthropic builder key in settings.json. The local AI vault uses ai-keys.key or JIFFY_VAULT_KEY. |
-| Where are logs? | Browser version: the terminal. Desktop: `%APPDATA%\Code Hands AI\logs\server.log`, `shell.log`. Hosted: container logs. There is no structured logger and no tracing (section 9) |
+| Where are logs? | Browser version: the terminal. Desktop: `%APPDATA%\Code Hands AI\logs\server.log`, `shell.log`. Hosted: container logs. Server events are one JSON line each on stderr; there is no tracing (section 9) |
 | Where is the cost recorded? | Per call: `call.model` events (`costUsd`, tokens). Per box visit: `node_runs.cost_usd`. Per run: `runs.cost_usd`. Per box and hour: `rollups_hourly`. Per tenant and day: `usage_daily`. Screens: Cost, Runs, Models (section 11) |
 | Which code and prompts did a run use? | `runs.bundle_id`, then table `bundles` (`ir`, `tuning`, `code_ref`). Screen: Runs, open a run, the deployment link; Deployments, **What changed** |
 | Who changed what? | Table `audit_log` (`GET /v1/audit`) for prompts, labels, bundles, memories, budgets, purge, MCP calls; table `account_events` (`GET /v1/account-events`) for sign-ins and people |
@@ -372,7 +372,7 @@ The **run state** (`RunState` in `graph.ts`) has these channels: `request` (the 
 
 ### Routes, decisions and loops
 
-A route, decision or review returns `exit('name', output)`; a conditional edge sends the run along the arrow named `box.exit`. Loops are ordinary arrows that go back; a box that is not inside a for-each may run at most `max_visits` times (default 10) or the run fails with `LoopExceeded`. **For each** runs its body **one item at a time** (a cursor loop, `graph.ts`), is not allowed to nest, and a review inside the body works with plain checkpoints. Parallel fan-out was proven in a spike (`docs/spikes.md`) but not used.
+A route, decision or review returns `exit('name', output)`; a conditional edge sends the run along the arrow named `box.exit`. Loops are ordinary arrows that go back; a box that is not inside a for-each may run at most `max_visits` times (default 10) or the run fails with `LoopExceeded`. **For each** runs its body **one item at a time** (a cursor loop, `graph.ts`), is not allowed to nest, and a review inside the body works with plain checkpoints. With `parallel` (2 to 8) one graph step takes that many items through the body at once; `compile.ts` refuses it for a body that asks a person, has an Action, a cycle or `retry_for`.
 
 ### Review pauses and resume
 
@@ -521,7 +521,7 @@ A box calls `ctx.model.generate({ model, system, prompt, schema, temperature, se
 | Fallback | If a model is switched off, errors or times out, the gateway tries its `fallback`, then that model's fallback, and so on (a model is tried once). Any error counts, not only rate limits |
 | Timeouts | 120 seconds per model call in the gateway; 120 seconds per box try in the harness (`timeout` setting per box) |
 | Structured output | The OpenAI-compatible adapter forwards the seed when supplied and defaults temperature to zero. Object schemas use native json_schema format, except on DeepSeek, which uses JSON object mode. Anthropic uses a structured output tool for object schemas. The component validates the answer. |
-| Long inputs | **Nothing is built**: no chunking, truncation or summarising in the gateway or in the library components. A too-long input comes back as a provider error and ends as a failed box after its retries. Only `agents/long-run` compacts its own context |
+| Long inputs | The gateway estimates the size before the call and, when it is over the model's limit, goes to the fallback or fails naming size and limit, with no retries. No chunking, truncation or summarising. Only `agents/long-run` compacts its own context |
 | Cost counting | Providers report tokens (Anthropic `input_tokens`, `output_tokens`; OpenAI `prompt_tokens`, `completion_tokens`) and cost 0; the gateway multiplies tokens by the price in `models`. A model with no row costs 0 silently (section 11) |
 | Not built | Prompt caching, streaming, multi-message conversations to a provider, a native tool-calling loop in the gateway, per-box rate limits on model calls |
 | Fake provider | `FakeProvider` (`packages/adapters/src/models/providers.ts`): a handler plays the model, counts calls so tests can prove nothing paid was called, estimates tokens as characters divided by 4, costs 0 (the gateway still prices it from the table). The default handler is the order-intake demo model; the console merges every blueprint's fake (`combinedFakeModel`). Every test and demo uses it |
@@ -585,7 +585,7 @@ Run tables are not pure views over events: `runs` and `node_runs` are written di
 
 | What | State |
 | --- | --- |
-| Logs | Plain `console.log` and `console.error` lines. Desktop writes `server.log` and `shell.log`; Docker writes container logs. No log levels, no structured logger, no log shipping |
+| Logs | One JSON line per server event on stderr, with level, workspace, run id and the error message, secret shapes masked (`packages/adapters/src/log.ts`, [docs/deploy.md](docs/deploy.md)). Desktop writes `server.log` and `shell.log`; Docker writes container logs. No log shipping |
 | Health | `GET /healthz` (process alive) and `GET /readyz` (database answers and every migration is applied, else 503) on the API; the worker (`pnpm ops worker`) serves the same two on `HEALTH_PORT` (8788) and reports ready only if its loop ran in the last 60 seconds |
 | OpenTelemetry or tracing | **None.** No OpenTelemetry, Langfuse or trace headers exist in the code (searched). The run id is the correlation id inside Code Hands AI (events, queue payloads, idempotency keys), and our tables are the only store |
 | Queue visibility | `GET /v1/queue` and table `queue_messages` |
@@ -637,13 +637,13 @@ Connection rows hold only the **name** a secret is stored under (`secretRef`), n
 1. **AI-written code runs in the server process.** Build it's checks import and run the new `component.ts` inside the console server; after Accept, and at every server start, `loadClientComponents` imports every `component.ts` under `clients/*` (`packages/builder/src/client.ts`). There is no isolation between that code and the database, the vault key or the other tenants' data. Read the diff before Accept.
 2. **The component registry is shared by the whole process.** A client component with the same name as another client's replaces it (`registerOrReplace`). Cross-client interference is not tested.
 3. **The Ask AI Anthropic key is stored in plain text** in `settings.json` (mode 0600; file modes are weak on Windows), not in the encrypted vault. The vault key file sits beside the vault file unless you set `JIFFY_VAULT_KEY`, so a copy of the data folder holds both.
-4. No two-factor sign-in, no SSO for a client's own identity provider, no lockout beyond the in-memory throttle (a second API replica counts its own).
+4. No two-factor sign-in, no SSO for a client's own identity provider, no lockout beyond the in-memory throttle (a second API replica counts its own, and a server reached from a private network without the proxy believes `X-Forwarded-For`).
 5. The shared machine key can claim any role.
-6. Recorded payloads are not redacted per client, and the retention purge (`POST /v1/retention/purge`, 30 days full and 90 days for runs that became test cases or had a review) has **no scheduler**: nothing purges unless called.
+6. Recorded payloads are not redacted per client, and nothing is purged until the owner turns it on for a workspace (or calls `POST /v1/retention/purge`; the defaults are 30 days full and 90 days for runs that became test cases or had a review).
 7. The score gate for going live is advice in the console; the server enforces a minimum score only if the caller sends `minScore`.
 8. Read-only SQL is enforced by a conservative text check plus a read-only transaction; **SQL Server has no read-only transaction**, so it rests on the text check and a login that only has `db_datareader`.
 9. Slack, WhatsApp and email-link answers are open to whoever holds the signed link or is in the chat unless the route lists `allowedUsers`.
-10. Known races on real Postgres: event `seq` collisions under concurrent writers (N-02), per-tenant queue limit passable by one (N-08); and a timed-out box is not cancelled (N-03) (`docs/review.md`).
+10. Races on real Postgres are tested for two workers, a repeated event and two reviewers (`tests/postgres-races.test.ts`); nothing else has been load tested there.
 11. **Never tested at all:** TLS and the Caddy ingress, SMTP over TLS against a real provider, GitHub and Google sign-in, Slack and WhatsApp in both directions, MCP with a real third-party client, row-level security in the `real-postgres` CI job (it runs migrations, owner creation and backup, not the RLS tests), and any outside penetration test or independent security review. `docs/review.md` is a "fresh eyes" code review with 40-odd findings, most fixed and proved by tests.
 12. The desktop app is unsigned and has no auto-update.
 
@@ -706,7 +706,7 @@ Scaling it, **assumed** sizes (not measured): a real attachment of 2,000 input t
 
 **API key versus subscription.** Claude Code runs on your Claude subscription by default and the AI settings screen shows which login is billed; Codex uses your ChatGPT plan or an OpenAI key per `codex login status`; the Anthropic option always bills an API key. The Test button on each provider "costs a few cents". Workflow runs never use a subscription: they use API keys.
 
-**Keeping both low.** Build: use a library component or a blueprint instead of Build it where one fits; build several boxes in one go; prefer the Claude Code subscription over an API key for building; read the diff instead of rebuilding. Run: put a cheap model on routes and checks and a stronger one only where it matters; keep prompts short; keep `tries` at 1 or 2; set a per-run and a daily budget before the first live run; use **replay, rerun and score** (which answer unchanged calls from the record for free) instead of re-running live traffic; look at the Cost screen's most expensive runs and boxes. No prompt caching is built, so repeated long prompts are paid in full each time.
+**Keeping both low.** Build: use a library component or a blueprint instead of Build it where one fits; build several boxes in one go; prefer the Claude Code subscription over an API key for building; read the diff instead of rebuilding. Run: put a cheap model on routes and checks and a stronger one only where it matters; keep prompts short; keep `tries` at 1 or 2; set a per-run and a daily budget before the first live run; use **replay, rerun and score** (which answer unchanged calls from the record for free) instead of re-running live traffic; look at the Cost screen's most expensive runs and boxes. Claude calls use prompt caching for the system text and a stored prompt's fixed opening; OpenAI and DeepSeek cache on their own.
 
 ## 12. Deployments and environments
 
@@ -730,7 +730,7 @@ A connection has a `live` and a `staging` row (Connections screen). A run on the
 | Docker Compose | `docker-compose.yml`: `postgres` (16.4), `migrate` (one-off `pnpm ops migrate`), `api` (`pnpm ops api`, port 8787 inside the network, runs nothing), `worker` (`pnpm ops worker`, scale with `--scale worker=3`, health on 8788), `ingress` (Caddy on 80 and 443, certificates by itself when `SITE_ADDRESS` is a domain), `backup` (`pg_dump` every 24 h, keeps 14 days). Env templates: `deploy/env/agency-cloud.env.example`, `client-cloud.env.example`. `api` and `worker` refuse to start while a setting still says `CHANGE` | Compose file validates in CI and the image builds in CI (pnpm is installed with npm, not corepack, since the corepack signature check broke); the stack has never been started with Docker (`docs/deploy.md`) |
 | Client's cloud | Same image and commands on their infrastructure, their Postgres 14+ with TLS (`?sslmode=require`), their secret manager injecting the environment, files on a shared volume | Instructions only. Object storage and a cloud secret-manager adapter are not written |
 
-What the hosted stack does **not** include: the console (the Caddyfile has a placeholder), the schedules loop and alert check (only `pnpm start`, the desktop app and `pnpm api` run them), mailbox polling, review dispatch to Slack and WhatsApp, and the blueprint registry route. `AP_DEMO=1` reads `blueprints/order-intake/workflow.yaml`, which the Dockerfile does not copy (not verified by running it).
+The hosted `api` service serves the console's web page and runs the timers (schedules, Gmail polling, alert rules, review notices, retention purge). What the hosted stack does **not** include: building (the console's `/api` routes), review dispatch to Slack and WhatsApp, and the blueprint registry route. `AP_DEMO=1` reads `blueprints/order-intake/workflow.yaml`, which the Dockerfile does not copy (not verified by running it).
 
 ### Backups and restore
 
@@ -1005,9 +1005,12 @@ Status words: **Built and tested with fakes** (works in tests and the walk-throu
 | Harness, recording, replay, budgets, policy | Built and tested with fakes | Replay proven by counters on the ERP database, ERP API and model |
 | Review pause surviving a restart | Built and tested with fakes | Closed and reopened embedded database; never on real Postgres |
 | Crash recovery (next worker continues, cut-off box repeats with the same key) | Built and tested with fakes | `tests/harness.test.ts` |
-| For-each | Built; sequential only | No parallel fan-out, no nesting |
-| Run queue | Built and tested with fakes | `PgQueue` on embedded Postgres. pg-boss: not built. Claiming on real Postgres: not verified |
-| Real Postgres | Partly tried | CI job `real-postgres` applied the migrations, created an owner, wrote a logical backup and a `pg_dump` on Postgres 16 (run `47070503898`). The full suite and the RLS tests have never run against it |
+| For-each | Built and tested with fakes | One item at a time unless the box sets `parallel` (2 to 8). Refused when the loop asks a person, has an Action or a cycle, or uses `retry_for`; a code box that writes through a connection is not detected. No nesting |
+| Box time limit | Built and tested with fakes | A try over its `timeout` is told to stop through `ctx.signal` and its late answer is never recorded. A statement or email already being sent cannot be recalled (Gmail's `/send` checks only on the way in), a box that reads `ctx.signal` cannot run its test cases in Build it, and cancelling a run does not stop the box that is running |
+| Run queue | Built; races tried on real Postgres | `PgQueue`. `tests/postgres-races.test.ts` (two workers on one run, one event twice, two reviewers on one review) passed against Postgres 16 in a local container and skips without `AP_TEST_POSTGRES_URL`; its new CI step has not run yet. pg-boss: not built |
+| Real Postgres | Partly tried | CI job `real-postgres` applied the migrations, created an owner, wrote a logical backup and a `pg_dump` on Postgres 16 (run `47070503898`). The race tests, the Database screen's check, and a client table with its logical dump were also run against a local Postgres 16. The full suite and the RLS tests have never run against it |
+| Choosing the database | Built and tested with fakes; check tried on real Postgres | The owner's **Database** screen tests a connection string (reachable, version, rights, row security) and saves it, encrypted, for the next start. `DATABASE_URL` wins. Data does not move. `pnpm ops` and the other command line tools read only `DATABASE_URL`. The packaged desktop app has not been run with it |
+| Client data tables | Built and tested with fakes | Declared in `tables.yaml`; only the agency owner applies the SQL that was shown; `tenant_id` and row level security; boxes use only `table-insert`, `table-find`, `table-update`. No removing, extra indexes or foreign keys; the console does not show the rows; Ask AI does not write the file |
 | Row-level security | Built and tested with fakes | Embedded Postgres; not run under a non-superuser app role on a real server |
 | Prompt store, labels, customer layers, memories | Built and tested with fakes | Screens: version history with a comparison and going back, customer text (add and edit; it cannot be removed on screen), Pass or Fail on a finished run. Deploy as draft never replaces a screen edit with an unchanged file, and asks when both changed (section 7) |
 | Learning loop (corrections and fail marks to a proposed memory) | Built and tested with fakes | Feedback, **Learn from these**, then approve or reject on Memory. No rule has been written by a real model. The stand-in models cannot write one, so the request fails with a plain message and stores nothing |
@@ -1015,26 +1018,27 @@ Status words: **Built and tested with fakes** (works in tests and the walk-throu
 | Test sets, judges, proposals, clusters, alerts, schedules, cost dashboards | Built and tested with fakes | Cases from live runs, by hand or imported (JSON, CSV), with per-field scoring rules. A case with no recording that needs an outside answer or a person scores 0 as "cannot be checked". Proposals and cost estimates use only recorded cases. Hardness: not built; no paging service |
 | Ask AI interview, generators, compile check | Built and tested with fakes | Scripted provider and golden files; the interview has never run on a real provider in any test |
 | Build it | Built and tested with fakes | Extra AI-written test cases, code rules, repair attempts, an accept gate and recorded tokens and cost. Scripted provider and fake executables; the type check really runs. Real Claude Code, Codex and API never called by a test, so how good the code is with a real AI is not known. `pnpm build:eval` measures it and has only run with prepared answers |
-| Anthropic and OpenAI-compatible model providers | Built, never called | Unit-tested with a stub `fetch` only |
+| Anthropic and OpenAI-compatible model providers | Built, never called | Tested with a stub `fetch` and a local stand-in HTTP server. Request options follow `packages/core/src/model-facts.ts`, and a refused option is dropped and the call tried again; an input too large for the model fails or goes to the fallback before the call (the count is a low estimate); Claude calls use prompt caching and cached tokens are recorded and priced. Request shapes and figures come from public documentation only |
 | Claude Code and Codex CLIs | Readiness checked only | `--version` and auth status; flags read from `--help`. Whether the owner has pressed Test since: not verified |
 | Console web app | Tried for real in a browser | `pnpm console:walk` drives Chrome over every screen at two widths and two themes with stand-ins |
 | Desktop app | Tried for real, with stand-ins | `pnpm desktop:verify` 25 of 25 against the packaged exe. Unsigned, no installer, no auto-update |
 | Desktop GitHub create and push | Stubbed | A stand-in `gh`; the tests pass on Windows and on the Linux CI runner |
-| Accounts, sessions, invitations, reset | Built and tested with fakes | SMTP TLS paths and real GitHub or Google sign-in never run |
+| Accounts, sessions, invitations, reset | Built and tested with fakes | Too many wrong passwords lock an account or an address for a while (counted in memory, per process). SMTP TLS paths and real GitHub or Google sign-in never run |
 | Connectors (REST, SQL, Gmail, IMAP, SMTP, HubSpot, Odoo, Business Central, Slack, WhatsApp) | Built and tested with fakes | Docs-verified; none ever run against a real account |
-| Mailbox polling in a running server | Built and tested with fakes | `pnpm start` polls Gmail for enabled email sources. The desktop app and `pnpm api` do not poll; IMAP is not polled; never run against a real mailbox |
+| Mailbox polling in a running server | Built and tested with fakes | The process that runs the timers (`pnpm start`, the desktop app, `pnpm api`, `ops api`) polls Gmail for enabled email sources, beside schedules, alert rules, review notices and the retention purge. IMAP is not polled; never run against a real mailbox |
+| Telling reviewers that a run waits (email, Slack webhook) | Built and tested with fakes | Set up per workspace under **Alerts**, with a test message; once per review and recipient, live runs only. No real email or Slack message has been sent |
 | RabbitMQ ingress | Stubbed | Fake broker |
-| Review answers from Slack, email links, WhatsApp | Built, not wired | Routes and dispatcher exist; no process starts them |
+| Review answers from Slack, email links, WhatsApp | Built, not wired | Routes and dispatcher exist; no process starts them. The review notices above carry a link that needs a sign-in |
 | MCP server and MCP tool sources | Built and tested with fakes | Not tried with a real client; tool sources not configurable from the console |
 | Document reading | Tried for real (Docling), tested (JavaScript readers) | Docling needs Python and several GB; page-link data has no screen |
 | Local coding-agent runner (`LocalRunner`) | Stubbed | Fake agent; no server wires a real one; real CLI output formats never parsed |
 | Vault | Built and tested with fakes | Environment and encrypted file. Cloud secret manager: not built |
 | Object storage | Built (local folder, memory) | S3 or R2: not built |
 | Long-running agent | Built and tested with fakes | Scripted models; no UI |
-| Observability: events, run views, rollups, alerts | Built and tested with fakes | OpenTelemetry or tracing: not built; no structured logs |
-| Retention purge | Built, no scheduler | Redaction per client: not built |
-| Docker Compose stack | Stubbed | Compose file validates and the image builds in CI; never started |
-| Hosted gaps | Not built | Console container, schedules loop and alert check in `ops`, shared login throttle |
+| Observability: events, run views, rollups, alerts | Built and tested with fakes | Server logs are one JSON line per event with known secret shapes masked. OpenTelemetry or tracing: not built |
+| Retention purge | Built and tested with fakes | Per workspace, off until the owner turns it on under **Data retention**; the timers purge every 10 minutes and write an audit entry. Redaction per client: not built |
+| Docker Compose stack | Stubbed | Compose file validates; never started. The image now also builds the web app, and that change has not been built |
+| Hosted gaps | Not built | Building on a hosted stack (Ask AI, client folders, AI settings, the Database screen, connecting a connector), workflows with their own client-folder boxes, saving a Gmail sign-in, shared login throttle |
 | Backups | Partly tried | Logical backup and restore tested; the restore test passes in CI against a real Postgres 16 |
 | CI | Runs, green on `fix/ci-green` | Latest run passed all 3 jobs (section 12) |
 | Two planes with a narrow API between them | Not built | One process; the layering exists |
@@ -1047,11 +1051,13 @@ Status words: **Built and tested with fakes** (works in tests and the walk-throu
 - In the console, DeepSeek, OpenAI and compatible keys saved in AI settings also pay for workflow steps assigned to that provider. The saved Anthropic key serves the builder. Configure ANTHROPIC_API_KEY on the worker for Anthropic workflow calls.
 - A box's model is set on the client folder screen (**Box model policy**); the Workflows screen only shows it (section 8).
 - A prompt edited on a screen is not written back into `prompts/*.md` (section 7).
-- No long-input handling; no prompt caching. Ask AI interview turns record no tokens or cost (Build it does).
+- Nothing chunks or summarises a long input. Cached tokens are recorded for workflow runs, not apart for the builder's calls. Ask AI interview turns record no tokens or cost (Build it does).
 - Page links have no screen.
-- Build it: the code rules are not a security boundary. Real saved cases (`tests/recorded.yaml`) edited by the provider are not put back before that attempt's checks (the build still fails "Stayed inside the boxes" and the edit is never copied). Accept notices changed client files only among the files it is about to write.
+- Build it: the code rules are not a security boundary.
+- A review answered with corrections and then, by a second person, approved without any: the second person is told the answer was taken, and the run uses the first one's corrections.
+- On a hosted stack some builder screens keep showing the loading placeholder, and a run's page cannot draw the workflow picture.
 - A test case marked from a run with a hand-given expected output outside `nodes` exports but cannot be imported again (API and CLI only).
-- Known engine issues written down on purpose in `docs/review.md`: event `seq` collisions on real Postgres, the per-tenant queue limit race, an uncancellable timed-out box, a paused box counting a step again on resume, memory `uses` counted for retries, and the exit being called `port` in code and the database.
+- Known engine issues written down on purpose in `docs/review.md`: a paused box counting a step again on resume, memory `uses` counted for retries, and the exit being called `port` in code and the database. Its notes on event `seq` collisions, the per-workspace queue limit, the timed-out box and one-at-a-time loops are older than the changes above.
 
 ## 17. The design document versus the built system
 
@@ -1065,12 +1071,12 @@ Status words: **Built and tested with fakes** (works in tests and the walk-throu
 | Prompt change creates a new bundle that reuses the same image | True in effect (`retune`), but nothing makes the new bundle automatically; a person or a Deploy as draft does |
 | Event list of 18 types | 24 types: adds `run.failed`, `call.http`, `runner.event`, `budget.exceeded`, `policy.blocked` and `audit`; `memory.proposed` and `audit` are declared but never written |
 | Run tables are views over the event log | `runs` and `node_runs` are written directly alongside events; rollups, the stream, replay and clusters are built from events |
-| Logs and traces with OpenTelemetry, run id as trace id | None (our tables only) |
+| Logs and traces with OpenTelemetry, run id as trace id | JSON log lines that carry the run id; no tracing |
 | Alerts can page someone or roll back automatically | Alerts go to the console, email and Slack; automatic rollback is opt-in per rule; no paging |
 | Builder runs an AI agent in a sandbox, opens a pull request on the client repo, CI builds a bundle, a person merges | Builder works in a copy under the data folder; Accept writes into the folder; no pull request, no CI bundle, no merge step. The only "pull request" is a workflow box in the `code-change` blueprint, run against a fake code host |
 | Code tab shows code at the live commit from GitHub and edits make a pull request | The Code tab reads the file from the client folder on disk (library code is read-only) and Save writes the file and checks it; no commit, no pull request |
 | The UI writes `workflow.yaml` as a commit | The canvas editor writes the file on disk; nothing commits it |
-| For-each fans out with `Send` | A sequential cursor loop; no nesting |
+| For-each fans out with `Send` | A cursor loop, one item at a time or up to 8 at once with `parallel`; no nesting |
 | Rerun from a box forks from a saved checkpoint | Replay in a new run with a recorder that answers calls from the record; needs no old checkpoint (`docs/spikes.md`) |
 | Shadow mode and "hardness" from recording | Not built; recording and replay are, canary is |
 | Moving a waiting run to a newer bundle when the state shape is compatible | Not built; runs finish where they started |
@@ -1079,7 +1085,7 @@ Status words: **Built and tested with fakes** (works in tests and the walk-throu
 | Adapters for Postgres, MySQL, HTTP, RabbitMQ, S3 or R2, a model gateway, a mailbox | Postgres (and PGlite), MySQL and SQL Server (read-only, in `connectors`), HTTP, fake RabbitMQ, local folder and memory storage, a gateway, Gmail, IMAP and SMTP. No S3 or R2 |
 | Secrets in a vault | A `Vault` port with environment and encrypted-file adapters; no cloud secret manager |
 | Choice per client: shared database with RLS, or their own database | Shared with RLS only |
-| Retention per client and redaction before data leaves the data plane | A purge you must call (30 and 90 days); no redaction |
+| Retention per client and redaction before data leaves the data plane | An age the owner sets per workspace, purged on a schedule (30 and 90 days by default); no redaction |
 | Memory limit on the Memory screen | A constructor option, not stored |
 | Tables listed (`deployments` and others) | `deployments` is three tables (`bundles`, `bundle_labels`, `label_history`); a fresh database has 56 tables in all |
 | Repos: the platform plus one private repo per client | Client folders in this repository (`clients/`) or in a desktop project (its own git repository) |
@@ -1136,7 +1142,7 @@ Status words: **Built and tested with fakes** (works in tests and the walk-throu
 | Event | One row of the append-only log |
 | Exit | A named way out of a route, decision or review; called `port` in code and the database |
 | Fake, stand-in | A test double: the fake model, fake ERP, fake mailbox, fake coding agent |
-| For each | A box that runs its body once per item of a list, one at a time |
+| For each | A box that runs its body once per item of a list, one at a time unless `parallel` is set |
 | Gateway (model) | The one place every model call goes through: provider choice, timeout, fallback, cost |
 | Generator | Fixed code that turns the spec into files, with no AI |
 | Harness | The steps wrapped around every box |
