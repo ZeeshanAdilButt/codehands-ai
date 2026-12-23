@@ -53,6 +53,9 @@ export function Deployments({ name }: { name?: string }) {
   const gate = (b: Bundle) => {
     const mine = rate(b.id)
     if (!mine) return { ok: false, text: 'Not scored. Run the tests first.', tone: 'w' as const }
+    // a case added or changed since the last score has not been checked, so it cannot count as passing
+    const unscored = (mx.data?.cases.length ?? 0) - mine.scored
+    if (unscored > 0) return { ok: false, text: `Passes ${mine.ok} of ${mine.scored} scored cases, and ${plural(unscored, 'case')} ${unscored === 1 ? 'is' : 'are'} not scored yet. Run the tests again.`, tone: 'w' as const }
     const bars = [['live', live?.id], ['canary', canaryId]].filter(([, id]) => id && id !== b.id).map(([name, id]) => ({ name: name as string, r: rate(id as string) })).filter((x) => x.r)
     if (!bars.length) return { ok: true, text: `Passes ${mine.ok} of ${mine.scored} test cases.`, tone: 'g' as const }
     const a = mine.ok / mine.scored

@@ -12,6 +12,7 @@ import {
   takeTurn, writeClientFiles, addRecordedCase, readRecordedCases, runComponentCases, type RecordedCall, specFromBlueprint, refOf, TOPICS, readBlueprintSamples, blueprintSampleFiles, readCases, sampleCases, hasUsableCases, upsertCaseYaml, type InterviewState, type OwnerInput, MAX_REPAIRS,
 } from '@ap/builder'
 import { describeOutcome } from './outcome.ts'
+import { fileText, planPrompt, type PromptPlan, type SyncVersion } from './prompt-sync.ts'
 import { repeatScore } from './repeat.ts'
 import { HARNESS_SETTINGS, modelsInSpec, modelSpecSchema, parseWorkflow, parseWorkflowYaml, stableStringify, type ModelSpec } from '@ap/core'
 import { loadEmails, prepareWorkspaceForBlueprint, resolveFiles, connectorLibraryText, kindOf, settingsFor, missingSettings, buildSecret } from '@ap/control-api'
@@ -461,8 +462,55 @@ export function builderRoutes(c: ConsoleContext) {
   })
 
   // ---- Deploy as draft, and run ----
+  /** The owner's answer to a prompt that changed both on screen and in the file. `seen` ties it to the two texts that were shown. */
+  type PromptChoices = Record<string, { take: 'screen' | 'file'; seen: string }>
+  /**
+   * Takes the folder's prompt files into the prompt store. A screen edit is never replaced by a file that did not change.
+   * Every file is judged before the first write, so a conflict leaves nothing half taken in.
+   */
+  const takePrompts = async (name: string, choices: PromptChoices) => {
+    const pdir = join(clientDir(name), 'prompts')
+    const note = `from clients/${clientSlug(name)}`
+    const plans: { key: string; text: string; plan: PromptPlan; keepScreen?: SyncVersion }[] = []
+    const conflicts: { key: string; id: string; version: number; screenText: string; fileText: string }[] = []
+    for (const f of existsSync(pdir) ? readdirSync(pdir).filter((n) => n.endsWith('.md')) : []) {
+      const key = f.slice(0, -3)
+      const text = fileText(readFileSync(join(pdir, f), 'utf8'))
+      const plan = planPrompt(await c.p.services.prompts.versions(TT(), key), text, note)
+      if (plan.action !== 'conflict') {
+        plans.push({ key, text, plan })
+        continue
+      }
+      const id = createHash('sha256').update(`${plan.current.id}\n${text}`).digest('hex').slice(0, 16)
+      const choice = choices[key]
+      if (choice?.seen !== id) conflicts.push({ key, id, version: plan.current.version, screenText: plan.current.text, fileText: text })
+      else if (choice.take === 'file') plans.push({ key, text, plan: { action: 'import' } })
+      else plans.push({ key, text, plan: { action: 'keep' }, keepScreen: plan.current })
+    }
+    if (conflicts.length)
+      throw new HttpError(409, `The text of ${conflicts.map((x) => x.key).join(', ')} changed both on screen and in the file. Open the client folder, press Deploy as draft and choose which text to keep.`, { promptConflicts: conflicts })
+    const seeded: string[] = []
+    const kept: string[] = []
+    const add = (key: string, text: string, by: string, why: string) => c.p.services.prompts.addVersion(TT(), key, text, { by, note: why, label: 'draft' })
+    for (const { key, text, plan, keepScreen } of plans) {
+      if (plan.action === 'import') {
+        await add(key, text, 'builder', note)
+        seeded.push(key)
+      } else if (plan.action === 'record') {
+        await add(key, text, 'builder', note)
+      } else if (plan.action === 'keep') {
+        kept.push(key)
+        if (!keepScreen) continue
+        // the file text goes into the history first, so the same file is not asked about again; the screen text goes back on top
+        await add(key, text, 'builder', note)
+        await add(key, keepScreen.text, 'console', `kept the screen text of version ${keepScreen.version} over the file`)
+      }
+    }
+    return { seeded, kept }
+  }
+
   /** Deploys a client folder as the draft: the check, the prompts, the stand-in systems and a bundle labelled draft. Used by Deploy and by a test run that finds no draft. */
-  const deployFolder = async (name: string) => {
+  const deployFolder = async (name: string, choices: PromptChoices = {}) => {
     needClient(name)
     await loadClientComponents(cdir(), c.p.registry, clientSlug(name))
     const check = checkClient(cdir(), name, c.p.registry)
@@ -470,19 +518,7 @@ export function builderRoutes(c: ConsoleContext) {
     if (check.needsCode.length) throw new HttpError(409, `These boxes still need code: ${check.needsCode.map((n) => n.label ?? n.nodeId).join(', ')}. Use Build it first.`, { check })
     const dir = clientDir(name)
     const ir = parseWorkflowYaml(readFileSync(join(dir, 'workflow.yaml'), 'utf8'))
-    const seeded: string[] = []
-    const pdir = join(dir, 'prompts')
-    if (existsSync(pdir)) {
-      for (const f of readdirSync(pdir).filter((n) => n.endsWith('.md'))) {
-        const key = f.slice(0, -3)
-        const text = readFileSync(join(pdir, f), 'utf8').trim()
-        const have = await c.p.services.prompts.versions(TT(), key)
-        if (!have.length || have[0].text !== text) {
-          await c.p.services.prompts.addVersion(TT(), key, text, { by: 'builder', note: `from clients/${clientSlug(name)}`, label: 'draft' })
-          seeded.push(key)
-        }
-      }
-    }
+    const { seeded, kept } = await takePrompts(name, choices)
     const bpName = blueprintOf(name)
     const bp = bpName ? c.blueprints.get(bpName) : undefined
     // the blueprint's stand-in systems (fake databases and web services) so a sample run can work; real connections replace them later
@@ -499,9 +535,12 @@ export function builderRoutes(c: ConsoleContext) {
     const bundle = await c.p.services.deployments.createBundle(TT(), { workflow: ir.workflow, ir, codeRef: `${c.projects.tag() ? `projects/${c.projects.tag()}/` : ''}clients/${TT()}/${clientSlug(name)}`, by: 'console', promptLabel: 'draft' })
     await c.p.services.deployments.setLabel(TT(), ir.workflow, 'draft', bundle.id, { by: 'console' })
     c.projects.recordRun({ kind: 'deploy', client: clientSlug(name), workspace: TT(), workflow: ir.workflow, bundleId: bundle.id })
-    return { workflow: ir.workflow, bundleId: bundle.id, promptsSeeded: seeded, needsStaging, ...(samples ? { sampleSystems: samples.systems } : {}) }
+    return { workflow: ir.workflow, bundleId: bundle.id, promptsSeeded: seeded, promptsKept: kept, needsStaging, ...(samples ? { sampleSystems: samples.systems } : {}) }
   }
-  api.post('/clients/:name/deploy', async (ctx) => ctx.json(await deployFolder(ctx.req.param('name')), 201))
+  api.post('/clients/:name/deploy', async (ctx) => {
+    const b = await body(ctx, z.object({ promptChoices: z.record(z.string(), z.object({ take: z.enum(['screen', 'file']), seen: z.string() })).optional() }))
+    return ctx.json(await deployFolder(ctx.req.param('name'), b.promptChoices), 201)
+  })
 
   /** Stores a sample's attachments the way email ingress does: the files go to storage first, the run holds a reference. */
   const stageInput = async (raw: Record<string, unknown>) => {

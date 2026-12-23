@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from 'react'
-import { PUT, POST, getTenant, useGet, when } from '../api'
+import { PUT, getTenant, useGet, when } from '../api'
 import { boxStats } from '../canvas-stats'
+import { PromptEditor } from '../PromptEditor'
 import { RunTest } from '../RunTest'
 import { Canvas, type Graph } from '../Canvas'
 import { VersionMetricsTable, type KeyMetrics } from './PromptMetrics'
 import {
-  Button, Card, Chip, DataTable, Diff, EmptyState, ErrorBox, Field, IconButton, KIND_LABEL, KindIcon, LinkButton, Loading, Notice, PageHeader, SegmentedControl, Skeleton, Tabs, Textarea, confirmDialog, toast, useDialog,
+  Button, Card, Chip, DataTable, Diff, EmptyState, ErrorBox, Field, IconButton, KIND_LABEL, KindIcon, LinkButton, Loading, Notice, PageHeader, SegmentedControl, Skeleton, Tabs, Textarea, toast, useDialog,
   type Column,
 } from '../ui'
 
@@ -239,50 +240,6 @@ function CodeTab({ name }: { name: string }) {
           {saved.changed && <div className="row"><Button disabled={busy} onClick={() => save(saved.before, true)}>Go back to the version before this save</Button></div>}
         </div>
       )}
-    </div>
-  )
-}
-
-function PromptEditor({ k }: { k: string }) {
-  const p = useGet<{ versions: any[] }>(`/v1/prompts/${encodeURIComponent(k)}`)
-  const [text, setText] = useState<string>()
-  const [busy, setBusy] = useState(false)
-  const versions = p.data?.versions ?? []
-  const shown = versions.find((v) => v.labels.includes('live')) ?? versions[0]
-  useEffect(() => {
-    if (shown && text === undefined) setText(shown.text)
-  }, [shown?.id])
-  if (p.error) return <Notice tone="warn">{p.error}</Notice>
-  if (!p.data) return <Loading what="the prompt" />
-  if (!versions.length) return <Notice tone="warn">The prompt <code>{k}</code> has no text yet. Deploy the client folder to add its first version.</Notice>
-  const save = async () => {
-    setBusy(true)
-    try {
-      const v = await POST(`/v1/prompts/${encodeURIComponent(k)}/versions`, { text, note: 'edited in the console' })
-      toast(`Saved as version ${v.version}. It is not live until you make it live.`)
-      p.reload()
-    } catch (e) {
-      toast((e as Error).message, true)
-    } finally {
-      setBusy(false)
-    }
-  }
-  const live = async (version: number) => {
-    const ok = await confirmDialog({ title: `Make version ${version} of ${k} live?`, body: 'New deployments will use this text. Runs that already started keep the version they began with. You can make an earlier version live again.', confirmLabel: 'Make it live' })
-    if (!ok) return
-    await PUT(`/v1/prompts/${encodeURIComponent(k)}/labels/live`, { version }).then(() => (toast(`Version ${version} is live for new deployments.`), p.reload()), (e) => toast((e as Error).message, true))
-  }
-  return (
-    <div className="col">
-      <div className="row" style={{ justifyContent: 'space-between' }}><h3>{k}</h3><span className="small muted">showing version {shown.version}{shown.labels.length ? ` (${shown.labels.join(', ')})` : ''}</span></div>
-      <Field label="Prompt text" help="Saving makes a new version. A deployment picks it up when you deploy. Runs already started keep the version they began with."><Textarea className="mono" rows={12} value={text ?? ''} onChange={(e) => setText(e.target.value)} /></Field>
-      <div className="row">
-        <Button variant="primary" disabled={text === shown.text} loading={busy} onClick={save}>Save as a new version</Button>
-        <Button disabled={shown.labels.includes('live')} onClick={() => live(shown.version)}>Make version {shown.version} live</Button>
-      </div>
-      <details><summary className="small muted">Load an earlier version into the box ({versions.length})</summary>
-        <div className="list">{versions.map((v) => <div key={v.id} className="list-item"><span>v{v.version} <span className="small muted">{when(v.createdAt)} {v.createdBy ?? ''}</span></span><span className="row">{v.labels.map((l: string) => <Chip key={l} status={l === 'live' ? 'success' : undefined}>{l}</Chip>)}<Button size="sm" onClick={() => setText(v.text)}>Load</Button></span></div>)}</div>
-      </details>
     </div>
   )
 }

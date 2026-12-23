@@ -13,6 +13,7 @@ import { z } from 'zod'
  *   `node.retry_scheduled`: visit, attempt, error, at (next round), until (end of retry_for). `run.retry_scheduled`: at, reason.
  * - `call.*`: a CallRecord (name, inputHash, input, output, ms, costUsd, tokensIn/out, attempt, visit,
  *   replayed, noop). Replay reads these back.
+ * - `replay.unanswered`: kind (`model`, `tool`, `connection`, `http` or `person`), name, visit.
  * - `review.asked`: reviewId, question, data, options. `review.answered`: answer. `review.changed`: changes.
  */
 export const EVENT_INFO = {
@@ -37,6 +38,7 @@ export const EVENT_INFO = {
   'review.asked': 'a box asked a person',
   'review.answered': 'a person answered',
   'review.changed': 'the person changed the data (also stored as feedback)',
+  'replay.unanswered': 'a replay with no recording needed an outside answer or a person, and there was none',
   'memory.used': 'approved memories went into a prompt',
   'memory.proposed': 'not written yet: the learning loop will propose a memory',
   'budget.exceeded': 'a run limit was passed and the run stopped',

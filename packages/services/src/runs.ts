@@ -191,7 +191,13 @@ export class RunsService {
 
   /** What people changed in reviews: the raw material for memory and prompt proposals. */
   async feedback(tenantId: string, limit = 50) {
-    const rows = await this.root.forTenant(tenantId).query('select id, review_id, run_id, node_id, before, after, used_later, created_at from feedback order by created_at desc limit $1', [limit])
+    // used later: also the times a memory learned from the correction went into a prompt
+    const rows = await this.root.forTenant(tenantId).query(
+      `select f.id, f.review_id, f.run_id, f.node_id, f.before, f.after, f.created_at,
+         greatest(f.used_later, (select coalesce(sum(m.uses),0)::int from memories m where m.evidence @> jsonb_build_array(jsonb_build_object('id', f.id)))) as used_later
+       from feedback f order by f.created_at desc limit $1`,
+      [limit],
+    )
     return rows.map((r) => ({ id: r.id, reviewId: r.review_id, runId: r.run_id, nodeId: r.node_id, before: r.before, after: r.after, usedLater: r.used_later, createdAt: iso(r.created_at) }))
   }
 
@@ -216,9 +222,9 @@ export class RunsService {
     const rows = await this.root.forTenant(tenantId).query(
       `select v.id, v.run_id, v.node_id, v.workflow, v.question, v.data, v.answer, v.answered_by, v.asked_at, v.answered_at, u.customer, u.trigger_kind, u.input as run_input,
          f.before as fb_before, f.after as fb_after, f.used_later,
-         (select count(*)::int from memories m where m.source_run_id = v.run_id) as memories_made,
-         (select coalesce(sum(m.uses),0)::int from memories m where m.source_run_id = v.run_id and m.status = 'approved') as memory_uses,
-         (select count(*)::int from memories m where m.source_run_id = v.run_id and m.status = 'approved') as memories_approved
+         (select count(*)::int from memories m where ((m.evidence is null and m.source_run_id = v.run_id) or m.evidence @> jsonb_build_array(jsonb_build_object('id', f.id))) and m.status <> 'rejected') as memories_made,
+         (select coalesce(sum(m.uses),0)::int from memories m where ((m.evidence is null and m.source_run_id = v.run_id) or m.evidence @> jsonb_build_array(jsonb_build_object('id', f.id))) and m.status = 'approved') as memory_uses,
+         (select count(*)::int from memories m where ((m.evidence is null and m.source_run_id = v.run_id) or m.evidence @> jsonb_build_array(jsonb_build_object('id', f.id))) and m.status = 'approved') as memories_approved
        from reviews v join runs u on u.id = v.run_id left join feedback f on f.review_id = v.id
        where v.status = 'answered' and ($3::text is null or v.workflow = $3)
        order by v.answered_at desc nulls last limit $1 offset $2`,

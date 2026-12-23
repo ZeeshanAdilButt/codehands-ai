@@ -238,11 +238,13 @@ The rule behind all of it: *a model may suggest, score and warn, but a person ap
 3. Approved memories that apply ([11](#11-memory-that-a-person-approves)).
 4. Placeholders filled in (`{{name}}`).
 
-Every `node.finished` event stores the final text, the template and every version id that went in. In the console, edit a prompt on the Workflows > box > Prompt tab, save a new version, then make it live. Saying "it is not live until you make it live" is on the screen on purpose.
+Every `node.finished` event stores the final text, the template and every version id that went in. In the console, edit a prompt on the Workflows > box > Prompt tab, or on Quality > Prompts. Saving makes a new draft version, and Deploy as draft on the client folder puts it in a bundle. The same place shows the version history, compares any version with the draft, goes back to an older text (saved again as the newest version) and holds the extra text per customer.
 
 **See it.** Runs > a run > a box > Prompt shows the exact text that was sent. Deployments > What changed shows a line diff of prompts between two deployments.
 
-**Limits.** Customer layers have an API but no screen. There is a known gotcha: Deploy as draft re-reads `prompts/*.md` from the client folder and adds a new version if the file differs, so a screen edit that was not copied back to the file can be replaced at the next deploy.
+**Files and screen.** Deploy as draft also reads `prompts/*.md` from the client folder. A file that did not change since it was last taken never replaces a screen edit. If both changed, the console shows the two texts and asks which to deploy.
+
+**Limits.** A screen edit is not written back into the file. A customer layer can be added and changed on screen but not switched off, and only runs started with a customer (a webhook `x-customer` header or the API's `customer` field) get it.
 
 ---
 
@@ -294,9 +296,11 @@ A worked example from `pnpm demo`: one clean order cost 0.00114 USD with the sta
 
 **In Code Hands AI.** The `memories` table has a scope (`global`, `workflow`, `node` or `customer`) and a status (`proposed`, `approved`, `rejected`, `retired`). Only approved memories enter a prompt, at most five per prompt, under the heading "Things to remember (approved by a person)". Each use writes a `memory.used` event, and the Memory screen shows how often each one was used.
 
-**See it.** The Memory screen, and `memory.used` in a run's events.
+A proposal can be written by hand, or suggested by a model from what people corrected in reviews and marked wrong (Feedback screen, [quality.md](quality.md) section 7).
 
-**Limits.** Nothing writes `memory.proposed` events yet. The five-memory limit is a constructor option, not a setting.
+**See it.** The Feedback and Memory screens, and `memory.used` in a run's events.
+
+**Limits.** Nothing writes `memory.proposed` events yet (a proposal made from corrections is written to the audit log instead). The five-memory limit is a constructor option, not a setting.
 
 ---
 
