@@ -163,6 +163,8 @@ describe('backup scripts', () => {
     expect(b).toContain('set -eu')
     // held invitation and reset links stay out of the dump
     expect(b).toContain('--exclude-table-data=public.mail_outbox')
+    // and the restore test does not count the missing rows as a difference
+    expect(read('deploy/restore-test.sh')).toContain('--exclude-table-data=public.mail_outbox')
   })
   it('the restore test restores into a scratch database, compares the data, checks the schema, and cleans up', () => {
     const r = read('deploy/restore-test.sh')
