@@ -80,7 +80,7 @@ function rls(): string {
   const parts: string[] = []
   for (const t of QUALITY_TENANT_TABLES) {
     parts.push(`alter table ${t} enable row level security;`)
-    parts.push(`create policy tenant_isolation on ${t} using (tenant_id = current_setting('app.tenant_id', true)) with check (tenant_id = current_setting('app.tenant_id', true));`)
+    parts.push(`drop policy if exists tenant_isolation on ${t}; create policy tenant_isolation on ${t} using (tenant_id = current_setting('app.tenant_id', true)) with check (tenant_id = current_setting('app.tenant_id', true));`)
     parts.push(`grant select, insert, update, delete on ${t} to ap_app;`)
   }
   return parts.join('\n')
