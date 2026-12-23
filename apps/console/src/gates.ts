@@ -36,6 +36,7 @@ export const CONSOLE_ROUTES: Record<string, Gate> = {
   'PUT /api/clients/:name/tables': { perm: 'build.write' },
   'POST /api/clients/:name/tables/apply': { perm: 'tables.apply' },
   'GET /api/clients/:name/rebuild-check': { perm: 'builder.use' },
+  'POST /api/clients/:name/continue': { perm: 'builder.use' },
   'POST /api/clients/:name/edit': { perm: 'build.write' },
   'POST /api/clients/:name/builds': { perm: 'builder.use' },
   'GET /api/builds/:id': { perm: 'builder.use' },

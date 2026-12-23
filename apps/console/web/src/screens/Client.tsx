@@ -9,6 +9,7 @@ import { Button, Card, Chip, Dialog, Diff, EmptyState, ErrorBox, IconButton, Inp
 import { BoxDrawer } from './Workflows'
 import { DataTables } from '../DataTables'
 import { RunTest } from '../RunTest'
+import { TeamHandoff } from './TeamHandoff'
 import { CommitDialog, WorkflowFilesButton, type ProjectsInfo } from './Projects'
 import { AddBoxDialog, CanvasEditor, useEditor } from './CanvasEditor'
 import { PromptConflicts, type PromptChoices, type PromptConflict } from '../PromptConflicts'
@@ -151,6 +152,8 @@ export function Client({ name, owner }: { name: string; owner: boolean }) {
           Next, <button type="button" className="linklike" onClick={() => document.getElementById('run-test')?.scrollIntoView({ block: 'start' })}>run a test</button> on this page, then make it live on <a href="#/deployments">Deployments</a>.
         </Notice>
       )}
+
+      {d.files.includes('spec.json') && <TeamHandoff key={`${proj.data?.current?.key}/${tenantOf()}/${d.name}`} tenant={tenantOf()} name={d.name} project={proj.data?.current} />}
 
       <Card title="Compiler check" actions={<Chip status={check.ok ? 'success' : 'danger'}>{check.ok ? 'Compiles' : `${check.errors.length} problem${check.errors.length > 1 ? 's' : ''}`}</Chip>}>
         {check.errors.length > 0 && <ul style={{ margin: 0, paddingLeft: 'var(--s4)' }}>{check.errors.map((e: any, i: number) => <li key={i}>{e.text}{e.hint && <span className="muted"> {e.hint}</span>}</li>)}</ul>}

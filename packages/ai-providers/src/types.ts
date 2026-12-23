@@ -91,6 +91,8 @@ export interface AiProvider {
   sessions?: boolean
   /** Kept by providers that can have a key turned down. */
   keyState?: KeyState
+  /** A model change starts a fresh conversation even if the CLI stays the same. */
+  sessionModel?(): string | undefined
 }
 
 export class ProviderError extends Error {

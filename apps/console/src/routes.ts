@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -8,6 +8,7 @@ import { z, ZodError } from 'zod'
 import { parse as parseYaml } from 'yaml'
 import { insideRoot, type ProviderId } from '@ap/ai-providers'
 import {
+  handoffOf, handoffRevision, interviewFromFolder,
   EditError, editWorkflowYaml, canGenerate, checkClient, checkWorkflow, clientSlug, generateFolder, rebuildCheck, writeRebuildRecord, diffSpecs, frozenWrites, frozenDrift, markStale, readFrozen, lockedBoxes, setLock, planWrite, emptySpec, ProcessSpecSchema, irToGraph, listClientFiles, newInterview, packCode, readClientIr, specToIr,
   takeTurn, writeClientFiles, addRecordedCase, readRecordedCases, runComponentCases, type RecordedCall, specFromBlueprint, refOf, TOPICS, readBlueprintSamples, blueprintSampleFiles, readCases, sampleCases, hasUsableCases, upsertCaseYaml, type InterviewState, type OwnerInput, MAX_REPAIRS,
 } from '@ap/builder'
@@ -150,6 +151,9 @@ export function builderRoutes(c: ConsoleContext) {
   /** Built boxes whose contract Generate changed with the owner's leave: their code must be built again. */
   const staleOf = (s: InterviewState) => boxesUsing(s, Object.keys(readFrozen(clientDir(s.client)).stale)).map((b) => b.id)
   const viewOf = (s: InterviewState) => {
+    // Do not show a continuation in Ask AI after the owner changed the configured CLI model.
+    if (s.session && (s.session.provider === 'codex-cli' || s.session.provider === 'claude-cli') &&
+        s.session.model !== c.providers.get(s.session.provider).sessionModel?.()) s = { ...s, session: undefined }
     let graph = null as ReturnType<typeof irToGraph> | null
     let graphError: string | undefined
     try {
@@ -230,6 +234,28 @@ export function builderRoutes(c: ConsoleContext) {
 
   api.get('/interviews/:id', (ctx) => ctx.json(viewOf(interview(ctx.req.param('id')))))
 
+  api.post('/clients/:name/continue', async (ctx) => {
+    const b = await body(ctx, z.object({ projectKey: z.string().optional() }))
+    if (b.projectKey && b.projectKey !== c.projects.current?.key) throw new HttpError(409, 'The open project changed. Reopen this workflow.')
+    const client = ctx.req.param('name')
+    if (!client || client !== clientSlug(client)) throw new HttpError(400, 'Choose a workflow folder.')
+    needClient(client)
+    let state: InterviewState
+    try {
+      state = interviewFromFolder(cdir(), {
+        client, tenant: TT(), id: `iv-${randomUUID().replaceAll('-', '').slice(0, 16)}`,
+        blueprint: name => {
+          const bp = c.blueprints.get(name)
+          return bp && refOf(bp)
+        },
+      })
+    } catch {
+      throw new HttpError(409, 'Cannot continue from these files. Check the specification, workflow, rebuild record and installed blueprint against the last generated version.')
+    }
+    c.interviews.save(state)
+    return ctx.json({ id: state.id }, 201)
+  })
+
   api.post('/interviews/:id/turn', async (ctx) => {
     const b = await body(ctx, z.object({ provider: Provider, text: z.string().optional(), answers: Answers.optional() }))
     return runTurn(ctx, interview(ctx.req.param('id')), { text: b.text, answers: b.answers }, b.provider)
@@ -300,6 +326,11 @@ export function builderRoutes(c: ConsoleContext) {
     // `rebuild`: built boxes whose contract the owner agrees to change; their code is then marked to be built again
     const b = await body(ctx, z.object({ rebuild: z.array(z.string()).optional() }))
     const s = interview(ctx.req.param('id'))
+    if (s.handoffRevision) {
+      let revision: string | undefined
+      try { revision = handoffRevision(clientDir(s.client)) } catch { /* missing or replaced files */ }
+      if (revision !== s.handoffRevision) throw new HttpError(409, 'The shared workflow changed. Review the latest files and continue from them before generating again.')
+    }
     const { can, spec, g } = generationOf(s)
     if (!can.ok) throw new HttpError(400, can.blockers.join(' '))
     const changes = diffSpecs(lastGenerated(s) ?? emptySpec(), ProcessSpecSchema.parse(spec))
@@ -314,10 +345,11 @@ export function builderRoutes(c: ConsoleContext) {
         { frozen: refused },
       )
     const report = writeClientFiles(cdir(), s.client, g.files)
-    writeRebuildRecord(clientDir(s.client), g.record)
+    writeRebuildRecord(clientDir(s.client), { ...g.record, handoff: handoffOf(s) })
     markStale(clientDir(s.client), [...new Set(hits.map((h) => h.use))])
     await loadOwn(s.client)
-    c.interviews.save({ ...s, phase: 'generated', generatedAt: new Date().toISOString(), spec })
+    c.interviews.save({ ...s, phase: 'generated', generatedAt: new Date().toISOString(), spec,
+      ...(s.handoffRevision ? { handoffRevision: handoffRevision(clientDir(s.client)) } : {}) })
     return ctx.json({ report: { dir: `clients/${TT()}/${clientSlug(s.client)}`, written: report.written, kept: report.kept }, changes, rebuild: hits.map((h) => ({ id: h.id, label: h.label })), check: checkClient(cdir(), s.client, componentsOf(s.client)), boxes: g.boxes })
   })
 

@@ -150,6 +150,7 @@ describe('everything works inside the selected project', () => {
     ivId = first.body.interview.id
     await call('POST', `/api/interviews/${ivId}/turn`, { provider: 'scripted', answers: [{ questionId: 'q1', text: 'An ERP' }, { questionId: 'q2', text: 'Under 10000' }] })
     await call('POST', `/api/interviews/${ivId}/turn`, { provider: 'scripted', answers: [{ questionId: 'q3', text: 'Stop and retry' }] })
+    expect((await call('PUT', `/api/interviews/${ivId}/lock`, { box: 'kind', locked: true })).status).toBe(200)
     const gen = await call('POST', `/api/interviews/${ivId}/generate`)
     expect(gen.status).toBe(200)
     expect(gen.body.check.needsCode.map((n: any) => n.nodeId)).toEqual(['summary'])
@@ -183,6 +184,9 @@ describe('everything works inside the selected project', () => {
     expect(existsSync(join(ws(), 'components', 'code', 'summarise-order', 'component.ts'))).toBe(false) // nothing is written before Accept
     // the working copy is in the app data folder, not in the project
     expect(rec.sandbox.startsWith(join(scratch, 'appdata', 'projects'))).toBe(true)
+    const task = readFileSync(join(rec.sandbox, 'BUILD_TASK.md'), 'utf8')
+    expect(task).toContain('An order email arrives')
+    expect(task).not.toContain('Orders come by email.')
     const acc = await call('POST', `/api/builds/${b.body.id}/accept`)
     expect(acc.status).toBe(200)
     expect(acc.body.loaded.failed).toEqual([])
@@ -243,6 +247,49 @@ describe('everything works inside the selected project', () => {
     expect(runs.map((r: any) => r.kind)).toEqual(['run', 'deploy'])
     expect(existsSync(join(scratch, 'appdata', 'projects', c.projects.current!.key, 'runs.jsonl'))).toBe(true)
     expect(readFileSync(join(projectRoot, '.gitignore'), 'utf8')).toMatch(/\.data\//)
+  }, 120000)
+
+  it('continues from a Git clone without transferring a conversation, overwriting changes or calling AI', async () => {
+    const original = (await call('GET', `/api/interviews/${ivId}`)).body.interview
+    const project = (await call('GET', '/api/projects/current')).body
+    const files = project.status.files.map((f: { path: string }) => f.path)
+    expect(files).toContain('clients/demo-shop/demo-orders/.jiffy/rebuild.json')
+    const saved = await call('POST', '/api/projects/current/commit', { files, message: 'Share the workflow' })
+    expect(saved.status).toBe(201)
+    const copy = join(scratch, 'teammate')
+    await git(projectRoot, 'clone', '--quiet', projectRoot, copy)
+    const dir = join(copy, 'clients', 'demo-shop', 'demo-orders')
+    expect(existsSync(join(dir, 'components/code/summarise-order/component.ts'))).toBe(true)
+    const record = JSON.parse(readFileSync(join(dir, '.jiffy/rebuild.json'), 'utf8'))
+    expect(Object.keys(record.handoff).sort()).toEqual(['locked', 'topics'])
+    expect(record.handoff.locked).toEqual(['kind'])
+    expect(record.handoff.topics.trigger).toBe('known')
+    expect(JSON.stringify(record.handoff)).not.toContain('Orders come by email.')
+    try {
+      expect((await call('POST', '/api/projects/open', { root: copy })).status).toBe(200)
+      expect((await call('GET', '/api/interviews')).body).toEqual([])
+      const path = '/api/clients/demo-orders/continue'
+      expect((await call('POST', path, { projectKey: project.project.key })).status).toBe(409)
+      const result = await call('POST', path)
+      expect(result.status).toBe(201)
+      const url = `/api/interviews/${result.body.id}`
+      const restored = (await call('GET', url)).body
+      expect(restored.interview).toMatchObject({ tenant: 'demo-shop', client: 'demo-orders', messages: [], questions: [], turn: 0 })
+      expect(restored.interview.spec).toEqual(original.spec)
+      expect(restored.interview.provider).toBeUndefined()
+      expect(restored.interview.session).toBeUndefined()
+      expect(restored.locked).toEqual(expect.arrayContaining(['kind', 'summary']))
+      expect(await git(copy, 'status', '--porcelain')).toBe('')
+      const yaml = join(dir, 'workflow.yaml')
+      const edited = readFileSync(yaml, 'utf8') + '\n# Changed on another branch\n'
+      writeFileSync(yaml, edited)
+      expect((await call('POST', url + '/generate')).status).toBe(409)
+      expect((await call('POST', path)).status).toBe(409)
+      expect(readFileSync(yaml, 'utf8')).toBe(edited)
+    } finally {
+      await call('POST', '/api/projects/open', { root: projectRoot })
+    }
+    expect((await call('GET', '/api/interviews')).body.map((s: any) => s.id)).toEqual([ivId])
   }, 120000)
 
   it('opens the selected project in Explorer, Claude Code and Codex, ignoring supplied paths', async () => {

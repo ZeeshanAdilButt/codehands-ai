@@ -77,6 +77,9 @@ export class ClaudeCliProvider implements AiProvider {
   label = 'Claude Code CLI'
   sessions = true
   keyState = new KeyState()
+  sessionModel() {
+    return this.o.model()?.trim() || undefined
+  }
   constructor(private o: CliOptions) {}
   private get command() {
     return this.o.command ?? 'claude'

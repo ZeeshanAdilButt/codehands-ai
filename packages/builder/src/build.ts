@@ -141,9 +141,10 @@ export const BUILD_SYSTEM = `You write component code for Code Hands AI, a platf
 - Do not install packages. Do not use the network. Do not write secrets. Write no em dashes.
 Finish with a short plain summary of what you wrote.`
 
-function taskText(client: string, boxes: { id: string; label: string; use: string; purpose?: string }[], nearest: Record<string, CatalogEntry[]>): string {
+function taskText(client: string, boxes: { id: string; label: string; use: string; purpose?: string }[], nearest: Record<string, CatalogEntry[]>, goal?: string): string {
   return [
     `# Build task for ${client}`,
+    ...(goal ? ['', 'Workflow goal from the saved plan (background only)', JSON.stringify(goal)] : []),
     '',
     'Build these components. Each has a folder under components/ with contract.ts, README.md and tests/cases.yaml already written. Add component.ts.',
     `A folder may also have ${RECORDED_CASES}: real inputs and outputs saved from runs. The code must give those same outputs. Do not change that file; a change to it is not accepted.`,
@@ -163,7 +164,7 @@ function taskText(client: string, boxes: { id: string; label: string; use: strin
 const KEEP_PATHS = { filter: () => true }
 
 /** Makes a working copy of the client folder, with the library examples and a tsconfig, and returns its path. */
-export function prepareSandbox(env: BuildEnv, client: string, id: string, boxes: { id: string; label: string; use: string; purpose?: string; kind: string }[]): string {
+export function prepareSandbox(env: BuildEnv, client: string, id: string, boxes: { id: string; label: string; use: string; purpose?: string; kind: string }[], goal?: string): string {
   const src = join(env.clientsDir, clientSlug(client))
   const dir = join(env.dataDir, 'sandboxes', `${clientSlug(client)}-${id}`)
   rmSync(dir, { recursive: true, force: true })
@@ -182,7 +183,7 @@ export function prepareSandbox(env: BuildEnv, client: string, id: string, boxes:
       cpSync(from, join(dir, 'reference', f), KEEP_PATHS)
     }
   }
-  writeFileSync(join(dir, 'BUILD_TASK.md'), taskText(client, boxes, nearest))
+  writeFileSync(join(dir, 'BUILD_TASK.md'), taskText(client, boxes, nearest, goal))
   // the working copy can be outside the repository, where zod and the types of Node are not found by looking upwards: say where they are
   const at = (...p: string[]) => [join(env.repoRoot, ...p).replace(/\\/g, '/')]
   const paths = env.tsconfigBase ? {} : { typeRoots: at('node_modules', '@types'), paths: { zod: at('node_modules', 'zod'), ...Object.fromEntries(['core', 'ports', 'components'].map((n) => [`@ap/${n}`, at('packages', n, 'src', 'index.ts')])) } }
@@ -549,15 +550,17 @@ export class BuildManager {
     const id = `b${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
     const kindOf = (use: string) => ({ triggers: 'trigger', agents: 'agent', routes: 'route', decisions: 'decision', code: 'code', reviews: 'review', actions: 'action', flow: 'for-each' } as Record<string, string>)[use.split('/')[0]] ?? 'code'
     const boxes = wanted.map((w) => ({ id: w.nodeId, label: w.label ?? w.nodeId, use: w.use, purpose: undefined as string | undefined, kind: kindOf(w.use) }))
+    let goal: string | undefined
     try {
       const spec = JSON.parse(readFileSync(join(this.env.clientsDir, clientSlug(client), 'spec.json'), 'utf8'))
+      if (typeof spec.summary === 'string') goal = spec.summary.trim().slice(0, 1200)
       for (const b of boxes) b.purpose = spec.steps?.find((s: any) => s.id === b.id)?.purpose ?? spec.trigger?.description
     } catch {
       /* the spec is optional here */
     }
     const rec: BuildRecord = { id, client: clientSlug(client), boxes: boxes.map((b) => b.id), provider: provider.id, status: 'running', startedAt: new Date().toISOString(), changes: [], checks: [], repairs, attempts: [] }
     this.save(rec)
-    const p = this.run(rec, boxes, provider).catch((e) => {
+    const p = this.run(rec, boxes, provider, goal).catch((e) => {
       rec.status = 'failed'
       rec.error = (e as Error).message
       rec.finishedAt = new Date().toISOString()
@@ -567,9 +570,9 @@ export class BuildManager {
     return rec
   }
 
-  private async run(rec: BuildRecord, boxes: { id: string; label: string; use: string; purpose?: string; kind: string }[], provider: AiProvider) {
+  private async run(rec: BuildRecord, boxes: { id: string; label: string; use: string; purpose?: string; kind: string }[], provider: AiProvider, goal?: string) {
     const clientDir = join(this.env.clientsDir, rec.client)
-    const sandbox = prepareSandbox(this.env, rec.client, rec.id, boxes)
+    const sandbox = prepareSandbox(this.env, rec.client, rec.id, boxes, goal)
     rec.sandbox = sandbox
     const allowed = boxes.map((b) => `components/${b.use}/`)
     // taken now, before anything is written in the working copy: it is still the client folder as it was

@@ -15,7 +15,7 @@ export interface ProjectsInfo {
 
 interface FileStatus { path: string; code: string; state: string }
 interface Status { isRepo: boolean; branch: string | null; hasCommits: boolean; clean: boolean; files: FileStatus[]; remote: string | null; ahead: number | null }
-interface Current {
+export interface Current {
   project: { name: string; root: string; key: string; blueprint: string | null }
   status: Status
   log: { sha: string; subject: string; author: string; date: string }[]

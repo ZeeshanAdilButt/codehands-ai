@@ -12,6 +12,7 @@ interface SpecChange { area: string; change: 'added' | 'removed' | 'changed'; id
 interface Message { id: string; role: 'owner' | 'builder' | 'system'; text: string; at: string; questionIds?: string[]; changes?: SpecChange[]; held?: string[] }
 interface Changes { generatedBefore: boolean; changes: SpecChange[]; files: { path: string; status: 'new' | 'changed' | 'kept' }[]; rebuild: { id: string; label: string; files: string[] }[]; stale?: string[] }
 interface Interview {
+  handoffRevision?: string
   id: string; client: string; title: string; phase: 'describe' | 'asking' | 'review' | 'generated'; messages: Message[]; questions: Question[]
   topics: Record<string, { status: string; note?: string }>; spec: any; turn: number; generatedAt?: string; provider?: string; blueprint?: { name: string; title: string }
   session?: { provider: string; id: string; turns: number }; lastTurn?: { provider: string; ms: number; mode: 'new session' | 'continued' | 'one-off'; promptChars: number }
@@ -266,6 +267,12 @@ export function AskInterview({ id }: { id: string }) {
       <div className="workbench">
         <section className="card wb-chat" aria-label="Conversation">
           <div className="msgs" ref={msgsRef} tabIndex={0} aria-live="polite" aria-label="Conversation so far">
+            {iv.handoffRevision && !iv.messages.length && <div className="turn builder">
+              <b>Continuing from the saved workflow</b>
+              <p>{iv.spec.summary || iv.title}</p>
+              <p>{iv.spec.steps.length} steps · {iv.spec.tests.length} planned tests · {view.locked?.length ?? 0} locked steps</p>
+              <p>Review the plan and describe the next change. Your selected model receives the specification and checklist when you send your message.</p>
+            </div>}
             {iv.messages.map((m) => (
               <div key={m.id} className={`turn ${m.role}`}>
                 <span className="turn-who">{m.role === 'owner' ? 'You' : 'Code Hands AI'}</span>
@@ -316,6 +323,7 @@ export function AskInterview({ id }: { id: string }) {
               <Textarea rows={2} value={text} onChange={(e) => setDraft({ ...draft, text: e.target.value })} placeholder="Write here" onKeyDown={(e) => e.key === 'Enter' && (e.ctrlKey || e.metaKey) && hasInput && !busy && provider && send()} />
             </Field>
             <AskWith value={provider} onChange={setProvider} compact />
+            {provider && iv.provider && provider !== iv.provider && <span className="small muted">The new provider receives the plan, checklist, question history and recent messages. The previous provider’s session stays separate.</span>}
             {iv.lastTurn && !busy && <span className="small muted" data-testid="last-turn" title={iv.lastTurn.mode === 'continued' ? 'It continued the conversation and sent only what changed.' : iv.lastTurn.mode === 'new session' ? 'It started a conversation, so later turns send only what changed.' : 'This provider gets the whole context every turn.'}>Last answer took {clock(iv.lastTurn.ms)} with {providerName(iv.lastTurn.provider)}.</span>}
             <div className="composer-row">
               <span className="saved-note">{hasDraft ? <><Icon name="check" size={12} />Draft saved on this computer</> : !provider ? 'Pick an option under Ask with that is ready.' : !hasInput ? 'Answer a question or write something to send it.' : 'Ctrl+Enter sends.'}</span>

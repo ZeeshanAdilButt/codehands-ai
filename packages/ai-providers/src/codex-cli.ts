@@ -92,6 +92,9 @@ export class CodexCliProvider implements AiProvider {
   label = 'Codex CLI'
   sessions = true
   keyState = new KeyState()
+  sessionModel() {
+    return this.model() || undefined
+  }
   constructor(private o: CliOptions) {}
   private mark() {
     const env = envOf(this.o.env)
