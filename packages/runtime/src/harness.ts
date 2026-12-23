@@ -40,6 +40,8 @@ export interface RunEnv {
   replay?: ReplayPlan
   /** Aborted when this pass no longer holds the run: stop, and record nothing more. */
   signal?: AbortSignal
+  /** Set inside a for-each that runs items at once: nothing there can pause the run. */
+  noPause?: boolean
   /** Ids of review boxes, to tell whether a person looked at this run. */
   reviewIds: string[]
 }
@@ -448,6 +450,7 @@ export class Harness {
       await this.deps.sink.write({ ...ids, type: 'review.answered', nodeId, key: `review:${nodeId}:${visit}:answered`, data: { visit, answer: rec, replayed: true } })
       return rec
     }
+    if (env.noPause) throw new FatalError(`box "${nodeId}" asks a person, which a for-each that runs items at once cannot wait for; take out "parallel"`, 'no_pause')
     const reviewId = `rev_${env.runId}_${nodeId}_${visit}`
     const exists = await env.db.query('select status from reviews where id = $1', [reviewId])
     if (!exists.length) {

@@ -1,5 +1,5 @@
 import { Annotation, END, START, StateGraph } from '@langchain/langgraph'
-import { getPath, type ComponentRegistry } from '@ap/core'
+import { getPath, type ComponentRegistry, type NodeIR } from '@ap/core'
 import type { CompiledWorkflow } from './compile.ts'
 import { FatalError } from './errors.ts'
 import type { Harness, RunEnv } from './harness.ts'
@@ -39,9 +39,67 @@ export function buildGraph(compiled: CompiledWorkflow, registry: ComponentRegist
   const g: any = new StateGraph(RunState)
   const rootOf = (s: any) => ({ request: s.request, trigger: s.trigger, nodes: s.nodes, item: s.item, index: s.index, run: s.run })
 
+  /**
+   * A for-each with `parallel`: one graph step that takes every item through the body itself, at most `width` at a time.
+   * A box already finished for an item (an earlier pass got that far) is not run again. Its visit number is the item's
+   * place in the list, so it is the same on every pass.
+   */
+  const inParallel = (id: string, node: NodeIR, width: number) => async (s: any) => {
+    const visit = (s.visits?.[id] ?? 0) + 1
+    const ids = { tenantId: env.tenantId, runId: env.runId }
+    const body = [...(compiled.loops.get(id) ?? [])]
+    const items = getPath(rootOf(s), node.over!)
+    if (!Array.isArray(items)) throw new FatalError(`box "${id}": "${node.over}" is not a list`, 'not_a_list')
+    await harness.sink.write({ ...ids, type: 'node.started', nodeId: id, key: `${id}:${s.visits?.[id] ?? 0}:started`, data: { use: node.use, count: items.length, parallel: width } })
+    const clear = Object.fromEntries(body.map((b) => [b, undefined]))
+    const base = Object.fromEntries(body.map((b) => [b, (s.visits?.[b] ?? 0) as number]))
+    const itemEnv: RunEnv = { ...env, noPause: true }
+    const results: unknown[] = new Array(items.length)
+    let next = 0
+    let failed: { error: unknown } | undefined
+
+    const one = async (index: number) => {
+      const nodes: Record<string, unknown> = {}
+      const ports: Record<string, string> = {}
+      let at = compiled.out.get(id)?.get('default')
+      // once an item has failed the run is lost: start no more boxes
+      while (at && at !== id && !failed) {
+        const box = ir.nodes[at]
+        const n = base[at] + index + 1
+        if (box.max_visits) harness.checkVisits(at, box, n)
+        const [done] = await env.db.query(`select output, port from node_runs where run_id = $1 and node_id = $2 and visit = $3 and status = 'ok'`, [env.runId, at, n])
+        const res = done
+          ? { output: done.output, port: done.port as string }
+          : await harness.runBox(itemEnv, at, box, n, rootOf({ ...s, nodes: { ...s.nodes, ...clear, ...nodes }, item: items[index], index }), compiled.configs[at])
+        nodes[at] = res.output
+        ports[at] = res.port
+        at = compiled.out.get(at)?.get(res.port)
+      }
+      results[index] = { index, nodes: Object.fromEntries(body.map((b) => [b, nodes[b] ?? null])), ports: Object.fromEntries(body.map((b) => [b, ports[b] ?? null])) }
+    }
+    const lane = async () => {
+      while (next < items.length && !failed) {
+        await one(next++).catch((error) => (failed ??= { error }))
+      }
+    }
+    // every lane is waited for, so nothing is still running when the step ends
+    await Promise.all(Array.from({ length: Math.min(width, items.length) }, lane))
+    if (failed) throw failed.error
+
+    await harness.sink.write({ ...ids, type: 'node.finished', nodeId: id, key: `${id}:${visit}:finished`, data: { visit, count: items.length, port: 'done' } })
+    return {
+      visits: { [id]: visit, ...Object.fromEntries(body.map((b) => [b, base[b] + items.length])) },
+      nodes: { ...clear, [id]: { items: results, count: items.length } },
+      ports: { ...clear, [id]: 'done' },
+    }
+  }
+
   for (const [id, node] of Object.entries(ir.nodes)) {
     const comp = registry.get(node.use)!
-    if (comp.kind === 'for-each') {
+    // a replay answers from the record, so it takes the items one after another
+    const width = comp.kind === 'for-each' && !env.replay ? (compiled.configs[id]?.parallel ?? 1) : 1
+    if (width > 1) g.addNode(id, inParallel(id, node, width))
+    else if (comp.kind === 'for-each') {
       g.addNode(id, async (s: any) => {
         const visit = (s.visits?.[id] ?? 0) + 1
         const ids = { tenantId: env.tenantId, runId: env.runId }
