@@ -126,7 +126,7 @@ export function registerAccountRoutes(app: Hono<Env>, o: AccountRouteOptions) {
   app.post('/v1/auth/password-reset/request', async (c) => {
     const b = await body(c, z.object({ email: Email }))
     await a.requestReset(b.email, ctxOf(c))
-    return c.json({ ok: true, message: 'If this email has an account, a reset link was sent. Without a mail server, ask the agency owner for it.' }, 202)
+    return c.json({ ok: true, message: 'If this email has an account, a reset link was sent. Without a mail server nothing is emailed: ask the agency owner for the link. If you are the owner, run `pnpm ops reset-link --email you@example.com` on the server. A password nobody has changed since the first start from source is in first-login.txt in the data folder.' }, 202)
   })
   app.post('/v1/auth/password-reset/confirm', async (c) => {
     const b = await body(c, z.object({ token: z.string(), password: z.string() }))
