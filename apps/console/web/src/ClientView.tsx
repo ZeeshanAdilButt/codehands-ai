@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { POST, go, useGet, when } from './api'
 import { Button, Card, Chip, DataTable, Empty, EmptyState, ErrorBox, Field, Input, Loading, Notice, PageHeader, toast, type Column } from './ui'
 import { People } from './People'
+import { LoadMore, usePaged } from './paged'
 
 const STATE: Record<string, { label: string; tone?: 'a' | 'g' | 'w' | 'b' }> = {
   working: { label: 'Working', tone: 'a' },
@@ -54,7 +55,7 @@ function Overview() {
 }
 
 function ClientRuns() {
-  const r = useGet<any[]>('/v1/client/runs?limit=100', { every: 5000 })
+  const r = usePaged<any>('/v1/client/runs', (x) => x.startedAt, { every: 5000 })
   const runCols: Column<any>[] = [
     { key: 'state', header: 'State', sort: (x) => x.state, cell: (x) => <Chip tone={STATE[x.state]?.tone}>{STATE[x.state]?.label ?? x.state}</Chip> },
     { key: 'wf', header: 'Automation', primary: true, sort: (x) => x.workflow, cell: (x) => x.workflow },
@@ -66,10 +67,11 @@ function ClientRuns() {
     <>
       <PageHeader title="Runs" description="Everything that ran for you, newest first." />
       <Card flush>
-        {!r.data ? <Loading what="your runs" /> : (
-          <DataTable caption="Your runs" columns={runCols} rows={r.data} rowKey={(x) => x.id} rowHref={(x) => `#/runs/${x.id}`}
+        {!r.rows ? r.error ? <ErrorBox error={r.error} onRetry={r.reload} /> : <Loading what="your runs" /> : (
+          <DataTable caption="Your runs" columns={runCols} rows={r.rows} rowKey={(x) => x.id} rowHref={(x) => `#/runs/${x.id}`}
             empty={<EmptyState icon="play" title="No runs yet">When one of your automations runs, it shows up here with its result and what it cost.</EmptyState>} />
         )}
+        <LoadMore list={r} />
       </Card>
     </>
   )

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { POST, useGet } from '../api'
+import { LoadMore, usePaged } from '../paged'
 import { PageHead, Spinner, Tabs, toast } from '../ui'
 import { Async, Code, EmptyState, ErrorState, Meter, Section, Segmented, Skeleton, StatusPill, Tag, ago, dur, exact, plural, short, useNarrow, useShortcuts } from '../operate-ui'
 
@@ -290,14 +291,18 @@ function Source({ value }: { value: any }) {
 // ---- answered --------------------------------------------------------------------------------------------------
 
 function History() {
-  const h = useGet<Past[]>('/v1/reviews/history?limit=100')
   const [only, setOnly] = useState<'all' | 'corrected' | 'rejected'>('all')
+  return <Answered key={only} only={only} setOnly={setOnly} />
+}
+
+function Answered({ only, setOnly }: { only: 'all' | 'corrected' | 'rejected'; setOnly: (v: 'all' | 'corrected' | 'rejected') => void }) {
+  const h = usePaged<Past>(`/v1/reviews/history${only === 'all' ? '' : `?show=${only}`}`, (x) => x.answeredAt ?? '')
   const [open, setOpen] = useState<string>()
-  const rows = (h.data ?? []).filter((x) => only === 'all' || (only === 'corrected' ? x.corrected : /reject/i.test(x.decision ?? '')))
+  const rows = h.rows ?? []
   return (
     <Section flush title="Answered" hint="What people decided, what they changed, and whether a correction came back into use. A correction helps later runs once it becomes an approved memory.">
       <div style={{ padding: '0 var(--s4)' }}><Segmented label="Show" value={only} onChange={setOnly} options={[{ value: 'all', label: 'All' }, { value: 'corrected', label: 'Corrected' }, { value: 'rejected', label: 'Rejected' }]} /></div>
-      <Async state={h} what="answered reviews" rows={6}>{() => rows.length === 0 ? <EmptyState title="Nothing here yet">Answered reviews appear here with who decided, how long it waited and what they changed.</EmptyState> : (
+      <Async state={{ data: h.rows, error: h.error, reload: h.reload }} what="answered reviews" rows={6}>{() => rows.length === 0 ? <EmptyState title="Nothing here yet">Answered reviews appear here with who decided, how long it waited and what they changed.</EmptyState> : (
         <ul className="op-cards" style={{ margin: 0, padding: 0, listStyle: 'none' }}>
           {rows.map((x) => (
             <li key={x.id}>
@@ -312,6 +317,7 @@ function History() {
           ))}
         </ul>
       )}</Async>
+      <LoadMore list={h} />
     </Section>
   )
 }

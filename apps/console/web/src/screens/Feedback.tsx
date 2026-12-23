@@ -1,4 +1,4 @@
-import { useGet } from '../api'
+import { LoadMore, usePaged } from '../paged'
 import { DataTable, PageHead, type Column } from '../ui'
 import { Async, EmptyState, Section, Tag, ago, exact } from '../operate-ui'
 import { LearnFromCorrections } from './LearnFromCorrections'
@@ -33,8 +33,8 @@ const show = (v: unknown) => {
 }
 
 export function Feedback() {
-  const feedback = useGet<Raw[]>('/v1/feedback?limit=100', { every: 15000 })
-  const rows = (feedback.data ?? []).map(norm)
+  const feedback = usePaged<Raw>('/v1/feedback', (r) => r.createdAt ?? r.created_at ?? '', { every: 15000 })
+  const rows = (feedback.rows ?? []).map(norm)
   const used = rows.filter((r) => r.usedLater).length
 
   const cols: Column<Row>[] = [
@@ -50,12 +50,13 @@ export function Feedback() {
     <>
       <PageHead title="Feedback" sub="What people corrected in reviews and marked wrong, and what the system can learn from it." />
       <LearnFromCorrections />
-      <Section flush id="feedback" title={`Corrections (${rows.length})`} hint={rows.length ? `${used} of ${rows.length} already used later.` : undefined}>
-        <Async state={feedback} what="feedback" rows={4}>{() => rows.length === 0 ? (
+      <Section flush id="feedback" title={`Corrections (${rows.length}${feedback.more ? '+' : ''})`} hint={rows.length ? `${used} of ${rows.length} already used later.` : undefined}>
+        <Async state={{ data: feedback.rows, error: feedback.error, reload: feedback.reload }} what="feedback" rows={4}>{() => rows.length === 0 ? (
           <EmptyState title="No feedback yet">When a person changes data in the Review queue, the correction shows here.</EmptyState>
         ) : (
           <DataTable<Row> caption="Review feedback" rows={rows} rowKey={(r) => r.id} columns={cols} />
         )}</Async>
+        <LoadMore list={feedback} />
       </Section>
     </>
   )
