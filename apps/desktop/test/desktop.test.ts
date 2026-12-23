@@ -192,6 +192,10 @@ describe('the console server as the desktop app runs it', () => {
     const s = server()
     await s.start()
     const t = (await mintSession(port, secret)).token
+    // the server answers the question the quit warning asks (no answer would take the whole wait)
+    const asked = Date.now()
+    expect(await s.busy(60_000)).toBe(0)
+    expect(Date.now() - asked).toBeLessThan(50_000)
     const call = async (path: string) => (await fetch(`http://127.0.0.1:${port}${path}`, { headers: { authorization: `Bearer ${t}`, 'x-tenant-id': 'demo-shop' } })).json() as Promise<any>
     const projects = await call('/api/projects')
     expect(projects.current.name).toBe('Acme Orders') // the last open project comes back

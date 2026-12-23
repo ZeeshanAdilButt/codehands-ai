@@ -33,6 +33,8 @@ beforeAll(async () => {
     claude: { command: process.execPath, prefixArgs: [fakeCli] },
     codex: { command: 'definitely-not-installed-xyz' },
   })
+  // the stand-in signs in with an API key, which is only used when the owner said so
+  c.settings.update({ claudeUseEnvKey: true })
   app = createConsoleApp(c)
   await ensureFirstOwner(c, { email: 'owner@test.local', password: PASS })
   const acc = c.p.accounts

@@ -22,6 +22,12 @@ export const DEMO_TENANT = 'demo-shop'
 /** Where blueprint stand-in systems (fake ERPs) keep their data, beside the platform database. */
 export const standInsDir = (dataDir: string) => join(dataDir, 'platform', 'stand-ins')
 
+/** The Anthropic key the owner saved in AI settings, out of the encrypted vault. */
+export async function savedAnthropicKey(vault: FileVault): Promise<string | undefined> {
+  const saved = await vault.get('anthropic')
+  return saved ? (JSON.parse(saved) as { apiKey?: string }).apiKey : undefined
+}
+
 export interface ConsoleContext {
   p: Platform
   tenant: string
@@ -73,6 +79,10 @@ export interface ConsoleOptions {
   /** How a Postgres from DATABASE_URL or the Database screen is reached and opened (tests pass stand-ins). */
   postgres?: PostgresAccess
   env?: NodeJS.ProcessEnv
+  /** Told which step of the start is under way, so a slow first start can be waited for and shown. */
+  onProgress?: (step: string) => void
+  /** Copy the built-in database aside before this version upgrades it (the desktop app). */
+  keepCopyBeforeUpgrade?: boolean
   /** A script of model replies. Adds a "Scripted replies (testing only)" choice. */
   scriptFile?: string
   /** Replaces the network for connections (tests answer from a stand-in). */
@@ -104,8 +114,9 @@ export async function createConsoleContext(o: ConsoleOptions = {}): Promise<Cons
   const here = env.AP_CONSOLE_URL || `http://127.0.0.1:${o.port ?? env.PORT ?? 8788}`
   const vault = new FileVault({ file: join(dataDir, 'vault.enc.json'), keyFile: join(dataDir, 'vault.key'), passphrase: env.JIFFY_VAULT_KEY })
   const aiVault = new FileVault({ file: join(dataDir, 'ai-keys.enc.json'), keyFile: join(dataDir, 'ai-keys.key'), passphrase: env.JIFFY_VAULT_KEY })
+  o.onProgress?.('Setting up the database')
   // DATABASE_URL, else the database saved on the Database screen, else the built-in one
-  const chosen = await openOnChosenDatabase({ dataDir, env, postgres: o.postgres }, (database) => createPlatform({
+  const chosen = await openOnChosenDatabase({ dataDir, env, postgres: o.postgres, keepCopy: o.keepCopyBeforeUpgrade }, (database) => createPlatform({
     ...database,
     modelFetch: o.modelFetch,
     savedChatKey: async (id) => {
@@ -126,6 +137,7 @@ export async function createConsoleContext(o: ConsoleOptions = {}): Promise<Cons
     env,
   }))
   const p = chosen.platform
+  o.onProgress?.('Loading the sample workspace')
   const seeded = (await p.services.admin.tenants()).some((t: any) => t.id === DEMO_TENANT)
   if (!seeded) await seedOrderIntake(p, DEMO_TENANT)
   else await registerDemoSystems(p) // the stand-in ERP lives in this process, so a restart registers it again
@@ -134,12 +146,22 @@ export async function createConsoleContext(o: ConsoleOptions = {}): Promise<Cons
   for (const t of await p.services.admin.tenants()) for (const b of allBlueprints) if (b.restore) await b.restore(p, t.id, { dataDir: standIns })
 
   const settings = new SettingsStore(join(dataDir, 'settings.json'))
+  // older versions kept the Anthropic key in settings.json in plain text: move it to the vault, and only then remove it
+  const plain = settings.read().anthropicApiKey
+  if (plain) {
+    try {
+      await aiVault.set('anthropic', JSON.stringify({ apiKey: plain }))
+      settings.update({ anthropicApiKey: undefined })
+    } catch (e) {
+      p.log.warn('the saved Anthropic key could not be moved to the encrypted vault, so it is still in settings.json', { error: e })
+    }
+  }
   const extra: AiProvider[] = [
-    ...p.chatProviders.map((api) => new ChatApiProvider(api, () => settings.read()[`${api.id}Model`])),
+    ...p.chatProviders.map((api) => new ChatApiProvider(api, () => settings.read()[`${api.id}Model`], o.modelFetch)),
     ...(o.extraProviders ?? []),
   ]
   if (o.scriptFile && existsSync(o.scriptFile)) extra.push(new ScriptedProvider(JSON.parse(readFileSync(o.scriptFile, 'utf8'))))
-  const providers = new ProviderRegistry({ settings, env, extra, overrides: o.providerOverrides, anthropicBaseUrl: o.anthropicBaseUrl, claude: o.claude, codex: o.codex })
+  const providers = new ProviderRegistry({ settings, env, extra, overrides: o.providerOverrides, anthropicBaseUrl: o.anthropicBaseUrl, anthropicFetch: o.modelFetch, savedAnthropicKey: () => savedAnthropicKey(aiVault), claude: o.claude, codex: o.codex })
 
   const catalog = () => catalogOf(p.registry)
   const baseNames = new Set(p.registry.list().map((d) => d.name))
@@ -189,6 +211,7 @@ export async function createConsoleContext(o: ConsoleOptions = {}): Promise<Cons
     if (!i) interviewStores.set(d, (i = new InterviewStore(d)))
     return i
   }
+  o.onProgress?.('Loading your projects')
   if (o.projects) {
     // the project that was open last time (or the one asked for) is opened again; its components load with it
     await projects.restore()

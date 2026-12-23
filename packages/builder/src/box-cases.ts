@@ -96,6 +96,8 @@ export function caseContext(c: { calls?: RecordedCall[] } = {}) {
   }
   const plain: Record<string, unknown> = {
     runId: 'case', tenantId: 'case', nodeId: 'case', attempt: 1, feedback: [], idempotencyKey: 'case', dryRun: true,
+    // never fires: a case has no time limit of its own
+    signal: new AbortController().signal,
     model: { generate: async () => next('model') },
     tools: { call: async (name: string) => next('tool', name) },
     // the model answers from the record, so the prompt text does not matter here

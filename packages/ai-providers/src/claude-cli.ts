@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { KEY_REFUSED, KeyState } from './key-state.ts'
 import { findExecutable, runProcess } from './process.ts'
 import { anthropicUsage } from './usage.ts'
 import { ProviderError, SessionLostError, type AiProvider, type BuildRequest, type BuildResult, type ChatRequest, type ChatResult, type LoginInfo, type Readiness } from './types.ts'
@@ -14,6 +15,8 @@ export interface CliOptions {
   model: () => string | undefined
   /** The environment for the child program. A function, so settings changes apply at once. */
   env?: NodeJS.ProcessEnv | (() => NodeJS.ProcessEnv)
+  /** Claude Code only: the owner said it may be billed to an API key. */
+  allowKey?: () => boolean
 }
 
 export const envOf = (e: CliOptions['env']): NodeJS.ProcessEnv | undefined => (typeof e === 'function' ? e() : e)
@@ -35,7 +38,9 @@ export function claudeLogin(j: { authMethod?: string; apiKeySource?: string; sub
   const howToSwitch =
     source === 'ANTHROPIC_API_KEY' && !keyInEnv
       ? `Code Hands AI already hides ANTHROPIC_API_KEY from this program, yet Claude Code still reports it, so the key is set in Claude's own settings (the "env" block of ${file}) or in a shell profile that Claude reads. Remove it there, run "claude auth login" and choose your Claude account.`
-      : source === 'ANTHROPIC_API_KEY'
+      : source === 'apiKeyHelper'
+        ? `Claude's own settings have an "apiKeyHelper". Remove it from ${file}, run "claude auth login" and choose your Claude account.`
+        : source === 'ANTHROPIC_API_KEY'
         ? 'Untick "Let Claude Code use ANTHROPIC_API_KEY" in AI settings. If it still says API key, run "claude auth login" and choose your Claude account.'
         : 'Run "claude auth logout", then "claude auth login" and choose your Claude account.'
   return { billing: 'api-key', source, summary: 'Billed to your API key, not your subscription.', howToSwitch }
@@ -69,6 +74,7 @@ export class ClaudeCliProvider implements AiProvider {
   id = 'claude-cli' as const
   label = 'Claude Code CLI'
   sessions = true
+  keyState = new KeyState()
   constructor(private o: CliOptions) {}
   private get command() {
     return this.o.command ?? 'claude'
@@ -80,31 +86,55 @@ export class ClaudeCliProvider implements AiProvider {
     return this.o.prefixArgs ?? []
   }
 
+  /** What `claude auth status` says now: whether someone is signed in, and who pays. */
+  private async auth(exe: string) {
+    const a = await runProcess(exe, [...this.args(), 'auth', 'status'], { timeoutMs: 20_000, env: envOf(this.o.env) })
+    const env = envOf(this.o.env)
+    const mark = KeyState.mark(a.stdout, env?.ANTHROPIC_API_KEY, env?.ANTHROPIC_AUTH_TOKEN, this.o.model())
+    try {
+      const j = JSON.parse(a.stdout)
+      const login = j.loggedIn ? claudeLogin(j, !!env?.ANTHROPIC_API_KEY) : undefined
+      return { signed: !!j.loggedIn, how: j.apiKeySource ? `uses ${j.apiKeySource}` : j.authMethod ? `signed in with ${j.authMethod}` : '', login, mark }
+    } catch {
+      return { signed: a.code === 0, how: '', login: undefined, mark }
+    }
+  }
+
+  /** Why this login must not be used: unless the owner said a key may be billed, only a login known to be a subscription is. */
+  private keyBlocked(login: LoginInfo | undefined): string | undefined {
+    if (this.o.allowKey?.() || login?.billing === 'subscription') return
+    if (!login) return 'Claude Code did not say which account pays, so it is not used. Try again, or run "claude auth login" and choose your Claude account.'
+    return `Claude Code would be billed to an API key (${login.source}), so it is not used. ${login.howToSwitch} To pay with that key on purpose, tick "Let Claude Code use ANTHROPIC_API_KEY" in AI settings.`
+  }
+
+  /** Every call asks first, so a key added since the last check is never billed without the owner knowing. */
+  private async beforeCall(exe: string): Promise<string> {
+    const a = await this.auth(exe)
+    const blocked = this.keyBlocked(a.login)
+    if (blocked) throw new ProviderError(this.id, blocked)
+    return a.mark
+  }
+
   async check(): Promise<Readiness> {
     const exe = this.exe()
     const base = { id: this.id, label: this.label, buildMode: 'edits files' as const }
     if (!exe) return { ...base, ready: false, detail: 'The claude program was not found on this machine. Install Claude Code and sign in.' }
     const v = await runProcess(exe, [...this.args(), '--version'], { timeoutMs: 20_000, env: envOf(this.o.env) })
     if (v.code !== 0) return { ...base, ready: false, detail: `claude did not start: ${first(v.stderr || v.stdout)}` }
-    const a = await runProcess(exe, [...this.args(), 'auth', 'status'], { timeoutMs: 20_000, env: envOf(this.o.env) })
-    let signed = false
-    let how = ''
-    let login: LoginInfo | undefined
-    try {
-      const j = JSON.parse(a.stdout)
-      signed = !!j.loggedIn
-      how = j.apiKeySource ? `uses ${j.apiKeySource}` : j.authMethod ? `signed in with ${j.authMethod}` : ''
-      if (signed) login = claudeLogin(j, !!envOf(this.o.env)?.ANTHROPIC_API_KEY)
-    } catch {
-      signed = a.code === 0
-    }
+    const { signed, how, login, mark } = await this.auth(exe)
     if (!signed) return { ...base, ready: false, detail: `${first(v.stdout)} is installed but not signed in. Run claude and sign in.` }
-    return { ...base, ready: true, detail: `${first(v.stdout)}, signed in${how ? ' (' + how + ')' : ''}. Press Test to make one small call.`, ...(login ? { login } : {}) }
+    const blocked = this.keyBlocked(login)
+    if (blocked) return { ...base, ready: false, detail: blocked, login }
+    const byKey = login?.billing === 'api-key'
+    if (byKey && this.keyState.isRefused(mark)) return { ...base, ready: false, refused: true, detail: 'The API key was refused. Replace it where it is set (or run "claude auth login"), then press Test.', login }
+    const next = byKey && !this.keyState.isAccepted(mark) ? 'Key not verified: press Test to make one small call.' : 'Press Test to make one small call.'
+    return { ...base, ready: true, detail: `${first(v.stdout)}, signed in${how ? ' (' + how + ')' : ''}. ${next}`, ...(login ? { login } : {}) }
   }
 
   private async run(args: string[], prompt: string, cwd: string, timeoutMs: number, signal?: AbortSignal) {
     const exe = this.exe()
     if (!exe) throw new ProviderError(this.id, 'The claude program was not found. Install Claude Code and sign in.')
+    const mark = await this.beforeCall(exe)
     const model = this.o.model()
     const started = Date.now()
     const r = await runProcess(exe, [...this.args(), '-p', '--output-format', 'json', '--no-session-persistence', ...(model ? ['--model', model] : []), ...args], { cwd, stdin: prompt, timeoutMs, env: envOf(this.o.env), signal })
@@ -120,7 +150,12 @@ export class ClaudeCliProvider implements AiProvider {
     } catch {
       text = r.stdout
     }
-    if (isError) throw new ProviderError(this.id, `Claude Code failed: ${first(text || r.stderr || r.stdout) || 'no message'}`, usage)
+    if (isError) {
+      const why = first(text || r.stderr || r.stdout) || 'no message'
+      if (KEY_REFUSED.test(why)) this.keyState.refuse(mark)
+      throw new ProviderError(this.id, `Claude Code failed: ${why}`, usage)
+    }
+    this.keyState.accept(mark)
     return { text, ms: Date.now() - started, ...(usage ? { usage } : {}) }
   }
 
@@ -132,6 +167,7 @@ export class ClaudeCliProvider implements AiProvider {
     const exe = this.exe()
     if (!exe) throw new ProviderError(this.id, 'The claude program was not found. Install Claude Code and sign in.')
     const s = req.session!
+    const mark = await this.beforeCall(exe)
     mkdirSync(s.dir, { recursive: true })
     const id = s.id ?? randomUUID()
     const model = this.o.model()
@@ -174,8 +210,10 @@ export class ClaudeCliProvider implements AiProvider {
     if (!done || done.isError || r.code !== 0) {
       const why = first(done?.text || r.stderr || r.stdout) || 'no message'
       if (s.id && /no conversation|session/i.test(why)) throw new SessionLostError(this.id, `The Claude Code conversation could not be continued: ${why}`)
+      if (KEY_REFUSED.test(why)) this.keyState.refuse(mark)
       throw new ProviderError(this.id, `Claude Code failed: ${why}`)
     }
+    this.keyState.accept(mark)
     req.onProgress?.('Claude Code finished')
     return { text: done.text, provider: this.id, ms: Date.now() - started, sessionId: done.sessionId ?? id, resumed: !!s.id }
   }

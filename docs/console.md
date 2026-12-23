@@ -41,7 +41,8 @@ Sign-in, accept-invitation (`/accept-invite?token=`) and reset-password (`/reset
 | Database (embedded Postgres) and stored files | `.data/console/platform/` | no |
 | A Postgres saved on the Database screen (encrypted) | `.data/console/database.enc.json` and `database.key` | no |
 | Interviews, build records, sandboxes | `.data/console/interviews/`, `.data/console/tenants/WORKSPACE/` | no |
-| Settings and a saved API key | `.data/console/settings.json` | no |
+| Settings | `.data/console/settings.json` | no |
+| A saved AI API key, encrypted | `.data/console/ai-keys.enc.json` (key in `ai-keys.key`) | no |
 
 ## Screens
 
@@ -61,7 +62,7 @@ Sign-in, accept-invitation (`/accept-invite?token=`) and reset-password (`/reset
 | Prompt proposals | Compare, approve (saved under the label `proposed`) or reject | `/v1/prompt-proposals` |
 | Models, Memory | As before | `/v1/models`, `/v1/memories` |
 | Data retention | How long this workspace keeps run data, turned on by the owner, and what has been removed | `/v1/retention` |
-| AI settings | Provider readiness, connection tests, API keys and model names (owner) | `/api/ai/*` |
+| AI settings | Provider readiness, connection tests, API keys and model names (owner). A refused key shows as not ready. Claude Code signed in with an API key is used only when the owner ticks that it may be | `/api/ai/*` |
 | Database | Which database is in use, test a Postgres and save it for the next start (owner). See [Choosing the database](#choosing-the-database) | `/api/database` |
 
 Built since: the Ask AI session per interview with live progress and the login that is billed; People (invitations with a role, pending list, copy link, revoke); Password and the first-password bar; Code tab editing for a client component (library code stays read only); canvas editing (palette, drag or form arrows, delete a box) on the client folder page; Rerun from this box on a run; Connectors with secrets in an encrypted local vault (`vault.enc.json` and `vault.key` in the data folder, or `JIFFY_VAULT_KEY`). Never committed or pushed by any of it. Still not built: editing the canvas from the Ask AI interview picture, editing library code, SSO.

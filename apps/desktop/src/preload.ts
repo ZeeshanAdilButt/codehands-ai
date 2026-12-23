@@ -5,4 +5,5 @@ contextBridge.exposeInMainWorld('jiffyDesktop', {
   pickFolder: (o: { title?: string; defaultPath?: string }) => ipcRenderer.invoke('jiffy:pick-folder', o) as Promise<string | null>,
   signIn: () => ipcRenderer.invoke('jiffy:sign-in') as Promise<boolean>,
   start: () => ipcRenderer.invoke('jiffy:start') as Promise<boolean>,
+  useBuiltInDatabase: () => ipcRenderer.invoke('jiffy:use-built-in') as Promise<boolean>,
 })

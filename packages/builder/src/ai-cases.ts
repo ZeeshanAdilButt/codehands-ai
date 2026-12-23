@@ -60,7 +60,7 @@ type Contract = { config?: unknown; input?: Schema; output?: Schema }
 export async function contractOf(sandbox: string, use: string): Promise<Contract | undefined> {
   const copy = `${sandbox}-contract`
   try {
-    cpSync(sandbox, copy, { recursive: true })
+    cpSync(sandbox, copy, { recursive: true, filter: () => true })
     return (await importComponent(join(copy, 'components', use, 'contract.ts'))) as Contract
   } catch {
     return undefined

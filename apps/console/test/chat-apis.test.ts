@@ -18,6 +18,8 @@ beforeAll(async () => {
   c = await createConsoleContext({
     memory: true, dataDir: dir, clientsDir: join(dir, 'clients'), env,
     modelFetch: async (url, init) => {
+      // the free models list that says whether a key is taken
+      if (init?.method !== 'POST') return Response.json({ data: [] })
       requests.push({ url: String(url), auth: new Headers(init?.headers).get('authorization'), body: JSON.parse(String(init?.body)) })
       return Response.json({ choices: [{ message: { content: response } }], usage: { prompt_tokens: 15, completion_tokens: 8 } }, { status })
     },
@@ -42,7 +44,7 @@ async function call(path: string, body?: object, method = 'POST') {
 const save = (chatApi: object) => call('/api/ai/settings', { chatApi }, 'PUT')
 
 describe('Chat Completions keys shared by the builder and the model gateway', () => {
-  it('saves a DeepSeek key in the vault, checks locally, runs an interview, builds files and removes access', async () => {
+  it('saves a DeepSeek key in the vault, checks it without a call, runs an interview, builds files and removes access', async () => {
     const key = 'example-deepseek-secret'
     const saved = await save({ id: 'deepseek', apiKey: ' ' + key + ' ' })
     expect(saved.status).toBe(200)

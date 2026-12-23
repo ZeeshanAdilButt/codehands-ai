@@ -12,7 +12,8 @@ Run `Code Hands AI.exe` from the app folder (on this machine: `C:\CodeHandsAI\Co
 | Start, Stop | Starts or stops the server (the database is closed cleanly on Stop) |
 | Start with Windows | Off by default. Asks first and says what changes (see below) |
 | Open data folder | Opens `%APPDATA%\Code Hands AI` |
-| Quit | Stops the server and exits |
+| Back up data | Stops the server, copies the data folder to a folder you choose, starts again (see below) |
+| Quit | Stops the server and exits. Asks first when a run is working |
 
 `"Code Hands AI.exe" --quit` asks the running app to stop everything and exit. A second launch only brings the window forward (one instance).
 
@@ -27,11 +28,17 @@ Run `Code Hands AI.exe` from the app folder (on this machine: `C:\CodeHandsAI\Co
 
 Nothing from a project ever lands in the app folder, and nothing from the app's data lands in a project folder.
 
-**Your own Postgres.** Setup, Database tests one and saves it for the next start (see [console.md](console.md#choosing-the-database)). Switch with Stop then Start in the tray; closing the window only hides it. `DATABASE_URL` in your Windows environment wins over the saved choice. If the saved database cannot be reached the app does not start and says why; delete `database.enc.json` in the data folder to go back to the built-in one. On a database that already has people but no `owner@jiffy.local`, the app shows the sign-in page: use an account from that database.
+**The first start** can take a few minutes on a busy computer. The starting screen names the step under way, and the app waits as long as the server keeps reporting steps (up to 10 minutes in all).
+
+**A run that was cut off** by Quit, a crash or a shutdown is taken up again as soon as the app starts (built-in database only). One that is cut off three times is marked failed, so that work which brings the app down cannot do it for ever.
+
+**Logs.** `server.log` and `shell.log` are set aside as `.1` at the next start once they pass 10 MB. A log that cannot be written does not stop the app.
+
+**Your own Postgres.** Setup, Database tests one and saves it for the next start (see [console.md](console.md#choosing-the-database)). Switch with Stop then Start in the tray; closing the window only hides it. `DATABASE_URL` in your Windows environment wins over the saved choice. If that database cannot be reached the app does not start, says why, and offers **Use the built-in database**. The saved choice is renamed to `database.enc.json.set-aside`, not deleted. A `DATABASE_URL` variable is only ignored until the app is closed, so remove it from Windows to make the switch last. On a database that already has people but no `owner@jiffy.local`, the app shows the sign-in page: use an account from that database.
 
 ## Start with Windows (off by default)
 
-The app never changes the startup list by itself. The tray item "Start with Windows" asks for a confirmation that says exactly what changes, then adds one startup entry for your account. Turn it off the same way. If you prefer to do it by hand, these one-line commands are the exact equivalent (run them yourself in PowerShell, the app does not run them):
+The app never changes the startup list by itself. The tray item "Start with Windows" asks for a confirmation that says exactly what changes, then adds one startup entry for your account. Turn it off the same way. The entry is called "Code Hands AI"; one that an older version made as "electron.app.Code Hands AI" shows as on and is removed when you turn it off. If you prefer to do it by hand, these one-line commands are the exact equivalent (run them yourself in PowerShell, the app does not run them):
 
 ```powershell
 # start with Windows: on
@@ -41,6 +48,27 @@ Remove-ItemProperty -Path HKCU:\Software\Microsoft\Windows\CurrentVersion\Run -N
 # a Start menu shortcut
 $s = (New-Object -ComObject WScript.Shell).CreateShortcut("$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Code Hands AI.lnk"); $s.TargetPath = "C:\CodeHandsAI\Code Hands AI.exe"; $s.Save()
 ```
+
+## Back up and restore
+
+**Back up data** in the tray makes a folder `Code Hands AI backup <date time>` in the place you choose (not inside the data folder). It holds the database, documents, vaults **with their keys**, AI settings and interviews, so keep it as private as the computer itself. It does not hold your project folders (they are yours, in git) or a Postgres of your own (use that server's tools, and `pnpm ops backup` from a source checkout).
+
+To restore:
+
+1. Quit the app.
+2. Rename `%APPDATA%\Code Hands AI\data` to `data-old` (keep it until you have checked the result).
+3. Copy the backup folder to `%APPDATA%\Code Hands AI` and name the copy `data`.
+4. Start the app.
+
+```powershell
+$d = "$env:APPDATA\Code Hands AI"
+Rename-Item "$d\data" "data-old"
+Copy-Item "D:\backups\Code Hands AI backup 2026-01-02 03-04-05" "$d\data" -Recurse
+```
+
+A vault saved with `JIFFY_VAULT_KEY` set needs the same value on the computer that restores it.
+
+**Before an upgrade** of the built-in database the app copies it to `data\platform\db-before-upgrade` and keeps the last such copy. If the copy cannot be made, nothing is upgraded. To go back to it: Quit, rename `data\platform\db` to `db-failed`, rename `db-before-upgrade` to `db`, and start the **older** version of the app (the new one would upgrade it again).
 
 ## Sign-in on a single-user machine
 
@@ -76,7 +104,7 @@ The first screen until a project is open (after that the first screen is Home, a
 | Project components | Compiled at load time by esbuild, with `zod`, `@ap/core`, `@ap/components` and `@ap/ports` pointed at the running app's own copies, so there is one `zod` in the process |
 | Type check | The native `tsc.exe` of TypeScript 7 ships in `tools\tsc` and runs against each project's vendored SDK |
 | Files read at run time | `repo\` in the app folder has the layout of the repository for the blueprints, the sample data and the library sources (paths from `import.meta.url` are rewritten into it) |
-| Stop | The shell writes `stop` to the server's stdin; it closes the workers, the schedules loop, the HTTP server and the database, removes its lock file and exits. A lock file stops a second server opening the same data |
+| Stop | The shell writes `stop` to the server's stdin; it closes the workers, the schedules loop, the HTTP server and the database, removes `server.pid` and exits. A named pipe made from the data folder's path stops a second server opening the same data; Windows lets go of it when the process ends, so a power cut leaves nothing that blocks the next start. `server.pid` only names the running process |
 
 ## Build and package
 
@@ -90,9 +118,28 @@ pnpm desktop:verify         # drives the packaged app (see below)
 
 `apps/desktop/scripts/verify.ts` launches the packaged exe with a temporary data folder, stand-in models and a stand-in `claude` on the PATH (nothing paid or real is called), drives the real window through the DevTools protocol and checks: health, the window loads, no password page, the origin and host checks, a new project is scaffolded and committed, an interview with a scripted model generates files into the project, Build it produces a diff that Accept writes and Commit commits, a sample run finishes, a second launch is refused, and a second app start on an empty data folder does the job the owner could not: New project, an interview from the order intake blueprint, Generate files (7 cases and 6 fixtures must be there), Run a test pressed on the workflow page in the window (finished, and the unknown product waits for a person), a finished run in Runs, then the same on a copy of the Northwind folder through "Add the blueprint's sample cases", Quit stops the server and frees the lock, a second start reuses the data. It saves screenshots at desktop width and 375 px.
 
+## Installer, signing and updates: what is needed
+
+None of these is built. The app is an unsigned folder.
+
+**Unsigned installer** (needs no certificate)
+
+- Add `@electron/windows-installer` (Squirrel.Windows) as a development dependency and run it on the packaged folder.
+- In `main.ts`, before the single instance lock, handle the `--squirrel-install`, `--squirrel-updated`, `--squirrel-uninstall` and `--squirrel-obsolete` starts: do the step and exit.
+- Use the user model id Squirrel gives the shortcut, and point Start with Windows at `Update.exe --processStart "Code Hands AI.exe"`, because the program's folder changes with every version.
+
+**Automatic updates**
+
+- A code-signing certificate: Azure Trusted Signing, or an OV or EV certificate whose key is on a hardware token or in a cloud key store.
+- A release address: a folder on an HTTPS server holding `RELEASES` and the `.nupkg` files, or public GitHub releases read through `update.electronjs.org`.
+- A new version number in `apps/desktop/package.json` for every release.
+- In the app: Electron's `autoUpdater` pointed at that address, stopping the server before `quitAndInstall`. The database is already copied aside before an upgrade.
+- Signing through the `windowsSign` option of both `@electron/packager` and `@electron/windows-installer`.
+
+The installer, the squirrel starts and an update from a local folder can be built and tested without a certificate. Only the publisher name and the SmartScreen reputation need the real one.
+
 ## Not done
 
-- Code signing and an installer (the folder runs as it is).
+- Code signing, an installer and automatic updates (see above).
 - Linux and macOS builds.
 - One database per project: runs share the platform database and are indexed per project.
-- Auto update.

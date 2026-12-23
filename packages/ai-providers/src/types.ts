@@ -1,3 +1,4 @@
+import type { KeyState } from './key-state.ts'
 import type { Usage } from './usage.ts'
 
 export type ChatApiId = 'deepseek' | 'openai' | 'compatible'
@@ -8,6 +9,8 @@ export interface Readiness {
   id: ProviderId
   label: string
   ready: boolean
+  /** Not ready because a key was turned down. Test can still be pressed. */
+  refused?: boolean
   /** One plain sentence: what was found, or what is missing and how to fix it. */
   detail: string
   /** Whether this provider edits files in a working copy (CLIs) or returns files for us to write (API). */
@@ -86,6 +89,8 @@ export interface AiProvider {
   build(req: BuildRequest): Promise<BuildResult>
   /** True when `chat` can continue a session (`ChatRequest.session`). */
   sessions?: boolean
+  /** Kept by providers that can have a key turned down. */
+  keyState?: KeyState
 }
 
 export class ProviderError extends Error {

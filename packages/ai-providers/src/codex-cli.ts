@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import { envOf, type CliOptions } from './claude-cli.ts'
+import { KEY_REFUSED, KeyState } from './key-state.ts'
 import { findExecutable, runProcess } from './process.ts'
 import { usageOf, type Usage } from './usage.ts'
 import { ProviderError, SessionLostError, type AiProvider, type BuildRequest, type BuildResult, type ChatRequest, type ChatResult, type LoginInfo, type Readiness } from './types.ts'
@@ -85,7 +86,12 @@ export class CodexCliProvider implements AiProvider {
   id = 'codex-cli' as const
   label = 'Codex CLI'
   sessions = true
+  keyState = new KeyState()
   constructor(private o: CliOptions) {}
+  private mark() {
+    const env = envOf(this.o.env)
+    return KeyState.mark(env?.OPENAI_API_KEY, env?.CODEX_API_KEY, this.model())
+  }
   private exe() {
     const env = envOf(this.o.env) ?? process.env
     if (this.o.command) return findExecutable(this.o.command, env)
@@ -108,7 +114,11 @@ export class CodexCliProvider implements AiProvider {
     const l = await runProcess(exe, [...this.args(), 'login', 'status'], { timeoutMs: 30_000, env: envOf(this.o.env) })
     const said = first(l.stdout || l.stderr)
     if (l.code !== 0 || /not logged|no auth/i.test(said)) return { ...base, ready: false, detail: `${first(v.stdout)} is installed but not signed in. Run codex login.` }
-    return { ...base, ready: true, detail: `${first(v.stdout)}. ${said}. Press Test to make one small call.`, login: codexLogin(said) }
+    const login = codexLogin(said)
+    const byKey = login.billing === 'api-key'
+    if (byKey && this.keyState.isRefused(this.mark())) return { ...base, ready: false, refused: true, detail: 'The API key was refused. Run "codex login" again with a current one, then press Test.', login }
+    const next = byKey && !this.keyState.isAccepted(this.mark()) ? 'Key not verified: press Test to make one small call.' : 'Press Test to make one small call.'
+    return { ...base, ready: true, detail: `${first(v.stdout)}. ${said}. ${next}`, login }
   }
 
   private async run(sandbox: 'read-only' | 'workspace-write', prompt: string, cwd: string, timeoutMs: number, signal?: AbortSignal) {
@@ -132,7 +142,12 @@ export class CodexCliProvider implements AiProvider {
       } catch {
         text = said.message ?? ''
       }
-      if (r.code !== 0) throw new ProviderError(this.id, `Codex failed: ${first(said.error || r.stderr || text) || 'no message'}`, said.usage)
+      if (r.code !== 0) {
+        const why = first(said.error || r.stderr || text) || 'no message'
+        if (KEY_REFUSED.test(why)) this.keyState.refuse(this.mark())
+        throw new ProviderError(this.id, `Codex failed: ${why}`, said.usage)
+      }
+      this.keyState.accept(this.mark())
       return { text, ms: Date.now() - started, ...(said.usage ? { usage: said.usage } : {}) }
     } finally {
       rmSync(out, { recursive: true, force: true })
@@ -184,8 +199,10 @@ export class CodexCliProvider implements AiProvider {
       if (r.code !== 0 || !text) {
         const why = first(r.stderr || text || r.stdout) || 'no message'
         if (s.id && /session|thread|conversation|not found/i.test(why)) throw new SessionLostError(this.id, `The Codex conversation could not be continued: ${why}`)
+        if (KEY_REFUSED.test(why)) this.keyState.refuse(this.mark())
         throw new ProviderError(this.id, `Codex failed: ${why}`)
       }
+      this.keyState.accept(this.mark())
       return { text, provider: this.id, ms: Date.now() - started, sessionId: thread, resumed: !!s.id }
     } finally {
       rmSync(out, { recursive: true, force: true })
