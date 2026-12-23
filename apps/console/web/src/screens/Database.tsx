@@ -95,7 +95,7 @@ export function Database() {
           )}
           <Card title="Use your own Postgres" description="Postgres 14 or newer. Give it an empty database, or one this app set up before. Its user has to be able to create tables and the role that keeps workspaces apart.">
             <Notice>
-              <b>Switching does not move data.</b> An empty database starts fresh, with the demo workspace and a new owner account{d.desktop ? '. The app signs you in.' : ': its password is printed in the terminal and saved to first-login.txt in the data folder.'} Client folders and uploaded files stay on this machine.
+              <b>Switching does not move data.</b> An empty database starts fresh, with the demo workspace and a new owner account{d.desktop ? '. The app signs you in.' : ': its password is printed in the terminal and saved to first-login.txt in the data folder, replacing what was there. Keep your current password, you need it if you switch back.'} Client folders and uploaded files stay on this machine.
             </Notice>
             <form className="col" onSubmit={(e) => { e.preventDefault(); if (value.trim() && !busy) void save() }}>
               <Field label="Connection string" help="postgres://user:password@host:5432/database. Add ?sslmode=require for a server across a network. Kept encrypted on this machine and never sent back to the browser.">

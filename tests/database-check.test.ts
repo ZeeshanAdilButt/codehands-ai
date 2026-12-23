@@ -1,7 +1,7 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createServer, type Server, type Socket } from 'node:net'
 import { PGlite } from '@electric-sql/pglite'
-import { checkPostgres, createRoot, maskConnectionString, type ProbeConnect, type SqlDriver } from '@ap/adapters'
+import { checkPostgres, createPgDatabase, createRoot, maskConnectionString, type ProbeConnect, type SqlDriver } from '@ap/adapters'
 import { migrateAll } from '@ap/control-api'
 
 const URL = 'postgres://jiffy:hunter2-secret@db.example.com:5432/jiffy'
@@ -137,6 +137,40 @@ describe('plain reasons when the server cannot be used (the real client)', () =>
   it('a name that does not exist', async () => {
     // a name lookup can take seconds on a busy machine
     expect(await tried('postgres://jiffy:hunter2@no-such-host.invalid:5432/jiffy', 30_000)).toMatch(/No server called "no-such-host\.invalid"/)
+  })
+})
+
+describe('a Postgres that drops a connection', () => {
+  it('logs one plain line, and the next query connects again', async () => {
+    // just enough of the wire protocol: let the client in, answer every query with nothing
+    const message = (type: string, body: Buffer) => Buffer.concat([Buffer.from(type), Buffer.from([0, 0, 0, body.length + 4]), body])
+    const ready = message('Z', Buffer.from('I'))
+    const sockets: Socket[] = []
+    const server = createServer((socket) => {
+      sockets.push(socket)
+      let started = false
+      socket.on('error', () => {})
+      socket.on('data', () => {
+        socket.write(Buffer.concat(started ? [message('I', Buffer.alloc(0)), ready] : [message('R', Buffer.alloc(4)), ready]))
+        started = true
+      })
+    })
+    const port = await new Promise<number>((done) => server.listen(0, '127.0.0.1', () => done((server.address() as { port: number }).port)))
+    const said = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const root = createPgDatabase(`postgres://jiffy:hunter2@127.0.0.1:${port}/jiffy`)
+    try {
+      await root.query('select 1')
+      sockets[0].destroy()
+      await vi.waitFor(() => expect(said).toHaveBeenCalled())
+      expect(said.mock.calls).toEqual([[expect.stringMatching(/^A database connection was lost/)]])
+      expect(await root.query('select 1')).toEqual([])
+      expect(sockets).toHaveLength(2)
+    } finally {
+      said.mockRestore()
+      await root.close()
+      for (const s of sockets) s.destroy()
+      await new Promise((done) => server.close(done))
+    }
   })
 })
 

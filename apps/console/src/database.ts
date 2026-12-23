@@ -56,7 +56,7 @@ export interface DatabaseUse {
 
 const startError = (setting: DatabaseSetting, url: string, why: unknown) =>
   new DatabaseStartError(
-    `The saved database ${maskConnectionString(url)} could not be used: ${(why as Error).message.replace(/\.?$/, '.')} Nothing was switched. To start on the built-in database again, delete ${setting.file}, or set DATABASE_URL.`,
+    `The saved database ${maskConnectionString(url)} could not be used: ${(why as Error).message.replace(/\.?$/, '.')} Nothing was switched. To start on the built-in database again, delete ${setting.file}. To use another Postgres, set DATABASE_URL.`,
   )
 
 /**
