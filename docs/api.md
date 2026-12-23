@@ -145,6 +145,8 @@ A rule whose type does not fit the expected value (a tolerance on a text) is com
 | `GET /v1/models`, `PUT /v1/models/:name` | any / owner | price list, switched-off models, fallback, `contextWindow` (largest input in tokens; absent means the published figure) |
 | `GET /v1/sources`, `PUT /v1/sources/:name` | any / owner | what starts runs: email boxes, webhooks, queues (`PUT` also accepts optional `signingSecret` stored in Vault as `slack-signing:<tenantId>:<name>`) |
 
+**A token for a webhook sender.** Do not give an outside system `AP_API_KEY`: whoever holds it can act in any role. `POST /v1/sources/:name/token` answers `201 { token }` (`jfw_...`, shown once; only its hash is stored). The sender calls `POST /v1/ingress/:name` with `authorization: Bearer jfw_...` and `x-tenant-id`. The token starts that source and opens nothing else; `x-role` is ignored. A new token replaces the earlier one, `DELETE /v1/sources/:name/token` removes it.
+
 ### Model calls
 
 What the model gateway and the two adapters (Anthropic, and OpenAI-compatible for OpenAI, DeepSeek and others) do with each call:
@@ -364,6 +366,8 @@ Two rules sit on top: only an owner may put a bundle on the `live` label (builde
 | `GET /v1/connector-library` | `platform.read` | owner, builder |
 | `POST /v1/connections/:name/test` | `connections.write` | owner, builder |
 | `PUT /v1/sources/:name` | `connections.write` | owner, builder |
+| `POST /v1/sources/:name/token` | `connections.write` | owner, builder |
+| `DELETE /v1/sources/:name/token` | `connections.write` | owner, builder |
 | `GET /v1/reviews/:id` | `review.read` | owner, builder, client admin, client staff |
 | `GET /v1/feedback` | `memory.read` | owner, builder, client admin |
 | `GET /v1/workflows/:name/deployments` | `platform.read` | owner, builder |

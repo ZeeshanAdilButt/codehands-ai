@@ -288,6 +288,11 @@ alter table node_runs add column if not exists tokens_cached int not null defaul
 alter table node_runs add column if not exists tokens_cache_write int not null default 0;
 `
 
+/** A webhook sender's own token for one source. Only its hash is kept. */
+const m20 = `
+alter table ingress_sources add column if not exists token_hash text;
+`
+
 export const MIGRATIONS: { id: number; name: string; sql: () => string }[] = [
   { id: 1, name: 'core tables', sql: () => m1 },
   { id: 2, name: 'row level security', sql: rlsSql },
@@ -301,6 +306,7 @@ export const MIGRATIONS: { id: number; name: string; sql: () => string }[] = [
   { id: 15, name: 'telling reviewers that a run waits', sql: () => m15 },
   { id: 16, name: 'how long run data is kept', sql: () => m16 },
   { id: 17, name: 'cached input tokens of a box', sql: () => m17 },
+  { id: 20, name: 'per-source webhook tokens', sql: () => m20 },
 ]
 
 /** Core migrations and account migrations, in id order. */

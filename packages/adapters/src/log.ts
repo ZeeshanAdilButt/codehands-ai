@@ -16,8 +16,8 @@ const MASKS: [RegExp, string][] = [
   // that sits inside a string (\"password\":\"...\"), then as written. Before the rules below, which stop at a space.
   [new RegExp(String.raw`(${NAMED}(?:\\["'])?\s*[=:]\s*)(\\["'])[\s\S]*?(\2|$)`, 'gi'), '$1$2***$3'],
   [new RegExp(String.raw`(${NAMED}["']?\s*[=:]\s*)(["'])(?:\\.|(?!\2)[^\\])*(\2|\\?$)`, 'gi'), '$1$2***$3'],
-  // the platform's own session, invitation and reset tokens
-  [/\bjf[sir]_[A-Za-z0-9_-]+/g, '***'],
+  // the platform's own session, invitation, reset and webhook tokens
+  [/\bjf[sirw]_[A-Za-z0-9_-]+/g, '***'],
   // provider keys and tokens: OpenAI and Anthropic, Stripe, Slack, GitHub, Google, and signed JSON tokens
   [/\b(sk-|[sr]k_(?:live|test)_|xox[abeoprs]-|gh[opsur]_|github_pat_|AIza|ya29\.)[A-Za-z0-9._-]{8,}/g, '***'],
   [/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g, '***'],
