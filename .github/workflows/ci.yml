@@ -65,6 +65,7 @@ jobs:
     env:
       DATABASE_URL: postgres://jiffy:ci@localhost:5432/jiffy
       AP_OWNER_PASSWORD: ci-owner-passphrase-1
+      AP_EXECUTION_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4

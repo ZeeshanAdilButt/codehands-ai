@@ -90,8 +90,9 @@ describe.skipIf(!url)('races on real Postgres', () => {
 
   beforeAll(async () => {
     await admin(`create database ${name}`)
-    a = await miniPlatform([manual, double, counted, ask, forEach], { databaseUrl: target!.href })
-    b = await miniPlatform([manual, double, counted, ask, forEach], { databaseUrl: target!.href, autoMigrate: false })
+    const testKey = process.env.AP_EXECUTION_KEY ?? '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+    a = await miniPlatform([manual, double, counted, ask, forEach], { databaseUrl: target!.href, env: { AP_EXECUTION_KEY: testKey } })
+    b = await miniPlatform([manual, double, counted, ask, forEach], { databaseUrl: target!.href, autoMigrate: false, env: { AP_EXECUTION_KEY: testKey } })
     await deploy(a, wf)
   })
   afterAll(async () => {

@@ -131,7 +131,7 @@ describe('Database settings', () => {
     const dir = join(scratch, 'data-env')
     await new DatabaseSetting(dir).save(SAVED)
     opened.length = 0
-    const next = await start(dir, { DATABASE_URL: FROM_ENV })
+    const next = await start(dir, { DATABASE_URL: FROM_ENV, AP_EXECUTION_KEY: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef' })
     try {
       expect(opened).toEqual([FROM_ENV])
       expect((await next.call('GET', '/api/database')).body).toMatchObject({ inUse: { source: 'environment', address: 'postgres://ops:****@env.example.com:5432/ops' }, saved: { address: HIDDEN }, envSet: true, restartNeeded: false })
