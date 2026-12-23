@@ -5,7 +5,11 @@ import { fileURLToPath } from 'node:url'
 import { parse as parseYaml } from 'yaml'
 import { ScriptedProvider, type ChatRequest, type ChatResult } from '@ap/ai-providers'
 import { createRegistry } from '@ap/components'
-import { BuildManager, catalogOf, generateClientFiles, generateFolder, markStale, newInterview, planWrite, readFrozen, rebuildCheck, takeTurn, writeClientFiles, writeRebuildRecord, type InterviewState } from '../src/index.ts'
+import * as core from '@ap/core'
+import * as components from '@ap/components'
+import * as ports from '@ap/ports'
+import * as zod from 'zod'
+import { BuildManager, catalogOf, esbuildImporter, generateClientFiles, generateFolder, markStale, newInterview, planWrite, readFrozen, rebuildCheck, registerHostModules, setComponentImporter, takeTurn, writeClientFiles, writeRebuildRecord, type InterviewState } from '../src/index.ts'
 import { COMPONENT_TS, SCRIPT_REPLIES } from './fixture.ts'
 
 /** Before code is written the provider is asked for more test cases per box. They are added, marked, and must pass. */
@@ -184,6 +188,45 @@ describe('extra test cases asked for before the code is written', () => {
     expect(rec.extraCases![0].problems[0]).toContain('could not be read')
     expect(readFileSync(join(rec.sandbox!, BOX, 'tests', 'cases.yaml'), 'utf8')).toBe('cases: [unclosed\n')
     expect(existsSync(torn.casesFile)).toBe(true)
+  }, 300000)
+
+  it('drops the earlier AI cases of a box whose contract changed also when no new ones come', async () => {
+    class Down extends ScriptedProvider {
+      override async chat(_req: ChatRequest): Promise<ChatResult> {
+        throw new Error('model unreachable')
+      }
+    }
+    for (const provider of [new Down([GOOD]), new ScriptedProvider([{ cases: [] }, GOOD])]) {
+      const { mgr, folder, build, boxCases } = setup()
+      mgr.accept((await build(new ScriptedProvider([CASES, GOOD]))).id)
+      rmSync(join(folder, BOX, 'component.ts'))
+      markStale(folder, ['code/summarise-order'])
+      const done = await build(provider)
+      expect(boxCases(done.sandbox!).map((c) => c.name)).toEqual(['two lines'])
+      mgr.reject(done.id)
+    }
+  }, 300000)
+
+  it('reads the contract with the loader of the console too, and asks for nothing when it cannot be read', async () => {
+    registerHostModules({ zod, '@ap/core': core, '@ap/components': components, '@ap/ports': ports })
+    setComponentImporter(esbuildImporter({ cacheDir: join(scratch, 'loaded') }))
+    try {
+      const { build } = setup()
+      const misfit = { name: 'wrong shape', kind: 'normal', input: { nope: 1 }, expect: { summary: 'x' } }
+      const done = await build(new ScriptedProvider([{ cases: [NORMAL, misfit] }, GOOD]))
+      expect(done.extraCases![0].added).toBe(1)
+      expect(done.extraCases![0].problems.join(' ')).toContain('"wrong shape" was left out: its input does not fit the contract')
+    } finally {
+      setComponentImporter(undefined)
+    }
+
+    const broken = setup()
+    writeFileSync(broken.client(`${BOX}/contract.ts`), 'export const input = (\n')
+    const provider = new ScriptedProvider([CASES, GOOD])
+    const rec = await broken.build(provider, { repairs: 0 })
+    expect(provider.caseCalls).toHaveLength(0)
+    expect(rec.extraCases![0]).toMatchObject({ added: 0, asked: false })
+    expect(rec.extraCases![0].problems[0]).toContain('contract.ts could not be loaded')
   }, 300000)
 
   it('does not make Generate or the rebuild check take the added cases for a hand edit', async () => {

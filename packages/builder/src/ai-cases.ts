@@ -53,14 +53,17 @@ function casesPrompt(sandbox: string, box: { use: string; label: string; purpose
 type Schema = { safeParse(v: unknown): { success: boolean }; shape?: Record<string, unknown> }
 type Contract = { input?: Schema; output?: Schema }
 
-/** Loaded from a throwaway copy: a module stays in memory under its path, and the code writer may still change these files. */
-async function contractOf(sandbox: string, use: string): Promise<Contract> {
+/**
+ * The box's contract, or undefined when it cannot be loaded. Loaded from a throwaway copy: a module stays in memory under
+ * its path, and the code writer may still change these files.
+ */
+async function contractOf(sandbox: string, use: string): Promise<Contract | undefined> {
   const copy = `${sandbox}-contract`
   try {
     cpSync(sandbox, copy, { recursive: true })
     return (await importComponent(join(copy, 'components', use, 'contract.ts'))) as Contract
   } catch {
-    return {}
+    return undefined
   } finally {
     rmSync(copy, { recursive: true, force: true })
   }
@@ -123,6 +126,10 @@ export async function addExtraCases(o: { provider: AiProvider; sandbox: string; 
   const text = textOf(file)
   if (!canAddTo(text)) return skip('Its tests/cases.yaml could not be read, so it was left alone and no more cases were asked for.')
   const base = stale && text ? withoutAiCases(text) : text
+  // cases written for the old contract go, whether or not new ones come
+  if (base !== text) writeFileSync(file, base!)
+  const contract = await contractOf(sandbox, box.use)
+  if (!contract) return skip('Its contract.ts could not be loaded, so new cases could not be checked against it and none were asked for.')
   out.asked = true
   let answer: string
   try {
@@ -132,7 +139,7 @@ export async function addExtraCases(o: { provider: AiProvider; sandbox: string; 
   } catch (e) {
     return { ...out, usage: (e as ProviderError).usage, problems: [`The AI could not be asked for extra test cases: ${(e as Error).message}`] }
   }
-  const picked = pickCases(answer, casesOfText(base), await contractOf(sandbox, box.use))
+  const picked = pickCases(answer, casesOfText(base), contract)
   if (picked.cases.length) {
     mkdirSync(dirname(file), { recursive: true })
     writeFileSync(file, addTo(base, box.use.split('/')[1], picked.cases))

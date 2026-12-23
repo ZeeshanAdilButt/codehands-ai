@@ -103,7 +103,7 @@ A box that needs code often has one example, or none. So before any code is writ
 - The code must pass them. A failing one is repaired like any failed check, and a build that still fails one needs a reason to be accepted.
 - A case the build cannot use is left out and named: no input, an input that does not fit the contract (other than a refusal), an expected field the box does not return, a placeholder, or an input that is there already. A kind that got no case is named too. If the call fails, the build goes on and says so.
 - **AI-written cases can be wrong.** Read them in the diff. To keep a case as your own, delete its `writtenBy` line.
-- Once code is accepted it is frozen with its cases: a later build of the box asks for none. After the box's contract changed (Generate with your agreement), the earlier AI cases are replaced.
+- Once code is accepted it is frozen with its cases: a later build of the box asks for none. When a box whose contract changed since is built again, the earlier AI cases are dropped and new ones asked for. Build it offers only boxes with no loadable code, so an old `component.ts` that still loads is not offered; remove it first.
 - Generate and the rebuild check look past the AI cases, so adding them does not count as a hand edit. When Generate has new content for that `cases.yaml`, it writes it without the earlier AI cases.
 
 The build screen counts the test cases of the last attempt as passed, failed and not run (`testCase` on a check line says whose case it is), and lists under **Stays untested** every case that did not run, with the reason, and what the AI could not give (`extraCases` on the build record). This is one extra call to the provider for each box.
