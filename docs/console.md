@@ -39,6 +39,7 @@ Sign-in, accept-invitation (`/accept-invite?token=`) and reset-password (`/reset
 | --- | --- | --- |
 | Client folders written by Ask AI | `clients/WORKSPACE/NAME/` | yes, commit them when you are happy |
 | Database (embedded Postgres) and stored files | `.data/console/platform/` | no |
+| A Postgres saved on the Database screen (encrypted) | `.data/console/database.enc.json` and `database.key` | no |
 | Interviews, build records, sandboxes | `.data/console/interviews/`, `.data/console/tenants/WORKSPACE/` | no |
 | Settings and a saved API key | `.data/console/settings.json` | no |
 
@@ -60,6 +61,7 @@ Sign-in, accept-invitation (`/accept-invite?token=`) and reset-password (`/reset
 | Prompt proposals | Compare, approve (saved under the label `proposed`) or reject | `/v1/prompt-proposals` |
 | Models, Memory | As before | `/v1/models`, `/v1/memories` |
 | AI settings | Provider readiness, connection tests, API keys and model names (owner) | `/api/ai/*` |
+| Database | Which database is in use, test a Postgres and save it for the next start (owner). See [Choosing the database](#choosing-the-database) | `/api/database` |
 
 Built since: the Ask AI session per interview with live progress and the login that is billed; People (invitations with a role, pending list, copy link, revoke); Password and the first-password bar; Code tab editing for a client component (library code stays read only); canvas editing (palette, drag or form arrows, delete a box) on the client folder page; Rerun from this box on a run; Connectors with secrets in an encrypted local vault (`vault.enc.json` and `vault.key` in the data folder, or `JIFFY_VAULT_KEY`). Never committed or pushed by any of it. Still not built: editing the canvas from the Ask AI interview picture, editing library code, SSO.
 
@@ -72,6 +74,7 @@ They sit behind the same guard as `/v1`, one entry each in `apps/console/src/gat
 | `GET /api/about` | any seat |
 | `GET /api/ai`, `PUT /api/ai/last`, `POST /api/ai/test` | `builder.use` (agency) |
 | `PUT /api/ai/settings` | `ai.configure` (agency owner) |
+| `GET /api/database`, `POST /api/database/test`, `PUT /api/database`, `DELETE /api/database` | `database.configure` (agency owner, no workspace) |
 | interviews, `GET /api/clients...`, `POST /api/clients/:name/check`, `GET /api/clients/:name/rebuild-check`, `GET /api/interviews/:id/changes`, `PUT /api/interviews/:id/lock`, `POST /api/clients/:name/builds`, `GET /api/builds/:id`, `POST /api/builds/:id/reject`, `GET /api/clients/:name/samples` | `builder.use` |
 | `POST /api/builds/:id/accept`, `POST /api/clients/:name/deploy`, `POST /api/clients/:name/run` | `build.write` (agency) |
 | `GET /api/workflows/:name/graph`, `GET /api/components/source` | `platform.read` (agency) |
@@ -79,6 +82,19 @@ They sit behind the same guard as `/v1`, one entry each in `apps/console/src/gat
 `POST /api/clients/:name/builds` takes `{ provider, boxes?, repairs? }`. `repairs` is how many more times the provider may try when checks fail: a whole number from 0 to 3, 2 when left out. Before the first attempt the provider is asked once per box for extra test cases; what came of it is on the record (`extraCases`), and each check line of a test case has `testCase` (`own`, `ai` or `real`). The build record lists every attempt with its checks (`attempts`), and the tokens and cost the provider reported (`usage`, on the record and on each attempt; a figure that was not reported is absent). See [builder.md](builder.md#what-a-build-used).
 
 `POST /api/builds/:id/accept` takes `{ reason? }` (up to 2000 characters). When a check of the build failed, a reason that is not blank is required, else the answer is `409` and nothing is copied.
+
+## Choosing the database
+
+The console uses the first of these, decided once at start: `DATABASE_URL` from the environment, then the Postgres saved on the **Database** screen, then the built-in one.
+
+- `GET /api/database` says which is in use, what is saved for the next start and whether a restart is needed.
+- `POST /api/database/test` takes `{ connectionString? }` (the saved one when left out) and answers `{ ok, address, message, steps }`. The steps are reachable, version (14 or newer), rights and row security. The last two are tried for real (create a table, create and take the role `ap_app`, read back one workspace's rows only) in a transaction that is always rolled back.
+- `PUT /api/database` takes `{ connectionString }`, tests it again and saves it only when every step passes.
+- `DELETE /api/database` removes the saved one.
+
+A connection string is a secret. It is kept encrypted in its own file (not in the connector vault, so no workflow can name it), no answer returns it and it is shown only with the password as `****`.
+
+Switching does not move data, and takes effect at the next start. An empty database gets its tables, the demo workspace and a first owner account as on a first start. Client folders and uploaded files stay on the machine. When the saved database cannot be reached, or the saved file cannot be opened, the console does not start and says why: falling back to the built-in database would look like lost data. Delete `database.enc.json` to go back, or set `DATABASE_URL`. The command line tools (`pnpm ops`) do not read the saved choice.
 
 ## From a blueprint to a running draft
 
@@ -96,7 +112,7 @@ State never depends on colour alone (a coloured badge carries an icon, a failed 
 
 ## Navigation and keyboard
 
-The sidebar is grouped by task: Home, Build (Projects in the desktop app, Ask AI, Blueprints, Workflows), Operate (Runs, Review queue, Tests, Deployments, Schedules, Alerts, Cost, Quality) and Setup (Connections, Models, Memory, People, AI settings). Groups collapse and the choice is remembered; the rail button collapses the whole sidebar to icons. Reviews waiting and alerts nobody has seen show as counts. The client workspace (and in the desktop app the project) is switched from the top of the sidebar. On a phone the groups sit in a drawer behind a bottom bar (Home, Ask AI, Runs, Review, More).
+The sidebar is grouped by task: Home, Build (Projects in the desktop app, Ask AI, Blueprints, Workflows), Operate (Runs, Review queue, Tests, Deployments, Schedules, Alerts, Cost, Quality) and Setup (Connections, Models, Memory, People, AI settings, Database). Groups collapse and the choice is remembered; the rail button collapses the whole sidebar to icons. Reviews waiting and alerts nobody has seen show as counts. The client workspace (and in the desktop app the project) is switched from the top of the sidebar. On a phone the groups sit in a drawer behind a bottom bar (Home, Ask AI, Runs, Review, More).
 
 | Keys | What they do |
 | --- | --- |

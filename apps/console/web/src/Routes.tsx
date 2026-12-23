@@ -8,6 +8,7 @@ import { Deployments, Memory, Models, Settings } from './screens/Admin'
 import { Client } from './screens/Client'
 import { Blueprints } from './screens/Library'
 import { Connectors } from './screens/Connectors'
+import { Database } from './screens/Database'
 import { Alerts, Cost, Judges, Proposals, Schedules } from './screens/Ops'
 import { Feedback } from './screens/Feedback'
 import { Prompts } from './screens/PromptMetrics'
@@ -58,5 +59,6 @@ export function agencyRoute(path: string, role: RouteRole): { key: string; el: R
   if (a === 'memory') return { key: '/memory', el: <Memory /> }
   if (a === 'people') return { key: '/people', el: role.owner ? <People key={role.tenant} workspace={role.tenant} mine="agency-owner" /> : <OwnerOnly what="Only the agency owner invites people to the agency and to every workspace." /> }
   if (a === 'settings') return { key: '/settings', el: role.owner ? <Settings /> : <OwnerOnly what="Only the agency owner changes the AI settings and the saved key." /> }
+  if (a === 'database') return { key: '/database', el: role.owner ? <Database /> : <OwnerOnly what="Only the agency owner changes the database." /> }
   return { key: '', el: <Card flush><EmptyState icon="search" title="There is no screen here" action={<LinkButton variant="primary" href="#/">Go to Home</LinkButton>}>The address may be old or mistyped.</EmptyState></Card> }
 }

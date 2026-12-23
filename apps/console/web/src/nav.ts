@@ -43,6 +43,7 @@ export const NAV: NavItem[] = [
   { path: '/memory', label: 'Memory', icon: 'database', group: 'Setup', who: 'agency', keywords: 'rules facts' },
   { path: '/people', label: 'People', icon: 'users', group: 'Setup', who: 'owner', keywords: 'invite team access' },
   { path: '/settings', label: 'AI settings', icon: 'settings', group: 'Setup', who: 'owner', keywords: 'provider key claude codex billing login' },
+  { path: '/database', label: 'Database', icon: 'server', group: 'Setup', who: 'owner', keywords: 'postgres connection string storage' },
 ]
 
 /** What a client sees: their own workspace only. */
