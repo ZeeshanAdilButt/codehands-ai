@@ -18,7 +18,7 @@ import { mountQuality } from './quality-routes.ts'
 import { mountReviewNotices } from './notice-routes.ts'
 import { HttpError, type Env } from './context.ts'
 import { installAuth } from './auth.ts'
-import { registerAccountRoutes } from './account-routes.ts'
+import { bindOAuthState, registerAccountRoutes, requireSameBrowser } from './account-routes.ts'
 import { registerClientRoutes } from './client-routes.ts'
 import { mountHumanRoutes, type HumanRoutes } from './human-routes.ts'
 
@@ -524,11 +524,13 @@ export function createApp(p: Platform, o: AppOptions = {}) {
       throw new HttpError(400, 'unsupported Google email scope requested')
     }
     const { url } = await p.oauth.startEmailConnect(t(c), { redirect: c.req.query('redirect'), ...(scopes?.length ? { scopes } : {}) })
+    bindOAuthState(c, url, o.cookieSecure ?? p.consoleUrl.startsWith('https:'))
     if (c.req.query('format') === 'json') return c.json({ url })
     return c.redirect(url, 302)
   })
   app.get('/v1/oauth/google/email/callback', async (c) => {
     try {
+      requireSameBrowser(c)
       const res = await p.oauth.callbackEmailConnect({ code: c.req.query('code'), state: c.req.query('state'), error: c.req.query('error') })
       const env = process.env
       const transportType = env.EMAIL_MCP_COMMAND ? 'stdio' : 'http'

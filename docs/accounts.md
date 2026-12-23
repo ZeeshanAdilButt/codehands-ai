@@ -89,6 +89,8 @@ Optional. Create an OAuth app with each provider, register the redirect address 
 - A disabled user cannot sign in this way either.
 - Tests use a stand-in for the provider's three endpoints. No real GitHub or Google call has been made.
 
+The way back from the provider is accepted only in the browser that started: the start also sets a short-lived `HttpOnly` cookie holding the state. Connecting a Gmail account works the same way, so the address from `GET /v1/oauth/google/email/start` has to be opened in the browser that asked for it. `AP_PUBLIC_URL` must be the address people actually use, or the cookie does not come back.
+
 ## What a client user sees
 
 Client users get the client view (`/v1/client/...`), the review queue and run starts. They do not get workflows, wiring, components, prompts, connections, models, budgets, monitoring, raw runs (which hold every recorded call), the queue, or other workspaces. A client admin gets prompts only when the owner switches `allowPrompts` on for that workspace.
