@@ -229,6 +229,22 @@ const m9 = `
 alter table memories add column if not exists evidence jsonb;
 `
 
+/**
+ * What has been applied of each workspace's own tables (see ClientTableService): one row per change, with the exact SQL
+ * and the declaration as it was afterwards. The tables themselves are not in the core migrations. Only the database
+ * owner writes here.
+ */
+const m10 = `
+create table if not exists client_table_changes (
+  id serial primary key, tenant_id text not null, folder text not null, table_name text not null, physical_name text not null,
+  definition jsonb not null, statements jsonb not null, applied_by text, applied_at timestamptz not null default now()
+);
+create index if not exists client_table_changes_table on client_table_changes (tenant_id, table_name, id);
+alter table client_table_changes enable row level security;
+create policy tenant_isolation on client_table_changes using (tenant_id = current_setting('app.tenant_id', true)) with check (tenant_id = current_setting('app.tenant_id', true));
+grant select on client_table_changes to ap_app;
+`
+
 export const MIGRATIONS: { id: number; name: string; sql: () => string }[] = [
   { id: 1, name: 'core tables', sql: () => m1 },
   { id: 2, name: 'row level security', sql: rlsSql },
@@ -238,6 +254,7 @@ export const MIGRATIONS: { id: number; name: string; sql: () => string }[] = [
   { id: 6, name: 'mcp_sources kind column', sql: () => m6 },
   { id: 8, name: 'field rules of test sets', sql: () => m8 },
   { id: 9, name: 'what a memory was learned from', sql: () => m9 },
+  { id: 10, name: 'changes applied to client data tables', sql: () => m10 },
 ]
 
 /** Core migrations and account migrations, in id order. */

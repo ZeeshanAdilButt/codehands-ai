@@ -14,7 +14,7 @@ import { RunEngine, analyzeWorkflow, validateTuning, type EngineDeps } from '@ap
 import {
   AdminService, BudgetService, ConnectionService, DeploymentService, IngressService, McpService, MemoryService, MonitoringService, PolicyService,
   PromptService, RetentionService, RunsService, TestService, Worker, type BundleLabel, type BundleValidator, type Drivers,
-  AccountService, ClientViewService, OAuthService, type FetchLike, type McpConnector, type ScryptCost,
+  AccountService, ClientTableService, ClientViewService, OAuthService, type FetchLike, type McpConnector, type ScryptCost,
 } from '@ap/services'
 import { createQuality, migrateQuality, type Mailer as AlertMailer } from '@ap/quality'
 import { createRegistry, tools as libraryTools, orderIntakeModel } from '@ap/components'
@@ -112,6 +112,7 @@ export async function createPlatform(o: PlatformOptions = {}) {
   }
   const deployments = new DeploymentService(root, prompts, validateBundle)
   const retention = new RetentionService(root, documents)
+  const clientTables = new ClientTableService(root)
 
   // connections: adapters are chosen by kind, instances are registered by name (demo ERP, tests)
   const dbInstances = new Map<string, Database>()
@@ -220,7 +221,7 @@ export async function createPlatform(o: PlatformOptions = {}) {
     root, registry, prompts, model, documents, tools: toolMap, connections, budgets, policy,
     tenantTools: (tenantId, name) => mcpService.resolveTool(tenantId, name),
     // what tools may use besides files: one line per capability (see ToolServices in ports)
-    toolServices: { memory: (scope) => memory.reader(scope) },
+    toolServices: { memory: (scope) => memory.reader(scope), tables: (scope) => clientTables.rows(scope.tenantId, scope.environment === 'live' ? 'live' : 'staging') },
     bundles: deployments, listeners: (db: Database) => [monitoring.listener(db)],
   }
   const engine = new RunEngine(engineDeps)
@@ -294,7 +295,7 @@ export async function createPlatform(o: PlatformOptions = {}) {
       new ReviewDispatcher({ root, answer: (t, r, a) => runs.answerReview(t, r, a), ...d }),
     registerDatabase: (name: string, db: Database) => void dbInstances.set(name, db),
     registerHttp: (name: string, h: Http) => void httpInstances.set(name, h),
-    services: { clientView, admin, retention, memory, prompts, budgets, policy, monitoring, deployments, connections, runs, tests, ingress, mcp: mcpService },
+    services: { clientTables, clientView, admin, retention,memory, prompts, budgets, policy, monitoring, deployments, connections, runs, tests, ingress, mcp: mcpService },
     close: async () => {
       await mcpService.close()
       await mcp?.close()

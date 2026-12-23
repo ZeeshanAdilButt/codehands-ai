@@ -1,0 +1,41 @@
+import type { ClientTables, TableRow, Tool, ToolDeps } from '@ap/ports'
+
+/**
+ * The only way a box reaches the client's own data tables (see tables.yaml). Every call is recorded like any tool
+ * call, so a replay answers from the record and writes nothing.
+ */
+
+const tables = (deps: ToolDeps): ClientTables => {
+  if (!deps.tables) throw new Error('client data tables are not available on this platform')
+  return deps.tables
+}
+const object = { type: 'object' }
+const schema = (properties: Record<string, unknown>, required: string[]) => ({ type: 'object', properties: { table: { type: 'string' }, ...properties }, required: ['table', ...required] })
+
+export const tableInsert: Tool = {
+  name: 'table-insert',
+  description: 'Adds a row to a client data table. Input {table, row}. Answers {inserted}; false when the key is already there.',
+  inputSchema: schema({ row: object }, ['row']),
+  async call(input, deps) {
+    const { table, row } = input as { table: string; row: TableRow }
+    return tables(deps).insert(table, row)
+  },
+}
+export const tableFind: Tool = {
+  name: 'table-find',
+  description: 'Finds rows of a client data table by equal values. Input {table, where?, limit?}. Answers {rows}.',
+  inputSchema: schema({ where: object, limit: { type: 'integer' } }, []),
+  async call(input, deps) {
+    const { table, where, limit } = input as { table: string; where?: TableRow; limit?: number }
+    return tables(deps).find(table, { where, limit })
+  },
+}
+export const tableUpdate: Tool = {
+  name: 'table-update',
+  description: 'Changes one row of a client data table, named by its key. Input {table, key, set}. Answers {updated}.',
+  inputSchema: schema({ key: object, set: object }, ['key', 'set']),
+  async call(input, deps) {
+    const { table, key, set } = input as { table: string; key: TableRow; set: TableRow }
+    return tables(deps).update(table, key, set)
+  },
+}

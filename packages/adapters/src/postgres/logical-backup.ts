@@ -1,4 +1,4 @@
-import type { DatabaseRoot } from '@ap/ports'
+import type { Database, DatabaseRoot } from '@ap/ports'
 
 export interface LogicalDump {
   format: 'jiffy-logical-v1'
@@ -13,7 +13,7 @@ const SKIP = new Set(['schema_migrations', 'quality_migrations', 'sessions', 'oa
 const q = (name: string) => `"${name.replace(/"/g, '""')}"`
 
 /** Tables in an order that satisfies foreign keys: a table comes after every table it points at. */
-async function tableOrder(root: DatabaseRoot): Promise<string[]> {
+async function tableOrder(root: Database): Promise<string[]> {
   const tables = (await root.query(`select table_name from information_schema.tables where table_schema = 'public' and table_type = 'BASE TABLE'`)).map((r) => r.table_name as string).filter((t) => !SKIP.has(t))
   const fks = await root.query(
     `select c.conrelid::regclass::text as child, c.confrelid::regclass::text as parent from pg_constraint c
@@ -52,12 +52,16 @@ export async function restoreLogical(root: DatabaseRoot, dump: LogicalDump): Pro
   const have = new Set((await root.query<{ id: number }>('select id from schema_migrations')).map((r) => r.id))
   const missing = dump.migrations.filter((id) => !have.has(id))
   if (missing.length) throw new Error(`the target database lacks migrations ${missing.join(', ')}; run the migrate command first`)
-  const order = await tableOrder(root)
-  for (const t of order) {
+  for (const t of await tableOrder(root)) {
     if (Number((await root.query(`select count(*)::int as n from ${q(t)}`))[0].n) > 0) throw new Error(`table ${t} is not empty; restore only into a fresh database`)
   }
   let rows = 0
+  let order: string[] = []
   await root.transaction(async (tx) => {
+    // the client data tables are not made by a migration: make them again from the SQL that was applied, then fill them
+    const changes = (dump.tables.client_table_changes ?? []) as { id: number; statements: string[] }[]
+    for (const change of [...changes].sort((a, b) => a.id - b.id)) for (const statement of change.statements) await tx.exec(statement)
+    order = await tableOrder(tx)
     for (const t of order) {
       const data = dump.tables[t] ?? []
       if (!data.length) continue

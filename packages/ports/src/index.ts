@@ -175,6 +175,23 @@ export interface ToolScope {
   workflow: string
   nodeId: string
   customer?: string
+  /** `staging` for draft and staging runs: data they write is kept apart from live data. */
+  environment?: 'live' | 'staging'
+}
+
+export type TableRow = Record<string, unknown>
+
+/**
+ * A workspace's own database tables, declared in a client folder's tables.yaml and applied by the owner. Bound to one
+ * workspace. There is no SQL here on purpose: rows are inserted, found by equal values and updated by their key.
+ */
+export interface ClientTables {
+  /** `inserted` is false when a row with that key is already there. It is left as it is, so a retry is harmless. */
+  insert(table: string, row: TableRow): Promise<{ inserted: boolean }>
+  /** Rows whose columns equal `where` (null matches empty), in key order. At most `limit` (100 unless said, 1000 at most). */
+  find(table: string, opts?: { where?: TableRow; limit?: number }): Promise<{ rows: TableRow[] }>
+  /** Changes the one row with this key. `updated` is false when there is none. */
+  update(table: string, key: TableRow, set: TableRow): Promise<{ updated: boolean }>
 }
 
 /** Reads the approved memories that apply to the asking box. Counts no use; only prompts do. */
@@ -189,6 +206,7 @@ export interface MemoryReader {
  */
 export interface ToolServices {
   memory?: MemoryReader
+  tables?: ClientTables
 }
 export type ToolServiceFactories = { [K in keyof ToolServices]: (scope: ToolScope) => NonNullable<ToolServices[K]> }
 

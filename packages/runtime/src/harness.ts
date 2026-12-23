@@ -289,7 +289,7 @@ export class Harness {
     const isAction = kindInfo(comp.kind).writes
     const replay = env.replay
     const docs = scopedDocuments(d.documents, env.tenantId)
-    const scope = { tenantId: env.tenantId, workflow: env.workflow, nodeId, customer: env.customer }
+    const scope = { tenantId: env.tenantId, workflow: env.workflow, nodeId, customer: env.customer, environment: env.environment === 'live' ? 'live' as const : 'staging' as const }
     const services: ToolServices = {}
     for (const [k, make] of Object.entries(d.toolServices ?? {})) (services as any)[k] = (make as (s: typeof scope) => unknown)(scope)
     const toolDeps = { documents: docs, scope, ...services }
