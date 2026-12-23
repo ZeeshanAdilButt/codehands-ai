@@ -345,7 +345,7 @@ export class GmailMailbox implements Mailbox {
       if (m.labelIds.includes('SENT') || m.labelIds.includes('DRAFT')) continue
       const mail = await parseMime(m.raw, `gmail-${w.id}`).catch((e): RawEmail => ({ messageId: `gmail-${w.id}`, from: '', subject: '', body: '', unreadable: `the message cannot be read: ${(e as Error).message}` }))
       offered.push({ messageId: mail.messageId, w })
-      out.push({ ...mail, gmailId: w.id, gmailThreadId: m.threadId } as RawEmail)
+      out.push(Object.assign(mail, { gmailId: w.id, gmailThreadId: m.threadId }))
     }
     this.last = { historyId: next, offered, rest: todo.slice(max) }
     return out
