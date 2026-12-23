@@ -24,10 +24,10 @@ export function startTimers(p: Platform, o: TimerOptions = {}): { stop: () => Pr
         try {
           for (const t of await p.services.admin.tenants()) {
             if (stopped) break
-            await pass(t.id).catch((e) => console.error(`${what} failed (${t.id}):`, e))
+            await pass(t.id).catch((error) => p.log.error(`${what} failed`, { workspace: t.id, error }))
           }
-        } catch (e) {
-          console.error(`${what} failed:`, e)
+        } catch (error) {
+          p.log.error(`${what} failed`, { error })
         } finally {
           busy = false
         }
@@ -36,7 +36,7 @@ export function startTimers(p: Platform, o: TimerOptions = {}): { stop: () => Pr
       void task.finally(() => running.delete(task))
     }, ms)
   }
-  const schedules = p.quality.schedules.loop(o.scheduleMs ?? 15_000)
+  const schedules = p.quality.schedules.loop(o.scheduleMs ?? 15_000, (error) => p.log.error('schedules failed', { workspace: (error as { workspace?: string }).workspace, error }))
   const mail = p.startMailboxPolling(o.mailMs ?? 60_000)
   const timers = [
     every(o.alertMs ?? 60_000, 'alert check', (t) => p.quality.alerts.evaluate(t)),

@@ -107,7 +107,7 @@ async function main() {
     const server = serve({ fetch: createHostedApp(p, fileURLToPath(new URL('../../console/dist', import.meta.url))).fetch, port, hostname: '0.0.0.0' })
     // schedules, mail polling, alert rules and review notices: here because there is one of this process, and many workers
     const timers = startTimers(p)
-    log(`control API on :${port}`)
+    p.log.info('control API listening', { port })
     shutdown(async () => {
       server.close()
       await timers.stop()
@@ -121,7 +121,7 @@ async function main() {
     let stopped = false
     const loop = (async () => {
       while (!stopped) {
-        const did = await p.worker.tick().catch(() => false)
+        const did = await p.worker.safeTick()
         last = Date.now()
         if (!did) await new Promise((r) => setTimeout(r, 500))
       }
@@ -140,7 +140,7 @@ async function main() {
       }
       send(404, { error: 'not found' })
     }).listen(port, '0.0.0.0')
-    log(`worker running; health on :${port}`)
+    p.log.info('worker running', { healthPort: port })
     shutdown(async () => {
       stopped = true
       await loop

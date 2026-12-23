@@ -3,7 +3,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { Hono } from 'hono'
-import { CHAT_APIS, chatBaseUrl, type Env } from '@ap/control-api'
+import { CHAT_APIS, chatBaseUrl, requestFields, type Env } from '@ap/control-api'
 import { z, ZodError } from 'zod'
 import { parse as parseYaml } from 'yaml'
 import { insideRoot, type ProviderId } from '@ap/ai-providers'
@@ -51,6 +51,7 @@ export function builderRoutes(c: ConsoleContext) {
     if (e instanceof NoProjectError) return ctx.json({ error: e.message, noProject: true }, 409)
     if (e instanceof HttpError) return ctx.json({ error: e.message, ...e.extra }, e.status as any)
     if (e instanceof ZodError) return ctx.json({ error: 'The request was not understood: ' + e.issues.map((i) => `${i.path.join('.') || 'body'} ${i.message}`).join('; ') }, 400)
+    c.p.log.error('request failed', requestFields(ctx, e, 500))
     return ctx.json({ error: (e as Error).message }, 500)
   })
 

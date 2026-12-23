@@ -1,5 +1,5 @@
 import { BadRequestError, ConflictError, NotFoundError } from '@ap/core'
-import type { HumanAnswer, DatabaseRoot, Queue, RunProcessor } from '@ap/ports'
+import type { HumanAnswer, DatabaseRoot, Logger, Queue, RunProcessor } from '@ap/ports'
 
 export const RUN_QUEUE = 'runs'
 export type RunJob = { type: 'start'; runId: string } | { type: 'resume'; runId: string; answer: HumanAnswer }
@@ -291,6 +291,7 @@ export class Worker {
       heartbeatMs?: number
       /** Ignored: the queue decides when a message has used its attempts. */
       maxAttempts?: number
+      log?: Logger
     } = {},
   ) {}
 
@@ -308,6 +309,7 @@ export class Worker {
     } catch (e) {
       const text = String((e as Error).message ?? e)
       const { final } = await this.queue.fail(msg.id, text, { retryInMs: this.o.retryInMs ?? 1000 })
+      this.o.log?.warn('run job failed', { workspace: msg.tenantId, run: job.runId, final, error: e })
       if (final) await this.engine.markFailed(msg.tenantId, job.runId, `worker gave up: ${text}`)
     } finally {
       clearInterval(beat)
@@ -321,12 +323,28 @@ export class Worker {
     return n
   }
 
+  private lastTrouble?: { text: string; at: number }
+
+  /** `tick` for a loop that must go on: a queue that cannot be read is logged, at most once a minute for one message. */
+  async safeTick(): Promise<boolean> {
+    try {
+      return await this.tick()
+    } catch (e) {
+      const text = String((e as Error).message ?? e)
+      if (this.lastTrouble?.text !== text || Date.now() - this.lastTrouble.at >= 60_000) {
+        this.lastTrouble = { text, at: Date.now() }
+        this.o.log?.error('worker could not take a job', { error: e })
+      }
+      return false
+    }
+  }
+
   /** Poll until `stop()` is called. */
   loop(pollMs = 500): { stop: () => Promise<void> } {
     let stopped = false
     const done = (async () => {
       while (!stopped) {
-        const did = await this.tick().catch(() => false)
+        const did = await this.safeTick()
         if (!did) await new Promise((r) => setTimeout(r, pollMs))
       }
     })()

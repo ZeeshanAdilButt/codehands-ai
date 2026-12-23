@@ -120,6 +120,18 @@ pnpm migrate                                          # the same, from a checkou
 
 Run one migrator at a time: the compose file does, and on other platforms run it as a single task before starting the new API and workers. The API and worker do not migrate on their own (`autoMigrate` is off for them); they wait up to two minutes for the migrations to appear.
 
+## Server logs
+
+The API, the worker, the console and the desktop server write one JSON object per line to stderr:
+
+```json
+{"time":"2026-01-05T09:12:44.101Z","level":"error","event":"run failed","workspace":"acme","run":"run_...","error":"the ERP said no"}
+```
+
+`level` is `info`, `warn` or `error`. `workspace` and `run` are there when the line is about one. The events worth an alert are `run failed`, `run job failed`, `request failed` (an API answer of 500), `worker could not take a job` and the `... failed` lines of the timers; `sign-in refused` is a lock after too many wrong passwords. A request is named by its route as registered (`GET /v1/runs/:id`), never by the address that was called, and no header or body is written. Of an error only the message is kept, on one line, cut at 500 characters, with passwords in addresses, bearer tokens, session, invitation and reset tokens and common provider keys masked. The mask works on shapes: a message that a component of your own writes can still quote data from a run, so do not put secrets or customer text in the errors you throw.
+
+`docker compose logs api worker` shows them.
+
 ## Backups
 
 Two layers, both for Postgres:

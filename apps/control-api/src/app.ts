@@ -1,5 +1,6 @@
 import { Hono, type Context } from 'hono'
 import { streamSSE } from 'hono/streaming'
+import { routePath } from 'hono/route'
 import { z, ZodError } from 'zod'
 import { PlatformError, type ComponentDef, modelCapabilitySchema, parseWorkflow, parseWorkflowYaml, portsOf } from '@ap/core'
 import { CompileError, analyzeWorkflow, toJson } from '@ap/runtime'
@@ -76,6 +77,16 @@ export interface AppOptions {
   blueprints?: BlueprintRegistry
 }
 
+/**
+ * What a log line says about a request. The route as it is registered, never the address that was called: tokens
+ * travel in paths and queries (invitations, OAuth). Nothing from the body or the headers but the workspace.
+ */
+export function requestFields(c: Context<any>, error: unknown, status: number) {
+  const route = routePath(c)
+  const tenant = c.get('tenant') as string | undefined
+  return { workspace: tenant || undefined, run: /\/runs\/:id/.test(route) ? c.req.param('id') : undefined, route: `${c.req.method} ${route}`, status, error }
+}
+
 export function createApp(p: Platform, o: AppOptions = {}) {
   const app = new Hono<Env>()
   const s = p.services
@@ -84,13 +95,17 @@ export function createApp(p: Platform, o: AppOptions = {}) {
 
   app.onError((e, c) => {
     if (e instanceof HttpError) return c.json({ error: e.message }, e.status)
-    if (e instanceof AuthError) return c.json({ error: e.message, code: e.code }, e.status)
+    if (e instanceof AuthError) {
+      if (e.status === 429) p.log.warn('sign-in refused', requestFields(c, e, 429))
+      return c.json({ error: e.message, code: e.code }, e.status)
+    }
     if (e instanceof QualityError) return c.json({ error: e.message }, e.status)
     if (e instanceof QualityError) return c.json({ error: e.message }, e.status)
     if (e instanceof ZodError) return c.json({ error: 'bad request', issues: e.issues.map((i) => `${i.path.join('.') || 'body'}: ${i.message}`) }, 400)
     if (e instanceof CompileError) return c.json({ error: 'workflow does not compile', errors: e.errors, warnings: e.warnings }, 400)
     if (e instanceof PlatformError) return c.json({ error: e.message, ...(e.details ? { errors: e.details } : {}) }, STATUS[e.kind])
     const msg = String((e as Error).message ?? e)
+    p.log.error('request failed', requestFields(c, e, 500))
     return c.json({ error: msg }, 500)
   })
 
@@ -267,7 +282,7 @@ export function createApp(p: Platform, o: AppOptions = {}) {
         if (evs.some((e) => ['run.finished', 'run.failed', 'run.waiting', 'run.cancelled'].includes(e.type))) break
         await stream.sleep(300)
       }
-    })
+    }, async (error) => p.log.error('request failed', requestFields(c, error, 500)))
   })
   app.post('/v1/workflows/:name/runs', async (c) => {
     const b = await json(c, z.object({ input: z.unknown(), requestId: z.string().optional(), customer: z.string().optional(), label: z.string().optional() }))

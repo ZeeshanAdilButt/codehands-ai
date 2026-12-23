@@ -180,7 +180,7 @@ On top of the log: a live stream of a run (server-sent events), a run page with 
 
 **See it.** Runs > open a run > open a box > Input, Output, Prompt, Calls.
 
-**Limits.** The log holds full inputs and outputs, which can contain customer data. Redaction per client is not built. A retention purge exists (`POST /v1/retention/purge`) but nothing schedules it. There is no OpenTelemetry or external tracing; the run id is the correlation id inside Code Hands AI. Logs are plain lines, not structured.
+**Limits.** The log holds full inputs and outputs, which can contain customer data. Redaction per client is not built. A retention purge exists (`POST /v1/retention/purge`) but nothing schedules it. There is no OpenTelemetry or external tracing; the run id is the correlation id inside Code Hands AI, and the server log lines carry it.
 
 ---
 

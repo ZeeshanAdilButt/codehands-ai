@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { Hono } from 'hono'
 import { serveStatic } from '@hono/node-server/serve-static'
-import { createApp, registerRoutes, type AppOptions } from '@ap/control-api'
+import { createApp, registerRoutes, requestFields, type AppOptions } from '@ap/control-api'
 import { builderRoutes } from './routes.ts'
 import { CONSOLE_ROUTES } from './gates.ts'
 import { firstLoginPending, type ConsoleContext } from './context.ts'
@@ -16,6 +16,11 @@ const LOCAL_HOST = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/
  */
 export function createConsoleApp(c: ConsoleContext, o: { staticDir?: string; desktop?: DesktopOptions } & Pick<AppOptions, 'apiKey'> = {}) {
   const app = new Hono()
+  // what the API and the console routes do not handle themselves (the desktop shell's route, the web files)
+  app.onError((e, ctx) => {
+    c.p.log.error('request failed', requestFields(ctx, e, 500))
+    return ctx.text('Internal Server Error', 500)
+  })
 
   // desktop mode (only the desktop shell turns it on): stricter checks than the ones below, and the shell's own sign-in route
   if (o.desktop) {
