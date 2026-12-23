@@ -132,7 +132,7 @@ describe('Dockerfile', () => {
 })
 
 describe('backup scripts', () => {
-  const scripts = ['deploy/backup.sh', 'deploy/backup-loop.sh', 'deploy/restore-test.sh']
+  const scripts = ['deploy/backup.sh', 'deploy/backup-loop.sh', 'deploy/restore-test.sh', 'deploy/restore.sh']
   it('parse as shell', () => {
     const sh = spawnSync('sh', ['-c', 'exit 0'])
     if (sh.error) return // no shell on this machine; the CI job runs `sh -n`
@@ -157,6 +157,13 @@ describe('backup scripts', () => {
     expect(r).toContain('pg_policies')
     expect(r).toContain('trap cleanup EXIT')
     expect(r).not.toMatch(/drop database[^\n]*PGDATABASE/) // never the live one
+  })
+  it('the restore creates the role a dump cannot hold, before it restores, and checks the dump before removing anything', () => {
+    const r = read('deploy/restore.sh')
+    expect(r.indexOf('create role ap_app')).toBeGreaterThan(0)
+    expect(r.indexOf('create role ap_app')).toBeLessThan(r.indexOf('pg_restore --no-owner'))
+    expect(r.indexOf('pg_restore --list')).toBeLessThan(r.indexOf('dropdb'))
+    expect(read('docs/deploy.md')).toContain('/deploy/restore.sh')
   })
   it('the loop runs the backup script that the compose file mounts', () => {
     expect(read('deploy/backup-loop.sh')).toContain('/deploy/backup.sh')

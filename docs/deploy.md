@@ -10,7 +10,7 @@ What is in the repo for this:
 | `deploy/Dockerfile` | one image for the API (with the console's web page), the worker and the one-off commands |
 | `deploy/Caddyfile` | the front door: TLS, everything to the API container |
 | `deploy/env/agency-cloud.env.example`, `client-cloud.env.example` | every setting, with what it means |
-| `deploy/backup.sh`, `backup-loop.sh`, `restore-test.sh` | Postgres dump on a schedule, and the proof that a dump restores |
+| `deploy/backup.sh`, `backup-loop.sh`, `restore.sh`, `restore-test.sh` | Postgres dump on a schedule, restoring one, and the proof that a dump restores |
 | `.github/workflows/ci.yml` | install, type check, layer lint, tests, compose check, image build, real Postgres smoke |
 | `apps/cli/src/ops.ts` (`pnpm ops ...`) | migrate, api, worker, create-owner, reset-link, outbox, backup, restore |
 
@@ -154,14 +154,37 @@ Two layers, both for Postgres:
 
 Run a dump by hand: `docker compose run --rm --no-deps --entrypoint /bin/sh backup /deploy/backup.sh`.
 
-Restore into the running database (this replaces its contents):
+### Restoring
+
+`deploy/restore.sh` restores one dump and replaces everything in the database. It drops and creates the database first when it holds tables (so a dump taken before an upgrade restores cleanly; the database user needs `CREATEDB`), and it creates the role `ap_app`, which a dump does not contain.
+
+Restore on the running stack:
 ```bash
-docker compose stop api worker ingress
+docker compose stop api worker ingress backup
 docker compose run --rm --no-deps --entrypoint /bin/sh backup -c 'ls -1t /backups/*.dump | head -3'   # pick one
-docker compose run --rm --no-deps --entrypoint /bin/sh backup -c 'pg_restore --no-owner --clean --if-exists --exit-on-error -d jiffy /backups/jiffy-20261115T020000Z.dump'
+docker compose run --rm --no-deps --entrypoint /bin/sh backup /deploy/restore.sh /backups/jiffy-20261115T020000Z.dump
 docker compose up -d
 ```
-Files in `AP_FILES_DIR` are not in the dump; back that folder up as well.
+
+Restore onto a new machine (you need the dump, its `.env` and the files archive from the old one):
+```bash
+# the code and the .env are in place, nothing has been started yet
+docker compose up -d --wait postgres
+docker compose run --rm -T --no-deps --entrypoint /bin/sh backup -c 'cat > /backups/restore.dump' < jiffy-20261115T020000Z.dump
+docker compose run --rm --no-deps --entrypoint /bin/sh backup /deploy/restore.sh /backups/restore.dump
+docker compose run --rm -T --no-deps --entrypoint tar api -C /data/files -xzf - < files.tar.gz
+docker compose up -d
+```
+
+For a managed database, run `deploy/restore.sh` from any machine with the Postgres client tools, with `PGHOST`, `PGUSER`, `PGPASSWORD` and `PGDATABASE` set, against a new, empty database. The user needs `CREATEROLE`, or an administrator creates `ap_app` first: `create role ap_app nologin; grant ap_app to <user> with admin option;`.
+
+### What the dump does not hold
+
+- **Files** in `AP_FILES_DIR` (attachments, produced files). Archive them next to each dump:
+  ```bash
+  docker compose run --rm -T --no-deps --entrypoint tar api -C /data/files -czf - . > files.tar.gz
+  ```
+- **`.env`**: the passwords, keys and addresses. Keep a copy in a password manager or secret manager, never with the dumps.
 
 **Restore test.** A backup nobody has restored is a hope. `deploy/restore-test.sh` restores the newest dump into a scratch database (`jiffy_restore_test`), compares the restored data with the data inside the dump by checksum, checks every migration and every row-level security policy came back, and drops the scratch database. It never touches the live one.
 
