@@ -11,6 +11,9 @@ export interface RegistryOptions {
   extra?: AiProvider[]
   overrides?: Partial<Record<ProviderId, AiProvider>>
   anthropicBaseUrl?: string
+  anthropicFetch?: typeof fetch
+  /** The Anthropic key saved by the owner, from wherever it is kept encrypted. */
+  savedAnthropicKey?: () => Promise<string | undefined>
   claude?: { command?: string; prefixArgs?: string[] }
   codex?: { command?: string; prefixArgs?: string[] }
 }
@@ -22,7 +25,7 @@ export class ProviderRegistry {
     const env = o.env ?? process.env
     const s = o.settings
     const real: Record<string, AiProvider> = {
-      anthropic: new AnthropicApiProvider({ apiKey: () => env.ANTHROPIC_API_KEY || s.read().anthropicApiKey, model: () => s.read().anthropicModel, baseUrl: o.anthropicBaseUrl }),
+      anthropic: new AnthropicApiProvider({ apiKey: async () => env.ANTHROPIC_API_KEY || (await o.savedAnthropicKey?.()) || s.read().anthropicApiKey, model: () => s.read().anthropicModel, baseUrl: o.anthropicBaseUrl, fetch: o.anthropicFetch }),
       'claude-cli': new ClaudeCliProvider({
         ...o.claude,
         model: () => s.read().claudeModel,

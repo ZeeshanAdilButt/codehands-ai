@@ -22,6 +22,12 @@ export const DEMO_TENANT = 'demo-shop'
 /** Where blueprint stand-in systems (fake ERPs) keep their data, beside the platform database. */
 export const standInsDir = (dataDir: string) => join(dataDir, 'platform', 'stand-ins')
 
+/** The Anthropic key the owner saved in AI settings, out of the encrypted vault. */
+export async function savedAnthropicKey(vault: FileVault): Promise<string | undefined> {
+  const saved = await vault.get('anthropic')
+  return saved ? (JSON.parse(saved) as { apiKey?: string }).apiKey : undefined
+}
+
 export interface ConsoleContext {
   p: Platform
   tenant: string
@@ -134,12 +140,22 @@ export async function createConsoleContext(o: ConsoleOptions = {}): Promise<Cons
   for (const t of await p.services.admin.tenants()) for (const b of allBlueprints) if (b.restore) await b.restore(p, t.id, { dataDir: standIns })
 
   const settings = new SettingsStore(join(dataDir, 'settings.json'))
+  // older versions kept the Anthropic key in settings.json in plain text: move it to the vault, and only then remove it
+  const plain = settings.read().anthropicApiKey
+  if (plain) {
+    try {
+      await aiVault.set('anthropic', JSON.stringify({ apiKey: plain }))
+      settings.update({ anthropicApiKey: undefined })
+    } catch (e) {
+      p.log.warn('the saved Anthropic key could not be moved to the encrypted vault, so it is still in settings.json', { error: e })
+    }
+  }
   const extra: AiProvider[] = [
     ...p.chatProviders.map((api) => new ChatApiProvider(api, () => settings.read()[`${api.id}Model`])),
     ...(o.extraProviders ?? []),
   ]
   if (o.scriptFile && existsSync(o.scriptFile)) extra.push(new ScriptedProvider(JSON.parse(readFileSync(o.scriptFile, 'utf8'))))
-  const providers = new ProviderRegistry({ settings, env, extra, overrides: o.providerOverrides, anthropicBaseUrl: o.anthropicBaseUrl, claude: o.claude, codex: o.codex })
+  const providers = new ProviderRegistry({ settings, env, extra, overrides: o.providerOverrides, anthropicBaseUrl: o.anthropicBaseUrl, anthropicFetch: o.modelFetch, savedAnthropicKey: () => savedAnthropicKey(aiVault), claude: o.claude, codex: o.codex })
 
   const catalog = () => catalogOf(p.registry)
   const baseNames = new Set(p.registry.list().map((d) => d.name))

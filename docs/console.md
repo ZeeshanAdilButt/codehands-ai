@@ -41,7 +41,8 @@ Sign-in, accept-invitation (`/accept-invite?token=`) and reset-password (`/reset
 | Database (embedded Postgres) and stored files | `.data/console/platform/` | no |
 | A Postgres saved on the Database screen (encrypted) | `.data/console/database.enc.json` and `database.key` | no |
 | Interviews, build records, sandboxes | `.data/console/interviews/`, `.data/console/tenants/WORKSPACE/` | no |
-| Settings and a saved API key | `.data/console/settings.json` | no |
+| Settings | `.data/console/settings.json` | no |
+| A saved AI API key, encrypted | `.data/console/ai-keys.enc.json` (key in `ai-keys.key`) | no |
 
 ## Screens
 

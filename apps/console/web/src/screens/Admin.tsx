@@ -85,7 +85,7 @@ export function Settings() {
     setTest((t) => ({ ...t, [id]: r }))
   }
   const removeKey = async () => {
-    if (!(await confirmDialog({ title: 'Remove the saved API key?', body: <p>The key is deleted from <code>.data/console/settings.json</code> on this machine. Features that need it stop working until you paste a key again, or set <code>ANTHROPIC_API_KEY</code> in the environment. Your Claude Code and Codex logins are not affected.</p>, confirmLabel: 'Remove the key', tone: 'danger' }))) return
+    if (!(await confirmDialog({ title: 'Remove the saved API key?', body: <p>The key is deleted from the encrypted store in this app’s data folder. Features that need it stop working until you paste a key again, or set <code>ANTHROPIC_API_KEY</code> in the environment. Your Claude Code and Codex logins are not affected.</p>, confirmLabel: 'Remove the key', tone: 'danger' }))) return
     await save({ anthropicApiKey: null })
   }
   const keyOk = key.trim() === '' || key.trim().startsWith('sk-')
@@ -111,7 +111,7 @@ export function Settings() {
           <Card title="Anthropic API key" description="Used when you choose Anthropic API key under Ask with. Calls cost money at the API price.">
             {s.anthropicKey ? <p>A key is set from the <b>{s.anthropicKey.source}</b> (ends <code>{s.anthropicKey.hint.slice(3)}</code>).</p> : <p className="muted">No key yet.</p>}
             <form className="col" onSubmit={async (e) => { e.preventDefault(); if (!key.trim() || !keyOk) return; setKeyBusy(true); const ok = await save({ anthropicApiKey: key.trim() }); setKeyBusy(false); if (ok) setKey('') }}>
-              <Field label="Paste a key" help="Kept in .data/console/settings.json on this machine, outside git, and never sent to the browser again. The environment variable ANTHROPIC_API_KEY is used first when it is set." error={keyOk ? undefined : 'An Anthropic key starts with sk-. Check what you pasted.'}><Input type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} placeholder="sk-ant-..." /></Field>
+              <Field label="Paste a key" help="Kept encrypted in this app’s data folder on this machine, and never sent to the browser again. The environment variable ANTHROPIC_API_KEY is used first when it is set." error={keyOk ? undefined : 'An Anthropic key starts with sk-. Check what you pasted.'}><Input type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} placeholder="sk-ant-..." /></Field>
               <div className="row"><Button type="submit" variant="primary" loading={keyBusy} disabled={!key.trim() || !keyOk}>Save key</Button>{s.anthropicKey?.source === 'settings' && <Button variant="danger" onClick={removeKey}>Remove saved key</Button>}</div>
             </form>
           </Card>

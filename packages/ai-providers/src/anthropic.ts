@@ -10,7 +10,7 @@ const CACHEABLE_CHARS = 2000
 
 export interface AnthropicOptions {
   /** Called on every request so a key saved in settings is picked up at once. */
-  apiKey: () => string | undefined
+  apiKey: () => string | undefined | Promise<string | undefined>
   model: () => string | undefined
   baseUrl?: string
   fetch?: typeof fetch
@@ -23,7 +23,7 @@ export class AnthropicApiProvider implements AiProvider {
   constructor(private o: AnthropicOptions) {}
 
   async check(): Promise<Readiness> {
-    const key = this.o.apiKey()
+    const key = await this.o.apiKey()
     return {
       id: this.id,
       label: this.label,
@@ -35,7 +35,7 @@ export class AnthropicApiProvider implements AiProvider {
   }
 
   async chat(req: ChatRequest): Promise<ChatResult> {
-    const key = this.o.apiKey()
+    const key = await this.o.apiKey()
     if (!key) throw new ProviderError(this.id, 'There is no Anthropic API key. Set ANTHROPIC_API_KEY or paste one in Settings.')
     const started = Date.now()
     const f = this.o.fetch ?? fetch

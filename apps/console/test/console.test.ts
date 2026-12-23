@@ -33,6 +33,8 @@ beforeAll(async () => {
     extraProviders: [scripted],
     claude: { command: process.execPath, prefixArgs: [fakeCli] },
     codex: { command: 'definitely-not-installed-xyz' },
+    // a saved key is checked against the models list: never against the real service from a test
+    modelFetch: async () => Response.json({ data: [] }),
   })
   app = createConsoleApp(c)
   // real sign-in: an owner made the way the first start makes one
@@ -70,7 +72,7 @@ describe('console API', () => {
     const r = (await call('PUT', '/api/ai/settings', { anthropicApiKey: 'sk-ant-secret-wxyz' })).body
     expect(JSON.stringify(r)).not.toContain('secret')
     expect(r.settings.anthropicKey).toEqual({ source: 'settings', hint: '...wxyz' })
-    expect(readFileSync(join(scratch, 'data', 'settings.json'), 'utf8')).toContain('sk-ant-secret-wxyz')
+    for (const f of ['settings.json', 'ai-keys.enc.json']) expect(readFileSync(join(scratch, 'data', f), 'utf8'), f).not.toContain('sk-ant-secret')
     await call('PUT', '/api/ai/settings', { anthropicApiKey: null })
     expect((await GET('/api/ai')).body.settings.anthropicKey).toBeNull()
   })

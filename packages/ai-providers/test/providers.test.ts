@@ -166,9 +166,8 @@ describe('Codex CLI provider (fake executable)', () => {
 describe('registry and settings', () => {
   it('remembers the last pick, hides the key, and tests only on request', async () => {
     const settings = new SettingsStore(join(dir, 'settings.json'))
-    settings.update({ anthropicApiKey: 'sk-secret-abcd' })
-    const reg = new ProviderRegistry({ settings, env: {}, anthropicBaseUrl: base, claude: cli('claude'), codex: cli('codex') })
-    const view = JSON.stringify(settings.publicView({}))
+    const reg = new ProviderRegistry({ settings, env: {}, savedAnthropicKey: async () => 'sk-secret-abcd', anthropicBaseUrl: base, claude: cli('claude'), codex: cli('codex') })
+    const view = JSON.stringify(settings.publicView({}, 'sk-secret-abcd'))
     expect(view).not.toContain('sk-secret')
     expect(view).toContain('abcd')
     const r = await reg.readiness()
@@ -192,8 +191,7 @@ describe('registry and settings', () => {
   })
   it('the environment key wins over the saved one', () => {
     const settings = new SettingsStore(join(dir, 's2.json'))
-    settings.update({ anthropicApiKey: 'saved' })
-    expect(settings.publicView({ ANTHROPIC_API_KEY: 'envkey-9999' } as any).anthropicKey).toEqual({ source: 'environment', hint: '...9999' })
+    expect(settings.publicView({ ANTHROPIC_API_KEY: 'envkey-9999' } as any, 'saved').anthropicKey).toEqual({ source: 'environment', hint: '...9999' })
   })
 })
 

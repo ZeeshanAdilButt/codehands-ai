@@ -16,7 +16,7 @@ import { fileText, planPrompt, type PromptPlan, type SyncVersion } from './promp
 import { repeatScore } from './repeat.ts'
 import { HARNESS_SETTINGS, modelsInSpec, modelSpecSchema, parseClientTables, parseWorkflow, parseWorkflowYaml, PlatformError, stableStringify, TABLES_FILE, type ModelSpec } from '@ap/core'
 import { loadEmails, prepareWorkspaceForBlueprint, resolveFiles, connectorLibraryText, kindOf, settingsFor, missingSettings, buildSecret } from '@ap/control-api'
-import { firstLoginPending, type ConsoleContext } from './context.ts'
+import { firstLoginPending, savedAnthropicKey, type ConsoleContext } from './context.ts'
 import { HttpError } from './errors.ts'
 import { NoProjectError } from './projects.ts'
 import { projectRoutes } from './project-routes.ts'
@@ -77,11 +77,11 @@ export function builderRoutes(c: ConsoleContext) {
   // ---- AI providers ("Ask with") ----
   const aiView = async (fresh = false) => {
     const readiness = await c.providers.readiness(fresh)
-    return { providers: readiness, pick: await c.providers.defaultPick(), last: c.providers.last() ?? null, settings: c.settings.publicView(c.env) }
+    return { providers: readiness, pick: await c.providers.defaultPick(), last: c.providers.last() ?? null, settings: c.settings.publicView(c.env, await savedAnthropicKey(c.aiVault)) }
   }
   api.get('/ai', async (ctx) => ctx.json(await aiView()))
   api.put('/ai/settings', async (ctx) => {
-    const { chatApi, ...settings } = await body(ctx, z.object({
+    const { chatApi, anthropicApiKey, ...settings } = await body(ctx, z.object({
       anthropicApiKey: z.string().nullable().optional(), anthropicModel: z.string().optional(),
       claudeModel: z.string().optional(), codexModel: z.string().optional(), claudeUseEnvKey: z.boolean().optional(),
       chatApi: z.object({
@@ -103,7 +103,12 @@ export function builderRoutes(c: ConsoleContext) {
       }
       if (model !== undefined) c.settings.update({ [`${id}Model`]: model })
     }
-    if (Object.keys(settings).length) c.settings.update(settings as any)
+    if (anthropicApiKey !== undefined) {
+      if (anthropicApiKey?.trim()) await c.aiVault.set('anthropic', JSON.stringify({ apiKey: anthropicApiKey.trim() }))
+      else await c.aiVault.delete('anthropic')
+      c.settings.update({ anthropicApiKey: undefined })
+    }
+    if (Object.keys(settings).length) c.settings.update(settings)
     return ctx.json(await aiView(true))
   })
   api.put('/ai/last', async (ctx) => {
