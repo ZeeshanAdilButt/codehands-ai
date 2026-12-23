@@ -1,4 +1,4 @@
-import { stableHash, type ModelCapability, type ModelPolicy, type ModelRouteRule } from '@ap/core'
+import { InputTooLarge, estimateTokens, modelFacts, stableHash, type ModelPolicy, type ModelRouteRule, type ModelCapability } from '@ap/core'
 import type { Model, ModelProvider, ModelRequest, ModelResponse } from '@ap/ports'
 
 export interface ModelInfo {
@@ -10,6 +10,7 @@ export interface ModelInfo {
   fallback?: string
   /** Optional declared capabilities (e.g. 'json', 'vision', 'tools', 'long_context'). */
   capabilities?: ModelCapability[]
+  /** The largest input it takes, in tokens. Overrides the published figure in `modelFacts`. */
   contextWindow?: number
 }
 
@@ -39,7 +40,7 @@ interface BreakerState {
 
 /**
  * One Model port for every model call: resolves per-box ModelPolicy (fallback, route, cascade),
- * checks capabilities, guards providers with a circuit breaker, applies timeouts, and fills in cost
+ * checks capabilities and input size, guards providers with a circuit breaker, applies timeouts, and fills in cost
  * and routing metadata. The harness recorder wraps this, so every call is stored.
  */
 export class ModelGateway implements Model {
@@ -61,6 +62,8 @@ export class ModelGateway implements Model {
     const tried: string[] = []
     const reasons: string[] = []
     let lastError: unknown
+    /** The last failure that was not about size: when one candidate broke, that is what to report. */
+    let failure: unknown
 
     // In single-model mode, we can still follow global catalog `info.fallback` dynamically.
     const queue = [...candidates]
@@ -70,10 +73,11 @@ export class ModelGateway implements Model {
       tried.push(model)
 
       const info = await this.catalog(model, req.meta?.tenantId)
-      const skipReason = this.checkAvailability(model, info, req.capabilities, req.meta?.tenantId)
-      if (skipReason) {
-        reasons.push(`${model}: ${skipReason}`)
-        lastError = new Error(skipReason)
+      const skip = this.checkAvailability(model, info, req)
+      if (skip) {
+        reasons.push(`${model}: ${skip.message}`)
+        lastError = skip
+        if (!(skip instanceof InputTooLarge)) failure = skip
         if (!req.policy && info?.fallback) queue.push(info.fallback)
         continue
       }
@@ -82,7 +86,7 @@ export class ModelGateway implements Model {
       if (!provider) {
         const msg = `no provider for model "${model}"`
         reasons.push(msg)
-        lastError = new Error(msg)
+        lastError = failure = new Error(msg)
         if (!req.policy && info?.fallback) queue.push(info.fallback)
         continue
       }
@@ -98,7 +102,7 @@ export class ModelGateway implements Model {
           } catch (e) {
             const msg = e instanceof Error ? e.message : String(e)
             // only a busy provider is worth waiting for; the breaker still counts every such failure
-            if (i >= (this.opts.retries ?? 0) || !isTransientError(msg)) throw e
+            if (i >= (this.opts.retries ?? 0) || !isBusy(e)) throw e
             this.recordFailure(model, req.meta?.tenantId)
             if (this.isCircuitOpen(model, req.meta?.tenantId)) throw e
             const wait = (this.opts.backoffMs ?? 500) * 2 ** i
@@ -107,10 +111,9 @@ export class ModelGateway implements Model {
           }
         }
         this.recordSuccess(model, req.meta?.tenantId)
-        const cost = res.costUsd || (info ? (res.tokensIn * info.inputPerMTok + res.tokensOut * info.outputPerMTok) / 1_000_000 : 0)
         return {
           ...res,
-          costUsd: cost,
+          costUsd: costOf(res, info),
           requestedModel: req.model,
           strategy,
           triedModels: tried,
@@ -120,14 +123,16 @@ export class ModelGateway implements Model {
         }
       } catch (e) {
         lastError = e
+        if (!(e instanceof InputTooLarge)) failure = e
         const msg = e instanceof Error ? e.message : String(e)
         reasons.push(`${model}: ${msg}`)
-        if (isTransientError(msg)) this.recordFailure(model, req.meta?.tenantId)
+        if (isBusy(e)) this.recordFailure(model, req.meta?.tenantId)
         if (!req.policy && info?.fallback) queue.push(info.fallback)
       }
     }
 
-    throw lastError instanceof Error ? lastError : new Error(String(lastError))
+    const error = failure ?? lastError
+    throw error instanceof Error ? error : new Error(String(error))
   }
 
   private async generateConsensus(req: ModelRequest, policy: Extract<ModelPolicy, { strategy: 'consensus' }>): Promise<ModelResponse> {
@@ -143,12 +148,12 @@ export class ModelGateway implements Model {
       else errors.push(`${policy.models[i]}: ${s.reason instanceof Error ? s.reason.message : String(s.reason)}`)
     }
     if (successes.length === 0) {
+      const reasons = settled.map((s) => (s as PromiseRejectedResult).reason)
+      if (reasons.every((r) => r instanceof InputTooLarge)) throw reasons[0]
       throw new Error(`consensus failed: all models failed (${errors.join('; ')})`)
     }
 
-    let tokensIn = successes.reduce((a, r) => a + r.tokensIn, 0)
-    let tokensOut = successes.reduce((a, r) => a + r.tokensOut, 0)
-    let costUsd = successes.reduce((a, r) => a + r.costUsd, 0)
+    const paid = [...successes]
     const triedModels = [...policy.models]
 
     let winner: ModelResponse | undefined
@@ -162,9 +167,7 @@ export class ModelGateway implements Model {
         meta: req.meta,
         timeoutMs: req.timeoutMs,
       })
-      tokensIn += judgeRes.tokensIn
-      tokensOut += judgeRes.tokensOut
-      costUsd += judgeRes.costUsd
+      paid.push(judgeRes)
       const idx = Number((judgeRes.json as any)?.winner)
       winner = Number.isInteger(idx) && idx >= 0 && idx < successes.length ? successes[idx] : successes[0]
     } else {
@@ -190,11 +193,14 @@ export class ModelGateway implements Model {
       }
     }
 
+    const sum = (of: (r: ModelResponse) => number | undefined) => paid.reduce((a, r) => a + (of(r) ?? 0), 0)
     return {
       ...winner,
-      tokensIn,
-      tokensOut,
-      costUsd,
+      tokensIn: sum((r) => r.tokensIn),
+      tokensOut: sum((r) => r.tokensOut),
+      costUsd: sum((r) => r.costUsd),
+      cachedTokens: sum((r) => r.cachedTokens) || undefined,
+      cacheWriteTokens: sum((r) => r.cacheWriteTokens) || undefined,
       requestedModel: req.model,
       strategy: 'consensus',
       triedModels,
@@ -210,30 +216,33 @@ export class ModelGateway implements Model {
 
   private async callSingle(model: string, req: ModelRequest): Promise<ModelResponse> {
     const info = await this.catalog(model, req.meta?.tenantId)
-    const skipReason = this.checkAvailability(model, info, req.capabilities, req.meta?.tenantId)
-    if (skipReason) throw new Error(skipReason)
+    // the request is the box's own, but each model is checked under its own name
+    const skip = this.checkAvailability(model, info, req)
+    if (skip) throw skip
     const provider = this.providerFor(model, info)
     if (!provider) throw new Error(`no provider for model "${model}"`)
     try {
       const timeoutMs = req.timeoutMs ?? this.opts.timeoutMs ?? 120_000
       const res = await withTimeout(provider.generate({ ...req, model }), timeoutMs, `model ${model}`)
       this.recordSuccess(model, req.meta?.tenantId)
-      const cost = res.costUsd || (info ? (res.tokensIn * info.inputPerMTok + res.tokensOut * info.outputPerMTok) / 1_000_000 : 0)
-      return { ...res, costUsd: cost }
+      return { ...res, costUsd: costOf(res, info) }
     } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e)
-      if (isTransientError(msg)) this.recordFailure(model, req.meta?.tenantId)
+      if (isBusy(e)) this.recordFailure(model, req.meta?.tenantId)
       throw e
     }
   }
 
-  private checkAvailability(model: string, info: ModelInfo | undefined, required?: ModelCapability[], tenantId?: string): string | undefined {
-    if (info?.enabled === false) return `model ${model} is switched off`
-    if (required?.length && info?.capabilities) {
-      const missing = required.filter((c) => !info.capabilities!.includes(c))
-      if (missing.length) return `model ${model} lacks capabilities: ${missing.join(', ')}`
+  /** Why this model cannot take this request, before any call is made. */
+  private checkAvailability(model: string, info: ModelInfo | undefined, req: ModelRequest): Error | undefined {
+    if (info?.enabled === false) return new Error(`model ${model} is switched off`)
+    if (req.capabilities?.length && info?.capabilities) {
+      const missing: ModelCapability[] = req.capabilities.filter((c) => !info.capabilities!.includes(c))
+      if (missing.length) return new Error(`model ${model} lacks capabilities: ${missing.join(', ')}`)
     }
-    if (this.isCircuitOpen(model, tenantId)) return `model ${model} circuit open`
+    const limit = info?.contextWindow ?? modelFacts(model).maxInput
+    const tokens = limit ? estimateTokens(req) : 0
+    if (limit && tokens > limit) return new InputTooLarge(model, tokens, limit)
+    if (this.isCircuitOpen(model, req.meta?.tenantId)) return new Error(`model ${model} circuit open`)
     return undefined
   }
 
@@ -302,8 +311,22 @@ function matchesRule(rule: ModelRouteRule, req: ModelRequest): boolean {
   return true
 }
 
-function isTransientError(msg: string): boolean {
+/** A busy or unreachable provider: worth a wait, and it counts against the circuit breaker. */
+function isBusy(e: unknown): boolean {
+  // a size is not an error code, though "1,500,000 tokens" has one in it
+  if (e instanceof InputTooLarge) return false
+  const msg = e instanceof Error ? e.message : String(e)
   return /\b(429|500|502|503|529)\b|rate[- ]?limit|overloaded|timed out|timeout|temporarily unavailable/i.test(msg)
+}
+
+/** The provider's own figure when it gives one; otherwise from the catalog price, with cached input at its price. */
+function costOf(res: ModelResponse, info: ModelInfo | undefined): number {
+  if (res.costUsd || !info) return res.costUsd
+  const facts = modelFacts(res.model)
+  const read = res.cachedTokens ?? 0
+  const written = res.cacheWriteTokens ?? 0
+  const input = res.tokensIn - read - written + read * facts.cacheRead + written * facts.cacheWrite
+  return (input * info.inputPerMTok + res.tokensOut * info.outputPerMTok) / 1_000_000
 }
 
 function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
