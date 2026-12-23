@@ -38,7 +38,7 @@ export class ClientViewService {
        from runs where mode = 'live' and created_at >= $1::timestamptz group by workflow`,
       [since],
     )
-    const open = await db.query(`select workflow, count(*)::int as n from reviews where status = 'asked' group by workflow`)
+    const open = await db.query(`select v.workflow, count(*)::int as n from reviews v join runs r on r.id = v.run_id where v.status = 'asked' and r.mode = 'live' group by v.workflow`)
     return {
       workflows: names.map((name) => {
         const s = stats.find((r) => r.workflow === name)

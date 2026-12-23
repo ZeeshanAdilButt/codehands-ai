@@ -350,9 +350,9 @@ export function createApp(p: Platform, o: AppOptions = {}) {
   })
 
   // ---- Review ----
-  app.get('/v1/reviews', async (c) => c.json(await s.runs.openReviews(t(c))))
+  app.get('/v1/reviews', async (c) => c.json(await s.runs.openReviews(t(c), { liveOnly: !can(c.get('role'), 'build.write') })))
   /** Reviews people have answered: what they decided, changed, how long it waited, and whether the correction was reused. */
-  app.get('/v1/reviews/history', async (c) => c.json(await s.runs.reviewHistory(t(c), { limit: Number(c.req.query('limit')) || undefined, offset: Number(c.req.query('offset')) || undefined, workflow: c.req.query('workflow') })))
+  app.get('/v1/reviews/history', async (c) => c.json(await s.runs.reviewHistory(t(c), { limit: Number(c.req.query('limit')) || undefined, offset: Number(c.req.query('offset')) || undefined, workflow: c.req.query('workflow'), liveOnly: !can(c.get('role'), 'build.write') })))
   app.get('/v1/reviews/:id', async (c) => c.json(await s.runs.review(t(c), c.req.param('id'))))
   app.get('/v1/feedback', async (c) => c.json(await s.runs.feedback(t(c), Query.limit.parse(c.req.query('limit')))))
   app.post('/v1/reviews/:id/answer', async (c) => {

@@ -299,7 +299,7 @@ export class TestService {
     for (const b of bundles) {
       const latest = await db.query(
         `select distinct on (r.case_id) r.case_id, r.run_id
-         from test_results r where r.bundle_id = $1 order by r.case_id, r.created_at desc, r.id desc`,
+         from test_results r where r.bundle_id = $1 and r.details->>'status' is distinct from '${PURGED}' order by r.case_id, r.created_at desc, r.id desc`,
         [b.id],
       )
       const runIds = latest.map((r) => r.run_id as string | null).filter((id): id is string => !!id)

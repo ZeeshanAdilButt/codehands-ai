@@ -213,7 +213,7 @@ export class RunsService {
    * The people's queue, oldest first. Each item carries what the person needs to decide: the review's data (the result of the
    * box before), the run's own input (the email or document), who it is for and what started the run.
    */
-  async openReviews(tenantId: string) {
+  async openReviews(tenantId: string, o: { liveOnly?: boolean } = {}) {
     const rows = await this.root.forTenant(tenantId).query(
       // corrections are counted once for every box, not once for every waiting review
       `with corrections as materialized (
@@ -222,7 +222,8 @@ export class RunsService {
        select r.id, r.run_id, r.node_id, r.workflow, r.question, r.data, r.options, r.asked_at, u.customer, u.trigger_kind, u.input as run_input,
          coalesce(c.n, 0) as corrections_before
        from reviews r join runs u on u.id = r.run_id left join corrections c on c.workflow = r.workflow and c.node_id = r.node_id
-       where r.status = 'asked' order by r.asked_at`,
+       where r.status = 'asked' and ($1::boolean is not true or u.mode = 'live') order by r.asked_at`,
+      [o.liveOnly ?? false],
     )
     return rows.map((r) => ({ id: r.id, runId: r.run_id, nodeId: r.node_id, workflow: r.workflow, question: r.question, data: r.data, options: r.options, askedAt: iso(r.asked_at), customer: r.customer, trigger: r.trigger_kind as string | null, source: r.run_input, correctionsBefore: r.corrections_before as number }))
   }
@@ -231,7 +232,7 @@ export class RunsService {
    * Reviews that people have answered, newest first, with what they decided, what they changed, how long it waited, and whether
    * the correction was used again (a memory made from that run that is now approved, and how often it has been used).
    */
-  async reviewHistory(tenantId: string, o: { limit?: number; offset?: number; workflow?: string } = {}) {
+  async reviewHistory(tenantId: string, o: { limit?: number; offset?: number; workflow?: string; liveOnly?: boolean } = {}) {
     const rows = await this.root.forTenant(tenantId).query(
       `select v.id, v.run_id, v.node_id, v.workflow, v.question, v.data, v.answer, v.answered_by, v.asked_at, v.answered_at, u.customer, u.trigger_kind, u.input as run_input,
          f.before as fb_before, f.after as fb_after, f.used_later,
@@ -239,9 +240,9 @@ export class RunsService {
          (select coalesce(sum(m.uses),0)::int from memories m where ((m.evidence is null and m.source_run_id = v.run_id) or m.evidence @> jsonb_build_array(jsonb_build_object('id', f.id))) and m.status = 'approved') as memory_uses,
          (select count(*)::int from memories m where ((m.evidence is null and m.source_run_id = v.run_id) or m.evidence @> jsonb_build_array(jsonb_build_object('id', f.id))) and m.status = 'approved') as memories_approved
        from reviews v join runs u on u.id = v.run_id left join feedback f on f.review_id = v.id
-       where v.status = 'answered' and ($3::text is null or v.workflow = $3)
+       where v.status = 'answered' and ($3::text is null or v.workflow = $3) and ($4::boolean is not true or u.mode = 'live')
        order by v.answered_at desc nulls last limit $1 offset $2`,
-      [Math.min(Math.max(o.limit ?? 50, 1), 200), Math.max(o.offset ?? 0, 0), o.workflow ?? null],
+      [Math.min(Math.max(o.limit ?? 50, 1), 200), Math.max(o.offset ?? 0, 0), o.workflow ?? null, o.liveOnly ?? false],
     )
     return rows.map((r) => {
       const a = (r.answer ?? {}) as { decision?: string; changes?: Record<string, unknown>; comment?: string }

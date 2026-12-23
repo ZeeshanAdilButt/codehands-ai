@@ -78,8 +78,8 @@ Who may write: in the tables below `owner` means the agency (`agency-owner`; mos
 
 | Call | Role | What it gives the screen |
 | --- | --- | --- |
-| `GET /v1/reviews` | any | open reviews with their data, options, the run's own input (`source`), who it is for and how many corrections the box had before |
-| `GET /v1/reviews/history?limit=&offset=&workflow=` | any | answered reviews: decision, changes, comment, how long it waited, and whether the correction was reused (`reuse`) |
+| `GET /v1/reviews` | any | open reviews with their data, options, the run's own input (`source`), who it is for and how many corrections the box had before. Client roles see only the reviews of live runs |
+| `GET /v1/reviews/history?limit=&offset=&workflow=` | any | answered reviews: decision, changes, comment, how long it waited, and whether the correction was reused (`reuse`). Client roles see only live runs |
 | `GET /v1/reviews/:id` | any | one review with its run status, answer and who answered |
 | `POST /v1/reviews/:id/answer` | any | `{ decision, changes?, comment? }`; `decision` must be one of the options; the first answer wins; repeating the same decision is harmless; another decision, or different changes, after it gets `409` with who answered; resumes the run |
 | `GET /v1/feedback` | any | what people changed in reviews (for memory proposals) |

@@ -74,6 +74,24 @@ describe('draft, staging and test runs', () => {
     expect((await costs()).today.runs).toBe(c.today.runs + 1)
   })
 
+  it('keeps the questions of test runs away from the client, its counts and the waiting alerts', async () => {
+    const db = p.root.forTenant(T)
+    const overview = async () => (await call('client-staff', 'GET', '/v1/client/overview')).body.openReviews
+    const queue = async (role: string) => (await call(role, 'GET', '/v1/reviews')).body.length
+    const [seen, mine, all] = [await overview(), await queue('client-staff'), await queue('agency-owner')]
+    const tried = (await p.services.ingress.api(T, workflow, input, { test: true })).runId
+    await db.query(`insert into reviews (id, tenant_id, run_id, node_id, workflow, question, status, asked_at) values ('rev_test_old', $1, $2, 'desk', 'test-only', 'ok?', 'asked', now() - interval '3 days')`, [T, tried])
+
+    expect(await overview()).toBe(seen)
+    expect(await queue('client-staff')).toBe(mine)
+    expect(await queue('agency-owner')).toBe(all + 1)
+    const rule = await p.quality.alerts.check(T, { workflow: 'test-only', type: 'review_waiting', params: { hours: 1 } })
+    expect(rule).toEqual([])
+    expect((await p.services.monitoring.alerts(T, { reviewWaitingHours: 1 })).filter((a) => a.workflow === 'test-only')).toEqual([])
+    expect((await p.services.monitoring.workflowSummary(T, 'test-only')).openReviews).toBe(0)
+    await db.query(`delete from reviews where id = 'rev_test_old'`)
+  })
+
   it('marks old draft and console test runs as test runs, and leaves them readable', async () => {
     const db = p.root.forTenant(T)
     const old = (id: string, meta: object, key: string | null) => db.query(`insert into runs (id, tenant_id, workflow, status, mode, meta, dedupe_key) values ($1,$2,'old','finished','live',$3::jsonb,$4)`, [id, T, JSON.stringify(meta), key])
