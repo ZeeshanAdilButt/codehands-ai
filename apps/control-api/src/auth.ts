@@ -47,7 +47,12 @@ export function installAuth(app: Hono<Env>, accounts: AccountService, o: AuthOpt
     const { bearer, cookie } = tokenOf(c)
     if (bearer?.startsWith('jfw_') && `${c.req.method} ${route.path}` === 'POST /v1/ingress/:source') {
       const tenant = c.req.header('x-tenant-id')?.trim() ?? ''
-      const source = decodeURIComponent(c.req.path.slice(c.req.path.lastIndexOf('/') + 1))
+      let source = c.req.path.slice(c.req.path.lastIndexOf('/') + 1)
+      try {
+        source = decodeURIComponent(source)
+      } catch {
+        // not an escaped name: it is looked up as written, and is not found
+      }
       if (!TENANT_ID.test(tenant) || !(await o.sourceToken?.(tenant, source, bearer))) throw new HttpError(401, 'this token does not open that source of that workspace')
       c.set('caller', { kind: 'service', role: 'client-staff', memberships: [] })
       c.set('role', 'client-staff')

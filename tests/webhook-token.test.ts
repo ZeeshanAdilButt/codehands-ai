@@ -34,6 +34,7 @@ describe('a webhook sender has a token for one source', () => {
     const sender = { authorization: `Bearer ${token}`, 'x-tenant-id': 't1', 'x-role': 'agency-owner' }
 
     expect((await call('POST', '/v1/ingress/orders', sender, { n: 2 })).status).toBe(202)
+    expect((await call('POST', '/v1/ingress/%E0', sender, { n: 2 })).status).toBeLessThan(500)
     // another source, another workspace, any other route, and a role it asks for: all refused
     expect((await call('POST', '/v1/ingress/other', sender, { n: 2 })).status).toBe(401)
     expect((await call('POST', '/v1/ingress/orders', { ...sender, 'x-tenant-id': 't2' }, { n: 2 })).status).toBe(401)
