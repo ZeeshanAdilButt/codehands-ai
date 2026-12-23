@@ -588,7 +588,14 @@ export function createApp(p: Platform, o: AppOptions = {}) {
   })
   app.post('/v1/retention/purge', async (c) => {
     const b = await json(c, z.object({ fullDays: z.number().int().positive().optional(), keptDays: z.number().int().positive().optional() }))
-    return c.json(await s.retention.purge(t(c), b))
+    return c.json(await s.retention.purge(t(c), { ...b, actor: c.get('actor') }))
+  })
+  const retentionView = async (tenant: string) => ({ ...(await s.retention.settings(tenant)), purges: await s.retention.purges(tenant) })
+  app.get('/v1/retention', async (c) => c.json(await retentionView(t(c))))
+  app.put('/v1/retention', async (c) => {
+    const b = await json(c, z.object({ enabled: z.boolean(), fullDays: z.number(), keptDays: z.number() }))
+    await s.retention.save(t(c), b, c.get('actor'))
+    return c.json(await retentionView(t(c)))
   })
   app.get('/v1/audit', async (c) => c.json(await s.admin.audit(t(c))))
   app.get('/v1/queue', async (c) => c.json(await p.queue.stats('runs')))

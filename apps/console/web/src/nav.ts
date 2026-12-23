@@ -42,6 +42,7 @@ export const NAV: NavItem[] = [
   { path: '/models', label: 'Models', icon: 'cpu', group: 'Setup', who: 'agency' },
   { path: '/memory', label: 'Memory', icon: 'database', group: 'Setup', who: 'agency', keywords: 'rules facts' },
   { path: '/people', label: 'People', icon: 'users', group: 'Setup', who: 'owner', keywords: 'invite team access' },
+  { path: '/retention', label: 'Data retention', icon: 'trash', group: 'Setup', who: 'owner', keywords: 'keep delete remove purge old data days privacy' },
   { path: '/settings', label: 'AI settings', icon: 'settings', group: 'Setup', who: 'owner', keywords: 'provider key claude codex billing login' },
 ]
 

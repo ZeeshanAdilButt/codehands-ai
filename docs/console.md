@@ -59,6 +59,7 @@ Sign-in, accept-invitation (`/accept-invite?token=`) and reset-password (`/reset
 | Quality (Judges, Prompt proposals) | One navigation item, two tabs. Create a judge and check it against your pass and fail marks; compare, approve or reject a proposed prompt | `/v1/judges` |
 | Prompt proposals | Compare, approve (saved under the label `proposed`) or reject | `/v1/prompt-proposals` |
 | Models, Memory | As before | `/v1/models`, `/v1/memories` |
+| Data retention | How long this workspace keeps run data, turned on by the owner, and what has been removed | `/v1/retention` |
 | AI settings | Provider readiness, connection tests, API keys and model names (owner) | `/api/ai/*` |
 
 Built since: the Ask AI session per interview with live progress and the login that is billed; People (invitations with a role, pending list, copy link, revoke); Password and the first-password bar; Code tab editing for a client component (library code stays read only); canvas editing (palette, drag or form arrows, delete a box) on the client folder page; Rerun from this box on a run; Connectors with secrets in an encrypted local vault (`vault.enc.json` and `vault.key` in the data folder, or `JIFFY_VAULT_KEY`). Never committed or pushed by any of it. Still not built: editing the canvas from the Ask AI interview picture, editing library code, SSO.

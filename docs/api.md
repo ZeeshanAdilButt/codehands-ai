@@ -153,7 +153,9 @@ A rule whose type does not fit the expected value (a tolerance on a text) is com
 | `GET /v1/monitoring/:workflow/compare?bundles=a,b&since=` | any | live runs of bundles side by side (default: the live and canary bundles, runs since the canary was set): runs, finished, waiting, failed, share that needed a person, review corrections, box retries per run, cost and time per run; also the labels with the canary split |
 | `GET /v1/monitoring/alerts` | any | alerts computed now |
 | `GET /v1/budgets`, `PUT /v1/budgets/:scope` | any / owner | limits and today's usage (`run`, `tenant-day`) |
-| `POST /v1/retention/purge` | owner | removes payloads, run state and stored files past their age |
+| `GET /v1/retention` | owner | `{ enabled, fullDays, keptDays, updatedBy, updatedAt, lastRunAt, purges }`: how long this workspace keeps run data and the latest removals |
+| `PUT /v1/retention` | owner | `{ enabled, fullDays, keptDays }`: days from 1 to 3650, `keptDays` (reviewed runs and test cases) not under `fullDays`. While enabled, the server removes what is past its age every 10 minutes |
+| `POST /v1/retention/purge` | owner | removes payloads, run state and stored files past their age now; `{ fullDays?, keptDays? }`, else the saved days, else 30 and 90 |
 | `GET /v1/audit` | any | who changed what |
 | `GET /v1/queue` | any | queue counts by status |
 
@@ -380,7 +382,7 @@ Two rules sit on top: only an owner may put a bundle on the `live` label (builde
 | `POST /v1/workflows/:name/rollback` | `live.promote` | owner |
 | `PUT /v1/models/:name` | `models.write` | owner |
 | `PUT /v1/budgets/:scope` | `budgets.write` | owner |
-| `POST /v1/retention/purge` | `retention.purge` | owner |
+| `GET /v1/retention`, `PUT /v1/retention`, `POST /v1/retention/purge` | `retention.purge` | owner |
 | `GET /v1/judges`, `GET /v1/judges/warnings`, `GET /v1/judges/:id`, `GET /v1/judges/:id/calibrations` | `quality.read` | owner, builder, client admin |
 | `POST /v1/judges`, `POST /v1/judges/:id/versions`, `POST /v1/judges/:id/grade`, `POST /v1/judges/:id/calibrate` | `quality.write` | owner, builder, client admin |
 | `PUT /v1/runs/:id/human-label` | `review.answer` | all roles |

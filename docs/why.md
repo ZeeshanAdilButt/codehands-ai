@@ -180,7 +180,7 @@ On top of the log: a live stream of a run (server-sent events), a run page with 
 
 **See it.** Runs > open a run > open a box > Input, Output, Prompt, Calls.
 
-**Limits.** The log holds full inputs and outputs, which can contain customer data. Redaction per client is not built. A retention purge exists (`POST /v1/retention/purge`) but nothing schedules it. There is no OpenTelemetry or external tracing; the run id is the correlation id inside Code Hands AI, and the server log lines carry it.
+**Limits.** The log holds full inputs and outputs, which can contain customer data. Redaction per client is not built. An owner sets per workspace how long run data is kept (Data retention in the console); nothing is removed until they turn it on. There is no OpenTelemetry or external tracing; the run id is the correlation id inside Code Hands AI, and the server log lines carry it.
 
 ---
 
@@ -454,7 +454,7 @@ Honesty matters more than a long feature list. In short, at the time of writing:
 - Everything above is built and tested against **stand-ins**: a fake model, fake ERP, fake mail, a fake coding agent and an embedded Postgres. Real Claude Code, Codex, Anthropic, OpenAI, Gmail, Slack, WhatsApp, SMTP, GitHub and Google sign-in have never been called by any test.
 - The Docker stack validates and the image builds in CI, but it has never been started from the image.
 - Mailbox polling exists as code, but no running process calls it.
-- No OpenTelemetry, no prompt caching, no per-client redaction, no retention scheduler, no outside security review.
+- No OpenTelemetry, no prompt caching, no per-client redaction, no outside security review.
 
 The full, dated table of what is real, stubbed or untried is section 16 of [architecture.md](../architecture.md#16-real-stubbed-or-untried).
 

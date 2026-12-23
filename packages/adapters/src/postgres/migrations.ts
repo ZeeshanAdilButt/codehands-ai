@@ -252,6 +252,20 @@ grant select, insert, update, delete on review_notice_settings to ap_app;
 grant select, insert, update, delete on review_notices to ap_app;
 `
 
+/**
+ * How long each workspace keeps run data (docs/accounts.md). No row means nothing is removed on a schedule:
+ * removing is for good, so an owner has to ask for it.
+ */
+const m16 = `
+create table if not exists retention_settings (
+  tenant_id text primary key, enabled boolean not null default false, full_days int not null, kept_days int not null,
+  updated_by text, updated_at timestamptz not null default now(), last_run_at timestamptz
+);
+alter table retention_settings enable row level security;
+create policy tenant_isolation on retention_settings using (tenant_id = current_setting('app.tenant_id', true)) with check (tenant_id = current_setting('app.tenant_id', true));
+grant select, insert, update, delete on retention_settings to ap_app;
+`
+
 export const MIGRATIONS: { id: number; name: string; sql: () => string }[] = [
   { id: 1, name: 'core tables', sql: () => m1 },
   { id: 2, name: 'row level security', sql: rlsSql },
@@ -262,6 +276,7 @@ export const MIGRATIONS: { id: number; name: string; sql: () => string }[] = [
   { id: 8, name: 'field rules of test sets', sql: () => m8 },
   { id: 9, name: 'what a memory was learned from', sql: () => m9 },
   { id: 15, name: 'telling reviewers that a run waits', sql: () => m15 },
+  { id: 16, name: 'how long run data is kept', sql: () => m16 },
 ]
 
 /** Core migrations and account migrations, in id order. */

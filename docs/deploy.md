@@ -120,6 +120,10 @@ pnpm migrate                                          # the same, from a checkou
 
 Run one migrator at a time: the compose file does, and on other platforms run it as a single task before starting the new API and workers. The API and worker do not migrate on their own (`autoMigrate` is off for them); they wait up to two minutes for the migrations to appear.
 
+## How long run data is kept
+
+Nothing is removed until the agency owner turns it on for a workspace, under Data retention in the console. The process that runs the timers (the `api` service, the console or the desktop app) then removes what is past its age every 10 minutes and writes what it removed to the audit log: how many runs and files, the days used, and the first 200 run ids. What goes: inputs, outputs, recorded calls, saved run state, review data, edited data and uploaded files. What stays: the run's status, cost and timings, and what people or models wrote about runs elsewhere (test case files, memories, judge reasons, prompt proposals). Backups taken before still hold the data until they age out.
+
 ## Server logs
 
 The API, the worker, the console and the desktop server write one JSON object per line to stderr:
