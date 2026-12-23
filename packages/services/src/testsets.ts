@@ -1,5 +1,5 @@
 import { BadRequestError, ConflictError, NotFoundError, newId } from '@ap/core'
-import { recording } from '@ap/ports'
+import { hasRedaction, privateValues, recording, workingValue } from '@ap/ports'
 import type { DatabaseRoot, Replayer } from '@ap/ports'
 
 /** Fraction of leaf values in `expected` that `actual` matches (1 = identical on every expected field). */
@@ -20,7 +20,7 @@ export function scoreOutput(expected: unknown, actual: unknown): { score: number
       return
     }
     total++
-    if (JSON.stringify(e) === JSON.stringify(a)) matched++
+    if (!hasRedaction(e) && JSON.stringify(e) === JSON.stringify(a)) matched++
     else misses.push(path)
   }
   const countLeaves = (v: unknown): number => (v !== null && typeof v === 'object' ? Object.values(v as object).reduce((n: number, x) => n + countLeaves(x), 0) : 1)
@@ -34,19 +34,22 @@ export function scoreOutput(expected: unknown, actual: unknown): { score: number
  * and comparing the result to the expected output.
  */
 export class TestService {
-  constructor(private root: DatabaseRoot, private replayer: Replayer) {}
+  constructor(private root: DatabaseRoot, private replayer: Replayer, private executionKey?: Buffer) {}
 
   /** "Mark this run as correct": the run's output (or the one given) becomes the expected output. */
   async createCaseFromRun(tenantId: string, runId: string, o: { name: string; expected?: unknown; tags?: string[]; pick?: (output: any) => unknown }): Promise<string> {
     const db = this.root.forTenant(tenantId)
-    const run = (await db.query('select workflow, input, output, status, mode from runs where id = $1', [runId]))[0]
+    const run = (await db.query('select workflow, input, output, private_output, status, mode from runs where id = $1', [runId]))[0]
     if (!run) throw new NotFoundError(`run ${runId} not found`)
     if (run.status !== 'finished') throw new ConflictError('only a finished run can become a test case')
-    const expected = o.expected ?? (o.pick ? o.pick(run.output) : run.output)
+    const output = workingValue([tenantId, runId, 'output'], run.output, run.private_output, this.executionKey)
+    const expected = o.expected ?? (o.pick ? o.pick(output) : output)
     if (scoreOutput(expected, expected).total === 0) throw new BadRequestError('the expected output has no fields to compare; check what you picked from the run output')
     const safe = await recording(db, tenantId)
     const id = newId('case')
-    await db.query('insert into test_cases (id, tenant_id, workflow, name, source_run_id, input, expected, tags) values ($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb,$8::jsonb)', [id, tenantId, run.workflow, safe.text(o.name), runId, safe.json(run.input), safe.json(expected), safe.json(o.tags ?? [])])
+    const displayed = safe.json(expected)
+    const sealed = privateValues([tenantId, id, 'expected'], expected, displayed, this.executionKey)
+    await db.query('insert into test_cases (id, tenant_id, workflow, name, source_run_id, input, expected, tags, private_expected) values ($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb,$8::jsonb,$9)', [id, tenantId, run.workflow, safe.text(o.name), runId, safe.json(run.input), displayed, safe.json(o.tags ?? []), sealed])
     return id
   }
 
@@ -93,7 +96,7 @@ export class TestService {
   /** Replay every case on a bundle and store the scores. `pick` selects the part of the run output to compare. */
   async scoreBundle(tenantId: string, workflow: string, bundleId: string, o: { pick?: (output: any) => unknown } = {}) {
     const db = this.root.forTenant(tenantId)
-    const cases = await db.query('select id, name, source_run_id, expected from test_cases where workflow = $1', [workflow])
+    const cases = await db.query('select id, name, source_run_id, expected, private_expected from test_cases where workflow = $1', [workflow])
     const results: { caseId: string; name: string; score: number; runId?: string; status: string; misses: string[] }[] = []
     for (const c of cases) {
       let score = 0
@@ -105,8 +108,10 @@ export class TestService {
         runId = rep.runId
         status = rep.status
         if (rep.status === 'finished') {
-          const out = (await db.query('select output from runs where id = $1', [rep.runId]))[0].output
-          const s = scoreOutput(c.expected, o.pick ? o.pick(out) : out)
+          const [row] = await db.query('select output, private_output from runs where id = $1', [rep.runId])
+          const out = workingValue([tenantId, rep.runId, 'output'], row.output, row.private_output, this.executionKey)
+          const expected = workingValue([tenantId, c.id, 'expected'], c.expected, c.private_expected, this.executionKey)
+          const s = scoreOutput(expected, o.pick ? o.pick(out) : out)
           score = s.score
           misses = s.misses
         } else misses = [`replay ended as ${rep.status}`]

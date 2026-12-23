@@ -1,3 +1,4 @@
+import { errorMessage } from '@ap/console'
 import { createRequire } from 'node:module'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
@@ -64,7 +65,7 @@ const owner = await ensureFirstOwner(c, { desktop: true })
 const workers = c.p.worker.loop(300)
 const schedules = c.p.quality.schedules.loop(15_000)
 const alerts = setInterval(async () => {
-  for (const t of await c.p.services.admin.tenants()) await c.p.quality.alerts.evaluate(t.id).catch(() => console.error('alert check failed'))
+  for (const t of await c.p.services.admin.tenants()) await c.p.quality.alerts.evaluate(t.id).catch(e => console.error('alert check failed', errorMessage(e)))
 }, 60_000)
 
 const server = serve({ fetch: createConsoleApp(c, { staticDir, desktop: { secret, port, ownerEmail: owner.email } }).fetch, port, hostname: '127.0.0.1' })
@@ -98,7 +99,7 @@ process.stdin.on('end', () => void stop())
 process.stdin.on('close', () => void stop())
 process.on('SIGINT', () => void stop())
 process.on('SIGTERM', () => void stop())
-process.on('uncaughtException', () => console.error('uncaught exception'))
-process.on('unhandledRejection', () => console.error('unhandled rejection'))
+process.on('uncaughtException', e => console.error('uncaught exception', errorMessage(e)))
+process.on('unhandledRejection', e => console.error('unhandled rejection', errorMessage(e)))
 
 console.log(`${READY_MARK}${JSON.stringify({ port, pid: process.pid })}`)

@@ -1,9 +1,10 @@
-﻿import { expect, it, vi } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { createApp } from '@ap/control-api'
 import { openState, sealState, redactor, categories, recordingPolicy } from '@ap/ports'
+import { scoreOutput } from '@ap/services'
 import { Recorder } from '@ap/runtime'
 import { T } from './helpers.ts'
-import { runMsg, triagePlatform } from './quality-helpers.ts'
+import { review, runMsg, triagePlatform } from './quality-helpers.ts'
 
 it('masks nested credentials even when every optional category is disabled', () => {
   const input = { people: [{ email: 'a@example.org', password: 'private', accessToken: 'private',
@@ -65,22 +66,76 @@ it('isolates policies, sanitizes records before insert and refuses incomplete re
     await expect(db.query("insert into recording_policies values ('other','{}')")).rejects.toThrow()
     expect(await recordingPolicy(p.root.forTenant('other'), 'other')).toEqual({})
     const runId = await runMsg(p, 'refund a@example.org')
-    const recorder = new Recorder(db).onEvent(async () => { throw new Error('private') })
-    await recorder.write({ tenantId: T, runId, type: 'runner.event', data: { customerCode: 'private', password: 'private' } })
-    expect(warn).toHaveBeenCalled()
+    const recorder = new Recorder(db).onEvent(async () => { throw new Error('listener timeout for private@example.org') })
+    await recorder.write({ tenantId: T, runId, type: 'runner.event', data: { customerCode: 'customer-sentinel-97', password: 'credential-sentinel-97' } })
+    expect(JSON.stringify(warn.mock.calls)).toContain('listener timeout for [REDACTED_EMAIL]')
     expect(JSON.stringify(warn.mock.calls)).not.toContain('private')
     const [run] = await db.query('select * from runs where id = $1', [runId])
     expect(run.status).toBe('finished')
     expect(run.active_state).toBeNull()
     expect(run.output.nodes.sort.label).toBe('refund')
     const rows = [run, ...await db.query('select * from events'), ...await db.query('select * from node_runs')]
-    expect(JSON.stringify(rows)).not.toMatch(/private|a@example/)
+    expect(JSON.stringify(rows)).not.toMatch(/customer-sentinel-97|credential-sentinel-97|a@example/)
     expect(JSON.stringify(rows)).toContain('[REDACTED_CUSTOM]')
-    await expect(p.engine.replay({ tenantId: T, sourceRunId: runId })).rejects.toThrow(/redacted/)
+    expect((await p.engine.replay({ tenantId: T, sourceRunId: runId })).status).toBe('finished')
+    const hidden = await runMsg(p, 'password=private')
+    await expect(p.engine.replay({ tenantId: T, sourceRunId: hidden })).rejects.toThrow(/redacted/)
     const plain = await runMsg(p, 'hello')
     expect((await p.engine.replay({ tenantId: T, sourceRunId: plain })).status).toBe('finished')
   } finally {
     warn.mockRestore()
+    await p.close()
+  }
+})
+
+it('distinguishes business fields, arrays and timestamps from personal data', () => {
+  const safe = redactor()
+  const ordinary = { order: 'SAP purchase order 4500012345', time: '1700000000', max_token: 4000,
+    sendEmail: true, automobile: 'Corolla', message: 'max_token: 4000' }
+  expect(JSON.parse(safe.json(ordinary))).toEqual(ordinary)
+  expect(JSON.parse(safe.json({ emails: [{ quantity: 4, email: 'a@b.test' }, 'a@b.test'] }))).toEqual({
+    emails: [{ quantity: 4, email: '[REDACTED_EMAIL]' }, '[REDACTED_EMAIL]'],
+  })
+  expect(safe.text('Call 415-555-0123.')).toBe('Call [REDACTED_PHONE].')
+  expect(safe.text('03001234567')).toBe('[REDACTED_PHONE]')
+  expect(safe.text('Client IP:10.1.2.3')).toBe('Client IP:[REDACTED_IP]')
+  expect(safe.text('IPv6 2001:db8::1')).toBe('IPv6 [REDACTED_IP]')
+  expect(scoreOutput('[REDACTED_EMAIL]', '[REDACTED_EMAIL]').score).toBe(0)
+})
+
+it('preserves actors, pre-upgrade mail identities and distinct case expectations', async () => {
+  const p = await triagePlatform()
+  try {
+    const db = p.root.forTenant(T)
+    const actor = 'owner@example.org'
+    const text = 'refund a@example.org 03001234567 SAP purchase order 4500012345'
+    const runId = await runMsg(p, text)
+    const dedupeKey = 'email:orders:<m1@example.org>'
+    await db.query('update runs set dedupe_key = $1 where id = $2', [dedupeKey, runId])
+    const request = { tenantId: T, workflow: 'triage', triggerKind: 'email', dedupeKey, input: { text } }
+    const fresh = { ...request, dedupeKey: 'email:orders:<m2@example.org>' }
+    const created = await p.engine.createRun(fresh)
+    expect(created.deduped).toBe(false)
+    for (const disabled of [['email'], []]) {
+      await db.query('insert into recording_policies values ($1,$2::jsonb) on conflict (tenant_id) do update set policy = excluded.policy', [T, JSON.stringify({ disabled })])
+      expect(await p.engine.createRun(request)).toEqual({ runId, deduped: true })
+      expect(await p.engine.createRun(fresh)).toEqual({ runId: created.runId, deduped: true })
+    }
+    await p.services.admin.writeAudit(T, actor, 'promote', runId, { email: actor })
+    const [audit] = await db.query("select actor, detail from audit_log where action = 'promote'")
+    expect(audit).toEqual({ actor, detail: { email: '[REDACTED_EMAIL]' } })
+    await review(p, runId, null)
+    const [row] = await db.query('select id from reviews where run_id = $1', [runId])
+    await p.services.runs.answerReview(T, row.id, { decision: 'approved', by: actor })
+    expect((await db.query('select answered_by from reviews where id = $1', [row.id]))[0].answered_by).toBe(actor)
+    const [run] = await db.query('select bundle_id from runs where id = $1', [runId])
+    const tests = p.services.tests
+    await tests.createCaseFromRun(T, runId, { name: 'same' })
+    await tests.createCaseFromRun(T, runId, { name: 'different', expected: { nodes: { start: { text: text.replace('a@', 'b@') } } } })
+    const result = await tests.scoreBundle(T, 'triage', run.bundle_id)
+    expect(Object.fromEntries(result.results.map(r => [r.name, r.score]))).toEqual({ same: 1, different: 0 })
+    expect(JSON.stringify(await tests.matrix(T, 'triage'))).not.toContain('@example.org')
+  } finally {
     await p.close()
   }
 })

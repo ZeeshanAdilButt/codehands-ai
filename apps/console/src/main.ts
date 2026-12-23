@@ -1,3 +1,4 @@
+import { errorMessage } from '@ap/control-api'
 import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
@@ -28,7 +29,7 @@ const loop = c.p.worker.loop(300)
 const scheduleLoop = c.p.quality.schedules.loop(15_000)
 const mailLoop = c.p.startMailboxPolling(Number(process.env.AP_MAIL_POLL_MS ?? 60_000))
 const alertTimer = setInterval(async () => {
-  for (const t of await c.p.services.admin.tenants()) await c.p.quality.alerts.evaluate(t.id).catch(() => console.error('alert check failed'))
+  for (const t of await c.p.services.admin.tenants()) await c.p.quality.alerts.evaluate(t.id).catch(e => console.error('alert check failed', errorMessage(e)))
 }, 60_000)
 
 const server = serve({ fetch: createConsoleApp(c, { staticDir }).fetch, port, hostname: '127.0.0.1' })

@@ -64,6 +64,6 @@ export class AdminService {
 
   async writeAudit(tenantId: string, actor: string, action: string, target?: string, detail: object = {}) {
     const safe = await recording(this.root.forTenant(tenantId), tenantId)
-    await this.root.forTenant(tenantId).query('insert into audit_log (tenant_id, actor, action, target, detail) values ($1,$2,$3,$4,$5::jsonb)', [tenantId, safe.text(actor), action, target ? safe.text(target) : null, safe.json(detail)])
+    await this.root.forTenant(tenantId).query('insert into audit_log (tenant_id, actor, action, target, detail) values ($1,$2,$3,$4,$5::jsonb)', [tenantId, actor, action, target ? safe.text(target) : null, safe.json(detail)])
   }
 }

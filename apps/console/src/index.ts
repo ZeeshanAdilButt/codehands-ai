@@ -6,3 +6,5 @@ export * from './projects.ts'
 export * from './launcher.ts'
 export * from './project-routes.ts'
 export * from './errors.ts'
+
+export { errorMessage } from '@ap/control-api'

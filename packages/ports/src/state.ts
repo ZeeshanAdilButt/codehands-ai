@@ -1,6 +1,6 @@
-﻿import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto'
+import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto'
 
-// Only operational state uses this codec. Historical views and replay never decrypt it.
+// Bind each encrypted value to its tenant, record and purpose.
 const ephemeral = randomBytes(32)
 export function executionKey(configured = process.env.AP_EXECUTION_KEY) {
   if (!configured) return ephemeral

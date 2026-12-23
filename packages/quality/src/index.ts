@@ -18,6 +18,7 @@ export * from './cron.ts'
 export { QualityError } from './util.ts'
 
 export interface QualityDeps {
+  executionKey?: Buffer
   root: DatabaseRoot
   model: Model
   replayer: Replayer
@@ -37,7 +38,7 @@ export function createQuality(d: QualityDeps) {
   const mailer = d.mailer ?? new MemoryMailer()
   return {
     judges: new JudgeService(d.root, d.model, d.clock),
-    proposals: new ProposalService(d.root, d.model, d.replayer, d.prompts, d.deployments, d.clock),
+    proposals: new ProposalService(d.root, d.model, d.replayer, d.prompts, d.deployments, d.clock, d.executionKey),
     clusters: new ClusterService(d.root, d.clock),
     alerts: new AlertService(d.root, { deployments: d.deployments, costs, mailer, http: d.http, clock: d.clock }),
     schedules: new ScheduleService(d.root, d.starter, d.clock),

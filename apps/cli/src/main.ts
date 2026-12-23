@@ -1,3 +1,4 @@
+import { errorMessage } from '@ap/control-api'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { serve } from '@hono/node-server'
@@ -114,7 +115,7 @@ async function serveApi() {
   const loop = p.worker.loop(500)
   const scheduleLoop = p.quality.schedules.loop(15_000)
   const alertTimer = setInterval(async () => {
-    for (const t of await p.services.admin.tenants()) await p.quality.alerts.evaluate(t.id).catch(() => console.error('alert check failed'))
+    for (const t of await p.services.admin.tenants()) await p.quality.alerts.evaluate(t.id).catch(e => console.error('alert check failed', errorMessage(e)))
   }, 60_000)
   const port = Number(opt('port') ?? process.env.PORT ?? 8787)
   const host = resolveBindHost(opt('host') ?? process.env.HOST, process.env.AP_API_KEY)

@@ -1,4 +1,5 @@
-﻿import { isIP } from 'node:net'
+import { openState, sealState } from './state.ts'
+import { isIP } from 'node:net'
 import type { Database } from './index.ts'
 
 export const categories = ['email', 'phone', 'name', 'ip', 'card', 'nationalId', 'gmail', 'slack'] as const
@@ -9,10 +10,10 @@ export interface RecordingPolicy {
 }
 
 const normalize = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '')
-const secret = /(?:password|passwd|passphrase|secret|token|apikey|authorization|cookie|privatekey|credentials?|signature|sessionid|accesskey|authkey|signingkey|secretkey|passwordhash|pwd)$|^(?:auth|bearer|cvv|cvc|pin)$/
+const secret = /^(?!max(?:input|output)?token$).*(?:password|passwd|passphrase|secret|token|apikey|authorization|cookie|privatekey|credentials?|signature|sessionid|accesskey|authkey|signingkey|secretkey|passwordhash|pwd)$|^(?:auth|bearer|cvv|cvc|pin)$/
 const fields: Partial<Record<Category, RegExp>> = {
-  email: /email(address)?s?$/,
-  phone: /(?:phone(number)?|mobile|telephone|fax)$/,
+  email: /^(?:work|personal|contact|primary|customer|user)?email(address)?s?$/,
+  phone: /^(?:work|home|contact|primary|customer|user)?(?:phone|mobile|telephone|fax)(number)?$/,
   name: /^(first|last|full|given|family|display|real|contact|person|recipient)name$|^surname$/,
   ip: /^(client|remote|source|destination)?ip(address)?$/,
   card: /^(creditcard|debitcard|card)(number)?$|^pan$/,
@@ -46,14 +47,14 @@ export function redactor(policy: RecordingPolicy = {}) {
     }
     out = filtered + out.slice(start)
     if (enabled('email')) out = out.replace(/(?<![\w.%+-])[\w.%+-]+@[\w.-]+\.[a-z]{1,}/gi, '[REDACTED_EMAIL]')
-    if (enabled('ip')) out = out.replace(/[\da-f:.]+/gi, v => (v.includes('.') || v.includes(':')) && isIP(v) ? '[REDACTED_IP]' : v)
+    if (enabled('ip')) out = out.replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b|(?:[\da-f]{0,4}:){2,7}[\da-f]{0,4}/gi, v => (v.includes('.') || v.includes(':')) && isIP(v) ? '[REDACTED_IP]' : v)
     if (enabled('nationalId')) out = out.replace(/\b(?:\d{3}-\d{2}-\d{4}|\d{5}-\d{7}-\d)\b/g, '[REDACTED_NATIONAL_ID]')
     if (enabled('card')) out = out.replace(/\b(?:\d[ -]?){12,18}\d\b/g, v => {
       const digits = v.replace(/\D/g, '')
       const sum = [...digits].reverse().reduce((n, d, i) => n + (i % 2 ? (+d * 2 > 9 ? +d * 2 - 9 : +d * 2) : +d), 0)
       return sum % 10 === 0 ? '[REDACTED_CARD]' : v
     })
-    if (enabled('phone')) out = out.replace(/(?<![\w.])(?:\+\d{1,3}[ .-]?)?\(?\d{3}\)?[ .-]?\d{3}[ .-]?\d{4}(?![\w.])|\+(?:\d[ -]?){8,14}\d\b/g, '[REDACTED_PHONE]')
+    if (enabled('phone')) out = out.replace(/(?<![\w.])(?:(?:\+\d{1,3}[ .-]?)?\(?\d{3}\)?[ .-]\d{3}[ .-]\d{4}|03\d{9}|\+(?:\d[ -]?){8,14}\d)(?!\w|\.\d)/g, '[REDACTED_PHONE]')
     return out
   }
   function visit(value: unknown, key = '', mask?: string, gmail = false): unknown {
@@ -62,9 +63,9 @@ export function redactor(policy: RecordingPolicy = {}) {
     if (mask === 'SECRET' || secret.test(k)) mask = 'SECRET'
     else if (k && custom.has(k)) mask = 'CUSTOM'
     else for (const c of categories) {
-      if ((typeof value !== 'object' || Array.isArray(value)) && enabled(c) && fields[c]?.test(k)) mask = c === 'nationalId' ? 'NATIONAL_ID' : c.toUpperCase()
+      if ((typeof value === 'string' || typeof value === 'number') && enabled(c) && fields[c]?.test(k)) mask = c === 'nationalId' ? 'NATIONAL_ID' : c.toUpperCase()
     }
-    if (Array.isArray(value)) return value.map(v => visit(v, '', mask, gmail))
+    if (Array.isArray(value)) return value.map(v => visit(v, typeof v === 'object' ? '' : key, mask, gmail))
     if (typeof value === 'object') {
       const obj = value as Record<string, unknown>
       const mail = enabled('gmail') && (gmail || 'from' in obj && ('subject' in obj || 'messageId' in obj) || 'payload' in obj && ('snippet' in obj || 'threadId' in obj) || 'mimeType' in obj && 'headers' in obj)
@@ -97,4 +98,46 @@ export async function recordingPolicy(db: Database, tenant: string): Promise<Rec
 
 export async function recording(db: Database, tenant: string) {
   return redactor(await recordingPolicy(db, tenant))
+}
+
+// A replay may use PII, never credentials or tenant-defined secrets. Keep only changed
+// leaves, sealed separately from public JSON. Paths survive jsonb key reordering.
+export const operational = redactor({ disabled: [...categories] })
+
+export function privateValues(scope: string[], original: unknown, displayed: string, key?: Buffer): string | null {
+  if (JSON.stringify(original) === displayed) return null
+  const changes: [string[], unknown][] = []
+  function diff(value: any, view: any, path: string[]) {
+    if (value === view) return
+    if (value !== null && typeof value === 'object') {
+      for (const k of Object.keys(value)) diff(value[k], view[k], [...path, k])
+    } else if (!hasRedaction(value) && !/\[REDACTED_(?:SECRET|CUSTOM)\]/.test(String(view))) {
+      changes.push([path, value])
+    }
+  }
+  diff(JSON.parse(operational.json(original)), JSON.parse(displayed), [])
+  return changes.length ? sealState(scope, JSON.stringify(changes), key) : null
+}
+
+export function workingValue(scope: string[], displayed: any, sealed?: string | null, key?: Buffer) {
+  if (!sealed) return displayed
+  if (!sealed.startsWith('sealed1:')) throw new Error('Invalid encrypted recording')
+  const result = structuredClone(displayed)
+  const changes: [string[], unknown][] = JSON.parse(openState(scope, sealed, key))
+  for (const [path, value] of changes) {
+    if (!path.length) return value
+    let target = result
+    for (const part of path.slice(0, -1)) {
+      if (!Object.hasOwn(target, part)) throw new Error('Recording shape changed')
+      target = target[part]
+    }
+    const last = path[path.length - 1]
+    if (!Object.hasOwn(target, last)) throw new Error('Recording field missing')
+    target[last] = value
+  }
+  return result
+}
+
+export function errorMessage(error: unknown) {
+  return redactor().text(error instanceof Error ? error.message : String(error))
 }

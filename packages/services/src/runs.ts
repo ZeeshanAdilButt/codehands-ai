@@ -256,7 +256,7 @@ export class RunsService {
     const pending = recorded === JSON.stringify(answer) ? null : sealState([tenantId, r.run_id, 'resume'], JSON.stringify(answer), this.executionKey)
     const won = await db.query(
       `update reviews set status = 'answered', answer = $2::jsonb, answered_by = $3, pending_answer = $4, answered_at = now() where id = $1 and status = 'asked' returning id`,
-      [reviewId, recorded, answer.by ? safe.text(answer.by) : null, pending],
+      [reviewId, recorded, answer.by ?? null, pending],
     )
     const stored = won.length ? { answer, pending_answer: pending }
       : (await db.query('select answer, pending_answer from reviews where id = $1', [reviewId]))[0]

@@ -220,13 +220,17 @@ export const MIGRATIONS: { id: number; name: string; sql: () => string }[] = [
   { id: 4, name: 'model capabilities and context window', sql: () => m4 },
   { id: 5, name: 'per-tenant mcp sources with row level security', sql: () => m5 },
   { id: 6, name: 'mcp_sources kind column', sql: () => m6 },
-  { id: 102, name: 'tenant recording policy and active run state', sql: () => `
-create table recording_policies (tenant_id text primary key, policy jsonb not null);
+  { id: 7, name: 'tenant recording policy and active run state', sql: () => `
+create table if not exists recording_policies (tenant_id text primary key, policy jsonb not null);
 alter table recording_policies enable row level security;
+drop policy if exists tenant_isolation on recording_policies;
 create policy tenant_isolation on recording_policies using (tenant_id = current_setting('app.tenant_id', true)) with check (tenant_id = current_setting('app.tenant_id', true));
 grant select, insert, update on recording_policies to ap_app;
-alter table runs add column active_state text;
-alter table reviews add column pending_answer text;
+alter table runs add column if not exists active_state text;
+alter table runs add column private_input text, add column private_output text;
+alter table events add column private_data text;
+alter table test_cases add column private_expected text;
+alter table reviews add column if not exists pending_answer text;
 ` },
 ]
 

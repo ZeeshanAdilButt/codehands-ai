@@ -363,6 +363,7 @@ export class Harness {
       prompt: async (key, vars = {}) => {
         let rp: ResolvedPrompt
         const rec = replay && !replay.useBundlePrompts && !replay.promptTexts?.[key] ? replay.source.prompts.get(`${nodeId}|${key}`) : undefined
+        if (rec && hasRedaction(rec.template)) throw new FatalError('Cannot replay a redacted prompt.', 'replay_miss')
         if (rec) rp = { ...rec, text: renderTemplate(rec.template, vars) }
         else {
           rp = await d.prompts.resolve({
@@ -406,6 +407,7 @@ export class Harness {
     const ids = { tenantId: env.tenantId, runId: env.runId }
     if (env.replay) {
       const rec = env.replay.source.reviews.get(`${nodeId}|${visit}`)
+      if (hasRedaction(rec)) throw new FatalError('Cannot replay a redacted answer.', 'replay_miss')
       if (!rec) throw new FatalError(`replay: box "${nodeId}" asked a person, but the recording has no answer for it`, 'replay_miss')
       await this.deps.sink.write({ ...ids, type: 'review.answered', nodeId, key: `review:${nodeId}:${visit}:answered`, data: { visit, answer: rec, replayed: true } })
       return rec
@@ -422,7 +424,7 @@ export class Harness {
     }
     const answer = interrupt({ reviewId, nodeId, question: payload.question }) as HumanAnswer
     // only reached after resume
-    await env.db.query(`update reviews set status = 'answered', answer = $2::jsonb, answered_by = $3, answered_at = coalesce(answered_at, now()) where id = $1`, [reviewId, safe.json(answer), answer.by ? safe.text(answer.by) : null])
+    await env.db.query(`update reviews set status = 'answered', answer = $2::jsonb, answered_by = $3, answered_at = coalesce(answered_at, now()) where id = $1`, [reviewId, safe.json(answer), answer.by ?? null])
     await this.deps.sink.write({ ...ids, type: 'review.answered', nodeId, key: `review:${nodeId}:${visit}:answered`, data: { reviewId, visit, answer } })
     if (answer.changes && Object.keys(answer.changes).length) {
       await env.db.query(`insert into feedback (id, tenant_id, review_id, run_id, node_id, before, after) values ($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb) on conflict (id) do nothing`, [

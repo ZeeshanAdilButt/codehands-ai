@@ -9,3 +9,5 @@ export * from './permissions.ts'
 export * from './connector-library.ts'
 export type { Env, Caller } from './context.ts'
 export { FileVault, LayeredVault, EnvVault } from '@ap/adapters'
+
+export { errorMessage } from '@ap/ports'

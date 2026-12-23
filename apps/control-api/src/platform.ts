@@ -1,6 +1,6 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
-import { executionKey } from '@ap/ports'
+import { errorMessage, executionKey } from '@ap/ports'
 import { BadRequestError, ComponentRegistry, parseWorkflowYaml, type ComponentDef } from '@ap/core'
 import {
   applyConnectorMigrations, connectMcp, connectMcpSources, connectorDrivers, createGmailHttp, createGmailMcpTools,
@@ -251,7 +251,7 @@ export async function createPlatform(o: PlatformOptions = {}) {
     },
   })
   const runs = new RunsService(root, queue, key)
-  const tests = new TestService(root, engine)
+  const tests = new TestService(root, engine, key)
   const ingress = new IngressService(root, engine, queue, documents)
   const mailer = o.mailer ?? mailerFromEnv(env)
   const publicUrl = o.publicUrl ?? env.AP_PUBLIC_URL ?? 'http://localhost:8787'
@@ -267,7 +267,7 @@ export async function createPlatform(o: PlatformOptions = {}) {
   const clientView = new ClientViewService(root, o.clock)
   // alerts send through the account mailer when one is configured (one message per address)
   const alertMailer: AlertMailer | undefined = o.alertMailer ?? (mailer.configured ? { send: async (m) => { for (const to of m.to) await mailer.send({ to, subject: m.subject, text: m.body }) } } : undefined)
-  const quality = createQuality({ root, model, replayer: engine, prompts, deployments, starter: ingress, http: o.alertHttp ?? new FetchHttp(), mailer: alertMailer, clock: o.qualityClock })
+  const quality = createQuality({ executionKey: key, root, model, replayer: engine, prompts, deployments, starter: ingress, http: o.alertHttp ?? new FetchHttp(), mailer: alertMailer, clock: o.qualityClock })
   const worker = new Worker(queue, engine, { executionKey: key, retryInMs: o.worker?.retryInMs ?? 200 })
   const defaultMailboxFactory = async (tenantId: string, src: { name: string; settings: Record<string, any> }): Promise<Mailbox | undefined> => {
     const secretRef = `mcp:${tenantId}:email`
@@ -288,8 +288,8 @@ export async function createPlatform(o: PlatformOptions = {}) {
     })
   }
   const mailboxFactory = o.mailboxFactory ?? defaultMailboxFactory
-  const pollMailboxes = () => ingress.pollEnabledEmails(mailboxFactory, () => console.error('mailbox poll failed'))
-  const startMailboxPolling = (intervalMs = 60_000) => ingress.loop(mailboxFactory, intervalMs, () => console.error('mailbox poll failed'))
+  const pollMailboxes = () => ingress.pollEnabledEmails(mailboxFactory, (_tenant, _source, e) => console.error('mailbox poll failed', errorMessage(e)))
+  const startMailboxPolling = (intervalMs = 60_000) => ingress.loop(mailboxFactory, intervalMs, (_tenant, _source, e) => console.error('mailbox poll failed', errorMessage(e)))
 
   return {
     root, registry, engine, engineDeps, queue, worker, documents, vault, fake, chatProviders, accounts, oauth, mailer, consoleUrl, publicUrl, quality, documentStore, tools: toolMap,
