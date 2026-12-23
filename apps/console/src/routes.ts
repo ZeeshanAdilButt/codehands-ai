@@ -843,7 +843,8 @@ export function builderRoutes(c: ConsoleContext) {
       if (before) {
         const signature = (v: typeof view) => stableStringify({
           output: v.run.output,
-          steps: v.nodes.map((n) => [n.nodeId, n.visit, n.status, n.port, n.output]),
+          // by box and visit: items a for-each takes at once start in any order
+          steps: [...v.nodes].sort((a, b) => a.nodeId.localeCompare(b.nodeId) || a.visit - b.visit).map((n) => [n.nodeId, n.visit, n.status, n.port, n.output]),
         })
         comparison = { runId: before.run.id, match: signature(before) === signature(view) }
       }

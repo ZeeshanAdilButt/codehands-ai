@@ -9,11 +9,13 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import pg from 'pg'
 import { z } from 'zod'
-import { defineComponent } from '@ap/components'
+import { defineComponent, library } from '@ap/components'
 import { ConflictError } from '@ap/core'
 import { RUN_QUEUE, Worker } from '@ap/services'
 import type { Platform } from '@ap/control-api'
 import { deploy, double, manual, miniPlatform, T } from './helpers.ts'
+
+const forEach = library.find((c) => c.name === 'flow/for-each')!
 
 const url = process.env.AP_TEST_POSTGRES_URL
 
@@ -88,8 +90,8 @@ describe.skipIf(!url)('races on real Postgres', () => {
 
   beforeAll(async () => {
     await admin(`create database ${name}`)
-    a = await miniPlatform([manual, double, counted, ask], { databaseUrl: target!.href })
-    b = await miniPlatform([manual, double, counted, ask], { databaseUrl: target!.href, autoMigrate: false })
+    a = await miniPlatform([manual, double, counted, ask, forEach], { databaseUrl: target!.href })
+    b = await miniPlatform([manual, double, counted, ask, forEach], { databaseUrl: target!.href, autoMigrate: false })
     await deploy(a, wf)
   })
   afterAll(async () => {
@@ -160,6 +162,32 @@ describe.skipIf(!url)('races on real Postgres', () => {
     expect(view.run.status).toBe('finished')
     expect(view.reviews[0].answeredBy).toBe(winner.by)
     expect(ran).toEqual({ before: 1, [winner.decision === 'approved' ? 'yes' : 'no']: 1 })
+  })
+
+  it('a for-each that takes items at once records every item once, with no gap or clash in the log', async () => {
+    for (const k of Object.keys(ran)) delete ran[k]
+    await deploy(a, `workflow: wide
+version: 1
+nodes:
+  start: { use: triggers/manual }
+  loop: { use: flow/for-each, over: $.trigger.items, config: { parallel: 4 } }
+  work: { use: code/counted, in: { n: $.item }, config: { as: work } }
+edges:
+  - start -> loop
+  - loop -> work
+`)
+    const ids: string[] = []
+    for (let i = 0; i < 2; i++) ids.push((await a.services.ingress.api(T, 'wide', { items: Array.from({ length: 12 }, (_, n) => n) })).runId)
+    await Promise.all([a.worker.drain(), b.worker.drain()])
+    for (const id of ids) {
+      const view = (await a.services.runs.get(T, id))!
+      expect(view.run.status).toBe('finished')
+      expect((view.run.output as any).nodes.loop.items.map((i: any) => i.nodes.work.n)).toEqual(Array.from({ length: 12 }, (_, n) => n))
+      expect(view.nodes.filter((n) => n.nodeId === 'work' && n.status === 'ok').map((n) => n.visit).sort((x, y) => x - y)).toEqual(Array.from({ length: 12 }, (_, n) => n + 1))
+      expect(view.events.map((e) => e.seq)).toEqual(view.events.map((_, i) => i + 1))
+    }
+    expect(ran).toEqual({ work: 24 })
+    expect((await a.queue.stats(RUN_QUEUE)).failed).toBeUndefined()
   })
 
   it('many runs through two workers: every run ends once, every box once', async () => {

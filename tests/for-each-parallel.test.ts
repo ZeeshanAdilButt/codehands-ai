@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { defineComponent, library } from '@ap/components'
 import { exit } from '@ap/core'
+import { repeatScore } from '../apps/console/src/repeat.ts'
 import { deploy, double, manual, miniPlatform, runOnce, T } from './helpers.ts'
 
 const forEach = library.find((c) => c.name === 'flow/for-each')!
@@ -120,6 +121,16 @@ describe('a for-each with parallel', () => {
     expect(out.loop.items[5].nodes).toEqual({ pick: { n: 5 }, even: null, odd: { n: 10 } })
     expect(r.events.filter((e) => e.type === 'node.finished' && e.nodeId === 'loop')).toHaveLength(1)
     await p.close()
+  })
+
+  it('two runs whose items happened to finish in another order still count as the same path', async () => {
+    const node = (nodeId: string, visit: number, at: number) => ({ nodeId, visit, attempt: 1, status: 'ok', port: 'default', input: { n: visit }, output: { n: visit }, startedAt: new Date(at).toISOString() })
+    const view = (id: string, nodes: ReturnType<typeof node>[]) => ({ run: { id, status: 'finished', output: {} }, nodes, reviews: [], events: [] })
+    const one = view('a', [node('read', 1, 1), node('read', 2, 2), node('check', 1, 3), node('check', 2, 4)])
+    const two = view('b', [node('read', 2, 1), node('read', 1, 2), node('check', 2, 3), node('read', 3, 3), node('check', 1, 4)].filter((n) => n.visit < 3))
+    const score = repeatScore([one, two] as any)
+    expect(score.path.same).toBe(2)
+    expect(score.boxes.every((b) => b.variants === 1)).toBe(true)
   })
 
   it('without the setting still runs one at a time', async () => {

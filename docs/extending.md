@@ -49,8 +49,9 @@ recorded model/tool/connection calls, replay, cost per box, per-box rollups, the
 
 When a try takes longer than `timeout`, `ctx.signal` fires. Model calls, HTTP connections, MCP tools and the code runner
 end what they are doing, everything else on `ctx` refuses from then on, and an answer that still arrives is not recorded
-(the call shows in the run as stopped). A query already sent to a database cannot be taken back. A box that waits on
-something of its own should watch `ctx.signal` too, and a tool gets the same signal as `deps.signal`.
+(the call shows in the run as stopped). A query already sent to a database, or an email that is already being sent,
+cannot be taken back. A box that waits on something of its own should watch `ctx.signal` too, and a tool gets the same
+signal as `deps.signal`.
 
 A for-each takes its items one after another. Its setting `parallel` (1 to 8, default 1) takes that many at once; in the
 console it goes into the for-each box's component settings, for example `{ "parallel": 4 }`. Results stay in the order

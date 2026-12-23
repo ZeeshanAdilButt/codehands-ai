@@ -132,8 +132,10 @@ export function buildGraph(compiled: CompiledWorkflow, registry: ComponentRegist
         // a cycle must end: ten visits, or the box's max_visits. Inside a for-each the ten are per item (a max_visits
         // written on the box still counts over the whole run)
         const loop = compiled.bodyOf.get(id)
-        const base = loop && !node.max_visits ? (s.each?.[loop] as LoopState | undefined)?.base : undefined
-        harness.checkVisits(id, node, visit - (base?.[id] ?? 0))
+        const state = loop && !node.max_visits ? (s.each?.[loop] as LoopState | undefined) : undefined
+        // a run saved in the middle of an item by an older version has no note of where the item started: its
+        // boxes had no limit then, so it is not given one half way
+        if (!state || state.base) harness.checkVisits(id, node, visit - (state?.base?.[id] ?? 0))
         const res = await harness.runBox(env, id, node, visit, rootOf(s), compiled.configs[id])
         return {
           nodes: { [id]: res.output }, ports: { [id]: res.port }, visits: { [id]: visit },

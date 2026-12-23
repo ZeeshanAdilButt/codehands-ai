@@ -92,6 +92,39 @@ describe('a box that times out', () => {
     await p.close()
   })
 
+  it('calls the box is not waiting on fail quietly: nothing is left unhandled', async () => {
+    const tool: Tool = { name: 'quick', call: () => sleep(500) }
+    const comp = box(async ({ input, ctx }) => {
+      const files = async () => ctx.documents.list(ctx.tenantId)
+      // all started before any is waited for, so only the first failure has someone listening when they stop
+      const calls = [ctx.model.generate({ model: 'fake-x', prompt: 'q' }), ctx.tools.call('quick', {}), ctx.prompt('nobody-has-this'), ctx.askHuman({ question: 'q' }), files()]
+      await calls[0]
+      await Promise.all(calls)
+      return input
+    })
+    const done = box(async ({ input, ctx }) => {
+      // never waited for at all: the box is over before they are
+      void ctx.tools.call('quick', {})
+      void ctx.model.generate({ model: 'fake-x', prompt: 'q' })
+      return input
+    })
+    const unhandled: unknown[] = []
+    const seen = (e: unknown) => unhandled.push(e)
+    process.on('unhandledRejection', seen)
+    try {
+      for (const c of [comp, done]) {
+        const p = await miniPlatform([manual, c], { tools: [tool], fakeModel: (req) => stopped(req.signal!) })
+        await deploy(p, wf('code/slow'))
+        await runOnce(p, 'slow', { n: 1 })
+        await sleep(100)
+        await p.close()
+      }
+    } finally {
+      process.off('unhandledRejection', seen)
+    }
+    expect(unhandled).toEqual([])
+  })
+
   it('a retry gets its own signal, and the first try cannot write into it', async () => {
     const signals: AbortSignal[] = []
     const comp = box(async ({ input, ctx }) => {

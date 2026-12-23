@@ -71,13 +71,24 @@ function guarded(docs: Documents, signal: AbortSignal): Documents {
     signal.throwIfAborted()
     return run()
   }
+  const q = <A extends unknown[], T>(f: (...args: A) => Promise<T>) => (...args: A) => quiet(f(...args))
   return {
-    put: async (key, data, meta) => live(() => docs.put(key, data, meta)),
-    get: async (key) => live(() => docs.get(key)),
-    exists: async (key) => live(() => docs.exists(key)),
-    list: async (prefix) => live(() => docs.list(prefix)),
-    delete: async (key) => live(() => docs.delete(key)),
+    put: q(async (key, data, meta) => live(() => docs.put(key, data, meta))),
+    get: q(async (key) => live(() => docs.get(key))),
+    exists: q(async (key) => live(() => docs.exists(key))),
+    list: q(async (prefix) => live(() => docs.list(prefix))),
+    delete: q(async (key) => live(() => docs.delete(key))),
   }
+}
+
+/**
+ * What the box gets back from `ctx`. A box may start several calls and wait for them one by one, or not wait at all;
+ * when its try is stopped they all fail at once, and a failure nobody has started waiting for yet would end the
+ * process. The box still gets the same failure when it does wait.
+ */
+function quiet<T>(p: Promise<T>): Promise<T> {
+  p.catch(() => {})
+  return p
 }
 
 /** A statement that asks for data (comments and brackets before the first word are skipped). */
@@ -382,7 +393,7 @@ export class Harness {
       if (!ok.includes('*') && !ok.includes(name)) throw new FatalError(`box "${nodeId}" (${comp.name}) is not allowed to use connection "${name}"`, 'connection_not_allowed')
     }
 
-    return {
+    const ctx: ComponentContext = {
       runId: env.runId, tenantId: env.tenantId, nodeId, attempt, feedback: [...feedback], customer: env.customer, signal,
       idempotencyKey: stableHash({ run: env.runId, node: nodeId, visit }),
       dryRun: !!replay,
@@ -436,6 +447,22 @@ export class Harness {
       askHuman: async (payload) => {
         signal.throwIfAborted()
         return this.askHuman(env, nodeId, visit, payload)
+      },
+    }
+
+    const { prompt, askHuman } = ctx
+    const { database, http } = ctx.connections
+    const call = ctx.tools.call
+    const generate = model.generate
+    return {
+      ...ctx,
+      model: { generate: (req) => quiet(generate(req)) },
+      prompt: (key, vars) => quiet(prompt(key, vars)),
+      askHuman: (payload) => quiet(askHuman(payload)),
+      tools: { call: <T>(name: string, input: unknown) => quiet(call<T>(name, input)) },
+      connections: {
+        database: (name) => quiet(database(name).then((db): Database => ({ ...db, query: (sql, params) => quiet(db.query(sql, params)), exec: (sql) => quiet(db.exec(sql)) }))),
+        http: (name) => quiet(http(name).then((h): Http => ({ request: (req) => quiet(h.request(req)) }))),
       },
     }
   }

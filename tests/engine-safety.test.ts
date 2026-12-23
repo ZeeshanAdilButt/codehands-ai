@@ -218,6 +218,35 @@ edges:
   - back.again -> a
 `
 
+  it('a run that was already waiting inside a long for-each when the limit arrived still carries on', async () => {
+    const p = await miniPlatform([manual, double, forEach, ask])
+    await deploy(p, `workflow: asked\nversion: 1\nnodes:\n  start: { use: triggers/manual }\n  loop: { use: flow/for-each, over: $.trigger.items }\n  one: { use: reviews/ask, in: { n: $.item } }\n  after: { use: code/double, in: { n: $.index } }\nedges:\n  - start -> loop\n  - loop -> one\n  - one.approved -> after\n`)
+    const { runId } = await p.services.ingress.api(T, 'asked', { items: Array.from({ length: 12 }, (_, i) => i) })
+    const approve = async () => {
+      await p.worker.drain()
+      const [r] = await p.services.runs.openReviews(T)
+      await p.services.runs.answerReview(T, r.id, { decision: 'approved', by: 'ann' })
+    }
+    for (let i = 0; i < 10; i++) await approve()
+    await p.worker.drain()
+    // make the saved state look like the one the older code wrote: it did not note where each item started
+    const rows = await p.root.query('select checkpoint_id, ns, checkpoint from checkpoints where thread_id = $1', [runId])
+    let stripped = 0
+    for (const r of rows) {
+      const saved = JSON.parse(Buffer.from(r.checkpoint, 'base64').toString('utf8'))
+      for (const st of Object.values<any>(saved.channel_values?.each ?? {})) if (st?.base) (delete st.base, stripped++)
+      await p.root.query('update checkpoints set checkpoint = $1 where thread_id = $2 and ns = $3 and checkpoint_id = $4', [Buffer.from(JSON.stringify(saved)).toString('base64'), runId, r.ns, r.checkpoint_id])
+    }
+    expect(stripped).toBeGreaterThan(0)
+    await approve()
+    await approve()
+    await p.worker.drain()
+    const view = (await p.services.runs.get(T, runId))!
+    expect(view.run.error ?? null).toBeNull()
+    expect(view.run.status).toBe('finished')
+    await p.close()
+  })
+
   it('a cycle that never ends inside a for-each is stopped by the visit limit', async () => {
     seen = {}
     const p = await miniPlatform([manual, double, forEach, again])

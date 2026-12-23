@@ -116,13 +116,15 @@ export function repeatScore(views: RepeatView[], ir?: IrLike): RepeatScore {
   }
   const endGroups = groups(ended, (v) => stableHash(endOf(v)))
   const outputGroups = groups(ended, (v) => stableHash(steadyValue(v.run.output ?? null, v.run.id)))
-  const pathGroups = groups(ended, (v) => stableHash(ordered(v).map((x) => [x.nodeId, x.port ?? 'default'])))
+  // by box and visit, not by time: a for-each that takes items at once starts them in whatever order they finish
+  const byVisit = (v: RepeatView) => [...v.nodes].sort((a, b) => a.nodeId.localeCompare(b.nodeId) || a.visit - b.visit)
+  const pathGroups = groups(ended, (v) => stableHash(byVisit(v).map((x) => [x.nodeId, x.port ?? 'default'])))
 
   // box by box: every visit's status, exit and answer, compared across the runs it ran in
   const ids = [...new Set(ended.flatMap((v) => ordered(v).map((x) => x.nodeId)))]
   const boxes: RepeatBox[] = ids.map((id) => {
     const seen = ended
-      .map((v) => ({ v, visits: ordered(v).filter((x) => x.nodeId === id && x.status !== 'running') }))
+      .map((v) => ({ v, visits: byVisit(v).filter((x) => x.nodeId === id && x.status !== 'running') }))
       .filter((x) => x.visits.length)
       .map(({ v, visits }) => {
         const calls = (model: boolean) => (v.events ?? [])
