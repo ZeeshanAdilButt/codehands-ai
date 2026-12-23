@@ -43,8 +43,8 @@ export class IngressService {
   }
 
   /** The common path: create the run (deduped) and queue it. */
-  async accept(a: { tenantId: string; workflow: string; kind: IngressKind; payload: unknown; dedupeKey: string; customer?: string; label?: string }) {
-    const { runId, deduped } = await this.runs.createRun({ tenantId: a.tenantId, workflow: a.workflow, input: a.payload, triggerKind: a.kind, dedupeKey: a.dedupeKey, customer: a.customer, label: a.label })
+  async accept(a: { tenantId: string; workflow: string; kind: IngressKind; payload: unknown; dedupeKey: string; customer?: string; label?: string; test?: boolean }) {
+    const { runId, deduped } = await this.runs.createRun({ tenantId: a.tenantId, workflow: a.workflow, input: a.payload, triggerKind: a.kind, dedupeKey: a.dedupeKey, customer: a.customer, label: a.label, test: a.test })
     // also for a repeat: the first delivery may have died between the run row and the queue. The key keeps it at one
     // message, and a start for a run that is over does nothing.
     await this.queue.enqueue({ tenantId: a.tenantId, queue: RUN_QUEUE, payload: { type: 'start', runId } satisfies RunJob, dedupeKey: `start:${runId}` })
@@ -60,8 +60,8 @@ export class IngressService {
   }
 
   /** API: the caller's request id is the dedupe key; no id means every call is a new run. */
-  async api(tenantId: string, workflow: string, body: unknown, o: { requestId?: string; customer?: string; label?: string; kind?: IngressKind } = {}) {
-    return this.accept({ tenantId, workflow, kind: o.kind ?? 'api', payload: body, dedupeKey: o.requestId ? `api:${o.requestId}` : `api:auto:${Math.random().toString(36).slice(2)}${Date.now()}`, customer: o.customer, label: o.label })
+  async api(tenantId: string, workflow: string, body: unknown, o: { requestId?: string; customer?: string; label?: string; test?: boolean; kind?: IngressKind } = {}) {
+    return this.accept({ tenantId, workflow, kind: o.kind ?? 'api', payload: body, dedupeKey: o.requestId ? `api:${o.requestId}` : `api:auto:${Math.random().toString(36).slice(2)}${Date.now()}`, customer: o.customer, label: o.label, test: o.test })
   }
 
   /**
@@ -150,14 +150,19 @@ export class IngressService {
     buildMailbox: (tenantId: string, source: { name: string; settings: Record<string, any> }) => Promise<Mailbox | undefined>,
     onError?: (tenantId: string, sourceName: string, err: unknown) => void,
   ): Promise<{ polled: number; started: number; failed: number }> {
-    const tenants = await this.root.query<{ id: string }>('select id from tenants order by id')
+    const tenants = await this.root.query<{ id: string }>(`select id from tenants where status <> 'suspended' order by id`)
     let polled = 0
     let started = 0
     let failed = 0
     for (const { id: tenantId } of tenants) {
+      // one workspace that cannot be read does not stop the mail of the others
       const sources = await this.root.forTenant(tenantId).query<{ name: string; settings: Record<string, any> }>(
         `select name, settings from ingress_sources where kind = 'email' and enabled`,
-      )
+      ).catch((err) => {
+        failed++
+        onError?.(tenantId, '*', err)
+        return []
+      })
       for (const src of sources) {
         try {
           const mb = await buildMailbox(tenantId, src)

@@ -64,14 +64,14 @@ Who may write: in the tables below `owner` means the agency (`agency-owner`; mos
 | Call | Role | What it gives the screen |
 | --- | --- | --- |
 | `GET /v1/runs?workflow=&status=&mode=&limit=` | any | the list |
-| `GET /v1/run-list?status=&workflow=&trigger=&customer=&mode=&from=&to=&q=&sort=&limit=&offset=` | agency | the Runs screen: `{ items, total, totalCostUsd, counts, workflows, triggers, customers, causes }`. `status` may list several (`failed,waiting`); `sort` is `newest`, `oldest`, `cost` or `duration`; `items` carry duration, box count and the box a run stopped at; `causes` group failed runs by reason |
+| `GET /v1/run-list?status=&workflow=&trigger=&customer=&mode=&from=&to=&q=&sort=&limit=&offset=` | agency | the Runs screen: `{ items, total, totalCostUsd, counts, workflows, triggers, customers, causes }`. `status` and `mode` (`live`, `test`, `replay`) may list several (`failed,waiting`); `sort` is `newest`, `oldest`, `cost` or `duration`; `items` carry duration, box count and the box a run stopped at; `causes` group failed runs by reason |
 | `GET /v1/runs/:id` | any | the run, a row per box visit (input, output, exit, cost, tokens, model, prompt versions), its reviews and its events |
 | `GET /v1/runs/:id/events?after=` | any | new events after a sequence number (polling) |
 | `GET /v1/runs/:id/stream?after=` | any | the same as server-sent events, until the run finishes, fails, waits or is cancelled |
-| `POST /v1/workflows/:name/runs` | any | `{ input, requestId?, customer?, label? }`. Same `requestId` returns the same run. 404 when the workflow has no deployment on that label |
+| `POST /v1/workflows/:name/runs` | any | `{ input, requestId?, customer?, label? }`. Same `requestId` returns the same run. A `label` other than `live` needs `build.write` (403 otherwise). 404 when the workflow has no deployment on that label. A run on `draft` or `staging`, like a test run from the console, has `mode: test`: it runs for real but is left out of client views, costs, success rates and alerts |
 | `POST /v1/runs/:id/replay` | client-admin | `{ promptTexts?, bundleId?, useBundlePrompts? }` replays with outside calls answered from the record. "Rerun with another model" is: save a bundle with new `nodeConfig`, then replay with its `bundleId` |
 | `POST /v1/runs/:id/cancel` | any | `{ cancelled: boolean }`; only queued and waiting runs; closes their reviews |
-| `POST /v1/runs/:id/mark-correct` | any | `{ name, expected?, tags? }` makes a finished live run a test case; a replay is refused with 409 |
+| `POST /v1/runs/:id/mark-correct` | any | `{ name, expected?, tags? }` makes a finished live or test run a test case; a replay is refused with 409 |
 | `POST /v1/ingress/:source` | any | a webhook into a configured source |
 
 ### Review queue
@@ -257,7 +257,7 @@ For connecting a workspace's Gmail account to its `email` MCP source, `GET /v1/o
 
 ### The client view
 
-For `client-admin` and `client-staff` (and the agency, to see what the client sees). Nothing here can carry code, prompts, model names, recorded calls, raw errors or wiring. Only live runs.
+For `client-admin` and `client-staff` (and the agency, to see what the client sees). Nothing here can carry code, prompts, model names, recorded calls, raw errors or wiring. Only live runs: the costs of draft, staging, test and replay runs are not shown here, though their model spend still counts against the daily limit.
 
 States are `working`, `needs-you`, `done`, `problem`, `stopped`.
 

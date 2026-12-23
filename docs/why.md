@@ -212,7 +212,7 @@ Some answers cannot be compared word for word ("write a polite reply"). For thos
 
 **In Code Hands AI** (`packages/quality`, `packages/services/src/testsets.ts`):
 
-- **Test sets.** On a finished live run, **Save as a test case** records its input, the recording and the expected output. A bundle is scored by replaying every case on it and comparing the output. A case passes at score 1, the bundle's score is the mean (`bundles.test_score`). The Tests screen shows pass rate per deployment and what each change fixed or broke.
+- **Test sets.** On a finished run that is not a replay, **Save as a test case** records its input, the recording and the expected output. A bundle is scored by replaying every case on it and comparing the output. A case passes at score 1, the bundle's score is the mean (`bundles.test_score`). The Tests screen shows pass rate per deployment and what each change fixed or broke.
 - **Judges.** A judge is a model-graded pass or fail on one box, with its own versioned prompt. Calibration compares it to people's labels (from review answers and hand marks) and reports agreement, Cohen's kappa and a confusion table. Under 0.8 agreement it warns you.
 - **Prompt proposals.** A model suggests a better prompt, replay scores the old and new prompt on every case, and a person approves or rejects. Approval only saves a version labelled `proposed`. It never goes live by itself.
 - **Failure clusters.** Failed runs grouped by cause, with ids and numbers removed, so "order 4411 not found" and "order 9 not found" count as one problem.

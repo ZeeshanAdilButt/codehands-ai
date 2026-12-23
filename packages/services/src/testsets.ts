@@ -69,7 +69,7 @@ export class TestService {
     if (!run) throw new NotFoundError(`run ${runId} not found`)
     if (run.status !== 'finished') throw new ConflictError('only a finished run can become a test case')
     // a replay has no recording of its own to trust: the scoring run of a case without one holds stand-ins and unanswered calls
-    if (run.mode !== 'live') throw new ConflictError('only a finished live run can become a test case')
+    if (run.mode === 'replay') throw new ConflictError('a replay cannot become a test case: use a finished live or test run')
     const expected = o.expected ?? (o.pick ? o.pick(run.output) : run.output)
     if (scoreOutput(expected, expected).total === 0) throw new BadRequestError('the expected output has no fields to compare; check what you picked from the run output')
     const id = newId('case')

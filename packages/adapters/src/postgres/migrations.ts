@@ -294,6 +294,11 @@ create index if not exists feedback_run on feedback (tenant_id, run_id);
 create index if not exists reviews_run on reviews (tenant_id, run_id);
 `
 
+/** Draft, staging and console test runs were stored as live ones. They are test runs: they stay, and stop counting. */
+const m26 = `
+update runs set mode = 'test' where mode = 'live' and (meta->>'label' in ('draft', 'staging') or dedupe_key like 'api:console-test-%');
+`
+
 export const MIGRATIONS: { id: number; name: string; sql: () => string }[] = [
   { id: 1, name: 'core tables', sql: () => m1 },
   { id: 2, name: 'row level security', sql: rlsSql },
@@ -308,6 +313,7 @@ export const MIGRATIONS: { id: number; name: string; sql: () => string }[] = [
   { id: 16, name: 'how long run data is kept', sql: () => m16 },
   { id: 17, name: 'cached input tokens of a box', sql: () => m17 },
   { id: 25, name: 'corrections and reviews by run', sql: () => m25 },
+  { id: 26, name: 'test runs are not live runs', sql: () => m26 },
 ]
 
 /** Core migrations and account migrations, in id order. */

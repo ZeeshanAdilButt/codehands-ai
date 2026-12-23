@@ -83,7 +83,7 @@ export function RunDetail({ id }: { id: string }) {
       <PageHead title={<><a href="#/runs" className="muted" style={{ textDecoration: 'none' }}>Runs</a> / <span className="op-mono">{short(id)}</span></>} sub={<>{r.workflow}{r.customer ? ` for ${r.customer}` : ''} · started {exact(r.startedAt ?? r.createdAt)}</>}>
         <StatusPill status={r.status} />
         {(live || r.status === 'waiting') && <button className="sm" onClick={() => setCancelling(true)}>Cancel the run</button>}
-        {r.status === 'finished' && r.mode === 'live' && <button className="sm" onClick={() => setNaming(true)}>Save as a test case</button>}
+        {r.status === 'finished' && r.mode !== 'replay' && <button className="sm" onClick={() => setNaming(true)}>Save as a test case</button>}
         {!live && firstRerunBox && <button className="sm pri" onClick={() => select(firstRerunBox.nodeId, 'rerun')}>Rerun from a box</button>}
       </PageHead>
 

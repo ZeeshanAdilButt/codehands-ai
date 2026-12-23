@@ -72,7 +72,7 @@ export class RunsService {
       if (f.workflow) w.push(`r.workflow = ${arg(f.workflow)}`)
       if (f.trigger) w.push(`r.trigger_kind = ${arg(f.trigger)}`)
       if (f.customer) w.push(f.customer === '(none)' ? 'r.customer is null' : `r.customer = ${arg(f.customer)}`)
-      if (f.mode && f.mode !== 'all') w.push(`r.mode = ${arg(f.mode)}`)
+      if (f.mode && f.mode !== 'all') w.push(`r.mode = any(${arg(f.mode.split(','))}::text[])`)
       for (const [v, op] of [[f.from, '>='], [f.to, '<=']] as const) {
         if (!v) continue
         if (Number.isNaN(new Date(v).getTime())) throw new BadRequestError(`"${v}" is not a date`)

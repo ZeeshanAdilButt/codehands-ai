@@ -349,6 +349,7 @@ export interface RunCreator {
     dedupeKey?: string
     customer?: string
     label?: string
+    test?: boolean
     bundleId?: string
   }): Promise<{ runId: string; deduped: boolean }>
 }

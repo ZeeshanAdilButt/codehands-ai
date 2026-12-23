@@ -286,6 +286,8 @@ export function createApp(p: Platform, o: AppOptions = {}) {
   })
   app.post('/v1/workflows/:name/runs', async (c) => {
     const b = await json(c, z.object({ input: z.unknown(), requestId: z.string().optional(), customer: z.string().optional(), label: z.string().optional() }))
+    // anything but the live version is for those who build: it is work not yet approved
+    if (b.label && b.label !== 'live' && !can(c.get('role'), 'build.write')) throw new HttpError(403, 'only the agency can run a version that is not live')
     const labels = await s.deployments.labels(t(c), c.req.param('name'))
     if (!labels[b.label ?? 'live']) throw new HttpError(404, `workflow ${c.req.param('name')} has no deployment on label "${b.label ?? 'live'}"`)
     return c.json(await s.ingress.api(t(c), c.req.param('name'), b.input, { requestId: b.requestId ?? c.req.header('idempotency-key'), customer: b.customer, label: b.label }), 202)

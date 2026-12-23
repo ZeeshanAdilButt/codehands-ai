@@ -44,6 +44,8 @@ export interface RunRequest {
   /** Which label of the workflow's deployments to run on. */
   label?: string
   bundleId?: string
+  /** A run someone started to try the workflow out. So is every run on a staging label. Neither counts as live. */
+  test?: boolean
 }
 
 export type RunStatus = 'queued' | 'running' | 'waiting' | 'finished' | 'failed' | 'cancelled'
@@ -77,17 +79,18 @@ export class RunEngine {
   async createRun(req: RunRequest & { mode?: string; parentRunId?: string; meta?: Record<string, unknown> }): Promise<{ runId: string; deduped: boolean }> {
     const db = this.d.root.forTenant(req.tenantId)
     const id = newId('run')
+    const mode = req.mode ?? (req.test || STAGING_LABELS.includes(req.label ?? 'live') ? 'test' : 'live')
     const rows = await db.query(
       `insert into runs (id, tenant_id, workflow, bundle_id, status, mode, trigger_kind, dedupe_key, customer, input, parent_run_id, meta)
        values ($1,$2,$3,$4,'queued',$5,$6,$7,$8,$9::jsonb,$10,$11::jsonb)
        on conflict (tenant_id, workflow, dedupe_key) where dedupe_key is not null do nothing returning id`,
-      [id, req.tenantId, req.workflow, req.bundleId ?? null, req.mode ?? 'live', req.triggerKind, req.dedupeKey ?? null, req.customer ?? null, JSON.stringify(req.input ?? null), req.parentRunId ?? null, JSON.stringify({ label: req.label ?? 'live', ...(req.meta ?? {}) })],
+      [id, req.tenantId, req.workflow, req.bundleId ?? null, mode, req.triggerKind, req.dedupeKey ?? null, req.customer ?? null, JSON.stringify(req.input ?? null), req.parentRunId ?? null, JSON.stringify({ label: req.label ?? 'live', ...(req.meta ?? {}) })],
     )
     if (!rows.length) {
       const existing = await db.query('select id from runs where workflow = $1 and dedupe_key = $2', [req.workflow, req.dedupeKey])
       return { runId: existing[0].id, deduped: true }
     }
-    await this.recorder(db).write({ tenantId: req.tenantId, runId: id, type: 'run.requested', data: { workflow: req.workflow, trigger: req.triggerKind, dedupeKey: req.dedupeKey, mode: req.mode ?? 'live' } })
+    await this.recorder(db).write({ tenantId: req.tenantId, runId: id, type: 'run.requested', data: { workflow: req.workflow, trigger: req.triggerKind, dedupeKey: req.dedupeKey, mode } })
     return { runId: id, deduped: false }
   }
 
@@ -195,7 +198,7 @@ export class RunEngine {
       const [ended] = await db.query(`update runs set status = 'finished', output = $1::jsonb, finished_at = now() where id = $2 and status = 'running' returning id`, [JSON.stringify(output), runId])
       if (!ended) return { status: (await db.query('select status from runs where id = $1', [runId]))[0].status }
       await recorder.write({ ...ids, type: 'run.finished', data: { costUsd: tracker.costUsd, tokens: tracker.tokens, steps: tracker.steps, ms: Date.now() - new Date(run.created_at).getTime() } })
-      await this.d.budgets.record(tenantId, { costUsd: 0, tokens: 0, runs: 1 })
+      await this.d.budgets.record(tenantId, { costUsd: 0, tokens: 0, runs: run.mode === 'live' ? 1 : 0 })
       return { status: 'finished' }
     } catch (e) {
       // the run is someone else's now: write nothing more about it

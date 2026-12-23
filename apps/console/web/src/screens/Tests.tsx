@@ -248,7 +248,7 @@ function WhyFailed({ c, r, rules }: { c: Case; r: Result; rules: Rule[] }) {
 
 /** One click adds a finished run of this workflow as a test case. */
 function AddFromRuns({ workflow, existing, onAdded }: { workflow: string; existing: Set<string>; onAdded: () => void }) {
-  const runs = useGet<{ items: { id: string; customer: string | null; createdAt: string; trigger: string | null; costUsd: number }[] }>(`/v1/run-list?workflow=${encodeURIComponent(workflow)}&status=finished&mode=live&limit=12`)
+  const runs = useGet<{ items: { id: string; customer: string | null; createdAt: string; trigger: string | null; costUsd: number }[] }>(`/v1/run-list?workflow=${encodeURIComponent(workflow)}&status=finished&mode=live,test&limit=12`)
   const { busy, act } = useAct(onAdded)
   const cands = (runs.data?.items ?? []).filter((r) => !existing.has(r.id))
   return (
