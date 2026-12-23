@@ -3,7 +3,7 @@ import type { Gate } from '@ap/control-api'
 /**
  * Who may call the console's own routes. Same table as the control API's (`apps/control-api/src/permissions.ts`):
  * a route with no entry is refused, and a test walks every route of the console app to prove each has one.
- * The builder is for the agency (owner and builder); the AI key is the owner's alone; a client sees none of it.
+ * The builder is for the agency (owner and builder); the AI key and the database are the owner's alone; a client sees none of it.
  */
 export const CONSOLE_ROUTES: Record<string, Gate> = {
   'GET /api/about': { perm: 'status.read' },
@@ -11,6 +11,11 @@ export const CONSOLE_ROUTES: Record<string, Gate> = {
   'PUT /api/ai/settings': { perm: 'ai.configure' },
   'PUT /api/ai/last': { perm: 'builder.use' },
   'POST /api/ai/test': { perm: 'builder.use' },
+  // one database for the whole machine, so no workspace header
+  'GET /api/database': { perm: 'database.configure', tenantless: true },
+  'POST /api/database/test': { perm: 'database.configure', tenantless: true },
+  'PUT /api/database': { perm: 'database.configure', tenantless: true },
+  'DELETE /api/database': { perm: 'database.configure', tenantless: true },
   'GET /api/interviews': { perm: 'builder.use' },
   'POST /api/interviews': { perm: 'builder.use' },
   'GET /api/interviews/:id': { perm: 'builder.use' },

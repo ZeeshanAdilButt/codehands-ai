@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { serve } from '@hono/node-server'
-import { createConsoleApp, createConsoleContext, ensureFirstOwner } from '@ap/console'
+import { createConsoleApp, createConsoleContext, DatabaseStartError, ensureFirstOwner } from '@ap/console'
 import { READY_MARK } from './shell-lib.ts'
 
 /**
@@ -58,6 +58,11 @@ const c = await createConsoleContext({
   scriptFile: env.JIFFY_AI_SCRIPT,
   projects: { registryFile: join(dataDir, 'projects.json'), sdk: { root: repoRoot, zodDir }, open: env.JIFFY_OPEN_PROJECT || undefined },
   tools: { librarySrc: join(repoRoot, 'packages', 'components', 'src'), ...(tsc ? { tsc } : {}) },
+}).catch((e) => {
+  // one plain line, because the shell shows the last lines of this output to the owner
+  if (!(e instanceof DatabaseStartError)) throw e
+  rmSync(pidFile, { force: true })
+  return fail(e.message, 5)
 })
 const owner = await ensureFirstOwner(c, { desktop: true })
 

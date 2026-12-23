@@ -49,6 +49,8 @@ export const PERMISSIONS = {
   'alerts.write': OWNER,
   // which AI is used, and the saved API key
   'ai.configure': OWNER,
+  // which database the console runs on, and its saved connection string
+  'database.configure': OWNER,
   'schedules.tick': OWNER,
   'workspace.admin': OWNER,
   'users.admin': OWNER,

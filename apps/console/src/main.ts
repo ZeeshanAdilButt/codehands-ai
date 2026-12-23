@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { serve } from '@hono/node-server'
 import { createConsoleApp } from './app.ts'
 import { createConsoleContext, defaultRepoRoot, ensureFirstOwner, FIRST_LOGIN_FILE } from './context.ts'
+import { DatabaseStartError } from './database.ts'
 
 const args = process.argv.slice(2)
 const flag = (n: string) => args.includes(`--${n}`)
@@ -20,7 +21,11 @@ if (!existsSync(join(staticDir, 'index.html'))) {
   process.exit(1)
 }
 
-const c = await createConsoleContext({ scriptFile: process.env.JIFFY_AI_SCRIPT, dataDir: process.env.JIFFY_DATA_DIR, clientsDir: process.env.JIFFY_CLIENTS_DIR })
+const c = await createConsoleContext({ scriptFile: process.env.JIFFY_AI_SCRIPT, dataDir: process.env.JIFFY_DATA_DIR, clientsDir: process.env.JIFFY_CLIENTS_DIR }).catch((e) => {
+  if (!(e instanceof DatabaseStartError)) throw e
+  console.error(e.message)
+  process.exit(1)
+})
 const owner = await ensureFirstOwner(c)
 
 // everything one machine needs: the worker for runs, the schedules loop, and a check of the alert rules every minute

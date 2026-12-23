@@ -20,6 +20,7 @@ import { firstLoginPending, type ConsoleContext } from './context.ts'
 import { HttpError } from './errors.ts'
 import { NoProjectError } from './projects.ts'
 import { projectRoutes } from './project-routes.ts'
+import { databaseRoutes } from './database-routes.ts'
 
 
 const NL = String.fromCharCode(10)
@@ -1105,5 +1106,6 @@ export function builderRoutes(c: ConsoleContext) {
   })
 
   api.route('/projects', projectRoutes(c))
+  api.route('/database', databaseRoutes(c))
   return api
 }
