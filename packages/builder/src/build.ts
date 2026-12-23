@@ -156,6 +156,9 @@ function taskText(client: string, boxes: { id: string; label: string; use: strin
   ].join('\n')
 }
 
+/** Without a filter, Node 22 on Windows copies to a garbled folder when the path is not plain ASCII. */
+const KEEP_PATHS = { filter: () => true }
+
 /** Makes a working copy of the client folder, with the library examples and a tsconfig, and returns its path. */
 export function prepareSandbox(env: BuildEnv, client: string, id: string, boxes: { id: string; label: string; use: string; purpose?: string; kind: string }[]): string {
   const src = join(env.clientsDir, clientSlug(client))
@@ -173,7 +176,7 @@ export function prepareSandbox(env: BuildEnv, client: string, id: string, boxes:
     const from = join(env.librarySrc, f)
     if (existsSync(from)) {
       mkdirSync(dirname(join(dir, 'reference', f)), { recursive: true })
-      cpSync(from, join(dir, 'reference', f))
+      cpSync(from, join(dir, 'reference', f), KEEP_PATHS)
     }
   }
   writeFileSync(join(dir, 'BUILD_TASK.md'), taskText(client, boxes, nearest))
@@ -430,7 +433,7 @@ function putBack(clientDir: string, sandbox: string, paths: string[]) {
     if (!existsSync(from)) rmSync(to, { force: true })
     else {
       mkdirSync(dirname(to), { recursive: true })
-      cpSync(from, to)
+      cpSync(from, to, KEEP_PATHS)
     }
   }
 }
@@ -623,7 +626,7 @@ export class BuildManager {
     const at = attempt === 1 ? sandbox : `${sandbox}-check${attempt}`
     const here = (l: CheckLine) => ({ ...l, detail: l.detail.split(basename(at)).join(basename(sandbox)) })
     try {
-      if (at !== sandbox) cpSync(sandbox, at, { recursive: true })
+      if (at !== sandbox) cpSync(sandbox, at, { recursive: true, ...KEEP_PATHS })
       // before any of the new code runs
       const rules = await codeRules(at, boxes)
       checks.push(here(rules.line))
@@ -676,7 +679,7 @@ export class BuildManager {
       accepted.push(c.path)
       const to = join(this.env.clientsDir, rec.client, c.path)
       mkdirSync(dirname(to), { recursive: true })
-      cpSync(join(rec.sandbox, c.path), to)
+      cpSync(join(rec.sandbox, c.path), to, KEEP_PATHS)
     }
     rmSync(rec.sandbox, { recursive: true, force: true })
     // the accepted code, its contract and its cases are frozen from here on
