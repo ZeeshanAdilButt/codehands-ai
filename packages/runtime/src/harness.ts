@@ -63,6 +63,9 @@ function withTimeout<T>(p: Promise<T>, seconds: number, label: string): Promise<
   return Promise.race([p, timer]).finally(() => clearTimeout(t))
 }
 
+/** A statement that asks for data (comments and brackets before the first word are skipped). */
+const isSqlRead = (sql: string) => /^(?:\s|\(|--[^\n]*\n|\/\*[\s\S]*?\*\/)*(?:select|with|show)\b/i.test(sql)
+
 function globMatch(glob: string, name: string): boolean {
   return new RegExp('^' + glob.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*') + '$').test(name)
 }
@@ -320,11 +323,14 @@ export class Harness {
       },
     }
 
+    // in replay an Action never writes: a call that is not in the record gets a stand-in answer. With no recorded run at
+    // all, a read gets none: the box would carry on with made-up data, so the read is a miss like any other box's.
+    const standsIn = (read: boolean) => isAction && !!replay && !(read && replay.source.runId === null)
     const recordedDb = (name: string, inner: Database): Database => {
-      // in replay an Action never writes: it gets a stand-in answer, like an HTTP write does
-      const noop = isAction && replay ? () => [] as any[] : undefined
-      const rec = (op: 'query' | 'exec', sql: string, params?: unknown[]) =>
-        broker.call<any[]>(nodeId, 'connection', `${name}.${op}`, { sql, params }, async () => ({ output: op === 'query' ? await inner.query(sql, params) : (await inner.exec(sql), []) }), { attempt, visit, noop })
+      const rec = (op: 'query' | 'exec', sql: string, params?: unknown[]) => {
+        const noop = standsIn(isSqlRead(sql)) ? () => [] as any[] : undefined
+        return broker.call<any[]>(nodeId, 'connection', `${name}.${op}`, { sql, params }, async () => ({ output: op === 'query' ? await inner.query(sql, params) : (await inner.exec(sql), []) }), { attempt, visit, noop })
+      }
       return {
         query: (sql, params) => rec('query', sql, params),
         exec: async (sql) => { await rec('exec', sql) },
@@ -336,8 +342,7 @@ export class Harness {
         broker.call(nodeId, 'http', `${name}.${req.method}`, { url: req.url, body: req.body, idempotencyKey: req.idempotencyKey }, async () => ({ output: await inner.request(req) }), {
           attempt,
           visit,
-          // in replay an Action never writes: it gets a stand-in answer
-          noop: isAction && replay ? () => ({ status: 202, headers: {}, body: { dryRun: true } }) : undefined,
+          noop: standsIn(/^(get|head)$/i.test(req.method)) ? () => ({ status: 202, headers: {}, body: { dryRun: true } }) : undefined,
         }),
     })
 

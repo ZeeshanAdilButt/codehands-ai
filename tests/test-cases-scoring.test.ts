@@ -39,6 +39,34 @@ const post = defineComponent({
   },
 })
 
+/** An Action box that reads before it writes: a stand-in may answer the write, never the read. */
+const readHttp = defineComponent({
+  kind: 'action', name: 'actions/read-http', config: z.object({}), connections: ['erp'],
+  input: z.object({ text: z.string() }), output: z.object({ status: z.number() }),
+  async run({ ctx }) {
+    const r = await (await ctx.connections.http('erp')).request({ method: 'GET', url: '/stock' })
+    return { status: r.status }
+  },
+})
+
+const readDb = defineComponent({
+  kind: 'action', name: 'actions/read-db', config: z.object({}), connections: ['crm'],
+  input: z.object({ text: z.string() }), output: z.object({ found: z.boolean() }),
+  async run({ ctx }) {
+    const rows = await (await ctx.connections.database('crm')).query('  SELECT id from customers')
+    return { found: rows.length > 0 }
+  },
+})
+
+const writeDb = defineComponent({
+  kind: 'action', name: 'actions/write-db', config: z.object({}), connections: ['crm'],
+  input: z.object({ text: z.string() }), output: z.object({ done: z.boolean() }),
+  async run({ ctx }) {
+    await (await ctx.connections.database('crm')).query('insert into notes (text) values ($1) returning id', ['x'])
+    return { done: true }
+  },
+})
+
 const flow = (name: string, use: string, extra = '') => `
 workflow: ${name}
 nodes:
@@ -62,9 +90,9 @@ const bundle: Record<string, string> = {}
 
 beforeAll(async () => {
   const review = library.find((c) => c.name === 'reviews/person')!
-  p = await miniPlatform([msgTrigger, sorter, review, lookup, forgiving, post], { fakeModel: qualityModel })
+  p = await miniPlatform([msgTrigger, sorter, review, lookup, forgiving, post, readHttp, readDb, writeDb], { fakeModel: qualityModel })
   await p.services.prompts.addVersion(T, 'sort.main', BASE_PROMPT)
-  for (const y of [TRIAGE_YAML, flow('looking', 'code/lookup'), flow('skipping', 'code/lookup', ', config: { on_fail: skip }'), flow('forgiving', 'code/forgiving'), flow('posting', 'actions/post'), ASK]) {
+  for (const y of [TRIAGE_YAML, flow('looking', 'code/lookup'), flow('skipping', 'code/lookup', ', config: { on_fail: skip }'), flow('forgiving', 'code/forgiving'), flow('posting', 'actions/post'), flow('getting', 'actions/read-http'), flow('selecting', 'actions/read-db'), flow('inserting', 'actions/write-db'), ASK]) {
     const b = await deploy(p, y)
     bundle[b.workflow] = b.id
   }
@@ -109,6 +137,19 @@ describe('scoring a case with no recording', () => {
       expect(r.results[0].misses[0]).toMatch(/no recording/)
     })
   }
+
+  for (const [workflow, expected] of [['getting', { status: 202 }], ['selecting', { found: false }]] as const) {
+    it(`never passes "${workflow}": an Action box's read gets no made-up answer`, async () => {
+      await add(workflow, 'reads', { nodes: { box: expected } })
+      const r = await score(workflow)
+      expect(r.results[0]).toMatchObject({ score: 0, status: 'needs_recording' })
+    })
+  }
+
+  it('answers an Action box\'s database write with a stand-in', async () => {
+    await add('inserting', 'insert', { nodes: { box: { done: true } } })
+    expect((await score('inserting')).results[0]).toMatchObject({ score: 1, status: 'finished' })
+  })
 
   it('writes nothing: an action gets a stand-in answer and opens no review', async () => {
     const id = await add('posting', 'post', { nodes: { box: { status: 202 } } })

@@ -69,9 +69,10 @@ export class TestService {
     if (!(await db.query('select 1 as x from bundles where workflow = $1 limit 1', [workflow])).length) throw new NotFoundError(`workflow ${workflow} has no deployment`)
   }
 
-  private async insert(db: Database, tenantId: string, workflow: string, c: CaseContent): Promise<string> {
+  /** `position` keeps the order of a file: rows of one transaction share `now()`, and ids are random. */
+  private async insert(db: Database, tenantId: string, workflow: string, c: CaseContent, position = 0): Promise<string> {
     const id = newId('case')
-    await db.query('insert into test_cases (id, tenant_id, workflow, name, input, expected, tags) values ($1,$2,$3,$4,$5::jsonb,$6::jsonb,$7::jsonb)', [id, tenantId, workflow, c.name, JSON.stringify(c.input), JSON.stringify(c.expected), JSON.stringify(c.tags)])
+    await db.query(`insert into test_cases (id, tenant_id, workflow, name, input, expected, tags, created_at) values ($1,$2,$3,$4,$5::jsonb,$6::jsonb,$7::jsonb, now() + $8::int * interval '1 microsecond')`, [id, tenantId, workflow, c.name, JSON.stringify(c.input), JSON.stringify(c.expected), JSON.stringify(c.tags), position])
     return id
   }
 
@@ -134,7 +135,7 @@ export class TestService {
     if (errors.length) throw new BadRequestError(`Nothing was imported. ${errors.length === 1 ? errors[0] : `${errors.length} problems.`}`, errors)
     return db.transaction(async (tx) => {
       const ids: string[] = []
-      for (const c of cases) ids.push(await this.insert(tx, tenantId, workflow, c))
+      for (const c of cases) ids.push(await this.insert(tx, tenantId, workflow, c, ids.length))
       await this.audit(tx, tenantId, by, 'test.cases.imported', workflow, { count: ids.length })
       return { imported: ids.length, ids }
     })

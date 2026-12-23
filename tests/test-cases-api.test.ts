@@ -123,6 +123,14 @@ describe('import', () => {
     expect((await score()).score).toBe(1)
   })
 
+  it('keeps the order of the file', async () => {
+    const names = Array.from({ length: 12 }, (_, i) => `case ${String(i).padStart(2, '0')}`)
+    await imp('json', JSON.stringify(names.map((name) => ({ name, input: { text: name }, expected: expected('other') }))))
+    expect((await cases()).map((c) => c.name)).toEqual(names)
+    const out = (await call('GET', '/v1/workflows/triage/tests/export?format=json')).body
+    expect(out.map((c: { name: string }) => c.name)).toEqual(names)
+  })
+
   it('names every bad row and imports nothing', async () => {
     const csv = ['name,input,expected', 'ok,"{""text"":""a""}","{""nodes"":{""sort"":{""label"":""other""}}}"', ',"{""text"":""a""}","{""nodes"":{""sort"":{""label"":""other""}}}"', 'broken,{text,{}', 'short', ''].join('\n')
     const r = await imp('csv', csv)

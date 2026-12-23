@@ -105,10 +105,15 @@ export async function walkOperate(browser: Browser, combo: Combo, creds: { owner
   await step('tests: why a case failed', async () => { await go('/tests?workflow=order-intake'); await page.locator('button:has-text("Why it failed")').first().click(); await page.waitForTimeout(500) })
   await step('tests: run now confirmation', async () => { await confirmOpens('button:has-text("Run now"), button:has-text("Run again")', 'the confirmation') })
   const gone = (sel: string) => page.waitForSelector(sel, { state: 'detached' })
+  const shoot = async (label: string) => { if (h.shots) { mkdirSync(h.shots, { recursive: true }); await page.screenshot({ path: resolve(h.shots, `${combo.name}-dialog-${label}.png`) }) } }
+  // an email with a file: the workflow has to fetch its text from outside, which only a recorded run can answer
+  const email = { messageId: 'walk-1', from: 'orders@acme.example', subject: 'Purchase order PO-1', body: 'Please find our purchase order attached.', attachments: [{ ref: 'walk/po-1.pdf', filename: 'po-1.pdf', contentType: 'application/pdf' }] }
+  const csvCell = (v: unknown) => `"${JSON.stringify(v).replaceAll('"', '""')}"`
   await step('tests: add a case', async () => {
     await go('/tests?workflow=order-intake'); await page.click('button:has-text("Add a case")')
     await page.getByLabel('Name').fill('walk case'); await page.getByLabel('Input (JSON)').fill('{ "subject": "hello" }')
     await page.getByLabel('Expected output (JSON)').fill('{ "nodes": { "read": { "customer": "Walk" } } }'); await page.getByLabel(/^Tags/).fill('walk, hand')
+    await shoot('add')
     await page.click('.modal button[type=submit]'); await gone('.modal'); await page.waitForSelector('[aria-label="Edit walk case"]')
   })
   await step('tests: a wrong expected shape is explained', async () => {
@@ -125,12 +130,13 @@ export async function walkOperate(browser: Browser, combo: Combo, creds: { owner
   await step('tests: import names the bad rows', async () => {
     h.refusing(true)
     await page.click('button:has-text("Import")'); await page.getByLabel('Contents').fill('name,input,expected\n,{},{}\nbroken,{x,{}')
-    await page.click('.modal button[type=submit]'); await page.waitForSelector('.modal .notice.bad li:has-text("Row 3")'); await h.inspect(page, `${where} shown`); await esc('the dialog')
+    await page.click('.modal button[type=submit]'); await page.waitForSelector('.modal .notice.bad li:has-text("Row 3")'); await h.inspect(page, `${where} shown`); await shoot('import'); await esc('the dialog')
     h.refusing(false)
   })
   await step('tests: import a CSV file', async () => {
     await page.click('button:has-text("Import")')
-    await page.getByLabel('File (CSV or JSON)').setInputFiles({ name: 'cases.csv', mimeType: 'text/csv', buffer: Buffer.from('name,input,expected,tags\nwalk import,"{""subject"":""hi""}","{""nodes"":{""read"":{""customer"":""Walk""}}}",walk\n') })
+    const csv = `name,input,expected,tags\nwalk import,${csvCell(email)},${csvCell({ nodes: { read: { customer: 'Walk' } } })},walk\n`
+    await page.getByLabel('File (CSV or JSON)').setInputFiles({ name: 'cases.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) })
     await page.click('.modal button[type=submit]'); await gone('.modal'); await page.waitForSelector('[aria-label="Delete walk import"]')
   })
   await step('tests: export', async () => {
@@ -143,7 +149,8 @@ export async function walkOperate(browser: Browser, combo: Combo, creds: { owner
     await page.locator('button:has-text("Run now"), button:has-text("Run again")').first().click(); await page.waitForSelector('.modal:has-text("no recording")')
     await page.click('.modal button:has-text("Run now")'); await gone('.modal')
     await page.waitForSelector('li:has([aria-label="Edit walk import"]) button:has-text("Why it failed")', { timeout: 60_000 })
-    await page.click('li:has([aria-label="Edit walk import"]) button:has-text("Why it failed")'); await page.waitForTimeout(500)
+    await page.click('li:has([aria-label="Edit walk import"]) button:has-text("Why it failed")')
+    await page.waitForSelector('li:has([aria-label="Edit walk import"]) .notice.bad:has-text("Cannot be checked")'); await shoot('cannot-be-checked')
   })
   await step('tests: delete the cases again', async () => {
     for (const name of ['walk import', 'walk case renamed']) {
