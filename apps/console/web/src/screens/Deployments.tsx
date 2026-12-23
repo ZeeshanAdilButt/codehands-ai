@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { POST, useGet } from '../api'
 import { DataTable, PageHead, type Column } from '../ui'
 import { RunTest } from '../RunTest'
+import { scoreGate } from '../score-gate'
 import { Async, Confirm, EmptyState, ErrorState, Meter, ScrollTable, Section, Skeleton, Tag, TextDiff, ago, dur, exact, pct, plural, short, usd, useAct, useQuery } from '../operate-ui'
 
 interface Bundle { id: string; createdAt: string; createdBy: string | null; codeRef: string | null; testScore: number | null; labels: string[]; promptVersions: Record<string, string> }
@@ -51,16 +52,8 @@ export function Deployments({ name }: { name?: string }) {
   // the bar is the best of live and the canary: a deployment going live may not pass fewer cases than either
   const canaryId = d.data?.labels.canary?.bundleId
   const gate = (b: Bundle) => {
-    const mine = rate(b.id)
-    if (!mine) return { ok: false, text: 'Not scored. Run the tests first.', tone: 'w' as const }
-    // a case added or changed since the last score has not been checked, so it cannot count as passing
-    const unscored = (mx.data?.cases.length ?? 0) - mine.scored
-    if (unscored > 0) return { ok: false, text: `Passes ${mine.ok} of ${mine.scored} scored cases, and ${plural(unscored, 'case')} ${unscored === 1 ? 'is' : 'are'} not scored yet. Run the tests again.`, tone: 'w' as const }
-    const bars = [['live', live?.id], ['canary', canaryId]].filter(([, id]) => id && id !== b.id).map(([name, id]) => ({ name: name as string, r: rate(id as string) })).filter((x) => x.r)
-    if (!bars.length) return { ok: true, text: `Passes ${mine.ok} of ${mine.scored} test cases.`, tone: 'g' as const }
-    const a = mine.ok / mine.scored
-    const best = bars.map((x) => ({ name: x.name, v: x.r!.ok / x.r!.scored })).sort((x, y) => y.v - x.v)[0]
-    return a >= best.v - 1e-9 ? { ok: true, text: `Passes ${pct(a)} of cases; ${bars.map((x) => `${x.name} passes ${pct(x.r!.ok / x.r!.scored)}`).join(', ')}.`, tone: 'g' as const } : { ok: false, text: `Passes ${pct(a)} of cases, below the ${best.name} deployment's ${pct(best.v)}.`, tone: 'b' as const }
+    const bars = [['live', live?.id], ['canary', canaryId]].filter(([, id]) => id && id !== b.id).flatMap(([name, id]) => { const r = rate(id as string); return r ? [{ name: name as string, ...r }] : [] })
+    return scoreGate(rate(b.id), mx.data?.cases.length ?? 0, bars)
   }
 
   const allCols: Column<Bundle>[] = [
