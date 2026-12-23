@@ -42,7 +42,7 @@ beforeAll(async () => {
   await POST(`/api/interviews/${id}/turn`, { provider: 'scripted', answers: [{ questionId: 'q1', text: 'An ERP we read, and write orders to' }, { questionId: 'q2', text: 'Safe when all products exist and the total is under 10000' }] })
   await POST(`/api/interviews/${id}/turn`, { provider: 'scripted', answers: [{ questionId: 'q3', text: 'Stop and retry' }] })
   await POST(`/api/interviews/${id}/generate`)
-  buildId = (await POST('/api/clients/demo-orders/builds', { provider: 'scripted', boxes: 'all' })).body.id
+  buildId = (await POST('/api/clients/demo-orders/builds', { provider: 'scripted', boxes: 'all', repairs: 0 })).body.id
   await c.buildsFor(T).idle()
 }, 240000)
 afterAll(async () => {
@@ -51,6 +51,12 @@ afterAll(async () => {
 })
 
 describe('accepting a build with failed checks', () => {
+  it('was built with the number of extra attempts the request asked for, which is 0 to 3', async () => {
+    const rec = (await GET(`/api/builds/${buildId}`)).body
+    expect([rec.repairs, rec.attempts.length]).toEqual([0, 1])
+    for (const repairs of [4, -1, 1.5, '2']) expect((await POST('/api/clients/demo-orders/builds', { provider: 'scripted', repairs })).status).toBe(400)
+  })
+
   it('is refused without a reason, and nothing is copied', async () => {
     for (const body of [{}, { reason: '' }, { reason: '   ' }]) {
       const r = await POST(`/api/builds/${buildId}/accept`, body)

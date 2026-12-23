@@ -76,13 +76,15 @@ They sit behind the same guard as `/v1`, one entry each in `apps/console/src/gat
 | `POST /api/builds/:id/accept`, `POST /api/clients/:name/deploy`, `POST /api/clients/:name/run` | `build.write` (agency) |
 | `GET /api/workflows/:name/graph`, `GET /api/components/source` | `platform.read` (agency) |
 
+`POST /api/clients/:name/builds` takes `{ provider, boxes?, repairs? }`. `repairs` is how many more times the provider may try when checks fail: a whole number from 0 to 3, 2 when left out. The build record lists every attempt with its checks (`attempts`).
+
 `POST /api/builds/:id/accept` takes `{ reason? }` (up to 2000 characters). When a check of the build failed, a reason that is not blank is required, else the answer is `409` and nothing is copied.
 
 ## From a blueprint to a running draft
 
 1. **Ask AI** with the first description: the closest blueprint (search over its type, tags and text) becomes the starting spec, so the canvas is already a working workflow. The model is told which blueprint it started from, what the blueprint's author would ask, which connector kinds exist and that documents are inputs.
 2. **Generate** writes `clients/WORKSPACE/NAME/` (workflow, contracts, tests, prompts, `connections.yaml`, `blueprint.json`).
-3. **Build it** writes the boxes the library lacks, with the provider chosen under "Ask with" (the same choice the interview used), in a sandboxed copy. You see the diff and the checks, then **Accept**.
+3. **Build it** writes the boxes the library lacks, with the provider chosen under "Ask with" (the same choice the interview used), in a sandboxed copy. When checks fail the provider is asked to fix them, a few times at most. You see every attempt, the diff and the checks, then **Accept**.
 4. **Deploy as draft** seeds the prompts, gives the workspace the blueprint's stand-in systems (fake databases and web services that live in this server), copies stand-in connections to staging, and labels the bundle `draft`. A real system never gets an automatic staging copy: set one up under Connectors.
 5. **Run a test** (workflow page, client folder, Deployments; the Home checklist step opens it) runs the draft on a sample and shows the path, outputs, cost and duration. It times out after a minute with Try again. It shows in Runs and Cost and, for the client, in their own view.
 

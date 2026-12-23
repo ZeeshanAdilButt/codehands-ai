@@ -28,6 +28,7 @@ export function Client({ name }: { name: string }) {
   const [committing, setCommitting] = useState(false)
   const [addingCase, setAddingCase] = useState(false)
   const [reason, setReason] = useState('')
+  const [repairs, setRepairs] = useState(2)
 
   useEffect(() => setReason(''), [buildId])
   useEffect(() => {
@@ -44,11 +45,14 @@ export function Client({ name }: { name: string }) {
   const failed: any[] = rec?.checks.filter((k: any) => k.status === 'fail') ?? []
   const untested: any[] = rec?.checks.filter((k: any) => k.status === 'not run') ?? []
   const names = (list: any[]) => list.map((k) => k.name).join(', ')
+  // builds made before repairs existed have no attempts
+  const attempts: any[] = rec?.attempts ?? []
+  const checked = attempts.filter((a) => a.finishedAt).at(-1)
 
   const startBuild = async (boxes: string[] | 'all') => {
     setBusy('build')
     try {
-      const r = await POST(`/api/clients/${name}/builds`, { provider, boxes })
+      const r = await POST(`/api/clients/${name}/builds`, { provider, boxes, repairs })
       setBuildId(r.id)
     } catch (e) {
       toast((e as Error).message, true)
@@ -130,6 +134,14 @@ export function Client({ name }: { name: string }) {
           <>
             <p className="muted">The AI works in a sandboxed copy of this folder and sees the contract, the README, the test cases and the nearest library components. It cannot touch anything else. You see the diff, the type check and the tests before anything is copied back. Nothing is committed or pushed.</p>
             <AskWith value={provider} onChange={setProvider} />
+            <Field label="If the checks fail" help="The AI gets the failed checks and tries again in the same copy, until they pass. Each try is one more call to it.">
+              <Select value={repairs} onChange={(e) => setRepairs(Number(e.target.value))}>
+                <option value={0}>Do not try again</option>
+                <option value={1}>Try again once</option>
+                <option value={2}>Try again up to 2 times</option>
+                <option value={3}>Try again up to 3 times</option>
+              </Select>
+            </Field>
             <div className="list" style={{ border: '1px solid var(--line)', borderRadius: 'var(--r1)' }}>
               {check.needsCode.map((n: any) => (
                 <div key={n.nodeId} className="list-item"><span className="col" style={{ gap: 0 }}><b>{n.label ?? n.nodeId}</b><span className="small muted"><code>{n.use}</code></span></span><Button size="sm" variant="primary" disabled={!!busy || !provider || rec?.status === 'running'} onClick={() => startBuild([n.nodeId])}>Build it</Button></div>
@@ -140,10 +152,27 @@ export function Client({ name }: { name: string }) {
         {rec && (
           <div className="col" style={{ marginTop: 'var(--s2)' }} aria-live="polite">
             <div className="card-head"><h3>Build {rec.id.slice(-5)} with {rec.provider}</h3><Chip status={rec.status === 'review' ? 'accent' : rec.status === 'accepted' ? 'success' : rec.status === 'failed' ? 'danger' : 'warning'}>{rec.status === 'review' ? 'Ready for your review' : rec.status}</Chip></div>
-            {rec.status === 'running' && <div className="row muted"><Spinner /> Working in a sandboxed copy. This can take a few minutes.</div>}
+            {rec.status === 'running' && <div className="row muted"><Spinner /> {attempts.length > 1 ? `Some checks failed, so the AI is fixing them (attempt ${attempts.length} of ${rec.repairs + 1}).` : 'Working in a sandboxed copy. This can take a few minutes.'}</div>}
             {rec.error && <Notice tone="bad">{rec.error}</Notice>}
             {rec.summary && <p>{rec.summary}</p>}
-            {rec.checks.length > 0 && <div className="list" style={{ border: '1px solid var(--line)', borderRadius: 'var(--r1)' }}>{rec.checks.map((k: any, i: number) => <div key={i} className="list-item"><span className="col" style={{ gap: 0 }}><b>{k.name}</b><span className="small muted" style={{ whiteSpace: 'pre-wrap' }}>{k.detail}</span></span><Chip status={chk(k.status)}>{k.status === 'not run' ? 'not tested' : k.status}</Chip></div>)}</div>}
+            {attempts.length > 1 && (
+              <>
+                <h4>Attempts</h4>
+                {attempts.map((a: any) => {
+                  const bad = a.checks.filter((k: any) => k.status === 'fail').length
+                  return (
+                    <details key={a.n}>
+                      <summary>Attempt {a.n} <Chip status={a.error || bad ? 'danger' : a.finishedAt ? 'success' : 'warning'}>{a.error ? 'the AI stopped with an error' : !a.finishedAt ? 'working' : bad ? `${bad} failed` : 'no failed checks'}</Chip></summary>
+                      {a.error && <p className="small">{a.error}</p>}
+                      {a.summary && <p className="small">{a.summary}</p>}
+                      <Checks list={a.checks} />
+                    </details>
+                  )
+                })}
+                {checked && <h4>Checks after attempt {checked.n}</h4>}
+              </>
+            )}
+            <Checks list={rec.checks} />
             {untested.length > 0 && <Notice tone="warn"><b>Not tested:</b> {names(untested)}. {untested.length === 1 ? 'This check' : 'These checks'} did not run, so {untested.length === 1 ? 'it has' : 'they have'} not passed.</Notice>}
             {rec.override && <Notice tone="warn"><b>Accepted with failed checks</b> ({names(rec.override.failed)}){rec.override.by ? ` by ${rec.override.by}` : ''}. Reason: {rec.override.reason}</Notice>}
             {rec.changes.map((f: any) => <details key={f.path} open={rec.status === 'review'}><summary><code>{f.path}</code> <Chip status={f.allowed ? undefined : 'danger'}>{f.allowed ? f.kind : 'outside the box, will not be accepted'}</Chip></summary><Diff text={f.diff} /></details>)}
@@ -179,6 +208,11 @@ export function Client({ name }: { name: string }) {
       {file && <FileView name={name} path={file} onClose={() => setFile(null)} />}
     </>
   )
+}
+
+function Checks({ list }: { list: any[] }) {
+  if (!list.length) return null
+  return <div className="list" style={{ border: '1px solid var(--line)', borderRadius: 'var(--r1)' }}>{list.map((k, i) => <div key={i} className="list-item"><span className="col" style={{ gap: 0 }}><b>{k.name}</b><span className="small muted" style={{ whiteSpace: 'pre-wrap' }}>{k.detail}</span></span><Chip status={chk(k.status)}>{k.status === 'not run' ? 'not tested' : k.status}</Chip></div>)}</div>
 }
 
 function AddCaseDialog({ name, onClose, onSaved }: { name: string; onClose: () => void; onSaved: () => void }) {
