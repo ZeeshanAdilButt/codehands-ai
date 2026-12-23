@@ -215,4 +215,15 @@ describe('console API', () => {
     expect(r.status).toBe(502)
     expect(r.body.error).toMatch(/codex program was not found/)
   })
+
+  it('saves no interview when the first turn fails, so trying again does not pile up empty ones', async () => {
+    const before = (await GET('/api/interviews')).body.length
+    const start = () => POST('/api/interviews', { id: 'iv-retry001', client: 'X Corp', provider: 'codex-cli', text: 'Orders arrive by email.' })
+    for (const r of [await start(), await start()]) {
+      expect(r.status).toBe(502)
+      expect(r.body.interview).toBeUndefined()
+    }
+    expect((await GET('/api/interviews')).body.length).toBe(before)
+    expect((await GET('/api/interviews/iv-retry001')).status).toBe(404)
+  })
 })
