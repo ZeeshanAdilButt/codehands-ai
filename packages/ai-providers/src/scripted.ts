@@ -1,4 +1,6 @@
 import { applyFileEdits, parseFileEdits } from './files.ts'
+import { tryParseJson } from './json.ts'
+import { usageOf } from './usage.ts'
 import { ProviderError, type AiProvider, type BuildRequest, type BuildResult, type ChatRequest, type ChatResult, type Readiness } from './types.ts'
 
 export type ScriptReply = string | object
@@ -37,6 +39,8 @@ export class ScriptedProvider implements AiProvider {
     const t = Date.now()
     const text = await this.next('build', req.system, req.prompt)
     const parsed = parseFileEdits(text)
-    return { text: parsed.notes, provider: this.id, ms: Date.now() - t, written: applyFileEdits(req.cwd, parsed.files) }
+    // a reply may say what it "used", so the screens that show it can be tried without a model
+    const usage = usageOf((tryParseJson(text) as { usage?: object } | undefined)?.usage)
+    return { text: parsed.notes, provider: this.id, ms: Date.now() - t, written: applyFileEdits(req.cwd, parsed.files), ...(usage ? { usage } : {}) }
   }
 }

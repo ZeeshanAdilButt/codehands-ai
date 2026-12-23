@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { findExecutable, runProcess } from './process.ts'
+import { anthropicUsage } from './usage.ts'
 import { ProviderError, SessionLostError, type AiProvider, type BuildRequest, type BuildResult, type ChatRequest, type ChatResult, type LoginInfo, type Readiness } from './types.ts'
 
 export interface CliOptions {
@@ -110,15 +111,17 @@ export class ClaudeCliProvider implements AiProvider {
     if (r.timedOut) throw new ProviderError(this.id, 'Claude Code did not finish in time.')
     let text = ''
     let isError = r.code !== 0
+    let usage
     try {
       const j = JSON.parse(r.stdout)
       text = typeof j.result === 'string' ? j.result : ''
       if (j.is_error) isError = true
+      usage = anthropicUsage(j.usage, j.total_cost_usd)
     } catch {
       text = r.stdout
     }
-    if (isError) throw new ProviderError(this.id, `Claude Code failed: ${first(text || r.stderr || r.stdout) || 'no message'}`)
-    return { text, ms: Date.now() - started }
+    if (isError) throw new ProviderError(this.id, `Claude Code failed: ${first(text || r.stderr || r.stdout) || 'no message'}`, usage)
+    return { text, ms: Date.now() - started, ...(usage ? { usage } : {}) }
   }
 
   /**

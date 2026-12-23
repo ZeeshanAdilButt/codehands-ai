@@ -1,3 +1,5 @@
+import type { Usage } from './usage.ts'
+
 export type ChatApiId = 'deepseek' | 'openai' | 'compatible'
 export type ProviderId = 'anthropic' | 'claude-cli' | 'codex-cli' | 'scripted' | ChatApiId
 
@@ -51,6 +53,8 @@ export interface ChatResult {
   /** Set when the call ran in a session: the id to continue it with, and whether this call continued an earlier one. */
   sessionId?: string
   resumed?: boolean
+  /** Only when the provider reported it. */
+  usage?: Usage
 }
 
 export interface BuildRequest {
@@ -68,6 +72,8 @@ export interface BuildResult {
   ms: number
   /** Files an API provider returned and we wrote. CLI providers edit directly, so this is empty. */
   written: string[]
+  /** Only when the provider reported it. */
+  usage?: Usage
 }
 
 export interface AiProvider {
@@ -81,7 +87,8 @@ export interface AiProvider {
 }
 
 export class ProviderError extends Error {
-  constructor(readonly provider: ProviderId, message: string) {
+  /** `usage`: what the call used before it failed, when the provider said. A failed call can cost money too. */
+  constructor(readonly provider: ProviderId, message: string, readonly usage?: Usage) {
     super(message)
   }
 }

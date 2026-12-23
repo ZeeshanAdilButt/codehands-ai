@@ -1,4 +1,5 @@
 import { buildFromChat } from './files.ts'
+import { anthropicUsage } from './usage.ts'
 import { ProviderError, type AiProvider, type BuildRequest, type BuildResult, type ChatRequest, type ChatResult, type Readiness } from './types.ts'
 
 export const DEFAULT_ANTHROPIC_MODEL = 'claude-sonnet-5-5'
@@ -55,7 +56,8 @@ export class AnthropicApiProvider implements AiProvider {
     if (res.status >= 300) throw new ProviderError(this.id, `Anthropic answered ${res.status}: ${raw.slice(0, 300)}`)
     const j = JSON.parse(raw)
     const text = (j.content ?? []).map((c: any) => c.text ?? '').join('')
-    return { text, provider: this.id, ms: Date.now() - started }
+    const usage = anthropicUsage(j.usage)
+    return { text, provider: this.id, ms: Date.now() - started, ...(usage ? { usage } : {}) }
   }
 
   /** The API cannot touch files, so it returns them as JSON and we write them, inside the working copy only. */
