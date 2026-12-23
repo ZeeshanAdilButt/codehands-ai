@@ -2,7 +2,7 @@ import { Hono, type Context } from 'hono'
 import { streamSSE } from 'hono/streaming'
 import { routePath } from 'hono/route'
 import { z, ZodError } from 'zod'
-import { PlatformError, type ComponentDef, modelCapabilitySchema, parseWorkflow, parseWorkflowYaml, portsOf } from '@ap/core'
+import { PlatformError, type ComponentDef, modelCapabilitySchema, parseWorkflow, parseWorkflowYaml, portsOf, irToGraph } from '@ap/core'
 import { CompileError, analyzeWorkflow, toJson } from '@ap/runtime'
 import { cors } from 'hono/cors'
 import { AuthError, BUNDLE_LABELS, can } from '@ap/services'
@@ -183,6 +183,16 @@ export function createApp(p: Platform, o: AppOptions = {}) {
     const b = (await s.deployments.get(t(c), pick.bundleId))!
     const a = analyzeWorkflow(b.ir, p.registry)
     return c.json({ name, bundle: { id: b.id, createdAt: b.createdAt, testScore: b.testScore, codeRef: b.codeRef }, labels, ir: b.ir, tuning: b.tuning, diagnostics: { errors: a.errors, warnings: a.warnings, needsCode: a.missing } })
+  })
+
+  /** The canvas picture of one deployment: `?bundle=` by id, else the deployment on `?label=`. */
+  app.get('/v1/workflows/:name/graph', async (c) => {
+    const name = c.req.param('name')
+    const labels = await s.deployments.labels(t(c), name)
+    const id = c.req.query('bundle') ?? (labels[c.req.query('label') ?? 'live'] ?? labels.draft ?? Object.values(labels)[0])?.bundleId
+    const b = id ? await s.deployments.get(t(c), id) : undefined
+    if (!b) throw new HttpError(404, 'That deployment was not found.')
+    return c.json({ name, bundleId: b.id, graph: irToGraph(b.ir, p.registry), ir: b.ir, check: { errors: analyzeWorkflow(b.ir, p.registry).errors.map((text) => ({ text })) } })
   })
 
   /** Check a draft workflow without saving it: every mapping type error, missing component and unreachable box. */
