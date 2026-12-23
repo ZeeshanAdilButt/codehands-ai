@@ -290,8 +290,10 @@ export class RunsService {
   /** Cancels a queued or waiting run and closes its open reviews. A run that is running or over is left alone. Returns whether anything changed. */
   async cancel(tenantId: string, runId: string): Promise<boolean> {
     return this.root.forTenant(tenantId).transaction(async (tx) => {
-      const rows = await tx.query(`update runs set status = 'cancelled', finished_at = now() where id = $1 and status in ('queued','waiting') returning id`, [runId])
+      const rows = await tx.query(`update runs set status = 'cancelled', finished_at = now() where id = $1 and status in ('queued','running','waiting') returning id`, [runId])
       if (!rows.length) return false
+      // a box that was working is over too; the pass that runs it sees the cancel and stops
+      await tx.query(`update node_runs set status = 'cancelled', finished_at = now() where run_id = $1 and status in ('running','retrying')`, [runId])
       await tx.query(`update reviews set status = 'cancelled' where run_id = $1 and status = 'asked'`, [runId])
       // the same lock the event recorder takes (see lockRunLog), before the last sequence number is read
       await tx.query('select pg_advisory_xact_lock(2, hashtext($1))', [runId])

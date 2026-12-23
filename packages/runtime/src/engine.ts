@@ -131,10 +131,19 @@ export class RunEngine {
       return { status: 'failed' }
     }
 
+    // a cancel is written to the run row, maybe by another process: the pass looks for it and stops its box
+    const cancel = new AbortController()
+    const checkCancelled = async () => {
+      if ((await db.query(`select 1 as x from runs where id = $1 and status = 'cancelled'`, [runId])).length) cancel.abort(new Error('the run was cancelled'))
+      cancel.signal.throwIfAborted()
+    }
+    const watch = setInterval(() => void checkCancelled().catch(() => {}), 500)
+    const signal = opts.signal ? AbortSignal.any([opts.signal, cancel.signal]) : cancel.signal
+
     try {
       const compiled = await this.compileFor(bundle)
       const wasWaiting = run.status === 'waiting'
-      const saver = new DbCheckpointSaver(db, tenantId, opts.signal)
+      const saver = new DbCheckpointSaver(db, tenantId, signal)
       const cfg = { configurable: { thread_id: runId }, recursionLimit: RECURSION_LIMIT }
 
       // An answer is for one review. A message delivered again after the run moved on must not answer the next one.
@@ -164,11 +173,11 @@ export class RunEngine {
         const events = m.sourceRunId ? await readEvents(db, m.sourceRunId) : []
         replay = { source: buildReplaySource(m.sourceRunId ?? null, events), promptTexts: m.promptTexts, useBundlePrompts: m.useBundlePrompts, allowLiveModel: m.allowLiveModel !== false }
       }
-      const broker = new CallBroker({ sink, tenantId, runId, tracker, replay, signal: opts.signal })
+      const broker = new CallBroker({ sink, tenantId, runId, tracker, replay, signal })
       const reviewIds = Object.entries(compiled.ir.nodes).filter(([, n]) => this.d.registry.get(n.use)?.kind === 'review').map(([id]) => id)
       const env: RunEnv = {
         tenantId, runId, workflow: run.workflow, db, customer: run.customer ?? undefined, environment: STAGING_LABELS.includes(run.meta?.label ?? 'live') ? 'staging' : 'live',
-        tuning: bundle.tuning, tracker, broker, replay, reviewIds, signal: opts.signal,
+        tuning: bundle.tuning, tracker, broker, replay, reviewIds, signal, checkCancelled,
       }
       const graph = buildGraph(compiled, this.d.registry, new Harness({ ...this.d, sink }), env, saver)
 
@@ -189,6 +198,11 @@ export class RunEngine {
       if (out?.__interrupt__?.length) {
         // conditional: if an answer already woke another worker, that worker owns the status now
         await db.query(`update runs set status = 'waiting' where id = $1 and status = 'running'`, [runId])
+        // a question asked just as the run was cancelled is closed, not left for a person
+        await checkCancelled().catch(async (e) => {
+          await db.query(`update reviews set status = 'cancelled' where run_id = $1 and status = 'asked'`, [runId])
+          throw e
+        })
         await recorder.write({ ...ids, type: 'run.waiting', data: { reason: 'review', review: out.__interrupt__[0].value } })
         return { status: 'waiting' }
       }
@@ -201,6 +215,7 @@ export class RunEngine {
       await this.d.budgets.record(tenantId, { costUsd: 0, tokens: 0, runs: run.mode === 'live' ? 1 : 0 })
       return { status: 'finished' }
     } catch (e) {
+      if (cancel.signal.aborted && !opts.signal?.aborted) return { status: 'cancelled' }
       // the run is someone else's now: write nothing more about it
       if (opts.signal?.aborted) throw opts.signal.reason
       if (isFatal(e)) {
@@ -214,6 +229,8 @@ export class RunEngine {
         return { status: 'queued', retryAt: e.retryAt }
       }
       throw e
+    } finally {
+      clearInterval(watch)
     }
   }
 
