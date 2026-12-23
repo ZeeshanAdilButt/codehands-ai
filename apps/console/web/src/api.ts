@@ -46,6 +46,20 @@ export async function api<T = any>(method: string, path: string, body?: unknown)
   if (!res.ok) throw new ApiError(json?.error ?? `The server answered ${res.status}.`, res.status, json)
   return json as T
 }
+/** Saves what a GET answers as a file. A plain link would not carry the workspace header. */
+export async function download(path: string, filename: string): Promise<void> {
+  const res = await fetch(path, { credentials: 'same-origin', headers: tenant ? { 'x-tenant-id': tenant } : {} })
+  if (res.status === 401) onSignedOut?.()
+  if (!res.ok) throw new ApiError((await res.json().catch(() => null))?.error ?? `The server answered ${res.status}.`, res.status, null)
+  const url = URL.createObjectURL(await res.blob())
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 10_000)
+}
 export const GET = <T = any>(p: string) => api<T>('GET', p)
 export const POST = <T = any>(p: string, b: unknown = {}) => api<T>('POST', p, b)
 export const PATCH = <T = any>(p: string, b: unknown = {}) => api<T>('PATCH', p, b)

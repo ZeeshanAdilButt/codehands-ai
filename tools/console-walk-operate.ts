@@ -17,6 +17,8 @@ export interface Helpers {
   signIn: (page: Page, email: string, password: string, workspace: string) => Promise<void>
   newContext: (browser: Browser, o: Parameters<Browser['newContext']>[0]) => Promise<BrowserContext>
   report: (where: string, kind: string, detail: string) => void
+  /** While on, a refused test case (400) is the right answer. */
+  refusing: (on: boolean) => void
 }
 
 const W = 'demo-shop'
@@ -102,6 +104,53 @@ export async function walkOperate(browser: Browser, combo: Combo, creds: { owner
 
   await step('tests: why a case failed', async () => { await go('/tests?workflow=order-intake'); await page.locator('button:has-text("Why it failed")').first().click(); await page.waitForTimeout(500) })
   await step('tests: run now confirmation', async () => { await confirmOpens('button:has-text("Run now"), button:has-text("Run again")', 'the confirmation') })
+  const gone = (sel: string) => page.waitForSelector(sel, { state: 'detached' })
+  await step('tests: add a case', async () => {
+    await go('/tests?workflow=order-intake'); await page.click('button:has-text("Add a case")')
+    await page.getByLabel('Name').fill('walk case'); await page.getByLabel('Input (JSON)').fill('{ "subject": "hello" }')
+    await page.getByLabel('Expected output (JSON)').fill('{ "nodes": { "read": { "customer": "Walk" } } }'); await page.getByLabel(/^Tags/).fill('walk, hand')
+    await page.click('.modal button[type=submit]'); await gone('.modal'); await page.waitForSelector('[aria-label="Edit walk case"]')
+  })
+  await step('tests: a wrong expected shape is explained', async () => {
+    h.refusing(true)
+    await page.click('button:has-text("Add a case")'); await page.getByLabel('Name').fill('bad'); await page.getByLabel('Input (JSON)').fill('{}')
+    await page.getByLabel('Expected output (JSON)').fill('{ "label": "x" }'); await page.click('.modal button[type=submit]')
+    await page.waitForSelector('.modal .notice.bad li'); await h.inspect(page, `${where} shown`); await esc('the dialog')
+    h.refusing(false)
+  })
+  await step('tests: edit a case', async () => {
+    await page.click('[aria-label="Edit walk case"]'); await page.getByLabel('Name').fill('walk case renamed'); await h.inspect(page, `${where} open`)
+    await page.click('.modal button[type=submit]'); await gone('.modal'); await page.waitForSelector('[aria-label="Edit walk case renamed"]')
+  })
+  await step('tests: import names the bad rows', async () => {
+    h.refusing(true)
+    await page.click('button:has-text("Import")'); await page.getByLabel('Contents').fill('name,input,expected\n,{},{}\nbroken,{x,{}')
+    await page.click('.modal button[type=submit]'); await page.waitForSelector('.modal .notice.bad li:has-text("Row 3")'); await h.inspect(page, `${where} shown`); await esc('the dialog')
+    h.refusing(false)
+  })
+  await step('tests: import a CSV file', async () => {
+    await page.click('button:has-text("Import")')
+    await page.getByLabel('File (CSV or JSON)').setInputFiles({ name: 'cases.csv', mimeType: 'text/csv', buffer: Buffer.from('name,input,expected,tags\nwalk import,"{""subject"":""hi""}","{""nodes"":{""read"":{""customer"":""Walk""}}}",walk\n') })
+    await page.click('.modal button[type=submit]'); await gone('.modal'); await page.waitForSelector('[aria-label="Delete walk import"]')
+  })
+  await step('tests: export', async () => {
+    for (const f of ['CSV', 'JSON']) {
+      const [file] = await Promise.all([page.waitForEvent('download'), page.click(`button:has-text("Export ${f}")`)])
+      if (file.suggestedFilename() !== `order-intake-test-cases.${f.toLowerCase()}`) throw new Error(`downloaded ${file.suggestedFilename()}`)
+    }
+  })
+  await step('tests: a case with no recording cannot be checked', async () => {
+    await page.locator('button:has-text("Run now"), button:has-text("Run again")').first().click(); await page.waitForSelector('.modal:has-text("no recording")')
+    await page.click('.modal button:has-text("Run now")'); await gone('.modal')
+    await page.waitForSelector('li:has([aria-label="Edit walk import"]) button:has-text("Why it failed")', { timeout: 60_000 })
+    await page.click('li:has([aria-label="Edit walk import"]) button:has-text("Why it failed")'); await page.waitForTimeout(500)
+  })
+  await step('tests: delete the cases again', async () => {
+    for (const name of ['walk import', 'walk case renamed']) {
+      await page.click(`[aria-label="Delete ${name}"]`); await page.waitForSelector('.modal'); await h.inspect(page, `${where} ${name}`)
+      await page.click('.modal button:has-text("Delete")'); await gone('.modal'); await gone(`[aria-label="Delete ${name}"]`)
+    }
+  })
   await step('deployments: what changed, make live', async () => { await go('/deployments/order-intake'); await page.locator('button:has-text("What changed")').first().click(); await page.waitForSelector('#cmp'); await confirmOpens('button:has-text("Make live")', 'the confirmation') })
   await step('deployments: roll back confirmation', async () => { await confirmOpens('button:has-text("Roll back")', 'the confirmation') })
   await step('schedules: remove confirmation', async () => { await go('/schedules'); await confirmOpens('button:has-text("Remove")', 'the confirmation') })

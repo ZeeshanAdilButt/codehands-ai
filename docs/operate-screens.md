@@ -36,9 +36,11 @@ The Answered tab (`GET /v1/reviews/history`) shows decision, who, how long it wa
 
 Before and after (live against the newest scored draft or staging deployment), pass rate per deployment and what it fixed or broke against the one before, cases with their result on the chosen deployment, and Why it failed (the fields that differ, expected against produced). Run now scores a deployment (confirmation with an estimate; a real model costs what it costs). Add a case from a real run in one click lists recent finished runs.
 
+Cases can also be written by hand (Add a case), imported from a CSV or JSON file (all rows or none, with the reason for each bad row) and exported. Edit changes the name, the expected output and the tags; Delete asks first. A case with no recorded run is labelled No recording, and shows Cannot be checked when the version needs an outside answer or a person to run it (see api.md).
+
 ## Deployments
 
-The labels as a flow: Draft, Staging, Live, and the previous live (the target of Roll back), each with its deployment, age, test cases passing and what to do next. Moving to live checks the score gate (the deployment must pass at least as large a share of the test cases as the live one): when it is not met, the confirmation says so and needs an explicit tick. Every move and roll back has a confirmation that states the exact effect (new runs follow the label, started runs finish where they started, nothing is deleted). Only the agency owner can put live or roll back. What changed compares two deployments: prompt wording as a line comparison, model and box settings, boxes, arrows and the code reference. All deployments and History (including rollbacks) follow.
+The labels as a flow: Draft, Staging, Live, and the previous live (the target of Roll back), each with its deployment, age, test cases passing and what to do next. Moving to live checks the score gate (every case must be scored on the deployment, and it must pass at least as large a share of them as the live one): when it is not met, the confirmation says so and needs an explicit tick. Every move and roll back has a confirmation that states the exact effect (new runs follow the label, started runs finish where they started, nothing is deleted). Only the agency owner can put live or roll back. What changed compares two deployments: prompt wording as a line comparison, model and box settings, boxes, arrows and the code reference. All deployments and History (including rollbacks) follow.
 
 ## Schedules
 

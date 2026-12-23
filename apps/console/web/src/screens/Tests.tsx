@@ -1,11 +1,11 @@
 import { useMemo, useState } from 'react'
-import { POST, useGet } from '../api'
+import { DEL, POST, download, useGet } from '../api'
 import { DataTable, PageHead, Spinner, toast, type Column } from '../ui'
 import { Async, Code, Confirm, EmptyState, ErrorState, Meter, ScrollTable, Section, Skeleton, StatusPill, Tag, ago, diffJson, exact, flatten, plural, short, usd, useAct, useQuery } from '../operate-ui'
+import { CaseForm, ImportCases, type Case } from './TestCaseDialogs'
 
-interface Case { id: string; name: string; sourceRunId: string | null; input: unknown; expected: unknown; tags: string[]; createdAt: string }
 interface Bundle { id: string; createdAt: string; testScore: number | null; codeRef: string | null; labels: string[] }
-interface Result { score: number; misses: string[]; status: string | null; runId: string | null; at: string }
+interface Result { score: number; misses: string[]; status: string | null; recorded: boolean; runId: string | null; at: string }
 interface Matrix { cases: Case[]; bundles: Bundle[]; results: Record<string, Record<string, Result>> }
 interface BundleCompare {
   bundleId: string
@@ -52,6 +52,17 @@ export function Tests() {
   const [estimate, setEstimate] = useState<string>()
   const [openCase, setOpenCase] = useState<string>()
   const [pickBundle, setPickBundle] = useState<string>()
+  const [adding, setAdding] = useState(false)
+  const [importing, setImporting] = useState(false)
+  const [editing, setEditing] = useState<Case>()
+  const [deleting, setDeleting] = useState<Case>()
+  const changed = () => { mx.reload(); cmp.reload() }
+  const remove = async () => {
+    if (!deleting) return
+    if (await act(deleting.id, () => DEL(`/v1/tests/${deleting.id}`), 'Test case deleted.')) { setDeleting(undefined); cmp.reload() }
+  }
+  const save = (format: 'csv' | 'json') => act(format, () => download(`/v1/workflows/${name}/tests/export?format=${format}`, `${name}-test-cases.${format}`))
+  const unrecorded = mx.data?.cases.filter((c) => !c.sourceRunId).length ?? 0
 
   const summary = useMemo(() => (mx.data ? summarise(mx.data) : []), [mx.data])
   const latest = summary.find((s) => s.scored > 0)
@@ -62,7 +73,7 @@ export function Tests() {
   const bundleCols: Column<ReturnType<typeof summarise>[number]>[] = [
     { key: 'id', header: 'Deployment', primary: true, cell: (s) => <><button className="op-link" onClick={() => setPickBundle(s.b.id)} aria-label={`Show the results of ${short(s.b.id)}`}><span className="op-mono">{short(s.b.id)}</span></button><div className="small muted" title={exact(s.b.createdAt)}>{ago(s.b.createdAt)}</div></> },
     { key: 'labels', header: 'Labels', cell: (s) => <span className="row">{s.b.labels.length ? s.b.labels.map((l) => <Tag key={l} tone={l === 'live' ? 'g' : undefined}>{l}</Tag>) : <span className="muted small">none</span>}</span> },
-    { key: 'rate', header: 'Pass rate', cell: (s) => (s.rate === null ? <span className="muted">Not scored yet</span> : <span className="op-stack"><span className="row"><Meter value={s.ok} max={s.scored} label={`${s.ok} of ${s.scored} cases pass`} tone={s.rate >= 0.9 ? 'g' : s.rate >= 0.6 ? 'w' : 'b'} /><b className="op-num">{Math.round(s.rate * 100)}%</b></span><span className="small muted">{s.ok} of {s.scored} cases{s.scored < (mx.data?.cases.length ?? 0) ? `, ${(mx.data?.cases.length ?? 0) - s.scored} added since` : ''}</span></span>) },
+    { key: 'rate', header: 'Pass rate', cell: (s) => (s.rate === null ? <span className="muted">Not scored yet</span> : <span className="op-stack"><span className="row"><Meter value={s.ok} max={s.scored} label={`${s.ok} of ${s.scored} cases pass`} tone={s.rate >= 0.9 ? 'g' : s.rate >= 0.6 ? 'w' : 'b'} /><b className="op-num">{Math.round(s.rate * 100)}%</b></span><span className="small muted">{s.ok} of {s.scored} cases{s.scored < (mx.data?.cases.length ?? 0) ? `, ${(mx.data?.cases.length ?? 0) - s.scored} not scored yet` : ''}</span></span>) },
     { key: 'vs', header: 'Against the one before', secondary: true, cell: (s) => (s.older && s.rate !== null ? (s.fixed || s.broke ? <span className="row">{s.fixed > 0 && <Tag tone="g">{plural(s.fixed, 'case')} fixed</Tag>}{s.broke > 0 && <Tag tone="b">{plural(s.broke, 'case')} now failing</Tag>}</span> : <span className="muted small">No change</span>) : <span className="muted small">{s.rate === null ? '' : 'Nothing older to compare'}</span>) },
     { key: 'run', header: '', cell: (s) => <button className="sm" disabled={!mx.data?.cases.length || !!busy} onClick={() => ask(s.b)} title={mx.data?.cases.length ? undefined : 'There are no test cases to replay yet'}>{busy === s.b.id ? <><Spinner /> Scoring</> : s.rate === null ? 'Run now' : 'Run again'}</button> },
   ]
@@ -74,7 +85,7 @@ export function Tests() {
       const e = await POST(`/v1/workflows/${name}/cost-estimate`, {})
       setEstimate(e.note ? `${usd(e.perRunUsd * (mx.data?.cases.length ?? 0))}. ${e.note}` : `about ${usd(e.perRunUsd * (mx.data?.cases.length ?? 0))} from what the recorded runs cost`)
     } catch (e) {
-      setEstimate('The cost could not be estimated from the recorded runs')
+      setEstimate(mx.data?.cases.every((c) => !c.sourceRunId) ? 'There is no estimate, because no case has a recorded run' : 'The cost could not be estimated from the recorded runs')
     }
   }
   const run = async () => {
@@ -85,7 +96,7 @@ export function Tests() {
 
   return (
     <>
-      <PageHead title="Tests" sub={"Runs you marked as correct become test cases. Each version is scored by replaying them, so you see a change help or hurt before it goes live."}>
+      <PageHead title="Tests" sub={"A test case is an input and the output you expect. Mark a run correct, write a case or import a file. Each version is scored on them, so you see a change help or hurt before it goes live."}>
         {wfs.data && wfs.data.length > 0 && <label className="sr" htmlFor="tw">Workflow</label>}
         {wfs.data && wfs.data.length > 0 && <select id="tw" aria-label="Workflow" value={name} onChange={(e) => Q.set({ workflow: e.target.value })} style={{ width: 'auto' }}>{wfs.data.map((w) => <option key={w.name}>{w.name}</option>)}</select>}
       </PageHead>
@@ -109,8 +120,14 @@ export function Tests() {
             )}
           </Section>
 
-          <Section flush id="cases" title={`Test cases (${mx.data.cases.length})`} hint={viewBundle ? <>Results on deployment <span className="op-mono">{short(viewBundle.id)}</span>{viewBundle.labels.length ? ` (${viewBundle.labels.join(', ')})` : ''}. Pick another row above to see its results.</> : undefined}>
-            {mx.data.cases.length === 0 ? <EmptyState title="No test cases yet">Add one from a real run below, or open any finished run and choose Save as a test case. The more kinds of input the cases cover, the more a pass rate means.</EmptyState> : (
+          <Section flush id="cases" title={`Test cases (${mx.data.cases.length})`} hint={viewBundle ? <>Results on deployment <span className="op-mono">{short(viewBundle.id)}</span>{viewBundle.labels.length ? ` (${viewBundle.labels.join(', ')})` : ''}. Pick another row above to see its results.</> : undefined}
+            actions={<>
+              <button className="sm pri" onClick={() => setAdding(true)}>Add a case</button>
+              <button className="sm" onClick={() => setImporting(true)}>Import</button>
+              <button className="sm" disabled={!mx.data.cases.length || !!busy} onClick={() => save('csv')}>Export CSV</button>
+              <button className="sm" disabled={!mx.data.cases.length || !!busy} onClick={() => save('json')}>Export JSON</button>
+            </>}>
+            {mx.data.cases.length === 0 ? <EmptyState title="No test cases yet">Add one from a real run below, write one with Add a case, or import a file. The more kinds of input the cases cover, the more a pass rate means.</EmptyState> : (
               <ul className="op-cards" style={{ margin: 0, padding: 0, listStyle: 'none' }}>
                 {mx.data.cases.map((c) => {
                   const r = viewBundle ? mx.data!.results[viewBundle.id]?.[c.id] : undefined
@@ -119,10 +136,10 @@ export function Tests() {
                     <li key={c.id}>
                       <div className="op-rowcard">
                         <span className="top">
-                          <span className="row">{r ? <StatusPill status={passed(r) ? 'finished' : 'failed'} label={passed(r) ? 'Passes' : r.status && r.status !== 'finished' ? `Ended ${r.status}` : `${Math.round(r.score * 100)}% right`} /> : <Tag>Not scored on this one</Tag>}<b className="op-wrap">{c.name}</b></span>
-                          <span className="row">{c.tags.map((t) => <Tag key={t}>{t}</Tag>)}{r && !passed(r) && <button className="sm" aria-expanded={open} onClick={() => setOpenCase(open ? undefined : c.id)}>{open ? 'Hide why' : 'Why it failed'}</button>}</span>
+                          <span className="row">{r ? <StatusPill status={passed(r) ? 'finished' : 'failed'} label={passed(r) ? 'Passes' : r.status === 'needs_recording' ? 'Cannot be checked' : r.status && r.status !== 'finished' ? `Ended ${r.status}` : `${Math.round(r.score * 100)}% right`} /> : <Tag>Not scored on this one</Tag>}<b className="op-wrap">{c.name}</b></span>
+                          <span className="row">{c.tags.map((t) => <Tag key={t}>{t}</Tag>)}{r && !passed(r) && <button className="sm" aria-expanded={open} onClick={() => setOpenCase(open ? undefined : c.id)}>{open ? 'Hide why' : 'Why it failed'}</button>}<button className="sm" aria-label={`Edit ${c.name}`} onClick={() => setEditing(c)}>Edit</button><button className="sm" aria-label={`Delete ${c.name}`} onClick={() => setDeleting(c)}>Delete</button></span>
                         </span>
-                        <span className="meta">{c.sourceRunId && <a href={`#/runs/${c.sourceRunId}`}>From run {short(c.sourceRunId)}</a>}<span>Added {ago(c.createdAt)}</span>{r?.runId && <a href={`#/runs/${r.runId}`}>The replay</a>}</span>
+                        <span className="meta">{c.sourceRunId ? <a href={`#/runs/${c.sourceRunId}`}>From run {short(c.sourceRunId)}</a> : <span title="Written by hand or imported. It is run on its input, with no recorded answers from outside systems or people.">No recording</span>}<span>Added {ago(c.createdAt)}</span>{r?.runId && <a href={`#/runs/${r.runId}`}>The replay</a>}</span>
                         {open && r && <WhyFailed c={c} r={r} />}
                       </div>
                     </li>
@@ -158,9 +175,17 @@ export function Tests() {
           <AddFromRuns workflow={name} existing={new Set(mx.data.cases.map((c) => c.sourceRunId ?? ''))} onAdded={mx.reload} />
         </>
       )}
+      {(adding || editing) && name && <CaseForm workflow={name} edit={editing} sample={mx.data?.cases[0]} onSaved={changed} onClose={() => { setAdding(false); setEditing(undefined) }} />}
+      {importing && name && <ImportCases workflow={name} onSaved={changed} onClose={() => setImporting(false)} />}
+      {deleting && (
+        <Confirm title={`Delete “${deleting.name}”?`} confirm="Delete" danger busy={busy === deleting.id} onConfirm={remove} onCancel={() => setDeleting(undefined)}>
+          <p>The case and its results are removed, and each deployment's score is worked out from the cases that are left. This cannot be undone.</p>
+        </Confirm>
+      )}
       {running && (
         <Confirm title={`Score ${short(running.id)} on ${plural(mx.data?.cases.length ?? 0, 'case')}?`} confirm="Run now" busy={busy === running.id} onConfirm={run} onCancel={() => setRunning(undefined)}>
           <p>Every test case is replayed on this deployment. Outside systems answer from the recorded run, so nothing is written anywhere. A model that is not a stand-in is called for real.</p>
+          {unrecorded > 0 && <p>{plural(unrecorded, 'case')} {unrecorded === 1 ? 'has' : 'have'} no recording, so every model box there calls its model. A case that needs any other outside answer, or a person, does not pass.</p>}
           <p className="small muted">{estimate ? `Estimated cost: ${estimate}.` : 'Working out the cost.'} The pass rate and score are saved on the deployment.</p>
         </Confirm>
       )}
@@ -189,7 +214,8 @@ function WhyFailed({ c, r }: { c: Case; r: Result }) {
   void diff
   return (
     <div className="col" role="region" aria-label={`Why ${c.name} failed`}>
-      {r.status && r.status !== 'finished' && <div className="notice bad" role="alert">The replay ended {r.status}{out.data?.run.error ? `: ${out.data.run.error}` : ''}. {r.misses[0] && r.misses[0] !== 'replay did not finish' ? r.misses[0] : ''}</div>}
+      {r.status === 'needs_recording' && <div className="notice bad" role="alert">{r.misses[0]}</div>}
+      {r.status && r.status !== 'finished' && r.status !== 'needs_recording' && <div className="notice bad" role="alert">The replay ended {r.status}{out.data?.run.error ? `: ${out.data.run.error}` : ''}. {r.recorded && r.misses[0] && r.misses[0] !== 'replay did not finish' ? r.misses[0] : ''}</div>}
       {rows.length > 0 && r.status === 'finished' && (
         <ScrollTable label="Fields that differ">
           <table className="op-table"><thead><tr><th>Field</th><th>You expected</th><th>The replay gave</th></tr></thead><tbody>
