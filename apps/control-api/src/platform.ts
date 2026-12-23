@@ -232,7 +232,11 @@ export async function createPlatform(o: PlatformOptions = {}) {
     },
   })
   const runs = new RunsService(root, queue)
-  const tests = new TestService(root, engine)
+  // the judges are part of `quality`, made further down; they are only reached while a set with a judge rule is used
+  const tests = new TestService(root, engine, {
+    list: (tenantId, workflow) => quality.judges.list(tenantId, workflow),
+    grade: (tenantId, judgeId, runId) => quality.judges.grade(tenantId, judgeId, runId),
+  })
   const ingress = new IngressService(root, engine, queue, documents)
   const mailer = o.mailer ?? mailerFromEnv(env)
   const publicUrl = o.publicUrl ?? env.AP_PUBLIC_URL ?? 'http://localhost:8787'
@@ -248,7 +252,7 @@ export async function createPlatform(o: PlatformOptions = {}) {
   const clientView = new ClientViewService(root, o.clock)
   // alerts send through the account mailer when one is configured (one message per address)
   const alertMailer: AlertMailer | undefined = o.alertMailer ?? (mailer.configured ? { send: async (m) => { for (const to of m.to) await mailer.send({ to, subject: m.subject, text: m.body }) } } : undefined)
-  const quality = createQuality({ root, model, replayer: engine, prompts, deployments, starter: ingress, http: o.alertHttp ?? new FetchHttp(), mailer: alertMailer, clock: o.qualityClock })
+  const quality = createQuality({ root, model, replayer: engine, prompts, deployments, memory, starter: ingress, http: o.alertHttp ?? new FetchHttp(), mailer: alertMailer, clock: o.qualityClock })
   const worker = new Worker(queue, engine, { retryInMs: o.worker?.retryInMs ?? 200 })
   const defaultMailboxFactory = async (tenantId: string, src: { name: string; settings: Record<string, any> }): Promise<Mailbox | undefined> => {
     const secretRef = `mcp:${tenantId}:email`

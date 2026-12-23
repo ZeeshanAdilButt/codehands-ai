@@ -44,6 +44,9 @@ export function ago(iso: string | null | undefined, now = Date.now()): string {
 export const exact = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'medium' }) : '')
 export const short = (id: string) => id.slice(-8)
 export const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`
+/** What a memory was, or can be, learned from, in words: "2 corrections and 1 run marked wrong". */
+export const learnedFrom = (corrections: number, fails: number) =>
+  [corrections ? plural(corrections, 'correction') : '', fails ? plural(fails, 'run marked wrong', 'runs marked wrong') : ''].filter(Boolean).join(' and ')
 
 // ---- state kept in the address ------------------------------------------------------------------------------
 

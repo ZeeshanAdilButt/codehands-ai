@@ -315,7 +315,7 @@ function BoxConfigEditor({ nodes, ir, boxId, onBoxChange, ed }: { nodes: any[]; 
                 </Field>
               )}
               {inRows.length === 0 ? <span className="small muted">No input fields mapped yet.</span> : inRows.map((r, i) => (
-                <div key={i} className="row" style={{ gap: 'var(--s1)', flexWrap: 'nowrap', alignItems: 'flex-end' }}>
+                <div key={i} className="row map-row">
                   <Field label={i === 0 ? 'Field' : ''}><Input type="text" value={r.k} onChange={(e) => setInRows((prev) => prev.map((x, j) => (j === i ? { ...x, k: e.target.value } : x)))} placeholder="field" aria-label="Input field name" /></Field>
                   <Field label={i === 0 ? 'Value or path' : ''}><Input type="text" list="jiffy-path-suggestions" value={r.v} onChange={(e) => setInRows((prev) => prev.map((x, j) => (j === i ? { ...x, v: e.target.value } : x)))} placeholder="$.trigger.body" aria-label="Input value or path" /></Field>
                   <Button size="sm" onClick={() => setInRows((prev) => prev.filter((_, j) => j !== i))} aria-label="Remove input">Remove</Button>

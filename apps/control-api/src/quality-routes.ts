@@ -53,6 +53,13 @@ export function mountQuality<E extends { Variables: { tenant: string; role: stri
     return c.json({ ok: true })
   })
 
+  // ---- learning from corrections and fail labels: the result is a proposed memory, approved on the Memory screen ----
+  app.get('/v1/memory-suggestions', async (c) => c.json(await q.learning.list(t(c))))
+  app.post('/v1/memory-suggestions', async (c) => {
+    const b = await json(c, z.object({ workflow: z.string(), nodeId: z.string(), model: z.string() }))
+    return c.json(await q.learning.suggest(t(c), { ...b, by: c.get('actor') }), 201)
+  })
+
   // ---- prompt improvement proposals ----
   app.post('/v1/workflows/:name/prompt-proposals', async (c) => {
     const b = await json(c, z.object({ key: z.string(), model: z.string(), bundleId: z.string().optional(), maxFailures: z.number().int().min(1).max(50).optional(), pick: z.string().optional() }))

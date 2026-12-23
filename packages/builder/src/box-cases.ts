@@ -79,16 +79,19 @@ export function withoutPaths(value: unknown, paths: string[] = []): unknown {
   return copy
 }
 
+/** What the case context throws when it cannot give something back. Any other error is the box's own. */
+export class CaseNeeds extends Error {}
+
 /**
  * The context a case runs with. Plain values (run id, try number) are there; model and tool calls answer from the
  * recorded calls, in order; anything else (databases, web requests, files, a person) cannot be given back, so it
- * throws and the case is reported "not run".
+ * throws `CaseNeeds` and the case is reported "not run".
  */
 export function caseContext(c: { calls?: RecordedCall[] } = {}) {
   const left = [...(c.calls ?? [])]
   const next = (kind: RecordedCall['kind'], name?: string) => {
     const i = left.findIndex((x) => x.kind === kind && (name === undefined || x.name === name))
-    if (i < 0) throw new Error(`needs a ${kind} answer${name ? ` from ${name}` : ''} that this case did not record`)
+    if (i < 0) throw new CaseNeeds(`needs a ${kind} answer${name ? ` from ${name}` : ''} that this case did not record`)
     return left.splice(i, 1)[0].output
   }
   const plain: Record<string, unknown> = {
@@ -102,7 +105,7 @@ export function caseContext(c: { calls?: RecordedCall[] } = {}) {
     get: (t, k) => {
       if (k in t) return t[k as string]
       if (k === 'then') return undefined
-      throw new Error(`needs ctx.${String(k)}, which a test case cannot give back`)
+      throw new CaseNeeds(`needs ctx.${String(k)}, which a test case cannot give back`)
     },
   })
 }

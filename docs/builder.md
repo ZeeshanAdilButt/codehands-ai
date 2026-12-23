@@ -28,7 +28,7 @@ Every place that asks an AI shows an **Ask with** choice and remembers the last 
 | Anthropic API key | Messages API with `ANTHROPIC_API_KEY`, or a key saved in AI settings | Returns files as JSON for builds; Code Hands AI writes them inside the working copy only |
 | DeepSeek, OpenAI, OpenAI-compatible | Chat Completions with a key from the environment or the local AI vault | [Setup and workflow routing](../README.md#choose-a-provider-for-ask-ai). Builds use the same JSON file checks as Anthropic. |
 | Claude Code CLI | `claude -p --output-format json --no-session-persistence`, prompt on stdin | Chat: `--tools ""`. Build: `--tools Read,Write,Edit,Glob,Grep --permission-mode acceptEdits` in the working copy. Runs without `ANTHROPIC_API_KEY` so it uses the Claude subscription sign-in, unless you tick the box in AI settings |
-| Codex CLI | `codex exec --skip-git-repo-check --ephemeral -s read-only` (chat) or `-s workspace-write` (build), `-C DIR`, `-o FILE`, prompt on stdin | |
+| Codex CLI | `codex exec --skip-git-repo-check --ephemeral --json -s read-only` (chat) or `-s workspace-write` (build), `-C DIR`, `-o FILE`, prompt on stdin | |
 
 To use Ask AI with a ChatGPT login, select **Codex CLI** under **Ask with**. You can leave the Anthropic key and Codex model fields empty. On Windows, Code Hands AI checks `PATH` first, then looks for the Codex executable bundled with the registered OpenAI extension in `%USERPROFILE%\.vscode\extensions`. A blank model or `default` lets Codex choose its own model. Check **AI settings** to see which login is active. Individual workflow steps use their own model settings.
 
@@ -89,19 +89,94 @@ The same compiler the platform uses runs over `workflow.yaml` (every mapping typ
 `BuildManager` in `packages/builder/src/build.ts`.
 
 1. A **sandboxed working copy** of the client folder is made under `.data/console/sandboxes/`. It gets `BUILD_TASK.md`, a `tsconfig.json`, and `reference/` with the nearest library components (same kind first, then shared words) as style examples.
-2. The chosen provider runs in that folder. The CLIs get only file tools and cannot run commands. The API provider returns files that Code Hands AI writes, refusing any path outside the folder.
-3. Checks: the changed files are listed and anything outside `components/FOLDER/NAME/` of the requested boxes is flagged and will not be accepted; the type check (`tsc`) runs in the working copy; each component is loaded and its test cases run (a case written as a sentence only checks the contract, a case that needs a model or connection is reported as not run).
-4. The owner sees the summary, the checks and the diff, then **Accept** or **Reject**. Accept copies the allowed files into the client folder. Nothing is committed and nothing is pushed. Reject deletes the working copy.
-5. After accepting, the component is loaded into the platform and the workflow compiles with no box missing.
+2. **Extra test cases** are asked for first, and only then does the chosen provider write code in that folder (see [Extra test cases](#extra-test-cases)). The CLIs get only file tools and cannot run commands. The API provider returns files that Code Hands AI writes, refusing any path outside the folder.
+3. Checks: the changed files are listed and anything outside `components/FOLDER/NAME/` of the requested boxes is flagged and will not be accepted; the type check (`tsc`) runs in the working copy; the code rules below are checked; each component that passes them is loaded and its test cases run (a case written as a sentence only checks the contract, a case that needs a model or connection is reported as not run, which the screen calls not tested; a box that throws for any other reason fails its case). A case with `refused: true` is bad input: it passes when the contract rejects it or the code throws, and a crash such as a `TypeError` does not count as throwing on purpose. A component that now requires a setting which the contract did not require before the build (in `contract.ts`, or in its own `config`) fails "can still run its test cases", since its cases would otherwise all show as not run.
+4. **Repair.** When a check has failed, the same provider is called again in the same working copy, with the task, the failing check lines and the current files of the boxes, and then everything is checked again. It stops as soon as no check fails, or after the number of extra attempts chosen under "If the checks fail" (2 unless changed, 0 to 3). Each extra attempt is one more call to the provider. A failing line can quote the values of a test case or of a real case saved from a run, so those go to the provider too. Before an extra attempt, files the provider changed outside the boxes are put back. A test case that could be checked and was changed or removed fails the check "kept its test cases", and `cases.yaml` is put back before the cases run (on the last attempt too, so **Accept anyway** never copies a weakened case). A removed file of real cases is put back before the next attempt; the settings of the type check are written again before every check. If the provider stops with an error during an extra attempt, no further call is made: the working copy is checked as it is and offered for review, with the error. An error on the first attempt fails the build. Every attempt is kept on the build record (`attempts`, each with its checks) and listed on the screen; `checks` are those of the last one.
+5. The owner sees the summary, the checks and the diff, then **Accept** or **Reject**. Accept copies the allowed files into the client folder. Nothing is committed and nothing is pushed. Reject deletes the working copy. When a check has **failed**, the build is refused unless a reason is given: the screen shows **Accept anyway** with a reason field, and the reason, the failed checks, the time and the person are kept on the build record (`override`). A check that did not run is not a failure, and the screen lists it as not tested, not as passed. Files outside the boxes are never copied, with or without a reason. Accept also copies nothing, reason or not, when a file it would write has changed in the client folder since the build started (a test case added by hand, a Generate, a Save on the Code tab): the message names the files, and the way on is to reject and build again, or to put them back as they were.
+6. After accepting, the component is loaded into the platform and the workflow compiles with no box missing.
+
+### Extra test cases
+
+A box that needs code often has one example, or none. So before any code is written, the provider is asked once per box for more (`packages/builder/src/ai-cases.ts`): at least one **normal**, one **edge** and one **bad input** case, at most 8. It is given the box's `contract.ts`, the shared shapes, the rules in the box's `README.md` and the cases the box already has, and never the real cases saved from runs. It answers with JSON and Code Hands AI writes the file, so the provider cannot touch a case in doing so.
+
+- The new cases are added at the end of `components/FOLDER/NAME/tests/cases.yaml`, each with `writtenBy: AI` and its `kind`. The cases already there, and the comments, stay as they were. They reach the client folder only on **Accept**, and show in the diff before that.
+- The code must pass them. A failing one is repaired like any failed check, and a build that still fails one needs a reason to be accepted.
+- A case the build cannot use is left out and named: no input, an input that does not fit the contract (other than a refusal), an expected field the box does not return, a placeholder, or an input that is there already. A kind that got no case is named too. If the call fails, the build goes on and says so.
+- **AI-written cases can be wrong.** Read them in the diff. To keep a case as your own, delete its `writtenBy` line.
+- Once code is accepted it is frozen with its cases: a later build of the box asks for none. When a box whose contract changed since is built again, the earlier AI cases are dropped and new ones asked for. Build it offers only boxes with no loadable code, so an old `component.ts` that still loads is not offered; remove it first.
+- Generate and the rebuild check look past the AI cases, so adding them does not count as a hand edit. When Generate has new content for that `cases.yaml`, it writes it without the earlier AI cases.
+
+The build screen counts the test cases of the last attempt as passed, failed and not run (`testCase` on a check line says whose case it is), and lists under **Stays untested** every case that did not run, with the reason, and what the AI could not give (`extraCases` on the build record). This is one extra call to the provider for each box.
+
+### Code rules
+
+Every build has a check line **Code rules** (`packages/builder/src/code-rules.ts`), and so does Save on the Code tab. The code is read, not run, so comments and strings do not count. It covers every code file in the box's folder and the files they import. A component:
+
+- imports only `zod`, `@ap/core`, `@ap/components`, `@ap/ports`, files in its own folder and the shared shapes in `schemas/`, and so never another component;
+- does not use `process` (which includes `process.env`), `fetch`, `WebSocket`, `XMLHttpRequest`, `EventSource`, `require`, `eval`, `Function(...)`, `globalThis`, `global` or `self`, and imports no `node:` module: network and files go through the ports on `ctx`;
+- does not `import()` a name worked out while running;
+- is a component the platform can load: it default-exports `defineComponent({...})` with config, input, output and run, its name matches its folder, and its kind is a known one.
+
+The checks do not load or run code that breaks a rule, and its test cases show as not tested. Save on the Code tab is different after the checks: the file stays in the folder and the platform loads it at once, also when a check failed. The components in the library and in the blueprints are tested against the same rules. The rules catch mistakes and shortcuts. **They are not a security boundary**: code written to hide what it does can pass, so read the diff before you accept.
+
+### What a build used
+
+Tokens and cost are stored as the provider reports them, per attempt (`attempts[].usage`), per request for extra test cases (`extraCases[].usage`) and for the build (`usage`: `tokensIn`, `tokensOut`, `costUsd`). Nothing is estimated from a price list. A total is there only when every one of those calls reported that figure, otherwise the screen says the cost is unknown.
+
+| Provider | Tokens | Cost |
+| --- | --- | --- |
+| Claude Code CLI | yes, cached input included | yes. It is the program's own figure; with a subscription sign-in it is not a charge |
+| Codex CLI | yes (from `--json`) | no |
+| Anthropic, DeepSeek, OpenAI, OpenAI-compatible | yes | no |
+
+The CLI formats were not checked against a real run; the tests use stand-in programs.
+
+## Measuring Build it
+
+`pnpm build:eval` (`tools/build-eval.ts`) runs Build it on three invented processes (`tools/build-eval-specs.ts`: a library late fee, a meeting room request, an expense claim), 6 boxes that all need code. It writes `report.md` and `report.json` to `.data/build-eval/TIME/`, which git ignores: boxes built, fixed test cases passed, checks passed, failed and not run, attempts, time, and tokens and cost when the provider reports them. The working copies stay next to the report, so the code can be read. Nothing is accepted or written to `clients/`.
+
+On its own it uses prepared answers and calls no AI, which only shows that the harness works (one answer is wrong on purpose, so a repair shows):
+
+```powershell
+pnpm build:eval
+```
+
+A real provider needs its name and `--yes`. Without `--yes` it prints what the run may spend and calls nothing:
+
+```powershell
+pnpm build:eval --provider claude-cli
+```
+
+Then try one spec (at most 5 calls):
+
+```powershell
+pnpm build:eval --provider claude-cli --yes --only library-late-fee
+```
+
+And all three (at most 15 calls):
+
+```powershell
+pnpm build:eval --provider claude-cli --yes
+```
+
+The names are `anthropic`, `claude-cli`, `codex-cli`, `deepseek`, `openai` and `compatible`. Keys come from the environment or the console's AI settings (`.data/console`, or `JIFFY_DATA_DIR`), and so does the model. Claude Code uses your subscription unless AI settings let it use `ANTHROPIC_API_KEY`; its own settings can still hold a key, so check which account AI settings shows before the first run. `--repairs 0` to `3` sets the extra attempts (2 unless changed).
+
+To read the numbers: the AI is shown the fixed test cases, so passing them does not prove the code is right for other input. A provider that returns files (the API ones) is not shown `contract.ts` or `README.md` on the first attempt, only the task with each box's purpose and the test cases. The prepared answers are in `tools/build-eval-specs.ts`, so a CLI agent that reads outside its working copy could find them.
 
 ## Deploy and run
 
-Deploy as draft adds the prompt seeds as new prompt versions, creates a bundle and points the `draft` label at it. Run a test (on the workflow page, the client folder page and Deployments) deploys the draft first when there is none and says so, then runs a sample with a result in plain words: finished, waiting for a person (with a link to the Review queue), failed (the box and the cause) or refused (budget, input that does not fit, a rule, a missing connection). A folder from a blueprint that has no usable case offers "Add the blueprint's sample cases" (`POST /api/clients/:name/add-samples`, which never overwrites a case the owner wrote and does nothing the second time). A test never calls a real system. The run runs the draft in the demo workspace: the model and the ERP are the stand-ins that ship with the backend, so nothing outside the machine is called.
+Deploy as draft takes the prompt files that changed since they were last taken as new prompt versions (an unchanged file never replaces a screen edit, and when both changed it asks which to keep), creates a bundle and points the `draft` label at it. Run a test (on the workflow page, the client folder page and Deployments) deploys the draft first when there is none and says so, then runs a sample with a result in plain words: finished, waiting for a person (with a link to the Review queue), failed (the box and the cause) or refused (budget, input that does not fit, a rule, a missing connection). A folder from a blueprint that has no usable case offers "Add the blueprint's sample cases" (`POST /api/clients/:name/add-samples`, which never overwrites a case the owner wrote and does nothing the second time). A test never calls a real system. The run runs the draft in the demo workspace: the model and the ERP are the stand-ins that ship with the backend, so nothing outside the machine is called.
 
 ## Tests
 
 - `packages/builder/test/interview.test.ts`: state machine, patches, question rules.
 - `packages/builder/test/generate-build.test.ts`: golden files, folder writes, compiler errors, build with a scripted provider (type check really runs), accept, reject, stray files.
+- `packages/builder/test/repair.test.ts`: repair after failed checks with a scripted provider (passes on the second attempt, stops at the cap, stops on a provider error, cannot pass by changing a test).
+- `packages/builder/test/ai-cases.test.ts`: the extra test cases with a scripted provider (asked before the code, added without changing the owner's cases, must pass, cannot be weakened, frozen with accepted code).
+- `packages/builder/test/case-runner.test.ts`: bad input cases, who wrote a case, and cases that did not run.
+- `packages/builder/test/code-rules.test.ts`: the code rules, the library and blueprint components against them, and what a build records as used.
+- `tests/build-eval.test.ts`: `pnpm build:eval` with prepared answers, and that nothing real is called without `--yes`.
 - `packages/ai-providers/test/providers.test.ts`: all three providers with a fake executable and a fake HTTP server.
+- `packages/ai-providers/test/usage.test.ts`: the tokens and cost each provider passes on.
 - `apps/console/test/console.test.ts`: the routes, ending with a scripted interview that generates the folder, builds the missing box, deploys it and runs it in the engine.
 - `tools/make-walkthrough-script.ts` writes the same scripted replies to a file so the console can be walked by hand (see [console.md](console.md)).

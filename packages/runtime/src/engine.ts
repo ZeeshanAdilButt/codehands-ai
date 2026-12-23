@@ -137,8 +137,8 @@ export class RunEngine {
       let replay: ReplayPlan | undefined
       if (run.mode === 'replay' && run.meta?.replay) {
         const m = run.meta.replay
-        const events = await readEvents(db, m.sourceRunId)
-        replay = { source: buildReplaySource(m.sourceRunId, events), promptTexts: m.promptTexts, useBundlePrompts: m.useBundlePrompts, allowLiveModel: m.allowLiveModel !== false }
+        const events = m.sourceRunId ? await readEvents(db, m.sourceRunId) : []
+        replay = { source: buildReplaySource(m.sourceRunId ?? null, events), promptTexts: m.promptTexts, useBundlePrompts: m.useBundlePrompts, allowLiveModel: m.allowLiveModel !== false }
       }
       const broker = new CallBroker({ sink, tenantId, runId, tracker, replay })
       const reviewIds = Object.entries(compiled.ir.nodes).filter(([, n]) => this.d.registry.get(n.use)?.kind === 'review').map(([id]) => id)
@@ -219,6 +219,23 @@ export class RunEngine {
       tenantId: o.tenantId, workflow: src.workflow, input: src.input, triggerKind: 'replay', customer: src.customer ?? undefined,
       bundleId: o.bundleId ?? src.bundle_id ?? undefined, mode: 'replay', parentRunId: o.sourceRunId,
       meta: { replay: { sourceRunId: o.sourceRunId, promptTexts: o.promptTexts, useBundlePrompts: o.useBundlePrompts, allowLiveModel: o.allowLiveModel !== false } },
+    })
+    const r = await this.process(o.tenantId, runId)
+    return { runId, status: r.status }
+  }
+
+  /**
+   * Runs a bundle on an input that has no recorded run, as a replay with an empty record: models are called, a write
+   * by an Action box gets a stand-in answer, and any other outside call or question to a person fails the box and is
+   * noted as `replay.unanswered`. Used to score test cases written by hand or imported.
+   */
+  async replayInput(o: { tenantId: string; workflow: string; input: unknown; bundleId: string; allowLiveModel?: boolean }): Promise<{ runId: string; status: RunStatus }> {
+    const b = await this.d.bundles.get(o.tenantId, o.bundleId)
+    if (!b) throw new NotFoundError(`bundle ${o.bundleId} not found`)
+    if (b.workflow !== o.workflow) throw new BadRequestError(`bundle ${o.bundleId} is not a bundle of ${o.workflow}`)
+    const { runId } = await this.createRun({
+      tenantId: o.tenantId, workflow: o.workflow, input: o.input, triggerKind: 'replay', bundleId: o.bundleId, mode: 'replay',
+      meta: { replay: { sourceRunId: null, useBundlePrompts: true, allowLiveModel: o.allowLiveModel !== false } },
     })
     const r = await this.process(o.tenantId, runId)
     return { runId, status: r.status }

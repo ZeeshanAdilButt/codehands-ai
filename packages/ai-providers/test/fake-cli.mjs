@@ -38,7 +38,7 @@ if (args.includes('--version')) {
       console.log(JSON.stringify({ type: 'thread.started', thread_id: 'thread-abc' }))
       console.log(JSON.stringify({ type: 'turn.started' }))
       console.log(JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: answer } }))
-      console.log(JSON.stringify({ type: 'turn.completed' }))
+      console.log(JSON.stringify({ type: 'turn.completed', ...(process.env.FAKE_USAGE ? { usage: JSON.parse(process.env.FAKE_USAGE) } : {}) }))
     } else console.log('codex noise on stdout')
   } else if (args.includes('stream-json')) {
     const resume = args.includes('--resume')
@@ -57,6 +57,7 @@ if (args.includes('--version')) {
     console.log(JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: answer }] } }))
     console.log(JSON.stringify({ type: 'result', is_error: false, result: answer, session_id: sid }))
   } else {
-    console.log(JSON.stringify({ type: 'result', is_error: false, result: answer }))
+    const spent = { ...(process.env.FAKE_USAGE ? { usage: JSON.parse(process.env.FAKE_USAGE) } : {}), ...(process.env.FAKE_COST ? { total_cost_usd: Number(process.env.FAKE_COST) } : {}) }
+    console.log(JSON.stringify({ type: 'result', is_error: !!process.env.FAKE_ERROR, result: process.env.FAKE_ERROR ?? answer, ...spent }))
   }
 }

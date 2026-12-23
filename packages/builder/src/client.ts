@@ -7,6 +7,7 @@ import { parseWorkflowYaml } from '@ap/core'
 import { analyzeWorkflow } from '@ap/runtime'
 import type { Generated, GeneratedFile } from './generate.ts'
 import { contractStubs, withStubs } from './contracts.ts'
+import { asGenerated } from './case-file.ts'
 import type { ProcessSpec } from './spec.ts'
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex')
@@ -33,8 +34,9 @@ export function planWrite(dir: string, files: GeneratedFile[]): { path: string; 
     const full = join(dir, f.path)
     if (!existsSync(full)) return { path: f.path, status: 'new' as const }
     const current = readFileSync(full, 'utf8')
-    if (current === f.content) return { path: f.path, status: 'same' as const }
-    return { path: f.path, status: manifest[f.path] !== sha(current) ? ('kept' as const) : ('changed' as const) }
+    const own = asGenerated(f.path, current)
+    if (current === f.content || own === f.content) return { path: f.path, status: 'same' as const }
+    return { path: f.path, status: manifest[f.path] !== sha(own) ? ('kept' as const) : ('changed' as const) }
   })
 }
 

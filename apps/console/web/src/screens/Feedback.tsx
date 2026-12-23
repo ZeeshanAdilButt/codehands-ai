@@ -1,6 +1,7 @@
 import { useGet } from '../api'
 import { DataTable, PageHead, type Column } from '../ui'
 import { Async, EmptyState, Section, Tag, ago, exact } from '../operate-ui'
+import { LearnFromCorrections } from './LearnFromCorrections'
 
 // The server may send snake_case (as in the database) or camelCase, so we accept both.
 interface Raw {
@@ -47,7 +48,8 @@ export function Feedback() {
 
   return (
     <>
-      <PageHead title="Feedback" sub="What people corrected in reviews. Corrections are kept so the system can learn from them." />
+      <PageHead title="Feedback" sub="What people corrected in reviews and marked wrong, and what the system can learn from it." />
+      <LearnFromCorrections />
       <Section flush id="feedback" title={`Corrections (${rows.length})`} hint={rows.length ? `${used} of ${rows.length} already used later.` : undefined}>
         <Async state={feedback} what="feedback" rows={4}>{() => rows.length === 0 ? (
           <EmptyState title="No feedback yet">When a person changes data in the Review queue, the correction shows here.</EmptyState>

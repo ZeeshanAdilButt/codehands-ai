@@ -304,6 +304,8 @@ export interface RunProcessor {
 }
 
 export interface Replayer {
+  /** Runs a bundle on an input with no recorded run: see `RunEngine.replayInput`. */
+  replayInput(o: { tenantId: string; workflow: string; input: unknown; bundleId: string; allowLiveModel?: boolean }): Promise<{ runId: string; status: string }>
   replay(o: {
     tenantId: string
     sourceRunId: string

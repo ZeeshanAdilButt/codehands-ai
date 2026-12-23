@@ -4,7 +4,8 @@ import { BudgetExceeded, ReplayMiss } from './errors.ts'
 
 /** What a finished run recorded, indexed for replay. */
 export interface ReplaySource {
-  runId: string
+  /** null: there is no recorded run (a test case written by hand or imported), so nothing below is filled */
+  runId: string | null
   /** node id -> recorded outside calls, in order */
   calls: Map<string, (CallRecord & { used?: boolean })[]>
   /** `${nodeId}|${promptKey}` -> the prompt as it was resolved */
@@ -23,7 +24,7 @@ export interface ReplayPlan {
   allowLiveModel: boolean
 }
 
-export function buildReplaySource(runId: string, events: { type: string; nodeId?: string; data: any }[]): ReplaySource {
+export function buildReplaySource(runId: string | null, events: { type: string; nodeId?: string; data: any }[]): ReplaySource {
   const src: ReplaySource = { runId, calls: new Map(), prompts: new Map(), reviews: new Map() }
   for (const e of events) {
     if (e.type.startsWith('call.') && e.nodeId && !e.data.error) {
@@ -108,6 +109,8 @@ export class CallBroker {
         return output
       }
       if (!(kind === 'model' && replay.allowLiveModel)) {
+        // noted in the log as well as thrown: a box may catch the error and carry on, and the score must still not pass
+        if (replay.source.runId === null) await this.o.sink.write({ ...ids, type: 'replay.unanswered', nodeId, data: { kind, name, visit: opts.visit } })
         throw new ReplayMiss(`replay: box "${nodeId}" made a ${kind} call "${name}" that is not in the recording, and replay never calls outside systems`)
       }
     }

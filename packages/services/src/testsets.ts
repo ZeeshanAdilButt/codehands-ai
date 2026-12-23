@@ -1,39 +1,66 @@
-import { BadRequestError, ConflictError, NotFoundError, newId } from '@ap/core'
-import type { DatabaseRoot, Replayer } from '@ap/ports'
+import { BadRequestError, ConflictError, NotFoundError, newId, stableHash } from '@ap/core'
+import type { Database, DatabaseRoot, Replayer } from '@ap/ports'
+import { checkCase, cleanTags, expectedProblem, formatCases, nameProblem, parseCases, tagsProblem, type CaseContent, type CaseFormat } from './case-files.ts'
+import { parseRules, scoreOutput, scoreRun, testRules, type BoxJudge, type FieldRule } from './scoring.ts'
 
-/** Fraction of leaf values in `expected` that `actual` matches (1 = identical on every expected field). */
-export function scoreOutput(expected: unknown, actual: unknown): { score: number; matched: number; total: number; misses: string[] } {
-  const misses: string[] = []
-  let matched = 0
-  let total = 0
-  const walk = (e: unknown, a: unknown, path: string) => {
-    if (e !== null && typeof e === 'object') {
-      if (Array.isArray(e)) {
-        if (!Array.isArray(a)) { total += Math.max(1, countLeaves(e)); misses.push(path); return }
-        if (a.length !== e.length) misses.push(`${path}.length`)
-        total += a.length !== e.length ? 1 : 0
-        e.forEach((x, i) => walk(x, a[i], `${path}[${i}]`))
-        return
-      }
-      for (const [k, v] of Object.entries(e as Record<string, unknown>)) walk(v, (a as Record<string, unknown> | null | undefined)?.[k], path ? `${path}.${k}` : k)
-      return
-    }
-    total++
-    if (JSON.stringify(e) === JSON.stringify(a)) matched++
-    else misses.push(path)
-  }
-  const countLeaves = (v: unknown): number => (v !== null && typeof v === 'object' ? Object.values(v as object).reduce((n: number, x) => n + countLeaves(x), 0) : 1)
-  walk(expected, actual, '')
-  return { score: total ? matched / total : 1, matched, total, misses }
+const refuse = (problems: (string | undefined)[]) => {
+  const bad = problems.filter((p): p is string => !!p)
+  if (bad.length) throw new BadRequestError(`this test case cannot be saved: ${bad.join('; ')}`, bad)
+}
+
+/** Why a case with no recording could not be checked, from the first call or question that got no answer. */
+function needsRecording(nodeId: string, data: { kind: string; name: string }): string {
+  const what = data.kind === 'person' ? `box "${nodeId}" asks a person` : `box "${nodeId}" needs an answer from outside (${data.kind} "${data.name}")`
+  return `Cannot be checked: ${what}, and this case has no recording of it. Save a finished run as a test case to cover this path.`
 }
 
 /**
- * Test sets. A case is a run a person marked as correct: its input, its recording and the expected
- * output. A bundle is scored by replaying every case on it (recorded outside answers, no side effects)
- * and comparing the result to the expected output.
+ * Test sets. A case is an input and the output expected for it. It comes from a run a person marked as correct
+ * (then it has that run's recording), or it is written by hand or imported (then it has none). A bundle is scored
+ * by replaying every case on it, with no side effects, and comparing the result to the expected output. Outside
+ * calls are answered from the recording; a case that has none and needs one does not pass.
  */
 export class TestService {
-  constructor(private root: DatabaseRoot, private replayer: Replayer) {}
+  constructor(private root: DatabaseRoot, private replayer: Replayer, private judge?: BoxJudge) {}
+
+  /** The field rules of a workflow's test set. */
+  async rules(tenantId: string, workflow: string): Promise<FieldRule[]> {
+    return testRules(this.root.forTenant(tenantId), workflow)
+  }
+
+  /**
+   * Replaces the field rules. A change makes every earlier result of the workflow untrue, so they are removed and
+   * its bundles have to be scored again.
+   */
+  async setRules(tenantId: string, workflow: string, raw: unknown, by?: string): Promise<{ rules: FieldRule[]; changed: boolean }> {
+    const { rules, problems } = parseRules(raw)
+    const db = this.root.forTenant(tenantId)
+    await this.requireWorkflow(db, workflow)
+    problems.push(...(await this.judgeProblems(tenantId, workflow, rules)))
+    if (problems.length) throw new BadRequestError(`these rules cannot be saved: ${problems.join('; ')}`, problems)
+    const changed = await db.transaction(async (tx) => {
+      if (stableHash(await testRules(tx, workflow)) === stableHash(rules)) return false
+      await tx.query(`insert into test_rules (tenant_id, workflow, rules) values ($1,$2,$3::jsonb) on conflict (tenant_id, workflow) do update set rules = excluded.rules, updated_at = now()`, [tenantId, workflow, JSON.stringify(rules)])
+      await tx.query('delete from test_results where case_id in (select id from test_cases where workflow = $1)', [workflow])
+      await tx.query('update bundles set test_score = null where workflow = $1', [workflow])
+      await this.audit(tx, tenantId, by, 'test.rules.changed', workflow, { rules })
+      return true
+    })
+    return { rules, changed }
+  }
+
+  private async judgeProblems(tenantId: string, workflow: string, rules: FieldRule[]): Promise<string[]> {
+    const judged = rules.filter((r) => r.type === 'judge')
+    if (!judged.length) return []
+    const judges = new Map((await this.judge?.list(tenantId, workflow))?.map((j) => [j.id, j]))
+    return judged.flatMap((r) => {
+      const j = judges.get(r.judgeId)
+      if (!j) return [`${r.path}: this workflow has no judge ${r.judgeId}`]
+      if (r.path.includes('[')) return [`${r.path}: a judge cannot check a field inside a list`]
+      if (!r.path.startsWith(`nodes.${j.nodeId}.`)) return [`${r.path}: this judge reads box "${j.nodeId}", so it can only check a field under nodes.${j.nodeId}.`]
+      return []
+    })
+  }
 
   /** "Mark this run as correct": the run's output (or the one given) becomes the expected output. */
   async createCaseFromRun(tenantId: string, runId: string, o: { name: string; expected?: unknown; tags?: string[]; pick?: (output: any) => unknown }): Promise<string> {
@@ -41,11 +68,99 @@ export class TestService {
     const run = (await db.query('select workflow, input, output, status, mode from runs where id = $1', [runId]))[0]
     if (!run) throw new NotFoundError(`run ${runId} not found`)
     if (run.status !== 'finished') throw new ConflictError('only a finished run can become a test case')
+    // a replay has no recording of its own to trust: the scoring run of a case without one holds stand-ins and unanswered calls
+    if (run.mode !== 'live') throw new ConflictError('only a finished live run can become a test case')
     const expected = o.expected ?? (o.pick ? o.pick(run.output) : run.output)
     if (scoreOutput(expected, expected).total === 0) throw new BadRequestError('the expected output has no fields to compare; check what you picked from the run output')
     const id = newId('case')
     await db.query('insert into test_cases (id, tenant_id, workflow, name, source_run_id, input, expected, tags) values ($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb,$8::jsonb)', [id, tenantId, run.workflow, o.name, runId, JSON.stringify(run.input), JSON.stringify(expected), JSON.stringify(o.tags ?? [])])
     return id
+  }
+
+  private async audit(db: Database, tenantId: string, actor: string | undefined, action: string, target: string, detail: unknown = {}) {
+    await db.query('insert into audit_log (tenant_id, actor, action, target, detail) values ($1,$2,$3,$4,$5::jsonb)', [tenantId, actor ?? 'system', action, target, JSON.stringify(detail)])
+  }
+
+  private async requireWorkflow(db: Database, workflow: string) {
+    if (!(await db.query('select 1 as x from bundles where workflow = $1 limit 1', [workflow])).length) throw new NotFoundError(`workflow ${workflow} has no deployment`)
+  }
+
+  /** `position` keeps the order of a file: rows of one transaction share `now()`, and ids are random. */
+  private async insert(db: Database, tenantId: string, workflow: string, c: CaseContent, position = 0): Promise<string> {
+    const id = newId('case')
+    await db.query(`insert into test_cases (id, tenant_id, workflow, name, input, expected, tags, created_at) values ($1,$2,$3,$4,$5::jsonb,$6::jsonb,$7::jsonb, now() + $8::int * interval '1 microsecond')`, [id, tenantId, workflow, c.name, JSON.stringify(c.input), JSON.stringify(c.expected), JSON.stringify(c.tags), position])
+    return id
+  }
+
+  /** A case written by hand: it has no recorded run. */
+  async addCase(tenantId: string, workflow: string, raw: { name?: unknown; input?: unknown; expected?: unknown; tags?: unknown }, by?: string): Promise<string> {
+    const c = checkCase(raw)
+    refuse(c.problems)
+    const db = this.root.forTenant(tenantId)
+    await this.requireWorkflow(db, workflow)
+    const id = await this.insert(db, tenantId, workflow, c.value!)
+    await this.audit(db, tenantId, by, 'test.case.added', id, { workflow })
+    return id
+  }
+
+  /**
+   * Changes the name, the expected output or the tags. A new expected output makes the case's earlier results
+   * untrue, so they are removed, and every bundle that was scored with it has to be scored again.
+   */
+  async updateCase(tenantId: string, caseId: string, patch: { name?: unknown; expected?: unknown; tags?: unknown }, by?: string): Promise<void> {
+    await this.root.forTenant(tenantId).transaction(async (db) => {
+      const row = (await db.query('select name, expected, tags from test_cases where id = $1', [caseId]))[0]
+      if (!row) throw new NotFoundError(`test case ${caseId} not found`)
+      const changed = patch.expected !== undefined && stableHash(patch.expected) !== stableHash(row.expected)
+      refuse([patch.name === undefined ? undefined : nameProblem(patch.name), changed ? expectedProblem(patch.expected) : undefined, tagsProblem(patch.tags)])
+      await db.query('update test_cases set name = $2, expected = $3::jsonb, tags = $4::jsonb where id = $1', [
+        caseId,
+        patch.name === undefined ? row.name : (patch.name as string).trim(),
+        JSON.stringify(changed ? patch.expected : row.expected),
+        JSON.stringify(patch.tags === undefined ? row.tags : cleanTags(patch.tags)),
+      ])
+      if (changed) {
+        const gone = await db.query('delete from test_results where case_id = $1 returning bundle_id', [caseId])
+        await db.query('update bundles set test_score = null where id = any($1::text[])', [gone.map((r) => r.bundle_id)])
+      }
+      await this.audit(db, tenantId, by, 'test.case.changed', caseId, { expectedChanged: changed })
+    })
+  }
+
+  /** Removes a case and its results. A bundle's score becomes the mean of the cases that are left. */
+  async deleteCase(tenantId: string, caseId: string, by?: string): Promise<void> {
+    await this.root.forTenant(tenantId).transaction(async (db) => {
+      const [row] = await db.query('delete from test_cases where id = $1 returning workflow, name', [caseId])
+      if (!row) throw new NotFoundError(`test case ${caseId} not found`)
+      const gone = await db.query('delete from test_results where case_id = $1 returning bundle_id', [caseId])
+      // only bundles that have a score: one that lost it because a case changed must still be scored again
+      await db.query(
+        `update bundles b set test_score = (select avg(x.score) from (select distinct on (r.case_id) r.score from test_results r where r.bundle_id = b.id order by r.case_id, r.created_at desc, r.id desc) x)
+         where b.id = any($1::text[]) and b.test_score is not null`,
+        [gone.map((r) => r.bundle_id)],
+      )
+      await this.audit(db, tenantId, by, 'test.case.deleted', caseId, { workflow: row.workflow, name: row.name })
+    })
+  }
+
+  /** Adds every case in a JSON or CSV file, or none: a file with a bad row is refused with each row's reason. */
+  async importCases(tenantId: string, workflow: string, text: string, format: CaseFormat, by?: string): Promise<{ imported: number; ids: string[] }> {
+    const db = this.root.forTenant(tenantId)
+    await this.requireWorkflow(db, workflow)
+    const { cases, errors } = parseCases(text, format)
+    if (errors.length) throw new BadRequestError(`Nothing was imported. ${errors.length === 1 ? errors[0] : `${errors.length} problems.`}`, errors)
+    return db.transaction(async (tx) => {
+      const ids: string[] = []
+      for (const c of cases) ids.push(await this.insert(tx, tenantId, workflow, c, ids.length))
+      await this.audit(tx, tenantId, by, 'test.cases.imported', workflow, { count: ids.length })
+      return { imported: ids.length, ids }
+    })
+  }
+
+  /** Every case of a workflow as a file that `importCases` reads back. */
+  async exportCases(tenantId: string, workflow: string, format: CaseFormat): Promise<string> {
+    const rows = await this.root.forTenant(tenantId).query('select name, input, expected, tags from test_cases where workflow = $1 order by created_at, id', [workflow])
+    return formatCases(rows as unknown as CaseContent[], format)
   }
 
   async cases(tenantId: string, workflow: string) {
@@ -76,10 +191,10 @@ export class TestService {
           [ids],
         )
       : []
-    const by: Record<string, Record<string, { score: number; misses: string[]; status: string | null; runId: string | null; at: string }>> = {}
+    const by: Record<string, Record<string, { score: number; misses: string[]; reasons?: Record<string, string>; status: string | null; recorded: boolean; runId: string | null; at: string }>> = {}
     for (const r of results) {
-      const d = (r.details ?? {}) as { misses?: string[]; status?: string }
-      ;(by[r.bundle_id] ??= {})[r.case_id] = { score: r.score as number, misses: d.misses ?? [], status: d.status ?? null, runId: (r.run_id as string | null) ?? null, at: new Date(r.created_at).toISOString() }
+      const d = (r.details ?? {}) as { misses?: string[]; reasons?: Record<string, string>; status?: string; recorded?: boolean }
+      ;(by[r.bundle_id] ??= {})[r.case_id] = { score: r.score as number, misses: d.misses ?? [], ...(d.reasons ? { reasons: d.reasons } : {}), status: d.status ?? null, recorded: d.recorded !== false, runId: (r.run_id as string | null) ?? null, at: new Date(r.created_at).toISOString() }
     }
     return {
       cases: cases.map((c) => ({ id: c.id as string, name: c.name as string, sourceRunId: c.source_run_id as string | null, input: c.input, expected: c.expected, tags: c.tags as string[], createdAt: new Date(c.created_at).toISOString() })),
@@ -88,31 +203,48 @@ export class TestService {
     }
   }
 
-  /** Replay every case on a bundle and store the scores. `pick` selects the part of the run output to compare. */
+  /**
+   * Replay every case on a bundle and store the scores. `pick` selects the part of the run output to compare.
+   * A case with no recording is run on its input with an empty record; if the run needed an outside answer or a
+   * person, even one a box caught and worked around, it scores 0 with status `needs_recording`.
+   */
   async scoreBundle(tenantId: string, workflow: string, bundleId: string, o: { pick?: (output: any) => unknown } = {}) {
     const db = this.root.forTenant(tenantId)
-    const cases = await db.query('select id, name, source_run_id, expected from test_cases where workflow = $1', [workflow])
-    const results: { caseId: string; name: string; score: number; runId?: string; status: string; misses: string[] }[] = []
+    const cases = await db.query('select id, name, source_run_id, input, expected from test_cases where workflow = $1 order by created_at, id', [workflow])
+    const rules = await testRules(db, workflow)
+    const results: { caseId: string; name: string; score: number; runId?: string; status: string; misses: string[]; reasons?: Record<string, string>; recorded: boolean }[] = []
     for (const c of cases) {
       let score = 0
       let misses: string[] = ['replay did not finish']
+      let reasons: Record<string, string> | undefined
       let runId: string | undefined
       let status = 'error'
+      const recorded = c.source_run_id !== null
       try {
-        const rep = await this.replayer.replay({ tenantId, sourceRunId: c.source_run_id, bundleId, useBundlePrompts: true, allowLiveModel: true })
+        const rep = recorded
+          ? await this.replayer.replay({ tenantId, sourceRunId: c.source_run_id, bundleId, useBundlePrompts: true, allowLiveModel: true })
+          : await this.replayer.replayInput({ tenantId, workflow, input: c.input, bundleId })
         runId = rep.runId
         status = rep.status
-        if (rep.status === 'finished') {
+        const [unanswered] = recorded ? [] : await db.query(`select node_id, data from events where run_id = $1 and type = 'replay.unanswered' order by seq limit 1`, [rep.runId])
+        if (unanswered) {
+          status = 'needs_recording'
+          misses = [needsRecording(unanswered.node_id, unanswered.data)]
+        } else if (rep.status === 'finished') {
           const out = (await db.query('select output from runs where id = $1', [rep.runId]))[0].output
-          const s = scoreOutput(c.expected, o.pick ? o.pick(out) : out)
+          const s = await scoreRun({ tenantId, runId: rep.runId, expected: c.expected, actual: o.pick ? o.pick(out) : out, rules, judge: this.judge })
           score = s.score
           misses = s.misses
-        } else misses = [`replay ended as ${rep.status}`]
+          reasons = s.reasons
+        } else {
+          const why = recorded ? undefined : (await db.query('select error from runs where id = $1', [rep.runId]))[0]?.error
+          misses = [`replay ended as ${rep.status}${why ? `: ${why}` : ''}`]
+        }
       } catch (e) {
         misses = [String((e as Error).message)]
       }
-      await db.query('insert into test_results (id, tenant_id, case_id, bundle_id, run_id, score, details) values ($1,$2,$3,$4,$5,$6,$7::jsonb)', [newId('tr'), tenantId, c.id, bundleId, runId ?? null, score, JSON.stringify({ misses, status })])
-      results.push({ caseId: c.id, name: c.name, score, runId, status, misses })
+      await db.query('insert into test_results (id, tenant_id, case_id, bundle_id, run_id, score, details) values ($1,$2,$3,$4,$5,$6,$7::jsonb)', [newId('tr'), tenantId, c.id, bundleId, runId ?? null, score, JSON.stringify({ misses, ...(reasons ? { reasons } : {}), status, ...(recorded ? {} : { recorded }) })])
+      results.push({ caseId: c.id, name: c.name, score, runId, status, misses, ...(reasons ? { reasons } : {}), recorded })
     }
     const mean = results.length ? results.reduce((a, r) => a + r.score, 0) / results.length : null
     if (mean !== null) await db.query('update bundles set test_score = $2 where id = $1', [bundleId, mean])

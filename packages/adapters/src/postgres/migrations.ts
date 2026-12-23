@@ -213,6 +213,22 @@ const m6 = `
 alter table mcp_sources add column if not exists kind text;
 `
 
+/** How a workflow's test cases are compared, field by field. No row means every field must be exactly equal. */
+const m8 = `
+create table if not exists test_rules (
+  tenant_id text not null, workflow text not null, rules jsonb not null default '[]'::jsonb,
+  updated_at timestamptz not null default now(), primary key (tenant_id, workflow)
+);
+alter table test_rules enable row level security;
+create policy tenant_isolation on test_rules using (tenant_id = current_setting('app.tenant_id', true)) with check (tenant_id = current_setting('app.tenant_id', true));
+grant select, insert, update, delete on test_rules to ap_app;
+`
+
+/** What a proposed memory was learned from (ids of corrections and fail labels, never their content), so it is not proposed twice. */
+const m9 = `
+alter table memories add column if not exists evidence jsonb;
+`
+
 export const MIGRATIONS: { id: number; name: string; sql: () => string }[] = [
   { id: 1, name: 'core tables', sql: () => m1 },
   { id: 2, name: 'row level security', sql: rlsSql },
@@ -220,6 +236,8 @@ export const MIGRATIONS: { id: number; name: string; sql: () => string }[] = [
   { id: 4, name: 'model capabilities and context window', sql: () => m4 },
   { id: 5, name: 'per-tenant mcp sources with row level security', sql: () => m5 },
   { id: 6, name: 'mcp_sources kind column', sql: () => m6 },
+  { id: 8, name: 'field rules of test sets', sql: () => m8 },
+  { id: 9, name: 'what a memory was learned from', sql: () => m9 },
 ]
 
 /** Core migrations and account migrations, in id order. */
