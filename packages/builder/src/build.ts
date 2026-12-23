@@ -7,6 +7,7 @@ import { parse as parseYaml } from 'yaml'
 import type { CatalogEntry } from './catalog.ts'
 import { checkWorkflow, clientSlug, importComponent, readClientIr } from './client.ts'
 import { componentOf, freezeComponents, refreezeCode } from './freeze.ts'
+import { codeRuleBreaks, isCodeFile, notLoadable } from './code-rules.ts'
 import { RECORDED_CASES, caseContext, readRecordedCases, withoutPaths } from './box-cases.ts'
 import type { ComponentRegistry, ComponentDef } from '@ap/core'
 import { tmpdir } from 'node:os'
@@ -116,6 +117,8 @@ export const BUILD_SYSTEM = `You write component code for Code Hands AI, a platf
 - A component never imports another component, never opens a database or API itself (it asks ctx for a named connection), and never knows the rest of the workflow.
 - Look at the files in reference/ for the style of the existing library. Do not copy their names.
 - Also write tests in tests/cases.yaml if a case is missing, using plain input and expected output. Do not change or remove a test case that is already there.
+- Import only 'zod', '@ap/core', '@ap/components', '@ap/ports', files in the component's own folder and '../../../schemas/'. A build that imports anything else fails.
+- Do not use process, fetch, WebSocket, require, eval, Function or globalThis, and import no node: module. Settings come from config, outside systems from ctx.connections and ctx.tools.
 - Do not install packages. Do not use the network. Do not write secrets. Write no em dashes.
 Finish with a short plain summary of what you wrote.`
 
@@ -305,6 +308,40 @@ async function runRecordedCases(def: ComponentDef, componentDir: string, label: 
   return lines
 }
 
+// ---- Code rules ---------------------------------------------------------------------------------------------
+
+/**
+ * The "Code rules" line for the boxes that have code, checked on the working copy at `dir`. `broken` names the boxes
+ * whose code breaks a rule: it must not be loaded or run. Only code that passes is loaded, to see that it can be.
+ */
+async function codeRules(dir: string, boxes: { use: string }[]): Promise<{ line: CheckLine; broken: Set<string> }> {
+  const found: string[] = []
+  const broken = new Set<string>()
+  let checked = 0
+  for (const { use } of boxes) {
+    const folder = join(dir, 'components', use)
+    const file = join(folder, 'component.ts')
+    if (!existsSync(file)) continue
+    checked++
+    const breaks = await codeRuleBreaks({ base: dir, roots: [folder, join(dir, 'schemas')], files: walk(folder).filter(isCodeFile).map((p) => join(folder, p)) })
+    if (breaks.length) {
+      broken.add(use)
+      found.push(...breaks.map((b) => `${b.file}: ${b.text}`))
+      continue
+    }
+    const why = await notLoadable(file, use)
+    if (why) found.push(`components/${use}/component.ts: ${why}`)
+  }
+  const [status, detail] = found.length
+    ? (['fail', found.slice(0, 12).join('\n')] as const)
+    : checked
+      ? (['pass', 'Loads, imports only what a component may, and leaves the network, files and process.env to its ports.'] as const)
+      : (['not run', 'There is no component code to check.'] as const)
+  return { line: { name: 'Code rules', status, detail }, broken }
+}
+
+const NOT_RUN = 'The code breaks a code rule, so it was not loaded or run.'
+
 // ---- Repair after failed checks -----------------------------------------------------------------------------
 
 /** The cases of a component's cases.yaml, or none when there is no file or it cannot be read. */
@@ -490,14 +527,22 @@ export class BuildManager {
     // A loaded module stays in memory under its path, so a file that component.ts imports would be checked as an earlier
     // attempt left it. A repair therefore runs its cases from a new copy.
     const at = attempt === 1 ? sandbox : `${sandbox}-check${attempt}`
+    const here = (l: CheckLine) => ({ ...l, detail: l.detail.split(basename(at)).join(basename(sandbox)) })
     try {
       if (at !== sandbox) cpSync(sandbox, at, { recursive: true })
+      // before any of the new code runs
+      const rules = await codeRules(at, boxes)
+      checks.push(here(rules.line))
       for (const b of boxes) {
         const f = join(at, 'components', b.use, 'component.ts')
         if (!existsSync(f)) continue
+        if (rules.broken.has(b.use)) {
+          checks.push({ name: `${b.label}: test cases`, status: 'not run', detail: NOT_RUN })
+          continue
+        }
         try {
           const lines = await runComponentCases(f, join(at, 'components', b.use, 'tests', 'cases.yaml'), b.label)
-          checks.push(...lines.map((l) => ({ ...l, detail: l.detail.split(basename(at)).join(basename(sandbox)) })))
+          checks.push(...lines.map(here))
         } catch (e) {
           checks.push({ name: `${b.label}: test cases`, status: 'fail', detail: `The test cases could not be run: ${(e as Error).message}` })
         }
@@ -563,7 +608,10 @@ export class BuildManager {
     const sandbox = prepareSandbox(this.env, slug, `save-${Date.now().toString(36)}`, [])
     try {
       const checks: CheckLine[] = [await typeCheck(this.env, sandbox)]
-      checks.push(...(await runComponentCases(join(sandbox, rel), join(sandbox, 'components', use, 'tests', 'cases.yaml'), use)))
+      const rules = await codeRules(sandbox, [{ use }])
+      checks.push(rules.line)
+      if (rules.broken.has(use)) checks.push({ name: `${use}: test cases`, status: 'not run', detail: NOT_RUN })
+      else checks.push(...(await runComponentCases(join(sandbox, rel), join(sandbox, 'components', use, 'tests', 'cases.yaml'), use)))
       return { file: `clients/${slug}/${rel}`, before, changed: before !== text, diff, checks }
     } finally {
       rmSync(sandbox, { recursive: true, force: true })

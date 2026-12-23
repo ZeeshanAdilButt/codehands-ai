@@ -90,10 +90,21 @@ The same compiler the platform uses runs over `workflow.yaml` (every mapping typ
 
 1. A **sandboxed working copy** of the client folder is made under `.data/console/sandboxes/`. It gets `BUILD_TASK.md`, a `tsconfig.json`, and `reference/` with the nearest library components (same kind first, then shared words) as style examples.
 2. The chosen provider runs in that folder. The CLIs get only file tools and cannot run commands. The API provider returns files that Code Hands AI writes, refusing any path outside the folder.
-3. Checks: the changed files are listed and anything outside `components/FOLDER/NAME/` of the requested boxes is flagged and will not be accepted; the type check (`tsc`) runs in the working copy; each component is loaded and its test cases run (a case written as a sentence only checks the contract, a case that needs a model or connection is reported as not run, which the screen calls not tested; a box that throws for any other reason fails its case).
+3. Checks: the changed files are listed and anything outside `components/FOLDER/NAME/` of the requested boxes is flagged and will not be accepted; the type check (`tsc`) runs in the working copy; the code rules below are checked; each component that passes them is loaded and its test cases run (a case written as a sentence only checks the contract, a case that needs a model or connection is reported as not run, which the screen calls not tested; a box that throws for any other reason fails its case).
 4. **Repair.** When a check has failed, the same provider is called again in the same working copy, with the task, the failing check lines and the current files of the boxes, and then everything is checked again. It stops as soon as no check fails, or after the number of extra attempts chosen under "If the checks fail" (2 unless changed, 0 to 3). Each extra attempt is one more call to the provider. A failing line can quote the values of a test case or of a real case saved from a run, so those go to the provider too. Before an extra attempt, files the provider changed outside the boxes are put back. A test case that could be checked and was changed or removed fails the check "kept its test cases" and is put back too, and so is a removed file of real cases; the settings of the type check are written again before every check. If the provider stops with an error during an extra attempt, no further call is made: the working copy is checked as it is and offered for review, with the error. An error on the first attempt fails the build. Every attempt is kept on the build record (`attempts`, each with its checks) and listed on the screen; `checks` are those of the last one.
 5. The owner sees the summary, the checks and the diff, then **Accept** or **Reject**. Accept copies the allowed files into the client folder. Nothing is committed and nothing is pushed. Reject deletes the working copy. When a check has **failed**, the build is refused unless a reason is given: the screen shows **Accept anyway** with a reason field, and the reason, the failed checks, the time and the person are kept on the build record (`override`). A check that did not run is not a failure, and the screen lists it as not tested, not as passed. Files outside the boxes are never copied, with or without a reason.
 6. After accepting, the component is loaded into the platform and the workflow compiles with no box missing.
+
+### Code rules
+
+Every build has a check line **Code rules** (`packages/builder/src/code-rules.ts`), and so does Save on the Code tab. The code is read, not run, so comments and strings do not count. It covers every code file in the box's folder and the files they import. A component:
+
+- imports only `zod`, `@ap/core`, `@ap/components`, `@ap/ports`, files in its own folder and the shared shapes in `schemas/`, and so never another component;
+- does not use `process` (which includes `process.env`), `fetch`, `WebSocket`, `XMLHttpRequest`, `EventSource`, `require`, `eval`, `Function(...)`, `globalThis`, `global` or `self`, and imports no `node:` module: network and files go through the ports on `ctx`;
+- does not `import()` a name worked out while running;
+- is a component the platform can load: it default-exports `defineComponent({...})` with config, input, output and run, its name matches its folder, and its kind is a known one.
+
+Code that breaks a rule is not loaded or run, and its test cases show as not tested. The components in the library and in the blueprints are tested against the same rules. The rules catch mistakes and shortcuts. **They are not a security boundary**: code written to hide what it does can pass, so read the diff before you accept.
 
 ## Deploy and run
 
@@ -104,6 +115,7 @@ Deploy as draft adds the prompt seeds as new prompt versions, creates a bundle a
 - `packages/builder/test/interview.test.ts`: state machine, patches, question rules.
 - `packages/builder/test/generate-build.test.ts`: golden files, folder writes, compiler errors, build with a scripted provider (type check really runs), accept, reject, stray files.
 - `packages/builder/test/repair.test.ts`: repair after failed checks with a scripted provider (passes on the second attempt, stops at the cap, stops on a provider error, cannot pass by changing a test).
+- `packages/builder/test/code-rules.test.ts`: the code rules, and the library and blueprint components against them.
 - `packages/ai-providers/test/providers.test.ts`: all three providers with a fake executable and a fake HTTP server.
 - `apps/console/test/console.test.ts`: the routes, ending with a scripted interview that generates the folder, builds the missing box, deploys it and runs it in the engine.
 - `tools/make-walkthrough-script.ts` writes the same scripted replies to a file so the console can be walked by hand (see [console.md](console.md)).

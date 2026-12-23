@@ -21,7 +21,8 @@ export function registerHostModules(mods: Record<string, object>) {
   g[HOST] = { ...((g[HOST] as object | undefined) ?? {}), ...mods }
 }
 
-const HOST_NAME = /^(zod|@ap\/(core|components|ports))$/
+/** The packages a component may import: the ones this loader gives it. */
+export const HOST_NAME = /^(zod|@ap\/(core|components|ports))$/
 
 export function esbuildImporter(o: { cacheDir: string }): ComponentImporter {
   return async (file) => {
