@@ -57,3 +57,22 @@ export function createLogger(o: { write?: (line: string) => void; now?: () => Da
   }
   return { info: at('info'), warn: at('warn'), error: at('error') }
 }
+
+/**
+ * For a long-running server. A promise nobody handled, or an error nobody caught, leaves it in an unknown state: say
+ * so in one line, close what can be closed within a few seconds, and exit with a failure so the supervisor (compose,
+ * a service manager) starts it again.
+ */
+export function exitOnCrash(log: Logger, close: () => Promise<unknown> = async () => {}, o: { closeWithinMs?: number } = {}) {
+  let crashed = false
+  const crash = (event: string) => (error: unknown) => {
+    if (crashed) return
+    crashed = true
+    log.error(event, { error })
+    const exit = () => process.exit(1)
+    setTimeout(exit, o.closeWithinMs ?? 5000)
+    Promise.resolve().then(close).then(exit, exit)
+  }
+  process.on('unhandledRejection', crash('unhandled rejection'))
+  process.on('uncaughtException', crash('uncaught error'))
+}

@@ -72,10 +72,14 @@ describe('docker-compose.yml', () => {
     const ops = read('apps/cli/src/ops.ts')
     for (const s of ['api', 'worker', 'migrate']) {
       const cmd = services[s].command as string[]
-      expect(cmd.slice(0, 2)).toEqual(['pnpm', 'ops'])
-      expect(ops).toContain(`cmd === '${cmd[2]}'`)
+      expect(cmd.slice(0, -1)).toEqual(s === 'migrate' ? ['pnpm', 'ops'] : ['node', '--import', 'tsx', 'apps/cli/src/ops.ts'])
+      expect(ops).toContain(`cmd === '${cmd.at(-1)}'`)
     }
     expect(JSON.parse(read('package.json')).scripts.ops).toContain('apps/cli/src/ops.ts')
+  })
+
+  it('gives the worker time to finish the job in hand before it is killed', () => {
+    expect(services.worker.stop_grace_period).toBe('5m')
   })
 
   it('has a Caddyfile that sends /v1 to the API port the API listens on', () => {

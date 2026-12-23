@@ -112,6 +112,7 @@ try {
   step('restart the api and worker, then approve')
   compose(['restart', 'api', 'worker'])
   await ready()
+  if (!String(compose(['logs', '--no-color', 'worker'])).includes('worker stopped')) throw new Error('the worker was not stopped cleanly: the stop signal did not reach it')
   if ((await status(runId)) !== 'waiting') throw new Error('the run did not keep waiting over the restart')
   const review = (await api('GET', '/v1/reviews')).find((r) => r.runId === runId)
   if (!review) throw new Error('the review is not listed')

@@ -2,11 +2,12 @@ import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { dirname, join } from 'node:path'
 import { serve } from '@hono/node-server'
-import { allMigrations, createLogger, createPgDatabase, createPgliteDatabase, dumpLogical, maskSecrets, migrate, restoreLogical } from '@ap/adapters'
+import { allMigrations, createLogger, createPgDatabase, createPgliteDatabase, dumpLogical, exitOnCrash, maskSecrets, migrate, restoreLogical } from '@ap/adapters'
 import { AuthError, AccountService } from '@ap/services'
 import { createPlatform, migrateAll, registerDemoSystems, seedOrderIntake, startTimers, type Platform } from '@ap/control-api'
 import { fileURLToPath } from 'node:url'
 import { createHostedApp } from './web.ts'
+import { workerHealth } from './health.ts'
 import type { DatabaseRoot } from '@ap/ports'
 
 /**
@@ -125,21 +126,22 @@ async function main() {
     // schedules, mail polling, alert rules and review notices: here because there is one of this process, and many workers
     const timers = startTimers(p)
     p.log.info('control API listening', { port })
-    shutdown(async () => {
+    const close = async () => {
       server.close()
       await timers.stop()
       await p.close()
-    })
+    }
+    shutdown(close)
+    exitOnCrash(p.log, close)
   } else if (cmd === 'worker') {
     const p = await openPlatform()
     await waitForMigrations(p.root)
     if (process.env.AP_DEMO === '1') await registerDemoSystems(p)
-    let last = Date.now()
+    const state = workerHealth()
     let stopped = false
     const loop = (async () => {
       while (!stopped) {
-        const did = await p.worker.safeTick()
-        last = Date.now()
+        const did = await state.tick(() => p.worker.safeTick())
         if (!did) await new Promise((r) => setTimeout(r, 500))
       }
     })()
@@ -151,16 +153,24 @@ async function main() {
       }
       if (req.url === '/healthz') return send(200, { ok: true })
       if (req.url === '/readyz') {
-        const fresh = Date.now() - last < 60_000
+        const fresh = state.alive()
         const db = await p.root.query('select 1').then(() => true, () => false)
-        return send(fresh && db ? 200 : 503, { ok: fresh && db, database: db ? 'up' : 'down', lastLoopSecondsAgo: Math.round((Date.now() - last) / 1000) })
+        return send(fresh && db ? 200 : 503, { ok: fresh && db, database: db ? 'up' : 'down', lastLoopSecondsAgo: state.secondsSinceLastLoop() })
       }
       send(404, { error: 'not found' })
     }).listen(port, '0.0.0.0')
     p.log.info('worker running', { healthPort: port })
     shutdown(async () => {
+      p.log.info('worker stopping, after the job in hand')
       stopped = true
       await loop
+      health.close()
+      await p.close()
+      p.log.info('worker stopped')
+    })
+    // no waiting for the job in hand: the process is not to be trusted with it any more, and the queue hands it on
+    exitOnCrash(p.log, async () => {
+      stopped = true
       health.close()
       await p.close()
     })

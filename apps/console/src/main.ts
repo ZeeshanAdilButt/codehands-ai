@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { serve } from '@hono/node-server'
-import { startTimers } from '@ap/control-api'
+import { exitOnCrash, startTimers } from '@ap/control-api'
 import { createConsoleApp } from './app.ts'
 import { createConsoleContext, defaultRepoRoot, ensureFirstOwner, FIRST_LOGIN_FILE } from './context.ts'
 import { DatabaseStartError } from './database.ts'
@@ -64,4 +64,8 @@ const stop = async () => {
   process.exit(0)
 }
 process.on('SIGINT', stop)
+exitOnCrash(c.p.log, async () => {
+  console.error('Code Hands AI stopped after an error it could not recover from; the line above says what happened. Start it again: nothing saved is lost.')
+  await c.close()
+})
 process.on('SIGTERM', stop)
