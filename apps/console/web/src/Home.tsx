@@ -1,5 +1,5 @@
 import { useGet, when } from './api'
-import { checklist, homeState, nextStep, type HomeFacts } from './checklist'
+import { checklist, homeState, nextStep, stepNumber, type HomeFacts } from './checklist'
 import type { ProjectsInfo } from './screens/Projects'
 import { Button, Card, Chip, DataTable, EmptyState, Icon, LinkButton, Notice, PageHeader, ProgressBar, Skeleton, SkeletonLines, Stat, type Column, type IconName } from './ui'
 
@@ -75,7 +75,7 @@ export function Home({ projects, owner }: { projects?: ProjectsInfo; owner: bool
       ) : !loaded ? <Skeleton h={96} /> : next ? (
         <div className="hero">
           <div className="col" style={{ gap: 4 }}>
-            <span className="small" style={{ opacity: 0.75 }}>Next step, {doneCount + 1} of {steps.length}</span>
+            <span className="small" style={{ opacity: 0.75 }}>Next step, {stepNumber(steps, next)} of {steps.length}</span>
             <h2>{next.title}</h2>
             <p>{next.why}</p>
           </div>

@@ -46,5 +46,8 @@ export function homeState(l: { ai: Load; interviews: Load; clients: Load; workfl
   return builder.every((x) => x.data) ? 'ready' : 'loading'
 }
 
+/** The number the list shows beside a step. Steps are not always done in order. */
+export const stepNumber = (steps: Step[], step: Step): number => steps.indexOf(step) + 1
+
 /** The first step that is not done, or undefined when everything is. */
 export const nextStep = (steps: Step[]): Step | undefined => steps.find((s) => !s.done)

@@ -3,7 +3,7 @@ import { ApiError, GET, POST, PUT, getTenant, go, useGet, when } from '../api'
 import { readDraft, writeDraft } from '../session-draft'
 import { AskWith } from '../AskWith'
 import { Canvas, type Graph } from '../Canvas'
-import { Button, Card, Chip, confirmDialog, EmptyState, Field, Icon, Input, InlineError, Loading, Notice, PageHeader, ProgressBar, Select, Skeleton, Textarea, Tooltip, toast, usePersisted, type IconName } from '../ui'
+import { Button, Card, Chip, confirmDialog, EmptyState, Field, Icon, Input, LinkButton, InlineError, Loading, Notice, PageHeader, ProgressBar, Select, Skeleton, Textarea, Tooltip, toast, usePersisted, type IconName } from '../ui'
 import { TurnProgress, clock } from '../TurnProgress'
 
 interface Topic { id: string; label: string; required: boolean }
@@ -370,7 +370,7 @@ export function AskInterview({ id }: { id: string }) {
               )}
               <span className="row" style={{ flexWrap: 'nowrap' }}>
                 {genError && <Button size="sm" onClick={generate}>Try again</Button>}
-                <Button variant="primary" icon="file" loading={busy === 'generate'} disabled={!view.can.ok || !!busy} onClick={generate}>{busy === 'generate' ? 'Writing' : iv.generatedAt ? 'Generate again' : 'Generate files'}</Button>
+                <Button variant={check?.ok && !pending?.changes.length ? undefined : 'primary'} icon="file" loading={busy === 'generate'} disabled={!view.can.ok || !!busy} onClick={generate}>{busy === 'generate' ? 'Writing' : iv.generatedAt ? 'Generate again' : 'Generate files'}</Button>
               </span>
             </div>
             {genError && <Notice tone="bad">{genError}</Notice>}
@@ -389,7 +389,7 @@ export function AskInterview({ id }: { id: string }) {
             )}
             {check && (
               check.ok ? (
-                <Notice tone="good">The compiler accepts the workflow.{check.needsCode.length ? ` ${check.needsCode.length} box${check.needsCode.length > 1 ? 'es need' : ' needs'} code: ${check.needsCode.map((n: any) => n.label ?? n.nodeId).join(', ')}.` : ''}</Notice>
+                <Notice tone="good" action={<LinkButton size="sm" variant="primary" href={`#/clients/${iv.client}`} iconRight="arrowRight">{check.needsCode.length ? `Open the client folder and build the box${check.needsCode.length > 1 ? 'es' : ''}` : 'Open the client folder'}</LinkButton>}>The compiler accepts the workflow.{check.needsCode.length ? ` ${check.needsCode.length} box${check.needsCode.length > 1 ? 'es need' : ' needs'} code: ${check.needsCode.map((n: any) => n.label ?? n.nodeId).join(', ')}.` : ''}</Notice>
               ) : (
                 <div className="col">
                   <Notice tone="bad">The compiler found {check.errors.length} problem{check.errors.length > 1 ? 's' : ''}.</Notice>
