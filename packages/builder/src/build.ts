@@ -8,7 +8,7 @@ import type { CatalogEntry } from './catalog.ts'
 import { checkWorkflow, clientSlug, importComponent, readClientIr } from './client.ts'
 import { componentOf, freezeComponents, refreezeCode } from './freeze.ts'
 import { codeRuleBreaks, isCodeFile, notLoadable } from './code-rules.ts'
-import { RECORDED_CASES, caseContext, readRecordedCases, withoutPaths } from './box-cases.ts'
+import { CaseNeeds, RECORDED_CASES, caseContext, readRecordedCases, withoutPaths } from './box-cases.ts'
 import { addExtraCases, type ExtraCases } from './ai-cases.ts'
 import { casesOfText, casesPath, keptCases, textOf, type BoxCase as Case } from './case-file.ts'
 import type { ComponentRegistry, ComponentDef } from '@ap/core'
@@ -249,7 +249,7 @@ function subset(want: unknown, got: unknown): boolean {
 /** A case that threw: "not run" when it needed something a case cannot give back (see caseContext), else a failure. */
 function thrown(name: string, e: unknown): CheckLine {
   const msg = (e as Error).message
-  return /^needs /.test(msg) ? { name, status: 'not run', detail: msg } : { name, status: 'fail', detail: `It threw: ${msg}` }
+  return e instanceof CaseNeeds ? { name, status: 'not run', detail: msg } : { name, status: 'fail', detail: `It threw: ${msg}` }
 }
 
 /**
@@ -296,7 +296,7 @@ async function runCase(def: ComponentDef, c: Case, name: string): Promise<CheckL
     if (c.refused === true) return { name, status: 'fail', detail: `It should have refused this input, but it returned ${JSON.stringify(got)}` }
     return subset(c.expect, got) ? { name, status: 'pass', detail: 'Output matches.' } : { name, status: 'fail', detail: `Expected ${JSON.stringify(c.expect)} but got ${JSON.stringify(got)}` }
   } catch (e) {
-    if (c.refused !== true || /^needs /.test((e as Error).message)) return thrown(name, e)
+    if (c.refused !== true || e instanceof CaseNeeds) return thrown(name, e)
     // a TypeError or the like is the code breaking on the input, not the code turning it down
     const crashed = e instanceof TypeError || e instanceof ReferenceError || e instanceof RangeError
     return crashed ? { name, status: 'fail', detail: `It crashed instead of refusing the input: ${(e as Error).message}` } : { name, status: 'pass', detail: `It refused the input: ${(e as Error).message}` }

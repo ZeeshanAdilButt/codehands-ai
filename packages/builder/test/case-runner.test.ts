@@ -65,6 +65,29 @@ describe('a case for bad input that must be refused', () => {
   })
 })
 
+describe('an error of the box that begins with "needs"', () => {
+  const code = (body: string) => CODE.replace(/  async run[\s\S]*?\n  },\n/, `  async run({ input, ctx }) {\n    ${body}\n  },\n`)
+
+  it('is a failure like any other error, and a refusal when the case wants one', async () => {
+    const lines = await run(
+      'cases:\n  - name: a total\n    input: { lines: [1] }\n    expect: { total: 1 }\n  - name: turned down\n    input: { lines: [] }\n    refused: true\n',
+      code("throw new Error('needs a PO number')"),
+    )
+    expect(lines.map((l) => [l.status, l.detail])).toEqual([
+      ['fail', 'It threw: needs a PO number'],
+      ['pass', 'It refused the input: needs a PO number'],
+    ])
+  })
+
+  it('is still not run when it is the case context that cannot give something', async () => {
+    const cases = 'cases:\n  - name: a total\n    input: { lines: [1] }\n    expect: { total: 1 }\n  - name: turned down\n    input: { lines: [] }\n    refused: true\n'
+    for (const body of ['await ctx.connections.erp.query()', 'await ctx.model.generate({} as any)']) {
+      const lines = await run(cases, code(`${body}\n    return { total: 1 }`))
+      expect(lines.map((l) => l.status)).toEqual(['not run', 'not run'])
+    }
+  })
+})
+
 describe('who wrote a case, and cases that did not run', () => {
   it('marks every case line with who wrote it, so the screen can count them', async () => {
     const lines = await run('cases:\n  - name: mine\n    input: { lines: [1] }\n    expect: { total: 1 }\n  - name: theirs\n    writtenBy: AI\n    kind: edge\n    input: { lines: [] }\n    expect: { total: 0 }\n')
