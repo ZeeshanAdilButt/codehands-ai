@@ -90,6 +90,7 @@ export function createGmailHttp(o: {
         client_id: clientId,
         client_secret: clientSecret,
       }).toString(),
+      signal: AbortSignal.timeout(30_000),
     })
     const body = (await res.json().catch(() => ({}))) as { access_token?: string; expires_in?: number; error?: string }
     if (res.status >= 300 || !body.access_token) {
