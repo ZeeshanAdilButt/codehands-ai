@@ -5,6 +5,7 @@ import { z, ZodError } from 'zod'
 import { PlatformError, type ComponentDef, modelCapabilitySchema, parseWorkflow, parseWorkflowYaml, portsOf } from '@ap/core'
 import { CompileError, analyzeWorkflow, toJson } from '@ap/runtime'
 import { cors } from 'hono/cors'
+import { bodyLimit } from 'hono/body-limit'
 import { AuthError, BUNDLE_LABELS, can } from '@ap/services'
 import { QualityError } from '@ap/quality'
 import { allMigrations } from '@ap/adapters'
@@ -112,6 +113,13 @@ export function createApp(p: Platform, o: AppOptions = {}) {
   // CORS first, so a preflight never reaches the guard
   if (origins.length) app.use('/v1/*', cors({ origin: origins, credentials: true, allowHeaders: ['content-type', 'authorization', 'x-tenant-id', 'x-role', 'x-actor', 'idempotency-key'], allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] }))
 
+  // A body is read into memory, so it has a limit: small where anyone may post, larger behind a sign-in.
+  const limit = (mb: number) => bodyLimit({ maxSize: mb * 1024 * 1024, onError: (c) => c.json({ error: `the request body is larger than ${mb} MB` }, 413) })
+  const anyones = limit(1)
+  const signedIn = limit(25)
+  app.use('/hr/*', anyones)
+  app.use('/hooks/*', anyones)
+
   /** Liveness: the process answers. */
   app.get('/healthz', (c) => c.json({ ok: true }))
   // reviews answered in Slack, email links and WhatsApp (public paths, each checked by its own signature)
@@ -130,6 +138,8 @@ export function createApp(p: Platform, o: AppOptions = {}) {
   })
 
   installAuth(app, p.accounts, { apiKey, trustedOrigins: origins })
+  // after the guard, so an unknown caller is turned away from a protected route without its body being read
+  app.use('/v1/*', (c, next) => (/^\/v1\/(auth|ingress\/slack)\//.test(c.req.path) ? anyones : signedIn)(c, next))
   registerAccountRoutes(app, { accounts: p.accounts, oauth: p.oauth, consoleUrl: p.consoleUrl, setupToken: o.setupToken ?? process.env.AP_SETUP_TOKEN, cookieSecure: o.cookieSecure })
   registerClientRoutes(app, p)
 

@@ -10,7 +10,7 @@ Code Hands AI control API (Hono, JSON over HTTP). Code: `apps/control-api/src/ap
 | Role | Sign in with a session (cookie or `Authorization: Bearer jfs_...`), see "Accounts, workspaces and the client view". A machine using the shared key sends `x-role`: `agency-owner`, `agency-builder`, `client-admin`, `client-staff` (`owner` is accepted as `agency-owner`). **No `x-role` means `client-staff`.** A person's role comes from their seat in the workspace. |
 | Actor | `x-actor` (a name) is written to the audit log and to prompt, memory and label changes. |
 | Key | A machine sends `authorization: Bearer <AP_API_KEY>`. The server only listens on 127.0.0.1 unless `AP_API_KEY` is set. |
-| Errors | `{ "error": "text" }` and, when there are several problems, `"errors": ["..."]`. 400 bad input or a workflow that does not pass its checks, 401 key, 403 role, 404 not found, 409 the state does not allow it (score gate, nothing to roll back, wrong workflow), 500 a bug. |
+| Errors | `{ "error": "text" }` and, when there are several problems, `"errors": ["..."]`. 400 bad input or a workflow that does not pass its checks, 401 key, 403 role, 404 not found, 409 the state does not allow it (score gate, nothing to roll back, wrong workflow), 413 a body over 1 MB (sign-in and Slack routes) or 25 MB (the rest), 500 a bug. |
 | Lists | `?limit=` is 1 to 500 (default 50). Anything that is not a number is a 400. |
 | Live | `GET /v1/runs/:id/stream` is server-sent events; each event has the event type as its name and the event row as data. |
 
