@@ -110,7 +110,7 @@ Who may write: in the tables below `owner` means the agency (`agency-owner`; mos
 | `text` | the text is the same ignoring case and all spaces |
 | `contains` | the output text contains the expected text, ignoring case and with runs of spaces counted as one. An empty expected text only matches an empty one |
 | `unordered` | the list holds the same items in any order; rules on the items still apply |
-| `judge` | with `judgeId`: the text is exactly the same, or the workflow's judge passes the replay. The judge reads the whole output of its box, so the field must be under `nodes.<box>.` and not inside a list. A judge that fails to answer does not pass the field. Each such field whose text differs costs a model call |
+| `judge` | with `judgeId`: the text is exactly the same, or the workflow's judge passes the replay. The judge reads the input and the whole output of its box (it does not see the expected text), so the field must be under `nodes.<box>.` and not inside a list. A judge that fails to answer does not pass the field. Each such field whose text differs costs a model call |
 
 A rule whose type does not fit the expected value (a tolerance on a text) is compared exactly. When there are rules, each result also has `reasons`, one sentence per missed field. Prompt proposals score with the same rules. A new version of a judge's prompt does not remove earlier results; score again to apply it.
 

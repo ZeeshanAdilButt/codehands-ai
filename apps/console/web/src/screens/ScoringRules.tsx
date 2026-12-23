@@ -99,7 +99,7 @@ export function ScoringRules({ workflow, cases, rules, onSaved, onClose }: { wor
                 </Field>
               )}
               {r.type === 'judge' && (
-                <Field label="Judge" help="Asked only when the text differs. It reads the whole output of its box. Each question is a model call, which the cost estimate does not include.">
+                <Field label="Judge" help="Asked only when the text differs. It reads the input and the whole output of its box, not the expected text. Each question is a model call, which the cost estimate does not include.">
                   <Select value={r.judgeId} onChange={(e) => set(r.id, { judgeId: e.target.value })}>
                     <option value="" disabled>Choose a judge</option>
                     {choices.map((j) => <option key={j.id} value={j.id}>{j.name}</option>)}

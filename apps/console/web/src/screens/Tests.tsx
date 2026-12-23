@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { DEL, POST, download, useGet } from '../api'
 import { DataTable, PageHead, Spinner, toast, type Column } from '../ui'
-import { Async, Code, Confirm, EmptyState, ErrorState, Meter, ScrollTable, Section, Skeleton, StatusPill, Tag, ago, exact, plural, short, usd, useAct, useQuery } from '../operate-ui'
+import { Async, Code, Confirm, EmptyState, ErrorState, Meter, ScrollTable, Section, Skeleton, StatusPill, Tag, ago, exact, flatten, plural, short, usd, useAct, useQuery } from '../operate-ui'
 import { ScoringRules, type Rule } from './ScoringRules'
 import { CaseForm, ImportCases, type Case } from './TestCaseDialogs'
 
@@ -126,7 +126,7 @@ export function Tests() {
           <Section flush id="cases" title={`Test cases (${mx.data.cases.length})`} hint={viewBundle ? <>Results on deployment <span className="op-mono">{short(viewBundle.id)}</span>{viewBundle.labels.length ? ` (${viewBundle.labels.join(', ')})` : ''}. Pick another row above to see its results.</> : undefined}
             actions={<>
               <button className="sm pri" onClick={() => setAdding(true)}>Add a case</button>
-              <button className="sm" disabled={!rules.data} onClick={() => setScoring(true)}>Scoring rules{rules.data?.rules.length ? ` (${rules.data.rules.length})` : ''}</button>
+              <button className="sm" disabled={!rules.data || rules.loading || !!rules.error} onClick={() => setScoring(true)}>Scoring rules{rules.data?.rules.length ? ` (${rules.data.rules.length})` : ''}</button>
               <button className="sm" onClick={() => setImporting(true)}>Import</button>
               <button className="sm" disabled={!mx.data.cases.length || !!busy} onClick={() => save('csv')}>Export CSV</button>
               <button className="sm" disabled={!mx.data.cases.length || !!busy} onClick={() => save('json')}>Export JSON</button>
@@ -191,6 +191,7 @@ export function Tests() {
         <Confirm title={`Score ${short(running.id)} on ${plural(mx.data?.cases.length ?? 0, 'case')}?`} confirm="Run now" busy={busy === running.id} onConfirm={run} onCancel={() => setRunning(undefined)}>
           <p>Every test case is replayed on this deployment. Outside systems answer from the recorded run, so nothing is written anywhere. A model that is not a stand-in is called for real.</p>
           {unrecorded > 0 && <p>{plural(unrecorded, 'case')} {unrecorded === 1 ? 'has' : 'have'} no recording, so every model box there calls its model. A case that needs any other outside answer, or a person, does not pass.</p>}
+          {rules.data?.rules.some((r) => r.type === 'judge') && <p>A judge rule can add model calls, which this estimate does not include.</p>}
           <p className="small muted">{estimate ? `Estimated cost: ${estimate}.` : 'Working out the cost.'} The pass rate and score are saved on the deployment.</p>
         </Confirm>
       )}
@@ -226,7 +227,8 @@ function WhyFailed({ c, r, rules }: { c: Case; r: Result; rules: Rule[] }) {
     // in a list taken in any order there is no "item at the same place", so the whole list is what the replay gave
     const list = /^(.*)\[\d+\]$/.exec(m)?.[1]
     const anyOrder = list !== undefined && rules.some((x) => x.type === 'unordered' && x.path === list.replace(/\[\d+\]/g, '[*]'))
-    return { path: m, expected: valueAt(c.expected, m), got: valueAt(out.data?.run.output, anyOrder ? list! : m), why: r.reasons?.[m] ?? 'Not exactly the same' }
+    const read = (v: unknown, path: string) => valueAt(v, path) ?? flatten(v)[path] // a key may itself hold a dot, as a file name does
+    return { path: m, expected: read(c.expected, m), got: read(out.data?.run.output, anyOrder ? list! : m), why: r.reasons?.[m] ?? 'Not exactly the same' }
   })
   return (
     <div className="col" role="region" aria-label={`Why ${c.name} failed`}>
