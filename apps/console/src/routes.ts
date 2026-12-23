@@ -9,7 +9,7 @@ import { parse as parseYaml } from 'yaml'
 import { insideRoot, type ProviderId } from '@ap/ai-providers'
 import {
   EditError, editWorkflowYaml, canGenerate, checkClient, checkWorkflow, clientSlug, generateFolder, rebuildCheck, writeRebuildRecord, diffSpecs, frozenWrites, frozenDrift, markStale, readFrozen, lockedBoxes, setLock, planWrite, emptySpec, ProcessSpecSchema, irToGraph, listClientFiles, loadClientComponents, newInterview, readClientIr, specToIr,
-  takeTurn, writeClientFiles, addRecordedCase, readRecordedCases, runComponentCases, type RecordedCall, specFromBlueprint, refOf, TOPICS, readBlueprintSamples, blueprintSampleFiles, readCases, sampleCases, hasUsableCases, upsertCaseYaml, type InterviewState, type OwnerInput,
+  takeTurn, writeClientFiles, addRecordedCase, readRecordedCases, runComponentCases, type RecordedCall, specFromBlueprint, refOf, TOPICS, readBlueprintSamples, blueprintSampleFiles, readCases, sampleCases, hasUsableCases, upsertCaseYaml, type InterviewState, type OwnerInput, MAX_REPAIRS,
 } from '@ap/builder'
 import { describeOutcome } from './outcome.ts'
 import { repeatScore } from './repeat.ts'
@@ -426,9 +426,10 @@ export function builderRoutes(c: ConsoleContext) {
   api.post('/clients/:name/builds', async (ctx) => {
     const name = ctx.req.param('name')
     needClient(name)
-    const b = await body(ctx, z.object({ provider: Provider, boxes: z.union([z.literal('all'), z.array(z.string()).min(1)]).default('all') }))
+    // repairs: how many more times the provider may try when checks fail; the build manager has the default
+    const b = await body(ctx, z.object({ provider: Provider, boxes: z.union([z.literal('all'), z.array(z.string()).min(1)]).default('all'), repairs: z.number().int().min(0).max(MAX_REPAIRS).optional() }))
     try {
-      const rec = scope().builds.start(name, b.boxes, c.providers.get(b.provider))
+      const rec = scope().builds.start(name, b.boxes, c.providers.get(b.provider), { repairs: b.repairs })
       c.providers.remember(b.provider)
       return ctx.json(rec, 202)
     } catch (e) {
@@ -441,8 +442,10 @@ export function builderRoutes(c: ConsoleContext) {
     return ctx.json(r)
   })
   api.post('/builds/:id/accept', async (ctx) => {
+    // the reason is needed only when a check failed; the build manager decides that
+    const b = await body(ctx, z.object({ reason: z.string().max(2000).optional() }))
     try {
-      const r = scope().builds.accept(ctx.req.param('id'))
+      const r = scope().builds.accept(ctx.req.param('id'), { reason: b.reason, by: ctx.get('actor') })
       const loaded = await loadClientComponents(cdir(), c.p.registry, r.client)
       return ctx.json({ build: r, loaded, check: checkClient(cdir(), r.client, c.p.registry) })
     } catch (e) {

@@ -13,10 +13,15 @@ export async function buildFromChat(provider: AiProvider, req: BuildRequest): Pr
   try {
     parsed = parseFileEdits(r.text)
   } catch (e) {
-    throw new ProviderError(provider.id, `The model's answer could not be used: ${(e as Error).message}`)
+    throw new ProviderError(provider.id, `The model's answer could not be used: ${(e as Error).message}`, r.usage)
   }
-  const written = applyFileEdits(req.cwd, parsed.files)
-  return { text: parsed.notes || r.text, provider: provider.id, ms: r.ms, written }
+  let written
+  try {
+    written = applyFileEdits(req.cwd, parsed.files)
+  } catch (e) {
+    throw new ProviderError(provider.id, (e as Error).message, r.usage)
+  }
+  return { text: parsed.notes || r.text, provider: provider.id, ms: r.ms, written, ...(r.usage ? { usage: r.usage } : {}) }
 }
 
 export interface FileEdit {

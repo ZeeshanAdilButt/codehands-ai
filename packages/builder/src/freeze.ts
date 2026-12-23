@@ -31,7 +31,8 @@ export interface FrozenRecord {
   stale: Record<string, { since: string }>
 }
 
-const sha = (s: string) => createHash('sha256').update(s.replace(/\r\n/g, '\n')).digest('hex')
+/** sha256 of a file's text, with CRLF read as LF. */
+export const sha = (s: string) => createHash('sha256').update(s.replace(/\r\n/g, '\n')).digest('hex')
 const empty = (): FrozenRecord => ({ version: 1, components: {}, stale: {} })
 const partPath = (use: string, part: string) => `components/${use}/${part}`
 const hasCode = (dir: string, use: string) => existsSync(join(dir, 'components', ...use.split('/'), 'component.ts'))

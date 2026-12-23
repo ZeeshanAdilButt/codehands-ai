@@ -5,6 +5,7 @@ import { COMPONENT_TS, SCRIPT_REPLIES } from '../packages/builder/test/fixture.t
  * Writes the scripted model replies for a walk-through of the console. Nothing here calls a model.
  *
  *   tsx tools/make-walkthrough-script.ts out.json            three interview turns for the order intake example, then one build
+ *                                                           (each build is preceded by the extra test cases, the `cases` reply)
  *   tsx tools/make-walkthrough-script.ts out.json support    one interview turn that starts from the support blueprint and adds a
  *                                                           box the library does not have, then the build that writes that box
  */
@@ -51,9 +52,23 @@ export default defineComponent({
 })
 `
   const build = { files: [{ path: 'components/code/summarise/component.ts', content: component }], notes: 'Wrote the summary component.' }
-  writeFileSync(out, JSON.stringify([turn, build], null, 2))
+  const cases = {
+    cases: [
+      { name: 'a billing ticket', kind: 'normal', input: { subject: 'Charged twice', category: 'billing' }, expect: { line: 'billing: Charged twice' } },
+      { name: 'an empty subject', kind: 'edge', input: { subject: '', category: 'other' }, expect: { line: 'other: ' } },
+      { name: 'no subject at all', kind: 'bad input', input: { category: 'billing' }, refused: true },
+    ],
+  }
+  writeFileSync(out, JSON.stringify([turn, cases, build], null, 2))
 } else {
   const build = { files: [{ path: 'components/code/summarise-order/component.ts', content: COMPONENT_TS }], notes: 'Wrote the summary component.' }
-  writeFileSync(out, JSON.stringify([...SCRIPT_REPLIES, build], null, 2))
+  const cases = {
+    cases: [
+      { name: 'one line with a PO number', kind: 'normal', input: { order: { poNumber: 'PO-1', total: 5, lines: [{}] } }, expect: { summary: 'PO-1: 1 line(s), total 5' } },
+      { name: 'no lines and no PO number', kind: 'edge', input: { order: { total: 0, lines: [] } }, expect: { summary: 'no PO: 0 line(s), total 0' } },
+      { name: 'total is a word', kind: 'bad input', input: { order: { total: 'ten', lines: [] } }, refused: true },
+    ],
+  }
+  writeFileSync(out, JSON.stringify([...SCRIPT_REPLIES, cases, build], null, 2))
 }
 console.log(`wrote ${out}`)

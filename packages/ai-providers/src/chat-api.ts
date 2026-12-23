@@ -1,4 +1,5 @@
 import { buildFromChat } from './files.ts'
+import { usageOf } from './usage.ts'
 import { ProviderError, type AiProvider, type BuildRequest, type ChatApiId, type ChatRequest, type ChatResult, type Readiness } from './types.ts'
 
 interface ChatApi {
@@ -7,8 +8,11 @@ interface ChatApi {
   keyName: string
   defaultModel: string
   configuration(): Promise<{ apiKey?: string; baseUrl?: string; source?: string }>
-  generate(req: { model: string; system: string; prompt: string }, signal?: AbortSignal): Promise<{ text: string }>
+  generate(req: { model: string; system: string; prompt: string }, signal?: AbortSignal): Promise<{ text: string; tokensIn?: number; tokensOut?: number }>
 }
+
+/** The request code puts 0 where the API gave no count, and a real call never uses 0 tokens. It gives no cost. */
+const counted = (n: number | undefined) => n || undefined
 
 export class ChatApiProvider implements AiProvider {
   constructor(private api: ChatApi, private model: () => string | undefined) {}
@@ -38,8 +42,9 @@ export class ChatApiProvider implements AiProvider {
     const signal = req.signal ? AbortSignal.any([timeout, req.signal]) : timeout
     try {
       signal.throwIfAborted()
-      const { text } = await this.api.generate({ model: status.api!.model, system: req.system, prompt: req.prompt }, signal)
-      return { text, ms: Date.now() - started, provider: this.id }
+      const r = await this.api.generate({ model: status.api!.model, system: req.system, prompt: req.prompt }, signal)
+      const usage = usageOf({ tokensIn: counted(r.tokensIn), tokensOut: counted(r.tokensOut) })
+      return { text: r.text, ms: Date.now() - started, provider: this.id, ...(usage ? { usage } : {}) }
     } catch (e) {
       throw new ProviderError(this.id, timeout.aborted ? `${this.api.label} timed out.` : signal.aborted ? 'Request cancelled.' : (e as Error).message)
     }
