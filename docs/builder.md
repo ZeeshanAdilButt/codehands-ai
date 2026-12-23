@@ -131,6 +131,38 @@ Tokens and cost are stored as the provider reports them, per attempt (`attempts[
 
 The CLI formats were not checked against a real run; the tests use stand-in programs.
 
+## Measuring Build it
+
+`pnpm build:eval` (`tools/build-eval.ts`) runs Build it on three invented processes (`tools/build-eval-specs.ts`: a library late fee, a meeting room request, an expense claim), 6 boxes that all need code. It writes `report.md` and `report.json` to `.data/build-eval/TIME/`, which git ignores: boxes built, fixed test cases passed, checks passed, failed and not run, attempts, time, and tokens and cost when the provider reports them. The working copies stay next to the report, so the code can be read. Nothing is accepted or written to `clients/`.
+
+On its own it uses prepared answers and calls no AI, which only shows that the harness works (one answer is wrong on purpose, so a repair shows):
+
+```powershell
+pnpm build:eval
+```
+
+A real provider needs its name and `--yes`. Without `--yes` it prints what the run may spend and calls nothing:
+
+```powershell
+pnpm build:eval --provider claude-cli
+```
+
+Then try one spec (at most 5 calls):
+
+```powershell
+pnpm build:eval --provider claude-cli --yes --only library-late-fee
+```
+
+And all three (at most 15 calls):
+
+```powershell
+pnpm build:eval --provider claude-cli --yes
+```
+
+The names are `anthropic`, `claude-cli`, `codex-cli`, `deepseek`, `openai` and `compatible`. Keys come from the environment or the console's AI settings (`.data/console`), and so does the model. Claude Code uses your subscription unless AI settings let it use `ANTHROPIC_API_KEY`; its own settings can still hold a key, so check which account AI settings shows before the first run. `--repairs 0` to `3` sets the extra attempts (2 unless changed).
+
+To read the numbers: the AI is shown the fixed test cases, so passing them does not prove the code is right for other input. A provider that returns files (the API ones) is not shown `contract.ts` or `README.md` on the first attempt, only the task with each box's purpose and the test cases.
+
 ## Deploy and run
 
 Deploy as draft adds the prompt seeds as new prompt versions, creates a bundle and points the `draft` label at it. Run a test (on the workflow page, the client folder page and Deployments) deploys the draft first when there is none and says so, then runs a sample with a result in plain words: finished, waiting for a person (with a link to the Review queue), failed (the box and the cause) or refused (budget, input that does not fit, a rule, a missing connection). A folder from a blueprint that has no usable case offers "Add the blueprint's sample cases" (`POST /api/clients/:name/add-samples`, which never overwrites a case the owner wrote and does nothing the second time). A test never calls a real system. The run runs the draft in the demo workspace: the model and the ERP are the stand-ins that ship with the backend, so nothing outside the machine is called.
@@ -143,6 +175,7 @@ Deploy as draft adds the prompt seeds as new prompt versions, creates a bundle a
 - `packages/builder/test/ai-cases.test.ts`: the extra test cases with a scripted provider (asked before the code, added without changing the owner's cases, must pass, cannot be weakened, frozen with accepted code).
 - `packages/builder/test/case-runner.test.ts`: bad input cases, who wrote a case, and cases that did not run.
 - `packages/builder/test/code-rules.test.ts`: the code rules, the library and blueprint components against them, and what a build records as used.
+- `tests/build-eval.test.ts`: `pnpm build:eval` with prepared answers, and that nothing real is called without `--yes`.
 - `packages/ai-providers/test/providers.test.ts`: all three providers with a fake executable and a fake HTTP server.
 - `packages/ai-providers/test/usage.test.ts`: the tokens and cost each provider passes on.
 - `apps/console/test/console.test.ts`: the routes, ending with a scripted interview that generates the folder, builds the missing box, deploys it and runs it in the engine.
