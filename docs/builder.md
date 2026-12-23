@@ -28,7 +28,7 @@ Every place that asks an AI shows an **Ask with** choice and remembers the last 
 | Anthropic API key | Messages API with `ANTHROPIC_API_KEY`, or a key saved in AI settings | Returns files as JSON for builds; Code Hands AI writes them inside the working copy only |
 | DeepSeek, OpenAI, OpenAI-compatible | Chat Completions with a key from the environment or the local AI vault | [Setup and workflow routing](../README.md#choose-a-provider-for-ask-ai). Builds use the same JSON file checks as Anthropic. |
 | Claude Code CLI | `claude -p --output-format json --no-session-persistence`, prompt on stdin | Chat: `--tools ""`. Build: `--tools Read,Write,Edit,Glob,Grep --permission-mode acceptEdits` in the working copy. Runs without `ANTHROPIC_API_KEY` so it uses the Claude subscription sign-in, unless you tick the box in AI settings |
-| Codex CLI | `codex exec --skip-git-repo-check --ephemeral -s read-only` (chat) or `-s workspace-write` (build), `-C DIR`, `-o FILE`, prompt on stdin | |
+| Codex CLI | `codex exec --skip-git-repo-check --ephemeral --json -s read-only` (chat) or `-s workspace-write` (build), `-C DIR`, `-o FILE`, prompt on stdin | |
 
 To use Ask AI with a ChatGPT login, select **Codex CLI** under **Ask with**. You can leave the Anthropic key and Codex model fields empty. On Windows, Code Hands AI checks `PATH` first, then looks for the Codex executable bundled with the registered OpenAI extension in `%USERPROFILE%\.vscode\extensions`. A blank model or `default` lets Codex choose its own model. Check **AI settings** to see which login is active. Individual workflow steps use their own model settings.
 
@@ -104,7 +104,7 @@ Every build has a check line **Code rules** (`packages/builder/src/code-rules.ts
 - does not `import()` a name worked out while running;
 - is a component the platform can load: it default-exports `defineComponent({...})` with config, input, output and run, its name matches its folder, and its kind is a known one.
 
-Code that breaks a rule is not loaded or run, and its test cases show as not tested. The components in the library and in the blueprints are tested against the same rules. The rules catch mistakes and shortcuts. **They are not a security boundary**: code written to hide what it does can pass, so read the diff before you accept.
+The checks do not load or run code that breaks a rule, and its test cases show as not tested. Save on the Code tab is different after the checks: the file stays in the folder and the platform loads it at once, also when a check failed. The components in the library and in the blueprints are tested against the same rules. The rules catch mistakes and shortcuts. **They are not a security boundary**: code written to hide what it does can pass, so read the diff before you accept.
 
 ### What a build used
 

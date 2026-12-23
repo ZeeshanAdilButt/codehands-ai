@@ -16,6 +16,8 @@ export interface RuleBreak {
   /** Relative to `base`, with forward slashes. */
   file: string
   text: string
+  /** The file is not valid code, so nothing in it could be checked. It cannot run either. */
+  unreadable?: boolean
 }
 
 const NETWORK = 'does its own network access. Use a named connection (ctx.connections) or a tool (ctx.tools)'
@@ -64,7 +66,7 @@ function target(base: string): string | undefined {
 }
 
 /** What one file imports and which of the forbidden names it uses. esbuild reads it, so comments and strings do not count. */
-async function read(file: string): Promise<{ imports: string[]; breaks: string[] }> {
+async function read(file: string): Promise<{ imports: string[]; breaks: string[]; unreadable?: boolean }> {
   const esbuild = await import('esbuild')
   const ext = extname(file).replace(/^\.[cm]/, '.').slice(1)
   let built
@@ -82,7 +84,7 @@ async function read(file: string): Promise<{ imports: string[]; breaks: string[]
     })
   } catch (e) {
     const first = (e as { errors?: { text: string }[] }).errors?.[0]?.text
-    return { imports: [], breaks: [`cannot be read: ${first ?? (e as Error).message}`] }
+    return { imports: [], breaks: [`cannot be read: ${first ?? (e as Error).message}`], unreadable: true }
   }
   const text = built.outputFiles[0].text
   const breaks = Object.keys(GLOBALS).filter((n) => used(n).test(text)).map((n) => GLOBALS[n])
@@ -116,7 +118,7 @@ export async function codeRuleBreaks(o: { files: string[]; roots: string[]; base
       }
     }
     const name = relative(o.base, file).split(sep).join('/')
-    out.push(...[...new Set(found.breaks)].map((text) => ({ file: name, text })))
+    out.push(...[...new Set(found.breaks)].map((text) => ({ file: name, text, ...(found.unreadable ? { unreadable: true } : {}) })))
   }
   return out
 }

@@ -317,6 +317,7 @@ async function runRecordedCases(def: ComponentDef, componentDir: string, label: 
 /**
  * The "Code rules" line for the boxes that have code, checked on the working copy at `dir`. `broken` names the boxes
  * whose code breaks a rule: it must not be loaded or run. Only code that passes is loaded, to see that it can be.
+ * A file that is not valid code cannot run, so it is left to the test cases to say that it does not load.
  */
 async function codeRules(dir: string, boxes: { use: string }[]): Promise<{ line: CheckLine; broken: Set<string> }> {
   const found: string[] = []
@@ -329,7 +330,7 @@ async function codeRules(dir: string, boxes: { use: string }[]): Promise<{ line:
     checked++
     const breaks = await codeRuleBreaks({ base: dir, roots: [folder, join(dir, 'schemas')], files: walk(folder).filter(isCodeFile).map((p) => join(folder, p)) })
     if (breaks.length) {
-      broken.add(use)
+      if (breaks.some((b) => !b.unreadable)) broken.add(use)
       found.push(...breaks.map((b) => `${b.file}: ${b.text}`))
       continue
     }
