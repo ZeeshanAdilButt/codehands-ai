@@ -143,7 +143,7 @@ export class RunsService {
     const db = this.root.forTenant(tenantId)
     const run = (await db.query('select * from runs where id = $1', [runId]))[0]
     if (!run) return undefined
-    const nodes = await db.query('select node_id, visit, attempt, status, input, output, error, port, started_at, finished_at, ms, model, prompt_versions, tokens_in, tokens_out, cost_usd from node_runs where run_id = $1 order by started_at, visit', [runId])
+    const nodes = await db.query('select node_id, visit, attempt, status, input, output, error, port, started_at, finished_at, ms, model, prompt_versions, tokens_in, tokens_out, tokens_cached, tokens_cache_write, cost_usd from node_runs where run_id = $1 order by started_at, visit', [runId])
     const reviews = await db.query('select id, node_id, status, question, data, answer, answered_by, asked_at, answered_at from reviews where run_id = $1 order by asked_at', [runId])
     const events = await db.query('select seq, type, node_id, ts, data from events where run_id = $1 order by seq', [runId])
     const versionIds = [...new Set(nodes.flatMap((n) => (Array.isArray(n.prompt_versions) ? (n.prompt_versions as string[]) : [])))]
@@ -151,7 +151,7 @@ export class RunsService {
     const replays = await db.query('select id, status, mode, cost_usd, created_at from runs where parent_run_id = $1 order by created_at desc limit 20', [runId])
     return {
       run: { startedAt: iso(run.started_at), id: run.id, workflow: run.workflow, bundleId: run.bundle_id, status: run.status, mode: run.mode, parentRunId: run.parent_run_id, trigger: run.trigger_kind, customer: run.customer, input: run.input, output: run.output, error: run.error, costUsd: run.cost_usd, tokens: run.tokens, steps: run.steps, createdAt: iso(run.created_at), finishedAt: iso(run.finished_at) },
-      nodes: nodes.map((n) => ({ nodeId: n.node_id, visit: n.visit, attempt: n.attempt, status: n.status, input: n.input, output: n.output, error: n.error, port: n.port, startedAt: iso(n.started_at), finishedAt: iso(n.finished_at), ms: n.ms, model: n.model, promptVersions: n.prompt_versions, tokensIn: n.tokens_in, tokensOut: n.tokens_out, costUsd: n.cost_usd })),
+      nodes: nodes.map((n) => ({ nodeId: n.node_id, visit: n.visit, attempt: n.attempt, status: n.status, input: n.input, output: n.output, error: n.error, port: n.port, startedAt: iso(n.started_at), finishedAt: iso(n.finished_at), ms: n.ms, model: n.model, promptVersions: n.prompt_versions, tokensIn: n.tokens_in, tokensOut: n.tokens_out, cachedTokens: n.tokens_cached, cacheWriteTokens: n.tokens_cache_write, costUsd: n.cost_usd })),
       reviews: reviews.map((r) => ({ id: r.id, nodeId: r.node_id, status: r.status, question: r.question, data: r.data, answer: r.answer, answeredBy: r.answered_by, askedAt: iso(r.asked_at), answeredAt: iso(r.answered_at) })),
       events: events.map((e) => ({ seq: e.seq, type: e.type, nodeId: e.node_id, ts: iso(e.ts), data: e.data })),
       /** The prompt texts the boxes ran with, by version id (a box's promptVersions lists the ids). */

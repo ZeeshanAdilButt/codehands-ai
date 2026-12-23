@@ -266,6 +266,12 @@ create policy tenant_isolation on retention_settings using (tenant_id = current_
 grant select, insert, update, delete on retention_settings to ap_app;
 `
 
+/** The part of a box's input tokens the provider read from, and wrote to, its prompt cache. Both are in tokens_in. */
+const m17 = `
+alter table node_runs add column if not exists tokens_cached int not null default 0;
+alter table node_runs add column if not exists tokens_cache_write int not null default 0;
+`
+
 export const MIGRATIONS: { id: number; name: string; sql: () => string }[] = [
   { id: 1, name: 'core tables', sql: () => m1 },
   { id: 2, name: 'row level security', sql: rlsSql },
@@ -277,6 +283,7 @@ export const MIGRATIONS: { id: number; name: string; sql: () => string }[] = [
   { id: 9, name: 'what a memory was learned from', sql: () => m9 },
   { id: 15, name: 'telling reviewers that a run waits', sql: () => m15 },
   { id: 16, name: 'how long run data is kept', sql: () => m16 },
+  { id: 17, name: 'cached input tokens of a box', sql: () => m17 },
 ]
 
 /** Core migrations and account migrations, in id order. */
