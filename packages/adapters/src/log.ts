@@ -2,6 +2,9 @@ import type { LogFields, Logger } from '@ap/ports'
 
 const LIMIT = 500
 
+/** A name that is followed by a secret: token=..., "password": "...", client_secret: ... */
+const NAMED = String.raw`(?:password|passwd|secret|token|api[_-]?key|authorization|cookie|[?&]code)`
+
 /** Shapes that are a secret wherever they turn up in a message. The order matters: the wider ones come first. */
 const MASKS: [RegExp, string][] = [
   // a JSON parse error quotes the text it was given, which can be a request body
@@ -9,16 +12,21 @@ const MASKS: [RegExp, string][] = [
   [/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/gi, '$1 ***'],
   // what another system answered, or a model said, can repeat what was sent to it: the run record keeps it, the log does not
   [/\b((?:failed with|answered|anthropic) \d{3}\b[^:]*:|send failed: \d{3}|mcp tool \S+ failed:|label must be one of [^"]*, got) .*/gi, '$1 [answer not logged]'],
+  // a quoted value goes as a whole, spaces and all, up to its closing quote or the end of a cut-off message. First in JSON
+  // that sits inside a string (\"password\":\"...\"), then as written. Before the rules below, which stop at a space.
+  [new RegExp(String.raw`(${NAMED}(?:\\["'])?\s*[=:]\s*)(\\["'])[\s\S]*?(\2|$)`, 'gi'), '$1$2***$3'],
+  [new RegExp(String.raw`(${NAMED}["']?\s*[=:]\s*)(["'])(?:\\.|(?!\2)[^\\])*(\2|\\?$)`, 'gi'), '$1$2***$3'],
   // the platform's own session, invitation and reset tokens
   [/\bjf[sir]_[A-Za-z0-9_-]+/g, '***'],
-  // provider keys and tokens: OpenAI and Anthropic, Slack, GitHub, Google, and signed JSON tokens
-  [/\b(sk-|xox[abeoprs]-|gh[opsur]_|github_pat_|AIza|ya29\.)[A-Za-z0-9._-]{8,}/g, '***'],
+  // provider keys and tokens: OpenAI and Anthropic, Stripe, Slack, GitHub, Google, and signed JSON tokens
+  [/\b(sk-|[sr]k_(?:live|test)_|xox[abeoprs]-|gh[opsur]_|github_pat_|AIza|ya29\.)[A-Za-z0-9._-]{8,}/g, '***'],
   [/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g, '***'],
-  [/(hooks\.slack\.com\/services\/)\S+/g, '$1***'],
-  // a password inside an address: postgres://user:password@host
-  [/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@]*:[^\s/@]*@/gi, '$1***@'],
-  // token=..., "password": "...", client_secret: ...
-  [/((?:password|passwd|secret|token|api[_-]?key|authorization|cookie|[?&]code)["']?\s*[=:]\s*["']?)(?!\*\*\*|Bearer |Basic )[^\s"'&,;}]+/gi, '$1***'],
+  // any path on a Slack webhook host is the secret, the government one included
+  [/(hooks\.slack(?:-gov)?\.com\/)[^\s"'\\]+/g, '$1***'],
+  // a password inside an address, up to the last @ before the path: postgres://user:pa@ss@host
+  [/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/:"']*:[^\s/]*@/gi, '$1***@'],
+  // the same names with a value that is not quoted
+  [new RegExp(String.raw`(${NAMED}["']?\s*[=:]\s*["']?)(?!\*\*\*|\\["']|Bearer |Basic )[^\s"'&,;}]+`, 'gi'), '$1***'],
 ]
 
 /** One line, no secrets, not too long. For messages that go into a log. */

@@ -71,6 +71,30 @@ describe('log lines', () => {
     expect(maskSecrets('the ERP said no: customer 4711 is blocked')).toBe('the ERP said no: customer 4711 is blocked')
   })
 
+  it('masks a quoted value to its closing quote, an address password to its last @, and Slack and Stripe secrets', () => {
+    // put together here, so that no scanner takes these for real keys
+    const stripe = ['sk_' + 'live_51Habcdefghijklmnop', 'rk_' + 'live_51Hqrstuvwxyzabcdef', 'sk_' + 'test_51Hzyxwvutsrqponm']
+    const secrets = [
+      'could not connect {"password":"correct horse battery staple"}',
+      `bad login password='open sesame please' for the desk`,
+      'body {"client_secret": "first \\"middle\\" final words", "n": 1}',
+      'cut off {"token":"alpha bravo charlie',
+      'nested {\\"password\\":\\"delta echo foxtrot\\"}',
+      'post https://hooks.slack-gov.com/services/T000/B000/golfhotelindia failed',
+      'post https://hooks.slack.com/triggers/T000/julietkilolima failed, then {"url":"https://hooks.slack.com/x","password":"mike november"}',
+      'connect postgres://u:pa@ss@db.test:5432/x failed',
+      'send smtps://ann@x.test:oscarpapa@mail.test:465 failed',
+      `no such key ${stripe.join(' or ')}`,
+    ]
+    const out = secrets.map(maskSecrets)
+    for (const s of ['horse', 'staple', 'sesame', 'please', 'middle', 'final', 'bravo', 'charlie', 'echo', 'foxtrot', 'golfhotel', 'julietkilo', 'november', 'pa@', 'ss@', 'oscarpapa', 'abcdefghij', 'qrstuvwx', 'zyxwvuts']) expect(out.join(' | ')).not.toContain(s)
+    expect(out[0]).toBe('could not connect {"password":"***"}')
+    expect(out[2]).toBe('body {"client_secret": "***", "n": 1}')
+    expect(out[7]).toBe('connect postgres://***@db.test:5432/x failed')
+    // nothing to hide: an @ after the path is not a password, and a quoted word with no key before it stays
+    for (const plain of ['GET https://x.test/p?email=a@b.test failed', 'GET http://db.test:5432/users/a@b.test failed', `Unknown option 'password' in "the settings"`]) expect(maskSecrets(plain)).toBe(plain)
+  })
+
   it('does not repeat what another system answered or a model said, which can quote what was sent', () => {
     const messages = [
       'erp create failed with 422: {"customer":"Ann Lee","total":4000}',
