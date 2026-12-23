@@ -6,7 +6,7 @@ import { UndoStack } from '../history'
 import { Button, Card, Chip, Dialog, Diff, EmptyState, ErrorBox, IconButton, Input, LinkButton, Loading, Notice, PageHeader, Select, Skeleton, Spinner, Field, Textarea, confirmDialog, toast, useDialog } from '../ui'
 import { BoxDrawer } from './Workflows'
 import { RunTest } from '../RunTest'
-import { CommitDialog, type ProjectsInfo } from './Projects'
+import { CommitDialog, WorkflowFilesButton, type ProjectsInfo } from './Projects'
 import { AddBoxDialog, CanvasEditor, useEditor } from './CanvasEditor'
 
 const tenantOf = () => getTenant()
@@ -103,6 +103,7 @@ export function Client({ name }: { name: string }) {
     <>
       <PageHeader title={d.name} breadcrumbs={[{ label: 'Workflows', href: '#/workflows' }, { label: d.name }]} description={d.description || 'A client folder written by Ask AI.'}
         actions={<>
+          {proj.data?.enabled && proj.data.current && <WorkflowFilesButton key={`${proj.data.current.key}/${tenantOf()}/${d.name}`} projectKey={proj.data.current.key} tenant={tenantOf()} name={d.name} disabled={!!busy || rec?.status === 'running'} />}
           {d.workflow && <LinkButton href={`#/workflow/${d.workflow}`} icon="workflow">Open workflow</LinkButton>}
           <Button variant="primary" icon="rocket" loading={busy === 'deploy'} disabled={!!busy || !check.ok || check.needsCode.length > 0} onClick={deploy} title={check.needsCode.length ? 'Build the boxes that need code first' : !check.ok ? 'Fix the compiler problems first' : undefined}>{busy === 'deploy' ? 'Deploying' : 'Deploy as draft'}</Button>
         </>} />

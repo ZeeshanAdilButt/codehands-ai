@@ -3,6 +3,10 @@ node_modules
 *.log
 dist
 .env
+.env.*
+!.env.example
+# Generated workflows belong in a separate private project. Tracked samples still update.
+/clients/*
 check.js
 preview.html
 .build

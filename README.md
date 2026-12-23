@@ -6,6 +6,8 @@ Code Hands AI is a platform for building and running agentic AI systems for clie
 
 > Internal package names are still `@ap/*`.
 
+Keep real workflows and credentials outside this public repository. Use a [desktop project](docs/desktop.md#save-and-restore-a-workflow) or set `JIFFY_CLIENTS_DIR` to a separate private folder before starting the console. Changes to tracked demo files remain visible to Git.
+
 ## The idea in one minute
 
 A demo of an AI agent is easy: give a model a goal and some tools, and watch it go. Running one for a real company is hard, because on day two things like these happen:
@@ -138,7 +140,7 @@ Use **Run it again** only when you want one more execution. Real models can char
 | `apps/control-api` | The control API and the server wiring |
 | `apps/desktop` | The Windows app |
 | `blueprints/` | The six ready-made workflows |
-| `clients/` | A client's own workflows and components, written by the builder |
+| `clients/` | Tracked demo workflows and local builder output. New client folders are ignored by Git in this public checkout. |
 | `docs/` | The documentation, with an index in [docs/README.md](docs/README.md) |
 
 The full map, including where to find a prompt, a run event, a secret or a cost, is section 3 of [architecture.md](architecture.md).

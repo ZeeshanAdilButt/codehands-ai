@@ -54,7 +54,7 @@ describe('project scaffold', () => {
     expect(made.root).toBe(join(scratch, 'projects', 'acme-orders'))
     // every file except the vendored SDK (that has its own test) is compared with the golden copy
     const mine = files(made.root).filter((f) => !f.startsWith('.jiffy/sdk/'))
-    expect(mine).toEqual(['.gitignore', 'CLAUDE.md', 'README.md', 'clients/.gitkeep', 'jiffy.project.json', 'tsconfig.json'])
+    expect(mine).toEqual(['.gitignore', 'AGENTS.md', 'CLAUDE.md', 'README.md', 'clients/.gitkeep', 'jiffy.project.json', 'tsconfig.json'])
     for (const f of mine) {
       const g = join(golden, f)
       if (process.env.UPDATE_GOLDEN) {

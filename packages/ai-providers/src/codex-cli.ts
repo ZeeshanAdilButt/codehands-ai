@@ -25,6 +25,11 @@ export function findVSCodeCodex(profile: string | undefined, arch = process.arch
   }
 }
 
+/** Use the same local installation for Ask AI, builds and the desktop project terminal. */
+export function findCodex(env: NodeJS.ProcessEnv = process.env) {
+  return findExecutable('codex', env) ?? (process.platform === 'win32' ? findVSCodeCodex(env.USERPROFILE) : undefined)
+}
+
 /** Which login `codex login status` reports ("Logged in using ChatGPT" or "... an API key"), and who pays for it. */
 export function codexLogin(said: string): LoginInfo {
   if (/api key/i.test(said)) {
@@ -70,7 +75,7 @@ export class CodexCliProvider implements AiProvider {
   private exe() {
     const env = envOf(this.o.env) ?? process.env
     if (this.o.command) return findExecutable(this.o.command, env)
-    return findExecutable('codex', env) ?? (process.platform === 'win32' ? findVSCodeCodex(env.USERPROFILE) : undefined)
+    return findCodex(env)
   }
   private model() {
     const model = this.o.model()?.trim()

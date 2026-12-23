@@ -69,5 +69,6 @@ export const CONSOLE_ROUTES: Record<string, Gate> = {
   'POST /api/projects/current/push': { perm: 'build.write', tenantless: true },
   'POST /api/projects/current/open-folder': { perm: 'builder.use', tenantless: true },
   'POST /api/projects/current/open-claude': { perm: 'builder.use', tenantless: true },
+  'POST /api/projects/current/open-codex': { perm: 'builder.use', tenantless: true },
   'GET /api/projects/current/runs': { perm: 'builder.use', tenantless: true },
 }
