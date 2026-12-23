@@ -5,16 +5,16 @@ import {
   type FetchFn, type McpVaultSourceConfig, type ReviewChannel,
 } from '@ap/connectors'
 import { ReaderChain, DocumentStore, applyDocumentMigrations, createDocumentTools, type DocumentReader } from '@ap/documents'
-import type { Clock, Database, DatabaseRoot, Documents, Http, Mailbox, Mailer, ModelProvider, Tool, Vault } from '@ap/ports'
+import type { Clock, Database, DatabaseRoot, Documents, Http, Logger, Mailbox, Mailer, ModelProvider, Tool, Vault } from '@ap/ports'
 import {
   AnthropicProvider, EnvVault, mailerFromEnv, FakeProvider, FetchHttp, LocalFolderDocuments, MemoryDocuments, ModelGateway, PgQueue,
-  createPgDatabase, createPgliteDatabase, migrate, type FakeHandler,
+  createLogger, createPgDatabase, createPgliteDatabase, migrate, type FakeHandler,
 } from '@ap/adapters'
 import { RunEngine, analyzeWorkflow, validateTuning, type EngineDeps } from '@ap/runtime'
 import {
   AdminService, BudgetService, ConnectionService, DeploymentService, IngressService, McpService, MemoryService, MonitoringService, PolicyService,
   PromptService, RetentionService, RunsService, TestService, Worker, type BundleLabel, type BundleValidator, type Drivers,
-  AccountService, ClientViewService, OAuthService, type FetchLike, type McpConnector, type ScryptCost,
+  AccountService, ClientTableService, ClientViewService, OAuthService, ReviewNoticeService, type FetchLike, type McpConnector, type ScryptCost,
 } from '@ap/services'
 import { createQuality, migrateQuality, type Mailer as AlertMailer } from '@ap/quality'
 import { createRegistry, tools as libraryTools, orderIntakeModel } from '@ap/components'
@@ -75,6 +75,8 @@ export interface PlatformOptions {
   mcpConnector?: McpConnector
   /** Custom mailbox factory for background email polling (defaults to Gmail OAuth Vault credentials). */
   mailboxFactory?: (tenantId: string, source: { name: string; settings: Record<string, any> }) => Promise<Mailbox | undefined>
+  /** Server logs. Default: one JSON line per event on stderr. Tests pass their own. */
+  log?: Logger
   /** Retries of a model on a busy-provider error, with exponential backoff, before its fallback. Off unless set. */
   modelRetries?: { retries: number; backoffMs: number }
 }
@@ -92,6 +94,7 @@ export type Platform = Awaited<ReturnType<typeof createPlatform>>
 /** Wires every layer together. The one place that knows about all of them. */
 export async function createPlatform(o: PlatformOptions = {}) {
   const env = o.env ?? process.env
+  const log = o.log ?? createLogger()
   const root: DatabaseRoot = o.database ?? (o.databaseUrl ?? env.DATABASE_URL ? createPgDatabase((o.databaseUrl ?? env.DATABASE_URL)!) : await createPgliteDatabase({ dataDir: o.dataDir }))
   if (o.autoMigrate !== false) await migrateAll(root)
   const documents: Documents = o.documentsDir ? new LocalFolderDocuments(o.documentsDir) : new MemoryDocuments()
@@ -112,6 +115,7 @@ export async function createPlatform(o: PlatformOptions = {}) {
   }
   const deployments = new DeploymentService(root, prompts, validateBundle)
   const retention = new RetentionService(root, documents)
+  const clientTables = new ClientTableService(root)
 
   // connections: adapters are chosen by kind, instances are registered by name (demo ERP, tests)
   const dbInstances = new Map<string, Database>()
@@ -220,8 +224,17 @@ export async function createPlatform(o: PlatformOptions = {}) {
     root, registry, prompts, model, documents, tools: toolMap, connections, budgets, policy,
     tenantTools: (tenantId, name) => mcpService.resolveTool(tenantId, name),
     // what tools may use besides files: one line per capability (see ToolServices in ports)
-    toolServices: { memory: (scope) => memory.reader(scope) },
-    bundles: deployments, listeners: (db: Database) => [monitoring.listener(db)],
+    toolServices: { memory: (scope) => memory.reader(scope), tables: (scope) => clientTables.rows(scope.tenantId, scope.environment === 'live' ? 'live' : 'staging') },
+    bundles: deployments,
+    listeners: (db: Database) => [
+      monitoring.listener(db),
+      // the two things a person on call looks for; everything else about a run is in its events
+      async (e) => {
+        if (e.type === 'run.failed') log.error('run failed', { workspace: e.tenantId, run: e.runId, code: e.data.code, error: e.data.error })
+        if (e.type === 'node.retry_scheduled') log.warn('box will try again later', { workspace: e.tenantId, run: e.runId, box: e.nodeId, error: e.data.error })
+      },
+    ],
+    onListenerError: (error, e) => log.warn('event listener failed', { workspace: e.tenantId, run: e.runId, type: e.type, error }),
   }
   const engine = new RunEngine(engineDeps)
 
@@ -240,8 +253,9 @@ export async function createPlatform(o: PlatformOptions = {}) {
   const ingress = new IngressService(root, engine, queue, documents)
   const mailer = o.mailer ?? mailerFromEnv(env)
   const publicUrl = o.publicUrl ?? env.AP_PUBLIC_URL ?? 'http://localhost:8787'
-  const consoleUrl = o.consoleUrl ?? env.AP_CONSOLE_URL ?? publicUrl
-  const accounts = new AccountService(root, { mailer, consoleUrl, cost: o.accountCost, clock: o.clock })
+  // `AP_CONSOLE_URL=` left blank in .env means "not set"
+  const consoleUrl = o.consoleUrl ?? (env.AP_CONSOLE_URL || publicUrl)
+  const accounts = new AccountService(root, { mailer, consoleUrl, cost: o.accountCost, clock: o.clock, log })
   const oauth = new OAuthService(root, accounts, {
     publicUrl, clock: o.clock, fetch: o.oauthFetch,
     providers: {
@@ -250,10 +264,18 @@ export async function createPlatform(o: PlatformOptions = {}) {
     },
   })
   const clientView = new ClientViewService(root, o.clock)
-  // alerts send through the account mailer when one is configured (one message per address)
-  const alertMailer: AlertMailer | undefined = o.alertMailer ?? (mailer.configured ? { send: async (m) => { for (const to of m.to) await mailer.send({ to, subject: m.subject, text: m.body }) } } : undefined)
-  const quality = createQuality({ root, model, replayer: engine, prompts, deployments, memory, starter: ingress, http: o.alertHttp ?? new FetchHttp(), mailer: alertMailer, clock: o.qualityClock })
-  const worker = new Worker(queue, engine, { retryInMs: o.worker?.retryInMs ?? 200 })
+  // alerts send through the account mailer (one message per address); without one, an email alert is reported as not sent
+  const alertMailer: AlertMailer = o.alertMailer ?? {
+    send: async (m) => {
+      if (!mailer.configured) throw new Error('no mail server is set up (SMTP_URL)')
+      for (const to of m.to) await mailer.send({ to, subject: m.subject, text: m.body })
+    },
+  }
+  const outHttp = o.alertHttp ?? new FetchHttp()
+  // telling reviewers that a run waits, by the same mail server and a Slack incoming webhook kept in the vault
+  const reviewNotices = new ReviewNoticeService(root, { mailer, vault, http: outHttp, consoleUrl, now: o.clock ? () => o.clock!.now() : undefined })
+  const quality = createQuality({ root, model, replayer: engine, prompts, deployments, memory, starter: ingress, http: outHttp, mailer: alertMailer, clock: o.qualityClock, slackWebhook: (tenantId) => reviewNotices.slackUrl(tenantId) })
+  const worker = new Worker(queue, engine, { retryInMs: o.worker?.retryInMs ?? 200, log })
   const defaultMailboxFactory = async (tenantId: string, src: { name: string; settings: Record<string, any> }): Promise<Mailbox | undefined> => {
     const secretRef = `mcp:${tenantId}:email`
     const secret = await vault.get(secretRef)
@@ -273,12 +295,13 @@ export async function createPlatform(o: PlatformOptions = {}) {
     })
   }
   const mailboxFactory = o.mailboxFactory ?? defaultMailboxFactory
-  const pollMailboxes = () => ingress.pollEnabledEmails(mailboxFactory, (tid, sname, err) => console.error(`mailbox poll failed (${tid}/${sname}):`, err))
-  const startMailboxPolling = (intervalMs = 60_000) => ingress.loop(mailboxFactory, intervalMs, (tid, sname, err) => console.error(`mailbox poll failed (${tid}/${sname}):`, err))
+  const mailboxFailed = (workspace: string, source: string, error: unknown) => log.error('mailbox poll failed', { workspace: workspace === '*' ? undefined : workspace, source: source === '*' ? undefined : source, error })
+  const pollMailboxes = () => ingress.pollEnabledEmails(mailboxFactory, mailboxFailed)
+  const startMailboxPolling = (intervalMs = 60_000) => ingress.loop(mailboxFactory, intervalMs, mailboxFailed)
 
   return {
     root, registry, engine, engineDeps, queue, worker, documents, vault, fake, chatProviders, accounts, oauth, mailer, consoleUrl, publicUrl, quality, documentStore, tools: toolMap,
-    pollMailboxes, startMailboxPolling,
+    pollMailboxes, startMailboxPolling, reviewNotices, log,
     /**
      * Parses a workflow file, stores it as a bundle (checked against the library) and points a label at it.
      * The one call every seed, CLI and test uses to put a workflow in place.
@@ -294,7 +317,7 @@ export async function createPlatform(o: PlatformOptions = {}) {
       new ReviewDispatcher({ root, answer: (t, r, a) => runs.answerReview(t, r, a), ...d }),
     registerDatabase: (name: string, db: Database) => void dbInstances.set(name, db),
     registerHttp: (name: string, h: Http) => void httpInstances.set(name, h),
-    services: { clientView, admin, retention, memory, prompts, budgets, policy, monitoring, deployments, connections, runs, tests, ingress, mcp: mcpService },
+    services: { clientTables, clientView, admin, retention,memory, prompts, budgets, policy, monitoring, deployments, connections, runs, tests, ingress, mcp: mcpService },
     close: async () => {
       await mcpService.close()
       await mcp?.close()

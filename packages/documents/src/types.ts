@@ -41,6 +41,8 @@ export interface ReadInput {
   data: Uint8Array
   filename: string
   contentType: string
+  /** Fires when nobody is waiting for the result any more. */
+  signal?: AbortSignal
 }
 
 export interface DocumentReader {

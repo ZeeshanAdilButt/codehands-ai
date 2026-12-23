@@ -1,10 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { findExecutable } from '@ap/ai-providers'
+import { DatabaseSetting } from '@ap/console'
 import { COMPONENT_TS, SCRIPT_REPLIES } from '../../../packages/builder/test/fixture.ts'
 import { SettingsFile, ServerProcess, findFreePort, healthy, mintSession } from '../src/shell-lib.ts'
 import { BLUEPRINT_REPLY, runFlow, runTestRunFlow, type Call } from './e2e-flow.ts'
@@ -164,6 +165,28 @@ describe('the console server as the desktop app runs it', () => {
       await s.stop()
     }
   }, 240_000)
+
+  it('stops with a plain reason, and no password, when the saved database cannot be reached', async () => {
+    const dir = join(scratch, 'data-saved-database')
+    const closed = await findFreePort([], [9200, 9299])
+    await new DatabaseSetting(dir).save(`postgres://jiffy:hunter2-secret@127.0.0.1:${closed}/jiffy`)
+    const logFile = join(scratch, 'server-saved-database.log')
+    const s = new ServerProcess({
+      execPath: process.execPath,
+      execArgs: ['--import', 'tsx'],
+      script: join(repoRoot, 'apps', 'desktop', 'src', 'server-main.ts'),
+      cwd: repoRoot,
+      env: { ...env, DATABASE_URL: '', JIFFY_VAULT_KEY: '', JIFFY_DATA_DIR: dir, JIFFY_PORT: String(await findFreePort([], [9300, 9399])) },
+      logFile,
+      readyTimeoutMs: 120_000,
+    })
+    await expect(s.start()).rejects.toThrow(new RegExp(`saved database postgres://jiffy:\\*\\*\\*\\*@127\\.0\\.0\\.1:${closed}/jiffy could not be used`))
+    expect(s.lastError).toContain('database.enc.json')
+    expect(s.lastError).not.toContain('hunter2')
+    await new Promise((done) => setTimeout(done, 200))
+    expect(readFileSync(logFile, 'utf8')).not.toContain('hunter2')
+    expect(existsSync(join(dir, 'server.pid'))).toBe(false)
+  }, 180_000)
 
   it('starts again on the same data and keeps the owner, the project and what was built', async () => {
     const s = server()

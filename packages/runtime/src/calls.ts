@@ -1,4 +1,4 @@
-import { stableHash, type CallRecord } from '@ap/core'
+import { stableHash, untilAborted, type CallRecord } from '@ap/core'
 import type { BudgetLimits, EventSink, HumanAnswer, ResolvedPrompt } from '@ap/ports'
 import { BudgetExceeded, ReplayMiss } from './errors.ts'
 
@@ -76,22 +76,49 @@ export class RunTracker {
 
 /** Does every outside call for one run: records it, or answers it from the record during replay. */
 export class CallBroker {
+  /** Calls still being made, with the signal of the box try that made them. */
+  private open = new Set<{ signal: AbortSignal; done: Promise<unknown> }>()
   constructor(
-    private o: { sink: EventSink; tenantId: string; runId: string; tracker: RunTracker; replay?: ReplayPlan },
+    /** `signal` is the pass's: once it fires, the run is someone else's and nothing is written. */
+    private o: { sink: EventSink; tenantId: string; runId: string; tracker: RunTracker; replay?: ReplayPlan; signal?: AbortSignal },
   ) {}
 
   get replaying(): boolean {
     return !!this.o.replay
   }
 
-  async call<T>(
+  call<T>(
     nodeId: string,
     kind: CallRecord['kind'],
     name: string,
     input: unknown,
     live: () => Promise<{ output: T; costUsd?: number; tokensIn?: number; tokensOut?: number }>,
-    opts: { attempt?: number; visit?: number; noop?: () => T } = {},
+    opts: { attempt?: number; visit?: number; noop?: () => T; signal?: AbortSignal } = {},
   ): Promise<T> {
+    const done = this.make(nodeId, kind, name, input, live, opts)
+    if (opts.signal) {
+      const entry = { signal: opts.signal, done }
+      this.open.add(entry)
+      done.finally(() => this.open.delete(entry)).catch(() => {})
+    }
+    return done
+  }
+
+  /** After a try was stopped: waits until what it had in flight has been written down as stopped. */
+  async settle(signal: AbortSignal): Promise<void> {
+    await Promise.allSettled([...this.open].filter((e) => e.signal === signal).map((e) => e.done))
+  }
+
+  private async make<T>(
+    nodeId: string,
+    kind: CallRecord['kind'],
+    name: string,
+    input: unknown,
+    live: () => Promise<{ output: T; costUsd?: number; tokensIn?: number; tokensOut?: number }>,
+    opts: { attempt?: number; visit?: number; noop?: () => T; signal?: AbortSignal },
+  ): Promise<T> {
+    // nothing starts after the try is over
+    opts.signal?.throwIfAborted()
     const inputHash = stableHash({ name, input })
     const ids = { tenantId: this.o.tenantId, runId: this.o.runId }
     const replay = this.o.replay
@@ -116,7 +143,14 @@ export class CallBroker {
     }
     const t0 = Date.now()
     try {
-      const r = await live()
+      const running = live()
+      // money spent on an answer that arrives too late is still spent: count it, record nothing
+      running.then((late) => {
+        if (!opts.signal?.aborted) return
+        this.o.tracker.costUsd += late.costUsd ?? 0
+        this.o.tracker.tokens += (late.tokensIn ?? 0) + (late.tokensOut ?? 0)
+      }, () => {})
+      const r = await untilAborted(running, opts.signal)
       const ms = Date.now() - t0
       await this.o.sink.write({
         ...ids,
@@ -128,11 +162,13 @@ export class CallBroker {
       return r.output
     } catch (e) {
       if (e instanceof BudgetExceeded) throw e
+      this.o.signal?.throwIfAborted()
+      const why = opts.signal?.aborted ? `stopped: ${(opts.signal.reason as Error).message}` : String((e as Error).message)
       await this.o.sink.write({
         ...ids,
         type: `call.${kind}` as any,
         nodeId,
-        data: { kind, name, inputHash, input, output: null, ms: Date.now() - t0, error: String((e as Error).message), attempt: opts.attempt, visit: opts.visit },
+        data: { kind, name, inputHash, input, output: null, ms: Date.now() - t0, error: why, attempt: opts.attempt, visit: opts.visit },
       })
       throw e
     }

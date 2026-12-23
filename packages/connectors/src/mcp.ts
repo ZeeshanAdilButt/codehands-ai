@@ -74,8 +74,8 @@ export async function connectMcp(o: McpSourceOptions): Promise<McpToolSource> {
       name: `mcp.${o.name}.${t.name}`,
       description: `${t.description ?? ''}${t.annotations?.readOnlyHint ? '' : ' (may change data on the MCP server)'}`.trim(),
       inputSchema: t.inputSchema,
-      async call(input: unknown) {
-        const res: any = await client.callTool({ name: t.name, arguments: (input ?? {}) as Record<string, unknown> }, undefined, { timeout: o.timeoutMs ?? 60_000 })
+      async call(input: unknown, deps) {
+        const res: any = await client.callTool({ name: t.name, arguments: (input ?? {}) as Record<string, unknown> }, undefined, { timeout: o.timeoutMs ?? 60_000, signal: deps?.signal })
         if (res.isError) throw new McpToolError(`mcp tool ${o.name}.${t.name} failed: ${textOf(res.content).slice(0, 500)}`)
         return { text: textOf(res.content), structured: res.structuredContent ?? null, content: res.content }
       },

@@ -27,6 +27,8 @@ Run `Code Hands AI.exe` from the app folder (on this machine: `C:\CodeHandsAI\Co
 
 Nothing from a project ever lands in the app folder, and nothing from the app's data lands in a project folder.
 
+**Your own Postgres.** Setup, Database tests one and saves it for the next start (see [console.md](console.md#choosing-the-database)). Switch with Stop then Start in the tray; closing the window only hides it. `DATABASE_URL` in your Windows environment wins over the saved choice. If the saved database cannot be reached the app does not start and says why; delete `database.enc.json` in the data folder to go back to the built-in one. On a database that already has people but no `owner@jiffy.local`, the app shows the sign-in page: use an account from that database.
+
 ## Start with Windows (off by default)
 
 The app never changes the startup list by itself. The tray item "Start with Windows" asks for a confirmation that says exactly what changes, then adds one startup entry for your account. Turn it off the same way. If you prefer to do it by hand, these one-line commands are the exact equivalent (run them yourself in PowerShell, the app does not run them):

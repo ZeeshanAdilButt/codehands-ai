@@ -134,6 +134,7 @@ export const BUILD_SYSTEM = `You write component code for Code Hands AI, a platf
 - The test cases in tests/cases.yaml are written already and your code must pass them. Do not change or remove a test case that is already there.
 - Import only 'zod', '@ap/core', '@ap/components', '@ap/ports', files in the component's own folder and '../../../schemas/'. A build that imports anything else fails.
 - Do not use process, fetch, WebSocket, require, eval, Function or globalThis, and import no node: module. Settings come from config, outside systems from ctx.connections and ctx.tools.
+- When the client folder has tables.yaml, those are the client's own database tables. A box reaches them only through ctx.tools.call, never with SQL: table-insert {table, row} returns {inserted} (false when the key is already there); table-find {table, where?, limit?} returns {rows}; table-update {table, key, set} returns {updated}. Name the ones you use in the component's tools field, and prefer writing from an action box. Dates are YYYY-MM-DD and timestamps carry their zone. Do not change tables.yaml.
 - Do not install packages. Do not use the network. Do not write secrets. Write no em dashes.
 Finish with a short plain summary of what you wrote.`
 
@@ -418,8 +419,9 @@ function lostCases(clientDir: string, sandbox: string, use: string, before: stri
 }
 
 /**
- * Before a repair: puts back, from the client folder, the files the provider may not change. A provider cannot delete
- * a file, so without this one stray file would fail every later attempt. The earlier attempt's checks still record it.
+ * Puts back, from the client folder, files the provider may not change (one the client folder does not have is removed):
+ * the saved real cases before every check, and before a repair every stray file too. A provider cannot delete a file,
+ * so without that one stray file would fail every later attempt. The earlier attempt's checks still record it.
  */
 function putBack(clientDir: string, sandbox: string, paths: string[]) {
   for (const p of paths) {
@@ -431,6 +433,14 @@ function putBack(clientDir: string, sandbox: string, paths: string[]) {
       cpSync(from, to)
     }
   }
+}
+
+/** The files of the built boxes that the client folder now has differently from `startedFrom`, new and removed ones too. */
+function changedSince(clientDir: string, startedFrom: Record<string, string>, changes: FileChange[]): string[] {
+  const touched = [...Object.keys(startedFrom), ...changes.filter((c) => c.allowed).map((c) => c.path)]
+  const boxes = new Set(touched.map(componentOf).filter((u): u is string => !!u))
+  const now = [...boxes].flatMap((use) => walk(join(clientDir, 'components', use)).map((p) => `components/${use}/${p}`))
+  return [...new Set([...Object.keys(startedFrom), ...now])].filter((p) => hashOf(join(clientDir, p)) !== startedFrom[p]).sort()
 }
 
 /** For the first prompt: an API provider sees nothing of the working copy but what is written in the prompt. */
@@ -577,6 +587,8 @@ export class BuildManager {
         }
       }
       rec.changes = await diffSandbox(clientDir, sandbox, allowed)
+      // the real cases are the client folder's: an edit stays in the changes above, but is not what the checks read
+      putBack(clientDir, sandbox, boxes.map((b) => `components/${b.use}/${RECORDED_CASES}`))
       rec.checks = attempt.checks = await this.check(sandbox, boxes, rec.changes, n, lost, needed)
       attempt.finishedAt = new Date().toISOString()
       const failed = rec.checks.filter((c) => c.status === 'fail')
@@ -642,16 +654,16 @@ export class BuildManager {
   /**
    * Copies the allowed files from the working copy into the client folder. Nothing is committed or pushed.
    * A build with a failed check needs a reason, which stays on the record. A check that did not run is not a failure.
-   * Nothing is copied, reason or not, when a file to be written changed in the client folder since the build started.
+   * Nothing is copied, reason or not, when any file of a built box was changed, added or removed in the client folder
+   * since the build started: what was checked is no longer what would be there.
    */
   accept(id: string, o: { reason?: string; by?: string } = {}): BuildRecord {
     const rec = this.get(id)
     if (!rec) throw new Error('build not found')
     if (rec.status !== 'review') throw new Error(`This build is ${rec.status}, so it cannot be accepted.`)
     if (!rec.sandbox || !existsSync(rec.sandbox)) throw new Error('The working copy is gone. Build again.')
-    const since = rec.startedFrom
-    const edited = since ? rec.changes.filter((c) => c.allowed && hashOf(join(this.env.clientsDir, rec.client, c.path)) !== since[c.path]).map((c) => c.path) : []
-    if (edited.length) throw new Error(`These files changed in the client folder after this build started, and accepting would overwrite them: ${edited.join(', ')}. Reject this build and build again, or put them back as they were.`)
+    const edited = rec.startedFrom ? changedSince(join(this.env.clientsDir, rec.client), rec.startedFrom, rec.changes) : []
+    if (edited.length) throw new Error(`These files changed in the client folder after this build started, so it was not checked against them: ${edited.join(', ')}. Reject this build and build again, or put them back as they were.`)
     const failed = rec.checks.filter((c) => c.status === 'fail')
     if (failed.length) {
       const reason = o.reason?.trim()

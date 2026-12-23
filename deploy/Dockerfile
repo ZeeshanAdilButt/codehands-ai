@@ -38,6 +38,8 @@ COPY packages packages
 COPY apps apps
 COPY workflows workflows
 COPY fixtures fixtures
+# the console's web page, served by the API so people can sign in and answer reviews
+RUN pnpm console:build
 
 RUN mkdir -p /data && chown -R node:node /data /app
 USER node

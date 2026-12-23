@@ -16,7 +16,7 @@ export class FetchHttp implements Http {
         method: req.method,
         headers: { 'content-type': 'application/json', ...(this.o.headers ?? {}), ...(req.headers ?? {}), ...(req.idempotencyKey ? { 'idempotency-key': req.idempotencyKey } : {}) },
         body: req.body === undefined ? undefined : JSON.stringify(req.body),
-        signal: ctl.signal,
+        signal: req.signal ? AbortSignal.any([ctl.signal, req.signal]) : ctl.signal,
       })
       const text = await res.text()
       const headers: Record<string, string> = {}

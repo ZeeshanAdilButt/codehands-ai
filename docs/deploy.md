@@ -7,8 +7,8 @@ What is in the repo for this:
 | File | What it is |
 | --- | --- |
 | `docker-compose.yml` | Postgres, the migration job, the control API, workers, the Caddy ingress, scheduled backups |
-| `deploy/Dockerfile` | one image for the API, the worker and the one-off commands |
-| `deploy/Caddyfile` | the front door: TLS, `/v1` to the API |
+| `deploy/Dockerfile` | one image for the API (with the console's web page), the worker and the one-off commands |
+| `deploy/Caddyfile` | the front door: TLS, everything to the API container |
 | `deploy/env/agency-cloud.env.example`, `client-cloud.env.example` | every setting, with what it means |
 | `deploy/backup.sh`, `backup-loop.sh`, `restore-test.sh` | Postgres dump on a schedule, and the proof that a dump restores |
 | `.github/workflows/ci.yml` | install, type check, layer lint, tests, compose check, image build, real Postgres smoke |
@@ -26,7 +26,7 @@ internet -> ingress (Caddy, TLS) -> api (control API) -> postgres
 
 - **postgres**: Postgres 16, data on the `pgdata` volume, reachable only inside the compose network.
 - **migrate**: `pnpm ops migrate`. Runs once and exits; the API, worker and backup wait for it. Migrations are SQL in `packages/adapters/src/postgres/migrations*.ts`, recorded in `schema_migrations`. Re-running it is harmless.
-- **api**: `pnpm ops api` on port 8787 inside the network. Does not run runs.
+- **api**: `pnpm ops api` on port 8787 inside the network. Serves the API and the console's web page, and does what happens by the clock: schedules, Gmail polling, alert rules and review notices. Does not run runs. Run one of it.
 - **worker**: `pnpm ops worker`. Takes run jobs off the Postgres queue. Scale with `docker compose up -d --scale worker=3`; the queue hands each job to one worker. Port 8788 serves its health.
 - **ingress**: Caddy on 80 and 443. With a domain name in `SITE_ADDRESS` it gets and renews a certificate itself.
 - **backup**: `pg_dump` into the `backups` volume every `BACKUP_INTERVAL_HOURS`, keeping `BACKUP_KEEP_DAYS` days.
@@ -57,10 +57,10 @@ Update: `git pull`, `docker compose up -d --build`. The migration job runs first
 
 The client owns the machines, the database and the keys; we own the image and the instructions. Same image, same commands, their infrastructure:
 
-- **Database**: their Postgres 14 or newer (RDS, Cloud SQL, Azure Database, or their own). Create a database `jiffy` and a user that owns it, not a superuser. Require TLS: `DATABASE_URL=postgres://jiffy:...@host:5432/jiffy?sslmode=require`. The migration creates a role `ap_app` (the row-level security role) and needs `CREATE ROLE` once; if their policy forbids it, create `ap_app` (`NOLOGIN`) for them first and let the user be a member of it.
+- **Database**: their Postgres 14 or newer (RDS, Cloud SQL, Azure Database, or their own). Create a database `jiffy` and a user that owns it, not a superuser. Require TLS: `DATABASE_URL=postgres://jiffy:...@host:5432/jiffy?sslmode=require`. The migration creates a role `ap_app` (the row-level security role) and needs `CREATE ROLE` once; if their policy forbids it, create `ap_app` (`NOLOGIN`) for them first and grant it to the user `WITH ADMIN OPTION` (the migration grants the role itself, so plain membership is not enough).
 - **Where the containers run**: either the same compose file on a VM the client owns (their disk, their network; simplest, and the `postgres` and `backup` containers come with it), or their container platform (ECS, Cloud Run, Azure Container Apps, Kubernetes) with their managed Postgres. For the second, build `deploy/Dockerfile` into their registry and run
   - a one-off task `pnpm ops migrate` before each release,
-  - a service `pnpm ops api` (port 8787, health check `GET /readyz`) behind their load balancer with TLS,
+  - a service `pnpm ops api` with one instance (port 8787, health check `GET /readyz`) behind their load balancer with TLS,
   - a service `pnpm ops worker` with 2 or more instances (health on 8788 `/readyz`),
   - all with the env from `deploy/env/client-cloud.env.example`, put in their secret manager.
 - **Files** (attachments, originals) go to the folder in `AP_FILES_DIR`, which every API and worker container must share (a mounted volume or file share). An object storage adapter is not written yet; until it is, use one VM or a shared volume.
@@ -77,6 +77,39 @@ docker compose run --rm -e AP_OWNER_PASSWORD='a long passphrase' api pnpm ops cr
 
 Or open the console and use first-run setup with `AP_SETUP_TOKEN`. After that, people come by invitation. Without a mail server, invitations and resets show their link to the owner (the console shows them, or `docker compose run --rm api pnpm ops outbox`).
 
+## What the hosted console can do
+
+`https://SITE_ADDRESS` serves the console's web page. Signing in, the review queue, runs, schedules, alerts, tests, deployments, cost and people work there. What builds or connects needs the console on your own machine (`pnpm start`): Ask AI, client folders (their data tables too), AI settings, the Database screen (a hosted stack takes its database from `DATABASE_URL`), connecting a connector, and test runs from a run or folder screen. On a hosted stack Home leaves those parts out and says where building is done; on the other screens for them those parts do not work: some show an error, others (the interview list, the client folder list, AI settings, Database) keep showing the loading placeholder.
+
+## Telling reviewers that a run waits
+
+When a run stops to wait for a person, the server can email your reviewers and post to a Slack channel, with a link to the review. The link signs nobody in: the reviewer signs in with their own account, then answers. Each review is announced once per recipient (a failed send is tried again up to five times, five minutes apart). The message holds the workspace, workflow, step and link, and nothing from the run. Reviews that were already waiting when you turn this on are not announced, and neither are test runs (a run on the draft, or one started with Run a test in the console). An address or a mail server added later is told about every review that started waiting since then and still waits.
+
+1. Set these lines in `.env`. Email and Slack are each optional.
+   ```
+   AP_CONSOLE_URL=https://app.agency.example
+   SMTP_URL=smtps://USER:PASSWORD@smtp.agency.example:465
+   SMTP_FROM=Code Hands AI <no-reply@app.agency.example>
+   AP_NOTIFY_SLACK_WEBHOOK=https://hooks.slack.com/services/...
+   ```
+   `AP_CONSOLE_URL` is what every link starts with. `SMTP_URL` may also be `smtp://USER:PASSWORD@host:587`; percent-encode `@` and `:` inside the user name or password. The webhook address comes from Slack (an app with "Incoming Webhooks" turned on, one address per channel).
+2. Apply them:
+   ```bash
+   docker compose up -d --build
+   ```
+3. Turn it on. Sign in as the agency owner, open **Alerts**, then **Tell reviewers**: tick the box, list the addresses, and for Slack type the variable's name, `AP_NOTIFY_SLACK_WEBHOOK` (a server reads secrets from its environment, so the screen takes the name, not the address; the name must start with `AP_NOTIFY_`). Save, then **Send a test message**. It says per address whether it went out. Do this per workspace.
+
+The same from a shell, with `WORKSPACE` as the workspace id:
+```bash
+URL=https://app.agency.example
+curl -fsS -c jar -X POST $URL/v1/auth/login -H 'content-type: application/json' -d '{"email":"you@agency.example","password":"a long passphrase"}'
+curl -fsS -b jar -X PUT $URL/v1/review-notices -H "origin: $URL" -H 'x-tenant-id: WORKSPACE' -H 'content-type: application/json' -d '{"enabled":true,"emails":["reviewer@agency.example"],"webhookEnv":"AP_NOTIFY_SLACK_WEBHOOK"}'
+curl -fsS -b jar -X POST $URL/v1/review-notices/test -H "origin: $URL" -H 'x-tenant-id: WORKSPACE'
+rm jar
+```
+
+On your own machine (`pnpm start`, no Docker) the same screen takes the webhook address itself and keeps it in the local secret store. Set `SMTP_URL` for email. Links then start with `http://127.0.0.1:8788` and open only on that machine.
+
 ## Migrations as a command
 
 ```bash
@@ -86,6 +119,22 @@ pnpm migrate                                          # the same, from a checkou
 ```
 
 Run one migrator at a time: the compose file does, and on other platforms run it as a single task before starting the new API and workers. The API and worker do not migrate on their own (`autoMigrate` is off for them); they wait up to two minutes for the migrations to appear.
+
+## How long run data is kept
+
+Nothing is removed until the agency owner turns it on for a workspace, under Data retention in the console. The process that runs the timers (the `api` service, the console or the desktop app) then removes what is past its age every 10 minutes and writes what it removed to the audit log: how many runs and files, the days used, and the first 200 run ids. What goes: inputs, outputs, recorded calls, saved run state, review data, edited data and uploaded files. What stays: the run's status, cost, timings and error message (which can quote what an outside system answered), and what people or models wrote about runs elsewhere (test case files, memories, judge reasons, prompt proposals). Rows that boxes wrote into a client's own data tables are not run data and are never purged, even when they hold the same values as a purged run. Backups taken before still hold the data until they age out.
+
+## Server logs
+
+The API, the worker, the console and the desktop server write one JSON object per line to stderr:
+
+```json
+{"time":"2026-01-05T09:12:44.101Z","level":"error","event":"run failed","workspace":"acme","run":"run_...","error":"the ERP said no"}
+```
+
+`level` is `info`, `warn` or `error`. `workspace` and `run` are there when the line is about one. The events worth an alert are `run failed`, `run job failed`, `request failed` (an API answer of 500), `worker could not take a job` and the `... failed` lines of the timers; `sign-in refused` is a lock after too many wrong passwords. A request is named by its route as registered (`GET /v1/runs/:id`), never by the address that was called, and no header or body is written. Of an error only the message is kept, on one line, cut at 500 characters, with passwords in addresses, values named as a password, token, secret or key, bearer tokens, session, invitation and reset tokens, common provider keys and Slack webhook addresses masked. What another system answered or a model said (after `failed with 422:`, `answered 400:` and the like) is left out too, because it can repeat what was sent; the run record has the whole message, and the log line has the run id. The mask works on shapes: any other message, such as one a component of your own writes, can still quote data from a run, so do not put secrets or customer text in the errors you throw.
+
+`docker compose logs api worker` shows them.
 
 ## Backups
 
@@ -150,7 +199,7 @@ On Windows with Docker Desktop use WSL or Git Bash for the `sed` and `curl` line
 
 ## Not done yet
 
-- A console container (the Caddyfile has the place for it) and the console's pages for accept-invite and reset-password.
+- Building on a hosted stack (see "What the hosted console can do"). The stack also loads only the library's boxes, so a workflow with its own client-folder boxes cannot run there yet, and a Gmail sign-in cannot be saved (the server's secret store is read only).
 - Object storage for files, a cloud secret manager adapter, a shared (not per process) login throttle.
 - pg-boss as the queue; today the Postgres queue in `packages/adapters/src/queue.ts` runs.
 - Zero-downtime deploys: `docker compose up -d --build` replaces the API and workers one service at a time with a short gap. Runs in flight resume from their checkpoints.

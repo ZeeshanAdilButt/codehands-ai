@@ -5,8 +5,8 @@ import { defineComponent } from '../define.ts'
 export default defineComponent({
   kind: 'for-each',
   name: 'flow/for-each',
-  description: 'Runs the boxes inside the loop once for each item of a list.',
-  config: z.object({}),
+  description: 'Runs the boxes inside the loop once for each item of a list. `parallel` handles that many items at once.',
+  config: z.object({ parallel: z.number().int().min(1).max(8).default(1) }),
   input: z.object({}),
   output: z.object({ items: z.array(z.any()), count: z.number() }),
   async run() {

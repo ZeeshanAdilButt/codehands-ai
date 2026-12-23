@@ -69,6 +69,8 @@ export const PUT = <T = any>(p: string, b: unknown = {}) => api<T>('PUT', p, b)
 export interface Loaded<T> {
   data: T | undefined
   error: string | undefined
+  /** The HTTP status of the last load that failed, when the server answered at all. */
+  status: number | undefined
   loading: boolean
   reload: () => void
 }
@@ -90,6 +92,7 @@ export const loadFailures = {
 export function useGet<T = any>(url: string | null, o: { every?: number } = {}): Loaded<T> {
   const [data, setData] = useState<T>()
   const [error, setError] = useState<string>()
+  const [status, setStatus] = useState<number>()
   const [loading, setLoading] = useState(!!url)
   const [n, setN] = useState(0)
   const seq = useRef(0)
@@ -103,12 +106,14 @@ export function useGet<T = any>(url: string | null, o: { every?: number } = {}):
           if (alive && my === seq.current) {
             setData(d)
             setError(undefined)
+            setStatus(undefined)
             if (failed.delete(url)) failed2 = new Map(failed), tell()
           }
         })
         .catch((e) => {
           if (!(alive && my === seq.current)) return
           setError((e as Error).message)
+          setStatus(e instanceof ApiError ? e.status : undefined)
           // a refusal (4xx) is the screen's own business; a dead network or a server error is shown by Loading
           if (!(e instanceof ApiError) || e.status >= 500) {
             failed.set(url, { message: (e as Error).message, retry: () => setN((x) => x + 1) })
@@ -127,7 +132,7 @@ export function useGet<T = any>(url: string | null, o: { every?: number } = {}):
     }
   }, [url, n, o.every])
   const reload = useCallback(() => setN((x) => x + 1), [])
-  return { data, error, loading, reload }
+  return { data, error, status, loading, reload }
 }
 
 export function useHash(): string {

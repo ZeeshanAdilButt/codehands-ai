@@ -7,7 +7,7 @@ import { QualityError, iso } from './util.ts'
 export const ALERT_TYPES = ['success_drop', 'time_doubling', 'review_waiting', 'connection_failures', 'budget'] as const
 export type AlertType = (typeof ALERT_TYPES)[number]
 
-export type Channel = { kind: 'console' } | { kind: 'email'; to: string[] } | { kind: 'slack'; url: string }
+export type Channel = { kind: 'console' } | { kind: 'email'; to: string[] } | { kind: 'slack'; url?: string }
 
 /** Sends one email. The platform has no real mail sender yet; `MemoryMailer` keeps what would have been sent. */
 export interface Mailer {
@@ -56,7 +56,8 @@ export function validateChannels(chs: Channel[]): Channel[] {
     if (c.kind === 'email') {
       if (!c.to?.length || c.to.some((a) => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(a))) throw new QualityError(400, 'an email channel needs a list of valid addresses in "to"')
     } else if (c.kind === 'slack') {
-      if (!/^https:\/\//.test(c.url ?? '')) throw new QualityError(400, 'a slack channel needs an https webhook url')
+      // without a url the rule posts to the workspace's saved webhook (review notices)
+      if (c.url !== undefined && !/^https:\/\//.test(c.url)) throw new QualityError(400, 'a slack channel needs an https webhook url, or none to use the saved one')
     } else if (c.kind !== 'console') throw new QualityError(400, `unknown channel ${(c as any).kind}`)
   }
   return chs
@@ -64,7 +65,7 @@ export function validateChannels(chs: Channel[]): Channel[] {
 
 /** Webhook urls are secrets; the API never gives the whole thing back. */
 export function maskChannels(chs: Channel[]): Channel[] {
-  return chs.map((c) => (c.kind === 'slack' ? { kind: 'slack', url: `${new URL(c.url).origin}/...` } : c))
+  return chs.map((c) => (c.kind === 'slack' && c.url ? { kind: 'slack', url: `${new URL(c.url).origin}/...` } : c))
 }
 
 /**
@@ -75,7 +76,7 @@ export function maskChannels(chs: Channel[]): Channel[] {
 export class AlertService {
   constructor(
     private root: DatabaseRoot,
-    private deps: { deployments: DeploymentService; costs?: CostService; mailer?: Mailer; http?: Http; clock?: Clock },
+    private deps: { deployments: DeploymentService; costs?: CostService; mailer?: Mailer; http?: Http; clock?: Clock; slackWebhook?: (tenantId: string) => Promise<string | undefined> },
   ) {}
 
   private get clock(): Clock {
@@ -237,7 +238,7 @@ export class AlertService {
           }
         }
         const text = b.message + rollbackNote
-        const delivery = await this.deliver(rule.channels as Channel[], { type: b.type, workflow: b.workflow, text })
+        const delivery = await this.deliver(tenantId, rule.channels as Channel[], { type: b.type, workflow: b.workflow, text })
         const id = newId('al')
         await db.query(
           'insert into alerts (tenant_id, id, rule_id, type, workflow, alert_key, message, detail, delivery, rolled_back_to, fired_at) values ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9::jsonb,$10,$11)',
@@ -249,7 +250,7 @@ export class AlertService {
     return fired
   }
 
-  private async deliver(channels: Channel[], a: { type: string; workflow: string | null; text: string }) {
+  private async deliver(tenantId: string, channels: Channel[], a: { type: string; workflow: string | null; text: string }) {
     const out: { channel: string; ok: boolean; error?: string }[] = []
     for (const c of channels) {
       try {
@@ -261,7 +262,11 @@ export class AlertService {
           out.push({ channel: `email:${c.to.join(',')}`, ok: true })
         } else {
           if (!this.deps.http) throw new QualityError(400, 'no http client is set up')
-          const r = await this.deps.http.request({ method: 'POST', url: c.url, body: { text: `*Code Hands AI alert* ${a.type}: ${a.text}` } })
+          const url = c.url ?? (await this.deps.slackWebhook?.(tenantId))
+          if (!url) throw new QualityError(400, 'no Slack webhook is saved for this workspace')
+          const r = await this.deps.http.request({ method: 'POST', url, body: { text: `*Code Hands AI alert* ${a.type}: ${a.text}` } }).catch((e) => {
+            throw new QualityError(400, String((e as Error).message).split(url).join('the webhook'))
+          })
           if (r.status >= 300) throw new QualityError(400, `slack answered ${r.status}`)
           out.push({ channel: 'slack', ok: true })
         }

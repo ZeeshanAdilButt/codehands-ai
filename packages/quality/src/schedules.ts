@@ -155,7 +155,8 @@ export class ScheduleService {
     const due = await this.root.query('select * from schedules where not paused and next_run_at <= $1 and ($2::text is null or tenant_id = $2) order by next_run_at', [now.toISOString(), o.tenantId ?? null])
     const total = { fired: 0, skipped: 0, deduped: 0 }
     for (const s of due) {
-      const r = await this.fireDue(s, now)
+      // whoever logs a failed pass needs to know whose schedule it was
+      const r = await this.fireDue(s, now).catch((e) => { throw Object.assign(e as Error, { workspace: s.tenant_id as string }) })
       total.fired += r.fired
       total.skipped += r.skipped
       total.deduped += r.deduped
@@ -209,11 +210,11 @@ export class ScheduleService {
   }
 
   /** Poll until `stop()` is called, like the worker loop. */
-  loop(pollMs = 15_000): { stop: () => Promise<void> } {
+  loop(pollMs = 15_000, onError?: (e: unknown) => void): { stop: () => Promise<void> } {
     let stopped = false
     const done = (async () => {
       while (!stopped) {
-        await this.tick().catch(() => undefined)
+        await this.tick().catch((e) => onError?.(e))
         for (let waited = 0; waited < pollMs && !stopped; waited += 250) await new Promise((r) => setTimeout(r, Math.min(250, pollMs)))
       }
     })()

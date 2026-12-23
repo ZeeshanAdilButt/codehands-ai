@@ -2,16 +2,18 @@ import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { dirname, join } from 'node:path'
 import { serve } from '@hono/node-server'
-import { allMigrations, createPgDatabase, createPgliteDatabase, dumpLogical, migrate, restoreLogical } from '@ap/adapters'
+import { allMigrations, createLogger, createPgDatabase, createPgliteDatabase, dumpLogical, migrate, restoreLogical } from '@ap/adapters'
 import { AuthError, AccountService } from '@ap/services'
-import { createApp, createPlatform, migrateAll, registerDemoSystems, seedOrderIntake, type Platform } from '@ap/control-api'
+import { createPlatform, migrateAll, registerDemoSystems, seedOrderIntake, startTimers, type Platform } from '@ap/control-api'
+import { fileURLToPath } from 'node:url'
+import { createHostedApp } from './web.ts'
 import type { DatabaseRoot } from '@ap/ports'
 
 /**
  * Operator commands: what runs in a container and what the owner types on the server.
  *
  *   migrate [--status]            apply database migrations (or only list what is pending)
- *   api                           the control API (no worker loop)
+ *   api                           the control API, the built console if present, and the timers (no worker loop)
  *   worker                        the run worker, with its own health port
  *   create-owner --email E [--name N]   first agency owner; password from AP_OWNER_PASSWORD or --password-stdin
  *   reset-link --email E          print a password reset link (works without mail)
@@ -61,7 +63,7 @@ async function waitForMigrations(root: DatabaseRoot, seconds = 120) {
   for (let i = 0; i < seconds; i++) {
     const have = new Set((await root.query<{ id: number }>('select id from schema_migrations').catch(() => [])).map((r) => r.id))
     if (want.every((id) => have.has(id))) return
-    if (i === 0) log('waiting for database migrations (run the migrate command)...')
+    if (i === 0) createLogger().info('waiting for database migrations', { hint: 'run the migrate command' })
     await new Promise((r) => setTimeout(r, 1000))
   }
   die('the database is still missing migrations; run: ops migrate')
@@ -102,10 +104,13 @@ async function main() {
     if (process.env.AP_DEMO === '1' && !(await p.services.admin.tenants()).length) await seedOrderIntake(p, 'demo')
     else if (process.env.AP_DEMO === '1') await registerDemoSystems(p)
     const port = Number(process.env.PORT ?? 8787)
-    const server = serve({ fetch: createApp(p).fetch, port, hostname: '0.0.0.0' })
-    log(`control API on :${port}`)
+    const server = serve({ fetch: createHostedApp(p, fileURLToPath(new URL('../../console/dist', import.meta.url))).fetch, port, hostname: '0.0.0.0' })
+    // schedules, mail polling, alert rules and review notices: here because there is one of this process, and many workers
+    const timers = startTimers(p)
+    p.log.info('control API listening', { port })
     shutdown(async () => {
       server.close()
+      await timers.stop()
       await p.close()
     })
   } else if (cmd === 'worker') {
@@ -116,7 +121,7 @@ async function main() {
     let stopped = false
     const loop = (async () => {
       while (!stopped) {
-        const did = await p.worker.tick().catch(() => false)
+        const did = await p.worker.safeTick()
         last = Date.now()
         if (!did) await new Promise((r) => setTimeout(r, 500))
       }
@@ -135,7 +140,7 @@ async function main() {
       }
       send(404, { error: 'not found' })
     }).listen(port, '0.0.0.0')
-    log(`worker running; health on :${port}`)
+    p.log.info('worker running', { healthPort: port })
     shutdown(async () => {
       stopped = true
       await loop

@@ -229,6 +229,65 @@ const m9 = `
 alter table memories add column if not exists evidence jsonb;
 `
 
+/**
+ * What has been applied of each workspace's own tables (see ClientTableService): one row per change, with the exact SQL
+ * and the declaration as it was afterwards. The tables themselves are not in the core migrations. Only the database
+ * owner writes here. `definition` is json, not jsonb, to keep the columns in the order they were declared.
+ */
+const m10 = `
+create table if not exists client_table_changes (
+  id serial primary key, tenant_id text not null, folder text not null, table_name text not null, physical_name text not null,
+  definition json not null, statements jsonb not null, applied_by text, applied_at timestamptz not null default now()
+);
+create index if not exists client_table_changes_table on client_table_changes (tenant_id, table_name, id);
+alter table client_table_changes enable row level security;
+create policy tenant_isolation on client_table_changes using (tenant_id = current_setting('app.tenant_id', true)) with check (tenant_id = current_setting('app.tenant_id', true));
+grant select on client_table_changes to ap_app;
+`
+
+/**
+ * Telling reviewers that a run waits (docs/review.md). One settings row per workspace, and one row per review and
+ * recipient, claimed before anything is sent, so each is told once. The Slack webhook address is never stored here,
+ * only where to read it from.
+ */
+const m15 = `
+create table if not exists review_notice_settings (
+  tenant_id text primary key, enabled boolean not null default false, enabled_at timestamptz,
+  emails jsonb not null default '[]'::jsonb, slack_ref text, updated_at timestamptz not null default now()
+);
+create table if not exists review_notices (
+  tenant_id text not null, review_id text not null, channel text not null, recipient text not null,
+  status text not null, attempts int not null default 1, error text, updated_at timestamptz not null default now(),
+  primary key (tenant_id, review_id, channel, recipient)
+);
+alter table review_notice_settings enable row level security;
+alter table review_notices enable row level security;
+create policy tenant_isolation on review_notice_settings using (tenant_id = current_setting('app.tenant_id', true)) with check (tenant_id = current_setting('app.tenant_id', true));
+create policy tenant_isolation on review_notices using (tenant_id = current_setting('app.tenant_id', true)) with check (tenant_id = current_setting('app.tenant_id', true));
+grant select, insert, update, delete on review_notice_settings to ap_app;
+grant select, insert, update, delete on review_notices to ap_app;
+`
+
+/**
+ * How long each workspace keeps run data (docs/accounts.md). No row means nothing is removed on a schedule:
+ * removing is for good, so an owner has to ask for it.
+ */
+const m16 = `
+create table if not exists retention_settings (
+  tenant_id text primary key, enabled boolean not null default false, full_days int not null, kept_days int not null,
+  updated_by text, updated_at timestamptz not null default now(), last_run_at timestamptz
+);
+alter table retention_settings enable row level security;
+create policy tenant_isolation on retention_settings using (tenant_id = current_setting('app.tenant_id', true)) with check (tenant_id = current_setting('app.tenant_id', true));
+grant select, insert, update, delete on retention_settings to ap_app;
+`
+
+/** The part of a box's input tokens the provider read from, and wrote to, its prompt cache. Both are in tokens_in. */
+const m17 = `
+alter table node_runs add column if not exists tokens_cached int not null default 0;
+alter table node_runs add column if not exists tokens_cache_write int not null default 0;
+`
+
 export const MIGRATIONS: { id: number; name: string; sql: () => string }[] = [
   { id: 1, name: 'core tables', sql: () => m1 },
   { id: 2, name: 'row level security', sql: rlsSql },
@@ -238,6 +297,10 @@ export const MIGRATIONS: { id: number; name: string; sql: () => string }[] = [
   { id: 6, name: 'mcp_sources kind column', sql: () => m6 },
   { id: 8, name: 'field rules of test sets', sql: () => m8 },
   { id: 9, name: 'what a memory was learned from', sql: () => m9 },
+  { id: 10, name: 'changes applied to client data tables', sql: () => m10 },
+  { id: 15, name: 'telling reviewers that a run waits', sql: () => m15 },
+  { id: 16, name: 'how long run data is kept', sql: () => m16 },
+  { id: 17, name: 'cached input tokens of a box', sql: () => m17 },
 ]
 
 /** Core migrations and account migrations, in id order. */

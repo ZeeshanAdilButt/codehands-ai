@@ -8,8 +8,10 @@ import { Deployments, Memory, Models, Settings } from './screens/Admin'
 import { Client } from './screens/Client'
 import { Blueprints } from './screens/Library'
 import { Connectors } from './screens/Connectors'
+import { Database } from './screens/Database'
 import { Alerts, Cost, Judges, Proposals, Schedules } from './screens/Ops'
 import { Feedback } from './screens/Feedback'
+import { Retention } from './screens/Retention'
 import { Prompts } from './screens/PromptMetrics'
 import { RunDetail, Review, Runs, Tests } from './screens/Runs'
 import { Builder, Workflows } from './screens/Workflows'
@@ -41,9 +43,9 @@ export function agencyRoute(path: string, role: RouteRole): { key: string; el: R
   if (a === 'ask') return { key: '/ask', el: b ? <AskInterview key={b} id={b} /> : <AskList /> }
   if (a === 'blueprints') return { key: '/blueprints', el: <Blueprints /> }
   if (a === 'workflow' && b) return { key: '/workflows', el: <Builder key={b} name={b} /> }
-  if (a === 'clients' && b) return { key: '/workflows', el: <Client key={b} name={b} /> }
+  if (a === 'clients' && b) return { key: '/workflows', el: <Client key={b} name={b} owner={role.owner} /> }
   if (a === 'runs') return { key: '/runs', el: b ? <RunDetail key={b} id={b} /> : <Runs /> }
-  if (a === 'review') return { key: '/review', el: <Review /> }
+  if (a === 'review') return { key: '/review', el: <Review linked={b} /> }
   if (a === 'feedback') return { key: '/feedback', el: <Feedback /> }
   if (a === 'tests') return { key: '/tests', el: <Tests /> }
   if (a === 'deployments') return { key: '/deployments', el: <Deployments name={b} /> }
@@ -57,6 +59,8 @@ export function agencyRoute(path: string, role: RouteRole): { key: string; el: R
   if (a === 'models') return { key: '/models', el: <Models /> }
   if (a === 'memory') return { key: '/memory', el: <Memory /> }
   if (a === 'people') return { key: '/people', el: role.owner ? <People key={role.tenant} workspace={role.tenant} mine="agency-owner" /> : <OwnerOnly what="Only the agency owner invites people to the agency and to every workspace." /> }
+  if (a === 'retention') return { key: '/retention', el: role.owner ? <Retention key={role.tenant} /> : <OwnerOnly what="Only the agency owner decides how long run data is kept." /> }
   if (a === 'settings') return { key: '/settings', el: role.owner ? <Settings /> : <OwnerOnly what="Only the agency owner changes the AI settings and the saved key." /> }
+  if (a === 'database') return { key: '/database', el: role.owner ? <Database /> : <OwnerOnly what="Only the agency owner changes the database." /> }
   return { key: '', el: <Card flush><EmptyState icon="search" title="There is no screen here" action={<LinkButton variant="primary" href="#/">Go to Home</LinkButton>}>The address may be old or mistyped.</EmptyState></Card> }
 }

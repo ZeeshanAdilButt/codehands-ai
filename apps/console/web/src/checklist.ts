@@ -32,5 +32,19 @@ export function checklist(f: HomeFacts): Step[] {
   ]
 }
 
+interface Load { data?: unknown; status?: number }
+
+/**
+ * What Home has to work with. A hosted server (`ops api`) has no builder routes (/api) and refuses them, so Home must not wait
+ * for them: it leaves the builder parts out. A server error or a dead network is not that: it stays "loading" and is retried.
+ */
+export function homeState(l: { ai: Load; interviews: Load; clients: Load; workflows: Load; runs: Load }): 'loading' | 'ready' | 'no-builder' {
+  const builder = [l.ai, l.interviews, l.clients]
+  const refused = builder.some((x) => x.data === undefined && x.status !== undefined && x.status >= 400 && x.status < 500)
+  if (!l.workflows.data || !l.runs.data) return 'loading'
+  if (refused) return 'no-builder'
+  return builder.every((x) => x.data) ? 'ready' : 'loading'
+}
+
 /** The first step that is not done, or undefined when everything is. */
 export const nextStep = (steps: Step[]): Step | undefined => steps.find((s) => !s.done)

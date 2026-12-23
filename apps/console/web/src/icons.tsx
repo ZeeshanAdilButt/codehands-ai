@@ -25,6 +25,7 @@ export const ICON_SET = {
   plug: p('M9 2v6M15 2v6M6 8h12v3a6 6 0 01-12 0zM12 17v5'),
   cpu: <><rect x="6" y="6" width="12" height="12" rx="2" />{p('M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4')}<rect x="10" y="10" width="4" height="4" /></>,
   database: p('M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zM4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6'),
+  server: <><rect x="3" y="4" width="18" height="7" rx="2" /><rect x="3" y="13" width="18" height="7" rx="2" />{p('M7 7.5h.01M7 16.5h.01')}</>,
   users: <>{c(9, 8, 3.5)}{p('M2.5 20a6.5 6.5 0 0113 0')}{c(17, 9.5, 2.5)}{p('M17 14.5a5 5 0 014.5 5')}</>,
   user: <>{c(12, 8, 4)}{p('M4 21a8 8 0 0116 0')}</>,
   settings: <>{p('M4 7h10M18 7h2M4 17h2M10 17h10')}{c(16, 7, 2)}{c(8, 17, 2)}</>,

@@ -1,3 +1,4 @@
+import { untilAborted } from '@ap/core'
 import type { Http, HttpRequest, HttpResponse } from '@ap/ports'
 import { createAuthenticator, authFromConnection, type AuthConfig, type Authenticator } from './auth.ts'
 import { parseSecret, realFetch, realSleep, type Deps, type DriverContext } from './fetch.ts'
@@ -66,6 +67,7 @@ export function createRestHttp(o: RestOptions): Http {
       if (allow.size && !allow.has(new URL(full).host.toLowerCase())) throw new RestError(`host ${new URL(full).host} is not allowed for this connection`)
       let refreshed = false
       for (let attempt = 0; ; attempt++) {
+        req.signal?.throwIfAborted()
         const headers: Record<string, string> = { accept: 'application/json', ...(o.userAgent ? { 'user-agent': o.userAgent } : {}), ...(o.headers ?? {}), ...(req.headers ?? {}) }
         if (req.idempotencyKey) headers['idempotency-key'] = req.idempotencyKey
         const body = encodeBody(req.body, headers)
@@ -74,8 +76,9 @@ export function createRestHttp(o: RestOptions): Http {
         const timer = setTimeout(() => ctl.abort(), o.timeoutMs ?? 30_000)
         let res: Response
         try {
-          res = await fetchFn(a.url, { method: req.method, headers: a.headers, body: body as any, signal: ctl.signal })
+          res = await fetchFn(a.url, { method: req.method, headers: a.headers, body: body as any, signal: req.signal ? AbortSignal.any([ctl.signal, req.signal]) : ctl.signal })
         } catch (e: any) {
+          req.signal?.throwIfAborted()
           throw new RestError(e?.name === 'AbortError' ? `request timed out: ${req.method} ${new URL(full).pathname}` : `network error: ${e?.message ?? e}`)
         } finally {
           clearTimeout(timer)
@@ -91,7 +94,7 @@ export function createRestHttp(o: RestOptions): Http {
           const wait = retryAfterMs(res.headers, now()) ?? Math.min(maxWait, 500 * 2 ** attempt)
           if (wait > maxWait) throw new RestError(`rate limited; the system asks to wait ${Math.round(wait / 1000)} s (limit ${Math.round(maxWait / 1000)} s)`, res.status)
           await res.text().catch(() => '')
-          await sleep(wait)
+          await untilAborted(sleep(wait), req.signal)
           continue
         }
         const text = await res.text()

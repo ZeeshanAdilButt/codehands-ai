@@ -50,7 +50,9 @@ Question: what starts on a timer? Plain timing ("Every weekday at 08:00") for cr
 
 ## Alerts
 
-What fired (open or all, with a count, mark as seen, links to the runs and deployments) and the rules in words, with their numbers ("hours a review may wait: 24") that the owner can change, turn off or remove. New rules have a number field per type, an email, and for success and time rules an opt in to roll live back.
+What fired (open or all, with a count, mark as seen, links to the runs and deployments) and the rules in words, with their numbers ("hours a review may wait: 24") that the owner can change, turn off or remove. New rules have a number field per type, an email, a Slack tick (once a webhook is saved), and for success and time rules an opt in to roll live back. A delivery that failed is shown under the alert.
+
+Tell reviewers (owner only, same screen): email addresses and a Slack webhook that are told when a run starts waiting for a person, a test button with the result per recipient, and the notices that did not arrive. The link in a message (`#/review/<id>?workspace=<id>`) opens that review after sign-in; an answered one says it is not waiting any more.
 
 ## Cost
 

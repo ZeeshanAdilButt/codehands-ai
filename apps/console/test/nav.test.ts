@@ -6,7 +6,7 @@ describe('navigation', () => {
     for (const n of NAV) expect(GROUPS).toContain(n.group)
     expect(NAV.filter((n) => n.group === 'Build').map((n) => n.label)).toEqual(['Projects', 'Ask AI', 'Blueprints', 'Workflows'])
     expect(NAV.filter((n) => n.group === 'Operate').map((n) => n.label)).toEqual(['Runs', 'Review queue', 'Feedback', 'Tests', 'Deployments', 'Schedules', 'Alerts', 'Cost', 'Quality'])
-    expect(NAV.filter((n) => n.group === 'Setup').map((n) => n.label)).toEqual(['Connections', 'Models', 'Memory', 'People', 'AI settings'])
+    expect(NAV.filter((n) => n.group === 'Setup').map((n) => n.label)).toEqual(['Connections', 'Models', 'Memory', 'People', 'Data retention', 'AI settings', 'Database'])
   })
   it('hides owner and desktop items from people who cannot use them', () => {
     const labels = (o: { owner: boolean; desktop: boolean }) => navFor(o).map((n) => n.label)

@@ -6,7 +6,7 @@ The web app for the agency and its clients. It runs on one machine on top of the
 
 ```bash
 pnpm install
-pnpm start          # builds the web app, then starts the API, the workers, the schedules loop and the console on http://127.0.0.1:8788
+pnpm start          # builds the web app, then starts the API, the workers, the timers (schedules, mail, alerts, review notices) and the console on http://127.0.0.1:8788
 ```
 
 Add `--no-open` to keep the browser from opening. Other commands:
@@ -21,7 +21,7 @@ Environment: `PORT`, `JIFFY_DATA_DIR`, `JIFFY_CLIENTS_DIR`, `JIFFY_OWNER_EMAIL`,
 
 ### The login the first start creates
 
-On the first start (no users yet) one **agency owner** is created: `owner@jiffy.local` (or `JIFFY_OWNER_EMAIL`). Its password is `JIFFY_OWNER_PASSWORD` when that is set. Otherwise one is generated, printed once and saved to `.data/console/first-login.txt` (outside git; delete it after you change the password). Lost it: `pnpm ops reset-link --email owner@jiffy.local` prints a reset link.
+On the first start (no users yet) one **agency owner** is created: `owner@jiffy.local` (or `JIFFY_OWNER_EMAIL`). Its password is `JIFFY_OWNER_PASSWORD` when that is set. Otherwise one is generated and saved to `.data/console/first-login.txt` (outside git, and never printed, because output often ends up in a log; the file is deleted when you change the password). Lost it: `pnpm ops reset-link --email owner@jiffy.local` prints a reset link.
 
 ## Who sees what
 
@@ -39,6 +39,7 @@ Sign-in, accept-invitation (`/accept-invite?token=`) and reset-password (`/reset
 | --- | --- | --- |
 | Client folders written by Ask AI | `clients/WORKSPACE/NAME/` | yes, commit them when you are happy |
 | Database (embedded Postgres) and stored files | `.data/console/platform/` | no |
+| A Postgres saved on the Database screen (encrypted) | `.data/console/database.enc.json` and `database.key` | no |
 | Interviews, build records, sandboxes | `.data/console/interviews/`, `.data/console/tenants/WORKSPACE/` | no |
 | Settings and a saved API key | `.data/console/settings.json` | no |
 
@@ -49,17 +50,19 @@ Sign-in, accept-invitation (`/accept-invite?token=`) and reset-password (`/reset
 | Home | The first screen: one next step, a first-run checklist that follows what really exists (AI provider ready, project or workspace, interview, generated files, a built box, a deployed and run sample), what needs you (reviews, failed runs, alerts, prompt proposals, folders that do not compile) and the busiest workflows | `/api/ai`, `/api/interviews`, `/api/clients`, `/v1/workflows`, `/v1/runs`, `/v1/reviews`, `/v1/alerts`, `/v1/prompt-proposals` |
 | Workflows | Deployed workflows and client folders | `/v1/workflows`, `/api/clients` |
 | Ask AI | The interview, the checklist, the canvas, generate, fix. Lists what each turn changed, keeps locked and built boxes out of the builder's reach, and asks before Generate changes the contract of accepted code (that box then needs a new build). Starts from the closest blueprint (or one you pick, or none), knows the connector library and that PDF, Word and Excel can be inputs | `/api/interviews/*`, `/v1/blueprints` |
-| Client folder | Compiler check, files, Build it, diff, accept or reject, deploy as draft, Run a test | `/api/clients/*`, `/api/builds/*`, `/api/workflows/:name/samples`, `/api/workflows/:name/test-run`, `/api/runs/:id/outcome` |
+| Client folder | Compiler check, files, Build it, diff, accept or reject, deploy as draft, Run a test, [data tables](#data-tables) | `/api/clients/*`, `/api/builds/*`, `/api/workflows/:name/samples`, `/api/workflows/:name/test-run`, `/api/runs/:id/outcome` |
 | Blueprints | The six ready-made workflows: search, what they need, questions they ask, "Start Ask AI from this" | `/v1/blueprints` |
 | Connections | Connections of the workspace; connect Gmail, IMAP and SMTP, REST, SQL, HubSpot, Odoo or Business Central; Test | `/v1/connector-library`, `/v1/connections`, `/v1/connections/:name/test` |
 | Runs, Review queue, Tests, Deployments | As before | `/v1/runs`, `/v1/reviews`, `/v1/workflows/*` |
 | Schedules | Cron or interval, preview of the next runs, pause, resume, remove | `/v1/schedules` |
-| Alerts | What fired, rules (the owner edits), check now | `/v1/alerts`, `/v1/alert-rules` |
+| Alerts | What fired, rules (the owner edits), check now, and who is told when a run waits for a person (email, Slack, a test message) | `/v1/alerts`, `/v1/alert-rules`, `/v1/review-notices` |
 | Cost | Totals, per day, box and model, top runs, budgets (the owner edits) | `/v1/cost/*` |
 | Quality (Judges, Prompt proposals) | One navigation item, two tabs. Create a judge and check it against your pass and fail marks; compare, approve or reject a proposed prompt | `/v1/judges` |
 | Prompt proposals | Compare, approve (saved under the label `proposed`) or reject | `/v1/prompt-proposals` |
 | Models, Memory | As before | `/v1/models`, `/v1/memories` |
+| Data retention | How long this workspace keeps run data, turned on by the owner, and what has been removed | `/v1/retention` |
 | AI settings | Provider readiness, connection tests, API keys and model names (owner) | `/api/ai/*` |
+| Database | Which database is in use, test a Postgres and save it for the next start (owner). See [Choosing the database](#choosing-the-database) | `/api/database` |
 
 Built since: the Ask AI session per interview with live progress and the login that is billed; People (invitations with a role, pending list, copy link, revoke); Password and the first-password bar; Code tab editing for a client component (library code stays read only); canvas editing (palette, drag or form arrows, delete a box) on the client folder page; Rerun from this box on a run; Connectors with secrets in an encrypted local vault (`vault.enc.json` and `vault.key` in the data folder, or `JIFFY_VAULT_KEY`). Never committed or pushed by any of it. Still not built: editing the canvas from the Ask AI interview picture, editing library code, SSO.
 
@@ -72,13 +75,60 @@ They sit behind the same guard as `/v1`, one entry each in `apps/console/src/gat
 | `GET /api/about` | any seat |
 | `GET /api/ai`, `PUT /api/ai/last`, `POST /api/ai/test` | `builder.use` (agency) |
 | `PUT /api/ai/settings` | `ai.configure` (agency owner) |
+| `GET /api/database`, `POST /api/database/test`, `PUT /api/database`, `DELETE /api/database` | `database.configure` (agency owner, no workspace) |
 | interviews, `GET /api/clients...`, `POST /api/clients/:name/check`, `GET /api/clients/:name/rebuild-check`, `GET /api/interviews/:id/changes`, `PUT /api/interviews/:id/lock`, `POST /api/clients/:name/builds`, `GET /api/builds/:id`, `POST /api/builds/:id/reject`, `GET /api/clients/:name/samples` | `builder.use` |
 | `POST /api/builds/:id/accept`, `POST /api/clients/:name/deploy`, `POST /api/clients/:name/run` | `build.write` (agency) |
 | `GET /api/workflows/:name/graph`, `GET /api/components/source` | `platform.read` (agency) |
+| `GET /api/clients/:name/tables` | `builder.use` |
+| `PUT /api/clients/:name/tables` | `build.write` (agency) |
+| `POST /api/clients/:name/tables/apply` | `tables.apply` (agency owner) |
 
 `POST /api/clients/:name/builds` takes `{ provider, boxes?, repairs? }`. `repairs` is how many more times the provider may try when checks fail: a whole number from 0 to 3, 2 when left out. Before the first attempt the provider is asked once per box for extra test cases; what came of it is on the record (`extraCases`), and each check line of a test case has `testCase` (`own`, `ai` or `real`). The build record lists every attempt with its checks (`attempts`), and the tokens and cost the provider reported (`usage`, on the record and on each attempt; a figure that was not reported is absent). See [builder.md](builder.md#what-a-build-used).
 
 `POST /api/builds/:id/accept` takes `{ reason? }` (up to 2000 characters). When a check of the build failed, a reason that is not blank is required, else the answer is `409` and nothing is copied.
+
+## Choosing the database
+
+The console uses the first of these, decided once at start: `DATABASE_URL` from the environment, then the Postgres saved on the **Database** screen, then the built-in one.
+
+- `GET /api/database` says which is in use, what is saved for the next start and whether a restart is needed.
+- `POST /api/database/test` takes `{ connectionString? }` (the saved one when left out) and answers `{ ok, address, message, steps }`. The steps are reachable, version (14 or newer), rights and row security. The last two are tried for real (create a table, create and take the role `ap_app`, read back one workspace's rows only) in a transaction that is always rolled back.
+- `PUT /api/database` takes `{ connectionString }`, tests it again and saves it only when every step passes.
+- `DELETE /api/database` removes the saved one.
+
+A connection string is a secret. It is kept encrypted in its own file (not in the connector vault, so no workflow can name it), no answer returns it and it is shown only with the password as `****`.
+
+Switching does not move data, and takes effect at the next start. An empty database gets its tables, the demo workspace and a first owner account as on a first start. Client folders and uploaded files stay on the machine. When the saved database cannot be reached, or the saved file cannot be opened, the console does not start and says why: falling back to the built-in database would look like lost data. Delete `database.enc.json` to go back, or set `DATABASE_URL`. The command line tools (`pnpm ops`) do not read the saved choice.
+
+## Data tables
+
+A client folder may declare tables of its own in one file, `tables.yaml`. The **Data tables** card on the client folder screen edits it, shows the exact SQL it means, and lets the agency owner apply it. Saving the file changes nothing in the database.
+
+```yaml
+tables:
+  orders:
+    columns:            # text, integer, number, boolean, date, timestamp, json
+      order_no: text
+      customer: text
+      total: number
+    key: [order_no]     # tells rows apart; key columns are always required
+    required: [customer]
+```
+
+- **Allowed changes:** a new table, a new column that may be empty, and letting a required column be empty. Everything that would drop or rewrite data is refused with the reason (removing or renaming a table or column, another type, another key, a new required column), and then nothing in the file is applied.
+- **Walls:** each workspace gets its own table in the database, with `tenant_id` and row level security. A name belongs to one client folder of the workspace. In the desktop app the folder is known by its project (the creation time in `jiffy.project.json`), its workspace and its own name, so moving, renaming or cloning the project keeps its tables.
+- **Test and live rows** are kept apart by the `env` column: draft and staging runs see only what draft and staging runs wrote.
+- **Boxes** use three tools and never SQL. List the ones a component calls in its `tools` field. The library box `code/call-tool` can call them too.
+
+| Tool | Input | Answer |
+| --- | --- | --- |
+| `table-insert` | `{ table, row }` | `{ inserted }`: false when a row with that key is already there, which is left as it is |
+| `table-find` | `{ table, where?, limit? }` | `{ rows }` with equal values (`null` matches empty), in key order, 100 unless said, 1000 at most |
+| `table-update` | `{ table, key, set }` | `{ updated }`: the one row with that key |
+
+A date is `2026-01-31`; a timestamp carries its zone, `2026-01-31T09:30:00Z`. The calls are recorded like every tool call, so a replay reads the record and writes nothing. When a replay makes a call that is not in the record (a changed prompt, a hand written test case), an action box is told the write happened and nothing is written.
+
+`GET /api/clients/:name/tables` answers the file, the plan (`changes`, `statements`, `refused`, `hash`), the applied tables and the history. `PUT` takes `{ content }` and saves only a file that reads. `POST .../tables/apply` takes `{ hash }` and runs exactly the statements of that plan, all or none; it answers 409 when the plan is no longer the one shown or something is refused. Applied changes are kept in `client_table_changes`, apart from the platform's own migrations, and a logical backup restores the tables from it.
 
 ## From a blueprint to a running draft
 
@@ -96,7 +146,7 @@ State never depends on colour alone (a coloured badge carries an icon, a failed 
 
 ## Navigation and keyboard
 
-The sidebar is grouped by task: Home, Build (Projects in the desktop app, Ask AI, Blueprints, Workflows), Operate (Runs, Review queue, Tests, Deployments, Schedules, Alerts, Cost, Quality) and Setup (Connections, Models, Memory, People, AI settings). Groups collapse and the choice is remembered; the rail button collapses the whole sidebar to icons. Reviews waiting and alerts nobody has seen show as counts. The client workspace (and in the desktop app the project) is switched from the top of the sidebar. On a phone the groups sit in a drawer behind a bottom bar (Home, Ask AI, Runs, Review, More).
+The sidebar is grouped by task: Home, Build (Projects in the desktop app, Ask AI, Blueprints, Workflows), Operate (Runs, Review queue, Tests, Deployments, Schedules, Alerts, Cost, Quality) and Setup (Connections, Models, Memory, People, AI settings, Database). Groups collapse and the choice is remembered; the rail button collapses the whole sidebar to icons. Reviews waiting and alerts nobody has seen show as counts. The client workspace (and in the desktop app the project) is switched from the top of the sidebar. On a phone the groups sit in a drawer behind a bottom bar (Home, Ask AI, Runs, Review, More).
 
 | Keys | What they do |
 | --- | --- |

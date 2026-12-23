@@ -2,6 +2,20 @@ import type { ModelCapability, ModelPolicy, PlatformEvent } from '@ap/core'
 
 export * from './documents.ts'
 
+/** What a log line says besides what happened. `error` is turned into its message; the error object is never written. */
+export interface LogFields {
+  workspace?: string
+  run?: string
+  error?: unknown
+  [name: string]: unknown
+}
+/** Server logs: one line per event. Never pass a password, a token or a request body. */
+export interface Logger {
+  info(event: string, fields?: LogFields): void
+  warn(event: string, fields?: LogFields): void
+  error(event: string, fields?: LogFields): void
+}
+
 /** SQL access. Always bound to a tenant unless it is the root handle. */
 export interface Database {
   query<T = Record<string, any>>(sql: string, params?: unknown[]): Promise<T[]>
@@ -21,6 +35,8 @@ export interface HttpRequest {
   headers?: Record<string, string>
   body?: unknown
   idempotencyKey?: string
+  /** Fires when whoever asked has stopped waiting: end the request. */
+  signal?: AbortSignal
 }
 export interface HttpResponse {
   status: number
@@ -45,8 +61,12 @@ export interface ModelRequest {
   /** Optional deterministic sampling seed (used by providers that support it). */
   seed?: number
   maxTokens?: number
+  /** The first this many characters of `prompt` are the same from call to call, so a provider may cache them. */
+  cachePrefixChars?: number
   /** Optional per-call timeout in milliseconds. */
   timeoutMs?: number
+  /** Fires when whoever asked has stopped waiting: a provider ends its request. */
+  signal?: AbortSignal
   /** Metadata for the recorder, router, and gateway. */
   meta?: { promptKey?: string; nodeId?: string; tenantId?: string; customer?: string; attempt?: number; /** Which try of this one call the gateway is on (1 = first), when it retries a busy provider. */ providerTry?: number }
 }
@@ -58,6 +78,9 @@ export interface ModelResponse {
   tokensIn: number
   tokensOut: number
   costUsd: number
+  /** The part of `tokensIn` the provider read from its prompt cache, and the part it wrote to it. */
+  cachedTokens?: number
+  cacheWriteTokens?: number
   /** Routing/gateway metadata populated by ModelGateway. */
   requestedModel?: string
   strategy?: ModelPolicy['strategy'] | 'single'
@@ -112,11 +135,12 @@ export interface Queue {
   enqueue(msg: { tenantId: string; queue: string; payload: unknown; runAt?: Date; dedupeKey?: string }): Promise<{ id: string; deduped: boolean }>
   /** Take the next ready message, or undefined. Honours per-tenant limits. */
   claim(queue: string, opts?: { workerId?: string }): Promise<QueueMessage | undefined>
-  complete(id: string): Promise<void>
+  /** `attempts` (as claimed) makes it count only while this claim still holds the message. */
+  complete(id: string, attempts?: number): Promise<void>
   /** Give a claimed message back. `final` is true when its attempts are used up and it will not run again. */
-  fail(id: string, error: string, opts?: { retryInMs?: number }): Promise<{ final: boolean }>
-  /** Says the worker is still busy, so the message is not taken back as stale. */
-  touch(id: string): Promise<void>
+  fail(id: string, error: string, opts?: { retryInMs?: number; attempts?: number }): Promise<{ final: boolean }>
+  /** Says the worker is still busy, so the message is not taken back as stale. False when the claim no longer holds it. */
+  touch(id: string, attempts?: number): Promise<boolean | void>
 }
 
 export interface EventSink {
@@ -156,6 +180,11 @@ export interface ComponentContext {
   /** Why earlier tries failed, for the model to read. */
   feedback: string[]
   customer?: string
+  /**
+   * Fires when this try is over: it took longer than the box's `timeout`, or the pass stopped. Every other member here
+   * already refuses from then on; a box that waits on something of its own should watch it too.
+   */
+  signal: AbortSignal
   /** Same for the same run and box, so outside systems can ignore a repeated write. */
   idempotencyKey: string
   /** True during replay and shadow runs: Actions must not write. */
@@ -175,6 +204,23 @@ export interface ToolScope {
   workflow: string
   nodeId: string
   customer?: string
+  /** `staging` for draft and staging runs: data they write is kept apart from live data. */
+  environment?: 'live' | 'staging'
+}
+
+export type TableRow = Record<string, unknown>
+
+/**
+ * A workspace's own database tables, declared in a client folder's tables.yaml and applied by the owner. Bound to one
+ * workspace. There is no SQL here on purpose: rows are inserted, found by equal values and updated by their key.
+ */
+export interface ClientTables {
+  /** `inserted` is false when a row with that key is already there. It is left as it is, so a retry is harmless. */
+  insert(table: string, row: TableRow): Promise<{ inserted: boolean }>
+  /** Rows whose columns equal `where` (null matches empty), in key order. At most `limit` (100 unless said, 1000 at most). */
+  find(table: string, opts?: { where?: TableRow; limit?: number }): Promise<{ rows: TableRow[] }>
+  /** Changes the one row with this key. `updated` is false when there is none. */
+  update(table: string, key: TableRow, set: TableRow): Promise<{ updated: boolean }>
 }
 
 /** Reads the approved memories that apply to the asking box. Counts no use; only prompts do. */
@@ -189,6 +235,7 @@ export interface MemoryReader {
  */
 export interface ToolServices {
   memory?: MemoryReader
+  tables?: ClientTables
 }
 export type ToolServiceFactories = { [K in keyof ToolServices]: (scope: ToolScope) => NonNullable<ToolServices[K]> }
 
@@ -199,6 +246,8 @@ export interface ToolDeps extends ToolServices {
   documents: Documents
   scope: ToolScope
   emit?: ToolEmit
+  /** Fires when the box stops waiting for this call. A long tool stops its work. */
+  signal?: AbortSignal
 }
 
 export interface Tool {
@@ -206,6 +255,11 @@ export interface Tool {
   description?: string
   /** JSON schema of the input, when the tool has one (MCP tools do). */
   inputSchema?: unknown
+  /**
+   * What an action box is told in a replay when this call is not in the record, so the replay can carry on without
+   * doing it. `read` marks a call that asks for data: with no recorded run at all it stays a miss.
+   */
+  standIn?: { answer: unknown; read?: boolean }
   call(input: unknown, deps: ToolDeps): Promise<unknown>
 }
 
@@ -298,8 +352,11 @@ export interface RunCreator {
 }
 
 export interface RunProcessor {
-  /** `retryAt`: a box waits to try again; start the run again at that time. */
-  process(tenantId: string, runId: string, resume?: HumanAnswer): Promise<{ status: string; retryAt?: Date }>
+  /**
+   * `retryAt`: a box waits to try again; start the run again at that time. `reviewId`: the review `resume` answers;
+   * an answer for a review the run is no longer waiting at is ignored. `signal`: stop the pass, it is not ours any more.
+   */
+  process(tenantId: string, runId: string, resume?: HumanAnswer, opts?: { reviewId?: string; signal?: AbortSignal }): Promise<{ status: string; retryAt?: Date }>
   markFailed(tenantId: string, runId: string, error: string): Promise<void>
 }
 
