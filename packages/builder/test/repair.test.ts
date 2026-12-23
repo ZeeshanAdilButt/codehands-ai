@@ -125,6 +125,35 @@ describe('repair after failed checks', () => {
     mgr.reject(done.id)
   }, 300000)
 
+  it('does not let a new required setting stop the test cases from running', async () => {
+    const { mgr, client, build } = setup(CASES)
+    const contract = readFileSync(client(`${BOX}/contract.ts`), 'utf8')
+    const changed = (settings: string) => ({ path: `${BOX}/contract.ts`, content: contract.replace('export const config = z.object({})', `export const config = z.object(${settings})`) })
+    expect(changed('{ must: z.string() }').content).not.toBe(contract)
+    const wrong = [code(USES_WORDS), words('wrong')]
+    const name = 'Summarise the order: can still run its test cases'
+
+    // the setting is added in contract.ts, and the provider is told to take it out again
+    const provider = new ScriptedProvider([reply(...wrong, changed('{ must: z.string() }')), reply(words('right'), changed('{}'))])
+    const done = await build(provider, { repairs: 1 })
+    expect(done.attempts!.map((a) => failed(a.checks))).toEqual([[name], []])
+    expect(done.attempts![0].checks.find((c) => c.name === name)!.detail).toContain('"must"')
+    expect(provider.calls[1].prompt).toContain('"must"')
+    mgr.reject(done.id)
+
+    // the same when component.ts brings its own settings and leaves contract.ts alone
+    const inlined = USES_WORDS.replace('  config,\n', '  config: z.object({ must: z.string() }),\n').replace("import { WORD }", "import { z } from 'zod'\nimport { WORD }")
+    const own = await build(new ScriptedProvider([reply(code(inlined), words('wrong'))]), { repairs: 0 })
+    expect(failed(own.checks)).toEqual([name])
+    expect(() => mgr.accept(own.id)).toThrow(/can still run its test cases.*reason/)
+    mgr.reject(own.id)
+
+    // a setting with a default, or one that may be left out, stops nothing
+    const fine = await build(new ScriptedProvider([reply(code(USES_WORDS), words('right'), changed('{ a: z.string().default("x"), b: z.number().optional() }'))]), { repairs: 0 })
+    expect(failed(fine.checks)).toEqual([])
+    expect(fine.checks.find((c) => c.name === 'Summarise the order: empty order')!.status).toBe('pass')
+  }, 300000)
+
   it('does not let the checks pass because a test case was changed or the cases file was broken', async () => {
     const { build } = setup(CASES)
     const cases = (content: string) => ({ path: `${BOX}/tests/cases.yaml`, content })

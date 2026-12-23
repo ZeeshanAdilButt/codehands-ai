@@ -51,13 +51,13 @@ function casesPrompt(sandbox: string, box: { use: string; label: string; purpose
 }
 
 type Schema = { safeParse(v: unknown): { success: boolean }; shape?: Record<string, unknown> }
-type Contract = { input?: Schema; output?: Schema }
+type Contract = { config?: unknown; input?: Schema; output?: Schema }
 
 /**
  * The box's contract, or undefined when it cannot be loaded. Loaded from a throwaway copy: a module stays in memory under
  * its path, and the code writer may still change these files.
  */
-async function contractOf(sandbox: string, use: string): Promise<Contract | undefined> {
+export async function contractOf(sandbox: string, use: string): Promise<Contract | undefined> {
   const copy = `${sandbox}-contract`
   try {
     cpSync(sandbox, copy, { recursive: true })

@@ -9,7 +9,7 @@ import { checkWorkflow, clientSlug, importComponent, readClientIr } from './clie
 import { componentOf, freezeComponents, refreezeCode } from './freeze.ts'
 import { codeRuleBreaks, isCodeFile, notLoadable } from './code-rules.ts'
 import { CaseNeeds, RECORDED_CASES, caseContext, readRecordedCases, withoutPaths } from './box-cases.ts'
-import { addExtraCases, type ExtraCases } from './ai-cases.ts'
+import { addExtraCases, contractOf, type ExtraCases } from './ai-cases.ts'
 import { casesOfText, casesPath, keptCases, textOf, type BoxCase as Case } from './case-file.ts'
 import type { ComponentRegistry, ComponentDef } from '@ap/core'
 import { tmpdir } from 'node:os'
@@ -252,11 +252,19 @@ function thrown(name: string, e: unknown): CheckLine {
   return e instanceof CaseNeeds ? { name, status: 'not run', detail: msg } : { name, status: 'fail', detail: `It threw: ${msg}` }
 }
 
+/** The settings a config schema insists on: what is wrong with giving it none, as a plain case does. */
+function neededSettings(config: unknown): string[] {
+  const r = (config as ComponentDef['config'] | undefined)?.safeParse({})
+  return !r || r.success ? [] : r.error.issues.map((i) => i.path.map(String).join('.'))
+}
+
 /**
  * Runs a component's own cases: the input must fit the contract, and when the case expects an object, the
  * output must contain it. Cases written as a sentence cannot be checked by a machine and are listed as such.
+ * `neededBefore` is given by a build: the settings the contract insisted on before the code was written. A new one
+ * fails, since it would turn the cases into "not run" and nothing would be left to check the code.
  */
-export async function runComponentCases(componentFile: string, casesFile: string | undefined, label: string): Promise<CheckLine[]> {
+export async function runComponentCases(componentFile: string, casesFile: string | undefined, label: string, neededBefore?: string[]): Promise<CheckLine[]> {
   const lines: CheckLine[] = []
   let def: ComponentDef
   try {
@@ -265,6 +273,11 @@ export async function runComponentCases(componentFile: string, casesFile: string
     lines.push({ name: `${label}: loads`, status: 'pass', detail: `${def.name} (${def.kind})` })
   } catch (e) {
     return [{ name: `${label}: loads`, status: 'fail', detail: (e as Error).message }, ...unrun(casesFile, label, 'The component does not load.')]
+  }
+  const added = neededBefore ? neededSettings(def.config).filter((s) => !neededBefore.includes(s)) : []
+  if (added.length) {
+    const which = added.map((s) => `"${s}"`).join(', ')
+    lines.push({ name: `${label}: can still run its test cases`, status: 'fail', detail: `The component now requires a setting that it did not before this build: ${which}. The test cases give no settings, so they cannot run. Remove it, make it optional or give it a default, in contract.ts and component.ts.` })
   }
   const cases: Case[] = casesFile && existsSync(casesFile) ? ((parseYaml(readFileSync(casesFile, 'utf8')) as any)?.cases ?? []) : []
   for (const c of cases) {
@@ -522,6 +535,8 @@ export class BuildManager {
       this.save(rec)
     }
     const before = new Map(boxes.map((b) => [b.use, textOf(casesPath(sandbox, b.use))]))
+    const needed = new Map<string, string[]>()
+    for (const b of boxes) needed.set(b.use, neededSettings((await contractOf(sandbox, b.use))?.config))
     let prompt = task + casesSection(before) + '\n\nBuild every component listed above now.'
     for (let n = 1; ; n++) {
       const attempt: BuildAttempt = { n, startedAt: new Date().toISOString(), checks: [] }
@@ -555,7 +570,7 @@ export class BuildManager {
         }
       }
       rec.changes = await diffSandbox(clientDir, sandbox, allowed)
-      rec.checks = attempt.checks = await this.check(sandbox, boxes, rec.changes, n, lost)
+      rec.checks = attempt.checks = await this.check(sandbox, boxes, rec.changes, n, lost, needed)
       attempt.finishedAt = new Date().toISOString()
       const failed = rec.checks.filter((c) => c.status === 'fail')
       if (attempt.error || !failed.length || n > rec.repairs!) break
@@ -572,7 +587,7 @@ export class BuildManager {
   }
 
   /** Everything that is checked, on the working copy as it is now. */
-  private async check(sandbox: string, boxes: { label: string; use: string }[], changes: FileChange[], attempt: number, lost: Map<string, string>): Promise<CheckLine[]> {
+  private async check(sandbox: string, boxes: { label: string; use: string }[], changes: FileChange[], attempt: number, lost: Map<string, string>, needed: Map<string, string[]>): Promise<CheckLine[]> {
     const checks: CheckLine[] = []
     const blocked = changes.filter((c) => !c.allowed)
     if (blocked.length) checks.push({ name: 'Stayed inside the boxes', status: 'fail', detail: `These files are outside the boxes being built and will not be accepted: ${blocked.map((b) => b.path).join(', ')}` })
@@ -605,7 +620,7 @@ export class BuildManager {
           continue
         }
         try {
-          const lines = await runComponentCases(f, casesFile, b.label)
+          const lines = await runComponentCases(f, casesFile, b.label, needed.get(b.use))
           checks.push(...lines.map(here))
         } catch (e) {
           checks.push({ name: `${b.label}: test cases`, status: 'fail', detail: `The test cases could not be run: ${(e as Error).message}` })
