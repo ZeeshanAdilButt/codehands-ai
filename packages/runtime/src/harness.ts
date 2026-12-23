@@ -399,6 +399,7 @@ export class Harness {
     const ids = { tenantId: env.tenantId, runId: env.runId }
     if (env.replay) {
       const rec = env.replay.source.reviews.get(`${nodeId}|${visit}`)
+      if (!rec && env.replay.source.runId === null) await this.deps.sink.write({ ...ids, type: 'replay.unanswered', nodeId, data: { kind: 'person', name: nodeId, visit } })
       if (!rec) throw new FatalError(`replay: box "${nodeId}" asked a person, but the recording has no answer for it`, 'replay_miss')
       await this.deps.sink.write({ ...ids, type: 'review.answered', nodeId, key: `review:${nodeId}:${visit}:answered`, data: { visit, answer: rec, replayed: true } })
       return rec
