@@ -147,7 +147,7 @@ describe('build it: sandbox, provider, checks, accept or reject', () => {
     const rec = mgr.start('Demo Shop', 'all', new ScriptedProvider([{ files: [
       { path: 'components/code/summarise-order/component.ts', content: COMPONENT_TS.replace("return { summary:", "return { summary: 5, nope:") },
       { path: 'workflow.yaml', content: 'workflow: hacked\n' },
-    ], notes: 'x' }]))
+    ], notes: 'x' }]), { repairs: 0 })
     await mgr.idle()
     const done = mgr.get(rec.id)!
     const by = Object.fromEntries(done.checks.map((c) => [c.name, c]))
