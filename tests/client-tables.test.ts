@@ -210,6 +210,59 @@ describe('client data tables', () => {
   }, 60000)
 })
 
+describe('column names that read like parts of the platform SQL', () => {
+  // `t` is what the statements call the table, `row` is what find calls its answer
+  const YAML = `
+tables:
+  notes:
+    columns: { id: text, t: text }
+    key: [id]
+  blobs:
+    columns: { id: text, t: json }
+    key: [id]
+  ranks:
+    columns: { a: text, row: integer }
+    key: [row]
+`
+  const rows = {
+    notes: [{ id: '1', t: 'hello' }],
+    blobs: [{ id: '1', t: { secret: 'x' } }],
+    ranks: [{ a: 'b', row: 1 }, { a: 'a', row: 2 }],
+  }
+  let p: Platform
+  const find = async (tables: ClientTableService, name: string) => (await tables.rows('a', 'live').find(name)).rows
+
+  beforeAll(async () => {
+    p = await createPlatform()
+    await p.services.admin.ensureTenant('a')
+    const t = p.services.clientTables
+    const declared = parseClientTables(YAML)
+    await t.apply('a', FOLDER, declared, { hash: (await t.plan('a', FOLDER, declared)).hash, by: 'owner' })
+    for (const [name, list] of Object.entries(rows)) for (const row of [...list].reverse()) await t.rows('a', 'live').insert(name, row)
+  }, 60000)
+  afterAll(async () => {
+    await p.close()
+  })
+
+  it('finds whole rows from a table with a column called t', async () => {
+    expect(await find(p.services.clientTables, 'notes')).toEqual(rows.notes)
+    expect(await find(p.services.clientTables, 'blobs')).toEqual(rows.blobs)
+  })
+
+  it('orders by a key column called row', async () => {
+    expect(await find(p.services.clientTables, 'ranks')).toEqual(rows.ranks)
+  })
+
+  it('backs up and restores whole rows', async () => {
+    const dump = await dumpLogical(p.root)
+    const fresh = await createPgliteDatabase()
+    await migrateAll(fresh)
+    await restoreLogical(fresh, dump)
+    for (const [name, list] of Object.entries(rows)) expect(await find(new ClientTableService(fresh), name)).toEqual(list)
+    await fresh.close()
+  }, 60000)
+})
+
 describe('a box and client data tables', () => {
   it('tells the code writing AI about every table tool, and that there is no SQL', () => {
     const names = tools.map((t) => t.name).filter((n) => n.startsWith('table-'))

@@ -41,7 +41,8 @@ async function tableOrder(root: Database): Promise<string[]> {
  */
 export async function dumpLogical(root: DatabaseRoot): Promise<LogicalDump> {
   const tables: LogicalDump['tables'] = {}
-  for (const t of await tableOrder(root)) tables[t] = (await root.query(`select coalesce(jsonb_agg(to_jsonb(t)), '[]'::jsonb) as rows from ${q(t)} t`))[0].rows
+  // `t.*`, not `t`: a table with a column called t would otherwise be dumped as that column alone
+  for (const t of await tableOrder(root)) tables[t] = (await root.query(`select coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) as rows from ${q(t)} t`))[0].rows
   const migrations = (await root.query<{ id: number }>('select id from schema_migrations order by id')).map((r) => r.id)
   return { format: 'jiffy-logical-v1', createdAt: new Date().toISOString(), migrations, tables }
 }

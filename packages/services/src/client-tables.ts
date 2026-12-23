@@ -181,8 +181,10 @@ export class ClientTableService {
         }
         const limit = o.limit ?? 100
         if (!Number.isInteger(limit) || limit < 1 || limit > 1000) throw new BadRequestError('limit is a whole number from 1 to 1000')
-        // as JSON, so dates and numbers look the same from every database and in a replay
-        const out = await db.query(`select to_jsonb(t) - 'tenant_id' - 'env' as "row" from ${sql} t where ${where.join(' and ')} order by ${def.key.map(q).join(', ')} limit ${limit}`, params)
+        // As JSON, so dates and numbers look the same from every database and in a replay. A column may be called `t`
+        // or `row`: `t.*` is always the whole row, and `t.` in the order keeps a key from meaning the answer.
+        const order = def.key.map((c) => `t.${q(c)}`).join(', ')
+        const out = await db.query(`select to_jsonb(t.*) - 'tenant_id' - 'env' as "row" from ${sql} t where ${where.join(' and ')} order by ${order} limit ${limit}`, params)
         return { rows: out.map((r) => r.row as TableRow) }
       },
       update: async (name, key, set) => {
