@@ -6,10 +6,21 @@ const pct = (n: number) => `${Math.round(n * 100)}%`
 const cases = (n: number) => `${n} test ${n === 1 ? 'case' : 'cases'}`
 
 /**
- * `mine` is the score of the deployment that would go live, `total` the number of test cases, `bars` the scores of what
- * is live (and canary) now. With nothing to compare to, every case has to pass.
+ * What one deployment's results say. A case whose recorded run was removed by data retention cannot be checked by anybody,
+ * so it is left out of the score and of the cases still to be scored (`total`), and only counted in `purged`.
  */
-export function scoreGate(mine: Score | null, total: number, bars: (Score & { name: string })[]): Gate {
+export function tally(all: { id: string }[], results: Record<string, { score: number; status?: string | null }> | undefined): Score & { total: number; purged: number } {
+  const purged = all.filter((c) => results?.[c.id]?.status === 'purged').length
+  const scored = all.filter((c) => results?.[c.id] && results[c.id].status !== 'purged')
+  return { ok: scored.filter((c) => results![c.id].score >= 0.999).length, scored: scored.length, total: all.length - purged, purged }
+}
+
+/**
+ * `mine` is the score of the deployment that would go live, `total` the number of test cases that can be checked, `bars`
+ * the scores of what is live (and canary) now. With nothing to compare to, every case has to pass.
+ */
+export function scoreGate(mine: Score | null, total: number, bars: (Score & { name: string })[], purged = 0): Gate {
+  if (!mine && purged && !total) return { ok: false, text: `No test case can be checked: the recorded runs of all ${purged} were removed by data retention. Save a recent correct run as a test case.`, tone: 'w' }
   if (!mine) return { ok: false, text: 'Not scored. Run the tests first.', tone: 'w' }
   // a case added or changed since the last score has not been checked, so it cannot count as passing
   const unscored = total - mine.scored

@@ -3,7 +3,7 @@ import { POST, useGet, Hosted } from '../api'
 import { DataTable, PageHead, type Column } from '../ui'
 import { RunTest } from '../RunTest'
 import { PracticeNotice } from '../PracticeNotice'
-import { scoreGate } from '../score-gate'
+import { scoreGate, tally } from '../score-gate'
 import { Async, Confirm, EmptyState, ErrorState, Meter, ScrollTable, Section, Skeleton, Tag, TextDiff, ago, dur, exact, pct, plural, short, usd, useAct, useQuery } from '../operate-ui'
 
 interface Bundle { id: string; createdAt: string; createdBy: string | null; codeRef: string | null; testScore: number | null; labels: string[]; promptVersions: Record<string, string> }
@@ -29,7 +29,7 @@ export function Deployments({ name }: { name?: string }) {
   const wfs = useGet<any[]>('/v1/workflows')
   const wf = Q.get('workflow') || name || wfs.data?.[0]?.name
   const d = useGet<Dep>(wf ? `/v1/workflows/${wf}/deployments` : null)
-  const mx = useGet<{ cases: { id: string }[]; results: Record<string, Record<string, { score: number }>> }>(wf ? `/v1/workflows/${wf}/test-matrix` : null)
+  const mx = useGet<{ cases: { id: string }[]; results: Record<string, Record<string, { score: number; status?: string | null }>> }>(wf ? `/v1/workflows/${wf}/test-matrix` : null)
   const me = useGet<any>('/v1/auth/me')
   const isOwner = !!me.data?.memberships?.some((m: any) => m.role === 'agency-owner')
   const { busy, act } = useAct(() => (d.reload(), mx.reload()))
@@ -39,12 +39,8 @@ export function Deployments({ name }: { name?: string }) {
   const [runLabel, setRunLabel] = useState<'draft' | 'staging' | 'live'>()
 
   const byId = useMemo(() => Object.fromEntries((d.data?.bundles ?? []).map((b) => [b.id, b])) as Record<string, Bundle>, [d.data])
-  const rate = (id: string) => {
-    const rs = mx.data?.results[id]
-    const cases = mx.data?.cases ?? []
-    const scored = cases.filter((c) => rs?.[c.id])
-    return scored.length ? { ok: scored.filter((c) => rs![c.id].score >= 0.999).length, scored: scored.length } : null
-  }
+  const tallyOf = (id: string) => tally(mx.data?.cases ?? [], mx.data?.results[id])
+  const rate = (id: string) => { const t = tallyOf(id); return t.scored ? { ok: t.ok, scored: t.scored } : null }
   const liveId = d.data?.labels.live?.bundleId
   const live = liveId ? byId[liveId] : undefined
   // the one live went back to if it is rolled back: the bundle that was on the label before this one was put there
@@ -55,7 +51,8 @@ export function Deployments({ name }: { name?: string }) {
   const canaryId = d.data?.labels.canary?.bundleId
   const gate = (b: Bundle) => {
     const bars = [['live', live?.id], ['canary', canaryId]].filter(([, id]) => id && id !== b.id).flatMap(([name, id]) => { const r = rate(id as string); return r ? [{ name: name as string, ...r }] : [] })
-    return scoreGate(rate(b.id), mx.data?.cases.length ?? 0, bars)
+    const { total, purged } = tallyOf(b.id)
+    return scoreGate(rate(b.id), total, bars, purged)
   }
 
   const allCols: Column<Bundle>[] = [
