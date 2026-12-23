@@ -1,4 +1,4 @@
-import { NotFoundError, newId } from '@ap/core'
+import { ConflictError, NotFoundError, newId } from '@ap/core'
 import type { DatabaseRoot, MemoryReader, ToolScope } from '@ap/ports'
 
 export type MemoryScope = 'global' | 'workflow' | 'node' | 'customer'
@@ -48,13 +48,20 @@ export class MemoryService {
 
   async setStatus(tenantId: string, id: string, status: 'approved' | 'rejected' | 'retired', by: string): Promise<void> {
     const db = this.root.forTenant(tenantId)
+    // only from the status the decision is about: a screen that is out of date never undoes someone else's decision
+    const from = status === 'retired' ? 'approved' : 'proposed'
     const rows = await db.query(
       `update memories set status = $2, approved_by = case when $2 = 'approved' then $3 else approved_by end,
          valid_from = case when $2 = 'approved' then now() else valid_from end, valid_to = case when $2 = 'retired' then now() else valid_to end
-       where id = $1 returning id`,
-      [id, status, by],
+       where id = $1 and status = $4 returning id`,
+      [id, status, by, from],
     )
-    if (!rows.length) throw new NotFoundError(`memory ${id} not found`)
+    if (!rows.length) {
+      const [now] = await db.query('select status from memories where id = $1', [id])
+      if (!now) throw new NotFoundError(`memory ${id} not found`)
+      const was = now.status === 'proposed' ? 'still waiting for approval' : `already ${now.status}`
+      throw new ConflictError(`this memory is ${was}, so it was not ${status}. The list shows how it stands now.`)
+    }
     await db.query(`insert into audit_log (tenant_id, actor, action, target) values ($1,$2,$3,$4)`, [tenantId, by, `memory.${status}`, id])
   }
 

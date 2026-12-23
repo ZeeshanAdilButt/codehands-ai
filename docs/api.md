@@ -133,7 +133,7 @@ A rule whose type does not fit the expected value (a tolerance on a text) is com
 | `GET /v1/memory-suggestions` | any | `{ boxes, unplaced }`: review corrections and runs marked wrong that no memory was made from yet, per box. No model is called. See [quality.md](quality.md) |
 | `POST /v1/memory-suggestions` | client-admin | `{ workflow, nodeId, model }`: the model writes one rule from that box's evidence, stored as a `proposed` memory of the box. `201 { id, text, corrections, fails }`; 400 when there is nothing to learn or the model cannot be used; 409 when it repeats a rule or one is already being written |
 | `POST /v1/memories` | any | propose (`global`, `workflow`, `node`, `customer`) |
-| `POST /v1/memories/:id/approve`, `POST /v1/memories/:id/reject`, `POST /v1/memories/:id/retire` | client-admin | change status |
+| `POST /v1/memories/:id/approve`, `POST /v1/memories/:id/reject`, `POST /v1/memories/:id/retire` | client-admin | change status. Approve and reject apply only to a `proposed` memory, retire only to an `approved` one; anything else is a 409 that says how it stands |
 | `POST /v1/memories/:id/widen` | client-admin | `{ to }` is `workflow` or `global`: shares a box or workflow memory wider. An approved memory goes back to `proposed` and needs approval again. 400 when that move is not possible |
 
 ### Connections, Models, Sources
