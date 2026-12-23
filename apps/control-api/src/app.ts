@@ -360,9 +360,9 @@ export function createApp(p: Platform, o: AppOptions = {}) {
   // ---- Review ----
   app.get('/v1/reviews', async (c) => c.json(await s.runs.openReviews(t(c))))
   /** Reviews people have answered: what they decided, changed, how long it waited, and whether the correction was reused. */
-  app.get('/v1/reviews/history', async (c) => c.json(await s.runs.reviewHistory(t(c), { limit: Number(c.req.query('limit')) || undefined, offset: Number(c.req.query('offset')) || undefined, workflow: c.req.query('workflow') })))
+  app.get('/v1/reviews/history', async (c) => c.json(await s.runs.reviewHistory(t(c), { limit: Number(c.req.query('limit')) || undefined, offset: Number(c.req.query('offset')) || undefined, workflow: c.req.query('workflow'), show: z.enum(['corrected', 'rejected']).optional().parse(c.req.query('show')) })))
   app.get('/v1/reviews/:id', async (c) => c.json(await s.runs.review(t(c), c.req.param('id'))))
-  app.get('/v1/feedback', async (c) => c.json(await s.runs.feedback(t(c), Query.limit.parse(c.req.query('limit')))))
+  app.get('/v1/feedback', async (c) => c.json(await s.runs.feedback(t(c), Query.limit.parse(c.req.query('limit')), Number(c.req.query('offset')) || 0)))
   app.post('/v1/reviews/:id/answer', async (c) => {
     const b = await json(c, z.object({ decision: z.string(), changes: z.record(z.string(), z.unknown()).optional(), comment: z.string().optional() }))
     return c.json(await s.runs.answerReview(t(c), c.req.param('id'), { ...b, by: c.get('actor') }))
@@ -607,7 +607,7 @@ export function createApp(p: Platform, o: AppOptions = {}) {
     await s.retention.save(t(c), b, c.get('actor'))
     return c.json(await retentionView(t(c)))
   })
-  app.get('/v1/audit', async (c) => c.json(await s.admin.audit(t(c))))
+  app.get('/v1/audit', async (c) => c.json(await s.admin.audit(t(c), Number(c.req.query('limit')) || undefined, Number(c.req.query('offset')) || undefined)))
   app.get('/v1/queue', async (c) => c.json(await p.queue.stats('runs')))
 
   mountQuality(app, p, { t, json, HttpError })

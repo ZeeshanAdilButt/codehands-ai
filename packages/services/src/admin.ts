@@ -57,8 +57,8 @@ export class AdminService {
     }
   }
 
-  async audit(tenantId: string, limit = 100) {
-    return this.root.forTenant(tenantId).query('select actor, action, target, detail, at from audit_log order by id desc limit $1', [limit])
+  async audit(tenantId: string, limit = 100, offset = 0) {
+    return this.root.forTenant(tenantId).query('select id, actor, action, target, detail, at from audit_log order by id desc limit $1 offset $2', [Math.min(Math.max(limit, 1), 500), Math.max(offset, 0)])
   }
 
   async writeAudit(tenantId: string, actor: string, action: string, target?: string, detail: object = {}) {
