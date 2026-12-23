@@ -6,8 +6,8 @@ import { review, runMsg, triagePlatform } from './quality-helpers.ts'
 /** Every record can be reached again: the history lists page with limit and offset, and Answered filters on the server. */
 let p: Platform
 const runs: string[] = []
-const get = async (path: string) => {
-  const res = await createApp(p, { apiKey: 'k' }).request(path, { headers: { authorization: 'Bearer k', 'x-tenant-id': T, 'x-role': 'owner' } })
+const get = async (path: string, role = 'owner') => {
+  const res = await createApp(p, { apiKey: 'k' }).request(path, { headers: { authorization: 'Bearer k', 'x-tenant-id': T, 'x-role': role } })
   return { status: res.status, body: (await res.json()) as any[] }
 }
 const walk = async (path: string) => {
@@ -46,6 +46,12 @@ describe('paging through older records', () => {
     expect((await get('/v1/reviews/history?limit=2&show=corrected')).body.map((r) => r.runId)).toEqual([runs[0]])
     expect((await get('/v1/reviews/history?limit=2&show=rejected')).body.map((r) => r.runId)).toEqual([runs[1]])
     expect((await get('/v1/reviews/history?show=nonsense')).status).toBe(400)
+    // a client role gets the same filter, without the reviews of test runs
+    await p.root.forTenant(T).query(`update runs set mode = 'test' where id = $1`, [runs[1]])
+    const client = async (show: string) => (await get(`/v1/reviews/history?show=${show}`, 'client-staff')).body.map((r) => r.runId)
+    expect(await client('corrected')).toEqual([runs[0]])
+    expect(await client('rejected')).toEqual([])
+    await p.root.forTenant(T).query(`update runs set mode = 'live' where id = $1`, [runs[1]])
   })
   it('reaches older feedback', async () => {
     for (let i = 0; i < 3; i++) await p.root.forTenant(T).query(`insert into feedback (id, tenant_id, review_id, run_id, node_id, before, after) values ($1,$2,$3,$4,'sort','{}'::jsonb,'{}'::jsonb)`, [`fb_${i}`, T, `rv_${i}`, runs[i]])
