@@ -42,6 +42,8 @@ describe('Slack addresses on alert rules', () => {
     expect(await w.send(await w.channelsOf(id))).toEqual([{ channel: 'slack', ok: true }])
 
     const ref = (await w.channelsOf(id))[0] as { ref: string }
+    // not the shape of a connection's own secret (ws/<workspace>/<name>/<env>), so no connection can name it
+    expect(ref.ref).toMatch(/^ws\/t1\/alert-slack-hook_[^/]+$/)
     await w.p.quality.alerts.updateRule(T, id, { channels: [{ kind: 'slack', url: URL2 }] })
     expect(await w.vault.get(ref.ref)).toBeUndefined()
     const next = (await w.channelsOf(id))[0] as { ref: string }

@@ -115,7 +115,8 @@ export class AlertService {
       } else {
         const vault = this.writable()
         if (!vault) throw new QualityError(400, 'this server cannot store secrets, so leave "url" out of the slack channel: the rule then posts to the webhook set up for review notices, which can come from an environment variable')
-        const ref = `ws/${tenantId}/alert-slack/${newId('hook')}`
+        // three parts, not four: a connection's own secret is ws/<workspace>/<name>/<env>, so none can name this one
+        const ref = `ws/${tenantId}/alert-slack-${newId('hook')}`
         await vault.set(ref, c.url)
         out.push({ kind: 'slack', ref, origin: new URL(c.url).origin })
       }
