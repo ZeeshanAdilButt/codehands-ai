@@ -120,6 +120,15 @@ describe('Dockerfile', () => {
     expect(d).toMatch(/pnpm install --frozen-lockfile/)
     expect(d).toMatch(/^USER node/m)
   })
+
+  // Docker creates a mount point that the image lacks as root, and the app user then cannot write into it
+  it('creates every folder a volume is mounted on, owned by the user the app runs as', () => {
+    const d = read('deploy/Dockerfile')
+    const made = /mkdir -p ([^&\n]+)&& chown -R node:node/.exec(d)![1].trim().split(/\s+/)
+    for (const s of ['api', 'worker']) {
+      for (const v of services[s].volumes) expect(made, `${s}: ${v}`).toContain(String(v).split(':')[1])
+    }
+  })
 })
 
 describe('backup scripts', () => {
