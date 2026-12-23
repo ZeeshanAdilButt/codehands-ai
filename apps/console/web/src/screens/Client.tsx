@@ -4,6 +4,7 @@ import { AskWith } from '../AskWith'
 import { Canvas } from '../Canvas'
 import { UndoStack } from '../history'
 import { usageText } from '../usage'
+import { testSummary } from '../tests-text'
 import { Button, Card, Chip, Dialog, Diff, EmptyState, ErrorBox, IconButton, Input, LinkButton, Loading, Notice, PageHeader, Select, Skeleton, Spinner, Field, Textarea, confirmDialog, toast, useDialog } from '../ui'
 import { BoxDrawer } from './Workflows'
 import { RunTest } from '../RunTest'
@@ -44,7 +45,9 @@ export function Client({ name }: { name: string }) {
   const check = d.check
   const rec = build.data
   const failed: any[] = rec?.checks.filter((k: any) => k.status === 'fail') ?? []
-  const untested: any[] = rec?.checks.filter((k: any) => k.status === 'not run') ?? []
+  // test cases that did not run are listed with their reasons under the counts
+  const untested: any[] = rec?.checks.filter((k: any) => k.status === 'not run' && !k.testCase) ?? []
+  const tests = testSummary(rec ?? {})
   const names = (list: any[]) => list.map((k) => k.name).join(', ')
   // builds made before repairs existed have no attempts
   const attempts: any[] = rec?.attempts ?? []
@@ -134,6 +137,7 @@ export function Client({ name }: { name: string }) {
         {check.needsCode.length === 0 ? <p className="muted">Nothing needs code. Every box is a library component or was already built.</p> : (
           <>
             <p className="muted">The AI works in a sandboxed copy of this folder and sees the contract, the README, the test cases and the nearest library components. It cannot touch anything else. You see the diff, the type check and the tests before anything is copied back. Nothing is committed or pushed.</p>
+            <p className="muted small">Before it writes code, the AI is asked once per box for extra test cases (normal, edge and bad input). That is one more call for each box. They are added to the box's <code>tests/cases.yaml</code>, marked as written by AI, and the code must pass them. Your own cases are not changed.</p>
             <AskWith value={provider} onChange={setProvider} />
             <Field label="If the checks fail" help="The AI gets the failed checks and tries again in the same copy, until they pass. Each try is one more call to it.">
               <Select value={repairs} onChange={(e) => setRepairs(Number(e.target.value))}>
@@ -153,7 +157,7 @@ export function Client({ name }: { name: string }) {
         {rec && (
           <div className="col" style={{ marginTop: 'var(--s2)' }} aria-live="polite">
             <div className="card-head"><h3>Build {rec.id.slice(-5)} with {rec.provider}</h3><Chip status={rec.status === 'review' ? 'accent' : rec.status === 'accepted' ? 'success' : rec.status === 'failed' ? 'danger' : 'warning'}>{rec.status === 'review' ? 'Ready for your review' : rec.status}</Chip></div>
-            {rec.status === 'running' && <div className="row muted"><Spinner /> {attempts.length > 1 ? `Some checks failed, so the AI is fixing them (attempt ${attempts.length} of ${rec.repairs + 1}).` : 'Working in a sandboxed copy. This can take a few minutes.'}</div>}
+            {rec.status === 'running' && <div className="row muted"><Spinner /> {attempts.length === 0 ? 'Asking for extra test cases before any code is written.' : attempts.length > 1 ? `Some checks failed, so the AI is fixing them (attempt ${attempts.length} of ${rec.repairs + 1}).` : 'Working in a sandboxed copy. This can take a few minutes.'}</div>}
             {rec.error && <Notice tone="bad">{rec.error}</Notice>}
             {rec.summary && <p>{rec.summary}</p>}
             {rec.status !== 'running' && <p className="small muted">{usageText(rec)}</p>}
@@ -175,7 +179,9 @@ export function Client({ name }: { name: string }) {
                 {checked && <h4>Checks after attempt {checked.n}</h4>}
               </>
             )}
+            {rec.status !== 'running' && tests.counts && <p><b>Test cases:</b> {tests.counts}</p>}
             <Checks list={rec.checks} />
+            {rec.status !== 'running' && tests.untested.length > 0 && <Notice tone="warn"><b>Stays untested:</b><ul style={{ margin: 0, paddingLeft: 'var(--s4)' }}>{tests.untested.map((t, i) => <li key={i}>{t}</li>)}</ul></Notice>}
             {untested.length > 0 && <Notice tone="warn"><b>Not tested:</b> {names(untested)}. {untested.length === 1 ? 'This check' : 'These checks'} did not run, so {untested.length === 1 ? 'it has' : 'they have'} not passed.</Notice>}
             {rec.override && <Notice tone="warn"><b>Accepted with failed checks</b> ({names(rec.override.failed)}){rec.override.by ? ` by ${rec.override.by}` : ''}. Reason: {rec.override.reason}</Notice>}
             {rec.changes.map((f: any) => <details key={f.path} open={rec.status === 'review'}><summary><code>{f.path}</code> <Chip status={f.allowed ? undefined : 'danger'}>{f.allowed ? f.kind : 'outside the box, will not be accepted'}</Chip></summary><Diff text={f.diff} /></details>)}
@@ -215,7 +221,7 @@ export function Client({ name }: { name: string }) {
 
 function Checks({ list }: { list: any[] }) {
   if (!list.length) return null
-  return <div className="list" style={{ border: '1px solid var(--line)', borderRadius: 'var(--r1)' }}>{list.map((k, i) => <div key={i} className="list-item"><span className="col" style={{ gap: 0 }}><b>{k.name}</b><span className="small muted" style={{ whiteSpace: 'pre-wrap' }}>{k.detail}</span></span><Chip status={chk(k.status)}>{k.status === 'not run' ? 'not tested' : k.status}</Chip></div>)}</div>
+  return <div className="list" style={{ border: '1px solid var(--line)', borderRadius: 'var(--r1)' }}>{list.map((k, i) => <div key={i} className="list-item"><span className="col" style={{ gap: 0 }}><span className="row"><b>{k.name}</b>{k.testCase === 'ai' && <Chip>AI-written</Chip>}</span><span className="small muted" style={{ whiteSpace: 'pre-wrap' }}>{k.detail}</span></span><Chip status={chk(k.status)}>{k.status === 'not run' ? 'not tested' : k.status}</Chip></div>)}</div>
 }
 
 function AddCaseDialog({ name, onClose, onSaved }: { name: string; onClose: () => void; onSaved: () => void }) {
