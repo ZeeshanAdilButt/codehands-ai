@@ -2,7 +2,7 @@ import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { dirname, join } from 'node:path'
 import { serve } from '@hono/node-server'
-import { allMigrations, createLogger, createPgDatabase, createPgliteDatabase, dumpLogical, migrate, restoreLogical } from '@ap/adapters'
+import { allMigrations, createLogger, createPgDatabase, createPgliteDatabase, dumpLogical, maskSecrets, migrate, restoreLogical } from '@ap/adapters'
 import { AuthError, AccountService } from '@ap/services'
 import { createPlatform, migrateAll, registerDemoSystems, seedOrderIntake, startTimers, type Platform } from '@ap/control-api'
 import { fileURLToPath } from 'node:url'
@@ -58,15 +58,32 @@ async function openPlatform(): Promise<Platform> {
   return createPlatform({ autoMigrate: false, dataDir: dir && !process.env.DATABASE_URL ? join(dir, 'db') : undefined, documentsDir: process.env.AP_FILES_DIR ?? (dir ? join(dir, 'files') : undefined) })
 }
 
+/** The ids recorded in the database. A database that was never migrated has none; any other failure is thrown. */
+async function appliedMigrations(root: DatabaseRoot): Promise<Set<number>> {
+  try {
+    return new Set((await root.query<{ id: number }>('select id from schema_migrations')).map((r) => r.id))
+  } catch (e) {
+    if ((e as { code?: string }).code === '42P01') return new Set()
+    throw e
+  }
+}
+
 async function waitForMigrations(root: DatabaseRoot, seconds = 120) {
   const want = allMigrations().map((m) => m.id)
-  for (let i = 0; i < seconds; i++) {
-    const have = new Set((await root.query<{ id: number }>('select id from schema_migrations').catch(() => [])).map((r) => r.id))
-    if (want.every((id) => have.has(id))) return
+  const until = Date.now() + seconds * 1000
+  let trouble = ''
+  for (let i = 0; Date.now() < until; i++) {
+    try {
+      const have = await appliedMigrations(root)
+      if (want.every((id) => have.has(id))) return
+      trouble = 'the database is still missing migrations; run: ops migrate'
+    } catch (e) {
+      trouble = (e as Error).message
+    }
     if (i === 0) createLogger().info('waiting for database migrations', { hint: 'run the migrate command' })
     await new Promise((r) => setTimeout(r, 1000))
   }
-  die('the database is still missing migrations; run: ops migrate')
+  die(trouble)
 }
 
 async function readStdin(): Promise<string> {
@@ -91,7 +108,7 @@ async function main() {
   if (cmd === 'migrate') {
     const root = await openRoot()
     if (flag('status')) {
-      const have = new Set((await root.query<{ id: number }>('select id from schema_migrations').catch(() => [])).map((r) => r.id))
+      const have = await appliedMigrations(root)
       for (const m of allMigrations()) log(`${have.has(m.id) ? 'applied' : 'PENDING'}  ${String(m.id).padStart(3)}  ${m.name}`)
     } else {
       const done = await migrateAll(root)
@@ -200,4 +217,5 @@ async function main() {
   }
 }
 
-await main()
+// one plain line instead of a stack trace: a stack from the database driver can carry the address and password
+await main().catch((e) => die(maskSecrets(e instanceof Error ? e.message : String(e))))
