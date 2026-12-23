@@ -31,7 +31,8 @@ describe('the hosted app', () => {
     expect(await (await app.request('/')).text()).toContain('console page')
     expect(await (await app.request('/assets/app.js')).text()).toBe('console.log(1)')
     expect((await app.request('/v1/reviews')).status).toBe(401)
-    for (const path of ['/api/about', '/v1/nothing-here']) expect((await app.request(path)).status, path).toBe(404)
+    // Home leaves the builder parts out on a 4xx from these, so they must be refused, not served the page
+    for (const path of ['/api/about', '/api/ai', '/api/interviews', '/api/clients', '/v1/nothing-here']) expect((await app.request(path)).status, path).toBe(404)
   })
 
   it('lets a signed-in browser write, when the ingress ends TLS and the app itself sees plain http', async () => {
