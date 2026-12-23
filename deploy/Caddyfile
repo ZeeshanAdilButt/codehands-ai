@@ -20,11 +20,8 @@
 		reverse_proxy api:8787
 	}
 
-	# the console goes here once it has its own container:
-	# handle {
-	#	reverse_proxy console:3000
-	# }
+	# the console's web page (sign-in, reviews, runs, alerts, schedules), served by the API container
 	handle {
-		respond "Code Hands AI control API. The console is not part of this stack yet." 200
+		reverse_proxy api:8787
 	}
 }

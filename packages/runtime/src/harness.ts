@@ -91,8 +91,21 @@ function quiet<T>(p: Promise<T>): Promise<T> {
   return p
 }
 
+/**
+ * How much of a prompt is a stored prompt's text before its first {{placeholder}}: the part that is the same on every
+ * run, and so the part worth a provider's prompt cache.
+ */
+function fixedOpening(prompt: string, used: ResolvedPrompt[]): number {
+  let chars = 0
+  for (const { template } of used) {
+    const opening = template.split('{{')[0]
+    if (opening.length > chars && prompt.startsWith(opening)) chars = opening.length
+  }
+  return chars
+}
+
 /** A statement that asks for data (comments and brackets before the first word are skipped). */
-const isSqlRead = (sql: string) => /^(?:\s|\(|--[^\n]*\n|\/\*[\s\S]*?\*\/)*(?:select|with|show)\b/i.test(sql)
+const isSqlRead =(sql: string) => /^(?:\s|\(|--[^\n]*\n|\/\*[\s\S]*?\*\/)*(?:select|with|show)\b/i.test(sql)
 
 function globMatch(glob: string, name: string): boolean {
   return new RegExp('^' + glob.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*') + '$').test(name)
@@ -211,6 +224,8 @@ export class Harness {
             throw e
           }
           lastError = e
+          // the same try would fail the same way (an input too large for the model); `on_fail` still decides what follows
+          if ((e as { noRetry?: boolean })?.noRetry) break rounds
           const msg = String((e as Error).message ?? e)
           if (i < tries) {
             feedback.push(msg)
@@ -287,12 +302,14 @@ export class Harness {
       const rows = await env.db.query(
         `select coalesce(sum((data->>'tokensIn')::int),0)::int as tin, coalesce(sum((data->>'tokensOut')::int),0)::int as tout,
                 coalesce(sum((data->>'costUsd')::float),0)::float as cost,
+                coalesce(sum((data->'output'->>'cachedTokens')::int) filter (where type = 'call.model'),0)::int as tread,
+                coalesce(sum((data->'output'->>'cacheWriteTokens')::int) filter (where type = 'call.model'),0)::int as twritten,
                 max(coalesce(data->'output'->>'model', data->>'name')) filter (where type = 'call.model') as model
          from events where run_id = $1 and node_id = $2 and type like 'call.%' and (data->>'visit')::int = $3`,
         [env.runId, nodeId, visit],
       )
       const r = rows[0]
-      await env.db.query('update node_runs set tokens_in = $1, tokens_out = $2, cost_usd = $3, model = $4 where run_id = $5 and node_id = $6 and visit = $7', [r.tin, r.tout, r.cost, r.model ?? null, env.runId, nodeId, visit])
+      await env.db.query('update node_runs set tokens_in = $1, tokens_out = $2, cost_usd = $3, model = $4, tokens_cached = $5, tokens_cache_write = $6 where run_id = $7 and node_id = $8 and visit = $9', [r.tin, r.tout, r.cost, r.model ?? null, r.tread, r.twritten, env.runId, nodeId, visit])
     }
   }
 
@@ -339,8 +356,11 @@ export class Harness {
         const cfgModel = (config as Record<string, unknown> | undefined)?.model
         const own = cfgModel && typeof cfgModel === 'object' ? (cfgModel as ModelPolicy) : undefined
         const policy = req.policy ?? (own && req.model === modelRequestTarget(own).model ? own : undefined)
+        // not part of what a replay matches on: it changes the price of a call, never its answer
+        const cachePrefixChars = fixedOpening(req.prompt, used)
         const withMeta = {
           ...req,
+          ...(cachePrefixChars ? { cachePrefixChars } : {}),
           ...(policy ? { policy } : {}),
           meta: { ...req.meta, nodeId, tenantId: env.tenantId, customer: env.customer, attempt },
           signal,

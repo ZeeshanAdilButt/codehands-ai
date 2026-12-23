@@ -32,6 +32,8 @@ export interface QualityDeps {
   /** Used for Slack webhooks (absolute urls). */
   http?: Http
   clock?: Clock
+  /** The workspace's saved Slack webhook, for a rule that names Slack without an address. */
+  slackWebhook?: (tenantId: string) => Promise<string | undefined>
 }
 
 /** Wires the quality services. Call `migrateQuality(root)` first. */
@@ -44,7 +46,7 @@ export function createQuality(d: QualityDeps) {
     learning: new LearningService(d.root, d.model, d.memory),
     proposals: new ProposalService(d.root, d.model, d.replayer, d.prompts, d.deployments, d.clock, judges),
     clusters: new ClusterService(d.root, d.clock),
-    alerts: new AlertService(d.root, { deployments: d.deployments, costs, mailer, http: d.http, clock: d.clock }),
+    alerts: new AlertService(d.root, { deployments: d.deployments, costs, mailer, http: d.http, clock: d.clock, slackWebhook: d.slackWebhook }),
     schedules: new ScheduleService(d.root, d.starter, d.clock),
     costs,
     mailer,

@@ -47,6 +47,12 @@ describe('Anthropic API provider (fake HTTP server)', () => {
     expect(s.headers['x-api-key']).toBe('sk-test-1234')
     expect(s.body).toMatchObject({ model: 'claude-test', system: 'sys', messages: [{ role: 'user', content: 'hello' }] })
   })
+  it('marks a long system text as cacheable, since the builder sends the same one on every turn', async () => {
+    const p = new AnthropicApiProvider({ apiKey: () => 'k', model: () => 'claude-test', baseUrl: base })
+    const system = 'You build workflows. '.repeat(200)
+    await p.chat({ system, prompt: 'hello' })
+    expect(seen.at(-1)!.body.system).toEqual([{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }])
+  })
   it('says plainly when there is no key or the key is refused', async () => {
     const none = new AnthropicApiProvider({ apiKey: () => undefined, model: () => undefined, baseUrl: base })
     expect((await none.check()).ready).toBe(false)

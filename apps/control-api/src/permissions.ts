@@ -184,9 +184,16 @@ export const ROUTES: Record<string, Gate> = {
   'DELETE /v1/cost/budgets/:id': P('budgets.write'),
   'POST /v1/workflows/:name/cost-estimate': P('quality.read'),
 
+  // ---- who is told when a run waits for a person ----
+  'GET /v1/review-notices': P('alerts.write'),
+  'PUT /v1/review-notices': P('alerts.write'),
+  'POST /v1/review-notices/test': P('alerts.write'),
+
   // ---- the agency owner ----
   'POST /v1/workflows/:name/rollback': P('live.promote'),
   'PUT /v1/models/:name': P('models.write'),
   'PUT /v1/budgets/:scope': P('budgets.write'),
+  'GET /v1/retention': P('retention.purge'),
+  'PUT /v1/retention': P('retention.purge'),
   'POST /v1/retention/purge': P('retention.purge'),
 }

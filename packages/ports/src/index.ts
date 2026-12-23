@@ -2,6 +2,20 @@ import type { ModelCapability, ModelPolicy, PlatformEvent } from '@ap/core'
 
 export * from './documents.ts'
 
+/** What a log line says besides what happened. `error` is turned into its message; the error object is never written. */
+export interface LogFields {
+  workspace?: string
+  run?: string
+  error?: unknown
+  [name: string]: unknown
+}
+/** Server logs: one line per event. Never pass a password, a token or a request body. */
+export interface Logger {
+  info(event: string, fields?: LogFields): void
+  warn(event: string, fields?: LogFields): void
+  error(event: string, fields?: LogFields): void
+}
+
 /** SQL access. Always bound to a tenant unless it is the root handle. */
 export interface Database {
   query<T = Record<string, any>>(sql: string, params?: unknown[]): Promise<T[]>
@@ -47,6 +61,8 @@ export interface ModelRequest {
   /** Optional deterministic sampling seed (used by providers that support it). */
   seed?: number
   maxTokens?: number
+  /** The first this many characters of `prompt` are the same from call to call, so a provider may cache them. */
+  cachePrefixChars?: number
   /** Optional per-call timeout in milliseconds. */
   timeoutMs?: number
   /** Fires when whoever asked has stopped waiting: a provider ends its request. */
@@ -62,6 +78,9 @@ export interface ModelResponse {
   tokensIn: number
   tokensOut: number
   costUsd: number
+  /** The part of `tokensIn` the provider read from its prompt cache, and the part it wrote to it. */
+  cachedTokens?: number
+  cacheWriteTokens?: number
   /** Routing/gateway metadata populated by ModelGateway. */
   requestedModel?: string
   strategy?: ModelPolicy['strategy'] | 'single'

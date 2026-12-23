@@ -6,7 +6,7 @@ The web app for the agency and its clients. It runs on one machine on top of the
 
 ```bash
 pnpm install
-pnpm start          # builds the web app, then starts the API, the workers, the schedules loop and the console on http://127.0.0.1:8788
+pnpm start          # builds the web app, then starts the API, the workers, the timers (schedules, mail, alerts, review notices) and the console on http://127.0.0.1:8788
 ```
 
 Add `--no-open` to keep the browser from opening. Other commands:
@@ -21,7 +21,7 @@ Environment: `PORT`, `JIFFY_DATA_DIR`, `JIFFY_CLIENTS_DIR`, `JIFFY_OWNER_EMAIL`,
 
 ### The login the first start creates
 
-On the first start (no users yet) one **agency owner** is created: `owner@jiffy.local` (or `JIFFY_OWNER_EMAIL`). Its password is `JIFFY_OWNER_PASSWORD` when that is set. Otherwise one is generated, printed once and saved to `.data/console/first-login.txt` (outside git; delete it after you change the password). Lost it: `pnpm ops reset-link --email owner@jiffy.local` prints a reset link.
+On the first start (no users yet) one **agency owner** is created: `owner@jiffy.local` (or `JIFFY_OWNER_EMAIL`). Its password is `JIFFY_OWNER_PASSWORD` when that is set. Otherwise one is generated and saved to `.data/console/first-login.txt` (outside git, and never printed, because output often ends up in a log; the file is deleted when you change the password). Lost it: `pnpm ops reset-link --email owner@jiffy.local` prints a reset link.
 
 ## Who sees what
 
@@ -55,11 +55,12 @@ Sign-in, accept-invitation (`/accept-invite?token=`) and reset-password (`/reset
 | Connections | Connections of the workspace; connect Gmail, IMAP and SMTP, REST, SQL, HubSpot, Odoo or Business Central; Test | `/v1/connector-library`, `/v1/connections`, `/v1/connections/:name/test` |
 | Runs, Review queue, Tests, Deployments | As before | `/v1/runs`, `/v1/reviews`, `/v1/workflows/*` |
 | Schedules | Cron or interval, preview of the next runs, pause, resume, remove | `/v1/schedules` |
-| Alerts | What fired, rules (the owner edits), check now | `/v1/alerts`, `/v1/alert-rules` |
+| Alerts | What fired, rules (the owner edits), check now, and who is told when a run waits for a person (email, Slack, a test message) | `/v1/alerts`, `/v1/alert-rules`, `/v1/review-notices` |
 | Cost | Totals, per day, box and model, top runs, budgets (the owner edits) | `/v1/cost/*` |
 | Quality (Judges, Prompt proposals) | One navigation item, two tabs. Create a judge and check it against your pass and fail marks; compare, approve or reject a proposed prompt | `/v1/judges` |
 | Prompt proposals | Compare, approve (saved under the label `proposed`) or reject | `/v1/prompt-proposals` |
 | Models, Memory | As before | `/v1/models`, `/v1/memories` |
+| Data retention | How long this workspace keeps run data, turned on by the owner, and what has been removed | `/v1/retention` |
 | AI settings | Provider readiness, connection tests, API keys and model names (owner) | `/api/ai/*` |
 | Database | Which database is in use, test a Postgres and save it for the next start (owner). See [Choosing the database](#choosing-the-database) | `/api/database` |
 

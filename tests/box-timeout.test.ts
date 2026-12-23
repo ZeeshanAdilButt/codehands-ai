@@ -169,6 +169,19 @@ describe('outside calls honour the signal', () => {
     expect(tried).toEqual(['first'])
   })
 
+  it('the retry without a refused option gets the signal too, and a stop there tries no other model', async () => {
+    const sent: any[] = []
+    const fetch = async (_url: string, init: any) => {
+      sent.push(JSON.parse(init.body))
+      if (sent.length === 1) return new Response(JSON.stringify({ error: { message: 'temperature is not supported', param: 'temperature', code: 'unsupported_parameter' } }), { status: 400 })
+      return stopped(init.signal)
+    }
+    const provider = new OpenAICompatProvider({ baseUrl: 'http://abort-after-drop', apiKey: async () => 'k', models: () => true, fetch: fetch as any })
+    const g = new ModelGateway([provider], async () => ({ inputPerMTok: 0, outputPerMTok: 0, fallback: 'other' }), { retries: 2, backoffMs: 1 })
+    await expect(g.generate({ model: 'first', prompt: 'q', signal: stop() })).rejects.toThrow('stop now')
+    expect(sent.map((b) => [b.model, 'temperature' in b])).toEqual([['first', true], ['first', false]])
+  })
+
   it('the gateway stops the provider call it gave up on', async () => {
     let told = false
     const provider: ModelProvider = {

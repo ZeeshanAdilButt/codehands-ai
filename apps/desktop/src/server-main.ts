@@ -3,12 +3,12 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { serve } from '@hono/node-server'
-import { createConsoleApp, createConsoleContext, DatabaseStartError, ensureFirstOwner } from '@ap/console'
+import { createConsoleApp, createConsoleContext, DatabaseStartError, ensureFirstOwner, startTimers } from '@ap/console'
 import { READY_MARK } from './shell-lib.ts'
 
 /**
- * The console server of the desktop app, in one process: the API, the console routes, the workers, the schedules
- * loop, the alert check and the database. The Electron shell starts it with the settings below (environment) and a
+ * The console server of the desktop app, in one process: the API, the console routes, the workers, the timers
+ * (schedules, mail polling, alerts, review notices) and the database. The Electron shell starts it with the settings below (environment) and a
  * secret made for this launch. It listens on 127.0.0.1 only, says `JIFFY_READY {"port":N}` on stdout when it is up,
  * and closes everything cleanly when a line "stop" arrives on stdin, when stdin closes (the shell is gone), or on SIGTERM / SIGINT.
  */
@@ -56,6 +56,7 @@ const c = await createConsoleContext({
   repoRoot,
   dataDir,
   scriptFile: env.JIFFY_AI_SCRIPT,
+  port,
   projects: { registryFile: join(dataDir, 'projects.json'), sdk: { root: repoRoot, zodDir }, open: env.JIFFY_OPEN_PROJECT || undefined },
   tools: { librarySrc: join(repoRoot, 'packages', 'components', 'src'), ...(tsc ? { tsc } : {}) },
 }).catch((e) => {
@@ -67,10 +68,7 @@ const c = await createConsoleContext({
 const owner = await ensureFirstOwner(c, { desktop: true })
 
 const workers = c.p.worker.loop(300)
-const schedules = c.p.quality.schedules.loop(15_000)
-const alerts = setInterval(async () => {
-  for (const t of await c.p.services.admin.tenants()) await c.p.quality.alerts.evaluate(t.id).catch((e) => console.error('alert check failed', e))
-}, 60_000)
+const timers = startTimers(c.p)
 
 const server = serve({ fetch: createConsoleApp(c, { staticDir, desktop: { secret, port, ownerEmail: owner.email } }).fetch, port, hostname: '127.0.0.1' })
 await new Promise<void>((resolveListen) => {
@@ -82,9 +80,8 @@ let stopping = false
 const stop = async () => {
   if (stopping) return
   stopping = true
-  clearInterval(alerts)
   try {
-    await schedules.stop()
+    await timers.stop()
     await workers.stop()
     server.close()
     ;(server as unknown as { closeAllConnections?: () => void }).closeAllConnections?.()
@@ -103,7 +100,7 @@ process.stdin.on('end', () => void stop())
 process.stdin.on('close', () => void stop())
 process.on('SIGINT', () => void stop())
 process.on('SIGTERM', () => void stop())
-process.on('uncaughtException', (e) => console.error('uncaught', e))
-process.on('unhandledRejection', (e) => console.error('unhandled', e))
+process.on('uncaughtException', (error) => c.p.log.error('uncaught exception', { error }))
+process.on('unhandledRejection', (error) => c.p.log.error('unhandled rejection', { error }))
 
 console.log(`${READY_MARK}${JSON.stringify({ port, pid: process.pid })}`)

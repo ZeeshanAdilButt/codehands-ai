@@ -19,7 +19,7 @@ export function ClientHome({ tab, id, admin, workspace }: { tab: string; id?: st
     <>
       {t === 'overview' && <Overview />}
       {t === 'runs' && (id ? <ClientRun id={id} /> : <ClientRuns />)}
-      {t === 'review' && <ClientReviews />}
+      {t === 'review' && (id ? <LinkedReview id={id} /> : <ClientReviews />)}
       {t === 'costs' && <ClientCosts />}
       {t === 'people' && <People workspace={workspace} mine="client-admin" />}
     </>
@@ -120,6 +120,14 @@ function ReviewCard({ review, onDone }: { review: any; onDone: () => void }) {
       ) : <span className="small muted">Answered by {review.answeredBy} on {when(review.answeredAt)}</span>}
     </section>
   )
+}
+
+/** The review a message pointed at (`#/review/<id>`): its run, where it is answered. */
+function LinkedReview({ id }: { id: string }) {
+  const r = useGet<{ runId: string; status: string }>(`/v1/reviews/${id}`)
+  if (!r.data) return r.error ? <section className="card"><Empty title="This review was not found"><a href="#/review">Show what is waiting</a></Empty></section> : <Loading />
+  if (r.data.status === 'cancelled') return <section className="card"><Empty title="This review is not waiting any more"><a href="#/review">Show what is waiting</a></Empty></section>
+  return <ClientRun id={r.data.runId} />
 }
 
 function ClientReviews() {

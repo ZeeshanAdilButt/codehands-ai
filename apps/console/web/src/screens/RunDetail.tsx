@@ -7,7 +7,7 @@ import { ModelPolicyEditor, modelsUsedInSpec, type ModelSpecUI } from './ModelPo
 
 interface NodeRow {
   nodeId: string; visit: number; attempt: number; status: string; input: unknown; output: unknown; error: string | null; port: string | null
-  startedAt: string | null; finishedAt: string | null; ms: number | null; model: string | null; promptVersions: string[] | null; tokensIn: number; tokensOut: number; costUsd: number
+  startedAt: string | null; finishedAt: string | null; ms: number | null; model: string | null; promptVersions: string[] | null; tokensIn: number; tokensOut: number; cachedTokens: number; cacheWriteTokens: number; costUsd: number
 }
 interface EventRow { seq: number; type: string; nodeId: string | null; ts: string; data: any }
 interface RunView {
@@ -193,7 +193,7 @@ function BoxDetail({ n, run, meta, initialTab }: { n: NodeRow; run: RunView; met
         {meta && <><dt>Kind</dt><dd>{KIND_LABEL[meta.kind] ?? meta.kind}{meta.use ? <> · <code>{meta.use}</code></> : null}</dd></>}
         <dt>Time</dt><dd>{dur(n.ms)}{n.startedAt ? <span className="muted"> · started {exact(n.startedAt)}</span> : null}</dd>
         {n.model && <><dt>Model</dt><dd>{n.model}</dd></>}
-        {(n.tokensIn > 0 || n.tokensOut > 0) && <><dt>Tokens</dt><dd>{num(n.tokensIn)} in, {num(n.tokensOut)} out</dd></>}
+        {(n.tokensIn > 0 || n.tokensOut > 0) && <><dt>Tokens</dt><dd>{num(n.tokensIn)} in, {num(n.tokensOut)} out{n.cachedTokens > 0 && <span className="muted"> · {num(n.cachedTokens)} read from cache</span>}{n.cacheWriteTokens > 0 && <span className="muted"> · {num(n.cacheWriteTokens)} written to it</span>}</dd></>}
         {n.costUsd > 0 && <><dt>Cost</dt><dd>{usd(n.costUsd)}</dd></>}
         {prompts.length > 0 && <><dt>Prompt version</dt><dd>{prompts.map((p) => `${p.key} v${p.version}`).join(', ')}</dd></>}
         <dt>Tries</dt><dd>{n.attempt}{n.attempt > 1 ? ' (the earlier tries failed)' : ''}</dd>
