@@ -1,4 +1,5 @@
 import { hashToken, newToken } from './accounts/tokens.ts'
+import { AuthError } from './accounts/errors.ts'
 import { stableHash } from '@ap/core'
 import { BadRequestError, NotFoundError } from '@ap/core'
 import { scopedDocuments, type Broker, type Documents, type DatabaseRoot, type Mailbox, type Queue, type RunCreator } from '@ap/ports'
@@ -60,7 +61,9 @@ export class IngressService {
     return this.root.forTenant(tenantId).query('select name, kind, workflow, settings, enabled from ingress_sources order by name')
   }
 
+  /** Where everything from outside comes in (webhook, Slack, mail, queue): a suspended workspace starts nothing. */
   private async source(tenantId: string, name: string) {
+    if ((await this.root.query(`select 1 from tenants where id = $1 and status = 'suspended'`, [tenantId])).length) throw new AuthError(403, 'this workspace is suspended', 'suspended')
     const r = (await this.root.forTenant(tenantId).query('select * from ingress_sources where name = $1 and enabled', [name]))[0]
     if (!r) throw new NotFoundError(`no ingress source "${name}"`)
     return r as { name: string; kind: IngressKind; workflow: string; settings: Record<string, any> }

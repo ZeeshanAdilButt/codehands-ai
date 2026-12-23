@@ -58,4 +58,24 @@ describe('a webhook sender has a token for one source', () => {
     expect((await call('POST', '/v1/sources/orders/token', { ...owner, 'x-role': 'client-admin' })).status).toBe(403)
     expect((await call('POST', '/v1/sources/nothing/token', owner)).status).toBe(404)
   })
+
+  it('starts nothing while the workspace is suspended, and neither does the machine key or Slack', async () => {
+    const { token } = (await (await call('POST', '/v1/sources/orders/token', owner)).json()) as { token: string }
+    const sender = { authorization: `Bearer ${token}`, 'x-tenant-id': 't1' }
+    const runs = async () => (await p.root.query('select count(*)::int as n from runs'))[0].n
+    const before = await runs()
+    await p.root.query(`update tenants set status = 'suspended' where id = 't1'`)
+    try {
+      for (const who of [sender, owner]) {
+        const res = await call('POST', '/v1/ingress/orders', who, { n: 77 })
+        expect(res.status).toBe(403)
+        expect(await res.json()).toMatchObject({ error: 'this workspace is suspended' })
+      }
+      await expect(p.services.ingress.slackEvent('t1', 'orders', { type: 'event_callback', event_id: 'E1', event: { type: 'message', text: 'hi' } })).rejects.toThrow('suspended')
+      expect(await runs()).toBe(before)
+    } finally {
+      await p.root.query(`update tenants set status = 'active' where id = 't1'`)
+    }
+    expect((await call('POST', '/v1/ingress/orders', sender, { n: 77 })).status).toBe(202)
+  })
 })

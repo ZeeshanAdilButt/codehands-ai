@@ -73,7 +73,7 @@ Who may write: in the tables below `owner` means the agency (`agency-owner`; mos
 | `POST /v1/runs/:id/replay` | client-admin | `{ promptTexts?, bundleId?, useBundlePrompts? }` replays with outside calls answered from the record. "Rerun with another model" is: save a bundle with new `nodeConfig`, then replay with its `bundleId` |
 | `POST /v1/runs/:id/cancel` | any | `{ cancelled: boolean }`; a queued, running or waiting run; a working box gets the stop signal and nothing it returns afterwards is recorded; closes its reviews |
 | `POST /v1/runs/:id/mark-correct` | any | `{ name, expected?, tags? }` makes a finished live or test run a test case; a replay is refused with 409 |
-| `POST /v1/ingress/:source` | any | a webhook into a configured source |
+| `POST /v1/ingress/:source` | any | a webhook into a configured source; 403 while the workspace is suspended |
 
 ### Review queue
 
