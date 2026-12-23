@@ -3,6 +3,8 @@ import { anthropicUsage } from './usage.ts'
 import { ProviderError, type AiProvider, type BuildRequest, type BuildResult, type ChatRequest, type ChatResult, type Readiness } from './types.ts'
 
 export const DEFAULT_ANTHROPIC_MODEL = 'claude-sonnet-5-5'
+/** The most one call can answer with. */
+export const ANTHROPIC_MAX_TOKENS = 8192
 
 export interface AnthropicOptions {
   /** Called on every request so a key saved in settings is picked up at once. */
@@ -43,7 +45,7 @@ export class AnthropicApiProvider implements AiProvider {
       res = await f((this.o.baseUrl ?? 'https://api.anthropic.com') + '/v1/messages', {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01' },
-        body: JSON.stringify({ model: this.o.model() || DEFAULT_ANTHROPIC_MODEL, max_tokens: 8192, system: req.system, messages: [{ role: 'user', content: req.prompt }] }),
+        body: JSON.stringify({ model: this.o.model() || DEFAULT_ANTHROPIC_MODEL, max_tokens: ANTHROPIC_MAX_TOKENS, system: req.system, messages: [{ role: 'user', content: req.prompt }] }),
         signal: ctrl.signal,
       })
     } catch (e) {
