@@ -261,11 +261,11 @@ async function toggleStartOnLogin() {
 let asking = false
 /** `now` is for `--quit`, which must not wait for a person. */
 async function quit(now = false) {
-  if (quitting || asking) return
+  if (quitting || (asking && !now)) return
   if (!now) {
     asking = true
-    const yes = await mayStop('Quit anyway', 'Quitting stops it part way. It carries on from where it was the next time the app starts.').finally(() => (asking = false))
-    if (!yes) return
+    const yes = await mayStop('Quit anyway', 'Quitting stops it part way. It is taken up again the next time the app starts; a run that is cut off three times is marked failed.').finally(() => (asking = false))
+    if (!yes || quitting) return
   }
   quitting = true
   log(`quit: stopping the server (${server?.state ?? 'none'})`)

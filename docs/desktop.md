@@ -30,7 +30,7 @@ Nothing from a project ever lands in the app folder, and nothing from the app's 
 
 **The first start** can take a few minutes on a busy computer. The starting screen names the step under way, and the app waits as long as the server keeps reporting steps (up to 10 minutes in all).
 
-**A run that was cut off** by Quit, a crash or a shutdown is taken up again as soon as the app starts (built-in database only).
+**A run that was cut off** by Quit, a crash or a shutdown is taken up again as soon as the app starts (built-in database only). One that is cut off three times is marked failed, so that work which brings the app down cannot do it for ever.
 
 **Logs.** `server.log` and `shell.log` are set aside as `.1` at the next start once they pass 10 MB. A log that cannot be written does not stop the app.
 
