@@ -24,7 +24,7 @@ if (existsSync(envFile)) {
 
 const secret = () => randomBytes(24).toString('hex')
 const secrets = { POSTGRES_PASSWORD: secret(), AP_SETUP_TOKEN: secret(), AP_API_KEY: secret() }
-const ownerPassword = `smoke ${secret()}`
+const ownerPassword = secret()
 const hidden = [...Object.values(secrets), ownerPassword]
 if (process.env.GITHUB_ACTIONS) for (const s of hidden) console.log(`::add-mask::${s}`)
 const hide = (text) => hidden.reduce((t, s) => t.split(s).join('***'), text)
