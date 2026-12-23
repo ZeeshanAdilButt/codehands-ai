@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
-import { ApiError, GET, POST, PUT, go, useGet, when } from '../api'
+import { ApiError, GET, POST, PUT, getTenant, go, useGet, when } from '../api'
+import { readDraft, writeDraft } from '../session-draft'
 import { AskWith } from '../AskWith'
 import { Canvas, type Graph } from '../Canvas'
-import { Button, Card, Chip, confirmDialog, EmptyState, Field, Icon, Input, InlineError, Loading, Notice, PageHeader, ProgressBar, Select, Skeleton, Textarea, Tooltip, toast, usePersisted, type IconName } from '../ui'
+import { Button, Card, Chip, confirmDialog, EmptyState, Field, Icon, Input, LinkButton, InlineError, Loading, Notice, PageHeader, ProgressBar, Select, Skeleton, Textarea, Tooltip, toast, usePersisted, type IconName } from '../ui'
 import { TurnProgress, clock } from '../TurnProgress'
 
 interface Topic { id: string; label: string; required: boolean }
@@ -41,8 +42,13 @@ function ChangeList({ changes, summary }: { changes: SpecChange[]; summary: stri
 export function AskList() {
   const list = useGet<any[]>('/api/interviews')
   const about = useGet<any>('/api/about')
-  const [client, setClient] = useState('')
-  const [text, setText] = useState('')
+  // kept for this browser tab until the interview starts, so a reload, Back or a failed start loses nothing
+  const draftKey = `jiffy-new-interview:${getTenant()}`
+  const [form, setForm] = useState(() => readDraft(draftKey, { client: '', text: '' }))
+  const { client, text } = form
+  useEffect(() => writeDraft(draftKey, form), [draftKey, form])
+  const setClient = (v: string) => setForm((f) => ({ ...f, client: v }))
+  const setText = (v: string) => setForm((f) => ({ ...f, text: v }))
   const [blueprint, setBlueprint] = useState(new URLSearchParams(location.hash.split('?')[1] ?? '').get('blueprint') ?? 'auto')
   const bps = useGet<any[]>('/v1/blueprints')
   const near = useGet<any[]>(text.trim().length > 12 ? `/v1/blueprints?q=${encodeURIComponent(text.trim())}` : null)
@@ -57,12 +63,11 @@ export function AskList() {
     setError(undefined)
     try {
       const v = await POST<View>('/api/interviews', { id, client: client || about.data?.workspace || 'client', provider, text, blueprint })
+      writeDraft(draftKey, { client: '', text: '' })
       go(`/ask/${v.interview.id}`)
     } catch (e) {
-      const b = (e as ApiError).body
       setError((e as Error).message)
       setId(newId())
-      if (b?.interview?.id) go(`/ask/${b.interview.id}`)
     } finally {
       setBusy(false)
     }
@@ -365,7 +370,7 @@ export function AskInterview({ id }: { id: string }) {
               )}
               <span className="row" style={{ flexWrap: 'nowrap' }}>
                 {genError && <Button size="sm" onClick={generate}>Try again</Button>}
-                <Button variant="primary" icon="file" loading={busy === 'generate'} disabled={!view.can.ok || !!busy} onClick={generate}>{busy === 'generate' ? 'Writing' : iv.generatedAt ? 'Generate again' : 'Generate files'}</Button>
+                <Button variant={check?.ok && !pending?.changes.length ? undefined : 'primary'} icon="file" loading={busy === 'generate'} disabled={!view.can.ok || !!busy} onClick={generate}>{busy === 'generate' ? 'Writing' : iv.generatedAt ? 'Generate again' : 'Generate files'}</Button>
               </span>
             </div>
             {genError && <Notice tone="bad">{genError}</Notice>}
@@ -384,7 +389,7 @@ export function AskInterview({ id }: { id: string }) {
             )}
             {check && (
               check.ok ? (
-                <Notice tone="good">The compiler accepts the workflow.{check.needsCode.length ? ` ${check.needsCode.length} box${check.needsCode.length > 1 ? 'es need' : ' needs'} code: ${check.needsCode.map((n: any) => n.label ?? n.nodeId).join(', ')}.` : ''}</Notice>
+                <Notice tone="good" action={<LinkButton size="sm" variant="primary" href={`#/clients/${iv.client}`} iconRight="arrowRight">{check.needsCode.length ? `Open the client folder and build the box${check.needsCode.length > 1 ? 'es' : ''}` : 'Open the client folder'}</LinkButton>}>The compiler accepts the workflow.{check.needsCode.length ? ` ${check.needsCode.length} box${check.needsCode.length > 1 ? 'es need' : ' needs'} code: ${check.needsCode.map((n: any) => n.label ?? n.nodeId).join(', ')}.` : ''}</Notice>
               ) : (
                 <div className="col">
                   <Notice tone="bad">The compiler found {check.errors.length} problem{check.errors.length > 1 ? 's' : ''}.</Notice>

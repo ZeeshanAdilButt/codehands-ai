@@ -2,7 +2,7 @@ import { Hono, type Context } from 'hono'
 import { streamSSE } from 'hono/streaming'
 import { routePath } from 'hono/route'
 import { z, ZodError } from 'zod'
-import { PlatformError, type ComponentDef, modelCapabilitySchema, parseWorkflow, parseWorkflowYaml, portsOf } from '@ap/core'
+import { PlatformError, type ComponentDef, modelCapabilitySchema, parseWorkflow, parseWorkflowYaml, portsOf, irToGraph } from '@ap/core'
 import { CompileError, analyzeWorkflow, toJson } from '@ap/runtime'
 import { cors } from 'hono/cors'
 import { AuthError, BUNDLE_LABELS, can } from '@ap/services'
@@ -185,6 +185,16 @@ export function createApp(p: Platform, o: AppOptions = {}) {
     return c.json({ name, bundle: { id: b.id, createdAt: b.createdAt, testScore: b.testScore, codeRef: b.codeRef }, labels, ir: b.ir, tuning: b.tuning, diagnostics: { errors: a.errors, warnings: a.warnings, needsCode: a.missing } })
   })
 
+  /** The canvas picture of one deployment: `?bundle=` by id, else the deployment on `?label=`. */
+  app.get('/v1/workflows/:name/graph', async (c) => {
+    const name = c.req.param('name')
+    const labels = await s.deployments.labels(t(c), name)
+    const id = c.req.query('bundle') ?? (labels[c.req.query('label') ?? 'live'] ?? labels.draft ?? Object.values(labels)[0])?.bundleId
+    const b = id ? await s.deployments.get(t(c), id) : undefined
+    if (!b) throw new HttpError(404, 'That deployment was not found.')
+    return c.json({ name, bundleId: b.id, graph: irToGraph(b.ir, p.registry), ir: b.ir, check: { errors: analyzeWorkflow(b.ir, p.registry).errors.map((text) => ({ text })) } })
+  })
+
   /** Check a draft workflow without saving it: every mapping type error, missing component and unreachable box. */
   app.post('/v1/workflows/validate', async (c) => {
     const b = await json(c, z.object({ yaml: z.string().optional(), ir: z.unknown().optional() }))
@@ -350,9 +360,9 @@ export function createApp(p: Platform, o: AppOptions = {}) {
   // ---- Review ----
   app.get('/v1/reviews', async (c) => c.json(await s.runs.openReviews(t(c))))
   /** Reviews people have answered: what they decided, changed, how long it waited, and whether the correction was reused. */
-  app.get('/v1/reviews/history', async (c) => c.json(await s.runs.reviewHistory(t(c), { limit: Number(c.req.query('limit')) || undefined, offset: Number(c.req.query('offset')) || undefined, workflow: c.req.query('workflow') })))
+  app.get('/v1/reviews/history', async (c) => c.json(await s.runs.reviewHistory(t(c), { limit: Number(c.req.query('limit')) || undefined, offset: Number(c.req.query('offset')) || undefined, workflow: c.req.query('workflow'), show: z.enum(['corrected', 'rejected']).optional().parse(c.req.query('show')) })))
   app.get('/v1/reviews/:id', async (c) => c.json(await s.runs.review(t(c), c.req.param('id'))))
-  app.get('/v1/feedback', async (c) => c.json(await s.runs.feedback(t(c), Query.limit.parse(c.req.query('limit')))))
+  app.get('/v1/feedback', async (c) => c.json(await s.runs.feedback(t(c), Query.limit.parse(c.req.query('limit')), Number(c.req.query('offset')) || 0)))
   app.post('/v1/reviews/:id/answer', async (c) => {
     const b = await json(c, z.object({ decision: z.string(), changes: z.record(z.string(), z.unknown()).optional(), comment: z.string().optional() }))
     return c.json(await s.runs.answerReview(t(c), c.req.param('id'), { ...b, by: c.get('actor') }))
@@ -597,7 +607,7 @@ export function createApp(p: Platform, o: AppOptions = {}) {
     await s.retention.save(t(c), b, c.get('actor'))
     return c.json(await retentionView(t(c)))
   })
-  app.get('/v1/audit', async (c) => c.json(await s.admin.audit(t(c))))
+  app.get('/v1/audit', async (c) => c.json(await s.admin.audit(t(c), Number(c.req.query('limit')) || undefined, Number(c.req.query('offset')) || undefined)))
   app.get('/v1/queue', async (c) => c.json(await p.queue.stats('runs')))
 
   mountQuality(app, p, { t, json, HttpError })

@@ -112,6 +112,7 @@ export const ROUTES: Record<string, Gate> = {
   'GET /v1/components': P('platform.read'),
   'GET /v1/workflows': P('platform.read'),
   'GET /v1/workflows/:name': P('platform.read'),
+  'GET /v1/workflows/:name/graph': P('platform.read'),
   'GET /v1/workflows/:name/needs-code': P('platform.read'),
   'GET /v1/workflows/:name/boxes/:nodeId/runs': P('platform.read'),
   'GET /v1/workflows/:name/compare': P('platform.read'),

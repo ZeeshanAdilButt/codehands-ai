@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ApiError, GET, POST, useGet } from './api'
 import { Button, Card, Chip, EmptyState, Field, LinkButton, Loading, Notice, Select, Spinner, toast } from './ui'
 import { RepeatScore } from './RepeatScore'
+import { PracticeNotice } from './PracticeNotice'
 
 /** How long a test run is followed before the panel says it is taking too long and offers Try again. */
 export const TEST_TIMEOUT_MS = 60000
@@ -38,7 +39,7 @@ const kindWord = (k: Outcome['kind']) => ({ finished: 'Finished', waiting: 'Wait
  * "Run a test": pick a sample, press the button, see what happened in plain words. It deploys a draft when there is none,
  * then compares a finished run with a previous record without calling the model again.
  */
-export function RunTest({ workflow, label: fixed, title = 'Run a test', onRan, choose }: { workflow: string; /** Which deployment to run. Without it the draft is used (and made when missing). */ label?: string; title?: string; onRan?: () => void; /** Let the person pick the deployment when there is more than the draft. */ choose?: boolean }) {
+export function RunTest({ workflow, label: fixed, title = 'Run a test', onRan, choose, refresh }: { workflow: string; /** Which deployment to run. Without it the draft is used (and made when missing). */ label?: string; title?: string; onRan?: () => void; /** Let the person pick the deployment when there is more than the draft. */ choose?: boolean; /** Changes when the page deploys, so the card reads the deployments again. */ refresh?: number }) {
   const info = useGet<SamplesInfo>(`/api/workflows/${encodeURIComponent(workflow)}/samples`)
   const [pick, setPick] = useState('')
   const [runOn, setRunOn] = useState('draft')
@@ -48,6 +49,7 @@ export function RunTest({ workflow, label: fixed, title = 'Run a test', onRan, c
   const [sample, setSample] = useState<Sample>()
   const [adding, setAdding] = useState(false)
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  useEffect(() => { if (refresh) info.reload() }, [refresh])
   useEffect(() => () => clearTimeout(timer.current), [])
   useEffect(() => { clearTimeout(timer.current); setPhase({ at: 'idle' }) }, [workflow, label, pick])
   // arriving from the Home checklist (?test=1): bring the card into view
@@ -82,6 +84,7 @@ export function RunTest({ workflow, label: fixed, title = 'Run a test', onRan, c
     try {
       const r = await POST<{ runId: string; deployedNow: boolean }>(`/api/workflows/${encodeURIComponent(workflow)}/test-run`, { ...(s ? { sample: s.id } : {}), ...(label ? { label } : {}) })
       setDeployedNow(r.deployedNow)
+      info.reload()
       setPhase({ at: 'running', runId: r.runId, since: Date.now() })
       follow(r.runId, Date.now())
     } catch (e) {
@@ -135,6 +138,7 @@ export function RunTest({ workflow, label: fixed, title = 'Run a test', onRan, c
               return s?.madeUp ? <p className="small muted">This sample is made up from the fields the process receives. It is not a real example, so read the result with that in mind.</p> : s?.expected ? <p className="small muted">{s.expected}</p> : null
             })()}
             {!info.data.labels.includes(label ?? 'draft') && (label ?? 'draft') === 'draft' && <p className="small muted">There is no draft yet. Running a test deploys one first.</p>}
+            {phase.at === 'done' && <PracticeNotice workflow={workflow} label={label ?? 'draft'} env={!label || label === 'draft' || label === 'staging' ? 'staging' : 'live'} />}
             <Result phase={phase} deployedNow={deployedNow} sample={sample} again={run} />
           </div>
         )}

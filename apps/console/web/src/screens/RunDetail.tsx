@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from 'react'
-import { POST, PUT, go, useGet } from '../api'
+import { useContext, useEffect, useMemo, useState } from 'react'
+import { POST, PUT, go, useGet, Hosted } from '../api'
 import { Canvas, type Graph, type GNode } from '../Canvas'
 import { KIND_LABEL, KindIcon, Notice, PageHead, Spinner, Tabs, toast, useDialog } from '../ui'
 import { Async, ChangeList, Code, Confirm, EmptyState, ErrorState, Meter, Skeleton, Stat, StatusPill, Tag, TextDiff, ago, diffJson, dur, exact, num, plural, short, usd, useQuery } from '../operate-ui'
+import { PracticeNotice } from '../PracticeNotice'
 import { ModelPolicyEditor, modelsUsedInSpec, type ModelSpecUI } from './ModelPolicyEditor'
 
 interface NodeRow {
@@ -28,13 +29,14 @@ const EVENT_WORDS: Record<string, string> = {
 type Tab = 'timeline' | 'flow' | 'data' | 'events' | 'replays'
 
 export function RunDetail({ id }: { id: string }) {
+  const hosted = useContext(Hosted)
   const Q = useQuery()
   const [pace, setPace] = useState<number | undefined>(1500)
   const run = useGet<RunView>(`/v1/runs/${id}`, { every: pace })
   const status = run.data?.run.status
   useEffect(() => { if (status) setPace(['queued', 'running'].includes(status) ? 1500 : status === 'waiting' ? 5000 : undefined) }, [status])
   const wf = run.data?.run.workflow
-  const g = useGet<{ graph: Graph; ir: any }>(wf ? `/api/workflows/${wf}/graph?bundle=${run.data!.run.bundleId}` : null)
+  const g = useGet<{ graph: Graph; ir: any }>(wf ? `/v1/workflows/${wf}/graph?bundle=${run.data!.run.bundleId}` : null)
   const parent = useGet<RunView>(run.data?.run.parentRunId ? `/v1/runs/${run.data.run.parentRunId}` : null)
   const [tab, setTab] = useState<Tab>('timeline')
   const [naming, setNaming] = useState(false)
@@ -84,20 +86,21 @@ export function RunDetail({ id }: { id: string }) {
         <StatusPill status={r.status} />
         {(live || r.status === 'waiting') && <button className="sm" onClick={() => setCancelling(true)}>Cancel the run</button>}
         {r.status === 'finished' && r.mode === 'live' && <button className="sm" onClick={() => setNaming(true)}>Save as a test case</button>}
-        {!live && firstRerunBox && <button className="sm pri" onClick={() => select(firstRerunBox.nodeId, 'rerun')}>Rerun from a box</button>}
+        {!hosted && !live && firstRerunBox && <button className="sm pri" onClick={() => select(firstRerunBox.nodeId, 'rerun')}>Rerun from a box</button>}
       </PageHead>
 
       {r.status === 'failed' && (
         <div className="notice bad op-stack" role="alert">
           <b>This run failed{failedNode ? ` at the box ${label(failedNode.nodeId)}` : ''}{failedNode && failedNode.attempt > 1 ? ` after ${plural(failedNode.attempt, 'try', 'tries')}` : ''}.</b>
           <span className="op-wrap">{r.error ?? failedNode?.error ?? 'No reason was recorded.'}</span>
-          <span className="row">{failedNode && <button className="sm" onClick={() => select(failedNode.nodeId)}>Show that box</button>}{failedNode && <button className="sm" onClick={() => select(failedNode.nodeId, 'rerun')}>Rerun from there</button>}</span>
+          <span className="row">{failedNode && <button className="sm" onClick={() => select(failedNode.nodeId)}>Show that box</button>}{!hosted && failedNode && <button className="sm" onClick={() => select(failedNode.nodeId, 'rerun')}>Rerun from there</button>}</span>
         </div>
       )}
       {waiting && <Notice tone="warn"><b>Waiting for a person at {label(waiting.nodeId)}.</b> {waiting.question} Asked {ago(waiting.askedAt)}. <a href="#/review">Open the review queue</a>.</Notice>}
       {r.parentRunId && <Notice>This run was made from <a href={`#/runs/${r.parentRunId}`}>run {short(r.parentRunId)}</a> by a replay or a rerun. Boxes before the changed one answered from that run's record. <button className="sm" onClick={() => setTab('data')}>Compare the results</button></Notice>}
 
       {!live && <RunVerdict id={id} />}
+      {r.bundleId && r.mode !== 'replay' && <PracticeNotice workflow={r.workflow} bundle={r.bundleId} env={r.mode === 'live' ? 'live' : 'staging'} />}
       <div className="op-stats" aria-label="This run in numbers">
         <Stat label="Took" value={dur(total)} sub={live ? 'still going' : r.finishedAt ? `finished ${ago(r.finishedAt)}` : undefined} />
         <Stat label="Cost" value={usd(r.costUsd)} sub={`${num(r.tokens)} tokens`} />
@@ -173,6 +176,7 @@ function Step({ n, index, run, meta, total, open, onToggle, initialTab }: { n: N
 }
 
 function BoxDetail({ n, run, meta, initialTab }: { n: NodeRow; run: RunView; meta?: GNode; initialTab: string }) {
+  const hosted = useContext(Hosted)
   const calls = run.events.filter((e) => e.type.startsWith('call.') && e.nodeId === n.nodeId && (e.data?.visit ?? n.visit) === n.visit)
   const tries = run.events.filter((e) => e.type === 'node.retried' && e.nodeId === n.nodeId && (e.data?.visit ?? n.visit) === n.visit)
   // a box with retry_for that is waiting for its next round
@@ -184,7 +188,7 @@ function BoxDetail({ n, run, meta, initialTab }: { n: NodeRow; run: RunView; met
   const tabs: [BoxTab, string][] = [['changed', 'What changed'], ['input', 'Input'], ['output', 'Output']]
   if (prompts.length || modelCalls.length) tabs.push(['prompt', 'Prompt'])
   if (calls.length) tabs.push(['calls', `Calls (${calls.length})`])
-  if (run.run.status !== 'queued' && run.run.status !== 'running') tabs.push(['rerun', 'Rerun from here'])
+  if (!hosted && run.run.status !== 'queued' && run.run.status !== 'running') tabs.push(['rerun', 'Rerun from here'])
   const [tab, setTab] = useState<BoxTab>((tabs.find((t) => t[0] === initialTab)?.[0]) ?? (n.status === 'failed' ? 'output' : 'changed'))
   const changes = useMemo(() => diffJson(n.input, n.output), [n.input, n.output])
   return (

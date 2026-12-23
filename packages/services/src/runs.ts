@@ -198,13 +198,13 @@ export class RunsService {
   }
 
   /** What people changed in reviews: the raw material for memory and prompt proposals. */
-  async feedback(tenantId: string, limit = 50) {
+  async feedback(tenantId: string, limit = 50, offset = 0) {
     // used later: also the times a memory learned from the correction went into a prompt
     const rows = await this.root.forTenant(tenantId).query(
       `select f.id, f.review_id, f.run_id, f.node_id, f.before, f.after, f.created_at,
          greatest(f.used_later, (select coalesce(sum(m.uses),0)::int from memories m where m.evidence @> jsonb_build_array(jsonb_build_object('id', f.id)))) as used_later
-       from feedback f order by f.created_at desc limit $1`,
-      [limit],
+       from feedback f order by f.created_at desc, f.id desc limit $1 offset $2`,
+      [limit, Math.max(offset, 0)],
     )
     return rows.map((r) => ({ id: r.id, reviewId: r.review_id, runId: r.run_id, nodeId: r.node_id, before: r.before, after: r.after, usedLater: r.used_later, createdAt: iso(r.created_at) }))
   }
@@ -226,7 +226,7 @@ export class RunsService {
    * Reviews that people have answered, newest first, with what they decided, what they changed, how long it waited, and whether
    * the correction was used again (a memory made from that run that is now approved, and how often it has been used).
    */
-  async reviewHistory(tenantId: string, o: { limit?: number; offset?: number; workflow?: string } = {}) {
+  async reviewHistory(tenantId: string, o: { limit?: number; offset?: number; workflow?: string; show?: 'corrected' | 'rejected' } = {}) {
     const rows = await this.root.forTenant(tenantId).query(
       `select v.id, v.run_id, v.node_id, v.workflow, v.question, v.data, v.answer, v.answered_by, v.asked_at, v.answered_at, u.customer, u.trigger_kind, u.input as run_input,
          f.before as fb_before, f.after as fb_after, f.used_later,
@@ -235,8 +235,9 @@ export class RunsService {
          (select count(*)::int from memories m where ((m.evidence is null and m.source_run_id = v.run_id) or m.evidence @> jsonb_build_array(jsonb_build_object('id', f.id))) and m.status = 'approved') as memories_approved
        from reviews v join runs u on u.id = v.run_id left join feedback f on f.review_id = v.id
        where v.status = 'answered' and ($3::text is null or v.workflow = $3)
-       order by v.answered_at desc nulls last limit $1 offset $2`,
-      [Math.min(Math.max(o.limit ?? 50, 1), 200), Math.max(o.offset ?? 0, 0), o.workflow ?? null],
+         and ($4::text is null or case $4 when 'corrected' then jsonb_typeof(v.answer->'changes') = 'object' and v.answer->'changes' <> '{}'::jsonb else coalesce(v.answer->>'decision', '') ilike '%reject%' end)
+       order by v.answered_at desc nulls last, v.id desc limit $1 offset $2`,
+      [Math.min(Math.max(o.limit ?? 50, 1), 200), Math.max(o.offset ?? 0, 0), o.workflow ?? null, o.show ?? null],
     )
     return rows.map((r) => {
       const a = (r.answer ?? {}) as { decision?: string; changes?: Record<string, unknown>; comment?: string }

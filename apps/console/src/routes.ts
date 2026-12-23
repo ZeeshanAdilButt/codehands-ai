@@ -177,9 +177,9 @@ export function builderRoutes(c: ConsoleContext) {
       spec = undefined
     }
     const s = newInterview({ id, client: slug, title: b.title ?? b.client, provider: b.provider, tenant: TT(), ...(hit && spec ? { blueprint: refOf(hit), spec } : {}) })
-    c.interviews.save(s)
     c.providers.remember(b.provider)
-    return runTurn(ctx, s, { text: b.text }, b.provider)
+    // saved only once the first turn succeeds: a failed start would otherwise leave an empty interview behind on every try
+    return runTurn(ctx, s, { text: b.text }, b.provider, undefined, true)
   })
 
   /** What the provider is doing right now, per interview, so the screen can show it is working. Kept in memory only. */
@@ -190,7 +190,7 @@ export function builderRoutes(c: ConsoleContext) {
     return ctx.json({ busy: !p.done, provider: p.provider, startedAt: p.startedAt, elapsedMs: Date.now() - p.startedAt, events: p.events })
   })
 
-  const runTurn = async (ctx: { json: (o: unknown, s?: any) => Response }, s: InterviewState, input: OwnerInput, provider: ProviderId, extra?: string) => {
+  const runTurn = async (ctx: { json: (o: unknown, s?: any) => Response }, s: InterviewState, input: OwnerInput, provider: ProviderId, extra?: string, fresh = false) => {
     if (busy.has(s.id)) throw new HttpError(409, 'The builder is still thinking about the last message.')
     busy.add(s.id)
     const prog = { provider, startedAt: Date.now(), events: [] as { at: number; text: string }[], done: false }
@@ -208,7 +208,7 @@ export function builderRoutes(c: ConsoleContext) {
       c.providers.remember(provider)
       return ctx.json(viewOf(next))
     } catch (e) {
-      const kept = (e as any).state as InterviewState | undefined
+      const kept = fresh ? undefined : ((e as any).state as InterviewState | undefined)
       if (kept) c.interviews.save(kept)
       throw new HttpError(502, (e as Error).message, kept ? viewOf(kept) : {})
     } finally {

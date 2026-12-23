@@ -79,7 +79,7 @@ Or open the console and use first-run setup with `AP_SETUP_TOKEN`. After that, p
 
 ## What the hosted console can do
 
-`https://SITE_ADDRESS` serves the console's web page. Signing in, the review queue, runs, schedules, alerts, tests, deployments, cost and people work there. What builds or connects needs the console on your own machine (`pnpm start`): Ask AI, client folders (their data tables too), AI settings, the Database screen (a hosted stack takes its database from `DATABASE_URL`), connecting a connector, and test runs from a run or folder screen. On a hosted stack Home leaves those parts out and says where building is done; on the other screens for them those parts do not work: some show an error, others (the interview list, the client folder list, AI settings, Database) keep showing the loading placeholder.
+`https://SITE_ADDRESS` serves the console's web page. Signing in, the review queue, runs, schedules, alerts, tests, deployments, cost and people work there. What builds or connects needs the console on your own machine (`pnpm start`): Ask AI, client folders (their data tables too), AI settings, the Database screen (a hosted stack takes its database from `DATABASE_URL`), connecting a connector, and test runs from a run or folder screen. On a hosted stack Home leaves those parts out and says where building is done; the sidebar leaves those screens out, and opening one by its address says it is done on your own machine. The Connections screen lists what is connected and can test it; a connection is added with `PUT /v1/connections/:name`, where `secretRef` names the environment variable that holds the secret.
 
 ## Telling reviewers that a run waits
 

@@ -57,13 +57,13 @@ export class ClientViewService {
     }
   }
 
-  async runs(tenantId: string, f: { workflow?: string; status?: string; limit?: number } = {}) {
+  async runs(tenantId: string, f: { workflow?: string; status?: string; limit?: number; offset?: number } = {}) {
     const statuses = f.status ? { 'needs-you': ['waiting'], working: ['queued', 'running'], done: ['finished'], problem: ['failed'], stopped: ['cancelled'] }[f.status] ?? [f.status] : null
     const rows = await this.root.forTenant(tenantId).query(
       `select id, workflow, status, customer, cost_usd, created_at, finished_at from runs
        where mode = 'live' and ($1::text is null or workflow = $1) and ($2::text[] is null or status = any($2::text[]))
-       order by created_at desc limit $3`,
-      [f.workflow ?? null, statuses, Math.min(f.limit ?? 50, 200)],
+       order by created_at desc, id desc limit $3 offset $4`,
+      [f.workflow ?? null, statuses, Math.min(Math.max(f.limit || 50, 1), 200), Math.max(f.offset || 0, 0)],
     )
     return rows.map((r) => ({ id: r.id as string, workflow: r.workflow as string, state: clientStatus(r.status), customer: (r.customer ?? null) as string | null, costUsd: Number(r.cost_usd), startedAt: iso(r.created_at)!, finishedAt: iso(r.finished_at) }))
   }

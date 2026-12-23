@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { DEL, POST, PUT, useGet } from '../api'
+import { emailOk } from '../email'
 import { DataTable, PageHead, Spinner, toast, type Column } from '../ui'
 import { Async, Confirm, EmptyState, Section, Segmented, Stat, Tag, WorkflowSelect, ago, exact, plural, useAct } from '../operate-ui'
 import { ReviewNotices, type NoticeView } from './ReviewNotices'
@@ -118,7 +119,7 @@ function NewRule({ onCreated, slackReady }: { onCreated: () => void; slackReady:
   const [slack, setSlack] = useState(false)
   const { busy, act } = useAct(onCreated)
   const meta = TYPES[type]
-  const badEmail = email.trim() !== '' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())
+  const badEmail = email.trim() !== '' && !emailOk(email)
   const params = Object.fromEntries(meta.params.map(([k, , d]) => [k, Number(v[k] || d)]))
   const canRoll = (type === 'success_drop' || type === 'time_doubling') && !!workflow
   return (

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { CLIENT_NAV, GROUPS, NAV, activeItem, navFor, rankCommands } from '../web/src/nav.ts'
+import { CLIENT_NAV, GROUPS, NAV, activeItem, navFor, needsBuilder, rankCommands } from '../web/src/nav.ts'
 
 describe('navigation', () => {
   it('groups every item under one of the four task groups', () => {
@@ -14,6 +14,13 @@ describe('navigation', () => {
     expect(labels({ owner: false, desktop: false })).not.toContain('Projects')
     expect(labels({ owner: true, desktop: true })).toContain('People')
     expect(labels({ owner: true, desktop: true })).toContain('Projects')
+  })
+  it('hides what cannot work on a hosted server, which has no builder', () => {
+    const labels = navFor({ owner: true, desktop: false, hosted: true }).map((n) => n.label)
+    for (const gone of ['Ask AI', 'Blueprints', 'AI settings', 'Database']) expect(labels).not.toContain(gone)
+    for (const kept of ['Home', 'Workflows', 'Runs', 'Review queue', 'Deployments', 'Connections', 'People']) expect(labels).toContain(kept)
+    for (const path of ['/ask', '/ask/iv-1', '/clients/acme', '/settings', '/database', '/projects', '/blueprints']) expect(needsBuilder(path), path).toBe(true)
+    for (const path of ['/', '/workflows', '/workflow/x', '/runs/r1', '/review?x=1']) expect(needsBuilder(path), path).toBe(false)
   })
   it('keeps the right item highlighted on a nested screen', () => {
     const items = navFor({ owner: true, desktop: true })

@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { POST, getTenant, setTenant, useGet, useHash } from './api'
+import { Hosted, POST, getTenant, setTenant, useGet, useHash } from './api'
 import { useAttention } from './attention'
 import { ChangePassword, FirstPasswordBanner } from './Account'
 import { ClientHome } from './ClientView'
-import { CLIENT_NAV, GROUPS, activeItem, navFor, type NavGroup, type NavItem } from './nav'
+import { CLIENT_NAV, GROUPS, activeItem, navFor, needsBuilder, type NavGroup, type NavItem } from './nav'
 import { Palette, navCommands, type Command } from './Palette'
 import { agencyRoute } from './Routes'
 import { Projects, ProjectHeader, type ProjectsInfo } from './screens/Projects'
@@ -103,6 +103,8 @@ export function Shell({ me, reloadMe }: { me: Me; reloadMe: () => Promise<void> 
   const about = useGet<any>(tenant ? '/api/about' : null)
   const projectsGet = useGet<ProjectsInfo>(isAgency ? '/api/projects' : null)
   const desktop = !!projectsGet.data?.enabled
+  // a hosted server refuses the builder's routes, so what needs them is not offered there
+  const hosted = about.status === 404
   const projects = desktop ? { info: projectsGet.data!, reload: () => { projectsGet.reload(); about.reload() } } : undefined
   const mainRef = useRef<HTMLElement>(null)
   useScrollHints()
@@ -156,7 +158,7 @@ export function Shell({ me, reloadMe }: { me: Me; reloadMe: () => Promise<void> 
   }
   const cycleTheme = () => setTheme(theme === 'auto' ? 'dark' : theme === 'dark' ? 'light' : 'auto')
 
-  const items = useMemo(() => (isAgency ? navFor({ owner: isOwner, desktop }) : CLIENT_NAV.filter((n) => n.who === 'agency' || me.memberships.some((m) => m.role === 'client-admin' && m.tenantId === tenant))), [isAgency, isOwner, desktop, me.memberships, tenant])
+  const items = useMemo(() => (isAgency ? navFor({ owner: isOwner, desktop, hosted }) : CLIENT_NAV.filter((n) => n.who === 'agency' || me.memberships.some((m) => m.role === 'client-admin' && m.tenantId === tenant))), [isAgency, isOwner, desktop, hosted, me.memberships, tenant])
   const [first, second] = hash.split('?')[0].split('/').filter(Boolean)
   const needProject = desktop && !projectsGet.data!.current
   const routed = isAgency && !needProject ? agencyRoute(hash, { owner: isOwner, tenant, projects }) : undefined
@@ -167,7 +169,7 @@ export function Shell({ me, reloadMe }: { me: Me; reloadMe: () => Promise<void> 
     <Card flush><EmptyState icon="users" title="Another workspace">{options.some((o) => o.id === wanted) ? 'Opening it...' : 'This link is for a workspace your account has no seat in.'}</EmptyState></Card>
   ) : !tenant ? (
     <Card flush><EmptyState icon="users" title="No workspace yet">{isAgency ? 'Create the first client workspace with the New client workspace button in the sidebar.' : 'Your account has no workspace yet. Ask your agency.'}</EmptyState></Card>
-  ) : isAgency ? routed!.el : <ClientHome tab={first ?? 'overview'} id={second} admin={me.memberships.some((m) => m.role === 'client-admin' && m.tenantId === tenant)} workspace={tenant} />
+  ) : isAgency ? (hosted && needsBuilder(hash) ? <Card flush><EmptyState icon="monitor" title="This is done on your own machine">Building happens in the console on your own machine. This server runs the workflows and takes the reviews. Start the console there to open this screen.</EmptyState></Card> : routed!.el) : <ClientHome tab={first ?? 'overview'} id={second} admin={me.memberships.some((m) => m.role === 'client-admin' && m.tenantId === tenant)} workspace={tenant} />
   const wide = /^\/ask\/.+/.test(hash.split('?')[0])
 
   const currentSpace = options.find((o) => o.id === tenant)
@@ -187,7 +189,7 @@ export function Shell({ me, reloadMe }: { me: Me; reloadMe: () => Promise<void> 
     const acts: Command[] = []
     if (isAgency) {
       if (desktop) acts.push({ id: 'a:project', label: 'New project', group: 'Actions', icon: 'plus', keywords: 'create folder', run: () => { location.hash = '/projects' } })
-      acts.push({ id: 'a:interview', label: 'New interview', group: 'Actions', icon: 'sparkles', keywords: 'ask ai build describe start', run: () => { location.hash = '/ask' } })
+      if (!hosted) acts.push({ id: 'a:interview', label: 'New interview', group: 'Actions', icon: 'sparkles', keywords: 'ask ai build describe start', run: () => { location.hash = '/ask' } })
       if (isOwner) acts.push({ id: 'a:workspace', label: 'New client workspace', group: 'Actions', icon: 'plus', keywords: 'client create', run: () => setAdding(true) })
     }
     if (document.querySelector('.stage')) acts.push({ id: 'a:full', label: 'Open full screen canvas', group: 'Actions', icon: 'expand', hint: 'F', keywords: 'fullscreen workflow picture', run: () => dispatchEvent(new CustomEvent('jiffy:fullscreen')) })
@@ -197,7 +199,7 @@ export function Shell({ me, reloadMe }: { me: Me; reloadMe: () => Promise<void> 
     )
     if (!desktop) acts.push({ id: 'a:out', label: 'Sign out', group: 'Actions', icon: 'logout', run: () => void signOut() })
     return [...navCommands(items), ...acts]
-  }, [items, isAgency, isOwner, desktop, theme, palette])
+  }, [items, isAgency, isOwner, desktop, hosted, theme, palette])
 
   /* keyboard: Ctrl+K and / open the palette, ? the help, g then a letter goes somewhere */
   const gAt = useRef(0)
@@ -257,7 +259,7 @@ export function Shell({ me, reloadMe }: { me: Me; reloadMe: () => Promise<void> 
   const waiting = attention.reviews + attention.alerts
 
   const bottom: { path?: string; label: string; icon: Parameters<typeof Icon>[0]['name']; badge?: number; onClick?: () => void }[] = isAgency
-    ? [{ path: '/', label: 'Home', icon: 'home' }, { path: '/ask', label: 'Ask AI', icon: 'sparkles' }, { path: '/runs', label: 'Runs', icon: 'play' }, { path: '/review', label: 'Review', icon: 'inbox', badge: attention.reviews }, { label: 'More', icon: 'menu', onClick: () => setMenu(true) }]
+    ? [{ path: '/', label: 'Home', icon: 'home' }, hosted ? { path: '/workflows', label: 'Workflows', icon: 'workflow' } : { path: '/ask', label: 'Ask AI', icon: 'sparkles' }, { path: '/runs', label: 'Runs', icon: 'play' }, { path: '/review', label: 'Review', icon: 'inbox', badge: attention.reviews }, { label: 'More', icon: 'menu', onClick: () => setMenu(true) }]
     : [{ path: '/', label: 'Overview', icon: 'home' }, { path: '/runs', label: 'Runs', icon: 'play' }, { path: '/review', label: 'Waiting', icon: 'inbox', badge: attention.reviews }, { path: '/costs', label: 'Costs', icon: 'coins' }, { label: 'More', icon: 'menu', onClick: () => setMenu(true) }]
 
   return (
@@ -318,7 +320,7 @@ export function Shell({ me, reloadMe }: { me: Me; reloadMe: () => Promise<void> 
         <main id="main" ref={mainRef} tabIndex={-1} className={`main ${wide ? 'wide' : ''}`} key={`${tenant}:${projectsGet.data?.current?.key ?? ''}:${currentKey}:${wide ? first + second : ''}`}>
           {desktop && !needProject && <ProjectHeader info={projectsGet.data!} />}
           {!desktop && about.data?.firstLoginPending && <FirstPasswordBanner onChange={() => setChanging(true)} />}
-          {view}
+          <Hosted.Provider value={hosted}>{view}</Hosted.Provider>
         </main>
       </div>
 

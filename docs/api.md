@@ -25,6 +25,7 @@ Who may write: in the tables below `owner` means the agency (`agency-owner`; mos
 | `GET /healthz` | none | liveness |
 | `GET /v1/workflows` | any | one row per workflow: labels, bundle count, run summary |
 | `GET /v1/workflows/:name?label=` | any | the workflow as stored (`ir`), its tuning, labels, and diagnostics (errors, warnings, boxes that need code) |
+| `GET /v1/workflows/:name/graph?bundle=&label=` | any | the canvas picture of one deployment (`graph`, `ir`, `check.errors`); by bundle id, else by label (live when not said) |
 | `POST /v1/workflows/validate` | any | `{ yaml }` or `{ ir }`: check a draft without saving; every mapping error, missing box and build job |
 | `POST /v1/workflows/:name/bundles` | owner | `{ yaml, codeRef? }` saves new wiring as a draft; `{ baseBundleId, prompts?, nodeConfig? }` saves a prompt or setting change as a new bundle. A draft may have boxes with no component; per-box settings are checked |
 | `GET /v1/workflows/:name/needs-code?label=` | any | boxes whose component does not exist, each with the contract worked out from the wiring (the Builder) |
@@ -79,10 +80,10 @@ Who may write: in the tables below `owner` means the agency (`agency-owner`; mos
 | Call | Role | What it gives the screen |
 | --- | --- | --- |
 | `GET /v1/reviews` | any | open reviews with their data, options, the run's own input (`source`), who it is for and how many corrections the box had before |
-| `GET /v1/reviews/history?limit=&offset=&workflow=` | any | answered reviews: decision, changes, comment, how long it waited, and whether the correction was reused (`reuse`) |
+| `GET /v1/reviews/history?limit=&offset=&workflow=&show=` | any | `show=corrected` or `rejected` filters on the server. answered reviews: decision, changes, comment, how long it waited, and whether the correction was reused (`reuse`) |
 | `GET /v1/reviews/:id` | any | one review with its run status, answer and who answered |
 | `POST /v1/reviews/:id/answer` | any | `{ decision, changes?, comment? }`; `decision` must be one of the options; the first answer wins; repeating the same decision is harmless; another decision, or different changes, after it gets `409` with who answered; resumes the run |
-| `GET /v1/feedback` | any | what people changed in reviews (for memory proposals) |
+| `GET /v1/feedback?limit=&offset=` | any | what people changed in reviews (for memory proposals), newest first |
 
 ### Tests
 
@@ -166,7 +167,7 @@ Request shapes and figures come from these public pages, read in December 2026: 
 | `GET /v1/retention` | owner | `{ enabled, fullDays, keptDays, updatedBy, updatedAt, lastRunAt, purges }`: how long this workspace keeps run data and the latest removals |
 | `PUT /v1/retention` | owner | `{ enabled, fullDays, keptDays }`: days from 1 to 3650, `keptDays` (reviewed runs and test cases) not under `fullDays`. While enabled, the server removes what is past its age every 10 minutes |
 | `POST /v1/retention/purge` | owner | removes payloads, run state and stored files past their age now; `{ fullDays?, keptDays? }`, else the saved days, else 30 and 90 |
-| `GET /v1/audit` | any | who changed what |
+| `GET /v1/audit?limit=&offset=` | any | who changed what, newest first. 100 rows unless said, at most 500 |
 | `GET /v1/queue` | any | queue counts by status |
 
 
@@ -264,7 +265,7 @@ States are `working`, `needs-you`, `done`, `problem`, `stopped`.
 | Call | Answer |
 | --- | --- |
 | `GET /v1/client/overview` | `{ workflows: [{ name, live, last7Days: { runs, done, problems, waitingForYou, working, successRate, costUsd, lastRunAt }, openReviews }], openReviews }` |
-| `GET /v1/client/runs?workflow=&state=&limit=` | `[{ id, workflow, state, customer, costUsd, startedAt, finishedAt }]` |
+| `GET /v1/client/runs?workflow=&state=&limit=&offset=` | `[{ id, workflow, state, customer, costUsd, startedAt, finishedAt }]` |
 | `GET /v1/client/runs/:id` | `{ id, workflow, state, customer, costUsd, startedAt, finishedAt, note, steps: [{ name, state, startedAt, finishedAt }], result, reviews: [{ id, step, state, question, data, answer, answeredBy, askedAt, answeredAt }] }`. Step names are the box labels from the workflow. Review `state` is `open` or `answered`. `result` only for a finished run |
 | `GET /v1/client/costs?days=30` | `{ days, today: { costUsd, runs, dailyLimitUsd }, daily: [{ day, costUsd, runs }], byWorkflow: [{ workflow, runs, costUsd }], totalUsd }` |
 | `GET /v1/reviews` | the open review queue (all roles) |

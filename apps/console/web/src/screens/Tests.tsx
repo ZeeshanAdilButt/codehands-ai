@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react'
-import { DEL, POST, download, useGet } from '../api'
+import { useContext, useMemo, useState } from 'react'
+import { DEL, POST, download, useGet, Hosted } from '../api'
 import { DataTable, PageHead, Spinner, toast, type Column } from '../ui'
 import { Async, Code, Confirm, EmptyState, ErrorState, Meter, ScrollTable, Section, Skeleton, StatusPill, Tag, ago, exact, flatten, plural, short, usd, useAct, useQuery } from '../operate-ui'
 import { ScoringRules, type Rule } from './ScoringRules'
@@ -43,6 +43,7 @@ function summarise(m: Matrix) {
 }
 
 export function Tests() {
+  const hosted = useContext(Hosted)
   const Q = useQuery()
   const wfs = useGet<any[]>('/v1/workflows')
   const name = Q.get('workflow') || wfs.data?.[0]?.name
@@ -104,7 +105,7 @@ export function Tests() {
         {wfs.data && wfs.data.length > 0 && <select id="tw" aria-label="Workflow" value={name} onChange={(e) => Q.set({ workflow: e.target.value })} style={{ width: 'auto' }}>{wfs.data.map((w) => <option key={w.name}>{w.name}</option>)}</select>}
       </PageHead>
 
-      {wfs.error && !wfs.data ? <section className="card"><ErrorState what="workflows" error={wfs.error} retry={wfs.reload} /></section> : !wfs.data ? <section className="card"><Skeleton rows={5} /></section> : !name ? <section className="card"><EmptyState title="No workflow yet" action={<a href="#/ask"><button>Ask AI to build one</button></a>}>Tests belong to a workflow. Build or deploy one first.</EmptyState></section> : mx.error && !mx.data ? <section className="card"><ErrorState what="the tests" error={mx.error} retry={mx.reload} /></section> : !mx.data ? <section className="card"><Skeleton rows={7} label="Loading the tests" /></section> : (
+      {wfs.error && !wfs.data ? <section className="card"><ErrorState what="workflows" error={wfs.error} retry={wfs.reload} /></section> : !wfs.data ? <section className="card"><Skeleton rows={5} /></section> : !name ? <section className="card"><EmptyState title="No workflow yet" action={hosted ? undefined : <a href="#/ask"><button>Ask AI to build one</button></a>}>Tests belong to a workflow. {hosted ? 'Deploy one to this server first.' : 'Build or deploy one first.'}</EmptyState></section> : mx.error && !mx.data ? <section className="card"><ErrorState what="the tests" error={mx.error} retry={mx.reload} /></section> : !mx.data ? <section className="card"><Skeleton rows={7} label="Loading the tests" /></section> : (
         <>
           {live && next && live.rate !== null && next.rate !== null ? (
             <section className="card" aria-label="Before and after">

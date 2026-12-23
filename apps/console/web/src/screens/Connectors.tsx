@@ -1,5 +1,6 @@
-import { useState } from 'react'
-import { DEL, POST, PUT, useGet } from '../api'
+import { useContext, useState } from 'react'
+import { DEL, POST, PUT, useGet, Hosted } from '../api'
+import { isPractice } from '../practice'
 import { Button, Card, Chip, EmptyState, ErrorBox, Field, Icon, Input, Loading, Notice, PageHeader, Select, StatusText, confirmDialog, toast } from '../ui'
 
 const SAFE_NAME = /^[a-z][a-z0-9-]*$/
@@ -31,12 +32,15 @@ interface McpSource {
 }
 
 export function Connectors({ canEdit }: { canEdit: boolean }) {
+  // connections and their secrets are saved by the builder, which a hosted server does not have
+  const hosted = useContext(Hosted)
+  const build = canEdit && !hosted
   const conns = useGet<any[]>('/v1/connections')
   const mcp = useGet<McpSource[]>('/v1/mcp-sources')
   const sources = useGet<{ name: string; kind: string; workflow: string; enabled: boolean }[]>('/v1/sources')
   const workflows = useGet<{ name: string }[]>('/v1/workflows')
   const lib = useGet<{ connectors: Kind[]; documents: any[] }>('/v1/connector-library')
-  const vault = useGet<any>(canEdit ? '/api/vault' : null)
+  const vault = useGet<any>(build ? '/api/vault' : null)
   const [mcpName, setMcpName] = useState('')
   const [mcpUrl, setMcpUrl] = useState('')
   const [mcpAllow, setMcpAllow] = useState('')
@@ -312,7 +316,7 @@ export function Connectors({ canEdit }: { canEdit: boolean }) {
         </div>
       </Card>
       <Card title="In this workspace" flush>
-        {!conns.data ? <Loading what="connections" /> : conns.data.length === 0 ? <EmptyState icon="plug" title="No connections yet">A connection is how a workflow reaches an outside system, such as a mailbox or an ERP. {canEdit ? 'Connect your first system below.' : 'Your agency sets them up.'}</EmptyState> : (
+        {!conns.data ? <Loading what="connections" /> : conns.data.length === 0 ? <EmptyState icon="plug" title="No connections yet">A connection is how a workflow reaches an outside system, such as a mailbox or an ERP. {build ? 'Connect your first system below.' : canEdit ? 'This screen cannot save a connection on a hosted server. The API guide says how to add one.' : 'Your agency sets them up.'}</EmptyState> : (
           <div className="list">
             {conns.data.map((c: any) => {
               const key = `${c.name}/${c.env}`
@@ -323,11 +327,12 @@ export function Connectors({ canEdit }: { canEdit: boolean }) {
               return (
                 <div key={key} className="list-item" style={{ alignItems: 'flex-start' }}>
                   <span className="col" style={{ gap: 'var(--s2)', flex: '1 1 340px', minWidth: 0 }}>
-                    <span className="row"><b>{c.name}</b><Chip>{c.kind}</Chip><Chip>{c.env === 'live' ? 'live runs' : c.env}</Chip><Chip status={c.readOnly ? undefined : 'warning'}>{c.readOnly ? 'read only' : 'can write'}</Chip></span>
-                    <span className="small">
+                    <span className="row"><b>{c.name}</b><Chip>{c.kind}</Chip>{isPractice(c.kind) && <Chip status="warning">pretend system</Chip>}<Chip>{c.env === 'live' ? 'live runs' : c.env}</Chip><Chip status={c.readOnly ? undefined : 'warning'}>{c.readOnly ? 'read only' : 'can write'}</Chip></span>
+                    {isPractice(c.kind) && <span className="small">A stand-in for trying workflows: no real order is placed and nothing outside is changed. To use your real system, save it under the name <b>{c.name}</b>{build ? ' with the form below' : ''}.</span>}
+                    {!isPractice(c.kind) && <span className="small">
                       {c.secretRef ? <><StatusText tone={c.secretSet ? 'g' : 'w'}>Secret {c.secretSet ? 'set' : 'not set'}</StatusText> <span className="muted">{stored ? 'stored on this machine' : <>environment variable <code>{c.secretRef}</code></>}</span></> : <StatusText tone="w">Secret not set</StatusText>}
-                    </span>
-                    {canEdit && replacing === key && spec2 && (
+                    </span>}
+                    {build && replacing === key && spec2 && (
                       <form className="col" style={{ minWidth: 240, maxWidth: 420 }} onSubmit={(e) => { e.preventDefault(); void replace(c) }}>
                         {spec2.fields.map((f) => <SecretInput key={f.key} label={f.label} help={f.help} value={newSecret[f.key] ?? ''} onChange={(v) => setNewSecret({ ...newSecret, [f.key]: v })} />)}
                         <div className="row"><Button type="submit" size="sm" variant="primary" disabled={!Object.values(newSecret).some((v) => v.trim())}>Save the secret</Button><Button size="sm" onClick={() => { setReplacing(undefined); setNewSecret({}) }}>Cancel</Button></div>
@@ -338,8 +343,8 @@ export function Connectors({ canEdit }: { canEdit: boolean }) {
                   {canEdit && (
                     <span className="row">
                       <Button size="sm" loading={testing === key} onClick={() => test(c)} icon="bolt">Test</Button>
-                      {replacing !== key && spec2 && <Button size="sm" icon="key" onClick={() => { setReplacing(key); setNewSecret({}) }}>{c.secretSet ? 'Replace secret' : 'Set secret'}</Button>}
-                      {stored && c.secretSet && <Button size="sm" variant="danger" onClick={() => forget(c)}>Remove secret</Button>}
+                      {build && replacing !== key && spec2 && <Button size="sm" icon="key" onClick={() => { setReplacing(key); setNewSecret({}) }}>{c.secretSet ? 'Replace secret' : 'Set secret'}</Button>}
+                      {build && stored && c.secretSet && <Button size="sm" variant="danger" onClick={() => forget(c)}>Remove secret</Button>}
                     </span>
                   )}
                 </div>
@@ -349,7 +354,7 @@ export function Connectors({ canEdit }: { canEdit: boolean }) {
         )}
       </Card>
 
-      {canEdit ? (
+      {build ? (
         <Card title="Connect a system" description="Pick what you want to reach. Secrets are optional now and can be added later.">
           {!lib.data ? <Loading what="the connector library" /> : (
             <>
@@ -398,7 +403,7 @@ export function Connectors({ canEdit }: { canEdit: boolean }) {
             </>
           )}
         </Card>
-      ) : <Notice>Only the agency sets up connections.</Notice>}
+      ) : <Notice>{canEdit ? 'This screen cannot save a connection on a hosted server. Add one with PUT /v1/connections/<name> (see the API guide), giving as secretRef the name of the environment variable that holds the secret.' : 'Only the agency sets up connections.'}</Notice>}
       <Notice tone="warn">Test talks to the real system the connection points at, with one read-only call. Nothing in this console does that unless you press Test and confirm.</Notice>
     </>
   )
