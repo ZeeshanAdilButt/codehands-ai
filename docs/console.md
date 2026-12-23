@@ -76,7 +76,7 @@ They sit behind the same guard as `/v1`, one entry each in `apps/console/src/gat
 | `POST /api/builds/:id/accept`, `POST /api/clients/:name/deploy`, `POST /api/clients/:name/run` | `build.write` (agency) |
 | `GET /api/workflows/:name/graph`, `GET /api/components/source` | `platform.read` (agency) |
 
-`POST /api/clients/:name/builds` takes `{ provider, boxes?, repairs? }`. `repairs` is how many more times the provider may try when checks fail: a whole number from 0 to 3, 2 when left out. The build record lists every attempt with its checks (`attempts`).
+`POST /api/clients/:name/builds` takes `{ provider, boxes?, repairs? }`. `repairs` is how many more times the provider may try when checks fail: a whole number from 0 to 3, 2 when left out. The build record lists every attempt with its checks (`attempts`), and the tokens and cost the provider reported (`usage`, on the record and on each attempt; a figure that was not reported is absent). See [builder.md](builder.md#what-a-build-used).
 
 `POST /api/builds/:id/accept` takes `{ reason? }` (up to 2000 characters). When a check of the build failed, a reason that is not blank is required, else the answer is `409` and nothing is copied.
 

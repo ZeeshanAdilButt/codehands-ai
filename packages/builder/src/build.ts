@@ -2,7 +2,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, 
 import { basename, dirname, join, relative } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
-import { findExecutable, runProcess, type AiProvider, type ProviderId } from '@ap/ai-providers'
+import { findExecutable, runProcess, type AiProvider, type ProviderError, type ProviderId, type Usage } from '@ap/ai-providers'
 import { parse as parseYaml } from 'yaml'
 import type { CatalogEntry } from './catalog.ts'
 import { checkWorkflow, clientSlug, importComponent, readClientIr } from './client.ts'
@@ -38,6 +38,8 @@ export interface BuildAttempt {
   /** The provider stopped with an error during this attempt. */
   error?: string
   checks: CheckLine[]
+  /** What the call used, as far as the provider reported it. */
+  usage?: Usage
 }
 
 /** Extra attempts after failed checks: how many when nothing is said, and the most that can be asked for. */
@@ -61,6 +63,8 @@ export interface BuildRecord {
   repairs?: number
   /** Every attempt with its own checks, oldest first. Absent on builds made before repairs existed. */
   attempts?: BuildAttempt[]
+  /** Tokens and cost of the whole build. A figure is here only when every attempt reported it: absent means unknown. */
+  usage?: Usage
   /** Where the sandboxed working copy lives, until the owner accepts or rejects. */
   sandbox?: string
   /** Paths (relative to the client folder) written into the project when the owner accepted. The Commit button offers these. */
@@ -342,6 +346,15 @@ async function codeRules(dir: string, boxes: { use: string }[]): Promise<{ line:
 
 const NOT_RUN = 'The code breaks a code rule, so it was not loaded or run.'
 
+/** A figure for the whole build, only when every attempt reported it. */
+function totalUsage(attempts: BuildAttempt[]): Usage | undefined {
+  const out: Usage = {}
+  for (const k of ['tokensIn', 'tokensOut', 'costUsd'] as const) {
+    if (attempts.every((a) => a.usage?.[k] !== undefined)) out[k] = attempts.reduce((sum, a) => sum + a.usage![k]!, 0)
+  }
+  return Object.keys(out).length ? out : undefined
+}
+
 // ---- Repair after failed checks -----------------------------------------------------------------------------
 
 /** The cases of a component's cases.yaml, or none when there is no file or it cannot be read. */
@@ -486,8 +499,12 @@ export class BuildManager {
       try {
         const res = await provider.build({ cwd: sandbox, system: BUILD_SYSTEM, prompt })
         attempt.summary = rec.summary = res.text.trim().slice(0, 2000)
+        attempt.usage = res.usage
+        rec.usage = totalUsage(rec.attempts!)
       } catch (e) {
         attempt.error = (e as Error).message
+        attempt.usage = (e as ProviderError).usage
+        rec.usage = totalUsage(rec.attempts!)
         // nothing was built yet: the build failed. During a repair there is work to show, so it is checked again as it is
         if (n === 1) throw e
         rec.error = `The AI stopped with an error on attempt ${n}: ${attempt.error}`

@@ -3,6 +3,7 @@ import { POST, getTenant, go, useGet } from '../api'
 import { AskWith } from '../AskWith'
 import { Canvas } from '../Canvas'
 import { UndoStack } from '../history'
+import { usageText } from '../usage'
 import { Button, Card, Chip, Dialog, Diff, EmptyState, ErrorBox, IconButton, Input, LinkButton, Loading, Notice, PageHeader, Select, Skeleton, Spinner, Field, Textarea, confirmDialog, toast, useDialog } from '../ui'
 import { BoxDrawer } from './Workflows'
 import { RunTest } from '../RunTest'
@@ -155,6 +156,7 @@ export function Client({ name }: { name: string }) {
             {rec.status === 'running' && <div className="row muted"><Spinner /> {attempts.length > 1 ? `Some checks failed, so the AI is fixing them (attempt ${attempts.length} of ${rec.repairs + 1}).` : 'Working in a sandboxed copy. This can take a few minutes.'}</div>}
             {rec.error && <Notice tone="bad">{rec.error}</Notice>}
             {rec.summary && <p>{rec.summary}</p>}
+            {rec.status !== 'running' && <p className="small muted">{usageText(rec)}</p>}
             {attempts.length > 1 && (
               <>
                 <h4>Attempts</h4>
@@ -165,6 +167,7 @@ export function Client({ name }: { name: string }) {
                       <summary>Attempt {a.n} <Chip status={a.error || bad ? 'danger' : a.finishedAt ? 'success' : 'warning'}>{a.error ? 'the AI stopped with an error' : !a.finishedAt ? 'working' : bad ? `${bad} failed` : 'no failed checks'}</Chip></summary>
                       {a.error && <p className="small">{a.error}</p>}
                       {a.summary && <p className="small">{a.summary}</p>}
+                      {(a.finishedAt || a.error) && <p className="small muted">{usageText({ provider: rec.provider, usage: a.usage })}</p>}
                       <Checks list={a.checks} />
                     </details>
                   )

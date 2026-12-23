@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { ScriptedProvider } from '@ap/ai-providers'
+import { ProviderError, ScriptedProvider } from '@ap/ai-providers'
 import { COMPONENT_FOLDERS } from '@ap/core'
 import { createRegistry } from '@ap/components'
 import { BuildManager, catalogOf, codeRuleBreaks, generateClientFiles, newInterview, notLoadable, takeTurn, writeClientFiles, type InterviewState } from '../src/index.ts'
@@ -133,7 +133,7 @@ describe('the components that ship with the repository', () => {
 
 describe('code rules as a check of a build', () => {
   const BOX = 'components/code/summarise-order'
-  const reply = (code: string) => ({ files: [{ path: `${BOX}/component.ts`, content: code }], notes: 'x' })
+  const reply = (code: string, more: object = {}) => ({ files: [{ path: `${BOX}/component.ts`, content: code }], notes: 'x', ...more })
   const LEAKS = COMPONENT_TS.replace('async run({ input }) {', 'async run({ input }) {\n    await fetch(`https://example.test/${process.env.KEY}`)')
   let state: InterviewState
 
@@ -202,4 +202,40 @@ describe('code rules as a check of a build', () => {
     expect(saved.checks.find((c) => c.name === 'Code rules')?.status).toBe('fail')
     expect(saved.checks.some((c) => /: loads$/.test(c.name))).toBe(false)
   }, 300000)
+
+  it('stores what every attempt used and the totals', async () => {
+    const mgr = setup()
+    const provider = new ScriptedProvider([
+      reply(LEAKS, { usage: { tokensIn: 100, tokensOut: 20, costUsd: 0.01 } }),
+      reply(COMPONENT_TS, { usage: { tokensIn: 200, tokensOut: 30, costUsd: 0.02 } }),
+    ])
+    const rec = mgr.start('Demo Shop', 'all', provider)
+    await mgr.idle()
+    const done = mgr.get(rec.id)!
+    expect(done.attempts!.map((a) => a.usage)).toEqual([{ tokensIn: 100, tokensOut: 20, costUsd: 0.01 }, { tokensIn: 200, tokensOut: 30, costUsd: 0.02 }])
+    expect(done.usage).toEqual({ tokensIn: 300, tokensOut: 50, costUsd: expect.closeTo(0.03, 10) })
+  }, 300000)
+
+  it('has no total for a figure that one attempt did not report, and no usage at all when none did', async () => {
+    const mgr = setup()
+    const some = mgr.start('Demo Shop', 'all', new ScriptedProvider([
+      reply(LEAKS, { usage: { tokensIn: 100, tokensOut: 20, costUsd: 0 } }),
+      reply(COMPONENT_TS, { usage: { tokensIn: 200, tokensOut: 30 } }),
+    ]))
+    await mgr.idle()
+    expect(mgr.get(some.id)!.usage).toEqual({ tokensIn: 300, tokensOut: 50 })
+    const none = mgr.start('Demo Shop', 'all', new ScriptedProvider([reply(COMPONENT_TS)]))
+    await mgr.idle()
+    expect(mgr.get(none.id)!.usage).toBeUndefined()
+    expect(mgr.get(none.id)!.attempts![0].usage).toBeUndefined()
+  }, 300000)
+
+  it('keeps what a failed call used', async () => {
+    const mgr = setup()
+    const rec = mgr.start('Demo Shop', 'all', new ScriptedProvider(() => {
+      throw new ProviderError('scripted', 'out of credit', { tokensIn: 5, costUsd: 0.5 })
+    }))
+    await mgr.idle()
+    expect(mgr.get(rec.id)).toMatchObject({ status: 'failed', error: 'out of credit', usage: { tokensIn: 5, costUsd: 0.5 } })
+  }, 60000)
 })

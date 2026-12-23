@@ -106,6 +106,18 @@ Every build has a check line **Code rules** (`packages/builder/src/code-rules.ts
 
 Code that breaks a rule is not loaded or run, and its test cases show as not tested. The components in the library and in the blueprints are tested against the same rules. The rules catch mistakes and shortcuts. **They are not a security boundary**: code written to hide what it does can pass, so read the diff before you accept.
 
+### What a build used
+
+Tokens and cost are stored as the provider reports them, per attempt (`attempts[].usage`) and for the build (`usage`: `tokensIn`, `tokensOut`, `costUsd`). Nothing is estimated from a price list. A total is there only when every attempt reported that figure, otherwise the screen says the cost is unknown.
+
+| Provider | Tokens | Cost |
+| --- | --- | --- |
+| Claude Code CLI | yes, cached input included | yes. It is the program's own figure; with a subscription sign-in it is not a charge |
+| Codex CLI | yes (from `--json`) | no |
+| Anthropic, DeepSeek, OpenAI, OpenAI-compatible | yes | no |
+
+The CLI formats were not checked against a real run; the tests use stand-in programs.
+
 ## Deploy and run
 
 Deploy as draft adds the prompt seeds as new prompt versions, creates a bundle and points the `draft` label at it. Run a test (on the workflow page, the client folder page and Deployments) deploys the draft first when there is none and says so, then runs a sample with a result in plain words: finished, waiting for a person (with a link to the Review queue), failed (the box and the cause) or refused (budget, input that does not fit, a rule, a missing connection). A folder from a blueprint that has no usable case offers "Add the blueprint's sample cases" (`POST /api/clients/:name/add-samples`, which never overwrites a case the owner wrote and does nothing the second time). A test never calls a real system. The run runs the draft in the demo workspace: the model and the ERP are the stand-ins that ship with the backend, so nothing outside the machine is called.
@@ -115,7 +127,8 @@ Deploy as draft adds the prompt seeds as new prompt versions, creates a bundle a
 - `packages/builder/test/interview.test.ts`: state machine, patches, question rules.
 - `packages/builder/test/generate-build.test.ts`: golden files, folder writes, compiler errors, build with a scripted provider (type check really runs), accept, reject, stray files.
 - `packages/builder/test/repair.test.ts`: repair after failed checks with a scripted provider (passes on the second attempt, stops at the cap, stops on a provider error, cannot pass by changing a test).
-- `packages/builder/test/code-rules.test.ts`: the code rules, and the library and blueprint components against them.
+- `packages/builder/test/code-rules.test.ts`: the code rules, the library and blueprint components against them, and what a build records as used.
 - `packages/ai-providers/test/providers.test.ts`: all three providers with a fake executable and a fake HTTP server.
+- `packages/ai-providers/test/usage.test.ts`: the tokens and cost each provider passes on.
 - `apps/console/test/console.test.ts`: the routes, ending with a scripted interview that generates the folder, builds the missing box, deploys it and runs it in the engine.
 - `tools/make-walkthrough-script.ts` writes the same scripted replies to a file so the console can be walked by hand (see [console.md](console.md)).
