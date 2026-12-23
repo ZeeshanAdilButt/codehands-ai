@@ -3,6 +3,7 @@ import { POST, PUT, go, useGet } from '../api'
 import { Canvas, type Graph, type GNode } from '../Canvas'
 import { KIND_LABEL, KindIcon, Notice, PageHead, Spinner, Tabs, toast, useDialog } from '../ui'
 import { Async, ChangeList, Code, Confirm, EmptyState, ErrorState, Meter, Skeleton, Stat, StatusPill, Tag, TextDiff, ago, diffJson, dur, exact, num, plural, short, usd, useQuery } from '../operate-ui'
+import { PracticeNotice } from '../PracticeNotice'
 import { ModelPolicyEditor, modelsUsedInSpec, type ModelSpecUI } from './ModelPolicyEditor'
 
 interface NodeRow {
@@ -98,6 +99,7 @@ export function RunDetail({ id }: { id: string }) {
       {r.parentRunId && <Notice>This run was made from <a href={`#/runs/${r.parentRunId}`}>run {short(r.parentRunId)}</a> by a replay or a rerun. Boxes before the changed one answered from that run's record. <button className="sm" onClick={() => setTab('data')}>Compare the results</button></Notice>}
 
       {!live && <RunVerdict id={id} />}
+      {r.bundleId && r.mode !== 'replay' && <PracticeNotice workflow={r.workflow} bundle={r.bundleId} env={r.mode === 'live' ? 'live' : 'staging'} />}
       <div className="op-stats" aria-label="This run in numbers">
         <Stat label="Took" value={dur(total)} sub={live ? 'still going' : r.finishedAt ? `finished ${ago(r.finishedAt)}` : undefined} />
         <Stat label="Cost" value={usd(r.costUsd)} sub={`${num(r.tokens)} tokens`} />

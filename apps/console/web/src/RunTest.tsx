@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ApiError, GET, POST, useGet } from './api'
 import { Button, Card, Chip, EmptyState, Field, LinkButton, Loading, Notice, Select, Spinner, toast } from './ui'
 import { RepeatScore } from './RepeatScore'
+import { PracticeNotice } from './PracticeNotice'
 
 /** How long a test run is followed before the panel says it is taking too long and offers Try again. */
 export const TEST_TIMEOUT_MS = 60000
@@ -135,6 +136,7 @@ export function RunTest({ workflow, label: fixed, title = 'Run a test', onRan, c
               return s?.madeUp ? <p className="small muted">This sample is made up from the fields the process receives. It is not a real example, so read the result with that in mind.</p> : s?.expected ? <p className="small muted">{s.expected}</p> : null
             })()}
             {!info.data.labels.includes(label ?? 'draft') && (label ?? 'draft') === 'draft' && <p className="small muted">There is no draft yet. Running a test deploys one first.</p>}
+            {phase.at === 'done' && <PracticeNotice workflow={workflow} label={label ?? 'draft'} env={!label || label === 'draft' || label === 'staging' ? 'staging' : 'live'} />}
             <Result phase={phase} deployedNow={deployedNow} sample={sample} again={run} />
           </div>
         )}

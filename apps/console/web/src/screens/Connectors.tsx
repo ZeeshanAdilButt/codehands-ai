@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { DEL, POST, PUT, useGet } from '../api'
+import { isPractice } from '../practice'
 import { Button, Card, Chip, EmptyState, ErrorBox, Field, Icon, Input, Loading, Notice, PageHeader, Select, StatusText, confirmDialog, toast } from '../ui'
 
 const SAFE_NAME = /^[a-z][a-z0-9-]*$/
@@ -323,10 +324,11 @@ export function Connectors({ canEdit }: { canEdit: boolean }) {
               return (
                 <div key={key} className="list-item" style={{ alignItems: 'flex-start' }}>
                   <span className="col" style={{ gap: 'var(--s2)', flex: '1 1 340px', minWidth: 0 }}>
-                    <span className="row"><b>{c.name}</b><Chip>{c.kind}</Chip><Chip>{c.env === 'live' ? 'live runs' : c.env}</Chip><Chip status={c.readOnly ? undefined : 'warning'}>{c.readOnly ? 'read only' : 'can write'}</Chip></span>
-                    <span className="small">
+                    <span className="row"><b>{c.name}</b><Chip>{c.kind}</Chip>{isPractice(c.kind) && <Chip status="warning">pretend system</Chip>}<Chip>{c.env === 'live' ? 'live runs' : c.env}</Chip><Chip status={c.readOnly ? undefined : 'warning'}>{c.readOnly ? 'read only' : 'can write'}</Chip></span>
+                    {isPractice(c.kind) && <span className="small">A stand-in for trying workflows: no real order is placed and nothing outside is changed. To use your real system, save it under the name <b>{c.name}</b>{canEdit ? ' with the form below' : ''}.</span>}
+                    {!isPractice(c.kind) && <span className="small">
                       {c.secretRef ? <><StatusText tone={c.secretSet ? 'g' : 'w'}>Secret {c.secretSet ? 'set' : 'not set'}</StatusText> <span className="muted">{stored ? 'stored on this machine' : <>environment variable <code>{c.secretRef}</code></>}</span></> : <StatusText tone="w">Secret not set</StatusText>}
-                    </span>
+                    </span>}
                     {canEdit && replacing === key && spec2 && (
                       <form className="col" style={{ minWidth: 240, maxWidth: 420 }} onSubmit={(e) => { e.preventDefault(); void replace(c) }}>
                         {spec2.fields.map((f) => <SecretInput key={f.key} label={f.label} help={f.help} value={newSecret[f.key] ?? ''} onChange={(v) => setNewSecret({ ...newSecret, [f.key]: v })} />)}

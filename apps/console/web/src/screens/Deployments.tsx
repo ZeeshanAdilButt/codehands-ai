@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { POST, useGet } from '../api'
 import { DataTable, PageHead, type Column } from '../ui'
 import { RunTest } from '../RunTest'
+import { PracticeNotice } from '../PracticeNotice'
 import { scoreGate } from '../score-gate'
 import { Async, Confirm, EmptyState, ErrorState, Meter, ScrollTable, Section, Skeleton, Tag, TextDiff, ago, dur, exact, pct, plural, short, usd, useAct, useQuery } from '../operate-ui'
 
@@ -154,6 +155,7 @@ export function Deployments({ name }: { name?: string }) {
             <>
               <p>New runs of <b>{wf}</b> use deployment <b className="op-mono">{short(move.bundle.id)}</b> from now on.{live ? <> The current live deployment <span className="op-mono">{short(live.id)}</span> becomes the previous one and is what Roll back returns to.</> : ' Nothing was live before.'}</p>
               <p className="small muted">Runs that already started finish on the deployment they started on.</p>
+              <PracticeNotice workflow={wf!} bundle={move.bundle.id} env="live" />
               {(() => { const g = gate(move.bundle); return g.ok ? <p className="small" style={{ color: 'var(--good)' }}>Score gate met. {g.text}</p> : (
                 <div className="notice warn"><b>Score gate not met.</b> {g.text}<label className="row" style={{ marginTop: 'var(--s2)' }}><input type="checkbox" checked={sure} onChange={(e) => setSure(e.target.checked)} /> I want to put it live anyway</label></div>
               ) })()}
