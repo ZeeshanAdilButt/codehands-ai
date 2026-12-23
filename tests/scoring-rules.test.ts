@@ -68,7 +68,9 @@ describe('field rules', () => {
     const wrong = scoreOutput(e, { lines: [{ sku: 'B', qty: 2 }, { sku: 'A', qty: 9 }] }, rules)
     expect(wrong.score).toBe(0.75)
     expect(wrong.misses).toEqual(['lines[0]'])
-    expect(wrong.reasons!['lines[0]']).toMatch(/qty/)
+    // the reason carries the values, so the whole item need not be read to find them
+    expect(wrong.reasons!['lines[0]']).toContain('qty (expected 1, got 9)')
+    expect(scoreOutput({ l: ['a'] }, { l: ['b'] }, [{ path: 'l', type: 'unordered' }]).reasons!['l[0]']).toContain('(expected "a", got "b")')
     // the same item twice is not the same as each once
     expect(score({ l: ['a', 'a', 'b'] }, { l: ['a', 'b', 'b'] }, [{ path: 'l', type: 'unordered' }])).toBeLessThan(1)
     expect(scoreOutput({ l: ['a'] }, { l: ['b', 'a'] }, [{ path: 'l', type: 'unordered' }]).misses).toEqual(['l.length'])

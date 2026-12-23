@@ -32,7 +32,9 @@ The Answered tab (`GET /v1/reviews/history`) shows decision, who, how long it wa
 
 ## Tests
 
-`GET /v1/workflows/:name/test-matrix` returns the cases (input, expected result), the newest deployments with labels and score, and the newest result of each case on each deployment. A case passes when every field it expects is reproduced.
+`GET /v1/workflows/:name/test-matrix` returns the cases (input, expected result), the newest deployments with labels and score, and the newest result of each case on each deployment. A case passes when every field it expects is reproduced, or meets the scoring rule set for that field.
+
+Scoring rules (a button above the cases) sets, per field and for the whole workflow: ignore it, a number within a tolerance, the same text ignoring case and spaces, text that contains the expected words, a list in any order, or ask an existing judge about a free-text field. Saving a change removes the earlier results, so the deployments are scored again. Why it failed shows the reason for each missed field. The rules and the routes are described in [api.md](api.md).
 
 Before and after (live against the newest scored draft or staging deployment), pass rate per deployment and what it fixed or broke against the one before, cases with their result on the chosen deployment, and Why it failed (the fields that differ, expected against produced). Run now scores a deployment (confirmation with an estimate; a real model costs what it costs). Add a case from a real run in one click lists recent finished runs.
 

@@ -45,6 +45,12 @@ export function valueAt(value: unknown, path: string): unknown {
   return cur
 }
 
+/** The first few fields two items differ in, each with both values. */
+function differences(e: unknown, a: unknown, fields: string[]): string {
+  const some = fields.slice(0, 4).map((f) => `${f ? `${f} ` : ''}(expected ${show(valueAt(e, f))}, got ${show(valueAt(a, f))})`)
+  return `${some.join(', ')}${fields.length > some.length ? `, and ${fields.length - some.length} more` : ''}`
+}
+
 /** True when the rule is one that decides a single value, and the expected value is of the kind it compares. */
 function decides(rule: FieldRule, expected: unknown): boolean {
   if (rule.type === 'number') return typeof expected === 'number'
@@ -138,8 +144,7 @@ export function scoreOutput(expected: unknown, actual: unknown, rules: FieldRule
       used.add(best)
       add(s)
       const at = `${path}[${i}]`
-      const differs = best < 0 ? [] : s.misses.map((m) => m.slice(at.length).replace(/^\./, '')).filter(Boolean)
-      miss(t, at, `no item in the list matches this one${differs.length ? `; the closest differs in ${differs.join(', ')}` : ''}`)
+      miss(t, at, `no item in the list matches this one${best < 0 ? '' : `; the closest one differs: ${differences(e[i], a[best], s.misses.map((m) => m.slice(at.length).replace(/^\./, '')))}`}`)
     }
   }
 

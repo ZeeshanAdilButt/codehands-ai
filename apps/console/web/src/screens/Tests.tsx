@@ -1,11 +1,12 @@
 import { useMemo, useState } from 'react'
 import { DEL, POST, download, useGet } from '../api'
 import { DataTable, PageHead, Spinner, toast, type Column } from '../ui'
-import { Async, Code, Confirm, EmptyState, ErrorState, Meter, ScrollTable, Section, Skeleton, StatusPill, Tag, ago, diffJson, exact, flatten, plural, short, usd, useAct, useQuery } from '../operate-ui'
+import { Async, Code, Confirm, EmptyState, ErrorState, Meter, ScrollTable, Section, Skeleton, StatusPill, Tag, ago, exact, plural, short, usd, useAct, useQuery } from '../operate-ui'
+import { ScoringRules, type Rule } from './ScoringRules'
 import { CaseForm, ImportCases, type Case } from './TestCaseDialogs'
 
 interface Bundle { id: string; createdAt: string; testScore: number | null; codeRef: string | null; labels: string[] }
-interface Result { score: number; misses: string[]; status: string | null; recorded: boolean; runId: string | null; at: string }
+interface Result { score: number; misses: string[]; reasons?: Record<string, string>; status: string | null; recorded: boolean; runId: string | null; at: string }
 interface Matrix { cases: Case[]; bundles: Bundle[]; results: Record<string, Record<string, Result>> }
 interface BundleCompare {
   bundleId: string
@@ -56,6 +57,8 @@ export function Tests() {
   const [importing, setImporting] = useState(false)
   const [editing, setEditing] = useState<Case>()
   const [deleting, setDeleting] = useState<Case>()
+  const rules = useGet<{ rules: Rule[] }>(name ? `/v1/workflows/${name}/test-rules` : null)
+  const [scoring, setScoring] = useState(false)
   const changed = () => { mx.reload(); cmp.reload() }
   const remove = async () => {
     if (!deleting) return
@@ -114,7 +117,7 @@ export function Tests() {
             </section>
           ) : mx.data.bundles.length > 1 && mx.data.cases.length > 0 && <Section><p className="op-note">To see a before and after, score the live deployment and a draft or staging one. Use Run now below.</p></Section>}
 
-          <Section flush id="bundles" title="Pass rate by deployment" hint="Newest first. A case passes when the version reproduces every field you expected.">
+          <Section flush id="bundles" title="Pass rate by deployment" hint="Newest first. A case passes when the version reproduces every field you expected, or meets the scoring rule set for it.">
             {mx.data.bundles.length === 0 ? <EmptyState title="Nothing is deployed for this workflow yet">Deploy it from a client folder, then come back to score it.</EmptyState> : (
               <DataTable<ReturnType<typeof summarise>[number]> caption="Deployments and their pass rate" rows={summary} rowKey={(s) => s.b.id} selectedKey={viewBundle?.id} columns={bundleCols} />
             )}
@@ -123,6 +126,7 @@ export function Tests() {
           <Section flush id="cases" title={`Test cases (${mx.data.cases.length})`} hint={viewBundle ? <>Results on deployment <span className="op-mono">{short(viewBundle.id)}</span>{viewBundle.labels.length ? ` (${viewBundle.labels.join(', ')})` : ''}. Pick another row above to see its results.</> : undefined}
             actions={<>
               <button className="sm pri" onClick={() => setAdding(true)}>Add a case</button>
+              <button className="sm" disabled={!rules.data} onClick={() => setScoring(true)}>Scoring rules{rules.data?.rules.length ? ` (${rules.data.rules.length})` : ''}</button>
               <button className="sm" onClick={() => setImporting(true)}>Import</button>
               <button className="sm" disabled={!mx.data.cases.length || !!busy} onClick={() => save('csv')}>Export CSV</button>
               <button className="sm" disabled={!mx.data.cases.length || !!busy} onClick={() => save('json')}>Export JSON</button>
@@ -140,7 +144,7 @@ export function Tests() {
                           <span className="row">{c.tags.map((t) => <Tag key={t}>{t}</Tag>)}{r && !passed(r) && <button className="sm" aria-expanded={open} onClick={() => setOpenCase(open ? undefined : c.id)}>{open ? 'Hide why' : 'Why it failed'}</button>}<button className="sm" aria-label={`Edit ${c.name}`} onClick={() => setEditing(c)}>Edit</button><button className="sm" aria-label={`Delete ${c.name}`} onClick={() => setDeleting(c)}>Delete</button></span>
                         </span>
                         <span className="meta">{c.sourceRunId ? <a href={`#/runs/${c.sourceRunId}`}>From run {short(c.sourceRunId)}</a> : <span title="Written by hand or imported. It is run on its input, with no recorded answers from outside systems or people.">No recording</span>}<span>Added {ago(c.createdAt)}</span>{r?.runId && <a href={`#/runs/${r.runId}`}>The replay</a>}</span>
-                        {open && r && <WhyFailed c={c} r={r} />}
+                        {open && r && <WhyFailed c={c} r={r} rules={rules.data?.rules ?? []} />}
                       </div>
                     </li>
                   )
@@ -177,6 +181,7 @@ export function Tests() {
       )}
       {(adding || editing) && name && <CaseForm workflow={name} edit={editing} sample={mx.data?.cases[0]} onSaved={changed} onClose={() => { setAdding(false); setEditing(undefined) }} />}
       {importing && name && <ImportCases workflow={name} onSaved={changed} onClose={() => setImporting(false)} />}
+      {scoring && name && <ScoringRules workflow={name} cases={mx.data?.cases ?? []} rules={rules.data?.rules ?? []} onSaved={() => { rules.reload(); changed() }} onClose={() => setScoring(false)} />}
       {deleting && (
         <Confirm title={`Delete “${deleting.name}”?`} confirm="Delete" danger busy={busy === deleting.id} onConfirm={remove} onCancel={() => setDeleting(undefined)}>
           <p>The case and its results are removed, and each deployment's score is worked out from the cases that are left. This cannot be undone.</p>
@@ -204,22 +209,33 @@ function BA({ title, s }: { title: string; s: ReturnType<typeof summarise>[numbe
   )
 }
 
-/** For a case that did not pass: each field it got wrong, what was expected and what the replay produced. */
-function WhyFailed({ c, r }: { c: Case; r: Result }) {
+/** The value at a path such as `nodes.read.lines[0].sku`, or how long a list is for `...lines.length`. */
+const valueAt = (v: unknown, path: string): unknown => (path.match(/[^.[\]]+/g) ?? []).reduce((cur: any, seg) => cur?.[seg], v)
+
+/** A value in a table cell. A long one (a list, a whole item) is cut short and opens on request. */
+function Value({ v }: { v: unknown }) {
+  if (v === undefined) return <span className="muted">nothing</span>
+  const s = JSON.stringify(v)
+  return s.length <= 160 ? <>{s}</> : <details><summary className="small">{s.slice(0, 120)}...</summary><Code value={v} label="The whole value" max={200} /></details>
+}
+
+/** For a case that did not pass: each field it got wrong, what was expected, what the replay produced and why that is a miss. */
+function WhyFailed({ c, r, rules }: { c: Case; r: Result; rules: Rule[] }) {
   const out = useGet<any>(r.runId ? `/v1/runs/${r.runId}` : null)
-  const exp = useMemo(() => flatten(c.expected), [c.expected])
-  const got = useMemo(() => (out.data ? flatten(out.data.run.output) : {}), [out.data])
-  const rows = r.misses.map((m) => ({ path: m, expected: exp[m], got: got[m] }))
-  const diff = useMemo(() => (out.data ? diffJson(c.expected, out.data.run.output).filter((x) => x.kind !== 'same' && !(x.kind === 'added')) : []), [c.expected, out.data])
-  void diff
+  const rows = r.misses.map((m) => {
+    // in a list taken in any order there is no "item at the same place", so the whole list is what the replay gave
+    const list = /^(.*)\[\d+\]$/.exec(m)?.[1]
+    const anyOrder = list !== undefined && rules.some((x) => x.type === 'unordered' && x.path === list.replace(/\[\d+\]/g, '[*]'))
+    return { path: m, expected: valueAt(c.expected, m), got: valueAt(out.data?.run.output, anyOrder ? list! : m), why: r.reasons?.[m] ?? 'Not exactly the same' }
+  })
   return (
     <div className="col" role="region" aria-label={`Why ${c.name} failed`}>
       {r.status === 'needs_recording' && <div className="notice bad" role="alert">{r.misses[0]}</div>}
       {r.status && r.status !== 'finished' && r.status !== 'needs_recording' && <div className="notice bad" role="alert">The replay ended {r.status}{out.data?.run.error ? `: ${out.data.run.error}` : ''}. {r.recorded && r.misses[0] && r.misses[0] !== 'replay did not finish' ? r.misses[0] : ''}</div>}
       {rows.length > 0 && r.status === 'finished' && (
         <ScrollTable label="Fields that differ">
-          <table className="op-table"><thead><tr><th>Field</th><th>You expected</th><th>The replay gave</th></tr></thead><tbody>
-            {rows.map((x) => <tr key={x.path}><td><code>{x.path}</code></td><td className="op-wrap">{x.expected === undefined ? <span className="muted">nothing</span> : String(JSON.stringify(x.expected))}</td><td className="op-wrap">{out.data ? (x.got === undefined ? <span className="muted">nothing</span> : String(JSON.stringify(x.got))) : <Spinner />}</td></tr>)}
+          <table className="op-table"><thead><tr><th>Field</th><th>You expected</th><th>The replay gave</th><th>Why it is a miss</th></tr></thead><tbody>
+            {rows.map((x) => <tr key={x.path}><td><code>{x.path}</code></td><td className="op-wrap"><Value v={x.expected} /></td><td className="op-wrap">{out.data ? <Value v={x.got} /> : <Spinner />}</td><td className="op-wrap" style={{ minWidth: 220 }}>{x.why}</td></tr>)}
           </tbody></table>
         </ScrollTable>
       )}
