@@ -29,12 +29,17 @@ export class ProviderRegistry {
       'claude-cli': new ClaudeCliProvider({
         ...o.claude,
         model: () => s.read().claudeModel,
+        allowKey: () => !!s.read().claudeUseEnvKey,
         // by default the CLI must not see the API key, so it bills the owner's Claude subscription instead
         env: () => {
           const e = { ...env }
           if (!s.read().claudeUseEnvKey) {
             delete e.ANTHROPIC_API_KEY
             delete e.ANTHROPIC_AUTH_TOKEN
+            // these send the calls to a cloud account and bill that instead of the subscription
+            delete e.CLAUDE_CODE_USE_BEDROCK
+            delete e.CLAUDE_CODE_USE_VERTEX
+            delete e.CLAUDE_CODE_USE_FOUNDRY
           }
           return e
         },
@@ -44,6 +49,7 @@ export class ProviderRegistry {
     for (const provider of o.extra ?? []) real[provider.id] = provider
     for (const [k, v] of Object.entries(o.overrides ?? {})) if (v) real[k] = v
     this.providers = Object.values(real)
+    for (const p of this.providers) if (p.keyState) p.keyState.onChange = () => (this.cache = undefined)
   }
 
   get(id: ProviderId): AiProvider {

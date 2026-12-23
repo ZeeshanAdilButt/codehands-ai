@@ -151,7 +151,7 @@ export async function createConsoleContext(o: ConsoleOptions = {}): Promise<Cons
     }
   }
   const extra: AiProvider[] = [
-    ...p.chatProviders.map((api) => new ChatApiProvider(api, () => settings.read()[`${api.id}Model`])),
+    ...p.chatProviders.map((api) => new ChatApiProvider(api, () => settings.read()[`${api.id}Model`], o.modelFetch)),
     ...(o.extraProviders ?? []),
   ]
   if (o.scriptFile && existsSync(o.scriptFile)) extra.push(new ScriptedProvider(JSON.parse(readFileSync(o.scriptFile, 'utf8'))))

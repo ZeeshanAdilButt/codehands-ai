@@ -102,7 +102,7 @@ export function Settings() {
                   <span className="col" style={{ gap: 4, flex: '1 1 320px', minWidth: 0 }}><StatusText tone={p.ready ? 'g' : undefined}><b>{p.label}</b></StatusText><span className="small muted">{p.detail}</span>
                     <LoginNote login={p.login} />
                     {test[p.id] && test[p.id] !== 'busy' && <span className="small" style={{ color: test[p.id].ok ? 'var(--good)' : 'var(--bad)' }}>{test[p.id].message}{test[p.id].ms ? ` (${test[p.id].ms} ms)` : ''}</span>}</span>
-                  {p.id !== 'scripted' && <Button size="sm" disabled={!p.ready} loading={test[p.id] === 'busy'} onClick={() => runTest(p.id)} icon="bolt" title="Makes one small real call">Test</Button>}
+                  {p.id !== 'scripted' && <Button size="sm" disabled={!p.ready && !p.refused} loading={test[p.id] === 'busy'} onClick={() => runTest(p.id)} icon="bolt" title="Makes one small real call">Test</Button>}
                 </div>
               ))}
             </div>
