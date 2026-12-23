@@ -288,6 +288,12 @@ alter table node_runs add column if not exists tokens_cached int not null defaul
 alter table node_runs add column if not exists tokens_cache_write int not null default 0;
 `
 
+/** The corrections and reviews of a run are looked up by the run. */
+const m25 = `
+create index if not exists feedback_run on feedback (tenant_id, run_id);
+create index if not exists reviews_run on reviews (tenant_id, run_id);
+`
+
 export const MIGRATIONS: { id: number; name: string; sql: () => string }[] = [
   { id: 1, name: 'core tables', sql: () => m1 },
   { id: 2, name: 'row level security', sql: rlsSql },
@@ -301,6 +307,7 @@ export const MIGRATIONS: { id: number; name: string; sql: () => string }[] = [
   { id: 15, name: 'telling reviewers that a run waits', sql: () => m15 },
   { id: 16, name: 'how long run data is kept', sql: () => m16 },
   { id: 17, name: 'cached input tokens of a box', sql: () => m17 },
+  { id: 25, name: 'corrections and reviews by run', sql: () => m25 },
 ]
 
 /** Core migrations and account migrations, in id order. */

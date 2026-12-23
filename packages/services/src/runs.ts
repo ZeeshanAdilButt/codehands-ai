@@ -215,9 +215,14 @@ export class RunsService {
    */
   async openReviews(tenantId: string) {
     const rows = await this.root.forTenant(tenantId).query(
-      `select r.id, r.run_id, r.node_id, r.workflow, r.question, r.data, r.options, r.asked_at, u.customer, u.trigger_kind, u.input as run_input,
-         (select count(*)::int from feedback f join runs fr on fr.id = f.run_id where fr.workflow = r.workflow and f.node_id = r.node_id) as corrections_before
-       from reviews r join runs u on u.id = r.run_id where r.status = 'asked' order by r.asked_at`,
+      // corrections are counted once for every box, not once for every waiting review
+      `with corrections as materialized (
+         select fr.workflow, f.node_id, count(*)::int as n from feedback f join runs fr on fr.id = f.run_id group by fr.workflow, f.node_id
+       )
+       select r.id, r.run_id, r.node_id, r.workflow, r.question, r.data, r.options, r.asked_at, u.customer, u.trigger_kind, u.input as run_input,
+         coalesce(c.n, 0) as corrections_before
+       from reviews r join runs u on u.id = r.run_id left join corrections c on c.workflow = r.workflow and c.node_id = r.node_id
+       where r.status = 'asked' order by r.asked_at`,
     )
     return rows.map((r) => ({ id: r.id, runId: r.run_id, nodeId: r.node_id, workflow: r.workflow, question: r.question, data: r.data, options: r.options, askedAt: iso(r.asked_at), customer: r.customer, trigger: r.trigger_kind as string | null, source: r.run_input, correctionsBefore: r.corrections_before as number }))
   }
