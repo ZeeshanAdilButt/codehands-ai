@@ -69,6 +69,21 @@ describe('messages that come twice', () => {
     await p.close()
   })
 
+  it('a later answer that says something else is told it lost; repeating the winning one is fine', async () => {
+    const p = await miniPlatform([manual, double, ask])
+    await deploy(p, twoReviews)
+    await p.services.ingress.api(T, 'two-reviews', { n: 1 })
+    await p.worker.drain()
+    const [first] = await p.services.runs.openReviews(T)
+    const answer = (decision: string, changes?: Record<string, unknown>) => p.services.runs.answerReview(T, first.id, { decision, changes, by: 'bob' })
+    await answer('approved', { n: 5 })
+    await expect(answer('rejected')).rejects.toThrow(/already answered by bob: approved/)
+    await expect(answer('approved', { n: 6 })).rejects.toThrow(/already answered/)
+    await answer('approved')
+    await answer('approved', { n: 5 })
+    await p.close()
+  })
+
   it('a second delivery queues the run when the first one died before it could', async () => {
     const p = await miniPlatform([manual, double])
     await deploy(p, one)

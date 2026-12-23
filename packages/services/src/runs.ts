@@ -5,8 +5,12 @@ export const RUN_QUEUE = 'runs'
 /** `reviewId` says which review the answer is for, so a message delivered twice can never answer a later one. */
 export type RunJob = { type: 'start'; runId: string } | { type: 'resume'; runId: string; answer: HumanAnswer; reviewId?: string }
 
-/** Two answers that do the same thing to the run: who gave them and the comment do not change what happens. */
-const sameAnswer = (a: HumanAnswer, b: HumanAnswer) => a.decision === b.decision && stableHash(a.changes ?? {}) === stableHash(b.changes ?? {})
+/**
+ * Whether a later answer loses nothing by the stored one having won: the same decision, and no correction of its own
+ * that differs. Who answered and the comment do not change what the run does.
+ */
+const agreesWith = (later: HumanAnswer, stored: HumanAnswer) =>
+  later.decision === stored.decision && (!Object.keys(later.changes ?? {}).length || stableHash(later.changes) === stableHash(stored.changes ?? {}))
 
 const iso = (d: unknown) => (d ? new Date(d as any).toISOString() : null)
 
@@ -249,7 +253,7 @@ export class RunsService {
   /**
    * Records the answer and puts a resume message on the queue. The first answer wins: the row is updated only
    * while it is still `asked`, and a later or repeated call wakes the run with the stored answer. A later call with a
-   * different decision or different changes is told it lost (a conflict), never that it was taken. The queue
+   * different decision or a correction that differs is told it lost (a conflict), never that it was taken. The queue
    * message is added on every call (its dedupe key makes that harmless), so a call that died between the two
    * steps is repaired by the next one.
    */
@@ -274,7 +278,7 @@ export class RunsService {
       by = now.answered_by
     }
     if (stored) await this.queue.enqueue({ tenantId, queue: RUN_QUEUE, payload: { type: 'resume', runId: r.run_id, answer: stored, reviewId } satisfies RunJob, dedupeKey: `resume:${reviewId}` })
-    if (!stored || !sameAnswer(answer, stored)) throw new ConflictError(`review ${reviewId} was already answered${by ? ` by ${by}` : ''}${stored ? `: ${stored.decision}` : ''}`)
+    if (!stored || !agreesWith(answer, stored)) throw new ConflictError(`review ${reviewId} was already answered${by ? ` by ${by}` : ''}${stored ? `: ${stored.decision}` : ''}`)
     return { runId: r.run_id }
   }
 
