@@ -125,7 +125,7 @@ tables:
 | `table-find` | `{ table, where?, limit? }` | `{ rows }` with equal values (`null` matches empty), in key order, 100 unless said, 1000 at most |
 | `table-update` | `{ table, key, set }` | `{ updated }`: the one row with that key |
 
-A date is `2026-01-31`; a timestamp carries its zone, `2026-01-31T09:30:00Z`. The calls are recorded like every tool call, so a replay reads the record and writes nothing.
+A date is `2026-01-31`; a timestamp carries its zone, `2026-01-31T09:30:00Z`. The calls are recorded like every tool call, so a replay reads the record and writes nothing. When a replay makes a call that is not in the record (a changed prompt, a hand written test case), an action box is told the write happened and nothing is written.
 
 `GET /api/clients/:name/tables` answers the file, the plan (`changes`, `statements`, `refused`, `hash`), the applied tables and the history. `PUT` takes `{ content }` and saves only a file that reads. `POST .../tables/apply` takes `{ hash }` and runs exactly the statements of that plan, all or none; it answers 409 when the plan is no longer the one shown or something is refused. Applied changes are kept in `client_table_changes`, apart from the platform's own migrations, and a logical backup restores the tables from it.
 

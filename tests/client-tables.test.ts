@@ -240,6 +240,34 @@ edges:
   - start -> keep
 `
 
+  it('can be tried on an input with no recorded run: the writes get a stand-in answer and nothing is written', async () => {
+    // what scoring a hand written test case does
+    const keepOnly = defineComponent({
+      kind: 'action',
+      name: 'actions/keep-only',
+      config: z.object({}),
+      input: z.object({ n: z.number() }),
+      output: z.object({ inserted: z.boolean(), updated: z.boolean() }),
+      tools: ['table-insert', 'table-update'],
+      async run({ input, ctx }) {
+        const { inserted } = await ctx.tools.call<{ inserted: boolean }>('table-insert', { table: 'orders', row: { order_no: `N-${input.n}`, customer: 'c' } })
+        const { updated } = await ctx.tools.call<{ updated: boolean }>('table-update', { table: 'orders', key: { order_no: `N-${input.n}` }, set: { total: input.n } })
+        return { inserted, updated }
+      },
+    })
+    const p = await miniPlatform([manual, keepOnly])
+    const t = p.services.clientTables
+    const plan = await t.plan(T, FOLDER, declared)
+    await t.apply(T, FOLDER, declared, { hash: plan.hash, by: 'owner' })
+    const bundle = await deploy(p, WF.replace('actions/save-order', 'actions/keep-only'))
+
+    const tried = await p.engine.replayInput({ tenantId: T, workflow: 'keep-orders', input: { n: 3 }, bundleId: bundle.id })
+    expect(tried.status).toBe('finished')
+    const name = (await t.applied(T))[0].physical
+    expect((await p.root.query(`select count(*)::int as n from "${name}"`))[0].n).toBe(0)
+    await p.close()
+  }, 60000)
+
   it('writes through the tools, a draft run writes test rows only, and a replay writes nothing', async () => {
     const p = await miniPlatform([manual, save])
     const t = p.services.clientTables

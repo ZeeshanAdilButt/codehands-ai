@@ -224,6 +224,11 @@ export interface Tool {
   description?: string
   /** JSON schema of the input, when the tool has one (MCP tools do). */
   inputSchema?: unknown
+  /**
+   * What an action box is told in a replay when this call is not in the record, so the replay can carry on without
+   * doing it. `read` marks a call that asks for data: with no recorded run at all it stays a miss.
+   */
+  standIn?: { answer: unknown; read?: boolean }
   call(input: unknown, deps: ToolDeps): Promise<unknown>
 }
 

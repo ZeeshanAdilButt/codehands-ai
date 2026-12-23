@@ -16,6 +16,7 @@ export const tableInsert: Tool = {
   name: 'table-insert',
   description: 'Adds a row to a client data table. Input {table, row}. Answers {inserted}; false when the key is already there.',
   inputSchema: schema({ row: object }, ['row']),
+  standIn: { answer: { inserted: true } },
   async call(input, deps) {
     const { table, row } = input as { table: string; row: TableRow }
     return tables(deps).insert(table, row)
@@ -25,6 +26,7 @@ export const tableFind: Tool = {
   name: 'table-find',
   description: 'Finds rows of a client data table by equal values. Input {table, where?, limit?}. Answers {rows}.',
   inputSchema: schema({ where: object, limit: { type: 'integer' } }, []),
+  standIn: { answer: { rows: [] }, read: true },
   async call(input, deps) {
     const { table, where, limit } = input as { table: string; where?: TableRow; limit?: number }
     return tables(deps).find(table, { where, limit })
@@ -34,6 +36,7 @@ export const tableUpdate: Tool = {
   name: 'table-update',
   description: 'Changes one row of a client data table, named by its key. Input {table, key, set}. Answers {updated}.',
   inputSchema: schema({ key: object, set: object }, ['key', 'set']),
+  standIn: { answer: { updated: true } },
   async call(input, deps) {
     const { table, key, set } = input as { table: string; key: TableRow; set: TableRow }
     return tables(deps).update(table, key, set)

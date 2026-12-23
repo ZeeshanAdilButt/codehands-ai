@@ -380,7 +380,8 @@ export class Harness {
           if (!tool) throw new FatalError(`tool "${name}" does not exist`, 'no_tool')
           // a long tool (a coding agent on a local runner) can write progress events into the run log while it works
           const emit = async (data: Record<string, unknown>) => d.sink.write({ ...ids, type: 'runner.event', nodeId, data: { tool: name, ...data } })
-          return broker.call<T>(nodeId, 'tool', name, input, async () => ({ output: (await tool.call(input, { ...toolDeps, emit })) as T }), { attempt, visit })
+          const noop = tool.standIn && standsIn(!!tool.standIn.read) ? () => tool.standIn!.answer as T : undefined
+          return broker.call<T>(nodeId, 'tool', name, input, async () => ({ output: (await tool.call(input, { ...toolDeps, emit })) as T }), { attempt, visit, noop })
         },
       },
       connections: {
