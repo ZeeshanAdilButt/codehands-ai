@@ -3,6 +3,14 @@ import type { DatabaseRoot, MemoryReader, ToolScope } from '@ap/ports'
 
 export type MemoryScope = 'global' | 'workflow' | 'node' | 'customer'
 
+/** One correction or fail label a memory was learned from, and the box (`workflow/box`) it was learned for. */
+export interface MemoryEvidence {
+  kind: 'correction' | 'label'
+  id: string
+  runId: string
+  box: string
+}
+
 export interface Memory {
   id: string
   scope: MemoryScope
@@ -14,6 +22,8 @@ export interface Memory {
   proposedBy?: string | null
   approvedBy?: string | null
   sourceRunId?: string | null
+  /** Set on memories proposed from corrections and fail labels; absent when a person wrote it. */
+  evidence?: MemoryEvidence[] | null
   validFrom?: string | null
   validTo?: string | null
   createdAt?: string | null
@@ -27,11 +37,11 @@ export interface Memory {
 export class MemoryService {
   constructor(private root: DatabaseRoot, private o: { limit?: number } = {}) {}
 
-  async propose(tenantId: string, m: { scope: MemoryScope; scopeRef?: string; text: string; by?: string; sourceRunId?: string }): Promise<string> {
+  async propose(tenantId: string, m: { scope: MemoryScope; scopeRef?: string; text: string; by?: string; sourceRunId?: string; evidence?: MemoryEvidence[] }): Promise<string> {
     const id = newId('mem')
     await this.root.forTenant(tenantId).query(
-      `insert into memories (id, tenant_id, scope, scope_ref, text, status, proposed_by, source_run_id) values ($1,$2,$3,$4,$5,'proposed',$6,$7)`,
-      [id, tenantId, m.scope, m.scopeRef ?? null, m.text, m.by ?? null, m.sourceRunId ?? null],
+      `insert into memories (id, tenant_id, scope, scope_ref, text, status, proposed_by, source_run_id, evidence) values ($1,$2,$3,$4,$5,'proposed',$6,$7,$8::jsonb)`,
+      [id, tenantId, m.scope, m.scopeRef ?? null, m.text, m.by ?? null, m.sourceRunId ?? null, m.evidence ? JSON.stringify(m.evidence) : null],
     )
     return id
   }
@@ -83,13 +93,13 @@ export class MemoryService {
 
   async list(tenantId: string, status?: string, f: { scope?: string; q?: string } = {}): Promise<Memory[]> {
     const rows = await this.root.forTenant(tenantId).query(
-      `select id, scope, scope_ref, text, status, uses, proposed_by, approved_by, source_run_id, valid_from, valid_to, created_at from memories
+      `select id, scope, scope_ref, text, status, uses, proposed_by, approved_by, source_run_id, evidence, valid_from, valid_to, created_at from memories
        where ($1::text is null or status = $1) and ($2::text is null or scope = $2) and ($3::text is null or text ilike $3 or coalesce(scope_ref,'') ilike $3)
        order by created_at desc, id`,
       [status ?? null, f.scope ?? null, f.q?.trim() ? `%${f.q.trim().replace(/[\\%_]/g, (c) => `\\${c}`)}%` : null],
     )
     const day = (d: unknown) => (d ? new Date(d as string).toISOString() : null)
-    return rows.map((r) => ({ id: r.id, scope: r.scope, scopeRef: r.scope_ref, text: r.text, status: r.status, uses: r.uses, proposedBy: r.proposed_by, approvedBy: r.approved_by, sourceRunId: r.source_run_id, validFrom: day(r.valid_from), validTo: day(r.valid_to), createdAt: day(r.created_at) }))
+    return rows.map((r) => ({ id: r.id, scope: r.scope, scopeRef: r.scope_ref, text: r.text, status: r.status, uses: r.uses, proposedBy: r.proposed_by, approvedBy: r.approved_by, sourceRunId: r.source_run_id, evidence: r.evidence, validFrom: day(r.valid_from), validTo: day(r.valid_to), createdAt: day(r.created_at) }))
   }
 
   /** What a tool sees: approved, current memories that apply to the asking box, best word match first. */

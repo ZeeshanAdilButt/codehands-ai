@@ -224,6 +224,11 @@ create policy tenant_isolation on test_rules using (tenant_id = current_setting(
 grant select, insert, update, delete on test_rules to ap_app;
 `
 
+/** What a proposed memory was learned from (ids of corrections and fail labels, never their content), so it is not proposed twice. */
+const m8 = `
+alter table memories add column if not exists evidence jsonb;
+`
+
 export const MIGRATIONS: { id: number; name: string; sql: () => string }[] = [
   { id: 1, name: 'core tables', sql: () => m1 },
   { id: 2, name: 'row level security', sql: rlsSql },
@@ -232,6 +237,7 @@ export const MIGRATIONS: { id: number; name: string; sql: () => string }[] = [
   { id: 5, name: 'per-tenant mcp sources with row level security', sql: () => m5 },
   { id: 6, name: 'mcp_sources kind column', sql: () => m6 },
   { id: 7, name: 'field rules of test sets', sql: () => m7 },
+  { id: 8, name: 'what a memory was learned from', sql: () => m8 },
 ]
 
 /** Core migrations and account migrations, in id order. */
