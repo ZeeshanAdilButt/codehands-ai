@@ -129,11 +129,19 @@ describe('Ask AI from a blueprint, with connectors and documents, in a client wo
     const view = (await call('owner', 'GET', `/v1/runs/${run.body.runId}`)).body
     expect([view.run.status, view.run.error]).toEqual(['finished', null])
 
-    // the client sees the run in their own view, without code or prompts, and the agency sees the cost
+    // a run of the draft is a test: the client does not see it
+    expect(JSON.stringify((await call('client', 'GET', '/v1/client/runs')).body)).not.toContain(run.body.runId)
+    expect((await call('client', 'GET', `/v1/client/runs/${run.body.runId}`)).status).toBe(404)
+
+    // once live, the client sees the run in their own view, without code or prompts, and the agency sees the cost
+    const draft = (await c.p.services.deployments.labels('acme-support', view.run.workflow)).draft!
+    await c.p.services.deployments.promote('acme-support', view.run.workflow, draft.bundleId, 'live')
+    const real = await c.p.services.ingress.api('acme-support', view.run.workflow, view.run.input)
+    await c.p.worker.drain()
     const runs = (await call('client', 'GET', '/v1/client/runs')).body
-    expect(JSON.stringify(runs)).toContain(run.body.runId)
-    expect((await call('client', 'GET', `/v1/client/runs/${run.body.runId}`)).status).toBe(200)
-    expect((await call('client', 'GET', `/v1/runs/${run.body.runId}`)).status).toBe(403)
+    expect(JSON.stringify(runs)).toContain(real.runId)
+    expect((await call('client', 'GET', `/v1/client/runs/${real.runId}`)).status).toBe(200)
+    expect((await call('client', 'GET', `/v1/runs/${real.runId}`)).status).toBe(403)
     expect((await call('owner', 'GET', '/v1/cost/dashboard')).status).toBe(200)
   }, 120000)
 
