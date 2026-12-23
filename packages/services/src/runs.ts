@@ -158,7 +158,7 @@ export class RunsService {
     const prompts = versionIds.length ? await db.query('select id, key, version, text from prompt_versions where id = any($1::text[]) order by key, version', [versionIds]) : []
     const replays = await db.query('select id, status, mode, cost_usd, created_at from runs where parent_run_id = $1 order by created_at desc limit 20', [runId])
     return {
-      run: { startedAt: iso(run.started_at), id: run.id, workflow: run.workflow, bundleId: run.bundle_id, status: run.status, mode: run.mode, parentRunId: run.parent_run_id, trigger: run.trigger_kind, customer: run.customer, input: run.input, output: run.output, error: run.error, costUsd: run.cost_usd, tokens: run.tokens, steps: run.steps, createdAt: iso(run.created_at), finishedAt: iso(run.finished_at) },
+      run: { startedAt: iso(run.started_at), id: run.id, workflow: run.workflow, bundleId: run.bundle_id, status: run.status, mode: run.mode, label: (run.meta?.label ?? 'live') as string, parentRunId: run.parent_run_id, trigger: run.trigger_kind, customer: run.customer, input: run.input, output: run.output, error: run.error, costUsd: run.cost_usd, tokens: run.tokens, steps: run.steps, createdAt: iso(run.created_at), finishedAt: iso(run.finished_at) },
       nodes: nodes.map((n) => ({ nodeId: n.node_id, visit: n.visit, attempt: n.attempt, status: n.status, input: n.input, output: n.output, error: n.error, port: n.port, startedAt: iso(n.started_at), finishedAt: iso(n.finished_at), ms: n.ms, model: n.model, promptVersions: n.prompt_versions, tokensIn: n.tokens_in, tokensOut: n.tokens_out, cachedTokens: n.tokens_cached, cacheWriteTokens: n.tokens_cache_write, costUsd: n.cost_usd })),
       reviews: reviews.map((r) => ({ id: r.id, nodeId: r.node_id, status: r.status, question: r.question, data: r.data, answer: r.answer, answeredBy: r.answered_by, askedAt: iso(r.asked_at), answeredAt: iso(r.answered_at) })),
       events: events.map((e) => ({ seq: e.seq, type: e.type, nodeId: e.node_id, ts: iso(e.ts), data: e.data })),
@@ -289,7 +289,7 @@ export class RunsService {
     return { runId: r.run_id }
   }
 
-  /** Cancels a queued or waiting run and closes its open reviews. A run that is running or over is left alone. Returns whether anything changed. */
+  /** Cancels a queued, running or waiting run and closes its open reviews. A run that is over is left alone. Returns whether anything changed. */
   async cancel(tenantId: string, runId: string): Promise<boolean> {
     return this.root.forTenant(tenantId).transaction(async (tx) => {
       const rows = await tx.query(`update runs set status = 'cancelled', finished_at = now() where id = $1 and status in ('queued','running','waiting') returning id`, [runId])

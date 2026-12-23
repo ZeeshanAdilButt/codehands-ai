@@ -54,6 +54,9 @@ describe('draft, staging and test runs', () => {
     await p.worker.drain()
     await p.engine.replay({ tenantId: T, sourceRunId: draft })
 
+    // the label says which connections a run used: a console test of the live version uses the live ones
+    const labelOf = async (id: string) => (await p.services.runs.get(T, id))!.run.label
+    expect(await Promise.all([draft, staging, tried].map(labelOf))).toEqual(['draft', 'staging', 'live'])
     for (const id of [draft, staging, tried]) {
       expect(await modeOf(id)).toBe('test')
       expect((await call('client-staff', 'GET', `/v1/client/runs/${id}`)).status).toBe(404)

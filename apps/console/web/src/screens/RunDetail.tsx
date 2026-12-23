@@ -4,6 +4,7 @@ import { Canvas, type Graph, type GNode } from '../Canvas'
 import { KIND_LABEL, KindIcon, Notice, PageHead, Spinner, Tabs, toast, useDialog } from '../ui'
 import { Async, ChangeList, Code, Confirm, EmptyState, ErrorState, Meter, Skeleton, Stat, StatusPill, Tag, TextDiff, ago, diffJson, dur, exact, num, plural, short, usd, useQuery } from '../operate-ui'
 import { PracticeNotice } from '../PracticeNotice'
+import { envOfLabel } from '../practice'
 import { ModelPolicyEditor, modelsUsedInSpec, type ModelSpecUI } from './ModelPolicyEditor'
 
 interface NodeRow {
@@ -12,7 +13,7 @@ interface NodeRow {
 }
 interface EventRow { seq: number; type: string; nodeId: string | null; ts: string; data: any }
 interface RunView {
-  run: { id: string; workflow: string; bundleId: string | null; status: string; mode: string; parentRunId: string | null; trigger: string | null; customer: string | null; input: unknown; output: unknown; error: string | null; costUsd: number; tokens: number; steps: number; createdAt: string; startedAt: string | null; finishedAt: string | null }
+  run: { id: string; workflow: string; bundleId: string | null; status: string; mode: string; label: string; parentRunId: string | null; trigger: string | null; customer: string | null; input: unknown; output: unknown; error: string | null; costUsd: number; tokens: number; steps: number; createdAt: string; startedAt: string | null; finishedAt: string | null }
   nodes: NodeRow[]
   reviews: { id: string; nodeId: string; status: string; question: string; data: unknown; answer: any; answeredBy: string | null; askedAt: string; answeredAt: string | null }[]
   events: EventRow[]
@@ -100,7 +101,7 @@ export function RunDetail({ id }: { id: string }) {
       {r.parentRunId && <Notice>This run was made from <a href={`#/runs/${r.parentRunId}`}>run {short(r.parentRunId)}</a> by a replay or a rerun. Boxes before the changed one answered from that run's record. <button className="sm" onClick={() => setTab('data')}>Compare the results</button></Notice>}
 
       {!live && <RunVerdict id={id} />}
-      {r.bundleId && r.mode !== 'replay' && <PracticeNotice workflow={r.workflow} bundle={r.bundleId} env={r.mode === 'live' ? 'live' : 'staging'} />}
+      {r.bundleId && r.mode !== 'replay' && <PracticeNotice workflow={r.workflow} bundle={r.bundleId} env={envOfLabel(r.label)} />}
       <div className="op-stats" aria-label="This run in numbers">
         <Stat label="Took" value={dur(total)} sub={live ? 'still going' : r.finishedAt ? `finished ${ago(r.finishedAt)}` : undefined} />
         <Stat label="Cost" value={usd(r.costUsd)} sub={`${num(r.tokens)} tokens`} />
