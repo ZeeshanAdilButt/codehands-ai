@@ -97,6 +97,15 @@ export class PgQueue implements Queue {
     for (const r of dead) await this.o.onGiveUp?.({ id: r.id, tenantId: r.tenant_id, queue: r.queue, payload: r.payload, attempts: r.attempts })
   }
 
+  /**
+   * For a process that is the only one using its database, when it starts: whatever is still active was left by a run of
+   * the app that ended, so it is taken back at once, by the same rules as `reclaimStale`.
+   */
+  async releaseActive(queue: string) {
+    await this.db.query(`update queue_messages set locked_at = 'epoch' where queue = $1 and status = 'active'`, [queue])
+    await this.reclaimStale(queue)
+  }
+
   async stats(queue: string): Promise<Record<string, number>> {
     const rows = await this.db.query('select status, count(*)::int as n from queue_messages where queue = $1 group by status', [queue])
     return Object.fromEntries(rows.map((r) => [r.status, r.n]))
