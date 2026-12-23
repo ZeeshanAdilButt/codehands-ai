@@ -162,9 +162,13 @@ export class LearningService {
       }
     }
 
+    // a mark on one box beats a mark on the whole run, so a box that has its own is left to that one
+    const own = new Set<string>(
+      (runIds.length ? await db.query(`select run_id, node_id from human_labels where run_id = any($1::text[]) and node_id <> ''`, [runIds]) : []).map((h) => `${h.run_id}|${h.node_id}`),
+    )
     for (const h of labels) {
       const newest = new Map<string, any>()
-      for (const n of learners(h.run_id)) if ((!h.node_id || n.node_id === h.node_id) && !newest.has(n.node_id)) newest.set(n.node_id, n)
+      for (const n of learners(h.run_id)) if ((h.node_id ? n.node_id === h.node_id : !own.has(`${h.run_id}|${n.node_id}`)) && !newest.has(n.node_id)) newest.set(n.node_id, n)
       if (!newest.size) unplaced++
       const note = oneLine(h.note)
       const what = h.node_id ? 'Box marked wrong' : 'Run marked wrong'

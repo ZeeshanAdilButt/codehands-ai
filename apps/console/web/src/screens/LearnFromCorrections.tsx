@@ -8,7 +8,8 @@ interface Box { workflow: string; nodeId: string; corrections: number; fails: nu
 
 /** Corrections and runs marked wrong, per box, and the button that asks a model to turn them into a memory to approve. */
 export function LearnFromCorrections() {
-  const s = useGet<{ boxes: Box[]; unplaced: number }>('/v1/memory-suggestions', { every: 15000 })
+  // not polled: working this out reads the record of every run behind it
+  const s = useGet<{ boxes: Box[]; unplaced: number }>('/v1/memory-suggestions')
   const [asking, setAsking] = useState<Box>()
   const [made, setMade] = useState<string>()
   const unplaced = s.data?.unplaced ?? 0

@@ -222,9 +222,9 @@ export class RunsService {
     const rows = await this.root.forTenant(tenantId).query(
       `select v.id, v.run_id, v.node_id, v.workflow, v.question, v.data, v.answer, v.answered_by, v.asked_at, v.answered_at, u.customer, u.trigger_kind, u.input as run_input,
          f.before as fb_before, f.after as fb_after, f.used_later,
-         (select count(*)::int from memories m where (m.source_run_id = v.run_id or m.evidence @> jsonb_build_array(jsonb_build_object('id', f.id))) and m.status <> 'rejected') as memories_made,
-         (select coalesce(sum(m.uses),0)::int from memories m where (m.source_run_id = v.run_id or m.evidence @> jsonb_build_array(jsonb_build_object('id', f.id))) and m.status = 'approved') as memory_uses,
-         (select count(*)::int from memories m where (m.source_run_id = v.run_id or m.evidence @> jsonb_build_array(jsonb_build_object('id', f.id))) and m.status = 'approved') as memories_approved
+         (select count(*)::int from memories m where ((m.evidence is null and m.source_run_id = v.run_id) or m.evidence @> jsonb_build_array(jsonb_build_object('id', f.id))) and m.status <> 'rejected') as memories_made,
+         (select coalesce(sum(m.uses),0)::int from memories m where ((m.evidence is null and m.source_run_id = v.run_id) or m.evidence @> jsonb_build_array(jsonb_build_object('id', f.id))) and m.status = 'approved') as memory_uses,
+         (select count(*)::int from memories m where ((m.evidence is null and m.source_run_id = v.run_id) or m.evidence @> jsonb_build_array(jsonb_build_object('id', f.id))) and m.status = 'approved') as memories_approved
        from reviews v join runs u on u.id = v.run_id left join feedback f on f.review_id = v.id
        where v.status = 'answered' and ($3::text is null or v.workflow = $3)
        order by v.answered_at desc nulls last limit $1 offset $2`,

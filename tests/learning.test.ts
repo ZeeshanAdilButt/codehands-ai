@@ -243,6 +243,31 @@ describe('a run marked wrong', () => {
   })
 })
 
+describe('a run marked wrong and a box marked on its own', () => {
+  it('lets the mark on the box win: a passed box is not offered, and a failed one is listed once', async () => {
+    const p = await platform()
+    await deploy(p, TWO_BOXES)
+    const runId = await run(p, 'chargeback dispute', 'two')
+    await decide(p, runId)
+    await p.quality.judges.setHumanLabel(T, runId, 'fail')
+    await p.quality.judges.setHumanLabel(T, runId, 'pass', { nodeId: 'sort' })
+    await p.quality.judges.setHumanLabel(T, runId, 'fail', { nodeId: 'sum' })
+    const list = await p.quality.learning.list(T)
+    expect(list.boxes.map((b) => [b.nodeId, b.evidence.map((e) => e.id)])).toEqual([['sum', [`label:${runId}:sum`]]])
+    await p.close()
+  })
+
+  it('does not count a memory made from the mark as a memory made from the correction on the same run', async () => {
+    const p = await platform()
+    await deploy(p, TWO_BOXES)
+    const runId = await corrected(p, 'chargeback dispute', 'two', { label: 'refund' })
+    await p.quality.judges.setHumanLabel(T, runId, 'fail')
+    await suggest(p, { workflow: 'two', nodeId: 'sum' })
+    expect((await p.services.runs.reviewHistory(T))[0].reuse.memoriesMade).toBe(0)
+    await p.close()
+  })
+})
+
 describe('what the model answers', () => {
   it('is refused, with nothing stored, when it is empty, unreadable, too long or looks like a template', async () => {
     const p = await platform()
