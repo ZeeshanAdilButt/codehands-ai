@@ -1,11 +1,11 @@
 import { afterAll, describe, expect, it, vi } from 'vitest'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { AiProvider } from '@ap/ai-providers'
 import { checkWorkflow, generateClientFiles, catalogOf, readClientIr, writeClientFiles } from '@ap/builder'
 import { createRegistry } from '@ap/components'
-import { main, totalOf, type EvalDeps } from '../tools/build-eval.ts'
+import { consoleProvider, main, totalOf, type EvalDeps, type RealProvider } from '../tools/build-eval.ts'
 import { EVAL_SPECS } from '../tools/build-eval-specs.ts'
 
 /** `pnpm build:eval`: Build it on three fixed specs. These tests never call a model. */
@@ -110,6 +110,31 @@ describe('build:eval', () => {
     expect(t.text()).toContain('No key')
     expect(existsSync(t.out)).toBe(false)
   })
+
+  it('sets up every real provider from the console data folder, without calling it', async () => {
+    const dataDir = mkdtempSync(join(scratch, 'd-'))
+    writeFileSync(join(dataDir, 'settings.json'), JSON.stringify({ anthropicModel: 'a-model', openaiModel: 'o-model', codexModel: 'c-model' }))
+    // only built: check() on the CLI providers would start the program
+    const made = async (name: RealProvider) => consoleProvider(name, { JIFFY_DATA_DIR: dataDir })
+    for (const name of ['anthropic', 'claude-cli', 'codex-cli', 'deepseek', 'openai', 'compatible'] as const) expect((await made(name)).provider.id).toBe(name)
+    expect((await made('anthropic')).model).toBe('a-model')
+    expect((await made('openai')).model).toBe('o-model')
+    expect((await made('codex-cli')).model).toBe('c-model')
+    expect((await made('claude-cli')).model).toBe('the default of the program')
+  })
+
+  it('goes on to the next spec when the provider stops with an error, and reports it', async () => {
+    const log: string[] = []
+    const broken: AiProvider = { ...idle(log), build: async () => { throw new Error('usage limit reached') } }
+    const t = setup(async () => ({ provider: broken, model: 'm' }))
+    expect(await t.run(['--provider', 'anthropic', '--yes'])).toBe(0)
+    expect(t.report().specs.map((s: any) => [s.built, s.error, s.fixed.passed])).toEqual([
+      [0, 'usage limit reached', 0],
+      [0, 'usage limit reached', 0],
+      [0, 'usage limit reached', 0],
+    ])
+    expect(readFileSync(join(t.out, 'report.md'), 'utf8')).toContain('Error: usage limit reached')
+  }, 300000)
 
   it('gives a total cost only when every spec has one', () => {
     expect(totalOf([{ costUsd: 0.5 }, { costUsd: 0.25 }], 'costUsd')).toBe(0.75)

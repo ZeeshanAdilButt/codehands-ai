@@ -159,9 +159,9 @@ And all three (at most 15 calls):
 pnpm build:eval --provider claude-cli --yes
 ```
 
-The names are `anthropic`, `claude-cli`, `codex-cli`, `deepseek`, `openai` and `compatible`. Keys come from the environment or the console's AI settings (`.data/console`), and so does the model. Claude Code uses your subscription unless AI settings let it use `ANTHROPIC_API_KEY`; its own settings can still hold a key, so check which account AI settings shows before the first run. `--repairs 0` to `3` sets the extra attempts (2 unless changed).
+The names are `anthropic`, `claude-cli`, `codex-cli`, `deepseek`, `openai` and `compatible`. Keys come from the environment or the console's AI settings (`.data/console`, or `JIFFY_DATA_DIR`), and so does the model. Claude Code uses your subscription unless AI settings let it use `ANTHROPIC_API_KEY`; its own settings can still hold a key, so check which account AI settings shows before the first run. `--repairs 0` to `3` sets the extra attempts (2 unless changed).
 
-To read the numbers: the AI is shown the fixed test cases, so passing them does not prove the code is right for other input. A provider that returns files (the API ones) is not shown `contract.ts` or `README.md` on the first attempt, only the task with each box's purpose and the test cases.
+To read the numbers: the AI is shown the fixed test cases, so passing them does not prove the code is right for other input. A provider that returns files (the API ones) is not shown `contract.ts` or `README.md` on the first attempt, only the task with each box's purpose and the test cases. The prepared answers are in `tools/build-eval-specs.ts`, so a CLI agent that reads outside its working copy could find them.
 
 ## Deploy and run
 

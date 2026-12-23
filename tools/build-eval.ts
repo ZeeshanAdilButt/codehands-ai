@@ -46,17 +46,17 @@ export interface SpecResult {
 const repoRoot = fileURLToPath(new URL('..', import.meta.url))
 
 /** The provider as the console would set it up: keys from the environment or AI settings, the model from AI settings. */
-async function consoleProvider(name: RealProvider): Promise<{ provider: AiProvider; model: string }> {
-  const dataDir = join(repoRoot, '.data', 'console')
+export async function consoleProvider(name: RealProvider, env: NodeJS.ProcessEnv = process.env): Promise<{ provider: AiProvider; model: string }> {
+  const dataDir = env.JIFFY_DATA_DIR ?? join(repoRoot, '.data', 'console')
   const settings = new SettingsStore(join(dataDir, 'settings.json'))
-  const keys = new FileVault({ file: join(dataDir, 'ai-keys.enc.json'), keyFile: join(dataDir, 'ai-keys.key'), passphrase: process.env.JIFFY_VAULT_KEY })
-  const apis = chatApis(process.env, new EnvVault(process.env), {
+  const keys = new FileVault({ file: join(dataDir, 'ai-keys.enc.json'), keyFile: join(dataDir, 'ai-keys.key'), passphrase: env.JIFFY_VAULT_KEY })
+  const apis = chatApis(env, new EnvVault(env), {
     savedChatKey: async (id) => {
       const saved = await keys.get(id)
       return saved ? JSON.parse(saved) : undefined
     },
   })
-  const registry = new ProviderRegistry({ settings, extra: apis.map((api) => new ChatApiProvider(api, () => settings.read()[`${api.id}Model`])) })
+  const registry = new ProviderRegistry({ settings, env, extra:apis.map((api) => new ChatApiProvider(api, () => settings.read()[`${api.id}Model`])) })
   const s = settings.read()
   const api = apis.find((a) => a.id === name)
   const model = api
