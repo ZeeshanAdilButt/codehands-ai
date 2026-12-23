@@ -142,8 +142,18 @@ A rule whose type does not fit the expected value (a tolerance on a text) is com
 | --- | --- | --- |
 | `GET /v1/connections`, `PUT /v1/connections/:name` | any / owner | names, kinds and settings, whether a secret is set; never the secret |
 | `GET /v1/mcp-sources`, `PUT /v1/mcp-sources/:name`, `DELETE /v1/mcp-sources/:name` | any / client-admin | per-tenant HTTP MCP servers (`transportType: "http"` only via API), allow-lists, and server-scoped Vault tokens (`mcp:<tenantId>:<name>`) |
-| `GET /v1/models`, `PUT /v1/models/:name` | any / owner | price list, switched-off models, fallback |
+| `GET /v1/models`, `PUT /v1/models/:name` | any / owner | price list, switched-off models, fallback, `contextWindow` (largest input in tokens; absent means the published figure) |
 | `GET /v1/sources`, `PUT /v1/sources/:name` | any / owner | what starts runs: email boxes, webhooks, queues (`PUT` also accepts optional `signingSecret` stored in Vault as `slack-signing:<tenantId>:<name>`) |
+
+### Model calls
+
+What the model gateway and the two adapters (Anthropic, and OpenAI-compatible for OpenAI, DeepSeek and others) do with each call:
+
+- **Request options.** `modelFacts` (`packages/core/src/model-facts.ts`) says whether a model takes `temperature` and a forced tool choice. Newer Claude models and OpenAI reasoning models are asked without them. When a provider still refuses an option by name, the call is made again without it, and later calls leave it out.
+- **Input size.** The gateway estimates the input (four characters to a token, on purpose low) and compares it with the model's `contextWindow`, or the published figure. A model that cannot take it is skipped: its `fallback` or the next model of the box's policy is tried, and with none the box fails before any call, naming the size and the limit. It is not retried, and `on_fail` applies. A provider's own "too long" answer is reported the same way. A model with neither figure is not checked.
+- **Prompt caching.** For Claude, the system text and the part of a stored prompt before its first `{{placeholder}}` are marked for the cache; a part under the model's minimum (512 to 4,096 tokens) is not cached and costs nothing extra. OpenAI and DeepSeek cache by themselves. `tokensIn` counts cached input too, and each box records how much was read from and written to the cache. Cost prices those parts by `modelFacts`, unless the provider reports a cost itself. Higher price tiers for very long prompts are not modelled.
+
+Request shapes and figures come from these public pages, read in December 2026: platform.claude.com/docs (`build-with-claude/prompt-caching`, `build-with-claude/context-windows`, `about-claude/models/overview`, `api/versioning`, the Sonnet 5.6 and Haiku 5.5 migration guides), developers.openai.com/api/docs (`guides/prompt-caching`, `guides/reasoning`, `pricing`, the model pages) and api-docs.deepseek.com (`guides/kv_cache`, `guides/thinking_mode`, `quick_start/pricing`). Check them again when adding a model.
 
 ### Monitoring, budgets, audit
 

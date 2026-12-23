@@ -7,7 +7,7 @@ interface Dash {
   from: string; to: string; total: { runs: number; costUsd: number; tokens: number; perRunUsd: number }
   perDay: { day: string; runs: number; costUsd: number }[]
   perBox: { workflow: string; nodeId: string; visits: number; costUsd: number; tokens: number }[]
-  perModel: { model: string; calls: number; costUsd: number; tokensIn: number; tokensOut: number }[]
+  perModel: { model: string; calls: number; costUsd: number; tokensIn: number; tokensOut: number; cachedTokens: number }[]
   perClient: { client: string; runs: number; costUsd: number }[]
   perWorkflow: { workflow: string; runs: number; costUsd: number }[]
   topRuns: { runId: string; workflow: string; customer: string | null; status: string; costUsd: number }[]
@@ -79,7 +79,7 @@ export function Cost({ canEdit }: { canEdit: boolean }) {
             </Section>
             <Section flush id="bymodel" title="By model" hint="Which models you pay for. Changing a box to a cheaper model is a Rerun from this box away.">
               {d.data.perModel.length === 0 ? <EmptyState title="No model was called" /> : (
-                <ScrollTable label="Cost by model"><table className="op-table"><thead><tr><th>Model</th><th className="r">Calls</th><th className="r">Tokens in</th><th className="r">Tokens out</th><th className="r">Cost</th></tr></thead><tbody>{d.data.perModel.map((x) => <tr key={x.model}><td><b>{x.model}</b></td><td className="r op-num">{num(x.calls)}</td><td className="r op-num">{num(x.tokensIn)}</td><td className="r op-num">{num(x.tokensOut)}</td><td className="r op-num">{usd(x.costUsd)}</td></tr>)}</tbody></table></ScrollTable>
+                <ScrollTable label="Cost by model"><table className="op-table"><thead><tr><th>Model</th><th className="r">Calls</th><th className="r">Tokens in</th><th className="r" title="Part of tokens in that the provider read from its prompt cache, at a lower price">From cache</th><th className="r">Tokens out</th><th className="r">Cost</th></tr></thead><tbody>{d.data.perModel.map((x) => <tr key={x.model}><td><b>{x.model}</b></td><td className="r op-num">{num(x.calls)}</td><td className="r op-num">{num(x.tokensIn)}</td><td className="r op-num">{num(x.cachedTokens)}</td><td className="r op-num">{num(x.tokensOut)}</td><td className="r op-num">{usd(x.costUsd)}</td></tr>)}</tbody></table></ScrollTable>
               )}
             </Section>
           </div>
