@@ -53,6 +53,19 @@ function hasField(value: unknown, key: string): boolean {
   return Object.values(value).some((v) => hasField(v, key))
 }
 
+const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
+
+/** What differs between two values, named by place, so a change deep inside a list does not read the same on both sides. */
+function differences(was: unknown, now: unknown, path: string): string[] {
+  if (JSON.stringify(was) === JSON.stringify(now)) return []
+  if (Array.isArray(was) && Array.isArray(now)) {
+    if (was.length !== now.length) return [`${path}: ${was.length} entries, now ${now.length}`]
+    return was.flatMap((v, i) => differences(v, now[i], `${path}, entry ${i + 1}`))
+  }
+  if (isRecord(was) && isRecord(now)) return [...new Set([...Object.keys(was), ...Object.keys(now)])].flatMap((k) => differences(was[k], now[k], `${path}.${k}`))
+  return [`${path}: ${short(was, 60)} to ${short(now, 60)}`]
+}
+
 /**
  * The learning loop. Corrections people made in review and runs they marked wrong are tied to the box that produced the
  * mistake, and on request a model turns them into one rule, stored as a **proposed** memory of that box. Nothing here
@@ -139,10 +152,12 @@ export class LearningService {
       for (const [box, fields] of placed) {
         const was = Object.fromEntries(fields.map((k) => [k, f.before?.[k] ?? box.output?.[k] ?? null]))
         const now = Object.fromEntries(fields.map((k) => [k, f.after[k]]))
+        const diffs = fields.flatMap((k) => differences(was[k], now[k], k))
+        const what = diffs.length ? `${diffs.slice(0, 3).join('; ')}${diffs.length > 3 ? ` and ${diffs.length - 3} more` : ''}` : fields.join(', ')
         add(f.workflow, box.node_id, {
           kind: 'correction', id: f.id, runId: f.run_id, at: iso(f.created_at)!,
-          summary: `${fields.map((k) => `${k}: ${short(was[k], 60)} to ${short(now[k], 60)}`).join('; ')}${comment ? ` (${comment.slice(0, 200)})` : ''}`,
-          shown: `A person corrected the result.\n   Box input: ${short(box.input)}\n   Box answered: ${short(box.output)}\n   Wrong: ${short(was)}\n   Should be: ${short(now)}${comment ? `\n   Their reason: ${comment.slice(0, 300)}` : ''}`,
+          summary: `${what}${comment ? ` (${comment.slice(0, 200)})` : ''}`,
+          shown: `A person corrected the result.\n   Box input: ${short(box.input)}\n   Box answered: ${short(box.output)}\n   What changed: ${what}\n   Wrong: ${short(was, 1500)}\n   Should be: ${short(now, 1500)}${comment ? `\n   Their reason: ${comment.slice(0, 300)}` : ''}`,
         })
       }
     }

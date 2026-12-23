@@ -196,6 +196,19 @@ describe('a correction made in review', () => {
     await p.close()
   })
 
+  it('says what differs when the change is deep inside a list, so the two sides do not read the same', async () => {
+    const p = await platform()
+    await corrected(p)
+    const long = 'a very long line of an order that goes well past what fits in a short summary'
+    const change = (before: unknown, after: unknown) => p.root.forTenant(T).query('update feedback set before = $1::jsonb, after = $2::jsonb', [JSON.stringify({ label: before }), JSON.stringify({ label: after })])
+    const summary = async () => (await p.quality.learning.list(T)).boxes[0].evidence[0].summary
+    await change([{ note: long, qty: 4 }, { note: long, qty: 15 }], [{ note: long, qty: 4 }, { note: long, qty: 5 }])
+    expect(await summary()).toBe('label, entry 2.qty: 15 to 5 (money is going back)')
+    await change([{ note: long }, { note: long }], [{ note: long }])
+    expect(await summary()).toBe('label: 2 entries, now 1 (money is going back)')
+    await p.close()
+  })
+
   it('leaves out corrections that retention has cleared', async () => {
     const p = await platform()
     await corrected(p)
