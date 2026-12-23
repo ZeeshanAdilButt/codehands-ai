@@ -24,6 +24,8 @@ export interface CheckLine {
   name: string
   status: 'pass' | 'fail' | 'not run'
   detail: string
+  /** Set on the line of one test case, saying where the case came from: the folder, the AI (tests/cases.yaml) or a saved run. */
+  testCase?: 'own' | 'ai' | 'real'
 }
 
 export type BuildStatus = 'running' | 'review' | 'accepted' | 'rejected' | 'failed'
@@ -220,7 +222,21 @@ export async function typeCheck(env: Pick<BuildEnv, 'repoRoot' | 'tsc'>, sandbox
   return { name: 'Type check', status: 'fail', detail: (lines.slice(0, 12).join('\n') || (r.stdout + r.stderr).slice(0, 600)).trim() }
 }
 
-type Case = { name?: string; input?: unknown; expect?: unknown }
+/** `refused`: bad input, so the contract must reject it or `run` must throw. `writtenBy: AI`: asked for before a Build. */
+type Case = { name?: string; input?: unknown; expect?: unknown; refused?: unknown; writtenBy?: unknown; kind?: unknown }
+
+const caseName = (label: string, name: unknown) => (typeof name === 'string' && name.startsWith(label) ? name : `${label}: ${name ?? 'case'}`)
+
+/** Every case of the folder as "not run", so a component that could not be tried does not make its cases disappear. */
+function unrun(casesFile: string | undefined, label: string, why: string): CheckLine[] {
+  if (!casesFile) return []
+  return [
+    ...casesIn(casesFile).map((c): CheckLine => ({ name: caseName(label, c.name), status: 'not run', detail: why, testCase: c.writtenBy === 'AI' ? 'ai' : 'own' })),
+    ...readRecordedCases(dirname(dirname(casesFile))).map((c): CheckLine => ({ name: `${label}: real case "${c.name}"`, status: 'not run', detail: why, testCase: 'real' })),
+  ]
+}
+
+const fits = (i: { path: PropertyKey[]; message: string }) => `${i.path.map(String).join('.')} ${i.message}`
 
 function subset(want: unknown, got: unknown): boolean {
   if (want && typeof want === 'object' && !Array.isArray(want)) return !!got && typeof got === 'object' && Object.entries(want).every(([k, v]) => subset(v, (got as any)[k]))
@@ -247,39 +263,43 @@ export async function runComponentCases(componentFile: string, casesFile: string
     if (!def?.run || !def.input || !def.output || !def.config) throw new Error('no defineComponent default export')
     lines.push({ name: `${label}: loads`, status: 'pass', detail: `${def.name} (${def.kind})` })
   } catch (e) {
-    return [{ name: `${label}: loads`, status: 'fail', detail: (e as Error).message }]
+    return [{ name: `${label}: loads`, status: 'fail', detail: (e as Error).message }, ...unrun(casesFile, label, 'The component does not load.')]
   }
   const cases: Case[] = casesFile && existsSync(casesFile) ? ((parseYaml(readFileSync(casesFile, 'utf8')) as any)?.cases ?? []) : []
   for (const c of cases) {
-    const name = c.name?.startsWith(label) ? c.name : `${label}: ${c.name ?? 'case'}`
-    if (c.input === undefined) continue
-    const cfg = def.config.safeParse({})
-    const inp = def.input.safeParse(c.input)
-    if (!inp.success) {
-      // skeleton cases with <type> placeholders are not real inputs yet
-      lines.push({ name, status: /<\w+>/.test(JSON.stringify(c.input)) ? 'not run' : 'fail', detail: /<\w+>/.test(JSON.stringify(c.input)) ? 'The case is still a placeholder.' : `The input does not fit the contract: ${inp.error.issues.map((i) => `${i.path.join('.')} ${i.message}`).join('; ')}` })
-      continue
-    }
-    if (typeof c.expect !== 'object' || c.expect === null) {
-      lines.push({ name, status: 'not run', detail: 'The expectation is written in words, so only the contract was checked.' })
-      continue
-    }
-    if (!cfg.success) {
-      lines.push({ name, status: 'not run', detail: 'The component needs settings that a plain case does not give.' })
-      continue
-    }
-    try {
-      // a plain case gives no model or tool answers: a box that needs one is reported, not faked
-      const r: any = await def.run({ input: inp.data, config: cfg.data, ctx: caseContext() })
-      const got = r && typeof r === 'object' && '$port' in r ? r.output : r
-      lines.push(subset(c.expect, got) ? { name, status: 'pass', detail: 'Output matches.' } : { name, status: 'fail', detail: `Expected ${JSON.stringify(c.expect)} but got ${JSON.stringify(got)}` })
-    } catch (e) {
-      lines.push(thrown(name, e))
-    }
+    const line = await runCase(def, c, caseName(label, c.name))
+    lines.push({ ...line, testCase: c.writtenBy === 'AI' ? 'ai' : 'own' })
   }
   // real cases saved from runs: the same input and settings must still give the same answer
-  if (casesFile) lines.push(...(await runRecordedCases(def, dirname(dirname(casesFile)), label)))
+  if (casesFile) lines.push(...(await runRecordedCases(def, dirname(dirname(casesFile)), label)).map((l): CheckLine => ({ ...l, testCase: 'real' })))
   return lines
+}
+
+async function runCase(def: ComponentDef, c: Case, name: string): Promise<CheckLine> {
+  if (c.input === undefined) return { name, status: 'not run', detail: 'The case has no input, so it was not run.' }
+  const cfg = def.config.safeParse({})
+  const inp = def.input.safeParse(c.input)
+  const settings = { name, status: 'not run' as const, detail: 'The component needs settings that a plain case does not give.' }
+  if (!inp.success) {
+    if (c.refused === true) return { name, status: 'pass', detail: 'The contract refuses this input, so the code never sees it.' }
+    // skeleton cases with <type> placeholders are not real inputs yet
+    const skeleton = /<\w+>/.test(JSON.stringify(c.input))
+    return { name, status: skeleton ? 'not run' : 'fail', detail: skeleton ? 'The case is still a placeholder.' : `The input does not fit the contract: ${inp.error.issues.map(fits).join('; ')}` }
+  }
+  if (c.refused !== true && (typeof c.expect !== 'object' || c.expect === null)) return { name, status: 'not run', detail: 'The expectation is written in words, so only the contract was checked.' }
+  if (!cfg.success) return settings
+  try {
+    // a plain case gives no model or tool answers: a box that needs one is reported, not faked
+    const r: any = await def.run({ input: inp.data, config: cfg.data, ctx: caseContext() })
+    const got = r && typeof r === 'object' && '$port' in r ? r.output : r
+    if (c.refused === true) return { name, status: 'fail', detail: `It should have refused this input, but it returned ${JSON.stringify(got)}` }
+    return subset(c.expect, got) ? { name, status: 'pass', detail: 'Output matches.' } : { name, status: 'fail', detail: `Expected ${JSON.stringify(c.expect)} but got ${JSON.stringify(got)}` }
+  } catch (e) {
+    if (c.refused !== true || /^needs /.test((e as Error).message)) return thrown(name, e)
+    // a TypeError or the like is the code breaking on the input, not the code turning it down
+    const crashed = e instanceof TypeError || e instanceof ReferenceError || e instanceof RangeError
+    return crashed ? { name, status: 'fail', detail: `It crashed instead of refusing the input: ${(e as Error).message}` } : { name, status: 'pass', detail: `It refused the input: ${(e as Error).message}` }
+  }
 }
 
 async function runRecordedCases(def: ComponentDef, componentDir: string, label: string): Promise<CheckLine[]> {
@@ -553,13 +573,17 @@ export class BuildManager {
       checks.push(here(rules.line))
       for (const b of boxes) {
         const f = join(at, 'components', b.use, 'component.ts')
-        if (!existsSync(f)) continue
+        const casesFile = join(at, 'components', b.use, 'tests', 'cases.yaml')
+        if (!existsSync(f)) {
+          checks.push(...unrun(casesFile, b.label, 'There is no component.ts to run.'))
+          continue
+        }
         if (rules.broken.has(b.use)) {
-          checks.push({ name: `${b.label}: test cases`, status: 'not run', detail: NOT_RUN })
+          checks.push({ name: `${b.label}: test cases`, status: 'not run', detail: NOT_RUN }, ...unrun(casesFile, b.label, NOT_RUN))
           continue
         }
         try {
-          const lines = await runComponentCases(f, join(at, 'components', b.use, 'tests', 'cases.yaml'), b.label)
+          const lines = await runComponentCases(f, casesFile, b.label)
           checks.push(...lines.map(here))
         } catch (e) {
           checks.push({ name: `${b.label}: test cases`, status: 'fail', detail: `The test cases could not be run: ${(e as Error).message}` })
