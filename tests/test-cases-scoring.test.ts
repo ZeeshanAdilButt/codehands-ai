@@ -138,6 +138,15 @@ describe('scoring a case with no recording', () => {
     })
   }
 
+  it('cannot be turned into a recorded case by marking its scoring run correct', async () => {
+    await p.root.forTenant(T).query('delete from test_cases')
+    await add('forgiving', 'needs outside', { nodes: { box: { found: false } } })
+    const run = (await score('forgiving')).results[0].runId!
+    expect(await runRow(run)).toMatchObject({ mode: 'replay', status: 'finished' })
+    await expect(p.services.tests.createCaseFromRun(T, run, { name: 'from a replay' })).rejects.toThrow(/live run/)
+    expect((await p.root.forTenant(T).query('select name from test_cases')).map((c) => c.name)).toEqual(['needs outside'])
+  })
+
   for (const [workflow, expected] of [['getting', { status: 202 }], ['selecting', { found: false }]] as const) {
     it(`never passes "${workflow}": an Action box's read gets no made-up answer`, async () => {
       await add(workflow, 'reads', { nodes: { box: expected } })

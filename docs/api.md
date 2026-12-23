@@ -71,7 +71,7 @@ Who may write: in the tables below `owner` means the agency (`agency-owner`; mos
 | `POST /v1/workflows/:name/runs` | any | `{ input, requestId?, customer?, label? }`. Same `requestId` returns the same run. 404 when the workflow has no deployment on that label |
 | `POST /v1/runs/:id/replay` | client-admin | `{ promptTexts?, bundleId?, useBundlePrompts? }` replays with outside calls answered from the record. "Rerun with another model" is: save a bundle with new `nodeConfig`, then replay with its `bundleId` |
 | `POST /v1/runs/:id/cancel` | any | `{ cancelled: boolean }`; only queued and waiting runs; closes their reviews |
-| `POST /v1/runs/:id/mark-correct` | any | `{ name, expected?, tags? }` makes the run a test case |
+| `POST /v1/runs/:id/mark-correct` | any | `{ name, expected?, tags? }` makes a finished live run a test case; a replay is refused with 409 |
 | `POST /v1/ingress/:source` | any | a webhook into a configured source |
 
 ### Review queue
