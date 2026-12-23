@@ -13,6 +13,8 @@ export interface NavItem {
   /** `owner` items are for the agency owner only; `desktop` items exist only in the desktop app. */
   who: 'agency' | 'owner'
   desktop?: boolean
+  /** Needs the builder, which only the console on the owner's machine has. */
+  builder?: boolean
   /** Other paths that keep this item highlighted. */
   also?: string[]
   badge?: 'reviews' | 'alerts'
@@ -25,9 +27,9 @@ export const GROUPS: NavGroup[] = ['Home', 'Build', 'Operate', 'Setup']
 
 export const NAV: NavItem[] = [
   { path: '/', label: 'Home', icon: 'home', group: 'Home', who: 'agency', go: 'h', keywords: 'start overview checklist' },
-  { path: '/projects', label: 'Projects', icon: 'folder', group: 'Build', who: 'agency', desktop: true, go: 'p', keywords: 'folder repository git' },
-  { path: '/ask', label: 'Ask AI', icon: 'sparkles', group: 'Build', who: 'agency', go: 'a', keywords: 'interview build describe' },
-  { path: '/blueprints', label: 'Blueprints', icon: 'layout', group: 'Build', who: 'agency', go: 'b', keywords: 'templates ready made' },
+  { path: '/projects', label: 'Projects', icon: 'folder', group: 'Build', who: 'agency', desktop: true, builder: true, go: 'p', keywords: 'folder repository git' },
+  { path: '/ask', label: 'Ask AI', icon: 'sparkles', group: 'Build', who: 'agency', builder: true, go: 'a', keywords: 'interview build describe' },
+  { path: '/blueprints', label: 'Blueprints', icon: 'layout', group: 'Build', who: 'agency', builder: true, go: 'b', keywords: 'templates ready made' },
   { path: '/workflows', label: 'Workflows', icon: 'workflow', group: 'Build', who: 'agency', go: 'w', also: ['/workflow', '/clients'], keywords: 'canvas client folders boxes' },
   { path: '/runs', label: 'Runs', icon: 'play', group: 'Operate', who: 'agency', go: 'r', keywords: 'executions history' },
   { path: '/review', label: 'Review queue', icon: 'inbox', group: 'Operate', who: 'agency', badge: 'reviews', go: 'q', keywords: 'approve waiting people' },
@@ -43,8 +45,8 @@ export const NAV: NavItem[] = [
   { path: '/memory', label: 'Memory', icon: 'database', group: 'Setup', who: 'agency', keywords: 'rules facts' },
   { path: '/people', label: 'People', icon: 'users', group: 'Setup', who: 'owner', keywords: 'invite team access' },
   { path: '/retention', label: 'Data retention', icon: 'trash', group: 'Setup', who: 'owner', keywords: 'keep delete remove purge old data days privacy' },
-  { path: '/settings', label: 'AI settings', icon: 'settings', group: 'Setup', who: 'owner', keywords: 'provider key claude codex billing login' },
-  { path: '/database', label: 'Database', icon: 'server', group: 'Setup', who: 'owner', keywords: 'postgres connection string storage' },
+  { path: '/settings', label: 'AI settings', icon: 'settings', group: 'Setup', who: 'owner', builder: true, keywords: 'provider key claude codex billing login' },
+  { path: '/database', label: 'Database', icon: 'server', group: 'Setup', who: 'owner', builder: true, keywords: 'postgres connection string storage' },
 ]
 
 /** What a client sees: their own workspace only. */
@@ -56,8 +58,14 @@ export const CLIENT_NAV: NavItem[] = [
   { path: '/people', label: 'People', icon: 'users', group: 'Setup', who: 'owner' },
 ]
 
-export function navFor(o: { owner: boolean; desktop: boolean }): NavItem[] {
-  return NAV.filter((n) => (n.who === 'agency' || o.owner) && (!n.desktop || o.desktop))
+export function navFor(o: { owner: boolean; desktop: boolean; hosted?: boolean }): NavItem[] {
+  return NAV.filter((n) => (n.who === 'agency' || o.owner) && (!n.desktop || o.desktop) && !(o.hosted && n.builder))
+}
+
+/** A screen address that cannot work on a hosted server, which has no builder. */
+export const needsBuilder = (address: string): boolean => {
+  const first = address.split('?')[0].split('/').filter(Boolean)[0] ?? ''
+  return first === 'clients' || NAV.some((n) => n.builder && n.path === '/' + first)
 }
 
 /** The nav item a screen address belongs to (`/workflow/x` is Workflows, `/proposals` is Quality). */

@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
-import { PUT, getTenant, useGet, when } from '../api'
+import { useContext, useEffect, useMemo, useState } from 'react'
+import { Hosted, PUT, getTenant, useGet, when } from '../api'
 import { boxStats } from '../canvas-stats'
 import { PromptEditor } from '../PromptEditor'
 import { RunTest } from '../RunTest'
@@ -13,6 +13,7 @@ import {
 const usd = (n: number) => `$${(n ?? 0).toFixed(n < 1 ? 4 : 2)}`
 
 export function Workflows() {
+  const hosted = useContext(Hosted)
   const wf = useGet<any[]>('/v1/workflows')
   const clients = useGet<any[]>('/api/clients')
   const wfCols: Column<any>[] = [
@@ -30,19 +31,19 @@ export function Workflows() {
   ]
   return (
     <>
-      <PageHeader title="Workflows" description="Everything this workspace runs, and the client folders Ask AI has written." actions={<LinkButton variant="primary" href="#/ask" icon="sparkles">Ask AI to build one</LinkButton>} />
+      <PageHeader title="Workflows" description={hosted ? 'Everything this workspace runs. Building is done in the console on your own machine.' : 'Everything this workspace runs, and the client folders Ask AI has written.'} actions={hosted ? undefined : <LinkButton variant="primary" href="#/ask" icon="sparkles">Ask AI to build one</LinkButton>} />
       <Card title="Deployed workflows" description="Open one to see its boxes, prompts and recent results." flush>
         {!wf.data ? <Loading what="workflows" /> : (
           <DataTable caption="Deployed workflows" columns={wfCols} rows={wf.data} rowKey={(w) => w.name} rowHref={(w) => `#/workflow/${w.name}`}
-            empty={<EmptyState icon="workflow" title="No workflow is deployed" action={<LinkButton variant="primary" size="sm" href="#/ask">Ask AI to build one</LinkButton>}>A deployed workflow is a client folder that was deployed as a draft. Finish an interview, generate the files, then deploy from the client folder.</EmptyState>} />
+            empty={hosted ? <EmptyState icon="workflow" title="No workflow is deployed">A workflow appears here once it has been deployed to this server.</EmptyState> : <EmptyState icon="workflow" title="No workflow is deployed" action={<LinkButton variant="primary" size="sm" href="#/ask">Ask AI to build one</LinkButton>}>A deployed workflow is a client folder that was deployed as a draft. Finish an interview, generate the files, then deploy from the client folder.</EmptyState>} />
         )}
       </Card>
-      <Card title="Client folders" description={<>Written by Ask AI into <code>clients/</code>. They are plain files you can commit.</>} flush>
+      {!hosted && <Card title="Client folders" description={<>Written by Ask AI into <code>clients/</code>. They are plain files you can commit.</>} flush>
         {!clients.data ? <Loading what="client folders" /> : (
           <DataTable caption="Client folders" columns={clientCols} rows={clients.data} rowKey={(c) => c.name} rowHref={(c) => `#/clients/${c.name}`}
             empty={<EmptyState icon="folder" title="No client folder yet" action={<LinkButton size="sm" href="#/ask">Go to Ask AI</LinkButton>}>A client folder holds the files of one workflow. It appears when you press Generate at the end of an interview.</EmptyState>} />
         )}
-      </Card>
+      </Card>}
     </>
   )
 }
@@ -245,6 +246,7 @@ function CodeTab({ name }: { name: string }) {
 }
 
 export function Builder({ name }: { name: string }) {
+  const hosted = useContext(Hosted)
   const [label, setLabel] = useState<string | null>(null)
   const wf = useGet<any>(`/v1/workflows/${name}`)
   const g = useGet<{ bundleId: string; graph: Graph; ir: any; check: any }>(label ? `/v1/workflows/${name}/graph?label=${label}` : null)
@@ -273,16 +275,16 @@ export function Builder({ name }: { name: string }) {
           <LinkButton href={`#/deployments/${name}`} icon="rocket">Deployments</LinkButton>
         </>} />
       <ErrorBox error={g.error} onRetry={g.reload} />
-      {!g.data ? <Skeleton h={420} /> : (
+      {!g.data && wf.status === 404 ? <Card flush><EmptyState icon="workflow" title="Not deployed yet">{hosted ? 'This workflow appears here once it has been deployed to this server.' : 'The picture appears after the first deploy. Running a test below deploys a draft.'}</EmptyState></Card> : !g.data ? <Skeleton h={420} /> : (
         <>
           {g.data.check.errors.length > 0 && <Notice tone="bad">The compiler found problems: {g.data.check.errors.map((e: any) => e.text).join(' ')}</Notice>}
           <Canvas graph={g.data.graph} stats={stats} selected={sel} onSelect={setSel} layoutKey={`wf:${getTenant()}:${name}:${label}`} drawer={sel && g.data.ir.nodes[sel] ? <BoxDrawer id={sel} ir={g.data.ir} onClose={() => setSel(null)} /> : null} />
           <p className="muted small">Click a box to see its prompt, tools, output, behaviour, code and history. Drag boxes to move them (Shift and drag selects several), press F for full screen.{' '}
-            {folder ? <>Boxes and arrows are edited in the client folder: <a href={`#/clients/${folder.name}`}>open {folder.name}</a>.</> : 'This workflow has no client folder in this workspace, so its boxes and arrows cannot be edited here.'}
+            {folder ? <>Boxes and arrows are edited in the client folder: <a href={`#/clients/${folder.name}`}>open {folder.name}</a>.</> : hosted ? 'Boxes and arrows are edited in the console on your own machine.' : 'This workflow has no client folder in this workspace, so its boxes and arrows cannot be edited here.'}
           </p>
         </>
       )}
-      {wf.data && <RunTest workflow={name} choose title="Run a test" />}
+      {!hosted && (wf.data || wf.status === 404) && <RunTest workflow={name} choose title="Run a test" onRan={wf.data ? undefined : wf.reload} />}
       <Card title="Component library" description="What a box can be today. Boxes that do not fit are built from the client folder." flush>
         {!comps.data ? <Loading what="components" /> : <DataTable caption="Component library" columns={compCols} rows={comps.data} rowKey={(c) => c.name} defaultSort={{ key: 'kind', dir: 'asc' }} />}
       </Card>

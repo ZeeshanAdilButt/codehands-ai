@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { createContext, useCallback, useEffect, useRef, useState } from 'react'
 
 /** The workspace the console is looking at. Agency people switch it; a client user has one. It rides on every call as x-tenant-id. */
 let tenant = ''
@@ -21,6 +21,9 @@ let onSignedOut: (() => void) | undefined
 export const whenSignedOut = (f: () => void) => {
   onSignedOut = f
 }
+
+/** True on a hosted server (`ops api`), which runs workflows but has no builder routes. */
+export const Hosted = createContext(false)
 
 export class ApiError extends Error {
   constructor(message: string, readonly status: number, readonly body: any) {
