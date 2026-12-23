@@ -63,6 +63,8 @@ export interface ConsoleOptions {
   launcher?: Launcher
   /** How the type check is run and where the component library sources are (the packaged app has no source checkout). */
   tools?: { tsc?: { command: string; prefixArgs?: string[]; env?: NodeJS.ProcessEnv }; librarySrc?: string }
+  /** The port the console will listen on, for the links in mail and Slack messages. Default: PORT, else 8788. */
+  port?: number
   /** Keep the database in memory (tests). */
   memory?: boolean
   env?: NodeJS.ProcessEnv
@@ -94,7 +96,7 @@ export async function createConsoleContext(o: ConsoleOptions = {}): Promise<Cons
   const seen = new Set<string>()
   const components: ComponentDef[] = allBlueprints.flatMap((b) => b.components).filter((d) => !seen.has(d.name) && !!seen.add(d.name))
   // links in invitation and reset mail point at this console
-  const here = env.AP_CONSOLE_URL ?? `http://127.0.0.1:${env.PORT ?? 8788}`
+  const here = env.AP_CONSOLE_URL ?? `http://127.0.0.1:${o.port ?? env.PORT ?? 8788}`
   const vault = new FileVault({ file: join(dataDir, 'vault.enc.json'), keyFile: join(dataDir, 'vault.key'), passphrase: env.JIFFY_VAULT_KEY })
   const aiVault = new FileVault({ file: join(dataDir, 'ai-keys.enc.json'), keyFile: join(dataDir, 'ai-keys.key'), passphrase: env.JIFFY_VAULT_KEY })
   const p = await createPlatform({
