@@ -83,7 +83,7 @@ Or open the console and use first-run setup with `AP_SETUP_TOKEN`. After that, p
 
 ## Telling reviewers that a run waits
 
-When a run stops to wait for a person, the server can email your reviewers and post to a Slack channel, with a link to the review. The link signs nobody in: the reviewer signs in with their own account, then answers. Each review is announced once per recipient (a failed send is tried again up to five times, five minutes apart). The message holds the workspace, workflow, step and link, and nothing from the run. Reviews that were already waiting when you turn this on are not announced. An address or a mail server added later is told about every review that started waiting since then and still waits.
+When a run stops to wait for a person, the server can email your reviewers and post to a Slack channel, with a link to the review. The link signs nobody in: the reviewer signs in with their own account, then answers. Each review is announced once per recipient (a failed send is tried again up to five times, five minutes apart). The message holds the workspace, workflow, step and link, and nothing from the run. Reviews that were already waiting when you turn this on are not announced, and neither are test runs (a run on the draft, or one started with Run a test in the console). An address or a mail server added later is told about every review that started waiting since then and still waits.
 
 1. Set these lines in `.env`. Email and Slack are each optional.
    ```

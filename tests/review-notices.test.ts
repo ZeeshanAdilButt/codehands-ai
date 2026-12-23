@@ -111,6 +111,30 @@ describe('telling reviewers that a run waits', () => {
     await p.close()
   })
 
+  it('does not announce a test run: a draft, or a test from the console on any deployment', async () => {
+    const { p, on, mail, posts } = await setup()
+    const { live } = await p.services.deployments.labels(T, 'approvals')
+    await p.services.deployments.setLabel(T, 'approvals', 'draft', live.bundleId, { by: 'test' })
+    await on()
+    // as the console starts them: through the ingress, with its label and request id
+    const start = async (label: string, requestId?: string) => {
+      const { runId } = await p.services.ingress.api(T, 'approvals', { text: 'sample' }, { label, requestId })
+      await p.worker.drain()
+      const review = (await p.services.runs.get(T, runId))!.reviews[0]
+      expect(review.status).toBe('asked')
+      return review
+    }
+    await start('draft', 'console-1700000000000-abcd')
+    await start('live', 'console-test-1700000000000-abcd')
+    expect(await p.reviewNotices.send(T)).toEqual({ sent: 0, failed: 0 })
+    expect(mail.sent).toHaveLength(0)
+    expect(posts).toHaveLength(0)
+    await start('live', 'order-4711')
+    await start('live')
+    expect(await p.reviewNotices.send(T)).toEqual({ sent: 6, failed: 0 })
+    await p.close()
+  })
+
   it('does not send again from a second process on the same database', async () => {
     const { p, ask, on } = await setup()
     await on()

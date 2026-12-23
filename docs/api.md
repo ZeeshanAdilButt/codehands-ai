@@ -459,7 +459,7 @@ What these routes do is explained in [quality.md](quality.md). Who may call them
 
 ### Review notices
 
-Who is told, per workspace, when a run waits for a person. Setting it up is described in [deploy.md](deploy.md).
+Who is told, per workspace, when a run waits for a person. Test runs are not announced: a run on the draft, or one started with Run a test in the console. Setting it up is described in [deploy.md](deploy.md).
 
 | Route | Role | Body | Result |
 | --- | --- | --- | --- |

@@ -167,7 +167,10 @@ export class ReviewNoticeService {
     return s.replace(/https:\/\/hooks\.slack(-gov)?\.com\/\S*/g, 'the webhook').slice(0, 300)
   }
 
-  /** One pass for one workspace: every waiting review of a real run that somebody has not been told about. */
+  /**
+   * One pass for one workspace: every waiting review of a real run that somebody has not been told about. A test run is not
+   * one: a draft, or anything started by the console's Run a test (its request id starts with `console-test-`).
+   */
   async send(tenantId: string): Promise<{ sent: number; failed: number }> {
     const r = await this.row(tenantId)
     const out = { sent: 0, failed: 0 }
@@ -178,6 +181,7 @@ export class ReviewNoticeService {
          join runs u on u.id = v.run_id
          join review_notice_settings s on s.tenant_id = v.tenant_id
         where s.tenant_id = $1 and v.status = 'asked' and u.mode = 'live' and v.asked_at >= s.enabled_at
+          and coalesce(u.meta->>'label', 'live') <> 'draft' and coalesce(u.dedupe_key, '') not like 'api:console-test-%'
         order by v.asked_at`,
       [tenantId],
     )
