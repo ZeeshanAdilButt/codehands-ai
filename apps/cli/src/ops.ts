@@ -4,14 +4,16 @@ import { dirname, join } from 'node:path'
 import { serve } from '@hono/node-server'
 import { allMigrations, createPgDatabase, createPgliteDatabase, dumpLogical, migrate, restoreLogical } from '@ap/adapters'
 import { AuthError, AccountService } from '@ap/services'
-import { createApp, createPlatform, migrateAll, registerDemoSystems, seedOrderIntake, type Platform } from '@ap/control-api'
+import { createPlatform, migrateAll, registerDemoSystems, seedOrderIntake, startTimers, type Platform } from '@ap/control-api'
+import { fileURLToPath } from 'node:url'
+import { createHostedApp } from './web.ts'
 import type { DatabaseRoot } from '@ap/ports'
 
 /**
  * Operator commands: what runs in a container and what the owner types on the server.
  *
  *   migrate [--status]            apply database migrations (or only list what is pending)
- *   api                           the control API (no worker loop)
+ *   api                           the control API, the built console if present, and the timers (no worker loop)
  *   worker                        the run worker, with its own health port
  *   create-owner --email E [--name N]   first agency owner; password from AP_OWNER_PASSWORD or --password-stdin
  *   reset-link --email E          print a password reset link (works without mail)
@@ -102,10 +104,13 @@ async function main() {
     if (process.env.AP_DEMO === '1' && !(await p.services.admin.tenants()).length) await seedOrderIntake(p, 'demo')
     else if (process.env.AP_DEMO === '1') await registerDemoSystems(p)
     const port = Number(process.env.PORT ?? 8787)
-    const server = serve({ fetch: createApp(p).fetch, port, hostname: '0.0.0.0' })
+    const server = serve({ fetch: createHostedApp(p, fileURLToPath(new URL('../../console/dist', import.meta.url))).fetch, port, hostname: '0.0.0.0' })
+    // schedules, mail polling, alert rules and review notices: here because there is one of this process, and many workers
+    const timers = startTimers(p)
     log(`control API on :${port}`)
     shutdown(async () => {
       server.close()
+      await timers.stop()
       await p.close()
     })
   } else if (cmd === 'worker') {

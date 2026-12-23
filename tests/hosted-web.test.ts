@@ -1,0 +1,52 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createPlatform, type Platform } from '@ap/control-api'
+import { createHostedApp } from '../apps/cli/src/web.ts'
+
+/** What `ops api` serves behind the ingress: the API, and the built console so that a reviewer has a page to sign in on. */
+let p: Platform
+let dist: string
+const EMAIL = 'reviewer@example.test'
+const PASSWORD = 'a long test passphrase'
+
+beforeAll(async () => {
+  dist = mkdtempSync(join(tmpdir(), 'ch-web-'))
+  mkdirSync(join(dist, 'assets'))
+  writeFileSync(join(dist, 'index.html'), '<!doctype html><title>console page</title>')
+  writeFileSync(join(dist, 'assets', 'app.js'), 'console.log(1)')
+  p = await createPlatform({ consoleUrl: 'https://app.example.test', publicUrl: 'https://app.example.test' })
+  await p.services.admin.ensureTenant('t1')
+  await p.accounts.createUser({ email: EMAIL, password: PASSWORD, role: 'agency-owner' })
+})
+afterAll(async () => {
+  await p.close()
+  rmSync(dist, { recursive: true, force: true })
+})
+
+describe('the hosted app', () => {
+  it('serves the console page and its files, and keeps the API behind sign-in', async () => {
+    const app = createHostedApp(p, dist)
+    expect(await (await app.request('/')).text()).toContain('console page')
+    expect(await (await app.request('/assets/app.js')).text()).toBe('console.log(1)')
+    expect((await app.request('/v1/reviews')).status).toBe(401)
+    for (const path of ['/api/about', '/v1/nothing-here']) expect((await app.request(path)).status, path).toBe(404)
+  })
+
+  it('lets a signed-in browser write, when the ingress ends TLS and the app itself sees plain http', async () => {
+    const app = createHostedApp(p, dist)
+    const login = await app.request('http://app.example.test/v1/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: EMAIL, password: PASSWORD }) })
+    expect(login.status).toBe(200)
+    const cookie = login.headers.get('set-cookie')!.split(';')[0]
+    const out = (origin: string) => app.request('http://app.example.test/v1/auth/logout', { method: 'POST', headers: { cookie, origin } })
+    expect((await out('https://elsewhere.example.test')).status).toBe(403)
+    expect((await out('https://app.example.test')).status).toBe(200)
+  })
+
+  it('answers with the API alone when the console was not built', async () => {
+    const app = createHostedApp(p, join(dist, 'not-there'))
+    expect((await app.request('/healthz')).status).toBe(200)
+    expect((await app.request('/')).status).toBe(404)
+  })
+})
