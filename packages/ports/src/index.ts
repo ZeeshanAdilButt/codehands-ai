@@ -112,11 +112,12 @@ export interface Queue {
   enqueue(msg: { tenantId: string; queue: string; payload: unknown; runAt?: Date; dedupeKey?: string }): Promise<{ id: string; deduped: boolean }>
   /** Take the next ready message, or undefined. Honours per-tenant limits. */
   claim(queue: string, opts?: { workerId?: string }): Promise<QueueMessage | undefined>
-  complete(id: string): Promise<void>
+  /** `attempts` (as claimed) makes it count only while this claim still holds the message. */
+  complete(id: string, attempts?: number): Promise<void>
   /** Give a claimed message back. `final` is true when its attempts are used up and it will not run again. */
-  fail(id: string, error: string, opts?: { retryInMs?: number }): Promise<{ final: boolean }>
-  /** Says the worker is still busy, so the message is not taken back as stale. */
-  touch(id: string): Promise<void>
+  fail(id: string, error: string, opts?: { retryInMs?: number; attempts?: number }): Promise<{ final: boolean }>
+  /** Says the worker is still busy, so the message is not taken back as stale. False when the claim no longer holds it. */
+  touch(id: string, attempts?: number): Promise<boolean | void>
 }
 
 export interface EventSink {
@@ -321,8 +322,11 @@ export interface RunCreator {
 }
 
 export interface RunProcessor {
-  /** `retryAt`: a box waits to try again; start the run again at that time. */
-  process(tenantId: string, runId: string, resume?: HumanAnswer): Promise<{ status: string; retryAt?: Date }>
+  /**
+   * `retryAt`: a box waits to try again; start the run again at that time. `reviewId`: the review `resume` answers;
+   * an answer for a review the run is no longer waiting at is ignored. `signal`: stop the pass, it is not ours any more.
+   */
+  process(tenantId: string, runId: string, resume?: HumanAnswer, opts?: { reviewId?: string; signal?: AbortSignal }): Promise<{ status: string; retryAt?: Date }>
   markFailed(tenantId: string, runId: string, error: string): Promise<void>
 }
 

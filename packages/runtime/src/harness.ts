@@ -38,6 +38,8 @@ export interface RunEnv {
   tracker: RunTracker
   broker: CallBroker
   replay?: ReplayPlan
+  /** Aborted when this pass no longer holds the run: stop, and record nothing more. */
+  signal?: AbortSignal
   /** Ids of review boxes, to tell whether a person looked at this run. */
   reviewIds: string[]
 }
@@ -93,6 +95,7 @@ export class Harness {
   }
 
   async runBox(env: RunEnv, nodeId: string, node: NodeIR, visit: number, root: Record<string, unknown>, baseConfig: any): Promise<BoxResult> {
+    env.signal?.throwIfAborted()
     const d = this.deps
     const comp = d.registry.get(node.use)
     if (!comp) throw new FatalError(`component "${node.use}" is not in the library`, 'no_component')
@@ -173,6 +176,7 @@ export class Harness {
           break rounds
         } catch (e) {
           if (isGraphInterruptError(e)) throw e
+          env.signal?.throwIfAborted()
           if (isFatal(e)) {
             await this.fail(env, nodeId, visit, input, String((e as Error).message), started)
             throw e
@@ -201,6 +205,7 @@ export class Harness {
       throw new RetryLater(`box "${nodeId}" will try again at ${new Date(at).toISOString()}: ${msg}`, new Date(at), nodeId)
     }
     // Bookkeeping happens outside the try above: a database error here is not the box's fault and must not run the box again.
+    env.signal?.throwIfAborted()
     if (success) {
       const ms = Date.now() - started
       await d.sink.write({
@@ -414,7 +419,7 @@ export class Harness {
     const exists = await env.db.query('select status from reviews where id = $1', [reviewId])
     if (!exists.length) {
       await env.db.query(
-        `insert into reviews (id, tenant_id, run_id, node_id, workflow, status, question, data, options) values ($1,$2,$3,$4,$5,'asked',$6,$7::jsonb,$8::jsonb)`,
+        `insert into reviews (id, tenant_id, run_id, node_id, workflow, status, question, data, options) values ($1,$2,$3,$4,$5,'asked',$6,$7::jsonb,$8::jsonb) on conflict (id) do nothing`,
         [reviewId, env.tenantId, env.runId, nodeId, env.workflow, payload.question, JSON.stringify(payload.data ?? null), JSON.stringify(payload.options ?? null)],
       )
       await this.deps.sink.write({ ...ids, type: 'review.asked', nodeId, key: `review:${nodeId}:${visit}:asked`, data: { reviewId, visit, question: payload.question, data: payload.data, options: payload.options } })
@@ -432,8 +437,9 @@ export class Harness {
     return answer
   }
 
-  checkVisits(nodeId: string, node: NodeIR, visit: number, inLoop: boolean) {
-    const max = node.max_visits ?? (inLoop ? Infinity : 10)
+  /** `visit` counts from the start of the run, or from the start of the item for a box inside a for-each. */
+  checkVisits(nodeId: string, node: NodeIR, visit: number) {
+    const max = node.max_visits ?? 10
     if (visit > max) throw new LoopExceeded(`box "${nodeId}" ran ${visit} times, over its limit of ${max}`)
   }
 }

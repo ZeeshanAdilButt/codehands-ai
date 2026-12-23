@@ -6,6 +6,14 @@ import type { Harness, RunEnv } from './harness.ts'
 
 const merge = <T>() => ({ reducer: (a: Record<string, T>, b: Record<string, T>) => ({ ...a, ...b }), default: () => ({}) as Record<string, T> })
 
+/** A for-each in progress. `base`: how often each body box had run when the current item started. */
+interface LoopState {
+  cursor: number
+  items: any[]
+  results: any[]
+  base?: Record<string, number>
+}
+
 /** Run state: everything the run has produced so far, saved as a checkpoint after every box. */
 export const RunState = Annotation.Root({
   request: Annotation<any>(),
@@ -14,7 +22,7 @@ export const RunState = Annotation.Root({
   nodes: Annotation<Record<string, any>>(merge<any>()),
   ports: Annotation<Record<string, string>>(merge<string>()),
   visits: Annotation<Record<string, number>>(merge<number>()),
-  each: Annotation<Record<string, { cursor: number; items: any[]; results: any[] } | null>>(merge<any>()),
+  each: Annotation<Record<string, LoopState | null>>(merge<any>()),
   item: Annotation<any>(),
   index: Annotation<number>(),
 })
@@ -38,7 +46,7 @@ export function buildGraph(compiled: CompiledWorkflow, registry: ComponentRegist
         const visit = (s.visits?.[id] ?? 0) + 1
         const ids = { tenantId: env.tenantId, runId: env.runId }
         const body = [...(compiled.loops.get(id) ?? [])]
-        let st = s.each?.[id] as { cursor: number; items: any[]; results: any[] } | null | undefined
+        let st = s.each?.[id] as LoopState | null | undefined
         const clear = Object.fromEntries(body.map((b) => [b, undefined]))
         if (!st) {
           const items = getPath(rootOf(s), node.over!)
@@ -50,7 +58,7 @@ export function buildGraph(compiled: CompiledWorkflow, registry: ComponentRegist
         }
         if (st.cursor < st.items.length) {
           return {
-            each: { [id]: { ...st, cursor: st.cursor + 1 } }, item: st.items[st.cursor], index: st.cursor,
+            each: { [id]: { ...st, cursor: st.cursor + 1, base: Object.fromEntries(body.map((b) => [b, s.visits?.[b] ?? 0])) } }, item: st.items[st.cursor], index: st.cursor,
             nodes: clear, ports: { [id]: 'default', ...Object.fromEntries(body.map((b) => [b, undefined])) },
           }
         }
@@ -63,7 +71,11 @@ export function buildGraph(compiled: CompiledWorkflow, registry: ComponentRegist
     } else {
       g.addNode(id, async (s: any) => {
         const visit = (s.visits?.[id] ?? 0) + 1
-        harness.checkVisits(id, node, visit, compiled.bodyOf.has(id))
+        // a cycle must end: ten visits, or the box's max_visits. Inside a for-each the ten are per item (a max_visits
+        // written on the box still counts over the whole run)
+        const loop = compiled.bodyOf.get(id)
+        const base = loop && !node.max_visits ? (s.each?.[loop] as LoopState | undefined)?.base : undefined
+        harness.checkVisits(id, node, visit - (base?.[id] ?? 0))
         const res = await harness.runBox(env, id, node, visit, rootOf(s), compiled.configs[id])
         return {
           nodes: { [id]: res.output }, ports: { [id]: res.port }, visits: { [id]: visit },

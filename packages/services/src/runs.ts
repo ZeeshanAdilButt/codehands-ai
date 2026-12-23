@@ -1,8 +1,12 @@
-import { BadRequestError, ConflictError, NotFoundError } from '@ap/core'
+import { BadRequestError, ConflictError, NotFoundError, stableHash } from '@ap/core'
 import type { HumanAnswer, DatabaseRoot, Queue, RunProcessor } from '@ap/ports'
 
 export const RUN_QUEUE = 'runs'
-export type RunJob = { type: 'start'; runId: string } | { type: 'resume'; runId: string; answer: HumanAnswer }
+/** `reviewId` says which review the answer is for, so a message delivered twice can never answer a later one. */
+export type RunJob = { type: 'start'; runId: string } | { type: 'resume'; runId: string; answer: HumanAnswer; reviewId?: string }
+
+/** Two answers that do the same thing to the run: who gave them and the comment do not change what happens. */
+const sameAnswer = (a: HumanAnswer, b: HumanAnswer) => a.decision === b.decision && stableHash(a.changes ?? {}) === stableHash(b.changes ?? {})
 
 const iso = (d: unknown) => (d ? new Date(d as any).toISOString() : null)
 
@@ -244,7 +248,8 @@ export class RunsService {
 
   /**
    * Records the answer and puts a resume message on the queue. The first answer wins: the row is updated only
-   * while it is still `asked`, and a later or repeated call wakes the run with the stored answer. The queue
+   * while it is still `asked`, and a later or repeated call wakes the run with the stored answer. A later call with a
+   * different decision or different changes is told it lost (a conflict), never that it was taken. The queue
    * message is added on every call (its dedupe key makes that harmless), so a call that died between the two
    * steps is repaired by the next one.
    */
@@ -259,8 +264,17 @@ export class RunsService {
       `update reviews set status = 'answered', answer = $2::jsonb, answered_by = $3, answered_at = now() where id = $1 and status = 'asked' returning id`,
       [reviewId, JSON.stringify(answer), answer.by ?? null],
     )
-    const stored: HumanAnswer = won.length ? answer : (await db.query('select answer from reviews where id = $1', [reviewId]))[0].answer
-    await this.queue.enqueue({ tenantId, queue: RUN_QUEUE, payload: { type: 'resume', runId: r.run_id, answer: stored } satisfies RunJob, dedupeKey: `resume:${reviewId}` })
+    let stored: HumanAnswer | null = answer
+    let by: string | null = null
+    if (!won.length) {
+      const now = (await db.query('select status, answer, answered_by from reviews where id = $1', [reviewId]))[0]
+      // a cancel can land between the read above and the update
+      if (now.status === 'cancelled') throw new ConflictError(`review ${reviewId} was closed because its run was cancelled`)
+      stored = now.answer
+      by = now.answered_by
+    }
+    if (stored) await this.queue.enqueue({ tenantId, queue: RUN_QUEUE, payload: { type: 'resume', runId: r.run_id, answer: stored, reviewId } satisfies RunJob, dedupeKey: `resume:${reviewId}` })
+    if (!stored || !sameAnswer(answer, stored)) throw new ConflictError(`review ${reviewId} was already answered${by ? ` by ${by}` : ''}${stored ? `: ${stored.decision}` : ''}`)
     return { runId: r.run_id }
   }
 
@@ -270,6 +284,8 @@ export class RunsService {
       const rows = await tx.query(`update runs set status = 'cancelled', finished_at = now() where id = $1 and status in ('queued','waiting') returning id`, [runId])
       if (!rows.length) return false
       await tx.query(`update reviews set status = 'cancelled' where run_id = $1 and status = 'asked'`, [runId])
+      // the same lock the event recorder takes (see lockRunLog), before the last sequence number is read
+      await tx.query('select pg_advisory_xact_lock(2, hashtext($1))', [runId])
       await tx.query(`insert into events (tenant_id, run_id, seq, type, ts, data) select $1, $2, coalesce(max(seq),0)+1, 'run.cancelled', now(), '{}'::jsonb from events where run_id = $2`, [tenantId, runId])
       return true
     })
@@ -299,15 +315,17 @@ export class Worker {
     const msg = await this.queue.claim(RUN_QUEUE, { workerId: this.o.workerId })
     if (!msg) return false
     const job = msg.payload as RunJob
-    const beat = setInterval(() => void this.queue.touch(msg.id).catch(() => {}), this.o.heartbeatMs ?? 30_000)
+    // another worker may have taken the message (this one looked dead for too long): then this pass must stop
+    const lost = new AbortController()
+    const beat = setInterval(() => void this.queue.touch(msg.id, msg.attempts).then((mine) => { if (mine === false) lost.abort(new Error('another worker took this run over')) }).catch(() => {}), this.o.heartbeatMs ?? 30_000)
     try {
-      const r = await this.engine.process(msg.tenantId, job.runId, job.type === 'resume' ? job.answer : undefined)
+      const r = await this.engine.process(msg.tenantId, job.runId, job.type === 'resume' ? job.answer : undefined, { signal: lost.signal, ...(job.type === 'resume' && job.reviewId ? { reviewId: job.reviewId } : {}) })
       // a box with retry_for waits for its next round: the run starts again then, from its checkpoint
       if (r.retryAt) await this.queue.enqueue({ tenantId: msg.tenantId, queue: RUN_QUEUE, payload: { type: 'start', runId: job.runId } satisfies RunJob, runAt: r.retryAt, dedupeKey: `retry:${job.runId}:${r.retryAt.toISOString()}` })
-      await this.queue.complete(msg.id)
+      await this.queue.complete(msg.id, msg.attempts)
     } catch (e) {
       const text = String((e as Error).message ?? e)
-      const { final } = await this.queue.fail(msg.id, text, { retryInMs: this.o.retryInMs ?? 1000 })
+      const { final } = await this.queue.fail(msg.id, text, { retryInMs: this.o.retryInMs ?? 1000, attempts: msg.attempts })
       if (final) await this.engine.markFailed(msg.tenantId, job.runId, `worker gave up: ${text}`)
     } finally {
       clearInterval(beat)
