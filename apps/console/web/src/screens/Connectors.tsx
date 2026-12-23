@@ -403,7 +403,7 @@ export function Connectors({ canEdit }: { canEdit: boolean }) {
             </>
           )}
         </Card>
-      ) : <Notice>Only the agency sets up connections.</Notice>}
+      ) : <Notice>{canEdit ? 'Connections and their secrets are set up in the console on your own machine.' : 'Only the agency sets up connections.'}</Notice>}
       <Notice tone="warn">Test talks to the real system the connection points at, with one read-only call. Nothing in this console does that unless you press Test and confirm.</Notice>
     </>
   )
