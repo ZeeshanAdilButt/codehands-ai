@@ -557,7 +557,6 @@ Who is told, per workspace, when a run waits for a person. Test runs are not ann
 
 ## Gaps (not built, on purpose)
 
-- Two-factor sign-in and SSO with a client's own identity provider.
+- SSO with a client's own identity provider.
 - The Code tab (component source at a commit) and "save wiring as a commit" (phase 2); the API stores bundles only.
 - A memory limit setting (the limit is a constructor option).
-- Redaction rules per client.
