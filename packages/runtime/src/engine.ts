@@ -1,7 +1,7 @@
 import { closeWaits, endCallerWait, spentBelow, hasRedaction, operational, privateValues, readWait, workingValue, recording, openState, sealState } from '@ap/ports'
 import { Command } from '@langchain/langgraph'
 import { BadRequestError, NotFoundError, isPath, splitPath, stableHash, newId, type BundleCode, type ComponentRegistry, type PlatformEvent, type WorkflowIR } from '@ap/core'
-import type { Database, DatabaseRoot, HumanAnswer, TuningSnapshot } from '@ap/ports'
+import type { CustomerPin, Database, DatabaseRoot, HumanAnswer, TuningSnapshot } from '@ap/ports'
 import { DbCheckpointSaver } from './checkpointer.ts'
 import { CallBroker, RunTracker, buildReplaySource, type ReplayPlan, type RunLeft } from './calls.ts'
 import { compileWorkflow, type CompiledWorkflow } from './compile.ts'
@@ -57,6 +57,10 @@ export interface RunRequest {
   bundleId?: string
   /** A run someone started to try the workflow out. So is every run on a staging label. Neither counts as live. */
   test?: boolean
+  /** The workflow that was asked for, when the customer has another one instead. */
+  askedWorkflow?: string
+  /** How the customer was recognised. Kept with the run, for the run page. */
+  recognised?: { by: string; place?: string }
 }
 
 /** A run may start one that starts one: that is three. More would hide where the work is done. */
@@ -93,13 +97,27 @@ export class RunEngine {
     return r
   }
 
+  /**
+   * The run a message already started, by the workflow that was asked for: the customer's own workflow may have been another
+   * one then, or be another one now.
+   */
+  async findRun(tenantId: string, askedWorkflow: string, dedupeKey: string): Promise<string | undefined> {
+    const db = this.d.root.forTenant(tenantId)
+    const [bySource] = await db.query('select id from runs where source_workflow = $1 and source_key = $2', [askedWorkflow, dedupeKey])
+    if (bySource) return bySource.id
+    // Runs from before the message was kept apart, and older preview builds that hashed some keys. A run whose own workflow
+    // is this one but that somebody asked for under another name is not one of them.
+    const [byKey] = await db.query('select id from runs where workflow = $1 and dedupe_key = any($2::text[]) and source_key is null limit 1', [askedWorkflow, [dedupeKey, 'hash:' + stableHash(dedupeKey)]])
+    return byKey?.id
+  }
+
   /** Creates the run row and the `run.requested` event. A repeated dedupe key returns the first run. */
-  async createRun(req: RunRequest & { mode?: string; parentRunId?: string; meta?: Record<string, unknown>; caller?: { runId: string; waitId?: string } }): Promise<{ runId: string; deduped: boolean }> {
+  async createRun(req: RunRequest & { mode?: string; parentRunId?: string; meta?: Record<string, unknown>; customerPin?: CustomerPin; caller?: { runId: string; waitId?: string } }): Promise<{ runId: string; deduped: boolean }> {
     const db = this.d.root.forTenant(req.tenantId)
     const id = newId('run')
     const mode = req.mode ?? (req.test || STAGING_LABELS.includes(req.label ?? 'live') ? 'test' : 'live')
     const safe = await recording(db, req.tenantId)
-    const meta = { label: req.label ?? 'live', ...(req.meta ?? {}) }
+    const meta = { label: req.label ?? 'live', ...(req.recognised ? { recognised: req.recognised } : {}), ...(req.meta ?? {}) }
     const input = req.input ?? null
     const customer = req.customer ?? null
     const recorded = [safe.text(customer ?? '') || null, safe.json(input), safe.json(meta)] as const
@@ -107,16 +125,20 @@ export class RunEngine {
     const changed = recorded[0] !== customer || recorded[1] !== JSON.stringify(input) || recorded[2] !== JSON.stringify(meta)
     const active = changed ? sealState([req.tenantId, id], JSON.stringify({ input, customer, meta }), this.d.executionKey) : null
     const dedupe = req.dedupeKey
-    // Older preview builds hashed some keys. Keep accepting those rows across policy changes.
+    const asked = req.askedWorkflow ?? req.workflow
     if (dedupe) {
-      const [prior] = await db.query('select id from runs where workflow = $1 and dedupe_key = $2', [req.workflow, 'hash:' + stableHash(dedupe)])
-      if (prior) return { runId: prior.id, deduped: true }
+      const prior = await this.findRun(req.tenantId, asked, dedupe)
+      if (prior) return { runId: prior, deduped: true }
     }
+    // sent to the customer's own workflow, the key says where it came from: a call to that workflow itself with the same
+    // request id is another request
+    const ownKey = dedupe && asked !== req.workflow ? `for:${asked}:${dedupe}` : dedupe
+    // no named index: the message (source) and, as an earlier version of the app does it, the workflow and its key
     const insert = (q: Database) => q.query(
-      `insert into runs (id, tenant_id, workflow, bundle_id, status, mode, trigger_kind, dedupe_key, customer, input, parent_run_id, meta, active_state, private_input, caller_run_id, caller_wait_id)
-       values ($1,$2,$3,$4,'queued',$5,$6,$7,$8,$9::jsonb,$10,$11::jsonb,$12,$13,$14,$15)
-       on conflict (tenant_id, workflow, dedupe_key) where dedupe_key is not null do nothing returning id`,
-      [id, req.tenantId, req.workflow, req.bundleId ?? null, mode, req.triggerKind, dedupe ?? null, recorded[0], recorded[1], req.parentRunId ?? null, recorded[2], active, privateInput, req.caller?.runId ?? null, req.caller?.waitId ?? null],
+      `insert into runs (id, tenant_id, workflow, bundle_id, status, mode, trigger_kind, dedupe_key, customer, input, parent_run_id, meta, active_state, private_input, source_workflow, source_key, caller_run_id, caller_wait_id)
+       values ($1,$2,$3,$4,'queued',$5,$6,$7,$8,$9::jsonb,$10,$11::jsonb,$12,$13,$14,$15,$16,$17)
+       on conflict do nothing returning id`,
+      [id, req.tenantId, req.workflow, req.bundleId ?? null, mode, req.triggerKind, ownKey ?? null, recorded[0], recorded[1], req.parentRunId ?? null, recorded[2], active, privateInput, dedupe ? asked : null, dedupe ?? null, req.caller?.runId ?? null, req.caller?.waitId ?? null],
     )
     // the caller's row is held, so a cancel of it either comes first and nothing starts, or finds this run and cancels it
     const rows = !req.caller ? await insert(db) : await db.transaction(async (tx) => {
@@ -125,10 +147,12 @@ export class RunEngine {
       return insert(tx)
     })
     if (!rows.length) {
-      const existing = await db.query('select id from runs where workflow = $1 and dedupe_key = $2', [req.workflow, dedupe])
-      return { runId: existing[0].id, deduped: true }
+      // another delivery was faster. Which index it was does not matter: both name one message
+      const [first] = await db.query('select id from runs where (source_workflow = $1 and source_key = $2) or (workflow = $3 and dedupe_key = $4) limit 1', [asked, dedupe, req.workflow, ownKey])
+      return { runId: first.id, deduped: true }
     }
-    await this.recorder(db).write({ tenantId: req.tenantId, runId: id, type: 'run.requested', data: { workflow: req.workflow, trigger: req.triggerKind, dedupeKey: dedupe, mode } })
+    if (req.customerPin) await this.keepPin(db, req.tenantId, id, req.customerPin)
+    await this.recorder(db).write({ tenantId: req.tenantId, runId: id, type: 'run.requested', data: { workflow: req.workflow, ...(asked !== req.workflow ? { askedWorkflow: asked } : {}), trigger: req.triggerKind, dedupeKey: dedupe, mode } })
     return { runId: id, deduped: false }
   }
 
@@ -163,6 +187,17 @@ export class RunEngine {
     } catch (e) {
       console.warn(`run ${runId} is over, and the run that waits for it was not told yet: ${(e as Error).message}`)
     }
+  }
+
+  /** Writes what the run holds of its customer. The name and the values may be personal: shown as markers, sealed beside. */
+  private async keepPin(db: Database, tenantId: string, runId: string, pin: CustomerPin): Promise<void> {
+    const displayed = (await recording(db, tenantId)).json(pin)
+    await db.query('update runs set customer_pin = $2::jsonb, private_customer = $3 where id = $1', [runId, displayed, privateValues([tenantId, runId, 'customer'], pin, displayed, this.d.executionKey)])
+  }
+
+  /** What a run holds of its customer, with the hidden values in place. Undefined for a run that never started or is older. */
+  private pinOf(tenantId: string, run: { id: string; customer_pin?: unknown; private_customer?: string | null }): CustomerPin | undefined {
+    return run.customer_pin ? (workingValue([tenantId, run.id, 'customer'], run.customer_pin, run.private_customer, this.d.executionKey) as CustomerPin) : undefined
   }
 
   private async compileFor(bundle: Bundle, registry: ComponentRegistry): Promise<CompiledWorkflow> {
@@ -207,6 +242,18 @@ export class RunEngine {
     if (!bundle) {
       await this.failRun(db, recorder, ids, `no deployment for workflow "${run.workflow}" on label "${run.meta?.label ?? 'live'}"`)
       return { status: 'failed' }
+    }
+
+    // the customer's texts and values too: what is made live while a run waits for a person is for the next run
+    let customerPin = this.pinOf(tenantId, run as { id: string })
+    if (run.customer && !customerPin && this.d.prompts.pinCustomer) {
+      customerPin = await this.d.prompts.pinCustomer(tenantId, run.customer, STAGING_LABELS.includes(run.meta?.label ?? 'live'))
+      await this.keepPin(db, tenantId, runId, customerPin)
+    } else if (run.customer && customerPin && hasRedaction(customerPin.values) && this.d.prompts.pinCustomer) {
+      // a value the workspace never records, not even sealed: the model gets the customer's value of now, not a marker
+      const now = (await this.d.prompts.pinCustomer(tenantId, run.customer, false)).values
+      const values = Object.entries(customerPin.values).flatMap(([k, v]) => (!hasRedaction(v) ? [[k, v]] : Object.hasOwn(now, k) ? [[k, now[k]!]] : []))
+      customerPin = { ...customerPin, values: Object.fromEntries(values) }
     }
 
     // a cancel is written to the run row, maybe by another process: the pass looks for it and stops its box
@@ -271,7 +318,7 @@ export class RunEngine {
       const reviewIds = Object.entries(compiled.ir.nodes).filter(([, n]) => registry.get(n.use)?.kind === 'review').map(([id]) => id)
       const waitsFor = Object.values(compiled.ir.nodes).filter((n) => registry.get(n.use)?.kind === 'wait' && isPath(n.in.sent)).map((n) => splitPath(n.in.sent as string)[1]!)
       const env: RunEnv = {
-        tenantId, runId, workflow: run.workflow, db, customer: run.customer ?? undefined, environment: STAGING_LABELS.includes(run.meta?.label ?? 'live') ? 'staging' : 'live',
+        tenantId, runId, workflow: run.workflow, db, customer: run.customer ?? undefined, customerPin, strict: run.mode !== 'live', environment: STAGING_LABELS.includes(run.meta?.label ?? 'live') ? 'staging' : 'live',
         tuning: bundle.tuning, tracker, broker, replay, reviewIds, asking: new Set(waitsFor), signal, checkCancelled,
       }
       const graph = buildGraph(compiled, registry, new Harness({ ...this.d, registry, sink, startCalled: (o) => this.startCalled(run as any, o) }), env, saver)
@@ -392,6 +439,8 @@ export class RunEngine {
     const { runId } = await this.createRun({
       tenantId: o.tenantId, workflow: src.workflow, input, triggerKind: 'replay', customer: values.customer ?? undefined,
       bundleId: o.bundleId ?? src.bundle_id ?? undefined, mode: 'replay', parentRunId: o.sourceRunId,
+      // the versions the first run had, also for a prompt that is tried with another text
+      customerPin: this.pinOf(o.tenantId, src as { id: string }), recognised: src.meta?.recognised,
       meta: { replay: { sourceRunId: o.sourceRunId, promptTexts: o.promptTexts, useBundlePrompts: o.useBundlePrompts, allowLiveModel: o.allowLiveModel !== false } },
     })
     const r = await this.process(o.tenantId, runId)

@@ -234,17 +234,19 @@ The rule behind all of it: *a model may suggest, score and warn, but a person ap
 **In Code Hands AI.** Tables `prompts`, `prompt_versions` and `prompt_labels` (`packages/services/src/prompts.ts`). When a box asks for a prompt, the text is built in a fixed order:
 
 1. The base version. A bundle pins exact version ids, so a running deployment never changes under you. If a pinned version has gone missing the run fails, it never quietly uses another one.
-2. A customer layer, if this run is for a customer who has one: extra instructions, appended.
+2. The customer's own text, if this run is for a customer who has one: added after the prompt, or used instead of it.
 3. Approved memories that apply ([11](#11-memory-that-a-person-approves)).
-4. Placeholders filled in (`{{name}}`).
+4. Placeholders filled in: the customer's values (`{{customer.tone}}`) in steps 1 and 2, then the box's own (`{{name}}`).
 
-Every `node.finished` event stores the final text, the template and every version id that went in. In the console, edit a prompt on the Workflows > box > Prompt tab, or on Quality > Prompts. Saving makes a new draft version, and Deploy as draft on the client folder puts it in a bundle. The same place shows the version history, compares any version with the draft, goes back to an older text (saved again as the newest version) and holds the extra text per customer.
+A customer's text has versions too, with one draft and one live. A run holds the versions and the values it started with until it ends, also while it waits for a person, and a replay uses the same ones.
+
+Every `node.finished` event stores the final text, the template and every version id that went in. In the console, edit a prompt on the Workflows > box > Prompt tab, or on Prompts. Saving makes a new draft version, and Deploy as draft on the client folder puts it in a bundle. The same place shows the version history, compares any version with the draft, goes back to an older text (saved again as the newest version), holds the text per customer and shows what the model will see for one.
 
 **See it.** Runs > a run > a box > Prompt shows the exact text that was sent. Deployments > What changed shows a line diff of prompts between two deployments.
 
 **Files and screen.** Deploy as draft also reads `prompts/*.md` from the client folder. A file that did not change since it was last taken never replaces a screen edit. If both changed, the console shows the two texts and asks which to deploy.
 
-**Limits.** A screen edit is not written back into the file. A customer layer can be added and changed on screen but not switched off, and only runs started with a customer (a webhook `x-customer` header or the API's `customer` field) get it.
+**Limits.** A screen edit is not written back into the file. A customer's text is not part of a deployment: making it live reaches the next run at once. A customer is recognised by the caller's word or by a rule ([api.md](api.md#customers)); a From address can be forged, so a text must hold no secret of the customer.
 
 ---
 

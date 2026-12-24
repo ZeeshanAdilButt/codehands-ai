@@ -11,10 +11,11 @@ import { findSpan, nameOf, type Span, type Trace } from '../waterfall'
 import { KeepBoxCase, RerunBox } from './RunRerun'
 import { RunMail, type Mail } from './RunMail'
 import { RunCalls, type Called } from './RunCalls'
+import type { Recognised } from '../customer-view'
 
 export interface ReviewRow { id: string; nodeId?: string; status: string; question: string | null; data: unknown; answer: any; answeredBy: string | null; askedAt: string | null; answeredAt: string | null; dueAt?: string | null; alsoWith?: string | null; need?: number; votes?: { by: string; decision: string; at: string }[] }
 export interface RunSummary {
-  run: { id: string; workflow: string; bundleId: string | null; status: string; mode: string; label: string; parentRunId: string | null; trigger: string | null; customer: string | null; input: unknown; output: unknown; error: string | null; costUsd: number; tokens: number; steps: number; createdAt: string; startedAt: string | null; finishedAt: string | null; purged: boolean }
+  run: { id: string; workflow: string; bundleId: string | null; status: string; mode: string; label: string; parentRunId: string | null; trigger: string | null; customer: string | null; customerName: string | null; recognised: Recognised | null; askedWorkflow: string | null; usedCustomerTexts: { key: string; version: number | null }[]; input: unknown; output: unknown; error: string | null; costUsd: number; tokens: number; steps: number; createdAt: string; startedAt: string | null; finishedAt: string | null; purged: boolean }
   reviews: ReviewRow[]
   replays: { id: string; status: string; mode: string; costUsd: number; createdAt: string }[]
   /** Emails it sent and the replies, the run whose email its own one answers, and whether the page may offer practice. */
@@ -26,8 +27,7 @@ interface Step {
   box: { nodeId: string; visit: number; attempt: number; status: string; input: unknown; output: unknown; error: string | null; port: string | null; startedAt: string | null; finishedAt: string | null; ms: number | null; model: string | null; tokensIn: number; tokensOut: number; cachedTokens: number; cacheWriteTokens: number; costUsd: number }
   events: EventRow[]; eventsTotal: number; reviews: ReviewRow[]; typedPrompt: boolean
   prompts: { id: string; key: string; version: number; text: string }[]
-  /** `version` is null until customer texts are numbered. */
-  customerTexts: { id: string; key: string; customer: string; version: number | null; text: string }[]
+  customerTexts: { id: string; key: string; customer: string; customerName: string | null; version: number | null; mode: 'add' | 'replace'; text: string }[]
   memories: { id: string; text: string }[]
   /** Whose approval let this Action through a rule. */
   approvals?: { reviewId: string; by: string | null; at: string }[]
@@ -195,15 +195,15 @@ function useEvents(run: string, node: string, visit: number, first?: Step) {
   return { events, left: Math.max(0, (first?.eventsTotal ?? 0) - events.length), load, busy }
 }
 
-const textName = (t: Step['customerTexts'][number]) => `Text for the customer ${t.customer}${t.version === null ? '' : `, version ${t.version}`}`
-const sentParts = (prompt: string, step?: Step) => promptParts(prompt, { customer: !!step?.customerTexts.length, memory: !!step?.memories.length })
+const textName = (t: Step['customerTexts'][number]) => `Text for ${t.customerName ?? t.customer}${t.version === null ? '' : `, version ${t.version}`}${t.mode === 'replace' ? ', used instead of the prompt' : ''}`
+const sentParts = (prompt: string, step?: Step) => promptParts(prompt, { customer: !!step?.customerTexts.some((t) => t.mode === 'add'), memory: !!step?.memories.length })
 /** What the model was told and what it said, in order, and what the prompt was made of. */
 function Conversation({ step, calls }: { step: Step; calls: EventRow[] }) {
   // what was added to a prompt shows in its place in the conversation; here is only what cannot be seen there
   const inPlace = new Set(calls.flatMap((c) => (typeof c.data.input?.prompt === 'string' ? sentParts(c.data.input.prompt, step).map((p) => p.kind) : [])))
   const parts = [
     ...step.prompts.map((p) => ({ id: p.id, name: `Prompt ${p.key}, version ${p.version}`, text: p.text })),
-    ...(inPlace.has('customer') ? [] : step.customerTexts.map((t) => ({ id: t.id, name: `${textName(t)} (${t.key})`, text: t.text }))),
+    ...step.customerTexts.filter((t) => t.mode === 'replace' || !inPlace.has('customer')).map((t) => ({ id: t.id, name: `${textName(t)} (${t.key})`, text: t.text })),
     ...(inPlace.has('memory') ? [] : step.memories.map((m) => ({ id: m.id, name: 'Memory', text: m.text }))),
   ]
   return (
@@ -229,7 +229,7 @@ function Talk({ call: c, title, step }: { call: EventRow; title?: string; step?:
       {title && <h3>{title}</h3>}
       {input?.system && say('Standing instructions (system)', 'system', <Readable plain value={input.system} />)}
       {typeof input?.prompt === 'string' ? sentParts(input.prompt, step).map((p) => <Fragment key={p.kind}>{
-        say(p.kind === 'customer' ? step!.customerTexts.map(textName).join(', ') : p.kind === 'memory' ? 'From memory' : 'Prompt, as it was sent', 'prompt', <Readable plain value={p.text} />)}</Fragment>) : input && say('What was sent', 'prompt', <Readable plain value={input} />)}
+        say(p.kind === 'customer' ? step!.customerTexts.filter((t) => t.mode === 'add').map(textName).join(', ') : p.kind === 'memory' ? 'From memory' : 'Prompt, as it was sent', 'prompt', <Readable plain value={p.text} />)}</Fragment>) : input && say('What was sent', 'prompt', <Readable plain value={input} />)}
       {error ? <Why>{String(error)}</Why> : say(`Answer of ${output?.model ?? input?.model ?? c.data.name ?? 'the model'}`, 'answer', <Readable plain value={answer} none="The answer was not recorded." />)}
       <CallFacts c={c} />
       {input?.schema && <details className="small"><summary className="muted">The form the answer had to have</summary><Code value={input.schema} label="JSON schema" max={240} /></details>}

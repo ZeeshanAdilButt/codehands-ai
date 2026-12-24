@@ -124,7 +124,7 @@ describe('GET /v1/runs/:id/steps/:node', () => {
     expect(body.box).toMatchObject({ nodeId: 'write', visit: 1, status: 'ok', output: { text: 'Dear customer' } })
     expect(body.events.find((e) => e.type === 'call.model')!.data.input.prompt).toContain('Always be formal.')
     expect(body.prompts).toMatchObject([{ key: 'greet', version: 1, text: 'Write to {{who}}' }])
-    expect(body.customerTexts).toEqual([{ id: layer, key: 'greet', customer: 'acme', version: null, text: 'Always be formal.' }])
+    expect(body.customerTexts).toEqual([{ id: layer, key: 'greet', customer: 'acme', customerName: null, version: 1, mode: 'add', text: 'Always be formal.' }])
     expect(body.memories).toMatchObject([{ text: 'Never say sorry.' }])
   })
 
@@ -205,7 +205,7 @@ describe('GET /v1/runs/:id', () => {
   it('names the customer text a run used, and an old one stays readable after a new one', async () => {
     await p.services.prompts.setLayer(T, 'greet', 'acme', 'Be short.')
     const { body } = await get<any>(`/v1/runs/${runId}`)
-    expect(body.customerTexts).toEqual([{ id: layer, key: 'greet', customer: 'acme', version: null, text: 'Always be formal.' }])
+    expect(body.customerTexts).toEqual([{ id: layer, key: 'greet', customer: 'acme', customerName: null, version: 1, mode: 'add', text: 'Always be formal.' }])
     expect(body.memories).toHaveLength(1)
   })
 

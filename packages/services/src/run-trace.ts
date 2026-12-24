@@ -99,12 +99,12 @@ export async function usedTexts(db: Database, ids: string[]) {
   const wanted = [...new Set(ids)]
   const from = (sql: string) => (wanted.length ? db.query(sql, [wanted]) : Promise.resolve([] as Row[]))
   const prompts = await from('select id, key, version, text from prompt_versions where id = any($1::text[]) order by key, version')
-  const layers = await from('select id, key, customer, text from prompt_layers where id = any($1::text[]) order by key, customer')
+  const layers = await from('select l.id, l.key, l.customer, l.version, l.mode, l.text, c.name from prompt_layers l left join client_customers c on c.id = l.customer where l.id = any($1::text[]) order by l.key, l.customer')
   const memories = await from('select id, scope, scope_ref, text, status from memories where id = any($1::text[]) order by created_at')
   return {
     prompts: prompts.map((p) => ({ id: p.id as string, key: p.key as string, version: p.version as number, text: p.text as string })),
-    /** `version` is null while customer texts have no version numbers. */
-    customerTexts: layers.map((l) => ({ id: l.id as string, key: l.key as string, customer: l.customer as string, version: null as number | null, text: l.text as string })),
+    /** `mode` says whether the text came after the prompt (`add`) or was used instead of it (`replace`). */
+    customerTexts: layers.map((l) => ({ id: l.id as string, key: l.key as string, customer: l.customer as string, customerName: l.name as string | null, version: l.version as number | null, mode: l.mode as 'add' | 'replace', text: l.text as string })),
     memories: memories.map((m) => ({ id: m.id as string, scope: m.scope as string, scopeRef: m.scope_ref as string | null, text: m.text as string, status: m.status as string })),
   }
 }

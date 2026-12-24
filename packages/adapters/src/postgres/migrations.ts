@@ -369,6 +369,58 @@ create index if not exists queue_run on queue_messages ((payload->>'runId')) whe
 `
 
 /**
+ * The customers of a client: who they are, how a message is recognised as theirs, their values for prompts and their own
+ * workflows. Named apart from `customers`, which an ERP of a client may well have.
+ */
+const m51 = `
+create table if not exists client_customers (
+  tenant_id text not null, id text not null, name text not null, active boolean not null default true,
+  vars jsonb not null default '{}', match jsonb not null default '[]', workflows jsonb not null default '{}',
+  note text, created_by text, created_at timestamptz not null default now(), updated_at timestamptz not null default now(),
+  primary key (tenant_id, id)
+);
+alter table client_customers enable row level security;
+drop policy if exists tenant_isolation on client_customers;
+create policy tenant_isolation on client_customers using (tenant_id = current_setting('app.tenant_id', true)) with check (tenant_id = current_setting('app.tenant_id', true));
+grant select, insert, update, delete on client_customers to ap_app;
+`
+
+/**
+ * The prompt text of a customer gets versions. `active` stays the mark of the live one, so a version before this one goes on
+ * reading and writing these rows. Ids and texts are untouched: runs name the ids they used. Of several live texts for one
+ * customer (an earlier version could leave two) only the newest stays live.
+ */
+const m52 = `
+alter table prompt_layers add column if not exists version int;
+alter table prompt_layers add column if not exists mode text not null default 'add';
+alter table prompt_layers add column if not exists note text;
+alter table prompt_layers add column if not exists draft boolean not null default false;
+update prompt_layers l set version = n.version from (
+  select p.id, (coalesce((select max(q.version) from prompt_layers q where q.tenant_id = p.tenant_id and q.key = p.key and q.customer = p.customer), 0)
+    + row_number() over (partition by p.tenant_id, p.key, p.customer order by p.created_at, p.id))::int as version
+  from prompt_layers p where p.version is null) n where n.id = l.id;
+update prompt_layers l set active = false where l.active and exists (
+  select 1 from prompt_layers n where n.tenant_id = l.tenant_id and n.key = l.key and n.customer = l.customer and n.active and n.version > l.version);
+create unique index if not exists prompt_layers_version on prompt_layers (tenant_id, key, customer, version);
+create unique index if not exists prompt_layers_live on prompt_layers (tenant_id, key, customer) where active;
+create unique index if not exists prompt_layers_draft on prompt_layers (tenant_id, key, customer) where draft;
+`
+
+/**
+ * What a run was asked to start (the workflow and the message it came from), kept apart from the workflow it runs: the same
+ * message starts one run, also when the customer's own workflow changed between two deliveries. And what the run holds of its
+ * customer from its first start on (name, values, versions of the texts), so a change does not reach a run half way.
+ */
+const m53 = `
+alter table runs add column if not exists source_workflow text;
+alter table runs add column if not exists source_key text;
+alter table runs add column if not exists customer_pin jsonb;
+alter table runs add column if not exists private_customer text;
+create unique index if not exists runs_source on runs (tenant_id, source_workflow, source_key) where source_key is not null;
+create index if not exists runs_customer on runs (tenant_id, customer, created_at desc) where customer is not null;
+`
+
+/**
  * What a paused run waits for, one row per box visit: a person, a time, a message or another run. A wait ends once, by
  * the update that finds it `open` (packages/ports/src/waits.ts). `waiting_on` names the wait the run is paused at now.
  * `caller_run_id` and `caller_wait_id`: the run, and its wait, that started this one as a part of itself.
@@ -470,6 +522,9 @@ alter table node_runs add column if not exists private_input text, add column if
   { id: 42, name: 'indexes for lists, costs and the queue', sql: () => m42 },
   { id: 47, name: 'telling a repeated review answer from another one', sql: () => 'alter table reviews add column if not exists answer_check text;' },
   { id: 49, name: 'a check value for the execution key', sql: () => m49 },
+  { id: 51, name: 'customers of a client', sql: () => m51 },
+  { id: 52, name: 'versions of customer prompt texts', sql: () => m52 },
+  { id: 53, name: 'the message and the customer a run belongs to', sql: () => m53 },
   { id: 57, name: 'what a paused run waits for', sql: () => m57 },
   { id: 58, name: 'an approval belongs to one thing, and reviews with a deadline or two approvers', sql: () => m58 },
   { id: 59, name: 'the reply a run waits for', sql: () => m59 },

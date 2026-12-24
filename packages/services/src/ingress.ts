@@ -3,6 +3,7 @@ import { AuthError } from './accounts/errors.ts'
 import { stableHash } from '@ap/core'
 import { BadRequestError, NotFoundError } from '@ap/core'
 import { messagePayload, scopedDocuments, type Broker, type Documents, type DatabaseRoot, type Mailbox, type Queue, type RawEmail, type RunCreator } from '@ap/ports'
+import { CustomerService } from './customers.ts'
 import { startsOwnRun, takeReply, type ReplyFacts } from './replies.ts'
 import { startJob, wakeUp } from './runs.ts'
 
@@ -27,7 +28,7 @@ export type PolledMessages = { messageId: string; runId: string; deduped: boolea
 export type IngressKind = 'webhook' | 'api' | 'email' | 'rabbitmq' | (string & {})
 
 /** What starts a run, without what came in. */
-interface Intake { workflow: string; kind: IngressKind; dedupeKey: string; customer?: string; label?: string; test?: boolean }
+interface Intake { workflow: string; kind: IngressKind; dedupeKey: string; headers?: Record<string, string>; customer?: string; label?: string; test?: boolean }
 /** A crash between the row of a late reply and its own run is repaired after this long. */
 const LEFT_BEHIND_MS = 60_000
 
@@ -37,7 +38,7 @@ const LEFT_BEHIND_MS = 60_000
  * The same key never starts two runs, so email polling and queue redelivery are harmless.
  */
 export class IngressService {
-  constructor(private root: DatabaseRoot, private runs: RunCreator, private queue: Queue, private docs: Documents, private executionKey?: Buffer) {}
+  constructor(private root: DatabaseRoot, private runs: RunCreator, private queue: Queue, private docs: Documents, private customers = new CustomerService(root), private executionKey?: Buffer) {}
 
   async defineSource(tenantId: string, s: { name: string; kind: IngressKind; workflow: string; settings?: Record<string, unknown> }) {
     await this.root.forTenant(tenantId).query(
@@ -86,6 +87,12 @@ export class IngressService {
    * The common path: create the run (deduped) and queue it. With `mail` it first looks whether the email answers one
    * that a run waits for: then that run goes on, and `runId` is that run. A reply that came too late or from somebody
    * else starts a run like any email, and the two are linked.
+   *
+   * What starts a run goes in this order:
+   * 1. a message that already started a run gives that run, told by the workflow that was asked for;
+   * 2. whose message it is (`headers` and the payload), unless the caller says so;
+   * 3. that customer's own workflow, if it is live, else the one asked for. A test or a draft always runs what was asked for.
+   * So a second delivery never starts a second run, also when the customer or their workflow changed in between.
    */
   async accept(a: Intake & { tenantId: string; payload: unknown; mail?: ReplyFacts }): Promise<{ runId: string; deduped: boolean }> {
     const { tenantId, payload, mail, ...intake } = a
@@ -140,11 +147,22 @@ export class IngressService {
   }
 
   private async start(tenantId: string, a: Intake, payload: unknown) {
-    const { runId, deduped } = await this.runs.createRun({ tenantId, workflow: a.workflow, input: payload, triggerKind: a.kind, dedupeKey: a.dedupeKey, customer: a.customer, label: a.label, test: a.test })
+    const before = await this.runs.findRun(tenantId, a.workflow, a.dedupeKey)
+    const { runId, deduped } = before ? { runId: before, deduped: true } : await this.create(tenantId, a, payload)
     // also for a repeat: the first delivery may have died between the run row and the queue. The key keeps it at one
     // message, and a start for a run that is over does nothing.
     await this.queue.enqueue(startJob(tenantId, runId))
     return { runId, deduped }
+  }
+
+  /** The run row of a message that comes for the first time: whose it is, and which workflow is theirs. */
+  private async create(tenantId: string, a: Intake, payload: unknown) {
+    const live = (a.label ?? 'live') === 'live' && !a.test
+    const who = await this.customers.resolve(tenantId, { workflow: a.workflow, payload, headers: a.headers, customer: a.customer, ownWorkflow: live })
+    return this.runs.createRun({
+      tenantId, workflow: who.workflow, askedWorkflow: a.workflow, input: payload, triggerKind: a.kind, dedupeKey: a.dedupeKey,
+      customer: who.customer, recognised: who.recognised, label: a.label, test: a.test,
+    })
   }
 
   /** Webhook: dedupe by the caller's request id header, else by a hash of the body. */
@@ -152,7 +170,7 @@ export class IngressService {
     const s = await this.source(tenantId, sourceName)
     const h = (k: string) => headers[k] ?? headers[k.toLowerCase()]
     const key = h('idempotency-key') ?? h('x-request-id') ?? `body:${stableHash(body)}`
-    return this.accept({ tenantId, workflow: s.workflow, kind: 'webhook', payload: body, dedupeKey: `webhook:${sourceName}:${key}`, customer: h('x-customer') })
+    return this.accept({ tenantId, workflow: s.workflow, kind: 'webhook', payload: body, dedupeKey: `webhook:${sourceName}:${key}`, headers, customer: h('x-customer') })
   }
 
   /** API: the caller's request id is the dedupe key; no id means every call is a new run. */

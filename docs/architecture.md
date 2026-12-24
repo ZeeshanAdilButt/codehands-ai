@@ -121,7 +121,7 @@ One `Model` port for every model call. Behind it: provider adapters (hosted mode
 A component asks for a prompt by key. The prompt service resolves it in a fixed order, and records the result:
 
 1. the version pinned in the run's bundle for that key,
-2. plus the customer's extra instructions for that key, if any,
+2. plus the customer's own text for that key, if any (or that text instead), with the customer's values filled in,
 3. plus approved memories that apply, up to the limit on the Memory screen,
 4. rendered with the run's values.
 

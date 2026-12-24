@@ -7,6 +7,7 @@ import { Confirm, EmptyState, ErrorState, Skeleton, StatusPill, Tag, ago, dur, e
 import { RunDocuments } from '../DocumentView'
 import { PracticeNotice } from '../PracticeNotice'
 import { envOfLabel } from '../practice'
+import { runCustomerLine } from '../customer-view'
 import { findSpan, firstSpan, openFor, walk, withChildren, type Span, type Trace } from '../waterfall'
 import { BoxPane, CallPane, ItemPane, LoopPane, PausePane, RunPane, type Ctx, type RunSummary } from './RunPanes'
 import { Waterfall } from './RunWaterfall'
@@ -92,7 +93,7 @@ export function RunDetail({ id }: { id: string }) {
 
   return (
     <>
-      <PageHead title={<><a href="#/runs" className="muted" style={{ textDecoration: 'none' }}>Runs</a> / <span className="op-mono">{short(id)}</span></>} sub={<>{r.workflow}{r.customer ? ` for ${r.customer}` : ''} · started {exact(r.startedAt ?? r.createdAt)}</>}>
+      <PageHead title={<><a href="#/runs" className="muted" style={{ textDecoration: 'none' }}>Runs</a> / <span className="op-mono">{short(id)}</span></>} sub={<>{r.workflow}{r.askedWorkflow && ` instead of ${r.askedWorkflow}`} · started {exact(r.startedAt ?? r.createdAt)}{(r.customer || runCustomerLine(r)) && <><br />{r.customer && r.customerName ? <a href={`#/customers/${encodeURIComponent(r.customer)}`}>{r.customerName}</a> : r.customer}{runCustomerLine(r)}</>}</>}>
         <StatusPill status={r.status} />
         {(live || r.status === 'waiting') && <button className="sm" onClick={() => setCancelling(true)}>Cancel the run</button>}
         {r.status === 'finished' && r.mode !== 'replay' && <button className="sm" onClick={() => setNaming(true)}>Save as a test case</button>}

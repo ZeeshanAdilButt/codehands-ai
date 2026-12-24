@@ -10,6 +10,11 @@ Rollback: a workflow with a `flow/wait` or `flow/run-workflow` box does not run 
 older version does not know `due_in` and `need` of `reviews/person`: it waits without an end, and takes one yes where two
 are asked for, so answer those reviews first. The database change only adds, so an older version can use the database.
 
+The Customers part of it: the version before is meant to read this database (not tried with an old build). It ignores customers, drafts and
+`replace`, and adds any live text. Two things to know: a message that went to a customer's own workflow is not found again by
+the version before, so if it is delivered a second time it starts a second run; and a customer text saved while the version
+before runs has no number after the next upgrade: it is used, but the screen says "not in use" until it is saved again.
+
 ### Added
 
 - `flow/wait`: a run waits for a while or until a date, without holding a worker, and goes on by itself.
@@ -27,6 +32,11 @@ are asked for, so answer those reviews first. The database change only adds, so 
   for when nobody answers. It can ask for two different people (`need: 2`).
 - The page of an Action says whose approval let it through a rule.
 - A run writes down what it waits for and until when. The Runs screen, the run page and the API show it.
+- Customers: the businesses that write to a client, recognised by address, mail domain, a header or a field. Each has
+  values for prompts, a text of their own per prompt, and another workflow where needed.
+- A customer's prompt text has versions, a draft and a live one, and can replace the prompt instead of being added to it.
+  Texts saved before are kept in the same words; the newest of each customer is live.
+- Prompts has its own place in the menu, with what the model will see for a customer.
 
 ### Changed
 
@@ -42,6 +52,8 @@ are asked for, so answer those reviews first. The database change only adds, so 
   such an order was created without a person.
 - The invoice sample posts the numbers as the person corrected them, not as they were read.
 - A run that fails closes the question it had open for a person.
+- A run keeps the customer texts it started with until it ends. Before, a text saved while a run waited for a person
+  reached that run.
 
 ## [0.1.0]
 
