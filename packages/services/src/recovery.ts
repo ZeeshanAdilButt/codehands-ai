@@ -59,7 +59,7 @@ export class RecoveryService {
     // replays run inside the process that asked for them, not through the queue
     const replays = await this.root.query<{ id: string }>(
       `select r.id from runs r where r.tenant_id = $1 and r.mode = 'replay' and r.status in ('queued','running','waiting')
-         and not exists (select 1 from events e where e.run_id = r.id and e.ts > now() - ${interval('$2')}) limit $3`,
+         and r.created_at < now() - ${interval('$2')} and not exists (select 1 from events e where e.run_id = r.id and e.ts > now() - ${interval('$2')}) limit $3`,
       [tenantId, String(o.replayIdleMs ?? 3_600_000), PER_PASS],
     )
     for (const r of replays) {

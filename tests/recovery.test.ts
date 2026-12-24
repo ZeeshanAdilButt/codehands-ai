@@ -236,6 +236,14 @@ describe('runs lost between two writes are picked up again', () => {
     expect(await messages(p, old)).toHaveLength(0)
   })
 
+  it('leaves a replay alone that was only just created and has no event yet', async () => {
+    const p = await platform()
+    const runId = (await p.engine.createRun({ tenantId: T, workflow: 'plain', input: { n: 2 }, triggerKind: 'replay', mode: 'replay' })).runId
+    await p.root.query('delete from events where run_id = $1', [runId])
+    await p.services.recovery.sweep(T)
+    expect(await status(p, runId)).toBe('queued')
+  })
+
   it('closes a replay that no process is running any more', async () => {
     const p = await platform()
     const runId = (await p.engine.createRun({ tenantId: T, workflow: 'plain', input: { n: 2 }, triggerKind: 'replay', mode: 'replay' })).runId
