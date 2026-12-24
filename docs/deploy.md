@@ -206,6 +206,25 @@ When the release you leave had a breaking migration, restore the backup from bef
   For each one, add the same value to `.env` as `AP_CONNECTION_<NAME>` and save the connection again (`PUT /v1/connections/:name`) with that name as `secretRef`. One you missed says so on the Connections screen and in the run that needs it; nothing else stops. Names such as `CRM_TOKEN` keep working.
 - **Slack addresses on alert rules.** An older version kept them readable in the database. A console, a desktop app, or a server with `JIFFY_VAULT_KEY` moves them into its secret store at the first start. A server without the key cannot store secrets, so they stay as they are, still work, and the API log says `a Slack address on an alert rule is still stored in plain text`. To get them out, set `AP_NOTIFY_SLACK_WEBHOOK` (see "Telling reviewers that a run waits"), then save each such rule with the channel `{ "kind": "slack" }` and no `url`. Dumps taken before still hold the old address, so make a new one in Slack.
 
+## Cutting a release
+
+Once, in the repository settings (the workflow cannot do these):
+
+- an environment named `release` with the owner as required reviewer, and a tag rule for `v*` so that only the owner can push such a tag. Without both, anyone who can push can publish;
+- private vulnerability reporting, secret scanning and push protection turned on;
+- after the first release, the visibility of the package on GitHub (a private one needs `docker login` on each server).
+
+The desktop app is not code signed, so Windows warns on the download. A certificate costs money and is not set up.
+
+Then, for each release:
+
+1. Set the version in `package.json` and `apps/desktop/package.json`, and write its `CHANGELOG.md` section with a `Rollback:` line. Merge to main.
+2. `git tag v0.2.0` on the merged commit and `git push origin v0.2.0`. Nothing else starts `.github/workflows/release.yml`.
+3. It runs the CI checks, builds and scans the image (it stops on a high or critical finding that has a fix), and packages the desktop app. Approve the `release` environment when it asks: it then pushes the image to `ghcr.io/<repository>:<version>` and makes a draft release with the zip, `SHA256SUMS` and the lists of what is inside (SPDX).
+4. Read the draft and publish it.
+
+The workflow has not run yet. Expect to fix something on the first tag, the Windows packaging most likely.
+
 ## How long run data is kept
 
 Nothing is removed until the agency owner turns it on for a workspace, under Data retention in the console. The process that runs the timers (the `api` service, the console or the desktop app) then removes what is past its age every 10 minutes and writes what it removed to the audit log: how many runs and files, the days used, and the first 200 run ids. What goes: inputs, outputs, recorded calls, saved run state, review data, edited data and uploaded files. What stays: the run's status, cost, timings and error message (which can quote what an outside system answered), and what people or models wrote about runs elsewhere (test case files, memories, judge reasons, prompt proposals). Rows that boxes wrote into a client's own data tables are not run data and are never purged, even when they hold the same values as a purged run. Backups taken before still hold the data until they age out.

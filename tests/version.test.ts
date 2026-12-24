@@ -24,3 +24,13 @@ describe('one version', () => {
     await p.close()
   })
 })
+
+describe('release notes', () => {
+  it('has a section for the current version with its way back, and says how to report a security problem', () => {
+    const v = version('package.json')
+    const log = readFileSync(join(root, 'CHANGELOG.md'), 'utf8')
+    expect(log).toContain(`## [${v}]`)
+    expect(log.split(`## [${v}]`)[1]!.split('\n## ')[0]).toContain('Rollback:')
+    expect(readFileSync(join(root, 'SECURITY.md'), 'utf8')).toContain('Report a vulnerability')
+  })
+})
