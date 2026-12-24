@@ -27,6 +27,10 @@ The first numbered release.
   give the box another name.
 - A start stops when the key for hidden run values is missing or is not the one the database was sealed with. `AP_ACCEPT_NEW_EXECUTION_KEY=1` goes on without the old values.
 - A connection set up with `https` sends nothing to an `http` address.
+- Programs the server starts (the coding agent, git, the document reader, the AI programs) get a short list of environment
+  variables, not all of the server's. A test command that needs another one names it in the runner's `passEnv` or `env`.
+- Removing the last email trigger of a workspace also removes its stored Gmail sign-in, unless a live workflow uses it.
+- Git ignores `clients/`, apart from the sample. Keep client folders in a private repository of your own.
 
 ### Removed
 

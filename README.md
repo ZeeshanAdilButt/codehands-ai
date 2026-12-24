@@ -69,7 +69,7 @@ pnpm install
 pnpm demo           # the order-intake story end to end, with a fake model and a fake ERP
 pnpm start          # builds the web app and opens the console at http://127.0.0.1:8788
 pnpm test           # all tests, no network, no Docker
-pnpm blueprints     # list the six ready-made workflows
+pnpm blueprints     # list the five ready-made workflows
 pnpm blueprints run # run every blueprint's test set with stand-ins
 ```
 
@@ -112,7 +112,7 @@ Details, the data folder and "start with Windows": [docs/desktop.md](docs/deskto
 
 ## Ready-made workflows
 
-`blueprints/` holds six tested workflows by business type: order intake, invoice matching, support ticket triage, lead qualifying, document intake and code change. Ask AI starts from the closest one, so the canvas is a working workflow from the first minute. See [docs/blueprints.md](docs/blueprints.md).
+`blueprints/` holds five tested workflows by business type: order intake, invoice matching, support ticket triage, lead qualifying and document intake. Ask AI starts from the closest one, so the canvas is a working workflow from the first minute. See [docs/blueprints.md](docs/blueprints.md).
 
 ## Check test results without extra model calls
 
@@ -137,8 +137,8 @@ Use **Run it again** only when you want one more execution. Real models can char
 | `apps/console` | The web console and its server |
 | `apps/control-api` | The control API and the server wiring |
 | `apps/desktop` | The Windows app |
-| `blueprints/` | The six ready-made workflows |
-| `clients/` | A client's own workflows and components, written by the builder |
+| `blueprints/` | The five ready-made workflows |
+| `clients/` | A client's own workflows and components, written by the builder. Git ignores everything here except the sample |
 | `docs/` | The documentation, with an index in [docs/README.md](docs/README.md) |
 
 The full map, including where to find a prompt, a run event, a secret or a cost, is section 3 of [architecture.md](architecture.md).
@@ -147,9 +147,10 @@ The full map, including where to find a prompt, a run event, a secret or a cost,
 
 Be clear about what has and has not been proven.
 
-- **Built and tested against stand-ins.** The whole system works against a fake model, a fake ERP, fake mail, a fake coding agent and an embedded Postgres. There are 144 test files. CI has five jobs: types, layers and tests; the Docker image build; a real Postgres 16 for migrations, the race tests and the backup restore test; the compose stack with a workflow run through it; and the whole test suite on real Postgres under a normal user. The last two are new and have not run yet.
+- **Built and tested against stand-ins.** The whole system works against a fake model, a fake ERP, fake mail, a fake coding agent and an embedded Postgres. There are 205 test files. CI has six jobs: a scan for committed keys; types, layers and tests; the Docker image build; a real Postgres 16 for migrations, races, the load test and a backup restore; the compose stack with a workflow run through it; and the whole test suite on real Postgres under a normal user. Of the scan, the last two and the load test no CI run is known yet.
 - **Never called for real by any test:** Claude Code, Codex, Anthropic and OpenAI models, Gmail, HubSpot, Odoo, Business Central, Slack, WhatsApp, SMTP, GitHub and Google sign-in.
-- **Known gaps, in short:** AI-written component code runs inside the server process, so read the diff before you accept it. The Docker stack has never been started from its image. Row level security, a restart while a run waits, and a backup restored onto an empty server were tried on a real Postgres 18; the whole test suite has not run on one. Gmail polling has never read a real mailbox, and no review notice has been sent through a real mail server or Slack. A hosted stack runs workflows and takes reviews, but building happens on your own machine. How good Build it is with a real AI has not been measured. There is no OpenTelemetry, no per-client redaction of recorded data, and no outside security review.
+- **Tried once, on one Windows PC:** a real Postgres 18 (row level security, a restart while a run waits, a backup restored onto an empty server, the load test with a killed worker), and the packaged desktop app, driven with stand-ins.
+- **Known gaps, in short:** A client's own component code runs in a process of its own, away from the server's files and secrets, but it can reach the network and this is no defence against hostile code, so read the diff before you accept it. That has run on Windows only. Nobody has started this version from its Docker image, upgraded a real server with it, or put it behind a real domain. Two-step sign-in has not met a real authenticator app. Gmail polling has never read a real mailbox, and no review notice has been sent through a real mail server or Slack. A hosted stack runs workflows and takes reviews, but building happens on your own machine. How good Build it is with a real AI has not been measured. Recorded runs hide the emails, numbers and keys they recognise, and miss some. There is no OpenTelemetry and no outside security review.
 
 The dated, complete table is section 16 of [architecture.md](architecture.md#16-real-stubbed-or-untried). Before real use: change the first password, sign in the providers and connect real systems.
 

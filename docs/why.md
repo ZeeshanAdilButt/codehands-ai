@@ -284,7 +284,7 @@ A worked example from `pnpm demo`: one clean order cost 0.00114 USD with the sta
 
 **See it.** The Cost screen, and Models.
 
-**Limits.** No prompt caching, streaming or native tool-calling loop. No chunking of long inputs: a too-long input becomes a failed box. A new workspace has no budgets until the owner sets them. Workflow runs use API keys only; they never use a subscription.
+**Limits.** Prompt caching for Claude calls only. No streaming or native tool-calling loop. No chunking of long inputs: a too-long input becomes a failed box. A new workspace has no budgets until the owner sets them. Workflow runs use API keys only; they never use a subscription.
 
 ---
 
@@ -325,7 +325,7 @@ A proposal can be written by hand, or suggested by a model from what people corr
 
 **See it.** Connectors screen, and `tests/rls.test.ts` (checks every tenant table), `tests/auth-api.test.ts` (every route against every role).
 
-**Limits, and they matter.** A client's own component code, which a model may have written, runs in a process of its own under `pnpm start` and `pnpm console`, but inside the app in the desktop app, and a Docker stack does not load it yet ([extending.md](extending.md)). A process of its own keeps it from the server's secrets and files, not from the network, so read the diff before you Accept. Recorded runs hide what they recognise, such as emails and keys, but patterns miss things, so treat the database as sensitive ([recording-privacy.md](recording-privacy.md)). SQL Server has no read-only transaction. Nobody has done an independent security review or penetration test. The full honest list is in [architecture.md](../architecture.md#honest-list-of-security-gaps-and-what-was-never-tested).
+**Limits, and they matter.** A client's own component code, which a model may have written, runs in a process of its own: under `pnpm start`, in the desktop app and on a server ([extending.md](extending.md)). That keeps it from the server's secrets and files, not from the network, so read the diff before you Accept. Recorded runs hide what they recognise, such as emails and keys, but patterns miss things, so treat the database as sensitive ([recording-privacy.md](recording-privacy.md)). SQL Server has no read-only transaction. Nobody has done an independent security review or penetration test. The full honest list is in [architecture.md](../architecture.md#honest-list-of-security-gaps-and-what-was-never-tested).
 
 ---
 
@@ -375,7 +375,7 @@ Starting from a blueprint matters too: the closest of five ready-made workflows 
 
 **See it.** Ask AI, then Generate files, then Build it. The scripted walk-through (`pnpm console:walk`) does this with stand-ins.
 
-**Limits.** The "sandbox" is a copy of the folder plus the provider's own tool limits, not an operating-system sandbox. The checks import and run the new component inside the server process (see [12](#12-tools-connections-and-secrets-least-power)). The real Claude Code and Codex CLIs were only checked for readiness, never run through the app by a test.
+**Limits.** The "sandbox" is a copy of the folder plus the provider's own tool limits, not an operating-system sandbox. The checks run the new component in a process of its own, before you have read it (see [12](#12-tools-connections-and-secrets-least-power)). The real Claude Code and Codex CLIs were only checked for readiness, never run through the app by a test.
 
 ---
 
@@ -453,7 +453,7 @@ Honesty matters more than a long feature list. In short, at the time of writing:
 
 - Everything above is built and tested against **stand-ins**: a fake model, fake ERP, fake mail, a fake coding agent and an embedded Postgres. Real Claude Code, Codex, Anthropic, OpenAI, Gmail, Slack, WhatsApp, SMTP, GitHub and Google sign-in have never been called by any test.
 - CI has a job that builds the Docker image and starts the whole stack with stand-ins. It has not been run on a real server with a real domain.
-- No OpenTelemetry, no prompt caching, no outside security review.
+- No OpenTelemetry, no outside security review.
 
 The full, dated table of what is real, stubbed or untried is section 16 of [architecture.md](../architecture.md#16-real-stubbed-or-untried).
 

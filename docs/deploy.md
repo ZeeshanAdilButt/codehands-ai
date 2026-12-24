@@ -127,7 +127,7 @@ Set `AP_SUPPORT_CONTACT` in `.env` to an email address or a short line. Client u
 
 ## Telling reviewers that a run waits
 
-When a run stops to wait for a person, the server can email your reviewers and post to a Slack channel, with a link to the review. The link signs nobody in: the reviewer signs in with their own account, then answers, unless you allow answering from the email or from Slack (see the end of this section). Each review is announced once per recipient (a failed send is tried again up to five times, five minutes apart; one cut off by a stopped server is sent again after fifteen minutes, so it can arrive twice). The message holds the workspace, workflow, step and link, and nothing from the run (Slack buttons, if set up, also show the question and the data). Reviews that were already waiting when you turn this on are not announced, and neither are test runs (a run on the draft, or one started with Run a test in the console). An address or a mail server added later is told about every review that started waiting since then and still waits.
+When a run stops to wait for a person, the server can email your reviewers and post to a Slack channel, with a link to the review. The link signs nobody in: the reviewer signs in with their own account, then answers, unless you allow answering from the email or from Slack (see the end of this section). Each review is announced once per recipient (a failed send is tried again up to five times, five minutes apart; one cut off by a stopped server is sent again after fifteen minutes, so it can arrive twice). The message holds the workspace, workflow, step and link, and nothing from the run (Slack buttons, if set up, also show the question and the data). Reviews that were already waiting when you turn this on are not announced, and neither are test runs (a run on the draft or on staging, or one started with Run a test in the console). An address or a mail server added later is told about every review that started waiting since then and still waits.
 
 1. Set these lines in `.env`. Email and Slack are each optional.
    ```
@@ -375,7 +375,7 @@ On Windows with Docker Desktop use WSL or Git Bash for the `sed` and `curl` line
 
 ## Not done yet
 
-- Building on a hosted stack (see "What the hosted console can do"). The stack loads the library's and the blueprints' boxes, so a workflow with its own client-folder boxes cannot run there yet.
+- Building on a hosted stack (see "What the hosted console can do"). The boxes of a client folder run there once the folder is copied to the server ([client boxes](#client-boxes)).
 - Object storage for files, a cloud secret manager adapter, a shared (not per process) login throttle.
 - pg-boss as the queue; today the Postgres queue in `packages/adapters/src/queue.ts` runs.
 - Zero-downtime deploys: `docker compose up -d --build` replaces the API and workers one service at a time with a short gap. Runs in flight resume from their checkpoints.
