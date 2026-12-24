@@ -58,7 +58,8 @@ export const CONSOLE_ROUTES: Record<string, Gate> = {
   'POST /api/runs/:id/boxes/:node/case': { perm: 'builder.use' },
   'POST /api/clients/:name/boxes/:box/cases/run': { perm: 'builder.use' },
   'GET /api/runs/:id/box/:node': { perm: 'platform.read' },
-  'POST /api/runs/:id/rerun-box': { perm: 'run.replay' },
+  // takes a prompt text and a model, and makes a new deployment: building, not replaying
+  'POST /api/runs/:id/rerun-box': { perm: 'build.write' },
   'POST /api/runs/:id/rerun-box/estimate': { perm: 'platform.read' },
   'GET /api/workflows/:name/graph': { perm: 'platform.read' },
   'GET /api/components/source': { perm: 'platform.read' },

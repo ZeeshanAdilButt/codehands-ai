@@ -257,6 +257,26 @@ describe('workspaces keep clients apart', () => {
   })
 })
 
+describe('what a role may do with runs', () => {
+  it('a replay with its own prompt text needs the right to write prompts', async () => {
+    const source = (await req(tokens['agency-owner:*'], 'GET', '/v1/runs?workflow=double-it&limit=1', undefined, { 'x-tenant-id': T })).body[0]
+    const replay = (token: string, body: object) => req(token, 'POST', `/v1/runs/${source.id}/replay`, body, { 'x-tenant-id': T })
+    const admin = tokens[`client-admin:${T}`]
+    expect((await replay(admin, { promptTexts: { 'code/double': 'Write a long poem' } })).status).toBe(403)
+    expect((await replay(admin, {})).status).toBe(200)
+    expect((await replay(admin, { promptTexts: {} })).status).toBe(200)
+    expect((await replay(tokens['agency-builder:*'], { promptTexts: { 'code/double': 'x' } })).status).not.toBe(403)
+  })
+
+  it('client staff start the live version only', async () => {
+    const staff = tokens[`client-staff:${T}`]
+    const start = (body: object) => req(staff, 'POST', '/v1/workflows/double-it/runs', body, { 'x-tenant-id': T })
+    for (const label of ['draft', 'staging', 'canary']) expect((await start({ input: { n: 1 }, label })).status, label).toBe(403)
+    expect((await start({ input: { n: 1 }, label: 'live' })).status).toBe(202)
+    expect((await start({ input: { n: 1 } })).status).toBe(202)
+  })
+})
+
 describe('invitations and members over the API', () => {
   let staffLink: string
   it('an owner invites a client admin; a client admin invites staff into their own workspace only', async () => {

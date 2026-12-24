@@ -368,6 +368,8 @@ export function createApp(p: Platform, o: AppOptions = {}) {
   })
   app.post('/v1/runs/:id/replay', async (c) => {
     const b = await json(c, z.object({ promptTexts: z.record(z.string(), z.string()).optional(), bundleId: z.string().optional(), useBundlePrompts: z.boolean().optional() }))
+    // own prompt text in a replay is a prompt edit: it needs the same right
+    if (Object.keys(b.promptTexts ?? {}).length && !can(c.get('role'), 'prompts.write', { allowPrompts: c.get('allowPrompts') })) throw new HttpError(403, 'replaying with your own prompt text needs the right to edit prompts')
     return c.json(await p.engine.replay({ tenantId: t(c), sourceRunId: c.req.param('id'), ...b }))
   })
   app.post('/v1/runs/:id/cancel', async (c) => {

@@ -199,7 +199,7 @@ Pressing Test on the real AI providers (Anthropic API key, Claude Code CLI, Code
 | `GET /api/runs/:id/prompts`, `GET /api/runs/:id/box/:node`, `GET /api/runs/:id/case-boxes` | `platform.read` |
 | `GET /api/runs/:id/repeat-score` (this test and the earlier ones with the same input, box by box, from the records) | `platform.read` |
 | `POST /api/runs/:id/boxes/:node/case` (keep a box's real input and answer as its test case), `POST /api/clients/:name/boxes/:box/cases/run` | `builder.use` |
-| `POST /api/runs/:id/rerun-box` | `run.replay` |
+| `POST /api/runs/:id/rerun-box` | `build.write` |
 | `POST /api/runs/:id/rerun-box/estimate` | `platform.read` |
 | `GET /api/vault`, `PUT /api/connections/:name`, `PUT` and `DELETE /api/connections/:name/secret` | `connections.write` |
 
