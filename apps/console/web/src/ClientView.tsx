@@ -1,6 +1,6 @@
 import { Fragment, useContext, useState } from 'react'
 import { Guest, POST, go, useGet, when } from './api'
-import { Button, DataTable, EmptyState, ErrorBox, Field, Input, LinkButton, Loading, Notice, PageHeader, confirmDialog, toast, type Column } from './ui'
+import { Button, DataTable, EmptyState, Field, InlineError, Input, LinkButton, Loading, Notice, PageHeader, confirmDialog, toast, type Column } from './ui'
 import { People } from './People'
 import { LoadMore, usePaged } from './paged'
 import { BarChart, HBars, ScrollTable, StatusPill, ago, exact, plural } from './operate-ui'
@@ -9,7 +9,7 @@ import { rows } from './client-rows'
 /** The state of a run or a step in the client's words, drawn as everywhere else: only trouble and what waits for them has a colour. */
 const STATE: Record<string, [string, string]> = { working: ['running', 'Working'], 'needs-you': ['waiting', 'Needs you'], done: ['finished', 'Done'], problem: ['failed', 'Problem'], stopped: ['cancelled', 'Stopped'] }
 const State = ({ of }: { of: string }) => <StatusPill status={STATE[of]?.[0] ?? of} label={STATE[of]?.[1] ?? of} />
-export const usd = (n: number) => `$${(n ?? 0).toFixed(n < 1 ? 4 : 2)}`
+export const usd = (n: number) => !n ? '$0' : n < 0.0001 ? 'under $0.0001' : `$${(n ?? 0).toFixed(n < 1 ? 4 : 2)}`
 
 /** What a client sees: status, runs, the questions waiting for them, and costs. No code, prompts or wiring. */
 export function ClientHome({ tab, id, admin, workspace }: { tab: string; id?: string; admin?: boolean; workspace: string }) {
@@ -45,7 +45,7 @@ function Data({ value }: { value: unknown }) {
 
 function Overview() {
   const o = useGet<any>('/v1/client/overview', { every: 6000 })
-  if (!o.data) return o.error ? <ErrorBox error={o.error} onRetry={o.reload} /> : <Loading what="your overview" />
+  if (!o.data) return <><PageHeader title="Overview" description={undefined} />{o.error ? <InlineError title="Could not load your overview" message={o.error} onRetry={o.reload} /> : <Loading what="your overview" />}</>
   const list = o.data.workflows as any[]
   const waiting = o.data.openReviews as number
   const sum = (k: string) => list.reduce((a, w) => a + w.last7Days[k], 0)
@@ -89,7 +89,7 @@ function ClientRuns() {
     <>
       <PageHeader title="Runs" description="Everything that ran for you, newest first." />
       <section className="card flush">
-        {!r.rows ? r.error ? <ErrorBox error={r.error} onRetry={r.reload} /> : <Loading what="your runs" /> : (
+        {!r.rows ? r.error ? <InlineError title="Could not load your runs" message={r.error} onRetry={r.reload} /> : <Loading what="your runs" /> : (
           <DataTable caption="Your runs" columns={runCols} rows={r.rows} rowKey={(x) => x.id} rowHref={(x) => `#/runs/${x.id}`}
             empty={<EmptyState title="No runs yet">When one of your automations runs, it shows up here with its result and what it cost.</EmptyState>} />
         )}
@@ -101,7 +101,7 @@ function ClientRuns() {
 
 function ClientRun({ id, admin }: { id: string; admin?: boolean }) {
   const r = useGet<any>(`/v1/client/runs/${id}`, { every: 4000 })
-  if (!r.data) return r.error ? <ErrorBox error={r.error} onRetry={r.reload} /> : <Loading what="the run" />
+  if (!r.data) return <><PageHeader title="Run" breadcrumbs={[{ label: 'Runs', href: '#/runs' }]} />{r.error ? <InlineError title="Could not load this run" message={r.error} onRetry={r.reload} /> : <Loading what="the run" />}</>
   const d = r.data
   const stop = async () => {
     if (!(await confirmDialog({ title: 'Stop this run?', body: <p>It will not continue and cannot be started again from here. What it already did is kept.</p>, confirmLabel: 'Stop the run', tone: 'danger' }))) return
@@ -151,7 +151,7 @@ function ReviewCard({ review, onDone }: { review: any; onDone: () => void }) {
       {review.data !== undefined && review.data !== null && <Data value={review.data} />}
       {review.state === 'open' && guest ? <Notice>Here a person approves or rejects, and the automation carries on. A guest can look, but not answer.</Notice> : review.state === 'open' ? (
         <>
-          <Field label="A note" optional><Input type="text" value={comment} onChange={(e) => setComment(e.target.value)} /></Field>
+          <Field label="A note" optional className="measure"><Input type="text" value={comment} onChange={(e) => setComment(e.target.value)} /></Field>
           <div className="row"><Button variant="primary" disabled={busy} onClick={() => answer('approved')}>Approve</Button><Button disabled={busy} onClick={() => answer('rejected')}>Reject</Button></div>
         </>
       ) : review.answeredAt ? <span className="small muted">Answered by {review.answeredBy} on {when(review.answeredAt)}</span> : <span className="small muted">The run ended before anyone answered.</span>}
@@ -174,12 +174,12 @@ function ClientReviews() {
   return (
     <>
       <PageHeader title="Waiting for you" description={!q.data ? undefined : q.data.length === 0 ? 'You are up to date.' : `${plural(q.data.length, 'question')} the automation could not settle alone.`} />
-      {!q.data ? q.error ? <ErrorBox error={q.error} onRetry={q.reload} /> : <Loading /> : q.data.length === 0 ? <EmptyState title="Nothing is waiting">When an automation needs a decision from you, it shows up here.</EmptyState> : (
+      {!q.data ? q.error ? <InlineError title="Could not load what is waiting" message={q.error} onRetry={q.reload} /> : <Loading /> : q.data.length === 0 ? <EmptyState title="Nothing is waiting">When an automation needs a decision from you, it shows up here.</EmptyState> : (
         <ul className="ql">
           {q.data.map((rv: any) => (
             <li key={rv.id}>
               <div className="ql-row">
-                <span className="ql-what"><b>{rv.question}</b></span>
+                <span className="ql-what"><b>{rv.question}</b><span className="small muted">{rv.customer ? `${rv.customer}, ` : ''}{rv.workflow}{rv.askedAt && <span title={exact(rv.askedAt)}>, asked {ago(rv.askedAt)}</span>}</span></span>
                 <span className="row"><Button size="sm" variant="quiet" aria-expanded={open === rv.id} onClick={() => setOpen(open === rv.id ? undefined : rv.id)}>{open === rv.id ? 'Hide the details' : 'Show the details'}</Button><LinkButton size="sm" href={`#/runs/${rv.runId}`}>{guest ? 'Open the run' : 'Open the run to answer'}</LinkButton></span>
               </div>
               {open === rv.id && <div className="ql-more"><Data value={rv.data} /></div>}
@@ -193,7 +193,7 @@ function ClientReviews() {
 
 function ClientCosts() {
   const c = useGet<any>('/v1/client/costs?days=30')
-  if (!c.data) return c.error ? <ErrorBox error={c.error} onRetry={c.reload} /> : <Loading what="costs" />
+  if (!c.data) return <><PageHeader title="Costs" description={undefined} />{c.error ? <InlineError title="Could not load the costs" message={c.error} onRetry={c.reload} /> : <Loading what="costs" />}</>
   const today = c.data.today
   return (
     <>
