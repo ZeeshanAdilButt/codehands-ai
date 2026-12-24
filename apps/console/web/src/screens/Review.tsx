@@ -67,7 +67,7 @@ export function Review({ linked }: { linked?: string }) {
   const over = !!linked && !!q.data && !gone.has(linked) && !items.some((x) => x.id === linked)
   return (
     <>
-      <PageHead title="Review queue" sub={"Look at the original and what the system understood, then approve it, fix it or reject it with a reason. Each answer is for one item only."}>
+      <PageHead title="Review" sub={"Look at the original and what the system understood, then approve it, fix it or reject it with a reason. Each answer is for one item only."}>
         <Tabs label="Review views" value={tab} onChange={setTab} tabs={[['queue', `Waiting${q.data ? ` (${items.length})` : ''}`], ['history', 'Answered']]} />
       </PageHead>
       {tab !== 'queue' ? <History /> : over ? (

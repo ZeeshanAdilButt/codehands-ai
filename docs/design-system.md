@@ -85,7 +85,7 @@ Colours are tokens at the top of `styles.css` (`--bg`, `--surface`, `--sunk`, `-
 
 ## Shell
 
-Navigation is grouped by task (Home, Build, Operate, Setup), groups collapse and are remembered, the rail collapses to icons, and on a phone the groups move to a drawer behind a bottom bar. Ctrl+K or `/` opens the command palette, `?` the shortcut list. See `App.tsx` and `Shell.tsx`.
+Home, Runs and Review come first. Build and Operate are groups that collapse and are remembered. Settings is one entry that opens its own list beside the page (`.settings`, with the page in `.page-in`); add a set-up screen to the `Settings` group in `nav.ts` and it appears there. A view that is a tab of another screen goes in `TABS`, so the command palette finds it. The rail collapses to icons, and on a phone the groups move to a drawer behind a bottom bar. Ctrl+K or `/` opens the command palette, `?` the shortcut list. See `App.tsx` and `Shell.tsx`.
 
 ## Checking it
 

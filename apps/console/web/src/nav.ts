@@ -1,9 +1,10 @@
 
 /**
- * The navigation, grouped by what a person is doing (Build, Operate, Setup), not by feature. Pure data and pure functions, so the
+ * The navigation, grouped by what a person comes to do. The everyday places are first with no heading, then Build, then Operate.
+ * What is set up once is in Settings: one entry in the sidebar that opens its own side list. Pure data and pure functions, so the
  * grouping, the highlighted item and the command palette search can be tested without a browser.
  */
-export type NavGroup = 'Home' | 'Build' | 'Operate' | 'Setup'
+export type NavGroup = 'Home' | 'Build' | 'Operate' | 'Settings'
 export interface NavItem {
   path: string
   label: string
@@ -25,31 +26,37 @@ export interface NavItem {
   go?: string
 }
 
-export const GROUPS: NavGroup[] = ['Home', 'Build', 'Operate', 'Setup']
+export const GROUPS: NavGroup[] = ['Home', 'Build', 'Operate', 'Settings']
 
 export const NAV: NavItem[] = [
   { path: '/', label: 'Home', icon: 'home', group: 'Home', who: 'agency', go: 'h', keywords: 'start overview checklist' },
+  { path: '/runs', label: 'Runs', icon: 'play', group: 'Home', who: 'agency', go: 'r', keywords: 'executions history' },
+  { path: '/review', label: 'Review', icon: 'inbox', group: 'Home', who: 'agency', badge: 'reviews', go: 'q', keywords: 'queue approve waiting people' },
   { path: '/projects', label: 'Projects', icon: 'folder', group: 'Build', who: 'agency', desktop: true, builder: true, go: 'p', keywords: 'folder repository git' },
   { path: '/ask', label: 'Ask AI', icon: 'sparkles', group: 'Build', who: 'agency', builder: true, go: 'a', keywords: 'interview build describe' },
   { path: '/blueprints', label: 'Blueprints', icon: 'layout', group: 'Build', who: 'agency', builder: true, go: 'b', keywords: 'templates ready made' },
-  { path: '/workflows', label: 'Workflows', icon: 'workflow', group: 'Build', who: 'agency', go: 'w', also: ['/workflow', '/clients'], keywords: 'canvas client folders boxes' },
-  { path: '/runs', label: 'Runs', icon: 'play', group: 'Operate', who: 'agency', go: 'r', keywords: 'executions history' },
-  { path: '/review', label: 'Review queue', icon: 'inbox', group: 'Operate', who: 'agency', badge: 'reviews', go: 'q', keywords: 'approve waiting people' },
-  { path: '/feedback', label: 'Feedback', icon: 'sparkles', group: 'Operate', who: 'agency', keywords: 'corrections reviews learned' },
+  { path: '/workflows', label: 'Workflows', icon: 'workflow', group: 'Build', who: 'agency', go: 'w', also: ['/workflow', '/clients'], keywords: 'canvas client folders steps boxes' },
+  { path: '/deployments', label: 'Deployments', icon: 'rocket', group: 'Operate', who: 'agency', go: 'd', keywords: 'live draft staging labels rollback version' },
   { path: '/tests', label: 'Tests', icon: 'flask', group: 'Operate', who: 'agency', go: 't', keywords: 'cases score' },
-  { path: '/deployments', label: 'Deployments', icon: 'rocket', group: 'Operate', who: 'agency', go: 'd', keywords: 'live draft staging labels rollback' },
+  { path: '/judges', label: 'Quality', icon: 'gauge', group: 'Operate', who: 'agency', also: ['/proposals', '/prompts', '/feedback'], keywords: 'judges prompt proposals prompt versions pass rate feedback corrections' },
   { path: '/schedules', label: 'Schedules', icon: 'clock', group: 'Operate', who: 'agency', go: 's', keywords: 'cron interval' },
   { path: '/alerts', label: 'Alerts', icon: 'bell', group: 'Operate', who: 'agency', badge: 'alerts', keywords: 'rules failing email slack notify reviewers' },
   { path: '/cost', label: 'Cost', icon: 'coins', group: 'Operate', who: 'agency', go: 'c', keywords: 'budget spend money' },
-  { path: '/judges', label: 'Quality', icon: 'gauge', group: 'Operate', who: 'agency', also: ['/proposals', '/prompts'], keywords: 'judges prompt proposals prompt versions pass rate' },
-  { path: '/connections', label: 'Connections', icon: 'plug', group: 'Setup', who: 'agency', keywords: 'connectors secrets gmail erp' },
-  { path: '/models', label: 'Models', icon: 'cpu', group: 'Setup', who: 'agency' },
-  { path: '/memory', label: 'Memory', icon: 'database', group: 'Setup', who: 'agency', keywords: 'rules facts' },
-  { path: '/people', label: 'People', icon: 'users', group: 'Setup', who: 'owner', keywords: 'invite team access' },
-  { path: '/security', label: 'Security', icon: 'lock', group: 'Setup', who: 'owner', web: true, keywords: 'two-step two factor sign-in log audit reset' },
-  { path: '/retention', label: 'Data retention', icon: 'trash', group: 'Setup', who: 'owner', keywords: 'keep delete remove purge old data days privacy' },
-  { path: '/settings', label: 'AI settings', icon: 'settings', group: 'Setup', who: 'owner', builder: true, keywords: 'provider key claude codex billing login' },
-  { path: '/database', label: 'Database', icon: 'server', group: 'Setup', who: 'owner', builder: true, keywords: 'postgres connection string storage' },
+  { path: '/connections', label: 'Connections', icon: 'plug', group: 'Settings', who: 'agency', keywords: 'connectors secrets gmail erp' },
+  { path: '/models', label: 'Models', icon: 'cpu', group: 'Settings', who: 'agency' },
+  { path: '/memory', label: 'Memory', icon: 'database', group: 'Settings', who: 'agency', keywords: 'rules facts' },
+  { path: '/people', label: 'People', icon: 'users', group: 'Settings', who: 'owner', keywords: 'invite team access' },
+  { path: '/security', label: 'Security', icon: 'lock', group: 'Settings', who: 'owner', web: true, keywords: 'two-step two factor sign-in log audit reset' },
+  { path: '/retention', label: 'Data retention', icon: 'trash', group: 'Settings', who: 'owner', keywords: 'keep delete remove purge old data days privacy' },
+  { path: '/settings', label: 'AI settings', icon: 'settings', group: 'Settings', who: 'owner', builder: true, keywords: 'provider key claude codex billing login' },
+  { path: '/database', label: 'Database', icon: 'server', group: 'Settings', who: 'owner', builder: true, keywords: 'postgres connection string storage' },
+]
+
+/** Views that are a tab of another screen, so the command palette still finds them by their own name. */
+export const TABS: { path: string; label: string; keywords: string }[] = [
+  { path: '/feedback', label: 'Feedback', keywords: 'corrections reviews learned quality' },
+  { path: '/prompts', label: 'Prompt numbers', keywords: 'versions pass rate quality' },
+  { path: '/proposals', label: 'Prompt proposals', keywords: 'suggested rewrite quality' },
 ]
 
 /** What a client sees: their own workspace only. */
@@ -58,7 +65,7 @@ export const CLIENT_NAV: NavItem[] = [
   { path: '/runs', label: 'Runs', icon: 'play', group: 'Operate', who: 'agency' },
   { path: '/review', label: 'Waiting for you', icon: 'inbox', group: 'Operate', who: 'agency', badge: 'reviews' },
   { path: '/costs', label: 'Costs', icon: 'coins', group: 'Operate', who: 'agency', also: ['/cost'] },
-  { path: '/people', label: 'People', icon: 'users', group: 'Setup', who: 'owner' },
+  { path: '/people', label: 'People', icon: 'users', group: 'Settings', who: 'owner' },
 ]
 
 export function navFor(o: { owner: boolean; desktop: boolean; hosted?: boolean }): NavItem[] {

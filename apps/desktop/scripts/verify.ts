@@ -281,7 +281,7 @@ async function runExeTestRun() {
     const r = await runTestRunFlow({ call: pageCall(cdp), ui: windowUi(cdp), location: join(s2, 'projects'), project: 'Northwind Check', identity, northwind: haveNorthwind ? northwind : undefined, log: (m) => console.log('      ' + m) })
     check('test run: interview from the order intake blueprint generated 7 cases and 6 fixtures into the folder', r.casesGenerated === 7 && r.fixturesGenerated === 6, `${r.casesGenerated} cases, ${r.fixturesGenerated} fixtures`)
     check('test run: Run a test on the workflow page deployed a draft, said so, and the clean order finished', /Finished/.test(r.firstResult) && /deployed one/.test(r.firstResult), r.firstResult.slice(0, 140))
-    check('test run: the unknown product waits for a person and links to the Review queue', /Waiting for a person/.test(r.waitResult) && /Review queue/.test(r.waitResult), r.waitResult.slice(0, 140))
+    check('test run: the unknown product waits for a person and links to Review', /Waiting for a person/.test(r.waitResult) && /Open Review/.test(r.waitResult), r.waitResult.slice(0, 140))
     check('test run: Runs shows a finished run of order-intake', r.runsFinished >= 1, `${r.runsFinished} finished`)
     check(`test run: ${haveNorthwind ? 'a copy of the Northwind folder' : 'a folder made like Northwind'} had no sample and offered Add the blueprint's sample cases`, r.northwindBefore.samples === 0 && r.northwindBefore.canAdd)
     check('test run: Add sample cases added the 7 cases and a test run on it finished', r.northwindAdded === 7 && /Finished/.test(r.northwindResult), r.northwindResult.slice(0, 140))

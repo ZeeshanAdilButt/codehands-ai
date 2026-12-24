@@ -23,11 +23,11 @@ export interface RouteRole { owner: boolean; tenant: string; projects?: { info: 
 
 const OwnerOnly = ({ what }: { what: string }) => <Card flush><EmptyState icon="lock" title="Owner only">{what}</EmptyState></Card>
 
-/** Judges, prompt numbers and prompt proposals are views of one thing, quality, so they share a small tab strip above their own screens. */
-function Quality({ tab, children }: { tab: 'judges' | 'prompts' | 'proposals'; children: ReactNode }) {
+/** Judges, prompt numbers, prompt proposals and feedback are views of one thing, quality, so they share a tab strip above their own screens. */
+function Quality({ tab, children }: { tab: 'judges' | 'prompts' | 'proposals' | 'feedback'; children: ReactNode }) {
   return (
     <>
-      <Tabs label="Quality" value={tab} onChange={(t) => go(`/${t}`)} tabs={[['judges', 'Judges'], ['prompts', 'Prompts'], ['proposals', 'Prompt proposals']]} />
+      <Tabs label="Quality" value={tab} onChange={(t) => go(`/${t}`)} tabs={[['judges', 'Judges'], ['prompts', 'Prompts'], ['proposals', 'Prompt proposals'], ['feedback', 'Feedback']]} />
       {children}
     </>
   )
@@ -47,7 +47,7 @@ export function agencyRoute(path: string, role: RouteRole): { key: string; el: R
   if (a === 'clients' && b) return { key: '/workflows', el: <Client key={b} name={b} owner={role.owner} /> }
   if (a === 'runs') return { key: '/runs', el: b ? <RunDetail key={b} id={b} /> : <Runs /> }
   if (a === 'review') return { key: '/review', el: <Review linked={b} /> }
-  if (a === 'feedback') return { key: '/feedback', el: <Feedback /> }
+  if (a === 'feedback') return { key: '/judges', el: <Quality tab="feedback"><Feedback /></Quality> }
   if (a === 'tests') return { key: '/tests', el: <Tests /> }
   if (a === 'deployments') return { key: '/deployments', el: <Deployments name={b} /> }
   if (a === 'schedules') return { key: '/schedules', el: <Schedules /> }
