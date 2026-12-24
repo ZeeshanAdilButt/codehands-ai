@@ -24,7 +24,7 @@ edges:
 
 let p: Platform
 let now = 0
-afterEach(async () => { await p?.close() })
+afterEach(async () => { await p?.close(); p = undefined as never })
 
 async function setUp(yaml = YAML, o: PlatformOptions = {}) {
   now = Date.now()

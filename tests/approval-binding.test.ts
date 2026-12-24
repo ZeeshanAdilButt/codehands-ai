@@ -13,7 +13,7 @@ const kind = defineComponent({ kind: 'route', name: 'routes/ask-or-not', config:
 const bump = defineComponent({ kind: 'code', name: 'code/bump', config: z.object({}), input: z.object({ o: z.any() }), output: z.any(), run: async ({ input }) => (input.o.bump ? { ...input.o, total: input.o.total + 1 } : input.o) })
 let sent: Order[] = []
 // `extra` has a default, so the parsed input is never what was mapped
-const send = defineComponent({ kind: 'action', name: 'actions/send', config: z.object({}), input: z.object({ order: z.any(), extra: z.string().default('x') }), output: z.object({ ok: z.boolean() }), run: async ({ input }) => { sent.push(input.order); return { ok: true } } })
+const send = defineComponent({ kind: 'action', name: 'actions/send', config: z.object({}), input: z.object({ order: z.any(), extra: z.string().default('x') }), output: z.object({ ok: z.boolean() }), run: async ({ input, ctx }) => { if (!ctx.dryRun) sent.push(input.order); return { ok: true } } })
 
 const BLOCKED = 'Large orders need approval. This was changed after it was approved, or it was never approved.'
 let p: Platform

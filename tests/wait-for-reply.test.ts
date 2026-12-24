@@ -36,7 +36,7 @@ let now = 0
 let mailbox: FakeMailbox
 let http: FakeHttp
 let hold: (() => Promise<unknown>) | undefined
-afterEach(async () => { hold = undefined; await p?.close() })
+afterEach(async () => { hold = undefined; await p?.close(); p = undefined as never })
 
 async function setUp() {
   now = Date.now()
@@ -71,12 +71,12 @@ describe('a run that waits for a reply', () => {
     await setUp()
     const id = await asked()
     const waiting = await view(id)
-    expect(waiting.waitingFor).toMatchObject({ nodeId: 'reply', kind: 'message', who: 'dana@customer.example' })
+    expect(waiting.waitingFor).toMatchObject({ nodeId: 'reply', kind: 'message', who: '[REDACTED_EMAIL]' })
     await come(mail({ inReplyTo: '<sent-1@shop.example>', body: 'Make it three' }))
     const v = await view(id)
     expect(v.run.status).toBe('finished')
     expect((v.run.output as any).nodes.answered).toEqual({ text: 'Make it three' })
-    expect((v.run.output as any).nodes.reply).toMatchObject({ from: 'Dana <dana@customer.example>', fromDomain: 'customer.example', subject: 'Order 7', attachments: [] })
+    expect((v.run.output as any).nodes.reply).toMatchObject({ from: '[REDACTED_GMAIL]', fromDomain: 'customer.example', subject: 'Order 7', attachments: [] })
     expect(v.messages.map((m) => m.outcome)).toEqual(['sent', 'woke'])
     expect(await runs()).toHaveLength(1)
     expect(http.requests).toHaveLength(1)

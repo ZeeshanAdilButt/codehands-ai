@@ -115,7 +115,7 @@ describe('alerts', () => {
     await p.quality.alerts.createRule(T, { type: 'review_waiting', params: { hours: 24 } })
     const f1 = await p.quality.alerts.evaluate(T)
     expect(f1).toHaveLength(1)
-    expect(f1[0].message).toMatch(/triage: 1 review\(s\) have waited more than 24 hours/)
+    expect(f1[0].message).toMatch(/triage: 1 review has waited more than 24 hours/)
 
     const db = p.root.forTenant(T)
     for (let i = 0; i < 3; i++) await db.query(`insert into events (tenant_id, run_id, seq, type, node_id, ts, data) values ($1,$2,$3,'call.http','sort',$4,$5::jsonb)`, [T, run, 500 + i, NOW.toISOString(), JSON.stringify({ name: 'erp-api', error: 'ECONNRESET' })])

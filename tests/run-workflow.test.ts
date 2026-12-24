@@ -39,7 +39,7 @@ const say = defineComponent({ kind: 'code', name: 'code/say', config: z.object({
 const broken = defineComponent({ kind: 'code', name: 'code/broken', config: z.object({}), input: z.object({ n: z.number() }), output: z.object({ n: z.number() }), run: async () => { throw new Error('no such product') } })
 
 let p: Platform
-afterEach(async () => { await p?.close() })
+afterEach(async () => { await p?.close(); p = undefined as never })
 async function setUp(...yaml: string[]) {
   p = await miniPlatform([manual, double, say, broken, person, runWorkflow])
   for (const y of yaml) await deploy(p, y)

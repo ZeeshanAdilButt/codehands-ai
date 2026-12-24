@@ -18,7 +18,7 @@ ${expired ? '  - desk.expired -> late\n' : ''}`
 
 let p: Platform
 let now = 0
-afterEach(async () => { await p?.close() })
+afterEach(async () => { await p?.close(); p = undefined as never })
 
 async function setUp(config: string, o: PlatformOptions = {}) {
   now = Date.now()

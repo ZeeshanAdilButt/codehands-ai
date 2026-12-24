@@ -266,7 +266,7 @@ tables:
 describe('a box and client data tables', () => {
   it('tells the code writing AI about every table tool, and that there is no SQL', () => {
     const names = tools.map((t) => t.name).filter((n) => n.startsWith('table-'))
-    expect(names).toHaveLength(3)
+    expect(names).toHaveLength(4)
     for (const n of [...names, 'tables.yaml']) expect(BUILD_SYSTEM).toContain(n)
   })
 
