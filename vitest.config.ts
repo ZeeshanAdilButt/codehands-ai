@@ -16,6 +16,8 @@ export default defineConfig({
     testTimeout: 180000,
     hookTimeout: 180000,
     pool: 'forks',
+    // the server refuses to run a client's box apart from itself without this (packages/builder/src/isolation)
+    execArgv: ['--disable-sigusr1'],
     // Every test file starts its own embedded Postgres (a WebAssembly build). On a 20-core machine vitest would start
     // 14 of them at once; under load one worker died at start-up with a native crash (exit code 0x80000003) and others
     // ran into the time limit. A small, fixed number of workers is both safer and, when the machine is busy, not slower.

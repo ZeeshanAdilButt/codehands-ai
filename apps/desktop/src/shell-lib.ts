@@ -126,7 +126,7 @@ export class ServerProcess extends EventEmitter {
     this.lastError = ''
     this.exitCode = null
     if (this.o.logFile) this.openLog(this.o.logFile)
-    const child = spawn(this.o.execPath, [...(this.o.execArgs ?? []), this.o.script], {
+    const child = spawn(this.o.execPath, [...(this.o.execArgs ?? []), '--disable-sigusr1', this.o.script], {
       cwd: this.o.cwd,
       env: { ...this.o.env, ELECTRON_RUN_AS_NODE: '1' },
       stdio: ['pipe', 'pipe', 'pipe'], // stdin is how the server is told to stop (and how it notices the shell is gone)

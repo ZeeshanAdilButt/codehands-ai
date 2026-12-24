@@ -1,11 +1,12 @@
 # One image for the control API, the worker and the one-off commands (migrate, backup, create-owner).
 # The code runs from TypeScript source through tsx, the same way `pnpm api` does on a laptop.
-FROM node:22.11-slim
+FROM node:22.22-slim
 
 ENV PNPM_HOME=/pnpm \
     PATH=/pnpm:$PATH \
     NODE_ENV=production \
-    CI=true
+    CI=true \
+    NODE_OPTIONS=--disable-sigusr1
 # pnpm comes from npm at the exact version package.json pins (packageManager). corepack in this node image
 # cannot verify the current npm signing keys ("Cannot find matching keyid"), so it is not used. Keep in sync.
 RUN npm install -g pnpm@10.24.0 && npm cache clean --force
