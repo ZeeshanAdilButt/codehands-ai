@@ -214,4 +214,4 @@ pnpm --filter @ap/console exec vite build --outDir ../../../.data/walk-dist --em
 npx tsx tools/walk-server.ts --port 8791 --data .data/walk --dist .data/walk-dist
 ```
 
-Stand-in Claude Code and Codex programs (slow on purpose), a scripted model, a stand-in network, and a client folder already built and run. It uses its own data folder and port, so it can run beside `pnpm start`. It prints the ids of five runs made for looking at the run page (`tools/walk-runs.ts`): one that finished with a for-each, a retry and a person's correction, one that failed after three tries, one that waits, a replay, and one with several thousand events.
+Stand-in Claude Code and Codex programs (slow on purpose), a scripted model, a stand-in network, and a client folder already built and run. It uses its own data folder and port, so it can run beside `pnpm start`. It prints the ids of five runs made for looking at the run page (`tools/walk-runs.ts`): one that finished with a for-each, a retry and a person's correction, one that failed after three tries, one that waits, a replay, and one with more steps than the page loads at once.

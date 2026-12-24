@@ -1,7 +1,7 @@
 /**
  * Runs for looking at the run page, made by the real engine: one with a for-each, a retry, a failed line, a model call with a
  * customer text and a memory, hidden values and a person's correction after a day; one that failed after three tries; one that
- * waits for a person; a replay; and one with several thousand events. Used by tools/walk-server.ts.
+ * waits for a person; a replay; and one with more steps than the page loads at once. Used by tools/walk-server.ts.
  */
 import { exit, parseWorkflowYaml } from '@ap/core'
 import { defineComponent } from '@ap/components'
@@ -174,6 +174,6 @@ export async function seedRunPages(c: ConsoleContext): Promise<Record<string, st
   await answer(failed, { decision: 'approved' })
   const waiting = await start('order-replies', sent(7002, { urgent: false }), 'north-shop')
   const replay = (await p.engine.replay({ tenantId: T, sourceRunId: finished })).runId
-  const long = await start('stock-count', { skus: Array.from({ length: 900 }, (_, i) => `SKU-${1000 + i}`) })
+  const long = await start('stock-count', { skus: Array.from({ length: 520 }, (_, i) => `SKU-${1000 + i}`) })
   return { finished, failed, waiting, replay, long }
 }
