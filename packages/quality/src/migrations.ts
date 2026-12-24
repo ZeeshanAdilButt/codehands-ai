@@ -89,6 +89,7 @@ function rls(): string {
 export const QUALITY_MIGRATIONS: { id: number; name: string; sql: () => string }[] = [
   { id: 1, name: 'quality tables', sql: () => q1 },
   { id: 2, name: 'quality row level security', sql: rls },
+  { id: 3, name: 'alerts newest first', sql: () => 'create index if not exists alerts_recent on alerts (tenant_id, fired_at desc);' },
 ]
 
 /** Own migration list so the core one stays untouched. Run after the core `migrate`. */

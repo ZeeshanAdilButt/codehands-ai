@@ -150,7 +150,7 @@ describe('quality tables', () => {
   it('migrate once and keep tenants apart', async () => {
     const root = await createPgliteDatabase()
     await migrate(root)
-    expect(await migrateQuality(root)).toEqual([1, 2])
+    expect(await migrateQuality(root)).toEqual([1, 2, 3])
     expect(await migrateQuality(root)).toEqual([])
     await root.query(`insert into tenants (id, name) values ('a','A'),('b','B')`)
     const ins = (t: string) => root.forTenant(t).query(`insert into schedules (tenant_id, id, workflow, name, kind, interval_seconds) values ($1,$2,'w','n','interval',60)`, [t, `s_${t}`])

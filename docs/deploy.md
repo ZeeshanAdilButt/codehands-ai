@@ -128,7 +128,7 @@ docker compose run --rm migrate pnpm ops migrate --status   # list applied and P
 pnpm migrate                                          # the same, from a checkout, with DATABASE_URL set
 ```
 
-Run one migrator at a time: the compose file does, and on other platforms run it as a single task before starting the new API and workers. The API and worker do not migrate on their own (`autoMigrate` is off for them); they wait up to two minutes for the migrations to appear.
+An update that adds indexes (migration 42 and quality migration 3) blocks writes on a table while it builds its index, seconds at a few hundred thousand rows: stop the workers for that update. Run one migrator at a time: the compose file does, and on other platforms run it as a single task before starting the new API and workers. The API and worker do not migrate on their own (`autoMigrate` is off for them); they wait up to two minutes for the migrations to appear.
 
 ## Upgrading
 
