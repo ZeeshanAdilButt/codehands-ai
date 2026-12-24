@@ -142,6 +142,8 @@ A rule whose type does not fit the expected value (a tolerance on a text) is com
 | Call | Role | What it gives the screen |
 | --- | --- | --- |
 | `GET /v1/connections`, `PUT /v1/connections/:name` | any / owner | names, kinds and settings, whether a secret is set; never the secret. `secretRef` may only be the secret typed for that connection (`ws/<workspace>/<name>/<env>`) or an environment name that starts with `AP_CONNECTION_`; anything else answers 400 (see [deploy.md](deploy.md#secrets-of-connections)) |
+| `PUT /v1/connections/:name/setup`, `PUT` and `DELETE /v1/connections/:name/secret` | owner, builder | the Connections form: `{ env, kind, values, secret, readOnly, envRef }` saves a connection with its typed secret; `/secret` takes `{ env, secret }`, and `DELETE ?env=` removes a stored secret. No answer holds a secret. A server needs `JIFFY_VAULT_KEY` to store one ([deploy.md](deploy.md#secrets-typed-on-screen)), else 400 |
+| `GET /v1/vault`, `GET /v1/features` | owner, builder | whether secrets can be stored (`writable`, `ok`, `error`, how many this workspace has); what this installation can do (`storeSecrets`, `gmail` and `slackEvents` with `available` and the `reason` when not) |
 | `GET /v1/mcp-sources`, `PUT /v1/mcp-sources/:name`, `DELETE /v1/mcp-sources/:name` | any / client-admin | per-tenant HTTP MCP servers (`transportType: "http"` only via API), allow-lists, and server-scoped Vault tokens (`mcp:<tenantId>:<name>`). A changed `url` needs the `token` again: a saved token is not sent to another address |
 | `GET /v1/models`, `PUT /v1/models/:name` | any / owner | price list, switched-off models, fallback, `contextWindow` (largest input in tokens; absent means the published figure) |
 | `GET /v1/sources`, `PUT /v1/sources/:name` | any / owner | what starts runs: email boxes, webhooks, queues (`PUT` also accepts optional `signingSecret` stored in Vault as `slack-signing:<tenantId>:<name>`) |
@@ -391,6 +393,11 @@ Two rules sit on top: only an owner may put a bundle on the `live` label (builde
 | `POST /v1/workflows/:name/bundles` | `build.write` | owner, builder |
 | `POST /v1/workflows/:name/labels` | `build.write` | owner, builder |
 | `PUT /v1/connections/:name` | `connections.write` | owner, builder |
+| `PUT /v1/connections/:name/setup` | `connections.write` | owner, builder |
+| `PUT /v1/connections/:name/secret` | `connections.write` | owner, builder |
+| `DELETE /v1/connections/:name/secret` | `connections.write` | owner, builder |
+| `GET /v1/vault` | `connections.write` | owner, builder |
+| `GET /v1/features` | `platform.read` | owner, builder |
 | `POST /v1/ingress/:source` | `ingress.webhook` | owner, builder |
 | `POST /v1/ingress/poll` | `connections.write` | owner, builder |
 | `POST /v1/ingress/slack/:tenantId/:source` | none (Slack HMAC signature) | Slack Events API |

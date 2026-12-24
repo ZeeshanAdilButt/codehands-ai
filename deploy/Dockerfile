@@ -38,11 +38,13 @@ COPY packages packages
 COPY apps apps
 COPY workflows workflows
 COPY fixtures fixtures
+# the ready-made workflows: their boxes are part of the server
+COPY blueprints blueprints
 # the console's web page, served by the API so people can sign in and answer reviews
 RUN pnpm console:build
 
 # a volume mounted on a folder the image lacks would belong to root, and the app user could not write into it
-RUN mkdir -p /data/files && chown -R node:node /data /app
+RUN mkdir -p /data/files /data/secrets && chown -R node:node /data /app
 USER node
 EXPOSE 8787 8788
 # the compose file sets the command: `pnpm ops api` or `pnpm ops worker`

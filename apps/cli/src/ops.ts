@@ -8,6 +8,7 @@ import { createPlatform, migrateAll, registerDemoSystems, seedOrderIntake, start
 import { fileURLToPath } from 'node:url'
 import { addressProblem, createHostedApp } from './web.ts'
 import { workerHealth } from './health.ts'
+import { serverOptions } from './server.ts'
 import type { DatabaseRoot } from '@ap/ports'
 
 /**
@@ -60,7 +61,7 @@ async function openPlatform(): Promise<Platform> {
   if (wrong) die(wrong)
   const dir = dataDir()
   // the migrate service has already run; the API and the worker only check (see docs/deploy.md)
-  return createPlatform({ autoMigrate: false, dataDir: dir && !process.env.DATABASE_URL ? join(dir, 'db') : undefined, documentsDir: process.env.AP_FILES_DIR ?? (dir ? join(dir, 'files') : undefined) })
+  return createPlatform({ ...serverOptions(process.env), autoMigrate: false, dataDir: dir && !process.env.DATABASE_URL ? join(dir, 'db') : undefined, documentsDir: process.env.AP_FILES_DIR ?? (dir ? join(dir, 'files') : undefined) })
 }
 
 /** The ids recorded in the database. A database that was never migrated has none; any other failure is thrown. */

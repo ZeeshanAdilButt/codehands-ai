@@ -78,6 +78,16 @@ describe('docker-compose.yml', () => {
     expect(JSON.parse(read('package.json')).scripts.ops).toContain('apps/cli/src/ops.ts')
   })
 
+  it('gives the API and the worker the same folder for secrets typed on screen, which the backups do not take', () => {
+    for (const s of ['api', 'worker']) {
+      expect(services[s].volumes, s).toContain('secrets:/data/secrets')
+      expect((parse(read('docker-compose.yml'), { merge: true }) as any).services[s].environment.AP_SECRETS_DIR, s).toBe('/data/secrets')
+    }
+    expect(services.backup.volumes.join()).not.toContain('secrets')
+    expect(read('deploy/Dockerfile')).toContain('COPY blueprints blueprints')
+    for (const f of ['deploy/env/agency-cloud.env.example', 'deploy/env/client-cloud.env.example']) expect(envKeys(f).has('JIFFY_VAULT_KEY'), f).toBe(true)
+  })
+
   it('gives the worker time to finish the job in hand before it is killed', () => {
     expect(services.worker.stop_grace_period).toBe('5m')
   })

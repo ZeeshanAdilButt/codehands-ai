@@ -65,7 +65,7 @@ The client owns the machines, the database and the keys; we own the image and th
   - a service `pnpm ops worker` with 2 or more instances (health on 8788 `/readyz`),
   - all with the env from `deploy/env/client-cloud.env.example`, put in their secret manager.
 - **Files** (attachments, originals) go to the folder in `AP_FILES_DIR`, which every API and worker container must share (a mounted volume or file share). An object storage adapter is not written yet; until it is, use one VM or a shared volume.
-- **Secrets**: they come from the environment. Put the model keys and `DATABASE_URL` in the client's secret manager and inject them. A `Vault` adapter for a cloud secret manager is not written yet (see assumption 17).
+- **Secrets**: the model keys and `DATABASE_URL` come from the environment: put them in the client's secret manager and inject them, with `JIFFY_VAULT_KEY`. For secrets typed on screen, give every `api` and `worker` container one shared folder as `AP_SECRETS_DIR` (see "Secrets typed on screen"). A `Vault` adapter for a cloud secret manager is not written yet (see assumption 17).
 - **Their identity**: sign-in is by password, GitHub or Google. SSO with their own identity provider is not built.
 - **Backups**: their database service's own snapshots are the backup; add `deploy/backup.sh` as a scheduled job too if they want dumps (it needs `pg_dump` and the usual `PG*` variables). Run `deploy/restore-test.sh` against a copy once.
 - **Handover of control**: nothing phones home. We reach the stack only through what the client opens to us (a VPN, or an invited agency account in their workspace).
@@ -82,14 +82,23 @@ Or open the console and use first-run setup with `AP_SETUP_TOKEN`. After that, p
 
 A connection never holds its secret, only the name it is kept under. Two names are allowed:
 
-- the one the Connectors screen uses when you type the secret on your own machine;
+- the one used when you type the secret into the connection (on your own machine, or on a server with `JIFFY_VAULT_KEY` set, see below);
 - a variable in the server environment whose name starts with `AP_CONNECTION_`, for example `AP_CONNECTION_ERP_PASSWORD`. Set it in `.env`, run `docker compose up -d`, then give that name as the connection's `secretRef`.
 
 Everything else is refused, so that a connection cannot send the platform's own settings (database address, machine key, setup token, mail server, model keys, sign-in client secrets) to another system. A connection saved before this rule, under an ordinary name such as `CRM_TOKEN`, keeps working.
 
+## Secrets typed on screen
+
+With `JIFFY_VAULT_KEY` in `.env` (at least 24 random characters: `openssl rand -hex 24`), a server saves the secrets typed on screen: connection passwords and tokens (`PUT /v1/connections/:name/setup` and `/secret`), the Gmail sign-in, MCP tokens, Slack signing secrets and Slack addresses. They are kept encrypted in one file in the `secrets` volume, which the `api` and `worker` containers both mount (`AP_SECRETS_DIR`, set by `docker-compose.yml`). Without the key the server reads secrets from its environment only, and saving a typed one is refused.
+
+- Keep a copy of the key in a password manager, apart from the server. Without it the file cannot be read, and the secrets have to be typed again.
+- The database backup does not hold this file. Copy it beside each dump: `docker compose run --rm -T --no-deps --entrypoint tar api -C /data/secrets -czf - . > secrets.tar.gz`. It is encrypted, so it is safe to keep with the dumps as long as the key is not kept there too.
+- The environment is looked at first, so a secret set in `.env` under the same name wins.
+- Changing the key does not re-encrypt the file. To change it, remove `vault.enc.json` from the volume, set the new key and type the secrets again.
+
 ## What the hosted console can do
 
-`https://SITE_ADDRESS` serves the console's web page. Signing in, the review queue, runs, schedules, alerts, tests, deployments, cost and people work there. What builds or connects needs the console on your own machine (`pnpm start`): Ask AI, client folders (their data tables too), AI settings, the Database screen (a hosted stack takes its database from `DATABASE_URL`), connecting a connector, and test runs from a run or folder screen. On a hosted stack Home leaves those parts out and says where building is done; the sidebar leaves those screens out, and opening one by its address says it is done on your own machine. The Connections screen lists what is connected and can test it; a connection is added with `PUT /v1/connections/:name`, where `secretRef` names the environment variable that holds the secret.
+`https://SITE_ADDRESS` serves the console's web page. Signing in, the review queue, runs, schedules, alerts, tests, deployments, cost and people work there. What builds or connects needs the console on your own machine (`pnpm start`): Ask AI, client folders (their data tables too), AI settings, the Database screen (a hosted stack takes its database from `DATABASE_URL`), connecting a connector, and test runs from a run or folder screen. On a hosted stack Home leaves those parts out and says where building is done; the sidebar leaves those screens out, and opening one by its address says it is done on your own machine. The Connections screen lists what is connected and can test it; a connection is added through the API: `PUT /v1/connections/:name/setup` with the typed secret (needs `JIFFY_VAULT_KEY`), or `PUT /v1/connections/:name`, where `secretRef` names the environment variable that holds the secret.
 
 ## Telling reviewers that a run waits
 
@@ -107,7 +116,7 @@ When a run stops to wait for a person, the server can email your reviewers and p
    ```bash
    docker compose up -d --build
    ```
-3. Turn it on. Sign in as the agency owner, open **Alerts**, then **Tell reviewers**: tick the box, list the addresses, and for Slack type the variable's name, `AP_NOTIFY_SLACK_WEBHOOK` (a server reads secrets from its environment, so the screen takes the name, not the address; the name must start with `AP_NOTIFY_`). Save, then **Send a test message**. It says per address whether it went out. Do this per workspace.
+3. Turn it on. Sign in as the agency owner, open **Alerts**, then **Tell reviewers**: tick the box, list the addresses, and for Slack type the variable's name, `AP_NOTIFY_SLACK_WEBHOOK` (a server without `JIFFY_VAULT_KEY` reads secrets from its environment, so give the name, not the address; the name must start with `AP_NOTIFY_`). Save, then **Send a test message**. It says per address whether it went out. Do this per workspace.
 
 The same from a shell, with `WORKSPACE` as the workspace id:
 ```bash
@@ -139,7 +148,7 @@ Run one migrator at a time: the compose file does, and on other platforms run it
    ```
    For each one, add the same value to `.env` as `AP_CONNECTION_<NAME>` and save the connection again (`PUT /v1/connections/:name`) with that name as `secretRef`. One you missed says so on the Connections screen and in the run that needs it; nothing else stops. Names such as `CRM_TOKEN` keep working.
 3. Put the new version in place and run `docker compose up -d --build`. The `migrate` service applies the new migrations before the API and the worker start.
-4. **Slack addresses on alert rules.** An older version kept them readable in the database. A console or desktop app moves them into its secret store at the first start. A hosted stack cannot store secrets, so they stay as they are, still work, and the API log says `a Slack address on an alert rule is still stored in plain text`. To get them out, set `AP_NOTIFY_SLACK_WEBHOOK` (see "Telling reviewers that a run waits"), then save each such rule with the channel `{ "kind": "slack" }` and no `url`. Dumps taken before still hold the old address, so make a new one in Slack.
+4. **Slack addresses on alert rules.** An older version kept them readable in the database. A console, a desktop app, or a server with `JIFFY_VAULT_KEY` moves them into its secret store at the first start. A server without the key cannot store secrets, so they stay as they are, still work, and the API log says `a Slack address on an alert rule is still stored in plain text`. To get them out, set `AP_NOTIFY_SLACK_WEBHOOK` (see "Telling reviewers that a run waits"), then save each such rule with the channel `{ "kind": "slack" }` and no `url`. Dumps taken before still hold the old address, so make a new one in Slack.
 
 ## How long run data is kept
 
@@ -197,6 +206,7 @@ For a managed database, run `deploy/restore.sh` from any machine with the Postgr
   docker compose run --rm -T --no-deps --entrypoint tar api -C /data/files -czf - . > files.tar.gz
   ```
 - **`.env`**: the passwords, keys and addresses. Keep a copy in a password manager or secret manager, never with the dumps.
+- **The secrets typed on screen**, in the `secrets` volume (see "Secrets typed on screen").
 
 **Restore test.** A backup nobody has restored is a hope. `deploy/restore-test.sh` restores the newest dump into a scratch database (`jiffy_restore_test`), compares the restored data with the data inside the dump by checksum, checks every migration and every row-level security policy came back, and drops the scratch database. It never touches the live one.
 
@@ -248,7 +258,7 @@ On Windows with Docker Desktop use WSL or Git Bash for the `sed` and `curl` line
 
 ## Not done yet
 
-- Building on a hosted stack (see "What the hosted console can do"). The stack also loads only the library's boxes, so a workflow with its own client-folder boxes cannot run there yet, and a Gmail sign-in cannot be saved (the server's secret store is read only).
+- Building on a hosted stack (see "What the hosted console can do"). The stack loads the library's and the blueprints' boxes, so a workflow with its own client-folder boxes cannot run there yet.
 - Object storage for files, a cloud secret manager adapter, a shared (not per process) login throttle.
 - pg-boss as the queue; today the Postgres queue in `packages/adapters/src/queue.ts` runs.
 - Zero-downtime deploys: `docker compose up -d --build` replaces the API and workers one service at a time with a short gap. Runs in flight resume from their checkpoints.
