@@ -174,6 +174,22 @@ describe('what the server logs', () => {
     expect(read().find((l) => l.event === 'alert check failed')).toMatchObject({ level: 'error', workspace: T, error: 'mail relay down' })
   })
 
+  it('an alert and a review notice that were not delivered: the workspace and the kind of channel, never an address', async () => {
+    const refuse = async () => {
+      throw new Error('550 no such mailbox <desk@example.test>')
+    }
+    p = await miniPlatform([manual], { log, alertMailer: { send: refuse } })
+    await p.quality.alerts.createRule(T, { type: 'review_waiting', params: { hours: 1 }, channels: [{ kind: 'email', to: ['desk@example.test'] }] })
+    await p.root.query(`insert into reviews (id, tenant_id, run_id, node_id, workflow, status, asked_at) values ('rv_1',$1,'run_1','n','w','asked', now() - interval '2 days')`, [T])
+    p.reviewNotices.send = async () => ({ sent: 0, failed: 2 })
+    const timers = startTimers(p, { alertMs: 20, noticeMs: 20 })
+    await new Promise((r) => setTimeout(r, 400))
+    await timers.stop()
+    expect(read().find((l) => l.event === 'alert not delivered')).toMatchObject({ level: 'warn', workspace: T, channel: 'email' })
+    expect(read().find((l) => l.event === 'review notices not sent')).toMatchObject({ level: 'warn', workspace: T, count: 2 })
+    expect(lines.join()).not.toContain('desk@example.test')
+  })
+
   it('a hosted process that waits for the migrations says so in the same shape', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'ap-wait-'))
     const env = { ...process.env, AP_DATA_DIR: dir, DATABASE_URL: '' }

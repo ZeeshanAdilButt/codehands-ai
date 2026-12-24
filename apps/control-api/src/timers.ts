@@ -55,14 +55,27 @@ export function startTimers(p: Platform, o: TimerOptions = {}): { stop: () => Pr
     }
     return { tick, timer: setInterval(tick, ms) }
   }
+  // a failed send is stored for the screens; it is also said here, or broken mail looks like a quiet day
+  const checkAlerts = async (workspace: string) => {
+    for (const alert of await p.quality.alerts.evaluate(workspace)) {
+      for (const d of alert.delivery) {
+        // the channel of an email is followed by its addresses, and a mail error may quote one
+        if (!d.ok) p.log.warn('alert not delivered', { workspace, channel: d.channel.split(':')[0], error: d.error?.replace(/[^\s<>"']+@[^\s<>"']+/g, 'an address') })
+      }
+    }
+  }
+  const sendNotices = async (workspace: string) => {
+    const { failed } = await p.reviewNotices.send(workspace)
+    if (failed) p.log.warn('review notices not sent', { workspace, count: failed })
+  }
   const schedules = p.quality.schedules.loop(o.scheduleMs ?? 15_000, (error) => p.log.error('schedules failed', { workspace: (error as { workspace?: string }).workspace, error }), () => alive('schedules'))
   const mail = p.startMailboxPolling(o.mailMs ?? 60_000, () => alive('mail'))
   const retention = every(o.retentionMs ?? 10 * 60_000, 'retention', 'retention purge', (t) => p.services.retention.runDue(t), () => p.services.admin.tenants())
   // once soon after the start too: a desktop app may not stay open until the first interval is over
   const firstPurge = setTimeout(retention.tick, Math.min(o.retentionMs ?? 30_000, 30_000))
   const timers = [
-    every(o.alertMs ?? 60_000, 'alerts', 'alert check', (t) => p.quality.alerts.evaluate(t)),
-    every(o.noticeMs ?? 15_000, 'notices', 'review notices', (t) => p.reviewNotices.send(t)),
+    every(o.alertMs ?? 60_000, 'alerts', 'alert check', checkAlerts),
+    every(o.noticeMs ?? 15_000, 'notices', 'review notices', sendNotices),
     retention,
   ]
   return {
