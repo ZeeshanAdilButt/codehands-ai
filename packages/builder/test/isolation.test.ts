@@ -1,4 +1,4 @@
-import { writeFileSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import { bundleBox } from '../src/component-loader.ts'
@@ -77,6 +77,39 @@ describe('a box in its own process', () => {
     writeFileSync(join(f.base, 'secret.json'), '{"key":"planted-secret"}')
     const file = f.write('components/code/out/component.ts', boxSource('out', 'return { got: s }', "import s from '../../../../../secret.json'"))
     await expect(bundleBox(file, { repoRoot, zodDir: join(repoRoot, 'node_modules', 'zod') })).rejects.toThrow(/imports "..\/..\/..\/..\/..\/secret.json", which is outside/)
+  })
+
+  it('takes in no outside file, however the import is written', async () => {
+    const o = { repoRoot, zodDir: join(repoRoot, 'node_modules', 'zod') }
+    writeFileSync(join(f.base, 'first.txt'), 'planted-secret')
+    writeFileSync(join(f.base, 'first.json'), '{"key":"planted-secret"}')
+    writeFileSync(join(f.base, 'vault.key'), 'planted-secret')
+    const other = join(f.base, 'clients', 'other', 'components', 'code', 'x')
+    mkdirSync(other, { recursive: true })
+    writeFileSync(join(other, 'component.ts'), 'export default "planted-secret"')
+    const up = '../../../../..'
+    const bodies = [
+      `const n = 'first'; return { got: await import(\`${up}/\${n}.txt\`) }`,
+      `const n = 'first'; return { got: require('${up}/' + n + '.json') }`,
+      `const n = 'vault'; return { got: await import(\`${up}/\${n}.key\`, { with: { type: 'text' } }) }`,
+      `const n = 'component'; return { got: await import(\`../../../../other/components/code/x/\${n}.ts\`) }`,
+    ]
+    for (const [i, body] of bodies.entries()) {
+      const file = f.write(`components/code/sly${i}/component.ts`, boxSource(`sly${i}`, body))
+      await expect(bundleBox(file, o), body).rejects.toThrow("outside the client's folder")
+    }
+  })
+
+  it('reads none of its own files as raw text either', async () => {
+    f.write('components/code/asis/notes.key', 'planted-secret')
+    const file = f.write('components/code/asis/component.ts', boxSource('asis', 'return { got: s }', "import s from './notes.key' with { type: 'text' }"))
+    await expect(bundleBox(file, { repoRoot, zodDir: join(repoRoot, 'node_modules', 'zod') })).rejects.toThrow('may not be read as text')
+  })
+
+  it('still takes in its own files by a patterned import', async () => {
+    f.write('components/code/pattern/words/en.ts', "export default 'hello'")
+    const def = await f.box('pattern', boxSource('pattern', "const n = 'en'; return { got: (await import(`./words/${n}.ts`)).default }"))
+    expect(await run(def)).toEqual({ got: 'hello' })
   })
 
   it('that sends more than a message may hold is stopped, not read', async () => {
