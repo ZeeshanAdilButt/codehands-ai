@@ -317,6 +317,7 @@ export const TABLE: Record<string, Entry> = {
   'POST /api/projects/current/push': local(projects),
   'POST /api/projects/current/open-folder': local(projects),
   'POST /api/projects/current/open-claude': local(projects),
+  'POST /api/projects/current/open-codex': local(projects),
   'GET /api/projects/current/runs': local(projects),
 
   // ---- the console: one workspace ----
