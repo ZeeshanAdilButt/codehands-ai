@@ -311,7 +311,7 @@ create index if not exists runs_status on runs (tenant_id, status, created_at de
 create index if not exists runs_parent on runs (parent_run_id) where parent_run_id is not null;
 create index if not exists runs_bundle on runs (tenant_id, bundle_id, created_at desc) where bundle_id is not null;
 create index if not exists runs_ended on runs (tenant_id, finished_at);
-create index if not exists reviews_answered on reviews (tenant_id, answered_at desc) where status = 'answered';
+create index if not exists reviews_answered on reviews (tenant_id, answered_at desc nulls last) where status = 'answered';
 create index if not exists feedback_review on feedback (review_id);
 create index if not exists node_runs_box on node_runs (tenant_id, node_id, started_at desc nulls last);
 create index if not exists events_node on events (run_id, node_id);

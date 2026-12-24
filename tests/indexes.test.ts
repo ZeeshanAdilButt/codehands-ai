@@ -12,6 +12,7 @@ describe('the lists people open have an index that fits', () => {
     const cases: [string, string, unknown[]?][] = [
       ['runs_recent', 'select id from runs order by created_at desc limit 50'],
       ['runs_parent', 'select id from runs where parent_run_id = $1', ['run_x']],
+      ['reviews_answered', `select id from reviews where tenant_id = $1 and status = 'answered' order by answered_at desc nulls last limit 50`, [T]],
       ['reviews_run', 'select id from reviews where tenant_id = $1 and run_id = $2', [T, 'run_x']],
       ['audit_log_recent', `select detail from audit_log where tenant_id = $1 order by id desc limit 10`, [T]],
       ['node_runs_box', 'select run_id from node_runs where node_id = $1 order by started_at desc nulls last limit 50', ['d']],
