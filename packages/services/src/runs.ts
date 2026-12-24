@@ -3,6 +3,7 @@ import { BadRequestError, ConflictError, isStandInModel, NotFoundError, stableHa
 import { closeWaits, endCallerWait, endWait, executionKey, hasRedaction, openState, recording, redactor, sealState, workingValue } from '@ap/ports'
 import type { Recognised } from './customers.ts'
 import { messagesOf } from './replies.ts'
+import { reviewPath } from './review-path.ts'
 import { reviewTerms, votesFor } from './review-votes.ts'
 import { runStep, runTrace, spanChildren, usedTexts } from './run-trace.ts'
 import type { Database, HumanAnswer, DatabaseRoot, Logger, Queue, RunProcessor, WaitKind, WaitState } from '@ap/ports'
@@ -276,7 +277,7 @@ export class RunsService {
   }
 
   /**
-   * One review with the run it belongs to (the Review screen's detail pane). Hidden values are given only while it waits for an
+   * One review with the run it belongs to and where it stands in its workflow (the Review screen's detail pane). Hidden values are given only while it waits for an
    * answer. `liveOnly`: for people who are not shown test and draft runs, such a review is not there.
    */
   async review(tenantId: string, reviewId: string, o: { liveOnly?: boolean } = {}) {
@@ -287,7 +288,8 @@ export class RunsService {
       [reviewId, o.liveOnly ?? false],
     ))[0]
     if (!r) throw new NotFoundError(`review ${reviewId} not found`)
-    return { id: r.id, runId: r.run_id, nodeId: r.node_id, workflow: r.workflow, status: r.status, question: r.question, data: r.status === 'asked' ? workingValue([tenantId, r.id, 'data'], r.data, r.private_data, this.executionKey) : r.data, options: r.options, answer: r.answer, answeredBy: r.answered_by, askedAt: iso(r.asked_at), answeredAt: iso(r.answered_at), customer: r.customer, runStatus: r.run_status, ...reviewTerms(r, await votesFor(db, [r])) }
+    const way = await reviewPath(db, { runId: r.run_id, nodeId: r.node_id, until: r.status === 'asked' ? null : r.asked_at, data: r.data })
+    return { id: r.id, runId: r.run_id, nodeId: r.node_id, workflow: r.workflow, status: r.status, question: r.question, data: r.status === 'asked' ? workingValue([tenantId, r.id, 'data'], r.data, r.private_data, this.executionKey) : r.data, options: r.options, answer: r.answer, answeredBy: r.answered_by, askedAt: iso(r.asked_at), answeredAt: iso(r.answered_at), customer: r.customer, runStatus: r.run_status, ...reviewTerms(r, await votesFor(db, [r])), ...way }
   }
 
   /** What people changed in reviews: the raw material for memory and prompt proposals. */
