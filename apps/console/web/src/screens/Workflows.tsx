@@ -1,12 +1,10 @@
-import { useContext, useEffect, useMemo, useState } from 'react'
-import { Hosted, PUT, getTenant, useGet, when } from '../api'
-import { boxStats } from '../canvas-stats'
+import { useContext, useEffect, useState } from 'react'
+import { Hosted, PUT, useGet, when } from '../api'
 import { PromptEditor } from '../PromptEditor'
-import { RunTest } from '../RunTest'
-import { Canvas, type Graph } from '../Canvas'
+import { WorkflowPage } from '../workflow/WorkflowPage'
 import { VersionMetricsTable, type KeyMetrics } from './PromptMetrics'
 import {
-  Button, Card, Chip, DataTable, Diff, EmptyState, ErrorBox, Field, IconButton, KIND_LABEL, KindIcon, LinkButton, Loading, Notice, PageHeader, SegmentedControl, Skeleton, Tabs, Textarea, toast, useDialog,
+  Button, Card, Chip, DataTable, Diff, EmptyState, IconButton, KIND_LABEL, KindIcon, LinkButton, Loading, Notice, PageHeader, Skeleton, Tabs, Textarea, toast, useDialog,
   type Column,
 } from '../ui'
 
@@ -77,7 +75,7 @@ type DTab = 'prompt' | 'tools' | 'output' | 'behaviour' | 'code' | 'history' | '
  * The inspector drawer for one box: Prompt, Tools, Output, Behaviour, Code and History. Read only except the prompt (a new
  * version) and, for a client's own box, the code. A page can add a tab of its own (`extra`) for what belongs to that page.
  */
-export function BoxDrawer({ id, ir, onClose, extra, extraLabel = 'This run', extraFirst }: { id: string; ir: any; onClose: () => void; /** A tab of its own for what belongs to the page that opened the drawer (a run's result, a delete button). */ extra?: React.ReactNode; extraLabel?: string; extraFirst?: boolean }) {
+export function BoxDrawer({ id, ir, onClose, extra, extraLabel = 'This run', extraFirst, onCode }: { id: string; ir: any; onClose: () => void; /** Shows the files of the step on the page's own Code tab, in place of the tab in this drawer. */ onCode?: () => void; /** A tab of its own for what belongs to the page that opened the drawer (a run's result, a delete button). */ extra?: React.ReactNode; extraLabel?: string; extraFirst?: boolean }) {
   const dialog = useDialog<HTMLElement>({ modal: false })
   // the source of a box is read by the builder, which a hosted server does not have
   const hosted = useContext(Hosted)
@@ -87,7 +85,7 @@ export function BoxDrawer({ id, ir, onClose, extra, extraLabel = 'This run', ext
   const node = ir.nodes[id]
   const comp = comps.data?.find((c) => c.name === node.use)
   const promptKeys: string[] = [...new Set<string>([...(typeof node.config?.prompt === 'string' ? [node.config.prompt] : []), ...(comp?.prompts ?? [])])]
-  const tabs: [DTab, string][] = [...(extra ? ([['extra', extraLabel]] as [DTab, string][]) : []), ['prompt', 'Prompt'], ['tools', 'Tools'], ['output', 'Output'], ['behaviour', 'Behaviour'], ...(hosted ? [] : ([['code', 'Code']] as [DTab, string][])), ['history', 'History']]
+  const tabs: [DTab, string][] = [...(extra ? ([['extra', extraLabel]] as [DTab, string][]) : []), ['prompt', 'Prompt'], ['tools', 'Tools'], ['output', 'Output'], ['behaviour', 'Behaviour'], ...(hosted || onCode ? [] : ([['code', 'Code']] as [DTab, string][])), ['history', 'History']]
   // open on the prompt when the box has one, unless the person already chose a tab
   useEffect(() => { if (!touched && !(extra && extraFirst) && promptKeys.length) setTab('prompt') }, [comps.data])
   useEffect(() => {
@@ -106,12 +104,12 @@ export function BoxDrawer({ id, ir, onClose, extra, extraLabel = 'This run', ext
             <span className="small muted"><code>{node.use}</code></span>
           </div>
         </div>
-        <IconButton icon="x" label="Close" onClick={onClose} autoFocus />
+        <span className="row" style={{ flexWrap: 'nowrap' }}>{onCode && <Button size="sm" icon="code" onClick={onCode}>Code</Button>}<IconButton icon="x" label="Close" onClick={onClose} autoFocus /></span>
       </div>
       <div className="dbody">
         <Tabs tabs={tabs} value={tab} onChange={choose} label="Box details" />
         {tab === 'extra' && extra}
-        {!comp && comps.data && <Notice tone="warn">This box points at <code>{node.use}</code>, which is not built yet. Use Build it on its client folder.</Notice>}
+        {!comp && comps.data && <Notice tone="warn">This box points at <code>{node.use}</code>, which has no code yet.</Notice>}
         {tab === 'behaviour' && (
           <div className="col">
             <h3>Kind</h3><span>{comp ? KIND_LABEL[comp.kind] ?? comp.kind : 'Not built yet'}{comp?.description ? `. ${comp.description}` : ''}</span>
@@ -119,7 +117,6 @@ export function BoxDrawer({ id, ir, onClose, extra, extraLabel = 'This run', ext
             {node.over && <><h3>Repeats over</h3><code>{node.over}</code></>}
             {comp?.ports && comp.ports.length > 1 && <><h3>Exits</h3><div className="row">{comp.ports.map((p: string) => <Chip key={p}>{p}</Chip>)}</div></>}
             {comp?.portsFromConfig && <p className="muted small">Exits come from the classes in the settings.</p>}
-            <p className="muted small">Prompts and the code of a client's own box are edited in their tabs. Boxes and arrows are edited in the client folder.</p>
           </div>
         )}
         {tab === 'output' && (
@@ -247,50 +244,11 @@ function CodeTab({ name }: { name: string }) {
   )
 }
 
+/** A workflow by its own name. When its files are on this computer it is the same page as the client folder. */
 export function Builder({ name }: { name: string }) {
   const hosted = useContext(Hosted)
-  const [label, setLabel] = useState<string | null>(null)
-  const wf = useGet<any>(`/v1/workflows/${name}`)
-  const g = useGet<{ bundleId: string; graph: Graph; ir: any; check: any }>(label ? `/v1/workflows/${name}/graph?label=${label}` : null)
-  const mon = useGet<{ byBox: any[] }>(`/v1/monitoring/${encodeURIComponent(name)}`)
-  const [sel, setSel] = useState<string | null>(null)
-  const labels = Object.keys(wf.data?.labels ?? {})
-  useEffect(() => {
-    if (wf.data && !label) setLabel(labels.includes('live') ? 'live' : labels.includes('draft') ? 'draft' : labels[0] ?? null)
-  }, [wf.data])
-  const comps = useGet<any[]>('/v1/components')
-  const clients = useGet<any[]>(hosted ? null : '/api/clients')
-  const folder = clients.data?.find((c) => c.workflow === name)
-  const stats = useMemo(() => boxStats(g.data?.ir, mon.data?.byBox), [g.data?.ir, mon.data?.byBox])
-  const compCols: Column<any>[] = [
-    { key: 'name', header: 'Component', primary: true, sort: (c) => c.name, cell: (c) => <code>{c.name}</code> },
-    { key: 'kind', header: 'Kind', sort: (c) => c.kind, cell: (c) => <Chip>{KIND_LABEL[c.kind] ?? c.kind}</Chip> },
-    { key: 'desc', header: 'What it does', secondary: true, cell: (c) => <span className="muted">{c.description}</span> },
-  ]
-  return (
-    <>
-      <PageHeader title={name} breadcrumbs={[{ label: 'Workflows', href: '#/workflows' }, { label: name }]} description={g.data ? `Deployment ${g.data.bundleId}` : undefined}
-        actions={<>
-          {labels.length === 1 && <Chip status={labels[0] === 'live' ? 'success' : undefined}>{labels[0]}</Chip>}
-          {labels.length > 1 && <SegmentedControl label="Show the deployment labelled" value={label ?? labels[0]} options={labels.map((l) => ({ id: l, label: l }))} onChange={(l) => { setLabel(l); setSel(null) }} />}
-          <LinkButton href={`#/runs?workflow=${name}`} icon="play">Runs</LinkButton>
-          <LinkButton href={`#/deployments/${name}`} icon="rocket">Deployments</LinkButton>
-        </>} />
-      <ErrorBox error={g.error} onRetry={g.reload} />
-      {!g.data && wf.status === 404 ? <Card flush><EmptyState icon="workflow" title="Not deployed yet">{hosted ? 'This workflow appears here once it has been deployed to this server.' : 'The picture appears after the first deploy. Running a test below deploys a draft.'}</EmptyState></Card> : !g.data ? <Skeleton h={420} /> : (
-        <>
-          {g.data.check.errors.length > 0 && <Notice tone="bad">The compiler found problems: {g.data.check.errors.map((e: any) => e.text).join(' ')}</Notice>}
-          <Canvas graph={g.data.graph} stats={stats} selected={sel} onSelect={setSel} layoutKey={`wf:${getTenant()}:${name}:${label}`} drawer={sel && g.data.ir.nodes[sel] ? <BoxDrawer id={sel} ir={g.data.ir} onClose={() => setSel(null)} /> : null} />
-          <p className="muted small">Click a box to see its prompt, tools, output, behaviour, code and history. Drag boxes to move them (Shift and drag selects several), press F for full screen.{' '}
-            {folder ? <>Boxes and arrows are edited in the client folder: <a href={`#/clients/${folder.name}`}>open {folder.name}</a>.</> : hosted ? 'Boxes and arrows are edited in the console on your own machine.' : 'This workflow has no client folder in this workspace, so its boxes and arrows cannot be edited here.'}
-          </p>
-        </>
-      )}
-      {!hosted && (wf.data || wf.status === 404) && <RunTest workflow={name} choose title="Run a test" onRan={wf.data ? undefined : wf.reload} />}
-      <Card title="Component library" description="What a box can be today. Boxes that do not fit are built from the client folder." flush>
-        {!comps.data ? <Loading what="components" /> : <DataTable caption="Component library" columns={compCols} rows={comps.data} rowKey={(c) => c.name} defaultSort={{ key: 'kind', dir: 'asc' }} />}
-      </Card>
-    </>
-  )
+  const found = useGet<{ folder: string | null }>(hosted ? null : `/api/workflows/${encodeURIComponent(name)}/folder`)
+  const me = useGet<{ memberships?: { role: string }[] }>('/v1/auth/me')
+  if (!hosted && !found.data && !found.error) return <Loading what="the workflow" />
+  return <WorkflowPage key={found.data?.folder ?? ''} folder={found.data?.folder ?? undefined} workflow={name} owner={!!me.data?.memberships?.some((m) => m.role === 'agency-owner')} />
 }
-

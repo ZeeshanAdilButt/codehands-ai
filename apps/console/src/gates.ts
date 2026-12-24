@@ -30,7 +30,12 @@ export const CONSOLE_ROUTES: Record<string, Gate> = {
   'DELETE /api/interviews/:id': { perm: 'builder.use' },
   'GET /api/clients': { perm: 'builder.use' },
   'GET /api/clients/:name': { perm: 'builder.use' },
+  'GET /api/workflows/:name/folder': { perm: 'builder.use' },
+  'POST /api/workflows/:name/folder': { perm: 'build.write' },
+  'GET /api/clients/:name/files': { perm: 'builder.use' },
   'GET /api/clients/:name/file': { perm: 'builder.use' },
+  // starts Explorer, VS Code or a coding assistant on this computer: the owner alone, and the handler checks where the call came from
+  'POST /api/clients/:name/open': { perm: 'programs.open' },
   'GET /api/clients/:name/export': { perm: 'builder.use' },
   'POST /api/clients/:name/check': { perm: 'builder.use' },
   // the client's own data tables: the agency edits tables.yaml, only the owner runs its SQL
