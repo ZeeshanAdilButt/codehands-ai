@@ -331,12 +331,16 @@ export class Worker {
     const job = msg.payload as RunJob
     // another worker may have taken the message (this one looked dead for too long): then this pass must stop
     const lost = new AbortController()
+    const what = { workspace: msg.tenantId, run: job.runId, job: msg.id, type: job.type, attempt: msg.attempts }
+    const started = Date.now()
+    this.o.log?.info('run job started', what)
     const beat = setInterval(() => void this.queue.touch(msg.id, msg.attempts).then((mine) => { if (mine === false) lost.abort(new Error('another worker took this run over')) }).catch(() => {}), this.o.heartbeatMs ?? 30_000)
     try {
       const r = await this.engine.process(msg.tenantId, job.runId, job.type === 'resume' ? job.answer : undefined, { signal: lost.signal, ...(job.type === 'resume' && job.reviewId ? { reviewId: job.reviewId } : {}) })
       // a box with retry_for waits for its next round: the run starts again then, from its checkpoint
       if (r.retryAt) await this.queue.enqueue({ tenantId: msg.tenantId, queue: RUN_QUEUE, payload: { type: 'start', runId: job.runId } satisfies RunJob, runAt: r.retryAt, dedupeKey: `retry:${job.runId}:${r.retryAt.toISOString()}` })
       await this.queue.complete(msg.id, msg.attempts)
+      this.o.log?.info('run job finished', { ...what, status: r.status, ms: Date.now() - started })
     } catch (e) {
       const text = String((e as Error).message ?? e)
       const { final } = await this.queue.fail(msg.id, text, { retryInMs: this.o.retryInMs ?? 1000, attempts: msg.attempts })
