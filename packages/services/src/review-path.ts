@@ -47,7 +47,7 @@ export async function reviewPath(db: Database, r: { runId: string; nodeId: strin
     const before = ran.get(n.node_id)
     ran.set(n.node_id, { status: n.status, port: n.port, times: (before?.times ?? 0) + 1, failed: (before?.failed ?? 0) + (n.status === 'failed' ? 1 : 0) })
   }
-  const path: PathStep[] = [...ran].map(([id, n]) => ({ ...step(id), state: n.status === 'failed' ? 'problem' : 'done', ...named(n.port), ...(n.times > 1 ? { times: n.times } : {}), ...(n.failed ? { failed: n.failed } : {}) }))
+  const path: PathStep[] = [...ran].map(([id, n]) => ({ ...step(id), state: n.failed ? 'problem' : 'done', ...named(n.port), ...(n.times > 1 ? { times: n.times } : {}), ...(n.failed ? { failed: n.failed } : {}) }))
   path.push({ ...step(r.nodeId), state: 'now' })
   for (const e of ir?.edges ?? []) if (e.from === r.nodeId) path.push({ ...step(e.to), state: 'next', ...named(e.port) })
 
