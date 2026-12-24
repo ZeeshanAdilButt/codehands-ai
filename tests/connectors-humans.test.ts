@@ -27,6 +27,7 @@ edges:
 async function setup(opts: { now?: () => Date } = {}) {
   const p = await miniPlatform([...library, textTrigger, mark('code/ok'), mark('code/no')])
   await deploy(p, WF)
+  await p.root.forTenant(T).query('insert into recording_policies (tenant_id, policy) values ($1, $2::jsonb)', [T, JSON.stringify({ disabled: ['email'] })])
   const start = async (text = 'PO-1', qty = 10) => {
     const { runId } = await p.engine.createRun({ tenantId: T, workflow: 'approvals', input: { text, qty }, triggerKind: 'api' })
     await p.engine.process(T, runId)

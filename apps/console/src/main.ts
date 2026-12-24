@@ -1,3 +1,4 @@
+import { errorMessage } from '@ap/control-api'
 import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
@@ -37,13 +38,11 @@ const server = serve({ fetch: createConsoleApp(c, { staticDir }).fetch, port, ho
 const url = `http://127.0.0.1:${port}`
 console.log(`Code Hands AI is running: ${url}`)
 if (owner.created && owner.password) {
-  // the password itself is never printed: this output often ends up in a log
-  console.log(`First start: an agency owner was created. Email: ${owner.email}`)
-  console.log(`The password is in ${join(c.dataDir, FIRST_LOGIN_FILE)} (outside git). Change it after you sign in: the file is then deleted. Or set JIFFY_OWNER_PASSWORD before the first start.`)
+  console.log(`Find the new agency owner login in ${join(c.dataDir, FIRST_LOGIN_FILE)} (outside git). It is deleted when you change the password, and the console asks you to change it after you sign in.`)
 } else if (owner.created) {
-  console.log(`First start: an agency owner was created. Email: ${owner.email}  Password: the one in JIFFY_OWNER_PASSWORD`)
+  console.log('An agency owner was created using the configured login.')
 } else {
-  console.log(`Sign in as ${owner.email} (the first password is in the first-login file, until you change it). Lost it? pnpm ops reset-link --email ${owner.email}`)
+  console.log('Sign in with the agency owner account. For password recovery use pnpm ops reset-link --email <address>.')
 }
 console.log('Workers, schedules, alerts and review notices run in this process. Your client folders are in clients/<workspace>/. Press Ctrl+C to stop.')
 

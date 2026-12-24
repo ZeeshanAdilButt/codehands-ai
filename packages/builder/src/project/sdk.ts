@@ -109,7 +109,9 @@ export function vendorSdk(projectRoot: string, src: SdkSources) {
     const from = join(src.root, f.from)
     if (!existsSync(from)) throw new Error(`The SDK source ${f.from} is missing from ${src.root}.`)
     mkdirSync(dirname(join(dir, f.to)), { recursive: true })
-    writeFileSync(join(dir, f.to), readFileSync(from, 'utf8').replace(/\r\n/g, '\n'))
+    let text = readFileSync(from, 'utf8').replace(/\r\n/g, '\n')
+    if (f.to === 'ports/index.ts') text = text.replace(/^export \* from '\.\/(?:recording|state)\.ts'\n?/gm, '')
+    writeFileSync(join(dir, f.to), text)
   }
   writeFileSync(join(dir, 'core', 'index.ts'), CORE_INDEX)
   writeFileSync(join(dir, 'components', 'index.ts'), COMPONENTS_INDEX)

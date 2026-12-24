@@ -1,3 +1,4 @@
+import { errorMessage } from '@ap/control-api'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { serve } from '@hono/node-server'
@@ -26,7 +27,7 @@ async function statusTable(p: Platform, runs: { messageId: string; runId: string
   for (const r of runs) {
     const d = (await p.services.runs.get(T, r.runId))!
     const boxes = d.nodes.map((n) => `${n.nodeId}${n.status === 'ok' ? '' : '(' + n.status + ')'}`).join(' > ')
-    line(`  ${r.messageId.padEnd(28)} ${d.run.status.padEnd(9)} ${boxes}`)
+    line(`  ${r.runId.padEnd(28)} ${d.run.status.padEnd(9)} ${boxes}`)
   }
 }
 
@@ -118,7 +119,7 @@ async function serveApi() {
   // local demo: a machine key so scripts can call it; people sign in through /v1/auth (see docs/accounts.md)
   const apiKey = process.env.AP_API_KEY ?? 'dev-key'
   const server = serve({ fetch: createApp(p, { apiKey, blueprints: createBlueprintRegistry() }).fetch, port, hostname: host })
-  line(`control API on http://${host}:${port}  (curl -H "authorization: Bearer ${apiKey}" -H "x-tenant-id: ${T}" -H "x-role: agency-owner" ...)`)
+  line(`control API on http://${host}:${port}`)
   const stop = async () => {
     await loop.stop()
     await timers.stop()

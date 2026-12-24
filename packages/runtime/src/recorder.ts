@@ -1,3 +1,4 @@
+import { errorMessage, operational, privateValues, recording, workingValue } from '@ap/ports'
 import type { Database, EventSink } from '@ap/ports'
 import { isEventType, type PlatformEvent } from '@ap/core'
 
@@ -10,7 +11,7 @@ export type EventListener = (e: PlatformEvent) => Promise<void>
 export class Recorder implements EventSink {
   private listeners: EventListener[] = []
   /** `onListenerError` hears about a listener that failed. The event is already stored, so a failing view (rollups) never fails the run. */
-  constructor(private db: Database, private onListenerError: (e: unknown, event: PlatformEvent) => void = (e) => console.warn('event listener failed:', (e as Error)?.message ?? e)) {}
+  constructor(private db: Database, private onListenerError: (e: unknown, event: PlatformEvent) => void = e => console.warn('event listener failed', errorMessage(e)), private executionKey?: Buffer) {}
 
   onEvent(l: EventListener): this {
     this.listeners.push(l)
@@ -20,7 +21,13 @@ export class Recorder implements EventSink {
   async write(event: Omit<PlatformEvent, 'ts'> & { ts?: string }): Promise<void> {
     if (!isEventType(event.type)) throw new Error(`unknown event type "${event.type}": add it to EVENT_INFO in packages/core/src/events.ts`)
     const ts = event.ts ?? new Date().toISOString()
-    const full: PlatformEvent = { ...event, ts, data: event.data ?? {} }
+    const safe = await recording(this.db, event.tenantId)
+    const data = safe.json(event.data ?? {})
+    const replayData = event.type.startsWith('call.') ? { output: event.data?.output }
+      : event.type === 'review.answered' ? { answer: event.data?.answer }
+      : event.type === 'node.finished' ? { prompts: event.data?.prompts } : undefined
+    const sealed = replayData && privateValues([event.tenantId, event.runId, event.type, event.nodeId ?? ''], replayData, safe.json(replayData), this.executionKey)
+    const full: PlatformEvent = { ...event, ts, data: JSON.parse(data) }
     const stored = await this.db.transaction(async (tx) => {
       await lockRunLog(tx, event.runId)
       if (event.key) {
@@ -28,9 +35,9 @@ export class Recorder implements EventSink {
         if (dup.length) return false
       }
       await tx.query(
-        `insert into events (tenant_id, run_id, seq, type, node_id, ts, data, event_key)
-         select $1, $2, coalesce(max(seq), 0) + 1, $3, $4, $5, $6::jsonb, $7 from events where run_id = $2`,
-        [event.tenantId, event.runId, event.type, event.nodeId ?? null, ts, JSON.stringify(full.data), event.key ?? null],
+        `insert into events (tenant_id, run_id, seq, type, node_id, ts, data, event_key, private_data)
+         select $1, $2, coalesce(max(seq), 0) + 1, $3, $4, $5, $6::jsonb, $7, $8 from events where run_id = $2`,
+        [event.tenantId, event.runId, event.type, event.nodeId ?? null, ts, data, event.key ?? null, sealed ?? null],
       )
       return true
     })
@@ -53,14 +60,17 @@ export async function lockRunLog(tx: Database, runId: string): Promise<void> {
   await tx.query('select pg_advisory_xact_lock(2, hashtext($1))', [runId])
 }
 
-export async function readEvents(db: Database, runId: string): Promise<(PlatformEvent & { seq: number })[]> {
-  const rows = await db.query('select seq, type, node_id, ts, data, tenant_id, run_id from events where run_id = $1 order by seq', [runId])
+export async function readEvents(db: Database, runId: string, replay?: { key?: Buffer }): Promise<(PlatformEvent & { seq: number })[]> {
+  const rows = await db.query('select seq, type, node_id, ts, data, private_data, tenant_id, run_id from events where run_id = $1 order by seq', [runId])
   return rows.map((r) => ({
     seq: r.seq,
     type: r.type,
     nodeId: r.node_id ?? undefined,
     ts: new Date(r.ts).toISOString(),
-    data: r.data ?? {},
+    // Legacy events may predate mandatory credential filtering.
+    data: replay
+      ? workingValue([r.tenant_id, runId, r.type, r.node_id ?? ''], JSON.parse(operational.json(r.data ?? {})), r.private_data, replay.key)
+      : r.data ?? {},
     tenantId: r.tenant_id,
     runId: r.run_id,
   }))

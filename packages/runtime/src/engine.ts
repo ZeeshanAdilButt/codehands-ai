@@ -1,5 +1,6 @@
+import { hasRedaction, operational, privateValues, workingValue, recording, openState, sealState } from '@ap/ports'
 import { Command } from '@langchain/langgraph'
-import { BadRequestError, NotFoundError, newId, type ComponentRegistry, type PlatformEvent, type WorkflowIR } from '@ap/core'
+import { BadRequestError, NotFoundError, stableHash, newId, type ComponentRegistry, type PlatformEvent, type WorkflowIR } from '@ap/core'
 import type { Database, DatabaseRoot, HumanAnswer, TuningSnapshot } from '@ap/ports'
 import { DbCheckpointSaver } from './checkpointer.ts'
 import { CallBroker, RunTracker, buildReplaySource, type ReplayPlan } from './calls.ts'
@@ -23,6 +24,7 @@ export interface BundleResolver {
 }
 
 export interface EngineDeps extends Omit<HarnessDeps, 'sink'> {
+  executionKey?: Buffer
   root: DatabaseRoot
   bundles: BundleResolver
   /** Extra listeners on every event (monitoring rollups). Built per tenant handle. */
@@ -68,7 +70,7 @@ export class RunEngine {
   constructor(private d: EngineDeps) {}
 
   private recorder(db: Database): Recorder {
-    const r = new Recorder(db, this.d.onListenerError)
+    const r = new Recorder(db, this.d.onListenerError, this.d.executionKey)
     for (const l of this.d.listeners?.(db) ?? []) r.onEvent(l)
     return r
   }
@@ -77,17 +79,31 @@ export class RunEngine {
   async createRun(req: RunRequest & { mode?: string; parentRunId?: string; meta?: Record<string, unknown> }): Promise<{ runId: string; deduped: boolean }> {
     const db = this.d.root.forTenant(req.tenantId)
     const id = newId('run')
+    const safe = await recording(db, req.tenantId)
+    const meta = { label: req.label ?? 'live', ...(req.meta ?? {}) }
+    const input = req.input ?? null
+    const customer = req.customer ?? null
+    const recorded = [safe.text(customer ?? '') || null, safe.json(input), safe.json(meta)] as const
+    const privateInput = privateValues([req.tenantId, id, 'input'], { input, customer }, JSON.stringify({ input: JSON.parse(recorded[1]), customer: recorded[0] }), this.d.executionKey)
+    const changed = recorded[0] !== customer || recorded[1] !== JSON.stringify(input) || recorded[2] !== JSON.stringify(meta)
+    const active = changed ? sealState([req.tenantId, id], JSON.stringify({ input, customer, meta }), this.d.executionKey) : null
+    const dedupe = req.dedupeKey
+    // Older preview builds hashed some keys. Keep accepting those rows across policy changes.
+    if (dedupe) {
+      const [prior] = await db.query('select id from runs where workflow = $1 and dedupe_key = $2', [req.workflow, 'hash:' + stableHash(dedupe)])
+      if (prior) return { runId: prior.id, deduped: true }
+    }
     const rows = await db.query(
-      `insert into runs (id, tenant_id, workflow, bundle_id, status, mode, trigger_kind, dedupe_key, customer, input, parent_run_id, meta)
-       values ($1,$2,$3,$4,'queued',$5,$6,$7,$8,$9::jsonb,$10,$11::jsonb)
+      `insert into runs (id, tenant_id, workflow, bundle_id, status, mode, trigger_kind, dedupe_key, customer, input, parent_run_id, meta, active_state, private_input)
+       values ($1,$2,$3,$4,'queued',$5,$6,$7,$8,$9::jsonb,$10,$11::jsonb,$12,$13)
        on conflict (tenant_id, workflow, dedupe_key) where dedupe_key is not null do nothing returning id`,
-      [id, req.tenantId, req.workflow, req.bundleId ?? null, req.mode ?? 'live', req.triggerKind, req.dedupeKey ?? null, req.customer ?? null, JSON.stringify(req.input ?? null), req.parentRunId ?? null, JSON.stringify({ label: req.label ?? 'live', ...(req.meta ?? {}) })],
+      [id, req.tenantId, req.workflow, req.bundleId ?? null, req.mode ?? 'live', req.triggerKind, dedupe ?? null, recorded[0], recorded[1], req.parentRunId ?? null, recorded[2], active, privateInput],
     )
     if (!rows.length) {
-      const existing = await db.query('select id from runs where workflow = $1 and dedupe_key = $2', [req.workflow, req.dedupeKey])
+      const existing = await db.query('select id from runs where workflow = $1 and dedupe_key = $2', [req.workflow, dedupe])
       return { runId: existing[0].id, deduped: true }
     }
-    await this.recorder(db).write({ tenantId: req.tenantId, runId: id, type: 'run.requested', data: { workflow: req.workflow, trigger: req.triggerKind, dedupeKey: req.dedupeKey, mode: req.mode ?? 'live' } })
+    await this.recorder(db).write({ tenantId: req.tenantId, runId: id, type: 'run.requested', data: { workflow: req.workflow, trigger: req.triggerKind, dedupeKey: dedupe, mode: req.mode ?? 'live' } })
     return { runId: id, deduped: false }
   }
 
@@ -116,6 +132,8 @@ export class RunEngine {
     if (['finished', 'failed', 'cancelled'].includes(run.status)) return { status: run.status }
 
     const ids = { tenantId, runId }
+    const safe = await recording(db, tenantId)
+    if (run.active_state) Object.assign(run, JSON.parse(openState([tenantId, runId], run.active_state, this.d.executionKey)))
     // pin the bundle on the first start; later passes reuse it
     let bundle: Bundle | undefined
     if (run.bundle_id) bundle = await this.d.bundles.get(tenantId, run.bundle_id)
@@ -131,7 +149,7 @@ export class RunEngine {
     try {
       const compiled = await this.compileFor(bundle)
       const wasWaiting = run.status === 'waiting'
-      const saver = new DbCheckpointSaver(db, tenantId, opts.signal)
+      const saver = new DbCheckpointSaver(db, tenantId, this.d.executionKey, opts.signal)
       const cfg = { configurable: { thread_id: runId }, recursionLimit: RECURSION_LIMIT }
 
       // An answer is for one review. A message delivered again after the run moved on must not answer the next one.
@@ -158,8 +176,17 @@ export class RunEngine {
       let replay: ReplayPlan | undefined
       if (run.mode === 'replay' && run.meta?.replay) {
         const m = run.meta.replay
-        const events = m.sourceRunId ? await readEvents(db, m.sourceRunId) : []
-        replay = { source: buildReplaySource(m.sourceRunId ?? null, events), promptTexts: m.promptTexts, useBundlePrompts: m.useBundlePrompts, allowLiveModel: m.allowLiveModel !== false }
+        const events = m.sourceRunId ? await readEvents(db, m.sourceRunId, { key: this.d.executionKey }) : []
+        const source = buildReplaySource(m.sourceRunId ?? null, events)
+        if (hasRedaction(run.input)) {
+          const trigger = compiled.triggerId
+          const prior = events.find(e => e.nodeId === trigger && e.type === 'node.finished')
+          if (compiled.ir.nodes[trigger].use !== 'triggers/email' || !prior?.data.output) {
+            throw new BadRequestError('Cannot replay a redacted trigger input.')
+          }
+          source.recordedEmail = { nodeId: trigger, output: JSON.parse(safe.json(prior.data.output)) }
+        }
+        replay = { source, promptTexts: m.promptTexts, useBundlePrompts: m.useBundlePrompts, allowLiveModel: m.allowLiveModel !== false }
       }
       const broker = new CallBroker({ sink, tenantId, runId, tracker, replay, signal: opts.signal })
       const reviewIds = Object.entries(compiled.ir.nodes).filter(([, n]) => this.d.registry.get(n.use)?.kind === 'review').map(([id]) => id)
@@ -191,8 +218,10 @@ export class RunEngine {
       }
       opts.signal?.throwIfAborted()
       const output = { nodes: out.nodes }
+      const displayed = safe.json(output)
+      const privateOutput = privateValues([tenantId, runId, 'output'], output, displayed, this.d.executionKey)
       // only the pass that holds the run ends it: never over a cancel or a failure that was recorded meanwhile
-      const [ended] = await db.query(`update runs set status = 'finished', output = $1::jsonb, finished_at = now() where id = $2 and status = 'running' returning id`, [JSON.stringify(output), runId])
+      const [ended] = await db.query(`update runs set status = 'finished', active_state = null, output = $1::jsonb, private_output = $3, finished_at = now() where id = $2 and status = 'running' returning id`, [displayed, runId, privateOutput])
       if (!ended) return { status: (await db.query('select status from runs where id = $1', [runId]))[0].status }
       await recorder.write({ ...ids, type: 'run.finished', data: { costUsd: tracker.costUsd, tokens: tracker.tokens, steps: tracker.steps, ms: Date.now() - new Date(run.created_at).getTime() } })
       await this.d.budgets.record(tenantId, { costUsd: 0, tokens: 0, runs: 1 })
@@ -215,7 +244,7 @@ export class RunEngine {
   }
 
   async failRun(db: Database, recorder: Recorder, ids: { tenantId: string; runId: string }, error: string, code?: string) {
-    const [failed] = await db.query(`update runs set status = 'failed', error = $1, finished_at = now() where id = $2 and status not in ('finished','failed','cancelled') returning id`, [error, ids.runId])
+    const [failed] = await db.query(`update runs set status = 'failed', active_state = null, error = $1, finished_at = now() where id = $2 and status not in ('finished','failed','cancelled') returning id`, [(await recording(db, ids.tenantId)).text(error), ids.runId])
     if (failed) await recorder.write({ ...ids, type: 'run.failed', data: { error, code } })
   }
 
@@ -240,8 +269,13 @@ export class RunEngine {
       if (b.workflow !== src.workflow) throw new BadRequestError(`bundle ${o.bundleId} is not a bundle of ${src.workflow}`)
     }
     if (src.meta?.purged) throw new BadRequestError(`run ${o.sourceRunId} had its payloads purged by the retention policy and cannot be replayed`)
+    const values = workingValue([o.tenantId, src.id, 'input'], { input: src.input, customer: src.customer }, src.private_input, this.d.executionKey)
+    const input = JSON.parse(operational.json(values.input))
+    if (hasRedaction(operational.json(values.customer ?? null)) || (hasRedaction(input) && src.trigger_kind !== 'email')) {
+      throw new BadRequestError('Cannot replay because required input was redacted.')
+    }
     const { runId } = await this.createRun({
-      tenantId: o.tenantId, workflow: src.workflow, input: src.input, triggerKind: 'replay', customer: src.customer ?? undefined,
+      tenantId: o.tenantId, workflow: src.workflow, input, triggerKind: 'replay', customer: values.customer ?? undefined,
       bundleId: o.bundleId ?? src.bundle_id ?? undefined, mode: 'replay', parentRunId: o.sourceRunId,
       meta: { replay: { sourceRunId: o.sourceRunId, promptTexts: o.promptTexts, useBundlePrompts: o.useBundlePrompts, allowLiveModel: o.allowLiveModel !== false } },
     })

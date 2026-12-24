@@ -17,6 +17,7 @@ const get = async (token: string, path: string, h: Record<string, string> = {}) 
 beforeAll(async () => {
   p = await createPlatform({ accountCost: { N: 16, r: 8, p: 1 }, mailer: new MemoryMailer() })
   await seedOrderIntake(p, T)
+  await p.root.forTenant(T).query('insert into recording_policies (tenant_id, policy) values ($1, $2::jsonb)', [T, JSON.stringify({ disabled: ['email'] })])
   const mailbox = new FakeMailbox(true)
   mailbox.deliver(...loadEmails())
   await p.services.ingress.pollMailbox(T, 'orders-mailbox', mailbox)

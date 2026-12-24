@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { defineComponent, library } from '@ap/components'
 import { exit } from '@ap/core'
+import { executionKey, openState, sealState } from '@ap/ports'
 import { RunEngine } from '@ap/runtime'
 import { PgQueue } from '@ap/adapters'
 import { RUN_QUEUE, Worker, type RunJob } from '@ap/services'
@@ -219,7 +220,9 @@ edges:
 `
 
   it('a run that was already waiting inside a long for-each when the limit arrived still carries on', async () => {
-    const p = await miniPlatform([manual, double, forEach, ask])
+    const testKey = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+    const key = executionKey(testKey)
+    const p = await miniPlatform([manual, double, forEach, ask], { env: { AP_EXECUTION_KEY: testKey } })
     await deploy(p, `workflow: asked\nversion: 1\nnodes:\n  start: { use: triggers/manual }\n  loop: { use: flow/for-each, over: $.trigger.items }\n  one: { use: reviews/ask, in: { n: $.item } }\n  after: { use: code/double, in: { n: $.index } }\nedges:\n  - start -> loop\n  - loop -> one\n  - one.approved -> after\n`)
     const { runId } = await p.services.ingress.api(T, 'asked', { items: Array.from({ length: 12 }, (_, i) => i) })
     const approve = async () => {
@@ -233,9 +236,11 @@ edges:
     const rows = await p.root.query('select checkpoint_id, ns, checkpoint from checkpoints where thread_id = $1', [runId])
     let stripped = 0
     for (const r of rows) {
-      const saved = JSON.parse(Buffer.from(r.checkpoint, 'base64').toString('utf8'))
+      const raw = openState([T, runId, r.ns, r.checkpoint_id, 'cp'], r.checkpoint, key)
+      const saved = JSON.parse(Buffer.from(raw, 'base64').toString('utf8'))
       for (const st of Object.values<any>(saved.channel_values?.each ?? {})) if (st?.base) (delete st.base, stripped++)
-      await p.root.query('update checkpoints set checkpoint = $1 where thread_id = $2 and ns = $3 and checkpoint_id = $4', [Buffer.from(JSON.stringify(saved)).toString('base64'), runId, r.ns, r.checkpoint_id])
+      const updated = sealState([T, runId, r.ns, r.checkpoint_id, 'cp'], Buffer.from(JSON.stringify(saved)).toString('base64'), key)
+      await p.root.query('update checkpoints set checkpoint = $1 where thread_id = $2 and ns = $3 and checkpoint_id = $4', [updated, runId, r.ns, r.checkpoint_id])
     }
     expect(stripped).toBeGreaterThan(0)
     await approve()

@@ -58,7 +58,10 @@ export class PgQueue implements Queue {
   // `attempts` is the number the claim came with. A worker whose message was taken back and claimed again no longer
   // matches, so it cannot finish, fail or keep alive the message another worker now holds.
   async complete(id: string, attempts?: number) {
-    await this.db.query(`update queue_messages set status = 'done', locked_by = null where id = $1 and ($2::int is null or (status = 'active' and attempts = $2))`, [id, attempts ?? null])
+    await this.db.query(
+      `update queue_messages set status = 'done', payload = case when payload->>'type' = 'sealedResume' then payload - 'state' else payload end, locked_by = null where id = $1 and ($2::int is null or (status = 'active' and attempts = $2))`,
+      [id, attempts ?? null],
+    )
   }
 
   async fail(id: string, error: string, opts: { retryInMs?: number; attempts?: number } = {}) {

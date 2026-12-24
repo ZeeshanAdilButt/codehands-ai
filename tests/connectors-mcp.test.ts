@@ -342,9 +342,9 @@ edges:
       const runC = await p.services.runs.get('tenant-c', rc.runId)
 
       expect(runA?.run.status).toBe('finished')
-      expect((runA?.run.output as any)?.nodes?.post).toEqual({ tokenSeen: 'xoxb-secret-tenant-a' })
+      expect((runA?.run.output as any)?.nodes?.post).toEqual({ tokenSeen: '[REDACTED_SECRET]' })
       expect(runB?.run.status).toBe('finished')
-      expect((runB?.run.output as any)?.nodes?.post).toEqual({ tokenSeen: 'xoxb-secret-tenant-b' })
+      expect((runB?.run.output as any)?.nodes?.post).toEqual({ tokenSeen: '[REDACTED_SECRET]' })
       expect(runC?.run.status).toBe('failed')
       expect(runC?.run.error).toMatch(/tool "mcp\.slack\.chat_postMessage" does not exist/)
 
@@ -389,6 +389,7 @@ edges:
     })
     try {
       await p.services.admin.ensureTenant('acme')
+      await p.root.forTenant('acme').query('insert into recording_policies (tenant_id, policy) values ($1, $2::jsonb)', ['acme', JSON.stringify({ disabled: ['email', 'gmail'] })])
       const { url } = await p.oauth.startEmailConnect('acme', { redirect: '/connections' })
       const state = new URL(url).searchParams.get('state')!
       const cb = await p.oauth.callbackEmailConnect({ code: 'auth-code-1', state })
@@ -449,6 +450,7 @@ edges:
 
     try {
       await p.services.admin.ensureTenant('acme')
+      await p.root.forTenant('acme').query('insert into recording_policies (tenant_id, policy) values ($1, $2::jsonb)', ['acme', JSON.stringify({ disabled: ['email', 'gmail'] })])
       await p.services.mcp.upsertSource('acme', {
         name: 'email',
         kind: 'gmail',

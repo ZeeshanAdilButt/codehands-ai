@@ -191,6 +191,8 @@ export const ROUTES: Record<string, Gate> = {
 
   // ---- the agency owner ----
   'POST /v1/workflows/:name/rollback': P('live.promote'),
+  'GET /v1/recording-policy': P('recording.write'),
+  'PUT /v1/recording-policy': P('recording.write'),
   'PUT /v1/models/:name': P('models.write'),
   'PUT /v1/budgets/:scope': P('budgets.write'),
   'GET /v1/retention': P('retention.purge'),

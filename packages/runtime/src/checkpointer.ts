@@ -1,3 +1,4 @@
+import { openState, sealState } from '@ap/ports'
 import { MemorySaver } from '@langchain/langgraph'
 import type { Database } from '@ap/ports'
 
@@ -18,6 +19,7 @@ export class DbCheckpointSaver extends MemorySaver {
   constructor(
     private db: Database,
     private tenantId: string,
+    private executionKey?: Buffer,
     /** Aborted when this pass no longer holds the run: nothing more is saved for it. */
     private signal?: AbortSignal,
   ) {
@@ -35,7 +37,7 @@ export class DbCheckpointSaver extends MemorySaver {
     for (const r of cps) {
       st[threadId] ??= Object.create(null)
       st[threadId][r.ns] ??= Object.create(null)
-      st[threadId][r.ns][r.checkpoint_id] = [unb64(r.checkpoint), unb64(r.metadata), r.parent_id ?? undefined]
+      st[threadId][r.ns][r.checkpoint_id] = [unb64(openState([this.tenantId, threadId, r.ns, r.checkpoint_id, 'cp'], r.checkpoint, this.executionKey)), unb64(openState([this.tenantId, threadId, r.ns, r.checkpoint_id, 'md'], r.metadata, this.executionKey)), r.parent_id ?? undefined]
     }
     const ws = await this.db.query(
       'select ns, checkpoint_id, task_id, idx, channel, value from checkpoint_writes where thread_id = $1',
@@ -45,7 +47,7 @@ export class DbCheckpointSaver extends MemorySaver {
     for (const r of ws) {
       const key = JSON.stringify([threadId, r.ns, r.checkpoint_id])
       wr[key] ??= Object.create(null)
-      wr[key][`${r.task_id},${r.idx}`] = [r.task_id, r.channel, unb64(r.value ?? ''), '']
+      wr[key][`${r.task_id},${r.idx}`] = [r.task_id, r.channel, unb64(openState([this.tenantId, threadId, r.ns, r.checkpoint_id, r.task_id, String(r.idx)], r.value ?? '', this.executionKey)), '']
     }
   }
 
@@ -71,7 +73,7 @@ export class DbCheckpointSaver extends MemorySaver {
       `insert into checkpoints (tenant_id, thread_id, ns, checkpoint_id, parent_id, type, checkpoint, metadata)
        values ($1,$2,$3,$4,$5,'json',$6,$7)
        on conflict (thread_id, ns, checkpoint_id) do update set checkpoint = excluded.checkpoint, metadata = excluded.metadata`,
-      [this.tenantId, threadId, ns, checkpoint.id, parent ?? null, b64(cp), b64(md)],
+      [this.tenantId, threadId, ns, checkpoint.id, parent ?? null, sealState([this.tenantId, threadId, ns, checkpoint.id, 'cp'], b64(cp), this.executionKey), sealState([this.tenantId, threadId, ns, checkpoint.id, 'md'], b64(md), this.executionKey)],
     )
     return out
   }
@@ -91,7 +93,7 @@ export class DbCheckpointSaver extends MemorySaver {
       await this.db.query(
         `insert into checkpoint_writes (tenant_id, thread_id, ns, checkpoint_id, task_id, idx, channel, type, value)
          values ($1,$2,$3,$4,$5,$6,$7,'json',$8) on conflict do nothing`,
-        [this.tenantId, threadId, ns, cpId, taskId, idx, rec[1], b64(rec[2])],
+        [this.tenantId, threadId, ns, cpId, taskId, idx, rec[1], sealState([this.tenantId, threadId, ns, cpId, taskId, String(idx)], b64(rec[2]), this.executionKey)],
       )
     }
   }
