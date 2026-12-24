@@ -108,7 +108,7 @@ The first screen until a project is open (after that the first screen is Home, a
 
 ### Use Codex
 
-Check **Codex CLI** in AI settings. The app checks PATH, then the registered VS Code extension on Windows. **Ask with** selects the assistant for a managed build. **Open in Codex** in Projects starts an interactive terminal in the selected project. Its edits go directly into the working files and bypass the Build it review copy. Review and test them before committing. New projects include `AGENTS.md` pointing to the shared project instructions. Existing projects keep their own instructions.
+Check **Codex CLI** in AI settings. The app checks PATH, then the registered VS Code extension on Windows. **Ask with** selects the assistant for a managed build. **Open in Codex** in Projects starts an interactive terminal in the selected project. Its edits go directly into the working files and bypass the Build it review copy. Review and test them before committing. The terminal of **Open in Codex** and of **Open in Claude Code** gets the usual names every program needs and the assistant's own (`OPENAI_` and `CODEX_`, or `ANTHROPIC_` and `CLAUDE_`), none of the app's keys; anything else the assistant needs goes in its own settings. New projects include `AGENTS.md` pointing to the shared project instructions. Existing projects keep their own instructions.
 
 **Runs** use the platform database in the app's data folder. Deploys and runs made from a project are also listed per project (`projects\<key>\runs.jsonl`, shown in the project card).
 
