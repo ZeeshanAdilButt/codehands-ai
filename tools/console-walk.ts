@@ -312,7 +312,7 @@ async function walkInteractions(browser: Browser, combo: Combo, creds: { owner: 
     for (let i = 0; i < n; i++) { await page.locator('button.pick').nth(i).click(); await page.waitForTimeout(80); await inspect(page, `${where} kind ${i}`); await page.click('.modal button:has-text("Choose another")') }
     await page.keyboard.press('Escape')
   })
-  await step('people invite, empty', async () => { await go('/people'); await page.click('button:has-text("Create the invitation")', { timeout: 1500 }).catch(() => undefined) })
+  await step('people invite, empty', async () => { await go('/people'); await page.click('button:has-text("Invite someone")', { timeout: 1500 }).catch(() => undefined); await page.click('button:has-text("Create the invitation")', { timeout: 1500 }).catch(() => undefined) })
   await step('people invite, bad email', async () => { await page.fill('input[placeholder="name@company.com"]', 'nope'); await page.click('button:has-text("Create the invitation")', { timeout: 1500 }).catch(() => undefined); await page.waitForTimeout(500) })
   await ctx.close()
 }
