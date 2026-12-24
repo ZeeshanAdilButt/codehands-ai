@@ -90,6 +90,48 @@ describe('runs lost between two writes are picked up again', () => {
     expect(await status(p, runId)).toBe('finished')
   })
 
+  /** What the review box got back from a person whose answer was stored, but never queued. */
+  async function lostCorrection() {
+    const got: unknown[] = []
+    const fixes = defineComponent({
+      kind: 'review', name: 'reviews/fixes', config: z.object({}), ports: ['approve'], input: z.object({ n: z.number() }), output: z.object({ n: z.number() }),
+      async run({ input, ctx }) {
+        const answer = await ctx.askHuman({ question: 'ok?', options: ['approve'], data: { email: 'old@acme.test' } })
+        got.push(answer.changes)
+        return exit('approve', input)
+      },
+    })
+    const p = await miniPlatform([...basicLib, fixes])
+    await deploy(p, REVIEW.replace('workflow: asks', 'workflow: fixes').replace('reviews/ask', 'reviews/fixes'))
+    const runId = await create(p, 'fixes')
+    await p.engine.process(T, runId)
+    const [review] = await p.root.query<{ id: string }>('select id from reviews where run_id = $1', [runId])
+    const enqueue = p.queue.enqueue.bind(p.queue)
+    p.queue.enqueue = async () => { throw new Error('stopped here') }
+    await expect(p.services.runs.answerReview(T, review.id, { decision: 'approve', changes: { email: 'new@acme.test' } })).rejects.toThrow('stopped here')
+    p.queue.enqueue = enqueue
+    const [row] = await p.root.query("update reviews set answered_at = now() - interval '1 hour' where id = $1 returning answer", [review.id])
+    expect(JSON.stringify(row.answer)).toContain('[REDACTED_EMAIL]')
+    return { p, runId, got, reviewId: review.id }
+  }
+
+  it('gives the box the real values of a lost answer, not the markers that are shown', async () => {
+    const { p, runId, got } = await lostCorrection()
+    await p.services.recovery.sweep(T)
+    await p.worker.drain()
+    expect(await status(p, runId)).toBe('finished')
+    expect(got).toEqual([{ email: 'new@acme.test' }])
+  })
+
+  it('stops the run when the real values of a lost answer are gone', async () => {
+    const { p, runId, got, reviewId } = await lostCorrection()
+    await p.root.query('update reviews set pending_answer = null where id = $1', [reviewId])
+    await p.services.recovery.sweep(T)
+    await p.worker.drain()
+    expect(await status(p, runId)).toBe('failed')
+    expect(got).toEqual([])
+  })
+
   it('marks failed a run whose message used all its attempts', async () => {
     const p = await platform()
     const runId = await create(p, 'plain')

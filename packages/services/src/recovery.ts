@@ -1,4 +1,4 @@
-import type { DatabaseRoot, HumanAnswer, Queue, RunProcessor } from '@ap/ports'
+import { hasRedaction, type DatabaseRoot, type HumanAnswer, type Queue, type RunProcessor } from '@ap/ports'
 import { RUN_QUEUE, type RunJob } from './runs.ts'
 
 export interface SweepOptions {
@@ -38,15 +38,23 @@ export class RecoveryService {
     )
     for (const r of unqueued) await this.repair(tenantId, r, { type: 'start', runId: r.id }, done)
 
-    const answered = await this.root.query<{ id: string; stale: boolean; review_id: string; answer: HumanAnswer }>(
-      `select r.id, v.answered_at < now() - ${interval('$5')} as stale, v.id as review_id, v.answer from runs r
-       join lateral (select id, answer, answered_at from reviews where run_id = r.id and status = 'answered' order by answered_at desc limit 1) v on true
+    const answered = await this.root.query<{ id: string; stale: boolean; review_id: string; answer: HumanAnswer; pending_answer: string | null }>(
+      `select r.id, v.answered_at < now() - ${interval('$5')} as stale, v.id as review_id, v.answer, v.pending_answer from runs r
+       join lateral (select id, answer, pending_answer, answered_at from reviews where run_id = r.id and status = 'answered' order by answered_at desc limit 1) v on true
        where r.tenant_id = $1 and r.status = 'waiting' and v.answered_at <= now() - ${interval('$3')} and v.answer is not null
          and not exists (select 1 from reviews a where a.run_id = r.id and a.status = 'asked')
          and not ${HAS_MESSAGE} order by v.answered_at limit $4`,
       [tenantId, RUN_QUEUE, older, PER_PASS, tooOld],
     )
-    for (const r of answered) await this.repair(tenantId, r, { type: 'resume', runId: r.id, answer: r.answer, reviewId: r.review_id }, done)
+    for (const r of answered) {
+      // the answer on the row shows markers for what is hidden; the real one is sealed next to it
+      if (r.pending_answer) await this.repair(tenantId, r, { type: 'sealedResume', runId: r.id, state: r.pending_answer, reviewId: r.review_id }, done)
+      else if (!hasRedaction(r.answer)) await this.repair(tenantId, r, { type: 'resume', runId: r.id, answer: r.answer, reviewId: r.review_id }, done)
+      else {
+        await this.engine.markFailed(tenantId, r.id, 'the answer to its review was lost, and its hidden values are no longer stored')
+        done.failed++
+      }
+    }
 
     // replays run inside the process that asked for them, not through the queue
     const replays = await this.root.query<{ id: string }>(
@@ -62,7 +70,7 @@ export class RecoveryService {
   }
 
   private async repair(tenantId: string, run: { id: string; stale: boolean }, job: RunJob, done: { requeued: number; failed: number }) {
-    const reviewId = job.type === 'resume' ? job.reviewId! : null
+    const reviewId = job.type === 'start' ? null : job.reviewId!
     const [seen] = await this.root.query<{ given_up: number; swept: number }>(
       `select count(*) filter (where status = 'failed' and attempts >= max_attempts)::int as given_up,
               count(*) filter (where dedupe_key like 'sweep:%')::int as swept
