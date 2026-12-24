@@ -128,7 +128,7 @@ export class LocalRunner {
       })
     }
 
-    const git = (args: string[], cwd = workdir) => runCapture('git', ['-c', 'core.autocrlf=false', '-c', 'core.safecrlf=false', '-c', 'user.name=Code Hands AI runner', '-c', 'user.email=runner@localhost', ...args], { cwd })
+    const git = (args: string[], cwd = workdir) => runCapture('git', ['-c', 'core.autocrlf=false', '-c', 'core.safecrlf=false', '-c', 'user.name=Code Hands AI runner', '-c', 'user.email=runner@localhost', ...args], { cwd, env: childEnv(process.env, [/^GIT_/i]) })
     const must = async (args: string[], cwd?: string) => {
       const r = await git(args, cwd)
       if (r.code !== 0) throw new Error(`git ${args[0]} failed: ${(r.stderr || r.stdout).trim()}`)

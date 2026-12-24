@@ -1,9 +1,11 @@
 /** No program the server starts is given the server's own secrets. */
-import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { sanitizeEnv } from '@ap/adapters'
 import { ProviderRegistry, SettingsStore } from '@ap/ai-providers'
+import { gitCommit, gitInit, typeCheck } from '@ap/builder'
 import { doclingEnv } from '@ap/documents'
 import { childEnv } from '@ap/ports'
 import { removeDir, tempDir } from './tmp.ts'
@@ -53,4 +55,27 @@ else if (a.includes('status')) console.log('Logged in using ChatGPT')
     }
     await removeDir(dir)
   })
+  it('is what the type check and a git hook of a project get', async () => {
+    const dir = tempDir('ap-env-')
+    const probe = join(dir, 'probe.mjs')
+    const seen = join(dir, 'seen.txt').replace(/\\/g, '/')
+    writeFileSync(probe, `import { appendFileSync } from 'node:fs'\nappendFileSync(${JSON.stringify(seen)}, Object.keys(process.env).join('\\n') + '\\n')\n`)
+    process.env.AP_ACCOUNT_KEY = 'planted'
+    try {
+      await typeCheck({ repoRoot: fileURLToPath(root), tsc: { command: process.execPath, prefixArgs: [probe] } }, dir)
+      const project = join(dir, 'project')
+      mkdirSync(project)
+      await gitInit(project)
+      writeFileSync(join(project, '.git', 'hooks', 'post-commit'), `#!/bin/sh\nenv | cut -d= -f1 >> "${seen}"\n`, { mode: 0o755 })
+      writeFileSync(join(project, 'a.txt'), 'a')
+      await gitCommit(project, { files: ['a.txt'], message: 'a', identity: { name: 'A', email: 'a@example.com' }, env: { ...process.env, GIT_AUTHOR_DATE: '2026-01-01T00:00:00Z' } })
+    } finally {
+      delete process.env.AP_ACCOUNT_KEY
+    }
+    const got = readFileSync(seen, 'utf8').split('\n')
+    expect(got).toContain('GIT_AUTHOR_DATE')
+    expect(got).not.toContain('AP_ACCOUNT_KEY')
+    await removeDir(dir)
+  }, 60_000)
 })
+

@@ -1,3 +1,4 @@
+import { childEnv } from '@ap/ports'
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, relative } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -199,7 +200,7 @@ async function unifiedDiff(a: string | undefined, b: string, name: string): Prom
     writeFileSync(join(tmp, 'b'), b)
     const git = findExecutable('git')
     if (!git) return `(changed: ${name})`
-    const r = await runProcess(git, ['diff', '--no-index', '--no-color', '-U3', 'a', 'b'], { cwd: tmp })
+    const r = await runProcess(git, ['diff', '--no-index', '--no-color', '-U3', 'a', 'b'], { cwd: tmp, env: childEnv() })
     return r.stdout.split('\n').slice(4).join('\n')
   } finally {
     rmSync(tmp, { recursive: true, force: true })
@@ -231,7 +232,7 @@ function tscCommand(repoRoot: string): string | undefined {
 export async function typeCheck(env: Pick<BuildEnv, 'repoRoot' | 'tsc'>, sandbox: string): Promise<CheckLine> {
   const tsc = env.tsc?.command ?? tscCommand(env.repoRoot)
   if (!tsc) return { name: 'Type check', status: 'not run', detail: 'The TypeScript compiler was not found. Run pnpm install.' }
-  const r = await runProcess(tsc, [...(env.tsc?.prefixArgs ?? []), '--noEmit', '-p', 'tsconfig.json', '--pretty', 'false'], { cwd: sandbox, timeoutMs: 240_000, ...(env.tsc?.env ? { env: env.tsc.env } : {}) })
+  const r = await runProcess(tsc, [...(env.tsc?.prefixArgs ?? []), '--noEmit', '-p', 'tsconfig.json', '--pretty', 'false'], { cwd: sandbox, timeoutMs: 240_000, env: env.tsc?.env ?? childEnv() })
   if (r.code === 0) return { name: 'Type check', status: 'pass', detail: 'No type errors.' }
   const lines = (r.stdout + r.stderr).split(/\r?\n/).filter((l) => /error TS\d+/.test(l)).map((l) => l.replace(sandbox.replace(/\\/g, '/') + '/', ''))
   return { name: 'Type check', status: 'fail', detail: (lines.slice(0, 12).join('\n') || (r.stdout + r.stderr).slice(0, 600)).trim() }
