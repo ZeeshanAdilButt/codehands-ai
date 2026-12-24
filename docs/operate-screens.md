@@ -18,19 +18,43 @@ Question: what happened, and what needs me? `GET /v1/run-list` returns one page 
 
 Two questions, one view: a shop owner asks what came in, what came out and why it stopped; an engineer asks where the time and the money went and what exactly was sent to the model.
 
-- **Top:** status, cancel, save as a test case, rerun from a box. A failed run says at which box, after how many tries and why. A run that waits says for what and links to the review. One line of numbers: time worked, time waited (apart from the work), cost and tokens, boxes, tries again, what started it, version.
-- **Steps, on the left:** every step in order with a bar that shows when it ran and for how long (`GET /v1/runs/:id/trace`). A box opens into its tries and calls. A for-each is one row that opens into its items, each with its state ("1 of 4 failed"). The slowest path is marked, waiting is striped, and a wait much longer than the work is drawn short and says so. Show only problems, models or waits; open or fold all; zoom. Arrow keys move, right opens, left folds, Home and End jump. A very long run loads 1,500 steps (everything that failed and the slowest path are among them) and says so; opening a step loads what is inside it, and a row says when a list has more.
-- **The chosen step, on the right (under the list on a phone).** The address keeps it: `?box=read&visit=2&tab=model`, or `?span=` for any other row.
-  - The whole run: what came in and what came out, who decided what, the comparison with the original when it is a replay, and the verdict of a person.
-  - A box: Input and output side by side, What changed, Model, Calls, Record (everything written down about it) and Rerun from here.
-  - Model reads as a conversation: standing instructions, prompt, customer text, memories, answer. The customer text is the one this run used, also after it was changed. It has a place for a version number once customer texts have versions.
-  - A person's answer: who, when, after how long, the comment and each correction as was and is. Only here is a removed text red. What changed is neutral: an input that a box did not pass on is not an error.
-- **Rerun from here:** another model, another prompt text, or both. The cost is estimated before anything runs (`POST /api/runs/:id/rerun-box/estimate`: this box and the ones after it, at the tokens they used, on the model each would use), a real model gets a warning, and a confirmation says exactly what happens: a new run is made, the earlier boxes answer from the record, nothing outside is called or written, the original is unchanged.
-- **Flow** is the workflow picture with the status of each box, **Replays** the runs made from this one.
+- **Top:** status, cancel, save as a test case, and one main action: rerun from a box (from the failed one when the run failed). One quiet line: workflow, customer, what started it and when, time worked, time waited (apart from the work), cost, version. A failed run says at which box, after how many tries and why. A run that waits has Answer as its main action, and the box that asks is chosen.
+- **Steps, on the left:** every step in order under its name, with the id of the box beside it when the name says something else, its time and cost, and a thin line that shows when it ran (`GET /v1/runs/:id/trace`). A box opens into its tries and calls. A for-each is one row that opens into its items ("1 of 4 failed"). The slowest path is the dark line, waiting is striped, and a wait much longer than the work is drawn short (the line of the whole run says how long it was). Show only problems, models or waits; open or fold all; zoom. Arrow keys move, right opens, left folds, Home and End jump. A very long run loads 1,500 steps (everything that failed and the slowest path are among them) and says so; opening a step loads what is inside it, and a row says when a list has more.
+- **The chosen step, on the right (under the list on a phone).** The address keeps it: `?box=read&visit=2&tab=model`, or `?span=` for any other row. A step the pointer rests on is fetched before it is chosen.
+  - The whole run: its input and output, what failed without stopping it, who decided what, the comparison with the original when it is a replay, and the verdict of a person.
+  - A box: Data (input and output), Changes, Model, Calls, Log (everything written down about it) and Rerun. Input and output stand side by side, and under each other when one of them holds a table or a long text. The reason of a failure is said once: tries that failed in the same way are counted ("3 tries, same error"), others are listed.
+  - An item that failed in a run that finished says why the run went on: the box is set to be skipped when it fails (`on_fail: skip`), and the steps after it got no result for this item.
+  - Model reads as a conversation: system, prompt, customer text, memories, answer. Data inside a prompt is shown as fields or a table; Exact text shows every character that was sent. The customer text is the one this run used, also after it was changed. It has a place for a version number once customer texts have versions.
+  - A person's answer: who, when, after how long, the comment and each correction as was and is. Only here is a removed text red. Changes is neutral: an input that a box did not pass on is not an error.
+- **Rerun:** another model, another prompt text, or both. The cost is estimated before anything runs (`POST /api/runs/:id/rerun-box/estimate`: this box and the ones after it, at the tokens they used, on the model each would use), a real model gets a warning, and a confirmation says exactly what happens: a new run is made, the earlier boxes answer from the record, nothing outside is called or written, the original is unchanged.
+- **Flow** is the workflow picture with the status of each box, **Replays** (when there are any) the runs made from this one.
 
 Readable values (`Readable.tsx`, the rules in `readable-value.ts`): fields with a label and a value, a table for a list of like things, text with its line breaks, dates, money and links as such, long text folded, a hidden value named ("email address hidden"). JSON and Copy are one click away, and larger data has a search. A date like 01/02/2026 stays as it is written, because it means two different days. The review queue uses the same component. A document opens in place (PDF, pictures, plain text) or is saved. It is the original, with the values the page hides, so each opening is in the audit log.
 
-The span tree is one pure function, `buildTrace` in `packages/core/src/trace.ts`, from the rows of a run. Anything that needs the timing of a run should use it.
+Order of the fields: the database sorts the keys of a stored value by their length, so the order is taken from the contract of the box (`fields` of `GET /v1/workflows/:name/graph`). A field no contract names is placed by its name: what identifies the thing first (subject, number, from), amounts, dates and yes or no last. Short values come first, then documents, tables, long texts and nested groups. JSON shows the value as it is stored.
+
+### Building on the span tree
+
+Anything that needs the time, cost or shape of a run reads the same tree the run page shows. Do not add up `events` or `node_runs` again.
+
+| Need | Call | Gives |
+|---|---|---|
+| One run, over HTTP | `GET /v1/runs/:id/trace` | `{ root, totals, shown, now, callsLeftOut, purged }`, at most 1,500 spans |
+| One run, on the server | `services.runs.trace(tenant, runId)` | the same |
+| Every span of a run, nothing cut (an export) | `const input = await traceInput(db, runId)` (`packages/services/src/run-trace.ts`), then `buildTrace(input)` (`packages/core/src/trace.ts`) | the root `Span`; `traceInput` is undefined for a run of another workspace when `db` is `root.forTenant(tenant)` |
+| The numbers of a run | `traceTotals(root)`, on the whole tree and before `cutTrace` | `spans`, `boxes`, `failed`, `retries`, `modelCalls`, `calls`, `waitMs`, `personMs`, `workMs` |
+
+`buildTrace` and `traceTotals` are pure: no database, no clock (`input.now` is the time an open span is measured to).
+
+**A span:** `id` (the same each time the tree is built: `box:read:1`, `item:lines:1:3`, `call:57`; unique in its run only, so an export joins it with the run id), `kind`, `name`, `start`, `end` (null while it goes on), `state` (`ok`, `failed`, `running`, `waiting`, `cancelled`), `error`, `children`. A box also has `node`, `visit`, `attempt` (its tries so far) and `exit`; an item its place `item`, from 0; a for-each `count`; an answer of a person `by`, `decision` and `reviewId`.
+
+**Kinds:** `run` > `box` or `loop` > `item` > `box` > `try` > `model`, `tool`, `database`, `http`. `person`, `pause` (until the next try) and `queue` (no free worker) are waits.
+
+**Numbers on every span:** `ms`, and of that `waitMs` and `workMs`; `costUsd`, `tokensIn`, `tokensOut` and the `model`. A parent's cost already holds that of its children: add up one level, never the whole tree. `slowest` marks the slowest path. `replayed` was answered from the record of another run: it cost nothing now, and `recordedMs` is how long it took then.
+
+**Take care:** the tree has no prompts, inputs or outputs. It does have error texts (hidden values are markers in them) and in `by` who answered a review, so decide about both before anything leaves the server. `traceInput` reads one run with six or seven queries, and of a run with more than 20,000 calls only the newest (`leftOut` says how many are missing). That is right for a run page or an export after a run, and too much for a list of hundreds: a screen over many runs should group `runs` and `node_runs` in SQL (`cost_usd`, `ms`, `status`, `model`) and link each row to its run. `node_runs.ms` of a box that asked a person holds the wait as well; only the tree tells the two apart.
+
+**In the console:** `apps/console/web/src/waterfall.ts` has the types and the plain functions for rows and bars, `screens/RunWaterfall.tsx` draws them, and `Readable` shows any recorded value. Link to a step with `#/runs/<id>?box=read&visit=2&tab=model`, or `?span=<span id>`.
 
 ## Review queue
 

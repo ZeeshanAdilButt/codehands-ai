@@ -11,7 +11,7 @@ interface Estimate { from: string; skipped: number; boxes: { nodeId: string; mod
  * is called or written; a model that is not a stand-in is really called. The cost is estimated first and the effect is spelled out
  * before anything starts.
  */
-export function RerunBox({ runId, workflow, nodeId, label }: { runId: string; workflow: string; nodeId: string; label: string }) {
+export function RerunBox({ runId, workflow, nodeId, label, labelOf = (n) => n }: { runId: string; workflow: string; nodeId: string; label: string; labelOf?: (node: string) => string }) {
   const b = useGet<{ model: string | null; prompts: { key: string; version: number; text: string }[]; models: string[] }>(`/api/runs/${runId}/box/${nodeId}`)
   const [model, setModel] = useState<ModelSpecUI | undefined>(undefined)
   const [pickKey, setPickKey] = useState('')
@@ -52,7 +52,7 @@ export function RerunBox({ runId, workflow, nodeId, label }: { runId: string; wo
   }
   return (
     <section className="col" aria-label="Rerun from this box">
-      <p className="small muted">Play this run again from <b>{label}</b> with a change. Boxes before it answer from the record, so nothing outside is called and nothing is written. The result is a new run; this one stays as it is.</p>
+      <p className="muted">Makes a new run. The boxes before {label} answer from the record.</p>
       <ModelPolicyEditor value={model} models={d.models} onChange={setModel} allowKeepSame keepLabel={`Same as before${d.model ? ` (${d.model})` : ''}`} />
       {d.prompts.length > 0 ? (
         <>
@@ -65,7 +65,7 @@ export function RerunBox({ runId, workflow, nodeId, label }: { runId: string; wo
         {estErr ? <span className="small">Could not estimate the cost: {estErr}</span> : !est ? <span className="small muted"><Spinner /> Working out the cost</span> : (
           <>
             <b>Estimated cost {usd(est.estimateUsd)}</b>
-            <span className="small muted"> for {plural(est.boxes.length, 'box', 'boxes')} ({est.boxes.map((x) => x.nodeId).join(', ')}). The same boxes cost {usd(est.beforeUsd)} in this run.{est.skipped ? ` ${plural(est.skipped, 'box', 'boxes')} before it answer${est.skipped === 1 ? 's' : ''} from the record and cost nothing.` : ''}</span>
+            <span className="small muted"> for {plural(est.boxes.length, 'box', 'boxes')} ({est.boxes.map((x) => labelOf(x.nodeId)).join(', ')}). The same boxes cost {usd(est.beforeUsd)} in this run.{est.skipped ? ` ${plural(est.skipped, 'box', 'boxes')} before it answer${est.skipped === 1 ? 's' : ''} from the record and cost nothing.` : ''}</span>
             {est.note && <span className="small muted"> {est.note}</span>}
           </>
         )}
@@ -112,8 +112,7 @@ export function KeepBoxCase({ runId, n }: { runId: string; n: { nodeId: string; 
   const mine = done?.checks.find((c) => c.name.endsWith(`real case "${done.name}"`))
   return (
     <div className="row small" style={{ gap: 'var(--s2)', flexWrap: 'wrap' }}>
-      {!done && <button type="button" onClick={() => void keep()} disabled={busy}>{busy ? <Spinner /> : 'Keep as a test case of this box'}</button>}
-      {!done && <span className="muted">Its code, now and after every Build, must give this same answer for this input.</span>}
+      {!done && <button type="button" className="sm quiet" title="Its code, now and after every Build, must give this same answer for this input" onClick={() => void keep()} disabled={busy}>{busy ? <Spinner /> : 'Keep as a test case of this box'}</button>}
       {done && <span>Kept in <code>{done.file}</code>.{mine ? ` With the code as it is: ${mine.status === 'pass' ? 'gives the same answer.' : mine.status === 'fail' ? `differs. ${mine.detail}` : `not run. ${mine.detail}`}` : ''}</span>}
     </div>
   )
