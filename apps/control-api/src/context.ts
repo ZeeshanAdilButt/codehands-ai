@@ -19,4 +19,4 @@ export interface Caller {
   token?: string
 }
 
-export type Env = { Variables: { tenant: string; role: Role; actor: string; caller: Caller; allowPrompts: boolean } }
+export type Env = { Variables: { tenant: string; role: Role; actor: string; caller: Caller; allowPrompts: boolean; requestId: string; runId?: string; logged?: boolean } }
