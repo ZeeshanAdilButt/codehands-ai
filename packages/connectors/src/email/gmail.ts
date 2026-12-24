@@ -297,8 +297,9 @@ const TELL_AFTER = 10
 /**
  * Gmail as a `Mailbox` for ingress. First poll lists by query and stores the mailbox history id; later polls ask
  * `history.list` for added messages. Everything is saved in one value, and only on `commit`, so a crash repeats
- * messages (ingress dedupes by Message-ID) and never skips one. The history id always moves on; messages over the limit
- * of one poll, and those that could not be taken in, are kept beside it until they are.
+ * messages (ingress dedupes by Message-ID) and does not lose one. The history id always moves on; messages over the
+ * limit of one poll, and those that could not be taken in, are kept beside it until they are. One limit: when Google has
+ * dropped the history (after about a week without a poll), only the newest `maxPerPoll` messages are listed again.
  */
 export class GmailMailbox implements Mailbox {
   constructor(private client: GmailClient, private o: GmailMailboxOptions) {}
