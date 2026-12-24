@@ -78,7 +78,7 @@ grant select on invitations to ap_app;
  * Two-step sign-in. Installation tables like the ones above: no tenant_id, no grant to ap_app.
  * A person is enrolled when `secret_sealed` is set. A challenge is a sign-in that waits for the second step.
  */
-const m102 = `
+const m103 = `
 create table user_two_factor (
   user_id text primary key references users(id) on delete cascade,
   secret_sealed text, pending_sealed text, pending_expires_at timestamptz, enabled_at timestamptz,
@@ -99,5 +99,6 @@ create table account_settings (key text primary key, value text not null);
 export const ACCOUNT_MIGRATIONS: { id: number; name: string; sql: () => string }[] = [
   { id: 100, name: 'accounts and workspaces', sql: () => m100 },
   { id: 101, name: 'row level security on memberships and invitations', sql: () => m101 },
-  { id: 102, name: 'two-factor sign-in', sql: () => m102 },
+  // 102 is left out: an early preview of another change used it on some test databases, which would then skip this one
+  { id: 103, name: 'two-factor sign-in', sql: () => m103 },
 ]
