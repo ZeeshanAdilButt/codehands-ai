@@ -98,23 +98,9 @@ export function AskList() {
               <option value="none">Nothing, from scratch</option>
               {(bps.data ?? []).map((b) => <option key={b.name} value={b.name}>{b.title}</option>)}
             </Select></Field>
-<<<<<<< HEAD
-            <PhaseModels choices={choices} phase="understand" />
-            {!choices.routes.understand?.provider && <AskWith value={fallback} onChange={setProvider} />}
-            {error && <Notice tone="bad" action={<Button size="sm" onClick={() => void start()}>Try again</Button>}>{error}</Notice>}
-            <div className="row">
-              <Button variant="primary" type="submit" icon="sparkles" loading={busy} disabled={!!why}>{busy ? 'Starting' : 'Start the interview'}</Button>
-              {!busy && why && <span className="small muted">{why}</span>}
-            </div>
-            {busy && <TurnProgress id={id} provider={provider} continued={false} what="Reading your description" />}
-            <p className="small muted">Ask AI knows the connectors you can use (Gmail, SMTP for sending, REST, SQL, HubSpot, Odoo, Business Central) and that PDF, Word and Excel files can be inputs.</p>
-          </form>
-        </Card>
-        <Card title="Your interviews" description="Saved here, so you can pick one up later." flush>
-          {!list.data ? <Loading what="interviews" /> : list.data.length === 0 ? <EmptyState icon="sparkles" title="No interview yet">The first one you start shows up here with how much Ask AI already knows.</EmptyState> : (
-=======
           </div>
-          <AskWith value={provider} onChange={setProvider} compact />
+          <PhaseModels choices={choices} phase="understand" />
+          {!choices.routes.understand?.provider && <AskWith value={fallback} onChange={setProvider} compact />}
           {error && <Notice tone="bad" action={<Button size="sm" onClick={() => void start()}>Try again</Button>}>{error}</Notice>}
           <div className="row">
             <Button variant="primary" size="lg" type="submit" loading={busy} disabled={!!why}>{busy ? 'Starting' : 'Start'}</Button>
@@ -126,7 +112,6 @@ export function AskList() {
         <section className="ask-list" aria-labelledby="ask-list-t">
           <h2 id="ask-list-t">Pick up where you left off</h2>
           {!list.data ? <Loading what="conversations" /> : saved.length === 0 ? <p className="small muted">Each conversation is saved here, so you can stop and come back.</p> : (
->>>>>>> origin/main
             <div className="list">
               {saved.map((i) => (
                 <a key={i.id} className="list-item" href={`#/ask/${i.id}`}>
@@ -302,7 +287,7 @@ export function AskInterview({ id }: { id: string }) {
     <>
       <PageHeader title={iv.title} breadcrumbs={[{ label: 'Ask AI', href: '#/ask' }, { label: iv.client }]}
         description={`${PHASE[iv.phase]}${iv.blueprint ? ` Started from the ${iv.blueprint.title} blueprint.` : ''}`}
-        actions={iv.generatedAt && <LinkButton href={`#/clients/${iv.client}?tab=code`}>See the code</LinkButton>} />
+        actions={iv.generatedAt && <LinkButton href={`#/clients/${iv.client}`}>Open the workflow</LinkButton>} />
       <div className="workbench">
         <section className="wb-chat" aria-label="Conversation">
           <div className="msgs" ref={msgsRef} tabIndex={0} aria-live="polite" aria-label="Conversation so far">
@@ -434,7 +419,7 @@ export function AskInterview({ id }: { id: string }) {
             )}
             {check && (
               check.ok ? (
-                <Notice tone="good" action={<LinkButton size="sm" variant="primary" href={`#/clients/${iv.client}?tab=code`}>{check.needsCode.length ? `Build the ${check.needsCode.length > 1 ? 'steps' : 'step'}` : 'See the code'}</LinkButton>}>The workflow is checked and fits together.{check.needsCode.length ? ` ${plural(check.needsCode.length, 'step needs', 'steps need')} code: ${check.needsCode.map((n: any) => n.label ?? n.nodeId).join(', ')}.` : ''}</Notice>
+                <Notice tone="good" action={<LinkButton size="sm" variant="primary" href={`#/clients/${iv.client}`}>{check.needsCode.length ? `Build the ${check.needsCode.length > 1 ? 'steps' : 'step'}` : 'Open the workflow'}</LinkButton>}>The workflow is checked and fits together.{check.needsCode.length ? ` ${plural(check.needsCode.length, 'step needs', 'steps need')} code: ${check.needsCode.map((n: any) => n.label ?? n.nodeId).join(', ')}.` : ''}</Notice>
               ) : (
                 <div className="col">
                   <Notice tone="bad">The check found {plural(check.errors.length, 'problem')}.</Notice>
