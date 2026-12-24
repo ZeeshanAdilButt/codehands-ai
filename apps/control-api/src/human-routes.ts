@@ -43,7 +43,7 @@ export function slackSender(o: { publicUrl: string; fetch?: FetchFn }): SlackSen
     url: (t) => `${o.publicUrl.replace(/\/+$/, '')}/hooks/slack/${encodeURIComponent(t)}`,
     unavailable: () => outsideProblem(o.publicUrl),
     post: async (token, channel, m) => {
-      const blocks = m.reviewId ? reviewBlocks({ tenantId: m.tenantId, reviewId: m.reviewId, title: m.title, data: summarize(m.data, 2500), choices: choicesFor(m.options ?? []) }) : slackLine(m.title)
+      const blocks = m.reviewId ? reviewBlocks({ tenantId: m.tenantId, reviewId: m.reviewId, title: m.title, data: summarize(m.data, 20_000), choices: choicesFor(m.options ?? []) }) : slackLine(m.title)
       await slackApi(slackHttp(token, { fetch: o.fetch }), 'chat.postMessage', { channel, text: m.title, blocks })
     },
   }

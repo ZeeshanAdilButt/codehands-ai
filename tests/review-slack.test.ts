@@ -25,7 +25,7 @@ afterEach(async () => {
   for (const p of open.splice(0)) await p.close()
 })
 
-async function setup() {
+async function setup(text = 'PO-9') {
   const slack = fakeFetch((r) => ({ json: { ok: true, channel: JSON.parse(r.body!).channel ?? 'C1', ts: '1.1' } }))
   const p = await miniPlatform([...library, textTrigger], {
     mailer: new MemoryMailer(), publicUrl: 'https://reviews.example.test', connectorFetch: slack.fetch, accountCost: { N: 1024, r: 8, p: 1 },
@@ -37,7 +37,7 @@ async function setup() {
   const slackButtons = { botEnv: 'AP_NOTIFY_SLACK_BOT', signingEnv: 'AP_NOTIFY_SLACK_SIGNING', channel: 'C0REVIEWS', users: [{ id: 'U0DESK', email: MEMBER }, { id: 'U0GONE', email: 'gone@example.test' }] }
   await p.reviewNotices.save(T, { slackButtons, enabled: true })
   const app = createApp(p)
-  const { runId } = await p.engine.createRun({ tenantId: T, workflow: 'approvals', input: { text: 'PO-9' }, triggerKind: 'api' })
+  const { runId } = await p.engine.createRun({ tenantId: T, workflow: 'approvals', input: { text }, triggerKind: 'api' })
   await p.engine.process(T, runId)
   const review = async () => (await p.services.runs.get(T, runId))!.reviews[0]
   const call = (payload: unknown, o: { secret?: string; ts?: string; workspace?: string } = {}) => {
@@ -61,6 +61,14 @@ describe('answering a review from Slack buttons', () => {
     expect(post.channel).toBe('C0REVIEWS')
     expect(JSON.stringify(post.blocks)).toContain('PO-9')
     expect(post.blocks.find((b: any) => b.type === 'actions')).toMatchObject({ block_id: `review:${T}`, elements: [{ action_id: 'review_approve' }, { action_id: 'review_change' }, { action_id: 'review_reject' }] })
+  })
+
+  it('long data stays inside Slack limits, and says that it was cut', async () => {
+    const s = await setup('&<'.repeat(3000))
+    expect(await s.p.reviewNotices.send(T)).toEqual({ sent: 1, failed: 0 })
+    const sections = s.sent('chat.postMessage')[0].blocks.filter((b: any) => b.type === 'section').map((b: any) => b.text.text as string)
+    for (const text of sections) expect(text.length).toBeLessThanOrEqual(3000)
+    expect(sections.join()).toContain('cut here, open the console')
   })
 
   it('a listed member approves once, and the audit log says who', async () => {

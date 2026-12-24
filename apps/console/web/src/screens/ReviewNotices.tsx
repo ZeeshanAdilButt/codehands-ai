@@ -26,7 +26,7 @@ interface Result { channel: string; to: string; ok: boolean; error?: string }
 /** Who is told, by email and Slack, when a run stops to wait for a person. */
 export function ReviewNotices({ state }: { state: Loaded<NoticeView> }) {
   return (
-    <Section id="notices" title="Tell reviewers" hint="When a run stops to wait for a person, send an email or a Slack message with a link to the review. The message holds no data from the run, and answering needs a sign-in unless you allow email links below. Test runs are not announced.">
+    <Section id="notices" title="Tell reviewers" hint="When a run stops to wait for a person, send an email or a Slack message with a link to the review. The message holds no data from the run, and answering needs a sign-in, unless you allow email links or Slack buttons below. Test runs are not announced.">
       <Async state={state} what="review notices" rows={3}>{() => <Form view={state.data!} reload={state.reload} />}</Async>
     </Section>
   )

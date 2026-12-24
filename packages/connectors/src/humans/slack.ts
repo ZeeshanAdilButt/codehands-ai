@@ -35,12 +35,16 @@ const mrkdwn = (s: string) => s.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '
 const plain = (text: string) => ({ type: 'plain_text', text })
 export const slackLine = (text: string) => [{ type: 'section', text: { type: 'mrkdwn', text } }]
 
+/** Slack refuses a section over 3,000 characters. What does not fit is left out, and the message says so. */
+const fit = (s: string, max: number) => (s.length > max ? `${s.slice(0, max)}\n... (cut here, open the console to see all of it)` : s)
+
 /** A review as a message with its buttons. `choices` names the buttons that fit it. */
 export function reviewBlocks(o: { tenantId: string; reviewId: string; title: string; data: string; choices: string[] }) {
   const buttons: Record<string, [string, string?]> = { approve: ['Approve', 'primary'], change: ['Change'], reject: ['Reject', 'danger'] }
   return [
-    ...slackLine(mrkdwn(o.title)),
-    ...slackLine('```' + mrkdwn(o.data.slice(0, 2500)).replace(/```/g, "'''") + '```'),
+    ...slackLine(fit(mrkdwn(o.title), 2800)),
+    // escaped first, so the length is the one Slack counts
+    ...slackLine('```' + fit(mrkdwn(o.data).replace(/```/g, "'''"), 2800) + '```'),
     ...(o.choices.length
       ? [{ type: 'actions', block_id: `review:${o.tenantId}`, elements: o.choices.map((c) => ({ type: 'button', ...(buttons[c][1] ? { style: buttons[c][1] } : {}), text: plain(buttons[c][0]), action_id: `review_${c}`, value: o.reviewId })) }]
       : []),
