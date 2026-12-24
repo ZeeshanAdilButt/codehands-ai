@@ -340,6 +340,48 @@ button.sm.quiet.rd-more { min-height: 26px; padding: 0; text-decoration: underli
 .op-flow .stage { height: clamp(360px, 52vh, 520px); }
 
 /* ---- tests: before and after ---- */
+/* quality: what it is, how it stands, what you can do with it, in one row */
+.ql { margin: 0; padding: 0; list-style: none; } .ql > li { border-bottom: 1px solid var(--line-soft); } .ql > li:last-child { border-bottom: 0; }
+.ql-row { display: flex; align-items: flex-start; gap: var(--s2) var(--s5); padding: var(--s3) 0; } .ql-row > .row { flex: none; }
+.ql-what, .ql-num { display: flex; flex-direction: column; gap: 2px; min-width: 0; overflow-wrap: anywhere; } .ql-what { flex: 1 1 0; } .ql-what b { font-weight: 600; } .ql-num { flex: 0 0 210px; }
+.ql-num[data-warn='true'] b { color: var(--warn); } .ql-num[data-bad='true'] b { color: var(--bad); }
+.ql-more { display: flex; flex-direction: column; gap: var(--s4); padding: 0 0 var(--s4); }
+.fb { display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; font-weight: 400; } .fb b { font-weight: 600; margin-right: 4px; }
+@media (max-width: 760px) { .ql-row { flex-wrap: wrap; } .ql-what { flex-basis: 100%; } .ql-num { flex: 1 1 auto; } }
+/* blueprints: the list, and beside it the one that is read */
+.bp { display: grid; grid-template-columns: minmax(260px, 340px) minmax(0, 1fr); gap: var(--s6); align-items: start; }
+.bp-list { display: flex; flex-direction: column; margin-left: calc(var(--s3) * -1); min-width: 0; }
+.bp-list > a { display: flex; flex-direction: column; gap: 2px; padding: 10px var(--s3); border-radius: var(--r1); color: inherit; text-decoration: none; }
+.bp-list > a:hover { background: var(--hover); } .bp-list > a[aria-current] { background: var(--accent-soft); }
+.bp-list > a b { font-weight: 600; } .bp-list > a span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.bp-one { display: flex; flex-direction: column; gap: var(--s4); min-width: 0; max-width: 760px; }
+.bp-one p { max-width: 68ch; } .bp-lead { font-size: var(--t-lg); line-height: 1.55; }
+.bp-facts { display: grid; grid-template-columns: 140px minmax(0, 1fr); margin: 0; border-top: 1px solid var(--line); }
+.bp-facts > * { margin: 0; padding: 10px 0; border-bottom: 1px solid var(--line-soft); } .bp-facts dt { color: var(--muted); }
+.bp-facts ul { margin: 0; padding: 0; list-style: none; }
+.bp-asks { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: var(--s2); max-width: 68ch; }
+@media (max-width: 900px) { .bp { grid-template-columns: minmax(0, 1fr); } .bp-list { margin: 0 calc(var(--s3) * -1); } }
+@media (max-width: 560px) { .bp-facts { grid-template-columns: minmax(0, 1fr); } .bp-facts dt { border: 0; padding-bottom: 0; } .bp-facts dd { padding-top: 2px; } }
+/* cases by version: a grid read across (did this case break?) and down (is this version good?) */
+.tm { width: auto; min-width: min(100%, 720px); border-collapse: collapse; font-size: 13px; }
+.tm th, .tm td { padding: 9px var(--s4); text-align: left; border-bottom: 1px solid var(--line-soft); vertical-align: middle; }
+.tm thead th { vertical-align: bottom; border-bottom-color: var(--line); font-weight: 400; white-space: nowrap; min-width: 128px; }
+.tm thead th b, .tm thead th span { display: block; }
+.tm thead .tm-case { color: var(--muted); font-size: 12px; }
+.tm .tm-case { padding-left: 0; min-width: 220px; max-width: 420px; font-weight: 500; }
+.tm tbody .tm-case > span { display: block; overflow-wrap: anywhere; font-weight: 400; } .tm tbody .tm-case > span:first-child { font-weight: 500; }
+.tm [data-live='true'] { background: var(--sunk); } .tm thead [data-live='true'] { box-shadow: inset 0 2px 0 var(--ink); }
+.tm tfoot td, .tm tfoot th { border-bottom: 0; border-top: 1px solid var(--line); vertical-align: top; padding-top: var(--s3); }
+.tm tfoot b, .tm tfoot span { display: block; } .tm tfoot button { margin-top: var(--s2); }
+.tm-ok, .tm-none { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); text-decoration: none; } a.tm-ok:hover { color: var(--ink); text-decoration: underline; }
+.tm-none { color: var(--faint); }
+.tm-fail { display: inline-flex; align-items: center; gap: 6px; min-height: 26px; padding: 0 var(--s2); margin-left: calc(var(--s2) * -1); border: 0; border-radius: var(--r0); background: var(--bad-soft); color: var(--bad); font-weight: 600; box-shadow: none; }
+.tm-fail[data-soft='true'] { background: var(--warn-soft); color: var(--warn); }
+.tm-act { white-space: nowrap; padding-inline: var(--s2) 0; }
+.tm .tm-why > td { padding: var(--s4); background: var(--sunk); white-space: normal; }
+.tm tbody tr:last-child > * { border-bottom: 0; } .tm tbody .tm-case > span:first-child { color: var(--ink); font-size: 13px; }
+.tm-group > * { border-top: 1px solid var(--line); font-weight: 600; color: var(--ink); font-size: 13px; } .tm-group .muted { font-weight: 400; } .tm-step { padding-left: 28px; }
+@media (max-width: 760px) { .tm .tm-case { min-width: 150px; position: sticky; left: 0; background: var(--bg); z-index: 1; } .tm thead th { min-width: 104px; } .tm th, .tm td { padding-inline: var(--s3); } }
 .op-ba { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: var(--s4); align-items: center; }
 .op-ba-side { display: flex; flex-direction: column; gap: var(--s1); min-width: 0; }
 .op-ba-n { font: 600 32px/1.1 var(--fd); font-variant-numeric: tabular-nums; }
@@ -418,11 +460,6 @@ button.sm.quiet.rd-more { min-height: 26px; padding: 0; text-decoration: underli
 @media (max-width: 520px) { .jg-table > div { grid-template-columns: 70px minmax(0, 1fr) minmax(0, 1fr); } .jg-cell { padding: var(--s2); } }
 
 /* ---- prompt proposals and blueprints ---- */
-.px-ba { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: var(--s4); align-items: center; }
-.px-side { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.px-side b { font: 600 22px var(--fd); }
-.px-diff { display: flex; flex-direction: column; gap: 2px; align-items: flex-start; }
-@media (max-width: 600px) { .px-ba { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .px-diff { grid-column: 1 / -1; } }
 .bp-card { gap: var(--s3); }
 
 /* small controls that are only text must still be easy to hit */
@@ -440,3 +477,4 @@ button.op-link { border: 0; background: none; padding: 0 var(--s1); min-height: 
 .doc-view iframe { width: 100%; height: 68dvh; border: 1px solid var(--line); border-radius: var(--radius-sm, 6px); background: #fff; }
 .doc-view img { max-width: 100%; justify-self: center; }
 .doc-text { max-height: 68dvh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
+fieldset.rule { margin: 0; padding: 0 0 var(--s4); border: 0; border-bottom: 1px solid var(--line); min-width: 0; }

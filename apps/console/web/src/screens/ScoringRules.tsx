@@ -61,7 +61,7 @@ export function ScoringRules({ workflow, cases, rules, onSaved, onClose }: { wor
     try {
       const out: Rule[] = rows.map((r) => ({ path: r.path, type: r.type, ...(r.type === 'number' ? { tolerance: Number(r.tolerance) } : {}), ...(r.type === 'judge' ? { judgeId: r.judgeId } : {}) }))
       const res = await PUT<{ changed: boolean }>(`/v1/workflows/${workflow}/test-rules`, { rules: out })
-      toast(res.changed ? 'Scoring rules saved. Score the deployments again.' : 'Nothing changed.')
+      toast(res.changed ? 'Scoring rules saved. Run the versions again.' : 'Nothing changed.')
       onSaved()
       onClose()
     } catch (e) {
@@ -79,7 +79,7 @@ export function ScoringRules({ workflow, cases, rules, onSaved, onClose }: { wor
         {rows.map((r, n) => {
           const choices = judgesFor(judges.data ?? [], r.path)
           return (
-            <fieldset key={r.id} className="card col" style={{ margin: 0 }}>
+            <fieldset key={r.id} className="col rule">
               <legend className="sr">Rule {n + 1}</legend>
               <Field label="Field">
                 <Select value={r.path} onChange={(e) => pickField(r, e.target.value)}>
@@ -99,7 +99,7 @@ export function ScoringRules({ workflow, cases, rules, onSaved, onClose }: { wor
                 </Field>
               )}
               {r.type === 'judge' && (
-                <Field label="Judge" help="Asked only when the text differs. It reads the input and the whole output of its box, not the expected text. Each question is a model call, which the cost estimate does not include.">
+                <Field label="Judge" help="Asked only when the text differs. It reads the input and the whole output of its step, not the expected text. Each question is a model call, which the cost estimate does not include.">
                   <Select value={r.judgeId} onChange={(e) => set(r.id, { judgeId: e.target.value })}>
                     <option value="" disabled>Choose a judge</option>
                     {choices.map((j) => <option key={j.id} value={j.id}>{j.name}</option>)}
@@ -112,8 +112,8 @@ export function ScoringRules({ workflow, cases, rules, onSaved, onClose }: { wor
         })}
         <div className="row"><Button size="sm" disabled={!paths.length} onClick={() => setRows((rs) => [...rs, { id: Math.max(-1, ...rs.map((x) => x.id)) + 1, path: '', type: '', tolerance: '', judgeId: '' }])}>Add a rule</Button></div>
         {!paths.length && <p className="muted small">Add a test case first. Its expected fields can then have rules.</p>}
-        <p className="muted small">To have a judge decide a free-text field, first create one for that box on the <a href="#/judges">Judges screen</a>.</p>
-        <p className="muted small">Saving a change removes the earlier results of every case. Score the deployments again afterwards.</p>
+        <p className="muted small">To have a judge decide a free-text field, first create one for that step on the <a href="#/judges">Quality screen</a>.</p>
+        <p className="muted small">Saving a change removes the earlier results of every case. Run the versions again afterwards.</p>
         {problems.length > 0 && <div className="notice bad" role="alert"><ul className="notice-body" style={{ margin: 0, paddingLeft: 'var(--s4)' }}>{problems.map((p, i) => <li key={i}>{p}</li>)}</ul></div>}
       </div>
     </Dialog>

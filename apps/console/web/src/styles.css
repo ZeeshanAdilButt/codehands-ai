@@ -135,6 +135,15 @@ label.field { color: var(--muted); }
 .fact-body > p:only-child { line-height: 21px; }
 .fact-act { display: flex; flex-wrap: wrap; gap: var(--s2); margin-top: -4px; justify-content: flex-end; }
 @media (max-width: 860px) { .fact { grid-template-columns: minmax(0, 1fr) auto; } .fact-body { grid-column: 1 / -1; grid-row: 2; } }
+/* connections: what it is and what is wrong with it at the left, one action and the rest in a menu at the right */
+.cx .list-item { align-items: flex-start; justify-content: space-between; gap: var(--s3); padding-inline: 0; }
+.cx-what { display: flex; flex-direction: column; gap: 2px; flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; } .cx-what .small { max-width: 72ch; }
+.cx .row { flex: none; flex-wrap: nowrap; }
+.cx-warn { color: var(--warn); } .cx-bad { color: var(--bad); }
+.cx-secret { margin-top: var(--s2); max-width: 420px; }
+.cx-secrets { gap: var(--s3); padding-top: var(--s4); border-top: 1px solid var(--line); }
+.cx-group { text-transform: capitalize; }
+.cx-picks { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: var(--s2); }
 .segmented { display: inline-flex; align-self: flex-start; padding: 2px; gap: 2px; border-radius: var(--r1); background: var(--sunk); max-width: 100%; overflow-x: auto; }
 .segmented button { min-height: 28px; border: 0; border-radius: var(--r0); background: none; box-shadow: none; padding: 0 var(--s3); color: var(--muted); }
 .segmented button[aria-checked='true'] { background: var(--surface); color: var(--ink); box-shadow: var(--shadow-sm); }
@@ -412,6 +421,7 @@ th[aria-sort='ascending'], th[aria-sort='descending'] { color: var(--ink); }
 h1 .chip { vertical-align: 4px; margin-left: var(--s1); }
 .page-actions { justify-content: flex-end; }
 .page-head button, .page-head .btn { min-height: 32px; }
+.page-head select.input { min-height: 32px; padding-block: 0; }
 .page-head .chip { min-height: 0; }
 .page-head button.icon-btn { width: 34px; }
 
