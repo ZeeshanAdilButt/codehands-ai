@@ -45,7 +45,7 @@ export function createConsoleApp(c: ConsoleContext, o: { staticDir?: string; des
   })
 
   registerRoutes(CONSOLE_ROUTES)
-  app.route('/', createApp(c.p, { apiKey: o.apiKey, blueprints: c.blueprints, mount: (a) => void a.route('/api', builderRoutes(c)) }))
+  app.route('/', createApp(c.p, { apiKey: o.apiKey, blueprints: c.blueprints, oauthDonePage: !!o.desktop, mount: (a) => void a.route('/api', builderRoutes(c)) }))
 
   const dir = o.staticDir
   if (dir && existsSync(join(dir, 'index.html'))) {

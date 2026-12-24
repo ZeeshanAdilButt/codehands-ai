@@ -77,7 +77,7 @@ The shell makes a random secret for every launch of the server and keeps it. It 
 In desktop mode the server also:
 
 - binds to `127.0.0.1` only and answers only a request whose `Host` is exactly `127.0.0.1:PORT` (so `localhost`, other names and a DNS rebinding page are refused);
-- refuses any request that names another `Origin`, or that the browser marks as cross-site or same-site-other-port (`Sec-Fetch-Site`), reads included;
+- refuses any request that names another `Origin`, or that the browser marks as cross-site or same-site-other-port (`Sec-Fetch-Site`), reads included. The one exception is the way back from Google when you connect Gmail: it opens in your own browser, is accepted only with the one-time state the app issued, and answers with a small page that says to go back to the app;
 - refuses a write that does not say where it comes from, answers no preflight and adds no CORS header.
 
 ## Projects

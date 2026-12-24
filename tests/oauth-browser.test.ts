@@ -50,7 +50,7 @@ describe('OAuth is finished only by the browser that started it', () => {
   it('connecting a Gmail account: the same', async () => {
     const s = await start('/v1/oauth/google/email/start', { authorization: 'Bearer k-test', 'x-tenant-id': 'acme', 'x-role': 'agency-owner' })
     const r = await callback('/v1/oauth/google/email/callback', s.state)
-    expect(r.headers.get('location')).toContain('/connections?oauth_error=')
+    expect(r.headers.get('location')).toMatch(/\/\?oauth_error=[^#]+#\/connections$/)
     expect(await p.services.mcp.listSources('acme')).toEqual([])
   })
 })
