@@ -201,7 +201,7 @@ export class PromptService implements PromptStore {
          select n.run_id, n.node_id, n.visit, n.status, n.port, n.attempt, n.tokens_in, n.tokens_out, n.cost_usd, coalesce(n.output::text, '') as out, pv.vid
          from node_runs n
          join runs r on r.id = n.run_id and r.mode = 'live' and ($2::text is null or r.workflow = $2) and r.created_at > now() - interval '90 days'
-         cross join lateral (select jsonb_array_elements_text(coalesce(n.prompt_versions, '[]'::jsonb)) as vid) pv
+         cross join lateral (select jsonb_array_elements_text(case when jsonb_typeof(n.prompt_versions) = 'array' then n.prompt_versions else '[]'::jsonb end) as vid) pv
          where n.status in ('ok', 'failed')
        ),
        mine as (select u.*, ${CORRECTED} from used u join prompt_versions v on v.id = u.vid and ($1::text is null or v.key = $1))
