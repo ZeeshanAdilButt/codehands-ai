@@ -171,6 +171,37 @@ describe('runs lost between two writes are picked up again', () => {
     expect([await status(p, runId), got]).toEqual(['finished', ['a@b.test']])
   })
 
+  /** A run waiting at its review about an email address. */
+  async function waitingOnAddress() {
+    const mail = defineComponent({
+      kind: 'review',
+      name: 'reviews/ask',
+      config: z.object({}),
+      ports: ['approve', 'reject'],
+      input: z.object({ n: z.number() }),
+      output: z.object({ n: z.number() }),
+      async run({ input, ctx }) {
+        return exit((await ctx.askHuman({ question: 'ok?', options: ['approve', 'reject'], data: { text: 'write to kim@private.example' } })).decision, input)
+      },
+    })
+    const p = await miniPlatform([...basicLib, mail])
+    await deploy(p, DOUBLE)
+    await deploy(p, REVIEW)
+    const runId = await create(p, 'asks')
+    await p.queue.enqueue({ tenantId: T, queue: RUN_QUEUE, payload: { type: 'start', runId }, dedupeKey: `start:${runId}` })
+    await p.worker.drain()
+    const [review] = await p.root.query<{ id: string }>(`select id from reviews where run_id = $1`, [runId])
+    return { p, reviewId: review!.id }
+  }
+
+  it('shows the hidden values of a review only while it waits for an answer', async () => {
+    const { p, reviewId } = await waitingOnAddress()
+    expect((await p.services.runs.review(T, reviewId)).data).toEqual({ text: 'write to kim@private.example' })
+    await p.services.runs.answerReview(T, reviewId, { decision: 'approve' })
+    await p.worker.drain()
+    expect((await p.services.runs.review(T, reviewId)).data).toEqual({ text: 'write to [REDACTED_EMAIL]' })
+  })
+
   it('marks failed a run whose message used all its attempts', async () => {
     const p = await platform()
     const runId = await create(p, 'plain')
