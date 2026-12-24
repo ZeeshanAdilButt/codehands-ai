@@ -32,6 +32,13 @@ export function ReviewNotices({ state }: { state: Loaded<NoticeView> }) {
   )
 }
 
+/** What Save sends about email links. With links off the hours stay as stored, so they can always be switched off. */
+export function linkPatch(links: boolean, hours: number): { answerLinks: boolean; linkHours?: number } | { error: string } {
+  if (!links) return { answerLinks: false }
+  if (!Number.isInteger(hours) || hours < 1 || hours > 168) return { error: 'Hours a link works must be a whole number from 1 to 168.' }
+  return { answerLinks: true, linkHours: hours }
+}
+
 const lines = (s: string) => [...new Set(s.split(/[\s,;]+/).map((x) => x.trim().toLowerCase()).filter(Boolean))]
 
 function Form({ view, reload }: { view: NoticeView; reload: () => void }) {
@@ -50,11 +57,13 @@ function Form({ view, reload }: { view: NoticeView; reload: () => void }) {
   const [who, setWho] = useState(saved?.users.map((u) => `${u.id} ${u.email}`).join('\n') ?? '')
   const slackButtons = buttons ? { botEnv: botEnv.trim(), signingEnv: signingEnv.trim(), channel: channel.trim(), users: who.split('\n').map((l) => l.trim().split(/[\s,;]+/)).filter((x) => x[0]).map(([id, email]) => ({ id, email: (email ?? '').toLowerCase() })) } : null
   const buttonsChanged = JSON.stringify(slackButtons) !== JSON.stringify(saved ? { botEnv: saved.botEnv, signingEnv: saved.signingEnv, channel: saved.channel, users: saved.users } : null)
-  const dirty = on !== view.enabled || lines(emails).join() !== view.emails.join() || hook.trim() !== '' || links !== view.answerLinks || hours !== view.linkHours || buttonsChanged
+  const dirty = on !== view.enabled || lines(emails).join() !== view.emails.join() || hook.trim() !== '' || links !== view.answerLinks || (links && hours !== view.linkHours) || buttonsChanged
+  const linkFields = linkPatch(links, hours)
+  const hoursError = 'error' in linkFields ? linkFields.error : undefined
   const webhook = () => (!hook.trim() ? {} : view.canStoreSecret ? { webhookUrl: hook.trim() } : { webhookEnv: hook.trim() })
   const save = async () => {
     setResults(undefined)
-    if (await act('save', () => PUT('/v1/review-notices', { enabled: on, emails: lines(emails), answerLinks: links, linkHours: hours, ...(buttonsChanged ? { slackButtons } : {}), ...webhook() }), on ? 'Saved. Runs that start waiting from now on are announced.' : 'Saved. Nothing is sent while this is off.')) setHook('')
+    if (await act('save', () => PUT('/v1/review-notices', { enabled: on, emails: lines(emails), ...linkFields, ...(buttonsChanged ? { slackButtons } : {}), ...webhook() }), on ? 'Saved. Runs that start waiting from now on are announced.' : 'Saved. Nothing is sent while this is off.')) setHook('')
   }
   const removeHook = () => {
     setResults(undefined)
@@ -83,7 +92,8 @@ function Form({ view, reload }: { view: NoticeView; reload: () => void }) {
       {view.answerLinksUnavailable && <span className="small muted">Not available: {view.answerLinksUnavailable}.</span>}
       {links && (
         <label className="field">Hours a link works (1 to 168)
-          <input type="number" min={1} max={168} value={hours} onChange={(e) => setHours(Number(e.target.value))} />
+          <input type="number" min={1} max={168} value={hours} onChange={(e) => setHours(Number(e.target.value))} aria-invalid={!!hoursError} />
+          {hoursError && <span className="notice bad" role="alert">{hoursError}</span>}
         </label>
       )}
       {links && noLink.length > 0 && <span className="small muted">No link for {noLink.join(', ')}: not a member here.</span>}
@@ -116,7 +126,7 @@ function Form({ view, reload }: { view: NoticeView; reload: () => void }) {
       )}
 
       <div className="row">
-        <button className="pri" disabled={!dirty || busy === 'save'} onClick={() => void save()}>{busy === 'save' ? <Spinner /> : 'Save'}</button>
+        <button className="pri" disabled={!dirty || !!hoursError || busy === 'save'} onClick={() => void save()}>{busy === 'save' ? <Spinner /> : 'Save'}</button>
         <button disabled={dirty || nothing || busy === 'test'} onClick={() => { setResults(undefined); void act('test', async () => setResults((await POST<{ results: Result[] }>('/v1/review-notices/test')).results)) }}>{busy === 'test' ? <><Spinner /> Sending</> : 'Send a test message'}</button>
         {dirty && <span className="small muted">Save before testing.</span>}
       </div>

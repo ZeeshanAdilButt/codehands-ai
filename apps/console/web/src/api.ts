@@ -48,7 +48,11 @@ export async function api<T = any>(method: string, path: string, body?: unknown)
     json = null
   }
   if (res.status === 401 && !path.startsWith('/v1/auth/')) onSignedOut?.()
-  if (!res.ok) throw new ApiError(json?.error ?? `The server answered ${res.status}.`, res.status, json)
+  if (!res.ok) {
+    // a refused form comes with the list of what was wrong
+    const why = [json?.error ?? `The server answered ${res.status}.`, ...(Array.isArray(json?.issues) ? [json.issues.join('; ')] : [])]
+    throw new ApiError(why.join(': '), res.status, json)
+  }
   return json as T
 }
 /** Saves what a GET answers as a file. A plain link would not carry the workspace header. */
