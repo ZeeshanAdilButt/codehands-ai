@@ -5,9 +5,9 @@ import {
   type FetchFn, type McpVaultSourceConfig, type ReviewChannel,
 } from '@ap/connectors'
 import { ReaderChain, DocumentStore, applyDocumentMigrations, createDocumentTools, type DocumentReader } from '@ap/documents'
-import type { Clock, Database, DatabaseRoot, Documents, Http, Logger, Mailbox, Mailer, ModelProvider, Tool, Vault } from '@ap/ports'
+import type { Clock, Database, DatabaseRoot, Documents, Http, Logger, Mailbox, Mailer, ModelProvider, Tool, Sealer, Vault } from '@ap/ports'
 import {
-  AnthropicProvider, EnvVault, mailerFromEnv, FakeProvider, FetchHttp, LocalFolderDocuments, MemoryDocuments, ModelGateway, PgQueue,
+  AnthropicProvider, createSealer, EnvVault, mailerFromEnv, FakeProvider, FetchHttp, LocalFolderDocuments, MemoryDocuments, ModelGateway, PgQueue,
   createLogger, createPgDatabase, createPgliteDatabase, migrate, type FakeHandler,
 } from '@ap/adapters'
 import { RunEngine, analyzeWorkflow, validateTuning, type EngineDeps } from '@ap/runtime'
@@ -54,6 +54,8 @@ export interface PlatformOptions {
   consoleUrl?: string
   publicUrl?: string
   accountCost?: ScryptCost
+  /** Seals two-step sign-in secrets. Default: the key in AP_ACCOUNT_KEY, else two-step sign-in cannot be turned on. */
+  sealer?: Sealer
   clock?: Clock
   /** Only tests: a stand-in for the outside calls OAuth makes. */
   oauthFetch?: FetchLike
@@ -255,7 +257,7 @@ export async function createPlatform(o: PlatformOptions = {}) {
   const publicUrl = o.publicUrl ?? env.AP_PUBLIC_URL ?? 'http://localhost:8787'
   // `AP_CONSOLE_URL=` left blank in .env means "not set"
   const consoleUrl = o.consoleUrl ?? (env.AP_CONSOLE_URL || publicUrl)
-  const accounts = new AccountService(root, { mailer, consoleUrl, cost: o.accountCost, clock: o.clock, log })
+  const accounts = new AccountService(root, { mailer, consoleUrl, cost: o.accountCost, clock: o.clock, log, sealer: o.sealer ?? createSealer({ passphrase: env.AP_ACCOUNT_KEY }) })
   const oauth = new OAuthService(root, accounts, {
     publicUrl, clock: o.clock, fetch: o.oauthFetch,
     providers: {

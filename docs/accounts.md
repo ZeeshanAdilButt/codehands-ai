@@ -39,6 +39,17 @@ Tests: `tests/accounts.test.ts` (accounts, matrix, grants), `tests/auth-api.test
 - The token travels as an HttpOnly, SameSite=Lax cookie (Secure when the console address is https) or as a bearer token. A cookie used for a write from a foreign `Origin` is refused.
 - Every sign-in, failed sign-in, password change, invitation, role change and so on writes a row to `account_events` (the owner reads it at `GET /v1/account-events`).
 
+## Two-step sign-in
+
+A person can add a second step: a six digit code from any authenticator app (TOTP, RFC 6238: SHA-1, 6 digits, 30 seconds). **The server's clock must be right**, or every code is refused.
+
+- Every way of signing in ends at one gate: password, first-run setup, accepting an invitation, GitHub and Google. They give no session until the code is given. The desktop app is the one exception: it has no sign-in screen and proves itself with a secret of its own launch.
+- Turning it on asks for the current password, shows a key, and takes effect only once a code from that key is right. The other sessions end then.
+- Ten **recovery codes** are shown once. Each works once, in the same field as the app's code. Only their hashes are kept.
+- A code works once. A sign-in step lasts 10 minutes and takes 5 tries; an account takes 10 wrong codes an hour, counted in the database.
+- The key is sealed (AES-256-GCM) before it is stored. A server needs `AP_ACCOUNT_KEY` (at least 24 random characters; keep a copy outside the server; every process on the same database needs the same value). The local console makes `account.key` in its data folder; pointed at a server's database it needs the server's `AP_ACCOUNT_KEY`. Without a key nobody can turn two-step sign-in on. With a different key the app codes stop working (`secret_unreadable`), recovery codes still do, and the owner can reset the person.
+- The machine key and the MCP token are keys, not people: they have no second step. Leave `AP_API_KEY` empty when it is not used.
+
 ## Becoming the first owner
 
 A fresh installation has no users. Either:
@@ -102,4 +113,4 @@ Client users get the client view (`/v1/client/...`), the review queue and run st
 - **The login throttle is in memory.** The counts of wrong passwords (8 per email, 64 per address, in 15 minutes) and of reset requests (5 per email per hour) live in the API process. A restart sets them to zero, and with several API replicas each counts alone, so the real limit is the number times the replicas. Run one API instance (docs/deploy.md), or put a rate limit on `/v1/auth/*` in front of it. A counter shared through Postgres is a later step.
 - **Accounts tables carry no tenant id** and no RLS: they belong to the installation and are reached only by the account service. The `tenants` table became the workspace table (status, contact email, `allow_prompts`).
 - **No self-service sign-up.** Every account comes from setup, the CLI or an invitation.
-- **No two-factor sign-in, no SSO (SAML/OIDC for a client's own identity provider), no account lockout beyond the throttle.** All are reasonable next steps for a client who asks.
+- **No passkeys or SMS codes, no SSO (SAML/OIDC for a client's own identity provider), no account lockout beyond the throttle.** All are reasonable next steps for a client who asks.

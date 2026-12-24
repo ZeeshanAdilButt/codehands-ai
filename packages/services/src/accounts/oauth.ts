@@ -153,7 +153,7 @@ export class OAuthService {
       }
       await this.accounts.linkIdentity(name, p.subject, userId, p.email)
     }
-    const s = await this.accounts.startSessionFor(userId, name, ctx)
+    const s = await this.accounts.startSessionFor(userId, name, { ...ctx, redirect: safeRedirect(st.redirect) })
     return { ...s, redirect: safeRedirect(st.redirect) }
   }
 

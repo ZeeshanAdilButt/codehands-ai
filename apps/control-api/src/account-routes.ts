@@ -1,7 +1,7 @@
 import type { Context, Hono } from 'hono'
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
 import { z } from 'zod'
-import { AuthError, canGrant, isAgencyRole, ROLES, safeEqual, type AccountService, type OAuthService, type Role, type SessionStart } from '@ap/services'
+import { AuthError, canGrant, isAgencyRole, ROLES, safeEqual, SecondStepNeeded, type AccountService, type OAuthService, type Role, type SessionStart } from '@ap/services'
 import { SESSION_COOKIE } from './auth.ts'
 import { HttpError, type Env } from './context.ts'
 
@@ -46,6 +46,8 @@ export function clientAddress(c: Context<Env>): string | undefined {
  * finish it. Lax, not Strict: the browser arrives back from the provider's site.
  */
 const STATE_COOKIE = 'jiffy_oauth'
+/** A sign-in that waits for its code. Sent only to the sign-in routes, and never part of an address. */
+const CHALLENGE_COOKIE = 'jiffy_2fa'
 
 export function bindOAuthState(c: Context<Env>, authorizeUrl: string, secure: boolean) {
   setCookie(c, STATE_COOKIE, new URL(authorizeUrl).searchParams.get('state') ?? '', { httpOnly: true, sameSite: 'Lax', secure, path: '/v1', maxAge: 10 * 60 })
@@ -69,6 +71,18 @@ export function registerAccountRoutes(app: Hono<Env>, o: AccountRouteOptions) {
   }
   const who = (p: SessionStart['principal']) => ({ user: { id: p.userId, email: p.email, name: p.name }, memberships: p.memberships })
 
+  const holdChallenge = (c: Context<Env>, e: SecondStepNeeded) => setCookie(c, CHALLENGE_COOKIE, e.challenge, { httpOnly: true, sameSite: 'Lax', secure, path: '/v1/auth', maxAge: 10 * 60 })
+  /** A session, or the news that a second step is due: then no session cookie is set. */
+  const signIn = async (c: Context<Env>, make: () => Promise<SessionStart>, status: 200 | 201 = 200) => {
+    try {
+      return c.json(startSession(c, await make()), status)
+    } catch (e) {
+      if (!(e instanceof SecondStepNeeded)) throw e
+      holdChallenge(c, e)
+      return c.json({ twoFactor: { challenge: e.challenge, mode: e.mode, expiresAt: e.expiresAt } }, status)
+    }
+  }
+
   // ---- sign in ----
   // `signedIn` lets the console ask who is signed in only when someone is, so the sign-in page does not provoke a 401 in the browser console
   app.get('/v1/auth/status', async (c) => {
@@ -81,12 +95,12 @@ export function registerAccountRoutes(app: Hono<Env>, o: AccountRouteOptions) {
     const b = await body(c, z.object({ email: Email, name: z.string().max(100).default(''), password: z.string(), setupToken: z.string().optional() }))
     if (o.setupToken && b.setupToken !== o.setupToken) throw new HttpError(403, 'the setup token is missing or wrong')
     await a.createUser({ email: b.email, name: b.name, password: b.password, role: 'agency-owner' }, { onlyIfEmpty: true, actor: 'setup' })
-    return c.json(startSession(c, await a.login(b.email, b.password, ctxOf(c))), 201)
+    return signIn(c, () => a.login(b.email, b.password, ctxOf(c)), 201)
   })
 
   app.post('/v1/auth/login', async (c) => {
     const b = await body(c, z.object({ email: Email, password: z.string().max(500) }))
-    return c.json(startSession(c, await a.login(b.email, b.password, ctxOf(c))))
+    return signIn(c, () => a.login(b.email, b.password, ctxOf(c)))
   })
 
   app.post('/v1/auth/logout', async (c) => {
@@ -143,7 +157,7 @@ export function registerAccountRoutes(app: Hono<Env>, o: AccountRouteOptions) {
   app.get('/v1/auth/invitations/:token', async (c) => c.json(await a.invitationInfo(c.req.param('token'))))
   app.post('/v1/auth/invitations/:token/accept', async (c) => {
     const b = await body(c, z.object({ name: z.string().max(100).optional(), password: z.string() }))
-    return c.json(startSession(c, await a.acceptInvitation(c.req.param('token'), b, ctxOf(c))), 201)
+    return signIn(c, () => a.acceptInvitation(c.req.param('token'), b, ctxOf(c)), 201)
   })
 
   // ---- OAuth: the browser is redirected, so failures go back to the console as a message ----
@@ -166,9 +180,66 @@ export function registerAccountRoutes(app: Hono<Env>, o: AccountRouteOptions) {
       startSession(c, s)
       return c.redirect(`${o.consoleUrl}${s.redirect}`, 302)
     } catch (e) {
+      if (e instanceof SecondStepNeeded) {
+        holdChallenge(c, e)
+        return c.redirect(`${o.consoleUrl}/#/two-step`, 302)
+      }
       if (e instanceof AuthError) return c.redirect(`${o.consoleUrl}/login?oauth_error=${encodeURIComponent(e.message)}`, 302)
       throw e
     }
+  })
+
+  // ---- two-step sign-in: the step itself (no session yet) ----
+  const Step = z.object({ challenge: z.string().max(200).optional(), code: z.string().max(100) })
+  const challengeOf = (c: Context<Env>, sent?: string) => sent ?? getCookie(c, CHALLENGE_COOKIE) ?? ''
+  const stepDone = (c: Context<Env>, s: SessionStart) => {
+    deleteCookie(c, CHALLENGE_COOKIE, { path: '/v1/auth' })
+    return startSession(c, s)
+  }
+  app.get('/v1/auth/two-factor/challenge', async (c) => c.json({ mode: (await a.twoFactor.peek(challengeOf(c))).mode }))
+  app.post('/v1/auth/two-factor/verify', async (c) => {
+    const b = await body(c, Step)
+    const s = await a.verifySecondStep(challengeOf(c, b.challenge), b.code, ctxOf(c))
+    return c.json({ ...stepDone(c, s), redirect: s.redirect })
+  })
+  app.post('/v1/auth/two-factor/enroll/start', async (c) => {
+    const b = await body(c, z.object({ challenge: z.string().max(200).optional() }))
+    return c.json(await a.enrolDuringSignIn(challengeOf(c, b.challenge)))
+  })
+  app.post('/v1/auth/two-factor/enroll/confirm', async (c) => {
+    const b = await body(c, Step)
+    const s = await a.confirmDuringSignIn(challengeOf(c, b.challenge), b.code, ctxOf(c))
+    return c.json({ ...stepDone(c, s), redirect: s.redirect, recoveryCodes: s.recoveryCodes })
+  })
+
+  // ---- two-step sign-in: the signed-in person's own settings ----
+  const me = (c: Context<Env>) => {
+    const k = c.get('caller')
+    if (!k.user) throw new HttpError(400, 'the API key has no two-step sign-in')
+    return k.user
+  }
+  const Code = z.object({ code: z.string().max(100) })
+  app.get('/v1/auth/two-factor', async (c) => c.json(await a.twoFactor.status(me(c).userId)))
+  app.post('/v1/auth/two-factor/start', async (c) => {
+    const u = me(c)
+    const b = await body(c, z.object({ password: z.string().max(500).optional() }))
+    return c.json(await a.twoFactor.start(u.userId, b.password, ctxOf(c)))
+  })
+  app.post('/v1/auth/two-factor/confirm', async (c) => {
+    const u = me(c)
+    const b = await body(c, Code)
+    return c.json(await a.twoFactor.confirm(u.userId, b.code, u.sessionId, ctxOf(c)))
+  })
+  app.post('/v1/auth/two-factor/disable', async (c) => {
+    const u = me(c)
+    const b = await body(c, Code)
+    await a.twoFactor.disable(u.userId, b.code, ctxOf(c))
+    return c.json({ ok: true })
+  })
+  app.post('/v1/auth/two-factor/recovery-codes', async (c) => {
+    const u = me(c)
+    const b = await body(c, Code)
+    return c.json(await a.twoFactor.regenerate(u.userId, b.code, ctxOf(c)))
   })
 
   // ---- workspaces ----

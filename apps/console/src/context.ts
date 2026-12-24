@@ -8,7 +8,7 @@ import * as coreNs from '@ap/core'
 import * as portsNs from '@ap/ports'
 import * as componentsNs from '@ap/components'
 import { BuildManager, InterviewStore, ProjectRegistry, catalogOf, esbuildImporter, loadClientComponents, registerHostModules, setComponentImporter, type SdkSources } from '@ap/builder'
-import { combinedFakeModel, createPlatform, EnvVault, FileVault, LayeredVault, registerDemoSystems, seedOrderIntake, type Platform } from '@ap/control-api'
+import { combinedFakeModel, createPlatform, createSealer, EnvVault, FileVault, LayeredVault, registerDemoSystems, seedOrderIntake, type Platform } from '@ap/control-api'
 import type { FetchFn } from '@ap/connectors'
 import type { BlueprintRegistry } from '@ap/blueprints'
 import type { ComponentDef } from '@ap/core'
@@ -124,6 +124,8 @@ export async function createConsoleContext(o: ConsoleOptions = {}): Promise<Cons
       return saved ? JSON.parse(saved) : undefined
     },
     vault: new LayeredVault([new EnvVault(env), vault]),
+    // two-step sign-in secrets: AP_ACCOUNT_KEY when set (needed with a shared database), else a key file in the data folder
+    sealer: createSealer({ passphrase: env.AP_ACCOUNT_KEY, keyFile: join(dataDir, 'account.key') }),
     connectorFetch: o.connectorFetch,
     consoleUrl: here,
     publicUrl: here,

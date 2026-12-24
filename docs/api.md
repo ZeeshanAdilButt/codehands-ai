@@ -209,6 +209,22 @@ Every route is refused with `503` if it has no entry in `apps/control-api/src/pe
 
 A membership is a seat: `role` is `agency-owner`, `agency-builder`, `client-admin` or `client-staff`; `tenantId` is null for agency seats; `workspace` is `{ id, name, status, allowPrompts }` for client seats. The console decides what to show from the seats (client seats: the client view only).
 
+**Two-step sign-in.** When the person has it on, or the installation requires it, `setup`, `login` and accepting an invitation answer `{ twoFactor: { challenge, mode: "verify" | "setup", expiresAt } }` with the same status, no session, and the cookie `jiffy_2fa`. A GitHub or Google sign-in sets the cookie and goes to `{AP_CONSOLE_URL}/#/two-step`. The challenge lasts 10 minutes and takes 5 tries. The routes below read it from the body, else from the cookie. A `code` is six digits from the authenticator app, or a recovery code; each works once. After 10 wrong codes in an hour the account answers `429 throttled`.
+
+| Call | Body | Answer |
+| --- | --- | --- |
+| `GET /v1/auth/two-factor/challenge` | | `{ mode }`, or `401 challenge_expired` |
+| `POST /v1/auth/two-factor/verify` | `{ challenge?, code }` | the session as for `login`, plus `redirect` |
+| `POST /v1/auth/two-factor/enroll/start` | `{ challenge? }` | `{ secret, otpauthUri }`; only for mode `setup` |
+| `POST /v1/auth/two-factor/enroll/confirm` | `{ challenge?, code }` | the session, `redirect` and `recoveryCodes` |
+| `GET /v1/auth/two-factor` | | `{ available, enabled, required, recoveryLeft }` |
+| `POST /v1/auth/two-factor/start` | `{ password? }` | `{ secret, otpauthUri }`; the password is needed when the account has one |
+| `POST /v1/auth/two-factor/confirm` | `{ code }` | `{ recoveryCodes }`; ends the other sessions |
+| `POST /v1/auth/two-factor/disable` | `{ code }` | `{ ok }`; `409 two_factor_required` when the installation requires it of this person |
+| `POST /v1/auth/two-factor/recovery-codes` | `{ code }` | `{ recoveryCodes }`; the old ones stop working |
+
+Error codes: `bad_code` 401, `challenge_expired` 401, `throttled` 429, `two_factor_unavailable` 409 (no `AP_ACCOUNT_KEY`), `secret_unreadable` 409 (a different key from the one that sealed it), `already_enabled` 409, `not_enabled` 409, `two_factor_required` 409. The signed-in routes answer `400` to the machine key.
+
 A session ends after 7 days without use and 30 days after sign-in at the latest.
 
 #### Password reset
@@ -298,6 +314,15 @@ Two rules sit on top: only an owner may put a bundle on the `live` label (builde
 | `GET /v1/auth/oauth/:provider/callback` | none | anyone |
 | `GET /v1/oauth/google/email/start` | `connections.write` | owner, builder, client admin |
 | `GET /v1/oauth/google/email/callback` | none | anyone (PKCE single-use state) |
+| `GET /v1/auth/two-factor/challenge` | none | anyone (needs the challenge) |
+| `POST /v1/auth/two-factor/verify` | none | anyone (needs the challenge and a code) |
+| `POST /v1/auth/two-factor/enroll/start` | none | anyone (needs a set-up challenge) |
+| `POST /v1/auth/two-factor/enroll/confirm` | none | anyone (needs a set-up challenge and a code) |
+| `GET /v1/auth/two-factor` | signed in | any signed-in person |
+| `POST /v1/auth/two-factor/start` | signed in | any signed-in person |
+| `POST /v1/auth/two-factor/confirm` | signed in | any signed-in person |
+| `POST /v1/auth/two-factor/disable` | signed in | any signed-in person |
+| `POST /v1/auth/two-factor/recovery-codes` | signed in | any signed-in person |
 | `POST /v1/auth/logout` | signed in | any signed-in person |
 | `GET /v1/auth/me` | signed in | any signed-in person |
 | `POST /v1/auth/password` | signed in | any signed-in person |

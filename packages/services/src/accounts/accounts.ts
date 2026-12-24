@@ -1,9 +1,10 @@
-import type { Clock, Database, DatabaseRoot, Logger, Mailer } from '@ap/ports'
+import type { Clock, Database, DatabaseRoot, Logger, Mailer, Sealer } from '@ap/ports'
 import { AuthError } from './errors.ts'
 import { checkPasswordPolicy, DEFAULT_COST, hashPassword, needsRehash, verifyPassword, type ScryptCost } from './password.ts'
 import { RateLimiter } from './ratelimit.ts'
 import { hashToken, newAccountId, newToken } from './tokens.ts'
 import { isAgencyRole, isRole, type Role } from './roles.ts'
+import { TwoFactor } from './two-factor.ts'
 
 const MIN = 60_000
 const HOUR = 60 * MIN
@@ -25,6 +26,8 @@ export interface AccountOptions {
   /** How long a password reset request takes to answer, for a real email and an unknown one alike. */
   resetAnswerMs?: number
   log?: Logger
+  /** Seals two-step secrets. Without one, nobody new can turn two-step sign-in on. */
+  sealer?: Sealer
 }
 
 export interface Workspace {
@@ -86,7 +89,10 @@ export const normalizeEmail = (e: string) => e.trim().toLowerCase()
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 const WORKSPACE_ID = /^[a-z0-9][a-z0-9-]{1,38}$/
 
-type Ctx = { ip?: string; userAgent?: string }
+type Ctx = { ip?: string; userAgent?: string; redirect?: string }
+
+/** A session made after the second step, and where the person was going. */
+export type SecondStepSession = SessionStart & { redirect: string }
 
 /**
  * Users, passwords, sessions, invitations, resets, members and workspaces.
@@ -106,6 +112,7 @@ export class AccountService {
   private resets: RateLimiter
   private resetAnswerMs: number
   private log?: Logger
+  readonly twoFactor: TwoFactor
   /** A hash to verify against when the email is unknown, so unknown and wrong cost the same time. */
   private dummyHash?: Promise<string>
 
@@ -124,6 +131,18 @@ export class AccountService {
     this.resets = new RateLimiter(5, HOUR, this.clock)
     this.resetAnswerMs = o.resetAnswerMs ?? 300
     this.log = o.log
+    this.twoFactor = new TwoFactor(root, this.clock, o.sealer, {
+      event: (actor, action, target, detail, ip, db) => this.event(actor, action, target, detail, ip, db),
+      emailOf: (userId) => this.emailOf(userId),
+      checkPassword: async (userId, password, ctx) => {
+        const u = (await root.query('select email, password_hash from users where id = $1', [userId]))[0]
+        if (!u) throw new AuthError(404, 'user not found')
+        if (!u.password_hash) return
+        const passed = this.passwordTry(u.email, ctx.ip)
+        if (!(await verifyPassword(password ?? '', u.password_hash))) throw new AuthError(401, 'the current password is wrong', 'bad_credentials')
+        passed()
+      },
+    })
   }
 
   get mailConfigured(): boolean {
@@ -199,6 +218,7 @@ export class AccountService {
         const owner = (await tx.query(`select 1 from memberships where user_id = $1 and role = 'agency-owner'`, [userId])).length > 0
         if (owner && (await this.activeOwners(tx)) <= 1) throw new AuthError(409, 'this is the last active agency owner', 'last_owner')
         await tx.query('delete from sessions where user_id = $1', [userId])
+        await this.twoFactor.dropChallenges(userId, tx)
       }
       await tx.query('update users set status = $2 where id = $1', [userId, status])
       await this.event(actor, status === 'disabled' ? 'user.disabled' : 'user.enabled', userId, {}, undefined, tx)
@@ -284,6 +304,57 @@ export class AccountService {
   // ---- sign in ----
 
   /**
+   * Every way in ends here. A session is made only when no second step is due; otherwise a challenge is stored and
+   * thrown. The desktop app has no sign-in screen and proves itself with a secret of its own launch.
+   */
+  private async signIn(userId: string, ctx: Ctx, method: string): Promise<SessionStart> {
+    if (method !== 'desktop') {
+      const mode = (await this.twoFactor.enrolled(userId)) ? 'verify' : (await this.twoFactor.covers(userId)) ? 'setup' : undefined
+      if (mode) throw await this.twoFactor.challenge(userId, mode, method, ctx)
+    }
+    return this.startSession(userId, ctx)
+  }
+
+  /** The person of a challenge, refused when the account was disabled meanwhile. */
+  private async stillActive(userId: string): Promise<string> {
+    const u = (await this.root.query(`select email from users where id = $1 and status = 'active'`, [userId]))[0]
+    if (!u) throw new AuthError(401, 'sign in again', 'challenge_expired')
+    return u.email
+  }
+
+  private async afterSecondStep(userId: string, redirect: string | null, method: string, secondStep: 'totp' | 'recovery', ctx: Ctx): Promise<SecondStepSession> {
+    const s = await this.startSession(userId, ctx)
+    await this.event(s.principal.email, 'login', userId, { method, secondStep }, ctx.ip)
+    return { ...s, redirect: redirect ?? '/' }
+  }
+
+  async verifySecondStep(challenge: string, code: string, ctx: Ctx = {}): Promise<SecondStepSession> {
+    const c = await this.twoFactor.attempt(challenge)
+    if (c.mode !== 'verify') throw new AuthError(409, 'set two-step sign-in up first', 'not_enabled')
+    await this.stillActive(c.userId)
+    const used = await this.twoFactor.check(c.userId, code, 'verify', ctx)
+    await this.twoFactor.spend(challenge)
+    return this.afterSecondStep(c.userId, c.redirect, c.method, used, ctx)
+  }
+
+  /** Set-up during sign-in, for a person the rule covers who has no phone bound yet. */
+  async enrolDuringSignIn(challenge: string) {
+    const c = await this.twoFactor.peek(challenge)
+    if (c.mode !== 'setup') throw new AuthError(409, 'two-step sign-in is already on for this account', 'already_enabled')
+    await this.stillActive(c.userId)
+    return this.twoFactor.enrolStart(c.userId)
+  }
+
+  async confirmDuringSignIn(challenge: string, code: string, ctx: Ctx = {}): Promise<SecondStepSession & { recoveryCodes: string[] }> {
+    const c = await this.twoFactor.attempt(challenge)
+    if (c.mode !== 'setup') throw new AuthError(409, 'two-step sign-in is already on for this account', 'already_enabled')
+    await this.stillActive(c.userId)
+    const recoveryCodes = await this.twoFactor.enrolConfirm(c.userId, code, 'setup', ctx, challenge)
+    await this.twoFactor.spend(challenge)
+    return { ...(await this.afterSecondStep(c.userId, c.redirect, c.method, 'totp', ctx)), recoveryCodes }
+  }
+
+  /**
    * One try at a password, counted against the account and the address before the (slow) check, so tries sent at the
    * same moment cannot all get in. Call what it returns when the password was right: that clears the account and gives
    * the address its try back. Unknown emails are counted like real ones, so a lock says nothing about who has an account.
@@ -310,7 +381,7 @@ export class AccountService {
     }
     passed()
     if (needsRehash(u.passwordHash!, this.cost)) await this.root.query('update users set password_hash = $2 where id = $1', [u.id, await hashPassword(password, this.cost)])
-    const s = await this.startSession(u.id, ctx)
+    const s = await this.signIn(u.id, ctx, 'password')
     await this.event(u.email, 'login', u.id, { method: 'password' }, ctx.ip)
     return s
   }
@@ -319,7 +390,7 @@ export class AccountService {
   async startSessionFor(userId: string, method: string, ctx: Ctx = {}): Promise<SessionStart> {
     const u = (await this.root.query(`select id, email, status from users where id = $1`, [userId]))[0]
     if (!u || u.status !== 'active') throw new AuthError(403, 'this account is disabled', 'disabled')
-    const s = await this.startSession(userId, ctx)
+    const s = await this.signIn(userId, ctx, method)
     await this.event(u.email, 'login', userId, { method }, ctx.ip)
     return s
   }
@@ -345,6 +416,7 @@ export class AccountService {
     // a reset link asked for before the change must not be able to undo it
     await this.root.query('update password_resets set used_at = $2::timestamptz where user_id = $1 and used_at is null', [userId, this.at()])
     await this.dropDeadLinks()
+    await this.twoFactor.dropChallenges(userId)
     await this.event(u.email, 'password.changed', userId, {}, ctx.ip)
   }
 
@@ -451,6 +523,7 @@ export class AccountService {
       await tx.query('update users set password_hash = $2 where id = $1', [r.user_id, await hashPassword(password, this.cost)])
       await tx.query('update password_resets set used_at = $2::timestamptz where id = $1', [r.id, this.at()])
       await tx.query('delete from sessions where user_id = $1', [r.user_id])
+      await this.twoFactor.dropChallenges(r.user_id, tx)
       await this.event(r.email, 'password.reset', r.user_id, {}, ctx.ip, tx)
     })
     await this.dropDeadLinks()
@@ -617,9 +690,9 @@ export class AccountService {
       })
     }
     await this.dropDeadLinks()
-    const s = await this.startSession(userId, ctx)
+    // recorded first: the gate below may stop here and ask for a code, and the seat is already given
     await this.event(inv.email, 'invitation.accepted', inv.id, { role: inv.role, tenantId: inv.tenantId, method: 'password' }, ctx.ip)
-    return s
+    return this.signIn(userId, ctx, 'password')
   }
 
   /** Accept for a person a provider has verified (OAuth). The invitation email must equal the verified email. Returns the user id. */
