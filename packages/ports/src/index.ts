@@ -267,6 +267,9 @@ export interface ToolScope {
   customer?: string
   /** `staging` for draft and staging runs: data they write is kept apart from live data. */
   environment?: 'live' | 'staging'
+  runId?: string
+  /** The same for every try of one visit of a box in one run, and different for everything else (`idempotencyKey` of the box). */
+  step?: string
 }
 
 export type TableRow = Record<string, unknown>

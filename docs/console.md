@@ -123,11 +123,12 @@ tables:
 - **Allowed changes:** a new table, a new column that may be empty, and letting a required column be empty. Everything that would drop or rewrite data is refused with the reason (removing or renaming a table or column, another type, another key, a new required column), and then nothing in the file is applied.
 - **Walls:** each workspace gets its own table in the database, with `tenant_id` and row level security. A name belongs to one client folder of the workspace. In the desktop app the folder is known by its project (the creation time in `jiffy.project.json`), its workspace and its own name, so moving, renaming or cloning the project keeps its tables.
 - **Test and live rows** are kept apart by the `env` column: draft and staging runs see only what draft and staging runs wrote.
-- **Boxes** use three tools and never SQL. List the ones a component calls in its `tools` field. The library box `code/call-tool` can call them too.
+- **Boxes** use four tools and never SQL. List the ones a component calls in its `tools` field. The library box `code/call-tool` can call them too.
 
 | Tool | Input | Answer |
 | --- | --- | --- |
 | `table-insert` | `{ table, row }` | `{ inserted }`: false when a row with that key is already there, which is left as it is |
+| `table-claim` | `{ table, key, about }` | `{ mine, runId, at, about }`: writes the row unless the key is taken, and says whose it is. `code/claim-once` uses it |
 | `table-find` | `{ table, where?, limit? }` | `{ rows }` with equal values (`null` matches empty), in key order, 100 unless said, 1000 at most |
 | `table-update` | `{ table, key, set }` | `{ updated }`: the one row with that key |
 

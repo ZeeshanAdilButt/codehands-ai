@@ -100,6 +100,28 @@ desk:
 Reminders go to the people under Review notices; without notices nobody is written to, and the review only shows it.
 A client's own box has `ctx.askHuman`, without these.
 
+### Do it once
+
+An idempotency key stops one run from writing twice. It does not stop the customer from sending the same order again next
+week. `code/claim-once` does: put it after the checks and after the person, right before the Action.
+
+```yaml
+nodes:
+  seen:   { use: code/claim-once, config: { table: order_claims }, in: { who: $.nodes.check.order.customerId, number: $.nodes.check.order.poNumber, about: $.nodes.check.order } }
+  again:  { use: reviews/person, config: { question: Again, or a repeat? }, in: { data: $.nodes.check.order, why: $.nodes.seen.why } }
+edges:
+  - seen.new -> create
+  - seen.same -> again
+  - seen.changed -> again
+  - again.approved -> create
+```
+
+- `about` may be the whole order: only `lines` (`item`, `qty`) and `total` are kept and compared.
+- The table is one of the workspace's [data tables](console.md#data-tables), with the columns `key`, `run_id`, `step` (text), `at`
+  (timestamp) and `about` (json), and `key: [key]`.
+- Of two runs at the same moment one gets `new`. A box that is tried again after a crash finds its own row and gets `new`.
+- A run that claimed and then failed has still claimed. The next one goes to the person, who sees which run it was.
+
 ### Waiting for a time
 
 `flow/wait` lets go of the run and goes on later. It has one exit.
@@ -197,7 +219,7 @@ A tool is a function boxes call as `ctx.tools.call('name', input)`. It is record
 2. Add it to the array in `packages/components/src/tools/index.ts`. A client repo passes `createPlatform({ tools: [...] })`.
 3. A component lists it in its `tools: [...]`.
 
-The built-in `table-insert`, `table-find` and `table-update` tools are the only way a box reaches a client's [data tables](console.md#data-tables).
+The built-in `table-insert`, `table-find`, `table-update` and `table-claim` tools are the only way a box reaches a client's [data tables](console.md#data-tables).
 
 **A tool that needs a new service** (reading memory was the first): add the interface to `ToolServices` in
 `packages/ports/src/index.ts`, implement it in `packages/services/src`, and add one line to `toolServices` in

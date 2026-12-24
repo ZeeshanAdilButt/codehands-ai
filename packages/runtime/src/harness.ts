@@ -443,7 +443,8 @@ export class Harness {
     const isAction = kindInfo(comp.kind).writes
     const replay = env.replay
     const docs = guarded(scopedDocuments(d.documents, env.tenantId), signal)
-    const scope = { tenantId: env.tenantId, workflow: env.workflow, nodeId, customer: env.customer, environment: env.environment === 'live' ? 'live' as const : 'staging' as const }
+    const step = stableHash({ run: env.runId, node: nodeId, visit })
+    const scope = { tenantId: env.tenantId, workflow: env.workflow, nodeId, customer: env.customer, environment: env.environment === 'live' ? 'live' as const : 'staging' as const, runId: env.runId, step }
     const services: ToolServices = {}
     for (const [k, make] of Object.entries(d.toolServices ?? {})) (services as any)[k] = (make as (s: typeof scope) => unknown)(scope)
     const toolDeps = { documents: docs, scope, signal, ...services }
@@ -514,7 +515,7 @@ export class Harness {
 
     const ctx: ComponentContext = {
       runId: env.runId, tenantId: env.tenantId, nodeId, attempt, feedback: [...feedback], customer: env.customer, signal,
-      idempotencyKey: stableHash({ run: env.runId, node: nodeId, visit }),
+      idempotencyKey: step,
       dryRun: !!replay,
       model,
       documents: docs,

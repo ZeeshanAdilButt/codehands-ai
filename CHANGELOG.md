@@ -17,6 +17,8 @@ are asked for, so answer those reviews first. The database change only adds, so 
   and a late reply or one from somebody else starts a run of its own, linked to the first. Not yet tried with a real mailbox.
 - `flow/run-workflow`: a workflow hands a part of its work to another one and goes on with its result, or by its other
   exit when that failed. Each has its own run, and the run pages link them. At most three levels, never in a circle.
+- `code/claim-once`: asks right before an Action whether an earlier run already did this order, and says which run, when,
+  and what is different now. It writes to one of the workspace's own data tables, with the new tool `table-claim`.
 - `code/pick-documents`: the attachments of an email, or the email itself when the order is typed into it.
 - `code/attachment-text` says with `readable` when there is no text in a file, and `decisions/checks` gives the failed
   checks as sentences (`failed`) for the person who looks at the order.
