@@ -191,14 +191,31 @@ describe('what a box run apart may do', () => {
     await p.close()
   })
 
-  it('runs as many at once as a for-each asks for', async () => {
-    const [, box] = await both('code/twice', twice)
+  /** Runs a box that takes 1.5 seconds once for each of `items`, all at once as far as the loop goes. */
+  async function many(box: ComponentDef, items: number, timeout: number) {
     const p = await miniPlatform([manual, box, componentsNs.library.find((c) => c.name === 'flow/for-each')!])
-    await deploy(p, `workflow: many\nversion: 1\nnodes:\n  start: { use: triggers/manual }\n  loop: { use: flow/for-each, over: $.trigger.items, config: { parallel: 8 } }\n  work: { use: code/twice, in: { n: $.item } }\nedges:\n  - start -> loop\n  - loop -> work\n`)
-    const r = await runOnce(p, 'many', { items: [1, 2, 3, 4, 5, 6, 7, 8] })
-    expect([r.run.status, r.run.error]).toEqual(['finished', null])
-    expect(r.events.find((e) => e.type === 'node.finished' && e.nodeId === 'loop')!.data.count).toBe(8)
-    expect(r.events.filter((e) => e.type === 'node.finished' && e.nodeId === 'work').map((e) => e.data.output.n).sort((a, b) => a - b)).toEqual([2, 4, 6, 8, 10, 12, 14, 16])
+    await deploy(p, `workflow: many\nversion: 1\nnodes:\n  start: { use: triggers/manual }\n  loop: { use: flow/for-each, over: $.trigger.items, config: { parallel: ${items} } }\n  work: { use: code/span, in: { n: $.item }, config: { timeout: ${timeout} } }\nedges:\n  - start -> loop\n  - loop -> work\n`)
+    const r = await runOnce(p, 'many', { items: Array.from({ length: items }, (_, i) => i + 1) })
     await p.close()
+    return r
+  }
+  const span = `
+import { defineComponent } from '@ap/core'
+import { z } from 'zod'
+export default defineComponent({
+  kind: 'code', name: 'code/span', config: z.object({}), input: z.object({ n: z.number() }), output: z.object({ n: z.number(), from: z.number(), to: z.number() }),
+  async run({ input }: any) { const from = Date.now(); await new Promise((r) => setTimeout(r, 1500)); return { n: input.n * 2, from, to: Date.now() } },
+})
+`
+  const spans = (r: Awaited<ReturnType<typeof many>>) => r.events.filter((e) => e.type === 'node.finished' && e.nodeId === 'work').map((e) => e.data.output as { n: number; from: number; to: number })
+
+  it('runs as many at once as a for-each asks for', async () => {
+    const [, box] = await both('code/span', span)
+    const r = await many(box, 4, 60)
+    expect([r.run.status, r.run.error]).toEqual(['finished', null])
+    expect(r.events.find((e) => e.type === 'node.finished' && e.nodeId === 'loop')!.data.count).toBe(4)
+    const done = spans(r)
+    expect(done.map((s) => s.n).sort((a, b) => a - b)).toEqual([2, 4, 6, 8])
+    expect(Math.max(...done.map((s) => done.filter((o) => o.from <= s.from && s.from < o.to).length))).toBeGreaterThan(1)
   })
 })

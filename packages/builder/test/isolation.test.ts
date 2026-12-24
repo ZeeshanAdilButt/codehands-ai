@@ -112,6 +112,12 @@ describe('a box in its own process', () => {
     expect(await run(def)).toEqual({ got: 'hello' })
   })
 
+  it('runs no more boxes at once than the limit, and the others wait their turn', async () => {
+    const def = await f.box('nap', boxSource('nap', 'const from = Date.now(); await new Promise((r) => setTimeout(r, 1500)); return { got: [from, Date.now()] }'), { limits: { memoryMb: 64, processes: 2 } })
+    const spans = (await Promise.all([1, 2, 3, 4].map(() => run(def)))).map((r) => r.got as [number, number])
+    expect(Math.max(...spans.map(([at]) => spans.filter(([from, to]) => from <= at && at < to).length))).toBe(2)
+  })
+
   it('that sends more than a message may hold is stopped, not read', async () => {
     const def = await f.box('flood', boxSource('flood', "return { got: 'x'.repeat(65 * 1024 * 1024) }"), { limits: { memoryMb: 512, processes: 2 } })
     await expect(run(def)).rejects.toThrow('more than 64 MB')
