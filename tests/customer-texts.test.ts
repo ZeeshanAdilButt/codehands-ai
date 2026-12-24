@@ -129,7 +129,8 @@ describe('texts from before there were versions', () => {
   it('get numbers by age, and the newest one stays live in the same words', async () => {
     const db = await createPgliteDatabase()
     await migrateAll(db)
-    // rows as the version before wrote them: no number
+    // the table and its rows as the version before left them: no number, and nothing that keeps two live rows apart
+    for (const index of ['version', 'live', 'draft']) await db.query(`drop index prompt_layers_${index}`)
     await db.query(`insert into tenants (id, name) values ('old', 'Old') on conflict do nothing`)
     await db.query('delete from schema_migrations where id between 51 and 53')
     await db.query(`insert into prompt_layers (id, tenant_id, key, customer, text, created_at) values
