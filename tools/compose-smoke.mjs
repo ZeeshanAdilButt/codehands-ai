@@ -23,7 +23,7 @@ if (existsSync(envFile)) {
 }
 
 const secret = () => randomBytes(24).toString('hex')
-const secrets = { POSTGRES_PASSWORD: secret(), AP_SETUP_TOKEN: secret(), AP_API_KEY: secret() }
+const secrets = { POSTGRES_PASSWORD: secret(), AP_SETUP_TOKEN: secret(), AP_API_KEY: secret(), AP_EXECUTION_KEY: randomBytes(32).toString('hex') }
 const ownerPassword = secret()
 const hidden = [...Object.values(secrets), ownerPassword]
 if (process.env.GITHUB_ACTIONS) for (const s of hidden) console.log(`::add-mask::${s}`)

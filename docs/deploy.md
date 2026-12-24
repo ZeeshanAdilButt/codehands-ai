@@ -47,7 +47,7 @@ One VM (or one small instance) per client keeps clients apart without extra work
    # make other secrets with: openssl rand -hex 24
    docker compose up -d --build
    ```
-   The `migrate`, `api` and `worker` commands refuse to start while a setting still says `CHANGE`, and compose does not start while `POSTGRES_PASSWORD` is empty.
+   The `migrate`, `api` and `worker` commands refuse to start while a setting still says `CHANGE`, and compose does not start while `POSTGRES_PASSWORD` or `AP_EXECUTION_KEY` is empty.
    Postgres stores that password when its volume is first made. If the stack was once started with a wrong one and you corrected `.env` afterwards, set it in the database too: `docker compose exec postgres psql -U jiffy -c "alter user jiffy password 'THE_ONE_IN_ENV'"`.
 3. Create the first owner (see below), open `https://SITE_ADDRESS`, sign in.
 4. Create the client's workspace and invite their admin (`POST /v1/workspaces`, `POST /v1/invitations`, or the console).
@@ -206,6 +206,8 @@ For a managed database, run `deploy/restore.sh` from any machine with the Postgr
   ```
 - **`.env`**: the passwords, keys and addresses. Keep a copy in a password manager or secret manager, never with the dumps.
 
+**The key is not in a backup.** Both kinds hold hidden run values sealed with `AP_EXECUTION_KEY`. A restored server needs the same key: with another one, waiting runs cannot go on and those values cannot be read. Keep a copy of the key apart from the backups.
+
 **Restore test.** A backup nobody has restored is a hope. `deploy/restore-test.sh` restores the newest dump into a scratch database (`jiffy_restore_test`), compares the restored data with the data inside the dump by checksum, checks every migration and every row-level security policy came back, and drops the scratch database. It never touches the live one.
 
 ```bash
@@ -224,6 +226,7 @@ cp deploy/env/agency-cloud.env.example .env
 sed -i 's/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD='"$(openssl rand -hex 24)"'/' .env
 sed -i 's/^AP_SETUP_TOKEN=.*/AP_SETUP_TOKEN='"$(openssl rand -hex 24)"'/' .env
 sed -i 's/^AP_API_KEY=.*/AP_API_KEY='"$(openssl rand -hex 24)"'/' .env
+sed -i 's/^AP_EXECUTION_KEY=.*/AP_EXECUTION_KEY='"$(openssl rand -hex 32)"'/' .env
 # a trial on this machine, over plain http: without these three, Caddy asks for a certificate for app.example.com,
 # and the sign-in cookie is marked for https only
 sed -i 's|^SITE_ADDRESS=.*|SITE_ADDRESS=:80|; s|^AP_PUBLIC_URL=.*|AP_PUBLIC_URL=http://localhost|; s|^AP_CONSOLE_URL=.*|AP_CONSOLE_URL=http://localhost|' .env
