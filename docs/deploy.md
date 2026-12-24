@@ -110,7 +110,7 @@ With `JIFFY_VAULT_KEY` in `.env` (at least 24 random characters: `openssl rand -
 
 ## What the hosted console can do
 
-`https://SITE_ADDRESS` serves the console's web page. Signing in, the review queue, runs, schedules, alerts, tests, deployments, cost and people work there. What builds or connects needs the console on your own machine (`pnpm start`): Ask AI, client folders (their data tables too), AI settings, the Database screen (a hosted stack takes its database from `DATABASE_URL`), and test runs from a run or folder screen. On a hosted stack Home leaves those parts out and says where building is done; the sidebar leaves those screens out, and opening one by its address says it is done on your own machine. The Connections screen adds, tests and removes connections and triggers there too. Typing a secret on it needs `JIFFY_VAULT_KEY`; without it, name an environment variable that holds the secret.
+`https://SITE_ADDRESS` serves the console's web page. Signing in, the review queue, runs, schedules, alerts, tests, deployments, cost and people work there. What builds or connects needs the console on your own machine (`pnpm start`): Ask AI, client folders (their data tables too), AI settings, the Database screen (a hosted stack takes its database from `DATABASE_URL`), and test runs from a run or folder screen. On a hosted stack Home leaves those parts out and says where building is done; the sidebar leaves those screens out, and opening one by its address says it is done on your own machine. The Connections screen adds and tests connections there too, and adds, pauses and resumes triggers. Typing a secret on it needs `JIFFY_VAULT_KEY`; without it, name an environment variable that holds the secret.
 
 ## Who the client asks for help
 
