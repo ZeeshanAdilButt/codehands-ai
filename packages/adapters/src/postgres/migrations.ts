@@ -304,6 +304,26 @@ const m26 = `
 update runs set mode = 'test' where mode = 'live' and (meta->>'label' in ('draft', 'staging') or dedupe_key like 'api:console-test-%');
 `
 
+/** Indexes for the lists, the costs and the queue, so none of them reads all of history. Reviews and feedback by run are in 25. */
+const m42 = `
+create index if not exists runs_recent on runs (tenant_id, created_at desc);
+create index if not exists runs_status on runs (tenant_id, status, created_at desc);
+create index if not exists runs_parent on runs (parent_run_id) where parent_run_id is not null;
+create index if not exists runs_bundle on runs (tenant_id, bundle_id, created_at desc) where bundle_id is not null;
+create index if not exists runs_ended on runs (tenant_id, finished_at);
+create index if not exists reviews_answered on reviews (tenant_id, answered_at desc) where status = 'answered';
+create index if not exists feedback_review on feedback (review_id);
+create index if not exists node_runs_box on node_runs (tenant_id, node_id, started_at desc nulls last);
+create index if not exists events_node on events (run_id, node_id);
+create index if not exists test_cases_source on test_cases (tenant_id, source_run_id);
+create index if not exists test_results_case on test_results (case_id, created_at desc);
+create index if not exists test_results_bundle on test_results (bundle_id, case_id, created_at desc);
+create index if not exists audit_log_recent on audit_log (tenant_id, id desc);
+create index if not exists queue_waiting on queue_messages (queue, tenant_id, run_at, created_at) where status = 'ready';
+create index if not exists queue_served on queue_messages (queue, tenant_id, locked_at desc);
+create index if not exists queue_run on queue_messages ((payload->>'runId')) where status <> 'done';
+`
+
 export const MIGRATIONS: { id: number; name: string; sql: () => string }[] = [
   { id: 1, name: 'core tables', sql: () => m1 },
   { id: 2, name: 'row level security', sql: rlsSql },
@@ -320,6 +340,7 @@ export const MIGRATIONS: { id: number; name: string; sql: () => string }[] = [
   { id: 20, name: 'per-source webhook tokens', sql: () => m20 },
   { id: 25, name: 'corrections and reviews by run', sql: () => m25 },
   { id: 26, name: 'test runs are not live runs', sql: () => m26 },
+  { id: 42, name: 'indexes for lists, costs and the queue', sql: () => m42 },
 ]
 
 /** Core migrations and account migrations, in id order. */
