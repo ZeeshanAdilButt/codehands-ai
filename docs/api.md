@@ -86,6 +86,8 @@ Who may write: in the tables below `owner` means the agency (`agency-owner`; mos
 | `POST /v1/reviews/:id/answer` | any | `{ decision, changes?, comment? }`; `decision` must be one of the options; the first answer wins; repeating the same decision is harmless; another decision, or different changes, after it gets `409` with who answered; resumes the run |
 | `GET /v1/feedback?limit=&offset=` | any | what people changed in reviews (for memory proposals), newest first |
 
+The answer that counts is written to the audit log as `review.answered` with the decision, where it came from (`console`, `email-link`, `slack` or `mcp`), the run and the names of corrected fields. No values and no comment text.
+
 ### Tests
 
 | Call | Role | What it gives the screen |

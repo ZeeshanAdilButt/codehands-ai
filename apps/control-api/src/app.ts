@@ -428,7 +428,7 @@ export function createApp(p: Platform, o: AppOptions = {}) {
   app.get('/v1/feedback', async (c) => c.json(await s.runs.feedback(t(c), Query.limit.parse(c.req.query('limit')), Number(c.req.query('offset')) || 0)))
   app.post('/v1/reviews/:id/answer', async (c) => {
     const b = await json(c, z.object({ decision: z.string(), changes: z.record(z.string(), z.unknown()).optional(), comment: z.string().optional() }))
-    const answered = await s.runs.answerReview(t(c), c.req.param('id'), { ...b, by: c.get('actor') })
+    const answered = await s.runs.answerReview(t(c), c.req.param('id'), { ...b, by: c.get('actor') }, { via: 'console' })
     c.set('runId', answered.runId)
     p.log.info('review answered', { requestId: c.get('requestId'), workspace: t(c), run: answered.runId })
     return c.json(answered)
