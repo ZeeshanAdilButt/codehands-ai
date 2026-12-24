@@ -103,7 +103,7 @@ export function Waterfall({ trace, selected, onSelect, label, kindOf, open, setO
               <div key={s.id} className="wf-row" role="treeitem" data-id={s.id} data-state={s.state} data-kind={s.kind} aria-level={r.depth + 1} aria-expanded={r.canOpen ? r.open : undefined} aria-selected={s.id === selected} aria-label={words}
                 tabIndex={s.id === current ? 0 : -1} onClick={() => onSelect(s)} onKeyDown={(e) => onKey(e, i)} style={{ '--depth': r.depth } as React.CSSProperties}>
                 <span className="wf-name">
-                  {r.canOpen ? <button type="button" className="wf-fold" tabIndex={-1} aria-hidden="true" onClick={(e) => { e.stopPropagation(); toggle(s, !r.open) }}><Icon name={r.open ? 'chevronDown' : 'chevronRight'} size={14} /></button> : <span className="wf-fold" />}
+                  {r.canOpen ? <span className="wf-fold" aria-hidden="true" onClick={(e) => { e.stopPropagation(); toggle(s, !r.open) }}><Icon name={r.open ? 'chevronDown' : 'chevronRight'} size={14} /></span> : <span className="wf-fold" />}
                   {s.kind === 'box' || s.kind === 'loop' ? <KindIcon kind={s.kind === 'loop' ? 'for-each' : kindOf(s.name) ?? 'code'} size={15} /> : <Icon name={ICONS[s.kind] ?? 'code'} size={14} />}
                   <span className="wf-label" title={s.name}>{nameOf(s, label)}</span>
                   {s.kind === 'box' && r.parents.length === 1 && (s.visit ?? 1) > 1 && <span className="wf-note">visit {s.visit}</span>}

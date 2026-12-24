@@ -119,7 +119,9 @@ export function BoxPane({ ctx, node, visit, span, attempt, initialTab, onTab }: 
   const hosted = useContext(Hosted)
   const run = ctx.run.run
   const open = !!span && span.end === null
-  const st = useGet<Step>(stepUrl(run.id, node, visit), { every: open ? ctx.every : undefined })
+  // every step of the run is on the page and this one is not among them: there is nothing to ask for
+  const never = !span && ctx.trace.shown >= ctx.trace.totals.spans
+  const st = useGet<Step>(never ? null : stepUrl(run.id, node, visit), { every: open ? ctx.every : undefined })
   const more = useEvents(run.id, node, visit, st.data)
   const caseBoxes = useGet<{ client: string | null; boxes: string[] }>(hosted ? null : `/api/runs/${run.id}/case-boxes`)
   const [tab, setTab] = useState<BoxTab>((['data', 'changed', 'model', 'calls', 'log', 'rerun'] as BoxTab[]).find((t) => t === initialTab) ?? 'data')
@@ -127,7 +129,7 @@ export function BoxPane({ ctx, node, visit, span, attempt, initialTab, onTab }: 
   const changes = useMemo(() => (b ? diffJson(b.input, b.output) : []), [b])
   const meta = ctx.meta[node]
   const title = <>{meta?.label ?? node}{visit > 1 ? <span className="muted"> visit {visit}</span> : null}{attempt ? <span className="muted"> try {attempt}</span> : null}</>
-  if (st.error && !st.data) return <div className="rp"><Head title={title} />{st.status === 404 ? <p className="muted">This box did not run in this run.</p> : <ErrorState what="this box" error={st.error} retry={st.reload} />}</div>
+  if (never || (st.error && !st.data)) return <div className="rp"><Head title={title} />{never || st.status === 404 ? <p className="muted">This box did not run in this run.</p> : <ErrorState what="this box" error={st.error!} retry={st.reload} />}</div>
   if (!st.data || !b) return <div className="rp"><Head title={title} status={span && statusOf(span)} /><Skeleton rows={6} label="Loading the box" /></div>
   const attempts = Math.max(b.attempt, span?.attempt ?? 1)
   const asked = st.data.reviews.find((r) => r.status === 'asked')

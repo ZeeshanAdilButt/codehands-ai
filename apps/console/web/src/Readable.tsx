@@ -76,6 +76,11 @@ function Fields({ value, currency, depth }: { value: Obj; currency?: string; dep
   )
 }
 
+/** While a person searches, nothing that matches may be folded away. */
+const Searching = createContext(false)
+/** From this many values an item of a list folds, all but the first. */
+const FOLD_FROM = 12
+
 function List({ list, currency, depth }: { list: unknown[]; currency?: string; depth: number }) {
   const [n, setN] = useState(MAX_ROWS)
   const columns = useMemo(() => columnsOf(list), [list])
@@ -95,10 +100,14 @@ function List({ list, currency, depth }: { list: unknown[]; currency?: string; d
       </>
     )
   }
+  const searching = useContext(Searching)
   const short = list.every((x) => x === null || typeof x !== 'object' || asFile(x))
   return (
     <>
-      <ol className={short ? 'rd-list' : 'rd-list rd-items'}>{list.slice(0, n).map((x, i) => <li key={i}><Value value={x} currency={currency} depth={depth + 1} /></li>)}</ol>
+      <ol className={short ? 'rd-list' : 'rd-list rd-items'}>{list.slice(0, n).map((x, i) => {
+        const item = <Value value={x} currency={currency} depth={depth + 1} />
+        return <li key={i}>{!short && list.length > 1 && leaves(x, FOLD_FROM) >= FOLD_FROM ? <details key={String(searching)} open={i === 0 || searching}><summary>{i + 1} of {list.length.toLocaleString()}</summary>{item}</details> : item}</li>
+      })}</ol>
       {more}
     </>
   )
@@ -135,7 +144,7 @@ export function Readable({ value, title, none = 'Nothing was recorded.', plain, 
       {big && !json && <input className="rd-search" type="search" value={words} onChange={(e) => setWords(e.target.value)} placeholder="Search in this data" aria-label={`Search in ${title ? title.toLowerCase() : 'this data'}`} />}
       {missing ? <p className="muted small">{none}</p> : json ? <pre className="rd-json" tabIndex={0} aria-label={`${title ?? 'Data'} as JSON`}>{asJson(raw)}</pre>
         : shown === undefined ? <p className="muted small">Nothing in this data matches "{words}".</p>
-          : <Value key={words} value={shown} depth={0} />}
+          : <Searching.Provider value={!!words}><Value key={words} value={shown} depth={0} /></Searching.Provider>}
     </section>
   )
 }
