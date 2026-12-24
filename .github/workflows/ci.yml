@@ -79,6 +79,11 @@ jobs:
       - run: pnpm exec vitest run tests/postgres-races.test.ts
         env:
           AP_TEST_POSTGRES_URL: postgres://jiffy:ci@localhost:5432/jiffy
+      # long history, many workspaces and a lost worker; the file makes and drops its own database
+      - run: pnpm exec vitest run tests/load.test.ts
+        env:
+          AP_LOAD: '1'
+          AP_TEST_POSTGRES_URL: postgres://jiffy:ci@localhost:5432/jiffy
       - run: pnpm ops create-owner --email ci@example.test
       - run: pnpm ops backup --out "$RUNNER_TEMP/backup.json"
       # The runner's own postgresql-client is newer than the server (Postgres 18 writes "SET transaction_timeout",
