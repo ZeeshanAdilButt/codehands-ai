@@ -1,0 +1,93 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { createConsoleApp, createConsoleContext, ensureFirstOwner, type ConsoleContext } from '../src/index.ts'
+
+const repoRoot = join(fileURLToPath(new URL('.', import.meta.url)), '..', '..', '..')
+const T = 'acme-support'
+const PASS = 'a long test passphrase'
+const WF = '/api/workflows/support-ticket-triage/playground'
+const TEXT = 'Sort this ticket.\n{{subject}}\n{{body}}'
+let c: ConsoleContext
+let app: ReturnType<typeof createConsoleApp>
+let scratch: string
+let token = ''
+
+const call = async (method: string, path: string, body?: unknown) => {
+  const res = await app.request(path, { method, headers: { 'content-type': 'application/json', authorization: `Bearer ${token}`, 'x-tenant-id': T }, body: body === undefined ? undefined : JSON.stringify(body) })
+  return { status: res.status, body: (await res.json()) as any }
+}
+const start = async () => {
+  c = await createConsoleContext({ repoRoot, dataDir: join(scratch, 'data'), clientsDir: join(scratch, 'clients'), env: { PATH: process.env.PATH } })
+  app = createConsoleApp(c)
+}
+const tried = async (b: Record<string, unknown>) => {
+  const r = await call('POST', `${WF}/run`, b)
+  expect(r.body).toMatchObject({ runId: expect.any(String) })
+  await c.p.worker.drain()
+  return (await call('GET', `/v1/runs/${r.body.runId}`)).body
+}
+const versions = async () => (await call('GET', '/v1/prompts/triage-ticket.main')).body.versions as { version: number; text: string }[]
+
+beforeAll(async () => {
+  mkdirSync(join(repoRoot, '.data'), { recursive: true })
+  scratch = mkdtempSync(join(repoRoot, '.data', 'pg-'))
+  await start()
+  await ensureFirstOwner(c, { email: 'owner@test.local', password: PASS })
+  await c.p.accounts.createWorkspace({ id: T, name: 'Acme Support' }, 'test')
+  token = (await c.p.accounts.login('owner@test.local', PASS)).token
+}, 120000)
+afterAll(async () => {
+  await c.close()
+  rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+})
+
+describe('the Playground', () => {
+  let first: string
+
+  it('runs a sample of a workflow that was never deployed, on a draft it makes', async () => {
+    expect((await call('GET', WF)).body).toMatchObject({ version: null, run: null })
+    const v = await tried({})
+    expect(v.run).toMatchObject({ status: 'finished', mode: 'test' })
+    first = v.run.id
+    const setup = (await call('GET', `${WF}?run=${first}`)).body
+    expect(setup.steps.map((s: any) => s.id)).toEqual(['triage', 'draft'])
+  }, 60000)
+
+  it('runs with a changed prompt and model, and leaves no version behind', async () => {
+    const before = await versions()
+    const v = await tried({ run: first, prompts: { 'triage-ticket.main': TEXT }, models: { triage: 'fake-reader' } })
+    expect(v.run).toMatchObject({ status: 'finished', parentRunId: first })
+    expect(v.nodes.find((n: any) => n.nodeId === 'triage').model).toBe('fake-reader')
+    expect(await versions()).toEqual(before)
+    const [latest] = (await call('GET', `${WF}/tries`)).body
+    expect(latest).toMatchObject({ id: v.run.id, prompts: ['triage-ticket.main'], models: { triage: 'fake-reader' }, input: false })
+  }, 60000)
+
+  it('refuses a prompt, a step or a model the version does not have, and a hidden value typed as text', async () => {
+    expect((await call('POST', `${WF}/run`, { run: first, prompts: { 'another.main': 'x' } })).status).toBe(400)
+    expect((await call('POST', `${WF}/run`, { run: first, models: { nowhere: 'fake-fast' } })).status).toBe(400)
+    expect((await call('POST', `${WF}/run`, { run: first, models: { triage: 'no-such-model' } })).status).toBe(400)
+    expect((await call('POST', `${WF}/run`, { run: first, prompts: { 'triage-ticket.main': 'to [REDACTED_EMAIL]' } })).status).toBe(400)
+  })
+
+  it('keeps a change as a prompt version and a new draft, and leaves live alone', async () => {
+    const { version } = (await call('GET', `${WF}?run=${first}`)).body
+    const kept = await call('POST', `${WF}/keep`, { bundleId: version, prompts: { 'triage-ticket.main': TEXT }, models: { triage: 'fake-reader' } })
+    expect(kept.status).toBe(201)
+    const labels = (await call('GET', '/v1/workflows/support-ticket-triage/deployments')).body.labels
+    expect(labels.draft.bundleId).toBe(kept.body.bundleId)
+    expect(labels.live).toBeUndefined()
+    expect((await versions()).filter((v) => v.text === TEXT)).toHaveLength(1)
+    const now = (await call('GET', `${WF}?version=${kept.body.bundleId}`)).body.steps.find((s: any) => s.id === 'triage')
+    expect(now).toMatchObject({ model: 'fake-reader', prompts: [{ key: 'triage-ticket.main', text: TEXT }] })
+    expect((await call('POST', `${WF}/keep`, { bundleId: version })).status).toBe(400)
+  })
+
+  it('still runs after a restart, when the stand-in systems of the blueprint are gone', async () => {
+    await c.close()
+    await start()
+    expect((await tried({ run: first })).run.status).toBe('finished')
+  }, 120000)
+})

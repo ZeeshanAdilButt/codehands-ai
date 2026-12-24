@@ -26,6 +26,7 @@ import { projectRoutes } from './project-routes.ts'
 import { codeRoutes } from './code-routes.ts'
 import { platformStep, STEP_NAME } from './step-source.ts'
 import { databaseRoutes } from './database-routes.ts'
+import { playgroundRoutes } from './playground-routes.ts'
 import { chooseRunWith, runWithView } from './run-with.ts'
 
 
@@ -841,6 +842,18 @@ export function builderRoutes(c: ConsoleContext) {
     return (await c.p.services.connections.list(TT())).filter((x: any) => x.env === env && !['pglite', 'fake'].includes(x.kind) && text.includes(JSON.stringify(x.name))).map((x: any) => x.name as string)
   }
 
+  /** Deploys a draft of a workflow that has none, from its folder or its blueprint. */
+  const makeDraft = async (src: Source): Promise<{ bundleId: string; promptsSeeded: string[] }> => {
+    if (src.kind === 'blueprint') return deployBlueprintDraft(src.bp)
+    if (src.kind === 'deployed') throw new HttpError(409, 'This workflow has no draft and Code Hands AI has no files to deploy one from.', { refusal: 'cannot-deploy' })
+    try {
+      return await deployFolder(src.name)
+    } catch (e) {
+      if (e instanceof HttpError) throw new HttpError(409, `The test could not deploy a draft first. ${e.message}`, { ...e.extra, refusal: 'cannot-deploy' })
+      throw e
+    }
+  }
+
   api.get('/workflows/:name/samples', async (ctx) => {
     const name = ctx.req.param('name')
     const src = sourceOf(name)
@@ -870,15 +883,7 @@ export function builderRoutes(c: ConsoleContext) {
     let deployed: { bundleId: string; promptsSeeded: string[] } | undefined
     if (!labels[label]) {
       if (label !== 'draft') throw new HttpError(409, `There is no ${label} deployment of this workflow yet. Run the test on the draft, or move the draft to ${label} on the Deployments screen first.`, { refusal: 'not-deployed' })
-      if (src.kind === 'folder') {
-        try {
-          deployed = await deployFolder(src.name)
-        } catch (e) {
-          if (e instanceof HttpError) throw new HttpError(409, `The test could not deploy a draft first. ${e.message}`, { ...e.extra, refusal: 'cannot-deploy' })
-          throw e
-        }
-      } else if (src.kind === 'blueprint') deployed = await deployBlueprintDraft(src.bp)
-      else throw new HttpError(409, 'This workflow has no draft and Code Hands AI has no files to deploy one from.', { refusal: 'cannot-deploy' })
+      deployed = await makeDraft(src)
     }
     if (src.kind === 'blueprint') await prepareWorkspaceForBlueprint(c.p, src.bp, TT(), { dataDir: c.standInsDir })
     if (label !== 'live') await stagingCopies()
@@ -949,6 +954,18 @@ export function builderRoutes(c: ConsoleContext) {
     if (views.length < 2) return ctx.json({ runs: 1, runIds: [view.run.id], enough: false, headline: 'There is no earlier test with the same input and deployment yet. Run it again to see whether it gives the same result.' })
     const bundle = view.run.bundleId ? await c.p.services.deployments.get(TT(), view.run.bundleId) : undefined
     return ctx.json({ runIds: views.map((v) => v!.run.id), enough: true, ...repeatScore(views as any, bundle?.ir as any) })
+  })
+
+  playgroundRoutes(api, c, {
+    TT, models, realSystemsUsed, stageInput,
+    samples: async (name) => samplesOf(sourceOf(name)),
+    makeDraft: async (name) => makeDraft(sourceOf(name)),
+    prepare: async (name) => {
+      const src = sourceOf(name)
+      if (src.kind === 'blueprint') await prepareWorkspaceForBlueprint(c.p, src.bp, TT(), { dataDir: c.standInsDir })
+      await stagingCopies()
+    },
+    fromFolder: (name) => sourceOf(name).kind === 'folder',
   })
 
   // ---- Rerun from one box of a finished run ----
