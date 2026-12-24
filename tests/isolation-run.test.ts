@@ -1,5 +1,7 @@
 /** A client's box run in its own process behaves as it does inside the server. */
+import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
+import type { Database, Http, Tool } from '@ap/ports'
 import type { ComponentDef } from '@ap/core'
 import * as coreNs from '@ap/core'
 import * as portsNs from '@ap/ports'
@@ -9,7 +11,8 @@ import { closeBoxes, esbuildImporter, registerHostModules } from '@ap/builder'
 import { analyzeWorkflow } from '@ap/runtime'
 import { parseWorkflowYaml, ComponentRegistry } from '@ap/core'
 import { clientFolder } from '../packages/builder/test/box-fixture.ts'
-import { deploy, manual, miniPlatform, runOnce } from './helpers.ts'
+import { deploy, manual, miniPlatform, runOnce, T } from './helpers.ts'
+import { removeDir, tempDir } from './tmp.ts'
 
 registerHostModules({ zod: zodNs, '@ap/core': coreNs, '@ap/ports': portsNs, '@ap/components': componentsNs })
 const f = clientFolder()
@@ -93,5 +96,109 @@ describe('a box run apart from the server', () => {
     expect([ran[1].run.status, ran[1].run.error]).toEqual([ran[0].run.status, ran[0].run.error])
     expect(ran[1].run.error).toContain('input is not valid')
     expect(outputs(ran[1].events)).toEqual(outputs(ran[0].events))
+  })
+})
+
+const everything = `
+import { defineComponent, RetryWithFeedback } from '@ap/core'
+import { z } from 'zod'
+export default defineComponent({
+  kind: 'agent', name: 'agents/all', config: z.object({ tries: z.number().default(2) }), input: z.object({ n: z.number() }),
+  output: z.object({}).passthrough(), tools: ['echo'], connections: ['shop', 'web'], prompts: ['ask'],
+  async run({ input, ctx }: any) {
+    if (ctx.attempt === 1) throw new RetryWithFeedback('say which row')
+    const prompt = await ctx.prompt('ask', { n: input.n })
+    const [model, tool] = await Promise.all([ctx.model.generate({ model: 'fake-x', prompt: prompt.text }), ctx.tools.call('echo', { at: input.n })])
+    const db = await ctx.connections.database('shop')
+    const rows = await db.query('select price from items where id = $1', [input.n])
+    const web = await ctx.connections.http('web')
+    const reply = await web.request({ method: 'GET', url: '/stock' })
+    const key = ctx.tenantId + '/box/a.bin'
+    await ctx.documents.put(key, new Uint8Array([1, 2, 3]))
+    const file = await ctx.documents.get(key)
+    let undeclared = 'opened'
+    try { await ctx.connections.database('other') } catch (e: any) { undeclared = e.message }
+    const person = await ctx.askHuman({ question: 'ok?', data: { n: input.n } })
+    return {
+      prompt: prompt.text, model: model.text, when: tool.when instanceof Date, bytes: Array.from(file.data ?? file),
+      rows, reply: reply.body, undeclared, feedback: ctx.feedback, decision: person.decision, key: ctx.idempotencyKey.length,
+    }
+  },
+})
+`
+
+describe('what a box run apart may do', () => {
+  it('is what it may do inside the server: every ctx member, a pause for a person across a restart, a replay', async () => {
+    const [inside, apartDef] = await both('agents/all', everything)
+    const seen: any[] = []
+    for (const comp of [inside, apartDef]) {
+      const calls = { db: 0, http: 0, tool: 0, model: 0 }
+      const tool: Tool = { name: 'echo', async call() { calls.tool++; return { when: new Date(0) } } }
+      const db: Database = { query: async () => (calls.db++, [{ price: 7 }] as any), exec: async () => {}, transaction: async () => { throw new Error('no') } }
+      const http: Http = { request: async () => (calls.http++, { status: 200, headers: {}, body: { stock: 3 } }) }
+      const dir = tempDir('iso-run-')
+      const open = () => miniPlatform([manual, comp], {
+        dataDir: join(dir, 'db'), documentsDir: join(dir, 'files'), tools: [tool],
+        drivers: { database: { stand: async () => db }, http: { stand: async () => http } },
+        fakeModel: () => (calls.model++, { text: 'fine' }),
+      })
+      let p = await open()
+      await p.services.prompts.addVersion(T, 'ask', 'row {{n}}', { by: 'test' })
+      for (const name of ['shop', 'web']) await p.services.connections.upsert(T, { name, env: 'live', kind: 'stand', settings: {}, readOnly: false } as any)
+      await deploy(p, `workflow: all\nversion: 1\nnodes:\n  start: { use: triggers/manual }\n  a: { use: agents/all, in: { n: $.trigger.n } }\nedges:\n  - start -> a\n`)
+      const paused = await runOnce(p, 'all', { n: 4 })
+      expect([paused.run.status, paused.run.error]).toEqual(['waiting', null])
+      await p.close()
+      p = await open()
+      const [review] = await p.root.forTenant(T).query(`select id from reviews where status = 'asked'`)
+      await p.services.runs.answerReview(T, review.id, { decision: 'approved', by: 'ann' })
+      await p.worker.drain()
+      const done = (await p.services.runs.get(T, paused.run.id))!
+      expect([done.run.status, done.run.error]).toEqual(['finished', null])
+      const before = { ...calls }
+      const again = await p.engine.replay({ tenantId: T, sourceRunId: paused.run.id })
+      const replayed = (await p.services.runs.get(T, again.runId))!
+      expect([replayed.run.status, replayed.run.error]).toEqual(['finished', null])
+      expect(calls).toEqual(before)
+      expect(replayed.events.filter((e) => e.type.startsWith('replay.'))).toEqual([])
+      // sorted: the model and the tool are asked at once, and either may be written down first
+      seen.push({ out: done.events.find((e) => e.type === 'node.finished' && e.nodeId === 'a')!.data.output, types: done.events.map((e) => e.type).sort(), calls })
+      await p.close()
+      await removeDir(dir)
+    }
+    expect(seen[1].out).toMatchObject({ prompt: 'row 4', model: '{"text":"fine"}', when: true, bytes: [1, 2, 3], rows: [{ price: 7 }], reply: { stock: 3 }, feedback: ['say which row'], decision: 'approved' })
+    expect(seen[1].out.undeclared).toContain('is not allowed to use connection "other"')
+    expect(seen[1]).toEqual(seen[0])
+  })
+
+  it('has its open model call stopped, and recorded as stopped, when its try is over', async () => {
+    const [, box] = await both('agents/slow', `
+      import { defineComponent } from '@ap/core'
+      import { z } from 'zod'
+      export default defineComponent({ kind: 'agent', name: 'agents/slow', config: z.object({}), input: z.object({}), output: z.object({}),
+        async run({ ctx }: any) { await ctx.model.generate({ model: 'fake-x', prompt: 'q' }); return {} } })
+    `)
+    let stopped = false
+    const p = await miniPlatform([manual, box], {
+      fakeModel: (req) => new Promise<never>((_, reject) => req.signal!.addEventListener('abort', () => ((stopped = true), reject(req.signal!.reason)), { once: true })),
+    })
+    await deploy(p, `workflow: slow\nversion: 1\nnodes:\n  start: { use: triggers/manual }\n  a: { use: agents/slow, config: { timeout: 4, tries: 1 } }\nedges:\n  - start -> a\n`)
+    const r = await runOnce(p, 'slow', {})
+    expect(r.run.status).toBe('failed')
+    expect(r.run.error).toContain('took longer than 4s')
+    expect(stopped).toBe(true)
+    expect(r.events.find((e) => e.type === 'call.model')!.data.error).toContain('took longer than')
+    await p.close()
+  })
+
+  it('runs as many at once as a for-each asks for', async () => {
+    const [, box] = await both('code/twice', twice)
+    const p = await miniPlatform([manual, box, componentsNs.library.find((c) => c.name === 'flow/for-each')!])
+    await deploy(p, `workflow: many\nversion: 1\nnodes:\n  start: { use: triggers/manual }\n  loop: { use: flow/for-each, over: $.trigger.items, config: { parallel: 8 } }\n  work: { use: code/twice, in: { n: $.item } }\nedges:\n  - start -> loop\n  - loop -> work\n`)
+    const r = await runOnce(p, 'many', { items: [1, 2, 3, 4, 5, 6, 7, 8] })
+    expect([r.run.status, r.run.error]).toEqual(['finished', null])
+    expect(r.events.find((e) => e.type === 'node.finished' && e.nodeId === 'loop')!.data.count).toBe(8)
+    expect(r.events.filter((e) => e.type === 'node.finished' && e.nodeId === 'work').map((e) => e.data.output.n).sort((a, b) => a - b)).toEqual([2, 4, 6, 8, 10, 12, 14, 16])
+    await p.close()
   })
 })
