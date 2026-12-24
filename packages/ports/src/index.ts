@@ -137,6 +137,8 @@ export interface Queue {
   claim(queue: string, opts?: { workerId?: string }): Promise<QueueMessage | undefined>
   /** `attempts` (as claimed) makes it count only while this claim still holds the message. */
   complete(id: string, attempts?: number): Promise<void>
+  /** Hand a claimed message back without spending the attempt: the worker is stopping, nothing was wrong with the job. */
+  release(id: string, attempts: number): Promise<void>
   /** Give a claimed message back. `final` is true when its attempts are used up and it will not run again. */
   fail(id: string, error: string, opts?: { retryInMs?: number; attempts?: number }): Promise<{ final: boolean }>
   /** Says the worker is still busy, so the message is not taken back as stale. False when the claim no longer holds it. */

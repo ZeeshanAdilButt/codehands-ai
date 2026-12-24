@@ -72,6 +72,10 @@ export class PgQueue implements Queue {
     await this.db.query(`update queue_messages set status = 'done', locked_by = null where id = $1 and ($2::int is null or (status = 'active' and attempts = $2))`, [id, attempts ?? null])
   }
 
+  async release(id: string, attempts: number) {
+    await this.db.query(`update queue_messages set status = 'ready', locked_by = null, attempts = attempts - 1 where id = $1 and status = 'active' and attempts = $2`, [id, attempts])
+  }
+
   async fail(id: string, error: string, opts: { retryInMs?: number; attempts?: number } = {}) {
     const rows = await this.db.query(
       `update queue_messages set error = $2, locked_by = null,
