@@ -13,6 +13,11 @@
 .pr-history > .col { gap: var(--s2); padding-bottom: var(--s1); }
 .pr-old { margin: 0; padding: var(--s3); background: var(--sunk); border-radius: var(--r1); font: var(--t-xs)/1.6 var(--fm); white-space: pre-wrap; overflow-wrap: anywhere; }
 
+/* a filter beside its sentence, not a full line of its own */
+.pr-numbers { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s2) var(--s4); }
+.pr-numbers p { flex: 1 1 320px; max-width: none; }
+.pr-numbers select { width: auto; max-width: 100%; }
+
 /* what the model sees: a bar in the colour of where a part comes from, its name in words above it */
 .pr-view { display: flex; flex-direction: column; gap: var(--s3); min-width: 0; --own: #3b72d9; --value: #1f8a5b; --note: #a86a12; }
 .pr-view > header { justify-content: space-between; min-height: 34px; }

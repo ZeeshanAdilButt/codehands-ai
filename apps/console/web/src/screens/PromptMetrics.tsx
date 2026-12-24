@@ -39,7 +39,7 @@ export function VersionMetricsTable({ k, versions, compact }: { k: string; versi
             const t = v.testDeployments.at(-1)
             return (
               <tr key={v.versionId}>
-                <td><span className="col" style={{ gap: 2 }}><b>v{v.version}</b><span className="row" style={{ gap: 4 }}>{v.labels.map((l) => <Tag key={l} tone={l === 'live' ? 'g' : undefined}>{l}</Tag>)}</span><span className="small muted" title={`${exact(v.createdAt)}${v.note ? `: ${v.note}` : ''}`}>{ago(v.createdAt)}</span>{v.note && !compact && <span className="small muted op-wrap" style={{ maxWidth: 220 }}>{v.note}</span>}</span></td>
+                <td><span className="col" style={{ gap: 2 }}><b>Version {v.version}</b><span className="row" style={{ gap: 4 }}>{v.labels.map((l) => <Tag key={l} tone={l === 'live' ? 'g' : undefined}>{l}</Tag>)}</span><span className="small muted" title={`${exact(v.createdAt)}${v.note ? `: ${v.note}` : ''}`}>{ago(v.createdAt)}</span>{v.note && !compact && <span className="small muted op-wrap" style={{ maxWidth: 220 }}>{v.note}</span>}</span></td>
                 <td className="r op-num">{num(v.runs)}{v.handedOff ? <div className="small muted">{v.handedOff} to a person</div> : null}</td>
                 <td className="r op-num">{pct(v.passRate)} {delta(v.passRate, prev?.passRate, true, (n) => pct(n))}</td>
                 <td className="r op-num">{v.retriesPerRun === null ? '-' : v.retriesPerRun.toFixed(2)} {delta(v.retriesPerRun, prev?.retriesPerRun, false, (n) => n.toFixed(2))}</td>
@@ -161,7 +161,7 @@ function Numbers({ k }: { k: string }) {
   const c = useGet<CustomerRow[]>(`/v1/prompts/${encodeURIComponent(k)}/customer-metrics${q}`)
   return (
     <div className="col" style={{ gap: 'var(--s4)' }}>
-      <div className="row" style={{ justifyContent: 'space-between' }}>
+      <div className="pr-numbers">
         <p className="small muted">Live runs of the last 90 days. A run passes when no person had to take over or correct it.</p>
         <WorkflowSelect value={wf} onChange={(v) => Q.set({ workflow: v || undefined })} anyLabel="All workflows" />
       </div>

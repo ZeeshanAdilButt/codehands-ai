@@ -2,9 +2,9 @@ import { useEffect, useState } from 'react'
 import { PATCH, POST, go, useGet } from '../api'
 import { RULE_KINDS, mailRule, ruleLabel, ruleOf, ruleValue, rulesInShort, type Rule } from '../customer-view'
 import { promptLink } from '../PromptEditor'
-import { textState, type CustomerText } from '../prompt-view'
+import { linesOfUse, textState, type CustomerText, type PromptUse } from '../prompt-view'
 import { Async, EmptyState, Section, StatusPill, ago, exact, num, pct, plural, short, usd, useAct } from '../operate-ui'
-import { Button, Chip, DataTable, Dialog, Field, IconButton, Input, LinkButton, Notice, PageHeader, Select, Textarea, confirmDialog, toast } from '../ui'
+import { Button, Chip, DataTable, Dialog, Field, IconButton, Input, LinkButton, Notice, PageHeader, Textarea, confirmDialog, toast } from '../ui'
 import '../customers.css'
 
 interface CustomerItem {
@@ -101,7 +101,7 @@ export function Customer({ id }: { id: string }) {
   return (
     <>
       <PageHeader title={d.name} breadcrumbs={crumbs}
-        description={<>{plural(d.runs, 'run')} in 30 days{d.runs > 0 && <>, {pct(d.success)} succeeded, {usd(d.costUsd)}</>}{d.note && <><br />{d.note}</>}</>}
+        description={<>{plural(d.runs, 'run')} in 30 days{d.success !== null && <>, {pct(d.success)} succeeded</>}{d.runs > 0 && <>, {usd(d.costUsd)}</>}{d.note && <><br />{d.note}</>}</>}
         actions={<><Button onClick={() => setEditing(true)}>Edit</Button>{d.active && <Button disabled={!!busy} onClick={archive}>Archive</Button>}</>} />
       {!d.active && <Notice tone="warn" action={<Button size="sm" loading={busy === 'restore'} onClick={() => act('restore', () => POST(`/v1/customers/${encodeURIComponent(id)}/restore`), `${d.name} is back.`)}>Bring back</Button>}>This customer is archived, so no message is recognised as theirs.</Notice>}
       <div className="cu-columns">
@@ -135,9 +135,11 @@ function EditCustomer({ c, onClose, save }: { c: CustomerItem; onClose: () => vo
 function TheirPrompts({ id, name }: { id: string; name: string }) {
   const texts = useGet<CustomerText[]>(`/v1/customer-texts?customer=${encodeURIComponent(id)}`)
   const prompts = useGet<{ key: string }[]>('/v1/prompts')
+  const uses = useGet<Record<string, PromptUse[]>>('/v1/prompt-use')
   const [pick, setPick] = useState('')
   const rest = (prompts.data ?? []).filter((p) => !texts.data?.some((t) => t.key === p.key))
   const chosen = pick || rest[0]?.key
+  const boxes = (k: string) => [...new Set(linesOfUse(uses.data?.[k] ?? []).map((u) => u.boxes))].join(', ')
   return (
     <Section title="Their prompts">
       <Async state={texts} what="their prompts" rows={2}>{() => (
@@ -147,14 +149,13 @@ function TheirPrompts({ id, name }: { id: string; name: string }) {
               {texts.data!.map((t) => (
                 <div key={t.key}>
                   <span className="what"><a href={promptLink(t.key, id)}><b>{t.key}</b></a><span className="small muted">{textState(t)}</span></span>
-                  <LinkButton size="sm" href={promptLink(t.key, id)}>Open</LinkButton>
                 </div>
               ))}
             </div>
           )}
           {rest.length > 0 ? (
             <div className="cu-form">
-              <Field label={texts.data!.length ? 'Another prompt' : `${name} gets the same prompts as everyone`}><Select value={chosen} onChange={(e) => setPick(e.target.value)}>{rest.map((p) => <option key={p.key}>{p.key}</option>)}</Select></Field>
+              <Field label={texts.data!.length ? 'Another prompt' : `${name} gets the same prompts as everyone`}><select value={chosen} onChange={(e) => setPick(e.target.value)}>{rest.map((p) => <option key={p.key} value={p.key}>{p.key}{boxes(p.key) && ` (${boxes(p.key)})`}</option>)}</select></Field>
               <LinkButton variant="primary" href={promptLink(chosen!, id)}>Write a text for {name}</LinkButton>
             </div>
           ) : prompts.data && !texts.data!.length && <p className="small muted">There are no prompts yet. They appear when a workflow is deployed.</p>}
@@ -205,7 +206,7 @@ function Recognise({ c, busy, change }: { c: CustomerItem; busy: boolean; change
       ) : !adding && <p className="small muted">No rule yet. Only a call that names {c.name} is theirs.</p>}
       {adding && (
         <form className="col" onSubmit={(e) => { e.preventDefault(); void add() }}>
-          <Field label="Look at"><Select autoFocus value={kind} onChange={(e) => setKind(e.target.value as Rule['kind'])}>{RULE_KINDS.map((k) => <option key={k.id} value={k.id}>{k.label}</option>)}</Select></Field>
+          <Field label="Look at"><select autoFocus value={kind} onChange={(e) => setKind(e.target.value as Rule['kind'])}>{RULE_KINDS.map((k) => <option key={k.id} value={k.id}>{k.label}</option>)}</select></Field>
           {named && <Field label={kind === 'field' ? 'Field' : 'Header'}><Input value={place} placeholder={kind === 'field' ? 'order.account' : 'X-Shop'} onChange={(e) => setPlace(e.target.value)} /></Field>}
           <Field label={named ? 'Is' : ruleLabel(kind)} help={kind === 'field' ? 'Several values: put a comma between them.' : undefined}><Input value={value} placeholder={kind === 'domain' ? 'contoso.example' : kind === 'address' ? 'orders@contoso.example' : ''} onChange={(e) => setValue(e.target.value)} /></Field>
           <div className="row"><Button type="submit" size="sm" variant="primary" disabled={busy || !value.trim() || (named && !place.trim())}>Add the rule</Button><Button size="sm" onClick={() => setAdding(false)}>Cancel</Button></div>
@@ -288,8 +289,8 @@ function TheirWorkflows({ workflows, busy, save }: { workflows: Record<string, s
       ) : !adding && <p className="small muted">The same as everyone.</p>}
       {adding && (
         <form className="col" onSubmit={(e) => { e.preventDefault(); void save({ ...workflows, [from]: to }, 'Saved. Their next message goes there.').then((ok) => { if (ok) { setAdding(false); setFrom('') } }) }}>
-          <Field label="Instead of"><Select autoFocus value={from} onChange={(e) => setFrom(e.target.value)}><option value="">Pick a workflow</option>{names.map((n) => <option key={n}>{n}</option>)}</Select></Field>
-          <Field label="Use" help={to && !live(to) ? `${to} is not live yet. Until it is, ${from} runs.` : undefined}><Select value={to} disabled={!from} onChange={(e) => setTo(e.target.value)}><option value="">Pick a workflow</option>{names.filter((n) => n !== from).map((n) => <option key={n}>{n}</option>)}</Select></Field>
+          <Field label="Instead of"><select autoFocus value={from} onChange={(e) => setFrom(e.target.value)}><option value="">Pick a workflow</option>{names.map((n) => <option key={n}>{n}</option>)}</select></Field>
+          <Field label="Use" help={to && !live(to) ? `${to} is not live yet. Until it is, ${from} runs.` : undefined}><select value={to} disabled={!from} onChange={(e) => setTo(e.target.value)}><option value="">Pick a workflow</option>{names.filter((n) => n !== from).map((n) => <option key={n}>{n}</option>)}</select></Field>
           <div className="row"><Button type="submit" size="sm" variant="primary" disabled={busy || !from || !to}>Save</Button><Button size="sm" onClick={() => setAdding(false)}>Cancel</Button></div>
         </form>
       )}
