@@ -88,9 +88,10 @@ export function features(p: Platform) {
   }
 }
 
-export function mountConnectionSetup(app: Hono<Env>, p: Platform, h: { t: (c: Context<Env>) => string }) {
+export function mountConnectionSetup(app: Hono<Env>, p: Platform, h: { t: (c: Context<Env>) => string; builder: boolean }) {
   const body = (c: Context<Env>) => c.req.json().catch(() => ({}))
-  app.get('/v1/features', (c) => c.json(features(p)))
+  // builder: whether the console's own routes (/api) are mounted here; a hosted server has none, and screens ask before calling them
+  app.get('/v1/features', (c) => c.json({ ...features(p), builder: h.builder }))
   app.get('/v1/vault', async (c) => {
     const v = p.vault as Partial<WritableVault> & { error?: string }
     const writable = typeof v.set === 'function'

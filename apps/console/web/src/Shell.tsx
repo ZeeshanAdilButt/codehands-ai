@@ -7,7 +7,7 @@ import { CLIENT_NAV, GROUPS, activeItem, navFor, needsBuilder, type NavGroup, ty
 import { Palette, navCommands, type Command } from './Palette'
 import { agencyRoute } from './Routes'
 import { Projects, ProjectHeader, type ProjectsInfo } from './screens/Projects'
-import { Avatar, Button, ConfirmHost, Dialog, EmptyState, Card, Field, Icon, IconButton, Input, KeyHint, Menu, Toaster, Tooltip, toast, useMedia, usePersisted, useScrollHints, type IconName, type MenuItem } from './ui'
+import { Avatar, Button, ConfirmHost, Dialog, EmptyState, Card, ErrorBox, Field, Icon, IconButton, Loading, Input, KeyHint, Menu, Toaster, Tooltip, toast, useMedia, usePersisted, useScrollHints, type IconName, type MenuItem } from './ui'
 
 interface Me {
   user: { id: string; email: string; name: string }
@@ -100,11 +100,13 @@ export function Shell({ me, reloadMe }: { me: Me; reloadMe: () => Promise<void> 
   const [changing, setChanging] = useState(false)
   const [palette, setPalette] = useState(false)
   const [help, setHelp] = useState(false)
-  const about = useGet<any>(tenant ? '/api/about' : null)
-  const projectsGet = useGet<ProjectsInfo>(isAgency ? '/api/projects' : null)
+  // a hosted server has no builder routes: asked first, so nothing under /api is called where it does not exist
+  const features = useGet<{ builder: boolean }>(isAgency ? '/v1/features' : null)
+  const builder = features.data?.builder === true
+  const hosted = features.data?.builder === false
+  const about = useGet<any>(tenant && builder ? '/api/about' : null)
+  const projectsGet = useGet<ProjectsInfo>(builder ? '/api/projects' : null)
   const desktop = !!projectsGet.data?.enabled
-  // a hosted server refuses the builder's routes, so what needs them is not offered there
-  const hosted = about.status === 404
   const projects = desktop ? { info: projectsGet.data!, reload: () => { projectsGet.reload(); about.reload() } } : undefined
   const mainRef = useRef<HTMLElement>(null)
   useScrollHints()
@@ -165,7 +167,8 @@ export function Shell({ me, reloadMe }: { me: Me; reloadMe: () => Promise<void> 
   const currentKey = needProject ? '/projects' : isAgency ? routed!.key : first ? `/${first}` : '/'
   const current = isAgency ? activeItem(items, currentKey) : items.find((n) => n.path === currentKey || n.also?.includes(currentKey)) ?? items[0]
   // until the workspace of a link is the current one, its screen is not shown: it would ask the wrong workspace
-  const view = needProject ? <Projects info={projectsGet.data!} reload={projects!.reload} /> : wanted && wanted !== tenant && options.length ? (
+  const view = isAgency && !features.data ? (features.error ? <ErrorBox error={features.error} onRetry={features.reload} /> : <Loading what="the console" />)
+    : needProject ? <Projects info={projectsGet.data!} reload={projects!.reload} /> : wanted && wanted !== tenant && options.length ? (
     <Card flush><EmptyState icon="users" title="Another workspace">{options.some((o) => o.id === wanted) ? 'Opening it...' : 'This link is for a workspace your account has no seat in.'}</EmptyState></Card>
   ) : !tenant ? (
     <Card flush><EmptyState icon="users" title="No workspace yet">{isAgency ? 'Create the first client workspace with the New client workspace button in the sidebar.' : 'Your account has no workspace yet. Ask your agency.'}</EmptyState></Card>
@@ -332,7 +335,7 @@ export function Shell({ me, reloadMe }: { me: Me; reloadMe: () => Promise<void> 
         ))}
       </nav>
 
-      {palette && <Palette commands={commands} projects={desktop ? projectsGet.data!.recent : []} openProject={(r) => void openProject(r)} onClose={() => setPalette(false)} />}
+      {palette && <Palette commands={commands} hosted={hosted} projects={desktop ? projectsGet.data!.recent : []} openProject={(r) => void openProject(r)} onClose={() => setPalette(false)} />}
       {help && <ShortcutsDialog onClose={() => setHelp(false)} />}
       {changing && <ChangePassword first={!!about.data?.firstLoginPending} onClose={() => setChanging(false)} onDone={() => { setChanging(false); about.reload() }} />}
       {adding && <NewWorkspace onClose={() => setAdding(false)} onMade={(id, name) => { setAdding(false); setMade([...made, { id, name }]); spaces.reload(); choose(id) }} />}

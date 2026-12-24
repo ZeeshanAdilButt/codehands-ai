@@ -183,7 +183,7 @@ function BoxDetail({ n, run, meta, initialTab }: { n: NodeRow; run: RunView; met
   // a box with retry_for that is waiting for its next round
   const next = n.status === 'retrying' ? run.events.filter((e) => e.type === 'node.retry_scheduled' && e.nodeId === n.nodeId && e.data?.visit === n.visit).at(-1) : undefined
   // boxes whose code is in the client folder can keep this visit as a real test case
-  const caseBoxes = useGet<{ client: string | null; boxes: string[] }>(`/api/runs/${run.run.id}/case-boxes`)
+  const caseBoxes = useGet<{ client: string | null; boxes: string[] }>(hosted ? null : `/api/runs/${run.run.id}/case-boxes`)
   const modelCalls = calls.filter((e) => e.type === 'call.model')
   const prompts = (n.promptVersions ?? []).map((v) => run.prompts.find((p) => p.id === v)).filter(Boolean) as RunView['prompts']
   const tabs: [BoxTab, string][] = [['changed', 'What changed'], ['input', 'Input'], ['output', 'Output']]

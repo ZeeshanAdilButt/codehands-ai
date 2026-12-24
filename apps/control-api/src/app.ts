@@ -663,7 +663,7 @@ export function createApp(p: Platform, o: AppOptions = {}) {
 
   mountQuality(app, p, { t, json, HttpError })
   mountReviewNotices(app, p, { t, json })
-  mountConnectionSetup(app, p, { t })
+  mountConnectionSetup(app, p, { t, builder: !!o.mount })
 
   o.mount?.(app)
   return app

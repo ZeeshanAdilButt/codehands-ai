@@ -1,4 +1,5 @@
-import { useGet, when } from './api'
+import { useContext } from 'react'
+import { Hosted, useGet, when } from './api'
 import { aiReady, checklist, homeState, nextStep, stepNumber, type HomeFacts } from './checklist'
 import type { ProjectsInfo } from './screens/Projects'
 import { Button, Card, Chip, DataTable, EmptyState, Icon, LinkButton, Notice, PageHeader, ProgressBar, Skeleton, SkeletonLines, Stat, type Column, type IconName } from './ui'
@@ -12,18 +13,19 @@ interface Need { key: string; icon: IconName; tone?: 'w' | 'b' | 'a'; title: str
  * what needs me (reviews, failed runs, alerts, proposals), and how are things going (recent workflows with success and cost).
  */
 export function Home({ projects, owner }: { projects?: ProjectsInfo; owner: boolean }) {
-  const ai = useGet<any>('/api/ai')
-  const interviews = useGet<any[]>('/api/interviews', { every: 15000 })
-  const clients = useGet<any[]>('/api/clients', { every: 15000 })
+  const hosted = useContext(Hosted)
+  const ai = useGet<any>(hosted ? null : '/api/ai')
+  const interviews = useGet<any[]>(hosted ? null : '/api/interviews', { every: 15000 })
+  const clients = useGet<any[]>(hosted ? null : '/api/clients', { every: 15000 })
   const workflows = useGet<any[]>('/v1/workflows', { every: 15000 })
   const runs = useGet<any[]>('/v1/runs?limit=40', { every: 10000 })
   const reviews = useGet<any[]>('/v1/reviews', { every: 10000 })
   const alerts = useGet<any[]>('/v1/alerts?limit=50', { every: 20000 })
   const proposals = useGet<any[]>('/v1/prompt-proposals', { every: 30000 })
-  const about = useGet<any>('/api/about')
+  const about = useGet<any>(hosted ? null : '/api/about')
   const desktop = !!projects?.enabled
 
-  const state = homeState({ ai, interviews, clients, workflows, runs })
+  const state = hosted ? 'no-builder' : homeState({ ai, interviews, clients, workflows, runs })
   const loaded = state === 'ready'
   const builder = state !== 'no-builder'
   const deployed = new Set((workflows.data ?? []).map((w) => w.name))
