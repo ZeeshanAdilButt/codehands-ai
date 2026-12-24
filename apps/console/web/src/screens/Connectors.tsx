@@ -1,5 +1,7 @@
-import { useContext, useState } from 'react'
-import { DEL, POST, PUT, useGet, Hosted } from '../api'
+import { useContext, useEffect, useState } from 'react'
+import { DEL, GET, POST, PUT, useGet, Hosted } from '../api'
+import { gmailArrived, startGmailConnect } from '../connect'
+import { desktopShell } from './Projects'
 import { isPractice } from '../practice'
 import { Button, Card, Chip, EmptyState, ErrorBox, Field, Icon, Input, Loading, Notice, PageHeader, Select, StatusText, confirmDialog, toast } from '../ui'
 
@@ -12,13 +14,16 @@ interface Kind { kind: string; label: string; group: string; summary: string; se
 const specOf = (k: Kind, values: Record<string, string>): Spec | undefined => (k.secretBy ? k.secretBy.specs[values[k.secretBy.key] ?? ''] : k.secretSpec)
 
 /** A password-style input for one secret part. It is cleared the moment it is sent and never filled from the server. */
-function SecretInput({ label, help, value, onChange }: { label: string; help?: string; value: string; onChange: (v: string) => void }) {
+function SecretInput({ label, help, value, disabled, onChange }: { label: string; help?: string; value: string; disabled?: boolean; onChange: (v: string) => void }) {
   return (
     <Field label={label} help={help}>
-      <Input type="password" autoComplete="off" spellCheck={false} data-secret value={value} onChange={(e) => onChange(e.target.value)} />
+      <Input type="password" autoComplete="off" spellCheck={false} data-secret disabled={disabled} value={value} onChange={(e) => onChange(e.target.value)} />
     </Field>
   )
 }
+
+/** What this installation can do, so the screen only offers that and says why not otherwise (GET /v1/features). */
+interface Features { storeSecrets: boolean; gmail: { available: boolean; reason?: string }; slackEvents: { available: boolean; reason?: string } }
 
 interface McpSource {
   id: string
@@ -41,6 +46,9 @@ export function Connectors({ canEdit }: { canEdit: boolean }) {
   const workflows = useGet<{ name: string }[]>('/v1/workflows')
   const lib = useGet<{ connectors: Kind[]; documents: any[] }>('/v1/connector-library')
   const vault = useGet<any>(build ? '/api/vault' : null)
+  const features = useGet<Features>(canEdit ? '/v1/features' : null)
+  const cannotStore = features.data && !features.data.storeSecrets
+  const slackOff = features.data && !features.data.slackEvents.available ? features.data.slackEvents.reason : undefined
   const [mcpName, setMcpName] = useState('')
   const [mcpUrl, setMcpUrl] = useState('')
   const [mcpAllow, setMcpAllow] = useState('')
@@ -54,7 +62,15 @@ export function Connectors({ canEdit }: { canEdit: boolean }) {
   const [srcBusy, setSrcBusy] = useState(false)
   const [srcErr, setSrcErr] = useState<string>()
   const [polling, setPolling] = useState(false)
-  const oauthError = new URLSearchParams(window.location.search).get('oauth_error') || undefined
+  // the reason a sign-in failed arrives in the address; it is shown once and then taken out, so a reload is clean
+  const [oauthError] = useState(() => new URLSearchParams(window.location.search).get('oauth_error') || undefined)
+  useEffect(() => {
+    if (oauthError) history.replaceState(null, '', window.location.pathname + window.location.hash)
+  }, [oauthError])
+  const [gmailErr, setGmailErr] = useState<string>()
+  const [gmailBusy, setGmailBusy] = useState(false)
+  // desktop: Google opens in the person's own browser, so the app window waits and looks
+  const [waiting, setWaiting] = useState(false)
   const [kind, setKind] = useState('')
   const [name, setName] = useState('')
   const [touched, setTouched] = useState(false)
@@ -173,6 +189,36 @@ export function Connectors({ canEdit }: { canEdit: boolean }) {
     }
   }
   const emailMcp = (mcp.data ?? []).find((x) => x.name === 'email' && x.enabled)
+  const connectGmail = async () => {
+    setGmailErr(undefined)
+    setGmailBusy(true)
+    try {
+      await startGmailConnect(GET, (u) => window.location.assign(u))
+      if (desktopShell()) setWaiting(true)
+    } catch (e) {
+      setGmailErr((e as Error).message)
+    } finally {
+      setGmailBusy(false)
+    }
+  }
+  const had = !!emailMcp
+  useEffect(() => {
+    if (!waiting) return
+    // a first connection is done when the source appears; a reconnect has no sign of its own, so it looks for 5 minutes
+    const t = setInterval(mcp.reload, 3000)
+    const end = setTimeout(() => setWaiting(false), 5 * 60_000)
+    return () => {
+      clearInterval(t)
+      clearTimeout(end)
+    }
+  }, [waiting, mcp.reload])
+  const [wasConnected, setWasConnected] = useState(false)
+  useEffect(() => {
+    if (waiting && !wasConnected && gmailArrived(mcp.data ?? [])) {
+      setWaiting(false)
+      toast('Gmail is connected.')
+    }
+  }, [waiting, wasConnected, mcp.data])
   const saveSource = async () => {
     setSrcErr(undefined)
     const n = srcName.trim().toLowerCase()
@@ -225,11 +271,14 @@ export function Connectors({ canEdit }: { canEdit: boolean }) {
               <StatusText tone={emailMcp ? 'g' : 'w'}>{emailMcp ? 'Connected (mcp.email.*)' : 'Not connected'}</StatusText>
             </div>
             {canEdit && (
-              <Button variant="primary" onClick={() => window.location.assign('/v1/oauth/google/email/start?redirect=/connections')}>
+              <Button variant="primary" loading={gmailBusy} disabled={features.data && !features.data.gmail.available} onClick={() => { setWasConnected(had); void connectGmail() }}>
                 {emailMcp ? 'Reconnect Gmail (OAuth)' : 'Connect Gmail (OAuth)'}
               </Button>
             )}
           </div>
+          {canEdit && features.data && !features.data.gmail.available && <span className="small muted">Gmail cannot be connected here. {features.data.gmail.reason}</span>}
+          <ErrorBox error={gmailErr} />
+          {waiting && <Notice action={<Button size="sm" onClick={() => { setWaiting(false); mcp.reload() }}>I have finished</Button>}>Finish signing in with Google in your browser, then come back here.</Notice>}
           {mcp.data && mcp.data.length > 0 && (
             <div className="list">
               {mcp.data.map((m) => (
@@ -254,7 +303,7 @@ export function Connectors({ canEdit }: { canEdit: boolean }) {
                 <Field label="Source name" help="Tools become mcp.<name>.<tool>"><Input type="text" value={mcpName} onChange={(e) => setMcpName(e.target.value.toLowerCase())} placeholder="slack" /></Field>
                 <Field label="HTTP MCP URL"><Input type="url" value={mcpUrl} onChange={(e) => setMcpUrl(e.target.value)} placeholder="https://mcp.slack.com/mcp" /></Field>
                 <Field label="Allowed tools (comma-separated)" help="Leave blank to expose all tools from the server."><Input type="text" value={mcpAllow} onChange={(e) => setMcpAllow(e.target.value)} placeholder="slack_list_channels, slack_get_channel_history" /></Field>
-                <SecretInput label="Bearer token (optional)" help="Stored encrypted in Vault under mcp:<workspace>:<name>." value={mcpToken} onChange={setMcpToken} />
+                <SecretInput label="Bearer token (optional)" disabled={cannotStore} help={cannotStore ? 'This server cannot store secrets. Set JIFFY_VAULT_KEY on the server.' : 'Stored encrypted in Vault under mcp:<workspace>:<name>.'} value={mcpToken} onChange={setMcpToken} />
               </div>
               <ErrorBox error={mcpErr} />
               <div className="row"><Button type="submit" variant="primary" loading={mcpBusy} disabled={!mcpName.trim() || !mcpUrl.trim()}>Save MCP source</Button></div>
@@ -293,7 +342,7 @@ export function Connectors({ canEdit }: { canEdit: boolean }) {
                 <Field label="Kind">
                   <Select value={srcKind} onChange={(e) => setSrcKind(e.target.value as 'email' | 'slack')}>
                     <option value="email">email (Gmail polling)</option>
-                    <option value="slack">slack (Events API webhook)</option>
+                    <option value="slack" disabled={!!slackOff}>slack (Events API webhook){slackOff ? ', not available here' : ''}</option>
                   </Select>
                 </Field>
                 <Field label="Target workflow">
@@ -306,6 +355,7 @@ export function Connectors({ canEdit }: { canEdit: boolean }) {
                   <SecretInput label="Slack Signing Secret" help="Stored encrypted in Vault under slack-signing:<workspace>:<name>." value={srcSecret} onChange={setSrcSecret} />
                 )}
               </div>
+              {slackOff && <span className="small muted">Slack triggers cannot be added here. {slackOff}</span>}
               <ErrorBox error={srcErr} />
               <div className="row" style={{ gap: 'var(--s2)' }}>
                 <Button type="submit" variant="primary" loading={srcBusy} disabled={!srcName.trim() || !srcWorkflow.trim()}>Save inbound trigger</Button>
