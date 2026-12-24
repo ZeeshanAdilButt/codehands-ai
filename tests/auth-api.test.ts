@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { MemoryMailer } from '@ap/adapters'
 import { createApp, type Platform } from '@ap/control-api'
 import { can, ROLES, type Role } from '@ap/services'
-import { ROUTES } from '../apps/control-api/src/permissions.ts'
+import { ROUTES, registerRoutes } from '../apps/control-api/src/permissions.ts'
 import { T, basicLib, deploy, miniPlatform, runOnce } from './helpers.ts'
 
 const PW = 'correct horse battery'
@@ -186,6 +186,21 @@ describe('routes', () => {
     expect((await req(fresh, 'GET', '/v1/prompts', undefined, { 'x-tenant-id': T })).status).toBe(200)
     expect((await req(tokens[`client-staff:${T}`], 'GET', '/v1/prompts', undefined, { 'x-tenant-id': T })).status).toBe(403)
     await req(owner, 'PATCH', `/v1/workspaces/${T}`, { allowPrompts: false })
+  })
+
+  it('checks the rule of the route that runs when two routes overlap', async () => {
+    registerRoutes({ 'POST /v1/zz/fixed': { perm: 'live.promote' }, 'POST /v1/zz/:x': { perm: 'status.read' } })
+    try {
+      const overlap = createApp(p)
+      overlap.post('/v1/zz/fixed', (c) => c.json({ ran: 'fixed' }))
+      overlap.post('/v1/zz/:x', (c) => c.json({ ran: 'x' }))
+      const headers = { authorization: `Bearer ${tokens[`client-staff:${T}`]}`, 'x-tenant-id': T }
+      expect((await overlap.request('/v1/zz/fixed', { method: 'POST', headers })).status).toBe(403)
+      expect((await overlap.request('/v1/zz/other', { method: 'POST', headers })).status).toBe(200)
+    } finally {
+      delete ROUTES['POST /v1/zz/fixed']
+      delete ROUTES['POST /v1/zz/:x']
+    }
   })
 
   it('only an owner puts a bundle live; a builder may use the other labels', async () => {
