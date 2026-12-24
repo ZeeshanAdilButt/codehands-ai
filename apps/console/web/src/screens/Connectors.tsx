@@ -1,8 +1,9 @@
 import { useContext, useEffect, useState } from 'react'
 import { DEL, GET, POST, PUT, getTenant, useGet, Hosted } from '../api'
 import { gmailArrived, startGmailConnect } from '../connect'
-import { onThisComputerOnly, slackUrl, webhookCall } from '../starters'
+import { onThisComputerOnly, slackUrl, triggerWarnings, webhookCall } from '../starters'
 import { copyText } from '../People'
+import { toggleStarter } from '../StarterList'
 import { desktopShell } from './Projects'
 import { isPractice } from '../practice'
 import { Button, Card, Chip, EmptyState, ErrorBox, Field, Icon, Input, Loading, Notice, PageHeader, Select, StatusText, confirmDialog, toast } from '../ui'
@@ -44,7 +45,7 @@ export function Connectors({ canEdit }: { canEdit: boolean }) {
   const conns = useGet<any[]>('/v1/connections')
   const mcp = useGet<McpSource[]>('/v1/mcp-sources')
   const sources = useGet<{ name: string; kind: string; workflow: string; enabled: boolean }[]>('/v1/sources')
-  const workflows = useGet<{ name: string }[]>('/v1/workflows')
+  const workflows = useGet<{ name: string; labels: Record<string, string> }[]>('/v1/workflows')
   const lib = useGet<{ connectors: Kind[]; documents: any[] }>('/v1/connector-library')
   const vault = useGet<any>(canEdit ? '/v1/vault' : null)
   const features = useGet<Features>(canEdit ? '/v1/features' : null)
@@ -192,6 +193,7 @@ export function Connectors({ canEdit }: { canEdit: boolean }) {
     }
   }
   const emailMcp = (mcp.data ?? []).find((x) => x.name === 'email' && x.enabled)
+  const live = new Set((workflows.data ?? []).filter((w) => w.labels.live).map((w) => w.name))
   const connectGmail = async () => {
     setGmailErr(undefined)
     setGmailBusy(true)
@@ -346,8 +348,10 @@ export function Connectors({ canEdit }: { canEdit: boolean }) {
                     <div className="row" style={{ gap: 'var(--s2)', alignItems: 'center' }}>
                       <b>{src.name}</b>
                       <Chip>{src.kind}</Chip>
+                      <Chip tone={src.enabled ? 'g' : 'w'}>{src.enabled ? 'On' : 'Paused'}</Chip>
                       <span className="small muted">→ workflow: <code>{src.workflow}</code></span>
                     </div>
+                    {mcp.data && workflows.data && triggerWarnings(src, !!emailMcp, live).map((w) => <span key={w} className="small" style={{ color: 'var(--warn)' }}>{w}</span>)}
                     {src.kind === 'slack' && (
                       <span className="small muted" style={{ overflowWrap: 'anywhere' }}>Address for Slack: <code>{slackUrl(window.location.origin, getTenant(), src.name)}</code></span>
                     )}
@@ -355,10 +359,13 @@ export function Connectors({ canEdit }: { canEdit: boolean }) {
                       <span className="small muted" style={{ overflowWrap: 'anywhere' }}>Address for the sender: <code>{window.location.origin}/v1/ingress/{src.name}</code></span>
                     )}
                   </div>
-                  {canEdit && src.kind === 'webhook' && (
+                  {canEdit && (
                     <span className="row">
+                      <Button size="sm" onClick={async () => { if (await toggleStarter({ key: src.name, name: src.name, on: src.enabled, type: 'trigger', trigger: src })) sources.reload() }}>{src.enabled ? 'Pause' : 'Resume'}</Button>
+                      {src.kind === 'webhook' && <>
                       <Button size="sm" icon="key" onClick={() => void replaceToken(src.name)}>New token</Button>
                       <Button size="sm" variant="danger" onClick={() => void dropToken(src.name)}>Remove token</Button>
+                      </>}
                     </span>
                   )}
                 </div>

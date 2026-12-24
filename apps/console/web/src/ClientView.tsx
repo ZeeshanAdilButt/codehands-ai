@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { POST, go, useGet, when } from './api'
-import { Button, Card, Chip, DataTable, Empty, EmptyState, ErrorBox, Field, Input, Loading, Notice, PageHeader, toast, type Column } from './ui'
+import { Button, Card, Chip, DataTable, Empty, EmptyState, ErrorBox, Field, Input, Loading, Notice, PageHeader, confirmDialog, toast, type Column } from './ui'
 import { People } from './People'
 import { LoadMore, usePaged } from './paged'
 
@@ -19,8 +19,8 @@ export function ClientHome({ tab, id, admin, workspace }: { tab: string; id?: st
   return (
     <>
       {t === 'overview' && <Overview />}
-      {t === 'runs' && (id ? <ClientRun id={id} /> : <ClientRuns />)}
-      {t === 'review' && (id ? <LinkedReview id={id} /> : <ClientReviews />)}
+      {t === 'runs' && (id ? <ClientRun id={id} admin={admin} /> : <ClientRuns />)}
+      {t === 'review' && (id ? <LinkedReview id={id} admin={admin} /> : <ClientReviews />)}
       {t === 'costs' && <ClientCosts />}
       {t === 'people' && <People workspace={workspace} mine="client-admin" />}
     </>
@@ -77,13 +77,23 @@ function ClientRuns() {
   )
 }
 
-function ClientRun({ id }: { id: string }) {
+function ClientRun({ id, admin }: { id: string; admin?: boolean }) {
   const r = useGet<any>(`/v1/client/runs/${id}`, { every: 4000 })
   if (!r.data) return r.error ? <ErrorBox error={r.error} /> : <Loading what="the run" />
   const d = r.data
+  const stop = async () => {
+    if (!(await confirmDialog({ title: 'Stop this run?', body: <p>It will not continue and cannot be started again from here. What it already did is kept.</p>, confirmLabel: 'Stop the run', tone: 'danger' }))) return
+    try {
+      const res = await POST<{ cancelled: boolean }>(`/v1/runs/${id}/cancel`)
+      toast(res.cancelled ? 'The run was stopped.' : 'This run had already ended, so there was nothing to stop.')
+      r.reload()
+    } catch (e) {
+      toast((e as Error).message, true)
+    }
+  }
   return (
     <>
-      <PageHeader title={d.workflow} breadcrumbs={[{ label: 'Runs', href: '#/runs' }, { label: d.workflow }]} description={`Started ${when(d.startedAt)}${d.finishedAt ? `, finished ${when(d.finishedAt)}` : ''}`} actions={<Chip tone={STATE[d.state]?.tone}>{STATE[d.state]?.label ?? d.state}</Chip>} />
+      <PageHeader title={d.workflow} breadcrumbs={[{ label: 'Runs', href: '#/runs' }, { label: d.workflow }]} description={`Started ${when(d.startedAt)}${d.finishedAt ? `, finished ${when(d.finishedAt)}` : ''}`} actions={<><Chip tone={STATE[d.state]?.tone}>{STATE[d.state]?.label ?? d.state}</Chip>{admin && (d.state === 'working' || d.state === 'needs-you') && <Button variant="danger" onClick={() => void stop()}>Stop this run</Button>}</>} />
       {d.note && <Notice>{d.note}</Notice>}
       <section className="card flush">
         <div className="list">{d.steps.map((s: any, i: number) => <div key={i} className="list-item"><b>{s.name}</b><Chip tone={s.state === 'done' ? 'g' : s.state === 'problem' ? 'b' : undefined}>{s.state}</Chip></div>)}</div>
@@ -125,11 +135,11 @@ function ReviewCard({ review, onDone }: { review: any; onDone: () => void }) {
 }
 
 /** The review a message pointed at (`#/review/<id>`): its run, where it is answered. */
-function LinkedReview({ id }: { id: string }) {
+function LinkedReview({ id, admin }: { id: string; admin?: boolean }) {
   const r = useGet<{ runId: string; status: string }>(`/v1/reviews/${id}`)
   if (!r.data) return r.error ? <section className="card"><Empty title="This review was not found"><a href="#/review">Show what is waiting</a></Empty></section> : <Loading />
   if (r.data.status === 'cancelled') return <section className="card"><Empty title="This review is not waiting any more"><a href="#/review">Show what is waiting</a></Empty></section>
-  return <ClientRun id={r.data.runId} />
+  return <ClientRun id={r.data.runId} admin={admin} />
 }
 
 function ClientReviews() {
