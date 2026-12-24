@@ -8,11 +8,12 @@ import type { Platform } from '@ap/control-api'
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url))
 
 /**
- * The boxes of the client folders, on a server: `AP_CLIENTS_DIR/<workspace>/<name>/components/...`. Each box runs in a
+ * The boxes of the client folders, on a server: `AP_CLIENTS_DIR/<workspace>/<name>/components/...`. Only deployments
+ * that hold no code of their own (made before it was stored) run from them, each from its own folder. Each box runs in a
  * process of its own and is known only to its workspace. There is no switch to run them inside the server: one that
  * cannot be run apart does not load, and the log says why.
  */
-export async function loadServerBoxes(p: Pick<Platform, 'registry' | 'log'>, env: Record<string, string | undefined>): Promise<{ close(): void }> {
+export async function loadServerBoxes(p: Pick<Platform, 'registry' | 'log' | 'useMountedFolders'>, env: Record<string, string | undefined>): Promise<{ close(): void }> {
   const dir = env.AP_CLIENTS_DIR
   if (!dir) return { close: () => {} }
   if (!existsSync(dir)) {
@@ -24,10 +25,11 @@ export async function loadServerBoxes(p: Pick<Platform, 'registry' | 'log'>, env
   const cacheDir = mkdtempSync(join(tmpdir(), 'ap-boxes-'))
   setComponentImporter(isolatedImporter({ repoRoot, zodDir: join(repoRoot, 'node_modules', 'zod'), cacheDir, limits: limitsFrom(env) }))
   for (const w of readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory())) {
-    const report = await loadClientComponents(join(dir, w.name), p.registry.scoped(w.name))
+    const report = await loadClientComponents(join(dir, w.name), p.registry.scoped(w.name), undefined, (client) => p.registry.folder(w.name, `clients/${w.name}/${client}`))
     for (const f of report.failed) p.log.warn('a client box could not be loaded, so it is not available', { workspace: w.name, file: f.file, error: f.error })
     if (report.loaded.length) p.log.info('client boxes loaded', { workspace: w.name, boxes: report.loaded.join(', ') })
   }
+  p.useMountedFolders()
   return {
     close: () => {
       closeBoxes()

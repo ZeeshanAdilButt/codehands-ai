@@ -383,7 +383,7 @@ describe('a process built from scratch with no real example', () => {
       steps: [{ id: 'text', label: 'Get the text', kind: 'code', use: 'code/attachment-text', inputs: { ref: 'no-such-file', filename: 'a.txt', contentType: 'text/plain' } }],
       edges: ['start -> text'],
     })
-    const g = generateClientFiles(spec, c.catalog())
+    const g = generateClientFiles(spec, c.catalog(T))
     writeClientFiles(join(scratch, 'clients', T), 'scratch-mail', g.files)
     const info = (await call('GET', '/api/workflows/scratch-mail/samples')).body
     expect(info.samples).toHaveLength(1)
@@ -403,7 +403,7 @@ describe('a process built from scratch with no real example', () => {
   it('says why a draft cannot be made when the workflow does not compile', async () => {
     const { generateClientFiles, writeClientFiles, ProcessSpecSchema } = await import('@ap/builder')
     const spec = ProcessSpecSchema.parse({ name: 'broken-flow', trigger: { kind: 'email', use: 'triggers/email' }, steps: [{ id: 'text', label: 'Get the text', kind: 'code', use: 'code/attachment-text' }], edges: ['start -> text'] })
-    writeClientFiles(join(scratch, 'clients', T), 'broken-flow', generateClientFiles(spec, c.catalog()).files)
+    writeClientFiles(join(scratch, 'clients', T), 'broken-flow', generateClientFiles(spec, c.catalog(T)).files)
     const r = await call('POST', '/api/workflows/broken-flow/test-run', {})
     expect(r.status).toBe(409)
     expect(r.body.refusal).toBe('cannot-deploy')

@@ -74,10 +74,10 @@ export async function removeConnectionSecret(p: Platform, tenant: string, name: 
 /** The live workflow that uses this, if one does: named in a box's own settings (`text`) or by the box's code. */
 async function liveUser(p: Platform, tenant: string, text: string, byCode: (box: { connections?: string[]; tools?: string[] }) => boolean): Promise<string | undefined> {
   const live = await p.root.forTenant(tenant).query<{ workflow: string; bundle_id: string }>(`select workflow, bundle_id from bundle_labels where label in ('live', 'canary')`)
-  const boxes = p.registry.scoped(tenant)
   for (const l of live) {
     const b = await p.services.deployments.get(tenant, l.bundle_id)
     if (!b) continue
+    const boxes = await p.componentsOf(tenant, b)
     if (JSON.stringify([b.ir, b.tuning]).includes(text) || Object.values(b.ir.nodes).some((n) => byCode(boxes.get(n.use) ?? {}))) return l.workflow
   }
   return undefined

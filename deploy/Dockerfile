@@ -45,7 +45,7 @@ COPY blueprints blueprints
 # the console's web page, served by the API so people can sign in and answer reviews
 RUN pnpm console:build
 
-# a volume mounted on a folder the image lacks would belong to root, and the app user could not write into it
+# a new volume takes its owner from the image: mounted on a folder the image lacks, it would belong to root and refuse uploads
 RUN mkdir -p /data/files /data/secrets /app/clients && chown -R node:node /data /app
 USER node
 EXPOSE 8787 8788

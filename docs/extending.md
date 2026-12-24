@@ -153,7 +153,7 @@ A workflow is a file: boxes, arrows, and where each box's input comes from.
 
 A box in a client folder (`clients/<workspace>/<name>/components/<folder>/<box>/component.ts`) is code that a model or a person wrote for one client. It runs in a process of its own, one per try. The library and the blueprints' boxes ship with the product and run in the server.
 
-`AP_BOX_ISOLATION` is `on` or `off`. Left unset, it is on: for `pnpm start`, `pnpm console` and the desktop app. Off means the box runs inside the server, with its secrets and files, and the log and the account menu of the console say so. A box that cannot be run apart is not run in the server instead: it does not load, and the log says why. A server stack loads the client folders too: see [client boxes](deploy.md#client-boxes).
+`AP_BOX_ISOLATION` is `on` or `off`. Left unset, it is on: for `pnpm start`, `pnpm console` and the desktop app. Off means the box runs inside the server, with its secrets and files, and the log and the account menu of the console say so. A box that cannot be run apart is not run in the server instead: it does not load, and the log says why. A deployment carries the code of its boxes, and that code is what runs, in the same way, on the console and on a server. A server loads the client folders only for deployments made before that: see [client boxes](deploy.md#client-boxes).
 
 What the box gets is `ctx` (the same members as above, checked by the same allow lists and recorded the same way) and the network. What it cannot do:
 
@@ -161,7 +161,7 @@ What the box gets is `ctx` (the same members as above, checked by the same allow
 - start a program, a thread or a native addon, or read the server's memory;
 - take the server down with an endless loop or by using up memory;
 - keep anything in a module variable for the next run;
-- import a file outside its own client folder, or a package other than `zod`, the platform's own and Node's.
+- import a file outside its own client folder, or a package other than `zod`, the platform's own and Node's. A box of a deployment may not import Node's either (`node:crypto` and the like): its code is what was stored and the platform, nothing else.
 
 So a box written by hand that used `process.env`, files, `child_process` or a cache in a variable has to get what it needs through `ctx` instead.
 

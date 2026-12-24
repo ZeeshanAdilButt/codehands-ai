@@ -109,10 +109,11 @@ jobs:
       # the backup service, which is also what production runs. Host networking reaches the service on localhost.
       - name: pg_dump and the restore test script, with the same Postgres image as the server
         run: |
-          mkdir -p "$RUNNER_TEMP/dumps"
+          mkdir -p "$RUNNER_TEMP/dumps" "$RUNNER_TEMP/files/acme"
+          echo sample > "$RUNNER_TEMP/files/acme/a file.txt"
           docker run --rm --network host --user "$(id -u):$(id -g)" \
-            -e PGHOST=localhost -e PGUSER=jiffy -e PGPASSWORD=ci -e PGDATABASE=jiffy -e BACKUP_DIR=/backups \
-            -v "$GITHUB_WORKSPACE/deploy:/deploy:ro" -v "$RUNNER_TEMP/dumps:/backups" \
+            -e PGHOST=localhost -e PGUSER=jiffy -e PGPASSWORD=ci -e PGDATABASE=jiffy -e BACKUP_DIR=/backups -e FILES_DIR=/files \
+            -v "$GITHUB_WORKSPACE/deploy:/deploy:ro" -v "$RUNNER_TEMP/dumps:/backups" -v "$RUNNER_TEMP/files:/files:ro" \
             --entrypoint /bin/sh postgres:16.4-alpine -c 'pg_dump --version && sh /deploy/backup.sh && sh /deploy/restore-test.sh'
 
   compose-smoke:

@@ -193,6 +193,15 @@ describe('backup scripts', () => {
     // and the restore test does not count the missing rows as a difference
     expect(read('deploy/restore-test.sh')).toContain('--exclude-table-data=public.mail_outbox')
   })
+  it('the uploaded files are copied with every dump, read only, and the image lets the app write them', () => {
+    expect(services.backup.volumes).toContain('files:/data/files:ro')
+    expect(services.backup.environment.FILES_DIR).toBe('/data/files')
+    for (const s of ['api', 'worker']) expect(services[s].volumes, s).toContain('files:/data/files')
+    expect(read('deploy/Dockerfile')).toMatch(/mkdir -p \/data\/files [^&]*&& chown -R node:node \/data /)
+    const b = read('deploy/backup.sh')
+    expect(b.indexOf('pg_dump --format')).toBeLessThan(b.indexOf('tar -cf')) // a file can be extra, never missing
+    expect(b.indexOf('FILES BACKUP FAILED')).toBeLessThan(b.indexOf('-mtime')) // a failed copy deletes nothing
+  })
   it('the restore test restores into a scratch database, compares the data, checks the schema, and cleans up', () => {
     const r = read('deploy/restore-test.sh')
     expect(r).toContain('create database')
@@ -200,6 +209,7 @@ describe('backup scripts', () => {
     expect(r).toContain('sha256sum')
     expect(r).toContain('pg_policies')
     expect(r).toContain('trap cleanup EXIT')
+    expect(r).toContain('tar -xf')
     expect(r).not.toMatch(/drop database[^\n]*PGDATABASE/) // never the live one
   })
   it('the restore creates the role a dump cannot hold, before it restores, and never removes the database it replaces', () => {
@@ -212,6 +222,21 @@ describe('backup scripts', () => {
     expect(drops).toEqual([expect.stringContaining('dropdb --if-exists "$TARGET"')])
     expect(r.indexOf('rename to')).toBeGreaterThan(r.indexOf('pg_restore --no-owner'))
     expect(read('docs/deploy.md')).toContain('/deploy/restore.sh')
+  })
+  it('a restore checks both files first, makes the role a new server lacks, and changes the database all or nothing', () => {
+    const r = read('deploy/restore.sh')
+    const order = ['sha256sum -c', 'pg_restore --list', 'createdb', 'create role ap_app', 'pg_restore --no-owner', 'tar -xf', 'rename to'].map((x) => r.indexOf(x))
+    expect(order).not.toContain(-1)
+    expect(order).toEqual([...order].sort((a, b) => a - b))
+    expect(r).toContain('--single-transaction')
+  })
+  it('a dump without its files copy is refused unless --no-files is asked for', () => {
+    const r = read('deploy/restore.sh')
+    expect(r).toContain('[ -n "$NO_FILES" ] || set -- "$@" "$(basename "$FILES")"')
+    expect(read('docs/deploy.md')).toContain('--no-files')
+  })
+  it('asks for the key that the server refuses to start without', () => {
+    for (const f of ['agency', 'client']) expect(read(`deploy/env/${f}-cloud.env.example`), f).toMatch(/^AP_EXECUTION_KEY=CHANGE$/m)
   })
   it('the loop runs the backup script that the compose file mounts', () => {
     expect(read('deploy/backup-loop.sh')).toContain('/deploy/backup.sh')
