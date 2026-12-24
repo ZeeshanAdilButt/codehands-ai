@@ -40,7 +40,7 @@ const env = readFileSync(join(root, 'deploy/env/agency-cloud.env.example'), 'utf
 
 /** Variables of this shell would win over the .env written here. */
 const clean = { ...process.env }
-for (const k of [...Object.keys(settings), 'ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'DATABASE_URL', 'SMTP_URL']) delete clean[k]
+for (const k of [...Object.keys(settings), 'ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'DATABASE_URL', 'SMTP_URL', 'APP_IMAGE', 'APP_IMAGE_REPO']) delete clean[k]
 
 function compose(args, o = {}) {
   console.log(`$ docker compose ${args.join(' ')}`)

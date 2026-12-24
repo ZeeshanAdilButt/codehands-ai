@@ -12,7 +12,8 @@ x-app: &app
   build:
     context: .
     dockerfile: deploy/Dockerfile
-  image: jiffy-ai:local
+  # deploy/upgrade.sh sets this to the version it installs, and back again when an upgrade fails
+  image: ${APP_IMAGE:-jiffy-ai:local}
   env_file: .env
   environment: &app-env
     DATABASE_URL: postgres://jiffy:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/jiffy

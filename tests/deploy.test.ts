@@ -88,6 +88,11 @@ describe('docker-compose.yml', () => {
     for (const f of ['deploy/env/agency-cloud.env.example', 'deploy/env/client-cloud.env.example']) expect(envKeys(f).has('JIFFY_VAULT_KEY'), f).toBe(true)
   })
 
+  it('runs the app image by the name in APP_IMAGE, so an earlier image can be gone back to', () => {
+    const merged = parse(read('docker-compose.yml'), { merge: true }) as any
+    for (const s of ['api', 'worker', 'migrate']) expect(merged.services[s].image, s).toContain('${APP_IMAGE')
+  })
+
   it('gives the worker time to finish the job in hand before it is killed', () => {
     expect(services.worker.stop_grace_period).toBe('5m')
   })
