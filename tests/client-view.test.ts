@@ -74,6 +74,14 @@ describe('client view', () => {
     expect((await get(staff, '/v1/client/runs?workflow=nothing')).body).toEqual([])
   })
 
+  it('says which step waits for the client', async () => {
+    const id = (await get(staff, '/v1/client/runs?status=needs-you')).body[0].id
+    const run = (await get(staff, `/v1/client/runs/${id}`)).body
+    expect(run.state).toBe('needs-you')
+    expect(run.steps.find((s: any) => s.name === run.reviews.find((x: any) => x.state === 'open').step).state).toBe('needs-you')
+    expect(run.steps.map((s: any) => s.state)).not.toContain('working')
+  })
+
   it('shows one run as named steps with their state and the result, and the questions asked', async () => {
     const done = (await get(staff, '/v1/client/runs?state=done')).body[0]
     const r = (await get(staff, `/v1/client/runs/${done.id}`)).body
