@@ -53,6 +53,10 @@ describe('the hosted app', () => {
     const builder = async (app: ReturnType<typeof createHostedApp>) => ((await (await app.request('http://app.example.test/v1/features', { headers: await login(app, 'http://app.example.test') })).json()) as { builder: boolean }).builder
     expect(await builder(createHostedApp(p, dist))).toBe(false)
     expect(await builder(createApp(p, { mount: () => {} }))).toBe(true)
+    // the console asks this before a workspace is picked, also on a fresh server that has none yet
+    const app = createHostedApp(p, dist)
+    const { cookie } = await login(app, 'http://app.example.test')
+    expect((await app.request('http://app.example.test/v1/features', { headers: { cookie } })).status).toBe(200)
   })
 
   it('answers with the API alone when the console was not built', async () => {
