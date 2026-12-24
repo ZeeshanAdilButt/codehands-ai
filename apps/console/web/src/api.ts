@@ -55,12 +55,15 @@ export async function api<T = any>(method: string, path: string, body?: unknown)
   }
   return json as T
 }
-/** Saves what a GET answers as a file. A plain link would not carry the workspace header. */
-export async function download(path: string, filename: string): Promise<void> {
+/** A file the server holds. A plain link would not carry the workspace header. */
+export async function fetchFile(path: string): Promise<Blob> {
   const res = await fetch(path, { credentials: 'same-origin', headers: tenant ? { 'x-tenant-id': tenant } : {} })
   if (res.status === 401) onSignedOut?.()
   if (!res.ok) throw new ApiError((await res.json().catch(() => null))?.error ?? `The server answered ${res.status}.`, res.status, null)
-  const url = URL.createObjectURL(await res.blob())
+  return res.blob()
+}
+export function saveBlob(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = url
   a.download = filename
@@ -69,6 +72,8 @@ export async function download(path: string, filename: string): Promise<void> {
   a.remove()
   setTimeout(() => URL.revokeObjectURL(url), 10_000)
 }
+/** Saves what a GET answers as a file. */
+export const download = async (path: string, filename: string): Promise<void> => saveBlob(await fetchFile(path), filename)
 export const GET = <T = any>(p: string) => api<T>('GET', p)
 export const POST = <T = any>(p: string, b: unknown = {}) => api<T>('POST', p, b)
 export const PATCH = <T = any>(p: string, b: unknown = {}) => api<T>('PATCH', p, b)

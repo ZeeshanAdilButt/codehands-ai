@@ -13,6 +13,7 @@
 
 /** What was made in workspace B (the same names exist in workspace A, with other content). */
 export interface Fixtures {
+  document: string
   wf: string
   run: string
   liveRun: string
@@ -165,6 +166,9 @@ export const TABLE: Record<string, Entry> = {
   'GET /v1/runs/:id': w({ params: run }),
   'GET /v1/runs/:id/events': w({ params: run }),
   'GET /v1/runs/:id/stream': w({ params: run }),
+  'GET /v1/runs/:id/trace': w({ params: run }),
+  'GET /v1/runs/:id/steps/:node': w({ params: { ...run, node: (f) => f.box } }),
+  'GET /v1/runs/:id/document': w({ params: run, query: (f) => `ref=${encodeURIComponent(f.document)}` }),
   'POST /v1/runs/:id/cancel': w({ params: run, body: () => ({}), reads: true }),
   'POST /v1/runs/:id/replay': w({ params: run, body: () => ({}) }),
   'POST /v1/runs/:id/mark-correct': w({ params: run, body: () => ({ name: 'marked' }), control: [201, 409], reads: true }),

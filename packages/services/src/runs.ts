@@ -1,6 +1,7 @@
 import { createHmac } from 'node:crypto'
 import { BadRequestError, ConflictError, NotFoundError, stableHash } from '@ap/core'
 import { executionKey, hasRedaction, openState, recording, redactor, sealState, workingValue } from '@ap/ports'
+import { runStep, runTrace, spanChildren, usedTexts } from './run-trace.ts'
 import type { HumanAnswer, DatabaseRoot, Logger, Queue, RunProcessor } from '@ap/ports'
 
 export const RUN_QUEUE = 'runs'
@@ -169,30 +170,47 @@ export class RunsService {
     }
   }
 
-  /** One run box by box: the run row, a row per box visit, reviews, and the event log. */
-  async get(tenantId: string, runId: string, o: { latestEvents?: number } = {}) {
+  /**
+   * One run box by box: the run row, a row per box visit, reviews, and the event log. `summary` leaves the boxes, events and
+   * prompt texts out: the run page reads those through `trace` and `step`, and asks for this again and again while a run goes on.
+   */
+  async get(tenantId: string, runId: string, o: { latestEvents?: number; summary?: boolean } = {}) {
     const db = this.root.forTenant(tenantId)
     const run = (await db.query('select * from runs where id = $1', [runId]))[0]
     if (!run) return undefined
-    const nodes = await db.query('select node_id, visit, attempt, status, input, output, error, port, started_at, finished_at, ms, model, prompt_versions, tokens_in, tokens_out, tokens_cached, tokens_cache_write, cost_usd from node_runs where run_id = $1 order by started_at, visit', [runId])
+    const nodes = o.summary ? [] : await db.query('select node_id, visit, attempt, status, input, output, error, port, started_at, finished_at, ms, model, prompt_versions, tokens_in, tokens_out, tokens_cached, tokens_cache_write, cost_usd from node_runs where run_id = $1 order by started_at, visit', [runId])
     const reviews = await db.query('select id, node_id, status, question, data, answer, answered_by, asked_at, answered_at from reviews where run_id = $1 order by asked_at', [runId])
     // the run page asks for the newest only: each event can carry a whole model or web call, and the page reloads
-    const events = await db.query('select * from (select seq, type, node_id, ts, data from events where run_id = $1 order by seq desc limit $2) e order by seq', [runId, o.latestEvents ?? null])
-    const eventsTotal = o.latestEvents ? Number((await db.query('select count(*)::int as n from events where run_id = $1', [runId]))[0]!.n) : events.length
-    const versionIds = [...new Set(nodes.flatMap((n) => (Array.isArray(n.prompt_versions) ? (n.prompt_versions as string[]) : [])))]
-    const prompts = versionIds.length ? await db.query('select id, key, version, text from prompt_versions where id = any($1::text[]) order by key, version', [versionIds]) : []
+    const events = o.summary ? [] : await db.query('select * from (select seq, type, node_id, ts, data from events where run_id = $1 order by seq desc limit $2) e order by seq', [runId, o.latestEvents ?? null])
+    const eventsTotal = o.latestEvents || o.summary ? Number((await db.query('select count(*)::int as n from events where run_id = $1', [runId]))[0]!.n) : events.length
+    const texts = await usedTexts(db, nodes.flatMap((n) => (Array.isArray(n.prompt_versions) ? (n.prompt_versions as string[]) : [])))
     const replays = await db.query('select id, status, mode, cost_usd, created_at from runs where parent_run_id = $1 order by created_at desc limit 20', [runId])
     return {
-      run: { startedAt: iso(run.started_at), id: run.id, workflow: run.workflow, bundleId: run.bundle_id, status: run.status, mode: run.mode, label: (run.meta?.label ?? 'live') as string, parentRunId: run.parent_run_id, trigger: run.trigger_kind, customer: run.customer, input: run.input, output: run.output, error: run.error, costUsd: run.cost_usd, tokens: run.tokens, steps: run.steps, createdAt: iso(run.created_at), finishedAt: iso(run.finished_at) },
+      run: { startedAt: iso(run.started_at), id: run.id, workflow: run.workflow, bundleId: run.bundle_id, status: run.status, mode: run.mode, label: (run.meta?.label ?? 'live') as string, parentRunId: run.parent_run_id, trigger: run.trigger_kind, customer: run.customer, input: run.input, output: run.output, error: run.error, costUsd: run.cost_usd, tokens: run.tokens, steps: run.steps, createdAt: iso(run.created_at), finishedAt: iso(run.finished_at), purged: !!run.meta?.purged },
       nodes: nodes.map((n) => ({ nodeId: n.node_id, visit: n.visit, attempt: n.attempt, status: n.status, input: n.input, output: n.output, error: n.error, port: n.port, startedAt: iso(n.started_at), finishedAt: iso(n.finished_at), ms: n.ms, model: n.model, promptVersions: n.prompt_versions, tokensIn: n.tokens_in, tokensOut: n.tokens_out, cachedTokens: n.tokens_cached, cacheWriteTokens: n.tokens_cache_write, costUsd: n.cost_usd })),
       reviews: reviews.map((r) => ({ id: r.id, nodeId: r.node_id, status: r.status, question: r.question, data: r.data, answer: r.answer, answeredBy: r.answered_by, askedAt: iso(r.asked_at), answeredAt: iso(r.answered_at) })),
       events: events.map((e) => ({ seq: e.seq, type: e.type, nodeId: e.node_id, ts: iso(e.ts), data: e.data })),
       eventsTotal,
-      /** The prompt texts the boxes ran with, by version id (a box's promptVersions lists the ids). */
-      prompts: prompts.map((p) => ({ id: p.id as string, key: p.key as string, version: p.version as number, text: p.text as string })),
+      /** The texts the boxes ran with, by id (a box's promptVersions lists the ids): prompt versions, the texts added for a customer, and memories. */
+      ...texts,
       /** Runs made from this one by Replay or Rerun from a box. */
       replays: replays.map((r) => ({ id: r.id as string, status: r.status as string, mode: r.mode as string, costUsd: r.cost_usd as number, createdAt: iso(r.created_at) })),
     }
+  }
+
+  /** The run as a tree of spans: how long each box, item, try, call and wait took, and what it cost. */
+  trace(tenantId: string, runId: string, o: { limit?: number } = {}) {
+    return runTrace(this.root.forTenant(tenantId), runId, o)
+  }
+
+  /** The children of one span of the trace, a page at a time. */
+  traceSpan(tenantId: string, runId: string, span: string, o: { offset?: number; limit?: number } = {}) {
+    return spanChildren(this.root.forTenant(tenantId), runId, span, o)
+  }
+
+  /** One visit of a box with its data, calls, tries, reviews and prompt texts. */
+  step(tenantId: string, runId: string, nodeId: string, visit = 1, o: { after?: number } = {}) {
+    return runStep(this.root.forTenant(tenantId), runId, nodeId, visit, o)
   }
 
   /** New events of a run after a sequence number, for the live view (poll or stream). */

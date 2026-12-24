@@ -1,0 +1,141 @@
+/**
+ * A recorded value as a person reads it: fields with labels, lists of like things as a table, dates, money, links and documents
+ * as such, long text folded, hidden values named. The raw JSON is one click away. What each value is, is decided in `readable-value.ts`.
+ */
+import { createContext, useContext, useMemo, useState, type ReactNode } from 'react'
+import { Icon } from './icons'
+import { Code, CopyButton, ScrollTable } from './operate-ui'
+import { MAX_DEPTH, MAX_FIELDS, MAX_ROWS, arranged, asDate, asFile, asLink, asMoney, columnsOf, currencyOf, fieldsOf, filterValue, headOf, isEmpty, isLong, isNumeric, isObj, labelOf, leaves, parsedJson, splitHidden, summaryOf, type Obj } from './readable-value'
+
+/** What a hidden value was. The value itself is not on the page. */
+const Hidden = ({ what }: { what: string }) => <span className="rd-hidden" title="Hidden when it was recorded. The real value is not shown here."><Icon name="lock" size={12} />{what} hidden</span>
+const Text = ({ text }: { text: string }) => <>{splitHidden(text).map((p, i) => ('hidden' in p ? <Hidden key={i} what={p.hidden} /> : p.text))}</>
+
+function LongText({ text }: { text: string }) {
+  const [open, setOpen] = useState(false)
+  if (!isLong(text)) return <span className="rd-text"><Text text={text} /></span>
+  return (
+    <span className="rd-text">
+      <Text text={open ? text : `${headOf(text)} ...`} />
+      <button type="button" className="sm quiet rd-more" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Show less' : `Show all ${text.length.toLocaleString()} characters`}</button>
+    </span>
+  )
+}
+
+function StringValue({ text, depth }: { text: string; depth: number }) {
+  const inside = useMemo(() => parsedJson(text), [text])
+  if (inside !== undefined && !isEmpty(inside)) return <div className="col" style={{ gap: 'var(--s1)' }}><Value value={inside} depth={depth} /></div>
+  const link = asLink(text)
+  if (link) return <a className="op-wrap" href={link} target="_blank" rel="noreferrer noopener">{text}</a>
+  const date = asDate(text)
+  if (date) return <span title={date.exact}>{date.text}</span>
+  return <LongText text={text} />
+}
+
+export type DocumentRef = { name: string; ref: string; type?: string }
+/** Opens a document that is named in the data. Without one around it, only the name is shown. */
+export const OpenDocument = createContext<((d: DocumentRef) => void) | undefined>(undefined)
+
+function File({ file }: { file: DocumentRef }) {
+  const open = useContext(OpenDocument)
+  return <span className="rd-file"><Icon name="file" size={14} /><span className="op-wrap">{open && splitHidden(file.ref).every((x) => 'text' in x) ? <button type="button" className="linklike" title="Open the original" onClick={() => open(file)}><Text text={file.name} /></button> : <Text text={file.name} />}</span>{file.type && <span className="small muted">{file.type}</span>}</span>
+}
+
+/** A single value, without its label. */
+function Value({ value, name = '', currency, depth }: { value: unknown; name?: string; currency?: string; depth: number }): ReactNode {
+  if (isEmpty(value)) return <span className="muted">empty</span>
+  if (typeof value === 'boolean') return value ? 'Yes' : 'No'
+  // a number is shown as it was written: an order number with commas in it would be another number
+  if (typeof value === 'number') return <span className="op-num">{asMoney(name, value, currency) ?? String(value)}</span>
+  if (typeof value === 'string') return <StringValue text={value} depth={depth} />
+  const file = asFile(value)
+  if (file) return <File file={file} />
+  if (depth >= MAX_DEPTH) return <details><summary className="small muted">{summaryOf(value)}</summary><Code value={value} label="As JSON" max={240} /></details>
+  return Array.isArray(value) ? <List list={value} currency={currency} depth={depth} /> : <Fields value={value as Obj} currency={currency} depth={depth} />
+}
+
+/** "Show 40 more": long lists and objects come in pieces. */
+function More({ left, step, onMore }: { left: number; step: number; onMore: () => void }) {
+  return left > 0 ? <button type="button" className="sm quiet rd-more" onClick={onMore}>Show {Math.min(left, step).toLocaleString()} more of {left.toLocaleString()}</button> : null
+}
+
+function Fields({ value, currency, depth }: { value: Obj; currency?: string; depth: number }) {
+  const [n, setN] = useState(MAX_FIELDS)
+  const own = currencyOf(value) ?? currency
+  const all = fieldsOf(value)
+  return (
+    <>
+      <dl className="rd-fields">
+        {all.slice(0, n).map(([k, v]) => {
+          const block = !isEmpty(v) && typeof v === 'object' && !asFile(v)
+          return <div key={k} data-block={block || undefined}><dt title={k}>{labelOf(k)}</dt><dd><Value value={v} name={k} currency={own} depth={depth + 1} /></dd></div>
+        })}
+      </dl>
+      <More left={all.length - n} step={MAX_FIELDS} onMore={() => setN(n + MAX_FIELDS)} />
+    </>
+  )
+}
+
+function List({ list, currency, depth }: { list: unknown[]; currency?: string; depth: number }) {
+  const [n, setN] = useState(MAX_ROWS)
+  const columns = useMemo(() => columnsOf(list), [list])
+  const more = <More left={list.length - n} step={MAX_ROWS} onMore={() => setN(n + MAX_ROWS)} />
+  if (columns) {
+    const rows = list as Obj[]
+    const right = new Set(columns.filter((c) => isNumeric(rows, c)))
+    return (
+      <>
+        <ScrollTable label={`Table with ${list.length} rows`}>
+          <table className="op-table rd-table">
+            <thead><tr>{columns.map((c) => <th key={c} scope="col" title={c} className={right.has(c) ? 'r' : undefined}>{labelOf(c)}</th>)}</tr></thead>
+            <tbody>{rows.slice(0, n).map((r, i) => <tr key={i}>{columns.map((c) => <td key={c} className={right.has(c) ? 'r' : undefined}>{c in r ? <Value value={r[c]} name={c} currency={currencyOf(r) ?? currency} depth={depth + 1} /> : null}</td>)}</tr>)}</tbody>
+          </table>
+        </ScrollTable>
+        {more}
+      </>
+    )
+  }
+  const short = list.every((x) => x === null || typeof x !== 'object' || asFile(x))
+  return (
+    <>
+      <ol className={short ? 'rd-list' : 'rd-list rd-items'}>{list.slice(0, n).map((x, i) => <li key={i}><Value value={x} currency={currency} depth={depth + 1} /></li>)}</ol>
+      {more}
+    </>
+  )
+}
+
+const asJson = (v: unknown) => (typeof v === 'string' ? v : JSON.stringify(v, null, 2) ?? '')
+
+/** Fields from which a search in the data is worth its place. */
+const SEARCH_FROM = 15
+
+/**
+ * `title` names the value ("What came in"), `none` is said when there is no value. `plain` leaves the bar with search, JSON and
+ * copy out, for a value inside another view. `raw` is the value as it was recorded, when `value` was arranged for reading.
+ */
+export function Readable({ value, title, none = 'Nothing was recorded.', plain, raw = value }: { value: unknown; raw?: unknown; title?: string; none?: ReactNode; plain?: boolean }) {
+  const [json, setJson] = useState(false)
+  const [words, setWords] = useState('')
+  const missing = value === null || value === undefined
+  const read = useMemo(() => arranged(value), [value])
+  const big = useMemo(() => leaves(read, SEARCH_FROM) >= SEARCH_FROM, [read])
+  const shown = useMemo(() => (words ? filterValue(read, words) : read), [read, words])
+  if (plain) return missing ? <span className="muted">{none}</span> : <div className="rd"><Value value={read} depth={0} /></div>
+  return (
+    <section className="rd" aria-label={title}>
+      <header className="rd-head">
+        {title && <h3>{title}</h3>}
+        {!missing && (
+          <span className="rd-tools">
+            <button type="button" className="sm quiet" aria-pressed={json} onClick={() => setJson(!json)}>{json ? 'Show as fields' : 'JSON'}</button>
+            <CopyButton text={asJson(raw)} />
+          </span>
+        )}
+      </header>
+      {big && !json && <input className="rd-search" type="search" value={words} onChange={(e) => setWords(e.target.value)} placeholder="Search in this data" aria-label={`Search in ${title ? title.toLowerCase() : 'this data'}`} />}
+      {missing ? <p className="muted small">{none}</p> : json ? <pre className="rd-json" tabIndex={0} aria-label={`${title ?? 'Data'} as JSON`}>{asJson(raw)}</pre>
+        : shown === undefined ? <p className="muted small">Nothing in this data matches "{words}".</p>
+          : <Value key={words} value={shown} depth={0} />}
+    </section>
+  )
+}

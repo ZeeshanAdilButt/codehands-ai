@@ -97,6 +97,9 @@ async function seed(tenant: string, said: string) {
     await row('prompt_proposals', { id, tenant_id: tenant, workflow: wf, prompt_key: 'shared-prompt', base_text: said, candidate_text: `${said} better`, rationale: said })
     return id
   }
+  const document = `${tenant}/mail/shared/order.txt`
+  await c.p.documents.put(document, said, { contentType: 'text/plain' })
+  await row('documents', { tenant_id: tenant, key: document, filename: 'order.txt', content_type: 'text/plain', run_id: started.runId })
   const alert = `alert-${tenant}`
   await row('alerts', { id: alert, tenant_id: tenant, rule_id: rule, type: 'success_drop', workflow: wf, alert_key: 'seeded', message: said })
 
@@ -107,7 +110,7 @@ async function seed(tenant: string, said: string) {
   const build = `b${tenant.replace('-', '')}build`
   c.buildsFor(tenant)
   writeFileSync(join(c.projectData, 'tenants', tenant, 'builds', `${build}.json`), JSON.stringify({ id: build, client: 'acme', status: 'failed', startedAt: new Date().toISOString(), boxes: [], note: said, log: [said], files: [], checks: [] }))
-  return { wf, run: started.runId as string, liveRun: (live as { runId: string }).runId, review, bundle, box, testCase, memory, judge, rule, schedule, budget, interview, build, alert, proposal: await proposal(`approve-${tenant}`), otherProposal: await proposal(`reject-${tenant}`) }
+  return { wf, run: started.runId as string, liveRun: (live as { runId: string }).runId, review, bundle, box, testCase, memory, judge, rule, schedule, budget, interview, build, alert, document, proposal: await proposal(`approve-${tenant}`), otherProposal: await proposal(`reject-${tenant}`) }
 }
 
 const folderHash = (dir: string): string => {
