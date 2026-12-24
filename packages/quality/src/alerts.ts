@@ -237,7 +237,7 @@ export class AlertService {
       if (n.ms >= o.ms * p.factor) {
         out.push({
           type: 'time_doubling', workflow, key: `${workflow}:${n.node_id}:${live}`, badBundleId: live,
-          message: `${workflow}: box "${n.node_id}" now takes ${Math.round(n.ms)} ms on average, ${(n.ms / o.ms).toFixed(1)} times the ${Math.round(o.ms)} ms of the previous bundle`,
+          message: `${workflow}: step "${n.node_id}" now takes ${Math.round(n.ms)} ms on average, ${(n.ms / o.ms).toFixed(1)} times the ${Math.round(o.ms)} ms of the previous version`,
           detail: { nodeId: n.node_id, avgMs: n.ms, previousAvgMs: o.ms, liveBundleId: live, previousBundleId: prev },
         })
       }
