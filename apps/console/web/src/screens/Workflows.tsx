@@ -220,7 +220,7 @@ function CodeTab({ name }: { name: string }) {
   return (
     <div className="col">
       <span className="small muted"><code>{d.file}</code> ({d.origin}).{' '}
-        {d.editable ? 'Saving writes this file, type checks it and runs its test cases. Nothing is committed or pushed. New runs use the saved code at once.' : 'Read only: library code is shared by every client. Change it in the repository with a pull request, or build a new component for one client from its client folder.'}
+        {d.editable ? 'Saving writes this file, type checks it and runs its test cases. Nothing is committed or pushed. Deployed versions keep their own code, so deploy the workflow again to run the change.' : 'Read only: library code is shared by every client. Change it in the repository with a pull request, or build a new component for one client from its client folder.'}
       </span>
       {d.editable ? (
         <>

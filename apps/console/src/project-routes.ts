@@ -101,7 +101,8 @@ export function projectRoutes(c: ConsoleContext) {
 
   api.post('/current/commit', async (ctx) => {
     const p = current()
-    const b = await body(ctx, z.object({ message: z.string(), files: z.array(z.string()).max(2000), identity: IdentityIn.optional() }))
+    const b = await body(ctx, z.object({ message: z.string(), files: z.array(z.string()).max(2000), identity: IdentityIn.optional(), projectKey: z.string().optional() }))
+    if (b.projectKey !== undefined && b.projectKey !== p.key) throw new HttpError(409, 'The open project changed. Review the files again.')
     const have = await gitIdentity(p.root, { env: gitEnv() })
     const id = merged(have, b.identity)
     if (!validIdentity(id)) throw new HttpError(409, NEEDS_ID, { needsIdentity: true, identity: have })
@@ -138,6 +139,10 @@ export function projectRoutes(c: ConsoleContext) {
 
   api.post('/current/open-folder', (ctx) => {
     c.launcher.openFolder(current().root)
+    return ctx.json({ ok: true })
+  })
+  api.post('/current/open-codex', async (ctx) => {
+    await c.launcher.openCodex(current().root, gitEnv() ?? c.env)
     return ctx.json({ ok: true })
   })
   api.post('/current/open-claude', (ctx) => {

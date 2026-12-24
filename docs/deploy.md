@@ -10,12 +10,12 @@ What is in the repo for this:
 | `deploy/Dockerfile` | one image for the API (with the console's web page), the worker and the one-off commands |
 | `deploy/Caddyfile` | the front door: TLS, everything to the API container |
 | `deploy/env/agency-cloud.env.example`, `client-cloud.env.example` | every setting, with what it means |
-| `deploy/backup.sh`, `backup-loop.sh`, `restore.sh`, `restore-test.sh` | Postgres dump on a schedule, restoring one, and the proof that a dump restores |
+| `deploy/backup.sh`, `backup-loop.sh`, `restore.sh`, `restore-test.sh` | dump of the database and copy of the uploaded files on a schedule, putting one back, and the proof that a backup restores |
 | `deploy/upgrade.sh` | upgrades the stack to a release, and goes back when that fails |
 | `.github/workflows/ci.yml` | install, type check, layer lint, tests, compose check, image build, real Postgres smoke |
-| `apps/cli/src/ops.ts` (`pnpm ops ...`) | migrate, api, worker, create-owner, reset-link, outbox, backup, restore |
+| `apps/cli/src/ops.ts` (`pnpm ops ...`) | migrate, api, worker, create-owner, reset-link, outbox, backup, restore, export-workflow, import-workflow |
 
-The compose file is checked statically (`tests/deploy.test.ts`: services, dependencies, health checks, published ports, volumes, every variable it reads exists in the env template) and the tests run on embedded Postgres (PGlite). CI also has jobs that run migrations, backup, restore, the races and the load test on real Postgres, build the image, and start the whole stack with Docker and stand-ins (`tools/compose-smoke.mjs`). **Never run for real:** `deploy/upgrade.sh` on a server with data, the front door with a real domain and certificate, and the release workflow. Run the first-run checklist near the end on your own server.
+The compose file is checked statically (`tests/deploy.test.ts`: services, dependencies, health checks, published ports, volumes, every variable it reads exists in the env template) and the tests run on embedded Postgres (PGlite). CI also has jobs that run migrations, backup, restore, the races and the load test on real Postgres, build the image, and start the whole stack with Docker and stand-ins (`tools/compose-smoke.mjs`). **Never run for real:** `deploy/upgrade.sh` on a server with data, the front door with a real domain and certificate, and the release workflow. A made-up client was once run by hand with Docker Desktop on Windows (December 2026, before the scripts here were joined): the first-run checklist, a workflow import, runs with reviews, an update, a rollback and a restore. Not tried yet: a Linux server, a client's own managed Postgres, review notices by email or Slack, a real model key, and the console's screens in a browser on a server. Run the first-run checklist near the end on your own server.
 
 ## The pieces
 
@@ -30,7 +30,7 @@ internet -> ingress (Caddy, TLS) -> api (control API) -> postgres
 - **api**: `pnpm ops api` on port 8787 inside the network. Serves the API and the console's web page, and does what happens by the clock: schedules, Gmail polling, alert rules and review notices. Does not run runs. Run one of it.
 - **worker**: `pnpm ops worker`. Takes run jobs off the Postgres queue. On stop or update it waits `AP_WORKER_DRAIN_MS` (20 s) for the runs in hand, then hands them back: the next worker goes on from the last saved step, with the same idempotency keys, and no attempt is spent. The platform that stops it must wait longer than that before it kills the process, or the run waits 5 minutes and is tried again. It is healthy while it works on a job, however long that takes. Each worker does `AP_WORKER_CONCURRENCY` runs at once (4), and all workers together do at most `AP_WORKER_MAX_PER_WORKSPACE` runs of one workspace at once (4). The workspace with the fewest runs in hand is served first. With both at 4, one workspace with four long runs fills a single worker, so raise the first or add workers when others wait. Scale with `docker compose up -d --scale worker=3`; the queue hands each job to one worker. Port 8788 serves its health.
 - **ingress**: Caddy on 80 and 443. With a domain name in `SITE_ADDRESS` it gets and renews a certificate itself.
-- **backup**: `pg_dump` into the `backups` volume every `BACKUP_INTERVAL_HOURS`, keeping `BACKUP_KEEP_DAYS` days.
+- **backup**: `pg_dump` and a copy of the uploaded files into the `backups` volume every `BACKUP_INTERVAL_HOURS`, keeping `BACKUP_KEEP_DAYS` days.
 
 Health: `GET /healthz` (the process answers) and `GET /readyz` (the database answers and every migration is applied; `503` otherwise) on the API; the same two on the worker's port. The compose health checks use `/readyz`, so the ingress starts only when the API is ready, and the load balancer in front of a client's cloud should use it too.
 
@@ -106,7 +106,7 @@ Workflows are built on your own machine (`pnpm start` or the desktop app) and ru
 4. Add test cases, run them, and make the draft live.
 5. Invite the client's people from the server's console. A link made on your own machine points at your own machine.
 
-A workflow with its own client-folder boxes, or its own data tables (`tables.yaml`), cannot be moved this way yet.
+A workflow with its own data tables (`tables.yaml`) cannot be moved this way, and the code of its own boxes does not go along. For both, use the commands in [Moving a workflow to a server](#moving-a-workflow-to-a-server).
 
 ## Secrets typed on screen
 
@@ -224,7 +224,9 @@ When the release you leave had a breaking migration, restore the backup from bef
 
 ## Client boxes
 
-A client folder's own boxes run on the server too. Put the folders in `clients/` beside `docker-compose.yml`, as `clients/<workspace>/<name>/components/<folder>/<box>/component.ts`, and restart the API and the workers (`docker compose up -d --force-recreate api worker`). The compose file mounts `./clients` read only and sets `AP_CLIENTS_DIR`; without compose, set that variable for `pnpm ops api` and `pnpm ops worker`.
+A deployment made on the console carries the code of its own boxes, and a server runs them from there ([Moving a workflow to a server](#moving-a-workflow-to-a-server)). It needs no client folder.
+
+Only a deployment that holds no code runs from a client folder on the server: one made before the code was stored, or one brought over as YAML on screen ([Put a workflow on a client's server](#put-a-workflow-on-a-clients-server)). Put the folders in `clients/` beside `docker-compose.yml`, as `clients/<workspace>/<name>/components/<folder>/<box>/component.ts`, and restart the API and the workers (`docker compose up -d --force-recreate api worker`). The compose file mounts `./clients` read only and sets `AP_CLIENTS_DIR`; without compose, set that variable for `pnpm ops api` and `pnpm ops worker`.
 
 Each box runs in a process of its own and is known only to the workspace its folder is named after, so two clients may use the same box name. There is no setting that runs them inside the server: a box that cannot be run apart does not load, and the log says why. This keeps secrets, files and memory away from a faulty box. It does not block the network and is not a defence against code written to attack, so put only code you have read in `clients/`. [Extending](extending.md) lists the limits and their settings.
 
@@ -280,51 +282,59 @@ With `AP_METRICS_TOKEN` set, the API answers `GET /metrics` in the Prometheus te
 
 ## Backups
 
-Two layers, both for Postgres:
+Two layers:
 
-1. **Scheduled dumps.** The `backup` service writes `jiffy-YYYYMMDDTHHMMSSZ.dump` (custom format) and a `.sha256` into the `backups` volume every 24 hours (first one a minute after start), and deletes dumps older than 14 days. The dump goes to a `.part` file first, so a half-written file is never taken for a good one. **A volume on the same machine is not a backup against losing the machine.** Copy the dumps elsewhere: a nightly `rclone` or `aws s3 sync` of the volume's folder to storage the client or we own, or a disk snapshot of the VM. Do not rely on the one volume.
-2. **A logical copy**, for small installations and for moving between machines: `pnpm ops backup --out file.json` and `pnpm ops restore --in file.json` (into a fresh, migrated database). It is tested (`tests/backup.test.ts`: every table, sign-in still works, tenants still apart, ids continue). It skips sessions and the held invitation and reset links (make new ones after a restore); the `pg_dump` backups leave the links out too. The file holds password hashes and all client data: keep it as private as the database.
+1. **Scheduled backups.** Every 24 hours (first one a minute after start) the `backup` service writes two files with the same time in their name into the `backups` volume, each with a `.sha256`:
+   - `jiffy-YYYYMMDDTHHMMSSZ.dump`: the database (custom format).
+   - `jiffy-YYYYMMDDTHHMMSSZ.files.tar`: every uploaded file, from the `files` volume.
 
-Run a dump by hand: `docker compose run --rm --no-deps --entrypoint /bin/sh backup /deploy/backup.sh`.
+   Each goes to a `.part` file first, so a half-written one is never taken for a good one. Backups older than 14 days are deleted, but only after a whole backup worked. If the files cannot be copied, the log says `FILES BACKUP FAILED` and `BACKUP FAILED`, and the dump of that time stays without a files copy. Look for those lines: `docker compose logs backup`.
+   Every backup holds all files, so the volume needs about 14 times the size of the uploads. Lower `BACKUP_KEEP_DAYS` if that is too much.
+   **A volume on the same machine is not a backup against losing the machine.** Copy the backups to another one every night (see below).
+2. **A logical copy**, for small installations and for moving between machines: `pnpm ops backup --out file.json` and `pnpm ops restore --in file.json` (into a fresh, migrated database). It is tested (`tests/backup.test.ts`: every table, sign-in still works, tenants still apart, ids continue). It skips sessions, uploaded files and the held invitation and reset links (make new ones after a restore); the scheduled dumps leave the links out too. The file holds password hashes and all client data: keep it as private as the database.
+
+Run a backup by hand: `docker compose run --rm --no-deps --entrypoint /bin/sh backup /deploy/backup.sh`.
+
+Copy the backups to another machine, for example from a nightly cron job on the server. They hold client data, so the other machine must be as private as this one:
+```bash
+docker run --rm -v jiffy_backups:/b:ro -v /srv/jiffy-copy:/out alpine cp -a /b/. /out/
+rsync -a --ignore-existing /srv/jiffy-copy/ backup@other-machine:/srv/jiffy-backups/
+```
 
 ### Restoring
 
-`deploy/restore.sh` restores one dump and replaces everything in the database. When the database holds tables, the dump goes into a new database, which then takes its name; the one from before is kept as `jiffy_before_restore_...` and the script prints the command that removes it. So a restore that fails changes nothing, a dump taken before an upgrade restores cleanly, and the server needs room for both copies for a while (the database user needs `CREATEDB` and owns the database). Settings made on the database itself (`ALTER DATABASE ... SET`, rights granted on it) are not carried over; the compose stack has none. The script also creates the role `ap_app`, which a dump does not contain.
+`deploy/restore.sh` takes a dump and finds the files copy with the same time. It checks both before it changes anything. It replaces everything in the database and adds the files to what is there; no file is deleted. When the database holds tables, the dump goes into a new database, which then takes its name; the one from before is kept as `jiffy_before_restore_...` and the script prints the command that removes it. So a restore that fails leaves the database as it was, a dump taken before an upgrade restores cleanly, and the server needs room for both copies for a while (the database user needs `CREATEDB` and owns the database). Settings made on the database itself (`ALTER DATABASE ... SET`, rights granted on it) are not carried over; the compose stack has none. The script also creates the role `ap_app`, which a dump does not contain.
 
-Restore on the running stack:
+Restore on the running stack (`jiffy_files` is the files volume, unless you gave the compose project another name):
 ```bash
 docker compose stop api worker ingress backup
 docker compose run --rm --no-deps --entrypoint /bin/sh backup -c 'ls -1t /backups/*.dump | head -3'   # pick one
-docker compose run --rm --no-deps --entrypoint /bin/sh backup /deploy/restore.sh /backups/jiffy-20261115T020000Z.dump
+docker compose run --rm --no-deps -v jiffy_files:/restore --entrypoint /bin/sh backup /deploy/restore.sh /backups/jiffy-20261115T020000Z.dump
 docker compose up -d
 ```
+A dump without a files copy (from before files were backed up, or from a night when the copy failed) is refused; add `--no-files` after its name to restore the database alone.
 
-Restore onto a new machine (you need the dump, its `.env` and the files archive from the old one):
+Restore onto a new machine. You need the `.env` of the old one and the four files of one backup, here in the folder `copy`:
 ```bash
 # the code and the .env are in place, nothing has been started yet
 docker compose up -d --wait postgres
-docker compose run --rm -T --no-deps --entrypoint /bin/sh backup -c 'cat > /backups/restore.dump' < jiffy-20261115T020000Z.dump
-docker compose run --rm --no-deps --entrypoint /bin/sh backup /deploy/restore.sh /backups/restore.dump
-docker compose run --rm -T --no-deps --entrypoint tar api -C /data/files -xzf - < files.tar.gz
+docker compose run --rm --no-deps -v "$PWD/copy:/copy:ro" --entrypoint /bin/sh backup -c 'cp /copy/jiffy-20261115T020000Z.* /backups/'
+docker compose run --rm --no-deps -v jiffy_files:/restore --entrypoint /bin/sh backup /deploy/restore.sh /backups/jiffy-20261115T020000Z.dump
 docker compose up -d
 ```
 
-For a managed database, run `deploy/restore.sh` from any machine with the Postgres client tools, with `PGHOST`, `PGUSER`, `PGPASSWORD` and `PGDATABASE` set, against a new, empty database. The user needs `CREATEROLE`, or an administrator creates `ap_app` first: `create role ap_app nologin; grant ap_app to <user> with admin option;`.
+For a managed database, run `deploy/restore.sh` from any machine with the Postgres client tools, with `PGHOST`, `PGUSER`, `PGPASSWORD` and `PGDATABASE` set, against a new, empty database. Set `RESTORE_FILES_DIR` to the folder of the files, or add `--no-files` and unpack the `.files.tar` yourself. The user needs `CREATEROLE`, or an administrator creates `ap_app` first: `create role ap_app nologin; grant ap_app to <user> with admin option;`.
 
-### What the dump does not hold
+### What a backup does not hold
 
-- **Files** in `AP_FILES_DIR` (attachments, produced files). Archive them next to each dump:
-  ```bash
-  docker compose run --rm -T --no-deps --entrypoint tar api -C /data/files -czf - . > files.tar.gz
-  ```
-- **`.env`**: the passwords, keys and addresses. Keep a copy in a password manager or secret manager, never with the dumps.
+- **`.env`**: the passwords, keys and addresses. Keep a copy in a password manager or secret manager, never with the backups.
 - **The secrets typed on screen**, in the `secrets` volume (see "Secrets typed on screen").
 
 **The key is not in a backup.** Both kinds hold hidden run values sealed with `AP_EXECUTION_KEY`. A restored server needs the same key: with another one, waiting runs cannot go on and those values cannot be read. Keep a copy of the key apart from the backups.
 
 **A wrong key stops the start.** The database keeps a check value made with the key, so the API and the workers do not start with another one. An embedded database keeps its key in the file `db.execution-key` beside the `db` folder: back that file up with the data. When it is missing and the database holds sealed values, no new key is made and the start stops. If the old key is really gone, set `AP_ACCEPT_NEW_EXECUTION_KEY=1` for one start: the program goes on, and the values sealed with the old key stay unreadable.
 
-**Restore test.** A backup nobody has restored is a hope. `deploy/restore-test.sh` restores the newest dump into a scratch database (`jiffy_restore_test`), compares the restored data with the data inside the dump by checksum, checks every migration and every row-level security policy came back, and drops the scratch database. It never touches the live one.
+**Restore test.** A backup nobody has restored is a hope. `deploy/restore-test.sh` restores the newest dump into a scratch database (`jiffy_restore_test`), compares the restored data with the data inside the dump by checksum, checks every migration and every row-level security policy came back. It then unpacks the files copy of the same backup and checks that every uploaded file the database knows is in it. At the end it removes the scratch database and the unpacked files. It never touches the live ones.
 
 ```bash
 docker compose run --rm --no-deps --entrypoint /bin/sh backup /deploy/restore-test.sh
@@ -334,7 +344,7 @@ Run it after the first backup, then monthly, and after any Postgres upgrade. The
 
 ## When Docker is up: the first-run checklist
 
-Run these in order on a machine with Docker. Each says what to expect. `node tools/compose-smoke.mjs` does the important part by itself (CI runs it, and on CI also upgrades to a next version with `deploy/upgrade.sh`; that step has not run yet): in a checkout without a `.env` it starts the stack under its own project name, runs a workflow that waits for a person, restarts, approves, backs up, restores onto an empty server and removes everything. Tell us about anything that differs: it is the first time they run.
+Run these in order on a machine with Docker. Each says what to expect. `node tools/compose-smoke.mjs` does the important part by itself (CI runs it, and on CI also upgrades to a next version with `deploy/upgrade.sh`; that step has not run yet): in a checkout without a `.env` it starts the stack under its own project name, runs a workflow that waits for a person, restarts, approves, backs up, restores onto an empty server and removes everything. Tell us about anything that differs.
 
 ```bash
 # 0. static check of the compose file with the example settings
@@ -373,9 +383,50 @@ docker compose down -v
 
 On Windows with Docker Desktop use WSL or Git Bash for the `sed` and `curl` lines.
 
+## Moving a workflow to a server
+
+### Export
+
+On the computer where the workflow was built:
+
+```sh
+pnpm ops export-workflow --workspace acme --workflow order-intake --out order-intake.json
+```
+
+It exports the live deployment. Use `--label draft` or `--deployment ID` for another one. Without `DATABASE_URL` or `AP_DATA_DIR` it reads the console's own data folder. The embedded database is copied to a temporary folder first, so the console can stay open; the copy is deleted afterwards.
+
+The file holds the workflow, its box settings, the prompts it uses, its custom components with the files they import, `tables.yaml`, a format version and a hash. Everything comes from the deployment, so later changes in the client folder do not matter and the same deployment always gives the same hash. Connections, models and data tables are listed by name only.
+
+It does not hold secrets, connection settings, runs, documents, test cases, approved memories or extra prompt text for one customer. The export stops, and names the place, when a setting, prompt or file contains a saved secret of the workspace or looks like a key or password. That check cannot recognise every secret, so look through the file before you send it to anyone.
+
+A deployment made before it could hold what the export needs is refused with "Deploy the workflow again".
+
+Boxes that belong to the library or a blueprint are not in the file: the other installation must have them, so use the same version of the platform on both sides.
+
+### Import
+
+Only import packages your own team made. Nothing in a package runs while it is imported: its code is only put together, to see that it needs nothing the package does not bring. After that the custom code runs on the server like any client box, in a process of its own without the server's files and settings, but with the network ([extending.md](extending.md)). It is first started when the draft is opened, run or made live. The hash finds a damaged file; it does not prove who made it.
+
+First look, then import. With Docker Compose the file goes in through a read-only mount:
+
+```sh
+docker compose run --rm -v "$PWD/order-intake.json:/tmp/in.json:ro" api pnpm ops import-workflow --workspace acme --in /tmp/in.json --dry-run
+docker compose run --rm -v "$PWD/order-intake.json:/tmp/in.json:ro" api pnpm ops import-workflow --workspace acme --in /tmp/in.json
+```
+
+Without Docker it is `pnpm ops import-workflow` with `DATABASE_URL` or `AP_DATA_DIR` set. For the embedded database stop the console first: two programs at once would damage it, so the command refuses while another one has it open.
+
+- The workspace must exist. The import always makes a new draft, never changes what is live, and is written in the audit log.
+- Everything is saved together or not at all. A dry run does the same work and undoes it.
+- A prompt text that is already in the workspace is reused. A new one is added with the label `draft`.
+- A file that is damaged, was changed, has another format version or holds a path that is not allowed is refused. So is a workflow with boxes this installation does not have.
+- It lists the connections (staging for a draft, live for live runs), secrets, models and data tables that are still missing. Set those up, run the tests, then make the draft live on the Deployments screen.
+
+Data tables are never changed by an import. The owner applies them from a console that uses the same database, on the Data tables card of a client folder with the same `tables.yaml`.
+
 ## Not done yet
 
-- Building on a hosted stack (see "What the hosted console can do"). The boxes of a client folder run there once the folder is copied to the server ([client boxes](#client-boxes)).
+- Building on a hosted stack (see "What the hosted console can do"). A deployment carries its own custom boxes, and a workflow built elsewhere can be imported ([Moving a workflow to a server](#moving-a-workflow-to-a-server)).
 - Object storage for files, a cloud secret manager adapter, a shared (not per process) login throttle.
 - pg-boss as the queue; today the Postgres queue in `packages/adapters/src/queue.ts` runs.
 - Zero-downtime deploys: `docker compose up -d --build` replaces the API and workers one service at a time with a short gap. Runs in flight resume from their checkpoints.

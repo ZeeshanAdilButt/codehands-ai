@@ -88,7 +88,11 @@ new_breaking() {
   done
 }
 
-restore_command="docker compose run --rm --no-deps --entrypoint /bin/sh backup /deploy/restore.sh"
+# The uploaded files go back with the database: the timers of the new version may have removed some already.
+files_volume() {
+  project="${COMPOSE_PROJECT_NAME:-$(env_value COMPOSE_PROJECT_NAME)}"
+  echo "${project:-jiffy}_files:/restore"
+}
 
 # The stack stays stopped and a person takes it from here.
 hand_over() {
@@ -96,7 +100,7 @@ hand_over() {
   set_env_image jiffy-ai:rollback
   echo "upgrade: $1" >&2
   echo "upgrade: the stack is stopped. A restore loses what was done since the backup, so decide first. Then:" >&2
-  echo "  $restore_command $DUMP" >&2
+  echo "  docker compose run --rm --no-deps -v $(files_volume) --entrypoint /bin/sh backup /deploy/restore.sh $DUMP" >&2
   echo "  docker compose up -d --no-build --scale worker=$WORKERS" >&2
   exit 2
 }
@@ -116,7 +120,7 @@ go_back() {
     [ "$WORKERS_STARTED" = 0 ] || hand_over "the new version changed the database in a way the old one cannot use, and its workers had started"
     say "the new version changed the database in a way the old one cannot use: restoring the backup taken just now"
     # before the old files are checked out: this is the restore script of the version that made the change
-    backup_shell /deploy/restore.sh "$DUMP" || hand_over "the restore failed"
+    docker compose run --rm --no-deps -T -v "$(files_volume)" --entrypoint /bin/sh backup /deploy/restore.sh "$DUMP" </dev/null || hand_over "the restore failed"
   fi
   if ! checkout_previous; then
     echo "upgrade: could not check out $PREV_REF. The stack is stopped: check it out, then: docker compose up -d --no-build" >&2

@@ -17,7 +17,7 @@ import { CONNECTOR_LIBRARY, DOCUMENT_INPUTS, kindOf } from './connector-library.
 import { mountQuality } from './quality-routes.ts'
 import { mountReviewNotices } from './notice-routes.ts'
 import { mountConnectionSetup } from './connections-routes.ts'
-import { ImportBody, importWorkflow } from './workflow-import.ts'
+import { ImportBody, importYaml } from './workflow-import.ts'
 import { HttpError, type Env } from './context.ts'
 import { installAuth } from './auth.ts'
 import { metricsReader } from './metrics.ts'
@@ -254,7 +254,7 @@ export function createApp(p: Platform, o: AppOptions = {}) {
     const pick = labels[c.req.query('label') ?? 'live'] ?? labels.draft ?? Object.values(labels)[0]
     if (!pick) throw new HttpError(404, `workflow ${name} not found`)
     const b = (await s.deployments.get(t(c), pick.bundleId))!
-    const a = analyzeWorkflow(b.ir, p.registry.scoped(t(c)))
+    const a = analyzeWorkflow(b.ir, await p.componentsOf(t(c), b))
     return c.json({ name, bundle: { id: b.id, createdAt: b.createdAt, testScore: b.testScore, codeRef: b.codeRef }, labels, ir: b.ir, tuning: b.tuning, diagnostics: { errors: a.errors, warnings: a.warnings, needsCode: a.missing } })
   })
 
@@ -265,7 +265,8 @@ export function createApp(p: Platform, o: AppOptions = {}) {
     const id = c.req.query('bundle') ?? (labels[c.req.query('label') ?? 'live'] ?? labels.draft ?? Object.values(labels)[0])?.bundleId
     const b = id ? await s.deployments.get(t(c), id) : undefined
     if (!b) throw new HttpError(404, 'That deployment was not found.')
-    return c.json({ name, bundleId: b.id, graph: irToGraph(b.ir, p.registry.scoped(t(c))), fields: fieldOrders(b.ir, p.registry.scoped(t(c))), ir: b.ir, check: { errors: analyzeWorkflow(b.ir, p.registry.scoped(t(c))).errors.map((text) => ({ text })) } })
+    const boxes = await p.componentsOf(t(c), b)
+    return c.json({ name, bundleId: b.id, graph: irToGraph(b.ir, boxes), fields: fieldOrders(b.ir, boxes), ir: b.ir, check: { errors: analyzeWorkflow(b.ir, boxes).errors.map((text) => ({ text })) } })
   })
 
   /** Check a draft workflow without saving it: every mapping type error, missing component and unreachable box. */
@@ -283,7 +284,7 @@ export function createApp(p: Platform, o: AppOptions = {}) {
     const pick = labels[c.req.query('label') ?? 'draft'] ?? Object.values(labels)[0]
     if (!pick) throw new HttpError(404, 'workflow not found')
     const b = (await s.deployments.get(t(c), pick.bundleId))!
-    return c.json(prepareBuildJobs(b.ir, p.registry.scoped(t(c))))
+    return c.json(prepareBuildJobs(b.ir, await p.componentsOf(t(c), b)))
   })
 
   // ---- Deployments ----
@@ -311,14 +312,18 @@ export function createApp(p: Platform, o: AppOptions = {}) {
       promptTexts: z.unknown().optional(), replacePrompts: z.unknown().optional(), models: z.unknown().optional(),
     }))
     if (b.yaml && b.promptTexts !== undefined) {
-      const r = await importWorkflow(p, t(c), name, ImportBody.parse(b), { by: c.get('actor'), canWriteModels: can(c.get('role'), 'models.write') })
+      const r = await importYaml(p, t(c), name, ImportBody.parse(b), { by: c.get('actor'), canWriteModels: can(c.get('role'), 'models.write') })
       if (r.promptConflicts) return c.json({ error: `These prompts were changed here and differ from the file: ${r.promptConflicts.join(', ')}. Import again with replacePrompts to take the file's text.`, promptConflicts: r.promptConflicts }, 409)
       return c.json(r, 201)
     }
     if (b.yaml) {
       const ir = parseWorkflowYaml(b.yaml)
       if (ir.workflow !== name) throw new HttpError(400, `the file is for workflow "${ir.workflow}", not "${name}"`)
-      const nb = await s.deployments.createBundle(t(c), { workflow: name, ir, codeRef: b.codeRef, by: c.get('actor') })
+      // new wiring brings no code: its custom boxes keep the code of the version it changes
+      const labels = await s.deployments.labels(t(c), name)
+      const before = labels.draft ?? labels.live
+      const code = before && (await s.deployments.get(t(c), before.bundleId))?.code
+      const nb = await s.deployments.createBundle(t(c), { workflow: name, ir, codeRef: b.codeRef, code, by: c.get('actor') })
       await s.deployments.setLabel(t(c), name, 'draft', nb.id, { by: c.get('actor') })
       return c.json({ id: nb.id }, 201)
     }

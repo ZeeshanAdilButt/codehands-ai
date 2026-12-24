@@ -55,3 +55,10 @@ export async function schemaState(db: Database): Promise<SchemaState> {
     breaking: unknown.filter((r) => r.name.startsWith('breaking:')).map((r) => r.id),
   }
 }
+
+/** For a command that reads or writes workflows but does not migrate: the tables must be the ones this version knows. */
+export async function requireSchema(db: Database): Promise<void> {
+  const s = await schemaState(db)
+  if (s.breaking.length) throw new NewerDatabaseError(s.breaking[0]!)
+  if (s.missing.length || s.missingQuality.length) throw new Error('The database is missing migrations. Run: pnpm ops migrate')
+}

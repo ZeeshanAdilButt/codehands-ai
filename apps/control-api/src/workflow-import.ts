@@ -59,7 +59,7 @@ export function withFallbacks<M extends { name: string; fallback?: string | null
  * Takes a workflow in as a new draft. Everything is checked before the first write, so a refusal leaves nothing
  * behind. Returns `promptConflicts` instead of writing when a text here was changed on screen and differs.
  */
-export async function importWorkflow(p: Platform, tenant: string, name: string, b: z.infer<typeof ImportBody>, o: { by: string; canWriteModels: boolean }) {
+export async function importYaml(p: Platform, tenant: string, name: string, b: z.infer<typeof ImportBody>, o: { by: string; canWriteModels: boolean }) {
   const ir = parseWorkflowYaml(b.yaml)
   if (ir.workflow !== name) throw new BadRequestError(`the file is for workflow "${ir.workflow}", not "${name}"`)
   // the boxes of this workspace over the shared library, as a run sees them

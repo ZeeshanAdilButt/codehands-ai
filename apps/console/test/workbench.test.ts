@@ -79,7 +79,7 @@ describe('Code tab: view and edit a component', () => {
     expect((await call('owner', 'PUT', '/api/components/source', { name: 'code/not-built', content: 'x' })).status).toBe(404)
   })
 
-  it('saves into the client folder, type checks, runs the cases, shows the diff, and the platform runs the new code', async () => {
+  it('saves into the client folder, type checks, runs the cases, shows the diff, and the next deploy runs the new code', async () => {
     const r = await call('owner', 'PUT', '/api/components/source', { name: SRC, content: edited })
     expect(r.status).toBe(200)
     expect(r.body).toMatchObject({ saved: true, changed: true, client: 'demo-orders' })
@@ -92,12 +92,16 @@ describe('Code tab: view and edit a component', () => {
     expect(readFileSync(join(clientDir(), 'components', SRC, 'component.ts'), 'utf8')).toBe(edited)
     // nothing was committed or pushed: the folder is plain files, not a repository
     expect(existsSync(join(clientDir(), '.git'))).toBe(false)
-    // a run after the save uses the new code
     const samples = (await GET('/api/clients/demo-orders/samples')).body
-    const run = (await POST('/api/clients/demo-orders/run', { input: samples[0].input })).body.runId
-    await c.p.worker.drain()
-    const summary = (await GET(`/v1/runs/${run}`)).body.nodes.find((n: any) => n.nodeId === 'summary')
-    expect(summary.output.summary).toMatch(/item\(s\), total/)
+    const summary = async () => {
+      const run = (await POST('/api/clients/demo-orders/run', { input: samples[0].input })).body.runId
+      await c.p.worker.drain()
+      return (await GET(`/v1/runs/${run}`)).body.nodes.find((n: any) => n.nodeId === 'summary').output.summary
+    }
+    // the deployment keeps the code it was made with; deploying again takes the saved code
+    expect(await summary()).toMatch(/line\(s\), total/)
+    expect((await POST('/api/clients/demo-orders/deploy')).status).toBe(201)
+    expect(await summary()).toMatch(/item\(s\), total/)
   }, 120000)
 
   it('a type error is reported in the checks, the file is kept so it can be fixed, and a revert works', async () => {

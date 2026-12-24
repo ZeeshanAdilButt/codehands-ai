@@ -111,6 +111,7 @@ export function createSqlDatabase(driver: SqlDriver, o: SqlOptions = {}): Databa
   const timeoutMs = o.timeoutMs ?? 30_000
   const d = driver.dialect
   const db: Database = {
+    readOnly,
     async query<T = Record<string, any>>(sql: string, params: unknown[] = []): Promise<T[]> {
       if (readOnly) {
         const c = checkReadOnlySql(sql, d)

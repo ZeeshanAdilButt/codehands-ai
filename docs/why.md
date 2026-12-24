@@ -325,7 +325,7 @@ A proposal can be written by hand, or suggested by a model from what people corr
 
 **See it.** Connectors screen, and `tests/rls.test.ts` (checks every tenant table), `tests/auth-api.test.ts` (every route against every role).
 
-**Limits, and they matter.** A client's own component code, which a model may have written, runs in a process of its own: under `pnpm start`, in the desktop app and on a server ([extending.md](extending.md)). That keeps it from the server's secrets and files, not from the network, so read the diff before you Accept. Recorded runs hide what they recognise, such as emails and keys, but patterns miss things, so treat the database as sensitive ([recording-privacy.md](recording-privacy.md)). SQL Server has no read-only transaction. Nobody has done an independent security review or penetration test. The full honest list is in [architecture.md](../architecture.md#honest-list-of-security-gaps-and-what-was-never-tested).
+**Limits, and they matter.** A client's own component code, which a model may have written, runs in a process of its own: under `pnpm start`, in the desktop app and on a server ([extending.md](extending.md)). That is also so for the code a deployment carries, and for a workflow imported from a file. That keeps it from the server's secrets and files, not from the network, so read the diff before you Accept. Recorded runs hide what they recognise, such as emails and keys, but patterns miss things, so treat the database as sensitive ([recording-privacy.md](recording-privacy.md)). SQL Server has no read-only transaction. Nobody has done an independent security review or penetration test. The full honest list is in [architecture.md](../architecture.md#honest-list-of-security-gaps-and-what-was-never-tested).
 
 ---
 

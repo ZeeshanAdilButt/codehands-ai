@@ -22,7 +22,7 @@ x-app: &app
     AP_BACKUP_MAX_AGE_HOURS: ${AP_BACKUP_MAX_AGE_HOURS:-26}
     # the encrypted secrets typed on screen (with JIFFY_VAULT_KEY in .env); not part of the database backup
     AP_SECRETS_DIR: /data/secrets
-    # the client folders, <workspace>/<name>/components/...: their boxes are loaded at the start, each run in a process of its own
+    # the client folders, <workspace>/<name>/components/...: only for deployments made before their code was stored in them
     AP_CLIENTS_DIR: /app/clients
   restart: unless-stopped
 
@@ -110,7 +110,7 @@ services:
       api:
         condition: service_healthy
 
-  # A Postgres dump every BACKUP_INTERVAL_HOURS into the backups volume. Copy them off this machine (docs/deploy.md).
+  # A Postgres dump and a copy of the uploaded files every BACKUP_INTERVAL_HOURS into the backups volume. Copy them off this machine (docs/deploy.md).
   backup:
     image: postgres:16.4-alpine
     restart: unless-stopped
@@ -121,11 +121,13 @@ services:
       PGDATABASE: jiffy
       PGPASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
       BACKUP_DIR: /backups
+      FILES_DIR: /data/files
       BACKUP_INTERVAL_HOURS: ${BACKUP_INTERVAL_HOURS:-24}
       BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-14}
     volumes:
       - ./deploy:/deploy:ro
       - backups:/backups
+      - files:/data/files:ro
     depends_on:
       migrate:
         condition: service_completed_successfully

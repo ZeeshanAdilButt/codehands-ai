@@ -1,5 +1,6 @@
 import { errorMessage, executionKey } from '@ap/ports'
-import { BadRequestError, ComponentRegistry, parseWorkflowYaml, type ComponentDef } from '@ap/core'
+import { BadRequestError, ComponentRegistry, parseWorkflowYaml, type BundleCode, type ComponentDef } from '@ap/core'
+import type { CodeLoader } from '@ap/builder'
 import {
   applyConnectorMigrations, connectMcp, connectMcpSources, connectorDrivers, createGmailHttp, createGmailMcpTools,
   createJiffyMcpServer, DbCursorStore, GmailClient, GmailMailbox, inMemoryMcpTransport,
@@ -14,7 +15,7 @@ import {
 import { RunEngine, analyzeWorkflow, validateTuning, type EngineDeps } from '@ap/runtime'
 import {
   AdminService, BudgetService, ConnectionService, DeploymentService, IngressService, McpService, MemoryService, MonitoringService, PolicyService,
-  PromptService, RetentionService, RunsService, RecoveryService, HousekeepingService, positiveInt, TestService, Worker, type BundleLabel, type BundleValidator, type Drivers,
+  PromptService, RetentionService, RunsService, RecoveryService, HousekeepingService, positiveInt, TestService, Worker, type BundleLabel, type BundleRecord, type BundleValidator, type Drivers,
   AccountService, ClientTableService, ClientViewService, HeartbeatService, OAuthService, ReviewAnswers, ReviewNoticeService, type FetchLike, type McpConnector, type ScryptCost,
 } from '@ap/services'
 import { createQuality, migrateQuality, type Mailer as AlertMailer } from '@ap/quality'
@@ -22,6 +23,7 @@ import { createRegistry, tools as libraryTools, orderIntakeModel } from '@ap/com
 import { answerLinks, slackSender } from './human-routes.ts'
 import { NewerDatabaseError, schemaState } from './schema.ts'
 import { ACCEPT_NEW_KEY, checkExecutionKey, keyFromFile } from './execution-key.ts'
+import { DeployedComponents } from './deployed-components.ts'
 import { chatApis, type ChatApiId, type SavedChatKey } from './chat-apis.ts'
 
 export interface PlatformOptions {
@@ -37,6 +39,8 @@ export interface PlatformOptions {
   database?: DatabaseRoot
   /** Apply migrations on start (default). Production processes turn this off and let the migrate command do it once. */
   autoMigrate?: boolean
+  /** How the code stored in deployments is loaded. Default: each box in a process of its own. Only the console, started with AP_BOX_ISOLATION=off, says otherwise. */
+  codeLoader?: CodeLoader
   /** Folder for stored files. Without it, files stay in memory. */
   documentsDir?: string
   env?: Record<string, string | undefined>
@@ -140,11 +144,15 @@ export async function createPlatform(o: PlatformOptions = {}) {
   const policy = new PolicyService(root)
   const monitoring = new MonitoringService(root)
   const registry = o.registry ?? createRegistry(o.components)
-  const validateBundle: BundleValidator = (b, label) => {
-    const boxes = registry.scoped(b.tenantId)
-    const a = analyzeWorkflow(b.ir, boxes)
-    const errors = [...validateTuning(b.ir, boxes, b.tuning.nodeConfig), ...a.errors]
+  const deployed = new DeployedComponents(registry, env, o.codeLoader)
+  const validateBundle: BundleValidator = async (b, label) => {
+    // an older deployment without its code is still shown and retuned as a draft, but kept off the other labels
+    const again = deployed.missingCode(b.tenantId, b)
+    const own = again ? registry.scoped(b.tenantId) : await deployed.for(b.tenantId, b).catch((e) => { throw new BadRequestError((e as Error).message) })
+    const a = analyzeWorkflow(b.ir, own)
+    const errors = [...validateTuning(b.ir, own, b.tuning.nodeConfig), ...a.errors]
     if (label !== 'draft') for (const m of a.missing) errors.push(`box "${m.nodeId}": component "${m.use}" does not exist`)
+    if (again && label !== 'draft') errors.push(again)
     if (errors.length) throw new BadRequestError(`the bundle cannot be used as ${label}: ${errors.join('; ')}`, errors)
   }
   const deployments = new DeploymentService(root, prompts, validateBundle)
@@ -261,6 +269,7 @@ export async function createPlatform(o: PlatformOptions = {}) {
     // what tools may use besides files: one line per capability (see ToolServices in ports)
     toolServices: { memory: (scope) => memory.reader(scope), tables: (scope) => clientTables.rows(scope.tenantId, scope.environment === 'live' ? 'live' : 'staging') },
     bundles: deployments,
+    componentsFor: (tenantId, bundle) => deployed.for(tenantId, bundle),
     listeners: (db: Database) => [
       monitoring.listener(db),
       // the two things a person on call looks for; everything else about a run is in its events
@@ -356,14 +365,20 @@ export async function createPlatform(o: PlatformOptions = {}) {
   return {
     root, registry, engine, engineDeps, queue, worker, documents, vault, fake, chatProviders, accounts, oauth, mailer, consoleUrl, publicUrl, quality, documentStore, tools: toolMap,
     checkExecutionKey: checkKey,
+    /** The boxes one deployment uses, to draw or price it on a screen. */
+    componentsOf: (tenantId: string, bundle: BundleRecord) => deployed.show(tenantId, bundle),
+    /** Whether code can be put together from its own files and the platform alone. Runs nothing of it. */
+    checkCode: (code: BundleCode) => deployed.check(code),
+    /** Client folders were loaded into `registry` and stay as they are: older deployments, stored without their code, may run from them. */
+    useMountedFolders: () => deployed.useMountedFolders(),
     pollMailboxes, startMailboxPolling, reviewNotices, answers, links, connectorFetch: o.connectorFetch, now, heartbeats, outHttp, log,
     /**
      * Parses a workflow file, stores it as a bundle (checked against the library) and points a label at it.
      * The one call every seed, CLI and test uses to put a workflow in place.
      */
-    deployWorkflow: async (tenantId: string, yaml: string, d: { label?: BundleLabel; by?: string; codeRef?: string } = {}) => {
+    deployWorkflow: async (tenantId: string, yaml: string, d: { label?: BundleLabel; by?: string; codeRef?: string; code?: BundleCode } = {}) => {
       const ir = parseWorkflowYaml(yaml)
-      const bundle = await deployments.createBundle(tenantId, { workflow: ir.workflow, ir, codeRef: d.codeRef ?? 'local', by: d.by })
+      const bundle = await deployments.createBundle(tenantId, { workflow: ir.workflow, ir, codeRef: d.codeRef ?? 'local', code: d.code, by: d.by })
       await deployments.promote(tenantId, ir.workflow, bundle.id, d.label ?? 'live', { by: d.by })
       return bundle
     },
@@ -374,6 +389,7 @@ export async function createPlatform(o: PlatformOptions = {}) {
       await mcpService.close()
       await mcp?.close()
       await connections.close()
+      deployed.close()
       if (!o.database) await root.close()
     },
   }

@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ChatApiProvider, ProviderRegistry, ScriptedProvider, SettingsStore, type AiProvider } from '@ap/ai-providers'
@@ -7,15 +7,14 @@ import * as zodNs from 'zod'
 import * as coreNs from '@ap/core'
 import * as portsNs from '@ap/ports'
 import * as componentsNs from '@ap/components'
-import { BuildManager, InterviewStore, ProjectRegistry, catalogOf, closeBoxes, esbuildImporter, isolatedImporter, limitsFrom, loadClientComponents, preflight, registerHostModules, setComponentImporter, type LoadReport, type SdkSources } from '@ap/builder'
+import { BuildManager, InterviewStore, ProjectRegistry, catalogOf, closeBoxes, codeHere, esbuildImporter, isolatedCode, isolatedImporter, limitsFrom, preflight, registerHostModules, setComponentImporter, type LoadReport, type SdkSources } from '@ap/builder'
 import { combinedFakeModel, createPlatform, createSealer, EnvVault, FileVault, LayeredVault, prepareGuest, registerDemoSystems, seedOrderIntake, type Platform } from '@ap/control-api'
 import type { FetchFn } from '@ap/connectors'
 import type { BlueprintRegistry } from '@ap/blueprints'
-import type { ComponentDef } from '@ap/core'
 import { ProjectManager } from './projects.ts'
 import { openOnChosenDatabase, type DatabaseUse, type PostgresAccess } from './database.ts'
 import { systemLauncher, type Launcher } from './launcher.ts'
-import { blueprints as allBlueprints, createBlueprintRegistry } from '../../../blueprints/index.ts'
+import { blueprintComponents, blueprints as allBlueprints, createBlueprintRegistry } from '../../../blueprints/index.ts'
 
 export const DEMO_TENANT = 'demo-shop'
 
@@ -58,7 +57,8 @@ export interface ConsoleContext {
   /** One build manager per workspace: its client folders are clients/<workspace>/. */
   buildsFor: (tenant: string) => BuildManager
   blueprints: BlueprintRegistry
-  catalog: (tenant?: string) => ReturnType<typeof catalogOf>
+  /** The components a workspace may use: the platform's own and the ones built in its client folders. */
+  catalog: (tenant: string) => ReturnType<typeof catalogOf>
   /** The platform's own components (library and blueprints), without any built in a client folder. Generate uses only these, so accepting a Build never changes what a spec generates. */
   baseCatalog: () => ReturnType<typeof catalogOf>
   close: () => Promise<void>
@@ -115,12 +115,20 @@ export async function createConsoleContext(o: ConsoleOptions = {}): Promise<Cons
 
   if (!o.memory) mkdirSync(join(dataDir, 'platform'), { recursive: true })
   // every blueprint's boxes and stand-in model are part of the platform, so a blueprint-based workflow compiles in any workspace
-  const seen = new Set<string>()
-  const components: ComponentDef[] = allBlueprints.flatMap((b) => b.components).filter((d) => !seen.has(d.name) && !!seen.add(d.name))
+  const components = blueprintComponents()
   // links in invitation and reset mail point at this console
   const here = env.AP_CONSOLE_URL || `http://127.0.0.1:${o.port ?? env.PORT ?? 8788}`
   const vault = new FileVault({ file: join(dataDir, 'vault.enc.json'), keyFile: join(dataDir, 'vault.key'), passphrase: env.JIFFY_VAULT_KEY })
   const aiVault = new FileVault({ file: join(dataDir, 'ai-keys.enc.json'), keyFile: join(dataDir, 'ai-keys.key'), passphrase: env.JIFFY_VAULT_KEY })
+  // a client folder's boxes run in their own processes (packages/builder/src/isolation), in the desktop app as well, and
+  // so do the ones a deployment carries
+  const isolate = env.AP_BOX_ISOLATION !== 'off'
+  preflight() // also takes the server's own node option out of what the programs it starts inherit
+  const cacheDir = join(dataDir, 'component-cache')
+  const sdk = o.projects?.sdk ?? { root: defaultRepoRoot, zodDir: join(defaultRepoRoot, 'node_modules', 'zod') }
+  const isolation = { repoRoot: sdk.root, zodDir: sdk.zodDir, cacheDir, limits: limitsFrom(env) }
+  // with isolation off, client code is compiled here and uses this process's own zod and platform (one copy of each)
+  if (!isolate) registerHostModules({ zod: zodNs, '@ap/core': coreNs, '@ap/ports': portsNs, '@ap/components': componentsNs })
   o.onProgress?.('Setting up the database')
   // DATABASE_URL, else the database saved on the Database screen, else the built-in one
   const chosen = await openOnChosenDatabase({ dataDir, env, postgres: o.postgres, keepCopy: o.keepCopyBeforeUpgrade }, (database) => createPlatform({
@@ -137,6 +145,7 @@ export async function createConsoleContext(o: ConsoleOptions = {}): Promise<Cons
     consoleUrl: here,
     publicUrl: here,
     components,
+    codeLoader: isolate ? isolatedCode(isolation) : codeHere({ cacheDir }),
     fakeModel: combinedFakeModel(allBlueprints.map((b) => b.fakeModel)),
     // a busy model provider is waited out twice (0.5 s, then 1 s) before its fallback; every try counts for the breaker
     modelRetries: { retries: 2, backoffMs: 500 },
@@ -186,22 +195,9 @@ export async function createConsoleContext(o: ConsoleOptions = {}): Promise<Cons
     onLoaded: (report) => logFailedBoxes(p.log, report),
     gitEnv: o.projects?.gitEnv,
   })
-  // a client folder's boxes run in their own processes (packages/builder/src/isolation), in the desktop app as well
-  const isolate = env.AP_BOX_ISOLATION !== 'off'
-  preflight() // also takes the server's own node option out of what the programs it starts inherit
-  const cacheDir = join(dataDir, 'component-cache')
-  if (isolate) {
-    const sdk = o.projects?.sdk ?? { root: defaultRepoRoot, zodDir: join(defaultRepoRoot, 'node_modules', 'zod') }
-    const load = isolatedImporter({ repoRoot: sdk.root, zodDir: sdk.zodDir, cacheDir, limits: limitsFrom(env) })
-    setComponentImporter(load)
-  } else {
-    p.log.warn('box isolation is off: the code of client boxes runs inside the server process, with its secrets and files')
-    if (o.projects) {
-      // components of a project folder are compiled here and use this process's own zod and platform (one copy of each)
-      registerHostModules({ zod: zodNs, '@ap/core': coreNs, '@ap/ports': portsNs, '@ap/components': componentsNs })
-      setComponentImporter(esbuildImporter({ cacheDir }))
-    } else setComponentImporter(undefined)
-  }
+  if (!isolate) p.log.warn('box isolation is off: the code of client boxes runs inside the server process, with its secrets and files')
+  // from any folder: a desktop project, or a JIFFY_CLIENTS_DIR outside the repository, has no node_modules
+  setComponentImporter(isolate ? isolatedImporter(isolation) : esbuildImporter({ cacheDir }))
   const buildManagers = new Map<string, BuildManager>()
   const buildsFor = (tenant: string) => {
     const root = projects.root()
@@ -239,7 +235,7 @@ export async function createConsoleContext(o: ConsoleOptions = {}): Promise<Cons
     if (o.projects.open) await projects.open(o.projects.open)
   } else {
     // accepted client components of every workspace are loaded again on start
-    for (const t of readdirSync(fixedClientsDir, { withFileTypes: true }).filter((d) => d.isDirectory())) logFailedBoxes(p.log, await loadClientComponents(join(fixedClientsDir, t.name), p.registry.scoped(t.name)))
+    await projects.loadComponents()
   }
   void providers.readiness().catch(() => {}) // warm the readiness check so the first screen is quick
 

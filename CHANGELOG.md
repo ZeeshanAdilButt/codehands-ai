@@ -13,7 +13,11 @@ The first numbered release.
 - One version number, shown in the account menu, by `GET /v1/auth/me` and by `pnpm ops version`.
 - `deploy/upgrade.sh` upgrades a compose server with a backup first and goes back when it fails.
 - Released images and the desktop app, with checksums and a list of what is in them.
-- A server loads the client folders in `clients/`, and each box of them runs in a process of its own ([client boxes](docs/deploy.md#client-boxes)).
+- A deployment stores the code of its own boxes and always runs that code, so saving or accepting code changes nothing
+  that is deployed. A deployment made before holds no code: on the console, deploy the workflow again; a server still runs
+  it from the client folder in `clients/` ([client boxes](docs/deploy.md#client-boxes)). Each box runs in a process of its own.
+- `pnpm ops export-workflow` and `import-workflow` move one deployment to another installation, code included.
+- Backups hold the uploaded files too, and `deploy/restore.sh` puts both back.
 
 ### Changed
 

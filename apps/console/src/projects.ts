@@ -121,23 +121,30 @@ export class ProjectManager {
   }
 
   private switchTo(next: ProjectView | undefined) {
-    this.unloadComponents()
+    this.o.components.clearWorkspaces() // the ones of the project that was open; the library stays
     this.cur = next
     if (next) mkdirSync(join(this.o.dataDir, 'projects', next.key), { recursive: true })
   }
 
-  /** Components that belong to the open project: `clients/<ws>/<name>/components/<folder>/<box>`. */
-  private unloadComponents() {
-    this.o.components.clearWorkspaces()
+  /** What a deployment of this client folder keeps to find its own components again. */
+  codeRef(workspace: string, client: string): string {
+    return `${this.tag() ? `projects/${this.tag()}/` : ''}clients/${workspace}/${client}`
   }
-  /** Loads the project's own components of every workspace folder (`clients/<workspace>/<name>/components/...`). */
+  /** The components a client folder may use: its own, then its workspace's, then the library. */
+  componentsOf(workspace: string, client: string): ComponentRegistry {
+    return this.o.components.scoped(workspace, this.codeRef(workspace, client))
+  }
+  /** Loads the components built in a workspace's client folders, or in `only` one of them. */
+  async loadWorkspace(workspace: string, only?: string): Promise<LoadReport> {
+    const report = await loadClientComponents(join(this.clientsDir(), workspace), this.o.components.scoped(workspace), only, (client) => this.o.components.folder(workspace, this.codeRef(workspace, client)))
+    this.o.onLoaded?.(report)
+    return report
+  }
+  /** Loads the components of every workspace folder (`clients/<workspace>/<name>/components/...`). */
   async loadComponents() {
     const clients = this.clientsDir()
     if (!existsSync(clients)) return
-    for (const ws of readdirSync(clients, { withFileTypes: true }).filter((d) => d.isDirectory())) {
-      const report = await loadClientComponents(join(clients, ws.name), this.o.components.scoped(ws.name))
-      this.o.onLoaded?.(report)
-    }
+    for (const ws of readdirSync(clients, { withFileTypes: true }).filter((d) => d.isDirectory())) await this.loadWorkspace(ws.name)
   }
 
   /** Reads the project marker of a folder without opening it (the picker shows the name). */

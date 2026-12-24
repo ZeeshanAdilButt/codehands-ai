@@ -288,6 +288,12 @@ alter table node_runs add column if not exists tokens_cached int not null defaul
 alter table node_runs add column if not exists tokens_cache_write int not null default 0;
 `
 
+/** The custom code of a deployment. Empty on deployments made before, which hold only the path in code_ref. */
+const m18 = `
+alter table bundles add column if not exists code jsonb;
+alter table bundles add column if not exists code_hash text;
+`
+
 /** A webhook sender's own token for one source. Only its hash is kept. */
 const m20 = `
 alter table ingress_sources add column if not exists token_hash text;
@@ -381,6 +387,7 @@ alter table node_runs add column if not exists private_input text, add column if
   { id: 15, name: 'telling reviewers that a run waits', sql: () => m15 },
   { id: 16, name: 'how long run data is kept', sql: () => m16 },
   { id: 17, name: 'cached input tokens of a box', sql: () => m17 },
+  { id: 18, name: 'custom code inside a deployment', sql: () => m18 },
   { id: 20, name: 'per-source webhook tokens', sql: () => m20 },
   { id: 25, name: 'corrections and reviews by run', sql: () => m25 },
   { id: 26, name: 'test runs are not live runs', sql: () => m26 },

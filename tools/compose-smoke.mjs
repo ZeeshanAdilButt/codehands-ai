@@ -139,14 +139,18 @@ try {
   step('back up, check the dump, and restore it onto an empty database server')
   compose(['run', '--rm', '-T', '--no-deps', '--entrypoint', '/bin/sh', 'backup', '/deploy/backup.sh'])
   compose(['run', '--rm', '-T', '--no-deps', '--entrypoint', '/bin/sh', 'backup', '/deploy/restore-test.sh'])
-  const dump = compose(['run', '--rm', '-T', '--no-deps', '--entrypoint', '/bin/sh', 'backup', '-c', 'cat "$(ls -1t /backups/*.dump | head -n 1)"'])
+  // the dump, the copy of the files, and the checksum of each
+  const saved = compose(['run', '--rm', '-T', '--no-deps', '--entrypoint', '/bin/sh', 'backup', '-c', 'cd /backups && n="$(ls -1t *.dump | head -n 1)" && n="${n%.dump}" && tar -cf - "$n".*'])
   compose(['down', '-v'])
   compose(['up', '-d', '--wait', 'postgres'])
-  compose(['run', '--rm', '-T', '--no-deps', '--entrypoint', '/bin/sh', 'backup', '-c', 'cat > /backups/restore.dump && sh /deploy/restore.sh /backups/restore.dump'], { input: dump })
+  const restore = ['run', '--rm', '-T', '--no-deps', '-v', `${PROJECT}_files:/restore`, '--entrypoint', '/bin/sh', 'backup', '-c']
+  const last = 'sh /deploy/restore.sh "$(ls -1t /backups/*.dump | head -n 1)"'
+  compose([...restore, `tar -xf - -C /backups && ${last}`], { input: saved })
   // and once more over a database that holds tables, which is the other path through the script
-  compose(['run', '--rm', '-T', '--no-deps', '--entrypoint', '/bin/sh', 'backup', '/deploy/restore.sh', '/backups/restore.dump'])
+  compose([...restore, last])
   compose(['up', '-d'])
   await ready()
+  compose(['exec', '-T', 'api', 'sh', '-c', 'cat /data/files/.smoke-worker && echo again > /data/files/.smoke-api'])
   token = undefined
   token = (await api('POST', '/v1/auth/login', { email: 'smoke@example.test', password: ownerPassword })).token
   if ((await status(runId)) !== 'finished') throw new Error('the restored database does not have the finished run')

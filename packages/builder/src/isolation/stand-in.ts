@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { FatalError, InputError, RetryWithFeedback, type ComponentDef } from '@ap/core'
+import { FatalError, InputError, RetryWithFeedback, type BundleCode, type ComponentDef } from '@ap/core'
 import { z } from 'zod'
-import type { ComponentImporter } from '../client.ts'
+import { eachBox, type CodeLoader } from '../bundle-code.ts'
+import { componentIn, type ComponentImporter } from '../client.ts'
 import { bundleBox } from '../component-loader.ts'
 import { HOST_SOURCE } from './host-source.ts'
 import { preflight } from './preflight.ts'
@@ -151,6 +152,22 @@ export interface IsolationOptions {
  * falls back to importing the file here: a box that cannot be run apart fails to load and says why.
  */
 export function isolatedImporter(o: IsolationOptions): ComponentImporter {
+  const box = boxFrom(o)
+  return async (file) => box(() => bundleBox(file, o))
+}
+
+/** The code of a deployment, each box in a process of its own. It never falls back to loading the code here either. */
+export function isolatedCode(o: IsolationOptions): CodeLoader {
+  const box = boxFrom(o)
+  const bundle = (code: BundleCode, file: string) => bundleBox(file, { ...o, files: code.files })
+  return {
+    load: (code) => eachBox(code, async (file, use) => componentIn(await box(() => bundle(code, file)), use)),
+    check: async (code) => void (await eachBox(code, (file) => bundle(code, file))),
+  }
+}
+
+/** Makes the stand-in for a bundled box: described once in its own process, and run in a new one each time. */
+function boxFrom(o: IsolationOptions) {
   const limits = o.limits ?? limitsFrom(process.env)
   const ask = async (job: { op: 'describe' | 'check'; bundle: string; [k: string]: unknown }) => {
     const c = new AbortController()
@@ -167,10 +184,10 @@ export function isolatedImporter(o: IsolationOptions): ComponentImporter {
     }
   }
 
-  return async (file) => {
+  return async (bundled: () => Promise<string>): Promise<{ default?: unknown } & Record<string, unknown>> => {
     const why = preflight()
     if (why) throw new Error(why)
-    const bundle = await bundleBox(file, o)
+    const bundle = await bundled()
     const cached = join(o.cacheDir, createHash('sha256').update(HOST_SOURCE).update(bundle).digest('hex') + '.box.json')
     let d: Described
     try {

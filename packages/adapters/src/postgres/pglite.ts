@@ -1,6 +1,25 @@
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { PGlite } from '@electric-sql/pglite'
 import type { DatabaseRoot } from '@ap/ports'
 import { createRoot, type SqlDriver } from './database.ts'
+
+const pidFile = (dataDir: string) => `${dataDir}.pid`
+
+/**
+ * The process that has the embedded database open, or undefined. Two at once damage it, and it has no lock of its own,
+ * so a command that writes looks here first.
+ */
+export function embeddedDatabaseUser(dataDir: string): number | undefined {
+  if (!existsSync(pidFile(dataDir))) return undefined
+  const pid = Number(readFileSync(pidFile(dataDir), 'utf8'))
+  if (!pid || pid === process.pid) return undefined
+  try {
+    process.kill(pid, 0) // sends nothing, only asks whether it is there
+    return pid
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'EPERM' ? pid : undefined
+  }
+}
 
 /** Embedded Postgres. `dataDir` omitted means in memory; a folder path means it survives restarts. */
 export async function createPgliteDatabase(opts: { dataDir?: string; analyzeMs?: number } = {}): Promise<DatabaseRoot> {
@@ -13,6 +32,9 @@ export async function createPgliteDatabase(opts: { dataDir?: string; analyzeMs?:
   // once more soon after the start: a first day fills the tables long before the first interval is over
   const first = setTimeout(() => void analyze(), Math.min(opts.analyzeMs ?? 30_000, 30_000))
   first.unref()
+  // the first one in keeps the note
+  const noted = opts.dataDir && !embeddedDatabaseUser(opts.dataDir) ? pidFile(opts.dataDir) : undefined
+  if (noted) writeFileSync(noted, String(process.pid))
   const driver: SqlDriver = {
     async query(sql, params) {
       const r = await pg.query(sql, params as any[])
@@ -31,10 +53,11 @@ export async function createPgliteDatabase(opts: { dataDir?: string; analyzeMs?:
         }),
       )
     },
-    close: () => {
+    close: async () => {
       clearInterval(timer)
       clearTimeout(first)
-      return pg.close()
+      await pg.close()
+      if (noted) rmSync(noted, { force: true })
     },
   }
   return createRoot(driver)
