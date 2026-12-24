@@ -79,6 +79,26 @@ describe('telling reviewers that a run waits', () => {
     await p.close()
   })
 
+  it('tries a notice again when the server stopped in the middle of sending it, within the same number of tries', async () => {
+    const { p, ask, on, mail, clock } = await setup()
+    await on()
+    await ask()
+    await p.reviewNotices.send(T)
+    mail.sent.length = 0
+    // what a process killed during the send leaves behind
+    const stopped = (attempts: number) => p.root.query(`update review_notices set status = 'sending', attempts = $1, updated_at = $2`, [attempts, clock.at.toISOString()])
+    await stopped(1)
+    clock.at = new Date(clock.at.getTime() + 5 * 60_000)
+    expect(await p.reviewNotices.send(T), 'it may still be on its way').toEqual({ sent: 0, failed: 0 })
+    clock.at = new Date(clock.at.getTime() + 15 * 60_000)
+    expect(await p.reviewNotices.send(T)).toEqual({ sent: 3, failed: 0 })
+    expect(mail.sent).toHaveLength(2)
+    await stopped(5)
+    clock.at = new Date(clock.at.getTime() + 20 * 60_000)
+    expect(await p.reviewNotices.send(T)).toEqual({ sent: 0, failed: 0 })
+    await p.close()
+  })
+
   it('tells each address and Slack once, with a sign-in link and none of the run data', async () => {
     const { p, ask, on, mail, posts } = await setup()
     await on()

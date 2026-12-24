@@ -13,6 +13,8 @@ import { workingValue, type DatabaseRoot, type Http, type Mailer, type Vault, ty
 
 const MAX_TRIES = 5
 const RETRY_AFTER_MS = 5 * 60_000
+/** A notice still 'sending' after this long was left by a stopped process. Longer than a mail server is waited for. */
+const STUCK_AFTER_MS = 15 * 60_000
 /** The only environment variables a webhook may be read from, so this cannot be pointed at another secret. */
 const ENV_NAME = /^AP_NOTIFY_[A-Z0-9_]{1,50}$/
 const WEBHOOK = /^https:\/\/hooks\.slack(-gov)?\.com\//
@@ -268,9 +270,9 @@ export class ReviewNoticeService {
           and exists (
             select 1 from unnest($2::text[], $3::text[]) t(channel, recipient)
               left join review_notices n on n.tenant_id = v.tenant_id and n.review_id = v.id and n.channel = t.channel and n.recipient = t.recipient
-            where n.review_id is null or (n.status = 'failed' and n.attempts < $4 and n.updated_at <= $5))
+            where n.review_id is null or (n.attempts < $4 and ((n.status = 'failed' and n.updated_at <= $5) or (n.status = 'sending' and n.updated_at <= $6))))
         order by v.asked_at limit 200`,
-      [tenantId, list.map((t) => t.channel), list.map((t) => t.to), MAX_TRIES, new Date(this.now().getTime() - RETRY_AFTER_MS).toISOString()],
+      [tenantId, list.map((t) => t.channel), list.map((t) => t.to), MAX_TRIES, new Date(this.now().getTime() - RETRY_AFTER_MS).toISOString(), new Date(this.now().getTime() - STUCK_AFTER_MS).toISOString()],
     )
     if (!waiting.length) return out
     const workspace = await this.workspaceName(tenantId)
@@ -281,9 +283,9 @@ export class ReviewNoticeService {
           `insert into review_notices as n (tenant_id, review_id, channel, recipient, status, attempts, updated_at)
            values ($1,$2,$3,$4,'sending',1,$5)
            on conflict (tenant_id, review_id, channel, recipient) do update set status = 'sending', attempts = n.attempts + 1, updated_at = excluded.updated_at
-             where n.status = 'failed' and n.attempts < $6 and n.updated_at <= $7
+             where n.attempts < $6 and ((n.status = 'failed' and n.updated_at <= $7) or (n.status = 'sending' and n.updated_at <= $8))
            returning attempts`,
-          [tenantId, v.id, t.channel, t.to, now.toISOString(), MAX_TRIES, new Date(now.getTime() - RETRY_AFTER_MS).toISOString()],
+          [tenantId, v.id, t.channel, t.to, now.toISOString(), MAX_TRIES, new Date(now.getTime() - RETRY_AFTER_MS).toISOString(), new Date(now.getTime() - STUCK_AFTER_MS).toISOString()],
         )
         if (!claim.length) continue
         let error: string | null = null
