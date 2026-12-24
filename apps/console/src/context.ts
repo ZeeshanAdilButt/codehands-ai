@@ -42,6 +42,8 @@ export interface ConsoleContext {
   /** Where this project's interviews, working copies and scratch live. Under `dataDir/projects/KEY` in the desktop app. */
   readonly projectData: string
   env: NodeJS.ProcessEnv
+  /** Whether the boxes of client folders run in processes of their own. */
+  boxIsolation: boolean
   settings: SettingsStore
   /** Secrets typed into the Connectors screen: an encrypted file under the data folder, outside git. Environment variables are looked at first. */
   vault: FileVault
@@ -242,7 +244,7 @@ export async function createConsoleContext(o: ConsoleOptions = {}): Promise<Cons
   void providers.readiness().catch(() => {}) // warm the readiness check so the first screen is quick
 
   return {
-    p, env, vault, aiVault, tenant: DEMO_TENANT, repoRoot, dataDir, librarySrc: o.tools?.librarySrc ?? join(repoRoot, 'packages', 'components', 'src'), launcher: o.launcher ?? systemLauncher, settings, providers, projects, buildsFor, blueprints: createBlueprintRegistry(), catalog, baseCatalog, database: chosen.use, close: async () => { await p.close(); closeBoxes(); await chosen.close() },
+    p, env, boxIsolation: isolate, vault, aiVault, tenant: DEMO_TENANT, repoRoot, dataDir, librarySrc: o.tools?.librarySrc ?? join(repoRoot, 'packages', 'components', 'src'), launcher: o.launcher ?? systemLauncher, settings, providers, projects, buildsFor, blueprints: createBlueprintRegistry(), catalog, baseCatalog, database: chosen.use, close: async () => { await p.close(); closeBoxes(); await chosen.close() },
     get clientsDir() { return projects.clientsDir() },
     get projectData() { return projects.dataDir() },
     get interviews() { return interviewsNow() },

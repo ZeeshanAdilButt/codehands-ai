@@ -1163,7 +1163,7 @@ export function builderRoutes(c: ConsoleContext) {
 
   api.get('/about', async (ctx) => {
     const fl = await firstLoginPending(c)
-    return ctx.json({ name: 'Code Hands AI', firstLoginPending: fl.pending && fl.email === ctx.get('caller').user?.email, tenant: TT(), workspace: (await c.p.accounts.workspace(TT()))?.name ?? TT(), demo: TT() === c.tenant, clientsDir: `clients/${TT()}`, desktop: c.projects.enabled, project: c.projects.current ? { name: c.projects.current.name, root: c.projects.current.root } : null })
+    return ctx.json({ name: 'Code Hands AI', firstLoginPending: fl.pending && fl.email === ctx.get('caller').user?.email, tenant: TT(), workspace: (await c.p.accounts.workspace(TT()))?.name ?? TT(), demo: TT() === c.tenant, boxIsolation: c.boxIsolation, clientsDir: `clients/${TT()}`, desktop: c.projects.enabled, project: c.projects.current ? { name: c.projects.current.name, root: c.projects.current.root } : null })
   })
 
   api.route('/projects', projectRoutes(c))
