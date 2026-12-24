@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { DbCheckpointSaver } from '../packages/runtime/src/checkpointer.ts'
 import { z } from 'zod'
 import { exit } from '@ap/core'
 import { defineComponent } from '@ap/components'
@@ -130,6 +131,44 @@ describe('runs lost between two writes are picked up again', () => {
     await p.worker.drain()
     expect(await status(p, runId)).toBe('failed')
     expect(got).toEqual([])
+  })
+
+  it('gives the box an answer that came before its pause was saved', async () => {
+    const got: unknown[] = []
+    const take = defineComponent({
+      kind: 'review',
+      name: 'reviews/ask',
+      config: z.object({}),
+      ports: ['approve', 'reject'],
+      input: z.object({ n: z.number() }),
+      output: z.object({ n: z.number() }),
+      async run({ input, ctx }) {
+        const answer = await ctx.askHuman({ question: 'ok?', options: ['approve', 'reject'], data: input })
+        got.push(answer.by)
+        return exit(answer.decision, input)
+      },
+    })
+    const p = await miniPlatform([...basicLib, take], { worker: { retryInMs: 60_000 } })
+    await deploy(p, DOUBLE)
+    await deploy(p, REVIEW)
+    // the database fails once, as the pause is saved: the review is open and the start waits for its next attempt
+    const put = DbCheckpointSaver.prototype.putWrites
+    let failed = false
+    const spy = vi.spyOn(DbCheckpointSaver.prototype, 'putWrites').mockImplementation(async function (this: DbCheckpointSaver, config, writes, taskId) {
+      if (!failed && writes.some(([channel]) => channel === '__interrupt__')) {
+        failed = true
+        throw new Error('the database went away')
+      }
+      return put.call(this, config, writes, taskId)
+    })
+    const runId = await create(p, 'asks')
+    await p.queue.enqueue({ tenantId: T, queue: RUN_QUEUE, payload: { type: 'start', runId }, dedupeKey: `start:${runId}` })
+    await p.worker.tick()
+    spy.mockRestore()
+    const [review] = await p.root.query<{ id: string }>(`select id from reviews where run_id = $1 and status = 'asked'`, [runId])
+    await p.services.runs.answerReview(T, review!.id, { decision: 'approve', by: 'a@b.test' })
+    await p.worker.drain()
+    expect([await status(p, runId), got]).toEqual(['finished', ['a@b.test']])
   })
 
   it('marks failed a run whose message used all its attempts', async () => {
