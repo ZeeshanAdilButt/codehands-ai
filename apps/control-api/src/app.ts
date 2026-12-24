@@ -6,7 +6,7 @@ import { newId, PlatformError, type ComponentDef, modelCapabilitySchema, parseWo
 import { CompileError, analyzeWorkflow, toJson } from '@ap/runtime'
 import { cors } from 'hono/cors'
 import { bodyLimit } from 'hono/body-limit'
-import { AuthError, BUNDLE_LABELS, can } from '@ap/services'
+import { AuthError, BUNDLE_LABELS, can, safeEqual } from '@ap/services'
 import { QualityError } from '@ap/quality'
 import { allMigrations } from '@ap/adapters'
 import { verifySlackSignature } from '@ap/connectors'
@@ -18,6 +18,7 @@ import { mountQuality } from './quality-routes.ts'
 import { mountReviewNotices } from './notice-routes.ts'
 import { HttpError, type Env } from './context.ts'
 import { installAuth } from './auth.ts'
+import { metricsReader } from './metrics.ts'
 import { bindOAuthState, registerAccountRoutes, requireSameBrowser } from './account-routes.ts'
 import { registerClientRoutes } from './client-routes.ts'
 import { mountHumanRoutes, type HumanRoutes } from './human-routes.ts'
@@ -70,6 +71,9 @@ export interface AppOptions {
   /** When set, first-run setup needs this value. Defaults to AP_SETUP_TOKEN. */
   setupToken?: string
   cookieSecure?: boolean
+  /** What a scrape of /metrics must send. Defaults to AP_METRICS_TOKEN; without one there is no /metrics. */
+  metricsToken?: string
+  metricsTimeoutMs?: number
   /** Reviews answered in Slack, by email link and in WhatsApp: public paths, each checked by its own signature. */
   humans?: HumanRoutes
   /** Adds routes to the app (the console's /api). Their gates go in with `registerRoutes` before the app is created. */
@@ -157,6 +161,16 @@ export function createApp(p: Platform, o: AppOptions = {}) {
     } catch {
       return c.json({ ok: false, database: 'down' }, 503)
     }
+  })
+
+  // numbers for monitoring, outside /v1: its own token, and without one it is not there (the console's page included)
+  const metricsToken = o.metricsToken ?? process.env.AP_METRICS_TOKEN
+  const metrics = metricsReader(p.root, { timeoutMs: o.metricsTimeoutMs, filesDir: process.env.AP_FILES_DIR })
+  app.get('/metrics', async (c) => {
+    if (!metricsToken) return c.json({ error: 'not found' }, 404)
+    const given = c.req.header('authorization')?.replace(/^Bearer /, '') ?? ''
+    if (!safeEqual(given, metricsToken)) return c.json({ error: 'send the metrics token' }, 401)
+    return c.body(await metrics(), 200, { 'content-type': 'text/plain; version=0.0.4; charset=utf-8' })
   })
 
   installAuth(app, p.accounts, { apiKey, trustedOrigins: origins, sourceToken: (tenant, source, token) => s.ingress.sourceTokenMatches(tenant, source, token) })

@@ -25,6 +25,8 @@ export function registerRoutes(extra: Record<string, Gate>): void {
 }
 
 export const ROUTES: Record<string, Gate> = {
+  // checked by its own token (AP_METRICS_TOKEN), and absent without one
+  'GET /metrics': 'public',
   // ---- sign-in and accounts ----
   'GET /v1/auth/status': 'public',
   'POST /v1/auth/setup': 'public',
