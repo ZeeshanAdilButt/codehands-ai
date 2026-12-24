@@ -24,6 +24,12 @@ export const errorCode = (e: unknown): string | undefined => (e instanceof ApiEr
 /** True when this half-done sign-in cannot be finished: the person starts again from the sign-in page. */
 export const needsNewSignIn = (e: unknown) => ['challenge_expired', 'already_enabled'].includes(errorCode(e) ?? '')
 
+/** Why the person has to start again. The server says the same for a slow sign-in and for too many wrong codes. */
+export const restartWords = (code: string | undefined) =>
+  code === 'already_enabled'
+    ? 'Two-step sign-in is already on for this account. Sign in again.'
+    : 'That took too long, or there were too many wrong codes. Sign in again. Check that the time on your phone is set automatically.'
+
 /** Where to go after signing in, when it is somewhere on this site other than the start page. */
 export const landing = (redirect: string | null | undefined): string | undefined =>
   redirect && redirect !== '/' && redirect.startsWith('/') && !redirect.startsWith('//') && !redirect.startsWith('/\\') ? redirect : undefined
