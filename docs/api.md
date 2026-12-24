@@ -299,6 +299,8 @@ States are `working`, `needs-you`, `done`, `problem`, `stopped`.
 
 `GET /healthz` is liveness: the process answers. `GET /readyz` is readiness: `200 { ok, database: "up", migrations }` when the database answers and every migration is applied, else `503 { ok: false, ... }`. Neither needs sign-in. The worker serves the same two paths on `HEALTH_PORT` (8788); its `/readyz` also gives `currentJobSeconds`, how long the job in hand has been going (`null` between jobs). A long job does not make the worker unready and nothing stops it, so watch that number if a hung job would matter to you.
 
+`GET /metrics` gives numbers for monitoring in the Prometheus text format (queue, workers, timers, runs, boxes, model calls, cost, pool, disk). It needs `authorization: Bearer <AP_METRICS_TOKEN>`; without that variable it answers 404 (docs/deploy.md).
+
 ### Who may call what
 
 Roles: owner is `agency-owner`, builder is `agency-builder`. A route needs a permission; the roles holding it are listed. The table comes from `apps/control-api/src/permissions.ts` and `packages/services/src/accounts/roles.ts`; the tests check every route against every role.

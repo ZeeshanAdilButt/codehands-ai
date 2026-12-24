@@ -166,6 +166,10 @@ The API and every worker check once a minute: the database, the workers, each ti
 
 Also point an uptime monitor at `https://<site>/readyz`. `AP_BACKUP_MAX_AGE_HOURS` (26 under compose) is how old the last good backup may be.
 
+## Metrics
+
+With `AP_METRICS_TOKEN` set, the API answers `GET /metrics` in the Prometheus text format to `authorization: Bearer <that token>` (not `AP_API_KEY`). The front door answers 404 for it, so scrape from inside the compose network, at `http://api:8787/metrics`. Taking the block out of `deploy/Caddyfile` makes it public with the token as the only guard. One target is enough: the numbers cover every worker.
+
 ## Backups
 
 Two layers, both for Postgres:

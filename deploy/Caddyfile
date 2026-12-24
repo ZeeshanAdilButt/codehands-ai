@@ -20,6 +20,11 @@
 	@tls protocol https
 	header @tls Strict-Transport-Security "max-age=31536000"
 
+	# numbers for monitoring are for inside the network (docs/deploy.md)
+	handle /metrics {
+		respond 404
+	}
+
 	# the control API: sign-in, workspaces, runs, reviews, the client view
 	handle /v1/* {
 		reverse_proxy api:8787

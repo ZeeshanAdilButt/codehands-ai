@@ -78,6 +78,7 @@ export const TABLE: Record<string, Entry> = {
   // ---- outside /v1 and /api ----
   'GET /healthz': pub('says only that the process is up'),
   'GET /readyz': pub('database up and missing migration numbers'),
+  'GET /metrics': pub('numbers only, for whoever holds AP_METRICS_TOKEN; 404 without one'),
   'POST /desktop/session': pub('takes the launch secret the desktop app made'),
   'GET /hr/:token': pub('review link signed for one review'),
   'GET /hr/:token/:action': pub('review link signed for one review'),
