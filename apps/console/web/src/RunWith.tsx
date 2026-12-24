@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { PUT, useGet } from './api'
-import { Button, Card, Field, Loading, Notice, Select, confirmDialog, toast } from './ui'
+import { Button, Fact, Field, Loading, Notice, Select, confirmDialog, toast } from './ui'
 
 interface Program { model: string; label: string; found: boolean; ready: boolean; paidByKey?: boolean; say?: string }
 interface RunWithView { model: string | null; chosen: boolean; programs: Program[]; models: string[]; live: { workflow: string; model: string | null }[] }
@@ -47,7 +47,7 @@ export function RunWithCard({ atOnce, save }: { atOnce: number; save: (patch: Re
     </label>
   )
   return (
-    <Card title="Run workflows with" description="Answers every step that does not name a model of its own." actions={d && d.programs.some((p) => !p.ready) ? <Button size="sm" onClick={() => setFresh(fresh + 1)}>Check again</Button> : undefined}>
+    <Fact title="Run workflows with" hint="Answers every step that does not name a model of its own." actions={d && d.programs.some((p) => !p.ready) ? <Button size="sm" onClick={() => setFresh(fresh + 1)}>Check again</Button> : undefined}>
       {!d ? v.error ? <Notice tone="bad">{v.error}</Notice> : <Loading what="the choices" /> : (
         <>
           <div className="col" role="radiogroup" aria-label="Run workflows with">
@@ -64,7 +64,7 @@ export function RunWithCard({ atOnce, save }: { atOnce: number; save: (patch: Re
           )}
         </>
       )}
-    </Card>
+    </Fact>
   )
 }
 
