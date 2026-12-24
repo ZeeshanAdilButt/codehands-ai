@@ -14,6 +14,9 @@ const exit = process.exit.bind(process)
 for (const k of ['kill', '_kill', '_debugProcess', 'binding', '_linkedBinding', 'dlopen']) {
   try { Object.defineProperty(process, k, { value: () => { throw new Error('a box may not use process.' + k) }, writable: false, configurable: false }) } catch {}
 }
+// the permission model does not cover this one, and the server's priority is not a box's to change
+Object.defineProperty(require('node:os'), 'setPriority', { value: () => { throw new Error('a box may not use os.setPriority') }, writable: false, configurable: false })
+require('node:module').syncBuiltinESMExports() // so that an import of it by name gets the same
 globalThis.require = require // the CommonJS packages inside a bundle ask for node's own modules
 
 function replacer(key, value) {

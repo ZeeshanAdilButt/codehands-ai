@@ -49,6 +49,9 @@ describe('a box in its own process', () => {
       `new (await import('node:worker_threads')).Worker('1', { eval: true })`,
       `process.kill(process.ppid)`,
       `process._debugProcess(process.ppid)`,
+      `(await import('node:os')).setPriority(process.ppid, 19)`,
+      `(await import('node:os')).default.setPriority(process.ppid, 19)`,
+      `require('os').setPriority(process.ppid, 19)`,
       ...(process.platform === 'linux' ? [`(await import('node:fs')).readFileSync('/proc/' + process.ppid + '/environ', 'utf8')`] : []),
     ]
     const body = `const got = []; ${attempts.map((a) => `try { ${a}; got.push('allowed') } catch (e) { got.push('refused') }`).join(';')}; return { got }`
