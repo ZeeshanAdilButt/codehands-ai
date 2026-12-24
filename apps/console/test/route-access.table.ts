@@ -165,6 +165,8 @@ export const TABLE: Record<string, Entry> = {
   'GET /v1/runs/:id': w({ params: run }),
   'GET /v1/runs/:id/events': w({ params: run }),
   'GET /v1/runs/:id/stream': w({ params: run }),
+  'GET /v1/runs/:id/trace': w({ params: run }),
+  'GET /v1/runs/:id/steps/:node': w({ params: { ...run, node: (f) => f.box } }),
   'POST /v1/runs/:id/cancel': w({ params: run, body: () => ({}), reads: true }),
   'POST /v1/runs/:id/replay': w({ params: run, body: () => ({}) }),
   'POST /v1/runs/:id/mark-correct': w({ params: run, body: () => ({ name: 'marked' }), control: [201, 409], reads: true }),

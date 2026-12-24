@@ -147,6 +147,8 @@ export const ROUTES: Record<string, Gate> = {
   'GET /v1/runs/:id': P('platform.read'),
   'GET /v1/runs/:id/events': P('platform.read'),
   'GET /v1/runs/:id/stream': P('platform.read'),
+  'GET /v1/runs/:id/trace': P('platform.read'),
+  'GET /v1/runs/:id/steps/:node': P('platform.read'),
   'GET /v1/connections': P('platform.read'),
   'GET /v1/mcp-sources': P('platform.read'),
   'PUT /v1/mcp-sources/:name': P('connections.write'),

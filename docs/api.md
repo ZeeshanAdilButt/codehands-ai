@@ -67,7 +67,10 @@ Who may write: in the tables below `owner` means the agency (`agency-owner`; mos
 | --- | --- | --- |
 | `GET /v1/runs?workflow=&status=&mode=&limit=` | any | the list; the filter choices it offers (workflows, triggers, customers) are those of the last 90 days |
 | `GET /v1/run-list?status=&workflow=&trigger=&customer=&mode=&from=&to=&q=&sort=&limit=&offset=` | agency | the Runs screen: `{ items, total, totalCostUsd, counts, workflows, triggers, customers, causes }`. `status` and `mode` (`live`, `test`, `replay`) may list several (`failed,waiting`); `sort` is `newest`, `oldest`, `cost` or `duration`; `items` carry duration, box count and the box a run stopped at; `causes` group failed runs by reason |
-| `GET /v1/runs/:id` | any | the run, a row per box visit (input, output, exit, cost, tokens, model, prompt versions), its reviews and its newest 2,000 events, in order, with `eventsTotal` (all of them through `/events`) |
+| `GET /v1/runs/:id?view=` | agency | the run, a row per box visit (input, output, exit, cost, tokens, model, prompt versions), its reviews and its newest 2,000 events, in order, with `eventsTotal` (all of them through `/events`), and the texts the boxes ran with: `prompts` (by version), `customerTexts` (`{ id, key, customer, version, text }`; `version` is null while customer texts have no numbers) and `memories`. `view=summary` leaves the boxes, events and texts out, for a page that asks again and again |
+| `GET /v1/runs/:id/trace?limit=` | agency | where the time and the money went, as a tree: `{ root, totals, shown, now, callsLeftOut, purged }`. A span has `id`, `kind` (`run`, `box`, `loop`, `item`, `try`, `model`, `tool`, `database`, `http`, `person`, `pause`, `queue`), `name`, `start`, `end` (null while it goes on), `ms`, `waitMs` (waiting for a person, the next try or a worker), `workMs`, `state` (`ok`, `failed`, `running`, `waiting`, `cancelled`), cost, tokens, model and `children`. No prompt, input or output is in it. At most `limit` spans (1,500; 5,000 at most): what failed, what is open and the slowest path stay, and a span says how many of its children are left out (`hidden`). `totals` always count the whole run. Of a run with more than 20,000 calls the newest 20,000 are read |
+| `GET /v1/runs/:id/trace?span=&offset=&limit=` | agency | what is inside one span, a page at a time (200, at most 500): `{ span, offset, total, children }`; 404 when the run has no such span |
+| `GET /v1/runs/:id/steps/:node?visit=&after=` | agency | one visit of a box (the first when `visit` is left out): `{ box, events, eventsTotal, reviews, prompts, customerTexts, memories, typedPrompt }`. `events` are the first 100 of that visit with their calls in full; `after` (a sequence number) gives the next ones. Hidden values are markers. 404 when the box did not run |
 | `GET /v1/runs/:id/events?after=` | any | new events after a sequence number (polling) |
 | `GET /v1/runs/:id/stream?after=` | any | the same as server-sent events, until the run finishes, fails, waits or is cancelled |
 | `POST /v1/workflows/:name/runs` | any | `{ input, requestId?, customer?, label? }`. Same `requestId` returns the same run. A `label` other than `live` needs `build.write` (403 otherwise). 404 when the workflow has no deployment on that label. A run on `draft` or `staging`, like a test run from the console, has `mode: test`: it runs for real but is left out of client views, costs, success rates and alerts |
@@ -424,6 +427,8 @@ Three rules sit on top: only an owner may put a bundle on the `live` or `canary`
 | `GET /v1/runs/:id` | `platform.read` | owner, builder |
 | `GET /v1/runs/:id/events` | `platform.read` | owner, builder |
 | `GET /v1/runs/:id/stream` | `platform.read` | owner, builder |
+| `GET /v1/runs/:id/trace` | `platform.read` | owner, builder |
+| `GET /v1/runs/:id/steps/:node` | `platform.read` | owner, builder |
 | `GET /v1/connections` | `platform.read` | owner, builder |
 | `GET /v1/mcp-sources` | `platform.read` | owner, builder |
 | `PUT /v1/mcp-sources/:name` | `connections.write` | owner, builder |

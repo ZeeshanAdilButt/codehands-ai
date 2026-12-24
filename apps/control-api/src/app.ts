@@ -352,14 +352,31 @@ export function createApp(p: Platform, o: AppOptions = {}) {
     return c.json(await s.runs.search(t(c), { status: q.status, workflow: q.workflow, trigger: q.trigger, customer: q.customer, mode: q.mode, from: q.from, to: q.to, q: q.q, sort: q.sort as (typeof sorts)[number] | undefined, limit: num(q.limit), offset: num(q.offset) }))
   })
   app.get('/v1/runs/:id', async (c) => {
-    const r = await s.runs.get(t(c), c.req.param('id'), { latestEvents: 2000 })
+    const r = await s.runs.get(t(c), c.req.param('id'), c.req.query('view') === 'summary' ? { summary: true } : { latestEvents: 2000 })
     if (!r) throw new HttpError(404, 'run not found')
+    return c.json(r)
+  })
+  /** Where the time and the money of a run went, as a tree. `span` gives what is inside one span, a page at a time. */
+  app.get('/v1/runs/:id/trace', async (c) => {
+    const span = c.req.query('span')
+    const count = z.coerce.number().int().min(1).optional()
+    const r = span
+      ? await s.runs.traceSpan(t(c), c.req.param('id'), span, { offset: Query.after.parse(c.req.query('offset')), limit: count.parse(c.req.query('limit')) })
+      : await s.runs.trace(t(c), c.req.param('id'), { limit: count.parse(c.req.query('limit')) })
+    if (!r) throw new HttpError(404, span && (await s.runs.get(t(c), c.req.param('id'), { summary: true })) ? 'this run has no such span' : 'run not found')
+    return c.json(r)
+  })
+  /** One visit of a box: its data, calls, tries, the person's answer and the texts its prompts were made of. */
+  app.get('/v1/runs/:id/steps/:node', async (c) => {
+    const visit = z.coerce.number().int().min(1).max(1_000_000).default(1).parse(c.req.query('visit'))
+    const r = await s.runs.step(t(c), c.req.param('id'), c.req.param('node'), visit, { after: Query.after.parse(c.req.query('after')) })
+    if (!r) throw new HttpError(404, 'this run has no such box visit')
     return c.json(r)
   })
   app.get('/v1/runs/:id/events', async (c) => c.json(await s.runs.eventsAfter(t(c), c.req.param('id'), Query.after.parse(c.req.query('after')))))
   /** Live view: server-sent events until the run finishes, fails, or waits. */
   app.get('/v1/runs/:id/stream', async (c) => {
-    if (!(await s.runs.get(t(c), c.req.param('id')))) throw new HttpError(404, 'run not found')
+    if (!(await s.runs.get(t(c), c.req.param('id'), { summary: true }))) throw new HttpError(404, 'run not found')
     return streamSSE(c, async (stream) => {
       let after = Query.after.parse(c.req.query('after'))
       for (let i = 0; i < 600 && !stream.aborted; i++) {
