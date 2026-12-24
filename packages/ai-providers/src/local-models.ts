@@ -35,6 +35,8 @@ export interface LocalReadiness {
   label: string
   found: boolean
   ready: boolean
+  /** The owner allowed an API key and it is the one in use, so calls cost money. */
+  paidByKey?: boolean
   /** One sentence: what to do. Only when it is not ready. */
   say?: string
 }
@@ -245,7 +247,8 @@ export class ClaudeCodeModel extends LocalModel {
     const run = (args: string[]) => runProcess(p.file, [...p.args, ...args], { timeoutMs: 20_000, env: this.env(), tree: true })
     if ((await this.missingOptions(run, ['--help'], CLAUDE_NEEDS)).length) return this.is(true, 'This version of Claude Code is too old for workflows: run "claude update" in a terminal.')
     const login = await this.login(p)
-    return this.is(true, typeof login === 'string' ? login : undefined)
+    if (typeof login === 'string') return this.is(true, login)
+    return { ...this.is(true), ...(login.billing === 'subscription' ? {} : { paidByKey: true }) }
   }
 
   protected async ask(req: ModelRequest, dir: string, work: string): Promise<ModelResponse> {
