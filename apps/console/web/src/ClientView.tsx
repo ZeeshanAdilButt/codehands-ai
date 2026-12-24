@@ -1,8 +1,10 @@
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import { POST, go, useGet, when } from './api'
 import { Button, Card, Chip, DataTable, Empty, EmptyState, ErrorBox, Field, Input, Loading, Notice, PageHeader, confirmDialog, toast, type Column } from './ui'
 import { People } from './People'
 import { LoadMore, usePaged } from './paged'
+import { ScrollTable } from './operate-ui'
+import { rows } from './client-rows'
 
 const STATE: Record<string, { label: string; tone?: 'a' | 'g' | 'w' | 'b' }> = {
   working: { label: 'Working', tone: 'a' },
@@ -23,6 +25,24 @@ export function ClientHome({ tab, id, admin, workspace }: { tab: string; id?: st
       {t === 'review' && (id ? <LinkedReview id={id} admin={admin} /> : <ClientReviews />)}
       {t === 'costs' && <ClientCosts />}
       {t === 'people' && <People workspace={workspace} mine="client-admin" />}
+    </>
+  )
+}
+
+/** A result or the data of a review in words and tables, with the full data one click away. */
+function Data({ value }: { value: unknown }) {
+  const list = rows(value)
+  const pairs = list.flatMap((r) => ('text' in r ? [r] : []))
+  return (
+    <>
+      {pairs.length > 0 && <dl className="op-kv">{pairs.map((r) => <Fragment key={r.label}><dt>{r.label}</dt><dd className="op-wrap">{r.text}</dd></Fragment>)}</dl>}
+      {list.map((r) => ('table' in r ? (
+        <div key={r.label} className="col" style={{ gap: 'var(--s1)' }}>
+          <b className="small">{r.label}</b>
+          <ScrollTable label={r.label}><table><thead><tr>{r.columns.map((c) => <th key={c} scope="col">{c}</th>)}</tr></thead><tbody>{r.table.map((line, i) => <tr key={i}>{line.map((cell, j) => <td key={j}>{cell}</td>)}</tr>)}</tbody></table></ScrollTable>
+        </div>
+      ) : null))}
+      {value !== null && value !== undefined && <details><summary className="small muted">Show the full data</summary><pre className="json" tabIndex={0}>{JSON.stringify(value, null, 2)}</pre></details>}
     </>
   )
 }
@@ -98,7 +118,7 @@ function ClientRun({ id, admin }: { id: string; admin?: boolean }) {
       <section className="card flush">
         <div className="list">{d.steps.map((s: any, i: number) => <div key={i} className="list-item"><b>{s.name}</b><Chip tone={s.state === 'done' ? 'g' : s.state === 'problem' ? 'b' : undefined}>{s.state}</Chip></div>)}</div>
       </section>
-      {d.result && <section className="card"><h2>Result</h2><pre className="json">{JSON.stringify(d.result, null, 2)}</pre></section>}
+      {d.result && <section className="card"><h2>Result</h2><Data value={d.result} /></section>}
       {d.reviews.map((rv: any) => <ReviewCard key={rv.id} review={rv} onDone={r.reload} />)}
     </>
   )
@@ -108,6 +128,7 @@ function ReviewCard({ review, onDone }: { review: any; onDone: () => void }) {
   const [comment, setComment] = useState('')
   const [busy, setBusy] = useState(false)
   const answer = async (decision: 'approved' | 'rejected') => {
+    if (decision === 'rejected' && !(await confirmDialog({ title: 'Reject this?', body: <p>The automation will treat it as rejected. This cannot be undone.</p>, confirmLabel: 'Reject', tone: 'danger' }))) return
     setBusy(true)
     try {
       await POST(`/v1/reviews/${review.id}/answer`, { decision, comment: comment || undefined })
@@ -121,15 +142,15 @@ function ReviewCard({ review, onDone }: { review: any; onDone: () => void }) {
   }
   return (
     <section className="card">
-      <div className="card-head"><h2>{review.step}</h2><Chip tone={review.state === 'open' ? 'w' : 'g'}>{review.state === 'open' ? 'waiting for you' : 'answered'}</Chip></div>
+      <div className="card-head"><h2>{review.step}</h2><Chip tone={review.state === 'open' ? 'w' : review.answeredAt ? 'g' : undefined}>{review.state === 'open' ? 'waiting for you' : review.answeredAt ? 'answered' : 'not needed any more'}</Chip></div>
       <p>{review.question}</p>
-      {review.data !== undefined && <pre className="json">{JSON.stringify(review.data, null, 2)}</pre>}
+      {review.data !== undefined && review.data !== null && <Data value={review.data} />}
       {review.state === 'open' ? (
         <>
           <label className="field">A note (optional)<input type="text" value={comment} onChange={(e) => setComment(e.target.value)} /></label>
           <div className="row"><button className="pri" disabled={busy} onClick={() => answer('approved')}>Approve</button><button disabled={busy} onClick={() => answer('rejected')}>Reject</button></div>
         </>
-      ) : <span className="small muted">Answered by {review.answeredBy} on {when(review.answeredAt)}</span>}
+      ) : review.answeredAt ? <span className="small muted">Answered by {review.answeredBy} on {when(review.answeredAt)}</span> : <span className="small muted">The run ended before anyone answered.</span>}
     </section>
   )
 }
@@ -152,7 +173,7 @@ function ClientReviews() {
         <section key={rv.id} className="card">
           <h2>{rv.question}</h2>
           <button className="sm" onClick={() => setOpen(open === rv.id ? undefined : rv.id)}>{open === rv.id ? 'Hide the details' : 'Show the details'}</button>
-          {open === rv.id && <pre className="json">{JSON.stringify(rv.data, null, 2)}</pre>}
+          {open === rv.id && <Data value={rv.data} />}
           <a className="small" href={`#/runs/${rv.runId}`}>Open the run to answer</a>
         </section>
       ))}
