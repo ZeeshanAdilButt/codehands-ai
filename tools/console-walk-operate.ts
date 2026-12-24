@@ -173,7 +173,7 @@ export async function walkOperate(browser: Browser, combo: Combo, creds: { owner
   })
   await step('deployments: what changed, make live', async () => { await go('/deployments/order-intake'); await page.locator('button:has-text("What changed")').first().click(); await page.waitForSelector('#cmp'); await confirmOpens('button:has-text("Make live")', 'the confirmation') })
   await step('deployments: roll back confirmation', async () => { await confirmOpens('button:has-text("Roll back")', 'the confirmation') })
-  await step('schedules: remove confirmation', async () => { await go('/schedules'); await confirmOpens('button:has-text("Remove")', 'the confirmation') })
+  await step('schedules: remove confirmation', async () => { await go('/schedules'); await confirmOpens('button[aria-label^="Remove "]', 'the confirmation') })
   await step('alerts: rule limits', async () => { await go('/alerts'); await page.locator('button:has-text("Change limits")').first().click(); await page.waitForTimeout(300) })
   await step('cost: filter by workflow', async () => { await go('/cost'); await page.selectOption('select >> nth=1', { index: 1 }); await page.waitForTimeout(500) })
   await step('judges: where it disagrees', async () => { await go('/judges'); await page.locator('button:has-text("Show where it disagrees")').first().click(); await page.waitForSelector('.jg-table') })
