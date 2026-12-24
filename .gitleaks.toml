@@ -14,4 +14,10 @@ regexes = [
   '''xoxb-1111-2222-abcd''',
   '''hooks\.slack\.com/services/T0/B0/secretpart[12]''',
   '''hooks\.slack\.com/services/T000/B000/(XXXXXXXX|not)''',
+  '''(0123456789abcdef){4}''',
+  '''a-test-link-secret-of-enough-length-000''',
+  '''sk-ant-abcdefgh1234''',
+  '''correct-horse-battery-staple''',
+  '''ci-owner-passphrase-1''',
+  '''ws/acme/records/live''',
 ]
