@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { isPlanLimit, LOCAL_MODELS, ModelNotReady, PlanLimitReached } from '@ap/core'
 import { childEnv, type ModelProvider, type ModelRequest, type ModelResponse } from '@ap/ports'
 import { claudeLogin, WITHOUT_SETTINGS } from './claude-cli.ts'
-import { codexLogin, findCodex, readCodexRun } from './codex-cli.ts'
+import { CODEX_NO_APPROVAL, codexFailure, codexLogin, findCodex, readCodexRun } from './codex-cli.ts'
 import { tryParseJson } from './json.ts'
 import { KEY_REFUSED } from './key-state.ts'
 import { behindShim, findExecutable, runProcess } from './process.ts'
@@ -412,7 +412,7 @@ export class CodexModel extends LocalModel {
     const answerFile = join(dir, 'answer.txt')
     const model = this.o.settings.read().codexModel?.trim()
     const args = [
-      ...p.args, 'exec', '--skip-git-repo-check', '--ephemeral', '--ignore-user-config', '--ignore-rules', '--json', '-s', 'read-only', '-C', work, '-o', answerFile,
+      ...p.args, 'exec', ...CODEX_NO_APPROVAL, '--skip-git-repo-check', '--ephemeral', '--ignore-user-config', '--ignore-rules', '--json', '-s', 'read-only', '-C', work, '-o', answerFile,
       ...CODEX_FEATURES.flatMap((f) => ['-c', `features.${f}=false`]), '-c', 'web_search=disabled', '-c', 'tools.view_image=false', '-c', 'project_doc_max_bytes=0',
       ...(byOption ? ['-c', `developer_instructions=${system}`] : []), ...(strict ? ['--output-schema', schemaFile] : []), ...(model && model.toLowerCase() !== 'default' ? ['-m', model] : []), '-',
     ]
@@ -428,7 +428,7 @@ export class CodexModel extends LocalModel {
       const why = said.error || r.stderr || 'no message'
       if (/usage[ _]limit|out of credits|spend cap/i.test(why)) throw planLimit('ChatGPT plan', why)
       if (/\b401\b|not logged in|log ?in again|refresh token/i.test(why)) throw new ModelNotReady(`Codex is no longer signed in. ${CODEX_SIGN_IN}`)
-      throw new Error(`Codex failed: ${first(why)}`)
+      throw new Error(`Codex failed: ${first(codexFailure(r.stdout, r.stderr)) || 'no message'}`)
     }
     let text = said.message ?? ''
     try {

@@ -176,8 +176,6 @@ async function runExe() {
   // look at the app again with a project open
   await cdp.eval('location.hash = "/clients/demo-orders"; location.reload()')
   await sleep(3000)
-  await cdp.shot('03-client-desktop.png')
-  await cdp.shot('04-client-375.png', 375, 800)
   const press = async (label: string) => {
     for (let i = 0; i < 60; i++) {
       if (await cdp.eval<boolean>(`(() => {
@@ -190,6 +188,11 @@ async function runExe() {
     }
     throw new Error('Button missing or disabled: ' + label)
   }
+  await press('Code')
+  for (let i = 0; i < 40 && !/Team handoff/.test(await bodyText()); i++) await sleep(250)
+  check('the workflow Code tab shows the saved-file handoff', /Team handoff/.test(await bodyText()) && /Continue from files/.test(await bodyText()))
+  await cdp.shot('03-client-desktop.png')
+  await cdp.shot('04-client-375.png', 375, 800)
   await press('Review workflow files')
   const ui = windowUi(cdp)
   await ui.waitFor('.file-chips input:checked', 15_000)
@@ -309,7 +312,13 @@ async function runExeTestRun() {
   const wasEmpty = !existsSync(ud)
   const t0 = Date.now()
   app = launch([], env2)
-  const cdp = await Cdp.connect(DEBUG, 'http://127.0.0.1:')
+  let cdp: Cdp
+  try {
+    cdp = await Cdp.connect(DEBUG, 'http://127.0.0.1:')
+  } catch (e) {
+    for (const f of [join(ud, 'logs', 'server.log'), join(ud, 'logs', 'shell.log')]) if (existsSync(f)) writeFileSync(join(outDir, 'testrun-' + basename(f)), readFileSync(f))
+    throw e
+  }
   check('test run: the app starts on an EMPTY data folder and loads the console', wasEmpty, `${((Date.now() - t0) / 1000).toFixed(1)} s`)
   for (let i = 0; i < 40 && !/Open an existing project/.test(await cdp.eval<string>("(document.body && document.body.innerText) || ''")); i++) await sleep(500)
   check('test run: nothing is set up yet (Projects asks for New project)', /New project/.test(await cdp.eval<string>("(document.body && document.body.innerText) || ''")))

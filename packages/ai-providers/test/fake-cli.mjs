@@ -46,6 +46,12 @@ if (args.includes('--version')) {
   if (process.env.FAKE_WRITE) writeFileSync(join(process.cwd(), process.env.FAKE_WRITE), 'export const built = true' + String.fromCharCode(10))
   if (args.includes('exec')) {
     const o = args[args.indexOf('-o') + 1]
+    // what newer versions print at every start, also when the run then goes well
+    if (process.env.FAKE_NOTICE) console.error('WARNING: This thread is configured to ask a human for approval. `codex exec` runs non-interactively and immediately rejects approval requests it receives.\n- To review requests yourself, run this turn from the TUI.\n')
+    if (process.env.FAKE_STDERR) {
+      console.error(process.env.FAKE_STDERR)
+      process.exit(1)
+    }
     if (process.env.FAKE_LOST && args.includes('resume')) {
       console.error('error: session not found')
       process.exit(1)
