@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { PUT, POST, useGet, when } from '../api'
 import { nudgeAttention } from '../attention'
 import { LoginNote, useAi, type Readiness } from '../AskWith'
+import { RunWithCard } from '../RunWith'
 import { Button, Card, Chip, DataTable, EmptyState, ErrorBox, Field, Input, Loading, PageHeader, Select, StatusText, Textarea, confirmDialog, toast, type Column } from '../ui'
 
 // Models, Deployments and Memory moved to their own files with the other Operate screens.
@@ -95,6 +96,7 @@ export function Settings() {
       <ErrorBox error={ai.error} onRetry={ai.reload} />
       {!ai.data ? <Loading what="AI settings" /> : (
         <>
+          <RunWithCard atOnce={s.localAtOnce} save={save} />
           <Card title="Options" description="Which login is used, and who is billed for it." flush>
             <div className="list">
               {ai.data.providers.map((p) => (
@@ -124,7 +126,7 @@ export function Settings() {
             <div className="row"><Button onClick={() => save(models).then((ok) => ok && setModels({}))} disabled={!Object.keys(models).length}>Save models</Button></div>
           </Card>
           <Card title="Claude Code and your subscription">
-            <p className="muted">By default the Claude Code CLI does not see <code>ANTHROPIC_API_KEY</code>, so it uses your Claude subscription sign-in. If it is signed in only through an API key, tick this box. If your own Claude settings file sets a key, the CLI still uses it; the line under the Claude Code CLI above says which sign-in it is really using.</p>
+            <p className="muted">By default the Claude Code CLI does not see <code>ANTHROPIC_API_KEY</code>, so it uses your Claude subscription sign-in. Tick this box to pay with an API key instead, also for workflows that run with Claude Code. The line under the Claude Code CLI above says which sign-in is used.</p>
             <label className="check-row"><input type="checkbox" checked={!!s.claudeUseEnvKey} onChange={(e) => save({ claudeUseEnvKey: e.target.checked })} /> Let Claude Code use ANTHROPIC_API_KEY from the environment</label>
           </Card>
         </>

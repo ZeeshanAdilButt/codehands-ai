@@ -67,7 +67,7 @@ When an account has two-step sign-in on, or the installation requires it, the si
 | Models, Memory | As before | `/v1/models`, `/v1/memories` |
 | Security | Owner only, not in the desktop app: who has to use two-step sign-in (nobody, the agency, everyone), who has it on, with Reset for a lost phone, and the last 100 sign-in events | `/v1/security/two-factor`, `/v1/users`, `/v1/account-events` |
 | Data retention | How long this workspace keeps run data, turned on by the owner, and what has been removed | `/v1/retention` |
-| AI settings | Provider readiness, connection tests, API keys and model names (owner). A refused key shows as not ready. Claude Code signed in with an API key is used only when the owner ticks that it may be | `/api/ai/*` |
+| AI settings | **Run workflows with** (owner): Claude Code or Codex on this computer, a model with an API key, or practice answers ([what it changes](builder.md#workflows-that-run-on-your-own-plan)). Provider readiness, connection tests, API keys and model names (owner). A refused key shows as not ready. Claude Code signed in with an API key is used only when the owner ticks that it may be | `/api/ai/*` |
 | Database | Which database is in use, test a Postgres and save it for the next start (owner). See [Choosing the database](#choosing-the-database) | `/api/database` |
 
 Built since: the Ask AI session per interview with live progress and the login that is billed; People (invitations with a role, pending list, copy link, revoke); Password and the first-password bar; Code tab editing for a client component (library code stays read only); canvas editing (palette, drag or form arrows, delete a box) on the client folder page; Rerun from this box on a run; Connectors with secrets in an encrypted local vault (`vault.enc.json` and `vault.key` in the data folder, or `JIFFY_VAULT_KEY`). Never committed or pushed by any of it. Still not built: editing the canvas from the Ask AI interview picture, editing library code, SSO.
@@ -81,6 +81,8 @@ They sit behind the same guard as `/v1`, one entry each in `apps/console/src/gat
 | `GET /api/about` | any seat |
 | `GET /api/ai`, `PUT /api/ai/last`, `POST /api/ai/test` | `builder.use` (agency) |
 | `PUT /api/ai/settings` | `ai.configure` (agency owner) |
+| `GET /api/ai/run-with` (who answers the steps that name no real model, whether Claude Code and Codex are ready, and what each live workflow runs with; `?offer=1` for Home, `?fresh=1` to check again) | `builder.use` |
+| `PUT /api/ai/run-with` (`{ model, live? }`; `model: null` is practice answers; `live: true` also moves live and canary; 409 when that choice is not ready) | `ai.configure` (agency owner) |
 | `GET /api/database`, `POST /api/database/test`, `PUT /api/database`, `DELETE /api/database` | `database.configure` (agency owner, no workspace) |
 | interviews, `GET /api/clients...`, `POST /api/clients/:name/check`, `GET /api/clients/:name/rebuild-check`, `GET /api/interviews/:id/changes`, `PUT /api/interviews/:id/lock`, `POST /api/clients/:name/builds`, `GET /api/builds/:id`, `POST /api/builds/:id/reject`, `GET /api/clients/:name/samples` | `builder.use` |
 | `POST /api/builds/:id/accept`, `POST /api/clients/:name/deploy`, `POST /api/clients/:name/run` | `build.write` (agency) |

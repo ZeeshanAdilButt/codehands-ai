@@ -13,11 +13,15 @@ from the library, or makes bundles that an older version cannot run, says so.
 - A customer's prompt text has versions, a draft and a live one, and can replace the prompt instead of being added to it.
   Texts saved before are kept in the same words; the newest of each customer is live.
 - Prompts has its own place in the menu, with what the model will see for a customer.
+- Workflows can run with the Claude Code or Codex on your own computer, without an API key: **Run workflows with** in AI
+  settings, or one click on Home. A run says who answered. Existing deployments keep practice answers until you change them.
 
 ### Changed
 
 - A run keeps the customer texts it started with until it ends. Before, a text saved while a run waited for a person
   reached that run.
+- A key in Claude's own settings file no longer keeps Ask AI from using the Claude account that is signed in too.
+- A program that is stopped takes everything it started with it.
 
 Rollback: the version before is meant to read this database (not tried with an old build). It ignores customers, drafts and
 `replace`, and adds any live text. Two things to know: a message that went to a customer's own workflow is not found again by

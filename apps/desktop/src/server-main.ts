@@ -4,7 +4,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { serve } from '@hono/node-server'
-import { createConsoleApp, createConsoleContext, DatabaseStartError, ensureFirstOwner, startTimers } from '@ap/console'
+import { createConsoleApp, createConsoleContext, DatabaseStartError, ensureFirstOwner, onOwnComputer, startTimers } from '@ap/console'
 import { positiveInt, RUN_QUEUE, workerConcurrency } from '@ap/services'
 import { BUSY_MARK, lockFolder, READY_MARK, STEP_MARK } from './shell-lib.ts'
 
@@ -57,6 +57,7 @@ const c = await createConsoleContext({
   scriptFile: env.JIFFY_AI_SCRIPT,
   port,
   keepCopyBeforeUpgrade: true,
+  localPrograms: onOwnComputer(env),
   onProgress: (step) => console.log(STEP_MARK + step),
   projects: { registryFile: join(dataDir, 'projects.json'), sdk: { root: repoRoot, zodDir }, open: env.JIFFY_OPEN_PROJECT || undefined },
   tools: { librarySrc: join(repoRoot, 'packages', 'components', 'src'), ...(tsc ? { tsc } : {}) },

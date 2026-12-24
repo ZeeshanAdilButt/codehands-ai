@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path'
 const args = process.argv.slice(2)
 if (args.includes('--version')) {
   console.log('9.9.9 (Fake Claude)')
-} else if (args[0] === 'auth') {
+} else if (args.includes('auth')) {
   console.log(JSON.stringify({ loggedIn: true, authMethod: 'oauth', configDirectory: '/nowhere' }))
 } else {
   if (!process.stdin.isTTY) readFileSync(0, 'utf8')

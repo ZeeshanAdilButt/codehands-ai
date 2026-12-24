@@ -5,6 +5,7 @@ import { KIND_LABEL, KindIcon, Notice, Tabs } from '../ui'
 import { ChangeList, Code, ErrorState, Skeleton, StatusPill, ago, diffJson, dur, exact, num, plural, short, usd } from '../operate-ui'
 import { Icon } from '../icons'
 import { Readable, Said } from '../Readable'
+import { answerName } from '../RunWith'
 import { arranged, inOrder, isEmpty, isObj, isWide, labelOf, parsedJson, promptParts, type BoxFields, type FieldOrder } from '../readable-value'
 import type { GNode } from '../Canvas'
 import { findSpan, nameOf, walk, type Span, type Trace } from '../waterfall'
@@ -13,7 +14,7 @@ import type { Recognised } from '../customer-view'
 
 export interface ReviewRow { id: string; nodeId?: string; status: string; question: string | null; data: unknown; answer: any; answeredBy: string | null; askedAt: string | null; answeredAt: string | null }
 export interface RunSummary {
-  run: { id: string; workflow: string; bundleId: string | null; status: string; mode: string; label: string; parentRunId: string | null; trigger: string | null; customer: string | null; customerName: string | null; recognised: Recognised | null; askedWorkflow: string | null; usedCustomerTexts: { key: string; version: number | null }[]; input: unknown; output: unknown; error: string | null; costUsd: number; tokens: number; steps: number; createdAt: string; startedAt: string | null; finishedAt: string | null; purged: boolean }
+  run: { id: string; workflow: string; bundleId: string | null; status: string; mode: string; label: string; parentRunId: string | null; trigger: string | null; customer: string | null; customerName: string | null; recognised: Recognised | null; askedWorkflow: string | null; usedCustomerTexts: { key: string; version: number | null }[]; input: unknown; output: unknown; error: string | null; costUsd: number; tokens: number; steps: number; createdAt: string; startedAt: string | null; finishedAt: string | null; purged: boolean; answeredBy: string[] }
   reviews: ReviewRow[]
   replays: { id: string; status: string; mode: string; costUsd: number; createdAt: string }[]
 }
@@ -176,7 +177,7 @@ export function BoxPane({ ctx, node, visit, span, attempt, initialTab, onTab }: 
     <div className="rp">
       <Head icon={meta && <KindIcon kind={meta.kind} />} title={title} id={ctx.idOf(node)} status={span ? statusOf(span) : b.status === 'retrying' ? 'waiting' : b.status} />
       <Facts items={[
-        meta && <span title={meta.use}>{KIND_LABEL[meta.kind] ?? meta.kind}</span>, <span title={b.startedAt ? `Started ${exact(b.startedAt)}` : undefined}>{span ? times(span) : dur(b.ms)}</span>, b.model,
+        meta && <span title={meta.use}>{KIND_LABEL[meta.kind] ?? meta.kind}</span>, <span title={b.startedAt ? `Started ${exact(b.startedAt)}` : undefined}>{span ? times(span) : dur(b.ms)}</span>, b.model && answerName(b.model),
         (b.tokensIn > 0 || b.tokensOut > 0) && <span title={`${num(b.cachedTokens)} read from the cache, ${num(b.cacheWriteTokens)} written to it`}>{num(b.tokensIn)} tokens in{b.cachedTokens > 0 ? ` (${num(b.cachedTokens)} cached)` : ''}, {num(b.tokensOut)} out</span>,
         b.costUsd > 0 && usd(b.costUsd), b.port && b.port !== 'default' && <>went to {b.port}</>, !attempt && attempts > 1 && <>{attempts} tries{reason && !others.length ? ', same error' : ''}</>,
       ]} />
@@ -243,7 +244,7 @@ function Talk({ call: c, title, step, order }: { call: EventRow; title?: string;
       {title && <h3>{title}</h3>}
       {input?.system && <Said who="System" text={input.system} />}
       {typeof input?.prompt === 'string' ? sentParts(input.prompt, step).map((p) => <Fragment key={p.kind}><Said who={p.kind === 'customer' ? step!.customerTexts.filter((t) => t.mode === 'add').map(textName).join(', ') : p.kind === 'memory' ? 'Memories' : 'Prompt'} text={p.text} /></Fragment>) : input && <Said who="Sent" text={input} />}
-      {error ? <Why>{String(error)}</Why> : answer === null || answer === undefined ? <p className="muted">The answer was not recorded.</p> : <Said who={`Answer from ${output?.model ?? input?.model ?? c.data.name ?? 'the model'}`} text={answer} order={order} />}
+      {error ? <Why>{String(error)}</Why> : answer === null || answer === undefined ? <p className="muted">The answer was not recorded.</p> : <Said who={`Answer from ${answerName(String(output?.model ?? input?.model ?? c.data.name ?? 'the model'))}`} text={answer} order={order} />}
       <CallFacts c={c} />
       {input?.schema && <details><summary className="muted">Answer format</summary><Code value={input.schema} label="JSON schema" max={240} /></details>}
     </article>
@@ -255,7 +256,7 @@ const CallFacts = ({ c }: { c: EventRow }) => (
     <Facts items={[c.data.replayed ? <>answered from the record (it took {dur(c.data.ms)} then)</> : dur(c.data.ms), (c.data.tokensIn > 0 || c.data.tokensOut > 0) && `${num(c.data.tokensIn)} tokens in, ${num(c.data.tokensOut)} out`, c.data.costUsd > 0 && usd(c.data.costUsd), c.data.attempt > 1 && `try ${c.data.attempt}`, c.data.noop && 'not really sent: a stand-in answered']} />
     {/* the gateway waited out a busy provider, or fell back to another model: say so, it explains the time */}
     {(c.data.output?.providerRetries ?? []).map((r: string, i: number) => <p key={i} className="small op-wrap">Provider busy, waited and tried again: {r}</p>)}
-    {c.data.output?.fallbackReason && <p className="small op-wrap">Fell back from {c.data.output.requestedModel} to {c.data.output.model}: {c.data.output.fallbackReason}</p>}
+    {c.data.output?.fallbackReason && <p className="small op-wrap">Fell back from {answerName(String(c.data.output.requestedModel))} to {answerName(String(c.data.output.model))}: {c.data.output.fallbackReason}</p>}
   </>
 )
 
