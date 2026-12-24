@@ -25,7 +25,7 @@ export function Schedules() {
   const cols: Column<Sched>[] = [
     { key: 'name', header: 'Schedule', primary: true, sort: (s) => s.name, cell: (s) => <><b>{s.name}</b>{s.customer && <span className="muted"> for {s.customer}</span>}</> },
     { key: 'wf', header: 'Starts', sort: (s) => s.workflow, cell: (s) => <a href={`#/runs?workflow=${s.workflow}&trigger=schedule`} title="See the runs this schedule started">{s.workflow}</a> },
-    { key: 'when', header: 'When', cell: (s) => <>{timing(s)}{s.timezone !== here && <span className="muted">, {s.timezone}</span>}</> },
+    { key: 'when', header: 'When', cell: (s) => <span>{timing(s)}{s.timezone !== here && <span className="muted">, {s.timezone}</span>}</span> },
     { key: 'next', header: 'Next run', sort: (s) => s.nextRunAt, cell: (s) => s.paused ? <span className="cx-warn">Paused</span> : <span className="op-num" title={exact(s.nextRunAt)}>{whenRel(s.nextRunAt)}</span> },
     { key: 'last', header: 'Last run', secondary: true, cell: (s) => <span className="op-num muted" title={exact(s.lastRunAt)}>{s.lastRunAt ? ago(s.lastRunAt) : 'Never'}</span> },
     { key: 'missed', header: 'If the server was off', secondary: true, cell: (s) => <span className="muted" title={MISSED[s.missedPolicy]?.[1]}>{MISSED[s.missedPolicy]?.[0] ?? s.missedPolicy}</span> },

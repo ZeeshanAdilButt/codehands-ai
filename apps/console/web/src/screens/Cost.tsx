@@ -46,7 +46,7 @@ export function Cost({ canEdit }: { canEdit: boolean }) {
       <PageHeader title="Cost" description={says} />
       {tripped.length > 0 && (
         <div className={`notice ${tripped.some((x) => x.state === 'exceeded') ? 'bad' : 'warn'}`} role={tripped.some((x) => x.state === 'exceeded') ? 'alert' : 'status'}>
-          <b>{tripped.some((x) => x.state === 'exceeded') ? 'A budget is used up.' : 'A budget is close to its limit.'}</b> {tripped.map((x) => `${whose(x)} has spent ${usd(x.spentUsd)} of ${usd(x.maxCostUsd)} ${x.period === 'day' ? 'today' : 'this month'}.`).join(' ')}
+          <p><b>{tripped.some((x) => x.state === 'exceeded') ? 'A budget is used up.' : 'A budget is close to its limit.'}</b> {tripped.map((x) => `${whose(x)} has spent ${usd(x.spentUsd)} of ${usd(x.maxCostUsd)} ${x.period === 'day' ? 'today' : 'this month'}.`).join(' ')}</p>
         </div>
       )}
 

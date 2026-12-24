@@ -121,11 +121,11 @@ a.op-rowcard:hover { background: var(--sunk); }
 .runstrip { display: flex; flex-direction: column; gap: 6px; }
 .runstrip p { max-width: none; min-height: 20px; font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .op-filters { display: flex; flex-wrap: wrap; gap: var(--s2); align-items: center; }
-.op-filters > .op-search { flex: 2 1 240px; } .op-filters > select { flex: 1 1 140px; min-width: 0; } .op-filters > button { flex: none; font-size: 13px; }
+.op-filters > .op-search { flex: 2 1 240px; } .op-filters > select { flex: 1 1 160px; min-width: 0; } .op-filters > button { flex: none; font-size: 13px; }
 .op-more { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s4); align-items: center; font-size: 13px; } .op-more > select { width: auto; min-height: 34px; padding-block: 0; font-size: 13px; }
 .op-more > .op-live[aria-pressed='true'] { background: none; color: var(--muted); }
 .op-views { flex: 1 1 100%; }
-.op-filters.narrow > select { flex: 0 1 190px; }
+.op-filters.narrow > select { flex: 0 1 190px; } @media (max-width: 760px) { .op-filters.narrow > select { flex: 1 1 40%; } }
 .op-filters.op-filters :is(select, input) { min-height: 34px; padding-block: 0; font-size: 13px; width: 100%; }
 @media (max-width: 760px) { .op-filters > .op-search { flex-basis: 60%; } .op-more > select { flex: 1 1 44%; min-width: 0; } }
 .op-views { display: flex; flex-wrap: wrap; gap: var(--s1) var(--s2); align-items: center; }

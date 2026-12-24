@@ -362,7 +362,8 @@ export interface BarPoint { label: string; value: number; note?: string }
  */
 const axisDay = (label: string) => (/^\d{4}-\d\d-\d\d$/.test(label) ? new Date(`${label}T00:00:00Z`).toLocaleDateString(undefined, { day: 'numeric', month: 'short', timeZone: 'UTC' }) : label)
 export function BarChart({ data, format = (n) => String(n), title, yLabel, height = 160 }: { data: BarPoint[]; format?: (n: number) => string; title: string; yLabel: string; height?: number }) {
-  const W = useNarrow(1000) ? 640 : 1120
+  const phone = useNarrow(600)
+  const W = useNarrow(1000) ? (phone ? 360 : 640) : 1120
   const pad = { l: 52, r: 8, t: 8, b: 26 }
   const max = Math.max(...data.map((d) => d.value), 0.0000001)
   const ticks = [0, max / 2, max]
@@ -390,7 +391,8 @@ export function BarChart({ data, format = (n) => String(n), title, yLabel, heigh
           )
         })}
       </svg>
-      <table className="sr"><caption>{title}</caption><thead><tr><th>Day</th><th>{yLabel}</th></tr></thead><tbody>{data.map((d) => <tr key={d.label}><td>{d.label}</td><td>{format(d.value)}</td></tr>)}</tbody></table>
+      {/* in a box of its own: a hidden table keeps its height, and the page would scroll into nothing */}
+      <div className="sr"><table><caption>{title}</caption><thead><tr><th>Day</th><th>{yLabel}</th></tr></thead><tbody>{data.map((d) => <tr key={d.label}><td>{d.label}</td><td>{format(d.value)}</td></tr>)}</tbody></table></div>
     </figure>
   )
 }
@@ -403,7 +405,7 @@ export function HBars({ rows, format = (n) => String(n), label }: { rows: { key:
       {rows.map((r) => (
         <li key={r.key}>
           <span className="op-hbars-name">{r.label}{r.sub && <span className="small muted"> {r.sub}</span>}</span>
-          <span className="op-hbars-bar" aria-hidden="true"><span style={{ width: `${Math.max(2, (r.value / max) * 100)}%` }} /></span>
+          <span className="op-hbars-bar" aria-hidden="true"><span style={{ width: r.value > 0 ? `${Math.max(1, (r.value / max) * 100)}%` : 0 }} /></span>
           <span className="op-hbars-val">{format(r.value)}</span>
         </li>
       ))}
