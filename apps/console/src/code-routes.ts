@@ -7,6 +7,7 @@ import { clientSlug, explainFile, explainFiles, folderFile, listFolder, readClie
 import { z } from 'zod'
 import type { ConsoleContext } from './context.ts'
 import { HttpError } from './errors.ts'
+import { getCode } from './get-code.ts'
 import type { Installed } from './launcher.ts'
 import { fromThisComputer } from './this-computer.ts'
 
@@ -19,6 +20,8 @@ export interface FolderTools {
   needClient: (name: string) => void
   componentsOf: (name: string) => ComponentRegistry
   loadOwn: (name: string) => Promise<unknown>
+  /** The client folder that holds this workflow, by the workflow's name. */
+  folderOf: (workflow: string) => string | undefined
 }
 
 const PROGRAMS = ['folder', 'editor', 'claude', 'codex'] as const
@@ -44,6 +47,18 @@ export function codeRoutes(c: ConsoleContext, h: FolderTools) {
     // not waited for: the list is shown at once, and the next look at the workflow has the new check
     void h.loadOwn(name).catch((e) => c.p.log.warn('the changed code of a client folder could not be loaded', requestFields(ctx, e, 500)))
   }
+
+  api.get('/workflows/:name/folder', (ctx) => ctx.json({ folder: h.folderOf(ctx.req.param('name')) ?? null }))
+
+  /** One at a time for each workflow, so pressing the button twice does not make two folders. */
+  const making = new Map<string, ReturnType<typeof getCode>>()
+  api.post('/workflows/:name/folder', async (ctx) => {
+    const name = ctx.req.param('name')
+    const key = JSON.stringify([c.projects.tag() ?? '', h.tenant(), name])
+    const run = making.get(key) ?? getCode(c, h, name).finally(() => making.delete(key))
+    making.set(key, run)
+    return ctx.json(await run, 201)
+  })
 
   api.get('/clients/:name/files', (ctx) => {
     const name = ctx.req.param('name')

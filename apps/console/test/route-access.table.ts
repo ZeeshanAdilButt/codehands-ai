@@ -340,6 +340,8 @@ export const TABLE: Record<string, Entry> = {
   'GET /api/clients/:name': w({ params: client }),
   'GET /api/clients/:name/export': w({ params: client, control: [200, 409] }),
   'GET /api/clients/:name/files': w({ params: client }),
+  'GET /api/workflows/:name/folder': w({ params: wf }),
+  'POST /api/workflows/:name/folder': w({ params: { name: () => 'no-such-workflow' }, control: [404], reads: true }),
   'GET /api/clients/:name/file': w({ params: client, query: () => 'path=notes.md' }),
   // refused without a connection from this computer, which a test call has not got, so nothing is opened
   'POST /api/clients/:name/open': w({ params: client, body: () => ({ program: 'folder' }), control: [403], reads: true }),

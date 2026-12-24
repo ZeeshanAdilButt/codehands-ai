@@ -381,7 +381,10 @@ export function builderRoutes(c: ConsoleContext) {
     return ctx.json({ name: clientSlug(name), workflow: ir?.workflow ?? null, description: ir?.description ?? '', ir, graph, check, files: listClientFiles(clientDir(name)), cases: casesOf(name), connections: await connectionsOf(name), builds: scope().builds.list(clientSlug(name)) })
   })
 
-  api.route('/', codeRoutes(c, { tenant: TT, workspaceDir: cdir, clientDir, needClient, componentsOf, loadOwn }))
+  api.route('/', codeRoutes(c, {
+    tenant: TT, workspaceDir: cdir, clientDir, needClient, componentsOf, loadOwn,
+    folderOf: (workflow) => { const s = sourceOf(workflow); return s.kind === 'folder' ? s.name : undefined },
+  }))
 
   /** Makes the folder's files again from spec.json and the inputs of the last Generate, and says whether they come out the same. */
   /**
