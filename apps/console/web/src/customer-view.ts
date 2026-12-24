@@ -10,7 +10,7 @@ export const RULE_KINDS: { id: Rule['kind']; label: string }[] = [
   { id: 'domain', label: 'Mail domain' },
   { id: 'address', label: 'Mail address' },
   { id: 'field', label: 'Field in the data' },
-  { id: 'header', label: 'Web request header' },
+  { id: 'header', label: 'Webhook header' },
 ]
 export const ruleLabel = (kind: Rule['kind']): string => RULE_KINDS.find((k) => k.id === kind)!.label
 

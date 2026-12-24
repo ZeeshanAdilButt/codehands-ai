@@ -4,7 +4,7 @@ import { RULE_KINDS, mailRule, ruleLabel, ruleOf, ruleValue, rulesInShort, type 
 import { promptLink } from '../PromptEditor'
 import { linesOfUse, textState, type CustomerText, type PromptUse } from '../prompt-view'
 import { Async, EmptyState, Section, StatusPill, ago, exact, num, pct, plural, short, usd, useAct } from '../operate-ui'
-import { Button, Chip, DataTable, Dialog, Field, IconButton, Input, LinkButton, Notice, PageHeader, Textarea, confirmDialog, toast } from '../ui'
+import { Button, Chip, DataTable, Dialog, Field, IconButton, Input, Notice, PageHeader, Textarea, confirmDialog, toast } from '../ui'
 import '../customers.css'
 
 interface CustomerItem {
@@ -138,7 +138,8 @@ function TheirPrompts({ id, name }: { id: string; name: string }) {
   const uses = useGet<Record<string, PromptUse[]>>('/v1/prompt-use')
   const [pick, setPick] = useState('')
   const rest = (prompts.data ?? []).filter((p) => !texts.data?.some((t) => t.key === p.key))
-  const chosen = pick || rest[0]?.key
+  // one prompt needs no choice; of several none is picked for them, or the text ends up on the wrong one
+  const chosen = pick || (rest.length === 1 ? rest[0]!.key : '')
   const boxes = (k: string) => [...new Set(linesOfUse(uses.data?.[k] ?? []).map((u) => u.boxes))].join(', ')
   return (
     <Section title="Their prompts">
@@ -155,8 +156,8 @@ function TheirPrompts({ id, name }: { id: string; name: string }) {
           )}
           {rest.length > 0 ? (
             <div className="cu-form">
-              <Field label={texts.data!.length ? 'Another prompt' : `${name} gets the same prompts as everyone`}><select value={chosen} onChange={(e) => setPick(e.target.value)}>{rest.map((p) => <option key={p.key} value={p.key}>{p.key}{boxes(p.key) && ` (${boxes(p.key)})`}</option>)}</select></Field>
-              <LinkButton variant="primary" href={promptLink(chosen!, id)}>Write a text for {name}</LinkButton>
+              <Field label={texts.data!.length ? 'Another prompt' : `${name} gets the same prompts as everyone`}><select value={chosen} onChange={(e) => setPick(e.target.value)}>{rest.length > 1 && <option value="">Pick a prompt</option>}{rest.map((p) => <option key={p.key} value={p.key}>{p.key}{boxes(p.key) && ` (${boxes(p.key)})`}</option>)}</select></Field>
+              <Button variant="primary" disabled={!chosen} onClick={() => go(promptLink(chosen, id).slice(1))}>Write a text for {name}</Button>
             </div>
           ) : prompts.data && !texts.data!.length && <p className="small muted">There are no prompts yet. They appear when a workflow is deployed.</p>}
         </>
