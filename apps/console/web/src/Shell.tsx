@@ -335,7 +335,7 @@ export function Shell({ me, reloadMe }: { me: Me; reloadMe: () => Promise<void> 
         ))}
       </nav>
 
-      {palette && <Palette commands={commands} hosted={hosted} projects={desktop ? projectsGet.data!.recent : []} openProject={(r) => void openProject(r)} onClose={() => setPalette(false)} />}
+      {palette && <Palette commands={commands} hosted={hosted || !isAgency} projects={desktop ? projectsGet.data!.recent : []} openProject={(r) => void openProject(r)} onClose={() => setPalette(false)} />}
       {help && <ShortcutsDialog onClose={() => setHelp(false)} />}
       {changing && <ChangePassword first={!!about.data?.firstLoginPending} onClose={() => setChanging(false)} onDone={() => { setChanging(false); about.reload() }} />}
       {adding && <NewWorkspace onClose={() => setAdding(false)} onMade={(id, name) => { setAdding(false); setMade([...made, { id, name }]); spaces.reload(); choose(id) }} />}
