@@ -296,7 +296,7 @@ States are `working`, `needs-you`, `done`, `problem`, `stopped`.
 | --- | --- |
 | `GET /v1/client/overview` | `{ workflows: [{ name, live, last7Days: { runs, done, problems, waitingForYou, working, successRate, costUsd, lastRunAt }, openReviews }], openReviews }` |
 | `GET /v1/client/runs?workflow=&state=&limit=&offset=` | `[{ id, workflow, state, customer, costUsd, startedAt, finishedAt }]` |
-| `GET /v1/client/runs/:id` | `{ id, workflow, state, customer, costUsd, startedAt, finishedAt, note, steps: [{ name, state, startedAt, finishedAt }], result, reviews: [{ id, step, state, question, data, answer, answeredBy, askedAt, answeredAt }] }`. Step names are the box labels from the workflow. Review `state` is `open` or `answered`. `result` only for a finished run |
+| `GET /v1/client/runs/:id` | `{ id, workflow, state, customer, costUsd, startedAt, finishedAt, note, steps: [{ name, state, startedAt, finishedAt }], result, reviews: [{ id, step, state, question, data, answer, answeredBy, askedAt, answeredAt }] }`. Step names are the box labels from the workflow. Review `state` is `open` or `answered`. The `data` of an open review carries the real values, as `GET /v1/reviews` does; an answered one and `result` show markers for hidden values. `result` only for a finished run |
 | `GET /v1/client/costs?days=30` | `{ days, today: { costUsd, runs, dailyLimitUsd }, daily: [{ day, costUsd, runs }], byWorkflow: [{ workflow, runs, costUsd }], totalUsd }` |
 | `GET /v1/reviews` | the open review queue (all roles) |
 | `POST /v1/reviews/:id/answer` | `{ decision, changes?, comment? }` (all roles). The answer is recorded under the signed-in person's email |
