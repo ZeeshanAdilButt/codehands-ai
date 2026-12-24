@@ -3,6 +3,7 @@ import { dirname, join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { tryParseJson, type AiProvider, type ProviderError, type Usage } from '@ap/ai-providers'
 import { importComponent } from './client.ts'
+import { checkPart } from './isolation/stand-in.ts'
 import { readFrozen } from './freeze.ts'
 import { addTo, canAddTo, casesOfText, casesPath, textOf, withoutAiCases, type BoxCase } from './case-file.ts'
 
@@ -72,7 +73,7 @@ export async function contractOf(sandbox: string, use: string): Promise<Contract
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 
 /** Why a case of the provider cannot be used, or the case as it will be written. */
-function usable(raw: Record<string, unknown>, have: BoxCase[], contract: Contract): BoxCase | string {
+async function usable(raw: Record<string, unknown>, have: BoxCase[], contract: Contract): Promise<BoxCase | string> {
   const kind = String(raw.kind ?? '').toLowerCase().replace(/[_-]+/g, ' ')
   if (!(CASE_KINDS as readonly string[]).includes(kind)) return 'it does not say whether it is a normal, edge or bad input case'
   if (!isObject(raw.input)) return 'it has no input object'
@@ -80,7 +81,11 @@ function usable(raw: Record<string, unknown>, have: BoxCase[], contract: Contrac
   if (have.some((h) => isDeepStrictEqual(h.input, raw.input))) return 'a case with this input is already there'
   const base = { writtenBy: 'AI', kind, input: raw.input }
   if (raw.refused === true) return { ...base, refused: true }
-  if (contract.input && !contract.input.safeParse(raw.input).success) return 'its input does not fit the contract'
+  try {
+    if (contract.input && (await checkPart(contract, 'input', raw.input))) return 'its input does not fit the contract'
+  } catch {
+    return 'its input could not be checked against the contract'
+  }
   if (typeof raw.expect === 'string' && raw.expect.trim()) return { ...base, expect: raw.expect.trim() }
   if (!isObject(raw.expect) || !Object.keys(raw.expect).length) return 'it expects nothing that could be checked'
   const fields = Object.keys(contract.output?.shape ?? {})
@@ -89,14 +94,14 @@ function usable(raw: Record<string, unknown>, have: BoxCase[], contract: Contrac
   return { ...base, expect: raw.expect }
 }
 
-function pickCases(answer: string, have: BoxCase[], contract: Contract): { cases: BoxCase[]; problems: string[] } {
+async function pickCases(answer: string, have: BoxCase[], contract: Contract): Promise<{ cases: BoxCase[]; problems: string[] }> {
   const list = (tryParseJson(answer) as { cases?: unknown } | undefined)?.cases
   const cases: BoxCase[] = []
   const problems: string[] = []
   const names = new Set(have.map((c) => String(c.name)))
   for (const raw of Array.isArray(list) ? list.filter(isObject) : []) {
     const wanted = String(raw.name ?? '').trim().slice(0, 120) || 'case'
-    const c = cases.length >= MAX_AI_CASES ? `at most ${MAX_AI_CASES} cases are added` : usable(raw, [...have, ...cases], contract)
+    const c = cases.length >= MAX_AI_CASES ? `at most ${MAX_AI_CASES} cases are added` : await usable(raw, [...have, ...cases], contract)
     if (typeof c === 'string') {
       problems.push(`The AI's case "${wanted}" was left out: ${c}.`)
       continue
@@ -139,7 +144,7 @@ export async function addExtraCases(o: { provider: AiProvider; sandbox: string; 
   } catch (e) {
     return { ...out, usage: (e as ProviderError).usage, problems: [`The AI could not be asked for extra test cases: ${(e as Error).message}`] }
   }
-  const picked = pickCases(answer, casesOfText(base), contract)
+  const picked = await pickCases(answer, casesOfText(base), contract)
   if (picked.cases.length) {
     mkdirSync(dirname(file), { recursive: true })
     writeFileSync(file, addTo(base, box.use.split('/')[1], picked.cases))

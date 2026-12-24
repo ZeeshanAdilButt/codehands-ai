@@ -6,9 +6,11 @@ import { findExecutable, runProcess, type AiProvider, type ProviderError, type P
 import { parse as parseYaml } from 'yaml'
 import type { CatalogEntry } from './catalog.ts'
 import { checkWorkflow, clientSlug, importComponent, readClientIr } from './client.ts'
+import { BoxFault } from './isolation/runner.ts'
+import { checkPart, type Issue } from './isolation/stand-in.ts'
 import { componentOf, freezeComponents, refreezeCode, sha } from './freeze.ts'
 import { codeRuleBreaks, isCodeFile, notLoadable } from './code-rules.ts'
-import { CaseNeeds, RECORDED_CASES, caseContext, readRecordedCases, withoutPaths } from './box-cases.ts'
+import { CaseNeeds, RECORDED_CASES, caseContext, readRecordedCases, withoutPaths, type RecordedCall } from './box-cases.ts'
 import { addExtraCases, contractOf, type ExtraCases } from './ai-cases.ts'
 import { casesOfText, casesPath, keptCases, textOf, type BoxCase as Case } from './case-file.ts'
 import type { ComponentRegistry, ComponentDef } from '@ap/core'
@@ -258,7 +260,24 @@ function subset(want: unknown, got: unknown): boolean {
 /** A case that threw: "not run" when it needed something a case cannot give back (see caseContext), else a failure. */
 function thrown(name: string, e: unknown): CheckLine {
   const msg = (e as Error).message
+  if (e instanceof BoxFault) return { name, status: 'fail', detail: msg }
   return e instanceof CaseNeeds ? { name, status: 'not run', detail: msg } : { name, status: 'fail', detail: `It threw: ${msg}` }
+}
+
+/** The longest one test case of a box run apart from the server may take. */
+const CASE_SECONDS = 30
+
+/** One run of a box for a case. A box run apart is stopped when it takes too long; one in this process cannot be. */
+async function runFor(def: ComponentDef, input: unknown, config: unknown, c?: { calls?: RecordedCall[] }): Promise<any> {
+  // the box's own process makes the real checks of its input, so it is given what the case gave
+  const given = def.isolated ? input : def.input.parse(input)
+  const limit = new AbortController()
+  const timer = def.isolated ? setTimeout(() => limit.abort(new BoxFault(`It did not finish in ${CASE_SECONDS} seconds`)), CASE_SECONDS * 1000) : undefined
+  try {
+    return await def.run({ input: given, config, ctx: caseContext(c, limit.signal) })
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 /** The settings a config schema insists on: what is wrong with giving it none, as a plain case does. */
@@ -301,24 +320,29 @@ export async function runComponentCases(componentFile: string, casesFile: string
 async function runCase(def: ComponentDef, c: Case, name: string): Promise<CheckLine> {
   if (c.input === undefined) return { name, status: 'not run', detail: 'The case has no input, so it was not run.' }
   const cfg = def.config.safeParse({})
-  const inp = def.input.safeParse(c.input)
+  let wrong: Issue[] | undefined
+  try {
+    wrong = await checkPart(def, 'input', c.input)
+  } catch (e) {
+    return thrown(name, e)
+  }
   const settings = { name, status: 'not run' as const, detail: 'The component needs settings that a plain case does not give.' }
-  if (!inp.success) {
+  if (wrong) {
     if (c.refused === true) return { name, status: 'pass', detail: 'The contract refuses this input, so the code never sees it.' }
     // skeleton cases with <type> placeholders are not real inputs yet
     const skeleton = /<\w+>/.test(JSON.stringify(c.input))
-    return { name, status: skeleton ? 'not run' : 'fail', detail: skeleton ? 'The case is still a placeholder.' : `The input does not fit the contract: ${inp.error.issues.map(fits).join('; ')}` }
+    return { name, status: skeleton ? 'not run' : 'fail', detail: skeleton ? 'The case is still a placeholder.' : `The input does not fit the contract: ${wrong.map(fits).join('; ')}` }
   }
   if (c.refused !== true && (typeof c.expect !== 'object' || c.expect === null)) return { name, status: 'not run', detail: 'The expectation is written in words, so only the contract was checked.' }
   if (!cfg.success) return settings
   try {
     // a plain case gives no model or tool answers: a box that needs one is reported, not faked
-    const r: any = await def.run({ input: inp.data, config: cfg.data, ctx: caseContext() })
+    const r = await runFor(def, c.input, cfg.data)
     const got = r && typeof r === 'object' && '$port' in r ? r.output : r
     if (c.refused === true) return { name, status: 'fail', detail: `It should have refused this input, but it returned ${JSON.stringify(got)}` }
     return subset(c.expect, got) ? { name, status: 'pass', detail: 'Output matches.' } : { name, status: 'fail', detail: `Expected ${JSON.stringify(c.expect)} but got ${JSON.stringify(got)}` }
   } catch (e) {
-    if (c.refused !== true || e instanceof CaseNeeds) return thrown(name, e)
+    if (c.refused !== true || e instanceof CaseNeeds || e instanceof BoxFault) return thrown(name, e)
     // a TypeError or the like is the code breaking on the input, not the code turning it down
     const crashed = e instanceof TypeError || e instanceof ReferenceError || e instanceof RangeError
     return crashed ? { name, status: 'fail', detail: `It crashed instead of refusing the input: ${(e as Error).message}` } : { name, status: 'pass', detail: `It refused the input: ${(e as Error).message}` }
@@ -338,13 +362,13 @@ async function runRecordedCases(def: ComponentDef, componentDir: string, label: 
       lines.push({ name, status: 'fail', detail: `The settings from the run no longer fit the component: ${cfg.error.issues.map((i) => `${i.path.join('.')} ${i.message}`).join('; ')}` })
       continue
     }
-    const inp = def.input.safeParse(c.input)
-    if (!inp.success) {
-      lines.push({ name, status: 'fail', detail: `The input from the run no longer fits the contract: ${inp.error.issues.map((i) => `${i.path.join('.')} ${i.message}`).join('; ')}` })
-      continue
-    }
     try {
-      const r: any = await def.run({ input: inp.data, config: cfg.data, ctx: caseContext(c) })
+      const wrong = await checkPart(def, 'input', c.input)
+      if (wrong) {
+        lines.push({ name, status: 'fail', detail: `The input from the run no longer fits the contract: ${wrong.map((i) => `${i.path.map(String).join('.')} ${i.message}`).join('; ')}` })
+        continue
+      }
+      const r = await runFor(def, c.input, cfg.data, c)
       const got = r && typeof r === 'object' && '$port' in r ? r.output : r
       const want = withoutPaths(c.expect, c.ignore)
       lines.push(subset(want, got) ? { name, status: 'pass', detail: 'Gives the same answer as in the run.' } : { name, status: 'fail', detail: `In the run it gave ${JSON.stringify(want)}, now it gives ${JSON.stringify(got)}` })
