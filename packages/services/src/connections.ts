@@ -1,4 +1,4 @@
-import { BadRequestError, NotFoundError } from '@ap/core'
+import { stableHash, BadRequestError, NotFoundError } from '@ap/core'
 import type { Clock, ConnectionFactory, Database, DatabaseRoot, Http, Vault } from '@ap/ports'
 
 export interface ConnectionRow {
@@ -98,6 +98,10 @@ export function readOnlyDatabase(name: string, inner: Database, o: { dryRunWrite
   }
 }
 
+const MAX_POOLS = 100
+/** A database that could not be made, or cannot be closed cleanly, has nothing left to do for it. */
+const closeDatabase = (db: Promise<Database>) => db.then((d) => (d as { close?: () => Promise<void> }).close?.()).catch(() => {})
+
 class Bucket {
   private stamps: number[] = []
   constructor(private perMin: number, private clock: Clock) {}
@@ -117,6 +121,8 @@ class Bucket {
  */
 export class ConnectionService implements ConnectionFactory {
   private buckets = new Map<string, Bucket>()
+  /** One client database (with its pool) per connection, made again when its row or secret changes. Least used first. */
+  private pools = new Map<string, { stamp: string; db: Promise<Database> }>()
   constructor(private root: DatabaseRoot, private vault: Vault, private drivers: Drivers, private clock: Clock = { now: () => new Date() }) {}
 
   async upsert(tenantId: string, c: ConnectionRow & { stagingTarget?: string }): Promise<void> {
@@ -170,12 +176,42 @@ export class ConnectionService implements ConnectionFactory {
     return () => b!.take(name)
   }
 
+  private pooled(key: string, stamp: string, make: () => Promise<Database>): Promise<Database> {
+    const had = this.pools.get(key)
+    this.pools.delete(key)
+    if (had?.stamp === stamp) {
+      this.pools.set(key, had)
+      return had.db
+    }
+    if (had) void closeDatabase(had.db)
+    const db = make()
+    this.pools.set(key, { stamp, db })
+    db.catch(() => {
+      if (this.pools.get(key)?.db === db) this.pools.delete(key)
+    })
+    if (this.pools.size > MAX_POOLS) {
+      const [oldest, entry] = this.pools.entries().next().value!
+      this.pools.delete(oldest)
+      void closeDatabase(entry.db)
+    }
+    return db
+  }
+
+  /** Closes every client database this service opened. */
+  async close(): Promise<void> {
+    const all = [...this.pools.values()]
+    this.pools.clear()
+    await Promise.all(all.map((e) => closeDatabase(e.db)))
+  }
+
   async database(tenantId: string, name: string, env: string): Promise<Database> {
     const r = await this.row(tenantId, name, env)
     const make = this.drivers.database[r.kind]
     if (!make) throw new Error(`connection "${name}": no database driver for kind "${r.kind}"`)
     const secret = await this.secretOf(tenantId, r)
-    const inner = await make({ settings: r.settings, secret })
+    const context = { settings: r.settings, secret }
+    // these two answer with an instance that somebody else registered and owns: nothing to keep or to close
+    const inner = await (r.kind === 'pglite' || r.kind === 'fake' ? make(context) : this.pooled(`${tenantId}/${name}/${env}`, stableHash({ kind: r.kind, ...context }), () => make(context)))
     const take = this.limit(tenantId, name, env, r.rate_limit_per_min)
     const guarded: Database = r.read_only ? readOnlyDatabase(name, inner, { dryRunWrites: env === 'staging' && !!r.settings?.dryRunWrites }) : inner
     return {
