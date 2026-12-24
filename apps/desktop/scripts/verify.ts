@@ -54,7 +54,7 @@ const identity = { name: 'Verify Owner', email: 'verify@example.com' }
 const env: NodeJS.ProcessEnv = {
   PATH, Path: PATH, PATHEXT: process.env.PATHEXT, SystemRoot: sys, ComSpec: process.env.ComSpec, TEMP: process.env.TEMP, TMP: process.env.TMP, APPDATA: join(scratch, 'appdata'), LOCALAPPDATA: process.env.LOCALAPPDATA,
   USERPROFILE: scratch, HOME: scratch, GIT_CONFIG_GLOBAL: cfg, GIT_CONFIG_NOSYSTEM: '1',
-  JIFFY_USER_DATA: userData, JIFFY_DATA_DIR: join(userData, 'data'), JIFFY_PROJECTS_DIR: projects, JIFFY_AI_SCRIPT: join(scratch, 'script.json'), FAKE_COMPONENT_FILE: join(scratch, 'component.ts'),
+  JIFFY_USER_DATA: userData, JIFFY_DATA_DIR: join(userData, 'data'), JIFFY_PROJECTS_DIR: projects, JIFFY_AI_SCRIPT: join(scratch, 'script.json'), CLAUDE_FAKE_COMPONENT_FILE: join(scratch, 'component.ts'),
 }
 
 // ---- Chrome DevTools Protocol, to look at and drive the real window ---------------------------------------------

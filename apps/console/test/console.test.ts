@@ -31,7 +31,7 @@ beforeAll(async () => {
     repoRoot, dataDir: join(scratch, 'data'), clientsDir: join(scratch, 'clients'), memory: true,
     env: { PATH: process.env.PATH, FAKE_MODE: 'claude' },
     extraProviders: [scripted],
-    claude: { command: process.execPath, prefixArgs: [fakeCli] },
+    claude: { command: process.execPath, prefixArgs: [fakeCli], passEnv: [/^FAKE_/] },
     codex: { command: 'definitely-not-installed-xyz' },
     // a saved key is checked against the models list: never against the real service from a test
     modelFetch: async () => Response.json({ data: [] }),

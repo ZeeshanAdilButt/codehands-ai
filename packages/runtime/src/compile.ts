@@ -120,6 +120,8 @@ export function analyzeWorkflow(ir: WorkflowIR, registry: ComponentRegistry): An
     comps.set(id, comp)
     if (!comp) {
       missing.push({ nodeId: id, use: node.use })
+      const why = registry.whyNot(node.use)
+      if (why) errors.push(`box "${id}": ${why}`)
       continue
     }
     const checked = checkBoxConfig(id, comp, node.config)

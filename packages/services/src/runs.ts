@@ -1,5 +1,6 @@
+import { createHmac } from 'node:crypto'
 import { BadRequestError, ConflictError, NotFoundError, stableHash } from '@ap/core'
-import { hasRedaction, openState, recording, redactor, sealState, workingValue } from '@ap/ports'
+import { executionKey, hasRedaction, openState, recording, redactor, sealState, workingValue } from '@ap/ports'
 import type { HumanAnswer, DatabaseRoot, Logger, Queue, RunProcessor } from '@ap/ports'
 
 export const RUN_QUEUE = 'runs'
@@ -15,8 +16,8 @@ export type RunJob = { type: 'start'; runId: string } | { type: 'resume'; runId:
  * Whether a later answer loses nothing by the stored one having won: the same decision, and no correction of its own
  * that differs. Who answered and the comment do not change what the run does.
  */
-const agreesWith = (later: HumanAnswer, stored: HumanAnswer) =>
-  later.decision === stored.decision && (!Object.keys(later.changes ?? {}).length || stableHash(later.changes) === stableHash(stored.changes ?? {}))
+const agreesWith = (later: HumanAnswer, stored: HumanAnswer, sameChanges: () => boolean) =>
+  later.decision === stored.decision && (!Object.keys(later.changes ?? {}).length || sameChanges())
 
 /** Why a pass is stopped when its worker is told to stop: the run is handed back, not failed. */
 class Shutdown extends Error {
@@ -211,7 +212,7 @@ export class RunsService {
     return rows.map((r) => ({ runId: r.run_id, visit: r.visit, status: r.status, port: r.port, ms: r.ms, costUsd: r.cost_usd, tokensIn: r.tokens_in, tokensOut: r.tokens_out, model: r.model, error: r.error, startedAt: iso(r.started_at), bundleId: r.bundle_id, customer: r.customer }))
   }
 
-  /** One review with the run it belongs to (the Review screen's detail pane). */
+  /** One review with the run it belongs to (the Review screen's detail pane). Hidden values are given only while it waits for an answer. */
   async review(tenantId: string, reviewId: string) {
     const r = (await this.root.forTenant(tenantId).query(
       `select v.id, v.run_id, v.node_id, v.workflow, v.status, v.question, v.data, v.private_data, v.options, v.answer, v.answered_by, v.asked_at, v.answered_at, u.customer, u.status as run_status
@@ -219,7 +220,7 @@ export class RunsService {
       [reviewId],
     ))[0]
     if (!r) throw new NotFoundError(`review ${reviewId} not found`)
-    return { id: r.id, runId: r.run_id, nodeId: r.node_id, workflow: r.workflow, status: r.status, question: r.question, data: workingValue([tenantId, r.id, 'data'], r.data, r.private_data, this.executionKey), options: r.options, answer: r.answer, answeredBy: r.answered_by, askedAt: iso(r.asked_at), answeredAt: iso(r.answered_at), customer: r.customer, runStatus: r.run_status }
+    return { id: r.id, runId: r.run_id, nodeId: r.node_id, workflow: r.workflow, status: r.status, question: r.question, data: r.status === 'asked' ? workingValue([tenantId, r.id, 'data'], r.data, r.private_data, this.executionKey) : r.data, options: r.options, answer: r.answer, answeredBy: r.answered_by, askedAt: iso(r.asked_at), answeredAt: iso(r.answered_at), customer: r.customer, runStatus: r.run_status }
   }
 
   /** What people changed in reviews: the raw material for memory and prompt proposals. */
@@ -306,11 +307,16 @@ export class RunsService {
     const safe = await recording(db, tenantId)
     const recorded = safe.json(answer)
     const pending = recorded === JSON.stringify(answer) ? null : sealState([tenantId, r.run_id, 'resume'], JSON.stringify(answer), this.executionKey)
+    // A correction with hidden values is only stored as markers, so two different ones would look alike: a keyed
+    // fingerprint of the real one tells them apart. A credential or a custom hidden field gets no fingerprint.
+    const check = pending && answer.changes && !/\[REDACTED_(SECRET|CUSTOM)\]/.test(recorded)
+      ? createHmac('sha256', this.executionKey ?? executionKey()).update(JSON.stringify([tenantId, reviewId, stableHash(answer.changes)])).digest('hex')
+      : null
     // the answer that counts and its audit row are written together, or neither is
     const won = await db.transaction(async (tx) => {
       const rows = await tx.query(
-        `update reviews set status = 'answered', answer = $2::jsonb, answered_by = $3, pending_answer = $4, answered_at = now() where id = $1 and status = 'asked' returning id`,
-        [reviewId, recorded, answer.by ?? null, pending],
+        `update reviews set status = 'answered', answer = $2::jsonb, answered_by = $3, pending_answer = $4, answer_check = $5, answered_at = now() where id = $1 and status = 'asked' returning id`,
+        [reviewId, recorded, answer.by ?? null, pending, check],
       )
       if (rows.length) {
         // names of the corrected fields only: no values and no comment
@@ -322,20 +328,24 @@ export class RunsService {
     let stored: HumanAnswer | null = answer
     let sealed: string | null = pending
     let by: string | null = null
+    let storedCheck: string | null = check
     if (!won.length) {
-      const now = (await db.query('select status, answer, pending_answer, answered_by from reviews where id = $1', [reviewId]))[0]
+      const now = (await db.query('select status, answer, pending_answer, answer_check, answered_by from reviews where id = $1', [reviewId]))[0]
       // a cancel can land between the read above and the update
       if (now.status === 'cancelled') throw new ConflictError(`review ${reviewId} was closed because its run was cancelled`)
       stored = now.answer
       sealed = now.pending_answer
       by = now.answered_by
+      storedCheck = now.answer_check
     }
     const payload: RunJob | null = sealed
       ? { type: 'sealedResume', runId: r.run_id, state: sealed, reviewId }
       : stored ? { type: 'resume', runId: r.run_id, answer: stored, reviewId } : null
     if (payload) await this.queue.enqueue({ tenantId, queue: RUN_QUEUE, payload, dedupeKey: `resume:${reviewId}` })
     if (sealed) await db.query('update reviews set pending_answer = null where id = $1', [reviewId])
-    if (!stored || !agreesWith(answer, stored)) throw new ConflictError(`review ${reviewId} was already answered${by ? ` by ${by}` : ''}${stored ? `: ${stored.decision}` : ''}`)
+    // with a fingerprint on the row the later correction needs the same one; without, the recorded forms are compared
+    const same = () => (storedCheck ? storedCheck === check : stableHash(answer.changes) === stableHash(stored!.changes ?? {}))
+    if (!stored || !agreesWith(answer, stored, same)) throw new ConflictError(`review ${reviewId} was already answered${by ? ` by ${by}` : ''}${stored ? `: ${stored.decision}` : ''}`)
     return { runId: r.run_id }
   }
 

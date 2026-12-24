@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, describe, expect, it, vi } from 'vitest'
-import { setComponentImporter } from '@ap/builder'
+import { importComponent, setComponentImporter } from '@ap/builder'
 import { createConsoleContext, type ConsoleContext } from '../src/index.ts'
 
 const repoRoot = join(fileURLToPath(new URL('.', import.meta.url)), '..', '..', '..')
@@ -53,4 +53,29 @@ describe('client boxes of the local console', () => {
     expect([def.isolated, def.description]).toEqual([true, 'none'])
     await c.close()
   }, 60_000)
+  it('run inside the server with a warning when it is switched off', async () => {
+    const lines: string[] = []
+    const write = vi.spyOn(process.stderr, 'write').mockImplementation(((l: any) => (lines.push(String(l)), true)) as any)
+    const c = await started('off', { AP_BOX_ISOLATION: 'off' })
+    write.mockRestore()
+    const def = c.p.registry.scoped('demo-shop').get('code/fee')!
+    expect([def.isolated, def.description]).toEqual([undefined, 'planted-secret'])
+    expect(lines.join('')).toContain('box isolation is off')
+    await c.close()
+  }, 60_000)
+
+  /** Whether a box of a project folder is run apart by a console that opens projects (the desktop app). */
+  async function inDesktop(name: string, env: NodeJS.ProcessEnv): Promise<boolean> {
+    const c = await createConsoleContext({ repoRoot, dataDir: join(scratch, name, 'data'), memory: true, env: { PATH: process.env.PATH, ...env }, projects: { registryFile: join(scratch, name, 'projects.json') } })
+    const clients = join(scratch, name, 'clients')
+    clientBox(clients)
+    const mod = await importComponent(join(clients, 'demo-shop', 'acme', 'components', 'code', 'fee', 'component.ts'))
+    await c.close()
+    return (mod.default as { isolated?: boolean }).isolated === true
+  }
+
+  it('follow the setting in the desktop app too', async () => {
+    expect(await inDesktop('desk-on', { AP_BOX_ISOLATION: 'on' })).toBe(true)
+    expect(await inDesktop('desk-off', { AP_BOX_ISOLATION: 'off' })).toBe(false)
+  }, 120_000)
 })

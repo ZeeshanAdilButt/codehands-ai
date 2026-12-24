@@ -14,6 +14,9 @@ const exit = process.exit.bind(process)
 for (const k of ['kill', '_kill', '_debugProcess', 'binding', '_linkedBinding', 'dlopen']) {
   try { Object.defineProperty(process, k, { value: () => { throw new Error('a box may not use process.' + k) }, writable: false, configurable: false }) } catch {}
 }
+// the permission model does not cover this one, and the server's priority is not a box's to change
+Object.defineProperty(require('node:os'), 'setPriority', { value: () => { throw new Error('a box may not use os.setPriority') }, writable: false, configurable: false })
+require('node:module').syncBuiltinESMExports() // so that an import of it by name gets the same
 globalThis.require = require // the CommonJS packages inside a bundle ask for node's own modules
 
 function replacer(key, value) {
@@ -94,6 +97,22 @@ function portsOfDef(def) {
   throw new Error('its ports are a function the server cannot read: list the exits as a fixed list')
 }
 
+// whether a shape may take a value and turn it into another one first (z.coerce, z.preprocess, .transform): the shape
+// the server rebuilds from JSON Schema cannot, so it must not judge that setting
+function converts(s, seen) {
+  const d = s && s._zod && s._zod.def
+  if (!d || seen.has(s)) return false
+  seen.add(s)
+  if (d.coerce || d.type === 'pipe' || d.type === 'transform') return true
+  return Object.values(d).some((v) => (v && v._zod ? converts(v, seen) : v && typeof v === 'object' ? Object.values(v).some((x) => converts(x, seen)) : false))
+}
+// the settings of a box that convert; true when its whole config does
+function convertsIn(config) {
+  if (!isSchema(config)) return []
+  if (!config.shape) return converts(config, new Set())
+  return Object.keys(config.shape).filter((k) => converts(config.shape[k], new Set()))
+}
+
 function describe(mod) {
   const def = mod.m.default
   const source = def === undefined ? mod.m : def || {}
@@ -108,6 +127,7 @@ function describe(mod) {
   return {
     def: def && typeof def === 'object' ? { kind: def.kind, name: def.name, description: def.description, prompts: def.prompts, tools: def.tools, connections: def.connections, ports: portsOfDef(def), hasRun: typeof def.run === 'function' } : null,
     schemas: { config: json(source.config), input: json(source.input), output: json(source.output) },
+    converts: convertsIn(source.config),
   }
 }
 

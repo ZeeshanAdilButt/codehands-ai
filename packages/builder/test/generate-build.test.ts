@@ -6,7 +6,7 @@ import { ScriptedProvider } from '@ap/ai-providers'
 import { createRegistry } from '@ap/components'
 import { compileWorkflow } from '@ap/runtime'
 import {
-  BuildManager, catalogOf, checkClient, generateClientFiles, loadClientComponents, newInterview, readClientIr, takeTurn, writeClientFiles, plainIssues,
+  BuildManager, catalogOf, checkClient, chooseUse, generateClientFiles, loadClientComponents, newInterview, readClientIr, takeTurn, writeClientFiles, plainIssues,
   type InterviewState, closeBoxes, isolatedImporter, setComponentImporter,
 } from '../src/index.ts'
 import { COMPONENT_TS, SCRIPT_REPLIES } from './fixture.ts'
@@ -199,4 +199,19 @@ describe('build it: sandbox, provider, checks, accept or reject', () => {
     expect(mgr.get(rec.id)).toMatchObject({ status: 'failed', error: 'model unreachable' })
     expect(() => mgr.start('Demo Shop', ['read'], new ScriptedProvider([]))).toThrow(/None of those boxes needs code/)
   }, 60000)
+})
+
+describe('the name of a box that needs code', () => {
+  it('is never one of a library box, and stays the same for a box the client already has', () => {
+    for (const entry of catalog) {
+      const [folder, name] = entry.name.split('/')
+      const kind = ({ triggers: 'trigger', agents: 'agent', routes: 'route', decisions: 'decision', reviews: 'review', actions: 'action' } as Record<string, string>)[folder!] ?? 'code'
+      if (folder === 'flow') continue
+      const made = chooseUse(kind, name!, undefined, catalog)
+      expect([made.needsCode, catalog.some((c) => c.name === made.use)], entry.name).toEqual([true, false])
+    }
+    const own = [...catalog, { ...catalog[0]!, name: 'code/fee', own: true }]
+    expect(chooseUse('code', 'fee', undefined, own).use).toBe('code/fee')
+    expect(chooseUse('route', 'classify', undefined, catalog).use).toBe('routes/classify-2')
+  })
 })

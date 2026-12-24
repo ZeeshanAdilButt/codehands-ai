@@ -1,4 +1,5 @@
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { childEnv } from '@ap/ports'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { freemem } from 'node:os'
 
@@ -17,7 +18,7 @@ const answers = new Map<number, (bytes: number) => void>()
 
 function startShell(): Promise<void> {
   if (shellReady) return shellReady
-  const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', '-'], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })
+  const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', '-'], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], env: childEnv(process.env, ['PSModulePath']) })
   shell = child
   let text = ''
   shellReady = new Promise<void>((resolve) => {
@@ -76,7 +77,7 @@ function sample(pid: number): void {
     } catch {
       /* it has ended */
     }
-  } else execFile('ps', ['-o', 'rss=', '-p', String(pid)], (e, out) => void (!e && got(Number(out))))
+  } else execFile('ps', ['-o', 'rss=', '-p', String(pid)], { env: childEnv() }, (e, out) => void (!e && got(Number(out))))
 }
 
 /** Calls `over` once when the process holds more than `limit` bytes. Returns how to stop watching. */

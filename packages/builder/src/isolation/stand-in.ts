@@ -39,6 +39,16 @@ type JsonBoth = { input: unknown; output: unknown } | null
 interface Described {
   def: null | { kind: any; name: any; description?: any; prompts?: any; tools?: any; connections?: any; ports?: string[] | { fromConfig: string }; hasRun: boolean }
   schemas: Record<Part, JsonBoth>
+  /** The settings the box turns into another value before it checks them; `true` when its whole config does. */
+  converts?: string[] | true
+}
+
+/** The config shape without a judgement on the settings that convert: the box takes them as written, in its process. */
+function asWritten(schema: z.ZodType | undefined, converts: Described['converts']): z.ZodType | undefined {
+  if (!schema || !converts || (Array.isArray(converts) && !converts.length)) return schema
+  const json = (schema as z.ZodType & { jsonSchema?: unknown }).jsonSchema
+  const loose = converts !== true && schema instanceof z.ZodObject ? schema.extend(Object.fromEntries(converts.map((k) => [k, z.unknown().optional()]))) : z.any()
+  return Object.defineProperty(loose, 'jsonSchema', { value: json })
 }
 
 function rebuilt(json: JsonBoth): z.ZodType | undefined {
@@ -142,19 +152,18 @@ export interface IsolationOptions {
  */
 export function isolatedImporter(o: IsolationOptions): ComponentImporter {
   const limits = o.limits ?? limitsFrom(process.env)
-  const short = () => {
-    const c = new AbortController()
-    const t = setTimeout(() => c.abort(new BoxFault(`It did not finish loading in ${(o.loadMs ?? 30_000) / 1000} seconds`)), o.loadMs ?? 30_000)
-    return { signal: c.signal, done: () => clearTimeout(t) }
-  }
   const ask = async (job: { op: 'describe' | 'check'; bundle: string; [k: string]: unknown }) => {
-    const limit = short()
+    const c = new AbortController()
+    let t: ReturnType<typeof setTimeout> | undefined
+    const started = () => {
+      t = setTimeout(() => c.abort(new BoxFault(`It did not finish loading in ${(o.loadMs ?? 30_000) / 1000} seconds`)), o.loadMs ?? 30_000)
+    }
     try {
-      const a = await inBox(job, { signal: limit.signal, limits })
+      const a = await inBox(job, { signal: c.signal, limits, started })
       if (a.error) throw failure(a, {})
       return a.value
     } finally {
-      limit.done()
+      clearTimeout(t)
     }
   }
 
@@ -177,6 +186,7 @@ export function isolatedImporter(o: IsolationOptions): ComponentImporter {
     }
     const check: Check = async (part, value) => ((await ask({ op: 'check', bundle, part, value })) as Issue[] | null) ?? undefined
     const schemas = Object.fromEntries(PART.map((p) => [p, rebuilt(d.schemas[p])]))
+    schemas.config = asWritten(schemas.config, d.converts)
     if (!d.def) return { ...schemas, [CHECK]: check }
 
     const { ports, hasRun, ...meta } = d.def
@@ -189,7 +199,7 @@ export function isolatedImporter(o: IsolationOptions): ComponentImporter {
       [CHECK]: check,
       ...(hasRun
         ? {
-            async run({ input, config, ctx, checked }: { input: unknown; config: unknown; ctx: any; checked?: boolean }) {
+            async run({ input, config, ctx, checked, started }: { input: unknown; config: unknown; ctx: any; checked?: boolean; started?: () => void }) {
               const missing: string[] = []
               const plain: Record<string, unknown> = {}
               for (const k of PLAIN) try { plain[k] = ctx[k] } catch { missing.push(k) }
@@ -197,7 +207,7 @@ export function isolatedImporter(o: IsolationOptions): ComponentImporter {
               let strict = false // a test case's context throws for anything it cannot give
               try { void ctx.__probe } catch { strict = true }
               const signal: AbortSignal = ctx.signal ?? new AbortController().signal
-              const a = await inBox({ op: 'run', bundle, input, config, plain, missing, strict, checked: !!checked }, { signal, limits, call: callsOf(ctx), stops: isInterrupt })
+              const a = await inBox({ op: 'run', bundle, input, config, plain, missing, strict, checked: !!checked }, { signal, limits, call: callsOf(ctx), stops: isInterrupt, started })
               if (a.error) throw failure(a, ctx)
               return a.value
             },

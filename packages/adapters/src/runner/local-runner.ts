@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, rmSync, existsSync } from 'node:fs'
 import { isAbsolute, join, relative, resolve } from 'node:path'
 import { codingJobSchema, type AgentKind, type CodingJob, type CodingResult, type RunnerEvent, type TestOutcome } from './types.ts'
 import { parseAgentLine } from './parse.ts'
+import { childEnv } from '@ap/ports'
 import { killTree, runCapture, startProcess, type Exec } from './spawn.ts'
 
 export interface RepoConfig {
@@ -23,7 +24,7 @@ export interface LocalRunnerOptions {
   keepWorkdir?: boolean
   /** Added to the agent's environment (for example where a fake agent writes its log). */
   env?: Record<string, string>
-  /** Environment variables the agent may see even though they look like secrets: its own credentials. */
+  /** Environment variables the agent sees besides the ones any program needs: its own credentials, and what its tests need. */
   passEnv?: string[]
   /** Tools Claude Code may use without asking. Everything else is refused (it cannot ask anyone). */
   claudeAllowedTools?: string[]
@@ -35,17 +36,9 @@ export interface LocalRunnerOptions {
 }
 
 const DEFAULT_PASS_ENV = ['ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL', 'OPENAI_API_KEY', 'OPENAI_BASE_URL', 'CODEX_HOME', 'CLAUDE_CONFIG_DIR']
-const SECRET_NAME = /(TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|API_?KEY|PRIVATE|^AWS_|^GH_|^GITHUB_|^NPM_|^DATABASE_URL$)/i
-
-/** The environment an agent process gets: ours, minus anything that looks like a secret, plus the agent's own credentials. */
+/** The environment an agent process gets: what any program needs, plus the names in `passEnv` (the agent's own credentials). */
 export function sanitizeEnv(env: Record<string, string | undefined> = process.env, passEnv: string[] = DEFAULT_PASS_ENV): Record<string, string> {
-  const out: Record<string, string> = {}
-  for (const [k, v] of Object.entries(env)) {
-    if (v === undefined) continue
-    if (SECRET_NAME.test(k) && !passEnv.includes(k)) continue
-    out[k] = v
-  }
-  return out
+  return childEnv(env, passEnv)
 }
 
 const tail = (s: string, n: number) => (s.length > n ? '...' + s.slice(s.length - n) : s)
@@ -135,7 +128,7 @@ export class LocalRunner {
       })
     }
 
-    const git = (args: string[], cwd = workdir) => runCapture('git', ['-c', 'core.autocrlf=false', '-c', 'core.safecrlf=false', '-c', 'user.name=Code Hands AI runner', '-c', 'user.email=runner@localhost', ...args], { cwd })
+    const git = (args: string[], cwd = workdir) => runCapture('git', ['-c', 'core.autocrlf=false', '-c', 'core.safecrlf=false', '-c', 'user.name=Code Hands AI runner', '-c', 'user.email=runner@localhost', ...args], { cwd, env: childEnv(process.env, [/^GIT_/i]) })
     const must = async (args: string[], cwd?: string) => {
       const r = await git(args, cwd)
       if (r.code !== 0) throw new Error(`git ${args[0]} failed: ${(r.stderr || r.stdout).trim()}`)

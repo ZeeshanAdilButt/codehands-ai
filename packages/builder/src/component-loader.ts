@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
-import { mkdirSync, realpathSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs'
 import { isBuiltin } from 'node:module'
-import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { ComponentImporter } from './client.ts'
 
@@ -36,7 +36,8 @@ function buildError(e: unknown): never {
 /**
  * A box as one self-contained module, for a process that may read no file: its own files, the shapes it shares, zod and
  * the platform packages, all inside; only `node:` imports stay outside. Nothing runs here. The box's own files may
- * import only what is inside the client's folder, so a bundle can never carry a server file into the box.
+ * import only what is inside the client's folder, and every file that is read is checked again, so a bundle can never
+ * carry a server file into the box.
  */
 export async function bundleBox(file: string, o: { repoRoot: string; zodDir: string }): Promise<string> {
   const esbuild = await import('esbuild')
@@ -45,6 +46,8 @@ export async function bundleBox(file: string, o: { repoRoot: string; zodDir: str
   const client = real(resolve(file, '../../../..'))
   const inClient = (p: string) => p.startsWith(client + sep)
   const source = (name: string) => join(o.repoRoot, 'packages', name, 'src', 'index.ts')
+  // the only places a file of a bundle may come from: the client's folder, the platform's packages, zod and yaml
+  const roots = [client, ...['core', 'components', 'ports'].map((n) => join(o.repoRoot, 'packages', n, 'src')), o.zodDir, join(o.repoRoot, 'node_modules', 'yaml')].filter(existsSync).map(real)
   const SEEN = Symbol()
   const built = await esbuild
     .build({
@@ -63,6 +66,13 @@ export async function bundleBox(file: string, o: { repoRoot: string; zodDir: str
         {
           name: 'box',
           setup(b) {
+            // every file that is read passes here, also the ones esbuild finds by itself for a patterned import
+            b.onLoad({ filter: /.*/, namespace: 'file' }, (a) => {
+              const found = real(a.path)
+              if (!roots.some((r) => found === r || found.startsWith(r + sep))) return { errors: [{ text: `takes in "${basename(a.path)}", which is outside the client's folder` }] }
+              if (inClient(found) && a.with.type && a.with.type !== 'json') return { errors: [{ text: `"${basename(a.path)}" may not be read as ${a.with.type}: a component takes in code and JSON only` }] }
+              return undefined
+            })
             b.onResolve({ filter: /.*/ }, async (a) => {
               if (a.pluginData === SEEN || a.kind === 'entry-point') return
               const own = isAbsolute(a.importer) && inClient(real(a.importer))

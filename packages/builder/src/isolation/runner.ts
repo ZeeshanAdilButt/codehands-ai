@@ -204,6 +204,8 @@ export interface JobOptions {
   /** Makes one call of the box. Throwing `stop` ends the box and the job with that error. */
   call?: (method: string, args: unknown[]) => Promise<unknown>
   stops?: (error: unknown) => boolean
+  /** Called when the job has its turn: a time limit starts here, not while the job waits for a free process. */
+  started?: () => void
 }
 
 export async function inBox(job: Job, o: JobOptions): Promise<BoxAnswer> {
@@ -213,6 +215,7 @@ export async function inBox(job: Job, o: JobOptions): Promise<BoxAnswer> {
   let unwatch = () => {}
   const abort = () => box?.kill(o.signal.reason)
   try {
+    o.started?.()
     await samplerReady()
     o.signal.throwIfAborted()
     box = take(o.limits.memoryMb)

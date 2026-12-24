@@ -30,7 +30,7 @@ beforeAll(async () => {
   c = await createConsoleContext({
     repoRoot, dataDir: join(scratch, 'data'), clientsDir: join(scratch, 'clients'), memory: true, connectorFetch: net.fetch,
     env: { PATH: process.env.PATH, FAKE_MODE: 'claude', FAKE_RECORD: rec, FAKE_ANSWER: REPLY, FAKE_API_KEY_SOURCE: 'ANTHROPIC_API_KEY' },
-    claude: { command: process.execPath, prefixArgs: [fakeCli] },
+    claude: { command: process.execPath, prefixArgs: [fakeCli], passEnv: [/^FAKE_/] },
     codex: { command: 'definitely-not-installed-xyz' },
   })
   // the stand-in signs in with an API key, which is only used when the owner said so

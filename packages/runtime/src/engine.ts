@@ -171,11 +171,14 @@ export class RunEngine {
       const cfg = { configurable: { thread_id: runId }, recursionLimit: RECURSION_LIMIT }
 
       // An answer is for one review. A message delivered again after the run moved on must not answer the next one.
+      // An answer can also come before the pause it answers was saved (a pass that failed in between): it is kept.
+      let early: HumanAnswer | undefined
       if (resume && opts.reviewId) {
         const tuple = await saver.getTuple(cfg)
         const asked = (tuple?.pendingWrites ?? []).filter(([, channel]) => channel === '__interrupt__').flatMap(([, , value]) => value as { value?: { reviewId?: string } }[])
         if (!asked.some((i) => i.value?.reviewId === opts.reviewId)) {
           if (wasWaiting) return { status: 'waiting' }
+          early = resume
           resume = undefined
         }
       }
@@ -238,6 +241,8 @@ export class RunEngine {
           throw e
         })
         await recorder.write({ ...ids, type: 'run.waiting', data: { reason: 'review', review: out.__interrupt__[0].value } })
+        // the pause is saved now; if it is the one the answer in hand is for, the box takes it in a pass of its own
+        if (early && out.__interrupt__[0].value?.reviewId === opts.reviewId) return this.process(tenantId, runId, early, opts)
         return { status: 'waiting' }
       }
       opts.signal?.throwIfAborted()

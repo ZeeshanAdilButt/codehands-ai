@@ -97,8 +97,8 @@ export interface ConsoleOptions {
   providerOverrides?: ConstructorParameters<typeof ProviderRegistry>[0]['overrides']
   anthropicBaseUrl?: string
   modelFetch?: typeof fetch
-  claude?: { command?: string; prefixArgs?: string[] }
-  codex?: { command?: string; prefixArgs?: string[] }
+  claude?: { command?: string; prefixArgs?: string[]; passEnv?: RegExp[] }
+  codex?: { command?: string; prefixArgs?: string[]; passEnv?: RegExp[] }
 }
 
 export const defaultRepoRoot = fileURLToPath(new URL('../../../', import.meta.url))

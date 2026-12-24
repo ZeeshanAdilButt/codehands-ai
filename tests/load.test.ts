@@ -6,8 +6,12 @@
  *
  * With AP_TEST_POSTGRES_URL it makes its own database on that server and drops it at the end; without it, the embedded
  * one. The counts must hold anywhere. The time limits are about three times what was measured on one Windows PC.
- * The dead worker is stood in for by one that stops answering inside this process, not by a killed process.
+ * On Postgres the dead worker is a process of its own that is killed (load-worker.ts). The embedded database cannot be
+ * shared by two processes, so there a worker that stops answering inside this one stands in for it.
  */
+import { spawn } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
+import { fileURLToPath } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import pg from 'pg'
 import { PgQueue } from '@ap/adapters'
@@ -17,6 +21,8 @@ import { components, gate, hold } from './load-components.ts'
 import { deploy, miniPlatform } from './helpers.ts'
 
 const url = process.env.AP_TEST_POSTGRES_URL
+// a server database needs one key for every process on it; the killed worker inherits it
+if (url) process.env.AP_EXECUTION_KEY ??= randomBytes(32).toString('hex')
 const WORKSPACES = Array.from({ length: 20 }, (_, i) => `w${String(i + 1).padStart(2, '0')}`)
 const BIG = WORKSPACES[0]
 const BIG_HISTORY = 20_000
@@ -110,6 +116,35 @@ describe.skipIf(!process.env.AP_LOAD)('load: long history, many workspaces, a lo
     if (url) await admin(`drop database if exists ${name} with (force)`)
   })
 
+  /** A worker process that is killed once all four of its jobs have acted on the outside. */
+  async function killedWorker(database: string) {
+    const env: NodeJS.ProcessEnv = { ...process.env, AP_LOAD_DATABASE: database }
+    delete env.ANTHROPIC_API_KEY
+    const child = spawn(process.execPath, ['--import', 'tsx', 'tests/load-worker.ts'], { cwd: fileURLToPath(new URL('..', import.meta.url)), env, stdio: ['ignore', 'ignore', 'inherit'] })
+    const gone = new Promise((r) => child.once('exit', r))
+    try {
+      for (let i = 0; i < 600 && child.exitCode === null && (await count('load_effects')) < 4; i++) await new Promise((r) => setTimeout(r, 100))
+      expect(await count(`queue_messages where status = 'active'`)).toBe(4)
+      expect(await count('load_effects')).toBe(4)
+    } finally {
+      child.kill('SIGKILL')
+      await gone
+    }
+  }
+
+  /** The same inside this process: its jobs never end, its heartbeats and completions do nothing. */
+  async function silentWorker() {
+    const silent = new PgQueue(p.root, { maxAttempts: 5 })
+    silent.touch = async () => true
+    silent.complete = async () => {}
+    const lost = new Worker(silent, p.engine, { heartbeatMs: 3_600_000 })
+    gate.closed = true
+    for (let i = 0; i < 4; i++) void lost.tick().catch(() => {})
+    for (let i = 0; i < 3000 && gate.waiting < 4; i++) await new Promise((r) => setTimeout(r, 10))
+    expect(gate.waiting).toBe(4)
+    gate.closed = false
+  }
+
   it('finishes every run, although one worker is lost and half of the answers never reach the queue', async () => {
     const live: { t: string; runId: string }[] = []
     const reviewed: typeof live = []
@@ -128,15 +163,8 @@ describe.skipIf(!process.env.AP_LOAD)('load: long history, many workspaces, a lo
     const at = performance.now()
 
     // the lost worker: it takes four jobs, acts on the outside, and is never heard of again
-    const silent = new PgQueue(p.root, { maxAttempts: 5 })
-    silent.touch = async () => true
-    silent.complete = async () => {}
-    const lost = new Worker(silent, p.engine, { heartbeatMs: 3_600_000 })
-    gate.closed = true
-    for (let i = 0; i < 4; i++) void lost.tick().catch(() => {})
-    for (let i = 0; i < 3000 && gate.waiting < 4; i++) await new Promise((r) => setTimeout(r, 10))
-    expect(gate.waiting).toBe(4)
-    gate.closed = false
+    if (target) await killedWorker(target.href)
+    else await silentWorker()
     await p.root.query(`update queue_messages set locked_at = now() - interval '1 hour' where status = 'active'`)
 
     const claimedBy: string[] = []

@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process'
+import { childEnv } from '@ap/ports'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { extname, join } from 'node:path'
@@ -15,6 +16,11 @@ export interface DoclingOptions {
   env?: Record<string, string>
   /** Folder for the temporary copy of the input. Default: the system temp folder. */
   tempDir?: string
+}
+
+/** Docling reads files that people send in, so it gets where its models are and nothing of the server's secrets. */
+export function doclingEnv(extra: Record<string, string> = {}, env: Record<string, string | undefined> = process.env): Record<string, string> {
+  return { ...childEnv(env, ['HF_HOME', 'HF_HUB_OFFLINE', 'TRANSFORMERS_OFFLINE', 'TORCH_HOME', 'DOCLING_ARTIFACTS_PATH', 'OMP_NUM_THREADS', 'CUDA_VISIBLE_DEVICES', 'LD_LIBRARY_PATH', 'VIRTUAL_ENV']), ...extra, PYTHONIOENCODING: 'utf-8' }
 }
 
 /**
@@ -34,7 +40,7 @@ export class DoclingReader implements DocumentReader {
   private ready?: Promise<boolean>
   available(): Promise<boolean> {
     this.ready ??= new Promise<boolean>((resolve) => {
-      execFile(this.o.python, ['-I', '-c', 'import docling'], { timeout: 60_000 }, (e) => resolve(!e))
+      execFile(this.o.python, ['-I', '-c', 'import docling'], { timeout: 60_000, env: doclingEnv(this.o.env) }, (e) => resolve(!e))
     })
     return this.ready
   }
@@ -47,7 +53,7 @@ export class DoclingReader implements DocumentReader {
       const outFile = join(dir, 'out.json')
       await writeFile(inFile, input.data)
       await new Promise<void>((resolve, reject) => {
-        execFile(this.o.python, ['-I', SCRIPT, inFile, outFile], { signal: input.signal, timeout: this.o.timeoutMs ?? 600_000, maxBuffer: 16 * 1024 * 1024, env: { ...process.env, ...(this.o.env ?? {}), PYTHONIOENCODING: 'utf-8' } }, (e, _out, err) => {
+        execFile(this.o.python, ['-I', SCRIPT, inFile, outFile], { signal: input.signal, timeout: this.o.timeoutMs ?? 600_000, maxBuffer: 16 * 1024 * 1024, env: doclingEnv(this.o.env) }, (e, _out, err) => {
           if (e) reject(new Error(`docling failed: ${String(err || e.message).split('\n').slice(-5).join(' | ').slice(0, 600)}`))
           else resolve()
         })
