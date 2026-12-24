@@ -62,7 +62,7 @@ Who may write: in the tables below `owner` means the agency (`agency-owner`; mos
 | `POST /v1/prompts/:key/preview` | any | what the model would be sent: `{ customer?, version?, text?, customerVersion?, customerText?, workflow?, nodeId? }` gives `parts` (`prompt`, `customer`, `memory`, each in pieces that say where they come from) and `missing` (customer values that are not there and have no default). Nothing is saved and no model is called |
 | `GET /v1/prompts/:key/customer-metrics?workflow=` | any | the figures below per customer and per version of the customer's text |
 | `GET /v1/prompts/:key/metrics?workflow=` | any | per version of one prompt, newest first: live runs of the last 90 days that used it, pass rate (the box finished, did not hand off to a person, and no review changed a field it produced), retries per run, review-correction rate, handed off, failed, average tokens and cost per run, and the test score of each deployment that pins it (`testScore` is the first such deployment's) |
-| `GET /v1/prompt-metrics?workflow=` | any | the same for every prompt key (the Quality > Prompts screen) |
+| `GET /v1/prompt-metrics?workflow=` | any | the same for every prompt key |
 | `GET /v1/workflows/:name/tests` | any | the test cases of the workflow with the last score |
 | `GET /v1/workflows/:name/boxes/:nodeId/runs` | any | recent visits of one box: status, exit, ms, cost, model, error |
 | Code tab | | **not built**: reading a component's source at the live commit needs the git integration (phase 2) |

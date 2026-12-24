@@ -58,6 +58,20 @@ The labels as a flow: Draft, Staging, Live, and the previous live (the target of
 
 Question: what starts on a timer? Plain timing ("Every weekday at 08:00") for cron and intervals, next and last run, active or paused, the rule for times missed while the server was off (run once, skip, catch up), customer. Presets for new schedules (every 15 minutes, hourly, daily, weekdays, a cron line, every N seconds), a preview of the next five runs and removal behind a confirmation. Runs a schedule starts have the trigger `schedule`, so Runs can filter them.
 
+## Customers
+
+Who writes to the client. The list shows each customer with how they are recognised, their runs, success and cost of the last 30 days. Names that only runs or prompt texts know are listed below it and can be added as a customer.
+
+One customer: their prompts (which version is live, which is a draft), recent runs, how we recognise them, their values (`{{customer.tone}}` in a prompt) and the workflow they use instead of the normal one. Rules look at the mail address, the mail domain (the exact domain, not the ones below it), a field in the data or a web request header. A rule that another customer already has is refused. When the rules of two customers fit one message, the run has no customer. Try a message takes a pasted email or JSON and says whose it is; nothing is saved. An archived customer is no longer recognised; runs, texts and values stay.
+
+A From address can be forged. Use a rule to choose a tone or a workflow, not to give somebody access.
+
+## Prompts
+
+The prompts are on the left; on the right the text for everyone or for one customer, beside what the model sees. In that view each part is marked with where it comes from: the prompt, the text for the customer, memory. Values are marked inside the text and a missing one stands out. Places the box fills in, like `{{subject}}`, stay as they are.
+
+A text for a customer is added to the prompt or used instead of it. Saving makes a draft; a live one is in use from the next run on, without a deploy. A run keeps the version it started with, over a pause and in a replay. A new version of the text for everyone is used once the workflow is deployed again. Versions compares an earlier version with the live one and makes it live again; Numbers shows what each version did in live runs, and the same by customer.
+
 ## Alerts
 
 What fired (open or all, with a count, mark as seen, links to the runs and deployments) and the rules in words, with their numbers ("hours a review may wait: 24") that the owner can change, turn off or remove. New rules have a number field per type, an email, a Slack tick (once a webhook is saved), and for success and time rules an opt in to roll live back. A delivery that failed is shown under the alert.

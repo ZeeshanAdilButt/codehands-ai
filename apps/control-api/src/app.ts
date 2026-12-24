@@ -571,7 +571,7 @@ export function createApp(p: Platform, o: AppOptions = {}) {
   // ---- Prompts (the Prompt tab) ----
   app.get('/v1/prompts', async (c) => c.json(await s.prompts.list(t(c))))
   app.get('/v1/prompts/:key', async (c) => c.json({ versions: await s.prompts.versions(t(c), c.req.param('key')), layers: await s.prompts.layers(t(c), c.req.param('key')) }))
-  // how each version did: runs, pass rate, retries, review corrections, tokens, cost, test score (Box drawer History, Quality > Prompts)
+  // how each version did: runs, pass rate, retries, review corrections, tokens, cost, test score (box drawer, Prompts > Numbers)
   app.get('/v1/prompts/:key/metrics', async (c) => {
     const key = c.req.param('key')
     return c.json((await s.prompts.metrics(t(c), { key, workflow: c.req.query('workflow') }))[0] ?? { key, versions: [] })
