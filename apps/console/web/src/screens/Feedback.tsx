@@ -36,10 +36,14 @@ const word = (v: Leaf | undefined) => {
 /** What a person changed, field by field. The correction may hold only the fields that were changed, so what it leaves out was not removed. */
 function Changed({ r }: { r: Row }) {
   const moved = diffJson(r.before, r.after).filter((c) => c.kind === 'changed' || c.kind === 'added')
-  if (!moved.length) return <span className="muted">Nothing in the data, only the answer</span>
+  // an entry left out of a list that the correction does hold was taken out
+  const held = new Set(r.after && typeof r.after === 'object' ? Object.keys(r.after) : [])
+  const out = [...new Set(diffJson(r.before, r.after).filter((c) => c.kind === 'removed' && c.path.includes('[') && held.has(c.path.split(/[.[]/)[0])).map((c) => c.path.replace(/\].*$/, ']')))]
+  if (!moved.length && !out.length) return <span className="muted">No field changed</span>
   return (
     <span className="fb">
       {moved.slice(0, 2).map((c) => <span key={c.path}><b>{c.path === '(root)' ? 'Answer' : c.path}</b> {word(c.to)}{c.kind === 'changed' && <span className="muted">, was {word(c.from)}</span>}</span>)}
+      {out.slice(0, 2).map((p) => <span key={p}><b>{p}</b> taken out</span>)}
       {moved.length > 2 && <span className="small muted">and {plural(moved.length - 2, 'more field')}</span>}
     </span>
   )
@@ -52,9 +56,9 @@ export function Feedback() {
 
   const cols: Column<Row>[] = [
     { key: 'what', header: 'Change', primary: true, cell: (r) => <Changed r={r} /> },
-    { key: 'step', header: 'Step', cell: (r) => r.nodeId },
+    { key: 'step', header: 'Step', cell: (r) => <span className="nowrap">{r.nodeId}</span> },
     { key: 'used', header: 'Helped later', cell: (r) => (r.usedLater ? 'Yes' : <span className="muted">Not yet</span>) },
-    { key: 'when', header: 'When', cell: (r) => <a href={`#/runs/${r.runId}`} title={exact(r.createdAt)} aria-label={`The run of ${ago(r.createdAt)}`}>{ago(r.createdAt)}</a> },
+    { key: 'when', header: 'When', cell: (r) => <a className="nowrap" href={`#/runs/${r.runId}`} title={exact(r.createdAt)} aria-label={`The run of ${ago(r.createdAt)}`}>{ago(r.createdAt)}</a> },
   ]
 
   return (
