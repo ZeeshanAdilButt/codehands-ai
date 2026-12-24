@@ -8,7 +8,7 @@ import * as coreNs from '@ap/core'
 import * as portsNs from '@ap/ports'
 import * as componentsNs from '@ap/components'
 import { BuildManager, InterviewStore, ProjectRegistry, catalogOf, closeBoxes, codeHere, esbuildImporter, isolatedCode, isolatedImporter, limitsFrom, preflight, registerHostModules, setComponentImporter, type LoadReport, type SdkSources } from '@ap/builder'
-import { combinedFakeModel, createPlatform, createSealer, EnvVault, FileVault, LayeredVault, prepareGuest, registerDemoSystems, seedOrderIntake, type Platform } from '@ap/control-api'
+import { combinedFakeModel, createPlatform, createSealer, EnvVault, FileVault, LayeredVault, prepareGuest, registerDemoSystems, restoreStandIns, seedOrderIntake, type Platform } from '@ap/control-api'
 import type { FetchFn } from '@ap/connectors'
 import type { BlueprintRegistry } from '@ap/blueprints'
 import { ProjectManager } from './projects.ts'
@@ -179,6 +179,8 @@ export async function createConsoleContext(o: ConsoleOptions = {}): Promise<Cons
   // blueprints whose stand-in systems keep their data on disk register them again for every workspace they were set up in
   const standIns = o.memory ? undefined : standInsDir(dataDir)
   for (const t of await p.services.admin.tenants()) for (const b of allBlueprints) if (b.restore) await b.restore(p, t.id, { dataDir: standIns })
+  // the others are made again when a run asks for them
+  restoreStandIns(p, allBlueprints)
 
   // older versions kept the Anthropic key in settings.json in plain text: move it to the vault, and only then remove it
   const plain = settings.read().anthropicApiKey

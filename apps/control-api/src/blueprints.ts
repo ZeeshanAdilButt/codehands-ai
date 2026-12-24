@@ -51,6 +51,25 @@ export async function prepareWorkspaceForBlueprint(p: Platform, bp: Blueprint, t
 }
 
 /**
+ * Makes the stand-in systems of a blueprint again when a connection asks for one that this process does not have, as after
+ * a restart. Only the stand-ins: the saved connections, which somebody may have changed since, are left as they are.
+ */
+export function restoreStandIns(p: Platform, blueprints: Blueprint[]): void {
+  const busy = new Map<string, Promise<void>>()
+  p.onMissingStandIn(async (instance) => {
+    const cut = instance.lastIndexOf(':')
+    const [tenantId, name] = [instance.slice(0, cut), instance.slice(cut + 1)]
+    // a blueprint with a `restore` keeps its stand-ins on disk and was restored on start
+    const bp = cut > 0 ? blueprints.find((b) => b.setup && !b.restore && b.meta.systems.some((s) => s.name === name)) : undefined
+    if (!bp) return
+    const key = `${tenantId}|${bp.meta.name}`
+    const only = { ...p, services: { ...p.services, connections: { upsert: async () => undefined } } } as unknown as Platform
+    if (!busy.has(key)) busy.set(key, Promise.resolve(bp.setup!(only, tenantId)).then(() => undefined).finally(() => busy.delete(key)))
+    await busy.get(key)
+  })
+}
+
+/**
  * Sets one tenant up for a blueprint: the first prompts (labelled live), the models, whatever fake systems,
  * connections and policies the blueprint asks for, a run budget, and a bundle of its workflow labelled live.
  */

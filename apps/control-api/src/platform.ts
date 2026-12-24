@@ -167,6 +167,12 @@ export async function createPlatform(o: PlatformOptions = {}) {
   // connections: adapters are chosen by kind, instances are registered by name (demo ERP, tests)
   const dbInstances = new Map<string, Database>()
   const httpInstances = new Map<string, Http>()
+  // stand-ins live in this process and their connections in the database: after a restart the first use asks for them again
+  let missingStandIn: ((instance: string) => Promise<void>) | undefined
+  const standIn = async <T>(of: Map<string, T>, instance: string): Promise<T | undefined> => {
+    if (!of.has(instance)) await missingStandIn?.(instance)
+    return of.get(instance)
+  }
   const drivers: Drivers = {
     database: {
       postgres: async ({ secret }) => {
@@ -174,7 +180,7 @@ export async function createPlatform(o: PlatformOptions = {}) {
         return createPgDatabase(secret)
       },
       pglite: async ({ settings }) => {
-        const d = dbInstances.get(settings.instance)
+        const d = await standIn(dbInstances, settings.instance)
         if (!d) throw new Error(`no embedded database registered as "${settings.instance}"`)
         return d
       },
@@ -182,7 +188,7 @@ export async function createPlatform(o: PlatformOptions = {}) {
     http: {
       fetch: async ({ settings, secret }) => new FetchHttp({ baseUrl: settings.baseUrl, headers: secret ? { authorization: `Bearer ${secret}` } : {} }),
       fake: async ({ settings }) => {
-        const h = httpInstances.get(settings.instance)
+        const h = await standIn(httpInstances, settings.instance)
         if (!h) throw new Error(`no fake http system registered as "${settings.instance}"`)
         return h
       },
@@ -392,6 +398,8 @@ export async function createPlatform(o: PlatformOptions = {}) {
     },
     registerDatabase: (name: string, db: Database) => void dbInstances.set(name, db),
     registerHttp: (name: string, h: Http) => void httpInstances.set(name, h),
+    /** Called when a connection points at a stand-in this process does not have; it may register it. */
+    onMissingStandIn: (f: (instance: string) => Promise<void>) => void (missingStandIn = f),
     services: { clientTables, clientView, admin, retention,memory, prompts, customers, budgets, policy, monitoring, deployments, connections, runs, waits, recovery, housekeeping, tests, ingress, mcp: mcpService },
     close: async () => {
       await mcpService.close()
