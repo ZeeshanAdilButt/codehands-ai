@@ -51,15 +51,47 @@ Who may write: in the tables below `owner` means the agency (`agency-owner`; mos
 | --- | --- | --- |
 | `GET /v1/components` | any | the palette: every component with kind, exits, prompts, tools, connections and the JSON schemas of config, input and output (draw the form from these) |
 | `GET /v1/components/:folder/:name/usage` | any | every workflow label that uses this component, with box ids ("before saving a shared component") |
-| `GET /v1/prompts`, `GET /v1/prompts/:key` | any | prompt keys; versions with labels; customer layers |
+| `GET /v1/prompts`, `GET /v1/prompts/:key` | any | prompt keys with the live, draft and newest version and how many customers have their own text; versions with labels; customer texts (`layers`) |
 | `POST /v1/prompts/:key/versions` | client-admin | a new version (becomes `draft`, or `live` for the first) |
 | `PUT /v1/prompts/:key/labels/:label` | client-admin | `{ version }` moves a label (going live is this) |
-| `PUT /v1/prompts/:key/layers/:customer` | client-admin | extra instructions for one customer |
+| `GET /v1/prompt-use` | agency | per prompt key: the workflows and boxes that use it, per label, with the version that deployment froze |
+| `GET /v1/prompts/:key/customers`, `GET /v1/customer-texts?customer=` | any | the text customers have of their own, for one prompt or of one customer: `{ key, customer, name, live, draft, versions }`; a version has `version`, `text`, `mode`, `note`, who and when |
+| `POST /v1/prompts/:key/customers/:customer/versions` | client-admin | `{ text, mode?, note?, live? }`: a new version of that text. It is a draft until it is made live. `mode` is `add` (after the prompt, the default) or `replace` (instead of it) |
+| `PUT /v1/prompts/:key/customers/:customer/labels/:label` | client-admin | `{ version }` points `live` or `draft` at a version, an earlier one too; `null` takes it away. A run keeps the version it started with; the next run gets the new one, without a deployment |
+| `PUT /v1/prompts/:key/layers/:customer` | client-admin | `{ text }`: saves a new version (`add`) and makes it live in one step |
+| `POST /v1/prompts/:key/preview` | any | what the model would be sent: `{ customer?, version?, text?, customerVersion?, customerText?, workflow?, nodeId? }` gives `parts` (`prompt`, `customer`, `memory`, each in pieces that say where they come from) and `missing` (customer values that are not there and have no default). Nothing is saved and no model is called |
+| `GET /v1/prompts/:key/customer-metrics?workflow=` | any | the figures below per customer and per version of the customer's text |
 | `GET /v1/prompts/:key/metrics?workflow=` | any | per version of one prompt, newest first: live runs of the last 90 days that used it, pass rate (the box finished, did not hand off to a person, and no review changed a field it produced), retries per run, review-correction rate, handed off, failed, average tokens and cost per run, and the test score of each deployment that pins it (`testScore` is the first such deployment's) |
 | `GET /v1/prompt-metrics?workflow=` | any | the same for every prompt key (the Quality > Prompts screen) |
 | `GET /v1/workflows/:name/tests` | any | the test cases of the workflow with the last score |
 | `GET /v1/workflows/:name/boxes/:nodeId/runs` | any | recent visits of one box: status, exit, ms, cost, model, error |
 | Code tab | | **not built**: reading a component's source at the live commit needs the git integration (phase 2) |
+
+### Customers
+
+The customers of a client: the businesses or people who write to that client. (A workspace is a client.)
+
+| Call | Role | What it gives the screen |
+| --- | --- | --- |
+| `GET /v1/customers` | agency | `{ days, customers, unlisted }`: every customer with live runs, success, cost and last run over 30 days. `unlisted` are names that runs or prompt texts use without a customer behind them |
+| `POST /v1/customers` | agency | `{ name, id?, match?, values?, workflows?, note? }`. The `id` is made from the name; give one to take over a name from `unlisted`. 409 when a rule already belongs to another customer |
+| `GET /v1/customers/:id`, `PATCH /v1/customers/:id` | agency | one customer; the same fields to change |
+| `POST /v1/customers/:id/archive`, `.../restore` | agency | an archived customer is not recognised and has no workflow of their own; texts, values and runs stay |
+| `POST /v1/customers/:id/match-test` | agency | `{ sample }`: an email with its `From:` line, one address, or JSON (`{ headers, body }` or only the body). Says whose it is and by which rule. Nothing of it is kept |
+
+**Whose message it is.** A customer named by the caller (`x-customer`, or `customer` in the API) wins and is kept as it is
+written. Otherwise the rules (`match`) are looked at, the more exact kind first: `{ kind: 'address', value }`,
+`{ kind: 'domain', value }` (exactly this domain, not one below it), `{ kind: 'header', name, value }` (webhooks),
+`{ kind: 'field', path: '$.order.account', values }`. No rule fits, or two customers fit equally well: the run has no
+customer. The address is the `from` of the message, which a sender can forge, so a customer's text and values must hold
+nothing another customer may not read.
+
+**Values.** `values` fill `{{customer.tone}}` in a prompt or in a customer's text; `{{customer.name}}` is the name, and
+`{{customer.tone|friendly}}` says what to use without one. A value that is missing and has no default stops the box in a
+test run, a replay and a run on `draft` or `staging`; in a live run the place stays in the text as it was written.
+
+**Own workflow.** `workflows` is `{ asked: other }`: a live run asked for on the first goes to the second, if that one is
+live. Tests and drafts run what was asked for. A message delivered twice gives one run, whatever changed in between.
 
 ### Runs
 
@@ -67,7 +99,7 @@ Who may write: in the tables below `owner` means the agency (`agency-owner`; mos
 | --- | --- | --- |
 | `GET /v1/runs?workflow=&status=&mode=&limit=` | any | the list; the filter choices it offers (workflows, triggers, customers) are those of the last 90 days |
 | `GET /v1/run-list?status=&workflow=&trigger=&customer=&mode=&from=&to=&q=&sort=&limit=&offset=` | agency | the Runs screen: `{ items, total, totalCostUsd, counts, workflows, triggers, customers, causes }`. `status` and `mode` (`live`, `test`, `replay`) may list several (`failed,waiting`); `sort` is `newest`, `oldest`, `cost` or `duration`; `items` carry duration, box count and the box a run stopped at; `causes` group failed runs by reason |
-| `GET /v1/runs/:id?view=` | agency | the run, a row per box visit (input, output, exit, cost, tokens, model, prompt versions), its reviews and its newest 2,000 events, in order, with `eventsTotal` (all of them through `/events`), and the texts the boxes ran with: `prompts` (by version), `customerTexts` (`{ id, key, customer, version, text }`; `version` is null while customer texts have no numbers) and `memories`. `view=summary` leaves the boxes, events and texts out, for a page that asks again and again |
+| `GET /v1/runs/:id?view=` | agency | the run, a row per box visit (input, output, exit, cost, tokens, model, prompt versions), its reviews and its newest 2,000 events, in order, with `eventsTotal` (all of them through `/events`), and the texts the boxes ran with: `prompts` (by version), `customerTexts` (`{ id, key, customer, version, text }`; with `customerName` and `mode`) and `memories`. `view=summary` leaves the boxes, events and texts out, for a page that asks again and again |
 | `GET /v1/runs/:id/trace?limit=` | agency | where the time and the money went, as a tree: `{ root, totals, shown, now, callsLeftOut, purged }`. A span has `id`, `kind` (`run`, `box`, `loop`, `item`, `try`, `model`, `tool`, `database`, `http`, `person`, `pause`, `queue`), `name`, `start`, `end` (null while it goes on), `ms`, `waitMs` (waiting for a person, the next try or a worker), `workMs`, `state` (`ok`, `failed`, `running`, `waiting`, `cancelled`), cost, tokens, model and `children`. No prompt, input or output is in it. At most `limit` spans (1,500; 5,000 at most): what failed, what is open and the slowest path stay, and a span says how many of its children are left out (`hidden`). `totals` always count the whole run. Of a run with more than 20,000 calls the newest 20,000 are read |
 | `GET /v1/runs/:id/trace?span=&offset=&limit=` | agency | what is inside one span, a page at a time (200, at most 500): `{ span, offset, total, children }`; 404 when the run has no such span |
 | `GET /v1/runs/:id/steps/:node?visit=&after=` | agency | one visit of a box (the first when `visit` is left out): `{ box, events, eventsTotal, reviews, prompts, customerTexts, memories, typedPrompt }`. `events` are the first 100 of that visit with their calls in full; `after` (a sequence number) gives the next ones. Hidden values are markers. 404 when the box did not run |
@@ -405,6 +437,20 @@ Three rules sit on top: only an owner may put a bundle on the `live` or `canary`
 | `POST /v1/prompts/:key/versions` | `prompts.write` | owner, builder, client admin (client admin only if the workspace allows prompts) |
 | `PUT /v1/prompts/:key/labels/:label` | `prompts.write` | owner, builder, client admin (client admin only if the workspace allows prompts) |
 | `PUT /v1/prompts/:key/layers/:customer` | `prompts.write` | owner, builder, client admin (client admin only if the workspace allows prompts) |
+| `GET /v1/customer-texts` | `prompts.read` | owner, builder, client admin (client admin only if the workspace allows prompts) |
+| `GET /v1/prompts/:key/customers` | `prompts.read` | owner, builder, client admin (client admin only if the workspace allows prompts) |
+| `GET /v1/prompts/:key/customer-metrics` | `prompts.read` | owner, builder, client admin (client admin only if the workspace allows prompts) |
+| `POST /v1/prompts/:key/preview` | `prompts.read` | owner, builder, client admin (client admin only if the workspace allows prompts) |
+| `POST /v1/prompts/:key/customers/:customer/versions` | `prompts.write` | owner, builder, client admin (client admin only if the workspace allows prompts) |
+| `PUT /v1/prompts/:key/customers/:customer/labels/:label` | `prompts.write` | owner, builder, client admin (client admin only if the workspace allows prompts) |
+| `GET /v1/prompt-use` | `platform.read` | owner, builder |
+| `GET /v1/customers` | `platform.read` | owner, builder |
+| `GET /v1/customers/:id` | `platform.read` | owner, builder |
+| `POST /v1/customers/:id/match-test` | `platform.read` | owner, builder |
+| `POST /v1/customers` | `build.write` | owner, builder |
+| `PATCH /v1/customers/:id` | `build.write` | owner, builder |
+| `POST /v1/customers/:id/archive` | `build.write` | owner, builder |
+| `POST /v1/customers/:id/restore` | `build.write` | owner, builder |
 | `GET /v1/components` | `platform.read` | owner, builder |
 | `GET /v1/workflows` | `platform.read` | owner, builder |
 | `GET /v1/workflows/:name` | `platform.read` | owner, builder |

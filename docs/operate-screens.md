@@ -23,7 +23,7 @@ Two questions, one view: a shop owner asks what came in, what came out and why i
 - **The chosen step, on the right (under the list on a phone).** The address keeps it: `?box=read&visit=2&tab=model`, or `?span=` for any other row.
   - The whole run: what came in and what came out, who decided what, the comparison with the original when it is a replay, and the verdict of a person.
   - A box: Input and output side by side, What changed, Model, Calls, Record (everything written down about it) and Rerun from here.
-  - Model reads as a conversation: standing instructions, prompt, customer text, memories, answer. The customer text is the one this run used, also after it was changed. It has a place for a version number once customer texts have versions.
+  - Model reads as a conversation: standing instructions, prompt, customer text, memories, answer. The customer text is the one this run used, also after it was changed. Its version is named.
   - A person's answer: who, when, after how long, the comment and each correction as was and is. Only here is a removed text red. What changed is neutral: an input that a box did not pass on is not an error.
 - **Rerun from here:** another model, another prompt text, or both. The cost is estimated before anything runs (`POST /api/runs/:id/rerun-box/estimate`: this box and the ones after it, at the tokens they used, on the model each would use), a real model gets a warning, and a confirmation says exactly what happens: a new run is made, the earlier boxes answer from the record, nothing outside is called or written, the original is unchanged.
 - **Flow** is the workflow picture with the status of each box, **Replays** the runs made from this one.

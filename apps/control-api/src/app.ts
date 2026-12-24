@@ -16,6 +16,7 @@ import { prepareBuildJobs } from './builder.ts'
 import { CONNECTOR_LIBRARY, DOCUMENT_INPUTS, kindOf } from './connector-library.ts'
 import { mountQuality } from './quality-routes.ts'
 import { mountReviewNotices } from './notice-routes.ts'
+import { mountCustomers } from './customer-routes.ts'
 import { mountConnectionSetup } from './connections-routes.ts'
 import { ImportBody, importYaml } from './workflow-import.ts'
 import { HttpError, type Env } from './context.ts'
@@ -780,6 +781,7 @@ export function createApp(p: Platform, o: AppOptions = {}) {
 
   mountQuality(app, p, { t, json, HttpError })
   mountReviewNotices(app, p, { t, json })
+  mountCustomers(app, p, { t, json })
   mountConnectionSetup(app, p, { t, builder: !!o.mount })
 
   o.mount?.(app)
