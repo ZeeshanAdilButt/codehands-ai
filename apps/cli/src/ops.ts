@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path'
 import { serve } from '@hono/node-server'
 import { allMigrations, createLogger, createPgDatabase, createPgliteDatabase, dumpLogical, exitOnCrash, maskSecrets, migrate, restoreLogical } from '@ap/adapters'
 import { AuthError, AccountService } from '@ap/services'
-import { createPlatform, instanceName, migrateAll, registerDemoSystems, seedOrderIntake, startTimers, startWorkerHeartbeat, type Platform } from '@ap/control-api'
+import { createPlatform, instanceName, migrateAll, registerDemoSystems, seedOrderIntake, startOperatorWatch, startTimers, startWorkerHeartbeat, type Platform } from '@ap/control-api'
 import { fileURLToPath } from 'node:url'
 import { addressProblem, createHostedApp } from './web.ts'
 import { workerHealth } from './health.ts'
@@ -132,9 +132,11 @@ async function main() {
     const server = serve({ fetch: createHostedApp(p, fileURLToPath(new URL('../../console/dist', import.meta.url))).fetch, port, hostname: '0.0.0.0' })
     // schedules, mail polling, alert rules and review notices: here because there is one of this process, and many workers
     const timers = startTimers(p)
+    const watch = startOperatorWatch(p, { ping: true })
     p.log.info('control API listening', { port })
     const close = async () => {
       server.close()
+      await watch.stop()
       await timers.stop()
       await p.close()
     }
@@ -167,10 +169,12 @@ async function main() {
       send(404, { error: 'not found' })
     }).listen(port, '0.0.0.0')
     const beat = startWorkerHeartbeat(p, instanceName(), () => state.alive())
+    const watch = startOperatorWatch(p)
     p.log.info('worker running', { healthPort: port })
     shutdown(async () => {
       p.log.info('worker stopping, after the job in hand')
       stopped = true
+      await watch.stop()
       await loop
       await beat.stop()
       health.close()

@@ -157,6 +157,15 @@ The API, the worker, the console and the desktop server write one JSON object pe
 
 `docker compose logs api worker` shows them.
 
+## Who is told when something stops
+
+The API and every worker check once a minute: the database, the workers, each timer, jobs that stay queued, failing runs and model calls, a full disk and an old backup. Set at least one of these in `.env`, or only the log says it:
+
+- `AP_OPERATOR_SLACK_WEBHOOK`: a Slack incoming webhook. `AP_OPERATOR_EMAIL`: addresses, comma separated (needs `SMTP_URL`). One message when a problem starts, again after 6 hours if it goes on, and one when it is over. A message names no workspace, run or person.
+- `AP_HEARTBEAT_URL`: an outside check that expects a ping (healthchecks.io or similar). The API calls it every minute only while nothing critical is open, so the outside service notices a dead host, a dead API or a lost network, which the server itself cannot say. Treat the address as a secret.
+
+Also point an uptime monitor at `https://<site>/readyz`. `AP_BACKUP_MAX_AGE_HOURS` (26 under compose) is how old the last good backup may be.
+
 ## Backups
 
 Two layers, both for Postgres:
