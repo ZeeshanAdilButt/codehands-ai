@@ -176,17 +176,23 @@ export class ReviewNoticeService {
     const out = { sent: 0, failed: 0 }
     if (!r.enabled) return out
     const db = this.root.forTenant(tenantId)
+    const { list, slack } = await this.targets(tenantId, r)
+    if (!list.length) return out
+    // only reviews somebody still has to be told about: a pass every 15 s must not go over every waiting one again
     const waiting = await db.query<{ id: string; workflow: string | null; node_id: string }>(
       `select v.id, v.workflow, v.node_id from reviews v
          join runs u on u.id = v.run_id
          join review_notice_settings s on s.tenant_id = v.tenant_id
         where s.tenant_id = $1 and v.status = 'asked' and u.mode <> 'replay' and v.asked_at >= s.enabled_at
           and coalesce(u.meta->>'label', 'live') <> 'draft' and coalesce(u.dedupe_key, '') not like 'api:console-test-%'
-        order by v.asked_at`,
-      [tenantId],
+          and exists (
+            select 1 from unnest($2::text[], $3::text[]) t(channel, recipient)
+              left join review_notices n on n.tenant_id = v.tenant_id and n.review_id = v.id and n.channel = t.channel and n.recipient = t.recipient
+            where n.review_id is null or (n.status = 'failed' and n.attempts < $4 and n.updated_at <= $5))
+        order by v.asked_at limit 200`,
+      [tenantId, list.map((t) => t.channel), list.map((t) => t.to), MAX_TRIES, new Date(this.now().getTime() - RETRY_AFTER_MS).toISOString()],
     )
     if (!waiting.length) return out
-    const { list, slack } = await this.targets(tenantId, r)
     const workspace = await this.workspaceName(tenantId)
     for (const v of waiting) {
       for (const t of list) {

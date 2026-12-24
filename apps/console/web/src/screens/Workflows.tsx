@@ -178,7 +178,7 @@ function PromptVersions({ k, workflow }: { k: string; workflow?: string }) {
     <div className="col">
       <h3>Versions of <code>{k}</code></h3>
       <VersionMetricsTable k={k} versions={m.data.versions} compact />
-      <span className="small muted">Pass rate: the box finished, did not hand the work to a person, and no review changed a field it produced. Live runs of this workflow only. Test score: the golden set on the first deployment that used the version. <a href={`#/prompts${workflow ? `?workflow=${encodeURIComponent(workflow)}` : ''}`}>All prompts</a></span>
+      <span className="small muted">Pass rate: the box finished, did not hand the work to a person, and no review changed a field it produced. Live runs of this workflow in the last 90 days only. Test score: the golden set on the first deployment that used the version. <a href={`#/prompts${workflow ? `?workflow=${encodeURIComponent(workflow)}` : ''}`}>All prompts</a></span>
     </div>
   )
 }

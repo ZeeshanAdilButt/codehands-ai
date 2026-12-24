@@ -134,7 +134,7 @@ export class MonitoringService {
       const prev = (await db.query(`select previous_bundle_id from label_history where workflow = $1 and label = 'live' and bundle_id = $2 and kind = 'set' order by id desc limit 1`, [l.workflow, l.bundle_id]))[0]?.previous_bundle_id
       if (!prev) continue
       const rate = async (b: string) => {
-        const r = (await db.query(`select count(*) filter (where status = 'finished')::int as ok, count(*) filter (where status in ('finished','failed'))::int as done from runs where bundle_id = $1 and mode = 'live'`, [b]))[0]
+        const r = (await db.query(`select count(*) filter (where status = 'finished')::int as ok, count(*) filter (where status in ('finished','failed'))::int as done from (select status from runs where bundle_id = $1 and mode = 'live' and status in ('finished','failed') order by created_at desc limit 500) newest`, [b]))[0]
         return { rate: r.done ? r.ok / r.done : null, done: r.done as number }
       }
       const [cur, before] = await Promise.all([rate(l.bundle_id), rate(prev)])

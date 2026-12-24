@@ -226,8 +226,12 @@ describe('run queue', () => {
     const c2 = await q.claim(rq)
     expect([c2!.id, c2!.attempts]).toEqual([one.id, 2])
     await q.fail(one.id, 'x')
-    const c3 = await q.claim(rq)
-    expect(c3!.attempts).toBe(3)
+    // the platform gives a message five tries
+    for (let attempt = 3; attempt <= 4; attempt++) {
+      expect((await q.claim(rq))!.attempts).toBe(attempt)
+      await q.fail(one.id, 'x')
+    }
+    expect((await q.claim(rq))!.attempts).toBe(5)
     await q.fail(one.id, 'final')
     expect((await q.stats(rq)).failed).toBe(1)
     expect(await q.claim(rq)).toBeUndefined()
@@ -241,7 +245,7 @@ describe('run queue', () => {
     const engine = { process: async () => { throw new Error('db down') }, markFailed: async (_t: string, id: string, e: string) => void failed.push(`${id}:${e}`) }
     await p.queue.enqueue({ tenantId: T, queue: 'runs', payload: { type: 'start', runId: 'run_fake' }, dedupeKey: 'w-fail' })
     const w = new Worker(p.queue, engine as any, { retryInMs: 0 })
-    expect(await w.drain()).toBe(3)
+    expect(await w.drain()).toBe(5)
     expect(failed).toEqual(['run_fake:worker gave up: db down'])
   })
 })

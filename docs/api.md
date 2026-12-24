@@ -54,7 +54,7 @@ Who may write: in the tables below `owner` means the agency (`agency-owner`; mos
 | `POST /v1/prompts/:key/versions` | client-admin | a new version (becomes `draft`, or `live` for the first) |
 | `PUT /v1/prompts/:key/labels/:label` | client-admin | `{ version }` moves a label (going live is this) |
 | `PUT /v1/prompts/:key/layers/:customer` | client-admin | extra instructions for one customer |
-| `GET /v1/prompts/:key/metrics?workflow=` | any | per version of one prompt, newest first: live runs that used it, pass rate (the box finished, did not hand off to a person, and no review changed a field it produced), retries per run, review-correction rate, handed off, failed, average tokens and cost per run, and the test score of each deployment that pins it (`testScore` is the first such deployment's) |
+| `GET /v1/prompts/:key/metrics?workflow=` | any | per version of one prompt, newest first: live runs of the last 90 days that used it, pass rate (the box finished, did not hand off to a person, and no review changed a field it produced), retries per run, review-correction rate, handed off, failed, average tokens and cost per run, and the test score of each deployment that pins it (`testScore` is the first such deployment's) |
 | `GET /v1/prompt-metrics?workflow=` | any | the same for every prompt key (the Quality > Prompts screen) |
 | `GET /v1/workflows/:name/tests` | any | the test cases of the workflow with the last score |
 | `GET /v1/workflows/:name/boxes/:nodeId/runs` | any | recent visits of one box: status, exit, ms, cost, model, error |
@@ -64,7 +64,7 @@ Who may write: in the tables below `owner` means the agency (`agency-owner`; mos
 
 | Call | Role | What it gives the screen |
 | --- | --- | --- |
-| `GET /v1/runs?workflow=&status=&mode=&limit=` | any | the list |
+| `GET /v1/runs?workflow=&status=&mode=&limit=` | any | the list; the filter choices it offers (workflows, triggers, customers) are those of the last 90 days |
 | `GET /v1/run-list?status=&workflow=&trigger=&customer=&mode=&from=&to=&q=&sort=&limit=&offset=` | agency | the Runs screen: `{ items, total, totalCostUsd, counts, workflows, triggers, customers, causes }`. `status` and `mode` (`live`, `test`, `replay`) may list several (`failed,waiting`); `sort` is `newest`, `oldest`, `cost` or `duration`; `items` carry duration, box count and the box a run stopped at; `causes` group failed runs by reason |
 | `GET /v1/runs/:id` | any | the run, a row per box visit (input, output, exit, cost, tokens, model, prompt versions), its reviews and its events |
 | `GET /v1/runs/:id/events?after=` | any | new events after a sequence number (polling) |
@@ -446,7 +446,7 @@ What these routes do is explained in [quality.md](quality.md). Who may call them
 
 ### Failure clusters
 
-`GET /v1/workflows/:name/failure-clusters?days=14&examples=3&limit=50` (any) returns `{window, runs, problemRuns, clusters[]}`. A cluster has `kind` (`failed` or `corrected`), `cause`, `nodeId`, `count`, `share`, `firstSeen`, `lastSeen`, `features`, `exampleRuns`.
+`GET /v1/workflows/:name/failure-clusters?days=14&examples=3&limit=50` (any) returns `{window, runs, problemRuns, clusters[]}`. A cluster has `kind` (`failed` or `corrected`), `cause`, `nodeId`, `count`, `share`, `firstSeen`, `lastSeen`, `features`, `exampleRuns`. `days` is taken between 1 and 90, and the newest 2,000 failed and 2,000 corrected runs are looked at.
 
 ### Alerts
 

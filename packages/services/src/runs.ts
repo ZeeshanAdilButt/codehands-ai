@@ -123,7 +123,7 @@ export class RunsService {
     const total = (await db.query(`select count(*)::int as n, coalesce(sum(r.cost_usd),0)::float as cost from runs r ${main.where}`, main.args))[0]
     const loose = filters(false)
     const counts = await db.query(`select r.status, count(*)::int as n from runs r ${loose.where} group by r.status`, loose.args)
-    const facet = async (col: string) => (await db.query(`select ${col} as v, count(*)::int as n from runs r where ${col} is not null group by 1 order by n desc, 1 limit 100`)).map((r) => ({ value: r.v as string, runs: r.n as number }))
+    const facet = async (col: string) => (await db.query(`select ${col} as v, count(*)::int as n from runs r where ${col} is not null and r.created_at > now() - interval '90 days' group by 1 order by n desc, 1 limit 100`)).map((r) => ({ value: r.v as string, runs: r.n as number }))
     const failed = await db.query(
       `select r.id, r.error, r.created_at, (select node_id from node_runs n where n.run_id = r.id and n.status = 'failed' order by n.started_at desc nulls last limit 1) as failed_node
        from runs r ${loose.where ? `${loose.where} and` : 'where'} r.status = 'failed' order by r.created_at desc limit 500`,
