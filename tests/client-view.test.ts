@@ -16,7 +16,7 @@ const get = async (token: string, path: string, h: Record<string, string> = {}) 
 }
 
 beforeAll(async () => {
-  p = await createPlatform({ accountCost: { N: 16, r: 8, p: 1 }, mailer: new MemoryMailer() })
+  p = await createPlatform({ accountCost: { N: 16, r: 8, p: 1 }, mailer: new MemoryMailer(), env: { AP_SUPPORT_CONTACT: 'help@agency.example.test' } })
   await seedOrderIntake(p, T)
   const mailbox = new FakeMailbox(true)
   mailbox.deliver(...loadEmails())
@@ -51,6 +51,16 @@ describe('client view', () => {
     const names = (await get(staff, '/v1/client/overview')).body.workflows.map((w: any) => w.name)
     expect(names).toContain('order-intake')
     expect(names).not.toContain('just-trying')
+  })
+
+  it('gives the client someone to ask, and promises nobody was told about a failed run', async () => {
+    expect((await get(staff, '/v1/client/overview')).body.support).toBe('help@agency.example.test')
+    const id = (await get(staff, '/v1/client/runs')).body[0].id
+    await p.root.query(`update runs set status = 'failed' where id = $1`, [id])
+    const run = (await get(staff, `/v1/client/runs/${id}`)).body
+    expect(run.support).toBe('help@agency.example.test')
+    expect(run.note).toBe('This run could not finish. Contact your agency if you need it looked at.')
+    await p.root.query(`update runs set status = 'finished' where id = $1`, [id])
   })
 
   it('lists runs in the client words and filters by state', async () => {

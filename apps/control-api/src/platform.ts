@@ -263,7 +263,7 @@ export async function createPlatform(o: PlatformOptions = {}) {
       google: { clientId: env.AP_GOOGLE_CLIENT_ID ?? '', clientSecret: env.AP_GOOGLE_CLIENT_SECRET ?? '' },
     },
   })
-  const clientView = new ClientViewService(root, o.clock)
+  const clientView = new ClientViewService(root, o.clock, env.AP_SUPPORT_CONTACT?.trim() || null)
   // alerts send through the account mailer (one message per address); without one, an email alert is reported as not sent
   const alertMailer: AlertMailer = o.alertMailer ?? {
     send: async (m) => {

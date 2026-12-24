@@ -53,6 +53,7 @@ function Overview() {
   return (
     <>
       <PageHeader title="Overview" description="How your automations did in the last 7 days." />
+      {o.data.support && <p className="small muted op-wrap">Need help? Contact {o.data.support}</p>}
       {o.data.openReviews > 0 && <Notice tone="warn"><a href="#/review">{o.data.openReviews} {o.data.openReviews === 1 ? 'item is' : 'items are'} waiting for you.</a></Notice>}
       {o.data.workflows.length === 0 ? <section className="card"><Empty title="Nothing is live yet">Your agency will tell you when the first automation starts.</Empty></section> : (
         <div className="cards">
@@ -114,7 +115,7 @@ function ClientRun({ id, admin }: { id: string; admin?: boolean }) {
   return (
     <>
       <PageHeader title={d.workflow} breadcrumbs={[{ label: 'Runs', href: '#/runs' }, { label: d.workflow }]} description={`Started ${when(d.startedAt)}${d.finishedAt ? `, finished ${when(d.finishedAt)}` : ''}`} actions={<><Chip tone={STATE[d.state]?.tone}>{STATE[d.state]?.label ?? d.state}</Chip>{admin && (d.state === 'working' || d.state === 'needs-you') && <Button variant="danger" onClick={() => void stop()}>Stop this run</Button>}</>} />
-      {d.note && <Notice>{d.note}</Notice>}
+      {d.note && <Notice>{d.note}{d.support ? <> Need help? Contact {d.support}</> : null}</Notice>}
       <section className="card flush">
         <div className="list">{d.steps.map((s: any, i: number) => <div key={i} className="list-item"><b>{s.name}</b><Chip tone={s.state === 'done' ? 'g' : s.state === 'problem' ? 'b' : undefined}>{s.state}</Chip></div>)}</div>
       </section>

@@ -18,7 +18,8 @@ export function clientStatus(s: string): 'working' | 'needs-you' | 'done' | 'pro
  * count; replays and test runs are the agency's business.
  */
 export class ClientViewService {
-  constructor(private root: DatabaseRoot, private clock: { now(): Date } = { now: () => new Date() }) {}
+  /** `support` is who a client asks for help (AP_SUPPORT_CONTACT): an address or a short line, or nothing. */
+  constructor(private root: DatabaseRoot, private clock: { now(): Date } = { now: () => new Date() }, private support: string | null = null) {}
 
   /** One card per workflow: is it live, how did the last week go, what waits for the client. */
   async overview(tenantId: string) {
@@ -42,6 +43,7 @@ export class ClientViewService {
     )
     const open = await db.query(`select v.workflow, count(*)::int as n from reviews v where v.status = 'asked' and not exists (select 1 from runs r where r.id = v.run_id and r.mode <> 'live') group by v.workflow`)
     return {
+      support: this.support,
       workflows: names.map((name) => {
         const s = stats.find((r) => r.workflow === name)
         const settled = (s?.finished ?? 0) + (s?.failed ?? 0)
@@ -83,7 +85,8 @@ export class ClientViewService {
     return {
       id: r.id as string, workflow: r.workflow as string, state: clientStatus(r.status), customer: (r.customer ?? null) as string | null,
       costUsd: Number(r.cost_usd), startedAt: iso(r.created_at)!, finishedAt: iso(r.finished_at),
-      note: r.status === 'failed' ? 'This run could not finish. Your agency has been told and can look at it.' : null,
+      note: r.status === 'failed' ? 'This run could not finish. Contact your agency if you need it looked at.' : null,
+      support: this.support,
       steps: nodes.map((n) => ({ name: label(n.node_id), state: nodeState(n.status), startedAt: iso(n.started_at), finishedAt: iso(n.finished_at) })),
       result: r.status === 'finished' ? (r.output ?? null) : null,
       reviews: reviews.map((x) => ({ id: x.id as string, step: label(x.node_id), state: x.status === 'asked' ? 'open' : 'answered', question: x.question as string | null, data: x.data, answer: x.answer, answeredBy: (x.answered_by ?? null) as string | null, askedAt: iso(x.asked_at)!, answeredAt: iso(x.answered_at) })),
