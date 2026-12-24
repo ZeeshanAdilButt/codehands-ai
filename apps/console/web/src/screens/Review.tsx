@@ -324,19 +324,19 @@ function Reuse({ past, open, onOpen, onDone }: { past: Past; open: boolean; onOp
   const [busy, setBusy] = useState(false)
   const add = async () => {
     setBusy(true)
-    try { await POST('/v1/memories', { scope: 'workflow', scopeRef: past.workflow, text, sourceRunId: past.runId }); toast('Proposed as a memory. It is used only after you approve it on the Memory screen.'); onOpen(false); onDone() } catch (e) { toast((e as Error).message, true) } finally { setBusy(false) }
+    try { await POST('/v1/memories', { scope: 'workflow', scopeRef: past.workflow, text, sourceRunId: past.runId }); toast('Added as a note. It is used only after you approve it under Memory.'); onOpen(false); onDone() } catch (e) { toast((e as Error).message, true) } finally { setBusy(false) }
   }
   const reused = r.memoryUses > 0 || r.usedLater > 0
   return (
     <div className="col" style={{ gap: 'var(--s2)' }}>
       <span className="small">
         {reused ? <Tag tone="g">Reused {plural(Math.max(r.memoryUses, r.usedLater), 'time')} since</Tag> : r.memoriesApproved ? <Tag>Approved as a memory, not used yet</Tag> : r.memoriesMade ? <Tag tone="w">Proposed as a memory, waiting for approval</Tag> : <Tag>Not reused yet</Tag>}
-        {!r.memoriesMade && !open && <> <button className="sm" onClick={() => onOpen(true)}>Make it a memory</button></>}
+        {!r.memoriesMade && !open && <> <button className="sm" onClick={() => onOpen(true)}>Make it a note</button></>}
       </span>
       {open && (
         <div className="col" style={{ gap: 'var(--s2)' }}>
           <label className="field">What should the agents remember? You approve it on the Memory screen before any prompt uses it.<textarea rows={3} value={text} onChange={(e) => setText(e.target.value)} /></label>
-          <div className="row"><button className="sm pri" disabled={busy || !text.trim()} onClick={add}>{busy ? <Spinner /> : 'Propose the memory'}</button><button className="sm" onClick={() => onOpen(false)}>Cancel</button></div>
+          <div className="row"><button className="sm pri" disabled={busy || !text.trim()} onClick={add}>{busy ? <Spinner /> : 'Add the note'}</button><button className="sm" onClick={() => onOpen(false)}>Cancel</button></div>
         </div>
       )}
     </div>
