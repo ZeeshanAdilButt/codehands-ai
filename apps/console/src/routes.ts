@@ -15,6 +15,8 @@ import { describeOutcome } from './outcome.ts'
 import { fileText, planPrompt, type PromptPlan, type SyncVersion } from './prompt-sync.ts'
 import { repeatScore } from './repeat.ts'
 import { HARNESS_SETTINGS, modelsInSpec, modelSpecSchema, parseClientTables, parseWorkflow, parseWorkflowYaml, PlatformError, stableStringify, TABLES_FILE, type ModelSpec } from '@ap/core'
+import { safeFileName } from '@ap/services'
+import { scopedDocuments } from '@ap/ports'
 import { loadEmails, prepareWorkspaceForBlueprint, resolveFiles, connectorLibraryText, kindOf, settingsFor, missingSettings, buildSecret } from '@ap/control-api'
 import { firstLoginPending, savedAnthropicKey, type ConsoleContext } from './context.ts'
 import { HttpError } from './errors.ts'
@@ -190,17 +192,17 @@ export function builderRoutes(c: ConsoleContext) {
   })
 
   /** What the provider is doing right now, per interview, so the screen can show it is working. Kept in memory only. */
-  const progress = new Map<string, { provider: string; startedAt: number; events: { at: number; text: string }[]; done: boolean }>()
+  const progress = new Map<string, { tenant: string; provider: string; startedAt: number; events: { at: number; text: string }[]; done: boolean }>()
   api.get('/interviews/:id/progress', (ctx) => {
     const p = progress.get(ctx.req.param('id'))
-    if (!p) return ctx.json({ busy: false, events: [], elapsedMs: 0 })
+    if (!p || p.tenant !== TT()) return ctx.json({ busy: false, events: [], elapsedMs: 0 })
     return ctx.json({ busy: !p.done, provider: p.provider, startedAt: p.startedAt, elapsedMs: Date.now() - p.startedAt, events: p.events })
   })
 
   const runTurn = async (ctx: { json: (o: unknown, s?: any) => Response }, s: InterviewState, input: OwnerInput, provider: ProviderId, extra?: string, fresh = false) => {
     if (busy.has(s.id)) throw new HttpError(409, 'The builder is still thinking about the last message.')
     busy.add(s.id)
-    const prog = { provider, startedAt: Date.now(), events: [] as { at: number; text: string }[], done: false }
+    const prog = { tenant: TT(), provider, startedAt: Date.now(), events: [] as { at: number; text: string }[], done: false }
     progress.set(s.id, prog)
     const note = (text: string) => {
       const last = prog.events.at(-1)
@@ -613,10 +615,11 @@ export function builderRoutes(c: ConsoleContext) {
       const staged = []
       for (const a of input.attachments as any[]) {
         if (a && typeof a.data === 'string') {
-          const ref = `${TT()}/console/${createHash('sha256').update(String(input.messageId ?? a.filename) + a.data).digest('hex').slice(0, 12)}/${a.filename}`
-          await c.p.documents.put(ref, a.data, { contentType: a.contentType })
-          await c.p.root.forTenant(TT()).query('insert into documents (tenant_id, key, filename, content_type, size) values ($1,$2,$3,$4,$5) on conflict do nothing', [TT(), ref, a.filename, a.contentType, a.data.length])
-          staged.push({ filename: a.filename, contentType: a.contentType, ref })
+          const filename = safeFileName(String(a.filename ?? ''))
+          const ref = `${TT()}/console/${createHash('sha256').update(String(input.messageId ?? a.filename) + a.data).digest('hex').slice(0, 12)}/${filename}`
+          await scopedDocuments(c.p.documents, TT()).put(ref, a.data, { contentType: a.contentType })
+          await c.p.root.forTenant(TT()).query('insert into documents (tenant_id, key, filename, content_type, size) values ($1,$2,$3,$4,$5) on conflict do nothing', [TT(), ref, filename, a.contentType, a.data.length])
+          staged.push({ filename, contentType: a.contentType, ref })
         } else if (a && typeof a.ref === 'string' && !a.ref.startsWith(`${TT()}/`)) {
           // a made-up reference such as "sample-ref-1" names no stored file: say so before the run, not as a storage error inside it
           throw new HttpError(400, `The attachment "${a.filename ?? a.ref}" in this sample points at "${a.ref}", which is not a stored file. In tests/cases.yaml give it the document's text in "data" (with contentType text/plain) instead of "ref", or start the interview from a blueprint, which brings sample files.`)

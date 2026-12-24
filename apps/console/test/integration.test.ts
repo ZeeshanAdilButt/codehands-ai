@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ScriptedProvider } from '@ap/ai-providers'
@@ -179,4 +179,31 @@ describe('what one workspace can reach', () => {
     expect(all).toContain('the folder own text')
     expect(all).not.toContain('marker-of-another-owner')
   })
+
+  it('a build of another workspace is not found by a path in the id', async () => {
+    const builds = join(c.projectData, 'tenants', 'other-ws', 'builds')
+    mkdirSync(builds, { recursive: true })
+    writeFileSync(join(builds, 'bld_other.json'), JSON.stringify({ id: 'bld_other', client: 'theirs', status: 'ready' }))
+    mkdirSync(join(c.projectData, 'tenants', 'acme-support', 'builds'), { recursive: true })
+    const r = await call('builder', 'GET', `/api/builds/${encodeURIComponent('../../other-ws/builds/bld_other')}`)
+    expect(r.status).toBe(404)
+  })
+
+  it('progress of another workspace\'s interview says nothing, and a bad id is not found', async () => {
+    await c.p.accounts.createWorkspace({ id: 'second-ws', name: 'Second' }, 'test')
+    const list = (await call('builder', 'GET', '/api/interviews')).body
+    const id = (list.interviews ?? list)[0].id
+    expect((await call('builder', 'GET', `/api/interviews/${id}/progress`)).body.provider).toBe('scripted')
+    expect((await call('builder', 'GET', `/api/interviews/${id}/progress`, undefined, 'second-ws')).body).toEqual({ busy: false, events: [], elapsedMs: 0 })
+    expect((await call('builder', 'GET', '/api/interviews/bad.id')).status).toBe(404)
+  })
+
+  it('an attachment\'s name cannot place the file outside the workspace', async () => {
+    const r = await call('owner', 'POST', '/api/clients/acme-support/run', { input: { from: 'a@example.com', subject: 's', body: 'b', attachments: [{ filename: '../../../../other-ws/stolen.txt', contentType: 'text/plain', data: 'sent' }] } })
+    expect(r.status).toBe(202)
+    const keys = (await c.p.documents.list('')).filter((k) => k.includes('stolen'))
+    expect(keys).toEqual([expect.stringMatching(/^acme-support\/console\/[0-9a-f]{12}\/stolen\.txt$/)])
+    expect(existsSync(join(c.projectData, 'other-ws'))).toBe(false)
+  })
 })
+

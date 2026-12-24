@@ -514,6 +514,8 @@ export class BuildManager {
     renameSync(this.file(r.id) + '.tmp', this.file(r.id))
   }
   get(id: string): BuildRecord | undefined {
+    // the id names a file of this workspace's builds: anything that could be a path is no id
+    if (!/^[A-Za-z0-9_-]+$/.test(id)) return undefined
     return existsSync(this.file(id)) ? (JSON.parse(readFileSync(this.file(id), 'utf8')) as BuildRecord) : undefined
   }
   list(client?: string): BuildRecord[] {
