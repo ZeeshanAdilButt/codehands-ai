@@ -15,7 +15,7 @@ import {
 import { RunEngine, analyzeWorkflow, validateTuning, type EngineDeps } from '@ap/runtime'
 import {
   AdminService, BudgetService, ConnectionService, DeploymentService, IngressService, McpService, MemoryService, MonitoringService, PolicyService,
-  PromptService, RetentionService, RunsService, WaitsService, RecoveryService, HousekeepingService, positiveInt, TestService, Worker, type BundleLabel, type BundleRecord, type BundleValidator, type Drivers,
+  PromptService, RetentionService, RunsService, WaitsService, RecoveryService, HousekeepingService, positiveInt, startJob, wakeUp, TestService, Worker, type BundleLabel, type BundleRecord, type BundleValidator, type Drivers,
   AccountService, ClientTableService, ClientViewService, HeartbeatService, OAuthService, ReviewAnswers, ReviewNoticeService, type FetchLike, type McpConnector, type ScryptCost,
 } from '@ap/services'
 import { createQuality, migrateQuality, type Mailer as AlertMailer } from '@ap/quality'
@@ -269,6 +269,8 @@ export async function createPlatform(o: PlatformOptions = {}) {
     // what tools may use besides files: one line per capability (see ToolServices in ports)
     toolServices: { memory: (scope) => memory.reader(scope), tables: (scope) => clientTables.rows(scope.tenantId, scope.environment === 'live' ? 'live' : 'staging') },
     bundles: deployments,
+    // the queue is made below, after the engine it reports to
+    jobs: { start: (tenantId, runId) => queue.enqueue(startJob(tenantId, runId)), wake: (tenantId, runId, waitId) => queue.enqueue(wakeUp(tenantId, runId, waitId)) },
     componentsFor: (tenantId, bundle) => deployed.for(tenantId, bundle),
     listeners: (db: Database) => [
       monitoring.listener(db),
@@ -294,7 +296,7 @@ export async function createPlatform(o: PlatformOptions = {}) {
   })
   const runs = new RunsService(root, queue, key)
   const waits = new WaitsService(root, queue, o.clock)
-  const recovery = new RecoveryService(root, queue, engine)
+  const recovery = new RecoveryService(root, queue, engine, runs, key)
   const housekeeping = new HousekeepingService(root)
   // the judges are part of `quality`, made further down; they are only reached while a set with a judge rule is used
   const tests = new TestService(root, engine, {

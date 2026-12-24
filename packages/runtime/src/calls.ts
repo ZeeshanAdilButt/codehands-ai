@@ -48,11 +48,15 @@ export function buildReplaySource(runId: string | null, events: { type: string; 
 
 const withoutKey = (input: unknown) => ({ ...(input as Record<string, unknown>), idempotencyKey: undefined })
 
+export interface RunLeft { costUsd?: number; tokens?: number }
+
 /** Per-run totals checked against the budget after every outside call and box. */
 export class RunTracker {
   costUsd = 0
   tokens = 0
   steps = 0
+  /** Spent by runs this one waited for: it counts for the limits, and is shown on their own pages. */
+  below = { costUsd: 0, tokens: 0 }
   readonly startedAt = Date.now()
   constructor(
     readonly limits: BudgetLimits,
@@ -67,12 +71,23 @@ export class RunTracker {
     await this.check(nodeId)
   }
 
+  /** What is left of the limits: a run that this one waits for may not spend more. */
+  left(): RunLeft {
+    const { maxCostUsd, maxTokens } = this.limits
+    return {
+      ...(maxCostUsd === undefined ? {} : { costUsd: Math.max(0, maxCostUsd - this.costUsd - this.below.costUsd) }),
+      ...(maxTokens === undefined ? {} : { tokens: Math.max(0, maxTokens - this.tokens - this.below.tokens) }),
+    }
+  }
+
   async check(nodeId?: string): Promise<void> {
     const l = this.limits
     const secs = (Date.now() - this.startedAt) / 1000
+    const cost = this.costUsd + this.below.costUsd
+    const tokens = this.tokens + this.below.tokens
     let why: string | undefined
-    if (l.maxCostUsd !== undefined && this.costUsd > l.maxCostUsd) why = `cost ${this.costUsd.toFixed(4)} USD is over the run limit of ${l.maxCostUsd}`
-    else if (l.maxTokens !== undefined && this.tokens > l.maxTokens) why = `${this.tokens} tokens is over the run limit of ${l.maxTokens}`
+    if (l.maxCostUsd !== undefined && cost > l.maxCostUsd) why = `cost ${cost.toFixed(4)} USD is over the run limit of ${l.maxCostUsd}`
+    else if (l.maxTokens !== undefined && tokens > l.maxTokens) why = `${tokens} tokens is over the run limit of ${l.maxTokens}`
     else if (l.maxSteps !== undefined && this.steps > l.maxSteps) why = `${this.steps} steps is over the run limit of ${l.maxSteps}`
     else if (l.maxSeconds !== undefined && secs > l.maxSeconds) why = `${Math.round(secs)} s is over the run limit of ${l.maxSeconds}`
     if (why) {

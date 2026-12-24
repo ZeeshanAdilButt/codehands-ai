@@ -4,8 +4,7 @@ import { stableHash } from '@ap/core'
 import { BadRequestError, NotFoundError } from '@ap/core'
 import { messagePayload, scopedDocuments, type Broker, type Documents, type DatabaseRoot, type Mailbox, type Queue, type RawEmail, type RunCreator } from '@ap/ports'
 import { startsOwnRun, takeReply, type ReplyFacts } from './replies.ts'
-import { RUN_QUEUE, type RunJob } from './runs.ts'
-import { wakeUp } from './waits.ts'
+import { startJob, wakeUp } from './runs.ts'
 
 /** A file name from outside, reduced to something safe to use inside a storage key. */
 export function safeFileName(name: string): string {
@@ -144,7 +143,7 @@ export class IngressService {
     const { runId, deduped } = await this.runs.createRun({ tenantId, workflow: a.workflow, input: payload, triggerKind: a.kind, dedupeKey: a.dedupeKey, customer: a.customer, label: a.label, test: a.test })
     // also for a repeat: the first delivery may have died between the run row and the queue. The key keeps it at one
     // message, and a start for a run that is over does nothing.
-    await this.queue.enqueue({ tenantId, queue: RUN_QUEUE, payload: { type: 'start', runId } satisfies RunJob, dedupeKey: `start:${runId}` })
+    await this.queue.enqueue(startJob(tenantId, runId))
     return { runId, deduped }
   }
 

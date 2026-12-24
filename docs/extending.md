@@ -149,6 +149,33 @@ built against recorded answers of Gmail and has not yet been tried with a real m
 **Practice.** Where every connection of a workflow is a stand-in (`pglite` or `fake`), the page of a waiting run lets
 you answer as the customer or let the time pass. With one real connection both are refused.
 
+### One workflow that leads others
+
+`flow/run-workflow` hands a part of the work to another workflow of the same workspace. That workflow gets a run of its
+own, with its own page, cost, reviews and retries, so each specialist can be tried, tested and changed alone.
+
+```yaml
+nodes:
+  check_credit: { use: flow/run-workflow, config: { workflow: credit-check }, in: { customer: $.trigger.customer } }
+  decide:       { use: decisions/rules, in: { limit: $.nodes.check_credit.output.nodes.score.limit } }
+  tell_a_person: { use: reviews/person, in: { data: { problem: $.nodes.check_credit.error } } }
+edges:
+  - check_credit.finished -> decide
+  - check_credit.failed -> tell_a_person
+```
+
+- `in` is what the trigger of the other workflow takes. Its result is the result of every box, under `output.nodes`.
+- It takes the `failed` exit when the other run failed, was cancelled, or has no deployment on the same label.
+- With `wait: false` it only starts the other run and goes on at once, by its one exit, with `runId`.
+- The other run is on the same label and for the same customer, live or test like the first.
+- Cancelling a run cancels the runs it waits for. One that it only started goes on.
+- What it waits for counts for its own cost and token limit, and gets no more than what is left of it. Each run shows only
+  what it spent itself.
+- At most three levels, and never a workflow that is already running further up. The box then fails, and says the path.
+- Several of them run one after the other. A replay starts none: it takes the results from the record.
+
+A package made by `ops export-workflow` holds one workflow, so move the others too.
+
 ## 2. A new component kind
 
 Only when a box needs different *treatment*, not just a different job. Most new things are a new component of an existing kind.

@@ -252,6 +252,11 @@ export interface WaitingContext extends ComponentContext {
    * `sent` is the id of the message the run waits for a reply to.
    */
   wait(o: { kind: Exclude<WaitKind, 'person'>; until?: Date; forMs?: number; sent?: string }): Promise<WaitOutcome>
+  /**
+   * Starts a run of another workflow of the workspace, once per box visit, and waits for its end unless `wait` is
+   * false. In a replay nothing is started: the end comes from the record.
+   */
+  runWorkflow(o: { workflow: string; input: unknown; wait: boolean }): Promise<Partial<CalledResult>>
 }
 
 /** Who is asking: lets a service narrow what it returns (a customer's memories stay with that customer). */
@@ -449,5 +454,7 @@ export * from './mail.ts'
 export * from './recording.ts'
 export * from './child-env.ts'
 export * from './state.ts'
+import type { CalledResult } from './called-runs.ts'
 export * from './waits.ts'
 export * from './messages.ts'
+export * from './called-runs.ts'

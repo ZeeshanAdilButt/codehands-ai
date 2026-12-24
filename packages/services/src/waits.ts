@@ -1,12 +1,8 @@
 import { endWait, type Clock, type Database, type DatabaseRoot, type Queue } from '@ap/ports'
-import { RUN_QUEUE, type RunJob } from './runs.ts'
+import { wakeUp } from './runs.ts'
 
 /** Deadlines ended in one pass for one workspace. The rest is for the next pass, a few seconds later. */
 const PER_PASS = 100
-
-/** The message that wakes the run of a wait that is over. One per wait, however often it is asked for. */
-export const wakeUp = (tenantId: string, runId: string, waitId: string) =>
-  ({ tenantId, queue: RUN_QUEUE, payload: { type: 'wake', runId, waitId } satisfies RunJob, dedupeKey: `resume:${waitId}` })
 
 /**
  * What happens by the clock to a run that waits: ends the waits whose time is up, and for a person's review first sends a

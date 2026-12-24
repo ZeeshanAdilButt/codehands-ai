@@ -6,7 +6,7 @@ from the library, or makes bundles that an older version cannot run, says so.
 
 ## [Unreleased]
 
-Rollback: a workflow with a `flow/wait` box does not run on an older version. Cancel its waiting runs first. An
+Rollback: a workflow with a `flow/wait` or `flow/run-workflow` box does not run on an older version. Cancel its waiting runs first. An
 older version does not know `due_in` and `need` of `reviews/person`: it waits without an end, and takes one yes where two
 are asked for, so answer those reviews first. The database change only adds, so an older version can use the database.
 
@@ -15,6 +15,8 @@ are asked for, so answer those reviews first. The database change only adds, so 
 - `flow/wait`: a run waits for a while or until a date, without holding a worker, and goes on by itself.
 - `flow/wait` can wait for the reply to an email the run sent, at most as long as you say. Automatic replies do not count,
   and a late reply or one from somebody else starts a run of its own, linked to the first. Not yet tried with a real mailbox.
+- `flow/run-workflow`: a workflow hands a part of its work to another one and goes on with its result, or by its other
+  exit when that failed. Each has its own run, and the run pages link them. At most three levels, never in a circle.
 - On a run whose systems are all stand-ins you can answer as the customer or let the time pass, from its page.
 - A review can have a deadline (`due_in`), a reminder at half of it, a second round with somebody else named, and an exit
   for when nobody answers. It can ask for two different people (`need: 2`).

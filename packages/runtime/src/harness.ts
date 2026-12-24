@@ -3,11 +3,11 @@ import { createHmac } from 'node:crypto'
 import { getPath, isPath, isPortResult, modelRequestTarget, portsOf, stableHash, stableStringify, type ComponentDef, type ComponentRegistry, type ModelPolicy, type NodeIR } from '@ap/core'
 import type {
   BudgetGuard, Clock, ComponentContext, ConnectionFactory, Database, Documents, EventSink, Http, HumanAnswer, Model, PolicyEngine,
-  PromptStore, ResolvedPrompt, TenantToolResolver, Tool, ToolServiceFactories, ToolServices, ReviewContext, ReviewTerms, TuningSnapshot, WaitingContext, WaitOutcome,
+  PromptStore, ResolvedPrompt, TenantToolResolver, Tool, ToolServiceFactories, ToolServices, ReviewContext, ReviewTerms, TuningSnapshot, WaitingContext, WaitOutcome, CalledResult,
 } from '@ap/ports'
 import { renderTemplate, newId, HARNESS_SETTINGS, kindInfo, parseDuration, untilAborted } from '@ap/core'
-import { addressesOf, endWait, executionKey, hasRedaction, lostResult, messageKey, messagePayload, openWait, privateValues, readWait, recording, scopedDocuments, waitId, writeMessage } from '@ap/ports'
-import { CallBroker, RunTracker, type ReplayPlan } from './calls.ts'
+import { addressesOf, spentBelow, endWait, executionKey, hasRedaction, lostResult, messageKey, messagePayload, openWait, privateValues, readWait, recording, scopedDocuments, waitId, writeMessage } from '@ap/ports'
+import { CallBroker, RunTracker, type ReplayPlan, type RunLeft } from './calls.ts'
 import { isFirst } from './compile.ts'
 import { InputError, LoopExceeded, PolicyBlocked, RetryWithFeedback, RetryLater, isFatal, FatalError } from './errors.ts'
 
@@ -26,6 +26,8 @@ export interface HarnessDeps {
   tenantTools?: TenantToolResolver
   /** Services a tool may use (see `ToolServices` in ports). */
   toolServices?: ToolServiceFactories
+  /** Starts a run of another workflow for a box, once per visit however often it is asked. The engine gives it. */
+  startCalled?: (o: { workflow: string; input: unknown; nodeId: string; visit: number; waitId?: string; left?: RunLeft }) => Promise<string>
   /** The time deadlines are counted from and compared with. Tests pass their own. */
   clock?: Clock
 }
@@ -569,7 +571,7 @@ export class Harness {
     }
     // not part of what a client's box gets: the kind is the library's own (see KIND_INFO)
     const mine = !d.registry.owns(comp.name)
-    const waiting: Partial<WaitingContext & ReviewContext> = mine && comp.kind === 'wait' ? { wait: (o) => quiet(this.wait(env, nodeId, visit, o)) }
+    const waiting: Partial<WaitingContext & ReviewContext> = mine && comp.kind === 'wait' ? { wait: (o) => quiet(this.wait(env, nodeId, visit, o)), runWorkflow: (o) => quiet(this.runWorkflow(env, nodeId, visit, o)) }
       : mine && comp.kind === 'review' ? { askPeople: (payload, terms) => quiet(this.askHuman(env, nodeId, visit, payload, terms)) } : {}
 
     const { prompt, askHuman } = ctx
@@ -594,7 +596,7 @@ export class Harness {
    * Lets go of the run until the wait is over. The box runs from its beginning again when the run is woken, so this is
    * called again then, and finds the row it wrote. What a wake-up brings along is never used: only the row counts.
    */
-  private async wait(env: RunEnv, nodeId: string, visit: number, o: Parameters<WaitingContext['wait']>[0]): Promise<WaitOutcome> {
+  private async wait(env: RunEnv, nodeId: string, visit: number, o: Parameters<WaitingContext['wait']>[0] & { begin?: (waitId: string) => Promise<void> }): Promise<WaitOutcome> {
     const ids = { tenantId: env.tenantId, runId: env.runId }
     const ended = (id: string | undefined, w: WaitOutcome) =>
       this.deps.sink.write({ ...ids, type: 'wait.ended', nodeId, key: `wait:${nodeId}:${visit}:ended`, data: { ...(id ? { waitId: id } : { replayed: true }), visit, kind: o.kind, state: w.state, until: w.until, result: w.result } })
@@ -621,7 +623,7 @@ export class Harness {
     if (opened) {
       await this.deps.sink.write({ ...ids, type: 'wait.started', nodeId, key: `wait:${nodeId}:${visit}:started`, data: { waitId: id, visit, kind: o.kind, until: until?.toISOString() } })
     }
-    for (;;) {
+    for (let begun = false; ;) {
       const w = (await readWait(env.db, env.tenantId, id, this.deps.executionKey))!
       if (w.state === 'closed') throw new FatalError(`the wait of box "${nodeId}" was closed`, 'wait_closed')
       if (w.state !== 'open') {
@@ -632,8 +634,32 @@ export class Harness {
       }
       // a date that is past already: there is nothing to pause for
       if (w.dueAt && w.dueAt <= now()) { await endWait(env.db, env.tenantId, id, { state: 'expired' }); continue }
+      // what is waited for is started after the wait is written down, so its end always finds the wait. It is asked for
+      // again when the box starts again, and may be over by the time the row is read once more
+      if (o.begin && !begun) { begun = true; await o.begin(id); continue }
       interrupt({ waitId: id, nodeId, kind: w.kind, until: w.dueAt?.toISOString() })
     }
+  }
+
+  /** A run of another workflow, started by this box. */
+  private async runWorkflow(env: RunEnv, nodeId: string, visit: number, o: Parameters<WaitingContext['runWorkflow']>[0]): Promise<Partial<CalledResult>> {
+    if (env.replay && !o.wait) return {}
+    const { startCalled } = this.deps
+    const start = async (waitId?: string) => {
+      if (!startCalled) throw new FatalError(`box "${nodeId}" cannot start another workflow here`, 'no_queue')
+      // if this run was cancelled in the meantime, this says so and nothing is started
+      await env.checkCancelled?.()
+      const runId = await startCalled({ workflow: o.workflow, input: o.input, nodeId, visit, waitId, ...(waitId ? { left: env.tracker.left() } : {}) })
+      await this.deps.sink.write({ tenantId: env.tenantId, runId: env.runId, type: 'workflow.started', nodeId, key: `workflow:${nodeId}:${visit}:started`, data: { visit, runId, workflow: o.workflow, waits: !!waitId } })
+      return runId
+    }
+    if (!o.wait) return { runId: await start() }
+    const over = await this.wait(env, nodeId, visit, { kind: 'child', begin: async (id) => void (await start(id)) })
+    if (!env.replay) {
+      env.tracker.below = await spentBelow(env.db, env.runId)
+      await env.tracker.check(nodeId)
+    }
+    return over.result as CalledResult
   }
 
   /** The reply was faster than the run: the oldest one that came for this message ends the wait at once. */

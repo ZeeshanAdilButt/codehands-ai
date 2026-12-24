@@ -9,6 +9,7 @@ import person from './reviews/person.ts'
 import erpCreateOrder from './actions/erp-create-order.ts'
 import forEach from './flow/for-each.ts'
 import wait from './flow/wait.ts'
+import runWorkflow from './flow/run-workflow.ts'
 import factCheck from './decisions/fact-check.ts'
 import sendEmail from './actions/send-email.ts'
 import httpRequest from './actions/http-request.ts'
@@ -32,7 +33,7 @@ export * from './long-run/runner.ts'
 export * from './long-run/context.ts'
 export * from './long-run/prompts.ts'
 
-export const library = [emailTrigger, slackTrigger, classify, readOrder, attachmentText, verifyErp, checks, person, erpCreateOrder, forEach, wait, factCheck, sendEmail, httpRequest, callTool, linkFields, rules, documentTrigger, longRun]
+export const library = [emailTrigger, slackTrigger, classify, readOrder, attachmentText, verifyErp, checks, person, erpCreateOrder, forEach, wait, runWorkflow, factCheck, sendEmail, httpRequest, callTool, linkFields, rules, documentTrigger, longRun]
 
 /** The component library, plus any components a client repo adds. */
 export function createRegistry(extra: ComponentDef[] = []): ComponentRegistry {

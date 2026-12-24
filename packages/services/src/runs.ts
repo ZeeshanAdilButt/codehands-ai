@@ -1,6 +1,6 @@
 import { createHmac } from 'node:crypto'
 import { BadRequestError, ConflictError, NotFoundError, stableHash } from '@ap/core'
-import { closeWaits, endWait, executionKey, hasRedaction, openState, recording, redactor, sealState, workingValue } from '@ap/ports'
+import { closeWaits, endCallerWait, endWait, executionKey, hasRedaction, openState, recording, redactor, sealState, workingValue } from '@ap/ports'
 import { messagesOf } from './replies.ts'
 import { reviewTerms, votesFor } from './review-votes.ts'
 import { runStep, runTrace, spanChildren, usedTexts } from './run-trace.ts'
@@ -19,6 +19,11 @@ export interface AnswerOrigin {
  * that a wait is over and nothing more: the run reads how it ended from the wait's row.
  */
 export type RunJob = { type: 'start'; runId: string } | { type: 'wake'; runId: string; waitId: string } | { type: 'resume'; runId: string; answer: HumanAnswer; reviewId?: string } | { type: 'sealedResume'; runId: string; state: string; reviewId?: string }
+
+/** The message that starts a run: one per run, however often it is asked for. */
+export const startJob = (tenantId: string, runId: string) => ({ tenantId, queue: RUN_QUEUE, payload: { type: 'start', runId } satisfies RunJob, dedupeKey: `start:${runId}` })
+/** The message that wakes the run of a wait that is over. One per wait. */
+export const wakeUp = (tenantId: string, runId: string, waitId: string) => ({ tenantId, queue: RUN_QUEUE, payload: { type: 'wake', runId, waitId } satisfies RunJob, dedupeKey: `resume:${waitId}` })
 
 /**
  * Whether a later answer loses nothing by the stored one having won: the same decision, and no correction of its own
@@ -195,6 +200,8 @@ export class RunsService {
     const waits = await db.query(`select id, node_id, visit, kind, state, due_at, created_at, ended_at, for_message from run_waits where run_id = $1 order by created_at, id`, [runId])
     const now = waits.find((w) => run.status === 'waiting' && w.id === run.waiting_on)
     const mail = await messagesOf(db, runId)
+    const [caller] = run.caller_run_id ? await db.query('select id, workflow, status from runs where id = $1', [run.caller_run_id]) : []
+    const called = await db.query(`select id, workflow, status, cost_usd, caller_wait_id, meta->'caller' as at, created_at from runs where caller_run_id = $1 order by created_at, id limit 200`, [runId])
     // the run page asks for the newest only: each event can carry a whole model or web call, and the page reloads
     const events = o.summary ? [] : await db.query('select * from (select seq, type, node_id, ts, data from events where run_id = $1 order by seq desc limit $2) e order by seq', [runId, o.latestEvents ?? null])
     const eventsTotal = o.latestEvents || o.summary ? Number((await db.query('select count(*)::int as n from events where run_id = $1', [runId]))[0]!.n) : events.length
@@ -206,6 +213,9 @@ export class RunsService {
       reviews: reviews.map((r) => ({ id: r.id, nodeId: r.node_id, status: r.status, question: r.question, data: r.data, answer: r.answer, answeredBy: r.answered_by, askedAt: iso(r.asked_at), answeredAt: iso(r.answered_at), ...reviewTerms(r, votes) })),
       waits: waits.filter((w) => w.kind !== 'person').map((w) => ({ id: w.id as string, nodeId: w.node_id as string, visit: w.visit as number, kind: w.kind as WaitKind, state: w.state as WaitState, until: iso(w.due_at), startedAt: iso(w.created_at), endedAt: iso(w.ended_at) })),
       ...mail,
+      /** The run whose box started this one, and the runs that boxes of this one started. */
+      caller: caller ? { id: caller.id as string, workflow: caller.workflow as string, status: caller.status as string } : null,
+      called: called.map((r) => ({ id: r.id as string, workflow: r.workflow as string, status: r.status as string, costUsd: Number(r.cost_usd ?? 0), nodeId: (r.at?.nodeId ?? null) as string | null, visit: (r.at?.visit ?? 1) as number, waits: !!r.caller_wait_id, createdAt: iso(r.created_at) })),
       /** The one thing a waiting run is paused at. `who` was asked by email. */
       waitingFor: now ? { who: mail.messages.find((m) => m.id === now.for_message)?.to ?? null, id: now.id as string, nodeId: now.node_id as string, kind: now.kind as WaitKind, since: iso(now.created_at), until: iso(now.due_at) } : null,
       events: events.map((e) => ({ seq: e.seq, type: e.type, nodeId: e.node_id, ts: iso(e.ts), data: e.data })),
@@ -444,8 +454,22 @@ export class RunsService {
     return { decision: answer.decision, by: decided.map((v) => v.voter).join(', '), ...(said.length ? { comment: said.join(' / ') } : {}) }
   }
 
-  /** Cancels a queued, running or waiting run and closes its open reviews. A run that is over is left alone. Returns whether anything changed. */
+  /**
+   * Cancels a queued, running or waiting run and closes its open reviews. A run that is over is left alone. Returns
+   * whether anything changed. The runs it waits for are cancelled with it, and a run that waits for this one goes on by
+   * its exit for a failure. Each is a step of its own, so that no two cancels wait for each other; the sweep for lost
+   * runs does what a stop in between left.
+   */
   async cancel(tenantId: string, runId: string): Promise<boolean> {
+    if (!(await this.cancelOne(tenantId, runId))) return false
+    const db = this.root.forTenant(tenantId)
+    const caller = await endCallerWait(db, tenantId, runId, this.executionKey)
+    if (caller) await this.queue.enqueue(wakeUp(tenantId, caller.runId, caller.waitId))
+    for (const r of await db.query(`select id from runs where caller_run_id = $1 and caller_wait_id is not null and status in ('queued','running','waiting')`, [runId])) await this.cancel(tenantId, r.id)
+    return true
+  }
+
+  private async cancelOne(tenantId: string, runId: string): Promise<boolean> {
     return this.root.forTenant(tenantId).transaction(async (tx) => {
       const rows = await tx.query(`update runs set status = 'cancelled', waiting_on = null, active_state = null, finished_at = now() where id = $1 and status in ('queued','running','waiting') returning id`, [runId])
       if (!rows.length) return false

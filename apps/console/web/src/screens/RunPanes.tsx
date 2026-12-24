@@ -10,6 +10,7 @@ import type { GNode } from '../Canvas'
 import { findSpan, nameOf, type Span, type Trace } from '../waterfall'
 import { KeepBoxCase, RerunBox } from './RunRerun'
 import { RunMail, type Mail } from './RunMail'
+import { RunCalls, type Called } from './RunCalls'
 
 export interface ReviewRow { id: string; nodeId?: string; status: string; question: string | null; data: unknown; answer: any; answeredBy: string | null; askedAt: string | null; answeredAt: string | null; dueAt?: string | null; alsoWith?: string | null; need?: number; votes?: { by: string; decision: string; at: string }[] }
 export interface RunSummary {
@@ -17,6 +18,7 @@ export interface RunSummary {
   reviews: ReviewRow[]
   replays: { id: string; status: string; mode: string; costUsd: number; createdAt: string }[]
   /** Emails it sent and the replies, the run whose email its own one answers, and whether the page may offer practice. */
+  caller?: { id: string; workflow: string; status: string } | null; called?: Called[]
   messages?: Mail[]; replyToRunId?: string | null; waitingFor?: { kind: string; until: string | null; who?: string | null } | null; practice?: boolean
 }
 interface EventRow { seq: number; type: string; ts: string; data: Record<string, any> }
@@ -34,7 +36,7 @@ export interface Ctx { run: RunSummary; trace: Trace; meta: Record<string, GNode
 
 const EVENT_WORDS: Record<string, string> = {
   'node.started': 'Box started', 'node.finished': 'Box finished', 'node.failed': 'Box failed', 'node.retried': 'A try failed, the box tried again', 'node.retry_scheduled': 'A try failed, the next one is planned', 'call.model': 'Model call', 'call.tool': 'Tool call', 'call.connection': 'Database query', 'call.http': 'Web request',
-  'review.asked': 'Asked a person', 'review.answered': 'A person answered', 'review.changed': 'A person changed the data', 'review.expired': 'Nobody answered in time', 'memory.used': 'Memories added to a prompt', 'budget.exceeded': 'Budget passed', 'policy.blocked': 'A rule blocked an action', 'policy.checked': 'A rule needed approval', 'wait.started': 'Started to wait', 'wait.ended': 'The wait was over', 'runner.event': 'Progress from a local runner', 'replay.unanswered': 'The record had no answer',
+  'review.asked': 'Asked a person', 'review.answered': 'A person answered', 'review.changed': 'A person changed the data', 'review.expired': 'Nobody answered in time', 'memory.used': 'Memories added to a prompt', 'budget.exceeded': 'Budget passed', 'policy.blocked': 'A rule blocked an action', 'policy.checked': 'A rule needed approval', 'wait.started': 'Started to wait', 'wait.ended': 'The wait was over', 'workflow.started': 'Started another workflow', 'runner.event': 'Progress from a local runner', 'replay.unanswered': 'The record had no answer',
 }
 const stepUrl = (run: string, node: string, visit: number, after?: number) => `/v1/runs/${run}/steps/${encodeURIComponent(node)}?visit=${visit}${after ? `&after=${after}` : ''}`
 
@@ -100,6 +102,7 @@ export function RunPane({ ctx, children }: { ctx: Ctx; children?: ReactNode }) {
       {r.purged && <Notice>The data of this run was deleted by the retention rule. When it ran, what it cost and how it ended are kept.</Notice>}
       {stopped?.map((n) => <Why key={n.seq}><b>Stopped at a limit.</b> {n.text}</Why>)}
       {d.reviews.filter((x) => x.status === 'asked').map(decision)}
+      <RunCalls ctx={ctx} />
       <RunMail ctx={ctx} />
       <InOut input={r.input} output={output} none={live ? 'The run is still going. Its result shows here when it ends.' : r.status === 'waiting' ? 'There is no result yet: the run is waiting.' : r.status === 'finished' ? 'The run finished with no result.' : 'The run stopped before it had a result.'} />
       {last && <p className="small muted">The result is what the last box, <button type="button" className="linklike" onClick={() => ctx.select(last)}>{ctx.label(last.node!)}</button>, gave.</p>}
@@ -334,5 +337,5 @@ export function ItemPane({ ctx, span, loop }: { ctx: Ctx; span: Span; loop?: Spa
 export function PausePane({ ctx, span }: { ctx: Ctx; span: Span }) {
   const f = span.waitFor
   const words = f ? (span.end === null ? (f.until ? `Goes on by itself on ${exact(f.until)}.` : 'It goes on when that is over.') : f.expired && f.kind !== 'time' ? 'Nothing came in time.' : '') : span.kind === 'pause' ? `A try of ${ctx.label(span.name)} failed, and the box is set to try again later. Nothing works in the meantime, and it costs nothing.` : 'The run was ready to go on, and no worker was free yet. When this is long or often, more workers help.'
-  return <div className="rp"><Head icon={<Icon name="clock" />} title={nameOf(span, ctx.label)} status={span.end === null ? 'waiting' : undefined} /><Facts items={[dur(span.ms), <span className="muted">from {exact(span.start)}{span.end ? ` to ${exact(span.end)}` : ''}</span>]} />{words && <p>{words}</p>}{(f?.kind === 'message' || span.end === null) && <RunMail ctx={ctx} />}</div>
+  return <div className="rp"><Head icon={<Icon name="clock" />} title={nameOf(span, ctx.label)} status={span.end === null ? 'waiting' : undefined} /><Facts items={[dur(span.ms), <span className="muted">from {exact(span.start)}{span.end ? ` to ${exact(span.end)}` : ''}</span>]} />{words && <p>{words}</p>}{f?.kind === 'child' && <RunCalls ctx={ctx} at={span} />}{(f?.kind === 'message' || span.end === null) && <RunMail ctx={ctx} />}</div>
 }

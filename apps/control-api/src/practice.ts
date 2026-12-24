@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { ConflictError, NotFoundError } from '@ap/core'
 import { messagePayload } from '@ap/ports'
 import { STAGING_LABELS } from '@ap/runtime'
+import type { BundleRecord } from '@ap/services'
 import type { Platform } from './platform.ts'
 
 /**
@@ -29,10 +30,15 @@ const STAND_INS = ['pglite', 'fake']
 
 interface PracticeRun { id: string; bundleId: string | null; label: string; mode: string; status: string; workflow: string }
 
-/** Whether every connection of the run's workflow is a stand-in. A box that may open any connection counts for all of the workspace. */
+/** Whether every connection of the run's workflow, and of the workflows it starts, is a stand-in. */
 export async function onlyStandIns(p: Platform, tenant: string, run: PracticeRun): Promise<boolean> {
   const bundle = run.bundleId ? await p.services.deployments.get(tenant, run.bundleId) : undefined
-  if (!bundle || run.mode === 'replay') return false
+  return !!bundle && run.mode !== 'replay' && standsInFor(p, tenant, bundle, run.label, new Set())
+}
+
+/** A box that may open any connection counts for all of the workspace. */
+async function standsInFor(p: Platform, tenant: string, bundle: BundleRecord, label: string, seen: Set<string>): Promise<boolean> {
+  seen.add(bundle.workflow)
   const boxes = await p.componentsOf(tenant, bundle)
   // a tool from outside is reached through a source and not through a connection
   if (JSON.stringify([bundle.ir, bundle.tuning]).includes('mcp.')) return false
@@ -42,9 +48,16 @@ export async function onlyStandIns(p: Platform, tenant: string, run: PracticeRun
     if (!box || box.tools?.some((t) => t.startsWith('mcp.'))) return false
     const given = { ...n.config, ...bundle.tuning.nodeConfig[id] }
     const config = (box.config.safeParse(given).data ?? given) as Record<string, unknown>
+    if (box.name === 'flow/run-workflow' && !seen.has(String(config.workflow))) {
+      // a run on live may get the version that is tried on a part of them
+      for (const on of label === 'live' ? ['live', 'canary'] : [label]) {
+        const next = await p.services.deployments.resolveLabel(tenant, String(config.workflow), on, '')
+        if (next && !(await standsInFor(p, tenant, next, label, seen))) return false
+      }
+    }
     for (const c of box.connections ?? []) names.push(c.startsWith('config.') ? String(config[c.slice(7)] ?? '') : c)
   }
-  const env = STAGING_LABELS.includes(run.label) ? 'staging' : 'live'
+  const env = STAGING_LABELS.includes(label) ? 'staging' : 'live'
   const known = (await p.services.connections.list(tenant)).filter((c) => c.env === env)
   const standsIn = (name: string) => STAND_INS.includes(known.find((c) => c.name === name)?.kind ?? '')
   return names.every((n) => (n === '*' ? known.every((c) => STAND_INS.includes(c.kind)) : !!n && standsIn(n)))

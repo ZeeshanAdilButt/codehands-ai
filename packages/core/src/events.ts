@@ -18,6 +18,7 @@ import { z } from 'zod'
  *   `review.expired`: nobody answered in time.
  * - `wait.started`: waitId, visit, kind, until (when it ends by itself). `wait.ended`: waitId, visit, kind,
  *   state (`answered` or `expired`), until, result. Replay reads the last one back and never waits.
+ * - `workflow.started`: visit, runId, workflow, waits (whether the box waits for its end).
  */
 export const EVENT_INFO = {
   'run.requested': 'a run row was created (before any worker touches it)',
@@ -44,6 +45,7 @@ export const EVENT_INFO = {
   'review.expired': 'nobody answered a review in time, and the run went on without an answer',
   'wait.started': 'a box began to wait for a time, a message or another run',
   'wait.ended': 'the wait of a box was over, and the box went on',
+  'workflow.started': 'a box started a run of another workflow',
   'replay.unanswered': 'a replay with no recording needed an outside answer or a person, and there was none',
   'memory.used': 'approved memories went into a prompt',
   'memory.proposed': 'not written as an event: a suggested memory is recorded in audit_log',

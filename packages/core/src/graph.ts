@@ -26,7 +26,7 @@ export interface Graph {
 
 const KIND_OF_FOLDER: Record<string, string> = { triggers: 'trigger', agents: 'agent', routes: 'route', decisions: 'decision', code: 'code', reviews: 'review', actions: 'action', flow: 'for-each', tools: 'tool' }
 /** The kind of a box by its name alone, for a workflow whose library is not at hand. */
-export const kindOfUse = (use: string) => (use === 'flow/wait' ? 'wait' : undefined) ?? KIND_OF_FOLDER[use.split('/')[0]] ?? 'code'
+export const kindOfUse = (use: string) => (use === 'flow/wait' || use === 'flow/run-workflow' ? 'wait' : undefined) ?? KIND_OF_FOLDER[use.split('/')[0]] ?? 'code'
 
 export const COL_W = 280
 export const ROW_H = 120

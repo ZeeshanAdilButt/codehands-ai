@@ -1,5 +1,5 @@
-import { hasRedaction, type DatabaseRoot, type HumanAnswer, type Queue, type RunProcessor } from '@ap/ports'
-import { RUN_QUEUE, type RunJob } from './runs.ts'
+import { endCallerWait, hasRedaction, type DatabaseRoot, type HumanAnswer, type Queue, type RunProcessor } from '@ap/ports'
+import { RUN_QUEUE, wakeUp, type RunJob, type RunsService } from './runs.ts'
 
 export interface SweepOptions {
   /** How long a run must have been without a queue message before it counts as lost. */
@@ -23,7 +23,7 @@ const HAS_MESSAGE = `exists (select 1 from queue_messages q where q.tenant_id = 
  * run together, a finished run returns at once and a resume names its review.
  */
 export class RecoveryService {
-  constructor(private root: DatabaseRoot, private queue: Queue, private engine: Pick<RunProcessor, 'markFailed'>) {}
+  constructor(private root: DatabaseRoot, private queue: Queue, private engine: Pick<RunProcessor, 'markFailed'>, private runs?: Pick<RunsService, 'cancel'>, private executionKey?: Buffer) {}
 
   async sweep(tenantId: string, o: SweepOptions = {}): Promise<{ requeued: number; failed: number }> {
     const older = String(o.olderThanMs ?? 10 * 60_000)
@@ -66,6 +66,26 @@ export class RecoveryService {
       [tenantId, RUN_QUEUE, older, PER_PASS, tooOld],
     )
     for (const r of waited) await this.repair(tenantId, r, { type: 'wake', runId: r.id, waitId: r.wait_id }, done)
+
+    // runs that belong together: one is over, and the other was not told
+    const db = this.root.forTenant(tenantId)
+    const untold = await db.query<{ id: string }>(
+      `select r.id from runs r join run_waits w on w.tenant_id = r.tenant_id and w.id = r.caller_wait_id
+       where r.tenant_id = $1 and w.state = 'open' and r.status in ('finished','failed','cancelled') and r.finished_at <= now() - ${interval('$2')} limit $3`,
+      [tenantId, older, PER_PASS],
+    )
+    for (const r of untold) {
+      const caller = await endCallerWait(db, tenantId, r.id, this.executionKey)
+      if (!caller) continue
+      await this.queue.enqueue(wakeUp(tenantId, caller.runId, caller.waitId))
+      done.requeued++
+    }
+    const orphans = await db.query<{ id: string }>(
+      `select r.id from runs r join runs c on c.tenant_id = r.tenant_id and c.id = r.caller_run_id
+       where r.tenant_id = $1 and r.caller_wait_id is not null and r.status in ('queued','running','waiting') and c.status in ('failed','cancelled') limit $2`,
+      [tenantId, PER_PASS],
+    )
+    for (const r of orphans) await this.runs?.cancel(tenantId, r.id)
 
     // replays run inside the process that asked for them, not through the queue
     const replays = await this.root.query<{ id: string }>(
