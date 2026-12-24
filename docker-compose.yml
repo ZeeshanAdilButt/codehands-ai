@@ -66,7 +66,7 @@ services:
   worker:
     <<: *app
     command: ["node", "--import", "tsx", "apps/cli/src/ops.ts", "worker"]
-    # on stop or update the worker finishes the job in hand (model calls take minutes) before it goes
+    # on stop or update the worker gives the jobs in hand AP_WORKER_DRAIN_MS (20 s), then hands them to the next worker
     stop_grace_period: 5m
     environment:
       <<: *app-env

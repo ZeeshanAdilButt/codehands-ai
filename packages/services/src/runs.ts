@@ -12,6 +12,14 @@ export type RunJob = { type: 'start'; runId: string } | { type: 'resume'; runId:
 const agreesWith = (later: HumanAnswer, stored: HumanAnswer) =>
   later.decision === stored.decision && (!Object.keys(later.changes ?? {}).length || stableHash(later.changes) === stableHash(stored.changes ?? {}))
 
+/** Why a pass is stopped when its worker is told to stop: the run is handed back, not failed. */
+class Shutdown extends Error {
+  override name = 'Shutdown'
+  constructor() {
+    super('the worker is stopping')
+  }
+}
+
 /** A setting that is a count. Blank, zero or not a whole number means the default. */
 export const positiveInt = (v: string | undefined, fallback: number) => (Number.isInteger(Number(v)) && Number(v) > 0 ? Number(v) : fallback)
 /** How many jobs one worker process does at a time. */
@@ -326,11 +334,16 @@ export class Worker {
       retryInMs?: number
       /** How often a busy worker tells the queue it is alive (must be well under the queue's stale time). */
       heartbeatMs?: number
+      /** How long `stop` waits for the jobs in hand before it hands them back. Must be shorter than the stop grace of whatever runs the process. */
+      drainMs?: number
       /** Ignored: the queue decides when a message has used its attempts. */
       maxAttempts?: number
       log?: Logger
     } = {},
   ) {}
+
+  /** One per job in hand. */
+  private jobs = new Set<AbortController>()
 
   /** Handle one message. Returns false when the queue was empty. */
   async tick(): Promise<boolean> {
@@ -339,6 +352,7 @@ export class Worker {
     const job = msg.payload as RunJob
     // another worker may have taken the message (this one looked dead for too long): then this pass must stop
     const lost = new AbortController()
+    this.jobs.add(lost)
     const beat = setInterval(() => void this.queue.touch(msg.id, msg.attempts).then((mine) => { if (mine === false) lost.abort(new Error('another worker took this run over')) }).catch(() => {}), this.o.heartbeatMs ?? 30_000)
     try {
       const r = await this.engine.process(msg.tenantId, job.runId, job.type === 'resume' ? job.answer : undefined, { signal: lost.signal, ...(job.type === 'resume' && job.reviewId ? { reviewId: job.reviewId } : {}) })
@@ -346,12 +360,18 @@ export class Worker {
       if (r.retryAt) await this.queue.enqueue({ tenantId: msg.tenantId, queue: RUN_QUEUE, payload: { type: 'start', runId: job.runId } satisfies RunJob, runAt: r.retryAt, dedupeKey: `retry:${job.runId}:${r.retryAt.toISOString()}` })
       await this.queue.complete(msg.id, msg.attempts)
     } catch (e) {
+      // stopped by us, and the pass is over: the message goes back as it was, and the next worker goes on from the checkpoint
+      if (lost.signal.reason instanceof Shutdown) {
+        await this.queue.release(msg.id, msg.attempts)
+        return true
+      }
       const text = String((e as Error).message ?? e)
       const { final } = await this.queue.fail(msg.id, text, { retryInMs: this.o.retryInMs ?? backoffMs(msg.attempts), attempts: msg.attempts })
       this.o.log?.warn('run job failed', { workspace: msg.tenantId, run: job.runId, final, error: e })
       if (final) await this.engine.markFailed(msg.tenantId, job.runId, `worker gave up: ${text}`)
     } finally {
       clearInterval(beat)
+      this.jobs.delete(lost)
     }
     return true
   }
@@ -380,9 +400,9 @@ export class Worker {
 
   /**
    * Poll until `stop()` is called, with `concurrency` jobs at a time. `around` wraps every pass (the health address
-   * of `ops worker` uses it).
+   * of `ops worker` uses it). `stop` waits `drainMs` for the jobs in hand and then hands them back.
    */
-  loop(pollMs = 500, concurrency = 1, around: (pass: () => Promise<boolean>) => Promise<boolean> = (pass) => pass()): { stop: () => Promise<void> } {
+  loop(pollMs = 500, concurrency = 1, around: (pass: () => Promise<boolean>) => Promise<boolean> = (pass) => pass()): { stop: (drainMs?: number) => Promise<void> } {
     let stopped = false
     const lane = async () => {
       while (!stopped) {
@@ -391,6 +411,13 @@ export class Worker {
       }
     }
     const done = Promise.all(Array.from({ length: concurrency }, lane))
-    return { stop: async () => { stopped = true; await done } }
+    return {
+      stop: async (drainMs = this.o.drainMs ?? 20_000) => {
+        stopped = true
+        const late = setTimeout(() => this.jobs.forEach((job) => job.abort(new Shutdown())), drainMs)
+        await done
+        clearTimeout(late)
+      },
+    }
   }
 }

@@ -85,6 +85,26 @@ describe('one worker does several jobs, and no workspace keeps the others waitin
   })
 })
 
+describe('a stop does not spend a run\'s attempts', () => {
+  it('hands the run back after the drain time, and another worker finishes it', async () => {
+    const g = gate()
+    const p = await miniPlatform([...basicLib, g.box])
+    await deploy(p, HELD)
+    const { runId } = await p.engine.createRun({ tenantId: T, workflow: 'held', input: { n: 1 }, triggerKind: 'api' })
+    await p.queue.enqueue({ tenantId: T, queue: RUN_QUEUE, payload: { type: 'start', runId } })
+    const loop = new Worker(p.queue, p.engine, { drainMs: 50 }).loop(10)
+    await until(() => g.inside() === 1)
+    await loop.stop()
+    const [m] = await p.root.query(`select status, attempts from queue_messages where payload->>'runId' = $1`, [runId])
+    expect([m.status, m.attempts]).toEqual(['ready', 0])
+    expect((await p.services.runs.get(T, runId))!.events.map((e) => e.type)).not.toContain('node.failed')
+    g.open()
+    await p.worker.drain()
+    expect((await p.services.runs.get(T, runId))!.run.status).toBe('finished')
+    await p.close()
+  })
+})
+
 describe('a run job that throws is tried again later, and later still', () => {
   it('waits 5 s, 30 s, 3 minutes, then 5 minutes', async () => {
     const waits: unknown[] = []
