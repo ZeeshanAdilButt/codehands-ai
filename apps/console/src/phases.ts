@@ -41,7 +41,7 @@ export function readTotals(file: string): Totals[] {
 export function phaseProvider(base: AiProvider, phase: Phase, choice: Choice, file: string): AiProvider {
   if (choice.model && !base.withModel) throw new HttpError(400, 'This provider only supports its configured model.')
   const model = choice.model ?? base.sessionModel?.()
-  const p = model && base.withModel ? base.withModel(model) : base
+  const p = choice.model && base.withModel ? base.withModel(choice.model) : base
   const label = model || 'default'
   const record = (failed: boolean, usage?: Usage) => {
     const rows = readTotals(file)

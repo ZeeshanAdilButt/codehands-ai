@@ -261,10 +261,8 @@ describe('everything works inside the selected project', () => {
   it('continues from a Git clone without transferring a conversation, overwriting changes or calling AI', async () => {
     const original = (await call('GET', `/api/interviews/${ivId}`)).body.interview
     const project = (await call('GET', '/api/projects/current')).body
-    const files = project.status.files.map((f: { path: string }) => f.path)
-    expect(files).toContain('clients/demo-shop/demo-orders/.jiffy/rebuild.json')
-    const saved = await call('POST', '/api/projects/current/commit', { files, message: 'Share the workflow' })
-    expect(saved.status).toBe(201)
+    expect(project.status.clean).toBe(true)
+    expect(await git(projectRoot, 'ls-files', 'clients/demo-shop/demo-orders/.jiffy/rebuild.json')).toBe('clients/demo-shop/demo-orders/.jiffy/rebuild.json')
     const copy = join(scratch, 'teammate')
     await git(projectRoot, 'clone', '--quiet', projectRoot, copy)
     const dir = join(copy, 'clients', 'demo-shop', 'demo-orders')
