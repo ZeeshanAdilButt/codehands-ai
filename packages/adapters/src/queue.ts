@@ -16,6 +16,8 @@ export class PgQueue implements Queue {
       staleAfterMs?: number
       /** Called for a message that was given up because its worker kept dying (the run must be marked failed). */
       onGiveUp?: (msg: QueueMessage) => Promise<void>
+      /** `onGiveUp` threw. The claim goes on: the sweep for lost runs repairs what it missed. */
+      onGiveUpError?: (msg: QueueMessage, error: unknown) => void
     } = {},
   ) {}
 
@@ -94,7 +96,14 @@ export class PgQueue implements Queue {
        where queue = $1 and status = 'active' and locked_at < now() - ($2 || ' milliseconds')::interval`,
       [queue, stale],
     )
-    for (const r of dead) await this.o.onGiveUp?.({ id: r.id, tenantId: r.tenant_id, queue: r.queue, payload: r.payload, attempts: r.attempts })
+    for (const r of dead) {
+      const msg = { id: r.id, tenantId: r.tenant_id, queue: r.queue, payload: r.payload, attempts: r.attempts }
+      try {
+        await this.o.onGiveUp?.(msg)
+      } catch (e) {
+        this.o.onGiveUpError?.(msg, e)
+      }
+    }
   }
 
   /**

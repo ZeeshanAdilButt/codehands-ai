@@ -6,11 +6,12 @@ export interface TimerOptions {
   noticeMs?: number
   mailMs?: number
   retentionMs?: number
+  recoveryMs?: number
 }
 
 /**
  * Everything that happens by the clock: due schedules, Gmail polling, alert rules, telling reviewers that a run
- * waits, and removing run data that is past the age an owner set. One process per installation runs these (the console, `ops api`, or `serve`); run workers are separate.
+ * waits, picking up lost runs, and removing run data that is past the age an owner set. One process per installation runs these (the console, `ops api`, or `serve`); run workers are separate.
  * A failed pass is logged and tried again on the next tick.
  */
 export function startTimers(p: Platform, o: TimerOptions = {}): { stop: () => Promise<void> } {
@@ -46,6 +47,7 @@ export function startTimers(p: Platform, o: TimerOptions = {}): { stop: () => Pr
   const timers = [
     every(o.alertMs ?? 60_000, 'alert check', (t) => p.quality.alerts.evaluate(t)),
     every(o.noticeMs ?? 15_000, 'review notices', (t) => p.reviewNotices.send(t)),
+    every(o.recoveryMs ?? 60_000, 'lost run recovery', (t) => p.services.recovery.sweep(t)),
     retention,
   ]
   return {
