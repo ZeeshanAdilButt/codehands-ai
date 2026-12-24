@@ -27,6 +27,15 @@ export interface DatabaseRoot extends Database {
   /** A handle where Postgres row-level security only lets this tenant's rows through. */
   forTenant(tenantId: string): Database
   close(): Promise<void>
+  /** The connection pool right now, where there is one. */
+  stats?(): PoolStats
+}
+
+export interface PoolStats {
+  total: number
+  idle: number
+  waiting: number
+  max: number
 }
 
 export interface HttpRequest {

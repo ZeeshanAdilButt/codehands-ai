@@ -1,4 +1,4 @@
-import type { Database, DatabaseRoot } from '@ap/ports'
+import type { Database, DatabaseRoot, PoolStats } from '@ap/ports'
 
 type Q = { query(sql: string, params?: unknown[]): Promise<any[]>; exec(sql: string): Promise<void> }
 
@@ -7,6 +7,7 @@ export interface SqlDriver extends Q {
   /** Run fn inside BEGIN/COMMIT on one connection. */
   tx<T>(fn: (q: Q) => Promise<T>): Promise<T>
   close(): Promise<void>
+  stats?(): PoolStats
 }
 
 function plain(q: Q): Database {
@@ -42,5 +43,6 @@ export function createRoot(driver: SqlDriver): DatabaseRoot {
       return tenantScoped(driver, tenantId)
     },
     close: () => driver.close(),
+    ...(driver.stats ? { stats: () => driver.stats!() } : {}),
   }
 }
