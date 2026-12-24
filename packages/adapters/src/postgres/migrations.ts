@@ -403,6 +403,11 @@ create unique index if not exists prompt_layers_draft on prompt_layers (tenant_i
  * message starts one run, also when the customer's own workflow changed between two deliveries. And what the run holds of its
  * customer from its first start on (name, values, versions of the texts), so a change does not reach a run half way.
  */
+// false for every text that is there already, and for one an earlier version of the app writes: it goes on as it did
+const m54 = `
+alter table prompt_versions add column if not exists needs_values boolean not null default false;
+alter table prompt_layers add column if not exists needs_values boolean not null default false;
+`
 const m53 = `
 alter table runs add column if not exists source_workflow text;
 alter table runs add column if not exists source_key text;
@@ -452,6 +457,7 @@ alter table node_runs add column if not exists private_input text, add column if
   { id: 51, name: 'customers of a client', sql: () => m51 },
   { id: 52, name: 'versions of customer prompt texts', sql: () => m52 },
   { id: 53, name: 'the message and the customer a run belongs to', sql: () => m53 },
+  { id: 54, name: 'prompt texts that need every customer value', sql: () => m54 },
 ]
 
 /** Core migrations and account migrations, in id order. */

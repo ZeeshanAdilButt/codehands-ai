@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { POST, PUT, getTenant, useGet, when } from './api'
 import { TextDiff } from './operate-ui'
-import { draftOf, editedText, shownPieces, textState, writtenBy, type CustomerText, type Preview, type Shown, type TextMode } from './prompt-view'
+import { draftOf, editedText, gapEffect, gapLines, shownPieces, textState, writtenBy, type CustomerText, type Preview, type Shown, type TextMode } from './prompt-view'
 import { Button, Chip, Field, Input, Loading, Notice, SegmentedControl, Textarea, confirmDialog, toast } from './ui'
 import './customers.css'
 
@@ -36,24 +36,38 @@ function useSave(done?: () => void) {
   return { busy, run }
 }
 
+/**
+ * Between a save and the list that has it, the text stays and no button works: else the version before it shows for a
+ * moment, and a quick click would make that one live.
+ */
+function useSaved(versions: { version: number | null }[], arrived: () => void) {
+  const [saved, setSaved] = useState<number>()
+  const here = saved !== undefined && versions.some((v) => v.version === saved)
+  useEffect(() => { if (here) { arrived(); setSaved(undefined) } }, [here])
+  return [saved !== undefined, setSaved] as const
+}
+
 // ---- the prompt for everyone -----------------------------------------------------------------------------------------
 
-/** The draft text of a prompt. `beside` stands next to the box and gets what is typed. */
-export function PromptText({ k, versions, reload, beside }: { k: string; versions: Version[]; reload: () => void; beside?: (text: string) => ReactNode }) {
+/** The draft text of a prompt. `beside` stands next to the box and gets what is typed, or the version when nothing is. */
+export function PromptText({ k, versions, reload, beside }: { k: string; versions: Version[]; reload: () => void; beside?: (ask: { text: string } | { version: number }) => ReactNode }) {
   const [mine, setMine] = useTyped(`prompt ${k}`)
   const [note, setNote] = useState('')
-  const { busy, run } = useSave(reload)
+  const { busy: saving, run } = useSave(reload)
+  const [waiting, setSaved] = useSaved(versions, setMine)
+  const busy = saving || waiting
   const draft = draftOf(versions)!
   const text = mine?.text ?? draft.text
   const dirty = text !== draft.text
+  const ask = dirty ? { text } : { version: draft.version }
   const save = () => run(async () => {
     const v = await POST<{ version: number }>(`${at(k)}/versions`, { text, note: note.trim() || 'edited in the console' })
-    setMine()
+    setSaved(v.version)
     setNote('')
     return `Saved as version ${v.version}. Deploy as draft to run it.`
   })
   const live = async () => {
-    const ok = await confirmDialog({ title: `Label version ${draft.version} of ${k} as live?`, body: 'The live label says which text you trust. Deploy as draft takes the draft text, and a deployment keeps the version it froze, so this changes no existing deployment.', confirmLabel: 'Label it live' })
+    const ok = await confirmDialog({ title: `Label version ${draft.version} of ${k} as live?`, body: 'The live label says which text you trust. Deploy as draft takes the draft text, and a deployment keeps the version it froze, so this changes no existing deployment.' + (await stopsWhom(k, { version: draft.version })), confirmLabel: 'Label it live' })
     if (ok) await run(() => PUT(`${at(k)}/labels/live`, { version: draft.version }).then(() => `Version ${draft.version} is labelled live.`))
   }
   return (
@@ -67,7 +81,7 @@ export function PromptText({ k, versions, reload, beside }: { k: string; version
             : !draft.labels.includes('live') && <Button disabled={busy} onClick={live}>Label version {draft.version} live</Button>}
         </div>
       </div>
-      {beside?.(text)}
+      {beside ? beside(ask) : <NoValue k={k} ask={ask} />}
     </div>
   )
 }
@@ -126,10 +140,12 @@ export function PromptHistory({ k, versions, reload }: { k: string; versions: Ve
 
 export const customerTextUrl = (k: string, customer: string) => `${at(k)}/customers/${encodeURIComponent(customer)}`
 
-export function CustomerTextEditor({ k, customer, name, own, reload, beside }: { k: string; customer: string; name: string; own?: CustomerText; reload: () => void; beside: (t: { text: string; mode: TextMode }) => ReactNode }) {
+export function CustomerTextEditor({ k, customer, name, own, reload, beside }: { k: string; customer: string; name: string; own?: CustomerText; reload: () => void; beside: (ask: { customerText: { text: string; mode: TextMode } | null } | { customerVersion: number }) => ReactNode }) {
   const [mine, setMine] = useTyped(`customer ${customer} ${k}`)
   const [note, setNote] = useState('')
-  const { busy, run } = useSave(reload)
+  const { busy: saving, run } = useSave(reload)
+  const [waiting, setSaved] = useSaved(own?.versions ?? [], setMine)
+  const busy = saving || waiting
   const from = editedText(own)
   const text = mine?.text ?? from?.text ?? ''
   const mode = mine?.mode ?? from?.mode ?? 'add'
@@ -138,7 +154,7 @@ export function CustomerTextEditor({ k, customer, name, own, reload, beside }: {
 
   const save = (live: boolean) => run(async () => {
     const v = await POST<{ version: number }>(`${customerTextUrl(k, customer)}/versions`, { text, mode, note: note.trim() || undefined, live })
-    setMine()
+    setSaved(v.version)
     setNote('')
     return live ? `Version ${v.version} is live for ${name}.` : `Saved as version ${v.version}, a draft.`
   })
@@ -151,7 +167,7 @@ export function CustomerTextEditor({ k, customer, name, own, reload, beside }: {
       await run(() => PUT(`${customerTextUrl(k, customer)}/labels/live`, { version: from!.version }).then(() => `Version ${from!.version} is live for ${name}.`))
   }
   const stop = async () => {
-    if (await confirmDialog({ title: `Stop using the text of ${name}?`, body: `From the next run on, ${name} gets the prompt for everyone. The versions stay, and you can make one live again.`, confirmLabel: 'Stop using it' }))
+    if (await confirmDialog({ title: `Stop using the text of ${name}?`, body: `From the next run on, ${name} gets the prompt for everyone. The versions stay, and you can make one live again.${await stopsThem(k, { customer, customerText: null })}`, confirmLabel: 'Stop using it' }))
       await run(() => PUT(`${customerTextUrl(k, customer)}/labels/live`, { version: null }).then(() => `${name} gets the prompt for everyone.`))
   }
   return (
@@ -173,7 +189,7 @@ export function CustomerTextEditor({ k, customer, name, own, reload, beside }: {
           {!dirty && own?.versions.some((v) => v.live) && <Button disabled={busy} onClick={stop}>Stop using their text</Button>}
         </div>
       </div>
-      {beside({ text, mode })}
+      {beside(!dirty && from && from.version !== null ? { customerVersion: from.version } : { customerText: text.trim() ? { text, mode } : null })}
     </div>
   )
 }
@@ -182,7 +198,7 @@ export function CustomerTextHistory({ k, customer, name, own, reload }: { k: str
   const { busy, run } = useSave(reload)
   const rows = own.versions.map((v) => ({ ...v, marks: <>{v.live && <Chip status="success">live</Chip>}{v.draft && <Chip>draft</Chip>}{v.mode === 'replace' && <Chip>instead of the prompt</Chip>}</> }))
   const goBack = async (v: HistoryRow) => {
-    if (await confirmDialog({ title: `Make version ${v.version} live for ${name}?`, body: `The next run for ${name} uses it. Runs that already started keep theirs.`, confirmLabel: 'Make it live' }))
+    if (await confirmDialog({ title: `Make version ${v.version} live for ${name}?`, body: `The next run for ${name} uses it. Runs that already started keep theirs.${await stopsThem(k, { customer, customerVersion: v.version })}`, confirmLabel: 'Make it live' }))
       await run(() => PUT(`${customerTextUrl(k, customer)}/labels/live`, { version: v.version }).then(() => `Version ${v.version} is live for ${name}.`))
   }
   const current = own.versions.find((v) => v.live) ?? editedText(own)
@@ -199,8 +215,39 @@ const PIECE_TITLE: Record<Shown['from'], (n?: string) => string | undefined> = {
   missing: (n) => `There is no value "${n}"`,
 }
 
-/** The prompt as the model gets it, each part marked by where it comes from. It asks again shortly after a change. */
-export function ModelView({ k, ask, head }: { k: string; ask: Record<string, unknown>; head?: ReactNode }) {
+const askFor = (k: string, ask: object) => POST<Preview>(`${at(k)}/preview`, ask).catch(() => undefined)
+/** For a question before something goes live: what is missing, or nothing. */
+async function stopsThem(k: string, ask: object): Promise<string> {
+  const v = await askFor(k, ask)
+  return v?.missing.length ? ` There is no value for ${v.missing.join(', ')}. ${gapEffect(v.stops)}` : ''
+}
+async function stopsWhom(k: string, ask: object): Promise<string> {
+  const v = await askFor(k, ask)
+  const lines = v ? gapLines(v.gaps) : []
+  return lines.length ? ` No value for ${lines.join('; ')}. ${gapEffect(stopsAny(v!))}` : ''
+}
+const stopsAny = (v: Preview) => v.gaps.customers.some((c) => c.stops) || !!v.gaps.nobody?.stops
+
+/** Who has no value for a name the prompt uses, before it goes live. */
+function Gaps({ view }: { view: Preview }) {
+  const lines = gapLines(view.gaps)
+  if (!lines.length) return null
+  return (
+    <Notice tone="warn">
+      <b>No value for</b>
+      <ul className="pr-gaps">{lines.map((l) => <li key={l}>{l}</li>)}</ul>
+      {gapEffect(stopsAny(view))} To go on without one, write what to use instead: {`{{customer.${lines[0]!.split(':')[0]}|...}}`}
+    </Notice>
+  )
+}
+/** The same where there is no room for the preview. */
+function NoValue({ k, ask }: { k: string; ask: object }) {
+  const { view } = usePreview(k, ask)
+  return view ? <Gaps view={view} /> : null
+}
+
+/** Asks for the preview, and again shortly after a change. */
+function usePreview(k: string, ask: object) {
   const [view, setView] = useState<Preview>()
   const [error, setError] = useState<string>()
   const body = JSON.stringify(ask)
@@ -211,6 +258,12 @@ export function ModelView({ k, ask, head }: { k: string; ask: Record<string, unk
     }, view ? 250 : 0)
     return () => { current = false; clearTimeout(t) }
   }, [k, body])
+  return { view, error }
+}
+
+/** The prompt as the model gets it, each part marked by where it comes from. `everyone`: say which customers lack a value. */
+export function ModelView({ k, ask, head, everyone }: { k: string; ask: object; head?: ReactNode; everyone?: boolean }) {
+  const { view, error } = usePreview(k, ask)
   const name = view?.customerName ?? view?.customer
   const title = (p: Preview['parts'][number]) => (p.source === 'memory' ? 'Memory' : p.source === 'customer' ? `Text for ${name}${p.version === null ? '' : `, version ${p.version}`}` : `Prompt${p.version === null ? '' : `, version ${p.version}`}`)
   return (
@@ -219,7 +272,7 @@ export function ModelView({ k, ask, head }: { k: string; ask: Record<string, unk
       {error && <Notice tone="warn">{error}</Notice>}
       {!view ? !error && <Loading what="the preview" /> : (
         <>
-          {view.missing.length > 0 && <Notice tone="warn">{view.customer ? `${name} has no value for ${view.missing.join(', ')}.` : `Without a customer there is no value for ${view.missing.join(', ')}.`} A test stops here; a live run sends the place as it is written.</Notice>}
+          {everyone ? <Gaps view={view} /> : view.missing.length > 0 && <Notice tone="warn">{name} has no value for {view.missing.join(', ')}. {gapEffect(view.stops)}</Notice>}
           {view.parts.map((p, i) => (
             <div key={i} className="pr-part" data-source={p.source}>
               <span className="pr-source">{title(p)}</span>

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { POST, useGet } from '../api'
 import type { UndoStack } from '../history'
-import { Button, Card, Chip, Dialog, EmptyState, Field, Input, KIND_LABEL, Loading, Select, Textarea, toast } from '../ui'
+import { Button, Dialog, Field, IconButton, Input, KIND_LABEL, Loading, Select, Textarea, toast, useDialog } from '../ui'
 import { ModelPolicyEditor, type ModelSpecUI } from './ModelPolicyEditor'
 
 export type Edit =
@@ -29,12 +29,14 @@ const SAID: Record<Edit['op'], string> = {
  */
 export function useEditor(client: string, done: (r: any) => void, history?: UndoStack) {
   const [busy, setBusy] = useState(false)
-  const run = async (edit: Edit, o: { record?: boolean } = {}): Promise<any> => {
+  const run = async (edit: Edit, o: { record?: boolean; quiet?: boolean } = {}): Promise<any> => {
     setBusy(true)
     try {
       const r = await POST(`/api/clients/${client}/edit`, { edit })
-      for (const n of r.notes ?? []) toast(n)
-      if (!r.notes?.length) toast(SAID[edit.op])
+      if (!o.quiet) {
+        for (const n of r.notes ?? []) toast(n)
+        if (!r.notes?.length) toast(SAID[edit.op])
+      }
       done(r)
       if (history && o.record !== false) {
         if (edit.op === 'connect' || edit.op === 'disconnect') {
@@ -57,7 +59,7 @@ export function useEditor(client: string, done: (r: any) => void, history?: Undo
 }
 const failIfMissing = (r: unknown) => { if (!r) throw new Error('The change was refused.') }
 
-/** The library of boxes, with a search. Used by the Add box dialog and the panel under the canvas. */
+/** The library of boxes, with a search. Used by the Add a step dialog. */
 function Library({ onAdd, busy }: { onAdd: (use: string) => void; busy: boolean }) {
   const comps = useGet<any[]>('/v1/components')
   const [q, setQ] = useState('')
@@ -65,9 +67,9 @@ function Library({ onAdd, busy }: { onAdd: (use: string) => void; busy: boolean 
   const kinds = [...new Set(shown.map((c) => c.kind as string))]
   return (
     <div className="col">
-      <Field label="Find a box"><Input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="email, decision, review..." /></Field>
+      <Field label="Find a step"><Input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="email, decision, review..." /></Field>
       {!comps.data ? <Loading what="the library" /> : (
-        <div className="palette" role="list" aria-label="Boxes you can add">
+        <div className="palette" role="list" aria-label="Steps you can add">
           {kinds.map((k) => (
             <div key={k} className="col" style={{ gap: 2 }}>
               <span className="small muted" style={{ fontWeight: 600 }}>{KIND_LABEL[k] ?? k}</span>
@@ -79,7 +81,7 @@ function Library({ onAdd, busy }: { onAdd: (use: string) => void; busy: boolean 
               ))}
             </div>
           ))}
-          {shown.length === 0 && <span className="muted small" style={{ padding: 'var(--s3)' }}>No box matches &ldquo;{q}&rdquo;.</span>}
+          {shown.length === 0 && <span className="muted small" style={{ padding: 'var(--s3)' }}>No step matches &ldquo;{q}&rdquo;.</span>}
         </div>
       )}
     </div>
@@ -89,102 +91,9 @@ function Library({ onAdd, busy }: { onAdd: (use: string) => void; busy: boolean 
 /** The canvas toolbar's Add box button opens this. Adding a box writes workflow.yaml; the new box then needs its arrows. */
 export function AddBoxDialog({ ed, onClose }: { ed: ReturnType<typeof useEditor>; onClose: () => void }) {
   return (
-    <Dialog title="Add a box" description="Pick a box from the library. It is added to the workflow and you draw its arrows next." size="lg" onClose={onClose} footer={<Button onClick={onClose}>Done</Button>}>
+    <Dialog title="Add a step" description="It is added to the workflow. You draw its arrows next." size="lg" onClose={onClose} footer={<Button onClick={onClose}>Done</Button>}>
       <Library busy={ed.busy} onAdd={(use) => void ed.run({ op: 'add-box', use })} />
     </Dialog>
-  )
-}
-
-/**
- * The editing tools under the canvas: a form to add an arrow (the same thing as dragging from an exit to a box, for keyboards
- * and phones) and the arrow that is selected. Every change rewrites workflow.yaml in the client folder and the compiler's
- * answer comes back; nothing is deployed, committed or pushed.
- */
-export function CanvasEditor({ graph, ir, selectedBoxId, ed, selectedEdge, onClearEdge }: { graph: any; ir?: any; selectedBoxId?: string | null; ed: ReturnType<typeof useEditor>; selectedEdge?: any; onClearEdge: () => void }) {
-  const [from, setFrom] = useState('')
-  const [port, setPort] = useState('')
-  const [to, setTo] = useState('')
-  const [boxId, setBoxId] = useState('')
-  const [cfgBoxId, setCfgBoxId] = useState('')
-  const [spec, setSpec] = useState<ModelSpecUI | undefined>()
-  const [roles, setRoles] = useState<Record<string, ModelSpecUI>>({})
-  const modelsReq = useGet<{ name: string }[]>('/v1/models')
-  const modelNames = (modelsReq.data ?? []).map((m) => m.name)
-  const nodes: any[] = graph?.nodes ?? []
-  const modelNodes = nodes.filter((n) => n.kind === 'agent' || n.kind === 'route' || n.kind === 'long-agent' || n.model !== undefined)
-  const pickedNode = modelNodes.find((n) => n.id === boxId)
-  useEffect(() => {
-    if (!pickedNode) return
-    setSpec((pickedNode.model as ModelSpecUI | undefined) ?? modelNames[0] ?? '')
-    setRoles((pickedNode.models as Record<string, ModelSpecUI> | undefined) ?? {})
-  }, [boxId])
-  useEffect(() => {
-    if (selectedBoxId && nodes.some((n) => n.id === selectedBoxId)) setCfgBoxId(selectedBoxId)
-  }, [selectedBoxId])
-  const f = nodes.find((n) => n.id === from)
-  const exits: string[] = f?.exits?.length ? f.exits : ['default']
-  const ready = !!from && !!to && !(exits.length > 1 && !port)
-
-  return (
-    <div className="col">
-      <Card title="Arrows and boxes" description={<>Changes write <code>workflow.yaml</code> and the compiler checks them. Nothing is deployed or committed.</>}>
-        <div className="split">
-          <form className="col" onSubmit={(e) => { e.preventDefault(); if (ready) void ed.run({ op: 'connect', from, port: exits.length > 1 ? port : undefined, to }) }}>
-            <h3>Connect two boxes</h3>
-            <p className="muted small">Drag from the dot at the edge of a box onto another box, or choose them here.</p>
-            <Field label="From"><Select value={from} onChange={(e) => { setFrom(e.target.value); setPort('') }}><option value="">Pick a box</option>{nodes.map((n) => <option key={n.id} value={n.id}>{n.label}</option>)}</Select></Field>
-            {exits.length > 1 && <Field label="Exit" help="This box has several exits. Say which one the arrow starts from."><Select value={port} onChange={(e) => setPort(e.target.value)}><option value="">Pick an exit</option>{exits.map((x) => <option key={x}>{x}</option>)}</Select></Field>}
-            <Field label="To"><Select value={to} onChange={(e) => setTo(e.target.value)}><option value="">Pick a box</option>{nodes.filter((n) => n.id !== from).map((n) => <option key={n.id} value={n.id}>{n.label}</option>)}</Select></Field>
-            <div className="row"><Button variant="primary" type="submit" loading={ed.busy} disabled={!ready}>Add the arrow</Button>{!ready && <span className="small muted">Pick where the arrow starts and where it ends.</span>}</div>
-          </form>
-          <div className="col">
-            <h3>Selected arrow</h3>
-            {selectedEdge ? (
-              <div className="col">
-                <span>{nodes.find((n) => n.id === selectedEdge.from)?.label ?? selectedEdge.from} <Chip>{selectedEdge.port}</Chip> to {nodes.find((n) => n.id === selectedEdge.to)?.label ?? selectedEdge.to}</span>
-                <div className="row"><Button variant="danger" loading={ed.busy} icon="trash" onClick={async () => { await ed.run({ op: 'disconnect', from: selectedEdge.from, port: selectedEdge.port, to: selectedEdge.to }); onClearEdge() }}>Remove the arrow</Button><span className="small muted">You can undo it.</span></div>
-              </div>
-            ) : <EmptyState icon="workflow" title="No arrow selected">Click an arrow on the canvas to select it, then remove it here or press Delete. To delete a box, click it and use Delete this box in its Manage tab, or select it and press Delete.</EmptyState>}
-          </div>
-        </div>
-      </Card>
-      {ir && nodes.length > 0 && (
-        <BoxConfigEditor nodes={nodes} ir={ir} boxId={cfgBoxId} onBoxChange={setCfgBoxId} ed={ed} />
-      )}
-      {modelNodes.length > 0 && (
-        <Card title="Box model policy" description="Configure single or multi-model policies (fallback, cascade, route, consensus) per box.">
-          <div className="col">
-            <Field label="Box">
-              <Select value={boxId} onChange={(e) => setBoxId(e.target.value)}>
-                <option value="">Pick a box</option>
-                {modelNodes.map((n) => <option key={n.id} value={n.id}>{n.label} ({n.use})</option>)}
-              </Select>
-            </Field>
-            {pickedNode && spec !== undefined && (
-              <>
-                <ModelPolicyEditor value={spec} models={modelNames} onChange={(next) => next !== undefined && setSpec(next)} />
-                {pickedNode.use === 'agents/long-run' && (
-                  <div className="col" style={{ gap: 'var(--s1)' }}>
-                    <span className="small muted">Optional per-role model overrides (leave blank to use default):</span>
-                    {(['plan', 'step', 'subagent', 'compact', 'replan'] as const).map((role) => (
-                      <Field key={role} label={`Role: ${role}`}>
-                        <Select value={typeof roles[role] === 'string' ? roles[role] : ''} onChange={(e) => { const next = { ...roles }; if (e.target.value) next[role] = e.target.value; else delete next[role]; setRoles(next) }}>
-                          <option value="">Use box default</option>
-                          {modelNames.map((m) => <option key={m} value={m}>{m}</option>)}
-                        </Select>
-                      </Field>
-                    ))}
-                  </div>
-                )}
-                <div className="row">
-                  <Button variant="primary" loading={ed.busy} onClick={() => void ed.run({ op: 'set-model', id: pickedNode.id, model: spec, ...(Object.keys(roles).length ? { models: roles } : {}) })}>Save model policy</Button>
-                </div>
-              </>
-            )}
-          </div>
-        </Card>
-      )}
-    </div>
   )
 }
 
@@ -201,134 +110,157 @@ function formatValueText(v: unknown): string {
   return JSON.stringify(v)
 }
 
-/**
- * Editor for a box's label, reliability settings (tries, timeout, on_fail), component settings, and input mappings (`in:` / `over:`).
- * Saves directly to `workflow.yaml` and runs the compiler check immediately.
- */
-function BoxConfigEditor({ nodes, ir, boxId, onBoxChange, ed }: { nodes: any[]; ir: any; boxId: string; onBoxChange: (id: string) => void; ed: ReturnType<typeof useEditor> }) {
-  const irNode = boxId ? ir?.nodes?.[boxId] : undefined
-  const graphNode = nodes.find((n) => n.id === boxId)
-  const [label, setLabel] = useState('')
-  const [tries, setTries] = useState('')
-  const [timeout, setTimeoutVal] = useState('')
-  const [onFail, setOnFail] = useState('')
-  const [extraCfg, setExtraCfg] = useState('{}')
-  const [over, setOver] = useState('')
-  const [inRows, setInRows] = useState<{ k: string; v: string }[]>([])
+const COMMON_PATHS = ['$.trigger.subject', '$.trigger.body', '$.trigger.from', '$.trigger.attachments', '$.item']
+const ROLES = ['plan', 'step', 'subagent', 'compact', 'replan'] as const
 
-  useEffect(() => {
-    if (!irNode) return
-    const cfg = { ...(irNode.config ?? {}) }
-    setLabel(irNode.label ?? '')
-    setTries(cfg.tries !== undefined ? String(cfg.tries) : '')
-    setTimeoutVal(cfg.timeout !== undefined ? String(cfg.timeout) : '')
-    setOnFail(cfg.on_fail !== undefined ? String(cfg.on_fail) : '')
-    delete cfg.tries
-    delete cfg.timeout
-    delete cfg.on_fail
-    setExtraCfg(Object.keys(cfg).length ? JSON.stringify(cfg, null, 2) : '{}')
-    setOver(irNode.over ?? '')
-    setInRows(Object.entries(irNode.in ?? {}).map(([k, v]) => ({ k, v: formatValueText(v) })))
-  }, [boxId, JSON.stringify(irNode)])
-
-  const pathSuggestions = [
-    '$.trigger.subject',
-    '$.trigger.body',
-    '$.trigger.from',
-    '$.trigger.attachments',
-    '$.item',
-    ...nodes.filter((n) => n.id !== boxId).map((n) => `$.nodes.${n.id}`),
-  ]
-
-  const saveConfig = () => {
-    let parsedExtra: Record<string, unknown> = {}
-    if (extraCfg.trim()) {
-      try {
-        const p = JSON.parse(extraCfg)
-        if (!p || typeof p !== 'object' || Array.isArray(p)) return toast('Component settings must be a JSON object.', true)
-        parsedExtra = p as Record<string, unknown>
-      } catch (e) {
-        return toast(`Invalid JSON in component settings: ${(e as Error).message}`, true)
-      }
-    }
-    const nextCfg: Record<string, unknown> = { ...parsedExtra }
-    if (tries.trim()) {
-      const n = Number(tries)
-      if (!Number.isInteger(n) || n < 1) return toast('Tries must be a positive whole number.', true)
-      nextCfg.tries = n
-    }
-    if (timeout.trim()) {
-      const n = Number(timeout)
-      if (!Number.isFinite(n) || n <= 0) return toast('Timeout must be a positive number of seconds.', true)
-      nextCfg.timeout = n
-    }
-    if (onFail) nextCfg.on_fail = onFail
-    void ed.run({ op: 'set-config', id: boxId, label, config: nextCfg })
+interface Form { label: string; tries: string; timeout: string; onFail: string; model?: ModelSpecUI; roles: Record<string, ModelSpecUI>; more: string; over: string; rows: { k: string; v: string }[] }
+function formOf(node: any): Form {
+  const { tries, timeout, on_fail, model, models, ...more } = node.config ?? {}
+  return {
+    label: node.label ?? '', tries: tries === undefined ? '' : String(tries), timeout: timeout === undefined ? '' : String(timeout), onFail: on_fail ?? '', model, roles: models ?? {},
+    more: Object.keys(more).length ? JSON.stringify(more, null, 2) : '', over: node.over ?? '',
+    rows: Object.entries(node.in ?? {}).map(([k, v]) => ({ k, v: formatValueText(v) })),
   }
-
-  const saveInputs = () => {
-    const nextIn: Record<string, unknown> = {}
-    for (const r of inRows) {
-      const k = r.k.trim()
-      if (!k) continue
-      nextIn[k] = parseValueText(r.v)
-    }
-    void ed.run({ op: 'set-input', id: boxId, in: nextIn, ...(graphNode?.kind === 'for-each' ? { over } : {}) })
+}
+/** The settings as workflow.yaml holds them, or why they cannot be saved. */
+function configOf(f: Form): Record<string, unknown> | string {
+  let more: unknown = {}
+  if (f.more.trim()) {
+    try { more = JSON.parse(f.more) } catch (e) { return `The other settings are not valid JSON: ${(e as Error).message}` }
+    if (!more || typeof more !== 'object' || Array.isArray(more)) return 'The other settings must be a JSON object.'
   }
+  const cfg: Record<string, unknown> = { ...(more as Record<string, unknown>) }
+  if (f.tries.trim()) {
+    const n = Number(f.tries)
+    if (!Number.isInteger(n) || n < 1) return 'Tries must be a whole number of 1 or more.'
+    cfg.tries = n
+  }
+  if (f.timeout.trim()) {
+    const n = Number(f.timeout)
+    if (!Number.isFinite(n) || n <= 0) return 'The time limit must be a number of seconds above 0.'
+    cfg.timeout = n
+  }
+  if (f.onFail) cfg.on_fail = f.onFail
+  if (f.model !== undefined) cfg.model = f.model
+  if (Object.keys(f.roles).length) cfg.models = f.roles
+  return cfg
+}
 
+/** Everything about one step that can be changed on the screen: its name, limits, model, inputs and arrows. It is written to workflow.yaml and checked. */
+export function StepSettings({ id, graph, ir, ed, onDelete }: { id: string; graph: any; ir: any; ed: ReturnType<typeof useEditor>; onDelete: () => void }) {
+  const nodes: any[] = graph.nodes
+  const node = ir.nodes[id]
+  const g = nodes.find((n) => n.id === id)
+  const saved = JSON.stringify(node)
+  const [f, setF] = useState<Form>(() => formOf(node))
+  useEffect(() => setF(formOf(node)), [id, saved])
+  const models = (useGet<{ name: string }[]>('/v1/models').data ?? []).map((m) => m.name)
+  const set = (patch: Partial<Form>) => setF((x) => ({ ...x, ...patch }))
+  const row = (i: number, patch: Partial<{ k: string; v: string }>) => set({ rows: f.rows.map((r, j) => (j === i ? { ...r, ...patch } : r)) })
+  const was = formOf(node)
+  const { rows, over, ...rest } = f
+  const { rows: wasRows, over: wasOver, ...wasRest } = was
+  const configChanged = JSON.stringify(rest) !== JSON.stringify(wasRest)
+  const inputsChanged = JSON.stringify([rows, over]) !== JSON.stringify([wasRows, wasOver])
+  const usesModel = g?.kind === 'agent' || g?.kind === 'route' || g?.kind === 'long-agent' || f.model !== undefined
+  const save = async () => {
+    const cfg = configOf(f)
+    if (typeof cfg === 'string') return toast(cfg, true)
+    const inputs = Object.fromEntries(rows.filter((r) => r.k.trim()).map((r) => [r.k.trim(), parseValueText(r.v)]))
+    if (configChanged && !(await ed.run({ op: 'set-config', id, label: f.label, config: cfg }, { quiet: true }))) return
+    if (inputsChanged && !(await ed.run({ op: 'set-input', id, in: inputs, ...(g?.kind === 'for-each' ? { over } : {}) }, { quiet: true }))) return
+    toast('Saved to workflow.yaml.')
+  }
+  const paths = [...COMMON_PATHS, ...nodes.filter((n) => n.id !== id).map((n) => `$.nodes.${n.id}`)]
   return (
-    <Card title="Box inputs & settings" description="Edit a box's input mappings, retries, timeout, and settings in workflow.yaml.">
-      <div className="col">
-        <Field label="Box">
-          <Select value={boxId} onChange={(e) => onBoxChange(e.target.value)}>
-            <option value="">Pick a box</option>
-            {nodes.map((n) => <option key={n.id} value={n.id}>{n.label} ({n.use})</option>)}
-          </Select>
-        </Field>
-        {irNode && (
-          <div className="split">
-            <div className="col">
-              <h3>Settings</h3>
-              <Field label="Label"><Input type="text" value={label} onChange={(e) => setLabel(e.target.value)} placeholder={boxId} /></Field>
-              <div className="row">
-                <Field label="Tries"><Input type="number" min={1} style={{ width: 90 }} value={tries} onChange={(e) => setTries(e.target.value)} placeholder="default" /></Field>
-                <Field label="Timeout (s)"><Input type="number" min={1} style={{ width: 100 }} value={timeout} onChange={(e) => setTimeoutVal(e.target.value)} placeholder="120" /></Field>
-                <Field label="On fail">
-                  <Select value={onFail} onChange={(e) => setOnFail(e.target.value)}>
-                    <option value="">stop (default)</option>
-                    <option value="stop">stop</option>
-                    <option value="skip">skip</option>
-                  </Select>
-                </Field>
-              </div>
-              <Field label="Component settings (JSON)" help="Box-specific settings such as connection, prompt, classes, checks, or rules.">
-                <Textarea className="mono" rows={5} value={extraCfg} onChange={(e) => setExtraCfg(e.target.value)} spellCheck={false} />
-              </Field>
-              <div className="row"><Button variant="primary" loading={ed.busy} onClick={saveConfig}>Save settings</Button></div>
-            </div>
-            <div className="col">
-              <h3>Inputs</h3>
-              <datalist id="jiffy-path-suggestions">{pathSuggestions.map((s) => <option key={s} value={s} />)}</datalist>
-              {graphNode?.kind === 'for-each' && (
-                <Field label="Repeats over (path)" help="List expression, e.g. $.trigger.attachments">
-                  <Input type="text" list="jiffy-path-suggestions" value={over} onChange={(e) => setOver(e.target.value)} placeholder="$.trigger.attachments" />
-                </Field>
-              )}
-              {inRows.length === 0 ? <span className="small muted">No input fields mapped yet.</span> : inRows.map((r, i) => (
-                <div key={i} className="row map-row">
-                  <Field label={i === 0 ? 'Field' : ''}><Input type="text" value={r.k} onChange={(e) => setInRows((prev) => prev.map((x, j) => (j === i ? { ...x, k: e.target.value } : x)))} placeholder="field" aria-label="Input field name" /></Field>
-                  <Field label={i === 0 ? 'Value or path' : ''}><Input type="text" list="jiffy-path-suggestions" value={r.v} onChange={(e) => setInRows((prev) => prev.map((x, j) => (j === i ? { ...x, v: e.target.value } : x)))} placeholder="$.trigger.body" aria-label="Input value or path" /></Field>
-                  <Button size="sm" onClick={() => setInRows((prev) => prev.filter((_, j) => j !== i))} aria-label="Remove input">Remove</Button>
-                </div>
-              ))}
-              <div className="row">
-                <Button size="sm" icon="plus" onClick={() => setInRows((prev) => [...prev, { k: '', v: '' }])}>Add input</Button>
-                <Button variant="primary" loading={ed.busy} onClick={saveInputs}>Save inputs</Button>
-              </div>
-            </div>
+    <div className="col wf-settings">
+      <form className="col" onSubmit={(e) => { e.preventDefault(); void save() }}>
+        <Field label="Name"><Input type="text" value={f.label} onChange={(e) => set({ label: e.target.value })} placeholder={id} /></Field>
+        {g?.kind !== 'trigger' && (
+          <div className="wf-three">
+            <Field label="Tries"><Input type="number" min={1} value={f.tries} onChange={(e) => set({ tries: e.target.value })} placeholder="default" /></Field>
+            <Field label="Time limit (seconds)"><Input type="number" min={1} value={f.timeout} onChange={(e) => set({ timeout: e.target.value })} placeholder="120" /></Field>
+            <Field label="When it fails"><Select value={f.onFail} onChange={(e) => set({ onFail: e.target.value })}><option value="">Stop the run (default)</option><option value="stop">Stop the run</option><option value="skip">Skip this step</option></Select></Field>
           </div>
         )}
+        {usesModel && <ModelPolicyEditor value={f.model} models={models} allowKeepSame keepLabel="The usual model of this step" onChange={(model) => set({ model })} />}
+        {node.use === 'agents/long-run' && (
+          <details><summary>Another model for a part of the work</summary>
+            {ROLES.map((r) => (
+              <Field key={r} label={r}><Select value={typeof f.roles[r] === 'string' ? (f.roles[r] as string) : ''} onChange={(e) => { const roles = { ...f.roles }; if (e.target.value) roles[r] = e.target.value; else delete roles[r]; set({ roles }) }}><option value="">The model above</option>{models.map((m) => <option key={m}>{m}</option>)}</Select></Field>
+            ))}
+          </details>
+        )}
+        {g?.kind !== 'trigger' && (
+          <fieldset className="wf-set">
+            <legend>What it receives</legend>
+            <datalist id="wf-paths">{paths.map((p) => <option key={p} value={p} />)}</datalist>
+            {g?.kind === 'for-each' && <Field label="Repeats for each of"><Input type="text" list="wf-paths" value={over} onChange={(e) => set({ over: e.target.value })} placeholder="$.trigger.attachments" /></Field>}
+            {rows.map((r, i) => (
+              <div key={i} className="wf-input">
+                <Input type="text" value={r.k} onChange={(e) => row(i, { k: e.target.value })} aria-label={`Name of field ${i + 1}`} placeholder="field" />
+                <Input type="text" list="wf-paths" value={r.v} onChange={(e) => row(i, { v: e.target.value })} aria-label={`Where ${r.k || `field ${i + 1}`} comes from`} placeholder="$.trigger.body" />
+                <IconButton icon="x" label={`Remove ${r.k || `field ${i + 1}`}`} onClick={() => set({ rows: rows.filter((_, j) => j !== i) })} />
+              </div>
+            ))}
+            <div className="row"><Button size="sm" type="button" icon="plus" onClick={() => set({ rows: [...rows, { k: '', v: '' }] })}>Add a field</Button></div>
+          </fieldset>
+        )}
+        <details><summary>Other settings</summary><Field label="Settings of this step, as JSON"><Textarea className="mono" rows={7} value={f.more} onChange={(e) => set({ more: e.target.value })} spellCheck={false} placeholder="{}" /></Field></details>
+        <div className="row"><Button variant="primary" type="submit" loading={ed.busy} disabled={!configChanged && !inputsChanged}>Save</Button>{(configChanged || inputsChanged) && <Button type="button" onClick={() => setF(was)}>Undo my changes</Button>}</div>
+      </form>
+      <Arrows id={id} graph={graph} ed={ed} />
+      <div className="row"><Button variant="danger" icon="trash" disabled={ed.busy} onClick={onDelete}>Delete this step</Button></div>
+    </div>
+  )
+}
+
+/** The arrows that leave a step, and a form to add one: the same thing as dragging, for keyboards and phones. */
+function Arrows({ id, graph, ed }: { id: string; graph: any; ed: ReturnType<typeof useEditor> }) {
+  const nodes: any[] = graph.nodes
+  const nameOf = (x: string) => nodes.find((n) => n.id === x)?.label ?? x
+  const me = nodes.find((n) => n.id === id)
+  const exits: string[] = me?.exits?.length ? me.exits : ['default']
+  const [port, setPort] = useState('')
+  const [to, setTo] = useState('')
+  useEffect(() => { setPort(''); setTo('') }, [id])
+  const out: any[] = graph.edges.filter((e: any) => e.from === id)
+  const ready = !!to && (exits.length < 2 || !!port)
+  return (
+    <fieldset className="wf-set">
+      <legend>What comes next</legend>
+      {out.map((e) => (
+        <div key={e.id} className="wf-arrow">
+          <span>{exits.length > 1 && <span className="muted">{e.port}: </span>}{nameOf(e.to)}</span>
+          <IconButton icon="x" label={`Remove the arrow to ${nameOf(e.to)}`} disabled={ed.busy} onClick={() => void ed.run({ op: 'disconnect', from: id, port: e.port, to: e.to })} />
+        </div>
+      ))}
+      <form className="wf-add" onSubmit={(e) => { e.preventDefault(); if (ready) void ed.run({ op: 'connect', from: id, port: exits.length > 1 ? port : undefined, to }).then((r) => r && setTo('')) }}>
+        {exits.length > 1 && <Select aria-label="When the exit is" value={port} onChange={(e) => setPort(e.target.value)}><option value="">On which exit</option>{exits.map((x) => <option key={x}>{x}</option>)}</Select>}
+        <Select aria-label="Next step" value={to} onChange={(e) => setTo(e.target.value)}><option value="">Pick the next step</option>{nodes.filter((n) => n.id !== id && n.kind !== 'trigger').map((n) => <option key={n.id} value={n.id}>{n.label}</option>)}</Select>
+        <Button type="submit" size="sm" loading={ed.busy} disabled={!ready}>Add arrow</Button>
+      </form>
+    </fieldset>
+  )
+}
+
+/** The drawer of one arrow. */
+export function ArrowDrawer({ edge, graph, ed, onClose, onDelete }: { edge: any; graph: any; ed: ReturnType<typeof useEditor>; onClose: () => void; onDelete: () => void }) {
+  const dialog = useDialog<HTMLElement>({ modal: false })
+  const nameOf = (x: string) => graph.nodes.find((n: any) => n.id === x)?.label ?? x
+  const exits: string[] = graph.nodes.find((n: any) => n.id === edge.from)?.exits ?? []
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => e.key === 'Escape' && !document.querySelector('.modal') && onClose()
+    addEventListener('keydown', k)
+    return () => removeEventListener('keydown', k)
+  }, [onClose])
+  return (
+    <aside ref={dialog} className="drawer wf-arrow-drawer" role="dialog" aria-label="Arrow">
+      <div className="dhead"><b>Arrow</b><IconButton icon="x" label="Close" onClick={onClose} autoFocus /></div>
+      <div className="dbody">
+        <p>After <b>{nameOf(edge.from)}</b>{exits.length > 1 && <> with <b>{edge.port}</b></>}, go to <b>{nameOf(edge.to)}</b>.</p>
+        <div className="row"><Button variant="danger" icon="trash" loading={ed.busy} onClick={onDelete}>Remove this arrow</Button></div>
       </div>
-    </Card>
+    </aside>
   )
 }

@@ -143,9 +143,9 @@ function OnePrompt({ k, uses }: { k: string; uses: PromptUse[] }) {
         <Async state={texts} what="the customer texts" rows={8}>{() => (
           tab === 'numbers' ? <Numbers k={k} />
           : tab === 'versions' ? (!who ? <PromptHistory k={k} versions={versions} reload={reload} /> : own ? <CustomerTextHistory k={k} customer={who} name={name} own={own} reload={reload} /> : <EmptyState title={`${name} has no text of their own yet`}>The versions show here once you save one.</EmptyState>)
-          : who ? <CustomerTextEditor key={who} k={k} customer={who} name={name} own={own} reload={reload} beside={(t) => <ModelView k={k} ask={{ ...at, customer: who, version: inUse, customerText: t.text.trim() ? t : null }} />} />
-          : <PromptText k={k} versions={versions} reload={reload} beside={(text) => (
-            <ModelView k={k} ask={{ ...at, text, customer: seenBy || undefined }} head={people.length > 0 && (
+          : who ? <CustomerTextEditor key={who} k={k} customer={who} name={name} own={own} reload={reload} beside={(ask) => <ModelView k={k} ask={{ ...at, customer: who, version: inUse, ...ask }} />} />
+          : <PromptText k={k} versions={versions} reload={reload} beside={(ask) => (
+            <ModelView k={k} everyone ask={{ ...at, ...ask, customer: seenBy || undefined }} head={people.length > 0 && (
               <select aria-label="Seen for" value={seenBy} onChange={(e) => setSeenBy(e.target.value)}><option value="">without a customer</option>{people.map((c) => <option key={c.id} value={c.id}>for {c.name}</option>)}</select>
             )} />
           )} />

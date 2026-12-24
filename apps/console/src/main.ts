@@ -8,6 +8,7 @@ import { workerConcurrency } from '@ap/services'
 import { createConsoleApp } from './app.ts'
 import { createConsoleContext, defaultRepoRoot, ensureFirstOwner, FIRST_LOGIN_FILE } from './context.ts'
 import { DatabaseStartError } from './database.ts'
+import { onOwnComputer } from './run-with.ts'
 
 const args = process.argv.slice(2)
 const flag = (n: string) => args.includes(`--${n}`)
@@ -24,7 +25,7 @@ if (!existsSync(join(staticDir, 'index.html'))) {
   process.exit(1)
 }
 
-const c = await createConsoleContext({ scriptFile: process.env.JIFFY_AI_SCRIPT, dataDir: process.env.JIFFY_DATA_DIR, clientsDir: process.env.JIFFY_CLIENTS_DIR, port }).catch((e) => {
+const c = await createConsoleContext({ scriptFile: process.env.JIFFY_AI_SCRIPT, dataDir: process.env.JIFFY_DATA_DIR, clientsDir: process.env.JIFFY_CLIENTS_DIR, port, localPrograms: onOwnComputer(process.env) }).catch((e) => {
   if (!(e instanceof DatabaseStartError)) throw e
   console.error(e.message)
   process.exit(1)

@@ -79,6 +79,27 @@ What `pnpm demo` shows you: six emails arrive. One is not an order and stops ear
 
 In the console, open **Ask AI**, describe a process, press **Write the workflow**, then **Run a test** on the Workflows screen. The first sign-in for the browser version is `owner@codehands.local`, with the password in `.data/console/first-login.txt`. The desktop app signs you in by itself.
 
+## Run it on your own computer without an API key
+
+If you have Claude Code or Codex with a paid plan, your workflows can use it. You need no API key and pay nothing extra: each step counts toward the limit of your plan.
+
+1. Install one of the two programs and sign in with your plan. In a terminal:
+   - **Codex:** `codex login`, then choose **Sign in with ChatGPT**.
+   - **Claude Code:** `claude auth login`, then choose your **Claude account**. An API key in Claude's own settings can stay there; it is not used.
+2. Start Code Hands AI (`pnpm start`, or the desktop app).
+3. On **Home**, press **Use Codex** or **Use Claude Code**. The button also names the live workflows it changes.
+4. Open a workflow, press **Run a sample**, and open the run. It says **Answered by: Codex on this computer** and **$0 on your plan**.
+
+To change it later, open **Setup → AI settings** and look at **Run workflows with**. **Practice answers** are free and made up, for trying things out.
+
+| You see | Do this |
+| --- | --- |
+| A sentence with a command under Claude Code or Codex | Run that command in a terminal, then press **Check again** |
+| "The limit of your plan is reached" on a run | Wait until the time it names, then rerun the run from that box, or choose another way in AI settings |
+| "Live workflows keep what they were published with" | Press **Change them too** if they should use the new choice |
+
+This works only on your own computer, never on a server that other people reach. The program gets one question at a time, with no tools and no files, because the text can come from a stranger's email. How that works, and what is not proven yet: [docs/builder.md](docs/builder.md#workflows-that-run-on-your-own-plan).
+
 ## Choose a provider for Ask AI
 
 Open **Setup → AI settings**. You only need one ready provider. You can use your existing Codex or Claude Code login, an Anthropic key, or one of the following Chat Completions APIs.

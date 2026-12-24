@@ -8,6 +8,7 @@ import { DataBoxes } from '../Readable'
 import { labelOf, type BoxFields, type FieldOrder } from '../readable-value'
 import { RunDocuments } from '../DocumentView'
 import { PracticeNotice } from '../PracticeNotice'
+import { answerName, onPlan } from '../RunWith'
 import { envOfLabel } from '../practice'
 import { runCustomerLine } from '../customer-view'
 import { findSpan, firstSpan, openFor, walk, withChildren, type Span, type Trace } from '../waterfall'
@@ -115,7 +116,8 @@ export function RunDetail({ id }: { id: string }) {
           <span>{r.trigger ? `${r.trigger}, ` : ''}{exact(r.startedAt ?? r.createdAt)}</span>
           {root && <span>{live ? 'working for' : 'worked'} {dur(root.workMs)}</span>}
           {t && t.waitMs > 0 && <span>waited {dur(t.waitMs)}{t.personMs >= t.waitMs * 0.9 ? ' for a person' : ''}</span>}
-          <span title={`${num(r.tokens)} tokens`}>{usd(r.costUsd)}</span>
+          {r.answeredBy.length > 0 && <span>answered by {r.answeredBy.map(answerName).join(', ')}</span>}
+          <span title={`${num(r.tokens)} tokens`}>{usd(r.costUsd)}{r.costUsd === 0 && r.answeredBy.some(onPlan) && ' on your plan'}</span>
           {r.bundleId && <span>version <a href={`#/deployments/${r.workflow}`}>{short(r.bundleId)}</a></span>}
         </span>
       )}>

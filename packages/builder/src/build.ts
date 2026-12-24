@@ -520,13 +520,17 @@ export class BuildManager {
   get(id: string): BuildRecord | undefined {
     // the id names a file of this workspace's builds: anything that could be a path is no id
     if (!/^[A-Za-z0-9_-]+$/.test(id)) return undefined
-    return existsSync(this.file(id)) ? (JSON.parse(readFileSync(this.file(id), 'utf8')) as BuildRecord) : undefined
+    return existsSync(this.file(id)) ? this.asNow(JSON.parse(readFileSync(this.file(id), 'utf8')) as BuildRecord) : undefined
+  }
+  /** A build the program was closed in the middle of is not running any more, whatever its record says, so a new one can be started. */
+  private asNow(r: BuildRecord): BuildRecord {
+    return r.status === 'running' && !this.running.has(r.id) ? { ...r, status: 'failed', error: 'The program was closed before this was finished. Start it again.' } : r
   }
   list(client?: string): BuildRecord[] {
     const dir = join(this.env.dataDir, 'builds')
     return readdirSync(dir)
       .filter((n) => n.endsWith('.json'))
-      .map((n) => JSON.parse(readFileSync(join(dir, n), 'utf8')) as BuildRecord)
+      .map((n) => this.asNow(JSON.parse(readFileSync(join(dir, n), 'utf8')) as BuildRecord))
       .filter((r) => !client || r.client === client)
       .sort((a, b) => b.startedAt.localeCompare(a.startedAt))
   }

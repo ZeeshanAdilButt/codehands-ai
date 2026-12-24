@@ -47,6 +47,10 @@ export interface PlatformOptions {
   /** Plays every model whose name starts with `fake`. Defaults to the order-intake demo model. */
   fakeModel?: FakeHandler
   extraProviders?: ModelProvider[]
+  /** The Anthropic key saved in AI settings, used by runs when the vault has no ANTHROPIC_API_KEY. */
+  savedAnthropicKey?: () => Promise<string | undefined>
+  /** What new deployments of a workspace run with where a step names only a stand-in. Only the console on the owner's own computer passes it. */
+  runWith?: (tenantId: string) => string | undefined
   savedChatKey?: (id: ChatApiId) => Promise<SavedChatKey | undefined>
   modelFetch?: typeof fetch
   /** A complete registry. Most callers want `components` instead, which adds to the library. */
@@ -156,7 +160,7 @@ export async function createPlatform(o: PlatformOptions = {}) {
     if (again && label !== 'draft') errors.push(again)
     if (errors.length) throw new BadRequestError(`the bundle cannot be used as ${label}: ${errors.join('; ')}`, errors)
   }
-  const deployments = new DeploymentService(root, prompts, validateBundle)
+  const deployments = new DeploymentService(root, prompts, validateBundle, o.runWith)
   const retention = new RetentionService(root, documents)
   const clientTables = new ClientTableService(root)
 
@@ -196,7 +200,7 @@ export async function createPlatform(o: PlatformOptions = {}) {
   // models: the fake provider always; real providers only when a key is in the vault (never called in tests)
   const fake = new FakeProvider(o.fakeModel ?? orderIntakeModel)
   const providers: ModelProvider[] = [fake, ...(o.extraProviders ?? [])]
-  providers.push(new AnthropicProvider({ apiKey: () => vault.get('ANTHROPIC_API_KEY') }))
+  providers.push(new AnthropicProvider({ apiKey: async () => (await vault.get('ANTHROPIC_API_KEY')) ?? (await o.savedAnthropicKey?.()) }))
   const chatProviders = chatApis(env, vault, o)
   providers.push(...chatProviders)
   const model = new ModelGateway(providers, (name, tenantId) => (tenantId ? admin.modelInfo(tenantId, name) : Promise.resolve(undefined)), o.modelRetries ?? {})

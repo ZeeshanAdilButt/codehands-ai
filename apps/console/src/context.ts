@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { ChatApiProvider, ProviderRegistry, ScriptedProvider, SettingsStore, type AiProvider } from '@ap/ai-providers'
+import { ChatApiProvider, LocalModels, ProviderRegistry, ScriptedProvider, SettingsStore, type AiProvider } from '@ap/ai-providers'
 import * as zodNs from 'zod'
 import * as coreNs from '@ap/core'
 import * as portsNs from '@ap/ports'
@@ -12,6 +12,7 @@ import { combinedFakeModel, createPlatform, createSealer, EnvVault, FileVault, L
 import type { FetchFn } from '@ap/connectors'
 import type { BlueprintRegistry } from '@ap/blueprints'
 import { ProjectManager } from './projects.ts'
+import { chosenModel } from './run-with.ts'
 import { openOnChosenDatabase, type DatabaseUse, type PostgresAccess } from './database.ts'
 import { systemLauncher, type Launcher } from './launcher.ts'
 import { blueprintComponents, blueprints as allBlueprints, createBlueprintRegistry } from '../../../blueprints/index.ts'
@@ -48,7 +49,11 @@ export interface ConsoleContext {
   vault: FileVault
   /** API credentials stay separate from user-defined connector secret references. */
   aiVault: FileVault
+  /** The Anthropic key saved in AI settings. */
+  savedKey: () => Promise<string | undefined>
   providers: ProviderRegistry
+  /** Claude Code and Codex as models for runs. Only on the owner's own computer. */
+  local?: LocalModels
   readonly interviews: InterviewStore
   /** Sources of the shared component library, shown read only in the Code tab and as examples to a build. */
   librarySrc: string
@@ -93,6 +98,11 @@ export interface ConsoleOptions {
   providerOverrides?: ConstructorParameters<typeof ProviderRegistry>[0]['overrides']
   anthropicBaseUrl?: string
   modelFetch?: typeof fetch
+  /**
+   * Let workflow runs use the Claude Code and Codex of the person at this computer. Off unless the caller says so, and only
+   * the two programs that serve one person on 127.0.0.1 do (`onOwnComputer`): never a server that others reach.
+   */
+  localPrograms?: boolean
   claude?: { command?: string; prefixArgs?: string[]; passEnv?: RegExp[] }
   codex?: { command?: string; prefixArgs?: string[]; passEnv?: RegExp[] }
 }
@@ -129,10 +139,15 @@ export async function createConsoleContext(o: ConsoleOptions = {}): Promise<Cons
   const isolation = { repoRoot: sdk.root, zodDir: sdk.zodDir, cacheDir, limits: limitsFrom(env) }
   // with isolation off, client code is compiled here and uses this process's own zod and platform (one copy of each)
   if (!isolate) registerHostModules({ zod: zodNs, '@ap/core': coreNs, '@ap/ports': portsNs, '@ap/components': componentsNs })
+  const settings = new SettingsStore(join(dataDir, 'settings.json'))
+  const local = o.localPrograms ? new LocalModels({ settings, env, claude: o.claude, codex: o.codex }) : undefined
   o.onProgress?.('Setting up the database')
   // DATABASE_URL, else the database saved on the Database screen, else the built-in one
   const chosen = await openOnChosenDatabase({ dataDir, env, postgres: o.postgres, keepCopy: o.keepCopyBeforeUpgrade }, (database) => createPlatform({
     ...database,
+    extraProviders: local?.providers,
+    runWith: (tenant) => chosenModel(settings, tenant, !!local),
+    savedAnthropicKey: () => savedAnthropicKey(aiVault),
     modelFetch: o.modelFetch,
     savedChatKey: async (id) => {
       const saved = await aiVault.get(id)
@@ -163,7 +178,6 @@ export async function createConsoleContext(o: ConsoleOptions = {}): Promise<Cons
   const standIns = o.memory ? undefined : standInsDir(dataDir)
   for (const t of await p.services.admin.tenants()) for (const b of allBlueprints) if (b.restore) await b.restore(p, t.id, { dataDir: standIns })
 
-  const settings = new SettingsStore(join(dataDir, 'settings.json'))
   // older versions kept the Anthropic key in settings.json in plain text: move it to the vault, and only then remove it
   const plain = settings.read().anthropicApiKey
   if (plain) {
@@ -240,7 +254,7 @@ export async function createConsoleContext(o: ConsoleOptions = {}): Promise<Cons
   void providers.readiness().catch(() => {}) // warm the readiness check so the first screen is quick
 
   return {
-    p, env, boxIsolation: isolate, vault, aiVault, tenant: DEMO_TENANT, repoRoot, dataDir, librarySrc: o.tools?.librarySrc ?? join(repoRoot, 'packages', 'components', 'src'), launcher: o.launcher ?? systemLauncher, settings, providers, projects, buildsFor, blueprints: createBlueprintRegistry(), catalog, baseCatalog, database: chosen.use, close: async () => { await p.close(); closeBoxes(); await chosen.close() },
+    p, env, boxIsolation: isolate, vault, aiVault, savedKey: () => savedAnthropicKey(aiVault), tenant: DEMO_TENANT, repoRoot, dataDir, librarySrc: o.tools?.librarySrc ?? join(repoRoot, 'packages', 'components', 'src'), launcher: o.launcher ?? systemLauncher, settings, providers, local, projects, buildsFor, blueprints: createBlueprintRegistry(), catalog, baseCatalog, database: chosen.use, close: async () => { await p.close(); closeBoxes(); await chosen.close() },
     get clientsDir() { return projects.clientsDir() },
     get projectData() { return projects.dataDir() },
     get interviews() { return interviewsNow() },

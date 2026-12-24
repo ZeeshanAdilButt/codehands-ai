@@ -33,12 +33,15 @@ export interface BundleRecord {
 export type BundleValidator = (b: { tenantId: string; workflow: string; ir: WorkflowIR; tuning: TuningSnapshot; codeRef?: string | null; code?: BundleCode | null; codeHash?: string | null }, label: BundleLabel) => void | Promise<void>
 
 export class DeploymentService {
-  constructor(private root: DatabaseRoot, private prompts: PromptService, private validate: BundleValidator = () => {}) {}
+  constructor(private root: DatabaseRoot, private prompts: PromptService, private validate: BundleValidator = () => {}, /** What new deployments of a workspace run with (see `TuningSnapshot.runWith`). Only a console on the owner's computer has one. */ private runWith: (tenantId: string) => string | undefined = () => undefined) {}
 
-  async createBundle(tenantId: string, b: { workflow: string; ir: WorkflowIR; codeRef?: string; code?: BundleCode | null; tuning?: Partial<TuningSnapshot>; by?: string; promptLabel?: string }): Promise<BundleRecord> {
+  /** `tuning.runWith` null means practice answers on purpose; left out, the workspace's present choice is taken. */
+  async createBundle(tenantId: string, b: { workflow: string; ir: WorkflowIR; codeRef?: string; code?: BundleCode | null; tuning?: Partial<Omit<TuningSnapshot, 'runWith'>> & { runWith?: string | null }; by?: string; promptLabel?: string }): Promise<BundleRecord> {
+    const runWith = b.tuning?.runWith === undefined ? this.runWith(tenantId) : b.tuning.runWith
     const tuning: TuningSnapshot = {
       prompts: b.tuning?.prompts ?? (await this.prompts.snapshot(tenantId, b.promptLabel ?? 'live')),
       nodeConfig: b.tuning?.nodeConfig ?? {},
+      ...(runWith ? { runWith } : {}),
     }
     const codeHash = b.code ? bundleCodeHash(b.code) : null
     await this.validate({ tenantId, workflow: b.workflow, ir: b.ir, tuning, codeRef: b.codeRef, code: b.code, codeHash }, 'draft')
@@ -51,14 +54,43 @@ export class DeploymentService {
     return (await this.get(tenantId, id))!
   }
 
-  /** A prompt or setting change: a new bundle that reuses the same workflow and code with a new snapshot. */
-  async retune(tenantId: string, baseBundleId: string, changes: { prompts?: Record<string, string>; nodeConfig?: Record<string, Record<string, unknown>> }, by?: string): Promise<BundleRecord> {
+  /** A prompt or setting change: a new bundle that reuses the same workflow and code with a new snapshot. What it runs with stays, unless the change is about that. */
+  async retune(tenantId: string, baseBundleId: string, changes: { prompts?: Record<string, string>; nodeConfig?: Record<string, Record<string, unknown>>; runWith?: string | null }, by?: string): Promise<BundleRecord> {
     const base = await this.get(tenantId, baseBundleId)
     if (!base) throw new NotFoundError(`bundle ${baseBundleId} not found`)
     return this.createBundle(tenantId, {
       workflow: base.workflow, ir: base.ir, codeRef: base.codeRef ?? undefined, code: base.code, by,
-      tuning: { prompts: { ...base.tuning.prompts, ...(changes.prompts ?? {}) }, nodeConfig: { ...base.tuning.nodeConfig, ...(changes.nodeConfig ?? {}) } },
+      tuning: { prompts: { ...base.tuning.prompts, ...(changes.prompts ?? {}) }, nodeConfig: { ...base.tuning.nodeConfig, ...(changes.nodeConfig ?? {}) }, runWith: changes.runWith === undefined ? base.tuning.runWith ?? null : changes.runWith },
     })
+  }
+
+  /** What each labelled deployment runs with now. `from`: only these labels. */
+  async labelled(tenantId: string, from: readonly BundleLabel[]): Promise<{ workflow: string; label: BundleLabel; bundleId: string; splitPercent: number; runWith: string | null; ir: WorkflowIR; nodeConfig: TuningSnapshot['nodeConfig'] }[]> {
+    const rows = await this.root.forTenant(tenantId).query('select l.workflow, l.label, l.split_percent, b.id, b.ir, b.tuning from bundle_labels l join bundles b on b.id = l.bundle_id where l.label = any($1::text[]) order by l.workflow, l.label', [from])
+    return rows.map((r) => ({ workflow: r.workflow, label: r.label, bundleId: r.id, splitPercent: r.split_percent, runWith: r.tuning?.runWith ?? null, ir: r.ir, nodeConfig: r.tuning?.nodeConfig ?? {} }))
+  }
+
+  /**
+   * Puts the given labels of these workflows on a copy of their deployment that runs with something else. Nothing else
+   * about them changes, and Roll back undoes it. One that cannot be moved keeps what it has and is named with the reason.
+   */
+  async runLabelsWith(tenantId: string, labels: readonly BundleLabel[], runWith: string | null, o: { by?: string; workflows?: string[] } = {}): Promise<{ moved: string[]; failed: { workflow: string; error: string }[] }> {
+    const moved = new Set<string>()
+    const failed: { workflow: string; error: string }[] = []
+    const copies = new Map<string, string>()
+    for (const l of await this.labelled(tenantId, labels)) {
+      if (l.runWith === runWith || (o.workflows && !o.workflows.includes(l.workflow))) continue
+      try {
+        // two labels on one deployment stay on one
+        const id = copies.get(l.bundleId) ?? (await this.retune(tenantId, l.bundleId, { runWith }, o.by)).id
+        copies.set(l.bundleId, id)
+        await this.setLabel(tenantId, l.workflow, l.label, id, { by: o.by, splitPercent: l.splitPercent })
+        moved.add(l.workflow)
+      } catch (e) {
+        failed.push({ workflow: l.workflow, error: (e as Error).message })
+      }
+    }
+    return { moved: [...moved], failed }
   }
 
   async get(tenantId: string, id: string): Promise<BundleRecord | undefined> {
@@ -172,7 +204,8 @@ export class DeploymentService {
     const nodeConfig = boxes.filter((n) => !same(A.tuning.nodeConfig[n], B.tuning.nodeConfig[n])).map((n) => ({ nodeId: n, from: A.tuning.nodeConfig[n] ?? {}, to: B.tuning.nodeConfig[n] ?? {} }))
     const [fa, fb] = [A.code?.files ?? {}, B.code?.files ?? {}]
     const code = [...new Set([...Object.keys(fa), ...Object.keys(fb)])].filter((f) => fa[f] !== fb[f]).sort().map((f) => ({ file: f, from: fa[f] ?? null, to: fb[f] ?? null }))
-    return { from: { id: A.id, testScore: A.testScore }, to: { id: B.id, testScore: B.testScore }, nodes, edges: { added: eb.filter((e) => !ea.includes(e)), removed: ea.filter((e) => !eb.includes(e)) }, prompts, nodeConfig, code }
+    const runWith = A.tuning.runWith === B.tuning.runWith ? null : { from: A.tuning.runWith ?? null, to: B.tuning.runWith ?? null }
+    return { runWith, from: { id: A.id, testScore: A.testScore }, to: { id: B.id, testScore: B.testScore }, nodes, edges: { added: eb.filter((e) => !ea.includes(e)), removed: ea.filter((e) => !eb.includes(e)) }, prompts, nodeConfig, code }
   }
 
   /** Which bundle a new run goes to. `live` can send a share of runs to `canary` (split rollout). */
