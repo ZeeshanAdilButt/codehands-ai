@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { GET, useHash, whenSignedOut } from './api'
-import { AcceptInvite, Forgot, ResetPassword, SignIn } from './Auth'
+import { AcceptInvite, Forgot, ResetPassword, SignIn, TwoStepLink } from './Auth'
 import { authScreen } from './auth-screen'
 import { Shell } from './Shell'
 import { desktopShell } from './screens/Projects'
@@ -41,6 +41,11 @@ export function App() {
     if (me === null && shell?.signIn) void shell.signIn().then((ok) => { if (ok) void load() })
   }, [me, load])
 
+  // signed in already: the address of the code page is not a screen of the console
+  useEffect(() => {
+    if (me && hash.startsWith('/two-step')) location.hash = '/'
+  }, [me, hash])
+
   // the links in invitation and reset emails are plain paths on this server
   const leaveLink = () => {
     history.replaceState(null, '', '/')
@@ -53,6 +58,6 @@ export function App() {
   // only while nothing is shown yet: a signed-in screen stays up and its own loads say what failed
   if (down && !me) return <div className="auth"><EmptyState icon="alertTriangle" title="Code Hands AI is not answering" action={<Button variant="primary" onClick={() => { setDown(false); void load() }}>Try again</Button>}>Check that the server is running, then try again.</EmptyState></div>
   if (me === undefined) return <div className="auth" role="status" aria-busy="true"><span className="sr">Loading</span><Skeleton w={220} h={16} /></div>
-  if (me === null) return <>{hash.startsWith('/forgot') ? <Forgot /> : <SignIn onDone={() => void load()} {...auth} />}{overlays}</>
+  if (me === null) return <>{hash.startsWith('/two-step') ? <TwoStepLink onDone={() => void load()} /> : hash.startsWith('/forgot') ? <Forgot /> : <SignIn onDone={() => void load()} {...auth} />}{overlays}</>
   return <Shell me={me} reloadMe={load} />
 }

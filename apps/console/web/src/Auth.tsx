@@ -1,5 +1,7 @@
-import { useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { GET, POST } from './api'
+import { confirmEnrol, errorCode, landing, linkStep, needsNewSignIn, secondStepOf, startEnrol, verifyStep, type SecondStep, type Secret } from './two-factor'
+import { RecoveryCodes, SetupForm, useForm } from './TwoFactorSetup'
 import { Button, ErrorBox, Field as FormField, Input, Notice, Skeleton } from './ui'
 
 const Logo = () => (
@@ -23,23 +25,112 @@ function Frame({ title, sub, children }: { title: string; sub?: string; children
 
 const Field = ({ label, help, children }: { label: string; help?: string; children: React.ReactElement<any> }) => <FormField label={label} help={help}>{children}</FormField>
 
-/** Runs a form action, shows its error, keeps the button from being pressed twice. */
-function useForm(action: () => Promise<void>) {
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string>()
-  const submit = async (e: FormEvent) => {
-    e.preventDefault()
-    setBusy(true)
-    setError(undefined)
-    try {
-      await action()
-    } catch (err) {
-      setError((err as Error).message)
-    } finally {
-      setBusy(false)
-    }
+const toSignIn = () => {
+  history.replaceState(null, '', '/')
+  dispatchEvent(new HashChangeEvent('hashchange'))
+}
+
+/**
+ * The step after the password (or GitHub, Google, an invitation): a code, or setting two-step sign-in up first when the
+ * installation asks for it. `onDone` runs once there is a session, and `onRestart` when this sign-in cannot be finished.
+ */
+export function TwoStep({ step, onDone, onRestart }: { step: SecondStep; onDone: () => void; onRestart: () => void }) {
+  const [code, setCode] = useState('')
+  const [secret, setSecret] = useState<Secret>()
+  const [recovery, setRecovery] = useState<{ codes: string[]; redirect?: string }>()
+  const [over, setOver] = useState<string>()
+  const [loadError, setLoadError] = useState<string>()
+  const asked = useRef(false)
+  const stopped = (e: unknown) => {
+    if (needsNewSignIn(e)) return setOver(errorCode(e) === 'already_enabled' ? 'Two-step sign-in is already on for this account. Sign in again.' : 'That took too long. Sign in again.')
+    throw e
   }
-  return { busy, error, submit }
+  const arrive = (redirect?: string) => {
+    const to = landing(redirect)
+    if (to && !to.startsWith('/#')) return location.assign(to)
+    // without a way back the person stays on the address they asked for; the code page itself is left
+    if (to) history.replaceState(null, '', to)
+    else if (location.hash.startsWith('#/two-step')) history.replaceState(null, '', '/')
+    dispatchEvent(new HashChangeEvent('hashchange'))
+    onDone()
+  }
+  const load = () => {
+    setLoadError(undefined)
+    startEnrol(POST, step).then(setSecret, (e) => {
+      try {
+        stopped(e)
+      } catch (other) {
+        setLoadError((other as Error).message)
+      }
+    })
+  }
+  useEffect(() => {
+    // asked once: a second ask would replace the secret on the server with one this screen does not show
+    if (step.mode === 'setup' && !asked.current) {
+      asked.current = true
+      load()
+    }
+  }, [])
+  const verify = useForm(async () => {
+    try {
+      arrive((await verifyStep(POST, step, code)).redirect)
+    } catch (e) {
+      stopped(e)
+    }
+  })
+
+  if (over)
+    return (
+      <Frame title="Sign in again">
+        <Notice tone="warn">{over}</Notice>
+        <Button variant="primary" block onClick={onRestart}>Back to sign in</Button>
+      </Frame>
+    )
+  if (recovery) return <Frame title="Your recovery codes"><RecoveryCodes codes={recovery.codes} onSaved={() => arrive(recovery.redirect)} /></Frame>
+  if (step.mode === 'setup')
+    return (
+      <Frame title="Set up two-step sign-in" sub="This installation asks for a code from your phone at every sign-in.">
+        {loadError ? <ErrorBox error={loadError} onRetry={load} /> : !secret ? <div role="status" aria-busy="true"><span className="sr">Making your key</span><Skeleton h={200} /></div> : (
+          <SetupForm secret={secret} action="Turn it on and sign in" confirm={async (typed) => {
+            try {
+              const r = await confirmEnrol(POST, step, typed)
+              setRecovery({ codes: r.recoveryCodes, redirect: r.redirect })
+            } catch (e) {
+              stopped(e)
+            }
+          }} />
+        )}
+        <a className="small" href="#/" onClick={(e) => { e.preventDefault(); onRestart() }}>Back to sign in</a>
+      </Frame>
+    )
+  return (
+    <Frame title="Enter your code" sub="Two-step sign-in is on for this account.">
+      <form className="col" onSubmit={verify.submit}>
+        <Field label="Code from your authenticator app, or a recovery code"><input type="text" autoFocus autoComplete="one-time-code" value={code} onChange={(e) => setCode(e.target.value)} /></Field>
+        <ErrorBox error={verify.error} />
+        <Button type="submit" variant="primary" block loading={verify.busy} disabled={!code.trim()}>Sign in</Button>
+      </form>
+      <p className="muted small">Lost your phone and the recovery codes? Ask your agency to reset two-step sign-in.</p>
+      <a className="small" href="#/" onClick={(e) => { e.preventDefault(); onRestart() }}>Back to sign in</a>
+    </Frame>
+  )
+}
+
+/** The page a GitHub or Google sign-in lands on when a code is due: #/two-step. The server holds the sign-in in a cookie. */
+export function TwoStepLink({ onDone }: { onDone: () => void }) {
+  const [step, setStep] = useState<SecondStep>()
+  const [error, setError] = useState<string>()
+  const load = () => {
+    setError(undefined)
+    linkStep(GET).then(setStep, (e) => setError(needsNewSignIn(e) ? 'That took too long. Sign in again.' : (e as Error).message))
+  }
+  useEffect(load, [])
+  if (step) return <TwoStep step={step} onDone={onDone} onRestart={toSignIn} />
+  return (
+    <Frame title="Sign in">
+      {error ? <><Notice tone="warn">{error}</Notice><Button variant="primary" block onClick={toSignIn}>Back to sign in</Button></> : <div role="status" aria-busy="true"><span className="sr">Loading</span><Skeleton h={16} /></div>}
+    </Frame>
+  )
 }
 
 export function SignIn({ onDone, needsSetup, setupTokenRequired }: { onDone: () => void; needsSetup: boolean; setupTokenRequired: boolean }) {
@@ -47,11 +138,16 @@ export function SignIn({ onDone, needsSetup, setupTokenRequired }: { onDone: () 
   const [password, setPassword] = useState('')
   const [name, setName] = useState('')
   const [token, setToken] = useState('')
+  const [step, setStep] = useState<SecondStep>()
   const f = useForm(async () => {
-    if (needsSetup) await POST('/v1/auth/setup', { email, name, password, ...(setupTokenRequired ? { setupToken: token } : {}) })
-    else await POST('/v1/auth/login', { email, password })
-    onDone()
+    const answer = needsSetup
+      ? await POST('/v1/auth/setup', { email, name, password, ...(setupTokenRequired ? { setupToken: token } : {}) })
+      : await POST('/v1/auth/login', { email, password })
+    const next = secondStepOf(answer)
+    if (next) setStep(next)
+    else onDone()
   })
+  if (step) return <TwoStep step={step} onDone={onDone} onRestart={() => { setStep(undefined); setPassword('') }} />
   return (
     <Frame title={needsSetup ? 'Set up Code Hands AI' : 'Sign in'} sub={needsSetup ? 'Make the first account. It becomes the agency owner.' : 'Use the account you were given.'}>
       <form className="col" onSubmit={f.submit}>
@@ -124,10 +220,14 @@ export function AcceptInvite({ token, onDone }: { token: string; onDone: () => v
   const [loadError, setLoadError] = useState<string>()
   const [name, setName] = useState('')
   const [password, setPassword] = useState('')
+  const [step, setStep] = useState<SecondStep>()
   const f = useForm(async () => {
-    await POST(`/v1/auth/invitations/${encodeURIComponent(token)}/accept`, { name: name || undefined, password })
-    onDone()
+    const next = secondStepOf(await POST(`/v1/auth/invitations/${encodeURIComponent(token)}/accept`, { name: name || undefined, password }))
+    if (next) setStep(next)
+    else onDone()
   })
+  // the invitation is used up by now, so starting again is the sign-in page, not this link
+  if (step) return <TwoStep step={step} onDone={onDone} onRestart={onDone} />
   if (!info && !loadError) {
     GET(`/v1/auth/invitations/${encodeURIComponent(token)}`).then(setInfo).catch((e) => setLoadError((e as Error).message))
     return <Frame title="Your invitation"><div role="status" aria-busy="true"><span className="sr">Checking the link</span><Skeleton h={16} /></div></Frame>

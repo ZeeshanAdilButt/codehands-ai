@@ -3,6 +3,7 @@ import { Hosted, POST, getTenant, setTenant, useGet, useHash } from './api'
 import { useAttention } from './attention'
 import { ChangePassword, FirstPasswordBanner } from './Account'
 import { ClientHome } from './ClientView'
+import { SecurityDialog } from './Security'
 import { CLIENT_NAV, GROUPS, activeItem, navFor, needsBuilder, type NavGroup, type NavItem } from './nav'
 import { Palette, navCommands, type Command } from './Palette'
 import { agencyRoute } from './Routes'
@@ -100,6 +101,7 @@ export function Shell({ me, reloadMe }: { me: Me; reloadMe: () => Promise<void> 
   const [changing, setChanging] = useState(false)
   const [palette, setPalette] = useState(false)
   const [help, setHelp] = useState(false)
+  const [security, setSecurity] = useState(false)
   // a hosted server has no builder routes: asked first, so nothing under /api is called where it does not exist
   const features = useGet<{ builder: boolean }>(isAgency ? '/v1/features' : null)
   const builder = features.data?.builder === true
@@ -151,7 +153,7 @@ export function Shell({ me, reloadMe }: { me: Me; reloadMe: () => Promise<void> 
   }, [theme])
   useEffect(() => setMenu(false), [hash])
   // a dialog opening over the phone menu closes the menu, so the next tap does not land on it
-  useEffect(() => { if (adding || changing || help) setMenu(false) }, [adding, changing, help])
+  useEffect(() => { if (adding || changing || help || security) setMenu(false) }, [adding, changing, help, security])
   useEffect(() => { if (menu && phone) document.documentElement.classList.add('dialog-open'); return () => document.documentElement.classList.remove('dialog-open') }, [menu, phone])
 
   const signOut = async () => {
@@ -243,7 +245,7 @@ export function Shell({ me, reloadMe }: { me: Me; reloadMe: () => Promise<void> 
     ...(['auto', 'light', 'dark'] as Theme[]).map((t) => ({ id: t, label: t === 'auto' ? 'Match my system' : t === 'light' ? 'Light' : 'Dark', icon: (t === 'auto' ? 'monitor' : t === 'light' ? 'sun' : 'moon') as 'monitor', checked: theme === t, onSelect: () => setTheme(t) })),
     { label: '', separator: true },
     { label: 'Keyboard shortcuts', icon: 'keyboard', hint: '?', onSelect: () => setHelp(true) },
-    ...(!desktop ? [{ label: 'Change password', icon: 'key' as const, onSelect: () => setChanging(true) }, { label: 'Sign out', icon: 'logout' as const, danger: true, onSelect: () => void signOut() }] : []),
+    ...(!desktop ? [{ label: 'Sign-in and security', icon: 'lock' as const, onSelect: () => setSecurity(true) }, { label: 'Change password', icon: 'key' as const, onSelect: () => setChanging(true) }, { label: 'Sign out', icon: 'logout' as const, danger: true, onSelect: () => void signOut() }] : []),
   ]
 
   const navLink = (n: NavItem) => {
@@ -337,6 +339,7 @@ export function Shell({ me, reloadMe }: { me: Me; reloadMe: () => Promise<void> 
 
       {palette && <Palette commands={commands} hosted={hosted || !isAgency} projects={desktop ? projectsGet.data!.recent : []} openProject={(r) => void openProject(r)} onClose={() => setPalette(false)} />}
       {help && <ShortcutsDialog onClose={() => setHelp(false)} />}
+      {security && <SecurityDialog onClose={() => setSecurity(false)} />}
       {changing && <ChangePassword first={!!about.data?.firstLoginPending} onClose={() => setChanging(false)} onDone={() => { setChanging(false); about.reload() }} />}
       {adding && <NewWorkspace onClose={() => setAdding(false)} onMade={(id, name) => { setAdding(false); setMade([...made, { id, name }]); spaces.reload(); choose(id) }} />}
       <Toaster />

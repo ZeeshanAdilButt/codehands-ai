@@ -33,6 +33,8 @@ On the first start (no users yet) one **agency owner** is created: `owner@jiffy.
 
 Sign-in, accept-invitation (`/accept-invite?token=`) and reset-password (`/reset-password?token=`, asked for under "Forgot your password?") are pages of the console. Without a mail server the agency owner reads the link from `GET /v1/outbox` or `pnpm ops outbox`.
 
+When an account has two-step sign-in on, or the installation requires it, the sign-in page asks for the code from an authenticator app (or a recovery code), and sets it up first where needed: a QR code drawn in the browser, the key to type by hand, and ten recovery codes shown once. This follows a password, an invitation, GitHub or Google (`#/two-step`). "Sign-in and security" in the account menu turns it on or off, makes new recovery codes, and lists where you are signed in, with a button to end each one or all others. The desktop app has no sign-in page and no such item. How it works on the server: [accounts.md](accounts.md).
+
 ## What is stored where
 
 | What | Where | In git |
