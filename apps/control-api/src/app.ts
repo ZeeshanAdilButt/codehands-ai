@@ -17,6 +17,7 @@ import { CONNECTOR_LIBRARY, DOCUMENT_INPUTS, kindOf } from './connector-library.
 import { mountQuality } from './quality-routes.ts'
 import { mountReviewNotices } from './notice-routes.ts'
 import { mountConnectionSetup } from './connections-routes.ts'
+import { ImportBody, importWorkflow } from './workflow-import.ts'
 import { HttpError, type Env } from './context.ts'
 import { installAuth } from './auth.ts'
 import { bindOAuthState, registerAccountRoutes, requireSameBrowser } from './account-routes.ts'
@@ -257,7 +258,14 @@ export function createApp(p: Platform, o: AppOptions = {}) {
     const b = await json(c, z.object({
       yaml: z.string().optional(), baseBundleId: z.string().optional(),
       prompts: z.record(z.string(), z.string()).optional(), nodeConfig: z.record(z.string(), z.record(z.string(), z.unknown())).optional(), codeRef: z.string().optional(),
+      // a workflow exported from another computer comes with its prompt texts (see workflow-import.ts)
+      promptTexts: z.unknown().optional(), replacePrompts: z.unknown().optional(), models: z.unknown().optional(),
     }))
+    if (b.yaml && b.promptTexts !== undefined) {
+      const r = await importWorkflow(p, t(c), name, ImportBody.parse(b), { by: c.get('actor'), canWriteModels: can(c.get('role'), 'models.write') })
+      if (r.promptConflicts) return c.json({ error: `These prompts were changed here and differ from the file: ${r.promptConflicts.join(', ')}. Import again with replacePrompts to take the file's text.`, promptConflicts: r.promptConflicts }, 409)
+      return c.json(r, 201)
+    }
     if (b.yaml) {
       const ir = parseWorkflowYaml(b.yaml)
       if (ir.workflow !== name) throw new HttpError(400, `the file is for workflow "${ir.workflow}", not "${name}"`)
