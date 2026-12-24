@@ -54,7 +54,7 @@ When an account has two-step sign-in on, or the installation requires it, the si
 | Workflows | Deployed workflows and client folders | `/v1/workflows`, `/api/clients` |
 | Ask AI | The interview, the checklist, the canvas, generate, fix. Lists what each turn changed, keeps locked and built boxes out of the builder's reach, and asks before Generate changes the contract of accepted code (that box then needs a new build). Starts from the closest blueprint (or one you pick, or none), knows the connector library and that PDF, Word and Excel can be inputs | `/api/interviews/*`, `/v1/blueprints` |
 | Client folder | Compiler check, files, Build it, diff, accept or reject, deploy as draft (which then says what still needs a test connection), Run a test (on a real test connection only after "Run once against your test system" and a confirm), [data tables](#data-tables) | `/api/clients/*`, `/api/builds/*`, `/api/workflows/:name/samples`, `/api/workflows/:name/test-run`, `/api/runs/:id/outcome` |
-| Blueprints | The six ready-made workflows: search, what they need, questions they ask, "Start Ask AI from this" | `/v1/blueprints` |
+| Blueprints | The five ready-made workflows: search, what they need, questions they ask, "Start Ask AI from this" | `/v1/blueprints` |
 | Connections | Connections of the workspace with their secrets; connect Gmail (on the desktop the sign-in finishes in your browser), MCP servers and the systems in the connector library; Test. Triggers (Gmail, Slack, webhook with its own token) can be added, paused and resumed, and warn when they cannot work yet. Works on a server too | `/v1/features`, `/v1/connector-library`, `/v1/connections...`, `/v1/vault`, `/v1/sources...`, `/v1/mcp-sources...` |
 | Runs, Review queue, Tests, Deployments | Deployments also lists what starts each workflow (triggers and schedules) with Pause and Resume, and names them when a version is made live. A run page shows the newest 2,000 events | `/v1/runs`, `/v1/reviews`, `/v1/workflows/*` |
 | Schedules | Cron or interval, preview of the next runs, pause, resume, remove | `/v1/schedules` |
@@ -202,7 +202,7 @@ Pressing Test on the real AI providers (Anthropic API key, Claude Code CLI, Code
 | `PUT /api/components/source`, `POST /api/clients/:name/edit` | `build.write` |
 | `GET /api/runs/:id/prompts`, `GET /api/runs/:id/box/:node`, `GET /api/runs/:id/case-boxes` | `platform.read` |
 | `GET /api/runs/:id/repeat-score` (this test and the earlier ones with the same input, box by box, from the records) | `platform.read` |
-| `POST /api/runs/:id/boxes/:node/case` (keep a box's real input and answer as its test case), `POST /api/clients/:name/boxes/:box/cases/run` | `builder.use` |
+| `POST /api/runs/:id/boxes/:node/case` (keep a box's real input and answer as its test case; when the run holds hidden values it answers 409 with `hiddenValues` until `keepHiddenValues: true` is sent, see [recording-privacy.md](recording-privacy.md)), `POST /api/clients/:name/boxes/:box/cases/run` | `builder.use` |
 | `POST /api/runs/:id/rerun-box` | `build.write` |
 | `POST /api/runs/:id/rerun-box/estimate` | `platform.read` |
 | `GET /api/vault`, `PUT /api/connections/:name`, `PUT` and `DELETE /api/connections/:name/secret` | `connections.write` |
