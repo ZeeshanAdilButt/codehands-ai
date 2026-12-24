@@ -358,7 +358,13 @@ export function builderRoutes(c: ConsoleContext) {
         ? readdirSync(cdir())
             .filter((n) => statSync(join(cdir(), n)).isDirectory() && existsSync(join(cdir(), n, 'workflow.yaml')))
             .map((n) => {
-              const ir = readClientIr(cdir(), n)
+              let ir
+              try {
+                ir = readClientIr(cdir(), n)
+              } catch {
+                // one folder with a mistake in workflow.yaml must not hide the others
+                return { name: n, workflow: null, boxes: 0, ok: false, needsCode: 0, errors: 1, built: 0 }
+              }
               const ck = checkWorkflow(ir, componentsOf(n))
               return { name: n, workflow: ir.workflow, boxes: Object.keys(ir.nodes).length, ok: ck.ok, needsCode: ck.needsCode.length, errors: ck.errors.length, built: scope().builds.list(clientSlug(n)).filter((b: { status: string }) => b.status === 'accepted').length }
             })
