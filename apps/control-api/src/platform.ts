@@ -329,7 +329,7 @@ export async function createPlatform(o: PlatformOptions = {}) {
 
   return {
     root, /** The shared library. What one workspace or deployment may use is in `components`. */ registry, components, /** To show a deployment: its own components, or what its folder has now when it is an older one. */ componentsOf: (tenantId: string, b: Parameters<DeployedComponents['show']>[1]) => deployed.show(tenantId, b), engine, engineDeps, queue, worker, documents, vault, fake, chatProviders, accounts, oauth, mailer, consoleUrl, publicUrl, quality, documentStore, tools: toolMap,
-    pollMailboxes, startMailboxPolling, reviewNotices, log,
+    pollMailboxes, startMailboxPolling, reviewNotices, log, validateBundle,
     /**
      * Parses a workflow file, stores it as a bundle (checked against the library) and points a label at it.
      * The one call every seed, CLI and test uses to put a workflow in place.

@@ -1,3 +1,4 @@
+import { parseClientTables, TABLES_FILE, type ClientTableDef } from './client-tables.ts'
 import { stableHash } from './ids.ts'
 
 /**
@@ -14,3 +15,12 @@ export interface BundleCode {
 
 /** Stays the same through the database, which does not keep the order of keys. */
 export const bundleCodeHash = (code: BundleCode): string => stableHash(code)
+
+/** `<client>/tables.yaml`, where a deployment keeps the declaration of its data tables. */
+export const isTablesFile = (path: string) => path.split('/').length === 2 && path.endsWith(`/${TABLES_FILE}`)
+
+/** The data tables a deployment was made with, or undefined when it holds no tables.yaml. */
+export function bundleTables(code: BundleCode | null | undefined): ClientTableDef[] | undefined {
+  const file = Object.entries(code?.files ?? {}).find(([f]) => isTablesFile(f))
+  return file && parseClientTables(file[1])
+}

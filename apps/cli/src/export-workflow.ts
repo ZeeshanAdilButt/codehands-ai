@@ -4,8 +4,8 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { allMigrations } from '@ap/adapters'
 import { createPlatform, EnvVault, exportWorkflow, FileVault, LayeredVault, type Platform } from '@ap/control-api'
-import type { ComponentDef, WorkflowPackage } from '@ap/core'
-import { blueprints } from '../../../blueprints/index.ts'
+import type { WorkflowPackage } from '@ap/core'
+import { blueprintComponents } from '../../../blueprints/index.ts'
 
 const CONSOLE_DATA = fileURLToPath(new URL('../../../.data/console/platform', import.meta.url))
 
@@ -45,11 +45,9 @@ export async function exportToFile(o: ExportOptions): Promise<{ deployment: stri
       // The embedded database is for one program at a time and has no lock. A copy is safe while the console runs.
       cpSync(join(dir, 'db'), join(temp, 'db'), { recursive: true, filter: (f) => basename(f) !== 'postmaster.pid' })
     }
-    const seen = new Set<string>()
-    const components: ComponentDef[] = blueprints.flatMap((b) => b.components).filter((d) => !seen.has(d.name) && !!seen.add(d.name))
     try {
       p = await createPlatform({
-        env, components, vault: new LayeredVault([new EnvVault(env), saved]), codeCacheDir: join(temp, 'code'),
+        env, components: blueprintComponents(), vault: new LayeredVault([new EnvVault(env), saved]), codeCacheDir: join(temp, 'code'),
         ...(databaseUrl ? { databaseUrl, autoMigrate: false } : { dataDir: join(temp, 'db') }),
       })
     } catch (e) {

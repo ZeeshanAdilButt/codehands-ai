@@ -7,11 +7,10 @@ import { BuildManager, InterviewStore, ProjectRegistry, catalogOf, esbuildImport
 import { combinedFakeModel, createPlatform, EnvVault, FileVault, LayeredVault, registerDemoSystems, seedOrderIntake, type Platform } from '@ap/control-api'
 import type { FetchFn } from '@ap/connectors'
 import type { BlueprintRegistry } from '@ap/blueprints'
-import type { ComponentDef } from '@ap/core'
 import { ProjectManager } from './projects.ts'
 import { openOnChosenDatabase, type DatabaseUse, type PostgresAccess } from './database.ts'
 import { systemLauncher, type Launcher } from './launcher.ts'
-import { blueprints as allBlueprints, createBlueprintRegistry } from '../../../blueprints/index.ts'
+import { blueprintComponents, blueprints as allBlueprints, createBlueprintRegistry } from '../../../blueprints/index.ts'
 
 export const DEMO_TENANT = 'demo-shop'
 
@@ -95,8 +94,7 @@ export async function createConsoleContext(o: ConsoleOptions = {}): Promise<Cons
 
   if (!o.memory) mkdirSync(join(dataDir, 'platform'), { recursive: true })
   // every blueprint's boxes and stand-in model are part of the platform, so a blueprint-based workflow compiles in any workspace
-  const seen = new Set<string>()
-  const components: ComponentDef[] = allBlueprints.flatMap((b) => b.components).filter((d) => !seen.has(d.name) && !!seen.add(d.name))
+  const components = blueprintComponents()
   // links in invitation and reset mail point at this console
   const here = env.AP_CONSOLE_URL || `http://127.0.0.1:${o.port ?? env.PORT ?? 8788}`
   const vault = new FileVault({ file: join(dataDir, 'vault.enc.json'), keyFile: join(dataDir, 'vault.key'), passphrase: env.JIFFY_VAULT_KEY })

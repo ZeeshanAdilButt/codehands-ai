@@ -4,9 +4,12 @@ import { dirname, join } from 'node:path'
 import { serve } from '@hono/node-server'
 import { allMigrations, createLogger, createPgDatabase, createPgliteDatabase, dumpLogical, migrate, restoreLogical } from '@ap/adapters'
 import { AuthError, AccountService } from '@ap/services'
-import { createPlatform, migrateAll, registerDemoSystems, seedOrderIntake, startTimers, type Platform } from '@ap/control-api'
+import { combinedFakeModel, createPlatform, migrateAll, registerDemoSystems, seedOrderIntake, startTimers, type Platform } from '@ap/control-api'
 import { fileURLToPath } from 'node:url'
+import { exportToFile } from './export-workflow.ts'
+import { importFromFile } from './import-workflow.ts'
 import { createHostedApp } from './web.ts'
+import { blueprintComponents, blueprints } from '../../../blueprints/index.ts'
 import type { DatabaseRoot } from '@ap/ports'
 
 /**
@@ -22,6 +25,8 @@ import type { DatabaseRoot } from '@ap/ports'
  *   restore --in FILE             load a logical backup into a fresh, migrated database
  *   export-workflow --workspace W --workflow N --out FILE [--label L | --deployment ID]
  *                                 one deployment (default: the live one) as a file, without secrets or run data
+ *   import-workflow --workspace W --in FILE [--dry-run]
+ *                                 that file as a new draft; --dry-run only says what would happen
  */
 const args = process.argv.slice(2)
 const cmd = args[0]
@@ -57,7 +62,8 @@ async function openPlatform(): Promise<Platform> {
   refuseTemplateValues()
   const dir = dataDir()
   // the migrate service has already run; the API and the worker only check (see docs/deploy.md)
-  return createPlatform({ autoMigrate: false, dataDir: dir && !process.env.DATABASE_URL ? join(dir, 'db') : undefined, documentsDir: process.env.AP_FILES_DIR ?? (dir ? join(dir, 'files') : undefined) })
+  // the same boxes and stand-in model as the console, so a workflow built there runs here
+  return createPlatform({ components: blueprintComponents(), fakeModel: combinedFakeModel(blueprints.map((b) => b.fakeModel)), autoMigrate: false, dataDir: dir && !process.env.DATABASE_URL ? join(dir, 'db') : undefined, documentsDir: process.env.AP_FILES_DIR ?? (dir ? join(dir, 'files') : undefined) })
 }
 
 async function waitForMigrations(root: DatabaseRoot, seconds = 120) {
@@ -88,6 +94,12 @@ function shutdown(fn: () => Promise<void>) {
   process.on('SIGINT', stop)
   process.on('SIGTERM', stop)
 }
+
+const need = (n: string) => {
+  const v = opt(n)
+  return v && !v.startsWith('--') ? v : die(`--${n} needs a value. Run "pnpm ops" to see how each command is used.`)
+}
+const list = (names: string[]) => names.join(', ') || 'none'
 
 async function main() {
   if (cmd === 'migrate') {
@@ -198,22 +210,23 @@ async function main() {
     log(`restored ${r.rows} rows in ${r.tables} tables`)
     await root.close()
   } else if (cmd === 'export-workflow') {
-    const need = (n: string) => {
-      const v = opt(n)
-      return v && !v.startsWith('--') ? v : die(`--${n} is required. Usage: ops export-workflow --workspace W --workflow N --out FILE [--label L | --deployment ID]`)
-    }
     const o = { tenant: need('workspace'), workflow: need('workflow'), out: need('out'), label: flag('label') ? need('label') : undefined, deployment: flag('deployment') ? need('deployment') : undefined }
     if (o.label && o.deployment) die('Give --label or --deployment, not both.')
-    // loaded here only: no other command needs the blueprints
-    const { exportToFile } = await import('./export-workflow.ts')
     const { deployment, pkg, out } = await exportToFile({ ...o, dataDir: dataDir() }).catch((e: Error) => die(e.message))
-    const list = (names: string[]) => names.join(', ') || 'none'
     log(`Exported deployment ${deployment} of ${pkg.workflow} to ${out}`)
     log(`Boxes: ${Object.keys(pkg.ir.nodes).length}. Prompts: ${list(Object.keys(pkg.prompts))}. Custom code: ${list(Object.keys(pkg.code?.components ?? {}))}.`)
     log(`The other installation needs connections: ${list(pkg.needs.connections)}. Models: ${list(pkg.needs.models)}. Data tables: ${list(pkg.needs.tables)}.`)
     log(`Hash: ${pkg.hash}`)
+  } else if (cmd === 'import-workflow') {
+    refuseTemplateValues()
+    const dry = flag('dry-run')
+    const r = await importFromFile({ tenant: need('workspace'), file: need('in'), dryRun: dry, dataDir: dataDir() }).catch((e: Error) => die(e.message))
+    log(dry ? `Dry run: nothing was saved. This would import ${r.workflow} as a draft.` : `Imported ${r.workflow} as draft ${r.deployment}. What is live did not change.`)
+    log(`Prompts: ${r.prompts.added.length} new (${list(r.prompts.added)}), ${r.prompts.reused.length} already here (${list(r.prompts.reused)}).`)
+    if (r.missing.length) log(`Still to set up in this workspace:\n${r.missing.map((m) => `  - ${m}`).join('\n')}`)
+    else log('Every connection, model and data table it needs is here.')
   } else {
-    die('usage: ops migrate [--status] | api | worker | create-owner --email E | reset-link --email E | outbox | backup --out FILE | restore --in FILE | export-workflow --workspace W --workflow N --out FILE [--label L | --deployment ID]')
+    die('usage: ops migrate [--status] | api | worker | create-owner --email E | reset-link --email E | outbox | backup --out FILE | restore --in FILE | export-workflow --workspace W --workflow N --out FILE [--label L | --deployment ID] | import-workflow --workspace W --in FILE [--dry-run]')
   }
 }
 

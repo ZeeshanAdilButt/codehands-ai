@@ -37,6 +37,7 @@ COPY tsconfig.json ./
 COPY packages packages
 COPY apps apps
 COPY workflows workflows
+COPY blueprints blueprints
 COPY fixtures fixtures
 # the console's web page, served by the API so people can sign in and answer reviews
 RUN pnpm console:build

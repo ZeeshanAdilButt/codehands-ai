@@ -1,5 +1,5 @@
 import {
-  BadRequestError, modelSpecSchema, modelsInSpec, NotFoundError, packageHash, PACKAGE_FORMAT, PACKAGE_VERSION, parseClientTables, TABLES_FILE,
+  BadRequestError, bundleTables, modelSpecSchema, modelsInSpec, NotFoundError, packageHash, PACKAGE_FORMAT, PACKAGE_VERSION, TABLES_FILE,
   type ComponentDef, type WorkflowPackage,
 } from '@ap/core'
 import type { Platform } from './platform.ts'
@@ -133,9 +133,9 @@ export async function exportWorkflow(p: Platform, o: { tenant: string; workflow:
     }).filter((c): c is string => typeof c === 'string' && c !== ''),
   )
 
-  const tablesFile = Object.entries(b.code?.files ?? {}).find(([f]) => f.split('/').length === 2 && f.endsWith(`/${TABLES_FILE}`))?.[1]
+  const tables = bundleTables(b.code)
   const usesTables = boxes.some(({ def, config }) => TABLE_TOOLS.some((t) => def.tools?.includes(t) || [...leaves(config)].some((l) => l.text === t)))
-  if (usesTables && tablesFile === undefined) throw new BadRequestError(`This workflow uses data tables, but its deployment does not hold ${TABLES_FILE}. Deploy the workflow again, then export it.`)
+  if (usesTables && !tables) throw new BadRequestError(`This workflow uses data tables, but its deployment does not hold ${TABLES_FILE}. Deploy the workflow again, then export it.`)
 
   const pkg = {
     format: PACKAGE_FORMAT, formatVersion: PACKAGE_VERSION, workflow: b.workflow, ir: b.ir, nodeConfig: b.tuning.nodeConfig,
@@ -144,7 +144,7 @@ export async function exportWorkflow(p: Platform, o: { tenant: string; workflow:
     needs: {
       connections: sorted(connections),
       models: sorted(boxes.flatMap((x) => modelNames(x.config))),
-      tables: sorted(tablesFile === undefined ? [] : parseClientTables(tablesFile).map((t) => t.name)),
+      tables: sorted((tables ?? []).map((t) => t.name)),
     },
   } satisfies Omit<WorkflowPackage, 'hash'>
   await refuseSecrets(p, o.tenant, pkg)

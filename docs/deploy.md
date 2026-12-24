@@ -12,7 +12,7 @@ What is in the repo for this:
 | `deploy/env/agency-cloud.env.example`, `client-cloud.env.example` | every setting, with what it means |
 | `deploy/backup.sh`, `backup-loop.sh`, `restore-test.sh` | Postgres dump on a schedule, and the proof that a dump restores |
 | `.github/workflows/ci.yml` | install, type check, layer lint, tests, compose check, image build, real Postgres smoke |
-| `apps/cli/src/ops.ts` (`pnpm ops ...`) | migrate, api, worker, create-owner, reset-link, outbox, backup, restore, export-workflow |
+| `apps/cli/src/ops.ts` (`pnpm ops ...`) | migrate, api, worker, create-owner, reset-link, outbox, backup, restore, export-workflow, import-workflow |
 
 Docker was not running on the machine where this was written. The compose file is checked statically (`tests/deploy.test.ts`: services, dependencies, health checks, published ports, volumes, every variable it reads exists in the env template) and everything else is tested on embedded Postgres (PGlite). **Nothing here has been started with Docker or run against a real Postgres yet.** The first-run checklist near the end is what to run once Docker is up.
 
@@ -205,7 +205,9 @@ docker compose down -v
 
 On Windows with Docker Desktop use WSL or Git Bash for the `sed` and `curl` lines.
 
-## Exporting a workflow
+## Moving a workflow to a server
+
+### Export
 
 On the computer where the workflow was built:
 
@@ -221,11 +223,32 @@ It does not hold secrets, connection settings, runs, documents, test cases, appr
 
 A deployment made before it could hold what the export needs is refused with "Deploy the workflow again".
 
-Boxes that belong to the library or a blueprint are not in the file: the other installation must have them.
+Boxes that belong to the library or a blueprint are not in the file: the other installation must have them, so use the same version of the platform on both sides.
+
+### Import
+
+Only import packages your own team made. Custom code in a package runs on the server. The hash finds a damaged file; it does not prove who made it.
+
+First look, then import. With Docker Compose the file goes in through a read-only mount:
+
+```sh
+docker compose run --rm -v "$PWD/order-intake.json:/tmp/in.json:ro" api pnpm ops import-workflow --workspace acme --in /tmp/in.json --dry-run
+docker compose run --rm -v "$PWD/order-intake.json:/tmp/in.json:ro" api pnpm ops import-workflow --workspace acme --in /tmp/in.json
+```
+
+Without Docker it is `pnpm ops import-workflow` with `DATABASE_URL` or `AP_DATA_DIR` set. For the embedded database stop the console first: two programs at once would damage it, so the command refuses while another one has it open.
+
+- The workspace must exist. The import always makes a new draft, never changes what is live, and is written in the audit log.
+- Everything is saved together or not at all. A dry run does the same work and undoes it.
+- A prompt text that is already in the workspace is reused. A new one is added with the label `draft`.
+- A file that is damaged, was changed, has another format version or holds a path that is not allowed is refused. So is a workflow with boxes this installation does not have.
+- It lists the connections (staging for a draft, live for live runs), secrets, models and data tables that are still missing. Set those up, run the tests, then make the draft live on the Deployments screen.
+
+Data tables are never changed by an import. The owner applies them from a console that uses the same database, on the Data tables card of a client folder with the same `tables.yaml`.
 
 ## Not done yet
 
-- Building on a hosted stack (see "What the hosted console can do"). A deployment carries its own custom boxes and the worker can run them, and `pnpm ops export-workflow` writes one to a file (see below), but there is no import yet. Also, a Gmail sign-in cannot be saved (the server's secret store is read only).
+- Building on a hosted stack (see "What the hosted console can do"). A deployment carries its own custom boxes and the worker can run them, and a workflow built elsewhere can be imported (see "Moving a workflow to a server"). Also, a Gmail sign-in cannot be saved (the server's secret store is read only).
 - Object storage for files, a cloud secret manager adapter, a shared (not per process) login throttle.
 - pg-boss as the queue; today the Postgres queue in `packages/adapters/src/queue.ts` runs.
 - Zero-downtime deploys: `docker compose up -d --build` replaces the API and workers one service at a time with a short gap. Runs in flight resume from their checkpoints.
