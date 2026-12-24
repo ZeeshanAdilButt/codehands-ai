@@ -60,7 +60,9 @@ async function openPlatform(): Promise<Platform> {
   if (wrong) die(wrong)
   const dir = dataDir()
   // the migrate service has already run; the API and the worker only check (see docs/deploy.md)
-  return createPlatform({ autoMigrate: false, dataDir: dir && !process.env.DATABASE_URL ? join(dir, 'db') : undefined, documentsDir: process.env.AP_FILES_DIR ?? (dir ? join(dir, 'files') : undefined) })
+  return createPlatform({ autoMigrate: false, dataDir: dir && !process.env.DATABASE_URL ? join(dir, 'db') : undefined, documentsDir: process.env.AP_FILES_DIR ?? (dir ? join(dir, 'files') : undefined),
+    // a busy model provider is waited out twice before its fallback, as on the console
+    modelRetries: { retries: 2, backoffMs: 500 } })
 }
 
 /** The ids recorded in the database. A database that was never migrated has none; any other failure is thrown. */

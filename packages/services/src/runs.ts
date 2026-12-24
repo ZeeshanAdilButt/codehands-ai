@@ -12,6 +12,9 @@ export type RunJob = { type: 'start'; runId: string } | { type: 'resume'; runId:
 const agreesWith = (later: HumanAnswer, stored: HumanAnswer) =>
   later.decision === stored.decision && (!Object.keys(later.changes ?? {}).length || stableHash(later.changes) === stableHash(stored.changes ?? {}))
 
+/** 5 s, 30 s, 3 minutes, then 5 minutes: a database or network fault of a moment does not use up the attempts. */
+const backoffMs = (attempts: number) => Math.min(5_000 * 6 ** (attempts - 1), 300_000)
+
 const iso = (d: unknown) => (d ? new Date(d as any).toISOString() : null)
 
 export interface RunFilter {
@@ -339,7 +342,7 @@ export class Worker {
       await this.queue.complete(msg.id, msg.attempts)
     } catch (e) {
       const text = String((e as Error).message ?? e)
-      const { final } = await this.queue.fail(msg.id, text, { retryInMs: this.o.retryInMs ?? 1000, attempts: msg.attempts })
+      const { final } = await this.queue.fail(msg.id, text, { retryInMs: this.o.retryInMs ?? backoffMs(msg.attempts), attempts: msg.attempts })
       this.o.log?.warn('run job failed', { workspace: msg.tenantId, run: job.runId, final, error: e })
       if (final) await this.engine.markFailed(msg.tenantId, job.runId, `worker gave up: ${text}`)
     } finally {

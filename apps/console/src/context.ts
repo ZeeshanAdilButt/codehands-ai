@@ -140,7 +140,6 @@ export async function createConsoleContext(o: ConsoleOptions = {}): Promise<Cons
     publicUrl: here,
     components,
     fakeModel: combinedFakeModel(allBlueprints.map((b) => b.fakeModel)),
-    worker: { retryInMs: 200 },
     // a busy model provider is waited out twice (0.5 s, then 1 s) before its fallback; every try counts for the breaker
     modelRetries: { retries: 2, backoffMs: 500 },
     dataDir: o.memory ? undefined : join(dataDir, 'platform', 'db'),
