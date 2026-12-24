@@ -29,7 +29,7 @@ export function ClientHome({ tab, id, admin, workspace }: { tab: string; id?: st
 
 function Overview() {
   const o = useGet<any>('/v1/client/overview', { every: 6000 })
-  if (!o.data) return <Loading what="your overview" />
+  if (!o.data) return o.error ? <ErrorBox error={o.error} onRetry={o.reload} /> : <Loading what="your overview" />
   return (
     <>
       <PageHeader title="Overview" description="How your automations did in the last 7 days." />
@@ -79,7 +79,7 @@ function ClientRuns() {
 
 function ClientRun({ id, admin }: { id: string; admin?: boolean }) {
   const r = useGet<any>(`/v1/client/runs/${id}`, { every: 4000 })
-  if (!r.data) return r.error ? <ErrorBox error={r.error} /> : <Loading what="the run" />
+  if (!r.data) return r.error ? <ErrorBox error={r.error} onRetry={r.reload} /> : <Loading what="the run" />
   const d = r.data
   const stop = async () => {
     if (!(await confirmDialog({ title: 'Stop this run?', body: <p>It will not continue and cannot be started again from here. What it already did is kept.</p>, confirmLabel: 'Stop the run', tone: 'danger' }))) return
@@ -148,7 +148,7 @@ function ClientReviews() {
   return (
     <>
       <PageHeader title="Waiting for you" description="Questions the automation could not settle alone." />
-      {!q.data ? <Loading /> : q.data.length === 0 ? <section className="card"><Empty title="Nothing is waiting">You are up to date.</Empty></section> : q.data.map((rv: any) => (
+      {!q.data ? q.error ? <ErrorBox error={q.error} onRetry={q.reload} /> : <Loading /> : q.data.length === 0 ? <section className="card"><Empty title="Nothing is waiting">You are up to date.</Empty></section> : q.data.map((rv: any) => (
         <section key={rv.id} className="card">
           <h2>{rv.question}</h2>
           <button className="sm" onClick={() => setOpen(open === rv.id ? undefined : rv.id)}>{open === rv.id ? 'Hide the details' : 'Show the details'}</button>
@@ -162,7 +162,7 @@ function ClientReviews() {
 
 function ClientCosts() {
   const c = useGet<any>('/v1/client/costs?days=30')
-  if (!c.data) return <Loading what="costs" />
+  if (!c.data) return c.error ? <ErrorBox error={c.error} onRetry={c.reload} /> : <Loading what="costs" />
   const max = Math.max(0.0001, ...c.data.daily.map((d: any) => d.costUsd))
   return (
     <>
