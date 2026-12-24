@@ -243,3 +243,61 @@ describe('an order that is rejected from the email link', () => {
     expect(seed.erpApi.orders).toHaveLength(0)
   })
 })
+
+describe('what an email link does with a test run, nested data and yes or no', () => {
+  it('gives a client person no link to a test run, and an old link opens nothing', async () => {
+    const s = await setup()
+    const { runId } = await s.p.engine.createRun({ tenantId: T, workflow: 'approvals', input: { text: 'Order test' }, triggerKind: 'api', mode: 'test' })
+    await s.p.engine.process(T, runId)
+    const review = (await s.status(runId)).id
+    expect(s.link(await s.mailTo(MEMBER))).toBeUndefined()
+    const at = `/hr/${signLink(SECRET, { t: T, r: review, to: MEMBER, e: Math.floor(Date.now() / 1000) + 3600 })}`
+    for (const res of [await s.app.request(at), await s.submit(at, { decision: 'approve' })]) {
+      expect(res.status).toBe(403)
+      expect(await res.text()).not.toContain('Order test')
+    }
+    expect((await s.status(runId)).status).toBe('asked')
+  })
+
+  const DATA = `
+workflow: nested
+nodes:
+  start: { use: triggers/record }
+  desk: { use: reviews/person, config: { question: Check the record }, in: { data: $.trigger } }
+edges:
+  - start -> desk
+`
+  const recordTrigger = defineComponent({ kind: 'trigger', name: 'triggers/record', config: z.object({}), input: z.any(), output: z.any(), async run({ input }) { return input } })
+  const record = async () => {
+    const mail = new MemoryMailer()
+    const p = await miniPlatform([...library, recordTrigger], { mailer: mail, publicUrl: URL_, consoleUrl: URL_, env: { AP_LINK_SECRET: SECRET }, accountCost: { N: 1024, r: 8, p: 1 } })
+    open.push(p)
+    await deploy(p, DATA)
+    await p.accounts.createUser({ email: MEMBER, password: 'a long enough password', role: 'client-staff', tenantId: T }, { actor: 'test' })
+    await p.reviewNotices.save(T, { enabled: true, emails: [MEMBER], answerLinks: true })
+    const { runId } = await p.engine.createRun({ tenantId: T, workflow: 'nested', input: { order: { qty: 12 }, urgent: true }, triggerKind: 'api' })
+    await p.engine.process(T, runId)
+    await p.reviewNotices.send(T)
+    const at = new URL(/(https:\/\/\S+\/hr\/\S+)/.exec(mail.sent[0].text)![1]).pathname
+    const app = createApp(p)
+    const submit = (changes: string) => app.request(at, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ decision: 'change', changes }).toString() })
+    return { p, runId, submit }
+  }
+
+  it('does not approve a correction that names no field of the data', async () => {
+    const s = await record()
+    const res = await s.submit('Qty = 20')
+    const html = await res.text()
+    expect(res.status).toBe(400)
+    expect(html).toContain('Qty = 20</textarea>')
+    expect(html).toContain('Order, Urgent')
+    expect((await s.p.services.runs.get(T, s.runId))!.reviews[0].status).toBe('asked')
+  })
+
+  it('reads yes and no for a field that is yes or no', async () => {
+    const s = await record()
+    expect((await s.submit('Urgent = no')).status).toBe(200)
+    await s.p.worker.drain()
+    expect((await s.p.services.runs.get(T, s.runId))!.nodes.find((n) => n.nodeId === 'desk')!.output).toMatchObject({ data: { urgent: false } })
+  })
+})

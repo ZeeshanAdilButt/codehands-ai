@@ -27,7 +27,7 @@ export function answerLinks(o: { secret?: string; publicUrl: string; mailConfigu
   const links: AnswerLinks = {
     unavailable,
     url: async (t, r, to, expires) => {
-      if (unavailable() || (await o.answers.refusal(t, to))) return undefined
+      if (unavailable() || 'refused' in (await o.answers.open(t, r, to))) return undefined
       return `${o.publicUrl.replace(/\/+$/, '')}/hr/${signLink(secret!, { t, r, to, e: Math.floor(expires.getTime() / 1000) })}`
     },
   }
@@ -121,7 +121,16 @@ ${answer}`)
     if (!choice) return again('Choose one of the buttons on the page.')
     const corrections = (typed.changes ?? '').replace(/\r\n/g, '\n').trim()
     if (choice === 'approve' && corrections) return again('You wrote corrections. Press Approve with corrections, or clear them.')
-    const parsed = parseChanges(choice === 'change' ? corrections : '', fieldsOf(x.review.data))
+    const fields = fieldsOf(x.review.data)
+    const parsed = parseChanges(choice === 'change' ? corrections : '', fields)
+    // a correction replaces a field of the data: a name that is none of them would change nothing that counts
+    if (Object.keys(parsed.changes).some((k) => !fields.includes(k))) {
+      return again(fields.length ? `Only these can be corrected here: ${escapeHtml(fields.map(fieldLabel).join(', '))}. For anything else, use the console.` : 'This data cannot be corrected here. Use the console.')
+    }
+    for (const [k, v] of Object.entries(parsed.changes)) {
+      // shown as yes or no, so read back as true or false
+      if (typeof (x.review.data as Record<string, unknown>)[k] === 'boolean' && /^(yes|no)$/i.test(String(v))) parsed.changes[k] = /^yes$/i.test(String(v))
+    }
     if (choice === 'change' && !Object.keys(parsed.changes).length) return again('Write at least one correction, then press Approve with corrections.')
     // a rejection keeps what was written in the corrections field as part of its comment
     const comment = [typed.comment?.replace(/\r\n/g, '\n'), choice === 'reject' ? corrections : parsed.comment].filter(Boolean).join(' ') || undefined
