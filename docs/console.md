@@ -29,7 +29,7 @@ On the first start (no users yet) one **agency owner** is created: `owner@jiffy.
 | --- | --- |
 | Agency owner | Everything: all client workspaces (switcher in the sidebar, "New client workspace"), the builder, going live, AI settings and the saved key, alert rules, budgets |
 | Agency builder | The builder and the operating screens; cannot put a bundle live, or change AI settings, alert rules or budgets |
-| Client admin, client staff | Their own workspace only, and only the client view: overview, runs, the questions waiting for them (they can answer), costs. No code, prompts, wiring or other clients |
+| Client admin, client staff | Their own workspace only, and only the client view: overview, runs, the questions waiting for them (they can answer), costs. Data is shown as labelled rows, rejecting asks first, and only workflows that are live or have really run are listed. A client admin can stop a run that is working or waiting. `AP_SUPPORT_CONTACT` is shown as who to ask for help. No code, prompts, wiring or other clients |
 
 Sign-in, accept-invitation (`/accept-invite?token=`) and reset-password (`/reset-password?token=`, asked for under "Forgot your password?") are pages of the console. Without a mail server the agency owner reads the link from `GET /v1/outbox` or `pnpm ops outbox`.
 
@@ -53,8 +53,8 @@ Sign-in, accept-invitation (`/accept-invite?token=`) and reset-password (`/reset
 | Ask AI | The interview, the checklist, the canvas, generate, fix. Lists what each turn changed, keeps locked and built boxes out of the builder's reach, and asks before Generate changes the contract of accepted code (that box then needs a new build). Starts from the closest blueprint (or one you pick, or none), knows the connector library and that PDF, Word and Excel can be inputs | `/api/interviews/*`, `/v1/blueprints` |
 | Client folder | Compiler check, files, Build it, diff, accept or reject, deploy as draft, Run a test, [data tables](#data-tables) | `/api/clients/*`, `/api/builds/*`, `/api/workflows/:name/samples`, `/api/workflows/:name/test-run`, `/api/runs/:id/outcome` |
 | Blueprints | The six ready-made workflows: search, what they need, questions they ask, "Start Ask AI from this" | `/v1/blueprints` |
-| Connections | Connections of the workspace; connect Gmail, IMAP and SMTP, REST, SQL, HubSpot, Odoo or Business Central; Test | `/v1/connector-library`, `/v1/connections`, `/v1/connections/:name/test` |
-| Runs, Review queue, Tests, Deployments | As before | `/v1/runs`, `/v1/reviews`, `/v1/workflows/*` |
+| Connections | Connections of the workspace with their secrets; connect Gmail (on the desktop the sign-in finishes in your browser), MCP servers and the systems in the connector library; Test. Triggers (Gmail, Slack, webhook with its own token) can be added, paused and resumed, and warn when they cannot work yet. Works on a server too | `/v1/features`, `/v1/connector-library`, `/v1/connections...`, `/v1/vault`, `/v1/sources...`, `/v1/mcp-sources...` |
+| Runs, Review queue, Tests, Deployments | Deployments also lists what starts each workflow (triggers and schedules) with Pause and Resume, and names them when a version is made live. A run page shows the newest 2,000 events | `/v1/runs`, `/v1/reviews`, `/v1/workflows/*` |
 | Schedules | Cron or interval, preview of the next runs, pause, resume, remove | `/v1/schedules` |
 | Alerts | What fired, rules (the owner edits), check now, and who is told when a run waits for a person (email, Slack, a test message) | `/v1/alerts`, `/v1/alert-rules`, `/v1/review-notices` |
 | Cost | Totals, per day, box and model, top runs, budgets (the owner edits) | `/v1/cost/*` |
