@@ -36,6 +36,7 @@ export const NAV: NavItem[] = [
   { path: '/ask', label: 'Ask AI', icon: 'sparkles', group: 'Build', who: 'agency', builder: true, go: 'a', keywords: 'interview build describe' },
   { path: '/blueprints', label: 'Blueprints', icon: 'layout', group: 'Build', who: 'agency', builder: true, go: 'b', keywords: 'templates ready made' },
   { path: '/workflows', label: 'Workflows', icon: 'workflow', group: 'Build', who: 'agency', go: 'w', also: ['/workflow', '/clients'], keywords: 'canvas client folders steps boxes' },
+  { path: '/playground', label: 'Playground', icon: 'flask', group: 'Build', who: 'agency', builder: true, go: 'y', keywords: 'try run test change prompt model compare rerun experiment' },
   { path: '/prompts', label: 'Prompts', icon: 'file', group: 'Build', who: 'agency', go: 'm', keywords: 'text versions wording history preview pass rate' },
   { path: '/customers', label: 'Customers', icon: 'user', group: 'Build', who: 'agency', go: 'u', keywords: 'mail domain recognise tone values own workflow' },
   { path: '/deployments', label: 'Deployments', icon: 'rocket', group: 'Operate', who: 'agency', go: 'd', keywords: 'live draft staging labels rollback version' },

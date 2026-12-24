@@ -5,7 +5,7 @@ describe('navigation', () => {
   it('groups every item under one of the four task groups', () => {
     for (const n of NAV) expect(GROUPS).toContain(n.group)
     expect(NAV.filter((n) => n.group === 'Home').map((n) => n.label)).toEqual(['Home', 'Runs', 'Review'])
-    expect(NAV.filter((n) => n.group === 'Build').map((n) => n.label)).toEqual(['Projects', 'Ask AI', 'Blueprints', 'Workflows', 'Prompts', 'Customers'])
+    expect(NAV.filter((n) => n.group === 'Build').map((n) => n.label)).toEqual(['Projects', 'Ask AI', 'Blueprints', 'Workflows', 'Playground', 'Prompts', 'Customers'])
     expect(NAV.filter((n) => n.group === 'Operate').map((n) => n.label)).toEqual(['Deployments', 'Tests', 'Quality', 'Schedules', 'Alerts', 'Cost'])
     expect(NAV.filter((n) => n.group === 'Settings').map((n) => n.label)).toEqual(['Setup', 'Connections', 'Models', 'Memory', 'People', 'Security', 'Data retention', 'AI settings', 'Database'])
   })

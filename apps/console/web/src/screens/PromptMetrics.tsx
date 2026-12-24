@@ -1,7 +1,8 @@
-import { useState } from 'react'
-import { useGet } from '../api'
+import { useContext, useState } from 'react'
+import { Hosted, useGet } from '../api'
 import { CustomerTextEditor, CustomerTextHistory, ModelView, PromptHistory, PromptText, promptLink, type PromptData } from '../PromptEditor'
 import { linesOfUse, versionInUse, type CustomerText, type PromptUse } from '../prompt-view'
+import { playgroundLink } from './Playground'
 import { DataTable, LinkButton, PageHeader, Tabs } from '../ui'
 import { Async, EmptyState, ScrollTable, SearchBox, Section, Tag, WorkflowSelect, ago, exact, num, pct, plural, usd, useNarrow, useQuery } from '../operate-ui'
 
@@ -105,6 +106,7 @@ const boxesOf = (uses?: PromptUse[]) => {
 }
 
 function OnePrompt({ k, uses }: { k: string; uses: PromptUse[] }) {
+  const hosted = useContext(Hosted)
   const Q = useQuery()
   const who = Q.get('for')
   const p = useGet<PromptData>(`/v1/prompts/${encodeURIComponent(k)}`)
@@ -130,6 +132,7 @@ function OnePrompt({ k, uses }: { k: string; uses: PromptUse[] }) {
           <h2>{k}</h2>
           {linesOfUse(uses).map((u) => <span key={u.workflow} className="small muted">{u.boxes} in <a href={`#/workflow/${encodeURIComponent(u.workflow)}`}>{u.workflow}</a>: {u.versions}</span>)}
         </div>
+        {!hosted && place && <LinkButton icon="play" href={playgroundLink(place.workflow, { step: place.boxes[0]?.id })}>Try a change</LinkButton>}
         <label className="field">Text for
           <select value={who} onChange={(e) => Q.set({ for: e.target.value || undefined, tab: undefined })}>
             <option value="">Everyone</option>

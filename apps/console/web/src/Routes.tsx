@@ -15,6 +15,7 @@ import { Retention } from './screens/Retention'
 import { Setup } from './Setup'
 import { Security } from './screens/Security'
 import { Customer, Customers } from './screens/Customers'
+import { Playground } from './screens/Playground'
 import { Prompts } from './screens/PromptMetrics'
 import { RunDetail, Review, Runs, Tests } from './screens/Runs'
 import { Builder, Workflows } from './screens/Workflows'
@@ -47,6 +48,7 @@ export function agencyRoute(path: string, role: RouteRole): { key: string; el: R
   if (a === 'cost') return { key: '/cost', el: <Cost canEdit={role.owner} /> }
   if (a === 'judges') return { key: '/judges', el: <Judges /> }
   if (a === 'proposals') return { key: '/judges', el: <Proposals /> }
+  if (a === 'playground') return { key: '/playground', el: <Playground owner={role.owner} /> }
   if (a === 'prompts') return { key: '/prompts', el: <Prompts k={b && decodeURIComponent(b)} /> }
   if (a === 'customers') return { key: '/customers', el: b ? <Customer key={b} id={decodeURIComponent(b)} /> : <Customers /> }
   if (a === 'setup') return { key: '/setup', el: <Setup owner={role.owner} projects={role.projects?.info} /> }

@@ -31,7 +31,7 @@ export async function operateRoutes(page: Page, h: Helpers): Promise<string[]> {
   const withRuns = [failed, waiting, running, finished, cancelled, replay].filter(Boolean) as string[]
   return [
     '/runs?status=failed', '/runs?status=waiting', '/runs?q=zzz-nothing-matches', '/runs?range=24h&sort=cost', '/runs?replays=1&o=50', '/runs?customer=acme&trigger=email',
-    ...withRuns.map((r) => `/runs/${r}`), ...(failed ? [`/runs/${failed}?box=read`] : []), ...(finished ? [`/runs/${finished}?box=read&tab=rerun`] : []),
+    ...withRuns.map((r) => `/runs/${r}`), ...(failed ? [`/runs/${failed}?box=read`] : []), ...(finished ? [`/runs/${finished}?box=read`, `/playground?run=${finished}&workflow=order-intake`] : []),
     '/tests?workflow=order-intake', '/deployments/order-intake', '/memory', '/blueprints?q=invoice', '/blueprints?q=zzzz-nothing',
   ]
 }
@@ -84,14 +84,12 @@ export async function walkOperate(browser: Browser, combo: Combo, creds: { owner
     await page.waitForTimeout(200)
     if (!(await page.evaluate(() => document.activeElement?.classList.contains('wf-row') && document.activeElement !== document.querySelector('.wf-row')))) throw new Error('the arrow key does not move in the list')
   })
-  await step('run: rerun estimate and confirmation', async () => {
-    await page.click('button:has-text("Rerun from a step")')
-    await page.selectOption('.rp-detail select >> nth=0', { index: 1 })
-    await page.waitForSelector('.op-estimate:has-text("Estimated cost")')
-    await page.locator('.rp-detail button.pri').last().click()
-    await page.waitForSelector('.modal:has-text("Rerun")')
+  await step('run: try a change in the Playground', async () => {
+    await page.click('a:has-text("Try a change")')
+    await page.waitForSelector('.pl-grid .pl-steps')
+    await page.locator('.pl-left textarea').first().fill('Answer in one line.')
+    await page.waitForSelector('button:has-text("Save as draft")')
   })
-  await step('run: the rerun confirmation closes with Esc', async () => { await esc('the confirmation') })
   await step('run: a failed run', async () => { await go(`/runs/${failed}`); await page.waitForSelector('.notice.bad'); await page.click('.notice.bad button'); await page.waitForTimeout(300) })
   await step('run: save as a test case dialog', async () => { await go(`/runs/${finished}`); await page.click('button:has-text("Save as a test case")'); await page.waitForSelector('.modal'); await esc('the dialog') })
 

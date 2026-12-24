@@ -9,7 +9,7 @@ import { answerName } from '../RunWith'
 import { arranged, inOrder, isEmpty, isObj, isWide, labelOf, parsedJson, promptParts, type BoxFields, type FieldOrder } from '../readable-value'
 import type { GNode } from '../Canvas'
 import { findSpan, nameOf, walk, type Span, type Trace } from '../waterfall'
-import { KeepBoxCase, RerunBox } from './RunRerun'
+import { KeepBoxCase } from './KeepBoxCase'
 import { RunMail, type Mail } from './RunMail'
 import { RunCalls, type Called } from './RunCalls'
 import type { Recognised } from '../customer-view'
@@ -147,7 +147,7 @@ export function RunPane({ ctx, children }: { ctx: Ctx; children?: ReactNode }) {
 
 // ---- a box ------------------------------------------------------------------------------------------------------
 
-type BoxTab = 'data' | 'changed' | 'model' | 'calls' | 'log' | 'rerun'
+type BoxTab = 'data' | 'changed' | 'model' | 'calls' | 'log'
 
 /** One visit of a box, or one try of it. `span` is missing when the page's trace does not hold it (a very long run). */
 export function BoxPane({ ctx, node, visit, span, attempt, initialTab, onTab }: { ctx: Ctx; node: string; visit: number; span?: Span; attempt?: number; initialTab: string; onTab: (t: string | undefined) => void }) {
@@ -159,7 +159,7 @@ export function BoxPane({ ctx, node, visit, span, attempt, initialTab, onTab }: 
   const st = useStep(ctx, never ? null : stepUrl(run.id, node, visit), open ? ctx.every : undefined)
   const more = useEvents(run.id, node, visit, st.data)
   const caseBoxes = useGet<{ client: string | null; boxes: string[] }>(hosted ? null : `/api/runs/${run.id}/case-boxes`)
-  const [tab, setTab] = useState<BoxTab>((['data', 'changed', 'model', 'calls', 'log', 'rerun'] as BoxTab[]).find((t) => t === initialTab) ?? 'data')
+  const [tab, setTab] = useState<BoxTab>((['data', 'changed', 'model', 'calls', 'log'] as BoxTab[]).find((t) => t === initialTab) ?? 'data')
   const b = st.data?.box
   const changes = useMemo(() => (b ? diffJson(b.input, b.output) : []), [b])
   const meta = ctx.meta[node]
@@ -181,7 +181,6 @@ export function BoxPane({ ctx, node, visit, span, attempt, initialTab, onTab }: 
   if (models.length || st.data.prompts.length || st.data.customerTexts.length) tabs.push(['model', 'Model'])
   if (calls.length) tabs.push(['calls', `Calls (${calls.length}${more.left ? '+' : ''})`])
   tabs.push(['log', 'Log'])
-  if (!hosted && ended) tabs.push(['rerun', 'Rerun'])
   const at = tabs.some((t) => t[0] === tab) ? tab : 'data'
   return (
     <div className="rp">
@@ -208,7 +207,6 @@ export function BoxPane({ ctx, node, visit, span, attempt, initialTab, onTab }: 
       {at === 'calls' && <CallList ctx={ctx} calls={calls} />}
       {at === 'log' && <Log events={events} start={run.startedAt ?? run.createdAt} />}
       {['model', 'calls', 'log'].includes(at) && more.left > 0 && <button type="button" className="sm" disabled={more.busy} onClick={more.load}>{more.busy ? 'Loading' : `Load the next ${Math.min(more.left, 100)} of ${num(more.left)} events`}</button>}
-      {at === 'rerun' && <RerunBox key={node} runId={run.id} workflow={run.workflow} nodeId={node} label={ctx.label(node)} labelOf={ctx.label} />}
     </div>
   )
 }

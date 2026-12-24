@@ -467,6 +467,9 @@ export interface RunCreator {
     label?: string
     test?: boolean
     bundleId?: string
+    /** The run this one was made from. */
+    parentRunId?: string
+    meta?: Record<string, unknown>
     /** The workflow the caller asked for, when the customer has another one. A repeat is told by this one. */
     askedWorkflow?: string
     /** How the customer was recognised: the kind of rule and the header or field it looks at, never what stood there. */

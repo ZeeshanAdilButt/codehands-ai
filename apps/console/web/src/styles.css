@@ -83,7 +83,8 @@ button.danger, .btn.danger { color: var(--bad); }
 button.danger:hover:not(:disabled) { background: var(--bad-soft); border-color: var(--bad); }
 button.danger.solid { background: var(--bad); border-color: var(--bad); color: #fff; }
 button.danger.solid:hover:not(:disabled) { background: var(--bad); opacity: 0.88; }
-:root[data-theme='dark'] button.danger.solid, :root:not([data-theme='light']) button.danger.solid { color: #1a0707; }
+:root[data-theme='dark'] button.danger.solid { color: #1a0707; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme='light']) button.danger.solid { color: #1a0707; } }
 button.quiet, .btn.quiet { border-color: transparent; background: none; color: var(--muted); box-shadow: none; padding: 0 var(--s2); }
 button.quiet:hover:not(:disabled), .btn.quiet:hover { background: var(--hover); color: var(--ink); border-color: transparent; }
 button.sm, .btn.sm { min-height: 28px; padding: 0 10px; font-size: var(--t-sm); border-radius: var(--r0); }
