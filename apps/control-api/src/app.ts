@@ -9,7 +9,6 @@ import { cors } from 'hono/cors'
 import { bodyLimit } from 'hono/body-limit'
 import { AuthError, BUNDLE_LABELS, can, safeEqual } from '@ap/services'
 import { QualityError } from '@ap/quality'
-import { allMigrations } from '@ap/adapters'
 import { verifySlackSignature } from '@ap/connectors'
 import type { Platform } from './platform.ts'
 import type { BlueprintRegistry } from '@ap/blueprints'
@@ -17,12 +16,15 @@ import { prepareBuildJobs } from './builder.ts'
 import { CONNECTOR_LIBRARY, DOCUMENT_INPUTS, kindOf } from './connector-library.ts'
 import { mountQuality } from './quality-routes.ts'
 import { mountReviewNotices } from './notice-routes.ts'
+import { mountConnectionSetup } from './connections-routes.ts'
+import { ImportBody, importWorkflow } from './workflow-import.ts'
 import { HttpError, type Env } from './context.ts'
 import { installAuth } from './auth.ts'
 import { metricsReader } from './metrics.ts'
 import { bindOAuthState, registerAccountRoutes, requireSameBrowser } from './account-routes.ts'
 import { registerClientRoutes } from './client-routes.ts'
 import { mountHumanRoutes } from './human-routes.ts'
+import { schemaState } from './schema.ts'
 
 export { HttpError } from './context.ts'
 
@@ -75,10 +77,23 @@ export interface AppOptions {
   /** What a scrape of /metrics must send. Defaults to AP_METRICS_TOKEN; without one there is no /metrics. */
   metricsToken?: string
   metricsTimeoutMs?: number
+  /**
+   * The desktop app: Google sends the person back in their own browser, not in the app window that started. So the
+   * Gmail callback answers with a page of its own, and does not ask for the cookie that window holds.
+   */
+  oauthDonePage?: boolean
   /** Adds routes to the app (the console's /api). Their gates go in with `registerRoutes` before the app is created. */
   mount?: (app: Hono<Env>) => void
   /** The blueprint library (ready-made workflows); the builder's interview starts from the closest one. */
   blueprints?: BlueprintRegistry
+}
+
+const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`)
+/** A page with one sentence and nothing to run: the end of a sign-in that happened outside the app window. */
+function donePage(c: Context<any>, text: string) {
+  c.header('content-security-policy', "default-src 'none'")
+  c.header('cache-control', 'no-store')
+  return c.html(`<!doctype html><meta charset="utf-8"><title>Code Hands AI</title><p>${escapeHtml(text)}</p>`)
 }
 
 /**
@@ -153,10 +168,12 @@ export function createApp(p: Platform, o: AppOptions = {}) {
   app.get('/readyz', async (c) => {
     try {
       await p.root.query('select 1')
-      const applied = new Set((await p.root.query<{ id: number }>('select id from schema_migrations')).map((r) => r.id))
-      const missing = allMigrations().map((m) => m.id).filter((id) => !applied.has(id))
-      if (missing.length) return c.json({ ok: false, database: 'up', missingMigrations: missing }, 503)
-      return c.json({ ok: true, database: 'up', migrations: applied.size })
+      const s = await schemaState(p.root)
+      const newer = s.unknown.map((m) => m.id)
+      if (s.missing.length || s.missingQuality.length || s.breaking.length) {
+        return c.json({ ok: false, database: 'up', missingMigrations: s.missing, ...(s.missingQuality.length ? { missingQualityMigrations: s.missingQuality } : {}), ...(newer.length ? { newerDatabase: newer } : {}) }, 503)
+      }
+      return c.json({ ok: true, database: 'up', migrations: s.applied, ...(newer.length ? { newerDatabase: newer } : {}) })
     } catch {
       return c.json({ ok: false, database: 'down' }, 503)
     }
@@ -287,7 +304,14 @@ export function createApp(p: Platform, o: AppOptions = {}) {
     const b = await json(c, z.object({
       yaml: z.string().optional(), baseBundleId: z.string().optional(),
       prompts: z.record(z.string(), z.string()).optional(), nodeConfig: z.record(z.string(), z.record(z.string(), z.unknown())).optional(), codeRef: z.string().optional(),
+      // a workflow exported from another computer comes with its prompt texts (see workflow-import.ts)
+      promptTexts: z.unknown().optional(), replacePrompts: z.unknown().optional(), models: z.unknown().optional(),
     }))
+    if (b.yaml && b.promptTexts !== undefined) {
+      const r = await importWorkflow(p, t(c), name, ImportBody.parse(b), { by: c.get('actor'), canWriteModels: can(c.get('role'), 'models.write') })
+      if (r.promptConflicts) return c.json({ error: `These prompts were changed here and differ from the file: ${r.promptConflicts.join(', ')}. Import again with replacePrompts to take the file's text.`, promptConflicts: r.promptConflicts }, 409)
+      return c.json(r, 201)
+    }
     if (b.yaml) {
       const ir = parseWorkflowYaml(b.yaml)
       if (ir.workflow !== name) throw new HttpError(400, `the file is for workflow "${ir.workflow}", not "${name}"`)
@@ -373,6 +397,8 @@ export function createApp(p: Platform, o: AppOptions = {}) {
         signingSecret: z.string().min(1).optional(),
       }),
     )
+    // nothing consumes a queue, so a source of one would never start a run
+    if (b.kind === 'rabbitmq' || b.kind === 'queue') throw new HttpError(400, 'Message queue triggers are not available. Use a webhook.')
     const tenantId = t(c)
     const name = c.req.param('name')
     if (b.signingSecret) {
@@ -609,7 +635,8 @@ export function createApp(p: Platform, o: AppOptions = {}) {
   })
   app.get('/v1/oauth/google/email/callback', async (c) => {
     try {
-      requireSameBrowser(c)
+      // the one-time state still has to be one this installation issued
+      if (!o.oauthDonePage) requireSameBrowser(c)
       const res = await p.oauth.callbackEmailConnect({ code: c.req.query('code'), state: c.req.query('state'), error: c.req.query('error') })
       const env = process.env
       const transportType = env.EMAIL_MCP_COMMAND ? 'stdio' : 'http'
@@ -630,10 +657,13 @@ export function createApp(p: Platform, o: AppOptions = {}) {
         }),
         enabled: true,
       })
+      if (o.oauthDonePage) return donePage(c, 'Gmail is connected. Go back to Code Hands AI.')
       return c.redirect(`${p.consoleUrl}${res.redirect}`, 302)
     } catch (e) {
-      if (e instanceof AuthError) return c.redirect(`${p.consoleUrl}/connections?oauth_error=${encodeURIComponent(e.message)}`, 302)
-      throw e
+      if (!(e instanceof AuthError)) throw e
+      if (o.oauthDonePage) return donePage(c, `Gmail was not connected: ${e.message}. Go back to Code Hands AI and try again.`)
+      // the console routes by hash, and reads the reason from the query
+      return c.redirect(`${p.consoleUrl}/?oauth_error=${encodeURIComponent(e.message)}#/connections`, 302)
     }
   })
   app.put('/v1/models/:name', async (c) => {
@@ -694,6 +724,7 @@ export function createApp(p: Platform, o: AppOptions = {}) {
 
   mountQuality(app, p, { t, json, HttpError })
   mountReviewNotices(app, p, { t, json })
+  mountConnectionSetup(app, p, { t })
 
   o.mount?.(app)
   return app

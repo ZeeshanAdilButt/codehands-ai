@@ -23,6 +23,7 @@ import {
 import { createQuality, migrateQuality, type Mailer as AlertMailer } from '@ap/quality'
 import { createRegistry, tools as libraryTools, orderIntakeModel } from '@ap/components'
 import { answerLinks, slackSender } from './human-routes.ts'
+import { NewerDatabaseError, schemaState } from './schema.ts'
 import { chatApis, type ChatApiId, type SavedChatKey } from './chat-apis.ts'
 
 export interface PlatformOptions {
@@ -93,6 +94,9 @@ export interface PlatformOptions {
 
 /** Every migration of every package, in one call: core and accounts, quality, connectors, documents. The migrate command, restore and tests use this too. */
 export async function migrateAll(root: DatabaseRoot): Promise<number[]> {
+  // before anything is applied: a newer version may have changed what these lists stand on
+  const { breaking } = await schemaState(root)
+  if (breaking.length) throw new NewerDatabaseError(breaking[0]!)
   const done = await migrate(root)
   await migrateQuality(root)
   done.push(...(await applyConnectorMigrations(root)), ...(await applyDocumentMigrations(root)))

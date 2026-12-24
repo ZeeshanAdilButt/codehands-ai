@@ -78,6 +78,21 @@ describe('docker-compose.yml', () => {
     expect(JSON.parse(read('package.json')).scripts.ops).toContain('apps/cli/src/ops.ts')
   })
 
+  it('gives the API and the worker the same folder for secrets typed on screen, which the backups do not take', () => {
+    for (const s of ['api', 'worker']) {
+      expect(services[s].volumes, s).toContain('secrets:/data/secrets')
+      expect((parse(read('docker-compose.yml'), { merge: true }) as any).services[s].environment.AP_SECRETS_DIR, s).toBe('/data/secrets')
+    }
+    expect(services.backup.volumes.join()).not.toContain('secrets')
+    expect(read('deploy/Dockerfile')).toContain('COPY blueprints blueprints')
+    for (const f of ['deploy/env/agency-cloud.env.example', 'deploy/env/client-cloud.env.example']) expect(envKeys(f).has('JIFFY_VAULT_KEY'), f).toBe(true)
+  })
+
+  it('runs the app image by the name in APP_IMAGE, so an earlier image can be gone back to', () => {
+    const merged = parse(read('docker-compose.yml'), { merge: true }) as any
+    for (const s of ['api', 'worker', 'migrate']) expect(merged.services[s].image, s).toContain('${APP_IMAGE')
+  })
+
   it('gives the worker time to finish the job in hand before it is killed', () => {
     expect(services.worker.stop_grace_period).toBe('5m')
   })
@@ -134,6 +149,10 @@ describe('Dockerfile', () => {
     expect(d).toMatch(/^USER node/m)
   })
 
+  it('starts from a base image pinned by digest', () => {
+    expect(read('deploy/Dockerfile')).toMatch(/^FROM node:22\.\d+\.\d+-slim@sha256:[0-9a-f]{64}$/m)
+  })
+
   // Docker creates a mount point that the image lacks as root, and the app user then cannot write into it
   it('creates every folder a volume is mounted on, owned by the user the app runs as', () => {
     const d = read('deploy/Dockerfile')
@@ -145,7 +164,7 @@ describe('Dockerfile', () => {
 })
 
 describe('backup scripts', () => {
-  const scripts = ['deploy/backup.sh', 'deploy/backup-loop.sh', 'deploy/restore-test.sh', 'deploy/restore.sh']
+  const scripts = ['deploy/backup.sh', 'deploy/backup-loop.sh', 'deploy/restore-test.sh', 'deploy/restore.sh', 'deploy/upgrade.sh']
   it('parse as shell', () => {
     const sh = spawnSync('sh', ['-c', 'exit 0'])
     if (sh.error) return // no shell on this machine; the CI job runs `sh -n`
@@ -175,11 +194,15 @@ describe('backup scripts', () => {
     expect(r).toContain('trap cleanup EXIT')
     expect(r).not.toMatch(/drop database[^\n]*PGDATABASE/) // never the live one
   })
-  it('the restore creates the role a dump cannot hold, before it restores, and checks the dump before removing anything', () => {
+  it('the restore creates the role a dump cannot hold, before it restores, and never removes the database it replaces', () => {
     const r = read('deploy/restore.sh')
     expect(r.indexOf('create role ap_app')).toBeGreaterThan(0)
     expect(r.indexOf('create role ap_app')).toBeLessThan(r.indexOf('pg_restore --no-owner'))
-    expect(r.indexOf('pg_restore --list')).toBeLessThan(r.indexOf('dropdb'))
+    expect(r.indexOf('pg_restore --list')).toBeLessThan(r.indexOf('createdb'))
+    // the only database it drops is the one it made itself, when the restore into it failed
+    const drops = r.split('\n').filter((l) => /\bdropdb\b/.test(l) && !/^\s*(#|echo)/.test(l))
+    expect(drops).toEqual([expect.stringContaining('dropdb --if-exists "$TARGET"')])
+    expect(r.indexOf('rename to')).toBeGreaterThan(r.indexOf('pg_restore --no-owner'))
     expect(read('docs/deploy.md')).toContain('/deploy/restore.sh')
   })
   it('the loop runs the backup script that the compose file mounts', () => {
@@ -203,6 +226,11 @@ describe('CI workflow', () => {
     expect(steps('deploy-files')).toContain('docker build')
     expect(steps('real-postgres')).toContain('pnpm ops migrate')
     expect(wf.jobs['real-postgres'].services.postgres.image).toMatch(/^postgres:\d/)
+  })
+  it('scans the whole history for committed secrets', () => {
+    expect(steps('secret-scan')).toMatch(/gitleaks:v\d+\.\d+\.\d+@sha256:[0-9a-f]{64} git --redact/)
+    expect((wf.jobs['secret-scan'].steps as any[])[0].with['fetch-depth']).toBe(0)
+    expect(read('.gitleaks.toml')).toContain('useDefault = true')
   })
   it('pins every action to a major version and reads no secrets', () => {
     const text = read('.github/workflows/ci.yml')

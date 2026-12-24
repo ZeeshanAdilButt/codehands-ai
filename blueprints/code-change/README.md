@@ -1,5 +1,7 @@
 # Code change with plan, tests and pull request
 
+**Not available: no process starts a code runner.** The blueprint is not in the library. The folder and its test are kept.
+
 **For:** software teams, agencies and startups that want small changes done by a coding agent without losing control of what ships.
 
 ## The problem

@@ -242,13 +242,10 @@ describe('connections with secrets, through the vault', () => {
     expect(net.seen.every((r) => r.method === 'GET')).toBe(true)
   })
 
-  it('Slack and WhatsApp work as kinds; a Slack "no" inside a 200 is reported', async () => {
+  it('Slack works as a kind; a Slack "no" inside a 200 is reported; WhatsApp is not offered', async () => {
     expect((await put('/api/connections/chat', { kind: 'slack', values: {}, secret: { token: 'xoxb-test' } })).status).toBe(200)
     expect((await call('owner', 'POST', '/v1/connections/chat/test', { env: 'live' })).body).toMatchObject({ ok: false, detail: 'Slack said: invalid_auth.' })
-    expect((await put('/api/connections/wa', { kind: 'whatsapp', values: { phoneNumberId: '555' }, secret: { token: 'meta-token' } })).status).toBe(200)
-    net.seen.length = 0
-    expect((await call('owner', 'POST', '/v1/connections/wa/test', { env: 'live' })).body.ok).toBe(true)
-    expect(net.seen[0].url).toBe('https://graph.facebook.com/v21.0/555')
+    expect((await put('/api/connections/wa', { kind: 'whatsapp', values: { phoneNumberId: '555' }, secret: { token: 'meta-token' } })).status).toBe(400)
   })
 
   it('refuses a form with a missing setting or a missing secret part, in words', async () => {

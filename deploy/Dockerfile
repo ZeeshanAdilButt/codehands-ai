@@ -1,6 +1,7 @@
 # One image for the control API, the worker and the one-off commands (migrate, backup, create-owner).
 # The code runs from TypeScript source through tsx, the same way `pnpm api` does on a laptop.
-FROM node:22.22-slim
+# pinned by digest, so every build starts from the same image; move it on when a newer 22.x has fixes
+FROM node:22.22.3-slim@sha256:e21fc383b50d5347dc7a9f1cae45b8f4e2f0d39f7ade28e4eef7d2934522b752
 
 ENV PNPM_HOME=/pnpm \
     PATH=/pnpm:$PATH \
@@ -39,11 +40,13 @@ COPY packages packages
 COPY apps apps
 COPY workflows workflows
 COPY fixtures fixtures
+# the ready-made workflows: their boxes are part of the server
+COPY blueprints blueprints
 # the console's web page, served by the API so people can sign in and answer reviews
 RUN pnpm console:build
 
 # a volume mounted on a folder the image lacks would belong to root, and the app user could not write into it
-RUN mkdir -p /data/files && chown -R node:node /data /app
+RUN mkdir -p /data/files /data/secrets && chown -R node:node /data /app
 USER node
 EXPOSE 8787 8788
 # the compose file sets the command: `pnpm ops api` or `pnpm ops worker`

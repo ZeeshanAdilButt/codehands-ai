@@ -8,6 +8,7 @@ import { ConfirmHost, Skeleton, Toaster } from './ui'
 interface Me {
   user: { id: string; email: string; name: string }
   memberships: { id: string; role: string; tenantId: string | null; workspace?: { id: string; name: string } }[]
+  version?: string
 }
 
 /** Decides what to show: a sign-in page, an invitation or reset page, the agency console, or a client's own view. */

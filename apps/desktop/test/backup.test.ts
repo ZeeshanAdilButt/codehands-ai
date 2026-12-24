@@ -20,6 +20,8 @@ describe('the data folder of the desktop app', () => {
     const first = await open()
     await first.platform.root.query("insert into tenants (id, name) values ('t1', 'Kept')")
     await vault().set('TOKEN', 'value-1')
+    // without this key the hidden values of recorded runs could not be read after a restore
+    const sealing = readFileSync(join(data, 'platform', 'db.execution-key'), 'utf8')
     writeFileSync(join(data, 'server.pid'), '1')
     await first.platform.close()
     await first.close()
@@ -42,6 +44,7 @@ describe('the data folder of the desktop app', () => {
     try {
       expect(await names(again.platform)).toContain('Kept')
       expect(await vault().get('TOKEN')).toBe('value-1')
+      expect(readFileSync(join(data, 'platform', 'db.execution-key'), 'utf8')).toBe(sealing)
       expect(readFileSync(join(upgradeCopyDir(data), 'codehands-schema'), 'utf8')).toBe('older\n')
       expect(readFileSync(join(data, 'platform', 'db', 'codehands-schema'), 'utf8')).not.toContain('older')
     } finally {

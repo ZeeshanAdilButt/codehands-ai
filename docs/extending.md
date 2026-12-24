@@ -148,6 +148,32 @@ A workflow is a file: boxes, arrows, and where each box's input comes from.
    `apps/control-api/src/demo.ts` shows one tenant set up for order intake; copy that, not the workflow.
 5. Test it with `createPlatform()` plus `deployWorkflow` and `ingress.api` or `runOnce`, as in `tests/extending.test.ts`.
 
+## How a client folder's own box is run
+
+A box in a client folder (`clients/<workspace>/<name>/components/<folder>/<box>/component.ts`) is code that a model or a person wrote for one client. It runs in a process of its own, one per try. The library and the blueprints' boxes ship with the product and run in the server.
+
+`AP_BOX_ISOLATION` is `on` or `off`. Left unset, it is on for `pnpm start` and `pnpm console`, and **off in the desktop app** until the packaged build has been shown to work with it. Off means the box runs inside the server, with its secrets and files, and the log says so. A box that cannot be run apart is not run in the server instead: it does not load, and the log says why. A server stack (`docker compose`) does not load client boxes yet.
+
+What the box gets is `ctx` (the same members as above, checked by the same allow lists and recorded the same way) and the network. What it cannot do:
+
+- read the server's environment variables, or read or write any file;
+- start a program, a thread or a native addon, or read the server's memory;
+- take the server down with an endless loop or by using up memory;
+- keep anything in a module variable for the next run;
+- import a file outside its own client folder, or a package other than `zod`, the platform's own and Node's.
+
+So a box written by hand that used `process.env`, files, `child_process` or a cache in a variable has to get what it needs through `ctx` instead.
+
+Differences from a box in the server: `ports` must be a fixed list or a list taken from the box's config; a refinement in its contract is checked when the box runs, not when the workflow is compiled; `db.transaction` is not available.
+
+| Limit | Setting | Default |
+| --- | --- | --- |
+| Time for one try | the box's `timeout` | then the process is killed |
+| JavaScript memory of one box, MB | `AP_BOX_MEMORY_MB` | 256; the whole process may hold 256 MB more |
+| Boxes running at once | `AP_BOX_PROCESSES` | 8 |
+
+**What this is not.** A box can reach the network: the internet, services on the same machine and on the server's own network, and it can send out any data it was given. Node's permission model, which this uses, is not a defence against hostile code. So the rule stays: read the diff before Accept, and do not run a box from someone you do not trust.
+
 ## The proof
 
 The `claim-check` workflow was built by following sections 1, 3 and 7 literally: a new decision `decisions/fact-check`,

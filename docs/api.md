@@ -42,7 +42,7 @@ Who may write: in the tables below `owner` means the agency (`agency-owner`; mos
 
 | Call | Role | What it gives the screen |
 | --- | --- | --- |
-| `GET /v1/connector-library` | owner, builder | every connection kind in plain words (Gmail, IMAP and SMTP, REST, SQL, HubSpot, Odoo, Business Central) with its settings and what the secret holds, and the document types a workflow can take in |
+| `GET /v1/connector-library` | owner, builder | every connection kind in plain words (Gmail, SMTP for sending, REST, SQL, HubSpot, Odoo, Business Central) with its settings and what the secret holds, and the document types a workflow can take in |
 | `POST /v1/connections/:name/test` | owner, builder | `{ env? }`: opens the connection and makes one harmless call (`select 1`, or one read-only request). Answers `{ ok, detail, ms }`. It talks to the real system |
 
 ### Box drawer (Config, Prompt, Tests, Runs, Code)
@@ -145,9 +145,12 @@ A rule whose type does not fit the expected value (a tolerance on a text) is com
 | Call | Role | What it gives the screen |
 | --- | --- | --- |
 | `GET /v1/connections`, `PUT /v1/connections/:name` | any / owner | names, kinds and settings, whether a secret is set; never the secret. `secretRef` may only be the secret typed for that connection (`ws/<workspace>/<name>/<env>`) or an environment name that starts with `AP_CONNECTION_`; anything else answers 400 (see [deploy.md](deploy.md#secrets-of-connections)) |
+| `POST /v1/workflows/:name/bundles` with `promptTexts` | owner, builder | takes in a workflow downloaded from another computer: `{ yaml, promptTexts, models?, replacePrompts? }` adds the prompts and a new bundle labelled draft. 409 names boxes this server lacks, or `promptConflicts` for texts changed here (send `replacePrompts: true` to take the file's). Model entries that are missing are added by an owner; for others they are listed in `modelsMissing` |
+| `PUT /v1/connections/:name/setup`, `PUT` and `DELETE /v1/connections/:name/secret` | owner, builder | the Connections form: `{ env, kind, values, secret, readOnly, envRef }` saves a connection with its typed secret; `/secret` takes `{ env, secret }`, and `DELETE ?env=` removes a stored secret. No answer holds a secret. A server needs `JIFFY_VAULT_KEY` to store one ([deploy.md](deploy.md#secrets-typed-on-screen)), else 400 |
+| `GET /v1/vault`, `GET /v1/features` | owner, builder | whether secrets can be stored (`writable`, `ok`, `error`, how many this workspace has); what this installation can do (`storeSecrets`, `gmail` and `slackEvents` with `available` and the `reason` when not) |
 | `GET /v1/mcp-sources`, `PUT /v1/mcp-sources/:name`, `DELETE /v1/mcp-sources/:name` | any / client-admin | per-tenant HTTP MCP servers (`transportType: "http"` only via API), allow-lists, and server-scoped Vault tokens (`mcp:<tenantId>:<name>`). A changed `url` needs the `token` again: a saved token is not sent to another address |
 | `GET /v1/models`, `PUT /v1/models/:name` | any / owner | price list, switched-off models, fallback, `contextWindow` (largest input in tokens; absent means the published figure) |
-| `GET /v1/sources`, `PUT /v1/sources/:name` | any / owner | what starts runs: email boxes, webhooks, queues (`PUT` also accepts optional `signingSecret` stored in Vault as `slack-signing:<tenantId>:<name>`) |
+| `GET /v1/sources`, `PUT /v1/sources/:name` | any / owner | what starts runs: email boxes, webhooks, Slack (message queues are not available: kind `rabbitmq` or `queue` answers 400; `PUT` also accepts optional `signingSecret` stored in Vault as `slack-signing:<tenantId>:<name>`) |
 
 **A token for a webhook sender.** Do not give an outside system `AP_API_KEY`: whoever holds it can act in any role. `POST /v1/sources/:name/token` answers `201 { token }` (`jfw_...`, shown once; only its hash is stored). The sender calls `POST /v1/ingress/:name` with `authorization: Bearer jfw_...` and `x-tenant-id`. The token starts that source and opens nothing else; `x-role` is ignored. A new token replaces the earlier one, `DELETE /v1/sources/:name/token` removes it.
 
@@ -252,7 +255,7 @@ The invitation link is `{AP_CONSOLE_URL}/accept-invite?token=...`. For OAuth, se
 
 `GET /v1/auth/oauth/:provider/start?redirect=/path&invitation=TOKEN` answers `302` to the provider (authorization code flow with PKCE S256 and a single-use state). The provider sends the browser to `GET /v1/auth/oauth/:provider/callback`, which sets the cookie and answers `302` to `{AP_CONSOLE_URL}{redirect}`. On failure the redirect is `{AP_CONSOLE_URL}/login?oauth_error=<message>`. Register `{AP_PUBLIC_URL}/v1/auth/oauth/github/callback` (and `.../google/callback`) with the provider. A provider never creates an account by itself: the verified email must already have an account, or come with an invitation sent to it.
 
-For connecting a workspace's Gmail account to its `email` MCP source, `GET /v1/oauth/google/email/start?redirect=/connections` (`connections.write`) starts a Google OAuth flow with `https://www.googleapis.com/auth/gmail.readonly` and `access_type=offline`, and `GET /v1/oauth/google/email/callback` stores the tokens in Vault under `mcp:<tenantId>:email` and enables the workspace's `email` MCP source. Note: Gmail message subjects and body text returned by `mcp.email.*` are recorded in run events (`call.tool`), like all call outputs.
+For connecting a workspace's Gmail account to its `email` MCP source, `GET /v1/oauth/google/email/start?format=json&redirect=/%23/connections` (`connections.write`, answers `{ url }` to send the browser to; a screen asks this way so that its `x-tenant-id` goes along) starts a Google OAuth flow with `https://www.googleapis.com/auth/gmail.readonly` and `access_type=offline`, and `GET /v1/oauth/google/email/callback` stores the tokens in Vault under `mcp:<tenantId>:email` and enables the workspace's `email` MCP source. It ends on the `redirect` path, or on `/?oauth_error=...#/connections`; in the desktop app it answers a small page instead, because Google returns in the person's own browser. Note: Gmail message subjects and body text returned by `mcp.email.*` are recorded in run events (`call.tool`), like all call outputs.
 
 ### Workspaces, members, invitations (people who run a workspace)
 
@@ -429,6 +432,11 @@ Three rules sit on top: only an owner may put a bundle on the `live` or `canary`
 | `POST /v1/workflows/:name/bundles` | `build.write` | owner, builder |
 | `POST /v1/workflows/:name/labels` | `build.write` | owner, builder |
 | `PUT /v1/connections/:name` | `connections.write` | owner, builder |
+| `PUT /v1/connections/:name/setup` | `connections.write` | owner, builder |
+| `PUT /v1/connections/:name/secret` | `connections.write` | owner, builder |
+| `DELETE /v1/connections/:name/secret` | `connections.write` | owner, builder |
+| `GET /v1/vault` | `connections.write` | owner, builder |
+| `GET /v1/features` | `platform.read` | owner, builder |
 | `POST /v1/ingress/:source` | `ingress.webhook` | owner, builder |
 | `POST /v1/ingress/poll` | `connections.write` | owner, builder |
 | `POST /v1/ingress/slack/:tenantId/:source` | none (Slack HMAC signature) | Slack Events API |

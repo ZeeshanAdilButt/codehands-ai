@@ -70,6 +70,12 @@ A vault saved with `JIFFY_VAULT_KEY` set needs the same value on the computer th
 
 **Before an upgrade** of the built-in database the app copies it to `data\platform\db-before-upgrade` and keeps the last such copy. If the copy cannot be made, nothing is upgraded. The copy is the old database as it was: a Slack address an older version kept on an alert rule can still be read in it, so make a new address in Slack, or delete the copy once you are sure of the upgrade. To go back to it: Quit, rename `data\platform\db` to `db-failed`, rename `db-before-upgrade` to `db`, and start the **older** version of the app (the new one would upgrade it again).
 
+## Upgrading and going back
+
+The app does not update itself. To upgrade: **Back up data** (above), quit, keep the old app folder, unzip the new release into a new folder and start it. To check the download first, compare `Get-FileHash <zip> -Algorithm SHA256` with its line in `SHA256SUMS` from the same release. The account menu shows the version that runs.
+
+To go back: quit and start the old folder. It refuses to start, and says so, when the new version changed the database in a way it cannot use: then restore the copy from before the upgrade (above). Release notes (`CHANGELOG.md`) say for each release whether going back is safe.
+
 ## Sign-in on a single-user machine
 
 The shell makes a random secret for every launch of the server and keeps it. It trades the secret for a session over a local request and puts the session cookie into its own window only. No web page ever sees the secret, so there is no password page. This is **desktop mode**, a separate switch (`desktop` option of `createConsoleApp`) that only the desktop server turns on. It is off in `pnpm start` and in any hosted deployment, where sign-in, workspaces, invitations and the client view work as before ([accounts.md](accounts.md)).
@@ -77,7 +83,7 @@ The shell makes a random secret for every launch of the server and keeps it. It 
 In desktop mode the server also:
 
 - binds to `127.0.0.1` only and answers only a request whose `Host` is exactly `127.0.0.1:PORT` (so `localhost`, other names and a DNS rebinding page are refused);
-- refuses any request that names another `Origin`, or that the browser marks as cross-site or same-site-other-port (`Sec-Fetch-Site`), reads included;
+- refuses any request that names another `Origin`, or that the browser marks as cross-site or same-site-other-port (`Sec-Fetch-Site`), reads included. The one exception is the way back from Google when you connect Gmail: it opens in your own browser, is accepted only with the one-time state the app issued, and answers with a small page that says to go back to the app;
 - refuses a write that does not say where it comes from, answers no preflight and adds no CORS header.
 
 ## Projects

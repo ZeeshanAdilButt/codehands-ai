@@ -1,4 +1,5 @@
 import { stringify } from 'yaml'
+import { BadRequestError } from '@ap/core'
 import type { CatalogEntry } from './catalog.ts'
 import { madeUpCase, type BlueprintSamples, blueprintSampleFiles } from './samples.ts'
 import { caseCoverage, checkableCases } from './cases.ts'
@@ -312,6 +313,8 @@ export interface GenerateOptions {
 }
 
 export function generateClientFiles(spec: ProcessSpec, catalog: CatalogEntry[], openNotes: string[] = [], o: GenerateOptions = {}): Generated {
+  // nothing consumes a queue, so no folder is written for one; specToIr still draws an interview that asked for it
+  if (spec.trigger?.kind === 'queue') throw new BadRequestError('Message queue triggers are not available. Use a webhook.')
   const { ir, boxes } = specToIr(spec, catalog)
   const yaml = stringify(ir, { lineWidth: 0 })
   const files: GeneratedFile[] = [{ path: 'workflow.yaml', content: yaml }]

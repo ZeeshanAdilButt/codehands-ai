@@ -98,7 +98,7 @@ copy(join(dirname(ts), '@typescript', 'typescript-win32-x64', 'lib'), join('tool
 const rootPkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
 writeFileSync(
   join(stage, 'package.json'),
-  JSON.stringify({ name: 'jiffy-ai', productName: 'Code Hands AI', version: JSON.parse(readFileSync(join(desktop, 'package.json'), 'utf8')).version, description: 'Code Hands AI desktop app', main: 'main.cjs', private: true, jiffy: { built: new Date().toISOString(), pnpm: rootPkg.packageManager } }, null, 2) + '\n',
+  JSON.stringify({ name: 'jiffy-ai', productName: 'Code Hands AI', version: rootPkg.version, description: 'Code Hands AI desktop app', main: 'main.cjs', private: true, jiffy: { built: new Date().toISOString(), pnpm: rootPkg.packageManager } }, null, 2) + '\n',
 )
 
 const size = (d) => readdirSync(d, { withFileTypes: true }).reduce((n, e) => n + (e.isDirectory() ? size(join(d, e.name)) : statSync(join(d, e.name)).size), 0)

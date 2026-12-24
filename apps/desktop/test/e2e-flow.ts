@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { cpSync, existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 
@@ -131,6 +131,55 @@ export async function runFlow(o: FlowOptions): Promise<FlowResult> {
 }
 
 export const readText = (f: string) => readFileSync(f, 'utf8')
+
+// ---- A project box runs apart from the server ------------------------------------------------------------------------------
+
+/** A box that says whether it can see what only the server process should. It reports present or absent, never a value. */
+const PROBE_BOX = (names: string[]) => `import { defineComponent } from '@ap/core'
+import { z } from 'zod'
+
+export default defineComponent({
+  kind: 'code', name: 'code/env-probe', config: z.object({}), input: z.object({ subject: z.string() }), output: z.object({ server: z.string() }),
+  async run() {
+    const env = (process as any).env
+    return { server: ${JSON.stringify(names)}.some((k: string) => env[k]) ? 'present' : 'absent' }
+  },
+})
+`
+const PROBE_WORKFLOW = `workflow: box-probe
+nodes:
+  start: { use: triggers/email }
+  probe: { use: code/env-probe, in: { subject: $.trigger.subject } }
+edges:
+  - start -> probe
+`
+
+/**
+ * Writes a box of the project's own into a new project, deploys and runs it. `ran` says the box finished; `server`
+ * is what it saw of the variables named in `secrets` (the desktop's launch secret, and one the caller adds).
+ */
+export async function runBoxProbeFlow(o: Pick<FlowOptions, 'call' | 'location' | 'project' | 'identity'> & { secrets: string[] }) {
+  const must = (r: { status: number; body: any }, what: string) => {
+    if (r.status >= 300) throw new Error(`${what}: ${r.status} ${JSON.stringify(r.body).slice(0, 400)}`)
+    return r.body
+  }
+  const made = must(await o.call('POST', '/api/projects', { name: o.project, location: o.location, identity: o.identity }), 'create project')
+  const dir = join(made.project.root, 'clients', T, 'box-probe')
+  mkdirSync(join(dir, 'components', 'code', 'env-probe'), { recursive: true })
+  writeFileSync(join(dir, 'workflow.yaml'), PROBE_WORKFLOW)
+  writeFileSync(join(dir, 'components', 'code', 'env-probe', 'component.ts'), PROBE_BOX(o.secrets))
+  must(await o.call('POST', '/api/clients/box-probe/deploy'), 'deploy')
+  const { runId } = must(await o.call('POST', '/api/clients/box-probe/run', { input: { messageId: 'probe-1', from: 'probe@example.test', subject: 'probe', body: 'probe' } }), 'run')
+  for (let i = 0; i < 240; i++) {
+    const r = must(await o.call('GET', `/v1/runs/${runId}`), 'run status')
+    if (['finished', 'failed', 'cancelled'].includes(r.run.status)) {
+      const server = r.nodes.find((n: { nodeId: string }) => n.nodeId === 'probe')?.output?.server as string | undefined
+      return { ran: r.run.status === 'finished', server, detail: `${r.run.status} ${r.run.error ?? ''}`.trim() }
+    }
+    await new Promise((res) => setTimeout(res, 500))
+  }
+  throw new Error('the run of the probe box did not end')
+}
 
 // ---- The blueprint flow: a test run of a workflow, from an empty data folder to a finished run ----------------------------------
 

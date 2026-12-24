@@ -18,7 +18,7 @@ import { HARNESS_SETTINGS, modelsInSpec, modelSpecSchema, parseClientTables, par
 import { safeFileName } from '@ap/services'
 import { scopedDocuments, workingValue } from '@ap/ports'
 import { readEvents } from '@ap/runtime'
-import { loadEmails, prepareWorkspaceForBlueprint, resolveFiles, connectorLibraryText, kindOf, settingsFor, missingSettings, buildSecret } from '@ap/control-api'
+import { loadEmails, prepareWorkspaceForBlueprint, resolveFiles, connectorLibraryText, kindOf, saveConnection, replaceConnectionSecret, removeConnectionSecret, needsOf, withFallbacks } from '@ap/control-api'
 import { firstLoginPending, savedAnthropicKey, type ConsoleContext } from './context.ts'
 import { HttpError } from './errors.ts'
 import { NoProjectError } from './projects.ts'
@@ -388,6 +388,35 @@ export function builderRoutes(c: ConsoleContext) {
   })
 
   /** Makes the folder's files again from spec.json and the inputs of the last Generate, and says whether they come out the same. */
+  /**
+   * The workflow as one file to import on a server: the YAML, the prompt texts (the workspace's, else the folder's)
+   * and the model entries it names. No connection, secret or key is part of it.
+   */
+  api.get('/clients/:name/export', async (ctx) => {
+    const name = ctx.req.param('name')
+    needClient(name)
+    const dir = clientDir(name)
+    if (existsSync(tablesFile(name))) throw new HttpError(409, 'This workflow uses its own data tables, which the server cannot create yet.')
+    await loadClientComponents(cdir(), c.p.registry, clientSlug(name))
+    const check = checkClient(cdir(), name, c.p.registry)
+    if (!check.ok || check.needsCode.length) throw new HttpError(409, 'The workflow does not compile yet, or has boxes that need code, so it cannot be downloaded for the server.', { check })
+    const yaml = readFileSync(join(dir, 'workflow.yaml'), 'utf8')
+    const ir = parseWorkflowYaml(yaml)
+    const need = needsOf(c.p, ir)
+    const pdir = join(dir, 'prompts')
+    const inFolder = existsSync(pdir) ? readdirSync(pdir).filter((n) => n.endsWith('.md')).map((n) => n.slice(0, -3)) : []
+    const prompts: Record<string, string> = {}
+    for (const key of new Set([...inFolder, ...need.prompts])) {
+      const versions = await c.p.services.prompts.versions(TT(), key)
+      const current = versions.find((v) => v.labels.includes('draft')) ?? versions[0]
+      const file = join(pdir, `${key}.md`)
+      const text = current?.text ?? (existsSync(file) ? fileText(readFileSync(file, 'utf8')) : undefined)
+      if (text !== undefined) prompts[key] = text
+    }
+    const models = withFallbacks(await c.p.services.admin.models(TT()), need.models).map(({ enabled, ...m }) => m)
+    return ctx.json({ format: 1, workflow: ir.workflow, yaml, prompts, models })
+  })
+
   api.get('/clients/:name/rebuild-check', (ctx) => {
     needClient(ctx.req.param('name'))
     const dir = clientDir(ctx.req.param('name'))
@@ -1093,72 +1122,14 @@ export function builderRoutes(c: ConsoleContext) {
   })
 
   // ---- Connections with secrets ----
-  // The secret goes browser -> this server -> the encrypted vault file. Nothing here answers with a secret, ever:
-  // the answers carry the name it is stored under and whether it is set.
-  const Parts = z.record(z.string(), z.string().max(8000))
-  const CName = /^[a-z][a-z0-9-]{0,39}$/
-  const vaultRef = (name: string, env: string) => `ws/${TT()}/${name}/${env}`
-  const existing = async (name: string, env: string) => (await c.p.services.connections.list(TT())).find((x: any) => x.name === name && x.env === env)
-
+  // The work is the control API's (`/v1/connections/:name/setup` and `/secret`); these are the names this screen calls.
   api.get('/vault', async (ctx) => {
     const names = await c.vault.names()
     return ctx.json({ ok: !c.vault.error, error: c.vault.error ?? null, stored: names.length, where: 'an encrypted file in the data folder of this machine, outside git', key: c.env.JIFFY_VAULT_KEY ? 'a passphrase from JIFFY_VAULT_KEY' : 'a key file next to it (vault.key)' })
   })
-
-  api.put('/connections/:name', async (ctx) => {
-    const name = ctx.req.param('name')
-    if (!CName.test(name)) throw new HttpError(400, 'The name is lower case letters, digits and dashes, starting with a letter.')
-    const b = await body(ctx, z.object({ env: z.enum(['live', 'staging']).default('live'), kind: z.string(), values: Parts.default({}), secret: Parts.optional(), readOnly: z.boolean().default(true), envRef: z.string().regex(/^[A-Z][A-Z0-9_]{1,63}$/).optional() }))
-    const k = kindOf(b.kind)
-    if (!k) throw new HttpError(400, `There is no connector kind called ${b.kind}.`)
-    const missing = missingSettings(b.kind, b.values)
-    if (missing.length) throw new HttpError(400, `Fill in: ${missing.join(', ')}.`)
-    const typed = b.secret && Object.values(b.secret).some((v) => v.trim())
-    let secretRef = (await existing(name, b.env))?.secretRef ?? undefined
-    if (b.envRef) secretRef = b.envRef
-    if (typed) {
-      let value: string
-      try {
-        value = buildSecret(b.kind, b.values, b.secret!)
-      } catch (e) {
-        throw new HttpError(400, (e as Error).message)
-      }
-      secretRef = vaultRef(name, b.env)
-      try {
-        await c.vault.set(secretRef, value)
-      } catch (e) {
-        throw new HttpError(500, (e as Error).message)
-      }
-    }
-    await c.p.services.connections.upsert(TT(), { name, env: b.env, kind: b.kind, settings: settingsFor(b.kind, b.values) as Record<string, any>, readOnly: k.canWrite ? b.readOnly : true, ...(secretRef ? { secretRef } : {}) })
-    return ctx.json({ ok: true, name, env: b.env, secretRef: secretRef ?? null, secretStored: !!secretRef && !!(await c.p.vault.get(secretRef)) })
-  })
-
-  api.put('/connections/:name/secret', async (ctx) => {
-    const name = ctx.req.param('name')
-    const b = await body(ctx, z.object({ env: z.enum(['live', 'staging']).default('live'), secret: Parts }))
-    const row = await existing(name, b.env)
-    if (!row) throw new HttpError(404, `There is no connection called ${name} for ${b.env}.`)
-    let value: string
-    try {
-      value = buildSecret(row.kind, { authType: (row.settings as any)?.auth?.type }, b.secret)
-    } catch (e) {
-      throw new HttpError(400, (e as Error).message)
-    }
-    const ref = vaultRef(name, b.env)
-    await c.vault.set(ref, value)
-    await c.p.services.connections.upsert(TT(), { ...row, secretRef: ref })
-    return ctx.json({ ok: true, secretRef: ref, secretStored: true })
-  })
-
-  api.delete('/connections/:name/secret', async (ctx) => {
-    const name = ctx.req.param('name')
-    const env = z.enum(['live', 'staging']).default('live').parse(ctx.req.query('env') ?? undefined)
-    const row = await existing(name, env)
-    if (!row) throw new HttpError(404, `There is no connection called ${name} for ${env}.`)
-    const removed = row.secretRef?.startsWith(`ws/${TT()}/`) ? await c.vault.delete(row.secretRef) : false
-    return ctx.json({ ok: true, removed })
-  })
+  api.put('/connections/:name', async (ctx) => ctx.json(await saveConnection(c.p, TT(), ctx.req.param('name'), await ctx.req.json().catch(() => ({})))))
+  api.put('/connections/:name/secret', async (ctx) => ctx.json(await replaceConnectionSecret(c.p, TT(), ctx.req.param('name'), await ctx.req.json().catch(() => ({})))))
+  api.delete('/connections/:name/secret', async (ctx) => ctx.json(await removeConnectionSecret(c.p, TT(), ctx.req.param('name'), ctx.req.query('env'))))
 
   /**
    * Save from the Code tab. Only a client's own component can be edited here: library code is shared by every client and

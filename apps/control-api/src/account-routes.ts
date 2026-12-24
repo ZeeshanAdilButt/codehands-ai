@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { AuthError, canGrant, isAgencyRole, ROLES, safeEqual, SecondStepNeeded, type AccountService, type OAuthService, type Role, type SessionStart } from '@ap/services'
 import { SESSION_COOKIE } from './auth.ts'
 import { HttpError, type Env } from './context.ts'
+import { APP_VERSION } from './version.ts'
 
 export interface AccountRouteOptions {
   accounts: AccountService
@@ -112,8 +113,8 @@ export function registerAccountRoutes(app: Hono<Env>, o: AccountRouteOptions) {
 
   app.get('/v1/auth/me', (c) => {
     const k = c.get('caller')
-    if (k.kind === 'service') return c.json({ service: true, role: k.role })
-    return c.json(who(k.user!))
+    if (k.kind === 'service') return c.json({ service: true, role: k.role, version: APP_VERSION })
+    return c.json({ ...who(k.user!), version: APP_VERSION })
   })
 
   app.post('/v1/auth/password', async (c) => {

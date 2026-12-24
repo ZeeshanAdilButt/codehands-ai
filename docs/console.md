@@ -80,6 +80,7 @@ They sit behind the same guard as `/v1`, one entry each in `apps/console/src/gat
 | interviews, `GET /api/clients...`, `POST /api/clients/:name/check`, `GET /api/clients/:name/rebuild-check`, `GET /api/interviews/:id/changes`, `PUT /api/interviews/:id/lock`, `POST /api/clients/:name/builds`, `GET /api/builds/:id`, `POST /api/builds/:id/reject`, `GET /api/clients/:name/samples` | `builder.use` |
 | `POST /api/builds/:id/accept`, `POST /api/clients/:name/deploy`, `POST /api/clients/:name/run` | `build.write` (agency) |
 | `GET /api/workflows/:name/graph`, `GET /api/components/source` | `platform.read` (agency) |
+| `GET /api/clients/:name/export` (the workflow as one file for a server: YAML, prompt texts, model entries; 409 when it cannot move) | `builder.use` |
 | `GET /api/clients/:name/tables` | `builder.use` |
 | `PUT /api/clients/:name/tables` | `build.write` (agency) |
 | `POST /api/clients/:name/tables/apply` | `tables.apply` (agency owner) |

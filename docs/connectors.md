@@ -67,7 +67,9 @@ What it does:
 
 Limits (quota page): 6,000 units per user per minute and 1,200,000 per project; `messages.get` costs 60 with `format=raw`, `list` 5, `modify` 5, `send` 100, `history.list` 2, `watch` 100. A 50-message poll is about 3,000 units, so keep `maxPerPoll` and the poll interval in mind. Status: docs, tests, not live.
 
-### IMAP and SMTP (`smtp`, plus an IMAP mailbox)
+### SMTP (`smtp`)
+
+**Not available: reading mail over IMAP.** Only Gmail mailboxes are polled, so the `smtp` connection is offered for sending. The IMAP driver below is in the code and no process starts it.
 
 IMAP reads by UID with `imapflow`; the cursor is `UIDVALIDITY:lastUid` and a changed UIDVALIDITY restarts (ingress dedupes by Message-ID). Optional `\Seen` marking. `POST /flag` and `POST /move` act on a UID. SMTP sends through `nodemailer`. Auth is a password or app password in the vault (`user` in settings). SMTP cannot ask "was this already sent", so a crash between send and record can send twice; the fixed Message-ID lets the receiver deduplicate. Gmail and Microsoft 365 turned basic auth off for most accounts, so use the Gmail connector or an app password where the provider allows one. Status: tests (fake IMAP session, JSON transport), not live.
 
@@ -178,7 +180,7 @@ Real accounts, keys and one-time consents. None of these were used or needed to 
 | Item | What to do |
 | --- | --- |
 | Gmail | A Google Cloud project, OAuth client, the one-time consent for the mailbox (scopes above), the refresh token in the vault. For push: a Pub/Sub topic and a protected push endpoint. Google verification if it serves other people's mailboxes |
-| IMAP and SMTP | Host, user and an app password per mailbox |
+| SMTP | Host, user and an app password |
 | HubSpot | A private app token or an OAuth app, with the scopes above |
 | Odoo | An Odoo 19 database, a dedicated integration user and its API key |
 | Business Central | An Entra app registration, a client secret, the app added on the "Microsoft Entra Applications" page with permission sets |

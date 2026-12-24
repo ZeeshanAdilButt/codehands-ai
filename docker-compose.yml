@@ -12,13 +12,16 @@ x-app: &app
   build:
     context: .
     dockerfile: deploy/Dockerfile
-  image: jiffy-ai:local
+  # deploy/upgrade.sh sets this to the version it installs, and back again when an upgrade fails
+  image: ${APP_IMAGE:-jiffy-ai:local}
   env_file: .env
   environment: &app-env
     DATABASE_URL: postgres://jiffy:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/jiffy
     AP_EXECUTION_KEY: ${AP_EXECUTION_KEY:?set AP_EXECUTION_KEY in .env (openssl rand -hex 32)}
     AP_FILES_DIR: /data/files
     AP_BACKUP_MAX_AGE_HOURS: ${AP_BACKUP_MAX_AGE_HOURS:-26}
+    # the encrypted secrets typed on screen (with JIFFY_VAULT_KEY in .env); not part of the database backup
+    AP_SECRETS_DIR: /data/secrets
   restart: unless-stopped
 
 services:
@@ -55,6 +58,7 @@ services:
       PORT: "8787"
     volumes:
       - files:/data/files
+      - secrets:/data/secrets
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -75,6 +79,7 @@ services:
       HEALTH_PORT: "8788"
     volumes:
       - files:/data/files
+      - secrets:/data/secrets
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -124,6 +129,7 @@ services:
 volumes:
   pgdata:
   files:
+  secrets:
   backups:
   caddy_data:
   caddy_config:

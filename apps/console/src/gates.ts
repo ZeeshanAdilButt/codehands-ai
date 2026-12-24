@@ -29,6 +29,7 @@ export const CONSOLE_ROUTES: Record<string, Gate> = {
   'GET /api/clients': { perm: 'builder.use' },
   'GET /api/clients/:name': { perm: 'builder.use' },
   'GET /api/clients/:name/file': { perm: 'builder.use' },
+  'GET /api/clients/:name/export': { perm: 'builder.use' },
   'POST /api/clients/:name/check': { perm: 'builder.use' },
   // the client's own data tables: the agency edits tables.yaml, only the owner runs its SQL
   'GET /api/clients/:name/tables': { perm: 'builder.use' },
