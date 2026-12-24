@@ -71,12 +71,25 @@ export interface AppOptions {
   /** When set, first-run setup needs this value. Defaults to AP_SETUP_TOKEN. */
   setupToken?: string
   cookieSecure?: boolean
+  /**
+   * The desktop app: Google sends the person back in their own browser, not in the app window that started. So the
+   * Gmail callback answers with a page of its own, and does not ask for the cookie that window holds.
+   */
+  oauthDonePage?: boolean
   /** Reviews answered in Slack, by email link and in WhatsApp: public paths, each checked by its own signature. */
   humans?: HumanRoutes
   /** Adds routes to the app (the console's /api). Their gates go in with `registerRoutes` before the app is created. */
   mount?: (app: Hono<Env>) => void
   /** The blueprint library (ready-made workflows); the builder's interview starts from the closest one. */
   blueprints?: BlueprintRegistry
+}
+
+const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`)
+/** A page with one sentence and nothing to run: the end of a sign-in that happened outside the app window. */
+function donePage(c: Context<any>, text: string) {
+  c.header('content-security-policy', "default-src 'none'")
+  c.header('cache-control', 'no-store')
+  return c.html(`<!doctype html><meta charset="utf-8"><title>Code Hands AI</title><p>${escapeHtml(text)}</p>`)
 }
 
 /**
@@ -548,7 +561,8 @@ export function createApp(p: Platform, o: AppOptions = {}) {
   })
   app.get('/v1/oauth/google/email/callback', async (c) => {
     try {
-      requireSameBrowser(c)
+      // the one-time state still has to be one this installation issued
+      if (!o.oauthDonePage) requireSameBrowser(c)
       const res = await p.oauth.callbackEmailConnect({ code: c.req.query('code'), state: c.req.query('state'), error: c.req.query('error') })
       const env = process.env
       const transportType = env.EMAIL_MCP_COMMAND ? 'stdio' : 'http'
@@ -569,10 +583,13 @@ export function createApp(p: Platform, o: AppOptions = {}) {
         }),
         enabled: true,
       })
+      if (o.oauthDonePage) return donePage(c, 'Gmail is connected. Go back to Code Hands AI.')
       return c.redirect(`${p.consoleUrl}${res.redirect}`, 302)
     } catch (e) {
-      if (e instanceof AuthError) return c.redirect(`${p.consoleUrl}/connections?oauth_error=${encodeURIComponent(e.message)}`, 302)
-      throw e
+      if (!(e instanceof AuthError)) throw e
+      if (o.oauthDonePage) return donePage(c, `Gmail was not connected: ${e.message}. Go back to Code Hands AI and try again.`)
+      // the console routes by hash, and reads the reason from the query
+      return c.redirect(`${p.consoleUrl}/?oauth_error=${encodeURIComponent(e.message)}#/connections`, 302)
     }
   })
   app.put('/v1/models/:name', async (c) => {
