@@ -40,6 +40,18 @@ p.wf-wait { display: block; }
 .wf-ln::before { counter-increment: line; content: counter(line); position: absolute; left: 0; width: 44px; text-align: right; color: var(--faint); user-select: none; }
 .wf-text[data-wrap] { white-space: pre-wrap; overflow-wrap: anywhere; }
 .wf-text[data-wrap] .wf-ln { min-width: 0; }
+.wf-pick { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s4); }
+.wf-pick label { display: inline-flex; align-items: center; gap: var(--s2); font-size: var(--t-sm); }
+.wf-pick select { width: auto; }
+.wf-diff { flex: 1; min-height: 0; overflow: auto; padding: var(--s3) var(--s4); }
+.wf-end { justify-content: flex-end; }
+.wf-mark { flex: none; align-self: center; width: 7px; height: 7px; border-radius: 50%; background: var(--warn); }
+.wf-since { color: var(--warn); }
+.wf-said { padding: var(--s3) var(--s4) 0; }
+.wf-detail { white-space: pre-wrap; overflow-wrap: anywhere; }
+.wf-edit { display: flex; flex-direction: column; gap: var(--s3); flex: 1; min-height: 0; padding: var(--s3) var(--s4); }
+textarea.wf-editor { flex: 1; min-height: 260px; resize: none; font-family: var(--fm); font-size: 12.5px; line-height: 1.6; tab-size: 2; }
+.wf-save { flex: none; }
 .hl-comment { color: var(--muted); font-style: italic; }
 .hl-string { color: var(--good); }
 .hl-number { color: var(--warn); }

@@ -19,6 +19,7 @@ import { mountReviewNotices } from './notice-routes.ts'
 import { mountCustomers } from './customer-routes.ts'
 import { mountConnectionSetup } from './connections-routes.ts'
 import { ImportBody, importYaml } from './workflow-import.ts'
+import { mountVersionFiles } from './version-files.ts'
 import { HttpError, type Env } from './context.ts'
 import { installAuth } from './auth.ts'
 import { metricsReader } from './metrics.ts'
@@ -781,6 +782,7 @@ export function createApp(p: Platform, o: AppOptions = {}) {
 
   mountQuality(app, p, { t, json, HttpError })
   mountReviewNotices(app, p, { t, json })
+  mountVersionFiles(app, p, t)
   mountCustomers(app, p, { t, json })
   mountConnectionSetup(app, p, { t, builder: !!o.mount })
 

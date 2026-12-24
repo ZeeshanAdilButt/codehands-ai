@@ -10,7 +10,7 @@ import { BuildSteps } from '../screens/Client'
 import { WorkflowFilesButton, type ProjectsInfo } from '../screens/Projects'
 import { BoxDrawer } from '../screens/Workflows'
 import { Button, Chip, EmptyState, ErrorBox, Loading, Notice, PageHeader, SegmentedControl, Skeleton, Tabs, confirmDialog, toast } from '../ui'
-import { PromptsTab, RunsTab, SettingsTab, TestsTab, VersionsTab } from './tabs'
+import { PromptsTab, RunsTab, SettingsTab, StoredCode, TestsTab, VersionsTab } from './tabs'
 import './workflow.css'
 
 // the viewer is a file of its own, read when the Code tab is opened
@@ -39,9 +39,11 @@ export function WorkflowPage({ folder, workflow, owner }: { folder?: string; wor
   const labels = Object.keys(wf.data?.labels ?? {}).sort((a, b) => (a === 'live' ? -1 : b === 'live' ? 1 : a < b ? -1 : 1))
 
   const asked = Q.get('tab') || (Q.get('test') ? 'tests' : 'canvas')
-  const tabs = (Object.keys(LABELS) as WorkflowTab[]).filter((t) => !hosted || !['code', 'tests', 'settings'].includes(t))
+  const tabs = (Object.keys(LABELS) as WorkflowTab[]).filter((t) => !hosted || !['tests', 'settings'].includes(t))
   const tab = tabs.includes(asked as WorkflowTab) ? (asked as WorkflowTab) : 'canvas'
-  const goTo = (t: WorkflowTab, more: Record<string, string | undefined> = {}) => Q.set({ tab: t === 'canvas' ? undefined : t, step: undefined, file: undefined, test: undefined, ...more }, false)
+  const goTo = (t: WorkflowTab, more: Record<string, string | undefined> = {}) => Q.set({ tab: t === 'canvas' ? undefined : t, step: undefined, file: undefined, test: undefined, version: undefined, with: undefined, ...more }, false)
+
+  const stored = <StoredCode workflow={name} deployed={!!wf.data} version={Q.get('version')} against={Q.get('with')} onPick={(v) => Q.set({ version: v.version, with: v.with })} onStep={(id) => goTo('canvas', { step: id })} />
 
   const [busy, setBusy] = useState(false)
   const [deploys, setDeploys] = useState(0)
@@ -108,15 +110,18 @@ export function WorkflowPage({ folder, workflow, owner }: { folder?: string; wor
       {tab === 'canvas' && <CanvasTab key={folder ?? name} folder={folder} d={d} name={name} labels={labels} known={wf.status === 404 || !!wf.data} reload={c.reload} onCode={hosted ? undefined : (id) => goTo('code', { step: id })} step={Q.get('step')} />}
       {tab === 'code' && (folder ? (
         <Suspense fallback={<Loading what="the files" />}>
-          <CodePane folder={folder} step={Q.get('step')} file={Q.get('file')} onFile={(f) => Q.set({ file: f, step: undefined })} onStep={(id) => goTo('canvas', { step: id })}
+          <CodePane folder={folder} step={Q.get('step')} file={Q.get('file')} onFile={(f) => Q.set({ file: f, step: undefined })} onStep={(id) => goTo('canvas', { step: id })} onChange={c.reload}
             aside={<BuildSteps d={d} proj={proj} onChange={c.reload} />}
             actions={proj?.enabled && proj.current ? <WorkflowFilesButton key={`${proj.current.key}/${getTenant()}/${folder}`} projectKey={proj.current.key} tenant={getTenant()} name={folder} disabled={busy} /> : undefined} />
         </Suspense>
-      ) : name ? <NoFolder workflow={name} /> : null)}
+      ) : hosted ? (wf.data || wf.error ? stored : <Loading what="the files" />) : name ? <NoFolder workflow={name} /> : null)}
       {tab === 'prompts' && <PromptsTab folder={folder} ir={d?.ir} workflow={name} labels={labels} pick={Q.get('prompt')} onPick={(prompt) => Q.set({ prompt })} />}
       {tab === 'tests' && <TestsTab folder={folder} d={d} workflow={name} ready={!folder || !blocked} deployed={!!wf.data} refresh={deploys} onRan={wf.data ? undefined : wf.reload} onSaved={c.reload} />}
       {tab === 'runs' && <RunsTab workflow={name} deployed={!!wf.data} />}
-      {tab === 'versions' && <VersionsTab workflow={name} deployed={!!wf.data} refresh={deploys} />}
+      {tab === 'versions' && (Q.get('version') ? <>
+        <div className="row"><Button size="sm" icon="chevronLeft" onClick={() => goTo('versions')}>All versions</Button></div>
+        {wf.data ? stored : <Loading what="the files" />}
+      </> : <VersionsTab workflow={name} deployed={!!wf.data} refresh={deploys} onOpen={(v) => goTo('versions', v)} />)}
       {tab === 'settings' && <SettingsTab folder={folder} d={d} owner={owner} blocked={blocked} />}
       {conflicts.length > 0 && <PromptConflicts conflicts={conflicts} busy={busy} onClose={() => { setConflicts([]); setAnswers({}) }} onChoose={(picked) => void deploy({ ...answers, ...picked })} />}
     </>
@@ -190,7 +195,7 @@ function CanvasTab({ folder, d, name, labels, known, reload, onCode, step }: { f
   const editing = show === COPY
   const arrow = editing && edge ? view?.graph.edges.find((e) => e.id === edge) : undefined
   const drawer = view && sel && view.ir.nodes[sel] ? (
-    <BoxDrawer key={`${show}:${sel}`} id={sel} ir={view.ir} onClose={() => setSel(null)} onCode={onCode && folder ? () => onCode(sel) : undefined}
+    <BoxDrawer key={`${show}:${sel}`} id={sel} ir={view.ir} onClose={() => setSel(null)} onCode={onCode ? () => onCode(sel) : undefined}
       {...(editing ? { extraLabel: 'Settings', extraFirst: true, extra: <StepSettings id={sel} graph={view.graph} ir={view.ir} ed={ed} onDelete={() => void deleteSteps([sel])} /> } : {})} />
   ) : arrow ? <ArrowDrawer edge={arrow} graph={view!.graph} ed={ed} onClose={() => setEdge(null)} onDelete={() => void deleteEdge(arrow.id)} /> : null
 
