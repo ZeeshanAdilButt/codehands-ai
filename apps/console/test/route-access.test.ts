@@ -170,7 +170,7 @@ beforeAll(async () => {
 
   await seed(A, 'alpha-words')
   Object.assign(fx, await seed(B, MARKER))
-  fx.user = (await acc.createUser({ email: 'client-b@test.local', password: PASS, role: 'client-admin', tenantId: B })).id
+  fx.user = await acc.createUser({ email: 'client-b@test.local', password: PASS, role: 'client-admin', tenantId: B })
   tenantTables = (await c.p.root.query<{ table_name: string }>(`select table_name from information_schema.columns where column_name = 'tenant_id' and table_schema = 'public' order by 1`)).map((r) => r.table_name)
 }, 300000)
 afterAll(async () => {
