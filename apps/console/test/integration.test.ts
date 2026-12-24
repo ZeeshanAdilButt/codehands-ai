@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ScriptedProvider } from '@ap/ai-providers'
@@ -153,5 +153,30 @@ describe('Ask AI from a blueprint, with connectors and documents, in a client wo
     const sample = await call('owner', 'POST', '/v1/connections/knowledge/test', { env: 'live' })
     expect(sample.body.ok).toBe(true)
     expect((await call('client', 'POST', '/v1/connections/knowledge/test', {})).status).toBe(403)
+  })
+})
+
+describe('what one workspace can reach', () => {
+  const stored = async () => Promise.all((await c.p.documents.list('')).map(async (k) => ({ key: k, text: Buffer.from((await c.p.documents.get(k))!.data).toString('utf8') })))
+
+  it('a sample case cannot read a file outside its own folder', async () => {
+    const dir = join(scratch, 'clients', 'acme-support', 'probe')
+    mkdirSync(join(dir, 'tests'), { recursive: true })
+    writeFileSync(join(dir, 'workflow.yaml'), 'workflow: probe\nversion: 1\nnodes:\n  start: { use: triggers/manual }\nedges: []\n')
+    const outside = join(scratch, 'private')
+    mkdirSync(outside)
+    writeFileSync(join(outside, 'marker.txt'), 'marker-of-another-owner')
+    writeFileSync(join(dir, 'own.txt'), 'the folder own text')
+    // a link inside the folder that leads out of it
+    symlinkSync(outside, join(dir, 'link'), 'junction')
+    for (const [name, $file] of [['up', '../../../private/marker.txt'], ['linked', 'link/marker.txt'], ['mine', 'own.txt']]) {
+      expect((await call('builder', 'POST', '/api/clients/probe/cases', { name, input: { doc: { $file } } })).status).toBeLessThan(300)
+    }
+    const r = await call('builder', 'GET', '/api/clients/probe/samples')
+    expect(r.status).toBe(200)
+    expect(r.body.map((x: any) => x.label)).toEqual(['Test case: mine'])
+    const all = (await stored()).map((d) => d.text).join('\n')
+    expect(all).toContain('the folder own text')
+    expect(all).not.toContain('marker-of-another-owner')
   })
 })

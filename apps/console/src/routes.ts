@@ -687,7 +687,13 @@ export function builderRoutes(c: ConsoleContext) {
     const odd: Sample[] = []
     for (const x of sampleCases(src.dir)) {
       const e = expectedOf(x.expect)
-      const input = (await resolveFiles(c.p, holder, TT(), x.input)) as Record<string, unknown>
+      let input: Record<string, unknown>
+      try {
+        input = (await resolveFiles(c.p, holder, TT(), x.input)) as Record<string, unknown>
+      } catch (err) {
+        c.p.log.warn('a sample case was left out', { case: x.name, error: (err as Error).message })
+        continue
+      }
       const ok = fits(input)
       ;(ok ? good : odd).push({ id: `case:${x.index}`, label: `${x.madeUp ? x.name : `${bpName ? 'Blueprint sample' : 'Test case'}: ${x.name}`}${ok ? '' : ' (may not fit what the trigger takes)'}`, input, expectedStatus: e.status, expected: e.text, madeUp: x.madeUp })
     }
