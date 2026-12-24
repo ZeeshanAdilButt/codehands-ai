@@ -15,15 +15,16 @@ const isAsset = (path: string) => path.startsWith('/assets/')
 export function serveWebFiles<E extends Env>(app: Hono<E>, dir: string) {
   const root = relative(process.cwd(), dir).split(sep).join('/') || '.'
   const small = compress()
-  const files = serveStatic<E>({
-    root,
-    onFound: (_file, c) => {
-      c.header('cache-control', isAsset(c.req.path) ? 'public, max-age=31536000, immutable' : 'no-cache')
-    },
-  })
+  const files = serveStatic<E>({ root })
   // only these files are compressed: the API's event streams must reach the browser line by line
   app.use('/*', (c, next) => (isApi(c.req.path) ? next() : small(c, next)))
-  app.use('/*', (c, next) => (isApi(c.req.path) ? next() : files(c, next)))
+  app.use('/*', async (c, next) => {
+    if (isApi(c.req.path)) return next()
+    const found = await files(c, next)
+    // set on the answer itself: a header given in `onFound` is lost, because the answer is already made by then
+    if (found instanceof Response) found.headers.set('cache-control', isAsset(c.req.path) ? 'public, max-age=31536000, immutable' : 'no-cache')
+    return found
+  })
   app.get('*', (c) => {
     // a file of an older version is gone after an upgrade: the page in its place would be read as code
     if (isApi(c.req.path) || isAsset(c.req.path)) return c.notFound()
