@@ -371,7 +371,7 @@ export class Harness {
                 coalesce(sum((data->>'costUsd')::float),0)::float as cost,
                 coalesce(sum((data->'output'->>'cachedTokens')::int) filter (where type = 'call.model'),0)::int as tread,
                 coalesce(sum((data->'output'->>'cacheWriteTokens')::int) filter (where type = 'call.model'),0)::int as twritten,
-                max(coalesce(data->'output'->>'model', data->>'name')) filter (where type = 'call.model') as model
+                max(coalesce(data->'output'->>'model', data->'input'->>'runWith', data->>'name')) filter (where type = 'call.model') as model
          from events where run_id = $1 and node_id = $2 and type like 'call.%' and (data->>'visit')::int = $3`,
         [env.runId, nodeId, visit],
       )
