@@ -93,8 +93,10 @@ export interface ComponentDef<C = any, I = any, O = any, Ctx = any> {
   config: z.ZodType<C>
   input: z.ZodType<I>
   output: z.ZodType<O>
-  /** Named exits for route, decision and review. Others have one exit, `default`. */
-  ports?: string[] | ((config: C) => string[])
+  /** What the box gives in one workflow, when that depends on how it is used there. The compiler checks later boxes against it. */
+  outputs?(box: { config: C; in: Record<string, unknown> }): z.ZodType | undefined
+  /** Named exits for route, decision and review. Others have one exit, `default`. `given` is the box's `in` in the workflow. */
+  ports?: string[] | ((config: C, given: Record<string, unknown>) => string[])
   /** Prompt keys this component asks for; the text comes from the prompt store. */
   prompts?: string[]
   tools?: string[]
@@ -104,7 +106,7 @@ export interface ComponentDef<C = any, I = any, O = any, Ctx = any> {
    */
   connections?: string[]
   /** What is wrong with how a workflow uses this box, beyond what its schemas can say. Only asked of the library's own boxes. */
-  check?(box: { config: C; in: Record<string, unknown>; exits: string[] }): string[]
+  check?(box: { config: C; in: Record<string, unknown>; exits: string[]; nodes: Record<string, { use: string; in: Record<string, unknown> }> }): string[]
   /** A stand-in for a box that runs in its own process: its input, answer and exit shapes are checked there. */
   isolated?: boolean
   /** `started` is given to such a stand-in only: it calls it once it has its process, and the try's time starts there. */
@@ -271,8 +273,8 @@ class OwnRegistry extends ComponentRegistry {
 }
 
 /** The exits a box can leave through. `default` for boxes with one exit. */
-export function portsOf(def: ComponentDef, config: unknown): string[] | undefined {
+export function portsOf(def: ComponentDef, config: unknown, given: Record<string, unknown> = {}): string[] | undefined {
   const p = def.ports
   if (!p) return undefined
-  return typeof p === 'function' ? p(config) : p
+  return typeof p === 'function' ? p(config, given) : p
 }

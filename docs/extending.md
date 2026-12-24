@@ -113,6 +113,42 @@ A date without a time is the start of that day in UTC, and a date in the past go
 366 days. It is refused in a for-each with `parallel`. The kind `wait` is for the platform's own boxes: a client's box
 cannot be of it, and its `ctx` has no way to wait.
 
+### Waiting for a reply
+
+Give `flow/wait` the message id of the box that sent an email, and it waits for the answer, for as long as `for` or
+`until` says. It then has two exits, and both have to lead somewhere.
+
+```yaml
+nodes:
+  ask:   { use: actions/send-email, in: { to: $.trigger.from, subject: $.trigger.subject, text: $.nodes.write.text } }
+  reply: { use: flow/wait, config: { for: 3d }, in: { sent: $.nodes.ask.messageId } }
+edges:
+  - ask -> reply
+  - reply.message -> read_answer   # messageId, from, fromDomain, to, subject, body, attachments, like an email trigger
+  - reply.expired -> tell_the_team
+```
+
+The reply comes in through the workspace's mailbox like any email. It belongs to the run when it names the sent message
+(`In-Reply-To`, then `References`), or else when it is in the same Gmail conversation. A subject or an order number is
+never used to guess. What then happens:
+
+| The email | The run that asked | A new run |
+| --- | --- | --- |
+| from the address that was asked, in time | goes on at `message` | no |
+| from that address, before the run got to the wait | takes it when it gets there | only if the run ends before |
+| written by a program (out of office, delivery report) | keeps waiting and shows it | no |
+| from another address | keeps waiting and shows it | yes, linked |
+| after the time was up or the run ended, or a second reply | shows it | yes, linked |
+
+One mail counts once, however often the mailbox gives it. Only the address counts: a colleague of the customer who
+answers starts a run of its own. For a second question send a second email and wait for that one.
+
+The mailbox that receives has to be the one that sends, or get its replies: with Gmail that is one account. This was
+built against recorded answers of Gmail and has not yet been tried with a real mailbox.
+
+**Practice.** Where every connection of a workflow is a stand-in (`pglite` or `fake`), the page of a waiting run lets
+you answer as the customer or let the time pass. With one real connection both are refused.
+
 ## 2. A new component kind
 
 Only when a box needs different *treatment*, not just a different job. Most new things are a new component of an existing kind.

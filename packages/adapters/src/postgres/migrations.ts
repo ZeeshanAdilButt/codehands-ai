@@ -9,7 +9,7 @@ const FIRST_TENANT_TABLES = [
   'rollups_hourly', 'policies', 'queue_messages', 'models', 'documents', 'audit_log', 'ingress_sources',
 ] as const
 /** Tables that carry tenant_id and get row-level security. */
-export const TENANT_TABLES = [...FIRST_TENANT_TABLES, 'run_waits', 'review_votes'] as const
+export const TENANT_TABLES = [...FIRST_TENANT_TABLES, 'run_waits', 'review_votes', 'run_messages'] as const
 
 const isolated = (table: string) => `
 alter table ${table} enable row level security;
@@ -412,6 +412,27 @@ ${isolated('review_votes')}
 create index if not exists reviews_remind on reviews (tenant_id, remind_at) where status = 'asked' and remind_at is not null;
 `
 
+/**
+ * The emails of a run that waits for a reply: the one it sent (`out`) and what came back (`in`). `message_key` is the
+ * direction with the message's own id, so the same mail delivered again finds its row. `about` is the sent message an
+ * incoming one answers, and `for_message` the one a wait is for. `intake` is kept only while a reply still has to
+ * start a run of its own; `started_run_id` is that run.
+ */
+const m59 = `
+create table if not exists run_messages (
+  tenant_id text not null, message_key text not null, run_id text not null, node_id text, visit int, wait_id text,
+  direction text not null, outcome text not null, about text, thread_key text,
+  payload jsonb, private_payload text, intake jsonb, started_run_id text, created_at timestamptz not null default now(),
+  primary key (tenant_id, message_key)
+);
+create index if not exists run_messages_run on run_messages (tenant_id, run_id);
+create index if not exists run_messages_started on run_messages (tenant_id, started_run_id) where started_run_id is not null;
+create index if not exists run_messages_thread on run_messages (tenant_id, thread_key) where direction = 'out' and thread_key is not null;
+create index if not exists run_messages_intake on run_messages (tenant_id, created_at) where intake is not null;
+${isolated('run_messages')}
+alter table run_waits add column if not exists for_message text;
+`
+
 export const MIGRATIONS: { id: number; name: string; sql: () => string }[] = [
   { id: 1, name: 'core tables', sql: () => m1 },
   { id: 2, name: 'row level security', sql: rlsSql },
@@ -451,6 +472,7 @@ alter table node_runs add column if not exists private_input text, add column if
   { id: 49, name: 'a check value for the execution key', sql: () => m49 },
   { id: 57, name: 'what a paused run waits for', sql: () => m57 },
   { id: 58, name: 'an approval belongs to one thing, and reviews with a deadline or two approvers', sql: () => m58 },
+  { id: 59, name: 'the reply a run waits for', sql: () => m59 },
 ]
 
 /** Core migrations and account migrations, in id order. */

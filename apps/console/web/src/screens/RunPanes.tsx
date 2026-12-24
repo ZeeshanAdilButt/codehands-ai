@@ -9,12 +9,15 @@ import { isEmpty, isObj, labelOf, parsedJson, promptParts } from '../readable-va
 import type { GNode } from '../Canvas'
 import { findSpan, nameOf, type Span, type Trace } from '../waterfall'
 import { KeepBoxCase, RerunBox } from './RunRerun'
+import { RunMail, type Mail } from './RunMail'
 
 export interface ReviewRow { id: string; nodeId?: string; status: string; question: string | null; data: unknown; answer: any; answeredBy: string | null; askedAt: string | null; answeredAt: string | null; dueAt?: string | null; alsoWith?: string | null; need?: number; votes?: { by: string; decision: string; at: string }[] }
 export interface RunSummary {
   run: { id: string; workflow: string; bundleId: string | null; status: string; mode: string; label: string; parentRunId: string | null; trigger: string | null; customer: string | null; input: unknown; output: unknown; error: string | null; costUsd: number; tokens: number; steps: number; createdAt: string; startedAt: string | null; finishedAt: string | null; purged: boolean }
   reviews: ReviewRow[]
   replays: { id: string; status: string; mode: string; costUsd: number; createdAt: string }[]
+  /** Emails it sent and the replies, the run whose email its own one answers, and whether the page may offer practice. */
+  messages?: Mail[]; replyToRunId?: string | null; waitingFor?: { kind: string; until: string | null; who?: string | null } | null; practice?: boolean
 }
 interface EventRow { seq: number; type: string; ts: string; data: Record<string, any> }
 interface Step {
@@ -97,6 +100,7 @@ export function RunPane({ ctx, children }: { ctx: Ctx; children?: ReactNode }) {
       {r.purged && <Notice>The data of this run was deleted by the retention rule. When it ran, what it cost and how it ended are kept.</Notice>}
       {stopped?.map((n) => <Why key={n.seq}><b>Stopped at a limit.</b> {n.text}</Why>)}
       {d.reviews.filter((x) => x.status === 'asked').map(decision)}
+      <RunMail ctx={ctx} />
       <InOut input={r.input} output={output} none={live ? 'The run is still going. Its result shows here when it ends.' : r.status === 'waiting' ? 'There is no result yet: the run is waiting.' : r.status === 'finished' ? 'The run finished with no result.' : 'The run stopped before it had a result.'} />
       {last && <p className="small muted">The result is what the last box, <button type="button" className="linklike" onClick={() => ctx.select(last)}>{ctx.label(last.node!)}</button>, gave.</p>}
       {boxes.length > 0 && last && <details><summary>Results of the other boxes ({boxes.length})</summary><div className="col rp-boxes">{boxes.map(([k, v]) => <Readable key={k} title={ctx.label(k)} value={v} />)}</div></details>}
@@ -330,5 +334,5 @@ export function ItemPane({ ctx, span, loop }: { ctx: Ctx; span: Span; loop?: Spa
 export function PausePane({ ctx, span }: { ctx: Ctx; span: Span }) {
   const f = span.waitFor
   const words = f ? (span.end === null ? (f.until ? `Goes on by itself on ${exact(f.until)}.` : 'It goes on when that is over.') : f.expired && f.kind !== 'time' ? 'Nothing came in time.' : '') : span.kind === 'pause' ? `A try of ${ctx.label(span.name)} failed, and the box is set to try again later. Nothing works in the meantime, and it costs nothing.` : 'The run was ready to go on, and no worker was free yet. When this is long or often, more workers help.'
-  return <div className="rp"><Head icon={<Icon name="clock" />} title={nameOf(span, ctx.label)} status={span.end === null ? 'waiting' : undefined} /><Facts items={[dur(span.ms), <span className="muted">from {exact(span.start)}{span.end ? ` to ${exact(span.end)}` : ''}</span>]} />{words && <p>{words}</p>}</div>
+  return <div className="rp"><Head icon={<Icon name="clock" />} title={nameOf(span, ctx.label)} status={span.end === null ? 'waiting' : undefined} /><Facts items={[dur(span.ms), <span className="muted">from {exact(span.start)}{span.end ? ` to ${exact(span.end)}` : ''}</span>]} />{words && <p>{words}</p>}{(f?.kind === 'message' || span.end === null) && <RunMail ctx={ctx} />}</div>
 }

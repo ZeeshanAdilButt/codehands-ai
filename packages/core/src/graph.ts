@@ -60,7 +60,7 @@ export function irToGraph(ir: Pick<WorkflowIR, 'nodes' | 'edges'>, registry: Com
     const n = ir.nodes[id]
     const comp = registry.get(n.use)
     const lane = lanes.get(rank.get(id)!)!
-    const exits = comp ? (portsOf(comp, comp.config.safeParse(n.config).data ?? n.config) ?? ['default']) : []
+    const exits = comp ? (portsOf(comp, comp.config.safeParse(n.config).data ?? n.config, n.in) ?? ['default']) : []
     const fromEdges = edges.filter((e) => e.from === id).map((e) => e.port)
     return {
       id,

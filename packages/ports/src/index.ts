@@ -247,8 +247,11 @@ export interface WaitOutcome {
 
 /** What a box of the kind `wait` gets on top. Only the platform's library has such boxes, so a client's box never sees this. */
 export interface WaitingContext extends ComponentContext {
-  /** Lets go of the run until this is over. `forMs` counts from the first time the box asks. One wait per box visit. */
-  wait(o: { kind: Exclude<WaitKind, 'person'>; until?: Date; forMs?: number }): Promise<WaitOutcome>
+  /**
+   * Lets go of the run until this is over. `forMs` counts from the first time the box asks. One wait per box visit.
+   * `sent` is the id of the message the run waits for a reply to.
+   */
+  wait(o: { kind: Exclude<WaitKind, 'person'>; until?: Date; forMs?: number; sent?: string }): Promise<WaitOutcome>
 }
 
 /** Who is asking: lets a service narrow what it returns (a customer's memories stay with that customer). */
@@ -393,6 +396,13 @@ export interface RawEmail {
   subject: string
   body: string
   attachments?: { filename: string; contentType: string; data: Uint8Array | string }[]
+  /** The message ids it answers: the last one, and the whole line before it. */
+  inReplyTo?: string
+  references?: string[]
+  /** The conversation it belongs to, where the mail system keeps one (Gmail). */
+  threadId?: string
+  /** Written by a program: an out of office note, a delivery report. */
+  automatic?: boolean
 }
 export interface Broker {
   subscribe(queue: string, handler: (msg: { id: string; body: unknown }) => Promise<void>): Promise<() => void>
@@ -440,3 +450,4 @@ export * from './recording.ts'
 export * from './child-env.ts'
 export * from './state.ts'
 export * from './waits.ts'
+export * from './messages.ts'

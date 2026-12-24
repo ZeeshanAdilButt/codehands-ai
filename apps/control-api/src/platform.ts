@@ -301,7 +301,7 @@ export async function createPlatform(o: PlatformOptions = {}) {
     list: (tenantId, workflow) => quality.judges.list(tenantId, workflow),
     grade: (tenantId, judgeId, runId) => quality.judges.grade(tenantId, judgeId, runId),
   }, key)
-  const ingress = new IngressService(root, engine, queue, documents)
+  const ingress = new IngressService(root, engine, queue, documents, key)
   const mailer = o.mailer ?? mailerFromEnv(env)
   const publicUrl = o.publicUrl ?? env.AP_PUBLIC_URL ?? 'http://localhost:8787'
   // `AP_CONSOLE_URL=` left blank in .env means "not set"

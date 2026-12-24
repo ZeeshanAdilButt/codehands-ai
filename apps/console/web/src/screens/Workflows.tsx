@@ -118,7 +118,7 @@ export function BoxDrawer({ id, ir, onClose, extra, extraLabel = 'This run', ext
             {Object.keys(node.config ?? {}).length > 0 && <><h3>Settings in this workflow</h3><pre className="json">{JSON.stringify(node.config, null, 2)}</pre></>}
             {node.over && <><h3>Repeats over</h3><code>{node.over}</code></>}
             {comp?.ports && comp.ports.length > 1 && <><h3>Exits</h3><div className="row">{comp.ports.map((p: string) => <Chip key={p}>{p}</Chip>)}</div></>}
-            {comp?.portsFromConfig && <p className="muted small">Exits come from the classes in the settings.</p>}
+            {comp?.portsFromConfig && !comp.ports && <p className="muted small">Exits come from the classes in the settings.</p>}
             <p className="muted small">Prompts and the code of a client's own box are edited in their tabs. Boxes and arrows are edited in the client folder.</p>
           </div>
         )}

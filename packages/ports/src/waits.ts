@@ -39,10 +39,10 @@ export async function readWait(db: Database, tenantId: string, id: string, key?:
  * Writes the wait down as open, unless its box did so before. The deadline is the one of the first time: a box runs
  * from its beginning again each time the run is woken, and must not get more time by it.
  */
-export async function openWait(db: Database, w: { tenantId: string; id: string; runId: string; nodeId: string; visit: number; kind: WaitKind; dueAt?: Date }): Promise<boolean> {
+export async function openWait(db: Database, w: { tenantId: string; id: string; runId: string; nodeId: string; visit: number; kind: WaitKind; dueAt?: Date; forMessage?: string }): Promise<boolean> {
   const rows = await db.query(
-    `insert into run_waits (tenant_id, id, run_id, node_id, visit, kind, due_at) values ($1,$2,$3,$4,$5,$6,$7) on conflict (tenant_id, id) do nothing returning id`,
-    [w.tenantId, w.id, w.runId, w.nodeId, w.visit, w.kind, w.dueAt?.toISOString() ?? null],
+    `insert into run_waits (tenant_id, id, run_id, node_id, visit, kind, due_at, for_message) values ($1,$2,$3,$4,$5,$6,$7,$8) on conflict (tenant_id, id) do nothing returning id`,
+    [w.tenantId, w.id, w.runId, w.nodeId, w.visit, w.kind, w.dueAt?.toISOString() ?? null, w.forMessage ?? null],
   )
   return rows.length > 0
 }

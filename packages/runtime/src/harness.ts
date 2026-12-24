@@ -6,7 +6,7 @@ import type {
   PromptStore, ResolvedPrompt, TenantToolResolver, Tool, ToolServiceFactories, ToolServices, ReviewContext, ReviewTerms, TuningSnapshot, WaitingContext, WaitOutcome,
 } from '@ap/ports'
 import { renderTemplate, newId, HARNESS_SETTINGS, kindInfo, parseDuration, untilAborted } from '@ap/core'
-import { endWait, executionKey, hasRedaction, lostResult, openWait, privateValues, readWait, recording, scopedDocuments, waitId } from '@ap/ports'
+import { addressesOf, endWait, executionKey, hasRedaction, lostResult, messageKey, messagePayload, openWait, privateValues, readWait, recording, scopedDocuments, waitId, writeMessage } from '@ap/ports'
 import { CallBroker, RunTracker, type ReplayPlan } from './calls.ts'
 import { isFirst } from './compile.ts'
 import { InputError, LoopExceeded, PolicyBlocked, RetryWithFeedback, RetryLater, isFatal, FatalError } from './errors.ts'
@@ -50,6 +50,8 @@ export interface RunEnv {
   noPause?: boolean
   /** Ids of review boxes, to tell whether a person looked at this run. */
   reviewIds: string[]
+  /** Boxes that send an email whose reply a later box waits for. */
+  asking: Set<string>
 }
 
 const reviewIdOf = (runId: string, nodeId: string, visit: number) => `rev_${runId}_${nodeId}_${visit}`
@@ -231,7 +233,7 @@ export class Harness {
         try {
           const ctx = this.buildContext(env, nodeId, visit, attempt, feedback, used, comp, config, signal)
           const result = recorded?.nodeId === nodeId ? recorded.output : await withTimeout((started) => comp.run({ input, config, ctx, ...(comp.isolated ? { checked: true, started } : {}) }), !!comp.isolated, timeoutSec, `box "${nodeId}"`, own, signal)
-          const exits = portsOf(comp, config)
+          const exits = portsOf(comp, config, node.in)
           let port = 'default'
           let rawOut: unknown = result
           if (isPortResult(result)) {
@@ -307,6 +309,11 @@ export class Harness {
           await tx.query(`update reviews set approved_print = $2, item_place = $3 where id = $1 and status = 'answered' and answer->>'decision' = 'approved'`,
             [reviewIdOf(env.runId, nodeId, visit), this.approvalPrint(env, given && typeof given === 'object' && 'data' in given ? given.data : given), place ?? null])
         })
+      } else if (env.asking.has(nodeId) && !env.replay) {
+        await env.db.transaction(async (tx) => {
+          await this.upsertNodeRun(env, nodeId, visit, done, tx)
+          await this.recordSent(tx, env, nodeId, visit, input as Record<string, unknown>, success.output as Record<string, unknown> | null)
+        })
       } else await this.upsertNodeRun(env, nodeId, visit, done)
       return { output: success.output, port: success.port }
     }
@@ -317,6 +324,16 @@ export class Harness {
     }
     const over = retryFor ? ` over ${words(retryFor)} (retry_for)` : ''
     throw new FatalError(`box "${nodeId}" failed after ${attempt} ${attempt === 1 ? 'try' : 'tries'}${over}: ${msg}`, 'box_failed')
+  }
+
+  /** An email went out and the run will wait for its reply: who was asked, and by which message the reply is known. */
+  private async recordSent(tx: Database, env: RunEnv, nodeId: string, visit: number, input: Record<string, unknown>, output: Record<string, unknown> | null) {
+    if (typeof output?.messageId !== 'string') return
+    await writeMessage(tx, {
+      tenantId: env.tenantId, key: messageKey('out', output.messageId), runId: env.runId, nodeId, visit, direction: 'out', outcome: 'sent',
+      ...(typeof output.threadId === 'string' ? { thread: output.threadId } : {}),
+      payload: { messageId: output.messageId, to: addressesOf(input.to).join(', '), subject: String(input.subject ?? ''), body: String(input.text ?? input.body ?? '') },
+    }, this.deps.executionKey)
   }
 
   private async fail(env: RunEnv, nodeId: string, visit: number, input: unknown, error: string, started: number, tried: { attempt?: number; prompts?: ResolvedPrompt[] } = {}) {
@@ -593,7 +610,15 @@ export class Harness {
     const id = waitId(env.runId, nodeId, visit)
     const now = () => this.deps.clock?.now() ?? new Date()
     const until = o.until ?? (o.forMs === undefined ? undefined : new Date(now().getTime() + o.forMs))
-    if (await openWait(env.db, { ...ids, id, nodeId, visit, kind: o.kind, dueAt: until })) {
+    const forMessage = o.sent === undefined ? undefined : messageKey('out', o.sent)
+    const opened = await env.db.transaction(async (tx) => {
+      // a reply can come in at this moment: with the run's row held, either it finds the wait or the wait finds it
+      if (forMessage) await tx.query('select 1 from runs where id = $1 for update', [env.runId])
+      const isNew = await openWait(tx, { ...ids, id, nodeId, visit, kind: o.kind, dueAt: until, forMessage })
+      if (isNew && forMessage) await this.takeEarly(tx, env, id, forMessage)
+      return isNew
+    })
+    if (opened) {
       await this.deps.sink.write({ ...ids, type: 'wait.started', nodeId, key: `wait:${nodeId}:${visit}:started`, data: { waitId: id, visit, kind: o.kind, until: until?.toISOString() } })
     }
     for (;;) {
@@ -609,6 +634,15 @@ export class Harness {
       if (w.dueAt && w.dueAt <= now()) { await endWait(env.db, env.tenantId, id, { state: 'expired' }); continue }
       interrupt({ waitId: id, nodeId, kind: w.kind, until: w.dueAt?.toISOString() })
     }
+  }
+
+  /** The reply was faster than the run: the oldest one that came for this message ends the wait at once. */
+  private async takeEarly(tx: Database, env: RunEnv, id: string, forMessage: string) {
+    const [m] = await tx.query(`select message_key, payload, private_payload from run_messages where tenant_id = $1 and run_id = $2 and about = $3 and outcome = 'early' order by created_at limit 1`, [env.tenantId, env.runId, forMessage])
+    const payload = m && messagePayload(env.tenantId, m, this.deps.executionKey)
+    if (!payload) return
+    await tx.query(`update run_messages set outcome = 'woke', wait_id = $3, intake = null where tenant_id = $1 and message_key = $2`, [env.tenantId, m.message_key, id])
+    await endWait(tx, env.tenantId, id, { state: 'answered', result: payload }, this.deps.executionKey)
   }
 
   /** Pause the run. On the first pass this asks and pauses; after resume it returns the answer. */

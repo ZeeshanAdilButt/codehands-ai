@@ -89,7 +89,7 @@ export function startTimers(p: Platform, o: TimerOptions = {}): { stop: () => Pr
   const timers = [
     every(o.alertMs ?? 60_000, 'alerts', 'alert check', checkAlerts),
     every(o.noticeMs ?? 15_000, 'notices', 'review notices', sendNotices),
-    every(o.waitMs ?? 5_000, 'waits', 'ending waits', (t) => p.services.waits.expire(t)),
+    every(o.waitMs ?? 5_000, 'waits', 'ending waits', async (t) => { await p.services.waits.expire(t); await p.services.ingress.startUntaken(t) }),
     every(o.recoveryMs ?? 60_000, 'recovery', 'lost run recovery', (t) => p.services.recovery.sweep(t)),
     retention,
     housekeeping,

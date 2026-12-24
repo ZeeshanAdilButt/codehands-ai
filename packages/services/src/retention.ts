@@ -125,6 +125,7 @@ export class RetentionService {
     await tx.query(`update events set private_data = null, data = jsonb_build_object('purged', true) where run_id = any($1::text[]) and (type like 'call.%' or type like 'node.%' or type like 'review.%' or type like 'wait.%' or type like 'runner.%')`, [ids])
     await tx.query(`update reviews set data = null, private_data = null, answer = null, pending_answer = null, answer_check = null, approved_print = null where run_id = any($1::text[])`, [ids])
     await tx.query('update review_votes set comment = null, private_comment = null where review_id in (select id from reviews where run_id = any($1::text[]))', [ids])
+    await tx.query('update run_messages set payload = null, private_payload = null, intake = null where run_id = any($1::text[])', [ids])
     await tx.query('update run_waits set result = null, private_result = null where run_id = any($1::text[])', [ids])
     await tx.query(`update feedback set before = null, after = null where run_id = any($1::text[])`, [ids])
     await tx.query('update test_cases set private_expected = null where source_run_id = any($1::text[])', [ids])

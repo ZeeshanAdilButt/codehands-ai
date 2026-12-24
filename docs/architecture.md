@@ -83,6 +83,8 @@ Before a run lets go of its worker it writes down what it waits for: one row in 
 
 The engine reads the row once more after it marked the run as waiting, so a wait that ended in that moment costs nothing. Cancelling or failing a run closes its waits. A replay takes the end of the wait from the record and never waits. Code: `packages/ports/src/waits.ts`, `WaitsService`, `RunHarness.wait`.
 
+**A reply by email.** When a later box waits for the reply, the box that sends an email writes a row in `run_messages` in the same transaction as its own result. An incoming email that names that message, or is in its conversation, gets a row too, in the same transaction that ends the wait. Both sides hold the run's row, so a reply that comes while the run is on its way to the wait is found by one of them. The row's key is the message's own id: a mail delivered again finds it, and only knocks once more. A reply that needs a run of its own keeps what is needed to start it until that run exists; the timer for waits starts what a crash left behind. Code: `packages/services/src/replies.ts`, `IngressService.accept`.
+
 ## Code layers
 
 ```

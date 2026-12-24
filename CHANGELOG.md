@@ -13,6 +13,9 @@ are asked for, so answer those reviews first. The database change only adds, so 
 ### Added
 
 - `flow/wait`: a run waits for a while or until a date, without holding a worker, and goes on by itself.
+- `flow/wait` can wait for the reply to an email the run sent, at most as long as you say. Automatic replies do not count,
+  and a late reply or one from somebody else starts a run of its own, linked to the first. Not yet tried with a real mailbox.
+- On a run whose systems are all stand-ins you can answer as the customer or let the time pass, from its page.
 - A review can have a deadline (`due_in`), a reminder at half of it, a second round with somebody else named, and an exit
   for when nobody answers. It can ask for two different people (`need: 2`).
 - The page of an Action says whose approval let it through a rule.

@@ -26,6 +26,7 @@ import { bindOAuthState, registerAccountRoutes, requireSameBrowser } from './acc
 import { registerClientRoutes } from './client-routes.ts'
 import { mountHumanRoutes } from './human-routes.ts'
 import { schemaState } from './schema.ts'
+import { PracticeBody, onlyStandIns, practice } from './practice.ts'
 
 export { HttpError } from './context.ts'
 
@@ -361,7 +362,8 @@ export function createApp(p: Platform, o: AppOptions = {}) {
   app.get('/v1/runs/:id', async (c) => {
     const r = await s.runs.get(t(c), c.req.param('id'), c.req.query('view') === 'summary' ? { summary: true } : { latestEvents: 2000 })
     if (!r) throw new HttpError(404, 'run not found')
-    return c.json(r)
+    // whether the page may offer to answer for the customer or let the time pass
+    return c.json({ ...r, practice: !!r.waitingFor?.until && (await onlyStandIns(p, t(c), r.run)) })
   })
   /** Where the time and the money of a run went, as a tree. `span` gives what is inside one span, a page at a time. */
   app.get('/v1/runs/:id/trace', async (c) => {
@@ -495,6 +497,8 @@ export function createApp(p: Platform, o: AppOptions = {}) {
   app.post('/v1/runs/:id/cancel', async (c) => {
     return c.json({ cancelled: await s.runs.cancel(t(c), c.req.param('id')) })
   })
+
+  app.post('/v1/runs/:id/practice', async (c) => c.json(await practice(p, t(c), c.req.param('id'), await json(c, PracticeBody), c.get('actor'))))
 
   // ---- Review ----
   app.get('/v1/reviews', async (c) => c.json(await s.runs.openReviews(t(c), { liveOnly: !can(c.get('role'), 'build.write') })))

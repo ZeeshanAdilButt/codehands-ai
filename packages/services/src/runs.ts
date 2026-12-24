@@ -1,6 +1,7 @@
 import { createHmac } from 'node:crypto'
 import { BadRequestError, ConflictError, NotFoundError, stableHash } from '@ap/core'
 import { closeWaits, endWait, executionKey, hasRedaction, openState, recording, redactor, sealState, workingValue } from '@ap/ports'
+import { messagesOf } from './replies.ts'
 import { reviewTerms, votesFor } from './review-votes.ts'
 import { runStep, runTrace, spanChildren, usedTexts } from './run-trace.ts'
 import type { Database, HumanAnswer, DatabaseRoot, Logger, Queue, RunProcessor, WaitKind, WaitState } from '@ap/ports'
@@ -191,8 +192,9 @@ export class RunsService {
     const reviews = await db.query('select id, node_id, status, question, data, answer, answered_by, asked_at, answered_at, due_at, escalated_at, escalate_to, need from reviews where run_id = $1 order by asked_at', [runId])
     const votes = await votesFor(db, reviews)
     // what the run waited for besides people, and what it waits for now
-    const waits = await db.query(`select id, node_id, visit, kind, state, due_at, created_at, ended_at from run_waits where run_id = $1 order by created_at, id`, [runId])
+    const waits = await db.query(`select id, node_id, visit, kind, state, due_at, created_at, ended_at, for_message from run_waits where run_id = $1 order by created_at, id`, [runId])
     const now = waits.find((w) => run.status === 'waiting' && w.id === run.waiting_on)
+    const mail = await messagesOf(db, runId)
     // the run page asks for the newest only: each event can carry a whole model or web call, and the page reloads
     const events = o.summary ? [] : await db.query('select * from (select seq, type, node_id, ts, data from events where run_id = $1 order by seq desc limit $2) e order by seq', [runId, o.latestEvents ?? null])
     const eventsTotal = o.latestEvents || o.summary ? Number((await db.query('select count(*)::int as n from events where run_id = $1', [runId]))[0]!.n) : events.length
@@ -203,8 +205,9 @@ export class RunsService {
       nodes: nodes.map((n) => ({ nodeId: n.node_id, visit: n.visit, attempt: n.attempt, status: n.status, input: n.input, output: n.output, error: n.error, port: n.port, startedAt: iso(n.started_at), finishedAt: iso(n.finished_at), ms: n.ms, model: n.model, promptVersions: n.prompt_versions, tokensIn: n.tokens_in, tokensOut: n.tokens_out, cachedTokens: n.tokens_cached, cacheWriteTokens: n.tokens_cache_write, costUsd: n.cost_usd })),
       reviews: reviews.map((r) => ({ id: r.id, nodeId: r.node_id, status: r.status, question: r.question, data: r.data, answer: r.answer, answeredBy: r.answered_by, askedAt: iso(r.asked_at), answeredAt: iso(r.answered_at), ...reviewTerms(r, votes) })),
       waits: waits.filter((w) => w.kind !== 'person').map((w) => ({ id: w.id as string, nodeId: w.node_id as string, visit: w.visit as number, kind: w.kind as WaitKind, state: w.state as WaitState, until: iso(w.due_at), startedAt: iso(w.created_at), endedAt: iso(w.ended_at) })),
-      /** The one thing a waiting run is paused at. */
-      waitingFor: now ? { id: now.id as string, nodeId: now.node_id as string, kind: now.kind as WaitKind, since: iso(now.created_at), until: iso(now.due_at) } : null,
+      ...mail,
+      /** The one thing a waiting run is paused at. `who` was asked by email. */
+      waitingFor: now ? { who: mail.messages.find((m) => m.id === now.for_message)?.to ?? null, id: now.id as string, nodeId: now.node_id as string, kind: now.kind as WaitKind, since: iso(now.created_at), until: iso(now.due_at) } : null,
       events: events.map((e) => ({ seq: e.seq, type: e.type, nodeId: e.node_id, ts: iso(e.ts), data: e.data })),
       eventsTotal,
       /** The texts the boxes ran with, by id (a box's promptVersions lists the ids): prompt versions, the texts added for a customer, and memories. */

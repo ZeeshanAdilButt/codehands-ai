@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { defineComponent } from '../define.ts'
-import { AttachmentRef } from '../schemas.ts'
+import { AttachmentRef, domainOf } from '../schemas.ts'
 
 /** Starts a run from an email. Ingress has already stored the attachments; this checks and shapes the message. */
 export default defineComponent({
@@ -27,7 +27,6 @@ export default defineComponent({
     attachments: z.array(AttachmentRef),
   }),
   async run({ input }) {
-    const domain = (/@([^>\s]+)/.exec(input.from)?.[1] ?? input.from).toLowerCase()
-    return { messageId: input.messageId, from: input.from, fromDomain: domain, ...(input.to ? { to: input.to } : {}), subject: input.subject, body: input.body, attachments: input.attachments }
+    return { messageId: input.messageId, from: input.from, fromDomain: domainOf(input.from), ...(input.to ? { to: input.to } : {}), subject: input.subject, body: input.body, attachments: input.attachments }
   },
 })

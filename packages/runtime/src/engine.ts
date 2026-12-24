@@ -1,6 +1,6 @@
 import { closeWaits, hasRedaction, operational, privateValues, readWait, workingValue, recording, openState, sealState } from '@ap/ports'
 import { Command } from '@langchain/langgraph'
-import { BadRequestError, NotFoundError, stableHash, newId, type BundleCode, type ComponentRegistry, type PlatformEvent, type WorkflowIR } from '@ap/core'
+import { BadRequestError, NotFoundError, isPath, splitPath, stableHash, newId, type BundleCode, type ComponentRegistry, type PlatformEvent, type WorkflowIR } from '@ap/core'
 import type { Database, DatabaseRoot, HumanAnswer, TuningSnapshot } from '@ap/ports'
 import { DbCheckpointSaver } from './checkpointer.ts'
 import { CallBroker, RunTracker, buildReplaySource, type ReplayPlan } from './calls.ts'
@@ -221,9 +221,10 @@ export class RunEngine {
       }
       const broker = new CallBroker({ sink, tenantId, runId, tracker, replay, signal })
       const reviewIds = Object.entries(compiled.ir.nodes).filter(([, n]) => registry.get(n.use)?.kind === 'review').map(([id]) => id)
+      const waitsFor = Object.values(compiled.ir.nodes).filter((n) => registry.get(n.use)?.kind === 'wait' && isPath(n.in.sent)).map((n) => splitPath(n.in.sent as string)[1]!)
       const env: RunEnv = {
         tenantId, runId, workflow: run.workflow, db, customer: run.customer ?? undefined, environment: STAGING_LABELS.includes(run.meta?.label ?? 'live') ? 'staging' : 'live',
-        tuning: bundle.tuning, tracker, broker, replay, reviewIds, signal, checkCancelled,
+        tuning: bundle.tuning, tracker, broker, replay, reviewIds, asking: new Set(waitsFor), signal, checkCancelled,
       }
       const graph = buildGraph(compiled, registry, new Harness({ ...this.d, registry, sink }), env, saver)
 
