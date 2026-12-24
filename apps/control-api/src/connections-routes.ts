@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { BadRequestError, NotFoundError } from '@ap/core'
 import type { WritableVault } from '@ap/ports'
 import type { Platform } from './platform.ts'
-import type { Env } from './context.ts'
+import { HttpError, type Env } from './context.ts'
 import { buildSecret, kindOf, missingSettings, settingsFor } from './connector-library.ts'
 
 // Connections with their secrets, set up on screen: the same calls on the owner's computer and on a server.
@@ -71,6 +71,45 @@ export async function removeConnectionSecret(p: Platform, tenant: string, name: 
   return { ok: true, removed }
 }
 
+/** The live workflow that reaches for this connection, if one does: by a box's own settings or by the box's code. */
+async function liveUser(p: Platform, tenant: string, name: string): Promise<string | undefined> {
+  const live = await p.root.forTenant(tenant).query<{ workflow: string; bundle_id: string }>(`select workflow, bundle_id from bundle_labels where label in ('live', 'canary')`)
+  const boxes = p.registry.scoped(tenant)
+  for (const l of live) {
+    const b = await p.services.deployments.get(tenant, l.bundle_id)
+    if (!b) continue
+    if (JSON.stringify([b.ir, b.tuning]).includes(JSON.stringify(name)) || Object.values(b.ir.nodes).some((n) => boxes.get(n.use)?.connections?.includes(name))) return l.workflow
+  }
+  return undefined
+}
+
+const audit = (p: Platform, tenant: string, actor: string, action: string, target: string) =>
+  p.root.forTenant(tenant).query('insert into audit_log (tenant_id, actor, action, target) values ($1,$2,$3,$4)', [tenant, actor, action, target])
+
+/** Removes a saved connection and the secret typed for it, so the same name saved again starts empty. */
+export async function removeConnection(p: Platform, tenant: string, name: string, rawEnv: string | undefined, actor: string) {
+  const env = Environment.parse(rawEnv ?? undefined)
+  const row = await existing(p, tenant, name, env)
+  if (!row) throw new NotFoundError(`There is no connection called ${name} for ${env}.`)
+  const user = env === 'live' ? await liveUser(p, tenant, name) : undefined
+  if (user) throw new HttpError(409, `The live workflow ${user} uses the connection ${name}, so it cannot be removed.`)
+  if (row.secretRef === vaultRef(tenant, name, env)) await (p.vault as Partial<WritableVault>).delete?.(row.secretRef)
+  await p.root.forTenant(tenant).query('delete from connections where name = $1 and env = $2', [name, env])
+  await audit(p, tenant, actor, 'connection.removed', `${name}/${env}`)
+  return { ok: true }
+}
+
+/** Removes a trigger with its token and signing secret. One that starts a live workflow has to be paused first. */
+export async function removeSource(p: Platform, tenant: string, name: string, actor: string) {
+  const row = (await p.services.ingress.sources(tenant)).find((x) => x.name === name)
+  if (!row) throw new NotFoundError(`no ingress source "${name}"`)
+  if (row.enabled && (await p.services.deployments.labels(tenant, row.workflow as string)).live) throw new HttpError(409, `This trigger starts the live workflow ${row.workflow}. Pause it first, then remove it.`)
+  await (p.vault as Partial<WritableVault>).delete?.(`slack-signing:${tenant}:${name}`)
+  await p.root.forTenant(tenant).query('delete from ingress_sources where name = $1', [name])
+  await audit(p, tenant, actor, 'source.removed', name)
+  return { ok: true }
+}
+
 const local = (host: string) => /^(localhost|127\.|\[::1\])/i.test(host) || host.endsWith('.localhost')
 
 /** What this installation can do, so that a screen offers only that, and says why not otherwise. */
@@ -104,4 +143,6 @@ export function mountConnectionSetup(app: Hono<Env>, p: Platform, h: { t: (c: Co
   app.put('/v1/connections/:name/setup', async (c) => c.json(await saveConnection(p, h.t(c), c.req.param('name'), await body(c))))
   app.put('/v1/connections/:name/secret', async (c) => c.json(await replaceConnectionSecret(p, h.t(c), c.req.param('name'), await body(c))))
   app.delete('/v1/connections/:name/secret', async (c) => c.json(await removeConnectionSecret(p, h.t(c), c.req.param('name'), c.req.query('env'))))
+  app.delete('/v1/connections/:name', async (c) => c.json(await removeConnection(p, h.t(c), c.req.param('name'), c.req.query('env'), c.get('actor'))))
+  app.delete('/v1/sources/:name', async (c) => c.json(await removeSource(p, h.t(c), c.req.param('name'), c.get('actor'))))
 }

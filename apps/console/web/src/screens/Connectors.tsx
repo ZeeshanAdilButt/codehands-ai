@@ -130,6 +130,17 @@ export function Connectors({ canEdit }: { canEdit: boolean }) {
       toast((e as Error).message, true)
     }
   }
+  const remove = async (path: string, title: string, body: string, reload: () => void) => {
+    if (!(await confirmDialog({ title, body: <p>{body}</p>, confirmLabel: 'Remove', tone: 'danger' }))) return
+    try {
+      await DEL(path)
+      setToken(undefined)
+      toast('Removed.')
+      reload()
+    } catch (e) {
+      toast((e as Error).message, true)
+    }
+  }
   const forget = async (c: any) => {
     if (!(await confirmDialog({ title: `Remove the stored secret of ${c.name}?`, body: <p>The connection stays, but it cannot be used until you type a secret again. The secret is deleted from the encrypted file {where} and cannot be read back.</p>, confirmLabel: 'Remove the secret', tone: 'danger' }))) return
     try {
@@ -366,6 +377,7 @@ export function Connectors({ canEdit }: { canEdit: boolean }) {
                       <Button size="sm" icon="key" onClick={() => void replaceToken(src.name)}>New token</Button>
                       <Button size="sm" variant="danger" onClick={() => void dropToken(src.name)}>Remove token</Button>
                       </>}
+                      <Button size="sm" variant="danger" onClick={() => void remove(`/v1/sources/${src.name}`, `Remove the trigger ${src.name}?`, 'It stops starting runs, and its token and signing secret are deleted.', sources.reload)}>Remove</Button>
                     </span>
                   )}
                 </div>
@@ -446,6 +458,7 @@ export function Connectors({ canEdit }: { canEdit: boolean }) {
                       <Button size="sm" loading={testing === key} onClick={() => test(c)} icon="bolt">Test</Button>
                       {canEdit && !cannotStore && replacing !== key && spec2 && <Button size="sm" icon="key" onClick={() => { setReplacing(key); setNewSecret({}) }}>{c.secretSet ? 'Replace secret' : 'Set secret'}</Button>}
                       {canEdit && !cannotStore && stored && c.secretSet && <Button size="sm" variant="danger" onClick={() => forget(c)}>Remove secret</Button>}
+                      <Button size="sm" variant="danger" onClick={() => void remove(`/v1/connections/${c.name}?env=${c.env}`, `Remove the connection ${c.name}?`, 'The connection and the secret typed for it are deleted. A workflow that names it cannot use it until it is saved again.', conns.reload)}>Remove</Button>
                     </span>
                   )}
                 </div>

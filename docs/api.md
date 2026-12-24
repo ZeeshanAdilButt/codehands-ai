@@ -148,9 +148,11 @@ A rule whose type does not fit the expected value (a tolerance on a text) is com
 | `POST /v1/workflows/:name/bundles` with `promptTexts` | owner, builder | takes in a workflow downloaded from another computer: `{ yaml, promptTexts, models?, replacePrompts? }` adds the prompts and a new bundle labelled draft. 409 names boxes this server lacks, or `promptConflicts` for texts changed here (send `replacePrompts: true` to take the file's). Model entries that are missing are added by an owner; for others they are listed in `modelsMissing` |
 | `PUT /v1/connections/:name/setup`, `PUT` and `DELETE /v1/connections/:name/secret` | owner, builder | the Connections form: `{ env, kind, values, secret, readOnly, envRef }` saves a connection with its typed secret; `/secret` takes `{ env, secret }`, and `DELETE ?env=` removes a stored secret. No answer holds a secret. A server needs `JIFFY_VAULT_KEY` to store one ([deploy.md](deploy.md#secrets-typed-on-screen)), else 400 |
 | `GET /v1/vault`, `GET /v1/features` | owner, builder | whether secrets can be stored (`writable`, `ok`, `error`, how many this workspace has); what this installation can do (`storeSecrets`, `gmail` and `slackEvents` with `available` and the `reason` when not; `builder`, false on a server, where the console's own `/api` routes are not there) |
+| `DELETE /v1/connections/:name?env=` | owner, builder | removes a connection and the secret typed for it. 409 with the workflow's name while a live or canary workflow uses the live one. Recorded in the audit log |
 | `GET /v1/mcp-sources`, `PUT /v1/mcp-sources/:name`, `DELETE /v1/mcp-sources/:name` | any / client-admin | per-tenant HTTP MCP servers (`transportType: "http"` only via API), allow-lists, and server-scoped Vault tokens (`mcp:<tenantId>:<name>`). A changed `url` needs the `token` again: a saved token is not sent to another address |
 | `GET /v1/models`, `PUT /v1/models/:name` | any / owner | price list, switched-off models, fallback, `contextWindow` (largest input in tokens; absent means the published figure) |
 | `GET /v1/sources`, `PUT /v1/sources/:name` | any / owner | what starts runs: email boxes, webhooks, Slack (message queues are not available: kind `rabbitmq` or `queue` answers 400; `PUT` also accepts optional `signingSecret` stored in Vault as `slack-signing:<tenantId>:<name>`) |
+| `DELETE /v1/sources/:name` | owner, builder | removes a trigger with its token and signing secret. 409 while it is on and starts a live workflow: pause it first. Recorded in the audit log |
 | `PATCH /v1/sources/:name` | owner, builder | `{ enabled }`: pause or resume a trigger. Paused, it starts nothing: webhook calls and Slack events are refused and its mailbox is not polled (mail that arrived meanwhile is read after resume). Saving the trigger again does not switch it on. Runs already going carry on. Recorded in the audit log. 404 for an unknown name |
 
 **A token for a webhook sender.** Do not give an outside system `AP_API_KEY`: whoever holds it can act in any role. `POST /v1/sources/:name/token` answers `201 { token }` (`jfw_...`, shown once; only its hash is stored). The sender calls `POST /v1/ingress/:name` with `authorization: Bearer jfw_...` and `x-tenant-id`. The token starts that source and opens nothing else; `x-role` is ignored. A new token replaces the earlier one, `DELETE /v1/sources/:name/token` removes it.
@@ -439,6 +441,8 @@ Three rules sit on top: only an owner may put a bundle on the `live` or `canary`
 | `PUT /v1/connections/:name/setup` | `connections.write` | owner, builder |
 | `PUT /v1/connections/:name/secret` | `connections.write` | owner, builder |
 | `DELETE /v1/connections/:name/secret` | `connections.write` | owner, builder |
+| `DELETE /v1/connections/:name` | `connections.write` | owner, builder |
+| `DELETE /v1/sources/:name` | `connections.write` | owner, builder |
 | `GET /v1/vault` | `connections.write` | owner, builder |
 | `GET /v1/features` | `platform.read` | owner, builder |
 | `POST /v1/ingress/:source` | `ingress.webhook` | owner, builder |
