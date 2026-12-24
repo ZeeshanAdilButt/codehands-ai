@@ -949,7 +949,8 @@ export function builderRoutes(c: ConsoleContext) {
     const nr = await db.query('select node_id, status, model, prompt_versions from node_runs where run_id = $1 and node_id = $2 order by visit', [runId, nodeId])
     if (!nr.length) throw new HttpError(404, 'This box did not run in that run, so there is nothing to rerun from it.')
     const ids = [...new Set(nr.flatMap((n: any) => (Array.isArray(n.prompt_versions) ? (n.prompt_versions as string[]) : [])))]
-    const rows = ids.length ? await db.query('select id, key, version, text from prompt_versions where id = any($1::text[])', [ids]) : []
+    // a customer's text that was used instead of the prompt is the text this box ran with
+    const rows = ids.length ? await db.query(`select id, key, version, text from prompt_versions where id = any($1::text[]) union all select id, key, version, text from prompt_layers where id = any($1::text[]) and mode = 'replace'`, [ids]) : []
     return { run, model: (nr.find((n: any) => n.model)?.model as string | undefined) ?? null, prompts: rows.map((r: any) => ({ key: r.key as string, version: r.version as number, text: r.text as string })) }
   }
   // ---- Real test cases of a box, saved from a run ----

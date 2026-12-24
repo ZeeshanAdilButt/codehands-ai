@@ -4,7 +4,7 @@ import { CLIENT_NAV, GROUPS, NAV, activeItem, navFor, needsBuilder, rankCommands
 describe('navigation', () => {
   it('groups every item under one of the four task groups', () => {
     for (const n of NAV) expect(GROUPS).toContain(n.group)
-    expect(NAV.filter((n) => n.group === 'Build').map((n) => n.label)).toEqual(['Projects', 'Ask AI', 'Blueprints', 'Workflows'])
+    expect(NAV.filter((n) => n.group === 'Build').map((n) => n.label)).toEqual(['Projects', 'Ask AI', 'Blueprints', 'Workflows', 'Prompts', 'Customers'])
     expect(NAV.filter((n) => n.group === 'Operate').map((n) => n.label)).toEqual(['Runs', 'Review queue', 'Feedback', 'Tests', 'Deployments', 'Schedules', 'Alerts', 'Cost', 'Quality'])
     expect(NAV.filter((n) => n.group === 'Setup').map((n) => n.label)).toEqual(['Connections', 'Models', 'Memory', 'People', 'Security', 'Data retention', 'AI settings', 'Database'])
   })
@@ -35,6 +35,8 @@ describe('navigation', () => {
     expect(activeItem(items, '/workflow/order-intake?x=1')?.label).toBe('Workflows')
     expect(activeItem(items, '/clients/acme')?.label).toBe('Workflows')
     expect(activeItem(items, '/proposals')?.label).toBe('Quality')
+    expect(activeItem(items, '/prompts/reply.draft?for=contoso')?.label).toBe('Prompts')
+    expect(activeItem(items, '/customers/contoso')?.label).toBe('Customers')
     expect(activeItem(items, '/runs/abc')?.label).toBe('Runs')
     expect(activeItem(items, '/nowhere')).toBeUndefined()
   })

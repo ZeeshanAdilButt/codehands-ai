@@ -1,5 +1,6 @@
 export * from './types.ts'
 export * from './prompts.ts'
+export * from './customers.ts'
 export * from './memory.ts'
 export * from './connections.ts'
 export * from './deployments.ts'

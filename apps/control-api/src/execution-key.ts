@@ -20,6 +20,7 @@ type Row = Record<string, any>
 const SEALED: [table: string, column: string, scope: (r: Row) => string[]][] = [
   ['runs', 'private_input', (r) => [r.tenant_id, r.id, 'input']],
   ['runs', 'private_output', (r) => [r.tenant_id, r.id, 'output']],
+  ['runs', 'private_customer', (r) => [r.tenant_id, r.id, 'customer']],
   ['runs', 'active_state', (r) => [r.tenant_id, r.id]],
   ['node_runs', 'private_input', (r) => [r.tenant_id, r.run_id, r.node_id, String(r.visit), 'input']],
   ['node_runs', 'private_output', (r) => [r.tenant_id, r.run_id, r.node_id, String(r.visit), 'output']],

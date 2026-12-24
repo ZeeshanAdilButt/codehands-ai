@@ -184,7 +184,7 @@ export interface ResolvedPrompt {
   key: string
   /** Final text with the values filled in. */
   text: string
-  /** Text before values are filled in (base, customer layer, memories). Replay re-renders this. */
+  /** Text before the box's values are filled in (base, the customer's text and values, memories). Replay re-renders this. */
   template: string
   /** Version ids that went into the text: base, customer layer, memories. */
   versions: string[]
@@ -295,12 +295,28 @@ export interface TuningSnapshot {
   nodeConfig: Record<string, Record<string, unknown>>
 }
 
+/**
+ * What a run holds of its customer from its first start until it ends, also over a pause of days: the name, the values for
+ * `{{customer.x}}`, and the version ids of the customer's own texts, one per prompt at most.
+ */
+export interface CustomerPin {
+  name: string | null
+  values: Record<string, string>
+  texts: string[]
+}
+
 export interface PromptStore {
+  /** What a run of this customer starts with. `draft`: the drafts of the texts where there are any, else the live ones. */
+  pinCustomer?(tenantId: string, customer: string, draft: boolean): Promise<CustomerPin>
   resolve(args: {
     tenantId: string
     key: string
     vars?: Record<string, unknown>
     customer?: string
+    /** Without one, the customer's live texts and values of now are used. */
+    customerPin?: CustomerPin
+    /** A `{{customer.x}}` with no value and no default is an error. Otherwise it stays in the text as it was written. */
+    strict?: boolean
     workflow?: string
     nodeId?: string
     /** Version id frozen in the run's bundle. */
@@ -378,7 +394,13 @@ export interface RunCreator {
     label?: string
     test?: boolean
     bundleId?: string
+    /** The workflow the caller asked for, when the customer has another one. A repeat is told by this one. */
+    askedWorkflow?: string
+    /** How the customer was recognised: the kind of rule and the header or field it looks at, never what stood there. */
+    recognised?: { by: string; place?: string }
   }): Promise<{ runId: string; deduped: boolean }>
+  /** The run a message already started, whatever workflow it went to. */
+  findRun(tenantId: string, askedWorkflow: string, dedupeKey: string): Promise<string | undefined>
 }
 
 export interface RunProcessor {

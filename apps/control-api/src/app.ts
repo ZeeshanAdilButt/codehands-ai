@@ -16,6 +16,7 @@ import { prepareBuildJobs } from './builder.ts'
 import { CONNECTOR_LIBRARY, DOCUMENT_INPUTS, kindOf } from './connector-library.ts'
 import { mountQuality } from './quality-routes.ts'
 import { mountReviewNotices } from './notice-routes.ts'
+import { mountCustomers } from './customer-routes.ts'
 import { mountConnectionSetup } from './connections-routes.ts'
 import { ImportBody, importYaml } from './workflow-import.ts'
 import { HttpError, type Env } from './context.ts'
@@ -570,7 +571,7 @@ export function createApp(p: Platform, o: AppOptions = {}) {
   // ---- Prompts (the Prompt tab) ----
   app.get('/v1/prompts', async (c) => c.json(await s.prompts.list(t(c))))
   app.get('/v1/prompts/:key', async (c) => c.json({ versions: await s.prompts.versions(t(c), c.req.param('key')), layers: await s.prompts.layers(t(c), c.req.param('key')) }))
-  // how each version did: runs, pass rate, retries, review corrections, tokens, cost, test score (Box drawer History, Quality > Prompts)
+  // how each version did: runs, pass rate, retries, review corrections, tokens, cost, test score (box drawer, Prompts > Numbers)
   app.get('/v1/prompts/:key/metrics', async (c) => {
     const key = c.req.param('key')
     return c.json((await s.prompts.metrics(t(c), { key, workflow: c.req.query('workflow') }))[0] ?? { key, versions: [] })
@@ -780,6 +781,7 @@ export function createApp(p: Platform, o: AppOptions = {}) {
 
   mountQuality(app, p, { t, json, HttpError })
   mountReviewNotices(app, p, { t, json })
+  mountCustomers(app, p, { t, json })
   mountConnectionSetup(app, p, { t, builder: !!o.mount })
 
   o.mount?.(app)
