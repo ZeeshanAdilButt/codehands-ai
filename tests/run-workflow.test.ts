@@ -166,6 +166,14 @@ describe('a workflow that starts another one', () => {
     expect(await db().query(`select 1 from runs where workflow = 'helper'`)).toHaveLength(1)
   })
 
+  it('gives the id of the run it only started in a replay too', async () => {
+    await setUp('workflow: lead\nnodes:\n  start: { use: triggers/manual }\n  price: { use: flow/run-workflow, config: { workflow: helper, wait: false }, in: { n: $.trigger.n } }\n  after: { use: code/say, in: { text: $.nodes.price.runId } }\nedges:\n  - start -> price\n  - price -> after\n', HELPER)
+    const id = await start()
+    const { runId } = await p.engine.replay({ tenantId: T, sourceRunId: id })
+    expect((await nodes(runId)).after).toEqual({ text: (await view(id)).called[0]!.id })
+    expect(await db().query(`select 1 from runs where workflow = 'helper'`)).toHaveLength(1)
+  })
+
   it('never reaches a workflow of another workspace', async () => {
     await setUp(LEAD)
     await p.services.admin.ensureTenant('t2')
@@ -180,5 +188,8 @@ it('its two exits have to lead somewhere', () => {
   for (const c of [manual, double, say, runWorkflow]) registry.register(c)
   const errors = (yaml: string) => analyzeWorkflow(parseWorkflowYaml(yaml), registry).errors.join('\n')
   expect(errors(LEAD)).toBe('')
+  // settings that are missing or wrong are an error of the workflow, and do not stop the check
+  expect(errors(LEAD.replace(' config: { workflow: helper },', ''))).toContain('price')
+  expect(errors(LEAD.replace('workflow: helper }', 'workflow: helper, wait: maybe }'))).toContain('price')
   expect(errors(LEAD.replace('  - price.failed -> sorry\n', ''))).toContain('its exit "failed" has to lead somewhere')
 })

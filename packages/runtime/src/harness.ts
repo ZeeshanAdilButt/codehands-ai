@@ -643,7 +643,8 @@ export class Harness {
 
   /** A run of another workflow, started by this box. */
   private async runWorkflow(env: RunEnv, nodeId: string, visit: number, o: Parameters<WaitingContext['runWorkflow']>[0]): Promise<Partial<CalledResult>> {
-    if (env.replay && !o.wait) return {}
+    // like an Action, it gets a stand-in where nothing was recorded (a test case that never ran)
+    if (env.replay && !o.wait) return { runId: env.replay.source.started.get(`${nodeId}|${visit}`) ?? 'not-started' }
     const { startCalled } = this.deps
     const start = async (waitId?: string) => {
       if (!startCalled) throw new FatalError(`box "${nodeId}" cannot start another workflow here`, 'no_queue')

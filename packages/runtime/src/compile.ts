@@ -205,7 +205,7 @@ export function analyzeWorkflow(ir: WorkflowIR, registry: ComponentRegistry): An
     const nodesProps: Record<string, JSchema> = {}
     for (const [nid, c] of comps) {
       if (c?.kind === 'for-each') nodesProps[nid] = { type: 'object', properties: { items: { type: 'array', items: {} }, count: { type: 'integer' } }, required: ['items', 'count'] }
-      else nodesProps[nid] = c ? toJson(c.outputs?.({ config: configs[nid], in: ir.nodes[nid].in }) ?? c.output, 'output') : {}
+      else nodesProps[nid] = c ? toJson(c.outputs?.({ config: configs[nid] ?? ir.nodes[nid].config, in: ir.nodes[nid].in }) ?? c.output, 'output') : {}
     }
     const props: Record<string, JSchema> = {
       request: triggerId && comps.get(triggerId) ? toJson(comps.get(triggerId)!.input, 'output') : {},

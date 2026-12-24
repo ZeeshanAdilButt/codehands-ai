@@ -16,6 +16,8 @@ export interface ReplaySource {
   reviews: Map<string, HumanAnswer>
   /** `${nodeId}|${visit}` -> how the wait of that box ended */
   waits: Map<string, WaitOutcome>
+  /** `${nodeId}|${visit}` -> the run of another workflow that box started */
+  started: Map<string, string>
 }
 
 export interface ReplayPlan {
@@ -29,7 +31,7 @@ export interface ReplayPlan {
 }
 
 export function buildReplaySource(runId: string | null, events: { type: string; nodeId?: string; data: any }[]): ReplaySource {
-  const src: ReplaySource = { runId, calls: new Map(), prompts: new Map(), reviews: new Map(), waits: new Map() }
+  const src: ReplaySource = { runId, calls: new Map(), prompts: new Map(), reviews: new Map(), waits: new Map(), started: new Map() }
   for (const e of events) {
     if (e.type.startsWith('call.') && e.nodeId && !e.data.error) {
       const list = src.calls.get(e.nodeId) ?? []
@@ -41,6 +43,7 @@ export function buildReplaySource(runId: string | null, events: { type: string; 
     }
     if (e.type === 'review.answered' && e.nodeId) src.reviews.set(`${e.nodeId}|${e.data.visit}`, e.data.answer as HumanAnswer)
     if (e.type === 'review.expired' && e.nodeId) src.reviews.set(`${e.nodeId}|${e.data.visit}`, { decision: 'expired' })
+    if (e.type === 'workflow.started' && e.nodeId) src.started.set(`${e.nodeId}|${e.data.visit}`, e.data.runId)
     if (e.type === 'wait.ended' && e.nodeId) src.waits.set(`${e.nodeId}|${e.data.visit}`, { state: e.data.state, until: e.data.until, result: e.data.result })
   }
   return src

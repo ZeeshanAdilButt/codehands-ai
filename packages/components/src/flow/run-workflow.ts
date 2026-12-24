@@ -22,7 +22,7 @@ export default defineComponent({
   check: ({ config, exits }) => (config.wait ? ['finished', 'failed'] : []).filter((e) => !exits.includes(e)).map((e) => `its exit "${e}" has to lead somewhere`),
   async run({ input, config, ctx }) {
     const r = await (ctx as WaitingContext).runWorkflow({ workflow: config.workflow, input, wait: config.wait })
-    if (!config.wait) return r.runId ? { runId: r.runId } : {}
+    if (!config.wait) return { runId: r.runId }
     return r.status === 'finished' ? exit('finished', { runId: r.runId, output: r.output }) : exit('failed', { runId: r.runId, error: r.error })
   },
 })
