@@ -74,6 +74,8 @@ const MIN_ZOOM = 0.7
 const PAD = 24
 /** Room kept free above the boxes for the toolbar. */
 const TOOLBAR = 52
+/** The zoom buttons at the bottom left. */
+const ZOOM = 40
 const GRID = 12
 
 interface Props {
@@ -174,7 +176,7 @@ function Inner({ graph, selected, onSelect, statuses, notes, stats, editing, siz
     if (!live.length || !size.w || !size.h) return
     const x0 = Math.min(...live.map((n) => n.position.x)), y0 = Math.min(...live.map((n) => n.position.y))
     const b: Bounds = { x: x0, y: y0, w: Math.max(...live.map((n) => n.position.x + (n.measured?.width ?? BOX_W))) - x0, h: Math.max(...live.map((n) => n.position.y + (n.measured?.height ?? BOX_H))) - y0 }
-    void rf.setViewport(computeFit(b, size, { padding: PAD, top: TOOLBAR, minZoom: MIN_ZOOM, maxZoom: 1 }), { duration: 0 })
+    void rf.setViewport(computeFit(b, size, { padding: PAD, top: TOOLBAR, bottom: ZOOM, minZoom: MIN_ZOOM, maxZoom: 1 }), { duration: 0 })
   }, [rf, size.w, size.h])
 
   // fit on mount, when the container changes size, when boxes are added or removed, after Tidy and on the Fit button
