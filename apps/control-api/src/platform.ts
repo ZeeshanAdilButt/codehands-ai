@@ -14,7 +14,7 @@ import {
 } from '@ap/adapters'
 import { RunEngine, analyzeWorkflow, validateTuning, type EngineDeps } from '@ap/runtime'
 import {
-  AdminService, BudgetService, ConnectionService, DeploymentService, IngressService, McpService, MemoryService, MonitoringService, PolicyService,
+  AdminService, BudgetService, ConnectionService, CustomerService, DeploymentService, IngressService, McpService, MemoryService, MonitoringService, PolicyService,
   PromptService, RetentionService, RunsService, RecoveryService, HousekeepingService, positiveInt, TestService, Worker, type BundleLabel, type BundleRecord, type BundleValidator, type Drivers,
   AccountService, ClientTableService, ClientViewService, HeartbeatService, OAuthService, ReviewAnswers, ReviewNoticeService, type FetchLike, type McpConnector, type ScryptCost,
 } from '@ap/services'
@@ -140,6 +140,7 @@ export async function createPlatform(o: PlatformOptions = {}) {
   const admin = new AdminService(root)
   const memory = new MemoryService(root)
   const prompts = new PromptService(root, memory)
+  const customers = new CustomerService(root)
   const budgets = new BudgetService(root)
   const policy = new PolicyService(root)
   const monitoring = new MonitoringService(root)
@@ -300,7 +301,7 @@ export async function createPlatform(o: PlatformOptions = {}) {
     list: (tenantId, workflow) => quality.judges.list(tenantId, workflow),
     grade: (tenantId, judgeId, runId) => quality.judges.grade(tenantId, judgeId, runId),
   }, key)
-  const ingress = new IngressService(root, engine, queue, documents)
+  const ingress = new IngressService(root, engine, queue, documents, customers)
   const mailer = o.mailer ?? mailerFromEnv(env)
   const publicUrl = o.publicUrl ?? env.AP_PUBLIC_URL ?? 'http://localhost:8787'
   // `AP_CONSOLE_URL=` left blank in .env means "not set"
@@ -384,7 +385,7 @@ export async function createPlatform(o: PlatformOptions = {}) {
     },
     registerDatabase: (name: string, db: Database) => void dbInstances.set(name, db),
     registerHttp: (name: string, h: Http) => void httpInstances.set(name, h),
-    services: { clientTables, clientView, admin, retention,memory, prompts, budgets, policy, monitoring, deployments, connections, runs, recovery, housekeeping, tests, ingress, mcp: mcpService },
+    services: { clientTables, clientView, admin, retention,memory, prompts, customers, budgets, policy, monitoring, deployments, connections, runs, recovery, housekeeping, tests, ingress, mcp: mcpService },
     close: async () => {
       await mcpService.close()
       await mcp?.close()

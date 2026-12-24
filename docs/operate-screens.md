@@ -24,7 +24,7 @@ Two questions, one view: a shop owner asks what came in, what came out and why i
   - The whole run: its input and output, what failed without stopping it, who decided what, the comparison with the original when it is a replay, and the verdict of a person.
   - A box: Data (input and output), Changes, Model, Calls, Log (everything written down about it) and Rerun. Input and output stand side by side, and under each other when one of them holds a table or a long text. The reason of a failure is said once: tries that failed in the same way are counted ("3 tries, same error"), others are listed.
   - An item that failed in a run that finished says why the run went on: the box is set to be skipped when it fails (`on_fail: skip`), and the steps after it got no result for this item.
-  - Model reads as a conversation: system, prompt, customer text, memories, answer. Data inside a prompt is shown as fields or a table; Exact text shows every character that was sent. The customer text is the one this run used, also after it was changed. It has a place for a version number once customer texts have versions.
+  - Model reads as a conversation: system, prompt, customer text, memories, answer. Data inside a prompt is shown as fields or a table; Exact text shows every character that was sent. The customer text is the one this run used, also after it was changed. Its version is named.
   - A person's answer: who, when, after how long, the comment and each correction as was and is. Only here is a removed text red. Changes is neutral: an input that a box did not pass on is not an error.
 - **Rerun:** another model, another prompt text, or both. The cost is estimated before anything runs (`POST /api/runs/:id/rerun-box/estimate`: this box and the ones after it, at the tokens they used, on the model each would use), a real model gets a warning, and a confirmation says exactly what happens: a new run is made, the earlier boxes answer from the record, nothing outside is called or written, the original is unchanged.
 - **Flow** is the workflow picture with the status of each box, **Replays** (when there are any) the runs made from this one.
@@ -81,6 +81,20 @@ The labels as a flow: Draft, Staging, Live, and the previous live (the target of
 ## Schedules
 
 Question: what starts on a timer? Plain timing ("Every weekday at 08:00") for cron and intervals, next and last run, active or paused, the rule for times missed while the server was off (run once, skip, catch up), customer. Presets for new schedules (every 15 minutes, hourly, daily, weekdays, a cron line, every N seconds), a preview of the next five runs and removal behind a confirmation. Runs a schedule starts have the trigger `schedule`, so Runs can filter them.
+
+## Customers
+
+Who writes to the client. The list shows each customer with how they are recognised, their runs, success and cost of the last 30 days. Names that only runs or prompt texts know are listed below it and can be added as a customer.
+
+One customer: their prompts (which version is live, which is a draft), recent runs, how we recognise them, their values (`{{customer.tone}}` in a prompt) and the workflow they use instead of the normal one. Rules look at the mail address, the mail domain (the exact domain, not the ones below it), a field in the data or a web request header. A rule that another customer already has is refused. When the rules of two customers fit one message, the run has no customer. Try a message takes a pasted email or JSON and says whose it is; nothing is saved. An archived customer is no longer recognised; runs, texts and values stay.
+
+A From address can be forged. Use a rule to choose a tone or a workflow, not to give somebody access.
+
+## Prompts
+
+The prompts are on the left; on the right the text for everyone or for one customer, beside what the model sees. In that view each part is marked with where it comes from: the prompt, the text for the customer, memory. Values are marked inside the text and a missing one stands out. Places the box fills in, like `{{subject}}`, stay as they are.
+
+A text for a customer is added to the prompt or used instead of it. Saving makes a draft; a live one is in use from the next run on, without a deploy. A run keeps the version it started with, over a pause and in a replay. A new version of the text for everyone is used once the workflow is deployed again. Versions compares an earlier version with the live one and makes it live again; Numbers shows what each version did in live runs, and the same by customer.
 
 ## Alerts
 

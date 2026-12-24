@@ -9,6 +9,7 @@ import { labelOf, type BoxFields, type FieldOrder } from '../readable-value'
 import { RunDocuments } from '../DocumentView'
 import { PracticeNotice } from '../PracticeNotice'
 import { envOfLabel } from '../practice'
+import { runCustomerLine } from '../customer-view'
 import { findSpan, firstSpan, openFor, walk, withChildren, type Span, type Trace } from '../waterfall'
 import { BoxPane, CallPane, ItemPane, LoopPane, PausePane, RunPane, stepUrl, type Ctx, type RunSummary, type Step } from './RunPanes'
 import { Waterfall } from './RunWaterfall'
@@ -110,7 +111,7 @@ export function RunDetail({ id }: { id: string }) {
     <>
       <PageHead title={<><a href="#/runs" className="muted" style={{ textDecoration: 'none' }}>Runs</a> / <span className="op-mono">{short(id)}</span></>} sub={(
         <span className="rp-facts">
-          <span>{r.workflow}{r.customer ? ` for ${r.customer}` : ''}</span>
+          <span>{r.workflow}{r.askedWorkflow && ` instead of ${r.askedWorkflow}`}{r.customer && <> for {r.customerName ? <a href={`#/customers/${encodeURIComponent(r.customer)}`}>{r.customerName}</a> : r.customer}</>}{r.customer ? runCustomerLine(r) : runCustomerLine(r) && `, ${runCustomerLine(r)}`}</span>
           <span>{r.trigger ? `${r.trigger}, ` : ''}{exact(r.startedAt ?? r.createdAt)}</span>
           {root && <span>{live ? 'working for' : 'worked'} {dur(root.workMs)}</span>}
           {t && t.waitMs > 0 && <span>waited {dur(t.waitMs)}{t.personMs >= t.waitMs * 0.9 ? ' for a person' : ''}</span>}

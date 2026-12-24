@@ -3,6 +3,7 @@ import { AuthError } from './accounts/errors.ts'
 import { stableHash } from '@ap/core'
 import { BadRequestError, NotFoundError } from '@ap/core'
 import { scopedDocuments, type Broker, type Documents, type DatabaseRoot, type Mailbox, type Queue, type RunCreator } from '@ap/ports'
+import { CustomerService } from './customers.ts'
 import { RUN_QUEUE, type RunJob } from './runs.ts'
 
 /** A file name from outside, reduced to something safe to use inside a storage key. */
@@ -31,7 +32,7 @@ export type IngressKind = 'webhook' | 'api' | 'email' | 'rabbitmq' | (string & {
  * The same key never starts two runs, so email polling and queue redelivery are harmless.
  */
 export class IngressService {
-  constructor(private root: DatabaseRoot, private runs: RunCreator, private queue: Queue, private docs: Documents) {}
+  constructor(private root: DatabaseRoot, private runs: RunCreator, private queue: Queue, private docs: Documents, private customers = new CustomerService(root)) {}
 
   async defineSource(tenantId: string, s: { name: string; kind: IngressKind; workflow: string; settings?: Record<string, unknown> }) {
     await this.root.forTenant(tenantId).query(
@@ -76,13 +77,29 @@ export class IngressService {
     return r as { name: string; kind: IngressKind; workflow: string; settings: Record<string, any> }
   }
 
-  /** The common path: create the run (deduped) and queue it. */
-  async accept(a: { tenantId: string; workflow: string; kind: IngressKind; payload: unknown; dedupeKey: string; customer?: string; label?: string; test?: boolean }) {
-    const { runId, deduped } = await this.runs.createRun({ tenantId: a.tenantId, workflow: a.workflow, input: a.payload, triggerKind: a.kind, dedupeKey: a.dedupeKey, customer: a.customer, label: a.label, test: a.test })
+  /**
+   * The common path: create the run (deduped) and queue it. In this order:
+   * 1. a message that already started a run gives that run, told by the workflow that was asked for;
+   * 2. whose message it is (`headers` and the payload), unless the caller says so;
+   * 3. that customer's own workflow, if it is live, else the one asked for. A test or a draft always runs what was asked for.
+   * So a second delivery never starts a second run, also when the customer or their workflow changed in between.
+   */
+  async accept(a: { tenantId: string; workflow: string; kind: IngressKind; payload: unknown; dedupeKey: string; headers?: Record<string, string>; customer?: string; label?: string; test?: boolean }) {
+    const before = await this.runs.findRun(a.tenantId, a.workflow, a.dedupeKey)
+    const { runId, deduped } = before ? { runId: before, deduped: true } : await this.start(a)
     // also for a repeat: the first delivery may have died between the run row and the queue. The key keeps it at one
     // message, and a start for a run that is over does nothing.
     await this.queue.enqueue({ tenantId: a.tenantId, queue: RUN_QUEUE, payload: { type: 'start', runId } satisfies RunJob, dedupeKey: `start:${runId}` })
     return { runId, deduped }
+  }
+
+  private async start(a: Parameters<IngressService['accept']>[0]) {
+    const live = (a.label ?? 'live') === 'live' && !a.test
+    const who = await this.customers.resolve(a.tenantId, { workflow: a.workflow, payload: a.payload, headers: a.headers, customer: a.customer, ownWorkflow: live })
+    return this.runs.createRun({
+      tenantId: a.tenantId, workflow: who.workflow, askedWorkflow: a.workflow, input: a.payload, triggerKind: a.kind, dedupeKey: a.dedupeKey,
+      customer: who.customer, recognised: who.recognised, label: a.label, test: a.test,
+    })
   }
 
   /** Webhook: dedupe by the caller's request id header, else by a hash of the body. */
@@ -90,7 +107,7 @@ export class IngressService {
     const s = await this.source(tenantId, sourceName)
     const h = (k: string) => headers[k] ?? headers[k.toLowerCase()]
     const key = h('idempotency-key') ?? h('x-request-id') ?? `body:${stableHash(body)}`
-    return this.accept({ tenantId, workflow: s.workflow, kind: 'webhook', payload: body, dedupeKey: `webhook:${sourceName}:${key}`, customer: h('x-customer') })
+    return this.accept({ tenantId, workflow: s.workflow, kind: 'webhook', payload: body, dedupeKey: `webhook:${sourceName}:${key}`, headers, customer: h('x-customer') })
   }
 
   /** API: the caller's request id is the dedupe key; no id means every call is a new run. */

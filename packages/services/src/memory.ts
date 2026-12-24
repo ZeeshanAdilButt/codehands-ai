@@ -131,8 +131,14 @@ export class MemoryService {
 
   /** Approved, current memories that apply here, up to the limit on the Memory screen. Counts a use for each. */
   async forPrompt(tenantId: string, w: { workflow?: string; nodeId?: string; customer?: string }): Promise<Memory[]> {
-    const db = this.root.forTenant(tenantId)
-    const rows = await db.query(
+    const found = await this.applying(tenantId, w)
+    if (found.length) await this.root.forTenant(tenantId).query('update memories set uses = uses + 1 where id = any($1::text[])', [found.map((m) => m.id)])
+    return found.map((m) => ({ ...m, uses: m.uses + 1 }))
+  }
+
+  /** The same memories, only looked at: no use is counted. */
+  async applying(tenantId: string, w: { workflow?: string; nodeId?: string; customer?: string }): Promise<Memory[]> {
+    const rows = await this.root.forTenant(tenantId).query(
       `select id, scope, scope_ref, text, status, uses from memories
        where status = 'approved' and (valid_to is null or valid_to > now()) and valid_from <= now() and (
          scope = 'global'
@@ -142,7 +148,6 @@ export class MemoryService {
        order by uses desc, created_at limit $4`,
       [w.workflow ?? null, w.workflow && w.nodeId ? `${w.workflow}/${w.nodeId}` : null, w.customer ?? null, this.o.limit ?? 5],
     )
-    if (rows.length) await db.query('update memories set uses = uses + 1 where id = any($1::text[])', [rows.map((r) => r.id)])
-    return rows.map((r) => ({ id: r.id, scope: r.scope, scopeRef: r.scope_ref, text: r.text, status: r.status, uses: r.uses + 1 }))
+    return rows.map((r) => ({ id: r.id, scope: r.scope, scopeRef: r.scope_ref, text: r.text, status: r.status, uses: r.uses }))
   }
 }
