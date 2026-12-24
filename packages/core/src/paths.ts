@@ -34,3 +34,10 @@ export function renderTemplate(template: string, vars: Record<string, unknown> =
     return typeof cur === 'string' ? cur : JSON.stringify(cur, null, 2)
   })
 }
+
+/** True when `key` is a field anywhere inside `value`. The same rule prompt metrics use to tie a person's change to a box. */
+export function hasField(value: unknown, key: string): boolean {
+  if (!value || typeof value !== 'object') return false
+  if (!Array.isArray(value) && Object.hasOwn(value, key)) return true
+  return Object.values(value).some((v) => hasField(v, key))
+}
