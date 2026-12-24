@@ -142,19 +142,18 @@ export interface IsolationOptions {
  */
 export function isolatedImporter(o: IsolationOptions): ComponentImporter {
   const limits = o.limits ?? limitsFrom(process.env)
-  const short = () => {
-    const c = new AbortController()
-    const t = setTimeout(() => c.abort(new BoxFault(`It did not finish loading in ${(o.loadMs ?? 30_000) / 1000} seconds`)), o.loadMs ?? 30_000)
-    return { signal: c.signal, done: () => clearTimeout(t) }
-  }
   const ask = async (job: { op: 'describe' | 'check'; bundle: string; [k: string]: unknown }) => {
-    const limit = short()
+    const c = new AbortController()
+    let t: ReturnType<typeof setTimeout> | undefined
+    const started = () => {
+      t = setTimeout(() => c.abort(new BoxFault(`It did not finish loading in ${(o.loadMs ?? 30_000) / 1000} seconds`)), o.loadMs ?? 30_000)
+    }
     try {
-      const a = await inBox(job, { signal: limit.signal, limits })
+      const a = await inBox(job, { signal: c.signal, limits, started })
       if (a.error) throw failure(a, {})
       return a.value
     } finally {
-      limit.done()
+      clearTimeout(t)
     }
   }
 
@@ -189,7 +188,7 @@ export function isolatedImporter(o: IsolationOptions): ComponentImporter {
       [CHECK]: check,
       ...(hasRun
         ? {
-            async run({ input, config, ctx, checked }: { input: unknown; config: unknown; ctx: any; checked?: boolean }) {
+            async run({ input, config, ctx, checked, started }: { input: unknown; config: unknown; ctx: any; checked?: boolean; started?: () => void }) {
               const missing: string[] = []
               const plain: Record<string, unknown> = {}
               for (const k of PLAIN) try { plain[k] = ctx[k] } catch { missing.push(k) }
@@ -197,7 +196,7 @@ export function isolatedImporter(o: IsolationOptions): ComponentImporter {
               let strict = false // a test case's context throws for anything it cannot give
               try { void ctx.__probe } catch { strict = true }
               const signal: AbortSignal = ctx.signal ?? new AbortController().signal
-              const a = await inBox({ op: 'run', bundle, input, config, plain, missing, strict, checked: !!checked }, { signal, limits, call: callsOf(ctx), stops: isInterrupt })
+              const a = await inBox({ op: 'run', bundle, input, config, plain, missing, strict, checked: !!checked }, { signal, limits, call: callsOf(ctx), stops: isInterrupt, started })
               if (a.error) throw failure(a, ctx)
               return a.value
             },

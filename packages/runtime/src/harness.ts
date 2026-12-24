@@ -62,10 +62,22 @@ export const RETRY_IN_PLACE_MS = 10_000
 export const defaultRetryEvery = (forMs: number) => Math.min(300_000, Math.max(5_000, Math.round(forMs / 10)))
 const words = (ms: number) => (ms % 86_400_000 === 0 ? `${ms / 86_400_000}d` : ms % 3600_000 === 0 ? `${ms / 3600_000}h` : ms % 60_000 === 0 ? `${ms / 60_000}m` : `${Math.round(ms / 1000)}s`)
 
-/** One try of a box, for at most `seconds`. Over that, the try's signal fires and its answer is left behind. */
-function withTimeout<T>(p: Promise<T>, seconds: number, label: string, own: AbortController, signal: AbortSignal): Promise<T> {
-  const t = setTimeout(() => own.abort(new Error(`${label} took longer than ${seconds}s`)), seconds * 1000)
-  return untilAborted(p, signal).finally(() => clearTimeout(t))
+/**
+ * One try of a box, for at most `seconds`. Over that, the try's signal fires and its answer is left behind. A box that
+ * may have to wait for a process (`queues`) starts the time itself, so the wait in line is not counted against it.
+ */
+function withTimeout<T>(run: (started: () => void) => Promise<T>, queues: boolean, seconds: number, label: string, own: AbortController, signal: AbortSignal): Promise<T> {
+  let t: ReturnType<typeof setTimeout> | undefined
+  let over = false
+  const started = () => {
+    if (!over) t ??= setTimeout(() => own.abort(new Error(`${label} took longer than ${seconds}s`)), seconds * 1000)
+  }
+  const p = run(started)
+  if (!queues) started()
+  return untilAborted(p, signal).finally(() => {
+    over = true
+    clearTimeout(t)
+  })
 }
 
 /** The box's view of the file store: nothing is read or written once its try is over. */
@@ -212,7 +224,7 @@ export class Harness {
         const signal = env.signal ? AbortSignal.any([env.signal, own.signal]) : own.signal
         try {
           const ctx = this.buildContext(env, nodeId, visit, attempt, feedback, used, comp, config, signal)
-          const result = recorded?.nodeId === nodeId ? recorded.output : await withTimeout(comp.run({ input, config, ctx, ...(comp.isolated ? { checked: true } : {}) }), timeoutSec, `box "${nodeId}"`, own, signal)
+          const result = recorded?.nodeId === nodeId ? recorded.output : await withTimeout((started) => comp.run({ input, config, ctx, ...(comp.isolated ? { checked: true, started } : {}) }), !!comp.isolated, timeoutSec, `box "${nodeId}"`, own, signal)
           const exits = portsOf(comp, config)
           let port = 'default'
           let rawOut: unknown = result

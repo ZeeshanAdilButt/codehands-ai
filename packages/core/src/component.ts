@@ -95,7 +95,8 @@ export interface ComponentDef<C = any, I = any, O = any, Ctx = any> {
   connections?: string[]
   /** A stand-in for a box that runs in its own process: its input, answer and exit shapes are checked there. */
   isolated?: boolean
-  run(args: { input: I; config: C; ctx: Ctx }): Promise<O | PortResult<O>>
+  /** `started` is given to such a stand-in only: it calls it once it has its process, and the try's time starts there. */
+  run(args: { input: I; config: C; ctx: Ctx; started?: () => void }): Promise<O | PortResult<O>>
 }
 
 export function defineComponent<C, I, O, Ctx = any>(def: ComponentDef<C, I, O, Ctx>): ComponentDef<C, I, O, Ctx> {

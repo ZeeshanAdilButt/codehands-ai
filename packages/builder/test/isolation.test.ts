@@ -118,6 +118,14 @@ describe('a box in its own process', () => {
     expect(Math.max(...spans.map(([at]) => spans.filter(([from, to]) => from <= at && at < to).length))).toBe(2)
   })
 
+  it('does not count the wait for a process against the time a box has to load', async () => {
+    const one = { memoryMb: 64, processes: 1 }
+    const slow = await f.box('holds', boxSource('holds', 'await new Promise((r) => setTimeout(r, 4000)); return { got: 1 }'), { limits: one })
+    const holding = run(slow)
+    await expect(f.box('after', boxSource('after', 'return { got: 1 }'), { limits: one, loadMs: 3000 })).resolves.toBeTruthy()
+    await holding
+  })
+
   it('that sends more than a message may hold is stopped, not read', async () => {
     const def = await f.box('flood', boxSource('flood', "return { got: 'x'.repeat(65 * 1024 * 1024) }"), { limits: { memoryMb: 512, processes: 2 } })
     await expect(run(def)).rejects.toThrow('more than 64 MB')

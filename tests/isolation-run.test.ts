@@ -218,4 +218,11 @@ export default defineComponent({
     expect(done.map((s) => s.n).sort((a, b) => a - b)).toEqual([2, 4, 6, 8])
     expect(Math.max(...done.map((s) => done.filter((o) => o.from <= s.from && s.from < o.to).length))).toBeGreaterThan(1)
   })
+
+  it('counts the time of a box from when it gets its process, not from when it asked for one', async () => {
+    const file = f.write('components/queued/span/component.ts', span)
+    const box = (await f.importer({ limits: { memoryMb: 256, processes: 1 } })(file)).default as ComponentDef
+    const r = await many(box, 4, 4)
+    expect([r.run.status, r.run.error]).toEqual(['finished', null])
+  })
 })
