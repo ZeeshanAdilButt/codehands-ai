@@ -1,13 +1,21 @@
 import type { DatabaseRoot } from '@ap/ports'
 import { ACCOUNT_MIGRATIONS } from './migrations-accounts.ts'
 
-/** Tables that carry tenant_id and get row-level security. */
-export const TENANT_TABLES = [
+/** Tables that carry tenant_id and got row-level security in migration 2. A later table gets it from `isolated` in its own migration. */
+const FIRST_TENANT_TABLES = [
   'runs', 'events', 'node_runs', 'checkpoints', 'checkpoint_writes', 'reviews', 'feedback',
   'prompts', 'prompt_versions', 'prompt_labels', 'prompt_layers', 'memories', 'connections',
   'bundles', 'bundle_labels', 'label_history', 'test_cases', 'test_results', 'budgets', 'usage_daily',
   'rollups_hourly', 'policies', 'queue_messages', 'models', 'documents', 'audit_log', 'ingress_sources',
 ] as const
+/** Tables that carry tenant_id and get row-level security. */
+export const TENANT_TABLES = [...FIRST_TENANT_TABLES, 'run_waits', 'review_votes', 'run_messages'] as const
+
+const isolated = (table: string) => `
+alter table ${table} enable row level security;
+drop policy if exists tenant_isolation on ${table}; create policy tenant_isolation on ${table} using (tenant_id = current_setting('app.tenant_id', true)) with check (tenant_id = current_setting('app.tenant_id', true));
+grant select, insert, update, delete on ${table} to ap_app;
+`
 
 const m1 = `
 create table tenants (id text primary key, name text not null, created_at timestamptz not null default now());
@@ -166,7 +174,7 @@ function rlsSql(): string {
     `grant usage on schema public to ap_app;`,
     `grant select on tenants to ap_app;`,
   ]
-  for (const t of TENANT_TABLES) {
+  for (const t of FIRST_TENANT_TABLES) {
     parts.push(`alter table ${t} enable row level security;`)
     parts.push(
       `drop policy if exists tenant_isolation on ${t}; create policy tenant_isolation on ${t} using (tenant_id = current_setting('app.tenant_id', true)) with check (tenant_id = current_setting('app.tenant_id', true));`,
@@ -417,6 +425,71 @@ create unique index if not exists runs_source on runs (tenant_id, source_workflo
 create index if not exists runs_customer on runs (tenant_id, customer, created_at desc) where customer is not null;
 `
 
+/**
+ * What a paused run waits for, one row per box visit: a person, a time, a message or another run. A wait ends once, by
+ * the update that finds it `open` (packages/ports/src/waits.ts). `waiting_on` names the wait the run is paused at now.
+ * `caller_run_id` and `caller_wait_id`: the run, and its wait, that started this one as a part of itself.
+ */
+const m57 = `
+create table if not exists run_waits (
+  tenant_id text not null, id text not null, run_id text not null, node_id text not null, visit int not null,
+  kind text not null, due_at timestamptz, state text not null default 'open',
+  result jsonb, private_result text, created_at timestamptz not null default now(), ended_at timestamptz,
+  primary key (tenant_id, id)
+);
+create index if not exists run_waits_due on run_waits (tenant_id, due_at) where state = 'open' and due_at is not null;
+create index if not exists run_waits_run on run_waits (tenant_id, run_id);
+${isolated('run_waits')}
+alter table runs add column if not exists waiting_on text;
+alter table runs add column if not exists caller_run_id text;
+alter table runs add column if not exists caller_wait_id text;
+create index if not exists runs_caller on runs (tenant_id, caller_run_id) where caller_run_id is not null;
+`
+
+/**
+ * What a person approved: `approved_print` is a keyed fingerprint of the exact data the review gave out and `item_place`
+ * the item of a for-each it was asked for, so an approval counts for that one thing. The rest is for reviews with a
+ * deadline (`due_at`), a reminder, somebody who is asked as well when time runs out, and more than one approver.
+ */
+const m58 = `
+alter table reviews add column if not exists approved_print text;
+alter table reviews add column if not exists item_place text;
+alter table reviews add column if not exists due_at timestamptz;
+alter table reviews add column if not exists remind_at timestamptz;
+alter table reviews add column if not exists reminded_at timestamptz;
+alter table reviews add column if not exists escalate_to text;
+alter table reviews add column if not exists escalated_at timestamptz;
+alter table reviews add column if not exists need int not null default 1;
+create table if not exists review_votes (
+  tenant_id text not null, review_id text not null, voter text not null, decision text not null,
+  comment text, private_comment text, via text, created_at timestamptz not null default now(),
+  primary key (tenant_id, review_id, voter)
+);
+${isolated('review_votes')}
+create index if not exists reviews_remind on reviews (tenant_id, remind_at) where status = 'asked' and remind_at is not null;
+`
+
+/**
+ * The emails of a run that waits for a reply: the one it sent (`out`) and what came back (`in`). `message_key` is the
+ * direction with the message's own id, so the same mail delivered again finds its row. `about` is the sent message an
+ * incoming one answers, and `for_message` the one a wait is for. `intake` is kept only while a reply still has to
+ * start a run of its own; `started_run_id` is that run.
+ */
+const m59 = `
+create table if not exists run_messages (
+  tenant_id text not null, message_key text not null, run_id text not null, node_id text, visit int, wait_id text,
+  direction text not null, outcome text not null, about text, thread_key text,
+  payload jsonb, private_payload text, intake jsonb, started_run_id text, created_at timestamptz not null default now(),
+  primary key (tenant_id, message_key)
+);
+create index if not exists run_messages_run on run_messages (tenant_id, run_id);
+create index if not exists run_messages_started on run_messages (tenant_id, started_run_id) where started_run_id is not null;
+create index if not exists run_messages_thread on run_messages (tenant_id, thread_key) where direction = 'out' and thread_key is not null;
+create index if not exists run_messages_intake on run_messages (tenant_id, created_at) where intake is not null;
+${isolated('run_messages')}
+alter table run_waits add column if not exists for_message text;
+`
+
 export const MIGRATIONS: { id: number; name: string; sql: () => string }[] = [
   { id: 1, name: 'core tables', sql: () => m1 },
   { id: 2, name: 'row level security', sql: rlsSql },
@@ -458,6 +531,9 @@ alter table node_runs add column if not exists private_input text, add column if
   { id: 52, name: 'versions of customer prompt texts', sql: () => m52 },
   { id: 53, name: 'the message and the customer a run belongs to', sql: () => m53 },
   { id: 54, name: 'prompt texts that need every customer value', sql: () => m54 },
+  { id: 57, name: 'what a paused run waits for', sql: () => m57 },
+  { id: 58, name: 'an approval belongs to one thing, and reviews with a deadline or two approvers', sql: () => m58 },
+  { id: 59, name: 'the reply a run waits for', sql: () => m59 },
 ]
 
 /** Core migrations and account migrations, in id order. */

@@ -3,6 +3,7 @@ import { go, useGet } from '../api'
 import { PageHead } from '../ui'
 import { DataTable, type Column } from '../ui'
 import { EmptyState, ErrorState, Section, Segmented, SearchBox, RunStrip, StatusPill, Pager, Tag, Skeleton, ago, causeWords, dur, exact, num, plural, short, usd, useNarrow, useQuery, useStepNames, useStored } from '../operate-ui'
+import { WAITING_FOR } from '../waterfall'
 import { RunDetail } from './RunDetail'
 import { Review } from './Review'
 import { Tests } from './Tests'
@@ -13,6 +14,7 @@ interface RunRow {
   id: string; workflow: string; bundleId: string | null; status: string; mode: string; trigger: string | null; customer: string | null
   costUsd: number; tokens: number; error: string | null; parentRunId: string | null; createdAt: string; finishedAt: string | null
   durationMs: number | null; boxes: number; stoppedAt: string | null; waitingSince: string | null; about?: string | null
+  waitingFor: { kind: string; until: string | null } | null
 }
 interface RunList {
   items: RunRow[]; total: number; totalCostUsd: number; limit: number; offset: number; counts: Record<string, number>
@@ -110,7 +112,7 @@ export function Runs() {
 
   return (
     <>
-      <PageHead title="Runs" sub={!d ? 'Loading the numbers' : allCount === 0 ? 'Nothing has run yet.' : <>{waitingNow > 0 ? <a href="#/review">{waitingNow.toLocaleString()} {waitingNow === 1 ? 'needs' : 'need'} you</a> : 'Nothing needs you'}, {num(failedNow)} failed, {num(sum('running', 'queued'))} running. {usd(d.totalCostUsd)} spent{filtered ? ' on these' : ''}.</>}>
+      <PageHead title="Runs" sub={!d ? 'Loading the numbers' : allCount === 0 ? 'Nothing has run yet.' : <>{waitingNow > 0 ? <a href="#/runs?status=waiting">{num(waitingNow)} waiting</a> : 'Nothing is waiting'}, {num(failedNow)} failed, {num(sum('running', 'queued'))} running. {usd(d.totalCostUsd)} spent{filtered ? ' on these' : ''}.</>}>
         <button className="sm quiet op-live" aria-pressed={live} onClick={() => setLive(!live)} title="Refresh the list every 5 seconds while this page is open">{live ? 'Live: on' : 'Live: off'}</button>
         <button className="sm" onClick={list.reload}>Refresh</button>
       </PageHead>
@@ -189,7 +191,11 @@ const columns = (fresh: Set<string>, name: Name): Column<RunRow>[] => [
 /** What a run did, in one line: where it stopped and why, or how far it got. */
 function Where({ r, name }: { r: RunRow; name: Name }) {
   const at = r.stoppedAt ? name(r.workflow, r.stoppedAt) : ''
-  if (r.status === 'waiting') return <span className="op-line">{at || 'A review'}{r.waitingSince && <span className="muted">, waiting {dur(Date.now() - new Date(r.waitingSince).getTime())}</span>}</span>
+  if (r.status === 'waiting') {
+    const w = r.waitingFor
+    const words = (WAITING_FOR[w?.kind ?? 'person'] ?? 'Waiting').toLowerCase()
+    return <span className="op-line">{at || 'A review'}<span className="muted">, {w?.kind === 'time' && w.until ? `waiting until ${exact(w.until)}` : `${words}${r.waitingSince ? ` for ${dur(Date.now() - new Date(r.waitingSince).getTime())}` : ''}`}</span></span>
+  }
   if (r.status === 'failed') return <span className="op-line" title={r.error ?? ''}>{at || 'Before the first step'}<span className="muted">: {r.error ?? 'no reason recorded'}</span></span>
   if (r.status === 'queued') return <span className="muted">In the queue</span>
   if (r.status === 'running') return <span className="op-line">{at || 'Starting'}</span>

@@ -25,7 +25,8 @@ export interface Graph {
 }
 
 const KIND_OF_FOLDER: Record<string, string> = { triggers: 'trigger', agents: 'agent', routes: 'route', decisions: 'decision', code: 'code', reviews: 'review', actions: 'action', flow: 'for-each', tools: 'tool' }
-export const kindOfUse = (use: string) => KIND_OF_FOLDER[use.split('/')[0]] ?? 'code'
+/** The kind of a box by its name alone, for a workflow whose library is not at hand. */
+export const kindOfUse = (use: string) => (use === 'flow/wait' || use === 'flow/run-workflow' ? 'wait' : undefined) ?? KIND_OF_FOLDER[use.split('/')[0]] ?? 'code'
 
 export const COL_W = 280
 export const ROW_H = 120
@@ -59,7 +60,7 @@ export function irToGraph(ir: Pick<WorkflowIR, 'nodes' | 'edges'>, registry: Com
     const n = ir.nodes[id]
     const comp = registry.get(n.use)
     const lane = lanes.get(rank.get(id)!)!
-    const exits = comp ? (portsOf(comp, comp.config.safeParse(n.config).data ?? n.config) ?? ['default']) : []
+    const exits = comp ? (portsOf(comp, comp.config.safeParse(n.config).data ?? n.config, n.in) ?? ['default']) : []
     const fromEdges = edges.filter((e) => e.from === id).map((e) => e.port)
     return {
       id,

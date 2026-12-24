@@ -6,7 +6,7 @@ import type { RawEmail } from '@ap/ports'
  * (architecture.md, "How a run travels"). A message with no Message-ID gets a stable one made from `fallbackId`,
  * so the same message still deduplicates.
  */
-export async function parseMime(source: Uint8Array | Buffer | string, fallbackId: string): Promise<RawEmail & { inReplyTo?: string; references?: string[]; date?: string }> {
+export async function parseMime(source: Uint8Array | Buffer | string, fallbackId: string): Promise<RawEmail & { date?: string }> {
   const m = await simpleParser(Buffer.from(source as any))
   const messageId = m.messageId ?? `<${fallbackId}@no-message-id.invalid>`
   const text = m.text ?? (typeof m.html === 'string' ? m.html.replace(/<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>/g, ' ').replace(/<[^>]+>/g, ' ').replace(/[ \t]+/g, ' ').trim() : '')
@@ -21,8 +21,19 @@ export async function parseMime(source: Uint8Array | Buffer | string, fallbackId
       .map((a, i) => ({ filename: a.filename ?? `attachment-${i + 1}`, contentType: a.contentType, data: new Uint8Array(a.content) })),
     inReplyTo: m.inReplyTo,
     references: Array.isArray(m.references) ? m.references : m.references ? [m.references] : undefined,
+    ...(byProgram(m.headers) ? { automatic: true } : {}),
     date: m.date?.toISOString(),
   }
+}
+
+/** Out of office notes and delivery reports say so in their headers: RFC 3834 for the first, RFC 3462 for the second. */
+function byProgram(headers: Map<string, unknown>): boolean {
+  const text = (name: string) => {
+    const v = headers.get(name) as string | { value?: string } | undefined
+    return String(typeof v === 'object' ? v?.value ?? '' : v ?? '').trim().toLowerCase()
+  }
+  const submitted = text('auto-submitted')
+  return (submitted !== '' && !submitted.startsWith('no')) || !!text('x-autoreply') || !!text('x-autorespond') || text('precedence') === 'auto_reply' || text('content-type') === 'multipart/report'
 }
 
 export interface OutgoingMail {

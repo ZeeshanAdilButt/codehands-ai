@@ -16,8 +16,8 @@ export type Edit =
 const SAID: Record<Edit['op'], string> = {
   connect: 'Arrow added.',
   disconnect: 'Arrow removed.',
-  'add-box': 'Box added.',
-  'delete-box': 'Box deleted.',
+  'add-box': 'Step added.',
+  'delete-box': 'Step deleted.',
   'set-model': 'Model policy saved.',
   'set-input': 'Inputs saved.',
   'set-config': 'Settings saved.',
@@ -44,7 +44,7 @@ export function useEditor(client: string, done: (r: any) => void, history?: Undo
           history.push({ label: edit.op === 'connect' ? 'Add arrow' : 'Remove arrow', undo: () => run(back, { record: false }).then(failIfMissing), redo: () => run(edit, { record: false }).then(failIfMissing) })
         } else if (edit.op === 'add-box' && r.id) {
           let made: string = r.id
-          history.push({ label: 'Add box', undo: () => run({ op: 'delete-box', id: made }, { record: false }).then(failIfMissing), redo: () => run(edit, { record: false }).then((x) => { failIfMissing(x); made = x.id }) })
+          history.push({ label: 'Add step', undo: () => run({ op: 'delete-box', id: made }, { record: false }).then(failIfMissing), redo: () => run(edit, { record: false }).then((x) => { failIfMissing(x); made = x.id }) })
         }
       }
       return r
@@ -256,7 +256,7 @@ export function ArrowDrawer({ edge, graph, ed, onClose, onDelete }: { edge: any;
   }, [onClose])
   return (
     <aside ref={dialog} className="drawer wf-arrow-drawer" role="dialog" aria-label="Arrow">
-      <div className="dhead"><b>Arrow</b><IconButton icon="x" label="Close" onClick={onClose} autoFocus /></div>
+      <div className="dhead"><b>Arrow</b><IconButton icon="x" label="Close" onClick={onClose} /></div>
       <div className="dbody">
         <p>After <b>{nameOf(edge.from)}</b>{exits.length > 1 && <> with <b>{edge.port}</b></>}, go to <b>{nameOf(edge.to)}</b>.</p>
         <div className="row"><Button variant="danger" icon="trash" loading={ed.busy} onClick={onDelete}>Remove this arrow</Button></div>

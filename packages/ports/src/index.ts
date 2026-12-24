@@ -225,6 +225,55 @@ export interface ComponentContext {
   askHuman(payload: { question: string; data?: unknown; options?: string[] }): Promise<HumanAnswer>
 }
 
+/** How a review of the platform's own library asks. A client's box only has `askHuman`. */
+export interface ReviewTerms {
+  /** Counts from when it was asked. When it is over the decision is `expired`. */
+  dueInMs?: number
+  /** Named when the time is up; it is then asked once more, with the same time again. */
+  escalateTo?: string
+  /** One more notice when half of the time is over. */
+  remind?: boolean
+  /** Different people who have to approve. One no ends it. */
+  need?: number
+}
+export interface ReviewContext extends ComponentContext {
+  askPeople(payload: { question: string; data?: unknown; options?: string[] }, terms: ReviewTerms): Promise<HumanAnswer>
+}
+
+/** What a paused run can wait for. A `person` answers a review; the others are for the platform's own waiting boxes. */
+export type WaitKind = 'person' | 'time' | 'message' | 'child'
+/** `closed`: the run ended first. */
+export type WaitState = 'open' | 'answered' | 'expired' | 'closed'
+export interface WaitOutcome {
+  state: 'answered' | 'expired'
+  /** When it would have ended, or did end, by itself. */
+  until?: string
+  result?: unknown
+}
+
+/** How a run ended that a box of another run started. */
+export interface CalledResult {
+  runId: string
+  status: 'finished' | 'failed' | 'cancelled'
+  /** What the run gave: `{ nodes: { <box>: ... } }`. */
+  output?: unknown
+  error?: string
+}
+
+/** What a box of the kind `wait` gets on top. Only the platform's library has such boxes, so a client's box never sees this. */
+export interface WaitingContext extends ComponentContext {
+  /**
+   * Lets go of the run until this is over. `forMs` counts from the first time the box asks. One wait per box visit.
+   * `sent` is the id of the message the run waits for a reply to.
+   */
+  wait(o: { kind: Exclude<WaitKind, 'person'>; until?: Date; forMs?: number; sent?: string }): Promise<WaitOutcome>
+  /**
+   * Starts a run of another workflow of the workspace, once per box visit, and waits for its end unless `wait` is
+   * false. In a replay nothing is started: the end comes from the record.
+   */
+  runWorkflow(o: { workflow: string; input: unknown; wait: boolean }): Promise<Partial<CalledResult>>
+}
+
 /** Who is asking: lets a service narrow what it returns (a customer's memories stay with that customer). */
 export interface ToolScope {
   tenantId: string
@@ -233,6 +282,9 @@ export interface ToolScope {
   customer?: string
   /** `staging` for draft and staging runs: data they write is kept apart from live data. */
   environment?: 'live' | 'staging'
+  runId?: string
+  /** The same for every try of one visit of a box in one run, and different for everything else (`idempotencyKey` of the box). */
+  step?: string
 }
 
 export type TableRow = Record<string, unknown>
@@ -364,7 +416,7 @@ export interface PolicyRule {
   component: string
   /** Path into the box's input, compared to a number. */
   when: { path: string; gt?: number; lt?: number; equals?: unknown }
-  /** `block` stops the run; `review` allows it only if a person approved earlier in the run. */
+  /** `block` stops the run; `review` allows it only when a person approved exactly this earlier in the run. */
   then: 'block' | 'review'
   message?: string
 }
@@ -391,6 +443,13 @@ export interface RawEmail {
   subject: string
   body: string
   attachments?: { filename: string; contentType: string; data: Uint8Array | string }[]
+  /** The message ids it answers: the last one, and the whole line before it. */
+  inReplyTo?: string
+  references?: string[]
+  /** The conversation it belongs to, where the mail system keeps one (Gmail). */
+  threadId?: string
+  /** Written by a program: an out of office note, a delivery report. */
+  automatic?: boolean
 }
 export interface Broker {
   subscribe(queue: string, handler: (msg: { id: string; body: unknown }) => Promise<void>): Promise<() => void>
@@ -420,9 +479,10 @@ export interface RunCreator {
 export interface RunProcessor {
   /**
    * `retryAt`: a box waits to try again; start the run again at that time. `reviewId`: the review `resume` answers;
-   * an answer for a review the run is no longer waiting at is ignored. `signal`: stop the pass, it is not ours any more.
+   * an answer for a review the run is no longer waiting at is ignored. `waitId`: the wait that is over; a run that waits
+   * for something else by now is left alone. `signal`: stop the pass, it is not ours any more.
    */
-  process(tenantId: string, runId: string, resume?: HumanAnswer, opts?: { reviewId?: string; signal?: AbortSignal }): Promise<{ status: string; retryAt?: Date }>
+  process(tenantId: string, runId: string, resume?: HumanAnswer, opts?: { reviewId?: string; waitId?: string; signal?: AbortSignal }): Promise<{ status: string; retryAt?: Date }>
   markFailed(tenantId: string, runId: string, error: string): Promise<void>
 }
 
@@ -442,3 +502,6 @@ export * from './mail.ts'
 export * from './recording.ts'
 export * from './child-env.ts'
 export * from './state.ts'
+export * from './waits.ts'
+export * from './messages.ts'
+export * from './called-runs.ts'

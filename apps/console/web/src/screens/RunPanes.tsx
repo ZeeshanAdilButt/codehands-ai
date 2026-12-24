@@ -10,13 +10,18 @@ import { arranged, inOrder, isEmpty, isObj, isWide, labelOf, parsedJson, promptP
 import type { GNode } from '../Canvas'
 import { findSpan, nameOf, walk, type Span, type Trace } from '../waterfall'
 import { KeepBoxCase, RerunBox } from './RunRerun'
+import { RunMail, type Mail } from './RunMail'
+import { RunCalls, type Called } from './RunCalls'
 import type { Recognised } from '../customer-view'
 
-export interface ReviewRow { id: string; nodeId?: string; status: string; question: string | null; data: unknown; answer: any; answeredBy: string | null; askedAt: string | null; answeredAt: string | null }
+export interface ReviewRow { id: string; nodeId?: string; status: string; question: string | null; data: unknown; answer: any; answeredBy: string | null; askedAt: string | null; answeredAt: string | null; dueAt?: string | null; alsoWith?: string | null; need?: number; votes?: { by: string; decision: string; at: string }[] }
 export interface RunSummary {
   run: { id: string; workflow: string; bundleId: string | null; status: string; mode: string; label: string; parentRunId: string | null; trigger: string | null; customer: string | null; customerName: string | null; recognised: Recognised | null; askedWorkflow: string | null; usedCustomerTexts: { key: string; version: number | null }[]; input: unknown; output: unknown; error: string | null; costUsd: number; tokens: number; steps: number; createdAt: string; startedAt: string | null; finishedAt: string | null; purged: boolean; answeredBy: string[] }
   reviews: ReviewRow[]
   replays: { id: string; status: string; mode: string; costUsd: number; createdAt: string }[]
+  /** Emails it sent and the replies, the run whose email its own one answers, and whether the page may offer practice. */
+  caller?: { id: string; workflow: string; status: string } | null; called?: Called[]
+  messages?: Mail[]; replyToRunId?: string | null; waitingFor?: { kind: string; until: string | null; who?: string | null } | null; practice?: boolean
 }
 interface EventRow { seq: number; type: string; ts: string; data: Record<string, any> }
 export interface Step {
@@ -25,6 +30,8 @@ export interface Step {
   prompts: { id: string; key: string; version: number; text: string }[]
   customerTexts: { id: string; key: string; customer: string; customerName: string | null; version: number | null; mode: 'add' | 'replace'; text: string }[]
   memories: { id: string; text: string }[]
+  /** Whose approval let this Action through a rule. */
+  approvals?: { reviewId: string; by: string | null; at: string }[]
 }
 export interface Ctx {
   run: RunSummary; trace: Trace; meta: Record<string, GNode>; select: (s: Span) => void; every?: number
@@ -39,8 +46,8 @@ export interface Ctx {
 }
 
 const EVENT_WORDS: Record<string, string> = {
-  'node.started': 'Box started', 'node.finished': 'Box finished', 'node.failed': 'Box failed', 'node.retried': 'A try failed, the box tried again', 'node.retry_scheduled': 'A try failed, the next one is planned', 'call.model': 'Model call', 'call.tool': 'Tool call', 'call.connection': 'Database query', 'call.http': 'Web request',
-  'review.asked': 'Asked a person', 'review.answered': 'A person answered', 'review.changed': 'A person changed the data', 'memory.used': 'Memories added to a prompt', 'budget.exceeded': 'Budget passed', 'policy.blocked': 'A rule blocked an action', 'runner.event': 'Progress from a local runner', 'replay.unanswered': 'The record had no answer',
+  'node.started': 'Step started', 'node.finished': 'Step finished', 'node.failed': 'Step failed', 'node.retried': 'A try failed, the step tried again', 'node.retry_scheduled': 'A try failed, the next one is planned', 'call.model': 'Model call', 'call.tool': 'Tool call', 'call.connection': 'Database query', 'call.http': 'Web request',
+  'review.asked': 'Asked a person', 'review.answered': 'A person answered', 'review.changed': 'A person changed the data', 'review.expired': 'Nobody answered in time', 'memory.used': 'Memories added to a prompt', 'budget.exceeded': 'Budget passed', 'policy.blocked': 'A rule blocked an action', 'policy.checked': 'A rule needed approval', 'wait.started': 'Started to wait', 'wait.ended': 'The wait was over', 'workflow.started': 'Started another workflow', 'runner.event': 'Progress from a local runner', 'replay.unanswered': 'The record had no answer',
 }
 export const stepUrl = (run: string, node: string, visit: number, after?: number) => `/v1/runs/${run}/steps/${encodeURIComponent(node)}?visit=${visit}${after ? `&after=${after}` : ''}`
 
@@ -73,7 +80,8 @@ function Decision({ r, onOpen }: { r: ReviewRow; onOpen?: () => void }) {
   return (
     <section className="rp-decision" aria-label="A person's decision">
       <h3><Icon name="user" size={14} /> {r.question || 'A person was asked'}</h3>
-      {r.status === 'asked' ? <p>Asked {ago(r.askedAt)}. Nobody has answered yet.</p>
+      {r.status === 'asked' ? <p>{(r.need ?? 1) > 1 ? `${r.votes?.length ?? 0} of ${r.need} people said yes${r.votes?.length ? `: ${r.votes.map((v) => v.by).join(', ')}` : ''}.` : 'Nobody has answered yet.'} Asked {ago(r.askedAt)}{r.alsoWith && <>, now also with {r.alsoWith}</>}.{r.dueAt && <> The time is up {exact(r.dueAt)}.</>} <a href={`#/review/${r.id}`}>Answer it</a></p>
+        : r.status === 'expired' ? <p>Nobody answered in time{r.dueAt && <span className="muted">, {exact(r.dueAt)}</span>}.</p>
         : r.status === 'cancelled' ? <p className="muted">Closed without an answer, because the run stopped.</p>
           : <p>{r.answeredBy ? <b className="op-wrap">{r.answeredBy}</b> : 'A person'} decided <b>{String(a?.decision ?? 'something')}</b>{waited !== null && <> after {dur(waited)}</>}{r.answeredAt && <span className="muted">, {exact(r.answeredAt)}</span>}.</p>}
       {a?.comment ? <blockquote className="op-wrap">{String(a.comment)}</blockquote> : null}
@@ -120,6 +128,8 @@ export function RunPane({ ctx, children }: { ctx: Ctx; children?: ReactNode }) {
       {stopped?.map((n) => <Why key={n.seq}><b>Stopped at a limit.</b> {n.text}</Why>)}
       {d.reviews.filter((x) => x.status === 'asked').map(decision)}
       {skipped.length > 0 && <ul className="rp-skipped" aria-label="What failed on the way">{skipped.slice(0, 5).map(({ box, item }) => <li key={box.id}><Icon name="xCircle" size={14} /><span className="op-wrap"><button type="button" className="linklike" onClick={() => ctx.select(item ?? box)}>{item ? `${nameOf(item, ctx.label)} of ${ctx.label(item.name)}` : ctx.label(box.name)}</button> failed: {box.error ?? 'no reason was recorded'}{ctx.skips(box.name) && '. The run went on without it.'}</span></li>)}{skipped.length > 5 && <li className="muted">and {num(skipped.length - 5)} more</li>}</ul>}
+      <RunCalls ctx={ctx} />
+      <RunMail ctx={ctx} />
       <InOut ctx={ctx} input={r.input} inOf={starts ? ctx.boxes[starts]?.out : undefined} output={output} outOf={last && ctx.boxes[last.node!]?.out} none={live ? 'The run is still going.' : r.status === 'waiting' ? 'None yet.' : r.status === 'finished' ? 'The run gave no result.' : 'The run stopped before it had a result.'} />
       {boxes.length > 0 && last && <details><summary>Output of the steps before ({boxes.length})</summary><div className="col rp-boxes">{boxes.map(([k, v]) => <Readable key={k} title={ctx.label(k)} value={v} order={ctx.boxes[k]?.out} />)}</div></details>}
       {d.reviews.filter((x) => x.status !== 'asked').map(decision)}
@@ -154,8 +164,8 @@ export function BoxPane({ ctx, node, visit, span, attempt, initialTab, onTab }: 
   const changes = useMemo(() => (b ? diffJson(b.input, b.output) : []), [b])
   const meta = ctx.meta[node]
   const title = <>{ctx.label(node)}{visit > 1 ? <span className="muted"> visit {visit}</span> : null}{attempt ? <span className="muted"> try {attempt}</span> : null}</>
-  if (never || (st.error && !st.data)) return <div className="rp"><Head title={title} id={ctx.idOf(node)} />{never || st.status === 404 ? <p className="muted">This box did not run in this run.</p> : <ErrorState what="this box" error={st.error!} retry={st.reload} />}</div>
-  if (!st.data || !b) return <div className="rp"><Head icon={meta && <KindIcon kind={meta.kind} />} title={title} id={ctx.idOf(node)} status={span && statusOf(span)} /><Skeleton rows={6} label="Loading the box" /></div>
+  if (never || (st.error && !st.data)) return <div className="rp"><Head title={title} id={ctx.idOf(node)} />{never || st.status === 404 ? <p className="muted">This step did not run in this run.</p> : <ErrorState what="this step" error={st.error!} retry={st.reload} />}</div>
+  if (!st.data || !b) return <div className="rp"><Head icon={meta && <KindIcon kind={meta.kind} />} title={title} id={ctx.idOf(node)} status={span && statusOf(span)} /><Skeleton rows={6} label="Loading the step" /></div>
   const attempts = Math.max(b.attempt, span?.attempt ?? 1)
   const asked = st.data.reviews.find((r) => r.status === 'asked')
   const events = attempt ? more.events.filter((e) => (e.data.attempt ?? attempt) === attempt) : more.events
@@ -186,13 +196,14 @@ export function BoxPane({ ctx, node, visit, span, attempt, initialTab, onTab }: 
       {next && <Notice tone="warn">Tries again {exact(next.data.at)}, until {exact(next.data.until)}.</Notice>}
       {others.length > 0 && <ul className="rp-tries" aria-label="Tries that failed">{others.map(([error, all]) => <li key={error} className="op-wrap">{all.length > 1 ? `${all.length} tries` : `Try ${all[0]!.n ?? ''}`} failed: {error}</li>)}</ul>}
       {st.data.reviews.map((r) => <Decision key={r.id} r={r} />)}
-      <Tabs label="Details of this box" value={at} onChange={(t) => { setTab(t); onTab(t === 'data' ? undefined : t) }} tabs={tabs} />
+      {st.data.approvals?.map((a) => <p key={a.reviewId} className="small">Approved by <a href={`#/review/${a.reviewId}`}>{a.by ?? 'a person'}</a>, {exact(a.at)}</p>)}
+      <Tabs label="Details of this step" value={at} onChange={(t) => { setTab(t); onTab(t === 'data' ? undefined : t) }} tabs={tabs} />
       {at === 'data' && <>
         {run.purged && <p className="small muted">The data was deleted by the retention rule.</p>}
-        <InOut ctx={ctx} input={b.input ?? asked?.data} inOf={ctx.boxes[node]?.in} noInput={b.status === 'running' ? 'Recorded when the box is done.' : undefined} output={b.output} outOf={ctx.boxes[node]?.out} none={b.status === 'failed' ? 'None, the box failed.' : b.status === 'ok' ? 'None.' : 'None yet.'} />
+        <InOut ctx={ctx} input={b.input ?? asked?.data} inOf={ctx.boxes[node]?.in} noInput={b.status === 'running' ? 'Recorded when the step is done.' : undefined} output={b.output} outOf={ctx.boxes[node]?.out} none={b.status === 'failed' ? 'None, the step failed.' : b.status === 'ok' ? 'None.' : 'None yet.'} />
         {b.status === 'ok' && caseBoxes.data?.boxes.includes(node) && <KeepBoxCase runId={run.id} n={{ nodeId: node, visit }} />}
       </>}
-      {at === 'changed' && <ChangeList changes={changes} before="Input" after="Output" removed="not passed on" empty={b.status === 'failed' ? 'The box failed, so there is nothing to compare.' : 'The box changed nothing.'} />}
+      {at === 'changed' && <ChangeList changes={changes} before="Input" after="Output" removed="not passed on" empty={b.status === 'failed' ? 'The step failed, so there is nothing to compare.' : 'The step changed nothing.'} />}
       {at === 'model' && <Conversation step={st.data} calls={models} order={ctx.boxes[node]?.out} />}
       {at === 'calls' && <CallList ctx={ctx} calls={calls} />}
       {at === 'log' && <Log events={events} start={run.startedAt ?? run.createdAt} />}
@@ -227,7 +238,7 @@ function Conversation({ step, calls, order }: { step: Step; calls: EventRow[]; o
   ]
   return (
     <div className="rp-talks">
-      {calls.length === 0 && <p className="muted">No model call is recorded for this box.</p>}
+      {calls.length === 0 && <p className="muted">No model call is recorded for this step.</p>}
       {calls.map((c, i) => <Talk key={c.seq} call={c} step={step} order={order} title={calls.length > 1 ? `Call ${i + 1} of ${calls.length}` : undefined} />)}
       {(parts.length > 0 || step.typedPrompt) && (
         <ul className="rp-parts">{step.typedPrompt && <li>The prompt was typed for this rerun.</li>}{parts.map((p) => <li key={p.id}><details><summary>{p.name}</summary><pre className="rd-json" tabIndex={0}>{p.text}</pre></details></li>)}</ul>
@@ -267,7 +278,7 @@ function CallBody({ ctx, c, step, order }: { ctx: Ctx; c: EventRow; step?: Step;
   return <><CallFacts c={c} />{error && <Why>{String(error)}</Why>}<InOut ctx={ctx} input={input} output={typeof output === 'string' ? parsedJson(output) ?? output : output} inTitle="Sent" outTitle="Received" none={error ? 'None, the call failed.' : 'Nothing.'} /></>
 }
 const CallList = ({ ctx, calls }: { ctx: Ctx; calls: EventRow[] }) => (
-  <ul className="rp-calls" aria-label="Outside calls of this box">
+  <ul className="rp-calls" aria-label="Outside calls of this step">
     {calls.map((c) => (
       <li key={c.seq}><details><summary><b>{EVENT_WORDS[c.type] ?? c.type}</b> <span className="op-wrap">{String(c.data.name ?? '')}</span><span className="muted op-num">{c.data.error ? 'failed · ' : ''}{dur(c.data.replayed ? 0 : c.data.ms)}{c.data.costUsd ? ` · ${usd(c.data.costUsd)}` : ''}</span></summary><div className="col"><CallBody ctx={ctx} c={c} /></div></details></li>
     ))}
@@ -341,7 +352,7 @@ export function ItemPane({ ctx, span, loop }: { ctx: Ctx; span: Span; loop?: Spa
       <Head icon={<Icon name="list" />} title={<>{nameOf(span, ctx.label)}{total ? <span className="muted"> of {num(total)}</span> : null}</>} status={statusOf(span)} />
       <Facts items={[`in ${ctx.label(span.name)}`, times(span), span.costUsd > 0 && usd(span.costUsd)]} />
       {broke ? <><Why>{boxes.length > 1 && <b>{ctx.label(broke.name)}: </b>}{broke.error ?? span.error ?? 'No reason was recorded.'}</Why><WentOn ctx={ctx} node={broke.name} item /></> : span.error && <Why>{span.error}</Why>}
-      {boxes.length > 1 && <ol className="rp-path" aria-label="Boxes this item went through">{boxes.map((b) => <li key={b.id}><button type="button" className="sm" onClick={() => ctx.select(b)}>{b.state === 'failed' && <Icon name="xCircle" size={14} />}{ctx.label(b.name)}{b.exit ? <span className="muted">: {b.exit}</span> : null}</button></li>)}</ol>}
+      {boxes.length > 1 && <ol className="rp-path" aria-label="Steps this item went through">{boxes.map((b) => <li key={b.id}><button type="button" className="sm" onClick={() => ctx.select(b)}>{b.state === 'failed' && <Icon name="xCircle" size={14} />}{ctx.label(b.name)}{b.exit ? <span className="muted">: {b.exit}</span> : null}</button></li>)}</ol>}
       {(a.error && !a.data) || (z.error && !z.data) ? <ErrorState what="this item" error={(a.error ?? z.error)!} retry={() => { a.reload(); z.reload() }} /> : !a.data || !z.data ? <Skeleton rows={5} label="Loading the item" />
         : <InOut ctx={ctx} input={a.data.box.input} inOf={ctx.boxes[first!.node!]?.in} output={z.data.box.output} outOf={ctx.boxes[last!.node!]?.out} none={span.state === 'failed' ? 'None, the item failed.' : 'None.'} />}
     </div>
@@ -350,6 +361,7 @@ export function ItemPane({ ctx, span, loop }: { ctx: Ctx; span: Span; loop?: Spa
 
 /** A wait that no box did anything in. */
 export function PausePane({ ctx, span }: { ctx: Ctx; span: Span }) {
-  const words = span.kind === 'pause' ? `A try of ${ctx.label(span.name)} failed, and the box is set to try again later.` : 'No worker was free yet. When this is long or often, more workers help.'
-  return <div className="rp"><Head icon={<Icon name="clock" />} title={nameOf(span, ctx.label)} status={span.end === null ? 'waiting' : undefined} /><Facts items={[dur(span.ms), <span className="muted">from {exact(span.start)}{span.end ? ` to ${exact(span.end)}` : ''}</span>]} /><p>{words}</p></div>
+  const f = span.waitFor
+  const words = f ? (span.end === null ? (f.until ? `Goes on by itself on ${exact(f.until)}.` : 'It goes on when that is over.') : f.expired && f.kind !== 'time' ? 'Nothing came in time.' : '') : span.kind === 'pause' ? `A try of ${ctx.label(span.name)} failed, and the step is set to try again later.` : 'No worker was free yet. When this is long or often, more workers help.'
+  return <div className="rp"><Head icon={<Icon name="clock" />} title={nameOf(span, ctx.label)} status={span.end === null ? 'waiting' : undefined} /><Facts items={[dur(span.ms), <span className="muted">from {exact(span.start)}{span.end ? ` to ${exact(span.end)}` : ''}</span>]} />{words && <p>{words}</p>}{f?.kind === 'child' && <RunCalls ctx={ctx} at={span} />}{(f?.kind === 'message' || span.end === null) && <RunMail ctx={ctx} />}</div>
 }

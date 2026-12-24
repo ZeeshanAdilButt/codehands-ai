@@ -1,7 +1,7 @@
-import { useContext, useMemo, useState } from 'react'
+import { Fragment, useContext, useMemo, useState } from 'react'
 import { DEL, POST, download, useGet, Hosted } from '../api'
-import { DataTable, PageHead, Spinner, toast, type Column } from '../ui'
-import { Async, Code, Confirm, EmptyState, ErrorState, Meter, ScrollTable, Section, Skeleton, StatusPill, Tag, ago, exact, flatten, plural, short, usd, useAct, useQuery } from '../operate-ui'
+import { Button, DataTable, Icon, IconButton, LinkButton, Menu, PageHeader, Select, Spinner } from '../ui'
+import { Async, Code, Confirm, EmptyState, ErrorState, ScrollTable, Section, Skeleton, Tag, ago, dur, exact, flatten, plural, usd, useAct, useQuery, useStepNames, verOf } from '../operate-ui'
 import { ScoringRules, type Rule } from './ScoringRules'
 import { CaseForm, ImportCases, type Case } from './TestCaseDialogs'
 
@@ -52,8 +52,13 @@ export function Tests() {
   const { busy, act } = useAct(mx.reload)
   const [running, setRunning] = useState<Bundle>()
   const [estimate, setEstimate] = useState<string>()
-  const [openCase, setOpenCase] = useState<string>()
-  const [pickBundle, setPickBundle] = useState<string>()
+  /** The result that is looked into: a case on a version. */
+  const [open, setOpen] = useState<{ c: string; b: string }>()
+  const [allVersions, setAllVersions] = useState(false)
+  // the matrix holds the newest versions only, so the numbers come from the full list, as on Deployments
+  const every = useGet<{ bundles: { id: string }[] }>(name ? `/v1/workflows/${name}/deployments` : null)
+  const ver = (id: string) => verOf(every.data?.bundles ?? mx.data?.bundles ?? [], id)
+  const steps = useStepNames([name])
   const [adding, setAdding] = useState(false)
   const [importing, setImporting] = useState(false)
   const [editing, setEditing] = useState<Case>()
@@ -69,18 +74,16 @@ export function Tests() {
   const unrecorded = mx.data?.cases.filter((c) => !c.sourceRunId).length ?? 0
 
   const summary = useMemo(() => (mx.data ? summarise(mx.data) : []), [mx.data])
-  const latest = summary.find((s) => s.scored > 0)
-  const viewBundle = mx.data?.bundles.find((b) => b.id === (pickBundle ?? latest?.b.id)) ?? mx.data?.bundles[0]
   const live = summary.find((s) => s.b.labels.includes('live'))
   const next = summary.find((s) => !s.b.labels.includes('live') && s.rate !== null && (s.b.labels.includes('staging') || s.b.labels.includes('draft') || s.b.labels.includes('canary')))
 
-  const bundleCols: Column<ReturnType<typeof summarise>[number]>[] = [
-    { key: 'id', header: 'Deployment', primary: true, cell: (s) => <><button className="op-link" onClick={() => setPickBundle(s.b.id)} aria-label={`Show the results of ${short(s.b.id)}`}><span className="op-mono">{short(s.b.id)}</span></button><div className="small muted" title={exact(s.b.createdAt)}>{ago(s.b.createdAt)}</div></> },
-    { key: 'labels', header: 'Labels', cell: (s) => <span className="row">{s.b.labels.length ? s.b.labels.map((l) => <Tag key={l} tone={l === 'live' ? 'g' : undefined}>{l}</Tag>) : <span className="muted small">none</span>}</span> },
-    { key: 'rate', header: 'Pass rate', cell: (s) => (s.rate === null ? <span className="muted">Not scored yet</span> : <span className="op-stack"><span className="row"><Meter value={s.ok} max={s.scored} label={`${s.ok} of ${s.scored} cases pass`} tone={s.rate >= 0.9 ? 'g' : s.rate >= 0.6 ? 'w' : 'b'} /><b className="op-num">{Math.round(s.rate * 100)}%</b></span><span className="small muted">{s.ok} of {s.scored} cases{s.scored < (mx.data?.cases.length ?? 0) ? `, ${(mx.data?.cases.length ?? 0) - s.scored} not scored yet` : ''}</span></span>) },
-    { key: 'vs', header: 'Against the one before', secondary: true, cell: (s) => (s.older && s.rate !== null ? (s.fixed || s.broke ? <span className="row">{s.fixed > 0 && <Tag tone="g">{plural(s.fixed, 'case')} fixed</Tag>}{s.broke > 0 && <Tag tone="b">{plural(s.broke, 'case')} now failing</Tag>}</span> : <span className="muted small">No change</span>) : <span className="muted small">{s.rate === null ? '' : 'Nothing older to compare'}</span>) },
-    { key: 'run', header: '', cell: (s) => <button className="sm" disabled={!mx.data?.cases.length || !!busy} onClick={() => ask(s.b)} title={mx.data?.cases.length ? undefined : 'There are no test cases to replay yet'}>{busy === s.b.id ? <><Spinner /> Scoring</> : s.rate === null ? 'Run now' : 'Run again'}</button> },
-  ]
+  // the newest four, and always the live one
+  const cols = allVersions ? summary : summary.filter((s, i) => i < 4 || s.b.labels.includes('live'))
+  const cases = mx.data?.cases ?? []
+  const says = !mx.data ? undefined
+    : !cases.length ? 'No cases yet, so nothing tells you whether a change helps or hurts.'
+    : !live || live.rate === null ? `${plural(cases.length, 'case')}. ${live ? 'The live version has not been tested on them.' : 'No version is live.'}`
+    : `${ver(live.b.id)} is live and passes ${live.ok} of ${live.scored}.${next && next.rate !== null ? ` ${ver(next.b.id)}, in ${next.b.labels.filter((l) => l !== 'live')[0]}, passes ${next.ok} of ${next.scored}${next.rate < live.rate! ? ', fewer than live' : next.rate > live.rate! ? ', more than live' : ''}.` : ''}`
 
   const ask = async (b: Bundle) => {
     setEstimate(undefined)
@@ -94,88 +97,94 @@ export function Tests() {
   }
   const run = async () => {
     if (!running) return
-    const ok = await act(running.id, async () => POST(`/v1/workflows/${name}/bundles/${running.id}/score`), (r: any) => `Scored ${short(running.id)}: ${r.score === null ? 'no cases' : `${Math.round(r.score * 100)}% on ${plural(r.results.length, 'case')}`}.`)
-    if (ok) { setRunning(undefined); setPickBundle(running.id) }
+    const ok = await act(running.id, async () => POST(`/v1/workflows/${name}/bundles/${running.id}/score`), (r: any) => `${ver(running.id)}: ${r.score === null ? 'no cases to test' : `${Math.round(r.score * 100)}% right on ${plural(r.results.length, 'case')}`}.`)
+    if (ok) { setRunning(undefined); cmp.reload() }
   }
 
   return (
     <>
-      <PageHead title="Tests" sub={"A test case is an input and the output you expect. Mark a run correct, write a case or import a file. Each version is scored on them, so you see a change help or hurt before it goes live."}>
-        {wfs.data && wfs.data.length > 0 && <label className="sr" htmlFor="tw">Workflow</label>}
-        {wfs.data && wfs.data.length > 0 && <select id="tw" aria-label="Workflow" value={name} onChange={(e) => Q.set({ workflow: e.target.value })} style={{ width: 'auto' }}>{wfs.data.map((w) => <option key={w.name}>{w.name}</option>)}</select>}
-      </PageHead>
+      <PageHeader title="Tests" description={says ?? null} actions={wfs.data && wfs.data.length > 0 && <>
+        <Select aria-label="Workflow" value={name} onChange={(e) => { setOpen(undefined); Q.set({ workflow: e.target.value }) }} style={{ width: 'auto' }}>{wfs.data.map((w) => <option key={w.name}>{w.name}</option>)}</Select>
+        {mx.data && <Button variant="primary" onClick={() => setAdding(true)}>Add a case</Button>}
+      </>} />
 
       {wfs.error && !wfs.data ? <section className="card"><ErrorState what="workflows" error={wfs.error} retry={wfs.reload} /></section> : !wfs.data ? <section className="card"><Skeleton rows={5} /></section> : !name ? <section className="card"><EmptyState title="No workflow yet" action={hosted ? undefined : <a href="#/ask"><button>Ask AI to build one</button></a>}>Tests belong to a workflow. {hosted ? 'Deploy one to this server first.' : 'Build or deploy one first.'}</EmptyState></section> : mx.error && !mx.data ? <section className="card"><ErrorState what="the tests" error={mx.error} retry={mx.reload} /></section> : !mx.data ? <section className="card"><Skeleton rows={7} label="Loading the tests" /></section> : (
         <>
-          {live && next && live.rate !== null && next.rate !== null ? (
-            <section className="card" aria-label="Before and after">
-              <div className="op-ba">
-                <BA title="Live now" s={live} />
-                <span className="op-ba-arrow" aria-hidden="true">to</span>
-                <BA title={`${next.b.labels.filter((l) => l !== 'live')[0] ?? 'Newest'} version`} s={next} />
+          <section className="col" aria-labelledby="cases">
+            <div className="card-head">
+              <h2 id="cases">Cases by version</h2>
+              <div className="row">
+                {summary.length > cols.length || allVersions ? <Button size="sm" variant="quiet" onClick={() => setAllVersions(!allVersions)}>{allVersions ? 'Newest versions only' : `Show all ${summary.length} versions`}</Button> : null}
+                <Button size="sm" variant="quiet" disabled={!rules.data || rules.loading || !!rules.error} onClick={() => setScoring(true)}>Scoring rules{rules.data?.rules.length ? ` (${rules.data.rules.length})` : ''}</Button>
+                <Button size="sm" variant="quiet" onClick={() => setImporting(true)}>Import</Button>
+                <Menu label="Export the cases" align="end" triggerClass="btn sm quiet" trigger={<>Export</>} items={[{ label: 'Export CSV', disabled: !cases.length || !!busy, onSelect: () => void save('csv') }, { label: 'Export JSON', disabled: !cases.length || !!busy, onSelect: () => void save('json') }]} />
               </div>
-              <p className="op-note" role="status">{next.rate > live.rate ? `The ${next.b.labels[0] ?? 'new'} version passes ${next.ok - live.ok > 0 ? plural(next.ok - live.ok, 'more case') : 'more of the cases'} than the live one.` : next.rate < live.rate ? `The ${next.b.labels[0] ?? 'new'} version passes fewer cases than the live one. Check which ones before moving it live.` : 'Both versions pass the same share of cases.'} <a href={`#/deployments/${name}`}>Open deployments</a></p>
-            </section>
-          ) : mx.data.bundles.length > 1 && mx.data.cases.length > 0 && <Section><p className="op-note">To see a before and after, score the live deployment and a draft or staging one. Use Run now below.</p></Section>}
-
-          <Section flush id="bundles" title="Pass rate by deployment" hint="Newest first. A case passes when the version reproduces every field you expected, or meets the scoring rule set for it.">
-            {mx.data.bundles.length === 0 ? <EmptyState title="Nothing is deployed for this workflow yet">Deploy it from a client folder, then come back to score it.</EmptyState> : (
-              <DataTable<ReturnType<typeof summarise>[number]> caption="Deployments and their pass rate" rows={summary} rowKey={(s) => s.b.id} selectedKey={viewBundle?.id} columns={bundleCols} />
-            )}
-          </Section>
-
-          <Section flush id="cases" title={`Test cases (${mx.data.cases.length})`} hint={viewBundle ? <>Results on deployment <span className="op-mono">{short(viewBundle.id)}</span>{viewBundle.labels.length ? ` (${viewBundle.labels.join(', ')})` : ''}. Pick another row above to see its results.</> : undefined}
-            actions={<>
-              <button className="sm pri" onClick={() => setAdding(true)}>Add a case</button>
-              <button className="sm" disabled={!rules.data || rules.loading || !!rules.error} onClick={() => setScoring(true)}>Scoring rules{rules.data?.rules.length ? ` (${rules.data.rules.length})` : ''}</button>
-              <button className="sm" onClick={() => setImporting(true)}>Import</button>
-              <button className="sm" disabled={!mx.data.cases.length || !!busy} onClick={() => save('csv')}>Export CSV</button>
-              <button className="sm" disabled={!mx.data.cases.length || !!busy} onClick={() => save('json')}>Export JSON</button>
-            </>}>
-            {mx.data.cases.length === 0 ? <EmptyState title="No test cases yet">Add one from a real run below, write one with Add a case, or import a file. The more kinds of input the cases cover, the more a pass rate means.</EmptyState> : (
-              <ul className="op-cards" style={{ margin: 0, padding: 0, listStyle: 'none' }}>
-                {mx.data.cases.map((c) => {
-                  const r = viewBundle ? mx.data!.results[viewBundle.id]?.[c.id] : undefined
-                  const open = openCase === c.id
-                  return (
-                    <li key={c.id}>
-                      <div className="op-rowcard">
-                        <span className="top">
-                          <span className="row">{r?.status === 'purged' ? <Tag tone="w">Cannot be checked</Tag> : r ? <StatusPill status={passed(r) ? 'finished' : 'failed'} label={passed(r) ? 'Passes' : r.status === 'needs_recording' ? 'Cannot be checked' : r.status && r.status !== 'finished' ? `Ended ${r.status}` : `${Math.round(r.score * 100)}% right`} /> : <Tag>Not scored on this one</Tag>}<b className="op-wrap">{c.name}</b></span>
-                          <span className="row">{c.tags.map((t) => <Tag key={t}>{t}</Tag>)}{r && !passed(r) && <button className="sm" aria-expanded={open} onClick={() => setOpenCase(open ? undefined : c.id)}>{open ? 'Hide why' : r.status === 'purged' ? 'Why' : 'Why it failed'}</button>}<button className="sm" aria-label={`Edit ${c.name}`} onClick={() => setEditing(c)}>Edit</button><button className="sm" aria-label={`Delete ${c.name}`} onClick={() => setDeleting(c)}>Delete</button></span>
-                        </span>
-                        <span className="meta">{c.sourceRunId ? <a href={`#/runs/${c.sourceRunId}`}>From run {short(c.sourceRunId)}</a> : <span title="Written by hand or imported. It is run on its input, with no recorded answers from outside systems or people.">No recording</span>}<span>Added {ago(c.createdAt)}</span>{r?.runId && <a href={`#/runs/${r.runId}`}>The replay</a>}</span>
-                        {open && r && <WhyFailed c={c} r={r} rules={rules.data?.rules ?? []} />}
-                      </div>
-                    </li>
-                  )
-                })}
-              </ul>
-            )}
-          </Section>
-
-          <Section id="model-compare" title="Per-box model cost & score comparison" hint="Compares scored deployments by test score, replay cost, and which model each box used.">
-            <Async state={cmp} what="comparison" rows={2}>{() => !cmp.data?.length ? <EmptyState title="No scored deployments yet">Run a test set on a deployment to compare per-box models and costs.</EmptyState> : (
-              <ScrollTable label="Per-box model comparison">
-                <table className="op-table">
-                  <thead><tr><th>Deployment</th><th>Score</th><th>Total cost</th><th>Box</th><th>Models used</th><th>Avg latency</th><th>Box cost</th></tr></thead>
+            </div>
+            {!cases.length ? <EmptyState title="No cases yet" action={<Button variant="primary" onClick={() => setAdding(true)}>Add a case</Button>}>A case is an input and the answer you expect. Every version is tried on all of them, so you see what a change breaks before it goes live. The quickest start is a real run that came out right, below.</EmptyState>
+            : !mx.data.bundles.length ? <EmptyState title="Nothing is deployed for this workflow yet">Deploy it, then come back to try it on your cases.</EmptyState> : (
+              <ScrollTable label="Cases by version">
+                <table className="tm">
+                  <thead>
+                    <tr>
+                      <th scope="col" className="tm-case">{plural(cases.length, 'case')}</th>
+                      {cols.map((s) => (
+                        <th key={s.b.id} scope="col" data-live={s.b.labels.includes('live')}>
+                          <b>{ver(s.b.id)}</b>
+                          <span className="small muted" title={exact(s.b.createdAt)}>{s.b.labels.length ? s.b.labels.join(', ') : ago(s.b.createdAt)}</span>
+                        </th>
+                      ))}
+                      <th aria-hidden="true" />
+                    </tr>
+                  </thead>
                   <tbody>
-                    {cmp.data.flatMap((b) => (b.boxes.length ? b.boxes : [{ nodeId: '—', models: [], runs: 0, avgMs: 0, costUsd: 0, tokensIn: 0, tokensOut: 0 }]).map((box, idx) => (
-                      <tr key={`${b.bundleId}:${box.nodeId}`}>
-                        <td>{idx === 0 ? <><span className="op-mono">{short(b.bundleId)}</span> {b.labels.map((l) => <Tag key={l}>{l}</Tag>)}</> : ''}</td>
-                        <td className="op-num">{idx === 0 && b.score !== null ? `${Math.round(b.score * 100)}%` : ''}</td>
-                        <td className="op-num">{idx === 0 ? usd(b.totalCostUsd) : ''}</td>
-                        <td><code>{box.nodeId}</code></td>
-                        <td>{box.models.length ? box.models.map((m) => <Tag key={m}>{m}</Tag>) : <span className="muted small">none</span>}</td>
-                        <td className="op-num">{box.avgMs} ms</td>
-                        <td className="op-num">{usd(box.costUsd)}</td>
-                      </tr>
-                    )))}
+                    {cases.map((c) => (
+                      <Fragment key={c.id}>
+                        <tr>
+                          <th scope="row" className="tm-case"><span>{c.name}</span><span className="small muted">{[c.tags.join(', '), !c.sourceRunId && 'no recording'].filter(Boolean).join(', ')}{c.sourceRunId && <>{c.tags.length > 0 && ', '}<a href={`#/runs/${c.sourceRunId}`}>from a run</a></>}</span></th>
+                          {cols.map((s) => <td key={s.b.id} data-live={s.b.labels.includes('live')}><Outcome r={mx.data!.results[s.b.id]?.[c.id]} what={`${c.name} on ${ver(s.b.id)}`} open={open?.c === c.id && open.b === s.b.id} toggle={() => setOpen(open?.c === c.id && open.b === s.b.id ? undefined : { c: c.id, b: s.b.id })} /></td>)}
+                          <td className="tm-act"><IconButton icon="pencil" size="sm" label={`Edit ${c.name}`} onClick={() => setEditing(c)} /><IconButton icon="trash" size="sm" label={`Delete ${c.name}`} onClick={() => setDeleting(c)} /></td>
+                        </tr>
+                        {open?.c === c.id && mx.data!.results[open.b]?.[c.id] && <tr className="tm-why"><td colSpan={cols.length + 2}><WhyFailed key={open.b} c={c} r={mx.data!.results[open.b][c.id]} on={ver(open.b)} rules={rules.data?.rules ?? []} /></td></tr>}
+                      </Fragment>
+                    ))}
+                  </tbody>
+                  <tfoot>
+                    <tr>
+                      <th scope="row" className="tm-case">Passes</th>
+                      {cols.map((s) => (
+                        <td key={s.b.id} data-live={s.b.labels.includes('live')}>
+                          <b className="op-num">{s.rate === null ? 'Not tested' : `${s.ok} of ${s.scored}`}</b>
+                          {s.older && s.rate !== null && (s.fixed > 0 || s.broke > 0) && <span className="small muted">{[s.fixed > 0 && `${s.fixed} fixed`, s.broke > 0 && `${s.broke} broken`].filter(Boolean).join(', ')}</span>}
+                          <Button size="sm" loading={busy === s.b.id} disabled={!!busy} onClick={() => ask(s.b)} aria-label={`${s.rate === null ? 'Run now' : 'Run again'} on ${ver(s.b.id)}`}>{s.rate === null ? 'Run now' : 'Run again'}</Button>
+                        </td>
+                      ))}
+                      <td />
+                    </tr>
+                  </tfoot>
+                </table>
+              </ScrollTable>
+            )}
+          </section>
+
+          {cmp.data && cmp.data.length > 0 && (
+            <Section id="model-compare" title="What each version costs" hint="Time and money of every step, over the runs of these cases.">
+              <ScrollTable label="Models, time and cost of every step">
+                <table className="op-table">
+                  <thead><tr><th>Step</th><th>Model</th><th className="r">Time</th><th className="r">Cost</th></tr></thead>
+                  <tbody>
+                    {cmp.data.map((b) => (
+                      <Fragment key={b.bundleId}>
+                        <tr className="tm-group"><th scope="rowgroup" colSpan={3}>{ver(b.bundleId)}<span className="small muted">{[...b.labels, b.score !== null && `${Math.round(b.score * 100)}% right on average`].filter(Boolean).map((x) => `, ${x}`).join('')}</span></th><td className="r op-num">{usd(b.totalCostUsd)}</td></tr>
+                        {b.boxes.filter((x) => x.models.length > 0).map((x) => (
+                          <tr key={x.nodeId}><td className="tm-step">{steps(name, x.nodeId)}</td><td className="muted">{x.models.join(', ')}</td><td className="r op-num">{dur(x.avgMs)}</td><td className="r op-num">{usd(x.costUsd)}</td></tr>
+                        ))}
+                      </Fragment>
+                    ))}
                   </tbody>
                 </table>
               </ScrollTable>
-            )}</Async>
-          </Section>
+            </Section>
+          )}
 
           <AddFromRuns workflow={name} existing={new Set(mx.data.cases.map((c) => c.sourceRunId ?? ''))} onAdded={mx.reload} />
         </>
@@ -185,30 +194,27 @@ export function Tests() {
       {scoring && name && <ScoringRules workflow={name} cases={mx.data?.cases ?? []} rules={rules.data?.rules ?? []} onSaved={() => { rules.reload(); changed() }} onClose={() => setScoring(false)} />}
       {deleting && (
         <Confirm title={`Delete “${deleting.name}”?`} confirm="Delete" danger busy={busy === deleting.id} onConfirm={remove} onCancel={() => setDeleting(undefined)}>
-          <p>The case and its results are removed, and each deployment's score is worked out from the cases that are left. This cannot be undone.</p>
+          <p>The case and its results are removed, and each version's score is worked out from the cases that are left. This cannot be undone.</p>
         </Confirm>
       )}
       {running && (
-        <Confirm title={`Score ${short(running.id)} on ${plural(mx.data?.cases.length ?? 0, 'case')}?`} confirm="Run now" busy={busy === running.id} onConfirm={run} onCancel={() => setRunning(undefined)}>
-          <p>Every test case is replayed on this deployment. Outside systems answer from the recorded run, so nothing is written anywhere. A model that is not a stand-in is called for real.</p>
-          {unrecorded > 0 && <p>{plural(unrecorded, 'case')} {unrecorded === 1 ? 'has' : 'have'} no recording, so every model box there calls its model. A case that needs any other outside answer, or a person, does not pass.</p>}
+        <Confirm title={`Try ${ver(running.id)} on ${plural(mx.data?.cases.length ?? 0, 'case')}?`} confirm="Run now" busy={busy === running.id} onConfirm={run} onCancel={() => setRunning(undefined)}>
+          <p>Every case is run again on this version. Outside systems answer from the recorded run, so nothing is written anywhere. A model that is not a stand-in is called for real.</p>
+          {unrecorded > 0 && <p>{plural(unrecorded, 'case')} {unrecorded === 1 ? 'has' : 'have'} no recording, so every step there calls its model. A case that needs any other outside answer, or a person, does not pass.</p>}
           {rules.data?.rules.some((r) => r.type === 'judge') && <p>A judge rule can add model calls, which this estimate does not include.</p>}
-          <p className="small muted">{estimate ? `Estimated cost: ${estimate}.` : 'Working out the cost.'} The pass rate and score are saved on the deployment.</p>
+          <p className="small muted">{estimate ? `Estimated cost: ${estimate}.` : 'Working out the cost.'} The result is saved with the version.</p>
         </Confirm>
       )}
     </>
   )
 }
 
-function BA({ title, s }: { title: string; s: ReturnType<typeof summarise>[number] }) {
-  return (
-    <div className="op-ba-side">
-      <span className="small muted">{title}</span>
-      <b className="op-ba-n">{s.rate === null ? 'Not scored' : `${Math.round(s.rate * 100)}%`}</b>
-      <Meter value={s.ok} max={Math.max(1, s.scored)} label={`${title}: ${s.ok} of ${s.scored} cases pass`} tone={(s.rate ?? 0) >= 0.9 ? 'g' : (s.rate ?? 0) >= 0.6 ? 'w' : 'b'} />
-      <span className="small muted">{s.ok} of {s.scored} cases pass · <span className="op-mono">{short(s.b.id)}</span></span>
-    </div>
-  )
+/** One case on one version: a quiet mark that opens the run when it passed, a red one that opens the reason when it did not. */
+function Outcome({ r, what, open, toggle }: { r?: Result; what: string; open: boolean; toggle: () => void }) {
+  if (!r) return <span className="tm-none">Not tested</span>
+  if (passed(r)) return r.runId ? <a className="tm-ok" href={`#/runs/${r.runId}`} aria-label={`${what} passes. Open the run`}><Icon name="check" size={14} />Passes</a> : <span className="tm-ok"><Icon name="check" size={14} />Passes</span>
+  const word = r.status === 'purged' || r.status === 'needs_recording' ? 'Cannot check' : r.status && r.status !== 'finished' ? 'Did not finish' : `${Math.round(r.score * 100)}% right`
+  return <button type="button" className="tm-fail" data-soft={r.status === 'purged' || r.status === 'needs_recording'} aria-expanded={open} aria-label={`${what}: ${word}. Why`} onClick={toggle}>{word}<Icon name={open ? 'chevronUp' : 'chevronDown'} size={12} /></button>
 }
 
 /** The value at a path such as `nodes.read.lines[0].sku`, or how long a list is for `...lines.length`. */
@@ -222,7 +228,7 @@ function Value({ v }: { v: unknown }) {
 }
 
 /** For a case that did not pass: each field it got wrong, what was expected, what the replay produced and why that is a miss. */
-function WhyFailed({ c, r, rules }: { c: Case; r: Result; rules: Rule[] }) {
+function WhyFailed({ c, r, on, rules }: { c: Case; r: Result; on: string; rules: Rule[] }) {
   const out = useGet<any>(r.runId ? `/v1/runs/${r.runId}` : null)
   const rows = r.misses.map((m) => {
     // in a list taken in any order there is no "item at the same place", so the whole list is what the replay gave
@@ -233,11 +239,12 @@ function WhyFailed({ c, r, rules }: { c: Case; r: Result; rules: Rule[] }) {
   })
   return (
     <div className="col" role="region" aria-label={`Why ${c.name} failed`}>
+      <p className="row" style={{ justifyContent: 'space-between' }}><b>{c.name} on {on}</b>{r.runId && <a className="small" href={`#/runs/${r.runId}`}>Open the run</a>}</p>
       {(r.status === 'needs_recording' || r.status === 'purged') && <div className="notice bad" role="alert">{r.misses[0]}</div>}
-      {r.status && !['finished', 'needs_recording', 'purged'].includes(r.status) && <div className="notice bad" role="alert">The replay ended {r.status}{out.data?.run.error ? `: ${out.data.run.error}` : ''}. {r.recorded && r.misses[0] && r.misses[0] !== 'replay did not finish' ? r.misses[0] : ''}</div>}
+      {r.status && !['finished', 'needs_recording', 'purged'].includes(r.status) && <div className="notice bad" role="alert">The run ended {r.status}{out.data?.run.error ? `: ${out.data.run.error}` : ''}. {r.recorded && r.misses[0] && r.misses[0] !== 'replay did not finish' ? r.misses[0] : ''}</div>}
       {rows.length > 0 && r.status === 'finished' && (
         <ScrollTable label="Fields that differ">
-          <table className="op-table"><thead><tr><th>Field</th><th>You expected</th><th>The replay gave</th><th>Why it is a miss</th></tr></thead><tbody>
+          <table className="op-table"><thead><tr><th>Field</th><th>You expected</th><th>It gave</th><th>Why that is wrong</th></tr></thead><tbody>
             {rows.map((x) => <tr key={x.path}><td><code>{x.path}</code></td><td className="op-wrap"><Value v={x.expected} /></td><td className="op-wrap">{out.data ? <Value v={x.got} /> : <Spinner />}</td><td className="op-wrap" style={{ minWidth: 220 }}>{x.why}</td></tr>)}
           </tbody></table>
         </ScrollTable>
@@ -249,20 +256,24 @@ function WhyFailed({ c, r, rules }: { c: Case; r: Result; rules: Rule[] }) {
 
 /** One click adds a finished run of this workflow as a test case. */
 function AddFromRuns({ workflow, existing, onAdded }: { workflow: string; existing: Set<string>; onAdded: () => void }) {
-  const runs = useGet<{ items: { id: string; customer: string | null; createdAt: string; trigger: string | null; costUsd: number }[] }>(`/v1/run-list?workflow=${encodeURIComponent(workflow)}&status=finished&mode=live,test&limit=12`)
+  const runs = useGet<{ items: { id: string; about: string | null; customer: string | null; createdAt: string; trigger: string | null }[] }>(`/v1/run-list?workflow=${encodeURIComponent(workflow)}&status=finished&mode=live,test&limit=12`)
   const { busy, act } = useAct(onAdded)
+  const [all, setAll] = useState(false)
   const cands = (runs.data?.items ?? []).filter((r) => !existing.has(r.id))
+  const add = (r: { id: string; about: string | null; createdAt: string }) => act(r.id, () => POST(`/v1/runs/${r.id}/mark-correct`, { name: r.about?.trim() || `${workflow}, ${exact(r.createdAt)}` }), 'Added as a test case.')
   return (
-    <Section flush id="add" title="Add a case from a real run" hint="Choose a run you have checked and that came out right. Its input and result become the case.">
-      <Async state={runs} what="recent runs" rows={3}>{() => cands.length === 0 ? <EmptyState title="No finished run to add">{runs.data?.items.length ? 'Every recent finished run is already a test case.' : 'Finished runs of this workflow show up here. Run a sample from the client folder to get one.'}</EmptyState> : (
-        <ul className="op-cards" style={{ margin: 0, padding: 0, listStyle: 'none' }}>
-          {cands.map((r) => (
-            <li key={r.id}><div className="op-rowcard"><span className="top"><span className="row"><a className="op-mono op-link" href={`#/runs/${r.id}`}>{short(r.id)}</a><span className="small muted">{r.customer ?? 'No customer'} · {r.trigger ?? 'unknown'} · {ago(r.createdAt)}</span></span><button className="sm" disabled={!!busy} onClick={() => act(r.id, () => POST(`/v1/runs/${r.id}/mark-correct`, { name: `${workflow} ${short(r.id)}` }), 'Added as a test case.')}>{busy === r.id ? <Spinner /> : 'Add as a test case'}</button></span></div></li>
-          ))}
-        </ul>
+    <Section flush id="add" title="Make a case from a real run" hint="Pick one you have checked and that came out right. Its input and its result become the case.">
+      <Async state={runs} what="recent runs" rows={3}>{() => cands.length === 0 ? <EmptyState title="No finished run to add">{runs.data?.items.length ? 'Every recent finished run is already a case.' : 'Finished runs of this workflow show here.'}</EmptyState> : (
+        <>
+          <DataTable caption="Runs that can become a case" rows={all ? cands : cands.slice(0, 5)} rowKey={(r) => r.id} columns={[
+            { key: 'about', header: 'Run', primary: true, cell: (r) => <a href={`#/runs/${r.id}`}>{r.about ?? 'Open the run'}</a> },
+            { key: 'who', header: 'Customer', cell: (r) => r.customer ?? <span className="muted">None</span> },
+            { key: 'when', header: 'Started', cell: (r) => <span className="muted" title={exact(r.createdAt)}>{ago(r.createdAt)}</span> },
+            { key: 'add', header: '', align: 'right', cell: (r) => <Button size="sm" loading={busy === r.id} disabled={!!busy} onClick={() => void add(r)} aria-label={`Make a case from ${r.about ?? 'this run'}`}>Make a case</Button> },
+          ]} />
+          {cands.length > 5 && <div><Button size="sm" variant="quiet" onClick={() => setAll(!all)}>{all ? 'Show fewer' : `Show ${cands.length - 5} more`}</Button></div>}
+        </>
       )}</Async>
     </Section>
   )
 }
-
-void toast

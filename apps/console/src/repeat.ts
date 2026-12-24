@@ -156,7 +156,7 @@ export function repeatScore(views: RepeatView[], ir?: IrLike): RepeatScore {
   const headline = pending.length
     ? `${ended.length} of ${n} runs have ended.`
     : steady
-      ? `All ${n} runs ended the same way and took the same path${outsideOnly.length ? '.' + outsideNote : ', and every box gave the same answer each time.'}`
+      ? `All ${n} runs ended the same way and took the same path${outsideOnly.length ? '.' + outsideNote : ', and every step gave the same answer each time.'}`
       : `${endSame} of ${n} runs ended the same way${pathSame < n ? `, ${pathSame} of ${n} took the same path` : ''}.${unsteady.length ? ` ${plural(unsteady.length, 'box', 'boxes')} gave different answers on ${unsteady.length === 1 ? 'its' : 'their'} own: ${unsteady.map((b) => `${b.label} (${b.cause === 'model' ? 'the model answered differently' : 'its code'})`).join(', ')}.` : ''}`
   return {
     runs: n,

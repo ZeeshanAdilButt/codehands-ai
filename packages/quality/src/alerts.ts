@@ -237,7 +237,7 @@ export class AlertService {
       if (n.ms >= o.ms * p.factor) {
         out.push({
           type: 'time_doubling', workflow, key: `${workflow}:${n.node_id}:${live}`, badBundleId: live,
-          message: `${workflow}: box "${n.node_id}" now takes ${Math.round(n.ms)} ms on average, ${(n.ms / o.ms).toFixed(1)} times the ${Math.round(o.ms)} ms of the previous bundle`,
+          message: `${workflow}: step "${n.node_id}" now takes ${Math.round(n.ms)} ms on average, ${(n.ms / o.ms).toFixed(1)} times the ${Math.round(o.ms)} ms of the previous version`,
           detail: { nodeId: n.node_id, avgMs: n.ms, previousAvgMs: o.ms, liveBundleId: live, previousBundleId: prev },
         })
       }
@@ -248,7 +248,7 @@ export class AlertService {
   private async reviewWaiting(tenantId: string, workflow: string | null, p: Record<string, number>): Promise<Breach[]> {
     const cutoff = new Date(this.clock.now().getTime() - p.hours * 3600_000)
     const rows = await this.root.forTenant(tenantId).query(`select v.workflow, count(*)::int as n, min(v.asked_at) as oldest from reviews v where v.status = 'asked' and not exists (select 1 from runs r where r.id = v.run_id and r.mode <> 'live') and v.asked_at < $1 and ($2::text is null or v.workflow = $2) group by v.workflow`, [cutoff.toISOString(), workflow])
-    return rows.map((r) => ({ type: 'review_waiting' as const, workflow: r.workflow as string, key: `${r.workflow}:reviews`, message: `${r.workflow}: ${r.n} review(s) have waited more than ${p.hours} hours (oldest since ${iso(r.oldest)})`, detail: { waiting: r.n, oldest: iso(r.oldest) } }))
+    return rows.map((r) => ({ type: 'review_waiting' as const, workflow: r.workflow as string, key: `${r.workflow}:reviews`, message: `${r.workflow}: ${r.n} ${Number(r.n) === 1 ? 'review has' : 'reviews have'} waited more than ${p.hours} hours (oldest since ${iso(r.oldest)})`, detail: { waiting: r.n, oldest: iso(r.oldest) } }))
   }
 
   private async connectionFailures(tenantId: string, workflow: string | null, p: Record<string, number>): Promise<Breach[]> {

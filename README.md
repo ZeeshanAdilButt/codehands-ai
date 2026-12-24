@@ -77,7 +77,7 @@ pnpm blueprints run # run every blueprint's test set with stand-ins
 
 What `pnpm demo` shows you: six emails arrive. One is not an order and stops early. Clean orders are created in the fake ERP. Two orders pause for a person (an unknown product, and a total above the limit) and continue after the order desk answers. One model answer is the wrong shape, so the harness retries it. A finished run becomes a test case. A replay changes one prompt and makes exactly one model call, with every outside call answered from the record. A new bundle is scored on the test set and the score gate refuses to promote it (0.85 against a required 0.9). It ends with the numbers from the event log.
 
-In the console, open **Ask AI**, describe a process, press **Generate files**, then **Run a test** on the Workflows screen. The first sign-in for the browser version is `owner@jiffy.local`, with the password in `.data/console/first-login.txt`. The desktop app signs you in by itself.
+In the console, open **Ask AI**, describe a process, press **Write the workflow**, then **Run a test** on the Workflows screen. The first sign-in for the browser version is `owner@codehands.local`, with the password in `.data/console/first-login.txt`. The desktop app signs you in by itself.
 
 ## Run it on your own computer without an API key
 

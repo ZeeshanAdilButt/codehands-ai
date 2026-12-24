@@ -215,8 +215,11 @@ export function useDialog<T extends HTMLElement>({ modal = true }: { modal?: boo
     const before = document.activeElement as HTMLElement | null
     const el = ref.current
     const items = () => [...(el?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])].filter((x) => x.offsetParent !== null || x === document.activeElement)
-    // a field with autofocus already has focus; otherwise the first control (or the dialog itself) takes it
-    if (el && !el.contains(document.activeElement)) (items()[0] ?? el).focus({ preventScroll: true })
+    // a field with autofocus already has focus; otherwise the first control under the head takes it, not the Close button
+    if (el && !el.contains(document.activeElement)) {
+      if (!el.hasAttribute('tabindex')) el.tabIndex = -1
+      ;(items().find((x) => !x.closest('.dialog-head, .dhead')) ?? el).focus({ preventScroll: true })
+    }
     const onKey = (e: KeyboardEvent) => {
       if (!modal || e.key !== 'Tab' || !el) return
       const list = items()
@@ -318,6 +321,7 @@ export function ConfirmHost() {
 export interface Crumb { label: string; href?: string }
 
 /** The top of a screen: breadcrumbs, the title, one line of description, and the actions on the right. */
+/** `description` says what is true now. Pass null while that is not known yet: its line is kept free, so the page does not jump. */
 export function PageHeader({ title, description, actions, breadcrumbs }: { title: ReactNode; description?: ReactNode; actions?: ReactNode; breadcrumbs?: Crumb[] }) {
   return (
     <header className="page-head">
@@ -328,7 +332,7 @@ export function PageHeader({ title, description, actions, breadcrumbs }: { title
           </nav>
         )}
         <h1>{title}</h1>
-        {description && <p className="muted">{description}</p>}
+        {description ? <p className="muted">{description}</p> : description === null && <p aria-hidden="true">{'\u00a0'}</p>}
       </div>
       {actions && <div className="row page-actions">{actions}</div>}
     </header>
@@ -352,6 +356,21 @@ export function Card({ title, description, actions, flush, children, className, 
     </div>
   )
   return <section className={cx('card', flush && 'flush', className)} aria-labelledby={title ? id : undefined} {...rest}>{head}{children}</section>
+}
+
+/** One fact about the thing on the page: its name at the left, the fact and what you can do with it at the right. For pages that are a short list of settings. */
+export function Facts({ children }: { children: ReactNode }) {
+  return <div className="facts">{children}</div>
+}
+export function Fact({ title, hint, actions, children }: { title: string; hint?: ReactNode; actions?: ReactNode; children: ReactNode }) {
+  const id = useId()
+  return (
+    <section className="fact" aria-labelledby={id}>
+      <div className="fact-name"><h2 id={id}>{title}</h2>{hint && <p className="small muted">{hint}</p>}</div>
+      <div className="fact-body">{children}</div>
+      {actions && <div className="fact-act">{actions}</div>}
+    </section>
+  )
 }
 
 /** A row of controls that belong together (filters and view options above a table, the tools of a canvas). */
@@ -411,10 +430,9 @@ export function Loading({ what }: { what?: string }) {
 export function InlineError({ title = 'Something went wrong', message, onRetry }: { title?: string; message?: ReactNode; onRetry?: () => void }) {
   return (
     <div className="empty inline-error" role="alert">
-      <span className="empty-icon bad"><Icon name="alertCircle" size={20} /></span>
-      <h3>{title}</h3>
+      <h3 className="row"><Icon name="alertCircle" size={16} />{title}</h3>
       {message && <p>{message}</p>}
-      {onRetry && <Button size="sm" icon="refresh" onClick={onRetry}>Try again</Button>}
+      {onRetry && <Button size="sm" onClick={onRetry}>Try again</Button>}
     </div>
   )
 }
@@ -723,8 +741,9 @@ const KIND_PATH: Record<string, string> = {
   review: 'M12 4a4 4 0 100 8 4 4 0 000-8zM4 21c0-4.4 3.6-7 8-7s8 2.6 8 7',
   action: 'M5 12h14M13 6l6 6-6 6',
   tool: 'M4 20l6-6M14 4l6 6-4 4-6-6z',
+  wait: 'M12 4a8 8 0 100 16 8 8 0 000-16zM12 8v4l3 2',
 }
-export const KIND_LABEL: Record<string, string> = { trigger: 'Trigger', agent: 'Agent', route: 'Route', decision: 'Decision', 'for-each': 'For each', code: 'Code step', review: 'Review', action: 'Action', tool: 'Tool' }
+export const KIND_LABEL: Record<string, string> = { trigger: 'Trigger', agent: 'Agent', route: 'Route', decision: 'Decision', 'for-each': 'For each', code: 'Code step', review: 'Review', action: 'Action', tool: 'Tool', wait: 'Wait' }
 export function KindIcon({ kind, size = 16 }: { kind: string; size?: number }) {
   return (
     <svg className="ico" viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">

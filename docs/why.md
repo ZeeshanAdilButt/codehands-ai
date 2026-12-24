@@ -84,7 +84,7 @@ So the path is data you can read, draw and test, and the model is a worker insid
 
 **In Code Hands AI.** The path is `workflow.yaml`: boxes, arrows, and where each box gets its input. The same file is drawn on the canvas, checked by the compiler and turned into a LangGraph graph. The model can never edit it while a run is happening. Arrows can branch (`safe.yes -> create`, `safe.no -> desk`), loop back, or repeat for each attachment (`flow/for-each`).
 
-There are nine kinds of box: `trigger`, `agent`, `long-agent`, `route`, `decision`, `for-each`, `code`, `review` and `action`. An `agent` box calls a model once, for one job. Only the `long-agent` kind plans and chooses its own steps (see [15](#15-long-tasks-save-your-place)).
+There are ten kinds of box: `trigger`, `agent`, `long-agent`, `route`, `decision`, `for-each`, `wait`, `code`, `review` and `action`. An `agent` box calls a model once, for one job. Only the `long-agent` kind plans and chooses its own steps (see [15](#15-long-tasks-save-your-place)).
 
 A useful way to think about it is a dial:
 
@@ -154,9 +154,9 @@ Step retries are only safe because of **idempotency**: doing the same thing twic
 
 Add rules that are not up to the model at all. For example: "an order over 10,000 always needs a person".
 
-**In Code Hands AI.** A `reviews/person` box calls `ctx.askHuman`. The engine saves a checkpoint, marks the run `waiting`, and lets the worker go. When someone answers (in the console, or, where the owner allowed it, from a signed email link or a Slack button), a `resume` job continues the run exactly where it stopped. If two people answer at once, one wins. If the person corrects the data, the correction is stored as feedback, which later feeds the quality loop ([7](#7-tests-and-judges-know-if-a-change-made-things-better)).
+**In Code Hands AI.** A `reviews/person` box calls `ctx.askHuman`. The engine saves a checkpoint, marks the run `waiting`, and lets the worker go. When someone answers (in the console, or, where the owner allowed it, from a signed email link or a Slack button), a `resume` job continues the run exactly where it stopped. If two people answer at once, one wins. A review can have a deadline: a reminder at half of the time, once more with somebody else named, and then its own way on for "nobody answered". It can also ask for two different people. If the person corrects the data, the correction is stored as feedback, which later feeds the quality loop ([7](#7-tests-and-judges-know-if-a-change-made-things-better)).
 
-Policy rules (`packages/services/src/policy.ts`) are simple on purpose: compare a number in an action's input (`gt`, `lt`, `equals`), then `block` the action or require review. The demo has one rule: orders over 10,000 need a person.
+Policy rules (`packages/services/src/policy.ts`) are simple on purpose: compare a number in an action's input (`gt`, `lt`, `equals`), then `block` the action or require review. The demo has one rule: orders over 10,000 need a person. An approval belongs to one thing: the Action has to get exactly the data the person approved, corrections included, for the same item of a for-each. A yes for the first order does not let the second one through, and neither does a yes for data that a later box changed.
 
 There is no auto-approve anywhere. A review can be answered only by a person with a seat, a signed link, or an authenticated MCP client.
 
@@ -368,14 +368,14 @@ A proposal can be written by hand, or suggested by a model from what people corr
 **In Code Hands AI.** The builder is built around "AI proposes, code and people decide":
 
 1. **Ask AI** interviews you. The model returns one JSON object per turn (what it says, a patch to the spec, the checklist, questions). Code validates the patch and removes repeated questions.
-2. **Generate files** is *not* AI. Fixed generators turn the saved spec into `workflow.yaml`, schemas, contracts, prompts, test cases and a README. Same spec, same files (golden-file tests).
+2. **Write the workflow** is *not* AI. Fixed generators turn the saved spec into `workflow.yaml`, schemas, contracts, prompts, test cases and a README. Same spec, same files (golden-file tests).
 3. **Build it** is the only step where an AI writes code, and only for boxes no library component covers. It works in a copy of the folder, with file tools only (no shell).
 4. Checks run: changed files are listed, anything outside the requested box is flagged and refused, the type check runs, the new component's cases run.
 5. You read the diff and press **Accept** or **Reject**. Nothing is committed, pushed or made live by itself.
 
 Starting from a blueprint matters too: the closest of five ready-made workflows becomes the starting spec by plain text ranking, with no AI, so the canvas is already a working workflow and the AI fills the gaps instead of starting from nothing.
 
-**See it.** Ask AI, then Generate files, then Build it. The scripted walk-through (`pnpm console:walk`) does this with stand-ins.
+**See it.** Ask AI, then Write the workflow, then Build it. The scripted walk-through (`pnpm console:walk`) does this with stand-ins.
 
 **Limits.** The "sandbox" is a copy of the folder plus the provider's own tool limits, not an operating-system sandbox. The checks run the new component in a process of its own, before you have read it (see [12](#12-tools-connections-and-secrets-least-power)). The real Claude Code and Codex CLIs were only checked for readiness, never run through the app by a test.
 

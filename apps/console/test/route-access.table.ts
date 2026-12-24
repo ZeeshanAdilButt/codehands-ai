@@ -171,6 +171,8 @@ export const TABLE: Record<string, Entry> = {
   'GET /v1/runs/:id/steps/:node': w({ params: { ...run, node: (f) => f.box } }),
   'GET /v1/runs/:id/document': w({ params: run, query: (f) => `ref=${encodeURIComponent(f.document)}` }),
   'POST /v1/runs/:id/cancel': w({ params: run, body: () => ({}), reads: true }),
+  // the run in this test waits for nothing, so its own workspace gets a conflict
+  'POST /v1/runs/:id/practice': w({ params: run, body: () => ({ do: 'time' }), control: [409], reads: true }),
   'POST /v1/runs/:id/replay': w({ params: run, body: () => ({}) }),
   'POST /v1/runs/:id/mark-correct': w({ params: run, body: () => ({ name: 'marked' }), control: [201, 409], reads: true }),
   'GET /v1/runs/:id/human-label': w({ params: run }),

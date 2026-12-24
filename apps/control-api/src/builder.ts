@@ -1,10 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { KIND_INFO, type ComponentRegistry, type WorkflowIR } from '@ap/core'
+import { KIND_OF_FOLDER, type ComponentRegistry, type WorkflowIR } from '@ap/core'
 import { inferMissingContracts, toJson, type MissingContract } from '@ap/runtime'
-
-/** Folder of a library id (`agents/read-order`) to the kind of box that lives there. */
-const KIND_OF_FOLDER: Record<string, string> = Object.fromEntries(Object.entries(KIND_INFO).map(([kind, i]) => [i.folder, kind]))
 
 export interface BuildJob {
   id: string
@@ -37,7 +34,7 @@ export function prepareBuildJobs(ir: WorkflowIR, registry: ComponentRegistry): B
   const missing: MissingContract[] = inferMissingContracts(ir, registry)
   return missing.map((m) => {
     const folder = m.use.split('/')[0]
-    const kind = KIND_OF_FOLDER[folder] ?? folder
+    const kind: string = KIND_OF_FOLDER[folder] ?? folder
     const mine = words(m.use + ' ' + (m.label ?? ''))
     const closest = registry
       .list()

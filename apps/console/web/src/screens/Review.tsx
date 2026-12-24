@@ -9,6 +9,7 @@ import { Async, EmptyState, ErrorState, Meter, Section, Segmented, Skeleton, Sta
 interface Item {
   id: string; runId: string; nodeId: string; workflow: string; question: string; data: any; options: string[] | null; askedAt: string
   customer: string | null; trigger: string | null; source: any; correctionsBefore: number
+  dueAt: string | null; alsoWith: string | null; need: number; votes: { by: string; decision: string; at: string }[]
 }
 interface Past {
   id: string; runId: string; nodeId: string; workflow: string; question: string; customer: string | null; decision: string | null; changes: Record<string, unknown> | null
@@ -126,12 +127,12 @@ function Queue({ state, items, linked, slaHours, slaIsDefault, onAnswered }: { s
   return (
     <div className="rv">
       {narrow ? <details className="rv-narrow"><summary><b>{idx + 1} of {shown.length}</b>, show the list</summary>{list}</details> : list}
-      {cur ? <Detail key={cur.id} item={cur} index={idx} count={shown.length} slaHours={slaHours} slaIsDefault={slaIsDefault} now={now} onMove={move} onDone={() => advance(cur.id)} /> : <section className="card"><EmptyState title="Nothing matches this workflow" /></section>}
+      {cur ? <Detail key={cur.id} item={cur} index={idx} count={shown.length} slaHours={slaHours} slaIsDefault={slaIsDefault} now={now} onMove={move} onDone={() => advance(cur.id)} onVoted={state.reload} /> : <section className="card"><EmptyState title="Nothing matches this workflow" /></section>}
     </div>
   )
 }
 
-function Detail({ item, index, count, slaHours, slaIsDefault, now, onMove, onDone }: { item: Item; index: number; count: number; slaHours: number; slaIsDefault: boolean; now: number; onMove: (by: number) => void; onDone: () => void }) {
+function Detail({ item, index, count, slaHours, slaIsDefault, now, onMove, onDone, onVoted }: { item: Item; index: number; count: number; slaHours: number; slaIsDefault: boolean; now: number; onMove: (by: number) => void; onDone: () => void; onVoted: () => void }) {
   const { rows, overall } = useMemo(() => rowsOf(item.data), [item.data])
   const name = useStepNames([item.workflow])
   const options = item.options?.length ? item.options : ['approved', 'rejected']
@@ -171,7 +172,13 @@ function Detail({ item, index, count, slaHours, slaIsDefault, now, onMove, onDon
     if (busy || !armed) return
     setBusy(true)
     try {
-      await POST(`/v1/reviews/${item.id}/answer`, { decision, ...(extra.changes && Object.keys(extra.changes).length ? { changes: extra.changes } : {}), ...(extra.comment ? { comment: extra.comment } : {}) })
+      const r = await POST<{ left?: number }>(`/v1/reviews/${item.id}/answer`, { decision, ...(extra.changes && Object.keys(extra.changes).length ? { changes: extra.changes } : {}), ...(extra.comment ? { comment: extra.comment } : {}) })
+      if (r.left) {
+        toast(`Your yes is counted. ${r.left === 1 ? 'One more person has' : `${r.left} more people have`} to approve.`)
+        setBusy(false)
+        onVoted()
+        return
+      }
       toast(`${cap(decision)}${extra.changes && Object.keys(extra.changes).length ? ' with your changes' : ''}: ${item.question.slice(0, 60)}. The run carries on.`)
       onDone()
     } catch (e) {
@@ -182,7 +189,7 @@ function Detail({ item, index, count, slaHours, slaIsDefault, now, onMove, onDon
   useShortcuts({
     j: () => onMove(1), k: () => onMove(-1), arrowdown: () => onMove(1), arrowup: () => onMove(-1),
     a: () => mode === 'view' && approve && void send(approve),
-    e: () => setMode('edit'),
+    e: () => { if (item.need === 1) setMode('edit') },
     r: () => { setMode('reject'); setTimeout(() => reasonRef.current?.focus(), 0) },
     escape: () => setMode('view'),
   }, !busy)
@@ -193,6 +200,9 @@ function Detail({ item, index, count, slaHours, slaIsDefault, now, onMove, onDon
         <div className="col" style={{ gap: 2 }}>
           <h2 className="op-wrap">{item.question}</h2>
           <span className="small muted"><a href={`#/runs/${item.runId}`}>{item.workflow}</a>, at {name(item.workflow, item.nodeId)}{item.customer ? `, for ${item.customer}` : ''}{item.trigger ? `, started by ${item.trigger}` : ''}</span>
+          {item.alsoWith && <span className="small">Nobody answered in time. Now also with: {item.alsoWith}</span>}
+          {item.need > 1 && <span className="small">{item.votes.length} of {item.need} people said yes{item.votes.length > 0 && <>: <b className="op-wrap">{item.votes.map((v) => v.by).join(', ')}</b></>}</span>}
+          {item.dueAt && <span className="small">Answer before {exact(item.dueAt)}</span>}
         </div>
         <span className="small muted" title={exact(item.askedAt)}>{late ? <span style={{ color: 'var(--bad)' }}>Late by {dur(waited - slaHours * 3600e3)}</span> : `Waiting ${dur(waited)}`}. Target {slaHours} h{slaIsDefault ? <>, <a href="#/alerts">change it</a></> : ''}.</span>
       </header>
@@ -243,7 +253,7 @@ function Detail({ item, index, count, slaHours, slaIsDefault, now, onMove, onDon
         <div className="row">
           {mode === 'view' && <>
             <button className="pri" disabled={busy || !armed} onClick={() => approve && send(approve)}>{busy ? <Spinner /> : <>{verb(approve ?? 'approved')} <kbd>A</kbd></>}</button>
-            {rows.length > 0 && <button disabled={busy} onClick={() => setMode('edit')}>Change it <kbd>E</kbd></button>}
+            {rows.length > 0 && item.need === 1 && <button disabled={busy} onClick={() => setMode('edit')}>Change it <kbd>E</kbd></button>}
             {reject && <button disabled={busy} onClick={() => { setMode('reject'); setTimeout(() => reasonRef.current?.focus(), 0) }}>{verb(reject)} <kbd>R</kbd></button>}
             {others.map((o) => <button key={o} disabled={busy} onClick={() => send(o)}>{cap(o)}</button>)}
           </>}
@@ -324,19 +334,19 @@ function Reuse({ past, open, onOpen, onDone }: { past: Past; open: boolean; onOp
   const [busy, setBusy] = useState(false)
   const add = async () => {
     setBusy(true)
-    try { await POST('/v1/memories', { scope: 'workflow', scopeRef: past.workflow, text, sourceRunId: past.runId }); toast('Proposed as a memory. It is used only after you approve it on the Memory screen.'); onOpen(false); onDone() } catch (e) { toast((e as Error).message, true) } finally { setBusy(false) }
+    try { await POST('/v1/memories', { scope: 'workflow', scopeRef: past.workflow, text, sourceRunId: past.runId }); toast('Added as a note. It is used only after you approve it under Memory.'); onOpen(false); onDone() } catch (e) { toast((e as Error).message, true) } finally { setBusy(false) }
   }
   const reused = r.memoryUses > 0 || r.usedLater > 0
   return (
     <div className="col" style={{ gap: 'var(--s2)' }}>
       <span className="small">
         {reused ? <Tag tone="g">Reused {plural(Math.max(r.memoryUses, r.usedLater), 'time')} since</Tag> : r.memoriesApproved ? <Tag>Approved as a memory, not used yet</Tag> : r.memoriesMade ? <Tag tone="w">Proposed as a memory, waiting for approval</Tag> : <Tag>Not reused yet</Tag>}
-        {!r.memoriesMade && !open && <> <button className="sm" onClick={() => onOpen(true)}>Make it a memory</button></>}
+        {!r.memoriesMade && !open && <> <button className="sm" onClick={() => onOpen(true)}>Make it a note</button></>}
       </span>
       {open && (
         <div className="col" style={{ gap: 'var(--s2)' }}>
           <label className="field">What should the agents remember? You approve it on the Memory screen before any prompt uses it.<textarea rows={3} value={text} onChange={(e) => setText(e.target.value)} /></label>
-          <div className="row"><button className="sm pri" disabled={busy || !text.trim()} onClick={add}>{busy ? <Spinner /> : 'Propose the memory'}</button><button className="sm" onClick={() => onOpen(false)}>Cancel</button></div>
+          <div className="row"><button className="sm pri" disabled={busy || !text.trim()} onClick={add}>{busy ? <Spinner /> : 'Add the note'}</button><button className="sm" onClick={() => onOpen(false)}>Cancel</button></div>
         </div>
       )}
     </div>

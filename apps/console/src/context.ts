@@ -33,6 +33,8 @@ export interface ConsoleContext {
   tenant: string
   repoRoot: string
   dataDir: string
+  /** Where the stand-in systems of the samples keep what was written to them. Not set when nothing is kept (tests). */
+  standInsDir?: string
   /** Which database this run is on, and where the choice for the next start is kept. */
   database: DatabaseUse
   /** The folder the workspaces live in: `<project>/clients` in the desktop app, the repository's `clients` otherwise. Throws NoProjectError when no project is open. */
@@ -254,7 +256,7 @@ export async function createConsoleContext(o: ConsoleOptions = {}): Promise<Cons
   void providers.readiness().catch(() => {}) // warm the readiness check so the first screen is quick
 
   return {
-    p, env, boxIsolation: isolate, vault, aiVault, savedKey: () => savedAnthropicKey(aiVault), tenant: DEMO_TENANT, repoRoot, dataDir, librarySrc: o.tools?.librarySrc ?? join(repoRoot, 'packages', 'components', 'src'), launcher: o.launcher ?? systemLauncher, settings, providers, local, projects, buildsFor, blueprints: createBlueprintRegistry(), catalog, baseCatalog, database: chosen.use, close: async () => { await p.close(); closeBoxes(); await chosen.close() },
+    p, env, boxIsolation: isolate, vault, aiVault, savedKey: () => savedAnthropicKey(aiVault), tenant: DEMO_TENANT, repoRoot, dataDir, standInsDir: standIns, librarySrc: o.tools?.librarySrc ?? join(repoRoot, 'packages', 'components', 'src'), launcher: o.launcher ?? systemLauncher, settings, providers, local, projects, buildsFor, blueprints: createBlueprintRegistry(), catalog, baseCatalog, database: chosen.use, close: async () => { await p.close(); closeBoxes(); await chosen.close() },
     get clientsDir() { return projects.clientsDir() },
     get projectData() { return projects.dataDir() },
     get interviews() { return interviewsNow() },
@@ -268,14 +270,20 @@ export interface FirstOwner {
   created: boolean
 }
 
+/** The first owner of a new installation, and the name it had before. */
+const NEW_OWNER = 'owner@codehands.local'
+const OLD_OWNER = 'owner@jiffy.local'
+
 /**
  * First start on a machine: makes one agency owner so there is someone to sign in as. The password comes from
  * JIFFY_OWNER_PASSWORD, else it is generated and shown once. Later starts leave the accounts alone.
  */
 export async function ensureFirstOwner(c: ConsoleContext, o: { email?: string; password?: string; /** Desktop mode: nobody types this password, so it is not saved to a file. */ desktop?: boolean } = {}): Promise<FirstOwner> {
-  const email = o.email ?? c.env.JIFFY_OWNER_EMAIL ?? 'owner@jiffy.local'
+  const chosen = o.email ?? c.env.JIFFY_OWNER_EMAIL
   const n = Number((await c.p.root.query('select count(*)::int as n from users'))[0].n)
-  if (n > 0) return { email, created: false }
+  // the desktop app signs in with the address returned here, so a machine that was set up under the old name keeps it
+  if (n > 0) return { email: chosen ?? ((await c.p.accounts.userByEmail(OLD_OWNER)) ? OLD_OWNER : NEW_OWNER), created: false }
+  const email = chosen ?? NEW_OWNER
   const given = o.password ?? c.env.JIFFY_OWNER_PASSWORD
   // a generated password can by chance trip the password rules (it may not contain the email name): draw another
   for (let attempt = 0; ; attempt++) {

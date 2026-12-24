@@ -7,23 +7,30 @@ export interface KindInfo {
   tries: number
   /** True when a box of this kind changes something outside. Policy rules apply to it and replay never lets it write. */
   writes: boolean
+  /** Why a box of this kind can let go of the worker and wait, for hours or weeks. It cannot stand where items run at once. */
+  pauses?: string
+  /** Only the platform's own library may have boxes of this kind: they get more than a client's box does. */
+  own?: boolean
 }
 
 /**
  * Every kind of box, in one place. Adding a kind is adding a line here: the harness (retries, policy, replay
  * stand-ins), the builder (expected folder) and the layer lint (one component per file) all read this table.
  * Kinds that change how the graph is built (`trigger`, `for-each`) also need runtime changes; the others do not.
+ * The first kind of a folder is the one a box that does not exist yet is taken for.
  */
 export const KIND_INFO = {
   trigger: { folder: 'triggers', tries: 1, writes: false },
   agent: { folder: 'agents', tries: 2, writes: false },
   /** An agent that works for a long time: plan, progress log, checkpoints (see packages/components/src/long-run). */
-  'long-agent': { folder: 'agents', tries: 1, writes: false },
+  'long-agent': { folder: 'agents', tries: 1, writes: false, pauses: 'it can wait for a person' },
   route: { folder: 'routes', tries: 1, writes: false },
   decision: { folder: 'decisions', tries: 1, writes: false },
   'for-each': { folder: 'flow', tries: 1, writes: false },
+  /** Lets go of the run until a time, a message or another run (packages/ports/src/waits.ts). */
+  wait: { folder: 'flow', tries: 1, writes: false, pauses: 'it waits', own: true },
   code: { folder: 'code', tries: 1, writes: false },
-  review: { folder: 'reviews', tries: 1, writes: false },
+  review: { folder: 'reviews', tries: 1, writes: false, pauses: 'it can wait for a person' },
   action: { folder: 'actions', tries: 1, writes: true },
 } as const satisfies Record<string, KindInfo>
 
@@ -34,6 +41,9 @@ export const COMPONENT_FOLDERS: string[] = [...new Set(Object.values(KIND_INFO).
 export function kindInfo(kind: ComponentKind): KindInfo {
   return KIND_INFO[kind]
 }
+
+/** The kind of box each folder is for: the first one listed. */
+export const KIND_OF_FOLDER: Record<string, ComponentKind> = Object.fromEntries(COMPONENT_KINDS.map((k) => [KIND_INFO[k].folder, k] as const).reverse())
 
 /** A component that wants to leave through a named exit returns this. */
 export interface PortResult<O> {
@@ -83,8 +93,10 @@ export interface ComponentDef<C = any, I = any, O = any, Ctx = any> {
   config: z.ZodType<C>
   input: z.ZodType<I>
   output: z.ZodType<O>
-  /** Named exits for route, decision and review. Others have one exit, `default`. */
-  ports?: string[] | ((config: C) => string[])
+  /** What the box gives in one workflow, when that depends on how it is used there. The compiler checks later boxes against it. */
+  outputs?(box: { config: C; in: Record<string, unknown> }): z.ZodType | undefined
+  /** Named exits for route, decision and review. Others have one exit, `default`. `given` is the box's `in` in the workflow. */
+  ports?: string[] | ((config: C, given: Record<string, unknown>) => string[])
   /** Prompt keys this component asks for; the text comes from the prompt store. */
   prompts?: string[]
   tools?: string[]
@@ -93,6 +105,8 @@ export interface ComponentDef<C = any, I = any, O = any, Ctx = any> {
    * `*` means any. Anything else is refused at run time.
    */
   connections?: string[]
+  /** What is wrong with how a workflow uses this box, beyond what its schemas can say. Only asked of the library's own boxes. */
+  check?(box: { config: C; in: Record<string, unknown>; exits: string[]; nodes: Record<string, { use: string; in: Record<string, unknown> }> }): string[]
   /** A stand-in for a box that runs in its own process: its input, answer and exit shapes are checked there. */
   isolated?: boolean
   /** `started` is given to such a stand-in only: it calls it once it has its process, and the try's time starts there. */
@@ -259,8 +273,8 @@ class OwnRegistry extends ComponentRegistry {
 }
 
 /** The exits a box can leave through. `default` for boxes with one exit. */
-export function portsOf(def: ComponentDef, config: unknown): string[] | undefined {
+export function portsOf(def: ComponentDef, config: unknown, given: Record<string, unknown> = {}): string[] | undefined {
   const p = def.ports
   if (!p) return undefined
-  return typeof p === 'function' ? p(config) : p
+  return typeof p === 'function' ? p(config, given) : p
 }

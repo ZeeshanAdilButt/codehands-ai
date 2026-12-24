@@ -352,7 +352,7 @@ describe('what a run did, in plain words', () => {
   })
   it('failed names the box and the cause', () => {
     const o = describeOutcome(view({ run: { status: 'failed', error: 'the ERP said no' }, nodes: [{ nodeId: 'a', status: 'finished', startedAt: '1' }, { nodeId: 'b', status: 'failed', startedAt: '2', error: 'the ERP said no' }], events: [{ type: 'run.failed', data: { error: 'the ERP said no', code: 'fatal' } }] }), ir)
-    expect(o).toMatchObject({ kind: 'failed', headline: 'Failed at the box "Create the order"', cause: 'the ERP said no', failedBox: { id: 'b', label: 'Create the order' } })
+    expect(o).toMatchObject({ kind: 'failed', headline: 'Failed at the step "Create the order"', cause: 'the ERP said no', failedBox: { id: 'b', label: 'Create the order' } })
     expect(o.detail).toMatch(/Open the run/)
   })
   it.each([
@@ -394,7 +394,7 @@ describe('a process built from scratch with no real example', () => {
     expect(r.body.deployedNow).toBe(true)
     // the box reads a file that is not there: the result names the box and the cause
     expect(outcome.kind).toBe('failed')
-    expect(outcome.headline).toBe('Failed at the box "Get the text"')
+    expect(outcome.headline).toBe('Failed at the step "Get the text"')
     expect(outcome.failedBox).toEqual({ id: 'text', label: 'Get the text' })
     expect(outcome.cause.length).toBeGreaterThan(3)
     expect(outcome.path.at(-1)).toMatchObject({ id: 'text', state: 'failed' })

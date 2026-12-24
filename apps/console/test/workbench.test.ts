@@ -303,7 +303,7 @@ describe('Rerun from a single box', () => {
     expect(await rerun({ nodeId: 'read' })).toMatchObject({ status: 400, body: { error: expect.stringMatching(/same answer/) } })
     expect((await rerun({ nodeId: 'read', model: 'gpt-nonexistent' })).body.error).toMatch(/There is no model called gpt-nonexistent/)
     expect((await rerun({ nodeId: 'ghost', model: 'fake-fast' })).status).toBe(404)
-    expect((await rerun({ nodeId: 'read', promptKey: 'other.key', promptText: 'x' })).body.error).toBe('This box did not use that prompt.')
+    expect((await rerun({ nodeId: 'read', promptKey: 'other.key', promptText: 'x' })).body.error).toBe('This step did not use that prompt.')
     expect((await rerun({ nodeId: 'read', model: 'fake-fast' }, 'run_nothing')).status).toBe(404)
     expect((await call('', 'POST', `/api/runs/${runId}/rerun-box`, { nodeId: 'read', model: 'fake-fast' })).status).toBe(401)
   })

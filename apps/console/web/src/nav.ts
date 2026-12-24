@@ -57,7 +57,7 @@ export const NAV: NavItem[] = [
 
 /** Views that are a tab of another screen, so the command palette still finds them by their own name. */
 export const TABS: { path: string; label: string; keywords: string }[] = [
-  { path: '/feedback', label: 'Feedback', keywords: 'corrections reviews learned quality' },
+  { path: '/feedback', label: 'Corrections', keywords: 'feedback reviews learned quality' },
   { path: '/proposals', label: 'Prompt proposals', keywords: 'suggested rewrite quality' },
 ]
 

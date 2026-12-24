@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { parse as parseYaml, stringify } from 'yaml'
+import { readFileText } from './file-text.ts'
 import type { Field, ProcessSpec } from './spec.ts'
 
 /**
@@ -93,7 +94,7 @@ function walk(dir: string, base = dir, out: string[] = []): string[] {
 export interface BlueprintSamples {
   /** The blueprint's own tests/cases.yaml text, or undefined when it has none. */
   casesYaml?: string
-  /** `fixtures/...` files, as text. */
+  /** `fixtures/...` files, as text (see file-text.ts for sheets and PDFs). */
   fixtures: GeneratedLike[]
 }
 
@@ -103,7 +104,7 @@ export function readBlueprintSamples(blueprintDir: string): BlueprintSamples {
   const fdir = join(blueprintDir, 'fixtures')
   return {
     casesYaml: existsSync(cf) ? readFileSync(cf, 'utf8').replace(/\r\n/g, '\n') : undefined,
-    fixtures: existsSync(fdir) ? walk(fdir, blueprintDir).sort().map((p) => ({ path: p, content: readFileSync(join(blueprintDir, p), 'utf8').replace(/\r\n/g, '\n') })) : [],
+    fixtures: existsSync(fdir) ? walk(fdir, blueprintDir).sort().map((p) => ({ path: p, content: readFileText(join(blueprintDir, p)).replace(/\r\n/g, '\n') })) : [],
   }
 }
 

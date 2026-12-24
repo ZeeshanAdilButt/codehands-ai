@@ -8,7 +8,7 @@ import {
   type Column,
 } from '../ui'
 
-const usd = (n: number) => `$${(n ?? 0).toFixed(n < 1 ? 4 : 2)}`
+const usd = (n: number) => !n ? '$0' : `$${(n ?? 0).toFixed(n < 1 ? 4 : 2)}`
 
 interface Row {
   key: string
@@ -39,24 +39,27 @@ export function Workflows() {
     {
       key: 'state', header: 'State', cell: (w) => (
         <span className="row">
-          {w.labels.length ? w.labels.map((l) => <Chip key={l} status={l === 'live' ? 'success' : undefined}>{labelWord(l)}</Chip>) : <span className="muted">Not deployed</span>}
+          <span className="muted">{w.labels.length ? labelWord([...w.labels].sort((a, b) => Number(b === 'live') - Number(a === 'live')).join(', ')) : 'Not deployed'}</span>
           {!!w.folder?.needsCode && <Chip status="warning">{w.folder.needsCode === 1 ? 'One step needs code' : `${w.folder.needsCode} steps need code`}</Chip>}
           {!!w.folder?.errors && <Chip status="danger">{w.folder.errors === 1 ? 'One problem' : `${w.folder.errors} problems`}</Chip>}
         </span>
       ),
     },
     { key: 'runs', header: 'Runs', align: 'right', sort: (w) => w.summary?.runs ?? 0, cell: (w) => w.summary?.runs ?? 0 },
-    { key: 'ok', header: 'Success', align: 'right', sort: (w) => w.summary?.successRate ?? null, cell: (w) => (w.summary?.successRate == null ? <span className="muted">too few runs</span> : `${Math.round(w.summary.successRate * 100)}%`) },
+    { key: 'ok', header: 'Success', align: 'right', sort: (w) => w.summary?.successRate ?? null, cell: (w) => (w.summary?.successRate == null ? <span className="muted">Too few</span> : `${Math.round(w.summary.successRate * 100)}%`) },
     { key: 'cost', header: 'Cost', align: 'right', sort: (w) => w.summary?.costUsd ?? 0, cell: (w) => usd(w.summary?.costUsd ?? 0) },
   ]
   const ready = wf.data && (hosted || folders.data || folders.error)
+  const rows = ready ? workflowRows(wf.data!, folders.data ?? []) : []
+  const live = rows.filter((w) => w.labels.includes('live')).length
+  const says = !ready ? null : !rows.length ? undefined : `${rows.length === 1 ? 'One workflow' : `${rows.length} workflows`}, ${live === rows.length ? (live === 1 ? 'and it is live' : 'all live') : `${live || 'none'} live`}.`
   return (
     <>
-      <PageHeader title="Workflows" actions={hosted ? undefined : <LinkButton variant="primary" href="#/ask" icon="sparkles">Ask AI to build one</LinkButton>} />
+      <PageHeader title="Workflows" description={says} actions={hosted ? undefined : <LinkButton variant="primary" href="#/ask" icon="sparkles">Ask AI to build one</LinkButton>} />
       {folders.error && <Notice tone="warn">The folders on this computer could not be read. {folders.error}</Notice>}
       <Card flush>
         {!ready ? <Loading what="workflows" /> : (
-          <DataTable caption="Workflows" columns={cols} rows={workflowRows(wf.data!, folders.data ?? [])} rowKey={(w) => w.key} rowHref={(w) => w.href}
+          <DataTable caption="Workflows" columns={cols} rows={rows} rowKey={(w) => w.key} rowHref={(w) => w.href}
             empty={<EmptyState icon="workflow" title="No workflow yet">{hosted ? 'A workflow appears here once it has been deployed to this server.' : 'Tell Ask AI what you do by hand today, or start from a blueprint.'}</EmptyState>} />
         )}
       </Card>
@@ -111,7 +114,7 @@ export function BoxDrawer({ id, ir, onClose, extra, extraLabel = 'This run', ext
   }, [onClose])
   const choose = (t: DTab) => { setTouched(true); setTab(t) }
   return (
-    <aside ref={dialog} className="drawer" role="dialog" aria-label={`Box: ${node.label ?? id}`}>
+    <aside ref={dialog} className="drawer" role="dialog" aria-label={`Step: ${node.label ?? id}`}>
       <div className="dhead">
         <div className="row" style={{ flexWrap: 'nowrap', minWidth: 0 }}>
           <span className="box-tile" style={{ width: 32, height: 32 }}><KindIcon kind={comp?.kind ?? 'code'} size={17} /></span>
@@ -120,19 +123,19 @@ export function BoxDrawer({ id, ir, onClose, extra, extraLabel = 'This run', ext
             <span className="small muted"><code>{node.use}</code></span>
           </div>
         </div>
-        <span className="row" style={{ flexWrap: 'nowrap' }}>{onCode && <Button size="sm" icon="code" onClick={onCode}>Code</Button>}<IconButton icon="x" label="Close" onClick={onClose} autoFocus /></span>
+        <span className="row" style={{ flexWrap: 'nowrap' }}>{onCode && <Button size="sm" icon="code" onClick={onCode}>Code</Button>}<IconButton icon="x" label="Close" onClick={onClose} /></span>
       </div>
       <div className="dbody">
-        <Tabs tabs={tabs} value={tab} onChange={choose} label="Box details" />
+        <Tabs tabs={tabs} value={tab} onChange={choose} label="Step details" />
         {tab === 'extra' && extra}
-        {!comp && comps.data && <Notice tone="warn">This box points at <code>{node.use}</code>, which has no code yet.</Notice>}
+        {!comp && comps.data && <Notice tone="warn">This step points at <code>{node.use}</code>, which has no code yet.</Notice>}
         {tab === 'behaviour' && (
           <div className="col">
             <h3>Kind</h3><span>{comp ? KIND_LABEL[comp.kind] ?? comp.kind : 'Not built yet'}{comp?.description ? `. ${comp.description}` : ''}</span>
             {Object.keys(node.config ?? {}).length > 0 && <><h3>Settings in this workflow</h3><pre className="json">{JSON.stringify(node.config, null, 2)}</pre></>}
             {node.over && <><h3>Repeats over</h3><code>{node.over}</code></>}
             {comp?.ports && comp.ports.length > 1 && <><h3>Exits</h3><div className="row">{comp.ports.map((p: string) => <Chip key={p}>{p}</Chip>)}</div></>}
-            {comp?.portsFromConfig && <p className="muted small">Exits come from the classes in the settings.</p>}
+            {comp?.portsFromConfig && !comp.ports && <p className="muted small">Exits come from the classes in the settings.</p>}
           </div>
         )}
         {tab === 'output' && (
@@ -144,10 +147,10 @@ export function BoxDrawer({ id, ir, onClose, extra, extraLabel = 'This run', ext
             {comp ? <FieldTable schema={comp.output} /> : <span className="muted small">Known once the component is built.</span>}
           </div>
         )}
-        {tab === 'prompt' && (promptKeys.length ? promptKeys.map((k) => <PromptEditor key={k} k={k} />) : <p className="muted">This box does not use a prompt.</p>)}
+        {tab === 'prompt' && (promptKeys.length ? promptKeys.map((k) => <PromptEditor key={k} k={k} />) : <p className="muted">This step does not use a prompt.</p>)}
         {tab === 'tools' && (
           <div className="col">
-            {(comp?.tools ?? []).length ? <><h3>Tools</h3><div className="row">{comp.tools.map((t: string) => <Chip key={t}>{t}</Chip>)}</div></> : <p className="muted">This box uses no tools.</p>}
+            {(comp?.tools ?? []).length ? <><h3>Tools</h3><div className="row">{comp.tools.map((t: string) => <Chip key={t}>{t}</Chip>)}</div></> : <p className="muted">This step uses no tools.</p>}
             {(comp?.connections ?? []).length > 0 && <><h3>Connections it may use</h3><div className="row">{comp.connections.map((t: string) => <Chip key={t}>{t}</Chip>)}</div></>}
             {node.config?.connection && <><h3>Connection in this workflow</h3><Chip>{node.config.connection}</Chip></>}
           </div>
@@ -165,9 +168,9 @@ function HistoryTab({ workflow, nodeId, promptKeys }: { workflow?: string; nodeI
     <div className="col" style={{ gap: 'var(--s4)' }}>
       {promptKeys.map((k) => <PromptVersions key={k} k={k} workflow={workflow} />)}
       <div className="col">
-        <h3>Recent runs of this box</h3>
+        <h3>Recent runs of this step</h3>
         {!workflow ? <p className="muted small">This workflow has no name yet, so there is no history.</p> : visits.error ? <Notice tone="warn">{visits.error}</Notice> : !visits.data ? <Skeleton h={48} /> : visits.data.length === 0 ? (
-          <EmptyState icon="play" title="This box has not run yet">When a run reaches it, its result, time and cost are listed here.</EmptyState>
+          <EmptyState icon="play" title="This step has not run yet">When a run reaches it, its result, time and cost are listed here.</EmptyState>
         ) : (
           <div className="list" style={{ border: '1px solid var(--line)', borderRadius: 'var(--r1)' }}>
             {visits.data.map((v, i) => (
@@ -192,7 +195,7 @@ function PromptVersions({ k, workflow }: { k: string; workflow?: string }) {
     <div className="col">
       <h3>Versions of <code>{k}</code></h3>
       <VersionMetricsTable k={k} versions={m.data.versions} compact />
-      <span className="small muted">Pass rate: the box finished, did not hand the work to a person, and no review changed a field it produced. Live runs of this workflow in the last 90 days only. Test score: the golden set on the first deployment that used the version. <a href={`#/prompts${workflow ? `?workflow=${encodeURIComponent(workflow)}` : ''}`}>All prompts</a></span>
+      <span className="small muted">Pass rate: the step finished, did not hand the work to a person, and no review changed a field it produced. Live runs of this workflow in the last 90 days only. Test score: the golden set on the first deployment that used the version. <a href={`#/prompts${workflow ? `?workflow=${encodeURIComponent(workflow)}` : ''}`}>All prompts</a></span>
     </div>
   )
 }

@@ -73,6 +73,20 @@ The local runner (Code Hands) is a one-machine data plane: ingress, queue and wo
 
 Retries have two levels and they must not be confused. **Box retries** are the harness retrying a model with feedback, inside one step. **Step retries** are the worker retrying a failed step after a crash or a timeout. Step retries are only safe if every Action is **idempotent**: an Action gets an idempotency key made from the run id and box id, and passes it to the outside system, or checks before it writes.
 
+### What a paused run waits for
+
+Before a run lets go of its worker it writes down what it waits for: one row in `run_waits` per box visit, with its kind (`person`, `time`, `message`, `child`), the time it ends by itself, and its state (`open`, `answered`, `expired`, `closed`). `runs.waiting_on` names the row the run is paused at now. Three rules make this safe after a crash:
+
+- **A wait ends once.** Whoever ends it runs one update that only finds an `open` row. Of a deadline and an answer in the same second one wins, and the other does nothing.
+- **The row is the truth, the queue message is a knock.** A wake-up carries no answer. The box runs again from its beginning, finds its row and reads how the wait ended; if the row is still open it goes on waiting. The deadline is the one of the first time.
+- **A run that nobody woke is found.** A timer ends waits past their date every 5 seconds, 100 at a time. The sweep for lost runs queues a run whose own wait is over and that has no message. It never touches a run whose wait is still open, however old.
+
+The engine reads the row once more after it marked the run as waiting, so a wait that ended in that moment costs nothing. Cancelling or failing a run closes its waits. A replay takes the end of the wait from the record and never waits. Code: `packages/ports/src/waits.ts`, `WaitsService`, `RunHarness.wait`.
+
+**A reply by email.** When a later box waits for the reply, the box that sends an email writes a row in `run_messages` in the same transaction as its own result. An incoming email that names that message, or is in its conversation, gets a row too, in the same transaction that ends the wait. Both sides hold the run's row, so a reply that comes while the run is on its way to the wait is found by one of them. The row's key is the message's own id: a mail delivered again finds it, and only knocks once more. A reply that needs a run of its own keeps what is needed to start it until that run exists; the timer for waits starts what a crash left behind. Code: `packages/services/src/replies.ts`, `IngressService.accept`.
+
+**A run that starts another one.** `flow/run-workflow` writes its wait first and then starts the other run, whose key is made of the run, the box and the visit: a box that starts again finds the run it started. `runs.caller_run_id` names the run that started it and `caller_wait_id` the wait it will end (empty when nobody waits). The new row is written while the caller's row is held, so a cancel of the caller comes before it or finds it. When the other run ends, its result goes into the wait and the caller is woken. The sweep for lost runs repairs both sides: it tells a caller that was not told, and cancels a run whose caller is over. Code: `packages/ports/src/called-runs.ts`, `RunEngine.startCalled`.
+
 ## Code layers
 
 ```
@@ -123,6 +137,7 @@ Events are small, typed and append-only. A first list:
 | `node.started`, `node.finished`, `node.failed`, `node.retried` | each box |
 | `call.model`, `call.tool`, `call.connection` | every outside call, with input, output, timing, cost |
 | `review.asked`, `review.answered`, `review.changed` | people |
+| `wait.started`, `wait.ended` | a box waits for a time, a message or another run |
 | `memory.used`, `memory.proposed` | learning |
 
 Everything the UI shows is a view over these: the run tables, the box-by-box run view, success rates, cost, "waiting on people", "was this feedback used later". Adding a new screen means adding a view, not changing how workers write.
@@ -137,7 +152,7 @@ Because every outside call is in the event log, a past run can be **replayed**: 
 
 This gives us, from one mechanism:
 
-- **Rerun from a box** in the UI, with a different model or prompt, safely.
+- **Rerun from a step** in the UI, with a different model or prompt, safely.
 - **Regression tests from real traffic.** Any run a person marks as correct becomes a test case. Before a bundle goes live, it replays the test set and shows the score next to the live bundle's score.
 - **Shadow mode.** A new bundle runs beside live on real input, with Actions turned into no-ops, and the two outputs are compared.
 - **Hardness.** How often a case fails across versions tells us how hard it is.

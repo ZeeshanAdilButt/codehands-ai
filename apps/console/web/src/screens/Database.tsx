@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { DEL, POST, PUT, useGet } from '../api'
-import { Button, Card, ErrorBox, Field, Input, Loading, Notice, PageHeader, StatusText, confirmDialog, toast } from '../ui'
+import { Button, ErrorBox, Fact, Facts, Field, Input, Loading, Notice, PageHeader, StatusText, confirmDialog, toast } from '../ui'
 
 interface View {
   inUse: { source: 'environment' | 'saved' | 'builtin'; address?: string; folder?: string }
@@ -70,7 +70,7 @@ export function Database() {
 
   return (
     <>
-      <PageHeader title="Database" description="Where workspaces, people, deployed workflows, runs and reviews are kept. One database for this whole installation." />
+      <PageHeader title="Database" description={d ? (d.restartNeeded ? 'Another database is saved and waits for a restart.' : d.inUse.source === 'builtin' ? 'Everything is kept in the built-in database on this machine.' : 'Everything is kept in your own Postgres.') : null} />
       <ErrorBox error={view.error} onRetry={view.reload} />
       {!d ? <Loading what="the database settings" /> : (
         <>
@@ -81,24 +81,22 @@ export function Database() {
               <b>Restart to switch.</b> {d.desktop ? 'Right click the Code Hands AI icon in the tray, choose Stop, then Start. Closing the window only hides it.' : 'Stop the console (Ctrl+C in its terminal) and start it again.'}
             </Notice>
           )}
-          <Card title="In use now" description={FROM[d.inUse.source]}>
+          <Facts>
+          <Fact title="In use now" hint={FROM[d.inUse.source]}>
             <code style={{ overflowWrap: 'anywhere' }}>{d.inUse.address ?? d.inUse.folder}</code>
-          </Card>
+          </Fact>
           {d.saved && (
-            <Card title="Saved for the next start">
+            <Fact title="Saved for the next start" actions={<>
+              <Button size="sm" loading={busy === 'saved'} disabled={!!busy} onClick={() => void testSaved()}>Test the saved database</Button>
+              <Button size="sm" variant="quiet" loading={busy === 'remove'} disabled={!!busy} onClick={() => void remove()}>Remove the saved database</Button>
+            </>}>
               <code style={{ overflowWrap: 'anywhere' }}>{d.saved.address}</code>
-              <div className="row">
-                <Button loading={busy === 'saved'} disabled={!!busy} onClick={() => void testSaved()}>Test the saved database</Button>
-                <Button variant="danger" loading={busy === 'remove'} disabled={!!busy} onClick={() => void remove()}>Remove the saved database</Button>
-              </div>
-            </Card>
+            </Fact>
           )}
-          <Card title="Use your own Postgres" description="Postgres 14 or newer. Give it an empty database, or one this app set up before. Its user has to be able to create tables and the role that keeps workspaces apart.">
-            <Notice>
-              <b>Switching does not move data.</b> An empty database starts fresh, with the demo workspace and a new owner account{d.desktop ? '. The app signs you in.' : ': its password is printed in the terminal and saved to first-login.txt in the data folder, replacing what was there. Keep your current password, you need it if you switch back.'} Client folders and uploaded files stay on this machine.
-            </Notice>
+          <Fact title="Use your own Postgres" hint="Postgres 14 or newer. An empty database, or one this app set up before.">
+            <p><b>Switching does not move data.</b> An empty database starts fresh, with the demo workspace and a new owner account{d.desktop ? '. The app signs you in.' : ': its password is printed in the terminal and saved to first-login.txt in the data folder, replacing what was there. Keep your current password, you need it if you switch back.'} Client folders and uploaded files stay on this machine.</p>
             <form className="col" onSubmit={(e) => { e.preventDefault(); if (value.trim() && !busy) void save() }}>
-              <Field label="Connection string" help="postgres://user:password@host:5432/database. Add ?sslmode=require for a server across a network. Kept encrypted on this machine and never sent back to the browser.">
+              <Field label="Connection string" help="postgres://user:password@host:5432/database. Add ?sslmode=require for a server across a network. The user has to be able to create tables and roles. Kept encrypted on this machine and never sent back to the browser.">
                 <Input type="password" autoComplete="off" spellCheck={false} disabled={!!busy} value={value} onChange={(e) => { setValue(e.target.value); setCheck(undefined); setError(undefined) }} placeholder="postgres://..." />
               </Field>
               <div className="row">
@@ -108,8 +106,9 @@ export function Database() {
             </form>
             <ErrorBox error={error} />
             {check && <Result check={check} />}
-          </Card>
-          <p className="small muted">Commands such as <code>pnpm ops</code> do not read this setting. Give them <code>DATABASE_URL</code>.</p>
+          </Fact>
+          <Fact title="On the command line"><p>Commands such as <code>pnpm ops</code> do not read this setting. Give them <code>DATABASE_URL</code>.</p></Fact>
+          </Facts>
         </>
       )}
     </>

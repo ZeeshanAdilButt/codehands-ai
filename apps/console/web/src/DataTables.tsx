@@ -56,7 +56,7 @@ export function DataTables({ name, owner }: { name: string; owner: boolean }) {
   }
 
   return (
-    <Card title="Data tables" description={<>Tables of this workspace's own, declared in <code>tables.yaml</code>. Boxes reach them with the <code>table-insert</code>, <code>table-find</code> and <code>table-update</code> tools. Test runs write rows of their own, apart from live ones.</>}>
+    <Card title="Data tables" description={<>Tables of this workspace's own, declared in <code>tables.yaml</code>. Steps reach them with the <code>table-insert</code>, <code>table-find</code> and <code>table-update</code> tools. Test runs write rows of their own, apart from live ones.</>}>
       <ErrorBox error={view.error} onRetry={view.reload} />
       {!d ? <Loading what="the data tables" /> : (
         <div className="col">

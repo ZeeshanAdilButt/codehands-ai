@@ -1,5 +1,6 @@
 import { buildTrace, countSpans, cutTrace, traceChildren, traceGraph, traceTotals, type Span, type TraceEvent, type TraceInput, type TraceTotals, type WorkflowIR } from '@ap/core'
 import type { Database } from '@ap/ports'
+import { reviewTerms, votesFor } from './review-votes.ts'
 
 const iso = (d: unknown) => (d ? new Date(d as any).toISOString() : null)
 /** Spans in one answer when nobody asks for another number, and the most that can be asked for. */
@@ -7,7 +8,7 @@ export const TRACE_SPANS = 1500
 export const TRACE_SPANS_MAX = 5000
 /** Calls and notes read for one trace, the newest. The boxes of a run are always all read. */
 const TRACE_CALLS = 20_000
-const BOX_EVENTS = ['node.started', 'node.finished', 'node.failed', 'node.retried', 'node.retry_scheduled', 'review.answered']
+const BOX_EVENTS = ['node.started', 'node.finished', 'node.failed', 'node.retried', 'node.retry_scheduled', 'review.answered', 'review.expired', 'wait.ended']
 
 type Row = Record<string, any>
 const number = (v: unknown) => (typeof v === 'number' ? v : typeof v === 'string' && v.trim() && Number.isFinite(Number(v)) ? Number(v) : undefined)
@@ -17,13 +18,13 @@ const given = <T extends object>(o: T): T => Object.fromEntries(Object.entries(o
 async function lightEvents(db: Database, runId: string): Promise<{ events: TraceEvent[]; leftOut: number }> {
   const columns = `e.seq, e.type, e.node_id, e.ts, d.visit, d.attempt, d.ms, d."costUsd" as cost, d."tokensIn" as tokens_in, d."tokensOut" as tokens_out, d.name, d.error, d.replayed, d.count, d.parallel, d.at,
       coalesce(d.output->>'model', d.input->>'model') as model, d."reviewId" as review_id,
-      case e.type when 'budget.exceeded' then d.reason when 'policy.blocked' then d.message when 'runner.event' then d.kind
+      case e.type when 'budget.exceeded' then d.reason when 'policy.blocked' then d.message when 'policy.checked' then d.by when 'runner.event' then d.kind when 'wait.ended' then d.kind
         when 'memory.used' then case when jsonb_typeof(d."memoryIds") = 'array' then jsonb_array_length(d."memoryIds")::text end end as text
     from events e, lateral jsonb_to_record(case when jsonb_typeof(e.data) = 'object' then e.data else '{}'::jsonb end) as d(visit jsonb, attempt jsonb, ms jsonb, "costUsd" jsonb, "tokensIn" jsonb, "tokensOut" jsonb,
-      name text, error text, replayed jsonb, count jsonb, parallel jsonb, at text, "reviewId" text, kind text, reason text, message text, "memoryIds" jsonb, input jsonb, output jsonb)`
+      name text, error text, replayed jsonb, count jsonb, parallel jsonb, at text, "reviewId" text, kind text, reason text, message text, by text, "memoryIds" jsonb, input jsonb, output jsonb)`
   const boxes = await db.query(`select ${columns} where e.run_id = $1 and e.type = any($2::text[])`, [runId, BOX_EVENTS])
   const inside = `e.run_id = $1 and (e.type like 'call.%' or e.type = any($2::text[]))`
-  const inTypes = ['memory.used', 'runner.event', 'budget.exceeded', 'policy.blocked', 'replay.unanswered', 'review.changed']
+  const inTypes = ['memory.used', 'runner.event', 'budget.exceeded', 'policy.blocked', 'policy.checked', 'replay.unanswered', 'review.changed']
   const calls = await db.query(`select ${columns} where ${inside} order by e.seq desc limit ${TRACE_CALLS}`, [runId, inTypes])
   const all = calls.length < TRACE_CALLS ? calls.length : ((await db.query(`select count(*)::int as n from events e where ${inside}`, [runId, inTypes]))[0]!.n as number)
   const events = [...boxes, ...calls].sort((a, b) => a.seq - b.seq).map((e: Row): TraceEvent => ({
@@ -44,11 +45,13 @@ export async function traceInput(db: Database, runId: string, now = Date.now()):
   const { events, leftOut } = await lightEvents(db, runId)
   const boxes = await db.query('select node_id, visit, attempt, status, error, port, started_at, finished_at, ms, model, tokens_in, tokens_out, cost_usd from node_runs where run_id = $1', [runId])
   const reviews = await db.query(`select id, node_id, status, asked_at, answered_at, answered_by, answer->>'decision' as decision from reviews where run_id = $1 order by asked_at`, [runId])
+  const waits = await db.query(`select id, node_id, visit, kind, state, due_at, created_at, ended_at from run_waits where run_id = $1 and kind <> 'person' order by created_at`, [runId])
   const ir = run.bundle_id ? ((await db.query('select ir from bundles where id = $1', [run.bundle_id]))[0]?.ir as WorkflowIR | undefined) : undefined
   return {
     run: { id: run.id, workflow: run.workflow, status: run.status, mode: run.mode, error: run.error, costUsd: run.cost_usd, createdAt: iso(run.created_at)!, startedAt: iso(run.started_at), finishedAt: iso(run.finished_at) },
     boxes: boxes.map((n) => ({ nodeId: n.node_id, visit: n.visit, attempt: n.attempt, status: n.status, error: n.error, port: n.port, startedAt: iso(n.started_at), finishedAt: iso(n.finished_at), ms: n.ms, model: n.model, tokensIn: n.tokens_in, tokensOut: n.tokens_out, costUsd: n.cost_usd })),
     reviews: reviews.map((r) => ({ id: r.id, nodeId: r.node_id, status: r.status, askedAt: iso(r.asked_at)!, answeredAt: iso(r.answered_at), answeredBy: r.answered_by, decision: r.decision })),
+    waits: waits.map((w) => ({ id: w.id, nodeId: w.node_id, visit: w.visit, kind: w.kind, state: w.state, until: iso(w.due_at), startedAt: iso(w.created_at)!, endedAt: iso(w.ended_at) })),
     events,
     ...(ir?.nodes && ir.edges ? { graph: traceGraph(ir) } : {}),
     now,
@@ -121,7 +124,8 @@ export async function runStep(db: Database, runId: string, nodeId: string, visit
   const args = [runId, nodeId, String(visit), iso(n.started_at), iso(n.finished_at)]
   const events = await db.query(`select seq, type, ts, data from events where ${mine} and seq > $6 order by seq limit ${STEP_EVENTS}`, [...args, o.after ?? 0])
   const eventsTotal = (await db.query(`select count(*)::int as n from events where ${mine}`, args))[0]!.n as number
-  const reviews = await db.query('select id, status, question, data, options, answer, answered_by, asked_at, answered_at from reviews where run_id = $1 and node_id = $2 order by asked_at', [runId, nodeId])
+  const reviews = await db.query('select id, status, question, data, options, answer, answered_by, asked_at, answered_at, due_at, escalated_at, escalate_to, need from reviews where run_id = $1 and node_id = $2 order by asked_at', [runId, nodeId])
+  const votes = await votesFor(db, reviews)
   const memoryIds = events.flatMap((e) => (e.type === 'memory.used' && Array.isArray(e.data?.memoryIds) ? (e.data.memoryIds as string[]) : []))
   const kept = (Array.isArray(n.prompt_versions) ? n.prompt_versions : []) as string[]
   return {
@@ -131,7 +135,9 @@ export async function runStep(db: Database, runId: string, nodeId: string, visit
     },
     events: events.map((e) => ({ seq: e.seq as number, type: e.type as string, ts: iso(e.ts)!, data: e.data as Record<string, any> })),
     eventsTotal,
-    reviews: reviews.filter((r) => reviews.length === 1 || String(r.id).endsWith(`_${visit}`)).map((r) => ({ id: r.id as string, status: r.status as string, question: r.question as string | null, data: r.data as unknown, options: r.options as unknown, answer: r.answer as any, answeredBy: r.answered_by as string | null, askedAt: iso(r.asked_at), answeredAt: iso(r.answered_at) })),
+    reviews: reviews.filter((r) => reviews.length === 1 || String(r.id).endsWith(`_${visit}`)).map((r) => ({ id: r.id as string, status: r.status as string, question: r.question as string | null, data: r.data as unknown, options: r.options as unknown, answer: r.answer as any, answeredBy: r.answered_by as string | null, askedAt: iso(r.asked_at), answeredAt: iso(r.answered_at), ...reviewTerms(r, votes) })),
+    /** The approvals a rule asked for before this Action was allowed: who, when, and the review to look at. */
+    approvals: events.filter((e) => e.type === 'policy.checked' && e.data?.reviewId).map((e) => ({ reviewId: e.data.reviewId as string, by: (e.data.by ?? null) as string | null, at: e.data.at as string })),
     /** A text typed for one replay has no version: the model call shows it. */
     typedPrompt: kept.includes('override'),
     ...(await usedTexts(db, [...kept, ...memoryIds])),

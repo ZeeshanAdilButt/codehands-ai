@@ -56,7 +56,7 @@ export const SCRIPT_REPLIES: object[] = [
     ready: false,
   },
   {
-    say: 'Last piece: after an order is created, a short summary is written for the log. That box does not exist in the library, so it will need code.',
+    say: 'Last piece: after an order is created, a short summary is written for the log. That step does not exist in the library, so it will need code.',
     spec_patch: {
       steps: [
         {

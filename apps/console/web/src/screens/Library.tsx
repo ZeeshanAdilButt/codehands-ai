@@ -1,7 +1,7 @@
-import { useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import { go, useGet } from '../api'
-import { PageHead } from '../ui'
-import { Async, EmptyState, ErrorState, SearchBox, Skeleton, Tag, plural, useQuery } from '../operate-ui'
+import { Button, LinkButton, PageHeader, Select } from '../ui'
+import { Async, EmptyState, ErrorState, SearchBox, Skeleton, plural, useNarrow, useQuery } from '../operate-ui'
 
 interface Bp {
   name: string; title: string; summary: string; problem: string; businessTypes: string[]; tags: string[]; componentsUsed: string[]
@@ -15,7 +15,7 @@ export function Blueprints() {
   const q = Q.get('q')
   const type = Q.get('type')
   const needs = Q.get('needs')
-  const [open, setOpen] = useState<string>()
+  const narrow = useNarrow(900)
   const u = new URLSearchParams()
   if (q) u.set('q', q)
   if (type) u.set('businessType', type)
@@ -25,56 +25,63 @@ export function Blueprints() {
   const systems = useMemo(() => [...new Set((all.data ?? []).flatMap((b) => b.systems.map((s) => s.name)))].sort(), [all.data])
   const filtered = !!(q || type || needs)
   const shown = (list.data ?? []).filter((b) => !needs || b.systems.some((s) => s.name === needs))
+  const picked = shown.find((b) => b.name === Q.get('open')) ?? (narrow ? undefined : shown[0])
+  const clear = () => Q.set({ q: '', type: '', needs: '' })
   return (
     <>
-      <PageHead title="Blueprints" sub={"Ready-made workflows for common businesses, tested on sample data. Ask AI starts from the closest one so you tune a working process instead of describing one from nothing."} />
-      <section className="card op-toolbar" aria-label="Find a blueprint">
-        <label className="field grow">Search in plain words<SearchBox label="Search blueprints" value={q} onChange={(v) => Q.set({ q: v })} placeholder="for example: match invoices to purchase orders" /></label>
-        <label className="field">Kind of business<select value={type} onChange={(e) => Q.set({ type: e.target.value })}><option value="">Any</option>{types.map((t) => <option key={t}>{t}</option>)}</select></label>
-        <label className="field">Works with<select value={needs} onChange={(e) => Q.set({ needs: e.target.value })}><option value="">Any system</option>{systems.map((t) => <option key={t}>{t}</option>)}</select></label>
-        {filtered && <button className="sm" onClick={() => Q.set({ q: '', type: '', needs: '' })}>Clear</button>}
-      </section>
-      {list.error && !list.data ? <section className="card"><ErrorState what="blueprints" error={list.error} retry={list.reload} /></section> : !list.data ? <section className="card"><Skeleton rows={6} label="Loading blueprints" /></section> : shown.length === 0 ? (
-        <section className="card"><EmptyState title="No blueprint fits" action={<><button onClick={() => Q.set({ q: '', type: '', needs: '' })}>Clear the search</button><button className="pri" onClick={() => go('/ask?blueprint=none')}>Start Ask AI from nothing</button></>}>Try fewer or simpler words, or another kind of business. Ask AI can also start with no blueprint and build the workflow from your description.</EmptyState></section>
+      <PageHeader title="Blueprints" description="Workflows that are ready to adapt. Pick the closest one, and Ask AI changes it to fit the business."
+        breadcrumbs={narrow && picked ? [{ label: 'All blueprints', href: '#/blueprints' }] : undefined} />
+      {!(narrow && picked) && (
+        <div className="op-filters" role="search" aria-label="Find a blueprint">
+          <SearchBox label="Search blueprints" value={q} onChange={(v) => Q.set({ q: v })} placeholder="Search, for example match invoices to orders" />
+          <Select aria-label="Kind of business" value={type} onChange={(e) => Q.set({ type: e.target.value })}><option value="">Any business</option>{types.map((t) => <option key={t}>{t}</option>)}</Select>
+          <Select aria-label="Works with" value={needs} onChange={(e) => Q.set({ needs: e.target.value })}><option value="">Any system</option>{systems.map((t) => <option key={t}>{t}</option>)}</Select>
+          {filtered && <Button variant="quiet" onClick={clear}>Clear filters</Button>}
+        </div>
+      )}
+      {list.error && !list.data ? <ErrorState what="blueprints" error={list.error} retry={list.reload} /> : !list.data ? <Skeleton rows={6} label="Loading blueprints" /> : shown.length === 0 ? (
+        <EmptyState title="No blueprint fits" action={<><Button variant="primary" onClick={() => go('/ask?blueprint=none')}>Describe the work instead</Button><Button onClick={clear}>Clear filters</Button></>}>Try fewer or simpler words. Ask AI can also build a workflow from your description alone.</EmptyState>
       ) : (
-        <>
-          <p className="small muted" role="status">{plural(shown.length, 'blueprint')}{filtered ? ', best fit first' : ''}.</p>
-          <div className="cards">
-            {shown.map((b) => (
-              <section key={b.name} className="card bp-card" aria-labelledby={`bp-${b.name}`}>
-                <div className="card-head"><h2 id={`bp-${b.name}`}>{b.title}</h2>{q && b.score && b.score > 0 ? <Tag tone="g">Fits your search</Tag> : null}</div>
-                <p>{b.summary}</p>
-                <p className="small muted"><b>Solves:</b> {b.problem}</p>
-                <div className="row">{b.businessTypes.map((t) => <button key={t} className="sm op-tagbtn" onClick={() => Q.set({ type: t })} aria-label={`Show blueprints for ${t}`}>{t}</button>)}</div>
-                <dl className="op-kv small">
-                  <dt>Systems</dt><dd>{b.systems.map((s) => s.name).join(', ') || 'None needed'}</dd>
-                  <dt>Asks a person</dt><dd>{b.peopleInTheLoop.join('; ') || 'Nobody'}</dd>
-                  <dt>Tested on</dt><dd>{plural(b.cases, 'sample case')}</dd>
-                </dl>
-                {q && b.why && b.why.length > 0 && <p className="small muted">Matched on: {b.why.join(', ')}</p>}
-                <div className="row">
-                  <button className="pri" onClick={() => go(`/ask?blueprint=${b.name}`)}>Start Ask AI from this</button>
-                  <button aria-expanded={open === b.name} onClick={() => setOpen(open === b.name ? undefined : b.name)}>{open === b.name ? 'Hide details' : 'See how it works'}</button>
-                </div>
-                {open === b.name && <Detail name={b.name} />}
-              </section>
-            ))}
-          </div>
-        </>
+        <div className="bp">
+          {!(narrow && picked) && (
+            <nav className="bp-list" aria-label="Blueprints">
+              <p className="sr" role="status">{plural(shown.length, 'blueprint')}{filtered ? ', best fit first' : ''}</p>
+              {shown.map((b) => (
+                <a key={b.name} href={`#/blueprints?${new URLSearchParams({ ...(q ? { q } : {}), ...(type ? { type } : {}), ...(needs ? { needs } : {}), open: b.name })}`} aria-current={b.name === picked?.name ? 'true' : undefined}>
+                  <b>{b.title}</b>
+                  <span className="small muted">{b.summary}</span>
+                </a>
+              ))}
+            </nav>
+          )}
+          {picked && <Detail key={picked.name} b={picked} searched={!!q} />}
+        </div>
       )}
     </>
   )
 }
 
-function Detail({ name }: { name: string }) {
-  const d = useGet<Bp & { workflow: string }>(`/v1/blueprints/${name}`)
+function Detail({ b, searched }: { b: Bp; searched: boolean }) {
+  const d = useGet<Bp & { workflow: string }>(`/v1/blueprints/${b.name}`)
   return (
-    <Async state={d} what="the blueprint" rows={3}>{() => (
-      <div className="col">
-        <div><h3>The boxes it uses</h3><div className="row" style={{ marginTop: 'var(--s1)' }}>{d.data!.componentsUsed.map((c) => <Tag key={c}>{c}</Tag>)}</div></div>
-        <div><h3>Questions Ask AI will ask you</h3><ul className="small" style={{ margin: 'var(--s1) 0 0', paddingLeft: 'var(--s4)' }}>{d.data!.interview.map((x) => <li key={x}>{x}</li>)}</ul></div>
-        <details><summary className="small">The workflow file</summary><pre className="json" tabIndex={0}>{d.data!.workflow}</pre></details>
-      </div>
-    )}</Async>
+    <section className="bp-one" aria-labelledby="bp-t">
+      <div className="card-head"><h2 id="bp-t">{b.title}</h2><LinkButton variant="primary" href={`#/ask?blueprint=${b.name}`}>Start from this</LinkButton></div>
+      <p className="bp-lead">{b.problem}</p>
+      <p>{b.summary}</p>
+      <dl className="bp-facts">
+        <dt>Works with</dt><dd>{b.systems.map((s) => s.name).join(', ') || 'No outside system needed'}</dd>
+        <dt>Asks a person</dt><dd>{b.peopleInTheLoop.length ? <ul>{b.peopleInTheLoop.map((x) => <li key={x}>{x}</li>)}</ul> : 'Nobody'}</dd>
+        <dt>Made for</dt><dd>{b.businessTypes.join(', ')}</dd>
+        <dt>Tested on</dt><dd>{plural(b.cases, 'sample case')}</dd>
+        {searched && b.why && b.why.length > 0 && <><dt>Fits because of</dt><dd>{b.why.join(', ')}</dd></>}
+      </dl>
+      <Async state={d} what="the blueprint" rows={3}>{() => (
+        <>
+          <h3>What Ask AI will ask you</h3>
+          <ol className="bp-asks">{d.data!.interview.map((x) => <li key={x}>{x}</li>)}</ol>
+          <details><summary>Steps and the workflow file</summary><p className="small muted" style={{ margin: 'var(--s2) 0' }}>Built from {d.data!.componentsUsed.join(', ')}.</p><pre className="json" tabIndex={0}>{d.data!.workflow}</pre></details>
+        </>
+      )}</Async>
+    </section>
   )
 }
