@@ -50,7 +50,7 @@ beforeAll(async () => {
   const gitDir = gitOnlyDir(scratch)
   env.PATH = gitDir
   env.Path = gitDir
-  const scripted = new ScriptedProvider([...SCRIPT_REPLIES, { files: [{ path: 'components/code/summarise-order/component.ts', content: COMPONENT_TS }], notes: 'Wrote the summary component.' }])
+  const scripted = new ScriptedProvider([...SCRIPT_REPLIES, { files: [{ path: 'components/code/summarise-order/component.ts', content: COMPONENT_TS }], notes: 'Wrote the summary component.' }, 'Review the rounding.'])
   c = await createConsoleContext({
     repoRoot, dataDir: join(scratch, 'appdata'), memory: true, env, extraProviders: [scripted], launcher,
     projects: { registryFile: join(scratch, 'appdata', 'projects.json'), gitEnv: env },
@@ -149,7 +149,7 @@ describe('everything works inside the selected project', () => {
     expect(first.status).toBe(200)
     ivId = first.body.interview.id
     await call('POST', `/api/interviews/${ivId}/turn`, { provider: 'scripted', answers: [{ questionId: 'q1', text: 'An ERP' }, { questionId: 'q2', text: 'Under 10000' }] })
-    await call('POST', `/api/interviews/${ivId}/turn`, { provider: 'scripted', answers: [{ questionId: 'q3', text: 'Stop and retry' }] })
+    await call('POST', `/api/interviews/${ivId}/turn`, { provider: 'scripted', phase: 'analyze', answers: [{ questionId: 'q3', text: 'Stop and retry' }] })
     expect((await call('PUT', `/api/interviews/${ivId}/lock`, { box: 'kind', locked: true })).status).toBe(200)
     const gen = await call('POST', `/api/interviews/${ivId}/generate`)
     expect(gen.status).toBe(200)
@@ -187,6 +187,15 @@ describe('everything works inside the selected project', () => {
     const task = readFileSync(join(rec.sandbox, 'BUILD_TASK.md'), 'utf8')
     expect(task).toContain('An order email arrives')
     expect(task).not.toContain('Orders come by email.')
+    const costs = () => call('GET', '/api/ai/phase-usage/demo-orders')
+    const before = (await costs()).body
+    expect(before.map((entry: any) => entry.phase)).toEqual(['understand', 'plan', 'analyze', 'implement'])
+    expect((await costs()).body).toEqual(before)
+    const review = await call('POST', `/api/builds/${b.body.id}/review`, { provider: 'scripted' })
+    expect(review.body.text).toContain('Review the rounding')
+    expect((await costs()).body.at(-1)).toMatchObject({ phase: 'review', calls: 1, unknownCalls: 1 })
+    expect((await call('GET', `/api/builds/${b.body.id}`)).body.status).toBe('review')
+    expect(existsSync(join(ws(), 'components/code/summarise-order/component.ts'))).toBe(false)
     const acc = await call('POST', `/api/builds/${b.body.id}/accept`)
     expect(acc.status).toBe(200)
     expect(acc.body.loaded.failed).toEqual([])
@@ -268,6 +277,7 @@ describe('everything works inside the selected project', () => {
     try {
       expect((await call('POST', '/api/projects/open', { root: copy })).status).toBe(200)
       expect((await call('GET', '/api/interviews')).body).toEqual([])
+      expect((await call('GET', '/api/ai/phase-usage/demo-orders')).body).toEqual([])
       const path = '/api/clients/demo-orders/continue'
       expect((await call('POST', path, { projectKey: project.project.key })).status).toBe(409)
       const result = await call('POST', path)

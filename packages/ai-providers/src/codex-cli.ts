@@ -100,6 +100,7 @@ export class CodexCliProvider implements AiProvider {
     const env = envOf(this.o.env)
     return KeyState.mark(env?.OPENAI_API_KEY, env?.CODEX_API_KEY, this.model())
   }
+  withModel(id: string) { return new CodexCliProvider({ ...this.o, model: () => id }) }
   private exe() {
     const env = envOf(this.o.env) ?? process.env
     if (this.o.command) return findExecutable(this.o.command, env)

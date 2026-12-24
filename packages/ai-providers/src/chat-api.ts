@@ -18,6 +18,8 @@ const counted = (n: number | undefined) => n || undefined
 export class ChatApiProvider implements AiProvider {
   keyState = new KeyState()
   constructor(private api: ChatApi, private model: () => string | undefined, private fetch?: typeof globalThis.fetch) {}
+  sessionModel() { return this.model()?.trim() || this.api.defaultModel }
+  withModel(id: string) { return new ChatApiProvider(this.api, () => id, this.fetch) }
   get id() { return this.api.id }
   get label() { return this.api.label + ' API key' }
 

@@ -80,6 +80,22 @@ The compiler check also checks a box that still needs code against its generated
 
 Regenerating overwrites a file only if it still matches what was written last time. A file you edited is kept and listed.
 
+## Choose models by phase
+
+Open **Phase models & cost** from Ask AI or a workflow. Pick a provider and optionally enter an exact model ID supported by that provider. A blank ID uses the configured model. **Ask with** keeps the regular picker. These preferences belong to the current workspace in this browser and stay outside the project repository.
+
+| Phase | When it runs | Example choice |
+| --- | --- | --- |
+| Understand | First message or a clarifying turn | Low-cost model for gathering requirements |
+| Plan | Select Plan in the conversation and send a message | Low-cost model for the first draft |
+| Analyze | Select Analyze or request a compiler fix | Stronger reasoning for complex cases |
+| Implement | Build it, including generated tests and repairs | A coding model through Codex or Claude Code |
+| Review | Request AI review on a pending build and confirm | An independent reviewer |
+
+The selector changes the next request. It does not start a five-call sequence. Review shares allowed diffs and check outcomes with the chosen provider. It leaves the approval decision to the human reviewer.
+
+Open the dialog on an interview or workflow to compare local totals by phase, provider and model. If you enter both prices, the estimate for a call is `(input tokens × input rate + output tokens × output rate) / 1,000,000`. Reported costs take precedence. Missing counts or rates leave the cost unknown. Subscription figures and estimates can differ from invoices. Rates apply to future calls only. Viewing costs never runs a model.
+
 ## Share a workflow through Git
 
 Keep platform development in the public source repository. Give each client team a separate private project repository and grant access only to authorized collaborators.

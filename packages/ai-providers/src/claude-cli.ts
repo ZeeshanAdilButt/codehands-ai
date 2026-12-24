@@ -81,6 +81,7 @@ export class ClaudeCliProvider implements AiProvider {
     return this.o.model()?.trim() || undefined
   }
   constructor(private o: CliOptions) {}
+  withModel(id: string) { return new ClaudeCliProvider({ ...this.o, model: () => id }) }
   private get command() {
     return this.o.command ?? 'claude'
   }

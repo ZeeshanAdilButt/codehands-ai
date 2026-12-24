@@ -29,6 +29,8 @@ export class AnthropicApiProvider implements AiProvider {
   private mark(key: string) {
     return KeyState.mark(key, this.o.model(), this.base)
   }
+  sessionModel() { return this.o.model() || DEFAULT_ANTHROPIC_MODEL }
+  withModel(id: string) { return new AnthropicApiProvider({ ...this.o, model: () => id }) }
 
   async check(): Promise<Readiness> {
     const key = await this.o.apiKey()

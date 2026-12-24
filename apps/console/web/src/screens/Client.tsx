@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { ApiError, POST, getTenant, go, useGet } from '../api'
 import { AskWith } from '../AskWith'
+import { PhaseModels, usePhaseModels } from '../PhaseModels'
 import { Canvas } from '../Canvas'
 import { UndoStack } from '../history'
 import { usageText } from '../usage'
@@ -20,7 +21,11 @@ const chk = (s: string): 'success' | 'danger' | undefined => (s === 'pass' ? 'su
 
 export function Client({ name, owner }: { name: string; owner: boolean }) {
   const c = useGet<any>(`/api/clients/${name}`, { every: 4000 })
-  const [provider, setProvider] = useState<string | null>(null)
+  const choices = usePhaseModels()
+  const [fallback, setProvider] = useState<string | null>(null)
+  const implementation = choices.pick('implement', fallback)
+  const provider = implementation.provider
+  const [review, setReview] = useState<{ id: string; text: string; provider: string; model?: string }>()
   const [sel, setSel] = useState<string | null>(null)
   const [file, setFile] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
@@ -66,8 +71,21 @@ export function Client({ name, owner }: { name: string; owner: boolean }) {
   const startBuild = async (boxes: string[] | 'all') => {
     setBusy('build')
     try {
-      const r = await POST(`/api/clients/${name}/builds`, { provider, boxes, repairs })
+      const r = await POST(`/api/clients/${name}/builds`, { ...implementation, boxes, repairs })
       setBuildId(r.id)
+    } catch (e) {
+      toast((e as Error).message, true)
+    } finally {
+      setBusy(null)
+    }
+  }
+  const reviewer = choices.pick('review', fallback ?? rec?.provider ?? provider)
+  const askReview = async () => {
+    if (!await confirmDialog({ title: 'Send the proposed diff for review?', body: `The allowed changes and check results will go to ${reviewer.provider} (${reviewer.model || 'configured model'}). Check for private data first. This call can cost money. You still decide whether to accept.`, confirmLabel: 'Request AI review' })) return
+    setBusy('review')
+    try {
+      const result = await POST(`/api/builds/${rec.id}/review`, reviewer)
+      setReview({ ...result, id: rec.id })
     } catch (e) {
       toast((e as Error).message, true)
     } finally {
@@ -154,6 +172,7 @@ export function Client({ name, owner }: { name: string; owner: boolean }) {
       )}
 
       {d.files.includes('spec.json') && <TeamHandoff key={`${proj.data?.current?.key}/${tenantOf()}/${d.name}`} tenant={tenantOf()} name={d.name} project={proj.data?.current} />}
+      <PhaseModels choices={choices} phase={rec?.status === 'review' ? 'review' : 'implement'} client={d.name} />
 
       <Card title="Compiler check" actions={<Chip status={check.ok ? 'success' : 'danger'}>{check.ok ? 'Compiles' : `${check.errors.length} problem${check.errors.length > 1 ? 's' : ''}`}</Chip>}>
         {check.errors.length > 0 && <ul style={{ margin: 0, paddingLeft: 'var(--s4)' }}>{check.errors.map((e: any, i: number) => <li key={i}>{e.text}{e.hint && <span className="muted"> {e.hint}</span>}</li>)}</ul>}
@@ -171,7 +190,7 @@ export function Client({ name, owner }: { name: string; owner: boolean }) {
           <>
             <p className="muted">The AI works in a sandboxed copy of this folder and sees the contract, the README, the test cases and the nearest library components. It cannot touch anything else. You see the diff, the type check and the tests before anything is copied back. Nothing is committed or pushed.</p>
             <p className="muted small">Before it writes code, the AI is asked once per box for extra test cases (normal, edge and bad input). That is one more call for each box. They are added to the box's <code>tests/cases.yaml</code>, marked as written by AI, and the code must pass them. Your own cases are not changed.</p>
-            <AskWith value={provider} onChange={setProvider} />
+            {!choices.routes.implement?.provider && <AskWith value={fallback} onChange={setProvider} />}
             <Field label="If the checks fail" help="The AI gets the failed checks and tries again in the same copy, until they pass. Each try is one more call to it.">
               <Select value={repairs} onChange={(e) => setRepairs(Number(e.target.value))}>
                 <option value={0}>Do not try again</option>
@@ -220,6 +239,10 @@ export function Client({ name, owner }: { name: string; owner: boolean }) {
             {rec.changes.map((f: any) => <details key={f.path} open={rec.status === 'review'}><summary><code>{f.path}</code> <Chip status={f.allowed ? undefined : 'danger'}>{f.allowed ? f.kind : 'outside the box, will not be accepted'}</Chip></summary><Diff text={f.diff} /></details>)}
             {rec.status === 'accepted' && proj.data?.enabled && rec.accepted?.length > 0 && <div className="row"><Button variant="primary" onClick={() => setCommitting(true)}>Commit these changes</Button><span className="small muted">Commits only the {rec.accepted.length} accepted file{rec.accepted.length === 1 ? '' : 's'}, under your own git identity. Nothing is pushed.</span></div>}
             {committing && rec.accepted && <CommitDialog files={rec.accepted.map((p: string) => ({ path: `clients/${tenantOf()}/${d.name}/${p}` }))} initial={rec.accepted.map((p: string) => `clients/${tenantOf()}/${d.name}/${p}`)} identity={proj.data?.git.identity ?? {}} defaultMessage={`Add ${rec.boxes.join(', ')} for ${d.name}`} onClose={() => setCommitting(false)} onDone={() => { setCommitting(false); toast('Committed. Nothing was pushed.') }} />}
+            {rec.status === 'review' && <>
+              <Button onClick={() => void askReview()} disabled={!!busy || !reviewer.provider} loading={busy === 'review'}>Request AI review</Button>
+              {review?.id === rec.id && review && <div><b>Advisory review · {review.provider} / {review.model || 'configured model'}</b><p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{review.text}</p></div>}
+            </>}
             {rec.status === 'review' && failed.length > 0 && (
               <>
                 <Notice tone="bad"><b>{failed.length === 1 ? 'A check failed' : `${failed.length} checks failed`}:</b> {names(failed)}. Reject the build, or say why it is all right to accept it. The reason is saved with the build.</Notice>

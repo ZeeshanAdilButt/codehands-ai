@@ -93,6 +93,8 @@ export interface AiProvider {
   keyState?: KeyState
   /** A model change starts a fresh conversation even if the CLI stays the same. */
   sessionModel?(): string | undefined
+  /** A request-scoped model selection. Credentials and endpoints stay with the configured provider. */
+  withModel?(id: string): AiProvider
 }
 
 export class ProviderError extends Error {

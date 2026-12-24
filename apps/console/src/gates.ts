@@ -8,6 +8,7 @@ import type { Gate } from '@ap/control-api'
 export const CONSOLE_ROUTES: Record<string, Gate> = {
   'GET /api/about': { perm: 'status.read' },
   'GET /api/ai': { perm: 'builder.use' },
+  'GET /api/ai/phase-usage/:client': { perm: 'builder.use' },
   'PUT /api/ai/settings': { perm: 'ai.configure' },
   'PUT /api/ai/last': { perm: 'builder.use' },
   'POST /api/ai/test': { perm: 'builder.use' },
@@ -40,6 +41,7 @@ export const CONSOLE_ROUTES: Record<string, Gate> = {
   'POST /api/clients/:name/edit': { perm: 'build.write' },
   'POST /api/clients/:name/builds': { perm: 'builder.use' },
   'GET /api/builds/:id': { perm: 'builder.use' },
+  'POST /api/builds/:id/review': { perm: 'builder.use' },
   'POST /api/builds/:id/accept': { perm: 'build.write' },
   'POST /api/builds/:id/reject': { perm: 'builder.use' },
   'POST /api/clients/:name/deploy': { perm: 'build.write' },
