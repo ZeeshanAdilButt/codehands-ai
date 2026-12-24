@@ -177,9 +177,12 @@ export function prepareSandbox(env: BuildEnv, client: string, id: string, boxes:
     }
   }
   writeFileSync(join(dir, 'BUILD_TASK.md'), taskText(client, boxes, nearest))
+  // the working copy can be outside the repository, where zod is not found by looking upwards: name what a component may import
+  const at = (...p: string[]) => [join(env.repoRoot, ...p).replace(/\\/g, '/')]
+  const paths = env.tsconfigBase ? {} : { paths: { zod: at('node_modules', 'zod'), ...Object.fromEntries(['core', 'ports', 'components'].map((n) => [`@ap/${n}`, at('packages', n, 'src', 'index.ts')])) } }
   writeFileSync(
     join(dir, 'tsconfig.json'),
-    JSON.stringify({ extends: (env.tsconfigBase ?? join(env.repoRoot, 'tsconfig.json')).replace(/\\/g, '/'), compilerOptions: { noEmit: true }, include: ['components/**/*.ts', 'schemas/**/*.ts'] }, null, 2),
+    JSON.stringify({ extends: (env.tsconfigBase ?? join(env.repoRoot, 'tsconfig.json')).replace(/\\/g, '/'), compilerOptions: { noEmit: true, ...paths }, include: ['components/**/*.ts', 'schemas/**/*.ts'] }, null, 2),
   )
   return dir
 }

@@ -182,8 +182,8 @@ export function checkClient(clientsDir: string, client: string, registry: Compon
 // ---- Components the owner accepted --------------------------------------------------------------------------
 
 /**
- * How a component file is loaded. By default it is a plain import (tsx and vitest run TypeScript). The packaged app has no
- * TypeScript loader, so it sets one that compiles the file first (see apps/desktop).
+ * How a component file is loaded. By default it is a plain import (tsx and vitest run TypeScript), which finds zod only
+ * inside the repository. The console sets esbuildImporter, which loads a component from any folder (see component-loader.ts).
  */
 export type ComponentImporter = (file: string) => Promise<{ default?: unknown } & Record<string, unknown>>
 const plainImport: ComponentImporter = (file) => import(/* @vite-ignore */ pathToFileURL(file).href + `?v=${Date.now()}`)

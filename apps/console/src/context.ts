@@ -154,11 +154,10 @@ export async function createConsoleContext(o: ConsoleOptions = {}): Promise<Cons
     gitEnv: o.projects?.gitEnv,
     baseNames,
   })
-  if (o.projects) {
-    // components of a project folder are compiled here and use this process's own zod and platform (one copy of each)
-    registerHostModules({ zod: zodNs, '@ap/core': coreNs, '@ap/ports': portsNs, '@ap/components': componentsNs })
-    setComponentImporter(esbuildImporter({ cacheDir: join(dataDir, 'component-cache') }))
-  }
+  // client components are compiled here and use this process's own zod and platform (one copy of each), so they load
+  // from any folder: a desktop project, or a JIFFY_CLIENTS_DIR outside the repository, has no node_modules
+  registerHostModules({ zod: zodNs, '@ap/core': coreNs, '@ap/ports': portsNs, '@ap/components': componentsNs })
+  setComponentImporter(esbuildImporter({ cacheDir: join(dataDir, 'component-cache') }))
   const buildManagers = new Map<string, BuildManager>()
   const buildsFor = (tenant: string) => {
     const root = projects.root()

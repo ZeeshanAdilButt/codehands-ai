@@ -17,7 +17,7 @@ pnpm console        # start without building (needs a build)
 pnpm console:dev    # Vite dev server on :5188, forwarding /v1 and /api to :8788
 ```
 
-Environment: `PORT`, `JIFFY_DATA_DIR`, `JIFFY_CLIENTS_DIR`, `JIFFY_OWNER_EMAIL`, `JIFFY_OWNER_PASSWORD`, `ANTHROPIC_API_KEY`, `AP_API_KEY` (a machine key for scripts), `DOCLING_PYTHON` (reading scans), and the names of the secrets that connections point at. The server listens on `127.0.0.1` only, refuses other `Host` values and refuses writes from other sites.
+Environment: `PORT`, `JIFFY_DATA_DIR`, `JIFFY_CLIENTS_DIR`, `JIFFY_OWNER_EMAIL`, `JIFFY_OWNER_PASSWORD`, `ANTHROPIC_API_KEY`, `AP_API_KEY` (a machine key for scripts), `DOCLING_PYTHON` (reading scans), and the names of the secrets that connections point at. `JIFFY_CLIENTS_DIR` and `JIFFY_DATA_DIR` can be folders outside the repository: custom components load and type-check there too. The server listens on `127.0.0.1` only, refuses other `Host` values and refuses writes from other sites.
 
 ### The login the first start creates
 
