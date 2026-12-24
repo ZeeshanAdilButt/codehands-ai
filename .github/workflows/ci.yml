@@ -4,6 +4,8 @@ on:
   push:
     branches: [main, "feat/**", "fix/**"]
   pull_request:
+  # the release workflow runs these same checks before it publishes
+  workflow_call:
 
 permissions:
   contents: read
