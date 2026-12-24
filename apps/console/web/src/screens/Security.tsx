@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { POST, PUT, useGet, when } from '../api'
 import { eventWords } from '../account-events'
-import { Button, Card, Chip, DataTable, ErrorBox, Field, PageHeader, Select, SkeletonLines, confirmDialog, toast, type Column } from '../ui'
+import { Button, Card, DataTable, ErrorBox, Fact, Facts, Field, PageHeader, Select, SkeletonLines, confirmDialog, toast, type Column } from '../ui'
 
 type Required = 'off' | 'agency' | 'everyone'
 interface Rule { required: Required; available: boolean }
@@ -36,28 +36,30 @@ export function Security() {
 
   const people: Column<User>[] = [
     { key: 'email', header: 'Person', primary: true, sort: (u) => u.email, cell: (u) => <span style={{ overflowWrap: 'anywhere' }}>{u.email}{u.status === 'disabled' ? ' (disabled)' : ''}</span> },
-    { key: 'two', header: 'Two-step sign-in', sort: (u) => (u.twoFactor ? 1 : 0), cell: (u) => <Chip status={u.twoFactor ? 'success' : 'warning'}>{u.twoFactor ? 'On' : 'Off'}</Chip> },
+    { key: 'two', header: 'Two-step sign-in', sort: (u) => (u.twoFactor ? 1 : 0), cell: (u) => u.twoFactor ? 'On' : <span className="muted">Off</span> },
   ]
   const log: Column<AccountEvent & { key: string }>[] = [
     { key: 'what', header: 'What', primary: true, cell: (e) => eventWords(e.action) },
     { key: 'who', header: 'Who', cell: (e) => <span style={{ overflowWrap: 'anywhere' }}>{emailOf(e.actor) ?? e.actor}</span> },
-    { key: 'about', header: 'About', secondary: true, cell: (e) => <span style={{ overflowWrap: 'anywhere' }}>{emailOf(e.target) ?? ''}</span> },
+    { key: 'about', header: 'About', secondary: true, cell: (e) => <span style={{ overflowWrap: 'anywhere' }}>{e.target === e.actor ? '' : emailOf(e.target) ?? ''}</span> },
     { key: 'at', header: 'When', cell: (e) => when(e.at) },
     { key: 'ip', header: 'Address', cell: (e) => e.ip ?? '' },
   ]
 
+  const on = users.data?.filter((u) => u.twoFactor).length
+  const says = !users.data ? undefined : `${on === 0 ? 'Nobody uses' : on === users.data.length ? (on === 1 ? 'The one person here uses' : 'Everyone uses') : `${on} of ${users.data.length} people use`} two-step sign-in.`
   return (
     <>
-      <PageHeader title="Security" description="Sign-in safety for this whole installation, every workspace." />
-      <Card title="Who has to use two-step sign-in">
+      <PageHeader title="Security" description={says} />
+      <Facts><Fact title="Two-step sign-in" hint="A code from the phone after the password. It covers every workspace.">
         {rule.error ? <ErrorBox error={rule.error} onRetry={rule.reload} /> : !rule.data ? <SkeletonLines n={2} />
           : <RuleForm key={rule.data.required} rule={rule.data} ownOn={own?.twoFactor} saved={() => { rule.reload(); reload() }} />}
-      </Card>
-      <Card title="People" description="Reset is for someone who lost the phone and the recovery codes. Your own is under Sign-in and security in the account menu." flush>
+      </Fact></Facts>
+      <Card title="People" description="Reset it for someone who lost the phone and the recovery codes. Your own is in the account menu." flush>
         {users.error ? <ErrorBox error={users.error} onRetry={users.reload} /> : !users.data ? <div className="loading"><SkeletonLines n={3} /></div>
           : <DataTable caption="People and their two-step sign-in" columns={people} rows={users.data} rowKey={(u) => u.id} actions={(u) => (u.twoFactor && me.data && u.id !== me.data.user?.id ? <Button size="sm" onClick={() => void reset(u)}>Reset</Button> : null)} />}
       </Card>
-      <Card title="Sign-in log" description="The last 100 events, newest first." flush>
+      <Card title="Sign-in log" description="The last 100 events." flush>
         {events.error ? <ErrorBox error={events.error} onRetry={events.reload} /> : !events.data ? <div className="loading"><SkeletonLines n={3} /></div>
           : <DataTable caption="Sign-in log" columns={log} rows={events.data.map((e, i) => ({ ...e, key: String(i) }))} rowKey={(e) => e.key} empty={<div className="loading muted">Nothing yet.</div>} />}
       </Card>
