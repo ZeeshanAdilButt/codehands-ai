@@ -201,18 +201,25 @@ export class ScheduleService {
     const tenantId = s.tenant_id as string
     const db = this.root.forTenant(tenantId)
     const grace = this.o.graceMs ?? 120_000
+    const policy = s.missed_policy as MissedPolicy
+    // after a long outage there can be millions of missed times: only the newest are kept, the rest are counted
+    const keep = (policy === 'catch_up' ? Math.max(1, s.max_catch_up) : policy === 'run_one' ? 1 : 0) + SKIPPED_LISTED
     const times: Date[] = []
+    let dropped = 0
     let t = new Date(s.next_run_at)
     const first = t
-    while (t <= now && times.length < 5000) {
+    while (t <= now) {
       times.push(t)
+      if (times.length > keep && now.getTime() - times[0].getTime() > grace) {
+        times.shift()
+        dropped++
+      }
       t = nextFire(s, t)
     }
     const onTime = times.filter((x) => now.getTime() - x.getTime() <= grace)
     const missed = times.filter((x) => now.getTime() - x.getTime() > grace)
     let fire: Date[]
     let skip: Date[]
-    const policy = s.missed_policy as MissedPolicy
     if (policy === 'catch_up') {
       fire = times.slice(-Math.max(1, s.max_catch_up))
       skip = times.slice(0, Math.max(0, times.length - fire.length))
@@ -242,12 +249,14 @@ export class ScheduleService {
       if (r.deduped) deduped++
       else fired++
     }
-    for (const at of skip) {
+    const unlisted = dropped + Math.max(0, skip.length - SKIPPED_LISTED)
+    if (unlisted) await db.query(`insert into schedule_fires (tenant_id, id, schedule_id, scheduled_for, status, note) values ($1,$2,$3,$4,'skipped',$5)`, [tenantId, newId('fire'), s.id, first.toISOString(), `${unlisted} earlier missed times are not listed`])
+    for (const at of skip.slice(-SKIPPED_LISTED)) {
       await db.query(`insert into schedule_fires (tenant_id, id, schedule_id, scheduled_for, status, note) values ($1,$2,$3,$4,'skipped',$5)`, [tenantId, newId('fire'), s.id, at.toISOString(), `missed, policy ${policy}`])
     }
     // move on only if nobody else did (compare and set on the old next time)
     await db.query('update schedules set next_run_at = $3, last_run_at = coalesce($4::timestamptz, last_run_at) where id = $1 and next_run_at = $2', [s.id, first.toISOString(), t.toISOString(), fire.at(-1)?.toISOString() ?? null])
-    return { fired, skipped: skip.length, deduped, errors }
+    return { fired, skipped: dropped + skip.length, deduped, errors }
   }
 
   /** Poll until `stop()` is called, like the worker loop. */
@@ -262,6 +271,9 @@ export class ScheduleService {
     return { stop: async () => { stopped = true; await done } }
   }
 }
+
+/** Missed times written down one by one after an outage; older ones are one line with their count. */
+const SKIPPED_LISTED = 100
 
 function missedNote(at: Date, now: Date, grace: number): string | null {
   return now.getTime() - at.getTime() > grace ? `late by ${Math.round((now.getTime() - at.getTime()) / 1000)} s (missed run)` : null

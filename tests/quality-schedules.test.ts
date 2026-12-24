@@ -113,6 +113,18 @@ describe('schedules', () => {
     await p.close()
   })
 
+  it('after a long outage starts one run, and writes down a bounded number of missed times', async () => {
+    const { p, clock, s } = await scheduled()
+    const { id } = await s.create(T, { workflow: 'triage', name: 'p', intervalSeconds: 10, input: { text: 'refund' }, missedPolicy: 'run_one' })
+    clock.t = at('2026-11-17T08:00:00Z')
+    expect(await s.tick()).toEqual({ fired: 1, skipped: 17_279, deduped: 0 })
+    expect(await s.tick()).toEqual({ fired: 0, skipped: 0, deduped: 0 })
+    const rows = await p.root.query(`select status, note from schedule_fires where schedule_id = $1`, [id])
+    expect(rows).toHaveLength(102)
+    expect(rows.filter((r) => r.note === '17179 earlier missed times are not listed')).toHaveLength(1)
+    await p.close()
+  })
+
   it('a paused schedule never fires, and resuming starts from now with no backlog', async () => {
     const { p, clock, s } = await scheduled()
     const { id } = await s.create(T, { workflow: 'triage', name: 'p', intervalSeconds: 3600, input: { text: 'refund' }, missedPolicy: 'catch_up' })

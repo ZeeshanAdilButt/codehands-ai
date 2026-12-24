@@ -20,6 +20,8 @@ A row on the Connections screen has a `kind`. The connection factory picks the d
 
 Verification status used below: **docs** means the endpoint, auth and limits were read from the vendor's official documentation on 2026-11-15 and the code follows it; **tests** means behaviour is tested against a fake; **not live** means it has never run against a real account. Nothing here is **live**. Every connector needs the owner's real account and keys for a first live run (see the end).
 
+A process keeps one database pool per connection and environment, and makes a new one when its settings or secret change. A connection's `rateLimitPerMin` is counted in each process, so two workers allow twice as much: set it with the number of workers in mind.
+
 ## Generic REST (`rest`)
 
 `packages/connectors/src/rest.ts`, `auth.ts`. Settings: `baseUrl`, `auth: { type, ... }`, optional `headers`, `timeoutMs`, `maxRetries`, `allowHosts`.
