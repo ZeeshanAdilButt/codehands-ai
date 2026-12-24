@@ -219,6 +219,21 @@ export interface ComponentContext {
   askHuman(payload: { question: string; data?: unknown; options?: string[] }): Promise<HumanAnswer>
 }
 
+/** How a review of the platform's own library asks. A client's box only has `askHuman`. */
+export interface ReviewTerms {
+  /** Counts from when it was asked. When it is over the decision is `expired`. */
+  dueInMs?: number
+  /** Named when the time is up; it is then asked once more, with the same time again. */
+  escalateTo?: string
+  /** One more notice when half of the time is over. */
+  remind?: boolean
+  /** Different people who have to approve. One no ends it. */
+  need?: number
+}
+export interface ReviewContext extends ComponentContext {
+  askPeople(payload: { question: string; data?: unknown; options?: string[] }, terms: ReviewTerms): Promise<HumanAnswer>
+}
+
 /** What a paused run can wait for. A `person` answers a review; the others are for the platform's own waiting boxes. */
 export type WaitKind = 'person' | 'time' | 'message' | 'child'
 /** `closed`: the run ended first. */

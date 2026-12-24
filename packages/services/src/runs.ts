@@ -1,14 +1,17 @@
 import { createHmac } from 'node:crypto'
 import { BadRequestError, ConflictError, NotFoundError, stableHash } from '@ap/core'
 import { closeWaits, endWait, executionKey, hasRedaction, openState, recording, redactor, sealState, workingValue } from '@ap/ports'
+import { reviewTerms, votesFor } from './review-votes.ts'
 import { runStep, runTrace, spanChildren, usedTexts } from './run-trace.ts'
-import type { HumanAnswer, DatabaseRoot, Logger, Queue, RunProcessor, WaitKind, WaitState } from '@ap/ports'
+import type { Database, HumanAnswer, DatabaseRoot, Logger, Queue, RunProcessor, WaitKind, WaitState } from '@ap/ports'
 
 export const RUN_QUEUE = 'runs'
 /** Where an answer to a review came from, for the audit log. */
 export interface AnswerOrigin {
   via?: 'console' | 'email-link' | 'slack' | 'mcp'
   slackUser?: string
+  /** The address of the signed-in account that answers. Only such an answer counts where more than one person has to approve. */
+  voter?: string
 }
 /**
  * `reviewId` says which review the answer is for, so a message delivered twice can never answer a later one. A `wake` says
@@ -185,7 +188,8 @@ export class RunsService {
     const run = (await db.query('select * from runs where id = $1', [runId]))[0]
     if (!run) return undefined
     const nodes = o.summary ? [] : await db.query('select node_id, visit, attempt, status, input, output, error, port, started_at, finished_at, ms, model, prompt_versions, tokens_in, tokens_out, tokens_cached, tokens_cache_write, cost_usd from node_runs where run_id = $1 order by started_at, visit', [runId])
-    const reviews = await db.query('select id, node_id, status, question, data, answer, answered_by, asked_at, answered_at from reviews where run_id = $1 order by asked_at', [runId])
+    const reviews = await db.query('select id, node_id, status, question, data, answer, answered_by, asked_at, answered_at, due_at, escalated_at, escalate_to, need from reviews where run_id = $1 order by asked_at', [runId])
+    const votes = await votesFor(db, reviews)
     // what the run waited for besides people, and what it waits for now
     const waits = await db.query(`select id, node_id, visit, kind, state, due_at, created_at, ended_at from run_waits where run_id = $1 order by created_at, id`, [runId])
     const now = waits.find((w) => run.status === 'waiting' && w.id === run.waiting_on)
@@ -197,7 +201,7 @@ export class RunsService {
     return {
       run: { startedAt: iso(run.started_at), id: run.id, workflow: run.workflow, bundleId: run.bundle_id, status: run.status, mode: run.mode, label: (run.meta?.label ?? 'live') as string, parentRunId: run.parent_run_id, trigger: run.trigger_kind, customer: run.customer, input: run.input, output: run.output, error: run.error, costUsd: run.cost_usd, tokens: run.tokens, steps: run.steps, createdAt: iso(run.created_at), finishedAt: iso(run.finished_at), purged: !!run.meta?.purged },
       nodes: nodes.map((n) => ({ nodeId: n.node_id, visit: n.visit, attempt: n.attempt, status: n.status, input: n.input, output: n.output, error: n.error, port: n.port, startedAt: iso(n.started_at), finishedAt: iso(n.finished_at), ms: n.ms, model: n.model, promptVersions: n.prompt_versions, tokensIn: n.tokens_in, tokensOut: n.tokens_out, cachedTokens: n.tokens_cached, cacheWriteTokens: n.tokens_cache_write, costUsd: n.cost_usd })),
-      reviews: reviews.map((r) => ({ id: r.id, nodeId: r.node_id, status: r.status, question: r.question, data: r.data, answer: r.answer, answeredBy: r.answered_by, askedAt: iso(r.asked_at), answeredAt: iso(r.answered_at) })),
+      reviews: reviews.map((r) => ({ id: r.id, nodeId: r.node_id, status: r.status, question: r.question, data: r.data, answer: r.answer, answeredBy: r.answered_by, askedAt: iso(r.asked_at), answeredAt: iso(r.answered_at), ...reviewTerms(r, votes) })),
       waits: waits.filter((w) => w.kind !== 'person').map((w) => ({ id: w.id as string, nodeId: w.node_id as string, visit: w.visit as number, kind: w.kind as WaitKind, state: w.state as WaitState, until: iso(w.due_at), startedAt: iso(w.created_at), endedAt: iso(w.ended_at) })),
       /** The one thing a waiting run is paused at. */
       waitingFor: now ? { id: now.id as string, nodeId: now.node_id as string, kind: now.kind as WaitKind, since: iso(now.created_at), until: iso(now.due_at) } : null,
@@ -247,13 +251,14 @@ export class RunsService {
    * answer. `liveOnly`: for people who are not shown test and draft runs, such a review is not there.
    */
   async review(tenantId: string, reviewId: string, o: { liveOnly?: boolean } = {}) {
-    const r = (await this.root.forTenant(tenantId).query(
-      `select v.id, v.run_id, v.node_id, v.workflow, v.status, v.question, v.data, v.private_data, v.options, v.answer, v.answered_by, v.asked_at, v.answered_at, u.customer, u.status as run_status
+    const db = this.root.forTenant(tenantId)
+    const r = (await db.query(
+      `select v.id, v.run_id, v.node_id, v.workflow, v.status, v.question, v.data, v.private_data, v.options, v.answer, v.answered_by, v.asked_at, v.answered_at, v.due_at, v.escalated_at, v.escalate_to, v.need, u.customer, u.status as run_status
        from reviews v join runs u on u.id = v.run_id where v.id = $1 and ($2::boolean is not true or u.mode = 'live')`,
       [reviewId, o.liveOnly ?? false],
     ))[0]
     if (!r) throw new NotFoundError(`review ${reviewId} not found`)
-    return { id: r.id, runId: r.run_id, nodeId: r.node_id, workflow: r.workflow, status: r.status, question: r.question, data: r.status === 'asked' ? workingValue([tenantId, r.id, 'data'], r.data, r.private_data, this.executionKey) : r.data, options: r.options, answer: r.answer, answeredBy: r.answered_by, askedAt: iso(r.asked_at), answeredAt: iso(r.answered_at), customer: r.customer, runStatus: r.run_status }
+    return { id: r.id, runId: r.run_id, nodeId: r.node_id, workflow: r.workflow, status: r.status, question: r.question, data: r.status === 'asked' ? workingValue([tenantId, r.id, 'data'], r.data, r.private_data, this.executionKey) : r.data, options: r.options, answer: r.answer, answeredBy: r.answered_by, askedAt: iso(r.asked_at), answeredAt: iso(r.answered_at), customer: r.customer, runStatus: r.run_status, ...reviewTerms(r, await votesFor(db, [r])) }
   }
 
   /** What people changed in reviews: the raw material for memory and prompt proposals. */
@@ -273,23 +278,26 @@ export class RunsService {
    * box before), the run's own input (the email or document), who it is for and what started the run.
    */
   async openReviews(tenantId: string, o: { liveOnly?: boolean } = {}) {
-    const rows = await this.root.forTenant(tenantId).query(
+    const db = this.root.forTenant(tenantId)
+    const rows = await db.query(
       // corrections are counted once for every box, not once for every waiting review
       `with corrections as materialized (
          select fr.workflow, f.node_id, count(*)::int as n from feedback f join runs fr on fr.id = f.run_id group by fr.workflow, f.node_id
        )
-       select r.id, r.run_id, r.node_id, r.workflow, r.question, r.data, r.private_data, r.options, r.asked_at, u.customer, u.trigger_kind, u.input as run_input, u.private_input,
+       select r.id, r.run_id, r.node_id, r.workflow, r.question, r.data, r.private_data, r.options, r.asked_at, r.due_at, r.escalated_at, r.escalate_to, r.need, u.customer, u.trigger_kind, u.input as run_input, u.private_input,
          coalesce(c.n, 0) as corrections_before
        from reviews r join runs u on u.id = r.run_id left join corrections c on c.workflow = r.workflow and c.node_id = r.node_id
        where r.status = 'asked' and ($1::boolean is not true or u.mode = 'live') order by r.asked_at`,
       [o.liveOnly ?? false],
     )
+    const votes = await votesFor(db, rows)
     return rows.map((r) => ({
       id: r.id, runId: r.run_id, nodeId: r.node_id, workflow: r.workflow, question: r.question,
       data: workingValue([tenantId, r.id, 'data'], r.data, r.private_data, this.executionKey),
       options: r.options, askedAt: iso(r.asked_at), customer: r.customer, trigger: r.trigger_kind as string | null,
       source: workingValue([tenantId, r.run_id, 'input'], { input: r.run_input }, r.private_input, this.executionKey).input,
       correctionsBefore: r.corrections_before as number,
+      ...reviewTerms(r, votes),
     }))
   }
 
@@ -328,25 +336,43 @@ export class RunsService {
    * different decision or a correction that differs is told it lost (a conflict), never that it was taken. The queue
    * message is added on every call (its dedupe key makes that harmless), so a call that died between the two
    * steps is repaired by the next one.
+   *
+   * Where two people have to approve, this is one person's vote: `left` says how many more have to say yes.
    */
-  async answerReview(tenantId: string, reviewId: string, answer: HumanAnswer, o: AnswerOrigin = {}): Promise<{ runId: string }> {
+  async answerReview(tenantId: string, reviewId: string, given: HumanAnswer, o: AnswerOrigin = {}): Promise<{ runId: string; left?: number }> {
     const db = this.root.forTenant(tenantId)
-    const r = (await db.query('select id, run_id, status, options from reviews where id = $1', [reviewId]))[0]
+    let answer = given
+    const r = (await db.query('select id, run_id, status, options, need from reviews where id = $1', [reviewId]))[0]
     if (!r) throw new NotFoundError(`review ${reviewId} not found`)
-    if (r.status === 'cancelled') throw new ConflictError(`review ${reviewId} was closed because its run was cancelled`)
+    const closed = (status: string) => {
+      if (status === 'cancelled') throw new ConflictError(`review ${reviewId} was closed because its run was cancelled`)
+      if (status === 'expired') throw new ConflictError('nobody answered this review in time, so the run went on without an answer')
+    }
+    closed(r.status)
     const options = (r.options ?? []) as string[]
     if (options.length && !options.includes(answer.decision)) throw new BadRequestError(`decision "${answer.decision}" is not one of the review options: ${options.join(', ')}`)
     if (answer.changes && hasRedaction(answer.changes)) throw new BadRequestError('Cannot submit redacted placeholder values in review changes.')
     const safe = await recording(db, tenantId)
-    const recorded = safe.json(answer)
-    const pending = recorded === JSON.stringify(answer) ? null : sealState([tenantId, r.run_id, 'resume'], JSON.stringify(answer), this.executionKey)
+    const prepare = (a: HumanAnswer) => {
+      const recorded = safe.json(a)
+      return { recorded, pending: recorded === JSON.stringify(a) ? null : sealState([tenantId, r.run_id, 'resume'], JSON.stringify(a), this.executionKey) }
+    }
+    let { recorded, pending } = prepare(answer)
     // A correction with hidden values is only stored as markers, so two different ones would look alike: a keyed
     // fingerprint of the real one tells them apart. A credential or a custom hidden field gets no fingerprint.
     const check = pending && answer.changes && !/\[REDACTED_(SECRET|CUSTOM)\]/.test(recorded)
       ? createHmac('sha256', this.executionKey ?? executionKey()).update(JSON.stringify([tenantId, reviewId, stableHash(answer.changes)])).digest('hex')
       : null
+    let left = 0
     // the answer that counts and its audit row are written together, or neither is
     const won = await db.transaction(async (tx) => {
+      if (r.need > 1) {
+        const vote = await this.vote(tx, tenantId, r as { id: string; run_id: string; need: number }, given, o)
+        if (vote === 'over') return []
+        if (typeof vote === 'number') { left = vote; return [] }
+        answer = vote
+        ;({ recorded, pending } = prepare(answer))
+      }
       const rows = await tx.query(
         `update reviews set status = 'answered', answer = $2::jsonb, answered_by = $3, pending_answer = $4, answer_check = $5, answered_at = now() where id = $1 and status = 'asked' returning id`,
         [reviewId, recorded, answer.by ?? null, pending, check],
@@ -359,14 +385,15 @@ export class RunsService {
       }
       return rows
     })
+    if (left) return { runId: r.run_id, left }
     let stored: HumanAnswer | null = answer
     let sealed: string | null = pending
     let by: string | null = null
     let storedCheck: string | null = check
     if (!won.length) {
       const now = (await db.query('select status, answer, pending_answer, answer_check, answered_by from reviews where id = $1', [reviewId]))[0]
-      // a cancel can land between the read above and the update
-      if (now.status === 'cancelled') throw new ConflictError(`review ${reviewId} was closed because its run was cancelled`)
+      // a cancel, or the end of the time, can land between the read above and the update
+      closed(now.status)
       stored = now.answer
       sealed = now.pending_answer
       by = now.answered_by
@@ -381,6 +408,37 @@ export class RunsService {
     const same = () => (storedCheck ? storedCheck === check : stableHash(answer.changes) === stableHash(stored!.changes ?? {}))
     if (!stored || !agreesWith(answer, stored, same)) throw new ConflictError(`review ${reviewId} was already answered${by ? ` by ${by}` : ''}${stored ? `: ${stored.decision}` : ''}`)
     return { runId: r.run_id }
+  }
+
+  /**
+   * One person's answer to a review that more than one has to approve. The review row is locked, so two people who press
+   * at the same moment are counted one after the other. Gives back the answer when this vote decides it, how many yeses are
+   * still missing when it does not, or `over` when the review has ended.
+   */
+  private async vote(tx: Database, tenantId: string, r: { id: string; run_id: string; need: number }, answer: HumanAnswer, o: AnswerOrigin): Promise<HumanAnswer | number | 'over'> {
+    const voter = o.voter?.trim().toLowerCase()
+    if (!voter) throw new BadRequestError(`${r.need} people have to approve this, each signed in with an account of their own. This answer has no account.`)
+    if (Object.keys(answer.changes ?? {}).length) throw new BadRequestError('The data cannot be changed when two people have to approve it. Reject it and say why.')
+    const [now] = await tx.query('select status from reviews where id = $1 for update', [r.id])
+    if (now!.status !== 'asked') return 'over'
+    const scope = [tenantId, r.id, voter, 'comment']
+    const comment = answer.comment === undefined ? null : (await recording(tx, tenantId)).text(answer.comment)
+    const added = await tx.query(
+      `insert into review_votes (tenant_id, review_id, voter, decision, comment, private_comment, via) values ($1,$2,$3,$4,$5,$6,$7) on conflict (tenant_id, review_id, voter) do nothing returning voter`,
+      [tenantId, r.id, voter, answer.decision, comment, comment === null || comment === answer.comment ? null : sealState(scope, answer.comment!, this.executionKey), o.via ?? null],
+    )
+    const votes = await tx.query('select voter, decision, comment, private_comment from review_votes where review_id = $1 order by created_at, voter', [r.id])
+    if (added.length) {
+      await tx.query(`insert into audit_log (tenant_id, actor, action, target, detail) values ($1,$2,'review.voted',$3,$4::jsonb)`, [tenantId, voter, r.id, JSON.stringify({ decision: answer.decision, via: o.via, runId: r.run_id, slackUser: o.slackUser })])
+    } else {
+      const before = votes.find((v) => v.voter === voter)!.decision
+      if (before !== answer.decision) throw new ConflictError(`you already answered this review: ${before}`)
+    }
+    const yes = votes.filter((v) => v.decision === 'approved')
+    if (answer.decision === 'approved' && yes.length < r.need) return r.need - yes.length
+    const decided = answer.decision === 'approved' ? yes : votes.filter((v) => v.voter === voter)
+    const said = decided.map((v) => (v.private_comment ? openState([tenantId, r.id, v.voter, 'comment'], v.private_comment, this.executionKey) : v.comment) as string | null).filter(Boolean)
+    return { decision: answer.decision, by: decided.map((v) => v.voter).join(', '), ...(said.length ? { comment: said.join(' / ') } : {}) }
   }
 
   /** Cancels a queued, running or waiting run and closes its open reviews. A run that is over is left alone. Returns whether anything changed. */

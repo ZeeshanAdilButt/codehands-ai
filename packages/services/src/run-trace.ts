@@ -1,5 +1,6 @@
 import { buildTrace, countSpans, cutTrace, traceChildren, traceGraph, traceTotals, type Span, type TraceEvent, type TraceInput, type TraceTotals, type WorkflowIR } from '@ap/core'
 import type { Database } from '@ap/ports'
+import { reviewTerms, votesFor } from './review-votes.ts'
 
 const iso = (d: unknown) => (d ? new Date(d as any).toISOString() : null)
 /** Spans in one answer when nobody asks for another number, and the most that can be asked for. */
@@ -7,7 +8,7 @@ export const TRACE_SPANS = 1500
 export const TRACE_SPANS_MAX = 5000
 /** Calls and notes read for one trace, the newest. The boxes of a run are always all read. */
 const TRACE_CALLS = 20_000
-const BOX_EVENTS = ['node.started', 'node.finished', 'node.failed', 'node.retried', 'node.retry_scheduled', 'review.answered', 'wait.ended']
+const BOX_EVENTS = ['node.started', 'node.finished', 'node.failed', 'node.retried', 'node.retry_scheduled', 'review.answered', 'review.expired', 'wait.ended']
 
 type Row = Record<string, any>
 const number = (v: unknown) => (typeof v === 'number' ? v : typeof v === 'string' && v.trim() && Number.isFinite(Number(v)) ? Number(v) : undefined)
@@ -123,7 +124,8 @@ export async function runStep(db: Database, runId: string, nodeId: string, visit
   const args = [runId, nodeId, String(visit), iso(n.started_at), iso(n.finished_at)]
   const events = await db.query(`select seq, type, ts, data from events where ${mine} and seq > $6 order by seq limit ${STEP_EVENTS}`, [...args, o.after ?? 0])
   const eventsTotal = (await db.query(`select count(*)::int as n from events where ${mine}`, args))[0]!.n as number
-  const reviews = await db.query('select id, status, question, data, options, answer, answered_by, asked_at, answered_at from reviews where run_id = $1 and node_id = $2 order by asked_at', [runId, nodeId])
+  const reviews = await db.query('select id, status, question, data, options, answer, answered_by, asked_at, answered_at, due_at, escalated_at, escalate_to, need from reviews where run_id = $1 and node_id = $2 order by asked_at', [runId, nodeId])
+  const votes = await votesFor(db, reviews)
   const memoryIds = events.flatMap((e) => (e.type === 'memory.used' && Array.isArray(e.data?.memoryIds) ? (e.data.memoryIds as string[]) : []))
   const kept = (Array.isArray(n.prompt_versions) ? n.prompt_versions : []) as string[]
   return {
@@ -133,7 +135,7 @@ export async function runStep(db: Database, runId: string, nodeId: string, visit
     },
     events: events.map((e) => ({ seq: e.seq as number, type: e.type as string, ts: iso(e.ts)!, data: e.data as Record<string, any> })),
     eventsTotal,
-    reviews: reviews.filter((r) => reviews.length === 1 || String(r.id).endsWith(`_${visit}`)).map((r) => ({ id: r.id as string, status: r.status as string, question: r.question as string | null, data: r.data as unknown, options: r.options as unknown, answer: r.answer as any, answeredBy: r.answered_by as string | null, askedAt: iso(r.asked_at), answeredAt: iso(r.answered_at) })),
+    reviews: reviews.filter((r) => reviews.length === 1 || String(r.id).endsWith(`_${visit}`)).map((r) => ({ id: r.id as string, status: r.status as string, question: r.question as string | null, data: r.data as unknown, options: r.options as unknown, answer: r.answer as any, answeredBy: r.answered_by as string | null, askedAt: iso(r.asked_at), answeredAt: iso(r.answered_at), ...reviewTerms(r, votes) })),
     /** The approvals a rule asked for before this Action was allowed: who, when, and the review to look at. */
     approvals: events.filter((e) => e.type === 'policy.checked' && e.data?.reviewId).map((e) => ({ reviewId: e.data.reviewId as string, by: (e.data.by ?? null) as string | null, at: e.data.at as string })),
     /** A text typed for one replay has no version: the model call shows it. */

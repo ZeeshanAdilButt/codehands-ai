@@ -6,12 +6,15 @@ from the library, or makes bundles that an older version cannot run, says so.
 
 ## [Unreleased]
 
-Rollback: a workflow with a `flow/wait` box does not run on an older version. Cancel its waiting runs first. The
-database change only adds, so an older version can use the database.
+Rollback: a workflow with a `flow/wait` box does not run on an older version. Cancel its waiting runs first. An
+older version does not know `due_in` and `need` of `reviews/person`: it waits without an end, and takes one yes where two
+are asked for, so answer those reviews first. The database change only adds, so an older version can use the database.
 
 ### Added
 
 - `flow/wait`: a run waits for a while or until a date, without holding a worker, and goes on by itself.
+- A review can have a deadline (`due_in`), a reminder at half of it, a second round with somebody else named, and an exit
+  for when nobody answers. It can ask for two different people (`need: 2`).
 - The page of an Action says whose approval let it through a rule.
 - A run writes down what it waits for and until when. The Runs screen, the run page and the API show it.
 

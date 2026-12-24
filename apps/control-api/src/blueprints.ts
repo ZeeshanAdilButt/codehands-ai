@@ -114,7 +114,7 @@ export async function runBlueprintCase(p: Platform, bp: Blueprint, tenantId: str
   for (const a of c.answers) {
     const open = (await p.services.runs.openReviews(tenantId)).find((r) => r.runId === runId)
     if (!open) break
-    await p.services.runs.answerReview(tenantId, open.id, a)
+    await p.services.runs.answerReview(tenantId, open.id, a, { voter: a.by })
     await p.worker.drain()
   }
   const view = (await p.services.runs.get(tenantId, runId))!

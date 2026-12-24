@@ -133,8 +133,8 @@ function ReviewCard({ review, onDone }: { review: any; onDone: () => void }) {
     if (decision === 'rejected' && !(await confirmDialog({ title: 'Reject this?', body: <p>The automation will treat it as rejected. This cannot be undone.</p>, confirmLabel: 'Reject', tone: 'danger' }))) return
     setBusy(true)
     try {
-      await POST(`/v1/reviews/${review.id}/answer`, { decision, comment: comment || undefined })
-      toast(decision === 'approved' ? 'Approved. The automation continues.' : 'Rejected.')
+      const r = await POST<{ left?: number }>(`/v1/reviews/${review.id}/answer`, { decision, comment: comment || undefined })
+      toast(r.left ? 'Your yes is counted. One more person has to approve.' : decision === 'approved' ? 'Approved. The automation continues.' : 'Rejected.')
       onDone()
     } catch (e) {
       toast((e as Error).message, true)
@@ -146,13 +146,16 @@ function ReviewCard({ review, onDone }: { review: any; onDone: () => void }) {
     <section className="card">
       <div className="card-head"><h2>{review.step}</h2><Chip tone={review.state === 'open' ? 'w' : review.answeredAt ? 'g' : undefined}>{review.state === 'open' ? 'waiting for you' : review.answeredAt ? 'answered' : 'not needed any more'}</Chip></div>
       <p>{review.question}</p>
+      {review.state === 'open' && review.alsoWith && <p className="small">Nobody answered in time. Now also with: {review.alsoWith}</p>}
+      {review.state === 'open' && review.dueAt && <p className="small">Answer before {when(review.dueAt)}.</p>}
+      {review.state === 'open' && review.need > 1 && <p className="small">{review.votes.length} of {review.need} people said yes{review.votes.length ? `: ${review.votes.map((v: any) => v.by).join(', ')}` : ''}.</p>}
       {review.data !== undefined && review.data !== null && <Data value={review.data} />}
       {review.state === 'open' && guest ? <Notice>Here a person approves or rejects, and the automation carries on. A guest can look, but not answer.</Notice> : review.state === 'open' ? (
         <>
           <label className="field">A note (optional)<input type="text" value={comment} onChange={(e) => setComment(e.target.value)} /></label>
           <div className="row"><button className="pri" disabled={busy} onClick={() => answer('approved')}>Approve</button><button disabled={busy} onClick={() => answer('rejected')}>Reject</button></div>
         </>
-      ) : review.answeredAt ? <span className="small muted">Answered by {review.answeredBy} on {when(review.answeredAt)}</span> : <span className="small muted">The run ended before anyone answered.</span>}
+      ) : review.answeredAt ? <span className="small muted">Answered by {review.answeredBy} on {when(review.answeredAt)}</span> : <span className="small muted">{review.state === 'expired' ? 'Nobody answered in time, so the automation went on without an answer.' : 'The run ended before anyone answered.'}</span>}
     </section>
   )
 }

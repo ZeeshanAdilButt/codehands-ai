@@ -1,4 +1,5 @@
 import { workingValue, type DatabaseRoot } from '@ap/ports'
+import { reviewTerms, votesFor } from './review-votes.ts'
 
 const iso = (d: unknown) => (d ? new Date(d as any).toISOString() : null)
 const DAY = 24 * 3600_000
@@ -85,7 +86,8 @@ export class ClientViewService {
     const bundle = r.bundle_id ? (await db.query('select ir from bundles where id = $1', [r.bundle_id]))[0] : undefined
     const label = (id: string) => String(bundle?.ir?.nodes?.[id]?.label ?? id)
     const nodes = await db.query('select node_id, visit, status, started_at, finished_at from node_runs where run_id = $1 order by started_at, visit', [runId])
-    const reviews = await db.query('select id, node_id, status, question, data, private_data, answer, answered_by, asked_at, answered_at from reviews where run_id = $1 order by asked_at', [runId])
+    const reviews = await db.query('select id, node_id, status, question, data, private_data, answer, answered_by, asked_at, answered_at, due_at, escalated_at, escalate_to, need from reviews where run_id = $1 order by asked_at', [runId])
+    const votes = await votesFor(db, reviews)
     // a step that asked a person is still stored as running, so its open question says that it waits
     const asking = new Set(reviews.filter((x) => x.status === 'asked').map((x) => x.node_id))
     const nodeState = (s: string, id: string) => (s === 'ok' || s === 'finished' ? 'done' : s === 'failed' ? 'problem' : r.status === 'cancelled' || r.status === 'failed' ? 'stopped' : s === 'waiting' || asking.has(id) ? 'needs-you' : 'working')
@@ -96,7 +98,7 @@ export class ClientViewService {
       support: this.support,
       steps: nodes.map((n) => ({ name: label(n.node_id), state: nodeState(n.status, n.node_id), startedAt: iso(n.started_at), finishedAt: iso(n.finished_at) })),
       result: r.status === 'finished' ? (r.output ?? null) : null,
-      reviews: reviews.map((x) => ({ id: x.id as string, step: label(x.node_id), state: x.status === 'asked' ? 'open' : 'answered', question: x.question as string | null, data: x.status === 'asked' ? workingValue([tenantId, x.id, 'data'], x.data, x.private_data, this.executionKey) : x.data, answer: x.answer, answeredBy: (x.answered_by ?? null) as string | null, askedAt: iso(x.asked_at)!, answeredAt: iso(x.answered_at) })),
+      reviews: reviews.map((x) => ({ id: x.id as string, step: label(x.node_id), state: x.status === 'asked' ? 'open' : x.status === 'expired' ? 'expired' : 'answered', question: x.question as string | null, data: x.status === 'asked' ? workingValue([tenantId, x.id, 'data'], x.data, x.private_data, this.executionKey) : x.data, answer: x.answer, answeredBy: (x.answered_by ?? null) as string | null, askedAt: iso(x.asked_at)!, answeredAt: iso(x.answered_at), ...reviewTerms(x, votes) })),
     }
   }
 

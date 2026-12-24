@@ -84,10 +84,10 @@ Who may write: in the tables below `owner` means the agency (`agency-owner`; mos
 
 | Call | Role | What it gives the screen |
 | --- | --- | --- |
-| `GET /v1/reviews` | any | open reviews with their data, options, the run's own input (`source`), who it is for and how many corrections the box had before. Client roles see only the reviews of live runs |
+| `GET /v1/reviews` | any | open reviews with their data, options, the run's own input (`source`), who it is for, how many corrections the box had before, and its terms: `dueAt`, `alsoWith` (who is named since the time was up once), `need` and `votes` (`{ by, decision, at }`). Client roles see only the reviews of live runs |
 | `GET /v1/reviews/history?limit=&offset=&workflow=&show=` | any | answered reviews: decision, changes, comment, how long it waited, and whether the correction was reused (`reuse`). `show=corrected` or `rejected` filters on the server. Client roles see only live runs |
 | `GET /v1/reviews/:id` | any | one review with its run status, answer and who answered. For client people a review of a test or draft run is 404, here and when answering |
-| `POST /v1/reviews/:id/answer` | any | `{ decision, changes?, comment? }`; `decision` must be one of the options; the first answer wins; repeating the same decision is harmless; another decision, or different changes, after it gets `409` with who answered; resumes the run |
+| `POST /v1/reviews/:id/answer` | any | `{ decision, changes?, comment? }`; `decision` must be one of the options; the first answer wins; repeating the same decision is harmless; another decision, or different changes, after it gets `409` with who answered; resumes the run. `409` as well when the time to answer is over. Where two people have to approve, this is one signed-in person's vote: `left` in the answer says how many more have to say yes, the machine key gets `400`, and so do `changes` |
 | `GET /v1/feedback?limit=&offset=` | any | what people changed in reviews (for memory proposals), newest first |
 
 The answer that counts is written to the audit log as `review.answered` with the decision, where it came from (`console`, `email-link`, `slack` or `mcp`), the run and the names of corrected fields. No values and no comment text.

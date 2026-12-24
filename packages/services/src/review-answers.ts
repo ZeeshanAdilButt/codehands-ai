@@ -19,16 +19,18 @@ export interface ReviewToAnswer {
   step: string
   question: string
   data: unknown
+  /** More than one person has to approve: the answer is one vote, and the data cannot be changed. */
+  need: number
   /** The buttons that fit this review. Empty when it asks for something these channels cannot give. */
   choices: Choice[]
 }
 
 /** The decisions a review takes from outside: those of its options that a button can give. */
-export function choicesFor(options: string[]): Choice[] {
-  return (Object.keys(DECISIONS) as Choice[]).filter((c) => !options.length || options.includes(DECISIONS[c]))
+export function choicesFor(options: string[], need = 1): Choice[] {
+  return (Object.keys(DECISIONS) as Choice[]).filter((c) => (!options.length || options.includes(DECISIONS[c])) && (c !== 'change' || need === 1))
 }
 
-export type Refusal = 'not-member' | 'suspended' | 'answered' | 'closed' | 'gone' | 'test-run'
+export type Refusal = 'not-member' | 'suspended' | 'answered' | 'voted' | 'closed' | 'gone' | 'test-run'
 
 export class ReviewAnswers {
   constructor(private root: DatabaseRoot, private runs: RunsService, private accounts: AccountService, private executionKey?: Buffer) {}
@@ -55,20 +57,21 @@ export class ReviewAnswers {
     const seats = await this.seats(tenantId, email)
     if (seats.refused) return { refused: seats.refused }
     const r = (await this.root.forTenant(tenantId).query(
-      'select v.workflow, v.node_id, v.status, v.question, v.data, v.private_data, v.options, u.mode from reviews v join runs u on u.id = v.run_id where v.id = $1',
-      [reviewId],
+      'select v.workflow, v.node_id, v.status, v.question, v.data, v.private_data, v.options, v.need, u.mode, exists (select 1 from review_votes x where x.review_id = v.id and x.voter = $2) as voted from reviews v join runs u on u.id = v.run_id where v.id = $1',
+      [reviewId, email.trim().toLowerCase()],
     ))[0]
     if (!r) return { refused: 'gone' }
     // as in the console: client people are not shown test and draft runs
     if (r.mode !== 'live' && !seats.roles.some((role) => can(role, 'build.write'))) return { refused: 'test-run' }
     if (r.status !== 'asked') return { refused: r.status === 'answered' ? 'answered' : 'closed' }
-    const choices = choicesFor((r.options ?? []) as string[])
-    return { review: { workspace: seats.workspace, workflow: r.workflow, step: r.node_id, question: r.question ?? 'Review', data: workingValue([tenantId, reviewId, 'data'], r.data, r.private_data, this.executionKey), choices } }
+    if (r.voted) return { refused: 'voted' }
+    const choices = choicesFor((r.options ?? []) as string[], r.need)
+    return { review: { workspace: seats.workspace, workflow: r.workflow, step: r.node_id, question: r.question ?? 'Review', data: workingValue([tenantId, reviewId, 'data'], r.data, r.private_data, this.executionKey), need: r.need as number, choices } }
   }
 
-  /** The console's own call. The caller has checked `open` just before. */
+  /** The console's own call. The caller has checked `open` for `answer.by` just before, so that address is a member's. */
   answer(tenantId: string, reviewId: string, answer: HumanAnswer, origin: AnswerOrigin) {
-    return this.runs.answerReview(tenantId, reviewId, answer, origin)
+    return this.runs.answerReview(tenantId, reviewId, answer, { ...origin, voter: answer.by })
   }
 
   /** Someone holding a good link or button who may not answer: written down with who and why. */

@@ -43,7 +43,7 @@ export function slackSender(o: { publicUrl: string; fetch?: FetchFn }): SlackSen
     url: (t) => `${o.publicUrl.replace(/\/+$/, '')}/hooks/slack/${encodeURIComponent(t)}`,
     unavailable: () => outsideProblem(o.publicUrl),
     post: async (token, channel, m) => {
-      const blocks = m.reviewId ? reviewBlocks({ tenantId: m.tenantId, reviewId: m.reviewId, title: m.title, data: summarize(m.data, 20_000), choices: choicesFor(m.options ?? []) }) : slackLine(m.title)
+      const blocks = m.reviewId ? reviewBlocks({ tenantId: m.tenantId, reviewId: m.reviewId, title: m.title, data: summarize(m.data, 20_000), choices: choicesFor(m.options ?? [], m.need) }) : slackLine(m.title)
       await slackApi(slackHttp(token, { fetch: o.fetch }), 'chat.postMessage', { channel, text: m.title, blocks })
     },
   }
@@ -55,6 +55,8 @@ const HEADERS = {
   'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'",
 }
 
+const COUNTED = 'Your yes is counted. One more person has to approve before the run continues.'
+const VOTED = 'You already answered. One more person has to approve before the run continues.'
 const LABELS: Record<Choice, string> = { approve: 'Approve', change: 'Approve with corrections', reject: 'Reject' }
 
 export function mountHumanRoutes(app: Hono<any>, p: { links: ReturnType<typeof answerLinks>; answers: ReviewAnswers; reviewNotices: ReviewNoticeService; consoleUrl: string; connectorFetch?: FetchFn; now?: () => Date }) {
@@ -101,6 +103,7 @@ ${answer}`)
     // nothing changes on GET: mail scanners open links
     const token = c.req.param('token')
     const x = await check(token)
+    if ('refused' in x && x.refused === 'voted') return closed(c, 200, 'Already answered', VOTED)
     if (!('review' in x)) return 'refused' in x && x.refused === 'answered' ? closed(c, 200, 'Already answered', 'This review was already answered.') : notValid(c)
     return form(c, token, x.review, x.link)
   })
@@ -110,6 +113,7 @@ ${answer}`)
     if (!x.link?.to) return notValid(c)
     const { t, r, to } = x.link as LinkPayload & { to: string }
     if (!('review' in x)) {
+      if (x.refused === 'voted') return closed(c, 200, 'Already answered', VOTED)
       // repeat clicks do not fill the log; someone who may no longer answer is written down
       if (x.refused === 'answered') return closed(c, 200, 'Already answered', 'This review was already answered.')
       if (x.refused !== 'gone' && x.refused !== 'closed') await p.answers.refused(t, r, to, { via: 'email-link', reason: x.refused! })
@@ -134,12 +138,14 @@ ${answer}`)
     if (choice === 'change' && !Object.keys(parsed.changes).length) return again('Write at least one correction, then press Approve with corrections.')
     // a rejection keeps what was written in the corrections field as part of its comment
     const comment = [typed.comment?.replace(/\r\n/g, '\n'), choice === 'reject' ? corrections : parsed.comment].filter(Boolean).join(' ') || undefined
+    let left: number | undefined
     try {
-      await p.answers.answer(t, r, { decision: DECISIONS[choice], by: to, comment, changes: choice === 'change' ? parsed.changes : undefined }, { via: 'email-link' })
+      ;({ left } = await p.answers.answer(t, r, { decision: DECISIONS[choice], by: to, comment, changes: choice === 'change' ? parsed.changes : undefined }, { via: 'email-link' }))
     } catch (e) {
       if ((e as { kind?: string }).kind === 'conflict') return closed(c, 200, 'Already answered', 'This review was already answered or closed.')
       throw e
     }
+    if (left) return closed(c, 200, 'Thank you', COUNTED)
     return closed(c, 200, 'Thank you', choice === 'reject' ? 'Rejected. The run continues on the rejected path.' : 'Approved. The run continues.')
   })
 }
@@ -189,6 +195,8 @@ function mountSlack(app: Hono<any>, p: Parameters<typeof mountHumanRoutes>[1]) {
     if (!email) return refuse('not-listed')
     const found = await p.answers.open(tenantId, at.r, email)
     if (!('review' in found)) {
+      // the message stays as it is: the buttons are for the next person
+      if (found.refused === 'voted') return tell(VOTED)
       if (found.refused !== 'answered' && found.refused !== 'closed') return refuse(found.refused)
       await close(found.refused === 'answered' ? 'Already answered.' : 'This review is closed.')
       return submit ? c.json({ response_action: 'clear' }) : c.body(null, 200)
@@ -203,7 +211,8 @@ function mountSlack(app: Hono<any>, p: Parameters<typeof mountHumanRoutes>[1]) {
     const parsed = parseChanges(values.changes?.v?.value ?? '')
     if (submit && !Object.keys(parsed.changes).length) return c.json({ response_action: 'errors', errors: { changes: 'Write at least one correction, for example qty = 20' } })
     try {
-      await p.answers.answer(tenantId, at.r, { decision: DECISIONS[choice], by: email, comment: [values.comment?.v?.value, parsed.comment].filter(Boolean).join(' ') || undefined, changes: submit ? parsed.changes : undefined }, { via: 'slack', slackUser: user })
+      const { left } = await p.answers.answer(tenantId, at.r, { decision: DECISIONS[choice], by: email, comment: [values.comment?.v?.value, parsed.comment].filter(Boolean).join(' ') || undefined, changes: submit ? parsed.changes : undefined }, { via: 'slack', slackUser: user })
+      if (left) return tell(COUNTED)
     } catch (e) {
       if ((e as { kind?: string }).kind !== 'conflict') throw e
       await close('Already answered.')

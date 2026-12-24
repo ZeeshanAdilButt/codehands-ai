@@ -3,7 +3,7 @@ import { createHmac } from 'node:crypto'
 import { getPath, isPath, isPortResult, modelRequestTarget, portsOf, stableHash, stableStringify, type ComponentDef, type ComponentRegistry, type ModelPolicy, type NodeIR } from '@ap/core'
 import type {
   BudgetGuard, Clock, ComponentContext, ConnectionFactory, Database, Documents, EventSink, Http, HumanAnswer, Model, PolicyEngine,
-  PromptStore, ResolvedPrompt, TenantToolResolver, Tool, ToolServiceFactories, ToolServices, TuningSnapshot, WaitingContext, WaitOutcome,
+  PromptStore, ResolvedPrompt, TenantToolResolver, Tool, ToolServiceFactories, ToolServices, ReviewContext, ReviewTerms, TuningSnapshot, WaitingContext, WaitOutcome,
 } from '@ap/ports'
 import { renderTemplate, newId, HARNESS_SETTINGS, kindInfo, parseDuration, untilAborted } from '@ap/core'
 import { endWait, executionKey, hasRedaction, lostResult, openWait, privateValues, readWait, recording, scopedDocuments, waitId } from '@ap/ports'
@@ -551,7 +551,9 @@ export class Harness {
       },
     }
     // not part of what a client's box gets: the kind is the library's own (see KIND_INFO)
-    const waiting: Partial<WaitingContext> = comp.kind === 'wait' && !d.registry.owns(comp.name) ? { wait: (o) => quiet(this.wait(env, nodeId, visit, o)) } : {}
+    const mine = !d.registry.owns(comp.name)
+    const waiting: Partial<WaitingContext & ReviewContext> = mine && comp.kind === 'wait' ? { wait: (o) => quiet(this.wait(env, nodeId, visit, o)) }
+      : mine && comp.kind === 'review' ? { askPeople: (payload, terms) => quiet(this.askHuman(env, nodeId, visit, payload, terms)) } : {}
 
     const { prompt, askHuman } = ctx
     const { database, http } = ctx.connections
@@ -610,29 +612,42 @@ export class Harness {
   }
 
   /** Pause the run. On the first pass this asks and pauses; after resume it returns the answer. */
-  private async askHuman(env: RunEnv, nodeId: string, visit: number, payload: { question: string; data?: unknown; options?: string[] }): Promise<HumanAnswer> {
+  private async askHuman(env: RunEnv, nodeId: string, visit: number, payload: { question: string; data?: unknown; options?: string[] }, terms: ReviewTerms = {}): Promise<HumanAnswer> {
     const ids = { tenantId: env.tenantId, runId: env.runId }
     if (env.replay) {
       const rec = env.replay.source.reviews.get(`${nodeId}|${visit}`)
       if (hasRedaction(rec)) throw new FatalError('Cannot replay a redacted answer.', 'replay_miss')
       if (!rec && env.replay.source.runId === null) await this.deps.sink.write({ ...ids, type: 'replay.unanswered', nodeId, data: { kind: 'person', name: nodeId, visit } })
       if (!rec) throw new FatalError(`replay: box "${nodeId}" asked a person, but the recording has no answer for it`, 'replay_miss')
-      await this.deps.sink.write({ ...ids, type: 'review.answered', nodeId, key: `review:${nodeId}:${visit}:answered`, data: { visit, answer: rec, replayed: true } })
+      if (rec.decision === 'expired') await this.deps.sink.write({ ...ids, type: 'review.expired', nodeId, key: `review:${nodeId}:${visit}:expired`, data: { visit, replayed: true } })
+      else await this.deps.sink.write({ ...ids, type: 'review.answered', nodeId, key: `review:${nodeId}:${visit}:answered`, data: { visit, answer: rec, replayed: true } })
       return rec
     }
     if (env.noPause) throw new FatalError(`box "${nodeId}" asks a person, which a for-each that runs items at once cannot wait for; take out "parallel"`, 'no_pause')
     const reviewId = reviewIdOf(env.runId, nodeId, visit)
     const safe = await recording(env.db, env.tenantId)
     const exists = await env.db.query('select status from reviews where id = $1', [reviewId])
+    if (exists[0]?.status === 'expired') {
+      await this.deps.sink.write({ ...ids, type: 'review.expired', nodeId, key: `review:${nodeId}:${visit}:expired`, data: { reviewId, visit } })
+      return { decision: 'expired' }
+    }
     if (!exists.length) {
       const displayedData = safe.json(payload.data ?? null)
       const privateData = privateValues([env.tenantId, reviewId, 'data'], payload.data ?? null, displayedData, this.deps.executionKey)
+      const asked = this.deps.clock?.now() ?? new Date()
+      const at = (ms: number | undefined) => (ms === undefined ? undefined : new Date(asked.getTime() + ms))
+      const dueAt = at(terms.dueInMs)
       await env.db.transaction(async (tx) => {
         await tx.query(
-          `insert into reviews (id, tenant_id, run_id, node_id, workflow, status, question, data, private_data, options) values ($1,$2,$3,$4,$5,'asked',$6,$7::jsonb,$8,$9::jsonb) on conflict (id) do nothing`,
-          [reviewId, env.tenantId, env.runId, nodeId, env.workflow, safe.text(payload.question), displayedData, privateData, safe.json(payload.options ?? null)],
+          `insert into reviews (id, tenant_id, run_id, node_id, workflow, status, question, data, private_data, options, asked_at, due_at, remind_at, escalate_to, need)
+           values ($1,$2,$3,$4,$5,'asked',$6,$7::jsonb,$8,$9::jsonb,coalesce($10::timestamptz, now()),$11,$12,$13,$14) on conflict (id) do nothing`,
+          [
+            reviewId, env.tenantId, env.runId, nodeId, env.workflow, safe.text(payload.question), displayedData, privateData, safe.json(payload.options ?? null),
+            // with a deadline both ends of the time come from one clock, because the same time is given again
+            dueAt ? asked.toISOString() : null, dueAt?.toISOString() ?? null, (terms.remind && at(terms.dueInMs && terms.dueInMs / 2)?.toISOString()) || null, terms.escalateTo ?? null, terms.need ?? 1,
+          ],
         )
-        await openWait(tx, { ...ids, id: reviewId, nodeId, visit, kind: 'person' })
+        await openWait(tx, { ...ids, id: reviewId, nodeId, visit, kind: 'person', dueAt })
       })
       await this.deps.sink.write({ ...ids, type: 'review.asked', nodeId, key: `review:${nodeId}:${visit}:asked`, data: { reviewId, visit, question: payload.question, data: payload.data, options: payload.options } })
     }

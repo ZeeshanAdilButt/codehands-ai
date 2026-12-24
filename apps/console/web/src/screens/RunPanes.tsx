@@ -10,7 +10,7 @@ import type { GNode } from '../Canvas'
 import { findSpan, nameOf, type Span, type Trace } from '../waterfall'
 import { KeepBoxCase, RerunBox } from './RunRerun'
 
-export interface ReviewRow { id: string; nodeId?: string; status: string; question: string | null; data: unknown; answer: any; answeredBy: string | null; askedAt: string | null; answeredAt: string | null }
+export interface ReviewRow { id: string; nodeId?: string; status: string; question: string | null; data: unknown; answer: any; answeredBy: string | null; askedAt: string | null; answeredAt: string | null; dueAt?: string | null; alsoWith?: string | null; need?: number; votes?: { by: string; decision: string; at: string }[] }
 export interface RunSummary {
   run: { id: string; workflow: string; bundleId: string | null; status: string; mode: string; label: string; parentRunId: string | null; trigger: string | null; customer: string | null; input: unknown; output: unknown; error: string | null; costUsd: number; tokens: number; steps: number; createdAt: string; startedAt: string | null; finishedAt: string | null; purged: boolean }
   reviews: ReviewRow[]
@@ -31,7 +31,7 @@ export interface Ctx { run: RunSummary; trace: Trace; meta: Record<string, GNode
 
 const EVENT_WORDS: Record<string, string> = {
   'node.started': 'Box started', 'node.finished': 'Box finished', 'node.failed': 'Box failed', 'node.retried': 'A try failed, the box tried again', 'node.retry_scheduled': 'A try failed, the next one is planned', 'call.model': 'Model call', 'call.tool': 'Tool call', 'call.connection': 'Database query', 'call.http': 'Web request',
-  'review.asked': 'Asked a person', 'review.answered': 'A person answered', 'review.changed': 'A person changed the data', 'memory.used': 'Memories added to a prompt', 'budget.exceeded': 'Budget passed', 'policy.blocked': 'A rule blocked an action', 'policy.checked': 'A rule needed approval', 'wait.started': 'Started to wait', 'wait.ended': 'The wait was over', 'runner.event': 'Progress from a local runner', 'replay.unanswered': 'The record had no answer',
+  'review.asked': 'Asked a person', 'review.answered': 'A person answered', 'review.changed': 'A person changed the data', 'review.expired': 'Nobody answered in time', 'memory.used': 'Memories added to a prompt', 'budget.exceeded': 'Budget passed', 'policy.blocked': 'A rule blocked an action', 'policy.checked': 'A rule needed approval', 'wait.started': 'Started to wait', 'wait.ended': 'The wait was over', 'runner.event': 'Progress from a local runner', 'replay.unanswered': 'The record had no answer',
 }
 const stepUrl = (run: string, node: string, visit: number, after?: number) => `/v1/runs/${run}/steps/${encodeURIComponent(node)}?visit=${visit}${after ? `&after=${after}` : ''}`
 
@@ -55,7 +55,8 @@ function Decision({ r, onOpen }: { r: ReviewRow; onOpen?: () => void }) {
   return (
     <section className="rp-decision" aria-label="A person's decision">
       <p><Icon name="user" size={14} /> <b>{r.question || 'A person was asked.'}</b></p>
-      {r.status === 'asked' ? <p>Nobody has answered yet. Asked {ago(r.askedAt)}. <a href={`#/review/${r.id}`}>Answer it</a></p>
+      {r.status === 'asked' ? <p>{(r.need ?? 1) > 1 ? `${r.votes?.length ?? 0} of ${r.need} people said yes${r.votes?.length ? `: ${r.votes.map((v) => v.by).join(', ')}` : ''}.` : 'Nobody has answered yet.'} Asked {ago(r.askedAt)}{r.alsoWith && <>, now also with {r.alsoWith}</>}.{r.dueAt && <> The time is up {exact(r.dueAt)}.</>} <a href={`#/review/${r.id}`}>Answer it</a></p>
+        : r.status === 'expired' ? <p>Nobody answered in time{r.dueAt && <span className="muted">, {exact(r.dueAt)}</span>}.</p>
         : r.status === 'cancelled' ? <p className="muted">Closed without an answer, because the run stopped.</p>
           : <p>{r.answeredBy ? <b className="op-wrap">{r.answeredBy}</b> : 'A person'} decided <b>{String(a?.decision ?? 'something')}</b>{waited !== null && <> after {dur(waited)}</>}{r.answeredAt && <span className="muted">, {exact(r.answeredAt)}</span>}.</p>}
       {a?.comment ? <blockquote className="op-wrap">{String(a.comment)}</blockquote> : null}

@@ -13,6 +13,8 @@ import { workingValue, type DatabaseRoot, type Http, type Mailer, type Vault, ty
 
 const MAX_TRIES = 5
 const RETRY_AFTER_MS = 5 * 60_000
+/** A review is told about once, once more at half of its time, and once more when somebody else is named. Each has its own row. */
+const ROUND = `case when v.escalated_at is not null then '#escalated' when v.reminded_at is not null then '#reminder' else '' end`
 /** A notice still 'sending' after this long was left by a stopped process. Longer than a mail server is waited for. */
 const STUCK_AFTER_MS = 15 * 60_000
 /** The only environment variables a webhook may be read from, so this cannot be pointed at another secret. */
@@ -90,7 +92,7 @@ const writable = (v: Vault): v is WritableVault => typeof (v as WritableVault).s
 export interface SlackSender {
   url(tenantId: string): string
   unavailable(): string | undefined
-  post(token: string, channel: string, m: { tenantId: string; reviewId?: string; title: string; data?: unknown; options?: string[] }): Promise<void>
+  post(token: string, channel: string, m: { tenantId: string; reviewId?: string; title: string; data?: unknown; options?: string[]; need?: number }): Promise<void>
 }
 
 export class ReviewNoticeService {
@@ -261,15 +263,15 @@ export class ReviewNoticeService {
     const { list, slack, buttons } = await this.targets(tenantId, r)
     if (!list.length) return out
     // only reviews somebody still has to be told about: a pass every 15 s must not go over every waiting one again
-    const waiting = await db.query<{ id: string; workflow: string | null; node_id: string; question: string | null; data: unknown; private_data: string | null; options: string[] | null }>(
-      `select v.id, v.workflow, v.node_id, v.question, v.data, v.private_data, v.options from reviews v
+    const waiting = await db.query<{ id: string; workflow: string | null; node_id: string; question: string | null; data: unknown; private_data: string | null; options: string[] | null; need: number; due_at: Date | null; escalate_to: string | null; round: string }>(
+      `select v.id, v.workflow, v.node_id, v.question, v.data, v.private_data, v.options, v.need, v.due_at, v.escalate_to, ${ROUND} as round from reviews v
          join runs u on u.id = v.run_id
          join review_notice_settings s on s.tenant_id = v.tenant_id
         where s.tenant_id = $1 and v.status = 'asked' and u.mode = 'live' and v.asked_at >= s.enabled_at
           and coalesce(u.meta->>'label', 'live') <> 'draft' and coalesce(u.dedupe_key, '') not like 'api:console-test-%'
           and exists (
             select 1 from unnest($2::text[], $3::text[]) t(channel, recipient)
-              left join review_notices n on n.tenant_id = v.tenant_id and n.review_id = v.id and n.channel = t.channel and n.recipient = t.recipient
+              left join review_notices n on n.tenant_id = v.tenant_id and n.review_id = v.id and n.channel = t.channel || ${ROUND} and n.recipient = t.recipient
             where n.review_id is null or (n.attempts < $4 and ((n.status = 'failed' and n.updated_at <= $5) or (n.status = 'sending' and n.updated_at <= $6))))
         order by v.asked_at limit 200`,
       [tenantId, list.map((t) => t.channel), list.map((t) => t.to), MAX_TRIES, new Date(this.now().getTime() - RETRY_AFTER_MS).toISOString(), new Date(this.now().getTime() - STUCK_AFTER_MS).toISOString()],
@@ -277,7 +279,9 @@ export class ReviewNoticeService {
     if (!waiting.length) return out
     const workspace = await this.workspaceName(tenantId)
     for (const v of waiting) {
+      const again = v.round === '#reminder' ? 'Still waiting' : v.round === '#escalated' ? `Nobody answered in time. Now also with: ${v.escalate_to}` : ''
       for (const t of list) {
+        const channel = t.channel + v.round
         const now = this.now()
         const claim = await db.query(
           `insert into review_notices as n (tenant_id, review_id, channel, recipient, status, attempts, updated_at)
@@ -285,7 +289,7 @@ export class ReviewNoticeService {
            on conflict (tenant_id, review_id, channel, recipient) do update set status = 'sending', attempts = n.attempts + 1, updated_at = excluded.updated_at
              where n.attempts < $6 and ((n.status = 'failed' and n.updated_at <= $7) or (n.status = 'sending' and n.updated_at <= $8))
            returning attempts`,
-          [tenantId, v.id, t.channel, t.to, now.toISOString(), MAX_TRIES, new Date(now.getTime() - RETRY_AFTER_MS).toISOString(), new Date(now.getTime() - STUCK_AFTER_MS).toISOString()],
+          [tenantId, v.id, channel, t.to, now.toISOString(), MAX_TRIES, new Date(now.getTime() - RETRY_AFTER_MS).toISOString(), new Date(now.getTime() - STUCK_AFTER_MS).toISOString()],
         )
         if (!claim.length) continue
         let error: string | null = null
@@ -300,15 +304,18 @@ export class ReviewNoticeService {
             await this.deps.slack!.post(buttons!.token, t.to, {
               tenantId,
               reviewId: v.id,
-              title: `${v.question ?? 'Review'} (${workspace}, ${v.workflow ?? 'a workflow'}, step ${v.node_id})`,
+              title: `${again ? `${again}. ` : ''}${v.question ?? 'Review'} (${workspace}, ${v.workflow ?? 'a workflow'}, step ${v.node_id})`,
               // what the reviewer has to look at, as on the console: the stored copy shows markers
               data: workingValue([tenantId, v.id, 'data'], v.data, v.private_data, this.deps.executionKey),
               options: v.options ?? [],
+              need: v.need,
             })
           } else await this.deliver(t.channel, t.to, slack, {
-            subject: `Waiting for your review: ${v.workflow ?? 'a workflow'}`,
+            subject: `${v.round === '#reminder' ? 'Still waiting' : 'Waiting'} for your review: ${v.workflow ?? 'a workflow'}`,
             lines: [
-              'A run is waiting for a person to review it.',
+              v.need > 1 ? `A run is waiting for ${v.need} people to approve it.` : 'A run is waiting for a person to review it.',
+              ...(again ? [`${again}.`] : []),
+              ...(v.due_at ? [`Answer before ${new Date(v.due_at).toISOString().slice(0, 16).replace('T', ' ')} UTC.`] : []),
               '',
               `Workspace: ${workspace}`,
               `Workflow: ${v.workflow ?? 'unknown'}`,
@@ -321,7 +328,7 @@ export class ReviewNoticeService {
         } catch (e) {
           error = this.why(e, slack)
         }
-        await db.query(`update review_notices set status = $5, error = $6 where tenant_id = $1 and review_id = $2 and channel = $3 and recipient = $4`, [tenantId, v.id, t.channel, t.to, error === null ? 'sent' : 'failed', error])
+        await db.query(`update review_notices set status = $5, error = $6 where tenant_id = $1 and review_id = $2 and channel = $3 and recipient = $4`, [tenantId, v.id, channel, t.to, error === null ? 'sent' : 'failed', error])
         if (error === null) out.sent++
         else out.failed++
       }
@@ -369,7 +376,7 @@ export class ReviewNoticeService {
   /** The latest sends that did not arrive, for the screen. */
   async failures(tenantId: string, limit = 10) {
     const rows = await this.root.forTenant(tenantId).query(`select review_id, channel, recipient, attempts, error, updated_at from review_notices where tenant_id = $1 and status = 'failed' order by updated_at desc limit $2`, [tenantId, limit])
-    return rows.map((x) => ({ reviewId: x.review_id as string, channel: x.channel as string, recipient: x.recipient as string, attempts: x.attempts as number, error: x.error as string, at: new Date(x.updated_at).toISOString() }))
+    return rows.map((x) => ({ reviewId: x.review_id as string, channel: (x.channel as string).split('#')[0]!, recipient: x.recipient as string, attempts: x.attempts as number, error: x.error as string, at: new Date(x.updated_at).toISOString() }))
   }
 
   /** What the link in a message starts with, and whether it only opens on the machine the server runs on. */

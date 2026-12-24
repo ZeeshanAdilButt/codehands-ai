@@ -256,7 +256,9 @@ export class RunEngine {
         // the pause is saved now; if it is the one the answer in hand is for, the box takes it in a pass of its own
         if (early && pause.reviewId === opts.reviewId) return this.process(tenantId, runId, early, opts)
         // what it waits for can be over before the pause was saved, and its wake-up used up: the run goes on at once
-        if (pause.waitId && (await readWait(db, tenantId, pause.waitId, this.d.executionKey))?.state !== 'open') return this.process(tenantId, runId, undefined, { waitId: pause.waitId, signal: opts.signal })
+        // (a person's answer brings its own message; a review whose time is up only has the wake-up)
+        const over = (await readWait(db, tenantId, pause.waitId ?? pause.reviewId ?? '', this.d.executionKey))?.state
+        if (pause.waitId ? over !== 'open' : over === 'expired') return this.process(tenantId, runId, undefined, { waitId: pause.waitId ?? pause.reviewId, signal: opts.signal })
         return { status: 'waiting' }
       }
       opts.signal?.throwIfAborted()

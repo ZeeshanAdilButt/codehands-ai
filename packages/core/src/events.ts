@@ -15,6 +15,7 @@ import { z } from 'zod'
  *   replayed, noop). Replay reads these back.
  * - `replay.unanswered`: kind (`model`, `tool`, `connection`, `http` or `person`), name, visit.
  * - `review.asked`: reviewId, question, data, options. `review.answered`: answer. `review.changed`: changes.
+ *   `review.expired`: nobody answered in time.
  * - `wait.started`: waitId, visit, kind, until (when it ends by itself). `wait.ended`: waitId, visit, kind,
  *   state (`answered` or `expired`), until, result. Replay reads the last one back and never waits.
  */
@@ -40,6 +41,7 @@ export const EVENT_INFO = {
   'review.asked': 'a box asked a person',
   'review.answered': 'a person answered',
   'review.changed': 'the person changed the data (also stored as feedback)',
+  'review.expired': 'nobody answered a review in time, and the run went on without an answer',
   'wait.started': 'a box began to wait for a time, a message or another run',
   'wait.ended': 'the wait of a box was over, and the box went on',
   'replay.unanswered': 'a replay with no recording needed an outside answer or a person, and there was none',

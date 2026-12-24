@@ -299,11 +299,11 @@ export function buildTrace(input: TraceInput): Span {
       const open = r.status === 'asked'
       const start = inside(at(r.askedAt))
       const parent = home(start)
-      const answered = own.find((e) => e.type === 'review.answered')
-      const end = r.answeredAt ? inside(at(r.answeredAt)) : open && !over ? null : to
+      const answered = own.find((e) => e.type === 'review.answered' || e.type === 'review.expired')
+      const end = r.answeredAt ? inside(at(r.answeredAt)) : open && !over ? null : answered ? inside(at(answered.ts)) : to
       parent.children.push(span({
         id: `person:${r.id}`, kind: 'person', name: row.nodeId, node: row.nodeId, visit: row.visit, reviewId: r.id, from: start, to: end,
-        state: open && !over ? 'waiting' : r.status === 'answered' ? 'ok' : 'cancelled', ...(r.answeredBy ? { by: r.answeredBy } : {}), ...(r.decision ? { decision: r.decision } : {}),
+        state: open && !over ? 'waiting' : r.status === 'answered' || r.status === 'expired' ? 'ok' : 'cancelled', ...(r.answeredBy ? { by: r.answeredBy } : {}), ...(r.decision ?? (r.status === 'expired' && 'expired') ? { decision: r.decision ?? 'expired' } : {}),
       }))
       if (open && !over) { box.state = 'waiting'; parent.state = 'waiting' }
       // from the answer until a worker picked the run up again
@@ -324,7 +324,7 @@ export function buildTrace(input: TraceInput): Span {
     }
     if (!held.length) for (const e of own) if (e.type === 'wait.ended') home(at(e.ts)).children.push(span({ id: `wait:${e.seq}`, kind: 'pause', name: row.nodeId, node: row.nodeId, visit: row.visit, from: inside(at(e.ts)), to: inside(at(e.ts)), state: 'ok', replayed: true, recordedMs: 0, waitFor: { kind: e.data.text ?? 'time' } }))
     // a replay takes the person's answer from the record: it happened, and nobody waited
-    if (!asked.length) for (const e of own) if (e.type === 'review.answered') home(at(e.ts)).children.push(span({ id: `person:${e.seq}`, kind: 'person', name: row.nodeId, node: row.nodeId, visit: row.visit, from: inside(at(e.ts)), to: inside(at(e.ts)), state: 'ok', replayed: true, recordedMs: 0 }))
+    if (!asked.length) for (const e of own) if (e.type === 'review.answered' || e.type === 'review.expired') home(at(e.ts)).children.push(span({ id: `person:${e.seq}`, kind: 'person', name: row.nodeId, node: row.nodeId, visit: row.visit, from: inside(at(e.ts)), to: inside(at(e.ts)), state: 'ok', replayed: true, recordedMs: 0 }))
     const calls = tries.flatMap((x) => x.children).concat(box.children)
     const sum = (k: 'costUsd' | 'tokensIn' | 'tokensOut') => calls.reduce((n, c) => n + c[k], 0)
     box.costUsd = row.costUsd || sum('costUsd')

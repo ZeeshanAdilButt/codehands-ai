@@ -61,7 +61,7 @@ export class RecoveryService {
     const waited = await this.root.query<{ id: string; stale: boolean; wait_id: string }>(
       `select r.id, w.ended_at < now() - ${interval('$5')} as stale, w.id as wait_id from runs r
        join run_waits w on w.tenant_id = r.tenant_id and w.id = r.waiting_on
-       where r.tenant_id = $1 and r.status = 'waiting' and w.kind <> 'person' and w.state in ('answered','expired') and w.ended_at <= now() - ${interval('$3')}
+       where r.tenant_id = $1 and r.status = 'waiting' and (w.kind <> 'person' and w.state = 'answered' or w.state = 'expired') and w.ended_at <= now() - ${interval('$3')}
          and not ${HAS_MESSAGE} order by w.ended_at limit $4`,
       [tenantId, RUN_QUEUE, older, PER_PASS, tooOld],
     )

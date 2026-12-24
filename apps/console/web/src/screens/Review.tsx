@@ -9,6 +9,7 @@ import { Async, EmptyState, ErrorState, Meter, Section, Segmented, Skeleton, Sta
 interface Item {
   id: string; runId: string; nodeId: string; workflow: string; question: string; data: any; options: string[] | null; askedAt: string
   customer: string | null; trigger: string | null; source: any; correctionsBefore: number
+  dueAt: string | null; alsoWith: string | null; need: number; votes: { by: string; decision: string; at: string }[]
 }
 interface Past {
   id: string; runId: string; nodeId: string; workflow: string; question: string; customer: string | null; decision: string | null; changes: Record<string, unknown> | null
@@ -128,12 +129,12 @@ function Queue({ state, items, linked, slaHours, slaIsDefault, onAnswered }: { s
   return (
     <div className="rv">
       {narrow ? <details className="card rv-narrow"><summary><b>Queue</b> · item {idx + 1} of {shown.length}</summary>{list}</details> : <div className="card flush">{list}</div>}
-      {cur ? <Detail key={cur.id} item={cur} index={idx} count={shown.length} slaHours={slaHours} slaIsDefault={slaIsDefault} now={now} onMove={move} onDone={() => advance(cur.id)} /> : <section className="card"><EmptyState title="Nothing matches this workflow" /></section>}
+      {cur ? <Detail key={cur.id} item={cur} index={idx} count={shown.length} slaHours={slaHours} slaIsDefault={slaIsDefault} now={now} onMove={move} onDone={() => advance(cur.id)} onVoted={state.reload} /> : <section className="card"><EmptyState title="Nothing matches this workflow" /></section>}
     </div>
   )
 }
 
-function Detail({ item, index, count, slaHours, slaIsDefault, now, onMove, onDone }: { item: Item; index: number; count: number; slaHours: number; slaIsDefault: boolean; now: number; onMove: (by: number) => void; onDone: () => void }) {
+function Detail({ item, index, count, slaHours, slaIsDefault, now, onMove, onDone, onVoted }: { item: Item; index: number; count: number; slaHours: number; slaIsDefault: boolean; now: number; onMove: (by: number) => void; onDone: () => void; onVoted: () => void }) {
   const { rows, overall } = useMemo(() => rowsOf(item.data), [item.data])
   const options = item.options?.length ? item.options : ['approved', 'rejected']
   const approve = approveOf(options)
@@ -172,7 +173,13 @@ function Detail({ item, index, count, slaHours, slaIsDefault, now, onMove, onDon
     if (busy || !armed) return
     setBusy(true)
     try {
-      await POST(`/v1/reviews/${item.id}/answer`, { decision, ...(extra.changes && Object.keys(extra.changes).length ? { changes: extra.changes } : {}), ...(extra.comment ? { comment: extra.comment } : {}) })
+      const r = await POST<{ left?: number }>(`/v1/reviews/${item.id}/answer`, { decision, ...(extra.changes && Object.keys(extra.changes).length ? { changes: extra.changes } : {}), ...(extra.comment ? { comment: extra.comment } : {}) })
+      if (r.left) {
+        toast(`Your yes is counted. ${r.left === 1 ? 'One more person has' : `${r.left} more people have`} to approve.`)
+        setBusy(false)
+        onVoted()
+        return
+      }
       toast(`${cap(decision)}${extra.changes && Object.keys(extra.changes).length ? ' with your changes' : ''}: ${item.question.slice(0, 60)}. The run carries on.`)
       onDone()
     } catch (e) {
@@ -183,7 +190,7 @@ function Detail({ item, index, count, slaHours, slaIsDefault, now, onMove, onDon
   useShortcuts({
     j: () => onMove(1), k: () => onMove(-1), arrowdown: () => onMove(1), arrowup: () => onMove(-1),
     a: () => mode === 'view' && approve && void send(approve),
-    e: () => setMode('edit'),
+    e: () => { if (item.need === 1) setMode('edit') },
     r: () => { setMode('reject'); setTimeout(() => reasonRef.current?.focus(), 0) },
     escape: () => setMode('view'),
   }, !busy)
@@ -193,11 +200,14 @@ function Detail({ item, index, count, slaHours, slaIsDefault, now, onMove, onDon
       <header className="rv-head">
         <div className="col" style={{ gap: 2 }}>
           <h2 className="op-wrap">{item.question}</h2>
+          {item.alsoWith && <span className="small">Nobody answered in time. Now also with: {item.alsoWith}</span>}
+          {item.need > 1 && <span className="small">{item.votes.length} of {item.need} people said yes{item.votes.length > 0 && <>: <b className="op-wrap">{item.votes.map((v) => v.by).join(', ')}</b></>}</span>}
           <span className="small muted">{item.workflow} · box {item.nodeId}{item.customer ? ` · for ${item.customer}` : ''}{item.trigger ? ` · started by ${item.trigger}` : ''}</span>
         </div>
         <div className="col" style={{ gap: 2, alignItems: 'flex-end' }}>
           <Tag tone={late ? 'b' : 'n'}>{late ? `Overdue by ${dur(waited - slaHours * 3600e3)}` : `Waiting ${dur(waited)}`}</Tag>
           <span className="small muted" title={exact(item.askedAt)}>Asked {ago(item.askedAt)}. Target {slaHours} h{slaIsDefault ? ' (the default, change it under Alerts)' : ''}.</span>
+          {item.dueAt && <span className="small">Answer before {exact(item.dueAt)}</span>}
           <Meter value={waited} max={slaHours * 3600e3} label={`Waited ${dur(waited)} of the ${slaHours} hour target`} warnAt={0.75} />
         </div>
       </header>
@@ -248,7 +258,7 @@ function Detail({ item, index, count, slaHours, slaIsDefault, now, onMove, onDon
         <div className="row">
           {mode === 'view' && <>
             <button className="pri" disabled={busy || !armed} onClick={() => approve && send(approve)}>{busy ? <Spinner /> : <>{verb(approve ?? 'approved')} <kbd>A</kbd></>}</button>
-            {rows.length > 0 && <button disabled={busy} onClick={() => setMode('edit')}>Change it <kbd>E</kbd></button>}
+            {rows.length > 0 && item.need === 1 && <button disabled={busy} onClick={() => setMode('edit')}>Change it <kbd>E</kbd></button>}
             {reject && <button disabled={busy} onClick={() => { setMode('reject'); setTimeout(() => reasonRef.current?.focus(), 0) }}>{verb(reject)} <kbd>R</kbd></button>}
             {others.map((o) => <button key={o} disabled={busy} onClick={() => send(o)}>{cap(o)}</button>)}
           </>}

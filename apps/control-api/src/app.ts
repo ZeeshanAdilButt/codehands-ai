@@ -510,8 +510,9 @@ export function createApp(p: Platform, o: AppOptions = {}) {
     const b = await json(c, z.object({ decision: z.string(), changes: z.record(z.string(), z.unknown()).optional(), comment: z.string().optional() }))
     // the same people as for reading: a review they are not shown is not theirs to answer
     if (!can(c.get('role'), 'build.write')) await s.runs.review(t(c), c.req.param('id'), { liveOnly: true })
-    const answered = await s.runs.answerReview(t(c), c.req.param('id'), { ...b, by: c.get('actor') }, { via: 'console' })
+    const answered = await s.runs.answerReview(t(c), c.req.param('id'), { ...b, by: c.get('actor') }, { via: 'console', voter: c.get('caller').kind === 'user' ? c.get('caller').user?.email : undefined })
     c.set('runId', answered.runId)
+    if (answered.left) return c.json(answered)
     p.log.info('review answered', { requestId: c.get('requestId'), workspace: t(c), run: answered.runId })
     return c.json(answered)
   })

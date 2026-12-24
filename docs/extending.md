@@ -81,6 +81,25 @@ create: { use: actions/erp-create-order, in: { order: { first: [$.nodes.desk.dat
 A box between the two that builds a new object, or an Action that is given `$.nodes.verify` after the person corrected
 it, is stopped: "This was changed after it was approved, or it was never approved." Do the changing before the review.
 
+### A review with a deadline, or for two people
+
+```yaml
+desk:
+  use: reviews/person
+  in: { data: $.nodes.verify }
+  config: { due_in: 4h, remind: true, escalate_to: the shop manager, need: 2 }
+```
+
+- `due_in` gives the box a third exit, `expired`. It has to lead somewhere, or the workflow cannot be deployed.
+- `remind` sends the review notice once more when half of the time is over.
+- `escalate_to` is a name. When the time is up the question is asked once more, "now also with" that name, and the same
+  time starts again. It gives nobody rights, and the people who were asked first can still answer.
+- `need: 2` wants a yes from two different signed-in accounts; one no ends it. The data cannot be changed then. The
+  machine key and an MCP client cannot vote. A Slack button or an email link counts for the account behind it.
+
+Reminders go to the people under Review notices; without notices nobody is written to, and the review only shows it.
+A client's own box has `ctx.askHuman`, without these.
+
 ### Waiting for a time
 
 `flow/wait` lets go of the run and goes on later. It has one exit.

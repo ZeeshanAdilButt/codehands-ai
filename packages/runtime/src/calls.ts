@@ -40,6 +40,7 @@ export function buildReplaySource(runId: string | null, events: { type: string; 
       for (const p of (e.data.prompts ?? []) as ResolvedPrompt[]) src.prompts.set(`${e.nodeId}|${p.key}`, p)
     }
     if (e.type === 'review.answered' && e.nodeId) src.reviews.set(`${e.nodeId}|${e.data.visit}`, e.data.answer as HumanAnswer)
+    if (e.type === 'review.expired' && e.nodeId) src.reviews.set(`${e.nodeId}|${e.data.visit}`, { decision: 'expired' })
     if (e.type === 'wait.ended' && e.nodeId) src.waits.set(`${e.nodeId}|${e.data.visit}`, { state: e.data.state, until: e.data.until, result: e.data.result })
   }
   return src
