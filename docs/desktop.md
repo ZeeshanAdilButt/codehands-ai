@@ -68,7 +68,7 @@ Copy-Item "D:\backups\Code Hands AI backup 2026-01-02 03-04-05" "$d\data" -Recur
 
 A vault saved with `JIFFY_VAULT_KEY` set needs the same value on the computer that restores it.
 
-**Before an upgrade** of the built-in database the app copies it to `data\platform\db-before-upgrade` and keeps the last such copy. If the copy cannot be made, nothing is upgraded. To go back to it: Quit, rename `data\platform\db` to `db-failed`, rename `db-before-upgrade` to `db`, and start the **older** version of the app (the new one would upgrade it again).
+**Before an upgrade** of the built-in database the app copies it to `data\platform\db-before-upgrade` and keeps the last such copy. If the copy cannot be made, nothing is upgraded. The copy is the old database as it was: a Slack address an older version kept on an alert rule can still be read in it, so make a new address in Slack, or delete the copy once you are sure of the upgrade. To go back to it: Quit, rename `data\platform\db` to `db-failed`, rename `db-before-upgrade` to `db`, and start the **older** version of the app (the new one would upgrade it again).
 
 ## Sign-in on a single-user machine
 
