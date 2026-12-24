@@ -1,4 +1,4 @@
-import { BadRequestError, bundleTables, NotFoundError, type WorkflowPackage } from '@ap/core'
+import { BadRequestError, bundleTables, isLocalModel, NotFoundError, type WorkflowPackage } from '@ap/core'
 import type { Database, DatabaseRoot } from '@ap/ports'
 import { analyzeWorkflow, validateTuning } from '@ap/runtime'
 import { AdminService, DeploymentService, PromptService, type BundleValidator } from '@ap/services'
@@ -31,6 +31,10 @@ async function whatIsMissing(p: Platform, tenant: string, pkg: WorkflowPackage):
   }
   const models = await s.admin.models(tenant)
   for (const name of pkg.needs.models) {
+    if (isLocalModel(name)) {
+      if (!p.runsLocal(name)) out.push('a model for the steps that ran with Claude Code or Codex on the computer this was made on: choose a model with an API key there, deploy and export again')
+      continue
+    }
     const m = models.find((x) => x.name === name)
     if (!m) out.push(`model "${name}"`)
     else if (!m.enabled) out.push(`model "${name}" is turned off`)
@@ -74,7 +78,7 @@ export async function importWorkflow(p: Platform, pkg: WorkflowPackage, o: { ten
     await p.root.forTenant(tenant).transaction(async (tx) => {
       const root = within(tx)
       const prompts = new PromptService(root)
-      const deployments = new DeploymentService(root, prompts, checkOwn)
+      const deployments = new DeploymentService(root, prompts, checkOwn, p.services.deployments.runWith)
       const pinned: Record<string, string> = {}
       for (const [key, text] of Object.entries(pkg.prompts)) {
         const [same] = await tx.query('select id from prompt_versions where key = $1 and text = $2 order by version desc limit 1', [key, text])
@@ -83,7 +87,7 @@ export async function importWorkflow(p: Platform, pkg: WorkflowPackage, o: { ten
         result.prompts[same ? 'reused' : 'added'].push(key)
       }
       const bundle = await deployments.createBundle(tenant, {
-        workflow: pkg.workflow, ir: pkg.ir, code: pkg.code, codeRef: `package:${pkg.hash}`, by, tuning: { prompts: pinned, nodeConfig: pkg.nodeConfig },
+        workflow: pkg.workflow, ir: pkg.ir, code: pkg.code, codeRef: `package:${pkg.hash}`, by, tuning: { prompts: pinned, nodeConfig: pkg.nodeConfig, runWith: pkg.runWith },
       })
       await deployments.setLabel(tenant, pkg.workflow, 'draft', bundle.id, { by })
       await new AdminService(root).writeAudit(tenant, by, 'workflow.imported', bundle.id, { workflow: pkg.workflow, hash: pkg.hash, newPrompts: result.prompts.added })

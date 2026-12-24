@@ -29,7 +29,7 @@ import { codeRoutes } from './code-routes.ts'
 import { platformStep, STEP_NAME } from './step-source.ts'
 import { databaseRoutes } from './database-routes.ts'
 import { playgroundRoutes } from './playground-routes.ts'
-import { chooseRunWith, runWithView } from './run-with.ts'
+import { chooseRunWith, chosenModel, runWithView } from './run-with.ts'
 import { freeAiView, useFreeAi } from './free-ai.ts'
 
 
@@ -475,7 +475,9 @@ export function builderRoutes(c: ConsoleContext) {
       if (text !== undefined) prompts[key] = text
     }
     const models = withFallbacks(await c.p.services.admin.models(TT()), need.models).map(({ enabled, ...m }) => m)
-    return ctx.json({ format: 1, workflow: ir.workflow, yaml, prompts, models })
+    // the server has no such choice: the screen says what the steps without a model of their own do there
+    const runWith = need.models.some(isStandInModel) ? chosenModel(c.settings, TT(), !!c.local) : undefined
+    return ctx.json({ format: 1, workflow: ir.workflow, yaml, prompts, models, ...(runWith ? { runWith } : {}) })
   })
 
   api.get('/clients/:name/rebuild-check', (ctx) => {
@@ -1198,7 +1200,7 @@ export function builderRoutes(c: ConsoleContext) {
       return { nodeId: n.node_id as string, model, tokensIn: n.tokens_in as number, tokensOut: n.tokens_out as number, usd, beforeUsd: n.cost_usd as number }
     })
     // a stand-in is answered by what the deployment runs with: a plan costs nothing, but it is a real answer
-    const real = !!b.model && modelsInSpec(b.model).some((m) => !!runWith || (!m.startsWith('fake') && price(m)?.provider !== 'fake'))
+    const real = [...(b.model ? modelsInSpec(b.model) : []), ...rows.map((r) => r.model)].some((m) => !!m && (!isStandInModel(m) ? price(m)?.provider !== 'fake' : !!runWith))
     const label = b.model ? (typeof b.model === 'string' ? b.model : `${b.model.strategy} (${modelsInSpec(b.model).join(', ')})`) : (nodes[from].model ?? null)
     return ctx.json({
       from: b.nodeId, model: label, boxes: rows, skipped: from,
