@@ -5,6 +5,7 @@ import { KIND_LABEL, KindIcon, Notice, Tabs } from '../ui'
 import { ChangeList, Code, ErrorState, Skeleton, StatusPill, Tag, ago, diffJson, dur, exact, num, plural, short, usd } from '../operate-ui'
 import { Icon } from '../icons'
 import { Readable } from '../Readable'
+import { answerName } from '../RunWith'
 import { isEmpty, isObj, labelOf, parsedJson, promptParts } from '../readable-value'
 import type { GNode } from '../Canvas'
 import { findSpan, nameOf, type Span, type Trace } from '../waterfall'
@@ -12,7 +13,7 @@ import { KeepBoxCase, RerunBox } from './RunRerun'
 
 export interface ReviewRow { id: string; nodeId?: string; status: string; question: string | null; data: unknown; answer: any; answeredBy: string | null; askedAt: string | null; answeredAt: string | null }
 export interface RunSummary {
-  run: { id: string; workflow: string; bundleId: string | null; status: string; mode: string; label: string; parentRunId: string | null; trigger: string | null; customer: string | null; input: unknown; output: unknown; error: string | null; costUsd: number; tokens: number; steps: number; createdAt: string; startedAt: string | null; finishedAt: string | null; purged: boolean }
+  run: { id: string; workflow: string; bundleId: string | null; status: string; mode: string; label: string; parentRunId: string | null; trigger: string | null; customer: string | null; input: unknown; output: unknown; error: string | null; costUsd: number; tokens: number; steps: number; createdAt: string; startedAt: string | null; finishedAt: string | null; purged: boolean; answeredBy: string[] }
   reviews: ReviewRow[]
   replays: { id: string; status: string; mode: string; costUsd: number; createdAt: string }[]
 }
@@ -148,7 +149,7 @@ export function BoxPane({ ctx, node, visit, span, attempt, initialTab, onTab }: 
       <Head icon={meta && <KindIcon kind={meta.kind} />} title={title} status={span ? statusOf(span) : b.status === 'retrying' ? 'waiting' : b.status}
         tags={<>{b.port && b.port !== 'default' && <Tag title="The exit the run left this box through">exit: {b.port}</Tag>}{!attempt && attempts > 1 && <Tag tone="w">{attempts} tries</Tag>}</>} />
       <Facts items={[
-        meta && <span title={meta.use}>{KIND_LABEL[meta.kind] ?? meta.kind}</span>, span ? times(span) : dur(b.ms), b.model,
+        meta && <span title={meta.use}>{KIND_LABEL[meta.kind] ?? meta.kind}</span>, span ? times(span) : dur(b.ms), b.model && answerName(b.model),
         (b.tokensIn > 0 || b.tokensOut > 0) && <span title={`${num(b.cachedTokens)} read from the cache, ${num(b.cacheWriteTokens)} written to it`}>{num(b.tokensIn)} tokens in{b.cachedTokens > 0 ? ` (${num(b.cachedTokens)} cached)` : ''}, {num(b.tokensOut)} out</span>,
         b.costUsd > 0 && usd(b.costUsd), b.startedAt && <span className="muted">started {exact(b.startedAt)}</span>,
       ]} />
@@ -219,7 +220,7 @@ function Talk({ call: c, title, step }: { call: EventRow; title?: string; step?:
       {input?.system && say('Standing instructions (system)', 'system', <Readable plain value={input.system} />)}
       {typeof input?.prompt === 'string' ? sentParts(input.prompt, step).map((p) => <Fragment key={p.kind}>{
         say(p.kind === 'customer' ? step!.customerTexts.map(textName).join(', ') : p.kind === 'memory' ? 'From memory' : 'Prompt, as it was sent', 'prompt', <Readable plain value={p.text} />)}</Fragment>) : input && say('What was sent', 'prompt', <Readable plain value={input} />)}
-      {error ? <Why>{String(error)}</Why> : say(`Answer of ${output?.model ?? input?.model ?? c.data.name ?? 'the model'}`, 'answer', <Readable plain value={answer} none="The answer was not recorded." />)}
+      {error ? <Why>{String(error)}</Why> : say(`Answer of ${answerName(String(output?.model ?? input?.model ?? c.data.name ?? 'the model'))}`, 'answer', <Readable plain value={answer} none="The answer was not recorded." />)}
       <CallFacts c={c} />
       {input?.schema && <details className="small"><summary className="muted">The form the answer had to have</summary><Code value={input.schema} label="JSON schema" max={240} /></details>}
     </article>
@@ -231,7 +232,7 @@ const CallFacts = ({ c }: { c: EventRow }) => (
     <Facts items={[c.data.replayed ? <>answered from the record (it took {dur(c.data.ms)} then)</> : dur(c.data.ms), (c.data.tokensIn > 0 || c.data.tokensOut > 0) && `${num(c.data.tokensIn)} tokens in, ${num(c.data.tokensOut)} out`, c.data.costUsd > 0 && usd(c.data.costUsd), c.data.attempt > 1 && `try ${c.data.attempt}`, c.data.noop && 'not really sent: a stand-in answered']} />
     {/* the gateway waited out a busy provider, or fell back to another model: say so, it explains the time */}
     {(c.data.output?.providerRetries ?? []).map((r: string, i: number) => <p key={i} className="small op-wrap">Provider busy, waited and tried again: {r}</p>)}
-    {c.data.output?.fallbackReason && <p className="small op-wrap">Fell back from {c.data.output.requestedModel} to {c.data.output.model}: {c.data.output.fallbackReason}</p>}
+    {c.data.output?.fallbackReason && <p className="small op-wrap">Fell back from {answerName(String(c.data.output.requestedModel))} to {answerName(String(c.data.output.model))}: {c.data.output.fallbackReason}</p>}
   </>
 )
 

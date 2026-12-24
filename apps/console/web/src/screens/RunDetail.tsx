@@ -6,6 +6,7 @@ import { Notice, PageHead, Spinner, Tabs, toast, useDialog } from '../ui'
 import { Confirm, EmptyState, ErrorState, Skeleton, StatusPill, Tag, ago, dur, exact, num, plural, short, usd, useNarrow, useQuery } from '../operate-ui'
 import { RunDocuments } from '../DocumentView'
 import { PracticeNotice } from '../PracticeNotice'
+import { answerName, onPlan } from '../RunWith'
 import { envOfLabel } from '../practice'
 import { findSpan, firstSpan, openFor, walk, withChildren, type Span, type Trace } from '../waterfall'
 import { BoxPane, CallPane, ItemPane, LoopPane, PausePane, RunPane, type Ctx, type RunSummary } from './RunPanes'
@@ -112,7 +113,8 @@ export function RunDetail({ id }: { id: string }) {
       <dl className="rp-numbers" aria-label="This run in numbers">
         <div><dt>{live ? 'Going for' : 'Worked'}</dt><dd>{root ? dur(root.workMs) : '-'}</dd></div>
         {t && t.waitMs > 0 && <div><dt>{t.personMs > 0 && t.personMs >= t.waitMs * 0.9 ? 'Waited for a person' : 'Waited'}</dt><dd>{dur(t.waitMs)}</dd></div>}
-        <div><dt>Cost</dt><dd title={`${num(r.tokens)} tokens`}>{usd(r.costUsd)}{r.tokens > 0 && <span className="muted small"> {num(r.tokens)} tokens</span>}</dd></div>
+        <div><dt>Cost</dt><dd title={`${num(r.tokens)} tokens`}>{usd(r.costUsd)}{r.tokens > 0 && <span className="muted small"> {num(r.tokens)} tokens</span>}{r.costUsd === 0 && r.answeredBy.some(onPlan) && <span className="muted small"> on your plan</span>}</dd></div>
+        {r.answeredBy.length > 0 && <div><dt>Answered by</dt><dd>{r.answeredBy.map(answerName).join(', ')}</dd></div>}
         {t && <div><dt>Boxes</dt><dd>{num(t.boxes)}</dd></div>}
         {t && t.retries > 0 && <div><dt>Tried again</dt><dd>{plural(t.retries, 'time')}</dd></div>}
         <div><dt>Started by</dt><dd>{r.trigger ?? 'unknown'}</dd></div>

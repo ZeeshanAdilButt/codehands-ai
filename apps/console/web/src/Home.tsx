@@ -1,6 +1,7 @@
 import { useContext } from 'react'
 import { Hosted, getTenant, useGet, when } from './api'
 import { aiReady, checklist, homeState, isLive, nextStep, serverChecklist, stepNumber, wantedConnections, type HomeFacts, type Step } from './checklist'
+import { RunWithOffer } from './RunWith'
 import type { ProjectsInfo } from './screens/Projects'
 import { Button, Card, Chip, DataTable, EmptyState, Icon, LinkButton, Notice, PageHeader, ProgressBar, Skeleton, SkeletonLines, Stat, type Column, type IconName } from './ui'
 
@@ -106,6 +107,7 @@ export function Home({ projects, owner }: { projects?: ProjectsInfo; owner: bool
       <PageHeader title="Home" description={`What to do next, what needs you, and how ${name ?? 'everything'} is doing.${about.data?.demo ? ' This is the Demo workspace: its data is sample data, and the model and ERP are stand-ins that run in this server.' : ''}`} />
 
       {!builder && <Notice>Building is done in the console on your own machine. This server runs the workflows and takes the reviews.</Notice>}
+      {builder && owner && <RunWithOffer />}
       {!listed ? null : !stepsLoaded ? <Skeleton h={96} /> : next ? (
         <div className="hero">
           <div className="col" style={{ gap: 4 }}>

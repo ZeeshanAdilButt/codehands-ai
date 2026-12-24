@@ -2,9 +2,10 @@ import { useEffect, useState } from 'react'
 import { ApiError, POST, go, useGet } from '../api'
 import { Notice, Spinner, confirmDialog, toast } from '../ui'
 import { Confirm, ErrorState, Skeleton, TextDiff, plural, short, usd } from '../operate-ui'
+import { answerName, onPlan } from '../RunWith'
 import { ModelPolicyEditor, modelsUsedInSpec, type ModelSpecUI } from './ModelPolicyEditor'
 
-interface Estimate { from: string; skipped: number; boxes: { nodeId: string; model: string | null; tokensIn: number; tokensOut: number; usd: number; beforeUsd: number }[]; estimateUsd: number; beforeUsd: number; real: boolean; note: string | null }
+interface Estimate { from: string; skipped: number; boxes: { nodeId: string; model: string | null; tokensIn: number; tokensOut: number; usd: number; beforeUsd: number }[]; estimateUsd: number; beforeUsd: number; real: boolean; runWith: string | null; note: string | null }
 
 /**
  * Rerun from one box with another model, another prompt, or both. The boxes before it answer from the record, so nothing outside
@@ -35,7 +36,10 @@ export function RerunBox({ runId, workflow, nodeId, label }: { runId: string; wo
   const changedPrompt = text !== undefined && text !== used
   const nothing = !model && !changedPrompt
   const modelNames = modelsUsedInSpec(model)
-  const hasRealModel = modelNames.some((m) => !m.startsWith('fake'))
+  // a stand-in is answered by what this deployment runs with
+  const answers = modelNames.map((m) => (m.startsWith('fake') && est?.runWith) || m)
+  const hasRealModel = answers.some((m) => !m.startsWith('fake') && !onPlan(m))
+  const plan = answers.find(onPlan)
   const modelLabel = !model ? '' : typeof model === 'string' ? model : `${model.strategy} (${modelNames.join(', ')})`
   const go2 = async () => {
     setBusy(true)
@@ -71,6 +75,7 @@ export function RerunBox({ runId, workflow, nodeId, label }: { runId: string; wo
         )}
       </div>
       {hasRealModel && <Notice tone="warn">{modelLabel} uses a real model. The rerun calls it and you pay what it costs.</Notice>}
+      {!hasRealModel && plan && <Notice>{answerName(plan)} answers. It costs nothing extra and counts toward the limit of your plan.</Notice>}
       <div className="row"><button className="pri" disabled={nothing || busy} onClick={() => setConfirming(true)}>Rerun from {label}</button>{nothing && <span className="small muted">Pick another model or change the prompt first.</span>}</div>
       {confirming && (
         <Confirm title={`Rerun ${workflow} from ${label}?`} confirm="Start the rerun" busy={busy} onConfirm={go2} onCancel={() => setConfirming(false)}>
@@ -78,7 +83,7 @@ export function RerunBox({ runId, workflow, nodeId, label }: { runId: string; wo
             <li>A new run is created. Run {short(runId)} is not changed.</li>
             <li>{est?.skipped ? `${plural(est.skipped, 'box', 'boxes')} before ${label} answer from the record.` : `${label} is the first box, so nothing is taken from the record.`} Nothing outside is called or written for them.</li>
             <li>{label}{est && est.boxes.length > 1 ? ` and the ${est.boxes.length - 1} after it` : ''} run again{modelLabel ? ` on ${modelLabel}` : ''}{changedPrompt ? ' with your prompt text' : ''}.</li>
-            <li>{est ? <>Estimated cost {usd(est.estimateUsd)}.</> : 'The cost could not be estimated.'} {hasRealModel ? `${modelLabel} uses a real model: it is called and billed.` : 'A stand-in model costs nothing in real money.'}</li>
+            <li>{est ? <>Estimated cost {usd(est.estimateUsd)}.</> : 'The cost could not be estimated.'} {hasRealModel ? `${modelLabel} uses a real model: it is called and billed.` : plan ? `${answerName(plan)} answers, on your plan.` : 'A stand-in model costs nothing in real money.'}</li>
           </ul>
         </Confirm>
       )}

@@ -40,11 +40,13 @@ export function chosenModel(settings: SettingsStore, tenant: string, local: bool
 
 export interface RunWithView {
   model: string | null
+  /** False until somebody chose, practice answers included. */
+  chosen: boolean
   /** Claude Code and Codex, with what to do when one is not ready. Empty where they cannot be used. */
   programs: LocalReadiness[]
   /** Real models of this workspace that are switched on and have a key. */
   models: string[]
-  /** Live workflows with a step the choice is for, that run with something else now. */
+  /** Live workflows with a step the choice is for, and what they run with now. */
   live: { workflow: string; model: string | null }[]
 }
 
@@ -69,12 +71,18 @@ async function modelsWithKey(c: ConsoleContext, tenant: string): Promise<string[
     .map((m) => m.name)
 }
 
-export async function runWithView(c: ConsoleContext, tenant: string, fresh = false): Promise<RunWithView> {
+/** `offer`: for Home, which has nothing to ask once a choice was made, so no program is started then. */
+export async function runWithView(c: ConsoleContext, tenant: string, o: { fresh?: boolean; offer?: boolean } = {}): Promise<RunWithView> {
   const model = chosenModel(c.settings, tenant, !!c.local) ?? null
-  const live = (await c.p.services.deployments.labelled(tenant, ['live', 'canary'])).filter((d) => d.runWith !== model && hasStandIn(c, tenant, d))
+  const saved = c.settings.read().runWith ?? {}
+  const chosen = !!(saved[tenant] ?? saved[DEFAULT])
+  if (o.offer && (chosen || !c.local)) return { model, chosen, programs: [], models: [], live: [] }
+  const live = (await c.p.services.deployments.labelled(tenant, ['live', 'canary'])).filter((d) => hasStandIn(c, tenant, d))
+  // one line per workflow; when live and canary differ, the one that is not the choice is the one to show
+  live.sort((a, b) => Number(a.runWith !== model) - Number(b.runWith !== model))
   return {
-    model,
-    programs: c.local ? await c.local.readiness(fresh) : [],
+    model, chosen,
+    programs: c.local ? await c.local.readiness(o.fresh) : [],
     models: await modelsWithKey(c, tenant),
     live: [...new Map(live.map((d) => [d.workflow, { workflow: d.workflow, model: d.runWith }])).values()],
   }

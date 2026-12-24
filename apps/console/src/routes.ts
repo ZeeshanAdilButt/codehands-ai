@@ -119,7 +119,7 @@ export function builderRoutes(c: ConsoleContext) {
     return ctx.json(await aiView(true))
   })
   /** "Run workflows with": who answers for the steps that name no real model. */
-  api.get('/ai/run-with', async (ctx) => ctx.json(await runWithView(c, TT(), ctx.req.query('fresh') === '1')))
+  api.get('/ai/run-with', async (ctx) => ctx.json(await runWithView(c, TT(), { fresh: ctx.req.query('fresh') === '1', offer: ctx.req.query('offer') === '1' })))
   api.put('/ai/run-with', async (ctx) => {
     const b = await body(ctx, z.object({ model: z.string().min(1).max(256).nullable(), live: z.boolean().optional() }))
     return ctx.json(await chooseRunWith(c, TT(), b, ctx.get('actor')))
@@ -1114,7 +1114,7 @@ export function builderRoutes(c: ConsoleContext) {
     const label = b.model ? (typeof b.model === 'string' ? b.model : `${b.model.strategy} (${modelsInSpec(b.model).join(', ')})`) : (nodes[from].model ?? null)
     return ctx.json({
       from: b.nodeId, model: label, boxes: rows, skipped: from,
-      estimateUsd: rows.reduce((a: number, r: any) => a + r.usd, 0), beforeUsd: rows.reduce((a: number, r: any) => a + r.beforeUsd, 0), real,
+      estimateUsd: rows.reduce((a: number, r: any) => a + r.usd, 0), beforeUsd: rows.reduce((a: number, r: any) => a + r.beforeUsd, 0), real, runWith: runWith ?? null,
       note: rows.every((r: any) => r.tokensIn + r.tokensOut === 0) ? 'These boxes recorded no tokens, so there is nothing to price. A box that calls no model costs nothing.' : null,
     })
   })
