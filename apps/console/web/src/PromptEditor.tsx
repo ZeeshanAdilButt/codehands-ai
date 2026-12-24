@@ -36,20 +36,33 @@ function useSave(done?: () => void) {
   return { busy, run }
 }
 
+/**
+ * Between a save and the list that has it, the text stays and no button works: else the version before it shows for a
+ * moment, and a quick click would make that one live.
+ */
+function useSaved(versions: { version: number | null }[], arrived: () => void) {
+  const [saved, setSaved] = useState<number>()
+  const here = saved !== undefined && versions.some((v) => v.version === saved)
+  useEffect(() => { if (here) { arrived(); setSaved(undefined) } }, [here])
+  return [saved !== undefined, setSaved] as const
+}
+
 // ---- the prompt for everyone -----------------------------------------------------------------------------------------
 
 /** The draft text of a prompt. `beside` stands next to the box and gets what is typed, or the version when nothing is. */
 export function PromptText({ k, versions, reload, beside }: { k: string; versions: Version[]; reload: () => void; beside?: (ask: { text: string } | { version: number }) => ReactNode }) {
   const [mine, setMine] = useTyped(`prompt ${k}`)
   const [note, setNote] = useState('')
-  const { busy, run } = useSave(reload)
+  const { busy: saving, run } = useSave(reload)
+  const [waiting, setSaved] = useSaved(versions, setMine)
+  const busy = saving || waiting
   const draft = draftOf(versions)!
   const text = mine?.text ?? draft.text
   const dirty = text !== draft.text
   const ask = dirty ? { text } : { version: draft.version }
   const save = () => run(async () => {
     const v = await POST<{ version: number }>(`${at(k)}/versions`, { text, note: note.trim() || 'edited in the console' })
-    setMine()
+    setSaved(v.version)
     setNote('')
     return `Saved as version ${v.version}. Deploy as draft to run it.`
   })
@@ -130,7 +143,9 @@ export const customerTextUrl = (k: string, customer: string) => `${at(k)}/custom
 export function CustomerTextEditor({ k, customer, name, own, reload, beside }: { k: string; customer: string; name: string; own?: CustomerText; reload: () => void; beside: (ask: { customerText: { text: string; mode: TextMode } | null } | { customerVersion: number }) => ReactNode }) {
   const [mine, setMine] = useTyped(`customer ${customer} ${k}`)
   const [note, setNote] = useState('')
-  const { busy, run } = useSave(reload)
+  const { busy: saving, run } = useSave(reload)
+  const [waiting, setSaved] = useSaved(own?.versions ?? [], setMine)
+  const busy = saving || waiting
   const from = editedText(own)
   const text = mine?.text ?? from?.text ?? ''
   const mode = mine?.mode ?? from?.mode ?? 'add'
@@ -139,7 +154,7 @@ export function CustomerTextEditor({ k, customer, name, own, reload, beside }: {
 
   const save = (live: boolean) => run(async () => {
     const v = await POST<{ version: number }>(`${customerTextUrl(k, customer)}/versions`, { text, mode, note: note.trim() || undefined, live })
-    setMine()
+    setSaved(v.version)
     setNote('')
     return live ? `Version ${v.version} is live for ${name}.` : `Saved as version ${v.version}, a draft.`
   })
