@@ -209,6 +209,29 @@ export default defineComponent({
 `
   const spans = (r: Awaited<ReturnType<typeof many>>) => r.events.filter((e) => e.type === 'node.finished' && e.nodeId === 'work').map((e) => e.data.output as { n: number; from: number; to: number })
 
+  it('takes a setting that the box turns into another value, as it does inside the server', async () => {
+    const [here, box] = await both('code/coerce', `
+import { defineComponent } from '@ap/core'
+import { z } from 'zod'
+export default defineComponent({
+  kind: 'code', name: 'code/coerce', config: z.object({ limit: z.coerce.number(), day: z.preprocess(String, z.string()), name: z.string().default('x') }), input: z.object({}), output: z.object({ got: z.any() }),
+  async run({ config }: any) { return { got: [config.limit, config.day, config.name] } },
+})
+`)
+    const flow = `workflow: coerce\nversion: 1\nnodes:\n  start: { use: triggers/manual }\n  work: { use: code/coerce, config: { limit: '5', day: 5 } }\nedges:\n  - start -> work\n`
+    for (const comp of [here, box]) {
+      const p = await miniPlatform([manual, comp])
+      await deploy(p, flow)
+      const r = await runOnce(p, 'coerce', {})
+      expect([r.run.status, r.run.error]).toEqual(['finished', null])
+      expect(r.events.find((e) => e.type === 'node.finished' && e.nodeId === 'work')!.data.output.got).toEqual([5, '5', 'x'])
+      await p.close()
+    }
+    const wrong = analyzeWorkflow(parseWorkflowYaml(flow.replace("limit: '5'", "limit: '5', name: 7, typo: 1")), new ComponentRegistry().register(manual).register(box))
+    expect(wrong.errors.join(' ')).toMatch(/unknown setting "typo"/)
+    expect(wrong.errors.join(' ')).toMatch(/name/)
+  })
+
   it('runs as many at once as a for-each asks for', async () => {
     const [, box] = await both('code/span', span)
     const r = await many(box, 4, 60)

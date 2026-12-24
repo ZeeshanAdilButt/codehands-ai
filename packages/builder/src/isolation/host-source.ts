@@ -94,6 +94,22 @@ function portsOfDef(def) {
   throw new Error('its ports are a function the server cannot read: list the exits as a fixed list')
 }
 
+// whether a shape may take a value and turn it into another one first (z.coerce, z.preprocess, .transform): the shape
+// the server rebuilds from JSON Schema cannot, so it must not judge that setting
+function converts(s, seen) {
+  const d = s && s._zod && s._zod.def
+  if (!d || seen.has(s)) return false
+  seen.add(s)
+  if (d.coerce || d.type === 'pipe' || d.type === 'transform') return true
+  return Object.values(d).some((v) => (v && v._zod ? converts(v, seen) : v && typeof v === 'object' ? Object.values(v).some((x) => converts(x, seen)) : false))
+}
+// the settings of a box that convert; true when its whole config does
+function convertsIn(config) {
+  if (!isSchema(config)) return []
+  if (!config.shape) return converts(config, new Set())
+  return Object.keys(config.shape).filter((k) => converts(config.shape[k], new Set()))
+}
+
 function describe(mod) {
   const def = mod.m.default
   const source = def === undefined ? mod.m : def || {}
@@ -108,6 +124,7 @@ function describe(mod) {
   return {
     def: def && typeof def === 'object' ? { kind: def.kind, name: def.name, description: def.description, prompts: def.prompts, tools: def.tools, connections: def.connections, ports: portsOfDef(def), hasRun: typeof def.run === 'function' } : null,
     schemas: { config: json(source.config), input: json(source.input), output: json(source.output) },
+    converts: convertsIn(source.config),
   }
 }
 

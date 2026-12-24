@@ -39,6 +39,16 @@ type JsonBoth = { input: unknown; output: unknown } | null
 interface Described {
   def: null | { kind: any; name: any; description?: any; prompts?: any; tools?: any; connections?: any; ports?: string[] | { fromConfig: string }; hasRun: boolean }
   schemas: Record<Part, JsonBoth>
+  /** The settings the box turns into another value before it checks them; `true` when its whole config does. */
+  converts?: string[] | true
+}
+
+/** The config shape without a judgement on the settings that convert: the box takes them as written, in its process. */
+function asWritten(schema: z.ZodType | undefined, converts: Described['converts']): z.ZodType | undefined {
+  if (!schema || !converts || (Array.isArray(converts) && !converts.length)) return schema
+  const json = (schema as z.ZodType & { jsonSchema?: unknown }).jsonSchema
+  const loose = converts !== true && schema instanceof z.ZodObject ? schema.extend(Object.fromEntries(converts.map((k) => [k, z.unknown().optional()]))) : z.any()
+  return Object.defineProperty(loose, 'jsonSchema', { value: json })
 }
 
 function rebuilt(json: JsonBoth): z.ZodType | undefined {
@@ -176,6 +186,7 @@ export function isolatedImporter(o: IsolationOptions): ComponentImporter {
     }
     const check: Check = async (part, value) => ((await ask({ op: 'check', bundle, part, value })) as Issue[] | null) ?? undefined
     const schemas = Object.fromEntries(PART.map((p) => [p, rebuilt(d.schemas[p])]))
+    schemas.config = asWritten(schemas.config, d.converts)
     if (!d.def) return { ...schemas, [CHECK]: check }
 
     const { ports, hasRun, ...meta } = d.def
