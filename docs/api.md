@@ -446,7 +446,7 @@ What these routes do is explained in [quality.md](quality.md). Who may call them
 
 ### Failure clusters
 
-`GET /v1/workflows/:name/failure-clusters?days=14&examples=3&limit=50` (any) returns `{window, runs, problemRuns, clusters[]}`. A cluster has `kind` (`failed` or `corrected`), `cause`, `nodeId`, `count`, `share`, `firstSeen`, `lastSeen`, `features`, `exampleRuns`. `days` is taken between 1 and 90, and the newest 2,000 failed and 2,000 corrected runs are looked at.
+`GET /v1/workflows/:name/failure-clusters?days=14&examples=3&limit=50` (any) returns `{window, runs, problemRuns, clusters[]}`. A cluster has `kind` (`failed` or `corrected`), `cause`, `nodeId`, `count`, `share`, `firstSeen`, `lastSeen`, `features`, `exampleRuns`. `days` is taken between 1 and 90, and the newest 2,000 failed runs and the newest 2,000 answered reviews are looked at.
 
 ### Alerts
 
