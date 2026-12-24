@@ -150,7 +150,7 @@ export interface TraceInput {
 }
 
 const CALL: Record<string, SpanKind> = { 'call.model': 'model', 'call.tool': 'tool', 'call.connection': 'database', 'call.http': 'http' }
-const NOTES = new Set(['memory.used', 'runner.event', 'budget.exceeded', 'policy.blocked', 'replay.unanswered', 'review.changed'])
+const NOTES = new Set(['memory.used', 'runner.event', 'budget.exceeded', 'policy.blocked', 'policy.checked', 'replay.unanswered', 'review.changed'])
 /** Waiting for a worker is only worth a row when a person would notice it. */
 const QUEUE_SHOWN_MS = 1000
 /** A long tool can report thousands of steps: the newest are kept. */

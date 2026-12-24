@@ -12,10 +12,18 @@ database change only adds, so an older version can use the database.
 ### Added
 
 - `flow/wait`: a run waits for a while or until a date, without holding a worker, and goes on by itself.
+- The page of an Action says whose approval let it through a rule.
 - A run writes down what it waits for and until when. The Runs screen, the run page and the API show it.
 
 ### Changed
 
+- **A rule that needs a person's approval now wants an approval of exactly this.** Before, one yes anywhere in a run let
+  every Action of the run through. Now the Action must get the data the person approved, for the same item of a for-each.
+  A deployed workflow that changes the data between the review and the Action, or that hands the Action the data from
+  before the review, is stopped where it was let through before: see "Give an Action what the person approved" in
+  `docs/extending.md`. Reviews answered before the upgrade count as before.
+- A replay is no longer stopped by such a rule: it changes nothing outside. It says in the record that it went on.
+- The invoice sample posts the numbers as the person corrected them, not as they were read.
 - A run that fails closes the question it had open for a person.
 
 ## [0.1.0]

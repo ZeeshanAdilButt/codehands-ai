@@ -17,13 +17,13 @@ const given = <T extends object>(o: T): T => Object.fromEntries(Object.entries(o
 async function lightEvents(db: Database, runId: string): Promise<{ events: TraceEvent[]; leftOut: number }> {
   const columns = `e.seq, e.type, e.node_id, e.ts, d.visit, d.attempt, d.ms, d."costUsd" as cost, d."tokensIn" as tokens_in, d."tokensOut" as tokens_out, d.name, d.error, d.replayed, d.count, d.parallel, d.at,
       coalesce(d.output->>'model', d.input->>'model') as model, d."reviewId" as review_id,
-      case e.type when 'budget.exceeded' then d.reason when 'policy.blocked' then d.message when 'runner.event' then d.kind when 'wait.ended' then d.kind
+      case e.type when 'budget.exceeded' then d.reason when 'policy.blocked' then d.message when 'policy.checked' then d.by when 'runner.event' then d.kind when 'wait.ended' then d.kind
         when 'memory.used' then case when jsonb_typeof(d."memoryIds") = 'array' then jsonb_array_length(d."memoryIds")::text end end as text
     from events e, lateral jsonb_to_record(case when jsonb_typeof(e.data) = 'object' then e.data else '{}'::jsonb end) as d(visit jsonb, attempt jsonb, ms jsonb, "costUsd" jsonb, "tokensIn" jsonb, "tokensOut" jsonb,
-      name text, error text, replayed jsonb, count jsonb, parallel jsonb, at text, "reviewId" text, kind text, reason text, message text, "memoryIds" jsonb, input jsonb, output jsonb)`
+      name text, error text, replayed jsonb, count jsonb, parallel jsonb, at text, "reviewId" text, kind text, reason text, message text, by text, "memoryIds" jsonb, input jsonb, output jsonb)`
   const boxes = await db.query(`select ${columns} where e.run_id = $1 and e.type = any($2::text[])`, [runId, BOX_EVENTS])
   const inside = `e.run_id = $1 and (e.type like 'call.%' or e.type = any($2::text[]))`
-  const inTypes = ['memory.used', 'runner.event', 'budget.exceeded', 'policy.blocked', 'replay.unanswered', 'review.changed']
+  const inTypes = ['memory.used', 'runner.event', 'budget.exceeded', 'policy.blocked', 'policy.checked', 'replay.unanswered', 'review.changed']
   const calls = await db.query(`select ${columns} where ${inside} order by e.seq desc limit ${TRACE_CALLS}`, [runId, inTypes])
   const all = calls.length < TRACE_CALLS ? calls.length : ((await db.query(`select count(*)::int as n from events e where ${inside}`, [runId, inTypes]))[0]!.n as number)
   const events = [...boxes, ...calls].sort((a, b) => a.seq - b.seq).map((e: Row): TraceEvent => ({
@@ -134,6 +134,8 @@ export async function runStep(db: Database, runId: string, nodeId: string, visit
     events: events.map((e) => ({ seq: e.seq as number, type: e.type as string, ts: iso(e.ts)!, data: e.data as Record<string, any> })),
     eventsTotal,
     reviews: reviews.filter((r) => reviews.length === 1 || String(r.id).endsWith(`_${visit}`)).map((r) => ({ id: r.id as string, status: r.status as string, question: r.question as string | null, data: r.data as unknown, options: r.options as unknown, answer: r.answer as any, answeredBy: r.answered_by as string | null, askedAt: iso(r.asked_at), answeredAt: iso(r.answered_at) })),
+    /** The approvals a rule asked for before this Action was allowed: who, when, and the review to look at. */
+    approvals: events.filter((e) => e.type === 'policy.checked' && e.data?.reviewId).map((e) => ({ reviewId: e.data.reviewId as string, by: (e.data.by ?? null) as string | null, at: e.data.at as string })),
     /** A text typed for one replay has no version: the model call shows it. */
     typedPrompt: kept.includes('override'),
     ...(await usedTexts(db, [...kept, ...memoryIds])),

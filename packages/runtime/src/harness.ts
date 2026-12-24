@@ -1,11 +1,12 @@
 import { interrupt } from '@langchain/langgraph'
-import { getPath, isPath, isPortResult, modelRequestTarget, portsOf, stableHash, type ComponentDef, type ComponentRegistry, type ModelPolicy, type NodeIR } from '@ap/core'
+import { createHmac } from 'node:crypto'
+import { getPath, isPath, isPortResult, modelRequestTarget, portsOf, stableHash, stableStringify, type ComponentDef, type ComponentRegistry, type ModelPolicy, type NodeIR } from '@ap/core'
 import type {
   BudgetGuard, Clock, ComponentContext, ConnectionFactory, Database, Documents, EventSink, Http, HumanAnswer, Model, PolicyEngine,
   PromptStore, ResolvedPrompt, TenantToolResolver, Tool, ToolServiceFactories, ToolServices, TuningSnapshot, WaitingContext, WaitOutcome,
 } from '@ap/ports'
 import { renderTemplate, newId, HARNESS_SETTINGS, kindInfo, parseDuration, untilAborted } from '@ap/core'
-import { endWait, hasRedaction, lostResult, openWait, privateValues, readWait, recording, scopedDocuments, waitId } from '@ap/ports'
+import { endWait, executionKey, hasRedaction, lostResult, openWait, privateValues, readWait, recording, scopedDocuments, waitId } from '@ap/ports'
 import { CallBroker, RunTracker, type ReplayPlan } from './calls.ts'
 import { isFirst } from './compile.ts'
 import { InputError, LoopExceeded, PolicyBlocked, RetryWithFeedback, RetryLater, isFatal, FatalError } from './errors.ts'
@@ -50,6 +51,8 @@ export interface RunEnv {
   /** Ids of review boxes, to tell whether a person looked at this run. */
   reviewIds: string[]
 }
+
+const reviewIdOf = (runId: string, nodeId: string, visit: number) => `rev_${runId}_${nodeId}_${visit}`
 
 export interface BoxResult {
   output: unknown
@@ -154,7 +157,8 @@ export class Harness {
     return out
   }
 
-  async runBox(env: RunEnv, nodeId: string, node: NodeIR, visit: number, root: Record<string, unknown>, baseConfig: any): Promise<BoxResult> {
+  /** `place`: the item of a for-each this visit is for, or undefined outside one. An approval counts only for its own place. */
+  async runBox(env: RunEnv, nodeId: string, node: NodeIR, visit: number, root: Record<string, unknown>, baseConfig: any, place?: string): Promise<BoxResult> {
     env.signal?.throwIfAborted()
     const d = this.deps
     const comp = d.registry.get(node.use)
@@ -212,7 +216,7 @@ export class Harness {
     }
     const input = parsedIn.success && !comp.isolated ? parsedIn.data : rawInput
 
-    if (kindInfo(comp.kind).writes) await this.checkPolicy(env, nodeId, node.use, parsedIn.success ? parsedIn.data : rawInput)
+    if (kindInfo(comp.kind).writes) await this.checkPolicy(env, nodeId, node.use, visit, parsedIn.success ? parsedIn.data : rawInput, rawInput, place)
 
     const feedback: string[] = []
     const used: ResolvedPrompt[] = []
@@ -294,7 +298,16 @@ export class Harness {
         ...ids, type: 'node.finished', nodeId, key: `${nodeId}:${visit}:finished`,
         data: { visit, port: success.port, output: success.output, ms, attempts: success.attempt, prompts: used },
       })
-      await this.upsertNodeRun(env, nodeId, visit, { status: 'ok', input, output: success.output, port: success.port, ms, attempt: success.attempt, prompts: used, finished: new Date() })
+      const done = { status: 'ok', input, output: success.output, port: success.port, ms, attempt: success.attempt, prompts: used, finished: new Date() }
+      if (comp.kind === 'review' && !env.replay) {
+        // what was approved is written together with what the box gave out, so an Action never sees one without the other
+        const given = success.output
+        await env.db.transaction(async (tx) => {
+          await this.upsertNodeRun(env, nodeId, visit, done, tx)
+          await tx.query(`update reviews set approved_print = $2, item_place = $3 where id = $1 and status = 'answered' and answer->>'decision' = 'approved'`,
+            [reviewIdOf(env.runId, nodeId, visit), this.approvalPrint(env, given && typeof given === 'object' && 'data' in given ? given.data : given), place ?? null])
+        })
+      } else await this.upsertNodeRun(env, nodeId, visit, done)
       return { output: success.output, port: success.port }
     }
     const msg = String((lastError as Error)?.message ?? lastError)
@@ -314,14 +327,15 @@ export class Harness {
   private async upsertNodeRun(
     env: RunEnv, nodeId: string, visit: number,
     p: { status: string; started?: Date; finished?: Date; input?: unknown; output?: unknown; error?: string; port?: string; ms?: number; attempt?: number; prompts?: ResolvedPrompt[] },
+    db: Database = env.db,
   ) {
-    const safe = await recording(env.db, env.tenantId)
+    const safe = await recording(db, env.tenantId)
     const versions = (p.prompts ?? []).flatMap((x) => x.versions)
     const displayedIn = p.input === undefined ? null : safe.json(p.input)
     const displayedOut = p.output === undefined ? null : safe.json(p.output)
     const privateIn = p.input === undefined ? null : privateValues([env.tenantId, env.runId, nodeId, String(visit), 'input'], p.input, displayedIn!, this.deps.executionKey)
     const privateOut = p.output === undefined ? null : privateValues([env.tenantId, env.runId, nodeId, String(visit), 'output'], p.output, displayedOut!, this.deps.executionKey)
-    await env.db.query(
+    await db.query(
       `insert into node_runs (id, tenant_id, run_id, node_id, visit, attempt, status, input, output, private_input, private_output, error, port, started_at, finished_at, ms, prompt_versions)
        values ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9::jsonb,$10,$11,$12,$13,$14,$15,$16,$17::jsonb)
        on conflict (run_id, node_id, visit) do update set status = excluded.status, attempt = excluded.attempt,
@@ -339,7 +353,7 @@ export class Harness {
     )
     if (p.status === 'ok' || p.status === 'failed') {
       // tokens and cost for this box come from its call events
-      const rows = await env.db.query(
+      const rows = await db.query(
         `select coalesce(sum((data->>'tokensIn')::int),0)::int as tin, coalesce(sum((data->>'tokensOut')::int),0)::int as tout,
                 coalesce(sum((data->>'costUsd')::float),0)::float as cost,
                 coalesce(sum((data->'output'->>'cachedTokens')::int) filter (where type = 'call.model'),0)::int as tread,
@@ -349,11 +363,12 @@ export class Harness {
         [env.runId, nodeId, visit],
       )
       const r = rows[0]
-      await env.db.query('update node_runs set tokens_in = $1, tokens_out = $2, cost_usd = $3, model = $4, tokens_cached = $5, tokens_cache_write = $6 where run_id = $7 and node_id = $8 and visit = $9', [r.tin, r.tout, r.cost, r.model ?? null, r.tread, r.twritten, env.runId, nodeId, visit])
+      await db.query('update node_runs set tokens_in = $1, tokens_out = $2, cost_usd = $3, model = $4, tokens_cached = $5, tokens_cache_write = $6 where run_id = $7 and node_id = $8 and visit = $9', [r.tin, r.tout, r.cost, r.model ?? null, r.tread, r.twritten, env.runId, nodeId, visit])
     }
   }
 
-  private async checkPolicy(env: RunEnv, nodeId: string, use: string, input: unknown) {
+  /** `mapped` is the input as the workflow gave it: a component's schema can add defaults, which no person has seen. */
+  private async checkPolicy(env: RunEnv, nodeId: string, use: string, visit: number, input: unknown, mapped: unknown, place?: string) {
     const rules = await this.deps.policy.rules(env.tenantId, env.workflow)
     for (const rule of rules) {
       if (!globMatch(rule.component, use)) continue
@@ -365,16 +380,41 @@ export class Harness {
         (rule.when.lt !== undefined && typeof v === 'number' && v < rule.when.lt) ||
         (rule.when.equals !== undefined && v === rule.when.equals)
       if (!hit) continue
-      if (rule.then === 'review' && (await this.reviewed(env))) continue
-      const message = rule.message ?? `policy ${rule.id}: ${use} blocked`
+      let why = ''
+      if (rule.then === 'review') {
+        const note = (data: Record<string, unknown>) => this.deps.sink.write({ tenantId: env.tenantId, runId: env.runId, type: 'policy.checked', nodeId, key: `policy:${nodeId}:${visit}:${rule.id}`, data: { visit, rule: rule.id, ...data } })
+        // a replay changes nothing outside, and its approvals are answers from the record: it goes on and says so
+        if (env.replay) { await note({ replayed: true }); continue }
+        const a = await this.approval(env, mapped, place, rule.when.path)
+        if (a.ok) { await note({ reviewId: a.reviewId, by: a.by, at: a.at }); continue }
+        if (a.others) why = 'This was changed after it was approved, or it was never approved.'
+      }
+      const rules = rule.message ?? `policy ${rule.id}: ${use} blocked`
+      const message = why ? `${rules.replace(/[.\s]+$/, '')}. ${why}` : rules
       await this.deps.sink.write({ tenantId: env.tenantId, runId: env.runId, type: 'policy.blocked', nodeId, data: { rule: rule.id, message } })
       throw new PolicyBlocked(message)
     }
   }
 
-  private async reviewed(env: RunEnv): Promise<boolean> {
-    const rows = await env.db.query(`select 1 as x from reviews where run_id = $1 and status = 'answered' and (answer->>'decision') = 'approved' limit 1`, [env.runId])
-    return rows.length > 0
+  /** A fingerprint of approved data. Keyed, because the data can be short enough to guess, and bound to the run. */
+  private approvalPrint(env: RunEnv, data: unknown): string {
+    return createHmac('sha256', this.deps.executionKey ?? executionKey()).update(JSON.stringify([env.tenantId, env.runId, stableStringify(data) ?? null])).digest('hex')
+  }
+
+  /**
+   * Whether a person approved what this Action is about to do: an approved review of the same item whose data is the
+   * Action's whole input or one of its fields. One plain value, such as a number, counts only as the field the rule looks at.
+   * A review without a fingerprint (answered before there were any, or asked by a long-running agent) counts for the whole
+   * run, as it always did. `others`: something was approved, but not this.
+   */
+  private async approval(env: RunEnv, mapped: unknown, place: string | undefined, path: string): Promise<{ ok: boolean; others: boolean; reviewId?: string; by?: string; at?: string }> {
+    const rows = await env.db.query(`select id, approved_print, item_place, answered_by, answered_at from reviews where run_id = $1 and status = 'answered' and answer->>'decision' = 'approved' order by answered_at desc`, [env.runId])
+    const field = path.replace(/^\$\.?/, '').split(/[.[]/)[0]
+    const plain = (v: unknown) => v === null || typeof v !== 'object'
+    const fields = mapped && typeof mapped === 'object' ? Object.entries(mapped).filter(([k, v]) => v !== undefined && (!plain(v) || k === field)).map(([, v]) => v) : []
+    const prints = new Set([mapped, ...fields].map((v) => this.approvalPrint(env, v)))
+    const hit = rows.find((r) => r.approved_print === null || (prints.has(r.approved_print) && (r.item_place ?? undefined) === place))
+    return hit ? { ok: true, others: true, reviewId: hit.id, by: hit.answered_by ?? undefined, at: new Date(hit.answered_at).toISOString() } : { ok: false, others: rows.length > 0 }
   }
 
   private buildContext(env: RunEnv, nodeId: string, visit: number, attempt: number, feedback: string[], used: ResolvedPrompt[], comp: ComponentDef, config: unknown, signal: AbortSignal): ComponentContext {
@@ -581,7 +621,7 @@ export class Harness {
       return rec
     }
     if (env.noPause) throw new FatalError(`box "${nodeId}" asks a person, which a for-each that runs items at once cannot wait for; take out "parallel"`, 'no_pause')
-    const reviewId = `rev_${env.runId}_${nodeId}_${visit}`
+    const reviewId = reviewIdOf(env.runId, nodeId, visit)
     const safe = await recording(env.db, env.tenantId)
     const exists = await env.db.query('select status from reviews where id = $1', [reviewId])
     if (!exists.length) {

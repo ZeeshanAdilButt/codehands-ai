@@ -156,7 +156,7 @@ Add rules that are not up to the model at all. For example: "an order over 10,00
 
 **In Code Hands AI.** A `reviews/person` box calls `ctx.askHuman`. The engine saves a checkpoint, marks the run `waiting`, and lets the worker go. When someone answers (in the console, or, where the owner allowed it, from a signed email link or a Slack button), a `resume` job continues the run exactly where it stopped. If two people answer at once, one wins. If the person corrects the data, the correction is stored as feedback, which later feeds the quality loop ([7](#7-tests-and-judges-know-if-a-change-made-things-better)).
 
-Policy rules (`packages/services/src/policy.ts`) are simple on purpose: compare a number in an action's input (`gt`, `lt`, `equals`), then `block` the action or require review. The demo has one rule: orders over 10,000 need a person.
+Policy rules (`packages/services/src/policy.ts`) are simple on purpose: compare a number in an action's input (`gt`, `lt`, `equals`), then `block` the action or require review. The demo has one rule: orders over 10,000 need a person. An approval belongs to one thing: the Action has to get exactly the data the person approved, corrections included, for the same item of a for-each. A yes for the first order does not let the second one through, and neither does a yes for data that a later box changed.
 
 There is no auto-approve anywhere. A review can be answered only by a person with a seat, a signed link, or an authenticated MCP client.
 

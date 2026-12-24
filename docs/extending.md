@@ -68,6 +68,19 @@ A wait over 10 seconds does not hold a worker: the run is queued again for that 
 `connections.database/http`, `documents`, `askHuman`, plus `runId`, `tenantId`, `attempt`, `feedback`, `customer`,
 `idempotencyKey` and `dryRun`. An Action passes `ctx.idempotencyKey` to the outside system.
 
+### Give an Action what the person approved
+
+A rule with `then: review` lets an Action through only when an approved review of the same item gave out exactly what
+the Action gets, as its whole input or as one of its fields. Pass the review's data on as it is:
+
+```yaml
+desk:   { use: reviews/person, in: { data: $.nodes.verify } }
+create: { use: actions/erp-create-order, in: { order: { first: [$.nodes.desk.data, $.nodes.verify] } } }
+```
+
+A box between the two that builds a new object, or an Action that is given `$.nodes.verify` after the person corrected
+it, is stopped: "This was changed after it was approved, or it was never approved." Do the changing before the review.
+
 ### Waiting for a time
 
 `flow/wait` lets go of the run and goes on later. It has one exit.

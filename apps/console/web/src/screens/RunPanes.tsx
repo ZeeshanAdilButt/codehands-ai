@@ -24,12 +24,14 @@ interface Step {
   /** `version` is null until customer texts are numbered. */
   customerTexts: { id: string; key: string; customer: string; version: number | null; text: string }[]
   memories: { id: string; text: string }[]
+  /** Whose approval let this Action through a rule. */
+  approvals?: { reviewId: string; by: string | null; at: string }[]
 }
 export interface Ctx { run: RunSummary; trace: Trace; meta: Record<string, GNode>; label: (node: string) => string; select: (s: Span) => void; every?: number }
 
 const EVENT_WORDS: Record<string, string> = {
   'node.started': 'Box started', 'node.finished': 'Box finished', 'node.failed': 'Box failed', 'node.retried': 'A try failed, the box tried again', 'node.retry_scheduled': 'A try failed, the next one is planned', 'call.model': 'Model call', 'call.tool': 'Tool call', 'call.connection': 'Database query', 'call.http': 'Web request',
-  'review.asked': 'Asked a person', 'review.answered': 'A person answered', 'review.changed': 'A person changed the data', 'memory.used': 'Memories added to a prompt', 'budget.exceeded': 'Budget passed', 'policy.blocked': 'A rule blocked an action', 'runner.event': 'Progress from a local runner', 'replay.unanswered': 'The record had no answer',
+  'review.asked': 'Asked a person', 'review.answered': 'A person answered', 'review.changed': 'A person changed the data', 'memory.used': 'Memories added to a prompt', 'budget.exceeded': 'Budget passed', 'policy.blocked': 'A rule blocked an action', 'policy.checked': 'A rule needed approval', 'wait.started': 'Started to wait', 'wait.ended': 'The wait was over', 'runner.event': 'Progress from a local runner', 'replay.unanswered': 'The record had no answer',
 }
 const stepUrl = (run: string, node: string, visit: number, after?: number) => `/v1/runs/${run}/steps/${encodeURIComponent(node)}?visit=${visit}${after ? `&after=${after}` : ''}`
 
@@ -156,6 +158,7 @@ export function BoxPane({ ctx, node, visit, span, attempt, initialTab, onTab }: 
       {next && <Notice tone="warn">Tries again {exact(next.data.at)}, and keeps trying until {exact(next.data.until)}.</Notice>}
       {failedTries.length > 0 && <ul className="rp-tries small" aria-label="Tries that failed">{failedTries.map((t) => <li key={t.seq} className="op-wrap"><b>Try {t.data.attempt ?? '?'} failed:</b> {String(t.data.error ?? 'no reason was recorded')}</li>)}</ul>}
       {st.data.reviews.map((r) => <Decision key={r.id} r={r} />)}
+      {st.data.approvals?.map((a) => <p key={a.reviewId} className="small">Approved by <a href={`#/review/${a.reviewId}`}>{a.by ?? 'a person'}</a>, {exact(a.at)}</p>)}
       <Tabs label="Details of this box" value={at} onChange={(t) => { setTab(t); onTab(t === 'data' ? undefined : t) }} tabs={tabs} />
       {at === 'data' && <>
         {run.purged && <p className="small muted">The data was deleted by the retention rule.</p>}

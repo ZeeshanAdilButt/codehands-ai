@@ -46,6 +46,7 @@ export const EVENT_INFO = {
   'memory.used': 'approved memories went into a prompt',
   'memory.proposed': 'not written as an event: a suggested memory is recorded in audit_log',
   'budget.exceeded': 'a run limit was passed and the run stopped',
+  'policy.checked': 'a rule needs a person to approve this Action: whose approval it was, or that a replay went on without one',
   'policy.blocked': 'a policy rule stopped an Action',
   audit: 'not written yet: control-plane changes are in audit_log for now',
 } as const satisfies Record<string, string>

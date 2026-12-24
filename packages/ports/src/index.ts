@@ -351,7 +351,7 @@ export interface PolicyRule {
   component: string
   /** Path into the box's input, compared to a number. */
   when: { path: string; gt?: number; lt?: number; equals?: unknown }
-  /** `block` stops the run; `review` allows it only if a person approved earlier in the run. */
+  /** `block` stops the run; `review` allows it only when a person approved exactly this earlier in the run. */
   then: 'block' | 'review'
   message?: string
 }

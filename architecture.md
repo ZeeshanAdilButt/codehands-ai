@@ -419,7 +419,7 @@ A schedule (`packages/quality/src/schedules.ts`, `cron.ts`) is a five-field cron
 
 ### Budgets and policy
 
-Per run (a workflow's row, else the workspace default) and per workspace per UTC day (`packages/services/src/budgets.ts`): cost, tokens, steps, seconds. The run limits are checked after every outside call and every box; the daily limit is checked before every model call. A breach writes `budget.exceeded`, fails the run, and (daily) writes `audit_log`. The **policy engine** (`policy.ts`) has one rule shape: compare a number in an Action's input (`gt`, `lt`, `equals`) and then `block` or require `review` (allowed only after a person approved something in this run). The demo seed has one: orders over 10,000 need a person.
+Per run (a workflow's row, else the workspace default) and per workspace per UTC day (`packages/services/src/budgets.ts`): cost, tokens, steps, seconds. The run limits are checked after every outside call and every box; the daily limit is checked before every model call. A breach writes `budget.exceeded`, fails the run, and (daily) writes `audit_log`. The **policy engine** (`policy.ts`) has one rule shape: compare a number in an Action's input (`gt`, `lt`, `equals`) and then `block` or require `review` (allowed only when a person approved exactly this data, for the same item, in this run). The demo seed has one: orders over 10,000 need a person.
 
 ## 6. The harness around every box
 

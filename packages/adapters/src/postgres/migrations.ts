@@ -9,7 +9,7 @@ const FIRST_TENANT_TABLES = [
   'rollups_hourly', 'policies', 'queue_messages', 'models', 'documents', 'audit_log', 'ingress_sources',
 ] as const
 /** Tables that carry tenant_id and get row-level security. */
-export const TENANT_TABLES = [...FIRST_TENANT_TABLES, 'run_waits'] as const
+export const TENANT_TABLES = [...FIRST_TENANT_TABLES, 'run_waits', 'review_votes'] as const
 
 const isolated = (table: string) => `
 alter table ${table} enable row level security;
@@ -389,6 +389,29 @@ alter table runs add column if not exists caller_wait_id text;
 create index if not exists runs_caller on runs (tenant_id, caller_run_id) where caller_run_id is not null;
 `
 
+/**
+ * What a person approved: `approved_print` is a keyed fingerprint of the exact data the review gave out and `item_place`
+ * the item of a for-each it was asked for, so an approval counts for that one thing. The rest is for reviews with a
+ * deadline (`due_at`), a reminder, somebody who is asked as well when time runs out, and more than one approver.
+ */
+const m58 = `
+alter table reviews add column if not exists approved_print text;
+alter table reviews add column if not exists item_place text;
+alter table reviews add column if not exists due_at timestamptz;
+alter table reviews add column if not exists remind_at timestamptz;
+alter table reviews add column if not exists reminded_at timestamptz;
+alter table reviews add column if not exists escalate_to text;
+alter table reviews add column if not exists escalated_at timestamptz;
+alter table reviews add column if not exists need int not null default 1;
+create table if not exists review_votes (
+  tenant_id text not null, review_id text not null, voter text not null, decision text not null,
+  comment text, private_comment text, via text, created_at timestamptz not null default now(),
+  primary key (tenant_id, review_id, voter)
+);
+${isolated('review_votes')}
+create index if not exists reviews_remind on reviews (tenant_id, remind_at) where status = 'asked' and remind_at is not null;
+`
+
 export const MIGRATIONS: { id: number; name: string; sql: () => string }[] = [
   { id: 1, name: 'core tables', sql: () => m1 },
   { id: 2, name: 'row level security', sql: rlsSql },
@@ -427,6 +450,7 @@ alter table node_runs add column if not exists private_input text, add column if
   { id: 47, name: 'telling a repeated review answer from another one', sql: () => 'alter table reviews add column if not exists answer_check text;' },
   { id: 49, name: 'a check value for the execution key', sql: () => m49 },
   { id: 57, name: 'what a paused run waits for', sql: () => m57 },
+  { id: 58, name: 'an approval belongs to one thing, and reviews with a deadline or two approvers', sql: () => m58 },
 ]
 
 /** Core migrations and account migrations, in id order. */
