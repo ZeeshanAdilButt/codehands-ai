@@ -108,8 +108,9 @@ export async function createPlatform(o: PlatformOptions = {}) {
   const monitoring = new MonitoringService(root)
   const registry = o.registry ?? createRegistry(o.components)
   const validateBundle: BundleValidator = (b, label) => {
-    const a = analyzeWorkflow(b.ir, registry)
-    const errors = [...validateTuning(b.ir, registry, b.tuning.nodeConfig), ...a.errors]
+    const boxes = registry.scoped(b.tenantId)
+    const a = analyzeWorkflow(b.ir, boxes)
+    const errors = [...validateTuning(b.ir, boxes, b.tuning.nodeConfig), ...a.errors]
     if (label !== 'draft') for (const m of a.missing) errors.push(`box "${m.nodeId}": component "${m.use}" does not exist`)
     if (errors.length) throw new BadRequestError(`the bundle cannot be used as ${label}: ${errors.join('; ')}`, errors)
   }

@@ -94,10 +94,10 @@ export class RunEngine {
     return { runId: id, deduped: false }
   }
 
-  private async compileFor(bundle: Bundle): Promise<CompiledWorkflow> {
+  private async compileFor(bundle: Bundle, registry: ComponentRegistry): Promise<CompiledWorkflow> {
     let c = this.compiled.get(bundle.id)
     if (!c) {
-      c = compileWorkflow(bundle.ir, this.d.registry)
+      c = compileWorkflow(bundle.ir, registry)
       this.compiled.set(bundle.id, c)
     }
     return c
@@ -141,7 +141,8 @@ export class RunEngine {
     const signal = opts.signal ? AbortSignal.any([opts.signal, cancel.signal]) : cancel.signal
 
     try {
-      const compiled = await this.compileFor(bundle)
+      const registry = this.d.registry.scoped(tenantId)
+      const compiled = await this.compileFor(bundle, registry)
       const wasWaiting = run.status === 'waiting'
       const saver = new DbCheckpointSaver(db, tenantId, signal)
       const cfg = { configurable: { thread_id: runId }, recursionLimit: RECURSION_LIMIT }
@@ -174,12 +175,12 @@ export class RunEngine {
         replay = { source: buildReplaySource(m.sourceRunId ?? null, events), promptTexts: m.promptTexts, useBundlePrompts: m.useBundlePrompts, allowLiveModel: m.allowLiveModel !== false }
       }
       const broker = new CallBroker({ sink, tenantId, runId, tracker, replay, signal })
-      const reviewIds = Object.entries(compiled.ir.nodes).filter(([, n]) => this.d.registry.get(n.use)?.kind === 'review').map(([id]) => id)
+      const reviewIds = Object.entries(compiled.ir.nodes).filter(([, n]) => registry.get(n.use)?.kind === 'review').map(([id]) => id)
       const env: RunEnv = {
         tenantId, runId, workflow: run.workflow, db, customer: run.customer ?? undefined, environment: STAGING_LABELS.includes(run.meta?.label ?? 'live') ? 'staging' : 'live',
         tuning: bundle.tuning, tracker, broker, replay, reviewIds, signal, checkCancelled,
       }
-      const graph = buildGraph(compiled, this.d.registry, new Harness({ ...this.d, sink }), env, saver)
+      const graph = buildGraph(compiled, registry, new Harness({ ...this.d, sink }), env, saver)
 
       let input: any
       if (resume) input = new Command({ resume })

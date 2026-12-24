@@ -149,7 +149,7 @@ export function createApp(p: Platform, o: AppOptions = {}) {
   // ---- Components and workflows (Workflows and Builder screens) ----
   app.get('/v1/components', (c) =>
     c.json(
-      p.registry.list().map((d) => ({
+      p.registry.scoped(t(c)).list().map((d) => ({
         name: d.name, kind: d.kind, description: d.description ?? '',
         ports: staticPorts(d),
         portsFromConfig: typeof d.ports === 'function', prompts: d.prompts ?? [], tools: d.tools ?? [], connections: d.connections ?? [],
@@ -191,7 +191,7 @@ export function createApp(p: Platform, o: AppOptions = {}) {
     const pick = labels[c.req.query('label') ?? 'live'] ?? labels.draft ?? Object.values(labels)[0]
     if (!pick) throw new HttpError(404, `workflow ${name} not found`)
     const b = (await s.deployments.get(t(c), pick.bundleId))!
-    const a = analyzeWorkflow(b.ir, p.registry)
+    const a = analyzeWorkflow(b.ir, p.registry.scoped(t(c)))
     return c.json({ name, bundle: { id: b.id, createdAt: b.createdAt, testScore: b.testScore, codeRef: b.codeRef }, labels, ir: b.ir, tuning: b.tuning, diagnostics: { errors: a.errors, warnings: a.warnings, needsCode: a.missing } })
   })
 
@@ -202,15 +202,16 @@ export function createApp(p: Platform, o: AppOptions = {}) {
     const id = c.req.query('bundle') ?? (labels[c.req.query('label') ?? 'live'] ?? labels.draft ?? Object.values(labels)[0])?.bundleId
     const b = id ? await s.deployments.get(t(c), id) : undefined
     if (!b) throw new HttpError(404, 'That deployment was not found.')
-    return c.json({ name, bundleId: b.id, graph: irToGraph(b.ir, p.registry), ir: b.ir, check: { errors: analyzeWorkflow(b.ir, p.registry).errors.map((text) => ({ text })) } })
+    return c.json({ name, bundleId: b.id, graph: irToGraph(b.ir, p.registry.scoped(t(c))), ir: b.ir, check: { errors: analyzeWorkflow(b.ir, p.registry.scoped(t(c))).errors.map((text) => ({ text })) } })
   })
 
   /** Check a draft workflow without saving it: every mapping type error, missing component and unreachable box. */
   app.post('/v1/workflows/validate', async (c) => {
     const b = await json(c, z.object({ yaml: z.string().optional(), ir: z.unknown().optional() }))
     const ir = b.yaml ? parseWorkflowYaml(b.yaml) : parseWorkflow(b.ir)
-    const a = analyzeWorkflow(ir, p.registry)
-    return c.json({ ok: a.errors.length === 0, errors: a.errors, warnings: a.warnings, needsCode: a.missing, buildJobs: prepareBuildJobs(ir, p.registry) })
+    const boxes = p.registry.scoped(t(c))
+    const a = analyzeWorkflow(ir, boxes)
+    return c.json({ ok: a.errors.length === 0, errors: a.errors, warnings: a.warnings, needsCode: a.missing, buildJobs: prepareBuildJobs(ir, boxes) })
   })
 
   /** Builder stub: boxes with no component yet, each with its contract. Prepares only; nothing is built. */
@@ -219,7 +220,7 @@ export function createApp(p: Platform, o: AppOptions = {}) {
     const pick = labels[c.req.query('label') ?? 'draft'] ?? Object.values(labels)[0]
     if (!pick) throw new HttpError(404, 'workflow not found')
     const b = (await s.deployments.get(t(c), pick.bundleId))!
-    return c.json(prepareBuildJobs(b.ir, p.registry))
+    return c.json(prepareBuildJobs(b.ir, p.registry.scoped(t(c))))
   })
 
   // ---- Deployments ----

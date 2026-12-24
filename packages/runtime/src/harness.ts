@@ -138,7 +138,7 @@ export class Harness {
   async runBox(env: RunEnv, nodeId: string, node: NodeIR, visit: number, root: Record<string, unknown>, baseConfig: any): Promise<BoxResult> {
     env.signal?.throwIfAborted()
     const d = this.deps
-    const comp = d.registry.get(node.use)
+    const comp = d.registry.scoped(env.tenantId).get(node.use)
     if (!comp) throw new FatalError(`component "${node.use}" is not in the library`, 'no_component')
     const ids = { tenantId: env.tenantId, runId: env.runId }
     const started = Date.now()
