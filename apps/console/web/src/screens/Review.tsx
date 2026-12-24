@@ -2,7 +2,9 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { POST, useGet } from '../api'
 import { LoadMore, usePaged } from '../paged'
 import { PageHead, Spinner, Tabs, toast } from '../ui'
-import { Async, Code, EmptyState, ErrorState, Meter, Section, Segmented, Skeleton, StatusPill, Tag, ago, dur, exact, plural, short, useNarrow, useShortcuts } from '../operate-ui'
+import { Readable } from '../Readable'
+import { labelOf } from '../readable-value'
+import { Async, EmptyState, ErrorState, Meter, Section, Segmented, Skeleton, StatusPill, Tag, ago, dur, exact, plural, short, useNarrow, useShortcuts } from '../operate-ui'
 
 interface Item {
   id: string; runId: string; nodeId: string; workflow: string; question: string; data: any; options: string[] | null; askedAt: string
@@ -204,7 +206,7 @@ function Detail({ item, index, count, slaHours, slaIsDefault, now, onMove, onDon
         <div className="rv-pane"><h3>The original</h3><Source value={item.source} /></div>
         <div className="rv-pane">
           <div className="row" style={{ justifyContent: 'space-between' }}><h3>What the system understood</h3>{overall !== undefined && <span className="row small"><Meter value={overall} label={`Overall confidence ${Math.round(overall * 100)} percent`} warnAt={0} tone={overall >= 0.8 ? 'g' : overall >= 0.5 ? 'w' : 'b'} /><b className="op-num">{Math.round(overall * 100)}% sure</b></span>}</div>
-          {rows.length === 0 ? <Code value={item.data ?? null} label="Result" /> : (
+          {rows.length === 0 ? <Readable value={item.data} title="Result" /> : (
             <ul className="rv-fields" aria-label="Fields of the result">
               {rows.map((r) => {
                 const k = r.path.join('.')
@@ -214,12 +216,12 @@ function Detail({ item, index, count, slaHours, slaIsDefault, now, onMove, onDon
                 const id = `f-${item.id}-${k}`
                 return (
                   <li key={k} data-edited={edited} data-missing={r.missing}>
-                    <label htmlFor={id} className="rv-key">{r.key}</label>
+                    <label htmlFor={id} className="rv-key" title={r.key}>{labelOf(r.key)}</label>
                     <span className="rv-val">
                       {editing ? (typeof r.value === 'boolean' ? <select id={id} value={text[k] ?? String(r.value)} onChange={(e) => setText({ ...text, [k]: e.target.value })}><option value="true">true</option><option value="false">false</option></select>
                         : complex || String(r.value ?? '').length > 80 ? <textarea id={id} className="mono" rows={Math.min(8, asText(r.value).split('\n').length + 1)} value={text[k] ?? asText(r.value)} onChange={(e) => setText({ ...text, [k]: e.target.value })} aria-invalid={edits.bad.includes(r.key)} />
                         : <input id={id} type={typeof r.value === 'number' ? 'number' : 'text'} step="any" value={text[k] ?? asText(r.value)} onChange={(e) => setText({ ...text, [k]: e.target.value })} aria-invalid={edits.bad.includes(r.key)} />)
-                        : <span id={id} className={complex ? 'op-mono op-wrap' : 'op-wrap'}>{r.missing && (r.value === null || r.value === '' || r.value === undefined) ? <span className="muted">Not found in the original</span> : asText(r.value)}</span>}
+                        : complex ? <Readable plain value={r.value} /> : <span id={id} className="op-wrap">{r.missing && (r.value === null || r.value === '' || r.value === undefined) ? <span className="muted">Not found in the original</span> : asText(r.value)}</span>}
                       {edited && <Tag tone="w">changed</Tag>}
                       {r.missing && <Tag tone="b">Missing</Tag>}
                     </span>
@@ -275,7 +277,7 @@ function Detail({ item, index, count, slaHours, slaIsDefault, now, onMove, onDon
 /** The original document or email. Email-like fields read as an email; anything else as labelled values. */
 function Source({ value }: { value: any }) {
   if (value === null || value === undefined) return <p className="muted small">The run recorded no input, so there is no original to show.</p>
-  if (!isObj(value)) return <Code value={value} label="Original" />
+  if (!isObj(value)) return <Readable value={value} title="What came in" />
   const body = ['body', 'text', 'content', 'message', 'plain'].find((k) => typeof value[k] === 'string')
   const head = ['from', 'to', 'subject', 'date', 'customer'].filter((k) => typeof value[k] === 'string')
   const others = Object.entries(value).filter(([k, v]) => k !== body && !head.includes(k) && v !== null && v !== undefined)
@@ -283,7 +285,7 @@ function Source({ value }: { value: any }) {
     <div className="col" style={{ gap: 'var(--s3)' }}>
       {head.length > 0 && <dl className="op-kv">{head.map((k) => <><dt key={`${k}-t`}>{cap(k)}</dt><dd key={`${k}-d`}>{value[k]}</dd></>)}</dl>}
       {body && <div className="rv-body" tabIndex={0} role="region" aria-label="Original text">{value[body]}</div>}
-      {others.length > 0 && (body || head.length ? <details><summary className="small">Other details ({others.length})</summary><Code value={Object.fromEntries(others)} label="Other details" max={220} /></details> : <Code value={value} label="Original" />)}
+      {others.length > 0 && (body || head.length ? <details><summary className="small">Other details ({others.length})</summary><Readable plain value={Object.fromEntries(others)} /></details> : <Readable value={value} title="What came in" />)}
     </div>
   )
 }
