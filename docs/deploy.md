@@ -119,7 +119,11 @@ With `JIFFY_VAULT_KEY` in `.env` (at least 24 random characters: `openssl rand -
 
 ## What the hosted console can do
 
-`https://SITE_ADDRESS` serves the console's web page. Signing in, the review queue, runs, schedules, alerts, tests, deployments, cost and people work there. What builds or connects needs the console on your own machine (`pnpm start`): Ask AI, client folders (their data tables too), AI settings, the Database screen (a hosted stack takes its database from `DATABASE_URL`), connecting a connector, and test runs from a run or folder screen. On a hosted stack Home leaves those parts out and says where building is done; the sidebar leaves those screens out, and opening one by its address says it is done on your own machine. The Connections screen lists what is connected and can test it; a connection is added through the API: `PUT /v1/connections/:name/setup` with the typed secret (needs `JIFFY_VAULT_KEY`), or `PUT /v1/connections/:name`, where `secretRef` names the environment variable that holds the secret.
+`https://SITE_ADDRESS` serves the console's web page. Signing in, the review queue, runs, schedules, alerts, tests, deployments, cost and people work there. What builds or connects needs the console on your own machine (`pnpm start`): Ask AI, client folders (their data tables too), AI settings, the Database screen (a hosted stack takes its database from `DATABASE_URL`), and test runs from a run or folder screen. On a hosted stack Home leaves those parts out and says where building is done; the sidebar leaves those screens out, and opening one by its address says it is done on your own machine. The Connections screen adds and tests connections there too, and adds, pauses and resumes triggers. Typing a secret on it needs `JIFFY_VAULT_KEY`; without it, name an environment variable that holds the secret.
+
+## Who the client asks for help
+
+Set `AP_SUPPORT_CONTACT` in `.env` to an email address or a short line. Client users see it on their Overview and on a run that failed. A failed run does not tell the agency by itself: add an alert rule for that.
 
 ## Telling reviewers that a run waits
 

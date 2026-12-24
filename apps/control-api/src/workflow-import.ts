@@ -27,11 +27,11 @@ export const ImportBody = z.object({
 const same = (a: string, b: string) => a.replace(/\r\n/g, '\n').trim() === b.replace(/\r\n/g, '\n').trim()
 
 /** The prompt keys the boxes will ask for, and the models their settings name. */
-export function needsOf(p: Pick<Platform, 'registry'>, ir: WorkflowIR) {
+export function needsOf(boxes: Platform['registry'], ir: WorkflowIR) {
   const prompts = new Set<string>()
   const models = new Set<string>()
   for (const node of Object.values(ir.nodes)) {
-    const def = p.registry.get(node.use)
+    const def = boxes.get(node.use)
     if (!def) continue
     const parsed = def.config.safeParse(node.config)
     const config = (parsed.success ? parsed.data : node.config) as Record<string, unknown>
@@ -62,13 +62,15 @@ export function withFallbacks<M extends { name: string; fallback?: string | null
 export async function importWorkflow(p: Platform, tenant: string, name: string, b: z.infer<typeof ImportBody>, o: { by: string; canWriteModels: boolean }) {
   const ir = parseWorkflowYaml(b.yaml)
   if (ir.workflow !== name) throw new BadRequestError(`the file is for workflow "${ir.workflow}", not "${name}"`)
-  const check = analyzeWorkflow(ir, p.registry)
+  // the boxes of this workspace over the shared library, as a run sees them
+  const boxes = p.registry.scoped(tenant)
+  const check = analyzeWorkflow(ir, boxes)
   if (check.missing.length)
     throw new ConflictError(`This server does not have these boxes: ${check.missing.map((m) => `${m.nodeId} (${m.use})`).join(', ')}. It runs the library's and the blueprints' boxes, so this workflow cannot be imported.`)
   if (check.errors.length) throw new BadRequestError(`The workflow does not compile: ${check.errors.join('; ')}`)
 
   const s = p.services
-  const need = needsOf(p, ir)
+  const need = needsOf(boxes, ir)
   const keys = [...new Set([...Object.keys(b.promptTexts), ...need.prompts])]
   const lacking: string[] = []
   const conflicts: string[] = []

@@ -169,13 +169,15 @@ export class RunsService {
   }
 
   /** One run box by box: the run row, a row per box visit, reviews, and the event log. */
-  async get(tenantId: string, runId: string) {
+  async get(tenantId: string, runId: string, o: { latestEvents?: number } = {}) {
     const db = this.root.forTenant(tenantId)
     const run = (await db.query('select * from runs where id = $1', [runId]))[0]
     if (!run) return undefined
     const nodes = await db.query('select node_id, visit, attempt, status, input, output, error, port, started_at, finished_at, ms, model, prompt_versions, tokens_in, tokens_out, tokens_cached, tokens_cache_write, cost_usd from node_runs where run_id = $1 order by started_at, visit', [runId])
     const reviews = await db.query('select id, node_id, status, question, data, answer, answered_by, asked_at, answered_at from reviews where run_id = $1 order by asked_at', [runId])
-    const events = await db.query('select seq, type, node_id, ts, data from events where run_id = $1 order by seq', [runId])
+    // the run page asks for the newest only: each event can carry a whole model or web call, and the page reloads
+    const events = await db.query('select * from (select seq, type, node_id, ts, data from events where run_id = $1 order by seq desc limit $2) e order by seq', [runId, o.latestEvents ?? null])
+    const eventsTotal = o.latestEvents ? Number((await db.query('select count(*)::int as n from events where run_id = $1', [runId]))[0]!.n) : events.length
     const versionIds = [...new Set(nodes.flatMap((n) => (Array.isArray(n.prompt_versions) ? (n.prompt_versions as string[]) : [])))]
     const prompts = versionIds.length ? await db.query('select id, key, version, text from prompt_versions where id = any($1::text[]) order by key, version', [versionIds]) : []
     const replays = await db.query('select id, status, mode, cost_usd, created_at from runs where parent_run_id = $1 order by created_at desc limit 20', [runId])
@@ -184,6 +186,7 @@ export class RunsService {
       nodes: nodes.map((n) => ({ nodeId: n.node_id, visit: n.visit, attempt: n.attempt, status: n.status, input: n.input, output: n.output, error: n.error, port: n.port, startedAt: iso(n.started_at), finishedAt: iso(n.finished_at), ms: n.ms, model: n.model, promptVersions: n.prompt_versions, tokensIn: n.tokens_in, tokensOut: n.tokens_out, cachedTokens: n.tokens_cached, cacheWriteTokens: n.tokens_cache_write, costUsd: n.cost_usd })),
       reviews: reviews.map((r) => ({ id: r.id, nodeId: r.node_id, status: r.status, question: r.question, data: r.data, answer: r.answer, answeredBy: r.answered_by, askedAt: iso(r.asked_at), answeredAt: iso(r.answered_at) })),
       events: events.map((e) => ({ seq: e.seq, type: e.type, nodeId: e.node_id, ts: iso(e.ts), data: e.data })),
+      eventsTotal,
       /** The prompt texts the boxes ran with, by version id (a box's promptVersions lists the ids). */
       prompts: prompts.map((p) => ({ id: p.id as string, key: p.key as string, version: p.version as number, text: p.text as string })),
       /** Runs made from this one by Replay or Rerun from a box. */

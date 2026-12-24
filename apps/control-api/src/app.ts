@@ -351,7 +351,7 @@ export function createApp(p: Platform, o: AppOptions = {}) {
     return c.json(await s.runs.search(t(c), { status: q.status, workflow: q.workflow, trigger: q.trigger, customer: q.customer, mode: q.mode, from: q.from, to: q.to, q: q.q, sort: q.sort as (typeof sorts)[number] | undefined, limit: num(q.limit), offset: num(q.offset) }))
   })
   app.get('/v1/runs/:id', async (c) => {
-    const r = await s.runs.get(t(c), c.req.param('id'))
+    const r = await s.runs.get(t(c), c.req.param('id'), { latestEvents: 2000 })
     if (!r) throw new HttpError(404, 'run not found')
     return c.json(r)
   })
@@ -385,6 +385,11 @@ export function createApp(p: Platform, o: AppOptions = {}) {
   app.post('/v1/sources/:name/token', async (c) => c.json({ token: await s.ingress.newSourceToken(t(c), c.req.param('name')) }, 201))
   app.delete('/v1/sources/:name/token', async (c) => {
     await s.ingress.setSourceToken(t(c), c.req.param('name'), null)
+    return c.json({ ok: true })
+  })
+  app.patch('/v1/sources/:name', async (c) => {
+    const b = await json(c, z.object({ enabled: z.boolean() }))
+    await s.ingress.setEnabled(t(c), c.req.param('name'), b.enabled, c.get('actor'))
     return c.json({ ok: true })
   })
   app.put('/v1/sources/:name', async (c) => {
@@ -724,7 +729,7 @@ export function createApp(p: Platform, o: AppOptions = {}) {
 
   mountQuality(app, p, { t, json, HttpError })
   mountReviewNotices(app, p, { t, json })
-  mountConnectionSetup(app, p, { t })
+  mountConnectionSetup(app, p, { t, builder: !!o.mount })
 
   o.mount?.(app)
   return app

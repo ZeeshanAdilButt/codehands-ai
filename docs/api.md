@@ -67,7 +67,7 @@ Who may write: in the tables below `owner` means the agency (`agency-owner`; mos
 | --- | --- | --- |
 | `GET /v1/runs?workflow=&status=&mode=&limit=` | any | the list; the filter choices it offers (workflows, triggers, customers) are those of the last 90 days |
 | `GET /v1/run-list?status=&workflow=&trigger=&customer=&mode=&from=&to=&q=&sort=&limit=&offset=` | agency | the Runs screen: `{ items, total, totalCostUsd, counts, workflows, triggers, customers, causes }`. `status` and `mode` (`live`, `test`, `replay`) may list several (`failed,waiting`); `sort` is `newest`, `oldest`, `cost` or `duration`; `items` carry duration, box count and the box a run stopped at; `causes` group failed runs by reason |
-| `GET /v1/runs/:id` | any | the run, a row per box visit (input, output, exit, cost, tokens, model, prompt versions), its reviews and its events |
+| `GET /v1/runs/:id` | any | the run, a row per box visit (input, output, exit, cost, tokens, model, prompt versions), its reviews and its newest 2,000 events, in order, with `eventsTotal` (all of them through `/events`) |
 | `GET /v1/runs/:id/events?after=` | any | new events after a sequence number (polling) |
 | `GET /v1/runs/:id/stream?after=` | any | the same as server-sent events, until the run finishes, fails, waits or is cancelled |
 | `POST /v1/workflows/:name/runs` | any | `{ input, requestId?, customer?, label? }`. Same `requestId` returns the same run. A `label` other than `live` needs `build.write` (403 otherwise). 404 when the workflow has no deployment on that label. A run on `draft` or `staging`, like a test run from the console, has `mode: test`: it runs for real but is left out of client views, costs, success rates and alerts |
@@ -147,10 +147,11 @@ A rule whose type does not fit the expected value (a tolerance on a text) is com
 | `GET /v1/connections`, `PUT /v1/connections/:name` | any / owner | names, kinds and settings, whether a secret is set; never the secret. `secretRef` may only be the secret typed for that connection (`ws/<workspace>/<name>/<env>`) or an environment name that starts with `AP_CONNECTION_`; anything else answers 400 (see [deploy.md](deploy.md#secrets-of-connections)) |
 | `POST /v1/workflows/:name/bundles` with `promptTexts` | owner, builder | takes in a workflow downloaded from another computer: `{ yaml, promptTexts, models?, replacePrompts? }` adds the prompts and a new bundle labelled draft. 409 names boxes this server lacks, or `promptConflicts` for texts changed here (send `replacePrompts: true` to take the file's). Model entries that are missing are added by an owner; for others they are listed in `modelsMissing` |
 | `PUT /v1/connections/:name/setup`, `PUT` and `DELETE /v1/connections/:name/secret` | owner, builder | the Connections form: `{ env, kind, values, secret, readOnly, envRef }` saves a connection with its typed secret; `/secret` takes `{ env, secret }`, and `DELETE ?env=` removes a stored secret. No answer holds a secret. A server needs `JIFFY_VAULT_KEY` to store one ([deploy.md](deploy.md#secrets-typed-on-screen)), else 400 |
-| `GET /v1/vault`, `GET /v1/features` | owner, builder | whether secrets can be stored (`writable`, `ok`, `error`, how many this workspace has); what this installation can do (`storeSecrets`, `gmail` and `slackEvents` with `available` and the `reason` when not) |
+| `GET /v1/vault`, `GET /v1/features` | owner, builder | whether secrets can be stored (`writable`, `ok`, `error`, how many this workspace has); what this installation can do (`storeSecrets`, `gmail` and `slackEvents` with `available` and the `reason` when not; `builder`, false on a server, where the console's own `/api` routes are not there) |
 | `GET /v1/mcp-sources`, `PUT /v1/mcp-sources/:name`, `DELETE /v1/mcp-sources/:name` | any / client-admin | per-tenant HTTP MCP servers (`transportType: "http"` only via API), allow-lists, and server-scoped Vault tokens (`mcp:<tenantId>:<name>`). A changed `url` needs the `token` again: a saved token is not sent to another address |
 | `GET /v1/models`, `PUT /v1/models/:name` | any / owner | price list, switched-off models, fallback, `contextWindow` (largest input in tokens; absent means the published figure) |
 | `GET /v1/sources`, `PUT /v1/sources/:name` | any / owner | what starts runs: email boxes, webhooks, Slack (message queues are not available: kind `rabbitmq` or `queue` answers 400; `PUT` also accepts optional `signingSecret` stored in Vault as `slack-signing:<tenantId>:<name>`) |
+| `PATCH /v1/sources/:name` | owner, builder | `{ enabled }`: pause or resume a trigger. Paused, it starts nothing: webhook calls and Slack events are refused and its mailbox is not polled (mail that arrived meanwhile is read after resume). Saving the trigger again does not switch it on. Runs already going carry on. Recorded in the audit log. 404 for an unknown name |
 
 **A token for a webhook sender.** Do not give an outside system `AP_API_KEY`: whoever holds it can act in any role. `POST /v1/sources/:name/token` answers `201 { token }` (`jfw_...`, shown once; only its hash is stored). The sender calls `POST /v1/ingress/:name` with `authorization: Bearer jfw_...` and `x-tenant-id`. The token starts that source and opens nothing else; `x-role` is ignored. A new token replaces the earlier one, `DELETE /v1/sources/:name/token` removes it.
 
@@ -408,6 +409,7 @@ Three rules sit on top: only an owner may put a bundle on the `live` or `canary`
 | `GET /v1/connector-library` | `platform.read` | owner, builder |
 | `POST /v1/connections/:name/test` | `connections.write` | owner, builder |
 | `PUT /v1/sources/:name` | `connections.write` | owner, builder |
+| `PATCH /v1/sources/:name` | `connections.write` | owner, builder |
 | `POST /v1/sources/:name/token` | `connections.write` | owner, builder |
 | `DELETE /v1/sources/:name/token` | `connections.write` | owner, builder |
 | `GET /v1/reviews/:id` | `review.read` | owner, builder, client admin, client staff |

@@ -4,6 +4,7 @@ import { DataTable, PageHead, type Column } from '../ui'
 import { RunTest } from '../RunTest'
 import { ImportWorkflow } from '../ServerMove'
 import { PracticeNotice } from '../PracticeNotice'
+import { StarterList, toggleStarter, useStarters } from '../StarterList'
 import { scoreGate, tally } from '../score-gate'
 import { Async, Confirm, EmptyState, ErrorState, Meter, ScrollTable, Section, Skeleton, Tag, TextDiff, ago, dur, exact, pct, plural, short, usd, useAct, useQuery } from '../operate-ui'
 
@@ -32,6 +33,7 @@ export function Deployments({ name }: { name?: string }) {
   const d = useGet<Dep>(wf ? `/v1/workflows/${wf}/deployments` : null)
   const mx = useGet<{ cases: { id: string }[]; results: Record<string, Record<string, { score: number; status?: string | null }>> }>(wf ? `/v1/workflows/${wf}/test-matrix` : null)
   const me = useGet<any>('/v1/auth/me')
+  const starters = useStarters(wf)
   const isOwner = !!me.data?.memberships?.some((m: any) => m.role === 'agency-owner')
   const { busy, act } = useAct(() => (d.reload(), mx.reload()))
   const [move, setMove] = useState<Move>()
@@ -121,6 +123,12 @@ export function Deployments({ name }: { name?: string }) {
             <p className="op-note">Runs that already started keep the deployment they started on. Only new runs follow a label. {!isOwner && me.data ? 'Only the agency owner can put a deployment live or roll it back.' : ''}</p>
           </section>
 
+          <Section flush id="starters" title="What starts runs" hint="Pause stops new runs from a trigger or schedule. Runs already going carry on. Calls to the run API are not stopped by it.">
+            {starters.error && !starters.list ? <ErrorState what="the triggers" error={starters.error} retry={starters.reload} /> : !starters.list ? <Skeleton rows={2} label="Loading the triggers" />
+              : starters.list.length === 0 ? <EmptyState title="Nothing starts this by itself">Add a trigger on <a href="#/connections">Connections</a> or a <a href="#/schedules">schedule</a>.</EmptyState>
+                : <StarterList list={starters.list} onToggle={async (x) => { if (await toggleStarter(x)) starters.reload() }} />}
+          </Section>
+
           {d.data.labels.canary && <Canary wf={wf!} split={d.data.labels.canary.splitPercent ?? 100} rate={rate} onCompare={(from, to) => setCompare({ from, to })} />}
 
           {runLabel && <RunTest key={runLabel} workflow={wf!} label={runLabel} title={`Run a sample on ${runLabel}`} onRan={() => d.reload()} />}
@@ -157,6 +165,9 @@ export function Deployments({ name }: { name?: string }) {
             <>
               <p>New runs of <b>{wf}</b> use deployment <b className="op-mono">{short(move.bundle.id)}</b> from now on.{live ? <> The current live deployment <span className="op-mono">{short(live.id)}</span> becomes the previous one and is what Roll back returns to.</> : ' Nothing was live before.'}</p>
               <p className="small muted">Runs that already started finish on the deployment they started on.</p>
+              {starters.list && (starters.list.some((x) => x.on)
+                ? <><p className="small"><b>Starting it from now on:</b></p><StarterList list={starters.list.filter((x) => x.on)} /></>
+                : <p className="notice warn">Nothing starts this automatically yet. Add a trigger on Connections or a schedule.</p>)}
               <PracticeNotice workflow={wf!} bundle={move.bundle.id} env="live" />
               {(() => { const g = gate(move.bundle); return g.ok ? <p className="small" style={{ color: 'var(--good)' }}>Score gate met. {g.text}</p> : (
                 <div className="notice warn"><b>Score gate not met.</b> {g.text}<label className="row" style={{ marginTop: 'var(--s2)' }}><input type="checkbox" checked={sure} onChange={(e) => setSure(e.target.checked)} /> I want to put it live anyway</label></div>

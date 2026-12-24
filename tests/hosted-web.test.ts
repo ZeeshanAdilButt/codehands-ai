@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createPlatform, type Platform } from '@ap/control-api'
+import { createApp, createPlatform, type Platform } from '@ap/control-api'
 import { createHostedApp } from '../apps/cli/src/web.ts'
 
 /** What `ops api` serves behind the ingress: the API, and the built console so that a reviewer has a page to sign in on. */
@@ -43,6 +43,20 @@ describe('the hosted app', () => {
     const out = (origin: string) => app.request('http://app.example.test/v1/auth/logout', { method: 'POST', headers: { cookie, origin } })
     expect((await out('https://elsewhere.example.test')).status).toBe(403)
     expect((await out('https://app.example.test')).status).toBe(200)
+  })
+
+  it('says it has no builder, so the console page calls none of the builder routes; the console app says it has', async () => {
+    const login = async (app: ReturnType<typeof createHostedApp>, url: string) => {
+      const r = await app.request(`${url}/v1/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: EMAIL, password: PASSWORD }) })
+      return { cookie: r.headers.get('set-cookie')!.split(';')[0]!, 'x-tenant-id': 't1' }
+    }
+    const builder = async (app: ReturnType<typeof createHostedApp>) => ((await (await app.request('http://app.example.test/v1/features', { headers: await login(app, 'http://app.example.test') })).json()) as { builder: boolean }).builder
+    expect(await builder(createHostedApp(p, dist))).toBe(false)
+    expect(await builder(createApp(p, { mount: () => {} }))).toBe(true)
+    // the console asks this before a workspace is picked, also on a fresh server that has none yet
+    const app = createHostedApp(p, dist)
+    const { cookie } = await login(app, 'http://app.example.test')
+    expect((await app.request('http://app.example.test/v1/features', { headers: { cookie } })).status).toBe(200)
   })
 
   it('answers with the API alone when the console was not built', async () => {

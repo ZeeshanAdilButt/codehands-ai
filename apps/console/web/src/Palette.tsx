@@ -7,7 +7,7 @@ import { rankCommands, type NavItem } from './nav'
 export interface Command { id: string; label: string; group: string; icon: IconName; hint?: string; keywords?: string; run: () => void }
 
 /** Pulls the things a person may want to jump to (projects, workflows, recent runs, interviews) when the palette opens. */
-function useTargets(on: boolean, o: { projects: { name: string; root: string }[]; openProject: (root: string) => void }) {
+function useTargets(on: boolean, o: { projects: { name: string; root: string }[]; openProject: (root: string) => void; hosted?: boolean }) {
   const [items, setItems] = useState<Command[]>([])
   useEffect(() => {
     if (!on) return
@@ -16,8 +16,8 @@ function useTargets(on: boolean, o: { projects: { name: string; root: string }[]
     void Promise.all([
       GET<any[]>('/v1/workflows').catch(() => []),
       GET<any[]>('/v1/runs?limit=8').catch(() => []),
-      GET<any[]>('/api/interviews').catch(() => []),
-      GET<any[]>('/api/clients').catch(() => []),
+      o.hosted ? Promise.resolve([] as any[]) : GET<any[]>('/api/interviews').catch(() => []),
+      o.hosted ? Promise.resolve([] as any[]) : GET<any[]>('/api/clients').catch(() => []),
     ]).then(([wf, runs, ivs, clients]) => {
       if (!alive) return
       setItems([
@@ -41,13 +41,13 @@ export function navCommands(items: NavItem[]): Command[] {
  * Ctrl+K or `/`: type to jump to any screen, project, workflow, run or interview, or to run an action. Arrow keys choose, Enter
  * runs, Esc closes. It is a combobox with a list, so screen readers announce the highlighted choice.
  */
-export function Palette({ commands, projects, openProject, onClose }: { commands: Command[]; projects: { name: string; root: string }[]; openProject: (root: string) => void; onClose: () => void }) {
+export function Palette({ commands, hosted, projects, openProject, onClose }: { commands: Command[]; hosted?: boolean; projects: { name: string; root: string }[]; openProject: (root: string) => void; onClose: () => void }) {
   const ref = useDialog<HTMLDivElement>()
   const [q, setQ] = useState('')
   const [at, setAt] = useState(0)
   const id = useId()
   const listRef = useRef<HTMLDivElement>(null)
-  const targets = useTargets(true, { projects, openProject })
+  const targets = useTargets(true, { projects, openProject, hosted })
   const all = useMemo(() => [...commands, ...targets], [commands, targets])
   const shown = useMemo(() => rankCommands(all, q).slice(0, 40), [all, q])
   useEffect(() => setAt(0), [q])

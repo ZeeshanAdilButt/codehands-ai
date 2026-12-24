@@ -53,6 +53,13 @@ export class IngressService {
     if (!r.length) throw new NotFoundError(`no ingress source "${name}"`)
   }
 
+  /** Paused, a source starts nothing: webhooks, Slack events and mailbox polling all pass over it. */
+  async setEnabled(tenantId: string, name: string, enabled: boolean, actor: string): Promise<void> {
+    const db = this.root.forTenant(tenantId)
+    if (!(await db.query('update ingress_sources set enabled = $2 where name = $1 returning name', [name, enabled])).length) throw new NotFoundError(`no ingress source "${name}"`)
+    await db.query('insert into audit_log (tenant_id, actor, action, target) values ($1,$2,$3,$4)', [tenantId, actor, enabled ? 'source.resumed' : 'source.paused', name])
+  }
+
   async sourceTokenMatches(tenantId: string, name: string, token: string): Promise<boolean> {
     return (await this.root.forTenant(tenantId).query('select 1 from ingress_sources where name = $1 and token_hash = $2 and enabled', [name, hashToken(token)])).length > 0
   }

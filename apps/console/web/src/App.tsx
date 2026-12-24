@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
 import { GET, useHash, whenSignedOut } from './api'
-import { AcceptInvite, Forgot, ResetPassword, SignIn } from './Auth'
+import { AcceptInvite, Forgot, ResetPassword, SignIn, TwoStepLink } from './Auth'
+import { authScreen } from './auth-screen'
 import { Shell } from './Shell'
 import { desktopShell } from './screens/Projects'
-import { ConfirmHost, Skeleton, Toaster } from './ui'
+import { Button, ConfirmHost, EmptyState, Skeleton, Toaster } from './ui'
 
 interface Me {
   user: { id: string; email: string; name: string }
@@ -14,18 +15,21 @@ interface Me {
 /** Decides what to show: a sign-in page, an invitation or reset page, the agency console, or a client's own view. */
 export function App() {
   const [me, setMe] = useState<Me | null | undefined>(undefined)
-  const [auth, setAuth] = useState<{ needsSetup: boolean; setupTokenRequired: boolean }>({ needsSetup: false, setupTokenRequired: false })
+  const [auth, setAuth] = useState<{ needsSetup: boolean; setupTokenRequired: boolean; providers: string[] }>({ needsSetup: false, setupTokenRequired: false, providers: [] })
   const hash = useHash()
+  const [down, setDown] = useState(false)
   const path = typeof location !== 'undefined' ? location.pathname : '/'
   const token = new URLSearchParams(location.search).get('token') ?? ''
 
   const load = useCallback(async () => {
     try {
       const status = await GET('/v1/auth/status')
-      setAuth({ needsSetup: status.needsSetup, setupTokenRequired: status.setupTokenRequired })
+      setAuth({ needsSetup: status.needsSetup, setupTokenRequired: status.setupTokenRequired, providers: status.oauth ?? [] })
       setMe(status.signedIn ? await GET<Me>('/v1/auth/me') : null)
-    } catch {
-      setMe(null)
+      setDown(false)
+    } catch (e) {
+      if (authScreen(e) === 'signin') setMe(null)
+      else setDown(true)
     }
   }, [])
   useEffect(() => {
@@ -38,6 +42,11 @@ export function App() {
     if (me === null && shell?.signIn) void shell.signIn().then((ok) => { if (ok) void load() })
   }, [me, load])
 
+  // signed in already: the address of the code page is not a screen of the console
+  useEffect(() => {
+    if (me && hash.startsWith('/two-step')) location.hash = '/'
+  }, [me, hash])
+
   // the links in invitation and reset emails are plain paths on this server
   const leaveLink = () => {
     history.replaceState(null, '', '/')
@@ -45,9 +54,11 @@ export function App() {
     void load()
   }
   const overlays = <><Toaster /><ConfirmHost /></>
-  if (path === '/accept-invite' && token) return <><AcceptInvite token={token} onDone={leaveLink} />{overlays}</>
+  if (path === '/accept-invite' && token) return <><AcceptInvite token={token} onDone={leaveLink} providers={auth.providers} />{overlays}</>
   if (path === '/reset-password' && token) return <><ResetPassword token={token} onDone={leaveLink} />{overlays}</>
+  // only while nothing is shown yet: a signed-in screen stays up and its own loads say what failed
+  if (down && !me) return <div className="auth"><EmptyState icon="alertTriangle" title="Code Hands AI is not answering" action={<Button variant="primary" onClick={() => { setDown(false); void load() }}>Try again</Button>}>Check that the server is running, then try again.</EmptyState></div>
   if (me === undefined) return <div className="auth" role="status" aria-busy="true"><span className="sr">Loading</span><Skeleton w={220} h={16} /></div>
-  if (me === null) return <>{hash.startsWith('/forgot') ? <Forgot /> : <SignIn onDone={() => void load()} {...auth} />}{overlays}</>
+  if (me === null) return <>{hash.startsWith('/two-step') ? <TwoStepLink onDone={() => void load()} /> : hash.startsWith('/forgot') ? <Forgot /> : <SignIn onDone={() => void load()} {...auth} />}{overlays}</>
   return <Shell me={me} reloadMe={load} />
 }

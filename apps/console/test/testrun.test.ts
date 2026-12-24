@@ -216,7 +216,33 @@ describe('samples and Run a test on the workflow', () => {
     await c.p.services.connections.upsert(T, erp as any)
     expect(r.status).toBe(409)
     expect(r.body.refusal).toBe('real-system')
-    expect(r.body.error).toMatch(/never calls a real system/)
+    expect(r.body.error).toMatch(/does not call a real system unless you say so/)
+    expect(r.body.systems).toEqual(['erp'])
+  })
+
+  it('runs against the test system when the owner says so, and never takes that as leave to touch live', async () => {
+    const conns = await c.p.services.connections.list(T)
+    const staging = conns.find((x: any) => x.name === 'erp' && x.env === 'staging')!
+    const live = conns.find((x: any) => x.name === 'erp' && x.env === 'live')!
+    const real = (x: any) => c.p.services.connections.upsert(T, { ...x, kind: 'postgres', settings: {} } as any)
+
+    await real(staging)
+    const draft = await call('POST', '/api/workflows/order-intake/test-run', { sample: 'case:0', allowStaging: true })
+    await c.p.services.connections.upsert(T, staging as any)
+    expect(draft.status).toBe(202)
+    await c.p.worker.drain()
+
+    const bundleId = (await c.p.services.deployments.labels(T, 'order-intake')).draft.bundleId
+    await c.p.services.deployments.setLabel(T, 'order-intake', 'live', bundleId, { by: 'test' })
+    const runs = async () => (await call('GET', '/v1/runs?limit=500')).body.length
+    const before = await runs()
+    await real(live)
+    const onLive = await call('POST', '/api/workflows/order-intake/test-run', { sample: 'case:0', label: 'live', allowStaging: true })
+    await c.p.services.connections.upsert(T, live as any)
+    expect(onLive.status).toBe(409)
+    expect(onLive.body.refusal).toBe('real-system')
+    expect(onLive.body.error).toMatch(/never calls a real system/)
+    expect(await runs()).toBe(before)
   })
 
   it('runs the demo blueprint workflow too, on any label, with no client folder', async () => {

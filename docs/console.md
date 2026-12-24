@@ -29,9 +29,11 @@ On the first start (no users yet) one **agency owner** is created: `owner@jiffy.
 | --- | --- |
 | Agency owner | Everything: all client workspaces (switcher in the sidebar, "New client workspace"), the builder, going live, AI settings and the saved key, alert rules, budgets |
 | Agency builder | The builder and the operating screens; cannot put a bundle live, or change AI settings, alert rules or budgets |
-| Client admin, client staff | Their own workspace only, and only the client view: overview, runs, the questions waiting for them (they can answer), costs. No code, prompts, wiring or other clients |
+| Client admin, client staff | Their own workspace only, and only the client view: overview, runs, the questions waiting for them (they can answer), costs. Data is shown as labelled rows, rejecting asks first, and only workflows that are live or have really run are listed. A client admin can stop a run that is working or waiting. `AP_SUPPORT_CONTACT` is shown as who to ask for help. No code, prompts, wiring or other clients |
 
-Sign-in, accept-invitation (`/accept-invite?token=`) and reset-password (`/reset-password?token=`, asked for under "Forgot your password?") are pages of the console. Without a mail server the agency owner reads the link from `GET /v1/outbox` or `pnpm ops outbox`.
+Sign-in, accept-invitation (`/accept-invite?token=`) and reset-password (`/reset-password?token=`, asked for under "Forgot your password?") are pages of the console. Where GitHub or Google sign-in is set up, sign-in and accept-invitation also show a button for each, and a failed one says why. Without a mail server the agency owner reads the link from `GET /v1/outbox` or `pnpm ops outbox`.
+
+When an account has two-step sign-in on, or the installation requires it, the sign-in page asks for the code from an authenticator app (or a recovery code), and sets it up first where needed: a QR code drawn in the browser, the key to type by hand, and ten recovery codes shown once. This follows a password, an invitation, GitHub or Google (`#/two-step`). "Sign-in and security" in the account menu turns it on or off, makes new recovery codes, and lists where you are signed in, with a button to end each one or all others. The desktop app has no sign-in page and no such item. How it works on the server: [accounts.md](accounts.md).
 
 ## What is stored where
 
@@ -48,19 +50,20 @@ Sign-in, accept-invitation (`/accept-invite?token=`) and reset-password (`/reset
 
 | Screen | What it does | Backed by |
 | --- | --- | --- |
-| Home | The first screen: one next step, a first-run checklist that follows what really exists (AI provider ready, project or workspace, interview, generated files, a built box, a deployed and run sample), what needs you (reviews, failed runs, alerts, prompt proposals, folders that do not compile) and the busiest workflows | `/api/ai`, `/api/interviews`, `/api/clients`, `/v1/workflows`, `/v1/runs`, `/v1/reviews`, `/v1/alerts`, `/v1/prompt-proposals` |
+| Home | The first screen: one next step, a first-run checklist that follows what really exists (AI provider ready, project or client workspace other than Demo, interview, generated files, a built box, a deployed and run sample, a live version), what needs you (reviews, failed runs, alerts, prompt proposals, folders that do not compile) and the busiest workflows. On a server the owner gets the server's list instead: client workspace, import a workflow, connect its systems, make it live, invite the client | `/api/ai`, `/api/interviews`, `/api/clients`, `/v1/workflows`, `/v1/runs`, `/v1/reviews`, `/v1/alerts`, `/v1/prompt-proposals`; on a server `/v1/workspaces`, `/v1/connections`, `/v1/components`, `/v1/members`, `/v1/invitations` |
 | Workflows | Deployed workflows and client folders | `/v1/workflows`, `/api/clients` |
 | Ask AI | The interview, the checklist, the canvas, generate, fix. Lists what each turn changed, keeps locked and built boxes out of the builder's reach, and asks before Generate changes the contract of accepted code (that box then needs a new build). Starts from the closest blueprint (or one you pick, or none), knows the connector library and that PDF, Word and Excel can be inputs | `/api/interviews/*`, `/v1/blueprints` |
-| Client folder | Compiler check, files, Build it, diff, accept or reject, deploy as draft, Run a test, [data tables](#data-tables) | `/api/clients/*`, `/api/builds/*`, `/api/workflows/:name/samples`, `/api/workflows/:name/test-run`, `/api/runs/:id/outcome` |
+| Client folder | Compiler check, files, Build it, diff, accept or reject, deploy as draft (which then says what still needs a test connection), Run a test (on a real test connection only after "Run once against your test system" and a confirm), [data tables](#data-tables) | `/api/clients/*`, `/api/builds/*`, `/api/workflows/:name/samples`, `/api/workflows/:name/test-run`, `/api/runs/:id/outcome` |
 | Blueprints | The six ready-made workflows: search, what they need, questions they ask, "Start Ask AI from this" | `/v1/blueprints` |
-| Connections | Connections of the workspace; connect Gmail, IMAP and SMTP, REST, SQL, HubSpot, Odoo or Business Central; Test | `/v1/connector-library`, `/v1/connections`, `/v1/connections/:name/test` |
-| Runs, Review queue, Tests, Deployments | As before | `/v1/runs`, `/v1/reviews`, `/v1/workflows/*` |
+| Connections | Connections of the workspace with their secrets; connect Gmail (on the desktop the sign-in finishes in your browser), MCP servers and the systems in the connector library; Test. Triggers (Gmail, Slack, webhook with its own token) can be added, paused and resumed, and warn when they cannot work yet. Works on a server too | `/v1/features`, `/v1/connector-library`, `/v1/connections...`, `/v1/vault`, `/v1/sources...`, `/v1/mcp-sources...` |
+| Runs, Review queue, Tests, Deployments | Deployments also lists what starts each workflow (triggers and schedules) with Pause and Resume, and names them when a version is made live. A run page shows the newest 2,000 events | `/v1/runs`, `/v1/reviews`, `/v1/workflows/*` |
 | Schedules | Cron or interval, preview of the next runs, pause, resume, remove | `/v1/schedules` |
 | Alerts | What fired, rules (the owner edits), check now, and who is told when a run waits for a person (email, Slack, a test message) | `/v1/alerts`, `/v1/alert-rules`, `/v1/review-notices` |
-| Cost | Totals, per day, box and model, top runs, budgets (the owner edits) | `/v1/cost/*` |
+| Cost | Totals, per day, box and model, top runs, budgets that warn, and a daily limit that stops runs (the owner edits both) | `/v1/cost/*`, `/v1/budgets` |
 | Quality (Judges, Prompt proposals) | One navigation item, two tabs. Create a judge and check it against your pass and fail marks; compare, approve or reject a proposed prompt | `/v1/judges` |
 | Prompt proposals | Compare, approve (saved under the label `proposed`) or reject | `/v1/prompt-proposals` |
 | Models, Memory | As before | `/v1/models`, `/v1/memories` |
+| Security | Owner only, not in the desktop app: who has to use two-step sign-in (nobody, the agency, everyone), who has it on, with Reset for a lost phone, and the last 100 sign-in events | `/v1/security/two-factor`, `/v1/users`, `/v1/account-events` |
 | Data retention | How long this workspace keeps run data, turned on by the owner, and what has been removed | `/v1/retention` |
 | AI settings | Provider readiness, connection tests, API keys and model names (owner). A refused key shows as not ready. Claude Code signed in with an API key is used only when the owner ticks that it may be | `/api/ai/*` |
 | Database | Which database is in use, test a Postgres and save it for the next start (owner). See [Choosing the database](#choosing-the-database) | `/api/database` |

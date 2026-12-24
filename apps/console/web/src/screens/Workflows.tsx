@@ -15,7 +15,7 @@ const usd = (n: number) => `$${(n ?? 0).toFixed(n < 1 ? 4 : 2)}`
 export function Workflows() {
   const hosted = useContext(Hosted)
   const wf = useGet<any[]>('/v1/workflows')
-  const clients = useGet<any[]>('/api/clients')
+  const clients = useGet<any[]>(hosted ? null : '/api/clients')
   const wfCols: Column<any>[] = [
     { key: 'name', header: 'Workflow', primary: true, sort: (w) => w.name, cell: (w) => w.name },
     { key: 'labels', header: 'Labels', cell: (w) => <span className="row">{Object.keys(w.labels).map((l) => <Chip key={l} status={l === 'live' ? 'success' : undefined}>{l}</Chip>)}</span> },
@@ -79,13 +79,15 @@ type DTab = 'prompt' | 'tools' | 'output' | 'behaviour' | 'code' | 'history' | '
  */
 export function BoxDrawer({ id, ir, onClose, extra, extraLabel = 'This run', extraFirst }: { id: string; ir: any; onClose: () => void; /** A tab of its own for what belongs to the page that opened the drawer (a run's result, a delete button). */ extra?: React.ReactNode; extraLabel?: string; extraFirst?: boolean }) {
   const dialog = useDialog<HTMLElement>({ modal: false })
+  // the source of a box is read by the builder, which a hosted server does not have
+  const hosted = useContext(Hosted)
   const comps = useGet<any[]>('/v1/components')
   const [tab, setTab] = useState<DTab>(extra && extraFirst ? 'extra' : 'behaviour')
   const [touched, setTouched] = useState(false)
   const node = ir.nodes[id]
   const comp = comps.data?.find((c) => c.name === node.use)
   const promptKeys: string[] = [...new Set<string>([...(typeof node.config?.prompt === 'string' ? [node.config.prompt] : []), ...(comp?.prompts ?? [])])]
-  const tabs: [DTab, string][] = [...(extra ? ([['extra', extraLabel]] as [DTab, string][]) : []), ['prompt', 'Prompt'], ['tools', 'Tools'], ['output', 'Output'], ['behaviour', 'Behaviour'], ['code', 'Code'], ['history', 'History']]
+  const tabs: [DTab, string][] = [...(extra ? ([['extra', extraLabel]] as [DTab, string][]) : []), ['prompt', 'Prompt'], ['tools', 'Tools'], ['output', 'Output'], ['behaviour', 'Behaviour'], ...(hosted ? [] : ([['code', 'Code']] as [DTab, string][])), ['history', 'History']]
   // open on the prompt when the box has one, unless the person already chose a tab
   useEffect(() => { if (!touched && !(extra && extraFirst) && promptKeys.length) setTab('prompt') }, [comps.data])
   useEffect(() => {
@@ -257,7 +259,7 @@ export function Builder({ name }: { name: string }) {
     if (wf.data && !label) setLabel(labels.includes('live') ? 'live' : labels.includes('draft') ? 'draft' : labels[0] ?? null)
   }, [wf.data])
   const comps = useGet<any[]>('/v1/components')
-  const clients = useGet<any[]>('/api/clients')
+  const clients = useGet<any[]>(hosted ? null : '/api/clients')
   const folder = clients.data?.find((c) => c.workflow === name)
   const stats = useMemo(() => boxStats(g.data?.ir, mon.data?.byBox), [g.data?.ir, mon.data?.byBox])
   const compCols: Column<any>[] = [
