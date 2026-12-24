@@ -39,7 +39,7 @@ When an account has two-step sign-in on, or the installation requires it, the si
 
 | What | Where | In git |
 | --- | --- | --- |
-| Client folders written by Ask AI | `clients/WORKSPACE/NAME/` | yes, commit them when you are happy |
+| Client folders written by Ask AI | `clients/WORKSPACE/NAME/` | no: they hold a client's own work and this repository is public, so everything here except the sample is ignored. Keep them in a private repository of your own |
 | Database (embedded Postgres) and stored files | `.data/console/platform/` | no |
 | A Postgres saved on the Database screen (encrypted) | `.data/console/database.enc.json` and `database.key` | no |
 | Interviews, build records, sandboxes | `.data/console/interviews/`, `.data/console/tenants/WORKSPACE/` | no |

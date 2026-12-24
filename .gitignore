@@ -6,3 +6,8 @@ dist
 check.js
 preview.html
 .build
+# client folders hold a client's own work: only the sample one is part of this public repository
+/clients/*
+!/clients/demo-shop/
+/clients/demo-shop/*
+!/clients/demo-shop/northwind-supplies/
