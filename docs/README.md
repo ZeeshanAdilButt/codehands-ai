@@ -24,7 +24,7 @@ Everything in this folder, grouped by what you want to do. If you are new, read 
 | Read | You get |
 | --- | --- |
 | [quality.md](quality.md) | Test sets, judges, calibration, prompt proposals, failure clusters, alerts |
-| [connectors.md](connectors.md) | Connections: Gmail, IMAP and SMTP, REST, SQL, HubSpot, Odoo, Business Central, MCP, Slack and WhatsApp reviews |
+| [connectors.md](connectors.md) | Connections: Gmail, IMAP and SMTP, REST, SQL, HubSpot, Odoo, Business Central, MCP, answering reviews from email or Slack |
 | [long-running.md](long-running.md) | The long-running agent: plan, checkpoint, hand off, stop on a budget |
 | [accounts.md](accounts.md) | People, roles, client workspaces, invitations |
 

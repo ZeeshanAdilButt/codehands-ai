@@ -1,5 +1,5 @@
 import type { Context, Hono } from 'hono'
-import { escapeHtml, page, parseChanges, signLink, summarize, verifyLink, type LinkPayload, type ReviewDispatcher } from '@ap/connectors'
+import { escapeHtml, page, parseChanges, signLink, summarize, verifyLink, type LinkPayload } from '@ap/connectors'
 import { DECISIONS, type AnswerLinks, type Choice, type ReviewAnswers, type ReviewNoticeService } from '@ap/services'
 
 /**
@@ -102,25 +102,4 @@ ${form}`)
     }
     return closed(c, 200, 'Thank you', choice === 'reject' ? 'Rejected. The run continues on the rejected path.' : 'Approved. The run continues.')
   })
-}
-
-/**
- * Runs the dispatcher on a timer for the given tenants: first messages, reminders and escalations. Returns a stop
- * function. A failed pass is logged and tried again on the next tick; sent steps are never sent twice.
- */
-export function startReviewDispatch(d: ReviewDispatcher, tenants: () => Promise<string[]>, o: { everyMs?: number; onError?: (e: unknown) => void } = {}): () => void {
-  let busy = false
-  const t = setInterval(async () => {
-    if (busy) return
-    busy = true
-    try {
-      for (const tenant of await tenants()) await d.tick(tenant).catch((e) => o.onError?.(e))
-    } catch (e) {
-      o.onError?.(e)
-    } finally {
-      busy = false
-    }
-  }, o.everyMs ?? 30_000)
-  t.unref?.()
-  return () => clearInterval(t)
 }

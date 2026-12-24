@@ -1,8 +1,8 @@
 import { BadRequestError, ComponentRegistry, parseWorkflowYaml, type ComponentDef } from '@ap/core'
 import {
   applyConnectorMigrations, connectMcp, connectMcpSources, connectorDrivers, createGmailHttp, createGmailMcpTools,
-  createJiffyMcpServer, DbCursorStore, GmailClient, GmailMailbox, inMemoryMcpTransport, ReviewDispatcher,
-  type FetchFn, type McpVaultSourceConfig, type ReviewChannel,
+  createJiffyMcpServer, DbCursorStore, GmailClient, GmailMailbox, inMemoryMcpTransport,
+  type FetchFn, type McpVaultSourceConfig,
 } from '@ap/connectors'
 import { ReaderChain, DocumentStore, applyDocumentMigrations, createDocumentTools, type DocumentReader } from '@ap/documents'
 import type { Clock, Database, DatabaseRoot, Documents, Http, Logger, Mailbox, Mailer, ModelProvider, Tool, Sealer, Vault } from '@ap/ports'
@@ -329,9 +329,6 @@ export async function createPlatform(o: PlatformOptions = {}) {
       await deployments.promote(tenantId, ir.workflow, bundle.id, d.label ?? 'live', { by: d.by })
       return bundle
     },
-    /** Reviews reaching Slack, email and WhatsApp. Answers go to the same call the console uses. */
-    createReviewDispatcher: (d: { channels: ReviewChannel[]; linkSecret: string; baseUrl: string; authorize?: ConstructorParameters<typeof ReviewDispatcher>[0]['authorize'] }) =>
-      new ReviewDispatcher({ root, answer: (t, r, a) => runs.answerReview(t, r, a), ...d }),
     registerDatabase: (name: string, db: Database) => void dbInstances.set(name, db),
     registerHttp: (name: string, h: Http) => void httpInstances.set(name, h),
     services: { clientTables, clientView, admin, retention,memory, prompts, budgets, policy, monitoring, deployments, connections, runs, tests, ingress, mcp: mcpService },

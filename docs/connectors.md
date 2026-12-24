@@ -107,8 +107,8 @@ Limits: per user 6,000 OData requests in a 5 minute sliding window, 5 concurrent
 
 Source: [Model Context Protocol](https://modelcontextprotocol.io) and the official TypeScript SDK `@modelcontextprotocol/sdk`.
 
-- **As a tool source.** `connectMcp({ name, server: { type: 'stdio', command, args, env } | { type: 'http', url, headers }, allow? })` connects, lists tools and returns platform `Tool`s named `mcp.<name>.<tool>`. A box calls them with `code/call-tool` (`ctx.tools.call`), so each call is a `call.tool` event with input, output and timing, and replay serves it from the record (tested: the server is closed before the replay). `allow` limits which tools workflows can reach; tools without a `readOnlyHint` say so in their description. A tool error becomes a box error. Pass the sources' tools to `createPlatform({ extraTools })`.
-- **As a server.** `createJiffyMcpServer` exposes the platform's tools plus `jiffy_start_run`, `jiffy_get_run`, `jiffy_list_reviews` and `jiffy_answer_review`. `pnpm mcp` runs it on stdio, or `pnpm mcp --http 8788 --token <secret>` on Streamable HTTP at `/mcp` (bearer token required, never open, stateless). Every call is written to `audit_log` as `mcp.call`.
+- **As a tool source.** `connectMcp({ name, server: { type: 'stdio', command, args, env } | { type: 'http', url, headers }, allow? })` connects, lists tools and returns platform `Tool`s named `mcp.<name>.<tool>`. A box calls them with `code/call-tool` (`ctx.tools.call`), so each call is a `call.tool` event with input, output and timing, and replay serves it from the record (tested: the server is closed before the replay). `allow` limits which tools workflows can reach; tools without a `readOnlyHint` say so in their description. A tool error becomes a box error. Pass the sources' tools to `createPlatform({ extraTools })`. HTTP sources can also be added on the Connections screen.
+- **As a server.** `createJiffyMcpServer` exposes the platform's tools plus `jiffy_start_run`, `jiffy_get_run`, `jiffy_list_reviews` and `jiffy_answer_review`. `pnpm mcp` opens its own copy of the platform, so give it the server's `DATABASE_URL`, or stop the app before pointing it at the same data folder. It runs on stdio, or `pnpm mcp --http 8788 --token <secret>` on Streamable HTTP at `/mcp` (bearer token required, never open, stateless). Every call is written to `audit_log` as `mcp.call`.
 - Status: tests with stdio, Streamable HTTP and in-memory transports. Not tried with a real third-party client such as Claude Code.
 
 ## Addresses that are never called
@@ -117,21 +117,15 @@ Every HTTP call to an address a person typed (the `fetch`, `rest` and named conn
 
 ## People outside the console
 
-`packages/connectors/src/humans`. The Review box already writes a row in `reviews` and pauses the run. The `ReviewDispatcher` reads open reviews and sends them where a **route** says (`review_routes`: by workflow and box, a list of steps with minutes, kind `ask`, `remind` or `escalate`, a channel and a recipient). One `tick(tenant)` sends every step that is due and not yet sent (a claim row per review and step makes it safe to run often and from several workers). Run it with `startReviewDispatch` or from the worker loop. Answers call the same `answerReview` the console uses, which is idempotent: a second answer on another channel is told "Already answered".
+A run that waits for a person writes a row in `reviews`. By default the person answers in the console, and email and Slack notices only carry a link to it (see [deploy.md](deploy.md), "Telling reviewers that a run waits"). Both ways of answering without signing in are off until the agency owner turns them on for a workspace, and both end in the same `answerReview` call the console makes, so a review is answered once.
 
 | Channel | How it reaches the person | How the answer comes back |
 | --- | --- | --- |
-| Slack | `chat.postMessage` with Block Kit buttons Approve, Change, Reject | Interactivity request to `POST /hooks/slack`, verified with the signing secret (`v0=HMAC-SHA256("v0:ts:body")`, timestamp within 5 minutes). Change opens a modal (`views.open`) and the submission carries the corrections. The message is updated to show who answered |
-| Email | A mail connection (`POST /send`) with three signed links | `GET /hr/<token>/<action>` shows a confirm page and changes nothing (mail scanners open links); the form `POST`s the answer. Links are HMAC signed and expire (default 14 days) |
-| WhatsApp | WhatsApp Business Cloud API reply-button message: three buttons, titles under 20 characters, body under 1,024 | Webhook `POST /hooks/whatsapp` verified with `X-Hub-Signature-256` (HMAC-SHA256 of the raw body with the app secret); `GET` answers the `hub.challenge`. Approve and Reject answer at once; Change replies asking for corrections and the next text from that number answers with them |
+| Email | The review notice, with a signed link of its own for each listed address that is an active member | `GET /hr/<token>` shows the question and changes nothing (mail scanners open links); the form `POST`s the answer. Links are HMAC signed and expire (72 hours unless changed) |
 
-Change means "approve with these corrections": the answer has `decision: approved` and `changes`, which the Review box merges into the data and the platform records as feedback (the data flywheel). Corrections are JSON or `field = value` lines.
+WhatsApp is not available as a review channel. `whatsapp` stays as an ordinary connection a workflow can send messages with. Reading mail over IMAP, RabbitMQ and running code are not available on the server either, and no screen shows the page positions that `code/link-fields` stores. MCP HTTP tool sources are set up on the Connections screen.
 
-Sources: [Slack signing](https://docs.slack.dev/authentication/verifying-requests-from-slack), [block_actions payload](https://docs.slack.dev/reference/interaction-payloads/block_actions-payload), [chat.postMessage](https://docs.slack.dev/reference/methods/chat.postMessage) (scope `chat:write`, about one message per second per channel), [views.open](https://docs.slack.dev/reference/methods/views.open), Meta's [reply buttons](https://developers.facebook.com/docs/whatsapp/cloud-api/messages/interactive-reply-buttons-messages) and webhook documentation.
-
-Two WhatsApp points were verified only partly and need a check on the first live run: Meta's pages moved and the pages I could read did not state the signature header or the 24-hour window rule in full. The code follows the documented reply-button format and Meta's conventions (`X-Hub-Signature-256`, `hub.challenge`; free-form and interactive messages only inside the 24-hour customer service window, templates outside it). The template fallback (a template with three quick-reply buttons whose payloads are the button ids, triggered when Meta answers a re-engagement error) is the least verified part. Status: docs (partly for WhatsApp), tests, not live.
-
-Access: a route can list `allowedUsers` (Slack user ids, emails, phone numbers); anyone else is refused. Without a list, whoever holds the signed link or is in the chat the message went to can answer.
+Change means "approve with these corrections": the answer has `decision: approved` and `changes`, which the Review box merges into the data and the platform records as feedback. Corrections are JSON or `field = value` lines.
 
 ## Reading documents
 
@@ -186,8 +180,7 @@ Real accounts, keys and one-time consents. None of these were used or needed to 
 | Odoo | An Odoo 19 database, a dedicated integration user and its API key |
 | Business Central | An Entra app registration, a client secret, the app added on the "Microsoft Entra Applications" page with permission sets |
 | SQL | A read-only login per database (required on SQL Server) and connection strings in the vault |
-| Slack | A Slack app with `chat:write`, Interactivity on with the public URL of `/hooks/slack`, the bot token and the signing secret |
-| WhatsApp | A Meta business account, a phone number id, a permanent token, the app secret, a verify token, the webhook URL, and an approved template for contacting people outside the 24-hour window |
-| Public URL | The control API must be reachable by Slack, Meta and email recipients for the answer links |
+| Slack | For review notices: an incoming webhook address |
+| Public URL | The control API must be reachable by email recipients for the answer links |
 | MCP clients | A token for the HTTP endpoint, and a real client to try it with |
 | Docling | The disk space and the first-run model download, then `DOCLING_PYTHON` |
