@@ -262,7 +262,7 @@ export function AskInterview({ id }: { id: string }) {
     <>
       <PageHeader title={iv.title} breadcrumbs={[{ label: 'Ask AI', href: '#/ask' }, { label: iv.client }]}
         description={iv.blueprint ? `Started from the ${iv.blueprint.title} blueprint.` : undefined}
-        actions={<><Chip status={iv.phase === 'generated' ? 'success' : 'accent'}>{PHASE[iv.phase]}</Chip>{iv.generatedAt && <a href={`#/clients/${iv.client}`}><Button size="sm" iconRight="arrowRight">Open client folder</Button></a>}</>} />
+        actions={<><Chip status={iv.phase === 'generated' ? 'success' : 'accent'}>{PHASE[iv.phase]}</Chip>{iv.generatedAt && <a href={`#/clients/${iv.client}?tab=code`}><Button size="sm" iconRight="arrowRight">See the code</Button></a>}</>} />
       <div className="workbench">
         <section className="card wb-chat" aria-label="Conversation">
           <div className="msgs" ref={msgsRef} tabIndex={0} aria-live="polite" aria-label="Conversation so far">
@@ -389,7 +389,7 @@ export function AskInterview({ id }: { id: string }) {
             )}
             {check && (
               check.ok ? (
-                <Notice tone="good" action={<LinkButton size="sm" variant="primary" href={`#/clients/${iv.client}`} iconRight="arrowRight">{check.needsCode.length ? `Open the client folder and build the box${check.needsCode.length > 1 ? 'es' : ''}` : 'Open the client folder'}</LinkButton>}>The compiler accepts the workflow.{check.needsCode.length ? ` ${check.needsCode.length} box${check.needsCode.length > 1 ? 'es need' : ' needs'} code: ${check.needsCode.map((n: any) => n.label ?? n.nodeId).join(', ')}.` : ''}</Notice>
+                <Notice tone="good" action={<LinkButton size="sm" variant="primary" href={`#/clients/${iv.client}?tab=code`} iconRight="arrowRight">{check.needsCode.length ? 'See the files and write the missing code' : 'See the code'}</LinkButton>}>The compiler accepts the workflow.{check.needsCode.length ? ` ${check.needsCode.length} box${check.needsCode.length > 1 ? 'es need' : ' needs'} code: ${check.needsCode.map((n: any) => n.label ?? n.nodeId).join(', ')}.` : ''}</Notice>
               ) : (
                 <div className="col">
                   <Notice tone="bad">The compiler found {check.errors.length} problem{check.errors.length > 1 ? 's' : ''}.</Notice>

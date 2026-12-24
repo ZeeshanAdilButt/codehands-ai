@@ -16,6 +16,10 @@ The first numbered release.
 - A deployment stores the code of its own boxes and always runs that code, so saving or accepting code changes nothing
   that is deployed. A deployment made before holds no code: on the console, deploy the workflow again; a server still runs
   it from the client folder in `clients/` ([client boxes](docs/deploy.md#client-boxes)). Each box runs in a process of its own.
+- A workflow has one page with the tabs Canvas, Code, Prompts, Tests, Runs, Versions and Settings. Code shows the real files
+  of its folder, says what each is for and which step it belongs to, follows changes made in an editor, and opens the folder
+  in VS Code, Explorer, Claude Code or Codex. Only the owner, on the computer the console runs on, can open programs.
+- "Get the code" writes the folder of a workflow that has none, for example one from a blueprint.
 - `pnpm ops export-workflow` and `import-workflow` move one deployment to another installation, code included.
 - Backups hold the uploaded files too, and `deploy/restore.sh` puts both back.
 

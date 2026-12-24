@@ -1,0 +1,136 @@
+import { useState } from 'react'
+import { useGet } from '../api'
+import { DataTables } from '../DataTables'
+import { StatusPill, Tag, ago, dur, exact, short, usd } from '../operate-ui'
+import { PromptEditor } from '../PromptEditor'
+import { RunTest } from '../RunTest'
+import { DownloadForServer } from '../ServerMove'
+import { Button, Chip, DataTable, EmptyState, ErrorBox, KindIcon, LinkButton, Loading, type Column } from '../ui'
+import { AddCaseDialog, Expected } from './cases'
+
+const NotDeployed = ({ what }: { what: string }) => <EmptyState icon="rocket" title="Not deployed yet">{what}</EmptyState>
+
+/* ---------- prompts ---------- */
+
+/** The prompts of the workflow, one at a time, with the step each belongs to. */
+export function PromptsTab({ folder, ir: own, workflow, labels, pick, onPick }: { folder?: string; ir?: any; workflow?: string; labels: string[]; pick: string; onPick: (k: string) => void }) {
+  const label = labels[0]
+  const g = useGet<{ ir: any }>(!folder && workflow && label ? `/v1/workflows/${encodeURIComponent(workflow)}/graph?label=${label}` : null)
+  const comps = useGet<any[]>('/v1/components')
+  const ir = own ?? g.data?.ir
+  if (!folder && !label) return <NotDeployed what="Its prompts are listed after the first deploy." />
+  if (g.error) return <ErrorBox error={g.error} onRetry={g.reload} />
+  if (!ir || !comps.data) return <Loading what="the prompts" />
+  const list = new Map<string, { kind: string; steps: string[] }>()
+  for (const [id, n] of Object.entries<any>(ir.nodes)) {
+    const comp = comps.data.find((x) => x.name === n.use)
+    const keys: string[] = typeof n.config?.prompt === 'string' ? [n.config.prompt] : (comp?.prompts ?? [])
+    for (const k of keys) list.set(k, { kind: comp?.kind ?? 'agent', steps: [...(list.get(k)?.steps ?? []), n.label ?? id] })
+  }
+  const keys = [...list.keys()]
+  if (!keys.length) return <EmptyState icon="sparkles" title="No step of this workflow uses a prompt" />
+  const open = keys.includes(pick) ? pick : keys[0]
+  return (
+    <div className="wf-prompts">
+      <nav className="wf-list" aria-label="Prompts">
+        {keys.map((k) => (
+          <button key={k} type="button" className="wf-row" aria-current={k === open || undefined} onClick={() => onPick(k)}>
+            <KindIcon kind={list.get(k)!.kind} size={15} />
+            <span className="wf-two"><span>{list.get(k)!.steps.join(', ')}</span><span className="wf-real">{k}</span></span>
+          </button>
+        ))}
+      </nav>
+      <div className="wf-prompt"><PromptEditor key={open} k={open} /></div>
+    </div>
+  )
+}
+
+/* ---------- tests ---------- */
+
+export function TestsTab({ folder, d, workflow, ready, refresh, onRan, onSaved }: { folder?: string; d: any; workflow?: string; ready: boolean; deployed: boolean; refresh: number; onRan?: () => void; onSaved: () => void }) {
+  const [adding, setAdding] = useState(false)
+  return (
+    <>
+      {workflow && ready ? <RunTest workflow={workflow} choose title="Run a test" refresh={refresh} onRan={onRan} /> : <EmptyState icon="flask" title="A test can run once the problems above are fixed" />}
+      {folder && (
+        <section className="col" aria-labelledby="wf-cases">
+          <div className="wf-section"><h2 id="wf-cases">Test cases</h2><Button size="sm" icon="plus" onClick={() => setAdding(true)}>Add a test case</Button></div>
+          {d.cases.length === 0 ? <p className="muted">None yet.</p> : <ul className="wf-cases">{d.cases.map((t: any, i: number) => <li key={i}><b>{t.name}</b><Expected expect={t.expect} /></li>)}</ul>}
+        </section>
+      )}
+      {adding && folder && <AddCaseDialog name={folder} onClose={() => setAdding(false)} onSaved={() => { setAdding(false); onSaved() }} />}
+    </>
+  )
+}
+
+/* ---------- runs ---------- */
+
+interface RunRow { id: string; status: string; mode: string; trigger: string | null; customer: string | null; costUsd: number; error: string | null; createdAt: string; durationMs: number | null; stoppedAt: string | null }
+const RUN_COLS: Column<RunRow>[] = [
+  { key: 'started', header: 'Started', primary: true, cell: (r) => <span title={exact(r.createdAt)}>{ago(r.createdAt)}{r.mode !== 'live' && <> <Tag>{r.mode}</Tag></>}</span> },
+  { key: 'status', header: 'Result', cell: (r) => <StatusPill status={r.status} /> },
+  { key: 'by', header: 'Started by', cell: (r) => r.trigger ?? <span className="muted">unknown</span> },
+  { key: 'customer', header: 'Customer', cell: (r) => r.customer ?? <span className="muted">none</span> },
+  { key: 'time', header: 'Time', align: 'right', cell: (r) => (r.status === 'queued' ? '-' : dur(r.durationMs)) },
+  { key: 'cost', header: 'Cost', align: 'right', cell: (r) => usd(r.costUsd) },
+  { key: 'where', header: 'Stopped at', secondary: true, cell: (r) => (r.status === 'failed' || r.status === 'waiting' ? <span title={r.error ?? undefined}>{r.stoppedAt ?? 'before the first step'}</span> : '') },
+]
+
+export function RunsTab({ workflow, deployed }: { workflow?: string; deployed: boolean }) {
+  const q = encodeURIComponent(workflow ?? '')
+  const list = useGet<{ items: RunRow[]; total: number }>(workflow && deployed ? `/v1/run-list?workflow=${q}&mode=live,test&limit=25` : null, { every: 5000 })
+  if (!deployed) return <NotDeployed what="Its runs are listed here after the first one." />
+  if (list.error && !list.data) return <ErrorBox error={list.error} onRetry={list.reload} />
+  if (!list.data) return <Loading what="the runs" />
+  return (
+    <section className="card flush">
+      <DataTable<RunRow> caption="Runs of this workflow" rows={list.data.items} rowKey={(r) => r.id} rowHref={(r) => `#/runs/${r.id}`} columns={RUN_COLS} empty={<EmptyState icon="play" title="No runs yet" />} />
+      {list.data.total > list.data.items.length && <div className="wf-more"><LinkButton size="sm" href={`#/runs?workflow=${q}`}>All {list.data.total} runs</LinkButton></div>}
+    </section>
+  )
+}
+
+/* ---------- versions ---------- */
+
+interface Version { id: string; createdAt: string; createdBy: string | null; labels: string[]; testScore: number | null }
+
+export function VersionsTab({ workflow, deployed, refresh }: { workflow?: string; deployed: boolean; refresh: number }) {
+  const v = useGet<{ bundles: Version[] }>(workflow && deployed ? `/v1/workflows/${encodeURIComponent(workflow)}/deployments?n=${refresh}` : null)
+  if (!deployed) return <NotDeployed what="Every deploy makes a version, and each one is kept here." />
+  if (v.error && !v.data) return <ErrorBox error={v.error} onRetry={v.reload} />
+  if (!v.data) return <Loading what="the versions" />
+  const cols: Column<Version>[] = [
+    { key: 'when', header: 'Deployed', primary: true, cell: (b) => <span title={exact(b.createdAt)}>{ago(b.createdAt)}</span> },
+    { key: 'labels', header: 'Used as', cell: (b) => <span className="row">{b.labels.map((l) => <Chip key={l} status={l === 'live' ? 'success' : undefined}>{l}</Chip>)}</span> },
+    { key: 'by', header: 'By', cell: (b) => b.createdBy ?? <span className="muted">unknown</span> },
+    { key: 'id', header: 'Version', cell: (b) => <span className="op-mono small muted">{short(b.id)}</span> },
+  ]
+  return (
+    <section className="col">
+      <div className="card flush"><DataTable<Version> caption="Versions of this workflow" rows={v.data.bundles} rowKey={(b) => b.id} columns={cols} /></div>
+      <div className="row"><LinkButton href={`#/deployments/${encodeURIComponent(workflow!)}`} icon="rocket">Make a version live, or go back</LinkButton></div>
+    </section>
+  )
+}
+
+/* ---------- settings ---------- */
+
+export function SettingsTab({ folder, d, owner, blocked }: { folder?: string; d: any; owner: boolean; blocked?: string }) {
+  if (!folder) return <EmptyState icon="settings" title="Nothing to set here until the workflow has files on this computer" />
+  const cannot = d.files.includes('tables.yaml') ? 'Its own data tables cannot be created on a server yet' : blocked
+  return (
+    <div className="wf-sections">
+      <section className="col" aria-labelledby="wf-conn">
+        <h2 id="wf-conn">Connections</h2>
+        {d.connections.length === 0 ? <p className="muted">This workflow connects to nothing.</p> : (
+          <ul className="wf-cases">{d.connections.map((x: any) => <li key={x.name} className="wf-line"><span><b>{x.name}</b>{x.purpose && <span className="muted"> {x.purpose}</span>}</span>{x.connected ? <Chip status="success">Connected</Chip> : <LinkButton size="sm" href="#/connections">Connect</LinkButton>}</li>)}</ul>
+        )}
+      </section>
+      <DataTables name={folder} owner={owner} />
+      {d.check.warnings.length > 0 && (
+        <section className="col" aria-labelledby="wf-warn"><h2 id="wf-warn">Worth a look</h2><ul className="wf-problems">{d.check.warnings.map((e: any, i: number) => <li key={i}>{e.text}</li>)}</ul></section>
+      )}
+      {d.workflow && <section className="wf-line"><div><h2>Move it to your server</h2><span className="small muted">One file with the workflow, its prompts and its code. Import it on the server's Deployments page.</span></div><DownloadForServer name={folder} disabled={cannot} /></section>}
+    </div>
+  )
+}
