@@ -7,7 +7,7 @@ import * as zodNs from 'zod'
 import * as coreNs from '@ap/core'
 import * as portsNs from '@ap/ports'
 import * as componentsNs from '@ap/components'
-import { BuildManager, InterviewStore, ProjectRegistry, catalogOf, esbuildImporter, loadClientComponents, registerHostModules, setComponentImporter, type SdkSources } from '@ap/builder'
+import { BuildManager, InterviewStore, ProjectRegistry, catalogOf, closeBoxes, esbuildImporter, isolatedImporter, limitsFrom, loadClientComponents, preflight, registerHostModules, setComponentImporter, type SdkSources } from '@ap/builder'
 import { combinedFakeModel, createPlatform, EnvVault, FileVault, LayeredVault, registerDemoSystems, seedOrderIntake, type Platform } from '@ap/control-api'
 import type { FetchFn } from '@ap/connectors'
 import type { BlueprintRegistry } from '@ap/blueprints'
@@ -18,6 +18,12 @@ import { systemLauncher, type Launcher } from './launcher.ts'
 import { blueprints as allBlueprints, createBlueprintRegistry } from '../../../blueprints/index.ts'
 
 export const DEMO_TENANT = 'demo-shop'
+
+/**
+ * A client folder's boxes run in their own processes (packages/builder/src/isolation). `AP_BOX_ISOLATION=on` or `off`
+ * says otherwise. The desktop app stays off until the packaged build has been shown to work with it.
+ */
+const ISOLATE_DESKTOP_BY_DEFAULT = false
 
 /** Where blueprint stand-in systems (fake ERPs) keep their data, beside the platform database. */
 export const standInsDir = (dataDir: string) => join(dataDir, 'platform', 'stand-ins')
@@ -176,10 +182,23 @@ export async function createConsoleContext(o: ConsoleOptions = {}): Promise<Cons
     gitEnv: o.projects?.gitEnv,
     baseNames,
   })
-  if (o.projects) {
-    // components of a project folder are compiled here and use this process's own zod and platform (one copy of each)
-    registerHostModules({ zod: zodNs, '@ap/core': coreNs, '@ap/ports': portsNs, '@ap/components': componentsNs })
-    setComponentImporter(esbuildImporter({ cacheDir: join(dataDir, 'component-cache') }))
+  const isolate = env.AP_BOX_ISOLATION === 'on' || (env.AP_BOX_ISOLATION !== 'off' && (!o.projects || ISOLATE_DESKTOP_BY_DEFAULT))
+  preflight() // also takes the server's own node option out of what the programs it starts inherit
+  const cacheDir = join(dataDir, 'component-cache')
+  if (isolate) {
+    const sdk = o.projects?.sdk ?? { root: defaultRepoRoot, zodDir: join(defaultRepoRoot, 'node_modules', 'zod') }
+    const load = isolatedImporter({ repoRoot: sdk.root, zodDir: sdk.zodDir, cacheDir, limits: limitsFrom(env) })
+    setComponentImporter((file) => load(file).catch((e) => {
+      p.log.warn('a client box could not be loaded to run apart from the server, so it is not available', { file, error: e })
+      throw e
+    }))
+  } else {
+    p.log.warn('box isolation is off: the code of client boxes runs inside the server process, with its secrets and files')
+    if (o.projects) {
+      // components of a project folder are compiled here and use this process's own zod and platform (one copy of each)
+      registerHostModules({ zod: zodNs, '@ap/core': coreNs, '@ap/ports': portsNs, '@ap/components': componentsNs })
+      setComponentImporter(esbuildImporter({ cacheDir }))
+    } else setComponentImporter(undefined)
   }
   const buildManagers = new Map<string, BuildManager>()
   const buildsFor = (tenant: string) => {
@@ -223,7 +242,7 @@ export async function createConsoleContext(o: ConsoleOptions = {}): Promise<Cons
   void providers.readiness().catch(() => {}) // warm the readiness check so the first screen is quick
 
   return {
-    p, env, vault, aiVault, tenant: DEMO_TENANT, repoRoot, dataDir, librarySrc: o.tools?.librarySrc ?? join(repoRoot, 'packages', 'components', 'src'), launcher: o.launcher ?? systemLauncher, settings, providers, projects, buildsFor, blueprints: createBlueprintRegistry(), catalog, baseCatalog, database: chosen.use, close: async () => { await p.close(); await chosen.close() },
+    p, env, vault, aiVault, tenant: DEMO_TENANT, repoRoot, dataDir, librarySrc: o.tools?.librarySrc ?? join(repoRoot, 'packages', 'components', 'src'), launcher: o.launcher ?? systemLauncher, settings, providers, projects, buildsFor, blueprints: createBlueprintRegistry(), catalog, baseCatalog, database: chosen.use, close: async () => { await p.close(); closeBoxes(); await chosen.close() },
     get clientsDir() { return projects.clientsDir() },
     get projectData() { return projects.dataDir() },
     get interviews() { return interviewsNow() },
