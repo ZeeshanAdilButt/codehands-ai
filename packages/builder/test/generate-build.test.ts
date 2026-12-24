@@ -7,7 +7,7 @@ import { createRegistry } from '@ap/components'
 import { compileWorkflow } from '@ap/runtime'
 import {
   BuildManager, catalogOf, checkClient, generateClientFiles, loadClientComponents, newInterview, readClientIr, takeTurn, writeClientFiles, plainIssues,
-  type InterviewState,
+  type InterviewState, closeBoxes, isolatedImporter, setComponentImporter,
 } from '../src/index.ts'
 import { COMPONENT_TS, SCRIPT_REPLIES } from './fixture.ts'
 
@@ -128,6 +128,27 @@ describe('build it: sandbox, provider, checks, accept or reject', () => {
     expect(() => compileWorkflow(ir, reg)).not.toThrow()
     expect(checkClient(clientsDir, 'Demo Shop', reg).needsCode).toEqual([])
   }, 120000)
+
+  it('a new box that never ends fails its check while the server keeps answering', async () => {
+    const { mgr, clientsDir } = setup()
+    writeFileSync(join(clientsDir, 'demo-shop', 'components/code/summarise-order/tests/cases.yaml'), 'box: summary\ncases:\n  - { name: one order, input: { order: { total: 1, lines: [] } }, expect: { summary: x } }\n')
+    setComponentImporter(isolatedImporter({ repoRoot, zodDir: join(repoRoot, 'node_modules', 'zod'), cacheDir: join(scratch, 'box-cache') }))
+    let ticks = 0
+    const tick = setInterval(() => ticks++, 1000)
+    try {
+      const looping = COMPONENT_TS.replace("return { summary:", "for (;;) {}\n    return { summary:")
+      const rec = mgr.start('Demo Shop', ['summary'], new ScriptedProvider([{ files: [{ path: 'components/code/summarise-order/component.ts', content: looping }], notes: 'x' }]), { repairs: 0 })
+      await mgr.idle()
+      const failed = mgr.get(rec.id)!.checks.filter((c) => c.status === 'fail')
+      expect(failed.map((c) => c.detail)).toContain('It did not finish in 30 seconds')
+      // timers of this process went on firing through the whole case
+      expect(ticks).toBeGreaterThan(20)
+    } finally {
+      clearInterval(tick)
+      setComponentImporter(undefined)
+      closeBoxes()
+    }
+  }, 300000)
 
   it('rejects: nothing is copied and the working copy is removed', async () => {
     const { clientsDir, mgr } = setup()
