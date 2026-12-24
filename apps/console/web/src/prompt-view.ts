@@ -35,8 +35,25 @@ export function linesOfUse(uses: PromptUse[]): { workflow: string; boxes: string
 }
 
 export interface PreviewPiece { from: 'text' | 'value' | 'default' | 'missing'; text: string; name?: string }
-export interface Preview { customerName: string | null; customer: string | null; parts: { source: 'prompt' | 'customer' | 'memory'; version: number | null; pieces: PreviewPiece[] }[]; missing: string[] }
+export interface Preview { customerName: string | null; customer: string | null; parts: { source: 'prompt' | 'customer' | 'memory'; version: number | null; pieces: PreviewPiece[] }[]; missing: string[]; stops: boolean; gaps: Gaps }
+export interface Gap { missing: string[]; stops: boolean }
+export interface Gaps { customers: (Gap & { id: string; name: string })[]; nobody: Gap | null }
 export interface Shown { from: PreviewPiece['from'] | 'box'; text: string; name?: string }
+
+/** "zip: Contoso, Northwind and messages without a customer". One line per value, with at most five names. */
+export function gapLines(gaps: Gaps): string[] {
+  const values = [...new Set([...gaps.customers.flatMap((c) => c.missing), ...(gaps.nobody?.missing ?? [])])]
+  return values.map((v) => {
+    const names = gaps.customers.filter((c) => c.missing.includes(v)).map((c) => c.name)
+    const who = names.length > 5 ? [...names.slice(0, 5), `${names.length - 5} more`] : names
+    if (gaps.nobody?.missing.includes(v)) who.push('messages without a customer')
+    return `${v}: ${who.length > 1 ? `${who.slice(0, -1).join(', ')} and ${who.at(-1)}` : who[0]}`
+  })
+}
+
+/** What happens to a live run when a value is missing. */
+export const gapEffect = (stops: boolean): string =>
+  stops ? 'Their live runs stop at this step.' : 'This text is from before runs stopped for that: a live run sends the place as it is written. A new version stops the run.'
 
 /** A part's pieces with the places the box fills in on their own, and without the empty lines that only join the parts. */
 export function shownPieces(pieces: PreviewPiece[]): Shown[] {

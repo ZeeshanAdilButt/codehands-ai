@@ -63,7 +63,7 @@ export function CaseForm({ workflow, edit, sample, onSaved, onClose }: { workflo
 
   return (
     <Dialog as="form" onSubmit={() => void save()} busy={busy} onClose={onClose} title={edit ? 'Edit the test case' : 'Add a test case'}
-      description={edit ? undefined : 'Write what goes in and what should come out. A case written here has no recorded run: it can only check boxes that need no outside system or person.'}
+      description={edit ? undefined : 'Write what goes in and what should come out. A case written here has no recorded run: it can only check steps that need no outside system or person.'}
       footer={<><Button onClick={onClose} disabled={busy}>Cancel</Button><Button type="submit" variant="primary" loading={busy} disabled={!name.trim()}>{edit ? 'Save' : 'Add the case'}</Button></>}>
       <div className="col" style={{ gap: 'var(--s3)' }}>
         <Field label="Name"><Input value={name} autoFocus onChange={(e) => setName(e.target.value)} /></Field>
@@ -72,7 +72,7 @@ export function CaseForm({ workflow, edit, sample, onSaved, onClose }: { workflo
             <Textarea className="mono" rows={5} spellCheck={false} value={input} placeholder={sample ? pretty(sample.input) : '{ "text": "..." }'} onChange={(e) => setInput(e.target.value)} />
           </Field>
         )}
-        <Field label="Expected output (JSON)" help={'Box by box, under "nodes". Only the fields you write are checked.'} error={shown.expected}>
+        <Field label="Expected output (JSON)" help={'Step by step, under "nodes". Only the fields you write are checked.'} error={shown.expected}>
           <Textarea className="mono" rows={8} spellCheck={false} value={expected} placeholder={sample ? pretty(sample.expected) : '{ "nodes": { "box_name": { "field": "value" } } }'} onChange={(e) => setExpected(e.target.value)} />
         </Field>
         <Field label="Tags" optional help="Separate them with commas."><Input value={tags} onChange={(e) => setTags(e.target.value)} /></Field>

@@ -83,6 +83,8 @@ export interface CustomerTextVersion {
   createdAt: string
   live: boolean
   draft: boolean
+  /** A customer value it uses and that is missing stops a live run. False for a text saved before that was so. */
+  needsValues: boolean
 }
 /** The text one customer has for one prompt, with every version of it, newest first. */
 export interface CustomerText {
@@ -96,6 +98,10 @@ export interface CustomerText {
 }
 
 /** A piece of what the model is sent, by where it comes from. */
+/** Who a prompt has no value for. `stops`: their live runs stop at the box; else the place is sent as it is written. */
+export interface PromptGap { missing: string[]; stops: boolean }
+export interface PromptGaps { customers: (PromptGap & { id: string; name: string })[]; nobody: PromptGap | null }
+
 export interface PreviewPart { source: 'prompt' | 'customer' | 'memory'; version: number | null; pieces: CustomerPart[] }
 
 const ADD_HEAD = '\n\nExtra instructions for this customer:\n'
@@ -117,7 +123,7 @@ export class PromptService implements PromptStore {
       await tx.query('insert into prompts (tenant_id, key) values ($1,$2) on conflict do nothing', [tenantId, key])
       const [{ n }] = await tx.query('select coalesce(max(version),0)::int as n from prompt_versions where key = $1', [key])
       const id = newId('pv')
-      await tx.query('insert into prompt_versions (id, tenant_id, key, version, text, note, created_by) values ($1,$2,$3,$4,$5,$6,$7)', [id, tenantId, key, n + 1, text, o.note ?? null, o.by ?? null])
+      await tx.query('insert into prompt_versions (id, tenant_id, key, version, text, note, created_by, needs_values) values ($1,$2,$3,$4,$5,$6,$7,true)', [id, tenantId, key, n + 1, text, o.note ?? null, o.by ?? null])
       const label = o.label ?? (n === 0 ? 'live' : 'draft')
       await tx.query(
         `insert into prompt_labels (tenant_id, key, label, version_id) values ($1,$2,$3,$4) on conflict (tenant_id, key, label) do update set version_id = excluded.version_id`,
@@ -140,11 +146,11 @@ export class PromptService implements PromptStore {
     await db.query(`insert into audit_log (tenant_id, actor, action, target, detail) values ($1,$2,'prompt.label',$3,$4::jsonb)`, [tenantId, by ?? 'system', key, JSON.stringify({ label, version })])
   }
 
-  async versions(tenantId: string, key: string): Promise<(PromptVersion & { labels: string[] })[]> {
+  async versions(tenantId: string, key: string): Promise<(PromptVersion & { labels: string[]; needsValues: boolean })[]> {
     const db = this.root.forTenant(tenantId)
-    const vs = await db.query('select id, key, version, text, note, created_by, created_at from prompt_versions where key = $1 order by version desc', [key])
+    const vs = await db.query('select id, key, version, text, note, created_by, created_at, needs_values from prompt_versions where key = $1 order by version desc', [key])
     const ls = await db.query('select label, version_id from prompt_labels where key = $1', [key])
-    return vs.map((v) => ({ id: v.id, key: v.key, version: v.version, text: v.text, note: v.note, createdBy: v.created_by, createdAt: new Date(v.created_at).toISOString(), labels: ls.filter((l) => l.version_id === v.id).map((l) => l.label) }))
+    return vs.map((v) => ({ id: v.id, key: v.key, version: v.version, text: v.text, note: v.note, createdBy: v.created_by, createdAt: new Date(v.created_at).toISOString(), needsValues: v.needs_values, labels: ls.filter((l) => l.version_id === v.id).map((l) => l.label) }))
   }
 
   async list(tenantId: string) {
@@ -201,7 +207,7 @@ export class PromptService implements PromptStore {
          select n.run_id, n.node_id, n.visit, n.status, n.port, n.attempt, n.tokens_in, n.tokens_out, n.cost_usd, coalesce(n.output::text, '') as out, pv.vid
          from node_runs n
          join runs r on r.id = n.run_id and r.mode = 'live' and ($2::text is null or r.workflow = $2) and r.created_at > now() - interval '90 days'
-         cross join lateral (select jsonb_array_elements_text(coalesce(n.prompt_versions, '[]'::jsonb)) as vid) pv
+         cross join lateral (select jsonb_array_elements_text(case when jsonb_typeof(n.prompt_versions) = 'array' then n.prompt_versions else '[]'::jsonb end) as vid) pv
          where n.status in ('ok', 'failed')
        ),
        mine as (select u.*, ${CORRECTED} from used u join prompt_versions v on v.id = u.vid and ($1::text is null or v.key = $1))
@@ -295,7 +301,7 @@ export class PromptService implements PromptStore {
       const live = t.live === true
       await tx.query(`update prompt_layers set draft = false${live ? ', active = false' : ''} where key = $1 and customer = $2 and (draft or active)`, [key, customer])
       await tx.query(
-        'insert into prompt_layers (id, tenant_id, key, customer, text, created_by, version, mode, note, active, draft) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)',
+        'insert into prompt_layers (id, tenant_id, key, customer, text, created_by, version, mode, note, active, draft, needs_values) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,true)',
         [id, tenantId, key, customer, t.text, t.by ?? null, n + 1, t.mode ?? 'add', t.note?.trim() || null, live, !live],
       )
       await this.auditText(tx, tenantId, t.by, 'prompt.customer.version', key, { customer, version: n + 1, mode: t.mode ?? 'add', live })
@@ -328,7 +334,7 @@ export class PromptService implements PromptStore {
   /** Every text customers have of their own, of one prompt or of one customer. */
   async customerTexts(tenantId: string, o: { key?: string; customer?: string } = {}): Promise<CustomerText[]> {
     const rows = await this.root.forTenant(tenantId).query(
-      `select l.id, l.key, l.customer, l.version, l.text, l.mode, l.note, l.active, l.draft, l.created_by, l.created_at, c.name
+      `select l.id, l.key, l.customer, l.version, l.text, l.mode, l.note, l.active, l.draft, l.created_by, l.created_at, l.needs_values, c.name
        from prompt_layers l left join client_customers c on c.id = l.customer
        where ($1::text is null or l.key = $1) and ($2::text is null or l.customer = $2)
        order by l.key, coalesce(c.name, l.customer), l.customer, l.version desc nulls first, l.created_at desc`,
@@ -338,7 +344,7 @@ export class PromptService implements PromptStore {
     for (const r of rows) {
       const at = JSON.stringify([r.key, r.customer])
       const t: CustomerText = out.get(at) ?? { key: r.key, customer: r.customer, name: r.name ?? null, live: null, draft: null, versions: [] }
-      t.versions.push({ id: r.id, version: r.version, text: r.text, mode: r.mode, note: r.note, createdBy: r.created_by, createdAt: new Date(r.created_at).toISOString(), live: r.active, draft: r.draft })
+      t.versions.push({ id: r.id, version: r.version, text: r.text, mode: r.mode, note: r.note, createdBy: r.created_by, createdAt: new Date(r.created_at).toISOString(), live: r.active, draft: r.draft, needsValues: r.needs_values })
       if (r.active) t.live = r.version
       if (r.draft) t.draft = r.version
       out.set(at, t)
@@ -366,47 +372,54 @@ export class PromptService implements PromptStore {
   async resolve(a: Parameters<PromptStore['resolve']>[0]): Promise<ResolvedPrompt> {
     const db = this.root.forTenant(a.tenantId)
     const versions: string[] = []
-    let base: string
+    // the texts in the order the model reads them; `needs`: a value that is missing stops a live run too
+    let texts: { text: string; needs: boolean }[]
     if (a.overrideText !== undefined) {
-      base = a.overrideText
+      texts = [{ text: a.overrideText, needs: true }]
       versions.push('override')
     } else {
       let rows: any[] = []
       if (a.pinnedVersionId) {
-        rows = await db.query('select id, text from prompt_versions where id = $1 and key = $2', [a.pinnedVersionId, a.key])
+        rows = await db.query('select id, text, needs_values from prompt_versions where id = $1 and key = $2', [a.pinnedVersionId, a.key])
         if (!rows.length) throw new BadRequestError(`prompt "${a.key}": the version pinned by the bundle (${a.pinnedVersionId}) does not exist`)
       }
-      if (!rows.length) rows = await db.query(`select v.id, v.text from prompt_labels l join prompt_versions v on v.id = l.version_id where l.key = $1 and l.label = 'live'`, [a.key])
-      if (!rows.length) rows = await db.query('select id, text from prompt_versions where key = $1 order by version desc limit 1', [a.key])
+      if (!rows.length) rows = await db.query(`select v.id, v.text, v.needs_values from prompt_labels l join prompt_versions v on v.id = l.version_id where l.key = $1 and l.label = 'live'`, [a.key])
+      if (!rows.length) rows = await db.query('select id, text, needs_values from prompt_versions where key = $1 order by version desc limit 1', [a.key])
       if (!rows.length) throw new NotFoundError(`prompt "${a.key}" does not exist`)
-      base = rows[0].text
+      texts = [{ text: rows[0].text, needs: rows[0].needs_values }]
       versions.push(rows[0].id)
     }
-    let template = base
     const pin = a.customer ? (a.customerPin ?? (await this.pinCustomer(a.tenantId, a.customer, false))) : undefined
     if (pin?.texts.length) {
-      const [own] = await db.query('select id, text, mode from prompt_layers where id = any($1::text[]) and key = $2 and customer = $3', [pin.texts, a.key, a.customer])
+      const [own] = await db.query('select id, text, mode, needs_values from prompt_layers where id = any($1::text[]) and key = $2 and customer = $3', [pin.texts, a.key, a.customer])
       if (own?.mode === 'replace') {
         // a text typed for a try-out is the one to try, so nothing takes its place
         if (a.overrideText === undefined) {
-          template = own.text
+          texts = [{ text: own.text, needs: own.needs_values }]
           // the prompt itself was not used, so its numbers do not count this run
           versions.splice(0, versions.length, own.id)
         }
       } else if (own) {
-        template += ADD_HEAD + own.text
+        texts.push({ text: ADD_HEAD + own.text, needs: own.needs_values })
         versions.push(own.id)
       }
     }
     // before the box's values are filled in, so a place in a customer's mail is never taken for one of the prompt
-    const parts = customerParts(template, customerValues(a.customer, pin), a.vars)
-    const missing = parts.find((p) => p.from === 'missing')
-    if (missing && a.strict) {
+    const fill = (values: Record<string, string>) => texts.map((t) => ({ needs: t.needs, parts: customerParts(t.text, values, a.vars) }))
+    const lacks = (filled: ReturnType<typeof fill>) => filled.flatMap((t) => t.parts.filter((p) => p.from === 'missing').map((p) => ({ name: p.name!, stops: t.needs || a.strict === true })))
+    const held = customerValues(a.customer, pin)
+    let filled = fill(held)
+    if (a.customerPin && a.customer && lacks(filled).length) {
+      // given to the customer after this run began: without this, a run that stopped for it could never be run again
+      filled = fill({ ...(await this.pinCustomer(a.tenantId, a.customer, false)).values, ...held })
+    }
+    const missing = lacks(filled).find((m) => m.stops)
+    if (missing) {
       // without the customer's name: the text of an error also goes to logs
       const why = a.customer ? `the customer of this run has no value "${missing.name}"` : 'this run has no customer'
       throw new FatalError(`The prompt "${a.key}" uses {{customer.${missing.name}}}, and ${why}. Give the customer that value, or write what to use without one: {{customer.${missing.name}|...}}.`, 'customer_value_missing')
     }
-    template = parts.map((p) => p.text).join('')
+    let template = filled.flatMap((t) => t.parts.map((p) => p.text)).join('')
     let memoryIds: string[] = []
     if (this.memory) {
       const mems = await this.memory.forPrompt(a.tenantId, { workflow: a.workflow, nodeId: a.nodeId, customer: a.customer })
@@ -430,20 +443,46 @@ export class PromptService implements PromptStore {
     if (!wanted && o.text === undefined) throw new NotFoundError(`prompt ${key} has no version ${o.version}`)
     const pin = o.customer ? await this.pinCustomer(tenantId, o.customer, false) : undefined
     const values = customerValues(o.customer, pin)
-    let own: { text: string; mode: CustomerTextMode; version: number | null } | undefined
-    if (o.customer && o.customerText) own = { ...o.customerText, version: null }
+    const base = o.text === undefined ? { text: wanted!.text, needsValues: wanted!.needsValues } : { text: o.text, needsValues: true }
+    const texts = await this.customerTexts(tenantId, { key })
+    let own: OwnText | undefined
+    if (o.customer && o.customerText) own = { ...o.customerText, version: null, needsValues: true }
     else if (o.customer && o.customerText === undefined) {
-      const [t] = await this.customerTexts(tenantId, { key, customer: o.customer })
+      const t = texts.find((x) => x.customer === o.customer)
       own = t?.versions.find((v) => (o.customerVersion === undefined ? v.live : v.version === o.customerVersion))
       if (!own && o.customerVersion !== undefined) throw new NotFoundError(`customer "${o.customer}" has no version ${o.customerVersion} of the prompt "${key}"`)
     }
     const parts: PreviewPart[] = []
-    if (own?.mode !== 'replace') parts.push({ source: 'prompt', version: o.text === undefined ? wanted!.version : null, pieces: customerParts(o.text ?? wanted!.text, values) })
+    if (own?.mode !== 'replace') parts.push({ source: 'prompt', version: o.text === undefined ? wanted!.version : null, pieces: customerParts(base.text, values) })
     if (own) parts.push({ source: 'customer', version: own.version, pieces: customerParts((own.mode === 'add' ? ADD_HEAD : '') + own.text, values) })
     const mems = this.memory ? await this.memory.applying(tenantId, { workflow: o.workflow, nodeId: o.nodeId, customer: o.customer }) : []
     if (mems.length) parts.push({ source: 'memory', version: null, pieces: [{ from: 'text', text: MEMORY_HEAD + memoryLines(mems) }] })
-    return { key, customer: o.customer ?? null, customerName: pin?.name ?? null, parts, missing: [...new Set(parts.flatMap((p) => p.pieces.filter((x) => x.from === 'missing').map((x) => x.name!)))] }
+    const gap = gapOf(base, own, values)
+    return { key, customer: o.customer ?? null, customerName: pin?.name ?? null, parts, missing: gap?.missing ?? [], stops: gap?.stops ?? false, gaps: await this.gaps(tenantId, base, texts) }
   }
+
+  /** Which customers, with the text of their own that is live, lack a value for a prompt, and whether a message without a customer does. */
+  private async gaps(tenantId: string, base: OwnBase, texts: CustomerText[]): Promise<PromptGaps> {
+    const rows = await this.root.forTenant(tenantId).query('select id, name, vars from client_customers where active order by lower(name), id')
+    return {
+      customers: rows.flatMap((r) => {
+        const own = texts.find((t) => t.customer === r.id)?.versions.find((v) => v.live)
+        const gap = gapOf(base, own, { ...r.vars, name: r.name })
+        return gap ? [{ id: r.id as string, name: r.name as string, ...gap }] : []
+      }),
+      nobody: gapOf(base, undefined, {}) ?? null,
+    }
+  }
+}
+
+type OwnBase = { text: string; needsValues: boolean }
+type OwnText = OwnBase & { mode: CustomerTextMode; version: number | null }
+
+function gapOf(base: OwnBase, own: (OwnBase & { mode: CustomerTextMode }) | undefined, values: Record<string, string>): PromptGap | undefined {
+  const lack = [...(own?.mode === 'replace' ? [] : [base]), ...(own ? [own] : [])]
+    .map((t) => ({ needs: t.needsValues, names: customerParts(t.text, values).filter((p) => p.from === 'missing').map((p) => p.name!) }))
+    .filter((t) => t.names.length)
+  return lack.length ? { missing: [...new Set(lack.flatMap((t) => t.names))], stops: lack.some((t) => t.needs) } : undefined
 }
 
 /** `{{customer.name}}` is the name on the Customers screen, or the id a caller gave. */

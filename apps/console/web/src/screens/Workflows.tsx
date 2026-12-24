@@ -1,49 +1,68 @@
-import { useContext, useEffect, useMemo, useState } from 'react'
-import { Hosted, PUT, getTenant, useGet, when } from '../api'
-import { boxStats } from '../canvas-stats'
+import { useContext, useEffect, useState } from 'react'
+import { Hosted, useGet, when } from '../api'
 import { PromptEditor } from '../PromptEditor'
-import { RunTest } from '../RunTest'
-import { Canvas, type Graph } from '../Canvas'
+import { WorkflowPage } from '../workflow/WorkflowPage'
 import { VersionMetricsTable, type KeyMetrics } from './PromptMetrics'
 import {
-  Button, Card, Chip, DataTable, Diff, EmptyState, ErrorBox, Field, IconButton, KIND_LABEL, KindIcon, LinkButton, Loading, Notice, PageHeader, SegmentedControl, Skeleton, Tabs, Textarea, toast, useDialog,
+  Button, Card, Chip, DataTable, EmptyState, IconButton, KIND_LABEL, KindIcon, LinkButton, Loading, Notice, PageHeader, Skeleton, Tabs, useDialog,
   type Column,
 } from '../ui'
 
-const usd = (n: number) => `$${(n ?? 0).toFixed(n < 1 ? 4 : 2)}`
+const usd = (n: number) => !n ? '$0' : `$${(n ?? 0).toFixed(n < 1 ? 4 : 2)}`
+
+interface Row {
+  key: string
+  name: string
+  href: string
+  labels: string[]
+  summary?: { runs: number; successRate: number | null; costUsd: number }
+  folder?: { needsCode: number; errors: number }
+}
+/** One row for each workflow, whether it is deployed, has files on this computer, or both. */
+export function workflowRows(deployed: any[], folders: any[]): Row[] {
+  const rows: Row[] = folders.map((f) => {
+    const w = deployed.find((x) => x.name === f.workflow)
+    return { key: `f:${f.name}`, name: f.name, href: `#/clients/${f.name}`, labels: Object.keys(w?.labels ?? {}), summary: w?.summary, folder: f }
+  })
+  const known = new Set(folders.map((f) => f.workflow))
+  return [...rows, ...deployed.filter((w) => !known.has(w.name)).map((w) => ({ key: `w:${w.name}`, name: w.name, href: `#/workflow/${encodeURIComponent(w.name)}`, labels: Object.keys(w.labels), summary: w.summary }))]
+    .sort((x, y) => (x.name < y.name ? -1 : x.name > y.name ? 1 : 0))
+}
+const labelWord = (l: string) => l.charAt(0).toUpperCase() + l.slice(1)
 
 export function Workflows() {
   const hosted = useContext(Hosted)
   const wf = useGet<any[]>('/v1/workflows')
-  const clients = useGet<any[]>(hosted ? null : '/api/clients')
-  const wfCols: Column<any>[] = [
+  const folders = useGet<any[]>(hosted ? null : '/api/clients')
+  const cols: Column<Row>[] = [
     { key: 'name', header: 'Workflow', primary: true, sort: (w) => w.name, cell: (w) => w.name },
-    { key: 'labels', header: 'Labels', cell: (w) => <span className="row">{Object.keys(w.labels).map((l) => <Chip key={l} status={l === 'live' ? 'success' : undefined}>{l}</Chip>)}</span> },
-    { key: 'runs', header: 'Runs', align: 'right', sort: (w) => w.summary.runs, cell: (w) => w.summary.runs },
-    { key: 'ok', header: 'Success', align: 'right', sort: (w) => w.summary.successRate, cell: (w) => (w.summary.successRate === null ? <span className="muted">too few runs</span> : `${Math.round(w.summary.successRate * 100)}%`) },
-    { key: 'cost', header: 'Cost', align: 'right', sort: (w) => w.summary.costUsd, cell: (w) => usd(w.summary.costUsd) },
+    {
+      key: 'state', header: 'State', cell: (w) => (
+        <span className="row">
+          <span className="muted">{w.labels.length ? labelWord([...w.labels].sort((a, b) => Number(b === 'live') - Number(a === 'live')).join(', ')) : 'Not deployed'}</span>
+          {!!w.folder?.needsCode && <Chip status="warning">{w.folder.needsCode === 1 ? 'One step needs code' : `${w.folder.needsCode} steps need code`}</Chip>}
+          {!!w.folder?.errors && <Chip status="danger">{w.folder.errors === 1 ? 'One problem' : `${w.folder.errors} problems`}</Chip>}
+        </span>
+      ),
+    },
+    { key: 'runs', header: 'Runs', align: 'right', sort: (w) => w.summary?.runs ?? 0, cell: (w) => w.summary?.runs ?? 0 },
+    { key: 'ok', header: 'Success', align: 'right', sort: (w) => w.summary?.successRate ?? null, cell: (w) => (w.summary?.successRate == null ? <span className="muted">Too few</span> : `${Math.round(w.summary.successRate * 100)}%`) },
+    { key: 'cost', header: 'Cost', align: 'right', sort: (w) => w.summary?.costUsd ?? 0, cell: (w) => usd(w.summary?.costUsd ?? 0) },
   ]
-  const clientCols: Column<any>[] = [
-    { key: 'name', header: 'Folder', primary: true, sort: (c) => c.name, cell: (c) => c.name },
-    { key: 'wf', header: 'Workflow', secondary: true, sort: (c) => c.workflow, cell: (c) => c.workflow },
-    { key: 'boxes', header: 'Boxes', align: 'right', sort: (c) => c.boxes, cell: (c) => c.boxes },
-    { key: 'state', header: 'State', cell: (c) => <span className="row">{c.ok ? <Chip status="success">Compiles</Chip> : <Chip status="danger">{c.errors} problem{c.errors > 1 ? 's' : ''}</Chip>}{c.needsCode > 0 && <Chip status="warning">{c.needsCode} need code</Chip>}</span> },
-  ]
+  const ready = wf.data && (hosted || folders.data || folders.error)
+  const rows = ready ? workflowRows(wf.data!, folders.data ?? []) : []
+  const live = rows.filter((w) => w.labels.includes('live')).length
+  const says = !ready ? null : !rows.length ? undefined : `${rows.length === 1 ? 'One workflow' : `${rows.length} workflows`}, ${live === rows.length ? (live === 1 ? 'and it is live' : 'all live') : `${live || 'none'} live`}.`
   return (
     <>
-      <PageHeader title="Workflows" description={hosted ? 'Everything this workspace runs. Building is done in the console on your own machine.' : 'Everything this workspace runs, and the client folders Ask AI has written.'} actions={hosted ? undefined : <LinkButton variant="primary" href="#/ask" icon="sparkles">Ask AI to build one</LinkButton>} />
-      <Card title="Deployed workflows" description="Open one to see its boxes, prompts and recent results." flush>
-        {!wf.data ? <Loading what="workflows" /> : (
-          <DataTable caption="Deployed workflows" columns={wfCols} rows={wf.data} rowKey={(w) => w.name} rowHref={(w) => `#/workflow/${w.name}`}
-            empty={hosted ? <EmptyState icon="workflow" title="No workflow is deployed">A workflow appears here once it has been deployed to this server.</EmptyState> : <EmptyState icon="workflow" title="No workflow is deployed" action={<LinkButton variant="primary" size="sm" href="#/ask">Ask AI to build one</LinkButton>}>A deployed workflow is a client folder that was deployed as a draft. Finish an interview, generate the files, then deploy from the client folder.</EmptyState>} />
+      <PageHeader title="Workflows" description={says} actions={hosted ? undefined : <LinkButton variant="primary" href="#/ask" icon="sparkles">Ask AI to build one</LinkButton>} />
+      {folders.error && <Notice tone="warn">The folders on this computer could not be read. {folders.error}</Notice>}
+      <Card flush>
+        {!ready ? <Loading what="workflows" /> : (
+          <DataTable caption="Workflows" columns={cols} rows={rows} rowKey={(w) => w.key} rowHref={(w) => w.href}
+            empty={<EmptyState icon="workflow" title="No workflow yet">{hosted ? 'A workflow appears here once it has been deployed to this server.' : 'Tell Ask AI what you do by hand today, or start from a blueprint.'}</EmptyState>} />
         )}
       </Card>
-      {!hosted && <Card title="Client folders" description={<>Written by Ask AI into <code>clients/</code>. They are plain files you can commit.</>} flush>
-        {!clients.data ? <Loading what="client folders" /> : (
-          <DataTable caption="Client folders" columns={clientCols} rows={clients.data} rowKey={(c) => c.name} rowHref={(c) => `#/clients/${c.name}`}
-            empty={<EmptyState icon="folder" title="No client folder yet" action={<LinkButton size="sm" href="#/ask">Go to Ask AI</LinkButton>}>A client folder holds the files of one workflow. It appears when you press Generate at the end of an interview.</EmptyState>} />
-        )}
-      </Card>}
     </>
   )
 }
@@ -71,23 +90,21 @@ function FieldTable({ schema }: { schema: any }) {
   )
 }
 
-type DTab = 'prompt' | 'tools' | 'output' | 'behaviour' | 'code' | 'history' | 'extra'
+type DTab = 'prompt' | 'tools' | 'output' | 'behaviour' | 'history' | 'extra'
 
 /**
- * The inspector drawer for one box: Prompt, Tools, Output, Behaviour, Code and History. Read only except the prompt (a new
- * version) and, for a client's own box, the code. A page can add a tab of its own (`extra`) for what belongs to that page.
+ * The inspector drawer for one box: Prompt, Tools, Output, Behaviour and History. Read only except the prompt (a new
+ * version). A page can add a tab of its own (`extra`) for what belongs to that page.
  */
-export function BoxDrawer({ id, ir, onClose, extra, extraLabel = 'This run', extraFirst }: { id: string; ir: any; onClose: () => void; /** A tab of its own for what belongs to the page that opened the drawer (a run's result, a delete button). */ extra?: React.ReactNode; extraLabel?: string; extraFirst?: boolean }) {
+export function BoxDrawer({ id, ir, onClose, extra, extraLabel = 'This run', extraFirst, onCode }: { id: string; ir: any; onClose: () => void; /** Shows the files of the step on the page's own Code tab. */ onCode?: () => void; /** A tab of its own for what belongs to the page that opened the drawer (a run's result, a delete button). */ extra?: React.ReactNode; extraLabel?: string; extraFirst?: boolean }) {
   const dialog = useDialog<HTMLElement>({ modal: false })
-  // the source of a box is read by the builder, which a hosted server does not have
-  const hosted = useContext(Hosted)
   const comps = useGet<any[]>('/v1/components')
   const [tab, setTab] = useState<DTab>(extra && extraFirst ? 'extra' : 'behaviour')
   const [touched, setTouched] = useState(false)
   const node = ir.nodes[id]
   const comp = comps.data?.find((c) => c.name === node.use)
   const promptKeys: string[] = [...new Set<string>([...(typeof node.config?.prompt === 'string' ? [node.config.prompt] : []), ...(comp?.prompts ?? [])])]
-  const tabs: [DTab, string][] = [...(extra ? ([['extra', extraLabel]] as [DTab, string][]) : []), ['prompt', 'Prompt'], ['tools', 'Tools'], ['output', 'Output'], ['behaviour', 'Behaviour'], ...(hosted ? [] : ([['code', 'Code']] as [DTab, string][])), ['history', 'History']]
+  const tabs: [DTab, string][] = [...(extra ? ([['extra', extraLabel]] as [DTab, string][]) : []), ['prompt', 'Prompt'], ['tools', 'Tools'], ['output', 'Output'], ['behaviour', 'Behaviour'], ['history', 'History']]
   // open on the prompt when the box has one, unless the person already chose a tab
   useEffect(() => { if (!touched && !(extra && extraFirst) && promptKeys.length) setTab('prompt') }, [comps.data])
   useEffect(() => {
@@ -97,7 +114,7 @@ export function BoxDrawer({ id, ir, onClose, extra, extraLabel = 'This run', ext
   }, [onClose])
   const choose = (t: DTab) => { setTouched(true); setTab(t) }
   return (
-    <aside ref={dialog} className="drawer" role="dialog" aria-label={`Box: ${node.label ?? id}`}>
+    <aside ref={dialog} className="drawer" role="dialog" aria-label={`Step: ${node.label ?? id}`}>
       <div className="dhead">
         <div className="row" style={{ flexWrap: 'nowrap', minWidth: 0 }}>
           <span className="box-tile" style={{ width: 32, height: 32 }}><KindIcon kind={comp?.kind ?? 'code'} size={17} /></span>
@@ -106,12 +123,12 @@ export function BoxDrawer({ id, ir, onClose, extra, extraLabel = 'This run', ext
             <span className="small muted"><code>{node.use}</code></span>
           </div>
         </div>
-        <IconButton icon="x" label="Close" onClick={onClose} autoFocus />
+        <span className="row" style={{ flexWrap: 'nowrap' }}>{onCode && <Button size="sm" icon="code" onClick={onCode}>Code</Button>}<IconButton icon="x" label="Close" onClick={onClose} /></span>
       </div>
       <div className="dbody">
-        <Tabs tabs={tabs} value={tab} onChange={choose} label="Box details" />
+        <Tabs tabs={tabs} value={tab} onChange={choose} label="Step details" />
         {tab === 'extra' && extra}
-        {!comp && comps.data && <Notice tone="warn">This box points at <code>{node.use}</code>, which is not built yet. Use Build it on its client folder.</Notice>}
+        {!comp && comps.data && <Notice tone="warn">This step points at <code>{node.use}</code>, which has no code yet.</Notice>}
         {tab === 'behaviour' && (
           <div className="col">
             <h3>Kind</h3><span>{comp ? KIND_LABEL[comp.kind] ?? comp.kind : 'Not built yet'}{comp?.description ? `. ${comp.description}` : ''}</span>
@@ -119,7 +136,6 @@ export function BoxDrawer({ id, ir, onClose, extra, extraLabel = 'This run', ext
             {node.over && <><h3>Repeats over</h3><code>{node.over}</code></>}
             {comp?.ports && comp.ports.length > 1 && <><h3>Exits</h3><div className="row">{comp.ports.map((p: string) => <Chip key={p}>{p}</Chip>)}</div></>}
             {comp?.portsFromConfig && !comp.ports && <p className="muted small">Exits come from the classes in the settings.</p>}
-            <p className="muted small">Prompts and the code of a client's own box are edited in their tabs. Boxes and arrows are edited in the client folder.</p>
           </div>
         )}
         {tab === 'output' && (
@@ -131,15 +147,14 @@ export function BoxDrawer({ id, ir, onClose, extra, extraLabel = 'This run', ext
             {comp ? <FieldTable schema={comp.output} /> : <span className="muted small">Known once the component is built.</span>}
           </div>
         )}
-        {tab === 'prompt' && (promptKeys.length ? promptKeys.map((k) => <PromptEditor key={k} k={k} />) : <p className="muted">This box does not use a prompt.</p>)}
+        {tab === 'prompt' && (promptKeys.length ? promptKeys.map((k) => <PromptEditor key={k} k={k} />) : <p className="muted">This step does not use a prompt.</p>)}
         {tab === 'tools' && (
           <div className="col">
-            {(comp?.tools ?? []).length ? <><h3>Tools</h3><div className="row">{comp.tools.map((t: string) => <Chip key={t}>{t}</Chip>)}</div></> : <p className="muted">This box uses no tools.</p>}
+            {(comp?.tools ?? []).length ? <><h3>Tools</h3><div className="row">{comp.tools.map((t: string) => <Chip key={t}>{t}</Chip>)}</div></> : <p className="muted">This step uses no tools.</p>}
             {(comp?.connections ?? []).length > 0 && <><h3>Connections it may use</h3><div className="row">{comp.connections.map((t: string) => <Chip key={t}>{t}</Chip>)}</div></>}
             {node.config?.connection && <><h3>Connection in this workflow</h3><Chip>{node.config.connection}</Chip></>}
           </div>
         )}
-        {tab === 'code' && <CodeTab name={node.use} />}
         {tab === 'history' && <HistoryTab workflow={ir.workflow} nodeId={id} promptKeys={promptKeys} />}
       </div>
     </aside>
@@ -153,9 +168,9 @@ function HistoryTab({ workflow, nodeId, promptKeys }: { workflow?: string; nodeI
     <div className="col" style={{ gap: 'var(--s4)' }}>
       {promptKeys.map((k) => <PromptVersions key={k} k={k} workflow={workflow} />)}
       <div className="col">
-        <h3>Recent runs of this box</h3>
+        <h3>Recent runs of this step</h3>
         {!workflow ? <p className="muted small">This workflow has no name yet, so there is no history.</p> : visits.error ? <Notice tone="warn">{visits.error}</Notice> : !visits.data ? <Skeleton h={48} /> : visits.data.length === 0 ? (
-          <EmptyState icon="play" title="This box has not run yet">When a run reaches it, its result, time and cost are listed here.</EmptyState>
+          <EmptyState icon="play" title="This step has not run yet">When a run reaches it, its result, time and cost are listed here.</EmptyState>
         ) : (
           <div className="list" style={{ border: '1px solid var(--line)', borderRadius: 'var(--r1)' }}>
             {visits.data.map((v, i) => (
@@ -180,117 +195,16 @@ function PromptVersions({ k, workflow }: { k: string; workflow?: string }) {
     <div className="col">
       <h3>Versions of <code>{k}</code></h3>
       <VersionMetricsTable k={k} versions={m.data.versions} compact />
-      <span className="small muted">Pass rate: the box finished, did not hand the work to a person, and no review changed a field it produced. Live runs of this workflow in the last 90 days only. Test score: the golden set on the first deployment that used the version. <a href={`#/prompts${workflow ? `?workflow=${encodeURIComponent(workflow)}` : ''}`}>All prompts</a></span>
+      <span className="small muted">Pass rate: the step finished, did not hand the work to a person, and no review changed a field it produced. Live runs of this workflow in the last 90 days only. Test score: the golden set on the first deployment that used the version. <a href={`#/prompts${workflow ? `?workflow=${encodeURIComponent(workflow)}` : ''}`}>All prompts</a></span>
     </div>
   )
 }
 
-interface Saved { file: string; before: string; changed: boolean; diff: string; checks: { name: string; status: string; detail: string }[]; load: { failed: { file: string; error: string }[] }; check: { ok: boolean; errors: { text: string }[] } }
-
-/**
- * The Code tab. A client's own component can be edited: Save writes the file in the client folder, type checks it, runs its
- * cases and shows the diff. Nothing is committed or pushed. Library code is shared by every client, so it is read only.
- */
-function CodeTab({ name }: { name: string }) {
-  const src = useGet<{ file: string; origin: string; editable: boolean; content: string }>(`/api/components/source?name=${encodeURIComponent(name)}`)
-  const [text, setText] = useState<string>()
-  const [busy, setBusy] = useState(false)
-  const [saved, setSaved] = useState<Saved>()
-  if (src.error) return <Notice tone="warn">{src.error}</Notice>
-  if (!src.data) return <Loading what="the code" />
-  const d = src.data
-  const shown = text ?? d.content
-  const dirty = text !== undefined && text !== d.content
-  const save = async (content: string, revert = false) => {
-    setBusy(true)
-    try {
-      const r = await PUT<Saved>('/api/components/source', { name, content })
-      setSaved(r)
-      setText(content)
-      src.reload()
-      const bad = r.checks.some((x) => x.status === 'fail') || r.load.failed.length > 0
-      toast(revert ? 'Reverted to the earlier version.' : bad ? 'Saved, but a check failed. See below.' : 'Saved to the client folder. Checks passed.', !revert && bad)
-    } catch (e) {
-      toast((e as Error).message, true)
-    } finally {
-      setBusy(false)
-    }
-  }
-  const bad = saved && (saved.checks.some((x) => x.status === 'fail') || saved.load.failed.length > 0)
-  return (
-    <div className="col">
-      <span className="small muted"><code>{d.file}</code> ({d.origin}).{' '}
-        {d.editable ? 'Saving writes this file, type checks it and runs its test cases. Nothing is committed or pushed. Deployed versions keep their own code, so deploy the workflow again to run the change.' : 'Read only: library code is shared by every client. Change it in the repository with a pull request, or build a new component for one client from its client folder.'}
-      </span>
-      {d.editable ? (
-        <>
-          <Textarea className="mono code-edit" wrap="off" spellCheck={false} rows={22} value={shown} onChange={(e) => setText(e.target.value)} aria-label={`Code of ${name}`} />
-          <div className="row">
-            <Button variant="primary" disabled={!dirty} loading={busy} onClick={() => save(shown)}>{busy ? 'Checking' : 'Save to the client folder'}</Button>
-            <Button disabled={busy || !dirty} onClick={() => { setText(undefined); setSaved(undefined) }}>Discard my changes</Button>
-          </div>
-        </>
-      ) : <pre className="json" style={{ maxHeight: 'none' }} tabIndex={0}>{d.content}</pre>}
-      {saved && (
-        <div className="col" aria-live="polite">
-          <Notice tone={bad ? 'bad' : saved.changed ? 'good' : undefined}>{saved.changed ? `Saved to ${saved.file}.` : 'Nothing changed.'}{bad ? ' A check failed, so fix it and save again, or go back to the earlier version.' : ''}</Notice>
-          <div className="list" style={{ border: '1px solid var(--line)', borderRadius: 'var(--r1)' }}>
-            {saved.checks.map((k, i) => <div key={i} className="list-item"><span className="col" style={{ gap: 0 }}><b>{k.name}</b><span className="small muted" style={{ whiteSpace: 'pre-wrap' }}>{k.detail}</span></span><Chip status={k.status === 'pass' ? 'success' : k.status === 'fail' ? 'danger' : undefined}>{k.status}</Chip></div>)}
-          </div>
-          {saved.load.failed.map((f) => <Notice key={f.file} tone="bad">{f.file} could not be loaded: {f.error}</Notice>)}
-          {!saved.check.ok && <Notice tone="bad">The workflow no longer compiles: {saved.check.errors.map((e) => e.text).join(' ')}</Notice>}
-          {saved.diff && <details open><summary><b>What changed</b></summary><Diff text={saved.diff} /></details>}
-          {saved.changed && <div className="row"><Button disabled={busy} onClick={() => save(saved.before, true)}>Go back to the version before this save</Button></div>}
-        </div>
-      )}
-    </div>
-  )
-}
-
+/** A workflow by its own name. When its files are on this computer it is the same page as the client folder. */
 export function Builder({ name }: { name: string }) {
   const hosted = useContext(Hosted)
-  const [label, setLabel] = useState<string | null>(null)
-  const wf = useGet<any>(`/v1/workflows/${name}`)
-  const g = useGet<{ bundleId: string; graph: Graph; ir: any; check: any }>(label ? `/v1/workflows/${name}/graph?label=${label}` : null)
-  const mon = useGet<{ byBox: any[] }>(`/v1/monitoring/${encodeURIComponent(name)}`)
-  const [sel, setSel] = useState<string | null>(null)
-  const labels = Object.keys(wf.data?.labels ?? {})
-  useEffect(() => {
-    if (wf.data && !label) setLabel(labels.includes('live') ? 'live' : labels.includes('draft') ? 'draft' : labels[0] ?? null)
-  }, [wf.data])
-  const comps = useGet<any[]>('/v1/components')
-  const clients = useGet<any[]>(hosted ? null : '/api/clients')
-  const folder = clients.data?.find((c) => c.workflow === name)
-  const stats = useMemo(() => boxStats(g.data?.ir, mon.data?.byBox), [g.data?.ir, mon.data?.byBox])
-  const compCols: Column<any>[] = [
-    { key: 'name', header: 'Component', primary: true, sort: (c) => c.name, cell: (c) => <code>{c.name}</code> },
-    { key: 'kind', header: 'Kind', sort: (c) => c.kind, cell: (c) => <Chip>{KIND_LABEL[c.kind] ?? c.kind}</Chip> },
-    { key: 'desc', header: 'What it does', secondary: true, cell: (c) => <span className="muted">{c.description}</span> },
-  ]
-  return (
-    <>
-      <PageHeader title={name} breadcrumbs={[{ label: 'Workflows', href: '#/workflows' }, { label: name }]} description={g.data ? `Deployment ${g.data.bundleId}` : undefined}
-        actions={<>
-          {labels.length === 1 && <Chip status={labels[0] === 'live' ? 'success' : undefined}>{labels[0]}</Chip>}
-          {labels.length > 1 && <SegmentedControl label="Show the deployment labelled" value={label ?? labels[0]} options={labels.map((l) => ({ id: l, label: l }))} onChange={(l) => { setLabel(l); setSel(null) }} />}
-          <LinkButton href={`#/runs?workflow=${name}`} icon="play">Runs</LinkButton>
-          <LinkButton href={`#/deployments/${name}`} icon="rocket">Deployments</LinkButton>
-        </>} />
-      <ErrorBox error={g.error} onRetry={g.reload} />
-      {!g.data && wf.status === 404 ? <Card flush><EmptyState icon="workflow" title="Not deployed yet">{hosted ? 'This workflow appears here once it has been deployed to this server.' : 'The picture appears after the first deploy. Running a test below deploys a draft.'}</EmptyState></Card> : !g.data ? <Skeleton h={420} /> : (
-        <>
-          {g.data.check.errors.length > 0 && <Notice tone="bad">The compiler found problems: {g.data.check.errors.map((e: any) => e.text).join(' ')}</Notice>}
-          <Canvas graph={g.data.graph} stats={stats} selected={sel} onSelect={setSel} layoutKey={`wf:${getTenant()}:${name}:${label}`} drawer={sel && g.data.ir.nodes[sel] ? <BoxDrawer id={sel} ir={g.data.ir} onClose={() => setSel(null)} /> : null} />
-          <p className="muted small">Click a box to see its prompt, tools, output, behaviour, code and history. Drag boxes to move them (Shift and drag selects several), press F for full screen.{' '}
-            {folder ? <>Boxes and arrows are edited in the client folder: <a href={`#/clients/${folder.name}`}>open {folder.name}</a>.</> : hosted ? 'Boxes and arrows are edited in the console on your own machine.' : 'This workflow has no client folder in this workspace, so its boxes and arrows cannot be edited here.'}
-          </p>
-        </>
-      )}
-      {!hosted && (wf.data || wf.status === 404) && <RunTest workflow={name} choose title="Run a test" onRan={wf.data ? undefined : wf.reload} />}
-      <Card title="Component library" description="What a box can be today. Boxes that do not fit are built from the client folder." flush>
-        {!comps.data ? <Loading what="components" /> : <DataTable caption="Component library" columns={compCols} rows={comps.data} rowKey={(c) => c.name} defaultSort={{ key: 'kind', dir: 'asc' }} />}
-      </Card>
-    </>
-  )
+  const found = useGet<{ folder: string | null }>(hosted ? null : `/api/workflows/${encodeURIComponent(name)}/folder`)
+  const me = useGet<{ memberships?: { role: string }[] }>('/v1/auth/me')
+  if (!hosted && !found.data && !found.error) return <Loading what="the workflow" />
+  return <WorkflowPage key={found.data?.folder ?? ''} folder={found.data?.folder ?? undefined} workflow={name} owner={!!me.data?.memberships?.some((m) => m.role === 'agency-owner')} />
 }
-

@@ -6,21 +6,30 @@ import { RecoveryCodes, SetupForm, useForm } from './TwoFactorSetup'
 import { Button, ErrorBox, LinkButton, Field as FormField, Input, Notice, Skeleton } from './ui'
 
 const Logo = () => (
-  <svg viewBox="0 0 32 32" aria-hidden="true" width="32" height="32"><rect width="32" height="32" rx="8" fill="var(--accent)" /><path d="M18 5L8 18h7l-1 9 10-13h-7z" fill="var(--accent-ink)" /></svg>
+  <svg viewBox="0 0 32 32" aria-hidden="true" width="32" height="32"><rect width="32" height="32" rx="8" fill="var(--ink)" /><path d="M18 5L8 18h7l-1 9 10-13h-7z" fill="var(--bg)" /></svg>
 )
 
+/** What the ticks of a run line mean, shown once before a person meets them on the first screen. */
+const LINE = 'ffffwffffffffbfffffffwffffffff'
 function Frame({ title, sub, children }: { title: string; sub?: string; children: ReactNode }) {
   return (
-    <main className="auth">
-      <section className="card auth-card" aria-labelledby="auth-title">
+    <div className="auth">
+      <main className="auth-form" aria-labelledby="auth-title">
         <div className="brand"><Logo />Code Hands AI</div>
-        <div className="col" style={{ gap: 'var(--s1)' }}>
-          <h1 id="auth-title">{title}</h1>
-          {sub && <p className="muted">{sub}</p>}
+        <div className="col auth-body">
+          <div className="col" style={{ gap: 'var(--s1)' }}>
+            <h1 id="auth-title">{title}</h1>
+            {sub && <p className="muted">{sub}</p>}
+          </div>
+          {children}
         </div>
-        {children}
-      </section>
-    </main>
+      </main>
+      <aside className="auth-side">
+        <p className="auth-says">The work runs by itself. It stops and asks when a person should decide.</p>
+        <div className="auth-line" aria-hidden="true">{[...LINE].map((c, i) => <i key={i} data-s={c} />)}</div>
+        <ul className="auth-key"><li><i data-s="f" />Went through</li><li><i data-s="w" />Waits for you</li><li><i data-s="b" />Failed, with the reason</li></ul>
+      </aside>
+    </div>
   )
 }
 
@@ -179,9 +188,9 @@ export function SignIn({ onDone, needsSetup, setupTokenRequired, providers, gues
       </form>
       {!needsSetup && <Providers names={providers} />}
       {!needsSetup && guest && (
-        <form className="col" onSubmit={visit.submit}>
+        <form className="col auth-guest" onSubmit={visit.submit}>
+          <div className="col" style={{ gap: 0 }}><b>Only want to look around?</b><span className="small muted">No account needed. Everything you see is sample data.</span></div>
           <Button type="submit" block loading={visit.busy}>Continue as guest</Button>
-          <span className="small muted">Look around with sample data. No account needed, and nothing you see is real.</span>
           <ErrorBox error={visit.error} />
         </form>
       )}

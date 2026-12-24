@@ -103,7 +103,7 @@ describe('alerts', () => {
     await ins(b, 10, 2600)
     const f = await p.quality.alerts.evaluate(T)
     expect(f).toHaveLength(1)
-    expect(f[0].message).toMatch(/box "sort" now takes 260 ms.*2\.6 times the 100 ms/)
+    expect(f[0].message).toMatch(/step "sort" now takes 260 ms.*2\.6 times the 100 ms/)
     await p.close()
   })
 

@@ -72,8 +72,8 @@ export function chooseCols(ranks: number, width: number, minZoom = 0.7, padding 
   return Math.max(1, Math.ceil(ranks / rows))
 }
 
-/** Positions for every box (top left corner). `cols` is the number of ranks per row. */
-export function layoutGraph(nodes: LNode[], edges: LEdge[], cols: number): Map<string, Pos> {
+/** Positions for every box (top left corner). `cols` is the number of ranks per row, `boxH` the height one box needs. */
+export function layoutGraph(nodes: LNode[], edges: LEdge[], cols: number, boxH = BOX_H): Map<string, Pos> {
   const pos = new Map<string, Pos>()
   if (!nodes.length) return pos
   const rank = assignRanks(nodes, edges)
@@ -98,7 +98,7 @@ export function layoutGraph(nodes: LNode[], edges: LEdge[], cols: number): Map<s
 
   const c = Math.max(1, Math.floor(cols))
   const rows = Math.ceil(lanes.length / c)
-  const step = BOX_H + LANE_GAP
+  const step = boxH + LANE_GAP
   let top = 0
   for (let row = 0; row < rows; row++) {
     const band = lanes.slice(row * c, row * c + c)

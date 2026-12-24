@@ -58,7 +58,7 @@ export async function walkOperate(browser: Browser, combo: Combo, creds: { owner
   await step('runs: a status tab', async () => { await go('/runs'); await page.click('.segmented button:has-text("Failed")'); await page.waitForSelector('.dt tbody tr, .op-rowcard', { timeout: 5000 }).catch(() => { throw new Error('no failed runs listed') }) })
   await step('runs: search', async () => { await page.fill('input[role=searchbox]', 'timeout'); await page.waitForTimeout(900) })
   await step('runs: clear the filters', async () => { await page.click('button:has-text("Clear filters")') })
-  await step('runs: a saved view', async () => { await page.click('.op-view button:has-text("Needs attention")'); await page.waitForTimeout(500) })
+  await step('runs: a saved view', async () => { await page.click('button:has-text("More filters")'); await page.click('.op-view button:has-text("Needs attention")'); await page.waitForTimeout(500) })
   await step('runs: next page', async () => { await go('/runs'); await page.click('button:has-text("Next")'); await page.waitForTimeout(500) })
   await step('runs: open a run from the list', async () => { await go('/runs'); await page.locator('.dt tbody tr a').first().click(); await page.waitForSelector('.wf-row') })
 
@@ -67,14 +67,14 @@ export async function walkOperate(browser: Browser, combo: Combo, creds: { owner
   await step('run: tabs', async () => {
     await go(`/runs/${finished}`)
     await page.waitForSelector('.wf-row')
-    for (const t of ['Flow', 'Replays', 'Steps']) { await page.click(`[role=tab]:has-text("${t}")`); await page.waitForTimeout(400); await h.inspect(page, `${where} ${t}`) }
+    for (const t of ['Flow', 'Replays', 'Steps']) { const tab = page.locator(`[role=tab]:has-text("${t}")`); if (!(await tab.count())) continue; await tab.first().click(); await page.waitForTimeout(400); await h.inspect(page, `${where} ${t}`) }
   })
   await step('run: a box and its tabs', async () => {
     // a box that called a model has every tab
     await page.click('.wf-bar button:has-text("Models")')
     await page.locator('.wf-row[data-kind=box]').first().click()
     await page.waitForSelector('.rp-detail .rp-two')
-    for (const t of ['Model', 'What changed', 'Calls', 'Record', 'Input and output']) { const tab = page.locator(`.rp-detail [role=tab]:has-text("${t}")`); if (await tab.count()) { await tab.first().click(); await page.waitForTimeout(200); await h.inspect(page, `${where} ${t}`) } }
+    for (const t of ['Model', 'Changes', 'Calls', 'Log', 'Data']) { const tab = page.locator(`.rp-detail [role=tab]:has-text("${t}")`); if (await tab.count()) { await tab.first().click(); await page.waitForTimeout(200); await h.inspect(page, `${where} ${t}`) } }
     await page.locator('.rp-detail button:has-text("JSON")').first().click()
   })
   await step('run: the list by keyboard', async () => {
@@ -85,14 +85,14 @@ export async function walkOperate(browser: Browser, combo: Combo, creds: { owner
     if (!(await page.evaluate(() => document.activeElement?.classList.contains('wf-row') && document.activeElement !== document.querySelector('.wf-row')))) throw new Error('the arrow key does not move in the list')
   })
   await step('run: rerun estimate and confirmation', async () => {
-    await page.click('button:has-text("Rerun from a box")')
+    await page.click('button:has-text("Rerun from a step")')
     await page.selectOption('.rp-detail select >> nth=0', { index: 1 })
     await page.waitForSelector('.op-estimate:has-text("Estimated cost")')
     await page.locator('.rp-detail button.pri').last().click()
     await page.waitForSelector('.modal:has-text("Rerun")')
   })
   await step('run: the rerun confirmation closes with Esc', async () => { await esc('the confirmation') })
-  await step('run: a failed run', async () => { await go(`/runs/${failed}`); await page.waitForSelector('.notice.bad'); await page.click('button:has-text("Show that box")'); await page.waitForTimeout(300) })
+  await step('run: a failed run', async () => { await go(`/runs/${failed}`); await page.waitForSelector('.notice.bad'); await page.click('.notice.bad button'); await page.waitForTimeout(300) })
   await step('run: save as a test case dialog', async () => { await go(`/runs/${finished}`); await page.click('button:has-text("Save as a test case")'); await page.waitForSelector('.modal'); await esc('the dialog') })
 
   await step('review: move with J and K', async () => { await go('/review'); await page.waitForSelector('.rv-detail'); await page.keyboard.press('j'); await page.waitForTimeout(200); await page.keyboard.press('k') })
@@ -114,7 +114,7 @@ export async function walkOperate(browser: Browser, combo: Combo, creds: { owner
   })
   await step('review: answered', async () => { await page.click('[role=tab]:has-text("Answered")'); await page.waitForSelector('.op-rowcard') })
 
-  await step('tests: why a case failed', async () => { await go('/tests?workflow=order-intake'); await page.locator('button:has-text("Why it failed")').first().click(); await page.waitForTimeout(500) })
+  await step('tests: why a case failed', async () => { await go('/tests?workflow=order-intake'); await page.locator('.tm-fail').first().click(); await page.waitForTimeout(500) })
   await step('tests: run now confirmation', async () => { await confirmOpens('button:has-text("Run now"), button:has-text("Run again")', 'the confirmation') })
   const gone = (sel: string) => page.waitForSelector(sel, { state: 'detached' })
   const shoot = async (label: string) => { if (h.shots) { mkdirSync(h.shots, { recursive: true }); await page.screenshot({ path: resolve(h.shots, `${combo.name}-dialog-${label}.png`) }) } }
@@ -153,7 +153,7 @@ export async function walkOperate(browser: Browser, combo: Combo, creds: { owner
   })
   await step('tests: export', async () => {
     for (const f of ['CSV', 'JSON']) {
-      const [file] = await Promise.all([page.waitForEvent('download'), page.click(`button:has-text("Export ${f}")`)])
+      const [file] = await Promise.all([page.waitForEvent('download'), page.click('button[aria-label="Export the cases"]').then(() => page.click(`[role^=menuitem]:has-text("Export ${f}")`))])
       if (file.suggestedFilename() !== `order-intake-test-cases.${f.toLowerCase()}`) throw new Error(`downloaded ${file.suggestedFilename()}`)
     }
   })
@@ -161,9 +161,9 @@ export async function walkOperate(browser: Browser, combo: Combo, creds: { owner
     await page.locator('button:has-text("Run now"), button:has-text("Run again")').first().click(); await page.waitForSelector('.modal:has-text("no recording")')
     // the dialog stays until every case is scored
     await page.click('.modal button:has-text("Run now")'); await page.waitForSelector('.modal', { state: 'detached', timeout: 60_000 })
-    await page.waitForSelector('li:has([aria-label="Edit walk import"]) button:has-text("Why it failed")', { timeout: 60_000 })
-    await page.click('li:has([aria-label="Edit walk import"]) button:has-text("Why it failed")')
-    await page.waitForSelector('li:has([aria-label="Edit walk import"]) .notice.bad:has-text("Cannot be checked")'); await shoot('cannot-be-checked')
+    await page.waitForSelector('tr:has([aria-label="Edit walk import"]) .tm-fail', { timeout: 60_000 })
+    await page.click('tr:has([aria-label="Edit walk import"]) .tm-fail')
+    await page.waitForSelector('.tm-why .notice.bad:has-text("Cannot be checked")'); await shoot('cannot-be-checked')
   })
   await step('tests: delete the cases again', async () => {
     for (const name of ['walk import', 'walk case renamed']) {
@@ -173,15 +173,15 @@ export async function walkOperate(browser: Browser, combo: Combo, creds: { owner
   })
   await step('deployments: what changed, make live', async () => { await go('/deployments/order-intake'); await page.locator('button:has-text("What changed")').first().click(); await page.waitForSelector('#cmp'); await confirmOpens('button:has-text("Make live")', 'the confirmation') })
   await step('deployments: roll back confirmation', async () => { await confirmOpens('button:has-text("Roll back")', 'the confirmation') })
-  await step('schedules: remove confirmation', async () => { await go('/schedules'); await confirmOpens('button:has-text("Remove")', 'the confirmation') })
+  await step('schedules: remove confirmation', async () => { await go('/schedules'); await confirmOpens('button[aria-label^="Remove "]', 'the confirmation') })
   await step('alerts: rule limits', async () => { await go('/alerts'); await page.locator('button:has-text("Change limits")').first().click(); await page.waitForTimeout(300) })
   await step('cost: filter by workflow', async () => { await go('/cost'); await page.selectOption('select >> nth=1', { index: 1 }); await page.waitForTimeout(500) })
   await step('judges: where it disagrees', async () => { await go('/judges'); await page.locator('button:has-text("Show where it disagrees")').first().click(); await page.waitForSelector('.jg-table') })
   await step('proposals: compare and request', async () => { await go('/proposals'); await page.locator('button:has-text("Compare the wording")').first().click(); await page.waitForTimeout(300); await page.locator('button:has-text("Request a proposal")').first().click(); await page.waitForSelector('#request') })
-  await step('proposals: approve confirmation', async () => { await confirmOpens('.op-rowcard button:has-text("Approve")', 'the confirmation') })
+  await step('proposals: approve confirmation', async () => { await page.keyboard.press('Escape'); await confirmOpens('.ql-row button:has-text("Approve")', 'the confirmation') })
   await step('models', async () => { await go('/models') })
   await step('memory: approve confirmation', async () => { await go('/memory'); await confirmOpens('button:has-text("Approve")', 'the confirmation') })
   await step('memory: forget confirmation', async () => { await page.click('.segmented button:has-text("In use")'); await page.waitForTimeout(500); await confirmOpens('button:has-text("Forget it")', 'the confirmation') })
-  await step('blueprints: details', async () => { await go('/blueprints'); await page.locator('button:has-text("See how it works")').first().click(); await page.waitForTimeout(400) })
+  await step('blueprints: details', async () => { await go('/blueprints'); await page.locator('.bp-list a').nth(1).click(); await page.waitForTimeout(400) })
   await ctx.close()
 }

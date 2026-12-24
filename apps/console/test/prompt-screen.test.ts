@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { draftOf, editedText, linesOfUse, shownPieces, textState, versionInUse, writtenBy, type CustomerText, type PromptUse } from '../web/src/prompt-view.ts'
+import { draftOf, editedText, gapLines, linesOfUse, shownPieces, textState, versionInUse, writtenBy, type CustomerText, type PromptUse } from '../web/src/prompt-view.ts'
 
 describe('what the prompt screen shows', () => {
   const v = (version: number, labels: string[]) => ({ version, labels })
@@ -36,6 +36,13 @@ describe('what the prompt screen shows', () => {
     expect(versionInUse([use('a', 'live', 2), use('b', 'live', 3)])).toBeUndefined()
     expect(versionInUse([use('a', 'draft', 4)])).toBeUndefined()
     expect(linesOfUse([use('a', 'live', 2), use('a', 'draft', 4)])).toEqual([{ workflow: 'a', boxes: 'Draft the reply', versions: 'live uses version 2, draft uses version 4' }])
+  })
+
+  it('says per value who has none', () => {
+    const c = (name: string, ...missing: string[]) => ({ id: name, name, missing, stops: true })
+    expect(gapLines({ customers: [c('Contoso', 'zip'), c('Fabrikam', 'zip', 'vat')], nobody: { missing: ['zip'], stops: true } })).toEqual(['zip: Contoso, Fabrikam and messages without a customer', 'vat: Fabrikam'])
+    expect(gapLines({ customers: ['A', 'B', 'C', 'D', 'E', 'F', 'G'].map((n) => c(n, 'zip')), nobody: null })).toEqual(['zip: A, B, C, D, E and 2 more'])
+    expect(gapLines({ customers: [], nobody: null })).toEqual([])
   })
 
   it('sets the places the box fills in apart, and drops the empty lines that only join the parts', () => {

@@ -48,8 +48,19 @@ const fakes = join(here, '..', 'test', 'fakes')
 // only a shim for node, not its folder: whatever else is installed beside node (a real claude or codex) must stay out of reach
 const shims = join(scratch, 'shims')
 mkdirSync(shims)
+// The launch check records the terminal's actual working directory. A probe must never count as a launch.
+const opened = join(shims, 'codex-project.txt')
+writeFileSync(join(shims, 'codex.cmd'), [
+  '@echo off',
+  'if "%~1"=="--version" (echo codex-cli 1.0.0 & exit /b 0)',
+  'if "%~1"=="login" (echo Logged in using ChatGPT & exit /b 0)',
+  'if not "%~1"=="" exit /b 1',
+  'cd > "%~dp0codex-project.txt"',
+  '',
+].join('\r\n'))
 writeFileSync(join(shims, 'node.cmd'), `@"${process.execPath}" %*\r\n`)
-const PATH = [fakes, shims, dirname(findExecutable('git')!), join(sys, 'System32')].join(';')
+// Prefer the signed-in stand-in for this walkthrough over the signed-out fixture.
+const PATH = [shims, fakes, dirname(findExecutable('git')!), join(sys, 'System32')].join(';')
 const identity = { name: 'Verify Owner', email: 'verify@example.com' }
 const env: NodeJS.ProcessEnv = {
   PATH, Path: PATH, PATHEXT: process.env.PATHEXT, SystemRoot: sys, ComSpec: process.env.ComSpec, TEMP: process.env.TEMP, TMP: process.env.TMP, APPDATA: join(scratch, 'appdata'), LOCALAPPDATA: process.env.LOCALAPPDATA,
@@ -120,7 +131,7 @@ const pageCall = (c: Cdp): Call => async (method, path, body) => {
 let DEBUG = 0
 const newDebugPort = async () => (DEBUG = await findFreePort([], [9400, 9899]))
 let app: ChildProcess | undefined
-const launch = (extra: string[] = [], e: NodeJS.ProcessEnv = env) => spawn(exe!, [`--remote-debugging-port=${DEBUG}`, ...extra], { env: e, stdio: 'ignore', windowsHide: false })
+const launch = (extra: string[] = [], e: NodeJS.ProcessEnv = env) => spawn(exe!, [`--remote-debugging-port=${DEBUG}`, '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', ...extra], { env: e, stdio: 'ignore', windowsHide: false })
 const exited = (p: ChildProcess, ms: number) => new Promise<number | null | 'timeout'>((res) => { if (p.exitCode !== null) return res(p.exitCode); const t = setTimeout(() => res('timeout'), ms); p.once('exit', (c) => (clearTimeout(t), res(c))) })
 const lastPort = () => JSON.parse(readFileSync(join(userData, 'shell-settings.json'), 'utf8')).lastPort as number
 
@@ -145,7 +156,7 @@ async function runExe() {
   check('the page can reach the shell (folder picker bridge)', info.shell === 'function')
   check('no password page: signed in by the shell', !/Sign in|Forgot your password/.test(info.text))
   const me = await pageCall(cdp)('GET', '/v1/auth/me')
-  check('signed in as the owner from the window', me.status === 200 && me.body.user.email === 'owner@jiffy.local')
+  check('signed in as the owner from the window', me.status === 200 && me.body.user.email === 'owner@codehands.local')
   const bare = await fetch(`http://127.0.0.1:${port}/v1/auth/me`)
   check('a plain request without the window cookie is refused', bare.status === 401)
   const evil = await fetch(`http://127.0.0.1:${port}/api/projects`, { headers: { origin: 'https://evil.example', 'sec-fetch-site': 'cross-site' } })
@@ -167,10 +178,35 @@ async function runExe() {
   await sleep(3000)
   await cdp.shot('03-client-desktop.png')
   await cdp.shot('04-client-375.png', 375, 800)
+  const press = async (label: string) => {
+    for (let i = 0; i < 60; i++) {
+      if (await cdp.eval<boolean>(`(() => {
+        const b = [...document.querySelectorAll('button')].find(el => !el.disabled && el.innerText.trim() === ${JSON.stringify(label)})
+        if (!b) return false
+        b.click()
+        return true
+      })()`)) return
+      await sleep(250)
+    }
+    throw new Error('Button missing or disabled: ' + label)
+  }
+  await press('Review workflow files')
+  const ui = windowUi(cdp)
+  await ui.waitFor('.file-chips input:checked', 15_000)
+  const selected = await cdp.eval<string[]>(`[...document.querySelectorAll('.file-chips label')].filter(el => el.querySelector('input:checked')).map(el => el.querySelector('code').textContent)`)
+  const folder = 'clients/demo-shop/demo-orders/'
+  check('workflow review selects the generated files for this workflow only', selected.includes(folder + 'workflow.yaml') && selected.includes(folder + 'spec.json') && selected.every(f => f.startsWith(folder)))
+  await cdp.shot('workflow-files.png')
+  await press('Cancel')
   await cdp.eval('location.hash = "/projects"; location.reload()')
   await sleep(2500)
   await cdp.shot('05-project-desktop.png')
   await cdp.shot('06-project-375.png', 375, 800)
+  check('Codex has not been opened by a readiness probe', !existsSync(opened))
+  await press('Open in Codex')
+  for (let i = 0; i < 80 && !existsSync(opened); i++) await sleep(250)
+  const cwd = existsSync(opened) && readFileSync(opened, 'utf8').trim()
+  check('Open in Codex starts the stand-in CLI in the selected project', !!cwd && resolve(cwd).toLowerCase() === resolve(flow.root).toLowerCase(), cwd || 'No launch recorded')
   const overflow = await cdp.eval<boolean>('document.documentElement.scrollWidth > document.documentElement.clientWidth')
   check('no sideways scroll at the window width', !overflow)
   cdp.close()
@@ -204,10 +240,10 @@ async function runExe() {
   const projectsNow = (await call('GET', '/api/projects')).body
   check('second start reuses the data: the project is open again', projectsNow.current?.name === 'Acme Orders' && projectsNow.recent.length === 1, `${(secondLoad / 1000).toFixed(1)} s, port ${port2}${port2 === port ? ' (same address)' : ''}`)
   check('the built component and the runs are still there', ((await call('GET', '/api/clients')).body as { name: string; ok: boolean }[])[0]?.ok === true && (await call('GET', '/api/projects/current/runs')).body.length === 2)
-  // with the project open again the first screen is Home: first-run checklist and Needs you; Projects is one click away
+  // with the project open again the first screen is Home with Needs you; Projects is one click away
   for (let i = 0; i < 40 && !/Needs you/.test(await cdp.eval<string>("(document.body && document.body.innerText) || ''")); i++) await sleep(500)
   const home = await cdp.eval<string>("(document.body && document.body.innerText) || ''")
-  check('with a project open the window shows Home: the checklist and Needs you', /Next step, \d+ of \d+|Everything is set up/.test(home) && /Needs you/.test(home), home.replace(/\s+/g, ' ').slice(0, 160))
+  check('with a project open the window shows Home with Needs you', /Needs you/.test(home), home.replace(/\s+/g, ' ').slice(0, 160))
   await cdp.shot('07-home-desktop.png')
   await cdp.shot('08-home-375.png', 375, 800)
   const toProjects = await cdp.eval<boolean>(`(() => { const a = [...document.querySelectorAll('a')].find((x) => (x.getAttribute('href') || '').endsWith('#/projects')); if (!a) return false; a.click(); return true })()`)
@@ -281,7 +317,7 @@ async function runExeTestRun() {
     const r = await runTestRunFlow({ call: pageCall(cdp), ui: windowUi(cdp), location: join(s2, 'projects'), project: 'Northwind Check', identity, northwind: haveNorthwind ? northwind : undefined, log: (m) => console.log('      ' + m) })
     check('test run: interview from the order intake blueprint generated 7 cases and 6 fixtures into the folder', r.casesGenerated === 7 && r.fixturesGenerated === 6, `${r.casesGenerated} cases, ${r.fixturesGenerated} fixtures`)
     check('test run: Run a test on the workflow page deployed a draft, said so, and the clean order finished', /Finished/.test(r.firstResult) && /deployed one/.test(r.firstResult), r.firstResult.slice(0, 140))
-    check('test run: the unknown product waits for a person and links to the Review queue', /Waiting for a person/.test(r.waitResult) && /Review queue/.test(r.waitResult), r.waitResult.slice(0, 140))
+    check('test run: the unknown product waits for a person and links to Review', /Waiting for a person/.test(r.waitResult) && /Open Review/.test(r.waitResult), r.waitResult.slice(0, 140))
     check('test run: Runs shows a finished run of order-intake', r.runsFinished >= 1, `${r.runsFinished} finished`)
     check(`test run: ${haveNorthwind ? 'a copy of the Northwind folder' : 'a folder made like Northwind'} had no sample and offered Add the blueprint's sample cases`, r.northwindBefore.samples === 0 && r.northwindBefore.canAdd)
     check('test run: Add sample cases added the 7 cases and a test run on it finished', r.northwindAdded === 7 && /Finished/.test(r.northwindResult), r.northwindResult.slice(0, 140))

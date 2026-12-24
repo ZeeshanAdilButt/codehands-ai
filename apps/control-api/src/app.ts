@@ -4,7 +4,7 @@ import { streamSSE } from 'hono/streaming'
 import { routePath } from 'hono/route'
 import { z, ZodError } from 'zod'
 import { newId, PlatformError, type ComponentDef, modelCapabilitySchema, parseWorkflow, parseWorkflowYaml, portsOf, irToGraph } from '@ap/core'
-import { CompileError, analyzeWorkflow, toJson } from '@ap/runtime'
+import { CompileError, analyzeWorkflow, fieldOrders, toJson } from '@ap/runtime'
 import { cors } from 'hono/cors'
 import { bodyLimit } from 'hono/body-limit'
 import { AuthError, BUNDLE_LABELS, can, runDocument, safeEqual } from '@ap/services'
@@ -19,6 +19,7 @@ import { mountReviewNotices } from './notice-routes.ts'
 import { mountCustomers } from './customer-routes.ts'
 import { mountConnectionSetup } from './connections-routes.ts'
 import { ImportBody, importYaml } from './workflow-import.ts'
+import { mountVersionFiles } from './version-files.ts'
 import { HttpError, type Env } from './context.ts'
 import { installAuth } from './auth.ts'
 import { metricsReader } from './metrics.ts'
@@ -268,7 +269,7 @@ export function createApp(p: Platform, o: AppOptions = {}) {
     const b = id ? await s.deployments.get(t(c), id) : undefined
     if (!b) throw new HttpError(404, 'That deployment was not found.')
     const boxes = await p.componentsOf(t(c), b)
-    return c.json({ name, bundleId: b.id, graph: irToGraph(b.ir, boxes), ir: b.ir, check: { errors: analyzeWorkflow(b.ir, boxes).errors.map((text) => ({ text })) } })
+    return c.json({ name, bundleId: b.id, graph: irToGraph(b.ir, boxes), fields: fieldOrders(b.ir, boxes), ir: b.ir, check: { errors: analyzeWorkflow(b.ir, boxes).errors.map((text) => ({ text })) } })
   })
 
   /** Check a draft workflow without saving it: every mapping type error, missing component and unreachable box. */
@@ -786,6 +787,7 @@ export function createApp(p: Platform, o: AppOptions = {}) {
 
   mountQuality(app, p, { t, json, HttpError })
   mountReviewNotices(app, p, { t, json })
+  mountVersionFiles(app, p, t)
   mountCustomers(app, p, { t, json })
   mountConnectionSetup(app, p, { t, builder: !!o.mount })
 

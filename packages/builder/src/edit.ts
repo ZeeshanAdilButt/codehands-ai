@@ -10,6 +10,8 @@ export type CanvasEdit =
   | { op: 'set-model'; id: string; model: ModelSpec; models?: Record<string, ModelSpec> }
   | { op: 'set-input'; id: string; in: Record<string, unknown>; over?: string }
   | { op: 'set-config'; id: string; label?: string; config: Record<string, unknown> }
+  /** The step runs other code, with the same settings, inputs and arrows. */
+  | { op: 'set-use'; id: string; use: string }
 
 export interface EditResult {
   text: string
@@ -161,6 +163,12 @@ export function editWorkflowYaml(text: string, edit: CanvasEdit, registry: Compo
         doc.deleteIn(['nodes', edit.id, 'config'])
       }
       notes.push(`Updated settings on ${edit.id}.`)
+      return { text: doc.toString({ lineWidth: 0 }), notes }
+    }
+    case 'set-use': {
+      if (!has(edit.id)) throw new EditError(`There is no box ${edit.id}.`)
+      if (!registry.has(edit.use)) throw new EditError(`There is no component called ${edit.use}.`)
+      doc.setIn(['nodes', edit.id, 'use'], edit.use)
       return { text: doc.toString({ lineWidth: 0 }), notes }
     }
   }

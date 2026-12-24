@@ -4,7 +4,7 @@ import { useAttention } from './attention'
 import { ChangePassword, FirstPasswordBanner } from './Account'
 import { ClientHome } from './ClientView'
 import { SecurityDialog } from './Security'
-import { CLIENT_NAV, GROUPS, activeItem, navFor, needsBuilder, type NavGroup, type NavItem } from './nav'
+import { CLIENT_NAV, GROUPS, TABS, activeItem, navFor, needsBuilder, type NavGroup, type NavItem } from './nav'
 import { Palette, navCommands, type Command } from './Palette'
 import { agencyRoute } from './Routes'
 import { Projects, ProjectHeader, type ProjectsInfo } from './screens/Projects'
@@ -18,7 +18,7 @@ interface Me {
 }
 
 export const Logo = () => (
-  <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="var(--accent)" /><path d="M18 5L8 18h7l-1 9 10-13h-7z" fill="var(--accent-ink)" /></svg>
+  <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="var(--ink)" /><path d="M18 5L8 18h7l-1 9 10-13h-7z" fill="var(--bg)" /></svg>
 )
 
 type Theme = 'light' | 'dark' | 'auto'
@@ -37,8 +37,8 @@ const typing = (t: EventTarget | null) => t instanceof HTMLElement && (t.isConte
 
 const SHORTCUTS: [string, string[]][][] = [
   [['Open the command palette', ['Ctrl', 'K']], ['Open the command palette', ['/']], ['Show this list', ['?']], ['Close a dialog, drawer or menu', ['Esc']]] as [string, string[]][],
-  [['Go to Home', ['g', 'h']], ['Go to Ask AI', ['g', 'a']], ['Go to Workflows', ['g', 'w']], ['Go to Runs', ['g', 'r']], ['Go to the Review queue', ['g', 'q']], ['Go to Cost', ['g', 'c']]] as [string, string[]][],
-  [['Full screen canvas', ['F']], ['Delete the selected box or arrow', ['Delete']], ['Undo a move or an arrow', ['Ctrl', 'Z']], ['Redo', ['Ctrl', 'Shift', 'Z']], ['Select several boxes', ['Shift', 'drag']]] as [string, string[]][],
+  [['Go to Home', ['g', 'h']], ['Go to Ask AI', ['g', 'a']], ['Go to Workflows', ['g', 'w']], ['Go to Runs', ['g', 'r']], ['Go to Review', ['g', 'q']], ['Go to Cost', ['g', 'c']]] as [string, string[]][],
+  [['Full screen canvas', ['F']], ['Delete the selected step or arrow', ['Delete']], ['Undo a move or an arrow', ['Ctrl', 'Z']], ['Redo', ['Ctrl', 'Shift', 'Z']], ['Select several steps', ['Shift', 'drag']]] as [string, string[]][],
   [['Send an answer in Ask AI', ['Ctrl', 'Enter']]] as [string, string[]][],
 ]
 const SHORTCUT_TITLES = ['Anywhere', 'Go to (press g, then the key)', 'On a canvas', 'Ask AI']
@@ -87,6 +87,9 @@ function NewWorkspace({ onClose, onMade }: { onClose: () => void; onMade: (id: s
 }
 
 /** The frame around every signed-in screen: navigation by task, switchers, command palette, phone bar, and the screen itself. */
+/** On a phone the settings are a strip that scrolls sideways: the page you are on is moved into sight. */
+const intoStrip = (a: HTMLAnchorElement | null) => { const nav = a?.parentElement; if (a && nav && nav.scrollWidth > nav.clientWidth) nav.scrollLeft = a.offsetLeft - nav.offsetLeft - (nav.clientWidth - a.offsetWidth) / 2 }
+
 export function Shell({ me, reloadMe }: { me: Me; reloadMe: () => Promise<void> }) {
   const hash = useHash()
   const [theme, setTheme] = useState(getTheme)
@@ -212,7 +215,8 @@ export function Shell({ me, reloadMe }: { me: Me; reloadMe: () => Promise<void> 
       { id: 'a:keys', label: 'Show keyboard shortcuts', group: 'Actions', icon: 'keyboard', hint: '?', run: () => setHelp(true) },
     )
     if (!desktop) acts.push({ id: 'a:out', label: 'Sign out', group: 'Actions', icon: 'logout', run: () => void signOut() })
-    return [...navCommands(items), ...acts]
+    const tabs: Command[] = isAgency ? TABS.map((t) => ({ id: `t:${t.path}`, label: t.label, group: 'Go to', icon: 'gauge', keywords: t.keywords, run: () => { location.hash = t.path } })) : []
+    return [...navCommands(items), ...tabs, ...acts]
   }, [items, isAgency, isOwner, desktop, hosted, theme, palette])
 
   /* keyboard: Ctrl+K and / open the palette, ? the help, g then a letter goes somewhere */
@@ -256,7 +260,7 @@ export function Shell({ me, reloadMe }: { me: Me; reloadMe: () => Promise<void> 
     { label: 'Keyboard shortcuts', icon: 'keyboard', hint: '?', onSelect: () => setHelp(true) },
     ...(me.guest ? [{ label: 'Leave the guest visit', icon: 'logout' as const, onSelect: () => void signOut() }] : !desktop ? [{ label: 'Sign-in and security', icon: 'lock' as const, onSelect: () => setSecurity(true) }, { label: 'Change password', icon: 'key' as const, onSelect: () => setChanging(true) }, { label: 'Sign out', icon: 'logout' as const, danger: true, onSelect: () => void signOut() }] : []),
     ...(me.version ? [{ label: `Version ${me.version}`, heading: true } as MenuItem] : []),
-    ...(about.data?.boxIsolation === false ? [{ label: 'Box isolation is off', heading: true } as MenuItem] : []),
+    ...(about.data?.boxIsolation === false ? [{ label: 'Step isolation is off', heading: true } as MenuItem] : []),
   ]
 
   const navLink = (n: NavItem) => {
@@ -265,13 +269,18 @@ export function Shell({ me, reloadMe }: { me: Me; reloadMe: () => Promise<void> 
       <a key={n.path} href={`#${n.path}`} aria-current={current?.path === n.path ? 'page' : undefined} aria-label={rail && count ? `${n.label}, ${count} waiting` : rail ? n.label : undefined}>
         <Icon name={n.icon as IconName} size={17} />
         <span className="nav-label">{n.label}</span>
-        {count > 0 && <span className={`count ${n.badge === 'alerts' ? '' : ''}`} aria-label={`${count} waiting`}>{count > 99 ? '99+' : count}</span>}
+        {count > 0 && <span className={`count ${n.badge === 'alerts' ? 'quiet' : ''}`} aria-label={`${count} waiting`}>{count > 99 ? '99+' : count}</span>}
         {count > 0 && <span className="nav-badge-dot" aria-hidden="true" />}
       </a>
     )
     return rail ? <Tooltip key={n.path} text={count ? `${n.label} (${count})` : n.label} side="right">{a}</Tooltip> : a
   }
-  const grouped = GROUPS.map((g) => [g, items.filter((n) => n.group === g)] as [NavGroup, NavItem[]]).filter(([, l]) => l.length)
+  // what is set up once is one entry here, with its own list beside the page; a client has too few screens to need that
+  const settings = isAgency ? items.filter((n) => n.group === 'Settings') : []
+  const inSettings = current?.group === 'Settings' && settings.length > 0
+  const grouped = GROUPS.filter((g) => !(isAgency && g === 'Settings')).map((g) => [g, items.filter((n) => n.group === g)] as [NavGroup, NavItem[]]).filter(([, l]) => l.length)
+  const settingsA = settings.length > 0 && <a href={`#${settings[0].path}`} aria-current={inSettings ? 'page' : undefined} aria-label={rail ? 'Settings' : undefined}><Icon name="settings" size={17} /><span className="nav-label">Settings</span></a>
+  const settingsLink = settingsA && (rail ? <Tooltip text="Settings" side="right">{settingsA}</Tooltip> : settingsA)
   const waiting = attention.reviews + attention.alerts
 
   const bottom: { path?: string; label: string; icon: Parameters<typeof Icon>[0]['name']; badge?: number; onClick?: () => void }[] = isAgency
@@ -302,7 +311,7 @@ export function Shell({ me, reloadMe }: { me: Me; reloadMe: () => Promise<void> 
             )}
             {desktop && !rail && (
               <Menu label="Switch project" items={projectItems} triggerClass="switcher"
-                trigger={<><span className="avatar" style={{ width: 28, height: 28, background: 'var(--accent-soft)', color: 'var(--ink)' }}><Icon name="folder" size={15} /></span><span className="grow"><span className="sw-label">Project</span><span className="sw-name">{projectsGet.data!.current?.name ?? 'None open'}</span></span><Icon name="chevronsUpDown" size={14} /></>} />
+                trigger={<><span className="avatar" style={{ width: 28, height: 28, }}><Icon name="folder" size={15} /></span><span className="grow"><span className="sw-label">Project</span><span className="sw-name">{projectsGet.data!.current?.name ?? 'None open'}</span></span><Icon name="chevronsUpDown" size={14} /></>} />
             )}
             {isAgency && (
               <button className="jump" onClick={() => setPalette(true)} aria-label="Search and jump to" aria-keyshortcuts="Control+K">
@@ -312,12 +321,13 @@ export function Shell({ me, reloadMe }: { me: Me; reloadMe: () => Promise<void> 
           </div>
           <nav className="nav" aria-label="Screens">
             {grouped.map(([g, list]) => {
-              const open = g === 'Home' || rail || !closed.includes(g) || list.some((n) => n.path === current?.path)
+              const plain = g === 'Home' || !isAgency
+              const open = plain || rail || !closed.includes(g) || list.some((n) => n.path === current?.path)
               return (
                 <div key={g} className="nav-group">
-                  {g !== 'Home' && (rail ? <div className="nav-rule" role="separator" /> : (
+                  {!plain && (rail ? <div className="nav-rule" role="separator" /> : (
                     <button className="nav-group-head" aria-expanded={open} onClick={() => toggleGroup(g)}>
-                      <Icon name="chevronDown" size={12} /><span>{g}</span>
+                      <span>{g}</span><Icon name="chevronDown" size={12} />
                     </button>
                   ))}
                   {open && list.map(navLink)}
@@ -327,6 +337,7 @@ export function Shell({ me, reloadMe }: { me: Me; reloadMe: () => Promise<void> 
           </nav>
         </div>
         <div className="side-foot">
+          {settings.length > 0 && <nav className="nav" aria-label="Set-up">{settingsLink}</nav>}
           <Menu label="Account and theme" items={themeItems} triggerClass="userbtn" align="start" width={248}
             trigger={<><Avatar name={me.user.name || me.user.email} /><span className="who"><b>{me.user.name || me.user.email}</b><span>{desktop ? 'This computer' : me.guest ? 'Sample data' : me.user.email}</span></span><Icon name="more" size={16} /></>} />
         </div>
@@ -336,7 +347,12 @@ export function Shell({ me, reloadMe }: { me: Me; reloadMe: () => Promise<void> 
         <main id="main" ref={mainRef} tabIndex={-1} className={`main ${wide ? 'wide' : ''}`} key={`${tenant}:${projectsGet.data?.current?.key ?? ''}:${currentKey}:${wide ? first + second : ''}`}>
           {desktop && !needProject && <ProjectHeader info={projectsGet.data!} />}
           {!desktop && about.data?.firstLoginPending && <FirstPasswordBanner onChange={() => setChanging(true)} />}
-          <Hosted.Provider value={hosted}><Guest.Provider value={me.guest === true}>{view}</Guest.Provider></Hosted.Provider>
+          <Hosted.Provider value={hosted}><Guest.Provider value={me.guest === true}>{inSettings ? (
+            <div className="settings">
+              <nav className="settings-nav" aria-label="Settings">{settings.map((n) => <a key={n.path} ref={current?.path === n.path ? intoStrip : undefined} href={`#${n.path}`} aria-current={current?.path === n.path ? 'page' : undefined}>{n.label}</a>)}</nav>
+              <div className="page-in">{view}</div>
+            </div>
+          ) : view}</Guest.Provider></Hosted.Provider>
         </main>
       </div>
 
@@ -344,7 +360,7 @@ export function Shell({ me, reloadMe }: { me: Me; reloadMe: () => Promise<void> 
         {bottom.map((b) => b.path ? (
           <a key={b.label} href={`#${b.path}`} aria-current={current?.path === b.path ? 'page' : undefined}><Icon name={b.icon} size={20} />{b.label}{!!b.badge && <span className="count" aria-label={`${b.badge} waiting`}>{b.badge}</span>}</a>
         ) : (
-          <button key={b.label} onClick={b.onClick} aria-expanded={menu}><Icon name={b.icon} size={20} />{b.label}{waiting > 0 && <span className="count" aria-label={`${waiting} waiting`}>{waiting}</span>}</button>
+          <button key={b.label} onClick={b.onClick} aria-expanded={menu}><Icon name={b.icon} size={20} />{b.label}{waiting > attention.reviews && <span className="count" aria-label={`${waiting - attention.reviews} waiting`}>{waiting - attention.reviews}</span>}</button>
         ))}
       </nav>
 

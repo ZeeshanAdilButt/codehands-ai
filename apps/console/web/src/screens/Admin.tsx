@@ -2,7 +2,8 @@ import { useState } from 'react'
 import { PUT, POST, useGet, when } from '../api'
 import { nudgeAttention } from '../attention'
 import { LoginNote, useAi, type Readiness } from '../AskWith'
-import { Button, Card, Chip, DataTable, EmptyState, ErrorBox, Field, Input, Loading, PageHeader, Select, StatusText, Textarea, confirmDialog, toast, type Column } from '../ui'
+import { RunWithCard } from '../RunWith'
+import { Button, ErrorBox, Fact, Facts, Field, Input, Loading, PageHeader, Select, StatusText, confirmDialog, toast } from '../ui'
 
 // Models, Deployments and Memory moved to their own files with the other Operate screens.
 export { Models } from './Models'
@@ -34,9 +35,9 @@ function ChatApiSettings({ providers, save }: { providers: Readiness[]; save: (p
     setBusy(false)
   }
   return (
-    <Card title="DeepSeek, OpenAI and compatible APIs" description="Choose the service that issued your key. You can use it for Ask AI, Build it and workflow models.">
+    <Fact title="DeepSeek, OpenAI and compatible APIs" hint="Choose the service that issued your key. You can use it for Ask AI, Build it and workflow models.">
       <form className="col" onSubmit={(e) => { e.preventDefault(); if (!disabled && !busy) void submit() }}>
-        <div className="split">
+        <div className="form-grid">
           <Field label="API provider"><Select disabled={busy} value={id} onChange={(e) => { reset(); setId(e.target.value) }}>
             {providers.filter((p) => p.api).map((p) => <option key={p.id} value={p.id}>{p.label.replace(' API key', '')}</option>)}
           </Select></Field>
@@ -52,11 +53,11 @@ function ChatApiSettings({ providers, save }: { providers: Readiness[]; save: (p
           </Field>
         )}
         <div className="row">
-          <Button type="submit" variant="primary" loading={busy} disabled={disabled || busy}>Save API settings</Button>
-          {api.source === 'settings' && <Button type="button" variant="danger" disabled={busy} onClick={() => void submit(true)}>Remove saved key</Button>}
+          <Button type="submit" loading={busy} disabled={disabled || busy}>Save API settings</Button>
+          {api.source === 'settings' && <Button type="button" variant="quiet" disabled={busy} onClick={() => void submit(true)}>Remove saved key</Button>}
         </div>
       </form>
-    </Card>
+    </Fact>
   )
 }
 
@@ -94,40 +95,41 @@ export function Settings() {
       <PageHeader title="AI settings" description="Use a signed-in CLI or an API key. Select a ready provider under Ask with. Each Test sends one real request and may incur charges." />
       <ErrorBox error={ai.error} onRetry={ai.reload} />
       {!ai.data ? <Loading what="AI settings" /> : (
-        <>
-          <Card title="Options" description="Which login is used, and who is billed for it." flush>
-            <div className="list">
+        <Facts>
+          <RunWithCard atOnce={s.localAtOnce} save={save} />
+          <Fact title="Options" hint="Which login is used, and who is billed for it.">
+            <ul className="ql">
               {ai.data.providers.map((p) => (
-                <div key={p.id} className="list-item">
-                  <span className="col" style={{ gap: 4, flex: '1 1 320px', minWidth: 0 }}><StatusText tone={p.ready ? 'g' : undefined}><b>{p.label}</b></StatusText><span className="small muted">{p.detail}</span>
+                <li key={p.id}><div className="ql-row">
+                  <span className="ql-what" style={{ gap: 4 }}><StatusText tone={p.ready ? 'g' : undefined}><b>{p.label}</b></StatusText><span className="small muted">{p.detail}</span>
                     <LoginNote login={p.login} />
                     {test[p.id] && test[p.id] !== 'busy' && <span className="small" style={{ color: test[p.id].ok ? 'var(--good)' : 'var(--bad)' }}>{test[p.id].message}{test[p.id].ms ? ` (${test[p.id].ms} ms)` : ''}</span>}</span>
-                  {p.id !== 'scripted' && <Button size="sm" disabled={!p.ready && !p.refused} loading={test[p.id] === 'busy'} onClick={() => runTest(p.id)} icon="bolt" title="Makes one small real call">Test</Button>}
-                </div>
+                  {p.id !== 'scripted' && <Button size="sm" disabled={!p.ready && !p.refused} loading={test[p.id] === 'busy'} onClick={() => runTest(p.id)} title="Makes one small real call">Test</Button>}
+                </div></li>
               ))}
-            </div>
-          </Card>
+            </ul>
+          </Fact>
           <ChatApiSettings providers={ai.data.providers} save={save} />
-          <Card title="Anthropic API key" description="Used when you choose Anthropic API key under Ask with. Calls cost money at the API price.">
+          <Fact title="Anthropic API key" hint="Used when you choose Anthropic API key under Ask with. Calls cost money at the API price.">
             {s.anthropicKey ? <p>A key is set from the <b>{s.anthropicKey.source}</b> (ends <code>{s.anthropicKey.hint.slice(3)}</code>).</p> : <p className="muted">No key yet.</p>}
             <form className="col" onSubmit={async (e) => { e.preventDefault(); if (!key.trim() || !keyOk) return; setKeyBusy(true); const ok = await save({ anthropicApiKey: key.trim() }); setKeyBusy(false); if (ok) setKey('') }}>
               <Field label="Paste a key" help="Kept encrypted in this app’s data folder on this machine, and never sent to the browser again. The environment variable ANTHROPIC_API_KEY is used first when it is set." error={keyOk ? undefined : 'An Anthropic key starts with sk-. Check what you pasted.'}><Input type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} placeholder="sk-ant-..." /></Field>
-              <div className="row"><Button type="submit" variant="primary" loading={keyBusy} disabled={!key.trim() || !keyOk}>Save key</Button>{s.anthropicKey?.source === 'settings' && <Button variant="danger" onClick={removeKey}>Remove saved key</Button>}</div>
+              <div className="row"><Button type="submit" loading={keyBusy} disabled={!key.trim() || !keyOk}>Save key</Button>{s.anthropicKey?.source === 'settings' && <Button type="button" variant="quiet" onClick={removeKey}>Remove saved key</Button>}</div>
             </form>
-          </Card>
-          <Card title="Models" description="Leave empty to use each tool's own default.">
-            <div className="split">
+          </Fact>
+          <Fact title="Models" hint="Leave empty to use each tool's own default.">
+            <div className="form-grid">
               {([['anthropicModel', 'Anthropic API model', 'claude-sonnet-5-5'], ['claudeModel', 'Claude Code CLI model', 'default'], ['codexModel', 'Codex CLI model', 'default']] as const).map(([k, label, ph]) => (
                 <Field key={k} label={label}><Input type="text" value={models[k] ?? s[k] ?? ''} placeholder={ph} onChange={(e) => setModels({ ...models, [k]: e.target.value })} /></Field>
               ))}
             </div>
             <div className="row"><Button onClick={() => save(models).then((ok) => ok && setModels({}))} disabled={!Object.keys(models).length}>Save models</Button></div>
-          </Card>
-          <Card title="Claude Code and your subscription">
-            <p className="muted">By default the Claude Code CLI does not see <code>ANTHROPIC_API_KEY</code>, so it uses your Claude subscription sign-in. If it is signed in only through an API key, tick this box. If your own Claude settings file sets a key, the CLI still uses it; the line under the Claude Code CLI above says which sign-in it is really using.</p>
+          </Fact>
+          <Fact title="Claude Code and your subscription">
+            <p>By default the Claude Code CLI does not see <code>ANTHROPIC_API_KEY</code>, so it uses your Claude subscription sign-in. Tick this box to pay with an API key instead, also for workflows that run with Claude Code. The line under the Claude Code CLI above says which sign-in is used.</p>
             <label className="check-row"><input type="checkbox" checked={!!s.claudeUseEnvKey} onChange={(e) => save({ claudeUseEnvKey: e.target.checked })} /> Let Claude Code use ANTHROPIC_API_KEY from the environment</label>
-          </Card>
-        </>
+          </Fact>
+        </Facts>
       )}
     </>
   )

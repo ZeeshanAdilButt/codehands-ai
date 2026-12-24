@@ -152,7 +152,7 @@ Because every outside call is in the event log, a past run can be **replayed**: 
 
 This gives us, from one mechanism:
 
-- **Rerun from a box** in the UI, with a different model or prompt, safely.
+- **Rerun from a step** in the UI, with a different model or prompt, safely.
 - **Regression tests from real traffic.** Any run a person marks as correct becomes a test case. Before a bundle goes live, it replays the test set and shows the score next to the live bundle's score.
 - **Shadow mode.** A new bundle runs beside live on real input, with Actions turned into no-ops, and the two outputs are compared.
 - **Hardness.** How often a case fails across versions tells us how hard it is.

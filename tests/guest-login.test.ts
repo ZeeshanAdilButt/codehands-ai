@@ -194,7 +194,7 @@ describe('with AP_GUEST_LOGIN=1', () => {
     const before = await count()
     await refreshGuestSamples(p)
     expect(await count()).toBe(before)
-    await db.query(`update runs set created_at = created_at - interval '6 days', dedupe_key = 'old:' || id`)
+    await db.query(`update runs set created_at = created_at - interval '6 days', dedupe_key = 'old:' || id, source_key = 'old:' || id`)
     await refreshGuestSamples(p)
     expect(await count()).toBe(before * 2)
     expect(await db.query(`select 1 from runs where status = 'waiting'`)).toHaveLength(0)

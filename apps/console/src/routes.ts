@@ -1,12 +1,12 @@
 import { createHash } from 'node:crypto'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { join } from 'node:path'
 import { Hono } from 'hono'
 import { CHAT_APIS, chatBaseUrl, requestFields, type Env } from '@ap/control-api'
 import { z, ZodError } from 'zod'
 import { parse as parseYaml } from 'yaml'
-import { insideRoot, type ProviderId } from '@ap/ai-providers'
+import type { ProviderId } from '@ap/ai-providers'
 import {
   EditError, editWorkflowYaml, canGenerate, checkClient, checkWorkflow, clientSlug, generateFolder, rebuildCheck, writeRebuildRecord, diffSpecs, frozenWrites, frozenDrift, markStale, readFrozen, lockedBoxes, setLock, planWrite, emptySpec, ProcessSpecSchema, irToGraph, listClientFiles, newInterview, packCode, readClientIr, specToIr,
   takeTurn, writeClientFiles, addRecordedCase, readRecordedCases, runComponentCases, type RecordedCall, specFromBlueprint, refOf, TOPICS, readBlueprintSamples, blueprintSampleFiles, writeFileText, readCases, sampleCases, hasUsableCases, upsertCaseYaml, type InterviewState, type OwnerInput, MAX_REPAIRS,
@@ -14,7 +14,7 @@ import {
 import { describeOutcome } from './outcome.ts'
 import { fileText, planPrompt, type PromptPlan, type SyncVersion } from './prompt-sync.ts'
 import { repeatScore } from './repeat.ts'
-import { HARNESS_SETTINGS, modelsInSpec, modelSpecSchema, parseClientTables, parseWorkflow, parseWorkflowYaml, PlatformError, stableStringify, TABLES_FILE, type ModelSpec } from '@ap/core'
+import { HARNESS_SETTINGS, isStandInModel, modelsInSpec, modelSpecSchema, parseClientTables, parseWorkflow, parseWorkflowYaml, PlatformError, stableStringify, TABLES_FILE, type ModelSpec } from '@ap/core'
 import { safeFileName } from '@ap/services'
 import { scopedDocuments, workingValue } from '@ap/ports'
 import { readEvents } from '@ap/runtime'
@@ -23,7 +23,10 @@ import { firstLoginPending, savedAnthropicKey, type ConsoleContext } from './con
 import { HttpError } from './errors.ts'
 import { NoProjectError } from './projects.ts'
 import { projectRoutes } from './project-routes.ts'
+import { codeRoutes } from './code-routes.ts'
+import { platformStep, STEP_NAME } from './step-source.ts'
 import { databaseRoutes } from './database-routes.ts'
+import { chooseRunWith, runWithView } from './run-with.ts'
 
 
 const NL = String.fromCharCode(10)
@@ -72,7 +75,8 @@ export function builderRoutes(c: ConsoleContext) {
   const loadOwn = (name: string) => c.projects.loadWorkspace(TT(), clientSlug(name))
   const clientDir = (name: string) => join(cdir(), clientSlug(name))
   const needClient = (name: string) => {
-    if (!existsSync(clientDir(name))) throw new HttpError(404, `There is no client folder called ${name}.`)
+    // a name without letters or digits would stand for the folder that holds them all
+    if (!clientSlug(name) || !existsSync(clientDir(name))) throw new HttpError(404, `There is no client folder called ${name}.`)
   }
   /** A blueprint's files as Generate copies them into a folder. */
   const blueprintSource = (name: string) => {
@@ -89,7 +93,7 @@ export function builderRoutes(c: ConsoleContext) {
   api.put('/ai/settings', async (ctx) => {
     const { chatApi, anthropicApiKey, ...settings } = await body(ctx, z.object({
       anthropicApiKey: z.string().nullable().optional(), anthropicModel: z.string().optional(),
-      claudeModel: z.string().optional(), codexModel: z.string().optional(), claudeUseEnvKey: z.boolean().optional(),
+      claudeModel: z.string().optional(), codexModel: z.string().optional(), claudeUseEnvKey: z.boolean().optional(), localAtOnce: z.number().int().min(1).max(8).optional(),
       chatApi: z.object({
         id: z.enum(CHAT_APIS), model: z.string().trim().max(256).optional(),
         apiKey: z.string().trim().min(1).max(8192).regex(/^[!-~]+$/).nullable().optional(),
@@ -116,6 +120,12 @@ export function builderRoutes(c: ConsoleContext) {
     }
     if (Object.keys(settings).length) c.settings.update(settings)
     return ctx.json(await aiView(true))
+  })
+  /** "Run workflows with": who answers for the steps that name no real model. */
+  api.get('/ai/run-with', async (ctx) => ctx.json(await runWithView(c, TT(), { fresh: ctx.req.query('fresh') === '1', offer: ctx.req.query('offer') === '1' })))
+  api.put('/ai/run-with', async (ctx) => {
+    const b = await body(ctx, z.object({ model: z.string().min(1).max(256).nullable(), live: z.boolean().optional() }))
+    return ctx.json(await chooseRunWith(c, TT(), b, ctx.get('actor')))
   })
   api.put('/ai/last', async (ctx) => {
     const b = await body(ctx, z.object({ provider: Provider }))
@@ -355,7 +365,13 @@ export function builderRoutes(c: ConsoleContext) {
         ? readdirSync(cdir())
             .filter((n) => statSync(join(cdir(), n)).isDirectory() && existsSync(join(cdir(), n, 'workflow.yaml')))
             .map((n) => {
-              const ir = readClientIr(cdir(), n)
+              let ir
+              try {
+                ir = readClientIr(cdir(), n)
+              } catch {
+                // one folder with a mistake in workflow.yaml must not hide the others
+                return { name: n, workflow: null, boxes: 0, ok: false, needsCode: 0, errors: 1, built: 0 }
+              }
               const ck = checkWorkflow(ir, componentsOf(n))
               return { name: n, workflow: ir.workflow, boxes: Object.keys(ir.nodes).length, ok: ck.ok, needsCode: ck.needsCode.length, errors: ck.errors.length, built: scope().builds.list(clientSlug(n)).filter((b: { status: string }) => b.status === 'accepted').length }
             })
@@ -378,15 +394,10 @@ export function builderRoutes(c: ConsoleContext) {
     return ctx.json({ name: clientSlug(name), workflow: ir?.workflow ?? null, description: ir?.description ?? '', ir, graph, check, files: listClientFiles(clientDir(name)), cases: casesOf(name), connections: await connectionsOf(name), builds: scope().builds.list(clientSlug(name)) })
   })
 
-  api.get('/clients/:name/file', (ctx) => {
-    const name = ctx.req.param('name')
-    const rel = ctx.req.query('path') ?? ''
-    needClient(name)
-    if (!insideRoot(clientDir(name), rel) || rel.startsWith('.jiffy')) throw new HttpError(403, 'That path is outside the client folder.')
-    const f = resolve(clientDir(name), rel)
-    if (!existsSync(f) || !statSync(f).isFile()) throw new HttpError(404, 'No such file.')
-    return ctx.json({ path: rel, content: readFileSync(f, 'utf8') })
-  })
+  api.route('/', codeRoutes(c, {
+    tenant: TT, workspaceDir: cdir, clientDir, needClient, componentsOf, loadOwn,
+    folderOf: (workflow) => { const s = sourceOf(workflow); return s.kind === 'folder' ? s.name : undefined },
+  }))
 
   /** Makes the folder's files again from spec.json and the inputs of the last Generate, and says whether they come out the same. */
   /**
@@ -400,7 +411,7 @@ export function builderRoutes(c: ConsoleContext) {
     if (existsSync(tablesFile(name))) throw new HttpError(409, 'This workflow uses its own data tables, which the server cannot create yet.')
     await loadOwn(name)
     const check = checkClient(cdir(), name, componentsOf(name))
-    if (!check.ok || check.needsCode.length) throw new HttpError(409, 'The workflow does not compile yet, or has boxes that need code, so it cannot be downloaded for the server.', { check })
+    if (!check.ok || check.needsCode.length) throw new HttpError(409, 'The workflow does not compile yet, or has steps that need code, so it cannot be downloaded for the server.', { check })
     const yaml = readFileSync(join(dir, 'workflow.yaml'), 'utf8')
     const ir = parseWorkflowYaml(yaml)
     const need = needsOf(componentsOf(name), ir)
@@ -504,7 +515,7 @@ export function builderRoutes(c: ConsoleContext) {
     if ((edit.op === 'connect' || edit.op === 'disconnect') && !edit.port) {
       const fromId = edit.from
       const from = irToGraph(readClientIr(cdir(), name), componentsOf(name)).nodes.find((n) => n.id === fromId)
-      if (from && from.exits.length > 1) throw new HttpError(400, `The box ${from.label} has several exits (${from.exits.join(', ')}). Say which exit the arrow starts from.`)
+      if (from && from.exits.length > 1) throw new HttpError(400, `The step ${from.label} has several exits (${from.exits.join(', ')}). Say which exit the arrow starts from.`)
       edit = { ...edit, port: from?.exits[0] ?? 'default' }
     }
     let out
@@ -612,7 +623,7 @@ export function builderRoutes(c: ConsoleContext) {
     await loadOwn(name)
     const check = checkClient(cdir(), name, componentsOf(name))
     if (!check.ok) throw new HttpError(409, 'The workflow does not compile yet, so it cannot be deployed.', { check })
-    if (check.needsCode.length) throw new HttpError(409, `These boxes still need code: ${check.needsCode.map((n) => n.label ?? n.nodeId).join(', ')}. Use Build it first.`, { check })
+    if (check.needsCode.length) throw new HttpError(409, `These steps still need code: ${check.needsCode.map((n) => n.label ?? n.nodeId).join(', ')}. Use Build it first.`, { check })
     const dir = clientDir(name)
     const ir = parseWorkflowYaml(readFileSync(join(dir, 'workflow.yaml'), 'utf8'))
     // before anything is written: code that cannot be packed stops the deploy
@@ -947,7 +958,7 @@ export function builderRoutes(c: ConsoleContext) {
     const run = (await db.query('select id, workflow, status, bundle_id from runs where id = $1', [runId]))[0]
     if (!run) throw new HttpError(404, 'That run was not found.')
     const nr = await db.query('select node_id, status, model, prompt_versions from node_runs where run_id = $1 and node_id = $2 order by visit', [runId, nodeId])
-    if (!nr.length) throw new HttpError(404, 'This box did not run in that run, so there is nothing to rerun from it.')
+    if (!nr.length) throw new HttpError(404, 'This step did not run in that run, so there is nothing to rerun from it.')
     const ids = [...new Set(nr.flatMap((n: any) => (Array.isArray(n.prompt_versions) ? (n.prompt_versions as string[]) : [])))]
     // a customer's text that was used instead of the prompt is the text this box ran with
     const rows = ids.length ? await db.query(`select id, key, version, text from prompt_versions where id = any($1::text[]) union all select id, key, version, text from prompt_layers where id = any($1::text[]) and mode = 'replace'`, [ids]) : []
@@ -976,10 +987,10 @@ export function builderRoutes(c: ConsoleContext) {
     const nodeId = ctx.req.param('node')
     const { view, client, boxes } = await caseBoxesOf(ctx.req.param('id'))
     const box = boxes.find((x) => x.id === nodeId)
-    if (!client || !box) throw new HttpError(409, 'Real test cases are kept for boxes whose code is in the client folder. This box uses a library component, or its code is not built yet.')
+    if (!client || !box) throw new HttpError(409, 'Real test cases are kept for steps whose code is in the client folder. This step uses a library component, or its code is not built yet.')
     const row = view.nodes.filter((n: any) => n.nodeId === nodeId && (b.visit === undefined || n.visit === b.visit)).at(-1)
-    if (!row) throw new HttpError(404, 'This box did not run in that run.')
-    if (row.status !== 'ok') throw new HttpError(409, 'This box did not finish in that run, so there is no answer to keep. Save a case from a run where it worked.')
+    if (!row) throw new HttpError(404, 'This step did not run in that run.')
+    if (row.status !== 'ok') throw new HttpError(409, 'This step did not finish in that run, so there is no answer to keep. Save a case from a run where it worked.')
     const bundle = view.run.bundleId ? await c.p.services.deployments.get(TT(), view.run.bundleId) : undefined
     const raw = { ...((bundle?.ir.nodes[nodeId]?.config as Record<string, unknown>) ?? readClientIr(cdir(), client).nodes[nodeId]?.config ?? {}), ...(bundle?.tuning.nodeConfig[nodeId] ?? {}) }
     const config = Object.fromEntries(Object.entries(raw).filter(([k]) => !(HARNESS_SETTINGS as readonly string[]).includes(k)))
@@ -1022,9 +1033,9 @@ export function builderRoutes(c: ConsoleContext) {
     const name = ctx.req.param('name')
     needClient(name)
     const node = readClientIr(cdir(), name).nodes[ctx.req.param('box')]
-    if (!node) throw new HttpError(404, 'There is no box with that id in this workflow.')
+    if (!node) throw new HttpError(404, 'There is no step with that id in this workflow.')
     const dir = join(clientDir(name), 'components', ...node.use.split('/'))
-    if (!existsSync(join(dir, 'component.ts'))) throw new HttpError(409, 'This box has no code in the client folder, so there is nothing to test. Build it first.')
+    if (!existsSync(join(dir, 'component.ts'))) throw new HttpError(409, 'This step has no code in the client folder, so there is nothing to test. Build it first.')
     const checks = await runComponentCases(join(dir, 'component.ts'), join(dir, 'tests', 'cases.yaml'), ctx.req.param('box'))
     return ctx.json({ box: ctx.req.param('box'), real: readRecordedCases(dir).length, checks })
   })
@@ -1051,7 +1062,7 @@ export function builderRoutes(c: ConsoleContext) {
     let promptTexts: Record<string, string> | undefined
     if (b.promptText !== undefined) {
       const key = b.promptKey ?? box.prompts[0]?.key
-      if (!key || !box.prompts.some((p: any) => p.key === key)) throw new HttpError(400, 'This box did not use that prompt.')
+      if (!key || !box.prompts.some((p: any) => p.key === key)) throw new HttpError(400, 'This step did not use that prompt.')
       promptTexts = { [key]: b.promptText }
     }
     let bundleId = (box.run.bundle_id as string | null) ?? undefined
@@ -1082,11 +1093,12 @@ export function builderRoutes(c: ConsoleContext) {
   api.post('/runs/:id/rerun-box/estimate', async (ctx) => {
     const b = await body(ctx, z.object({ nodeId: z.string(), model: modelSpecSchema.optional() }))
     const db = c.p.root.forTenant(TT())
-    const run = (await db.query('select id from runs where id = $1', [ctx.req.param('id')]))[0]
+    const run = (await db.query('select id, bundle_id from runs where id = $1', [ctx.req.param('id')]))[0]
     if (!run) throw new HttpError(404, 'That run was not found.')
+    const runWith = run.bundle_id ? (await c.p.services.deployments.get(TT(), run.bundle_id))?.tuning.runWith : undefined
     const nodes = await db.query('select node_id, visit, model, tokens_in, tokens_out, cost_usd from node_runs where run_id = $1 order by started_at nulls last, visit', [ctx.req.param('id')])
     const from = nodes.findIndex((n: any) => n.node_id === b.nodeId)
-    if (from < 0) throw new HttpError(404, 'This box did not run in that run, so there is nothing to rerun from it.')
+    if (from < 0) throw new HttpError(404, 'This step did not run in that run, so there is nothing to rerun from it.')
     const prices = await c.p.services.admin.models(TT())
     const price = (name: string | null | undefined) => prices.find((m: any) => m.name === name) as { inputPerMTok: number; outputPerMTok: number; provider: string } | undefined
     const primaryModel = b.model ? modelsInSpec(b.model)[0] : undefined
@@ -1096,17 +1108,19 @@ export function builderRoutes(c: ConsoleContext) {
       }
     }
     const rows = nodes.slice(from).map((n: any) => {
-      const model: string | null = n.node_id === b.nodeId && primaryModel ? primaryModel : n.model
+      const named: string | null = n.node_id === b.nodeId && primaryModel ? primaryModel : n.model
+      const model = named && runWith && isStandInModel(named) ? runWith : named
       const p = price(model)
       const usd = p ? (n.tokens_in * p.inputPerMTok + n.tokens_out * p.outputPerMTok) / 1_000_000 : 0
       return { nodeId: n.node_id as string, model, tokensIn: n.tokens_in as number, tokensOut: n.tokens_out as number, usd, beforeUsd: n.cost_usd as number }
     })
-    const real = !!b.model && modelsInSpec(b.model).some((m) => !m.startsWith('fake') && price(m)?.provider !== 'fake')
+    // a stand-in is answered by what the deployment runs with: a plan costs nothing, but it is a real answer
+    const real = !!b.model && modelsInSpec(b.model).some((m) => !!runWith || (!m.startsWith('fake') && price(m)?.provider !== 'fake'))
     const label = b.model ? (typeof b.model === 'string' ? b.model : `${b.model.strategy} (${modelsInSpec(b.model).join(', ')})`) : (nodes[from].model ?? null)
     return ctx.json({
       from: b.nodeId, model: label, boxes: rows, skipped: from,
-      estimateUsd: rows.reduce((a: number, r: any) => a + r.usd, 0), beforeUsd: rows.reduce((a: number, r: any) => a + r.beforeUsd, 0), real,
-      note: rows.every((r: any) => r.tokensIn + r.tokensOut === 0) ? 'These boxes recorded no tokens, so there is nothing to price. A box that calls no model costs nothing.' : null,
+      estimateUsd: rows.reduce((a: number, r: any) => a + r.usd, 0), beforeUsd: rows.reduce((a: number, r: any) => a + r.beforeUsd, 0), real, runWith: runWith ?? null,
+      note: rows.every((r: any) => r.tokensIn + r.tokensOut === 0) ? 'These steps recorded no tokens, so there is nothing to price. A step that calls no model costs nothing.' : null,
     })
   })
 
@@ -1124,16 +1138,17 @@ export function builderRoutes(c: ConsoleContext) {
     return ctx.json({ name, bundleId: b.id, graph: irToGraph(b.ir, own), ir: b.ir, check: ck })
   })
 
-  /** Source of a component, for the Code tab. Library components come from packages/components; accepted client components from clients/. */
+  /** The client folder that holds a component: `client` when it is given, else the first one of the workspace. */
+  const holderOf = (name: string, client?: string) =>
+    (client !== undefined ? [clientSlug(client)].filter(Boolean) : existsSync(cdir()) ? readdirSync(cdir()) : []).find((cl) => existsSync(join(cdir(), cl, 'components', name, 'component.ts')))
+  /** Source of a component, for the Code tab. The platform's own come from the library or a blueprint, a client's from its folder. */
   api.get('/components/source', (ctx) => {
     const name = ctx.req.query('name') ?? ''
-    if (!/^[a-z]+(-[a-z]+)*\/[a-z0-9]+(-[a-z0-9]+)*$/.test(name)) throw new HttpError(400, 'That is not a component name.')
-    const lib = join(c.librarySrc, name + '.ts')
-    if (existsSync(lib)) return ctx.json({ name, origin: 'library', editable: false, file: `packages/components/src/${name}.ts`, content: readFileSync(lib, 'utf8') })
-    for (const cl of existsSync(cdir()) ? readdirSync(cdir()) : []) {
-      const f = join(cdir(), cl, 'components', name, 'component.ts')
-      if (existsSync(f)) return ctx.json({ name, origin: 'client', client: cl, editable: true, file: `clients/${TT()}/${cl}/components/${name}/component.ts`, content: readFileSync(f, 'utf8') })
-    }
+    if (!STEP_NAME.test(name)) throw new HttpError(400, 'That is not a component name.')
+    const step = platformStep(c, name)
+    if (step) return ctx.json({ name, origin: step.origin, blueprint: step.blueprint?.title, editable: false, file: step.shown, content: readFileSync(step.file, 'utf8') })
+    const cl = holderOf(name, ctx.req.query('client'))
+    if (cl) return ctx.json({ name, origin: 'client', client: cl, editable: true, file: `clients/${TT()}/${cl}/components/${name}/component.ts`, content: readFileSync(join(cdir(), cl, 'components', name, 'component.ts'), 'utf8') })
     throw new HttpError(404, 'There is no code for this component yet. It still needs to be built.')
   })
 
@@ -1152,10 +1167,10 @@ export function builderRoutes(c: ConsoleContext) {
    * changes through a pull request. The file is written in the client folder, then type-checked and tested in a copy.
    */
   api.put('/components/source', async (ctx) => {
-    const b = await body(ctx, z.object({ name: z.string(), content: z.string() }))
-    if (!/^[a-z]+(-[a-z]+)*\/[a-z0-9]+(-[a-z0-9]+)*$/.test(b.name)) throw new HttpError(400, 'That is not a component name.')
-    if (existsSync(join(c.librarySrc, b.name + '.ts'))) throw new HttpError(403, 'This is a library component, shared by every client. Change it in the repository with a pull request. To change it for one client only, build a new component for that client.')
-    const owner = (existsSync(cdir()) ? readdirSync(cdir()) : []).find((cl) => existsSync(join(cdir(), cl, 'components', b.name, 'component.ts')))
+    const b = await body(ctx, z.object({ name: z.string(), content: z.string(), client: z.string().optional() }))
+    if (!STEP_NAME.test(b.name)) throw new HttpError(400, 'That is not a component name.')
+    if (platformStep(c, b.name)) throw new HttpError(403, 'This is a library component, shared by every client. Change it in the repository with a pull request. To change it for one client only, build a new component for that client.')
+    const owner = holderOf(b.name, b.client)
     if (!owner) throw new HttpError(404, 'There is no code for this component in a client folder of this workspace.')
     let saved
     try {

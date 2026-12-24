@@ -208,8 +208,8 @@ function Result({ phase, deployedNow, sample, again, keepWaiting, onTestSystem }
       {same !== undefined && <p className="small muted">{same ? 'That is what the sample said would happen.' : 'That is different from what the sample said would happen.'}</p>}
       {o.path.length > 0 && (
         <div className="col" style={{ gap: 4 }}>
-          <span className="small muted">The path through the boxes</span>
-          <ol className="row" style={{ listStyle: 'none', padding: 0, margin: 0, gap: 6 }} aria-label="Path through the boxes">
+          <span className="small muted">The path through the steps</span>
+          <ol className="row" style={{ listStyle: 'none', padding: 0, margin: 0, gap: 6 }} aria-label="Path through the steps">
             {o.path.map((p, i) => <li key={`${p.id}-${i}`}><Chip status={p.state === 'failed' ? 'danger' : p.state === 'waiting' ? 'accent' : undefined}>{p.label}{p.exit ? ` (${p.exit})` : ''}</Chip></li>)}
           </ol>
         </div>
@@ -224,7 +224,7 @@ function Result({ phase, deployedNow, sample, again, keepWaiting, onTestSystem }
       )}
       <div className="row">
         <LinkButton href={`#/runs/${o.runId}`} variant={o.kind === 'finished' ? 'primary' : undefined}>Open the run</LinkButton>
-        {o.kind === 'waiting' && <LinkButton variant="primary" href="#/review">Open the Review queue</LinkButton>}
+        {o.kind === 'waiting' && <LinkButton variant="primary" href="#/review">Open Review</LinkButton>}
         {(o.kind === 'failed' || o.kind === 'refused') && <Button onClick={again}>Try again</Button>}
         {(o.kind === 'finished' || o.kind === 'waiting') && <><Button onClick={again}>Run it again</Button><span className="small muted">One more run may incur model charges.</span></>}
       </div>

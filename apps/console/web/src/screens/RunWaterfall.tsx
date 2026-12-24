@@ -15,8 +15,8 @@ function itemsOf(s: Span) {
   return bad ? <b className="wf-bad">{bad} of {all.toLocaleString()} failed</b> : plural(all, 'item')
 }
 
-export function Waterfall({ trace, selected, onSelect, label, kindOf, open, setOpen, onMore }: {
-  trace: Trace; selected: string; onSelect: (s: Span) => void; label: (node: string) => string; kindOf: (node: string) => string | undefined
+export function Waterfall({ trace, selected, onSelect, onNear, label, idOf, kindOf, open, setOpen, onMore }: {
+  trace: Trace; selected: string; onSelect: (s: Span) => void; /** A row is pointed at: its details can be fetched already. */ onNear: (s: Span) => void; label: (node: string) => string; idOf: (node: string) => string | undefined; kindOf: (node: string) => string | undefined
   open: ReadonlySet<string>; setOpen: (o: Set<string>) => void; onMore: (parent: Span, offset: number, count: number) => Promise<void>
 }) {
   const { root, totals } = trace
@@ -73,16 +73,18 @@ export function Waterfall({ trace, selected, onSelect, label, kindOf, open, setO
     try { await onMore(parent, after, Math.min(n, 200)) } finally { setLoading('') }
   }
 
-  return (
-    <section className="card flush wf" aria-label="What the run did">
-      <div className="wf-bar">
-        <Segmented label="Show" value={show} onChange={setShow} options={[
+  const choices: { value: Show; label: string; count?: number }[] = [
           { value: 'all', label: 'All' }, ...(totals.failed ? [{ value: 'problems' as const, label: 'Problems', count: totals.failed }] : []),
-          ...(totals.modelCalls ? [{ value: 'models' as const, label: 'Models', count: totals.modelCalls }] : []), ...(waits ? [{ value: 'waits' as const, label: 'Waits', count: waits }] : []),
-        ]} />
+          ...(totals.modelCalls ? [{ value: 'models' as const, label: 'Models' }] : []), ...(waits ? [{ value: 'waits' as const, label: 'Waits' }] : []),
+        ]
+
+  return (
+    <section className="wf" aria-label="What the run did">
+      <div className="wf-bar">
+        {choices.length > 1 && <Segmented label="Show" value={show} onChange={setShow} options={choices} />}
         <span className="row wf-tools">
           {foldable.length > 0 && show === 'all' && (foldable.some((id) => !open.has(id))
-            ? <button type="button" className="sm quiet" onClick={() => setOpen(new Set(foldable))}>Open all</button> : <button type="button" className="sm quiet" onClick={() => setOpen(new Set())}>Fold all</button>)}
+            ? <button type="button" className="sm quiet icon-btn" aria-label="Open all steps" title="Open all" onClick={() => setOpen(new Set(foldable))}><Icon name="expand" /></button> : <button type="button" className="sm quiet icon-btn" aria-label="Fold all steps" title="Fold all" onClick={() => setOpen(new Set())}><Icon name="shrink" /></button>)}
           <button type="button" className="sm quiet icon-btn" aria-label="Zoom out" title="Zoom out" disabled={zoom <= 1} onClick={() => setZoom(zoom / 2)}><Icon name="minus" /></button>
           <button type="button" className="sm quiet icon-btn" aria-label="Zoom in on the time bars" title="Zoom in on the time bars" disabled={zoom >= 16} onClick={() => setZoom(zoom * 2)}><Icon name="plus" /></button>
         </span>
@@ -101,36 +103,33 @@ export function Waterfall({ trace, selected, onSelect, label, kindOf, open, setO
             const words = `${nameOf(s, label)}, ${STATE_WORDS[s.state]}, ${dur(s.ms)}${s.costUsd ? `, ${usd(s.costUsd)}` : ''}${s.slowest ? ', on the slowest path' : ''}`
             return (
               <div key={s.id} className="wf-row" role="treeitem" data-id={s.id} data-state={s.state} data-kind={s.kind} aria-level={r.depth + 1} aria-expanded={r.canOpen ? r.open : undefined} aria-selected={s.id === selected} aria-label={words}
-                tabIndex={s.id === current ? 0 : -1} onClick={() => onSelect(s)} onKeyDown={(e) => onKey(e, i)} style={{ '--depth': r.depth } as React.CSSProperties}>
+                tabIndex={s.id === current ? 0 : -1} onClick={() => onSelect(s)} onPointerEnter={() => onNear(s)} onKeyDown={(e) => onKey(e, i)} style={{ '--depth': r.depth } as React.CSSProperties}>
                 <span className="wf-name">
-                  {r.canOpen ? <button type="button" className="wf-fold" tabIndex={-1} aria-hidden="true" onClick={(e) => { e.stopPropagation(); toggle(s, !r.open) }}><Icon name={r.open ? 'chevronDown' : 'chevronRight'} size={14} /></button> : <span className="wf-fold" />}
+                  {r.canOpen ? <span className="wf-fold" aria-hidden="true" onClick={(e) => { e.stopPropagation(); toggle(s, !r.open) }}><Icon name={r.open ? 'chevronDown' : 'chevronRight'} size={14} /></span> : <span className="wf-fold" />}
                   {s.kind === 'box' || s.kind === 'loop' ? <KindIcon kind={s.kind === 'loop' ? 'for-each' : kindOf(s.name) ?? 'code'} size={15} /> : <Icon name={ICONS[s.kind] ?? 'code'} size={14} />}
-                  <span className="wf-label" title={s.name}>{nameOf(s, label)}</span>
+                  <span className="wf-label" title={nameOf(s, label)}>{nameOf(s, label)}</span>
+                  {(s.kind === 'box' || s.kind === 'loop') && idOf(s.name) && <span className="wf-id">{idOf(s.name)}</span>}
                   {s.kind === 'box' && r.parents.length === 1 && (s.visit ?? 1) > 1 && <span className="wf-note">visit {s.visit}</span>}
                   {s.kind === 'loop' && <span className="wf-note">{itemsOf(s)}</span>}
                   {s.kind === 'box' && (s.attempt ?? 1) > 1 && <span className="wf-note">{s.attempt} tries</span>}
                   {s.replayed && s.kind !== 'person' && <span className="wf-note">from the record</span>}
                   {STATE_ICON[s.state] && <span className="wf-state"><Icon name={STATE_ICON[s.state]!} size={14} /></span>}
                 </span>
-                <span className="wf-track" aria-hidden="true">
+                <span className="wf-track" aria-hidden="true" title={s.kind === 'run' ? axis.breaks.map((b) => `Waited ${dur(b.ms)}, drawn short`).join('. ') || undefined : s.slowest ? 'On the slowest path of the run' : undefined}>
                   <span className="wf-lane">
-                    {axis.breaks.map((b) => <span key={b.left} className="wf-gap" style={{ left: `${b.left}%`, width: `${b.width}%` }} />)}
+                    {s.kind === 'run' && axis.breaks.map((b) => <span key={b.left} className="wf-gap" style={{ left: `${b.left}%`, width: `${b.width}%` }} />)}
                     <span className="wf-fill" data-wait={isWait(s) || undefined} data-slow={s.slowest || undefined} data-open={r.open || undefined} style={{ left: `${bar.left}%`, width: `${bar.width}%` }} />
-                    {bar.parts.map((p, n) => <span key={n} className="wf-part" data-kind={p.kind} style={{ left: `${p.left}%`, width: `${p.width}%` }} />)}
+                    {bar.parts.filter((p) => p.kind !== 'call').map((p, n) => <span key={n} className="wf-part" data-kind={p.kind} style={{ left: `${p.left}%`, width: `${p.width}%` }} />)}
                   </span>
                 </span>
                 <span className="wf-ms op-num">{dur(s.ms)}</span>
-                {costs && <span className="wf-cost op-num">{s.costUsd ? usd(s.costUsd) : ''}</span>}
+                {costs && s.costUsd > 0 && <span className="wf-cost op-num">{usd(s.costUsd)}</span>}
               </div>
             )
           })}
-          {spans.length === 1 && <p className="small muted wf-none">{show === 'all' ? 'No box has run yet.' : 'Nothing like that in this run.'}</p>}
+          {spans.length === 1 && <p className="small muted wf-none">{show === 'all' ? 'No step has run yet.' : 'Nothing like that in this run.'}</p>}
         </div>
       </div>
-      <p className="wf-legend small muted">
-        <span><i data-k="slow" />slowest path</span><span><i data-k="call" />inside: calls</span>{totals.waitMs > 0 && <span><i data-k="wait" />waiting</span>}
-        {axis.breaks.length > 0 && <span>Long waits are drawn short ({axis.breaks.map((b) => dur(b.ms)).join(', ')}).</span>}
-      </p>
     </section>
   )
 }

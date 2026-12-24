@@ -18,19 +18,43 @@ Question: what happened, and what needs me? `GET /v1/run-list` returns one page 
 
 Two questions, one view: a shop owner asks what came in, what came out and why it stopped; an engineer asks where the time and the money went and what exactly was sent to the model.
 
-- **Top:** status, cancel, save as a test case, rerun from a box. A failed run says at which box, after how many tries and why. A run that waits says for what and links to the review. One line of numbers: time worked, time waited (apart from the work), cost and tokens, boxes, tries again, what started it, version.
-- **Steps, on the left:** every step in order with a bar that shows when it ran and for how long (`GET /v1/runs/:id/trace`). A box opens into its tries and calls. A for-each is one row that opens into its items, each with its state ("1 of 4 failed"). The slowest path is marked, waiting is striped, and a wait much longer than the work is drawn short and says so. Show only problems, models or waits; open or fold all; zoom. Arrow keys move, right opens, left folds, Home and End jump. A very long run loads 1,500 steps (everything that failed and the slowest path are among them) and says so; opening a step loads what is inside it, and a row says when a list has more.
-- **The chosen step, on the right (under the list on a phone).** The address keeps it: `?box=read&visit=2&tab=model`, or `?span=` for any other row.
-  - The whole run: what came in and what came out, who decided what, the comparison with the original when it is a replay, and the verdict of a person.
-  - A box: Input and output side by side, What changed, Model, Calls, Record (everything written down about it) and Rerun from here.
-  - Model reads as a conversation: standing instructions, prompt, customer text, memories, answer. The customer text is the one this run used, also after it was changed. Its version is named.
-  - A person's answer: who, when, after how long, the comment and each correction as was and is. Only here is a removed text red. What changed is neutral: an input that a box did not pass on is not an error.
-- **Rerun from here:** another model, another prompt text, or both. The cost is estimated before anything runs (`POST /api/runs/:id/rerun-box/estimate`: this box and the ones after it, at the tokens they used, on the model each would use), a real model gets a warning, and a confirmation says exactly what happens: a new run is made, the earlier boxes answer from the record, nothing outside is called or written, the original is unchanged.
-- **Flow** is the workflow picture with the status of each box, **Replays** the runs made from this one.
+- **Top:** status, cancel, save as a test case, and one main action: rerun from a box (from the failed one when the run failed). One quiet line: workflow, customer, what started it and when, time worked, time waited (apart from the work), cost, version. A failed run says at which box, after how many tries and why. A run that waits has Answer as its main action, and the box that asks is chosen.
+- **Steps, on the left:** every step in order under its name, with the id of the box beside it when the name says something else, its time and cost, and a thin line that shows when it ran (`GET /v1/runs/:id/trace`). A box opens into its tries and calls. A for-each is one row that opens into its items ("1 of 4 failed"). The slowest path is the dark line, waiting is striped, and a wait much longer than the work is drawn short (the line of the whole run says how long it was). Show only problems, models or waits; open or fold all; zoom. Arrow keys move, right opens, left folds, Home and End jump. A very long run loads 1,500 steps (everything that failed and the slowest path are among them) and says so; opening a step loads what is inside it, and a row says when a list has more.
+- **The chosen step, on the right (under the list on a phone).** The address keeps it: `?box=read&visit=2&tab=model`, or `?span=` for any other row. A step the pointer rests on is fetched before it is chosen.
+  - The whole run: its input and output, what failed without stopping it, who decided what, the comparison with the original when it is a replay, and the verdict of a person.
+  - A box: Data (input and output), Changes, Model, Calls, Log (everything written down about it) and Rerun. Input and output stand side by side, and under each other when one of them holds a table or a long text. The reason of a failure is said once: tries that failed in the same way are counted ("3 tries, same error"), others are listed.
+  - An item that failed in a run that finished says why the run went on: the box is set to be skipped when it fails (`on_fail: skip`), and the steps after it got no result for this item.
+  - Model reads as a conversation: system, prompt, customer text, memories, answer. Data inside a prompt is shown as fields or a table; Exact text shows every character that was sent. The customer text is the one this run used, also after it was changed. Its version is named.
+  - A person's answer: who, when, after how long, the comment and each correction as was and is. Only here is a removed text red. Changes is neutral: an input that a box did not pass on is not an error.
+- **Rerun:** another model, another prompt text, or both. The cost is estimated before anything runs (`POST /api/runs/:id/rerun-box/estimate`: this box and the ones after it, at the tokens they used, on the model each would use), a real model gets a warning, and a confirmation says exactly what happens: a new run is made, the earlier boxes answer from the record, nothing outside is called or written, the original is unchanged.
+- **Flow** is the workflow picture with the status of each box, **Replays** (when there are any) the runs made from this one.
 
 Readable values (`Readable.tsx`, the rules in `readable-value.ts`): fields with a label and a value, a table for a list of like things, text with its line breaks, dates, money and links as such, long text folded, a hidden value named ("email address hidden"). JSON and Copy are one click away, and larger data has a search. A date like 01/02/2026 stays as it is written, because it means two different days. The review queue uses the same component. A document opens in place (PDF, pictures, plain text) or is saved. It is the original, with the values the page hides, so each opening is in the audit log.
 
-The span tree is one pure function, `buildTrace` in `packages/core/src/trace.ts`, from the rows of a run. Anything that needs the timing of a run should use it.
+Order of the fields: the database sorts the keys of a stored value by their length, so the order is taken from the contract of the box (`fields` of `GET /v1/workflows/:name/graph`). A field no contract names is placed by its name: what identifies the thing first (subject, number, from), amounts, dates and yes or no last. Short values come first, then documents, tables, long texts and nested groups. JSON shows the value as it is stored.
+
+### Building on the span tree
+
+Anything that needs the time, cost or shape of a run reads the same tree the run page shows. Do not add up `events` or `node_runs` again.
+
+| Need | Call | Gives |
+|---|---|---|
+| One run, over HTTP | `GET /v1/runs/:id/trace` | `{ root, totals, shown, now, callsLeftOut, purged }`, at most 1,500 spans |
+| One run, on the server | `services.runs.trace(tenant, runId)` | the same |
+| Every span of a run, nothing cut (an export) | `const input = await traceInput(db, runId)` (`packages/services/src/run-trace.ts`), then `buildTrace(input)` (`packages/core/src/trace.ts`) | the root `Span`; `traceInput` is undefined for a run of another workspace when `db` is `root.forTenant(tenant)` |
+| The numbers of a run | `traceTotals(root)`, on the whole tree and before `cutTrace` | `spans`, `boxes`, `failed`, `retries`, `modelCalls`, `calls`, `waitMs`, `personMs`, `workMs` |
+
+`buildTrace` and `traceTotals` are pure: no database, no clock (`input.now` is the time an open span is measured to).
+
+**A span:** `id` (the same each time the tree is built: `box:read:1`, `item:lines:1:3`, `call:57`; unique in its run only, so an export joins it with the run id), `kind`, `name`, `start`, `end` (null while it goes on), `state` (`ok`, `failed`, `running`, `waiting`, `cancelled`), `error`, `children`. A box also has `node`, `visit`, `attempt` (its tries so far) and `exit`; an item its place `item`, from 0; a for-each `count`; an answer of a person `by`, `decision` and `reviewId`.
+
+**Kinds:** `run` > `box` or `loop` > `item` > `box` > `try` > `model`, `tool`, `database`, `http`. `person`, `pause` (until the next try) and `queue` (no free worker) are waits.
+
+**Numbers on every span:** `ms`, and of that `waitMs` and `workMs`; `costUsd`, `tokensIn`, `tokensOut` and the `model`. A parent's cost already holds that of its children: add up one level, never the whole tree. `slowest` marks the slowest path. `replayed` was answered from the record of another run: it cost nothing now, and `recordedMs` is how long it took then.
+
+**Take care:** the tree has no prompts, inputs or outputs. It does have error texts (hidden values are markers in them) and in `by` who answered a review, so decide about both before anything leaves the server. `traceInput` reads one run with six or seven queries, and of a run with more than 20,000 calls only the newest (`leftOut` says how many are missing). That is right for a run page or an export after a run, and too much for a list of hundreds: a screen over many runs should group `runs` and `node_runs` in SQL (`cost_usd`, `ms`, `status`, `model`) and link each row to its run. `node_runs.ms` of a box that asked a person holds the wait as well; only the tree tells the two apart.
+
+**In the console:** `apps/console/web/src/waterfall.ts` has the types and the plain functions for rows and bars, `screens/RunWaterfall.tsx` draws them, and `Readable` shows any recorded value. Link to a step with `#/runs/<id>?box=read&visit=2&tab=model`, or `?span=<span id>`.
 
 ## Review queue
 
@@ -46,7 +70,7 @@ The Answered tab (`GET /v1/reviews/history`) shows decision, who, how long it wa
 
 Scoring rules (a button above the cases) sets, per field and for the whole workflow: ignore it, a number within a tolerance, the same text ignoring case and spaces, text that contains the expected words, a list in any order, or ask an existing judge about a free-text field. Saving a change removes the earlier results, so the deployments are scored again. Why it failed shows the reason for each missed field. The rules and the routes are described in [api.md](api.md).
 
-Before and after (live against the newest scored draft or staging deployment), pass rate per deployment and what it fixed or broke against the one before, cases with their result on the chosen deployment, and Why it failed (the fields that differ, expected against produced). Run now scores a deployment (confirmation with an estimate; a real model costs what it costs). Add a case from a real run in one click lists recent finished runs.
+The screen is one grid: a row per case, a column per version with its pass rate, live first. A failed cell opens why it failed (the fields that differ, expected against produced) under its row. Run now scores a version (confirmation with an estimate; a real model costs what it costs). Add a case from a real run in one click lists recent finished runs.
 
 Cases can also be written by hand (Add a case), imported from a CSV or JSON file (all rows or none, with the reason for each bad row) and exported. Edit changes the name, the expected output and the tags; Delete asks first. A case with no recorded run is labelled No recording, and shows Cannot be checked when the version needs an outside answer or a person to run it (see api.md).
 
@@ -56,7 +80,7 @@ The labels as a flow: Draft, Staging, Live, and the previous live (the target of
 
 ## Schedules
 
-Question: what starts on a timer? Plain timing ("Every weekday at 08:00") for cron and intervals, next and last run, active or paused, the rule for times missed while the server was off (run once, skip, catch up), customer. Presets for new schedules (every 15 minutes, hourly, daily, weekdays, a cron line, every N seconds), a preview of the next five runs and removal behind a confirmation. Runs a schedule starts have the trigger `schedule`, so Runs can filter them.
+Question: what starts on a timer? The head says which one runs next. A table with plain timing ("Every weekday at 08:00") for cron and intervals, next and last run, the rule for times missed while the server was off (run once, skip, catch up) and the customer; Pause, Resume and Remove (behind a confirmation) on each row. "Add a schedule" opens the form: presets (every 15 minutes, hourly, daily, weekdays, a cron line, every N seconds) and a look at the next five runs. Runs a schedule starts have the trigger `schedule`, so Runs can filter them.
 
 ## Customers
 
@@ -68,23 +92,23 @@ A From address can be forged. Use a rule to choose a tone or a workflow, not to 
 
 ## Prompts
 
-The prompts are on the left; on the right the text for everyone or for one customer, beside what the model sees. In that view each part is marked with where it comes from: the prompt, the text for the customer, memory. Values are marked inside the text and a missing one stands out. Places the box fills in, like `{{subject}}`, stay as they are.
+The prompts are on the left; on the right the text for everyone or for one customer, beside what the model sees. In that view each part is marked with where it comes from: the prompt, the text for the customer, memory. Values are marked inside the text and a missing one stands out. The screen also names the customers without a value for a name the prompt uses: their live runs stop at the box, unless the prompt says what to use instead, as in `{{customer.tone|friendly}}`. A run that stopped does not go on by itself: give the customer the value and have the message sent again. A rerun shows what would come out, but is a try-out. A text saved before this was so goes on as it did, and the screen says so. Places the box fills in, like `{{subject}}`, stay as they are.
 
 A text for a customer is added to the prompt or used instead of it. Saving makes a draft; a live one is in use from the next run on, without a deploy. A run keeps the version it started with, over a pause and in a replay. A new version of the text for everyone is used once the workflow is deployed again. Versions compares an earlier version with the live one and makes it live again; Numbers shows what each version did in live runs, and the same by customer.
 
 ## Alerts
 
-What fired (open or all, with a count, mark as seen, links to the runs and deployments) and the rules in words, with their numbers ("hours a review may wait: 24") that the owner can change, turn off or remove. New rules have a number field per type, an email, a Slack tick (once a webhook is saved), and for success and time rules an opt in to roll live back. A delivery that failed is shown under the alert.
+Three parts. "What happened": what fired (new or all, mark as seen, links to the runs and versions); a delivery that failed is shown under the alert. "What is being watched": the rules in words, with Change limits, Turn off and remove for the owner. "Add a rule" opens a form with a number field per type, an email, a Slack tick (once a webhook is saved), and for success and time rules an opt in to roll live back.
 
-Tell reviewers (owner only, same screen): email addresses and a Slack webhook that are told when a run starts waiting for a person, a test button with the result per recipient, and the notices that did not arrive. The link in a message (`#/review/<id>?workspace=<id>`) opens that review after sign-in; an answered one says it is not waiting any more.
+"When a run waits for a person" says in one line who is told, and opens its form on request (owner only): email addresses and a Slack webhook, a test button with the result per recipient, and the notices that did not arrive. The link in a message (`#/review/<id>?workspace=<id>`) opens that review after sign-in; an answered one says it is not waiting any more.
 
 ## Cost
 
-Spend per day as a bar chart with labelled axis and a text table for screen readers, by workflow, customer, box and model, most expensive runs, filters for period, workflow and customer. Budgets show a meter with the amount used, the warning percent and state (within, close to the limit, over); the owner sets them for the workspace, a workflow or a customer.
+The head says what was spent, for how many runs. Below: spend per day (a text table for screen readers), by workflow and customer, "Limits and budgets", then by step, by model and the runs that cost most. Filters for period, workflow and customer. The daily limit stops runs; a budget only warns. Each shows the amount used against its maximum (within, close, over); the owner sets both, for the workspace, a workflow or a customer, in a dialog.
 
 ## Judges
 
-A judge, how much it agrees with the person's marks (meter against the needed share), and Show where it disagrees: the confusion table in words (you said pass, the judge said fail: too strict; you said fail, the judge said pass: too lenient and risky), what agreement and kappa mean, and the runs where it disagreed with the judge's reason.
+One line per judge under Quality: what it grades, how much it agrees with the person's marks against the share it needs, Check again, and "Show where it disagrees", which opens the table in words (you said pass, the judge said fail: too strict; you said fail, the judge said pass: too lenient and risky), what agreement and kappa mean, and the runs where it disagreed with the judge's reason. "Add a judge" opens the form.
 
 ## Prompt proposals
 
@@ -96,11 +120,11 @@ Model, kind (stand-in or real and billed), prices per million tokens, fallback, 
 
 ## Feedback
 
-Question: what can the system learn from what people found? "Learn from these" lists, per box, the review corrections and runs marked wrong that no memory was made from yet (`GET /v1/memory-suggestions`), each with a link to its run. Suggest a memory asks which model writes the rule, says what it is sent and warns about a real model; the rule then waits on the Memory screen for approval. The table below lists every correction and whether it was used later. See [quality.md](quality.md).
+The Corrections tab of Quality. Question: what can the system learn from what people found? "Learn from these" lists, per step, the review corrections and runs marked wrong that no note was made from yet (`GET /v1/memory-suggestions`), each with a link to its run. "Suggest a note" asks which model writes it, says what it is sent and warns about a real model; the note then waits under Memory for approval. "What people changed" lists every correction and whether it was used later. See [quality.md](quality.md).
 
 ## Memory
 
-Status tabs, scope filter and search; each memory shows where it applies (everywhere, a workflow, a box, a customer), its source (what it was suggested from, a correction on a run, or by hand, and who), its approval and use count. Approve, Reject and Forget (the note stays in the audit log) all confirm. `GET /v1/memories` accepts `status`, `scope` and `q`.
+Notes that go into prompts. The head says how many are in use and how many wait for approval. One line per note: where it applies (everywhere, a workflow, a step, a customer), its source (what it was learned from, a correction on a run, or by hand, and who), who approved it and how often it was used. Status, search, where it applies, and grouping by workflow. Approve, Reject and Forget (the note stays in the audit log) all confirm; the menu of a line uses the note in more places. "Add a note" opens the form. `GET /v1/memories` accepts `status`, `scope` and `q`.
 
 ## Blueprints
 
