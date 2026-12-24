@@ -1,0 +1,356 @@
+/**
+ * One rule for every route the server can register. `route-access.test.ts` fails when a route has none, so a new route
+ * is not shipped until someone has said who it is for.
+ *
+ * - public: no sign-in, and why that is safe
+ * - self: the signed-in person's own account
+ * - global: no workspace data, or the whole agency's by design
+ * - local: the machine the console runs on
+ * - workspace: one workspace's data. It is called with workspace B's ids under workspace A's header, and must give
+ *   nothing of B away and change nothing of B's. `control` is what the same call answers under B's own header, which
+ *   shows the ids in it are real.
+ */
+
+/** What was made in workspace B (the same names exist in workspace A, with other content). */
+export interface Fixtures {
+  wf: string
+  run: string
+  liveRun: string
+  review: string
+  bundle: string
+  box: string
+  testCase: string
+  memory: string
+  judge: string
+  rule: string
+  alert: string
+  schedule: string
+  budget: string
+  proposal: string
+  invitation: string
+  member: string
+  user: string
+  interview: string
+  build: string
+}
+
+export type Entry =
+  | { kind: 'public' | 'self' | 'global' | 'local'; why: string }
+  | {
+      kind: 'workspace'
+      params?: Record<string, (f: Fixtures) => string>
+      query?: (f: Fixtures) => string
+      body?: (f: Fixtures) => unknown
+      /** Statuses expected under B's own header. Default 200, 201, 202. */
+      control?: number[]
+      /** A write (not GET) that changes nothing, so B's data is not expected to differ after the control call. */
+      reads?: true
+      /** Why a read may answer A and B alike (there is nothing of the kind to seed). */
+      same?: string
+      /** Why there is no control call for this route. */
+      noControl?: string
+    }
+
+type W = Omit<Extract<Entry, { kind: 'workspace' }>, 'kind'>
+const w = (o: W = {}): Entry => ({ kind: 'workspace', ...o })
+const pub = (why: string): Entry => ({ kind: 'public', why })
+const self = (why: string): Entry => ({ kind: 'self', why })
+const global = (why: string): Entry => ({ kind: 'global', why })
+const local = (why: string): Entry => ({ kind: 'local', why })
+
+const run = { id: (f: Fixtures) => f.run }
+const wf = { name: (f: Fixtures) => f.wf }
+const client = { name: () => 'acme' }
+const conn = { name: () => 'shared-conn' }
+const key = { key: () => 'shared-prompt' }
+const judge = { id: (f: Fixtures) => f.judge }
+const memory = { id: (f: Fixtures) => f.memory }
+const rule = { id: (f: Fixtures) => f.rule }
+const sched = { id: (f: Fixtures) => f.schedule }
+const iv = { id: (f: Fixtures) => f.interview }
+const build = { id: (f: Fixtures) => f.build }
+
+const signIn = 'part of signing in: the handler checks a password, a one-time token or a challenge'
+const people = 'accounts are agency wide; only the agency owner'
+const projects = 'the Projects area of this machine'
+
+export const TABLE: Record<string, Entry> = {
+  // ---- outside /v1 and /api ----
+  'GET /healthz': pub('says only that the process is up'),
+  'GET /readyz': pub('database up and missing migration numbers'),
+  'POST /desktop/session': pub('takes the launch secret the desktop app made'),
+  'GET /hr/:token': pub('review link signed for one review'),
+  'GET /hr/:token/:action': pub('review link signed for one review'),
+  'POST /hr/:token/:action': pub('review link signed for one review'),
+  'POST /hooks/slack': pub('checked by the Slack signature'),
+  'GET /hooks/whatsapp': pub('provider verification, checked by its token'),
+  'POST /hooks/whatsapp': pub('checked by the provider signature'),
+
+  // ---- sign-in and one's own account ----
+  'GET /v1/auth/status': pub('says whether set-up is needed'),
+  'POST /v1/auth/setup': pub(signIn),
+  'POST /v1/auth/login': pub(signIn),
+  'POST /v1/auth/password-reset/request': pub(signIn),
+  'POST /v1/auth/password-reset/confirm': pub(signIn),
+  'GET /v1/auth/invitations/:token': pub(signIn),
+  'POST /v1/auth/invitations/:token/accept': pub(signIn),
+  'GET /v1/auth/oauth/:provider/start': pub(signIn),
+  'GET /v1/auth/oauth/:provider/callback': pub(signIn),
+  'GET /v1/auth/two-factor/challenge': pub(signIn),
+  'POST /v1/auth/two-factor/verify': pub(signIn),
+  'POST /v1/auth/two-factor/enroll/start': pub(signIn),
+  'POST /v1/auth/two-factor/enroll/confirm': pub(signIn),
+  'GET /v1/oauth/google/email/callback': pub('the answer of Google, tied to the browser that started it'),
+  'POST /v1/ingress/slack/:tenantId/:source': pub('checked by the Slack signature of that workspace'),
+  'GET /v1/auth/two-factor': self('own two-step sign-in'),
+  'POST /v1/auth/two-factor/start': self('own two-step sign-in'),
+  'POST /v1/auth/two-factor/confirm': self('own two-step sign-in'),
+  'POST /v1/auth/two-factor/disable': self('own two-step sign-in'),
+  'POST /v1/auth/two-factor/recovery-codes': self('own two-step sign-in'),
+  'POST /v1/auth/logout': self('own session'),
+  'GET /v1/auth/me': self('own account'),
+  'POST /v1/auth/password': self('own password'),
+  'GET /v1/auth/sessions': self('own sessions'),
+  'DELETE /v1/auth/sessions/:id': self('own sessions'),
+  'POST /v1/auth/sessions/end-others': self('own sessions'),
+
+  // ---- workspaces, members and accounts ----
+  'GET /v1/workspaces': global('lists the workspaces the person may see'),
+  'POST /v1/workspaces': global('the agency makes a workspace'),
+  'PATCH /v1/workspaces/:id': global('the agency names the workspace in the path'),
+  'GET /v1/members': global('the handler narrows the list to what the person may see'),
+  'PUT /v1/members/:id': global('the handler checks the member is one the person may manage'),
+  'DELETE /v1/members/:id': global('the handler checks the member is one the person may manage'),
+  'GET /v1/invitations': global('the handler narrows the list to what the person may see'),
+  'POST /v1/invitations': global('the handler checks the workspace of the invitation'),
+  'DELETE /v1/invitations/:id': global('the handler checks the invitation is one the person may manage'),
+  'GET /v1/users': global(people),
+  'POST /v1/users/:id/disable': global(people),
+  'POST /v1/users/:id/enable': global(people),
+  'POST /v1/users/:id/reset-link': global(people),
+  'POST /v1/users/:id/two-factor/reset': global(people),
+  'GET /v1/outbox': global(people),
+  'GET /v1/account-events': global(people),
+  'GET /v1/security/two-factor': global(people),
+  'PUT /v1/security/two-factor': global(people),
+
+  // ---- the library and other things with no workspace data ----
+  'GET /v1/components': global('the component library of this install'),
+  'GET /v1/blueprints': global('the blueprint library'),
+  'GET /v1/blueprints/:name': global('the blueprint library'),
+  'GET /v1/connector-library': global('what can be connected'),
+  'POST /v1/workflows/validate': global('checks the text sent with the request'),
+  'POST /v1/schedules/preview': global('works out times from the text sent with the request'),
+  'POST /v1/ingress/poll': global('the agency asks every mailbox to be read; answers with counts'),
+  'GET /v1/oauth/google/email/start': global('builds a Google sign-in address for the chosen workspace; nothing is read'),
+
+  // ---- the client's own view ----
+  'GET /v1/client/overview': w(),
+  'GET /v1/client/runs': w(),
+  'GET /v1/client/runs/:id': w({ params: { id: (f) => f.liveRun } }),
+  'GET /v1/client/costs': w(),
+
+  // ---- review ----
+  'GET /v1/reviews': w(),
+  'GET /v1/reviews/history': w(),
+  'GET /v1/reviews/:id': w({ params: { id: (f) => f.review } }),
+  'POST /v1/reviews/:id/answer': w({ params: { id: (f) => f.review }, body: () => ({ decision: 'rejected', comment: 'no' }) }),
+  'GET /v1/feedback': w({ same: 'feedback comes from corrections; the seeded answer changes nothing' }),
+
+  // ---- runs ----
+  'POST /v1/workflows/:name/runs': w({ params: wf, body: () => ({ input: {} }) }),
+  'GET /v1/runs': w(),
+  'GET /v1/run-list': w(),
+  'GET /v1/runs/:id': w({ params: run }),
+  'GET /v1/runs/:id/events': w({ params: run }),
+  'GET /v1/runs/:id/stream': w({ params: run }),
+  'POST /v1/runs/:id/cancel': w({ params: run, body: () => ({}), reads: true }),
+  'POST /v1/runs/:id/replay': w({ params: run, body: () => ({}) }),
+  'POST /v1/runs/:id/mark-correct': w({ params: run, body: () => ({ name: 'marked' }), control: [201, 409], reads: true }),
+  'GET /v1/runs/:id/human-label': w({ params: run }),
+  'PUT /v1/runs/:id/human-label': w({ params: run, body: () => ({ label: 'fail' }) }),
+  'GET /v1/queue': global('counts of the one queue, for the agency'),
+
+  // ---- workflows and deployments ----
+  'GET /v1/workflows': w(),
+  'GET /v1/workflows/:name': w({ params: wf }),
+  'GET /v1/workflows/:name/graph': w({ params: wf }),
+  'GET /v1/workflows/:name/needs-code': w({ params: wf, same: 'no box of the seeded workflow needs code' }),
+  'GET /v1/workflows/:name/boxes/:nodeId/runs': w({ params: { ...wf, nodeId: (f) => f.box } }),
+  'GET /v1/workflows/:name/compare': w({ params: wf, query: (f) => `from=${f.bundle}&to=${f.bundle}` }),
+  'GET /v1/workflows/:name/deployments': w({ params: wf }),
+  'GET /v1/components/:folder/:name/usage': w({ params: { folder: () => 'triggers', name: () => 'email' } }),
+  'POST /v1/workflows/:name/bundles': w({ params: wf, body: (f) => ({ baseBundleId: f.bundle }) }),
+  'POST /v1/workflows/:name/labels': w({ params: wf, body: (f) => ({ label: 'staging', bundleId: f.bundle }), control: [200] }),
+  'POST /v1/workflows/:name/rollback': w({ params: wf, body: () => ({ label: 'draft' }) }),
+  'POST /v1/workflows/:name/bundles/:bundleId/score': w({ params: { ...wf, bundleId: (f) => f.bundle } }),
+  'GET /v1/bundles/:id/test-results': w({ params: { id: (f) => f.bundle } }),
+  'POST /v1/workflows/:name/cost-estimate': w({ params: wf, body: () => ({}), control: [200, 400], reads: true }),
+  'GET /v1/workflows/:name/failure-clusters': w({ params: wf }),
+
+  // ---- tests ----
+  'GET /v1/workflows/:name/tests': w({ params: wf }),
+  'GET /v1/workflows/:name/test-matrix': w({ params: wf }),
+  'GET /v1/workflows/:name/test-compare': w({ params: wf, query: (f) => `bundles=${f.bundle}` }),
+  'POST /v1/workflows/:name/tests': w({ params: wf, body: (f) => ({ name: 'added', input: {}, expected: { nodes: { [f.box]: { note: 'x' } } } }) }),
+  'POST /v1/workflows/:name/tests/import': w({ params: wf, body: (f) => ({ format: 'json', text: JSON.stringify([{ name: 'imported', input: {}, expected: { nodes: { [f.box]: { note: 'x' } } } }]) }) }),
+  'GET /v1/workflows/:name/tests/export': w({ params: wf }),
+  'PATCH /v1/tests/:id': w({ params: { id: (f) => f.testCase }, body: () => ({ name: 'renamed' }) }),
+  'DELETE /v1/tests/:id': w({ params: { id: (f) => f.testCase } }),
+  'GET /v1/workflows/:name/test-rules': w({ params: wf, same: 'empty in both: not seeded' }),
+  'PUT /v1/workflows/:name/test-rules': w({ params: wf, body: () => ({ rules: [] }), reads: true }),
+
+  // ---- prompts and memory ----
+  'GET /v1/prompts': w(),
+  'GET /v1/prompts/:key': w({ params: key }),
+  'GET /v1/prompts/:key/metrics': w({ params: key }),
+  'GET /v1/prompt-metrics': w(),
+  'POST /v1/prompts/:key/versions': w({ params: key, body: () => ({ text: 'another version' }) }),
+  'PUT /v1/prompts/:key/labels/:label': w({ params: { ...key, label: () => 'staging' }, body: () => ({ version: 1 }) }),
+  'PUT /v1/prompts/:key/layers/:customer': w({ params: { ...key, customer: () => 'shared-customer' }, body: () => ({ text: 'another layer' }) }),
+  'GET /v1/memories': w(),
+  'POST /v1/memories': w({ body: () => ({ scope: 'global', text: 'another memory' }) }),
+  'POST /v1/memories/:id/approve': w({ params: memory }),
+  'POST /v1/memories/:id/reject': w({ params: memory, control: [200, 409], reads: true }),
+  'POST /v1/memories/:id/retire': w({ params: memory }),
+  'POST /v1/memories/:id/widen': w({ params: memory, body: () => ({ to: 'global' }), control: [200, 400] , reads: true }),
+  'GET /v1/memory-suggestions': w({ same: 'empty in both: not seeded' }),
+  'POST /v1/memory-suggestions': w({ body: (f) => ({ workflow: f.wf, nodeId: f.box, model: 'fake-fast' }), reads: true, control: [201, 400, 404, 409] }),
+
+  // ---- connections, sources, models ----
+  'GET /v1/connections': w(),
+  'PUT /v1/connections/:name': w({ params: conn, body: () => ({ kind: 'rest', settings: { baseUrl: 'http://127.0.0.1:9/changed' } }) }),
+  'POST /v1/connections/:name/test': w({ params: conn, body: () => ({}), reads: true }),
+  'GET /v1/mcp-sources': w(),
+  'PUT /v1/mcp-sources/:name': w({ params: { name: () => 'shared-mcp' }, body: () => ({ transportType: 'http', url: 'http://127.0.0.1:9/changed' }) }),
+  'DELETE /v1/mcp-sources/:name': w({ params: { name: () => 'shared-mcp' } }),
+  'GET /v1/sources': w(),
+  'PUT /v1/sources/:name': w({ params: { name: () => 'shared-source' }, body: (f) => ({ kind: 'webhook', workflow: f.wf, settings: { note: 'changed' } }) }),
+  'POST /v1/sources/:name/token': w({ params: { name: () => 'shared-source' } }),
+  'DELETE /v1/sources/:name/token': w({ params: { name: () => 'shared-source' } }),
+  'POST /v1/ingress/:source': w({ params: { source: () => 'shared-source' }, body: () => ({}) }),
+  'GET /v1/models': w({ same: 'both workspaces have the same stand-in models' }),
+  'PUT /v1/models/:name': w({ params: { name: () => 'fake-fast' }, body: () => ({ provider: 'fake', inputPerMTok: 9 }) }),
+
+  // ---- monitoring, budgets, audit, retention ----
+  'GET /v1/monitoring/alerts': w({ same: 'empty in both: not seeded' }),
+  'GET /v1/monitoring/:workflow': w({ params: { workflow: (f) => f.wf } }),
+  'GET /v1/monitoring/:workflow/compare': w({ params: { workflow: (f) => f.wf } }),
+  'GET /v1/budgets': w(),
+  'PUT /v1/budgets/:scope': w({ params: { scope: () => 'tenant-day' }, body: () => ({ maxCostUsd: 7 }) }),
+  'GET /v1/audit': w(),
+  'GET /v1/retention': w(),
+  'PUT /v1/retention': w({ body: () => ({ enabled: true, fullDays: 30, keptDays: 90 }) }),
+  'POST /v1/retention/purge': w({ body: () => ({ days: 3650 }), reads: true }),
+
+  // ---- judges, proposals, alerts, schedules, cost ----
+  'GET /v1/judges': w(),
+  'GET /v1/judges/warnings': w({ same: 'empty in both: not seeded' }),
+  'POST /v1/judges': w({ body: (f) => ({ workflow: f.wf, nodeId: f.box, name: 'another', model: 'fake-fast', prompt: 'grade {{input}} {{output}}' }) }),
+  'GET /v1/judges/:id': w({ params: judge }),
+  'POST /v1/judges/:id/versions': w({ params: judge, body: () => ({ prompt: 'grade again {{input}} {{output}}' }) }),
+  'POST /v1/judges/:id/grade': w({ params: judge, body: (f) => ({ runId: f.run }), control: [200, 400, 404, 409], reads: true }),
+  'POST /v1/judges/:id/calibrate': w({ params: judge, body: () => ({}), control: [200, 400, 409], reads: true }),
+  'GET /v1/judges/:id/calibrations': w({ params: judge, same: 'a calibration needs labelled runs and a model' }),
+  'POST /v1/workflows/:name/prompt-proposals': w({ params: wf, body: () => ({ key: 'shared-prompt', model: 'fake-fast' }), control: [201, 400, 404, 409], reads: true }),
+  'GET /v1/prompt-proposals': w({ same: 'empty in both: not seeded' }),
+  'GET /v1/prompt-proposals/:id': w({ params: { id: (f) => f.proposal }, noControl: 'a proposal needs a real failure and a model to write it' }),
+  'POST /v1/prompt-proposals/:id/approve': w({ params: { id: (f) => f.proposal }, body: () => ({}), noControl: 'a proposal needs a real failure and a model to write it' }),
+  'POST /v1/prompt-proposals/:id/reject': w({ params: { id: (f) => f.proposal }, noControl: 'a proposal needs a real failure and a model to write it' }),
+  'GET /v1/alert-rules': w(),
+  'POST /v1/alert-rules': w({ body: () => ({ type: 'success_drop' }) }),
+  'PUT /v1/alert-rules/:id': w({ params: rule, body: () => ({ enabled: false }) }),
+  'DELETE /v1/alert-rules/:id': w({ params: rule }),
+  'GET /v1/alerts': w({ same: 'empty in both: not seeded' }),
+  'POST /v1/alerts/evaluate': w({ reads: true }),
+  'POST /v1/alerts/:id/ack': w({ params: { id: (f) => f.alert }, noControl: 'an alert is only raised by real run figures over time' }),
+  'GET /v1/schedules': w(),
+  'POST /v1/schedules': w({ body: (f) => ({ workflow: f.wf, name: 'another', intervalSeconds: 3600 }) }),
+  'POST /v1/schedules/tick': w({ reads: true }),
+  'GET /v1/schedules/:id': w({ params: sched }),
+  'PATCH /v1/schedules/:id': w({ params: sched, body: () => ({ name: 'renamed' }) }),
+  'POST /v1/schedules/:id/pause': w({ params: sched }),
+  'POST /v1/schedules/:id/resume': w({ params: sched }),
+  'DELETE /v1/schedules/:id': w({ params: sched }),
+  'GET /v1/cost/dashboard': w(),
+  'GET /v1/cost/budgets': w(),
+  'PUT /v1/cost/budgets': w({ body: () => ({ scope: 'tenant', period: 'month', maxCostUsd: 55 }) }),
+  'DELETE /v1/cost/budgets/:id': w({ params: { id: (f) => f.budget } }),
+  'GET /v1/review-notices': w(),
+  'PUT /v1/review-notices': w({ body: () => ({ enabled: false }) }),
+  'POST /v1/review-notices/test': w({ reads: true }),
+
+  // ---- the console: this machine ----
+  'GET /api/ai': local('which builder this machine uses'),
+  'PUT /api/ai/settings': local('the AI key of this machine'),
+  'PUT /api/ai/last': local('the builder last used on this machine'),
+  'POST /api/ai/test': local('tries the builder of this machine'),
+  'GET /api/database': local('the database of this machine'),
+  'POST /api/database/test': local('the database of this machine'),
+  'PUT /api/database': local('the database of this machine'),
+  'DELETE /api/database': local('the database of this machine'),
+  'GET /api/vault': local('how secrets are stored on this machine, and how many; no names'),
+  'GET /api/projects': local(projects),
+  'POST /api/projects/inspect': local(projects),
+  'POST /api/projects': local(projects),
+  'POST /api/projects/open': local(projects),
+  'POST /api/projects/close': local(projects),
+  'POST /api/projects/forget': local(projects),
+  'GET /api/projects/current': local(projects),
+  'POST /api/projects/current/commit': local(projects),
+  'GET /api/projects/github': local(projects),
+  'POST /api/projects/current/github/plan': local(projects),
+  'POST /api/projects/current/github': local(projects),
+  'POST /api/projects/current/push': local(projects),
+  'POST /api/projects/current/open-folder': local(projects),
+  'POST /api/projects/current/open-claude': local(projects),
+  'GET /api/projects/current/runs': local(projects),
+
+  // ---- the console: one workspace ----
+  'GET /api/about': w(),
+  'GET /api/interviews': w(),
+  'POST /api/interviews': w({ body: () => ({ client: 'Another', provider: 'scripted', text: 'We answer support emails.' }) , reads: true, control: [200] }),
+  'GET /api/interviews/:id': w({ params: iv }),
+  'GET /api/interviews/:id/progress': w({ params: iv }),
+  'POST /api/interviews/:id/turn': w({ params: iv, body: () => ({ provider: 'scripted', text: 'more' }) }),
+  'POST /api/interviews/:id/fix': w({ params: iv, body: () => ({ provider: 'scripted' }), control: [200, 400, 409], reads: true }),
+  'POST /api/interviews/:id/generate': w({ params: iv }),
+  'GET /api/interviews/:id/changes': w({ params: iv }),
+  'PUT /api/interviews/:id/lock': w({ params: iv, body: () => ({ node: 'triage', locked: true }), control: [200, 400, 409], reads: true }),
+  'DELETE /api/interviews/:id': w({ params: iv }),
+  'GET /api/clients': w({ same: 'both folders have the same name and workflow; their files are checked by the /api/clients/:name routes' }),
+  'GET /api/clients/:name': w({ params: client }),
+  'GET /api/clients/:name/file': w({ params: client, query: () => 'path=notes.md' }),
+  'POST /api/clients/:name/check': w({ params: client, reads: true }),
+  'GET /api/clients/:name/tables': w({ params: client }),
+  'PUT /api/clients/:name/tables': w({ params: client, body: () => ({ content: 'tables: {}\n' }) }),
+  'POST /api/clients/:name/tables/apply': w({ params: client, body: () => ({ hash: 'none' }), control: [200, 400, 409], reads: true }),
+  'GET /api/clients/:name/rebuild-check': w({ params: client }),
+  'POST /api/clients/:name/edit': w({ params: client, body: (f) => ({ edit: { op: 'set-model', id: f.box, model: 'fake-reader' } }) }),
+  'POST /api/clients/:name/builds': w({ params: client, body: () => ({ provider: 'scripted', boxes: ['no-such-box'] }), control: [400], reads: true }),
+  'GET /api/builds/:id': w({ params: build }),
+  'POST /api/builds/:id/accept': w({ params: build, body: () => ({}), control: [200, 409], reads: true }),
+  'POST /api/builds/:id/reject': w({ params: build, control: [200, 409], reads: true }),
+  'POST /api/clients/:name/deploy': w({ params: client, body: () => ({}) }),
+  'GET /api/clients/:name/samples': w({ params: client }),
+  'POST /api/clients/:name/run': w({ params: client, body: () => ({ input: {} }), control: [202, 400] }),
+  'POST /api/clients/:name/add-samples': w({ params: client, reads: true }),
+  'POST /api/clients/:name/cases': w({ params: client, body: () => ({ name: 'added', input: { n: 1 } }) }),
+  'GET /api/workflows/:name/samples': w({ params: wf }),
+  'POST /api/workflows/:name/test-run': w({ params: wf, body: () => ({}) }),
+  'GET /api/runs/:id/outcome': w({ params: run }),
+  'GET /api/runs/:id/repeat-score': w({ params: run }),
+  'PUT /api/connections/:name': w({ params: conn, body: () => ({ kind: 'rest', values: { baseUrl: 'http://127.0.0.1:9/typed', authType: 'none' } }) }),
+  'PUT /api/connections/:name/secret': w({ params: conn, body: () => ({ secret: { token: 'x' } }), control: [200, 400], reads: true }),
+  'DELETE /api/connections/:name/secret': w({ params: conn, reads: true }),
+  'GET /api/runs/:id/prompts': w({ params: run }),
+  'GET /api/runs/:id/case-boxes': w({ params: run }),
+  'POST /api/runs/:id/boxes/:node/case': w({ params: { ...run, node: (f) => f.box }, body: () => ({}), control: [200, 201, 409], reads: true }),
+  'POST /api/clients/:name/boxes/:box/cases/run': w({ params: { ...client, box: () => 'triage' }, control: [200, 409], reads: true }),
+  'GET /api/runs/:id/box/:node': w({ params: { ...run, node: (f) => f.box } }),
+  'POST /api/runs/:id/rerun-box': w({ params: run, body: (f) => ({ nodeId: f.box, model: 'fake-fast' }) }),
+  'POST /api/runs/:id/rerun-box/estimate': w({ params: run, body: (f) => ({ nodeId: f.box }), reads: true }),
+  'GET /api/workflows/:name/graph': w({ params: wf }),
+  'GET /api/components/source': w({ query: () => 'name=code/own-box' }),
+  'PUT /api/components/source': w({ body: () => ({ name: 'code/own-box', content: 'export default {}\n' }), control: [200, 400], reads: true }),
+}
