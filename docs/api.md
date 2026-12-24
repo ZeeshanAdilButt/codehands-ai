@@ -510,6 +510,10 @@ Who is told, per workspace, when a run waits for a person. Test runs are not ann
 | `PUT /v1/review-notices` | owner | `enabled?, emails?, webhookUrl?, webhookEnv?` | the same view. `webhookUrl` (a `https://hooks.slack.com/` address) is stored as a secret; where the secret store is read only, give `webhookEnv`, the name of an `AP_NOTIFY_...` environment variable that holds it. `null` removes the webhook |
 | `POST /v1/review-notices/test` | owner | | `{results: [{channel, to, ok, error?}]}`, a test message to everyone listed |
 
+`PUT` also takes `answerLinks?` and `linkHours?` (1 to 168); the view has both and, where links cannot work, `answerLinksUnavailable` with the reason.
+
+`GET /hr/:token` and `POST /hr/:token` are the public pages behind the link in a reviewer's email: the signature, expiry, workspace, switch, address list and membership are checked each time; `GET` changes nothing; `POST` (form fields `decision` = `approve`, `change` or `reject`, `comment`, `changes`) answers the review once.
+
 ### Schedules
 
 | Route | Role | Body or query | Result |

@@ -296,7 +296,7 @@ describe('review notices over the API', () => {
     expect(mail.sent.at(-1)!.text).toContain(r.id)
     expect((await call('POST', `/v1/reviews/${r.id}/answer`, undefined, { decision: 'approved' })).status).toBe(401)
     expect((await call('GET', `/v1/reviews/${r.id}`)).status).toBe(401)
-    expect((await call('GET', '/hr/anything')).status).toBe(404)
+    expect((await call('GET', '/hr/anything')).status).toBe(403) // no link was given: email answering is off until the owner turns it on
     await on()
     await p.close()
   })

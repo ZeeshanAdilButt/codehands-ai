@@ -16,7 +16,7 @@ export function mountReviewNotices<E extends { Variables: { tenant: string; role
   })
   app.get('/v1/review-notices', async (c: Context<E>) => c.json(await view(k.t(c))))
   app.put('/v1/review-notices', async (c: Context<E>) => {
-    const b = await k.json(c, z.object({ enabled: z.boolean().optional(), emails: z.array(z.string().max(254)).max(200).optional(), webhookUrl: z.string().max(500).nullable().optional(), webhookEnv: z.string().max(60).nullable().optional() }))
+    const b = await k.json(c, z.object({ enabled: z.boolean().optional(), emails: z.array(z.string().max(254)).max(200).optional(), webhookUrl: z.string().max(500).nullable().optional(), webhookEnv: z.string().max(60).nullable().optional(), answerLinks: z.boolean().optional(), linkHours: z.number().int().min(1).max(168).optional() }))
     await n.save(k.t(c), b)
     return c.json(await view(k.t(c)))
   })

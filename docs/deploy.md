@@ -120,6 +120,8 @@ rm jar
 
 On your own machine (`pnpm start`, no Docker) the same screen takes the webhook address itself and keeps it in the local secret store. Set `SMTP_URL` for email. Links then start with `http://127.0.0.1:8788` and open only on that machine.
 
+**Answering from the email.** Off per workspace until the agency owner turns it on under Alerts, Tell reviewers. It needs `AP_LINK_SECRET` (at least 32 random characters), a mail server and a public `https` `AP_PUBLIC_URL`. Each address that is an active member gets a link of its own, for 72 hours unless changed (1 to 168). The page shows the workspace, workflow, step, question and the data to check, and nothing else; opening it changes nothing; the answer counts once and is in the audit log. The person, the switch, the address list and the workspace are checked again on every use. Whoever holds the link can answer as that person, and no password or second sign-in step is asked, so leave it off where a workspace needs both. Turn it off, remove the address, disable the person or change `AP_LINK_SECRET` to stop links already sent. Email links can answer every review of the workspace sent to that address.
+
 ## Migrations as a command
 
 ```bash

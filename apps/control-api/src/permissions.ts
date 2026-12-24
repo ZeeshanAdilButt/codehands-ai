@@ -27,6 +27,9 @@ export function registerRoutes(extra: Record<string, Gate>): void {
 export const ROUTES: Record<string, Gate> = {
   // checked by its own token (AP_METRICS_TOKEN), and absent without one
   'GET /metrics': 'public',
+  // answering a review from a signed email link: the handler checks the signature and the person
+  'GET /hr/:token': 'public',
+  'POST /hr/:token': 'public',
   // ---- sign-in and accounts ----
   'GET /v1/auth/status': 'public',
   'POST /v1/auth/setup': 'public',

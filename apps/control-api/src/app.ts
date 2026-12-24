@@ -21,7 +21,7 @@ import { installAuth } from './auth.ts'
 import { metricsReader } from './metrics.ts'
 import { bindOAuthState, registerAccountRoutes, requireSameBrowser } from './account-routes.ts'
 import { registerClientRoutes } from './client-routes.ts'
-import { mountHumanRoutes, type HumanRoutes } from './human-routes.ts'
+import { mountHumanRoutes } from './human-routes.ts'
 
 export { HttpError } from './context.ts'
 
@@ -74,8 +74,6 @@ export interface AppOptions {
   /** What a scrape of /metrics must send. Defaults to AP_METRICS_TOKEN; without one there is no /metrics. */
   metricsToken?: string
   metricsTimeoutMs?: number
-  /** Reviews answered in Slack, by email link and in WhatsApp: public paths, each checked by its own signature. */
-  humans?: HumanRoutes
   /** Adds routes to the app (the console's /api). Their gates go in with `registerRoutes` before the app is created. */
   mount?: (app: Hono<Env>) => void
   /** The blueprint library (ready-made workflows); the builder's interview starts from the closest one. */
@@ -148,8 +146,8 @@ export function createApp(p: Platform, o: AppOptions = {}) {
 
   /** Liveness: the process answers. */
   app.get('/healthz', (c) => c.json({ ok: true }))
-  // reviews answered in Slack, email links and WhatsApp (public paths, each checked by its own signature)
-  if (o.humans) mountHumanRoutes(app, p.root, o.humans)
+  // reviews answered from an email link: public paths, checked by their own signature, off until an owner turns them on
+  mountHumanRoutes(app, p)
   /** Readiness: the database answers and every migration is applied. Load balancers and `docker compose` use this. */
   app.get('/readyz', async (c) => {
     try {

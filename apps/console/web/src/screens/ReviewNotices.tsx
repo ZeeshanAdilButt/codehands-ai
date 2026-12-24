@@ -8,6 +8,9 @@ export interface NoticeView {
   emails: string[]
   slack: { configured: boolean; from: 'saved' | 'env' | null; envName?: string }
   canStoreSecret: boolean
+  answerLinks: boolean
+  linkHours: number
+  answerLinksUnavailable?: string
   mailConfigured: boolean
   linkBase: string
   linkLocalOnly: boolean
@@ -20,7 +23,7 @@ interface Result { channel: string; to: string; ok: boolean; error?: string }
 /** Who is told, by email and Slack, when a run stops to wait for a person. */
 export function ReviewNotices({ state }: { state: Loaded<NoticeView> }) {
   return (
-    <Section id="notices" title="Tell reviewers" hint="When a run stops to wait for a person, send an email or a Slack message with a link to the review. The message holds no data from the run, and answering still needs a sign-in. Test runs are not announced.">
+    <Section id="notices" title="Tell reviewers" hint="When a run stops to wait for a person, send an email or a Slack message with a link to the review. The message holds no data from the run, and answering needs a sign-in unless you allow email links below. Test runs are not announced.">
       <Async state={state} what="review notices" rows={3}>{() => <Form view={state.data!} reload={state.reload} />}</Async>
     </Section>
   )
@@ -32,13 +35,15 @@ function Form({ view, reload }: { view: NoticeView; reload: () => void }) {
   const [on, setOn] = useState(view.enabled)
   const [emails, setEmails] = useState(view.emails.join('\n'))
   const [hook, setHook] = useState('')
+  const [links, setLinks] = useState(view.answerLinks)
+  const [hours, setHours] = useState(view.linkHours)
   const [results, setResults] = useState<Result[]>()
   const { busy, act } = useAct(reload)
-  const dirty = on !== view.enabled || lines(emails).join() !== view.emails.join() || hook.trim() !== ''
+  const dirty = on !== view.enabled || lines(emails).join() !== view.emails.join() || hook.trim() !== '' || links !== view.answerLinks || hours !== view.linkHours
   const webhook = () => (!hook.trim() ? {} : view.canStoreSecret ? { webhookUrl: hook.trim() } : { webhookEnv: hook.trim() })
   const save = async () => {
     setResults(undefined)
-    if (await act('save', () => PUT('/v1/review-notices', { enabled: on, emails: lines(emails), ...webhook() }), on ? 'Saved. Runs that start waiting from now on are announced.' : 'Saved. Nothing is sent while this is off.')) setHook('')
+    if (await act('save', () => PUT('/v1/review-notices', { enabled: on, emails: lines(emails), answerLinks: links, linkHours: hours, ...webhook() }), on ? 'Saved. Runs that start waiting from now on are announced.' : 'Saved. Nothing is sent while this is off.')) setHook('')
   }
   const removeHook = () => {
     setResults(undefined)
@@ -46,6 +51,7 @@ function Form({ view, reload }: { view: NoticeView; reload: () => void }) {
     if (off) setOn(false)
     void act('remove', () => PUT('/v1/review-notices', { webhookUrl: null, emails: lines(emails), ...(off ? { enabled: false } : {}) }), 'Slack webhook removed.')
   }
+  const noLink = lines(emails).filter((e) => !view.people.some((p) => p.email.toLowerCase() === e))
   const addPeople = () => setEmails(lines([emails, ...view.people.map((p) => p.email)].join('\n')).join('\n'))
   const nothing = !view.emails.length && !view.slack.from
 
@@ -60,6 +66,16 @@ function Form({ view, reload }: { view: NoticeView; reload: () => void }) {
         <textarea rows={3} value={emails} onChange={(e) => setEmails(e.target.value)} placeholder="reviewer@example.com" autoComplete="off" />
       </label>
       {view.people.length > 0 && <div className="row"><button className="sm" onClick={addPeople}>Add the people who can sign in to this workspace</button></div>}
+
+      <label className="row"><input type="checkbox" checked={links} disabled={!links && !!view.answerLinksUnavailable} onChange={(e) => setLinks(e.target.checked)} /> <span>Let reviewers answer from the email</span></label>
+      <span className="small muted">Anyone who gets hold of the link can see the data to check and answer as that person until it is used or expires. No password or second step is asked.</span>
+      {view.answerLinksUnavailable && <span className="small muted">Not available: {view.answerLinksUnavailable}.</span>}
+      {links && (
+        <label className="field">Hours a link works (1 to 168)
+          <input type="number" min={1} max={168} value={hours} onChange={(e) => setHours(Number(e.target.value))} />
+        </label>
+      )}
+      {links && noLink.length > 0 && <span className="small muted">No link for {noLink.join(', ')}: not a member here.</span>}
 
       <label className="field">{view.canStoreSecret ? 'Slack incoming webhook address (optional)' : 'Name of the server variable that holds the Slack webhook (optional)'}
         <input type={view.canStoreSecret ? 'password' : 'text'} value={hook} onChange={(e) => setHook(e.target.value)} autoComplete="off" placeholder={view.canStoreSecret ? (view.slack.configured ? 'Saved. Type a new one to replace it.' : 'https://hooks.slack.com/services/...') : 'AP_NOTIFY_SLACK_WEBHOOK'} />

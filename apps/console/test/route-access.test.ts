@@ -143,12 +143,10 @@ beforeAll(async () => {
   mkdirSync(page, { recursive: true })
   writeFileSync(join(page, 'index.html'), '<!doctype html><title>x</title>')
   app = createConsoleApp(c)
-  // the review channels, so their hooks are part of the list; nothing here is called
-  const humans: any = { slack: {}, whatsapp: {} }
   registered = [
     createConsoleApp(c, { staticDir: page, desktop: { secret: 'x'.repeat(32), origin: 'http://127.0.0.1:1' } as any }),
     createHostedApp(c.p, page),
-    createApp(c.p, { humans }),
+    createApp(c.p, {}),
   ].flatMap((a) => a.routes.map((r) => ({ method: r.method, path: r.path })))
 
   await ensureFirstOwner(c, { email: 'owner@test.local', password: PASS })

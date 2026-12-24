@@ -57,11 +57,13 @@ export interface AnswerSink {
 export interface LinkPayload {
   t: string
   r: string
+  /** The address the link was made for; who answers with it. */
+  to?: string
   /** expiry, epoch seconds */
   e: number
 }
 
-/** Signed, expiring token for a review link. It names the tenant and the review, nothing else. */
+/** Signed, expiring token for a review link: the workspace, the review and, for a member's own link, the address. */
 export function signLink(secret: string, p: LinkPayload): string {
   const body = Buffer.from(JSON.stringify(p)).toString('base64url')
   const sig = createHmac('sha256', secret).update(body).digest('base64url')
@@ -281,7 +283,7 @@ ${changeField}<label>Comment (optional)<input name="comment"></label>
   }
 }
 
-function page(title: string, body: string): string {
+export function page(title: string, body: string): string {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title>
 <style>body{font:16px system-ui,sans-serif;max-width:40rem;margin:2rem auto;padding:0 1rem}pre{background:#f3f3f3;padding:1rem;overflow:auto;white-space:pre-wrap}label{display:block;margin:1rem 0}textarea,input{display:block;width:100%;box-sizing:border-box;padding:.5rem;margin-top:.25rem;font:inherit}button{padding:.6rem 1.2rem;font:inherit}</style></head><body><h1>${title}</h1>${body}</body></html>`
 }

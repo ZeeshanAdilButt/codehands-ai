@@ -4,7 +4,8 @@ import type { DatabaseRoot, Http, Mailer, Vault, WritableVault } from '@ap/ports
 /**
  * Tells reviewers that a run waits for them: an email to each address on the workspace's list, and a post to a Slack
  * incoming webhook. The message holds the workflow, the box and a link to the review in the console, and nothing from the
- * run itself. The link signs nobody in: answering goes through the console, with an account.
+ * run itself. The link signs nobody in: answering goes through the console, with an account. When an owner turns it on, an
+ * address that is a member also gets a signed link of its own that answers without signing in (see review-answers.ts).
  *
  * Each review is told once per recipient: a row is claimed before anything is sent, so two processes on one database do not
  * send twice. A send that failed is tried again a few times. A process that stops in the middle of a send does not repeat it.
@@ -24,6 +25,11 @@ export interface ReviewNoticeSettings {
   slack: { configured: boolean; from: 'saved' | 'env' | null; envName?: string }
   /** False where the secret store is read only (a server that takes its secrets from the environment). */
   canStoreSecret: boolean
+  /** Members may also answer from a link in the email, for this many hours. */
+  answerLinks: boolean
+  linkHours: number
+  /** Why such a link cannot be sent on this server, or nothing. */
+  answerLinksUnavailable?: string
 }
 
 export interface ReviewNoticePatch {
@@ -33,6 +39,8 @@ export interface ReviewNoticePatch {
   webhookUrl?: string | null
   /** Or the name of an environment variable (`AP_NOTIFY_...`) that holds it. */
   webhookEnv?: string | null
+  answerLinks?: boolean
+  linkHours?: number
 }
 
 export interface TestResult {
@@ -46,20 +54,30 @@ interface Row {
   enabled: boolean
   emails: string[]
   slack_ref: string | null
+  answer_links: boolean
+  link_hours: number
+}
+
+/** Signed links, made where the secret is (the control API). */
+export interface AnswerLinks {
+  /** Why they cannot be used on this server, or nothing. */
+  unavailable(): string | undefined
+  /** A link only for this address, or nothing when it may not answer. */
+  url(tenantId: string, reviewId: string, to: string, expires: Date): Promise<string | undefined>
 }
 
 const writable = (v: Vault): v is WritableVault => typeof (v as WritableVault).set === 'function'
 
 export class ReviewNoticeService {
-  constructor(private root: DatabaseRoot, private deps: { mailer: Mailer; vault: Vault; http: Http; consoleUrl: string; now?: () => Date }) {}
+  constructor(private root: DatabaseRoot, private deps: { mailer: Mailer; vault: Vault; http: Http; consoleUrl: string; now?: () => Date; links?: AnswerLinks }) {}
 
   private now() {
     return this.deps.now ? this.deps.now() : new Date()
   }
 
   private async row(tenantId: string): Promise<Row> {
-    const r = (await this.root.forTenant(tenantId).query<Row>('select enabled, emails, slack_ref from review_notice_settings where tenant_id = $1', [tenantId]))[0]
-    return r ?? { enabled: false, emails: [], slack_ref: null }
+    const r = (await this.root.forTenant(tenantId).query<Row>('select enabled, emails, slack_ref, answer_links, link_hours from review_notice_settings where tenant_id = $1', [tenantId]))[0]
+    return r ?? { enabled: false, emails: [], slack_ref: null, answer_links: false, link_hours: 72 }
   }
 
   private savedRef(tenantId: string) {
@@ -81,7 +99,16 @@ export class ReviewNoticeService {
       emails: r.emails,
       slack: { configured: !!(await this.slackUrl(tenantId)), from, ...(from === 'env' ? { envName: r.slack_ref! } : {}) },
       canStoreSecret: writable(this.deps.vault),
+      answerLinks: r.answer_links,
+      linkHours: r.link_hours,
+      answerLinksUnavailable: this.deps.links ? this.deps.links.unavailable() : 'this server cannot send answer links',
     }
+  }
+
+  /** What `answerLink` needs to know before it gives a link or honours one. */
+  async linksFor(tenantId: string): Promise<{ on: boolean; emails: string[] }> {
+    const r = await this.row(tenantId)
+    return { on: r.answer_links, emails: r.emails }
   }
 
   async save(tenantId: string, patch: ReviewNoticePatch): Promise<ReviewNoticeSettings> {
@@ -114,14 +141,18 @@ export class ReviewNoticeService {
     if (enabled && !emails.length && !ref) throw new BadRequestError('there is nobody to tell: add an email address or a Slack webhook first')
 
     if (store) await (this.deps.vault as WritableVault).set(saved, store)
+    const answerLinks = patch.answerLinks ?? cur.answer_links
+    const linkHours = patch.linkHours ?? cur.link_hours
+    if (!Number.isInteger(linkHours) || linkHours < 1 || linkHours > 168) throw new BadRequestError('a link lasts from 1 to 168 hours')
+
     // `enabled_at` moves only when it goes from off to on, so what already waited then is not sent all at once
     await this.root.forTenant(tenantId).query(
-      `insert into review_notice_settings as s (tenant_id, enabled, enabled_at, emails, slack_ref, updated_at)
-       values ($1, $2, case when $2::boolean then now() end, $3::jsonb, $4, now())
+      `insert into review_notice_settings as s (tenant_id, enabled, enabled_at, emails, slack_ref, answer_links, link_hours, updated_at)
+       values ($1, $2, case when $2::boolean then now() end, $3::jsonb, $4, $5, $6, now())
        on conflict (tenant_id) do update set enabled = excluded.enabled,
          enabled_at = case when excluded.enabled and not s.enabled then now() else s.enabled_at end,
-         emails = excluded.emails, slack_ref = excluded.slack_ref, updated_at = now()`,
-      [tenantId, enabled, JSON.stringify(emails), ref],
+         emails = excluded.emails, slack_ref = excluded.slack_ref, answer_links = excluded.answer_links, link_hours = excluded.link_hours, updated_at = now()`,
+      [tenantId, enabled, JSON.stringify(emails), ref, answerLinks, linkHours],
     )
     if (cur.slack_ref === saved && ref !== saved && writable(this.deps.vault)) await this.deps.vault.delete(saved)
     return this.settings(tenantId)
@@ -164,7 +195,7 @@ export class ReviewNoticeService {
   private why(e: unknown, slackUrl: string | undefined): string {
     let s = String((e as Error)?.message ?? e)
     if (slackUrl) s = s.split(slackUrl).join('the webhook')
-    return s.replace(/https:\/\/hooks\.slack(-gov)?\.com\/\S*/g, 'the webhook').slice(0, 300)
+    return s.replace(/https:\/\/hooks\.slack(-gov)?\.com\/\S*/g, 'the webhook').replace(/\/hr\/\S+/g, '/hr/...').slice(0, 300)
   }
 
   /**
@@ -202,6 +233,12 @@ export class ReviewNoticeService {
         if (!claim.length) continue
         let error: string | null = null
         try {
+          const extra: string[] = []
+          if (t.channel === 'email' && r.answer_links && this.deps.links && !this.deps.links.unavailable()) {
+            const expires = new Date(now.getTime() + r.link_hours * 3600_000)
+            const url = await this.deps.links.url(tenantId, v.id, t.to, expires)
+            if (url) extra.push('', `Or answer without signing in. This link is only for you, do not forward it. It works once, until ${expires.toISOString().slice(0, 16).replace('T', ' ')} UTC:`, url)
+          }
           await this.deliver(t.channel, t.to, slack, {
             subject: `Waiting for your review: ${v.workflow ?? 'a workflow'}`,
             lines: [
@@ -212,6 +249,7 @@ export class ReviewNoticeService {
               `Step: ${v.node_id}`,
               '',
               `Open the review (you will be asked to sign in): ${this.link(tenantId, v.id)}`,
+              ...extra,
             ],
           })
         } catch (e) {

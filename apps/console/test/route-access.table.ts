@@ -78,14 +78,10 @@ export const TABLE: Record<string, Entry> = {
   // ---- outside /v1 and /api ----
   'GET /healthz': pub('says only that the process is up'),
   'GET /readyz': pub('database up and missing migration numbers'),
+  'GET /hr/:token': pub('the signed link of one member for one review; without it only says the link is not valid'),
+  'POST /hr/:token': pub('the same link; the member is checked again before the answer counts'),
   'GET /metrics': pub('numbers only, for whoever holds AP_METRICS_TOKEN; 404 without one'),
   'POST /desktop/session': pub('takes the launch secret the desktop app made'),
-  'GET /hr/:token': pub('review link signed for one review'),
-  'GET /hr/:token/:action': pub('review link signed for one review'),
-  'POST /hr/:token/:action': pub('review link signed for one review'),
-  'POST /hooks/slack': pub('checked by the Slack signature'),
-  'GET /hooks/whatsapp': pub('provider verification, checked by its token'),
-  'POST /hooks/whatsapp': pub('checked by the provider signature'),
 
   // ---- sign-in and one's own account ----
   'GET /v1/auth/status': pub('says whether set-up is needed'),

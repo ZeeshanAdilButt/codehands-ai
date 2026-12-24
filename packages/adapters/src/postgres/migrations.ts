@@ -322,6 +322,13 @@ create index if not exists events_model_calls on events (ts) where type = 'call.
 create index if not exists runs_finished on runs (finished_at) where finished_at is not null;
 `
 
+/** Answering a review without signing in: by an email link, or by Slack buttons. Both are off until an owner turns them on. */
+const m40 = `
+alter table review_notice_settings add column if not exists answer_links boolean not null default false;
+alter table review_notice_settings add column if not exists link_hours int not null default 72;
+alter table review_notice_settings add column if not exists slack_buttons jsonb;
+`
+
 export const MIGRATIONS: { id: number; name: string; sql: () => string }[] = [
   { id: 1, name: 'core tables', sql: () => m1 },
   { id: 2, name: 'row level security', sql: rlsSql },
@@ -340,6 +347,7 @@ export const MIGRATIONS: { id: number; name: string; sql: () => string }[] = [
   { id: 26, name: 'test runs are not live runs', sql: () => m26 },
   { id: 38, name: 'heartbeats and operator alerts', sql: () => m38 },
   { id: 39, name: 'indexes for operator checks and metrics', sql: () => m39 },
+  { id: 40, name: 'answering reviews from email and Slack', sql: () => m40 },
 ]
 
 /** Core migrations and account migrations, in id order. */
