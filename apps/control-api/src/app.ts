@@ -351,6 +351,8 @@ export function createApp(p: Platform, o: AppOptions = {}) {
         signingSecret: z.string().min(1).optional(),
       }),
     )
+    // nothing consumes a queue, so a source of one would never start a run
+    if (b.kind === 'rabbitmq' || b.kind === 'queue') throw new HttpError(400, 'Message queue triggers are not available. Use a webhook.')
     const tenantId = t(c)
     const name = c.req.param('name')
     if (b.signingSecret) {
