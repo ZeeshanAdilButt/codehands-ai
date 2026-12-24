@@ -184,6 +184,7 @@ export const TABLE: Record<string, Entry> = {
   'GET /v1/workflows/:name/boxes/:nodeId/runs': w({ params: { ...wf, nodeId: (f) => f.box } }),
   'GET /v1/workflows/:name/compare': w({ params: wf, query: (f) => `from=${f.bundle}&to=${f.bundle}` }),
   'GET /v1/workflows/:name/deployments': w({ params: wf }),
+  'GET /v1/workflows/:name/deployments/:id/files': w({ params: { ...wf, id: (f) => f.bundle } }),
   'GET /v1/components/:folder/:name/usage': w({ params: { folder: () => 'triggers', name: () => 'email' } }),
   'POST /v1/workflows/:name/bundles': w({ params: wf, body: (f) => ({ baseBundleId: f.bundle }) }),
   'POST /v1/workflows/:name/labels': w({ params: wf, body: (f) => ({ label: 'staging', bundleId: f.bundle }), control: [200] }),
@@ -343,6 +344,9 @@ export const TABLE: Record<string, Entry> = {
   'GET /api/workflows/:name/folder': w({ params: wf }),
   'POST /api/workflows/:name/folder': w({ params: { name: () => 'no-such-workflow' }, control: [404], reads: true }),
   'GET /api/clients/:name/file': w({ params: client, query: () => 'path=notes.md' }),
+  'PUT /api/clients/:name/file': w({ params: client, body: () => ({ path: 'no-such-file.md', content: 'x', hash: 'x' }), control: [404], reads: true }),
+  'GET /api/clients/:name/changes': w({ params: client }),
+  'POST /api/clients/:name/steps/:id/copy': w({ params: { ...client, id: () => 'no-such-step' }, control: [404], reads: true }),
   // refused without a connection from this computer, which a test call has not got, so nothing is opened
   'POST /api/clients/:name/open': w({ params: client, body: () => ({ program: 'folder' }), control: [403], reads: true }),
   'POST /api/clients/:name/check': w({ params: client, reads: true }),

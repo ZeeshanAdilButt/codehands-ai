@@ -87,6 +87,9 @@ They sit behind the same guard as `/v1`, one entry each in `apps/console/src/gat
 | `GET /api/workflows/:name/folder` (the client folder that holds a workflow, or null) | `builder.use` |
 | `POST /api/workflows/:name/folder` ("Get the code": writes the folder of a workflow that has none, from the live version, else the draft, else the blueprint; an existing folder is never written over) | `build.write` |
 | `GET /api/clients/:name/files` (the folder, its files, what each is for and which step it belongs to), `GET /api/clients/:name/file?path=` (one file of that list) | `builder.use` |
+| `GET /api/clients/:name/changes` (which files differ from the live version, or from the draft while nothing is live) | `builder.use` |
+| `PUT /api/clients/:name/file` (saves one file of that list; 409 when it was changed outside the page since it was opened, 400 when `workflow.yaml`, YAML or JSON would not read back; `component.ts` is type checked and tested) | `build.write` |
+| `POST /api/clients/:name/steps/:id/copy` ("Make my own copy" of a built in step) | `build.write` |
 | `POST /api/clients/:name/open` (`{ program: folder, editor, claude or codex, path? }`; only for a call from the computer the console runs on) | `programs.open` (agency owner) |
 | `GET /api/clients/:name/tables` | `builder.use` |
 | `PUT /api/clients/:name/tables` | `build.write` (agency) |

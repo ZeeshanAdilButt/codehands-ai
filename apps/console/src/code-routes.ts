@@ -1,14 +1,17 @@
-import { resolve } from 'node:path'
+import { readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import { Hono } from 'hono'
 import { requestFields, type Env } from '@ap/control-api'
 import { can } from '@ap/services'
-import type { ComponentRegistry, WorkflowIR } from '@ap/core'
-import { clientSlug, explainFile, explainFiles, folderFile, listFolder, readClientIr, readFolderFile, type FolderFile } from '@ap/builder'
+import { parseWorkflowYaml, type ComponentRegistry, type WorkflowIR } from '@ap/core'
+import { changedSinceDeploy, checkClient, clientSlug, explainFile, explainFiles, folderFile, listFolder, readClientIr, readFolderFile, textHash, type CheckLine, type FolderFile, type LoadReport } from '@ap/builder'
+import { parse as parseYaml } from 'yaml'
 import { z } from 'zod'
 import type { ConsoleContext } from './context.ts'
 import { HttpError } from './errors.ts'
-import { getCode } from './get-code.ts'
+import { copyStep, getCode } from './get-code.ts'
 import type { Installed } from './launcher.ts'
+import { STEP_NAME } from './step-source.ts'
 import { fromThisComputer } from './this-computer.ts'
 
 /** What the routes of a client folder share (`builderRoutes` makes them). Each one works in the workspace of the request. */
@@ -19,7 +22,7 @@ export interface FolderTools {
   clientDir: (name: string) => string
   needClient: (name: string) => void
   componentsOf: (name: string) => ComponentRegistry
-  loadOwn: (name: string) => Promise<unknown>
+  loadOwn: (name: string) => Promise<LoadReport>
   /** The client folder that holds this workflow, by the workflow's name. */
   folderOf: (workflow: string) => string | undefined
 }
@@ -94,6 +97,84 @@ export function codeRoutes(c: ConsoleContext, h: FolderTools) {
     const file = readFolderFile(h.clientDir(name), path)
     if (!file) throw new HttpError(404, 'No such file.')
     return ctx.json({ ...file, what: explainFile(path) })
+  })
+
+  /** Which files differ from the live version, or from the draft while nothing is live. */
+  api.get('/clients/:name/changes', async (ctx) => {
+    const name = ctx.req.param('name')
+    h.needClient(name)
+    const none = () => ctx.json({ since: null, files: {} })
+    let ir: WorkflowIR
+    try {
+      ir = readClientIr(h.workspaceDir(), name)
+    } catch {
+      return none()
+    }
+    const s = c.p.services
+    const labels = await s.deployments.labels(h.tenant(), ir.workflow)
+    const since = labels.live ? 'live' : labels.draft ? 'draft' : undefined
+    const bundle = since && (await s.deployments.get(h.tenant(), labels[since].bundleId))
+    if (!bundle) return none()
+    const root = h.clientDir(name)
+    const files = listFolder(root).filter((f) => /^(workflow\.yaml|tables\.yaml|prompts\/.+|schemas\/.+|components\/.+)$/.test(f.path)).flatMap((f) => {
+      const read = readFolderFile(root, f.path)
+      return read && 'content' in read ? [{ path: f.path, text: read.content }] : []
+    })
+    const prompts: Record<string, string> = {}
+    for (const f of files) {
+      const key = /^prompts\/(.+)\.md$/.exec(f.path)?.[1]
+      const pinned = key && bundle.tuning.prompts[key]
+      const v = pinned && (await s.prompts.versions(h.tenant(), key)).find((x) => x.id === pinned)
+      if (key && v) prompts[key] = v.text
+    }
+    return ctx.json({ since, files: changedSinceDeploy(ir, files, { ir: bundle.ir, nodeConfig: bundle.tuning.nodeConfig, prompts, code: bundle.code }) })
+  })
+
+  /** Saves one file of the list. `hash` is what the file held when it was opened: a change made meanwhile in an editor is never lost. */
+  api.put('/clients/:name/file', async (ctx) => {
+    const name = ctx.req.param('name')
+    h.needClient(name)
+    const b = z.object({ path: z.string(), content: z.string().max(200_000), hash: z.string() }).parse(await ctx.req.json().catch(() => ({})))
+    const root = h.clientDir(name)
+    const before = readFolderFile(root, b.path)
+    if (!before) throw new HttpError(404, 'No such file.')
+    if (!('content' in before)) throw new HttpError(400, 'This file cannot be changed here. Open it in your editor.')
+    if (before.hash !== b.hash) throw new HttpError(409, 'This file was changed outside this page while you were editing.', { changed: true })
+    if (b.content.includes('\0')) throw new HttpError(400, 'This is not text.')
+    const text = b.content.replace(/\r\n/g, '\n')
+    try {
+      if (b.path === 'workflow.yaml') {
+        const now = parseWorkflowYaml(text)
+        const had = (() => { try { return readClientIr(h.workspaceDir(), name).workflow } catch { return now.workflow } })()
+        if (now.workflow !== had) throw new Error(`the name of the workflow has to stay ${had}, because what is deployed is found by it`)
+      } else if (/\.ya?ml$/.test(b.path)) parseYaml(text)
+      else if (b.path.endsWith('.json')) JSON.parse(text)
+      else if (!text.trim()) throw new Error('the file would be empty')
+    } catch (e) {
+      throw new HttpError(400, `Not saved: ${(e as Error).message}`)
+    }
+    // the line endings of the file stay as they are
+    const written = before.content.includes('\r\n') ? text.replace(/\n/g, '\r\n') : text
+    const step = /^components\/([^/]+\/[^/]+)\/component\.ts$/.exec(b.path)?.[1]
+    let checks: CheckLine[] = []
+    if (step && STEP_NAME.test(step)) checks = (await c.buildsFor(h.tenant()).saveCode(name, step, written)).checks
+    else {
+      const full = folderFile(root, b.path)
+      if (!full) throw new HttpError(404, 'No such file.')
+      writeFileSync(full + '.tmp', written)
+      renameSync(full + '.tmp', full)
+    }
+    const load = /^(components|schemas)\//.test(b.path) ? await h.loadOwn(name) : undefined
+    return ctx.json({
+      path: b.path, hash: textHash(readFileSync(join(root, ...b.path.split('/')), 'utf8')), checks,
+      failed: load?.failed.map((f) => f.error) ?? [], check: checkClient(h.workspaceDir(), name, h.componentsOf(name)),
+    })
+  })
+
+  api.post('/clients/:name/steps/:id/copy', async (ctx) => {
+    const name = ctx.req.param('name')
+    h.needClient(name)
+    return ctx.json(await copyStep(c, h, name, ctx.req.param('id')), 201)
   })
 
   api.post('/clients/:name/open', async (ctx) => {

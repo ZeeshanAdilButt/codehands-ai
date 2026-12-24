@@ -20,6 +20,8 @@ export interface CopiedStep {
   source: string
   /** The text of the shapes file it imports as `./schemas.ts`. The steps of one blueprint share it. */
   shapes?: string
+  /** Keep the shapes file beside the code, for one step copied into a folder that has shared shapes of its own. */
+  beside?: boolean
 }
 
 export interface WriteOutInput {
@@ -49,16 +51,27 @@ export function plainPath(path: string): boolean {
 const SHAPES = 'schemas/index.ts'
 const quoted = (s: string) => `'${s}'`
 
-/** The code of a copied step under its new name, importing the folder's shared shapes. */
+/** Files of the component library that a step may import, and that `@ap/components` gives under the same names. */
+const LIBRARY = /(from\s+)'\.\.\/(?:define|schemas|decisions\/checks|decisions\/rules)\.ts'/g
+
+/** The code of a copied step under its new name, importing only what a client folder may. */
 export function renameStep(s: CopiedStep): string {
   const text = s.source.replace(/\r\n/g, '\n')
   const names = text.split(`name: ${quoted(s.use)}`).length - 1
   if (names !== 1) throw new Error(`The code of the step ${s.use} does not say its name in one place, so it cannot be copied.`)
-  const out = text.replace(`name: ${quoted(s.use)}`, `name: ${quoted(s.as)}`).replace(/(from\s+)'\.\/schemas\.ts'/g, `$1'../../../${SHAPES}'`)
+  const out = text.replace(`name: ${quoted(s.use)}`, `name: ${quoted(s.as)}`).replace(LIBRARY, `$1'@ap/components'`).replace(/(from\s+)'\.\/schemas\.ts'/g, s.beside ? `$1'./schemas.ts'` : `$1'../../../${SHAPES}'`)
+  const shapes = s.beside ? './schemas.ts' : `../../../${SHAPES}`
   const other = /(?:from|import)\s*\(?\s*['"](\.[^'"]*)['"]/g
-  for (const m of out.matchAll(other)) if (m[1] !== `../../../${SHAPES}`) throw new Error(`The step ${s.use} is made of several files of the platform (${m[1]}), so it cannot be copied.`)
+  for (const m of out.matchAll(other)) if (s.shapes === undefined || m[1] !== shapes) throw new Error(`The step ${s.use} is made of several files of the platform (${m[1]}), so it cannot be copied.`)
   return out
 }
+
+/** The files of one copied step, by their path in the folder. */
+export const stepFiles = (s: CopiedStep): GeneratedFile[] => [
+  { path: `components/${s.as}/component.ts`, content: renameStep(s) },
+  { path: `components/${s.as}/README.md`, content: `# ${s.as}\n\n${s.what}\n\nA copy of \`${s.use}\`, which comes with the platform.\n` },
+  ...(s.shapes !== undefined ? [{ path: s.beside ? `components/${s.as}/schemas.ts` : SHAPES, content: s.shapes.replace(/\r\n/g, '\n') }] : []),
+]
 
 /** workflow.yaml of a checked workflow. Reading it back gives the same workflow, or this throws. */
 export function renderWorkflow(ir: WorkflowIR): string {
@@ -106,11 +119,7 @@ export function writeOut(o: WriteOutInput): { files: GeneratedFile[]; ir: Workfl
   }
   const files: GeneratedFile[] = [{ path: 'workflow.yaml', content: renderWorkflow(ir) }]
   for (const [key, text] of Object.entries(o.prompts)) files.push({ path: `prompts/${key}.md`, content: text.replace(/\r\n/g, '\n').trimEnd() + '\n' })
-  for (const s of o.copied) {
-    files.push({ path: `components/${s.as}/component.ts`, content: renameStep(s) })
-    files.push({ path: `components/${s.as}/README.md`, content: `# ${s.as}\n\n${s.what}\n\nA copy of \`${s.use}\`, which comes with the platform.\n` })
-    if (s.shapes !== undefined) files.push({ path: SHAPES, content: s.shapes.replace(/\r\n/g, '\n') })
-  }
+  for (const s of o.copied) files.push(...stepFiles(s))
   // a deployment names its files "<folder>/components/..."; the folder in front is the one it was deployed from
   for (const [path, content] of Object.entries(o.code?.files ?? {})) files.push({ path: path.split('/').slice(1).join('/'), content })
   if (o.blueprint) files.push({ path: 'blueprint.json', content: JSON.stringify({ name: o.blueprint.name, title: o.blueprint.title }, null, 2) + '\n' })

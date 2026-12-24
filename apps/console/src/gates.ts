@@ -32,6 +32,9 @@ export const CONSOLE_ROUTES: Record<string, Gate> = {
   'POST /api/workflows/:name/folder': { perm: 'build.write' },
   'GET /api/clients/:name/files': { perm: 'builder.use' },
   'GET /api/clients/:name/file': { perm: 'builder.use' },
+  'PUT /api/clients/:name/file': { perm: 'build.write' },
+  'GET /api/clients/:name/changes': { perm: 'builder.use' },
+  'POST /api/clients/:name/steps/:id/copy': { perm: 'build.write' },
   // starts Explorer, VS Code or a coding assistant on this computer: the owner alone, and the handler checks where the call came from
   'POST /api/clients/:name/open': { perm: 'programs.open' },
   'GET /api/clients/:name/export': { perm: 'builder.use' },
