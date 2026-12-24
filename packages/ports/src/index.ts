@@ -326,7 +326,10 @@ export interface PromptStore {
     customer?: string
     /** Without one, the customer's live texts and values of now are used. */
     customerPin?: CustomerPin
-    /** A `{{customer.x}}` with no value and no default is an error. Otherwise it stays in the text as it was written. */
+    /**
+     * Not a live run: a `{{customer.x}}` with no value and no default is always an error. In a live run it is one too, except in
+     * a text saved before that was so, where the place stays as it was written.
+     */
     strict?: boolean
     workflow?: string
     nodeId?: string

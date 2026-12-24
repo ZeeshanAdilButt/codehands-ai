@@ -35,7 +35,7 @@ export interface RunEnv {
   customer?: string
   /** The versions of the customer's texts and the values this run started with. */
   customerPin?: CustomerPin
-  /** Not a live run: a prompt that needs a value the customer does not have stops the box. */
+  /** Not a live run: a missing customer value stops the box in old prompt texts too (see `PromptStore.resolve`). */
   strict?: boolean
   /** `live` or `staging`: picks the column of the Connections screen. */
   environment: string
