@@ -94,9 +94,9 @@ export function useScrollHints() {
 type Tone = 'a' | 'g' | 'w' | 'b'
 type Status = 'neutral' | 'accent' | 'success' | 'warning' | 'danger'
 const STATUS_TONE: Record<Status, Tone | undefined> = { neutral: undefined, accent: 'a', success: 'g', warning: 'w', danger: 'b' }
-const TONE_ICON: Record<Tone, IconName | null> = { a: null, g: 'checkCircle', w: 'alertTriangle', b: 'xCircle' }
+const TONE_ICON: Record<Tone, IconName | null> = { a: null, g: null, w: 'alertTriangle', b: 'xCircle' }
 
-/** A small label. A coloured one also carries an icon, so its meaning never depends on colour alone. */
+/** A small label. Its word carries the meaning; trouble also gets an icon, so it stands out without colour. */
 export function Chip({ tone, status, plain, icon, children }: { tone?: Tone; status?: Status; plain?: boolean; icon?: IconName; children: ReactNode }) {
   const t = tone ?? (status ? STATUS_TONE[status] : undefined)
   const glyph = icon ?? (!plain && t ? TONE_ICON[t] : null)
@@ -373,15 +373,14 @@ export function ProgressBar({ value, max = 100, label }: { value: number; max?: 
 
 /**
  * For a list or screen with nothing in it. Say what this is, why it is empty, and give the one next action.
- * `title` is what this place holds; the children are why it is empty and what to do.
+ * `title` is what this place holds; the children are why it is empty and what to do. `icon` is accepted and not drawn: words do it.
  */
-export function EmptyState({ icon = 'sparkles', title, children, action }: { icon?: IconName; title: string; children?: ReactNode; action?: ReactNode }) {
+export function EmptyState({ title, children, action }: { icon?: IconName; title: string; children?: ReactNode; action?: ReactNode }) {
   return (
     <div className="empty">
-      <span className="empty-icon"><Icon name={icon} size={20} /></span>
       <h3>{title}</h3>
       {children && <p>{children}</p>}
-      {action && <div className="row" style={{ justifyContent: 'center' }}>{action}</div>}
+      {action && <div className="row" >{action}</div>}
     </div>
   )
 }
@@ -522,6 +521,8 @@ export interface Column<T> {
   width?: string
   /** Hidden below 900 px wide, for columns that only repeat what another says. */
   secondary?: boolean
+  /** On a phone: `end` is at the right of the name, `bare` needs no label, `wide` takes its own line, `hide` is left out. */
+  phone?: 'end' | 'bare' | 'wide' | 'hide'
 }
 
 export const compareValues = (a: string | number | null | undefined, b: string | number | null | undefined, dir: 1 | -1) => {
@@ -533,8 +534,8 @@ export const compareValues = (a: string | number | null | undefined, b: string |
 }
 
 /**
- * A table with a sticky header, sortable columns, a row action column and keyboard focus. On a phone every row becomes a stacked
- * card with the column names beside the values. Give a `rowHref` (or `onRowClick`) to make rows open something: the primary
+ * A table with a sticky header, sortable columns, a row action column and keyboard focus. On a phone every row becomes its
+ * name and a line of facts. Give a `rowHref` (or `onRowClick`) to make rows open something: the primary
  * column then holds the real link, so the row can be reached and opened with the keyboard.
  */
 export function DataTable<T>({ columns, rows, rowKey, rowHref, onRowClick, actions, caption, empty, defaultSort, selectedKey }: {
@@ -577,7 +578,7 @@ export function DataTable<T>({ columns, rows, rowKey, rowHref, onRowClick, actio
             return (
               <tr key={k} className={cx(clickable && 'click', selectedKey === k && 'selected')} onClick={clickable ? (e) => { if ((e.target as HTMLElement).closest('a, button, input, select, textarea, summary')) return; if (href) location.hash = href.replace(/^#/, ''); else onRowClick?.(r) } : undefined}>
                 {columns.map((c) => (
-                  <td key={c.key} data-label={c.header} className={cx(c.align === 'right' && 'num', c.primary && 'dt-primary', c.secondary && 'secondary')}>
+                  <td key={c.key} data-label={c.header} className={cx(c.align === 'right' && 'num', c.primary && 'dt-primary', c.secondary && 'secondary', c.phone && (c.phone === 'hide' ? 'dt-nophone' : `dt-${c.phone}`))}>
                     {c.primary && href ? <a href={href}>{c.cell(r)}</a> : c.primary && onRowClick ? <button type="button" className="linklike" onClick={() => onRowClick(r)}>{c.cell(r)}</button> : c.cell(r)}
                   </td>
                 ))}

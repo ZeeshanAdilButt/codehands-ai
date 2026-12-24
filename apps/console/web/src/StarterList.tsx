@@ -39,9 +39,9 @@ export function useStarters(workflow: string | undefined) {
 }
 
 const what = (x: Starter) => {
-  if (x.type === 'trigger') return `${x.trigger.kind} trigger`
+  if (x.type === 'trigger') return x.trigger.kind === 'email' ? 'when an email arrives' : x.trigger.kind === 'webhook' ? 'when another system calls' : x.trigger.kind
   const s = x.schedule as Schedule
-  return `schedule, ${s.cron ? cronWords(s.cron) : everyWords(s.intervalSeconds ?? 0)}`
+  return (s.cron ? cronWords(s.cron) : everyWords(s.intervalSeconds ?? 0)).replace(/^E/, 'e')
 }
 
 /** The starters of a workflow, one per line, with Pause and Resume when `onToggle` is given. */
@@ -51,7 +51,7 @@ export function StarterList({ list, onToggle }: { list: Starter[]; onToggle?: (x
     <div className="list">
       {list.map((x) => (
         <div key={x.key} className="list-item" style={{ justifyContent: 'space-between', gap: 'var(--s2)' }}>
-          <span className="row" style={{ gap: 'var(--s2)', minWidth: 0 }}><b style={{ overflowWrap: 'anywhere' }}>{x.name}</b><span className="small muted">{what(x)}</span><Chip tone={x.on ? 'g' : 'w'}>{x.on ? 'On' : 'Paused'}</Chip></span>
+          <span className="row" style={{ gap: 'var(--s2)', minWidth: 0 }}><b style={{ overflowWrap: 'anywhere' }}>{x.name}</b><span className="small muted">{what(x)}</span>{!x.on && <Chip tone="w">Paused</Chip>}</span>
           {onToggle && <Button size="sm" loading={busy === x.key} onClick={async () => { setBusy(x.key); try { await onToggle(x) } finally { setBusy(undefined) } }}>{x.on ? 'Pause' : 'Resume'}</Button>}
         </div>
       ))}

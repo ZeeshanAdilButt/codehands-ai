@@ -11,7 +11,7 @@ interface Fired { id: string; type: string; workflow: string | null; message: st
 const TYPES: Record<string, { name: string; says: string; params: [string, string, number][] }> = {
   success_drop: { name: 'Success rate drops', says: 'Fires when the live version succeeds noticeably less often than the one before it.', params: [['dropPoints', 'Drop in points (percent)', 5], ['minRuns', 'Runs needed on each version', 5]] },
   time_doubling: { name: 'Runs take much longer', says: 'Fires when a box takes several times as long as it did on the previous version.', params: [['factor', 'Times as long', 2], ['minRuns', 'Runs needed on each version', 5]] },
-  review_waiting: { name: 'A review waits too long', says: 'Fires when something has waited for a person longer than the limit. The Review queue uses the same limit as its target.', params: [['hours', 'Hours a review may wait', 24]] },
+  review_waiting: { name: 'A review waits too long', says: 'Fires when something has waited for a person longer than the limit. Review uses the same limit as its target.', params: [['hours', 'Hours a review may wait', 24]] },
   connection_failures: { name: 'A connection keeps failing', says: 'Fires when one connection to another system fails several times in a short time.', params: [['count', 'Failures', 3], ['windowMinutes', 'Within minutes', 60]] },
   budget: { name: 'A budget is nearly used', says: 'Fires when a cost budget reaches its warning percent. Budgets are set on the Cost screen.', params: [] },
 }

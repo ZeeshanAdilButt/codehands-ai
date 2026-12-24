@@ -52,7 +52,7 @@ export function Feedback() {
       <LearnFromCorrections />
       <Section flush id="feedback" title={`Corrections (${rows.length}${feedback.more ? '+' : ''})`} hint={rows.length ? `${used} of ${rows.length} already used later.` : undefined}>
         <Async state={{ data: feedback.rows, error: feedback.error, reload: feedback.reload }} what="feedback" rows={4}>{() => rows.length === 0 ? (
-          <EmptyState title="No feedback yet">When a person changes data in the Review queue, the correction shows here.</EmptyState>
+          <EmptyState title="No feedback yet">When a person changes data in Review, the correction shows here.</EmptyState>
         ) : (
           <DataTable<Row> caption="Review feedback" rows={rows} rowKey={(r) => r.id} columns={cols} />
         )}</Async>
