@@ -21,8 +21,11 @@ describe('work a stopped app left behind', () => {
       expect(await second.queue.claim('jobs')).toBeUndefined()
       await second.queue.releaseActive('jobs')
       expect(await second.queue.claim('jobs')).toMatchObject({ attempts: 2 })
-      await second.queue.releaseActive('jobs')
-      expect(await second.queue.claim('jobs')).toMatchObject({ attempts: 3 })
+      // the platform gives a message five tries
+      for (const attempts of [3, 4, 5]) {
+        await second.queue.releaseActive('jobs')
+        expect(await second.queue.claim('jobs')).toMatchObject({ attempts })
+      }
       await second.queue.releaseActive('jobs')
       expect(await second.queue.claim('jobs')).toBeUndefined()
       expect(await second.queue.stats('jobs')).toEqual({ failed: 1 })
