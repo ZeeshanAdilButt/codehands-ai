@@ -79,9 +79,13 @@ export function runPath(root: Span, flow: Flow | undefined, label: (node: string
   return { steps, later: (flow?.nodes ?? []).filter((n) => !seen.has(n.id) && !next.has(n.id)).map((n) => n.id) }
 }
 
-/** The step of the pipeline that a chosen row of the trace belongs to. `parents` run from the outside to the inside. */
-export const stepOf = (steps: RunStep[], span: Span | undefined, parents: Span[]): string | undefined => {
+/**
+ * The step of the pipeline that a chosen row of the trace belongs to. `parents` run from the outside to the inside.
+ * The steps inside a for-each open the same row, the for-each: `clicked` says which of them it was.
+ */
+export const stepOf = (steps: RunStep[], span: Span | undefined, parents: Span[], clicked?: string | null): string | undefined => {
   if (!span) return undefined
+  if (clicked && steps.some((s) => s.id === clicked && s.span === span)) return clicked
   const own = [span, ...[...parents].reverse()]
   const node = own.find((s) => s.kind === 'box' || s.kind === 'loop')?.node
   return steps.find((s) => s.id === node)?.id ?? steps.find((s) => s.span && own.includes(s.span))?.id

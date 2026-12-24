@@ -85,12 +85,12 @@ export function RunDetail({ id }: { id: string }) {
   const failedBox = failed?.kind === 'box' ? failed : undefined
   const modelBox = root && findSpan(root, (s) => s.kind === 'box' && !!s.model)?.span
 
-  const select = (s: Span, tab?: string) => {
+  const select = (s: Span, tab?: string, step?: string) => {
     const stay = view === 'time' ? 'time' : undefined
-    if (s.kind === 'box') Q.set({ view: stay, box: s.node, visit: (s.visit ?? 1) > 1 ? String(s.visit) : undefined, span: undefined, tab })
-    else Q.set({ view: stay, span: s.id, box: undefined, visit: undefined, tab: undefined })
-    // under the list on a phone: show it
-    if (narrow && stay) setTimeout(() => detail.current?.scrollIntoView({ block: 'start', behavior: 'smooth' }), 60)
+    if (s.kind === 'box') Q.set({ view: stay, box: s.node, visit: (s.visit ?? 1) > 1 ? String(s.visit) : undefined, span: undefined, step: undefined, tab })
+    else Q.set({ view: stay, span: s.id, step, box: undefined, visit: undefined, tab: undefined })
+    // under the pipeline or the list on a phone: show it
+    if (narrow && s.kind !== 'run') setTimeout(() => detail.current?.scrollIntoView({ block: 'start', behavior: 'smooth' }), 60)
   }
   const cancel = async () => {
     setBusy(true)
@@ -115,7 +115,7 @@ export function RunDetail({ id }: { id: string }) {
   // the names come with the workflow: ids are not shown for a moment first
   const named = !!g.data || !!g.error || !r.bundleId
   const way = root && named && runPath(root, g.data?.graph, label, { asks: waiting?.nodeId, complete: trace.shown >= trace.totals.spans })
-  const picked = way ? stepOf(way.steps, span, chosen?.parents ?? []) ?? (span ? undefined : box ?? undefined) : undefined
+  const picked = way ? stepOf(way.steps, span, chosen?.parents ?? [], Q.get('step')) ?? (span ? undefined : box ?? undefined) : undefined
   const name = titleOf(r.input, r.workflow)
 
   const detailOf = trace && ctx && root && (
@@ -159,8 +159,8 @@ export function RunDetail({ id }: { id: string }) {
       {!named && <div className="rp-way-soon" aria-hidden="true" />}
       {way && way.steps.length > 0 && (
         <div className="rp-way">
-          <PipelineStrip steps={way.steps} picked={picked} onPick={(s) => (s.span ? select(picked === s.id ? root! : s.span) : select(root!))} />
-          {way.later.length > 0 && <details className="small muted"><summary>{plural(way.later.length, 'other step')} did not run{['failed', 'cancelled'].includes(r.status) ? '' : ' yet'}</summary>{way.later.map(label).join(', ')}</details>}
+          <PipelineStrip steps={way.steps} picked={picked} onPick={(s) => (s.span && picked !== s.id ? select(s.span, undefined, s.id) : select(root!))} />
+          {way.later.length > 0 && <details className="small muted"><summary>{plural(way.later.length, 'other step')} of the workflow did not run</summary>{way.later.map(label).join(', ')}</details>}
         </div>
       )}
 

@@ -38,6 +38,16 @@ describe('the way of a run', () => {
     expect(way(root, { complete: false }).steps[1]).not.toHaveProperty('times')
     expect(stepOf(steps, loop.children[1], [root, loop])).toBe('check')
   })
+  it('knows which step of a for-each was clicked, although they open the same row', () => {
+    const item = (i: number) => span('item', 'lines', { item: i, children: [span('box', 'read', { visit: i + 1 }), span('box', 'check', { visit: i + 1 })] })
+    const loop = span('loop', 'lines', { children: [item(0), item(1)] })
+    const root = span('run', 'orders', { children: [loop] })
+    const { steps } = way(root)
+    expect(steps.map((s) => s.span)).toEqual([loop, loop])
+    expect(stepOf(steps, loop, [root], 'check')).toBe('check')
+    expect(stepOf(steps, loop, [root], 'read')).toBe('read')
+    expect(stepOf(steps, item(1).children[1], [root, loop], 'read')).toBe('check')
+  })
   it('shows the way out a step took', () => {
     expect(brief(way(span('run', 'orders', { children: [span('box', 'check', { exit: 'approved' })] })))).toEqual([['check', 'done', 'approved']])
   })
