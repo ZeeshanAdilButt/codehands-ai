@@ -15,7 +15,7 @@ import { describeOutcome } from './outcome.ts'
 import { fileText, planPrompt, type PromptPlan, type SyncVersion } from './prompt-sync.ts'
 import { repeatScore } from './repeat.ts'
 import { HARNESS_SETTINGS, modelsInSpec, modelSpecSchema, parseClientTables, parseWorkflow, parseWorkflowYaml, PlatformError, stableStringify, TABLES_FILE, type ModelSpec } from '@ap/core'
-import { loadEmails, prepareWorkspaceForBlueprint, resolveFiles, connectorLibraryText, kindOf, saveConnection, replaceConnectionSecret, removeConnectionSecret } from '@ap/control-api'
+import { loadEmails, prepareWorkspaceForBlueprint, resolveFiles, connectorLibraryText, kindOf, saveConnection, replaceConnectionSecret, removeConnectionSecret, needsOf, withFallbacks } from '@ap/control-api'
 import { firstLoginPending, savedAnthropicKey, type ConsoleContext } from './context.ts'
 import { HttpError } from './errors.ts'
 import { NoProjectError } from './projects.ts'
@@ -383,6 +383,35 @@ export function builderRoutes(c: ConsoleContext) {
   })
 
   /** Makes the folder's files again from spec.json and the inputs of the last Generate, and says whether they come out the same. */
+  /**
+   * The workflow as one file to import on a server: the YAML, the prompt texts (the workspace's, else the folder's)
+   * and the model entries it names. No connection, secret or key is part of it.
+   */
+  api.get('/clients/:name/export', async (ctx) => {
+    const name = ctx.req.param('name')
+    needClient(name)
+    const dir = clientDir(name)
+    if (existsSync(tablesFile(name))) throw new HttpError(409, 'This workflow uses its own data tables, which the server cannot create yet.')
+    await loadClientComponents(cdir(), c.p.registry, clientSlug(name))
+    const check = checkClient(cdir(), name, c.p.registry)
+    if (!check.ok || check.needsCode.length) throw new HttpError(409, 'The workflow does not compile yet, or has boxes that need code, so it cannot be downloaded for the server.', { check })
+    const yaml = readFileSync(join(dir, 'workflow.yaml'), 'utf8')
+    const ir = parseWorkflowYaml(yaml)
+    const need = needsOf(c.p, ir)
+    const pdir = join(dir, 'prompts')
+    const inFolder = existsSync(pdir) ? readdirSync(pdir).filter((n) => n.endsWith('.md')).map((n) => n.slice(0, -3)) : []
+    const prompts: Record<string, string> = {}
+    for (const key of new Set([...inFolder, ...need.prompts])) {
+      const versions = await c.p.services.prompts.versions(TT(), key)
+      const current = versions.find((v) => v.labels.includes('draft')) ?? versions[0]
+      const file = join(pdir, `${key}.md`)
+      const text = current?.text ?? (existsSync(file) ? fileText(readFileSync(file, 'utf8')) : undefined)
+      if (text !== undefined) prompts[key] = text
+    }
+    const models = withFallbacks(await c.p.services.admin.models(TT()), need.models).map(({ enabled, ...m }) => m)
+    return ctx.json({ format: 1, workflow: ir.workflow, yaml, prompts, models })
+  })
+
   api.get('/clients/:name/rebuild-check', (ctx) => {
     needClient(ctx.req.param('name'))
     const dir = clientDir(ctx.req.param('name'))

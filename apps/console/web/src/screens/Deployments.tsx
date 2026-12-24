@@ -2,6 +2,7 @@ import { useContext, useMemo, useState } from 'react'
 import { POST, useGet, Hosted } from '../api'
 import { DataTable, PageHead, type Column } from '../ui'
 import { RunTest } from '../RunTest'
+import { ImportWorkflow } from '../ServerMove'
 import { PracticeNotice } from '../PracticeNotice'
 import { scoreGate, tally } from '../score-gate'
 import { Async, Confirm, EmptyState, ErrorState, Meter, ScrollTable, Section, Skeleton, Tag, TextDiff, ago, dur, exact, pct, plural, short, usd, useAct, useQuery } from '../operate-ui'
@@ -37,6 +38,8 @@ export function Deployments({ name }: { name?: string }) {
   const [sure, setSure] = useState(false)
   const [compare, setCompare] = useState<{ from: string; to: string }>()
   const [runLabel, setRunLabel] = useState<'draft' | 'staging' | 'live'>()
+  const agency = !!me.data?.memberships?.some((m: any) => m.role === 'agency-owner' || m.role === 'agency-builder')
+  const importer = agency ? <ImportWorkflow onDone={(w) => { wfs.reload(); Q.set({ workflow: w }); d.reload() }} /> : null
 
   const byId = useMemo(() => Object.fromEntries((d.data?.bundles ?? []).map((b) => [b.id, b])) as Record<string, Bundle>, [d.data])
   const tallyOf = (id: string) => tally(mx.data?.cases ?? [], mx.data?.results[id])
@@ -76,6 +79,7 @@ export function Deployments({ name }: { name?: string }) {
     <>
       <PageHead title="Deployments" sub={"Which version of a workflow is draft, staging and live, and how to move between them safely. Moving a label never changes a deployment."}>
         {wfs.data && wfs.data.length > 0 && <select aria-label="Workflow" value={wf} onChange={(e) => Q.set({ workflow: e.target.value })} style={{ width: 'auto' }}>{wfs.data.map((w) => <option key={w.name}>{w.name}</option>)}</select>}
+        {importer}
       </PageHead>
 
       {wfs.error && !wfs.data ? <section className="card"><ErrorState what="workflows" error={wfs.error} retry={wfs.reload} /></section> : !wfs.data ? <section className="card"><Skeleton rows={5} /></section> : !wf ? <section className="card"><EmptyState title="No workflow yet" action={hosted ? undefined : <a href="#/ask"><button>Ask AI to build one</button></a>}>{hosted ? 'A workflow appears here once it has been deployed to this server.' : 'Build a workflow with Ask AI, then deploy it as a draft from its client folder.'}</EmptyState></section> : d.error && !d.data ? <section className="card"><ErrorState what="the deployments" error={d.error} retry={d.reload} /></section> : !d.data ? <section className="card"><Skeleton rows={6} label="Loading the deployments" /></section> : (

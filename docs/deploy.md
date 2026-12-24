@@ -87,6 +87,18 @@ A connection never holds its secret, only the name it is kept under. Two names a
 
 Everything else is refused, so that a connection cannot send the platform's own settings (database address, machine key, setup token, mail server, model keys, sign-in client secrets) to another system. A connection saved before this rule, under an ordinary name such as `CRM_TOKEN`, keeps working.
 
+## Put a workflow on a client's server
+
+Workflows are built on your own machine (`pnpm start` or the desktop app) and run on the server.
+
+1. Open the client folder and press **Download for the server**. The file holds the workflow, its prompt texts and the model entries it names. It holds no connection, secret or key.
+2. On the server's console, pick the client's workspace, open **Deployments** and press **Import a workflow**. It arrives as a draft. Importing again after a change adds a new draft; a prompt you changed on the server is not replaced unless you say so.
+3. Set up its connections and what starts it (email, webhook, schedule) on the server. The server needs its own model keys in `.env`.
+4. Add test cases, run them, and make the draft live.
+5. Invite the client's people from the server's console. A link made on your own machine points at your own machine.
+
+A workflow with its own client-folder boxes, or its own data tables (`tables.yaml`), cannot be moved this way yet.
+
 ## Secrets typed on screen
 
 With `JIFFY_VAULT_KEY` in `.env` (at least 24 random characters: `openssl rand -hex 24`), a server saves the secrets typed on screen: connection passwords and tokens (`PUT /v1/connections/:name/setup` and `/secret`), the Gmail sign-in, MCP tokens, Slack signing secrets and Slack addresses. They are kept encrypted in one file in the `secrets` volume, which the `api` and `worker` containers both mount (`AP_SECRETS_DIR`, set by `docker-compose.yml`). Without the key the server reads secrets from its environment only, and saving a typed one is refused.

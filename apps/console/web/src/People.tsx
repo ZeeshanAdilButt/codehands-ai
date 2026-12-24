@@ -20,9 +20,11 @@ export async function copyText(text: string, input?: HTMLInputElement | null): P
 function LinkBox({ link, emailed, email }: { link: string; emailed: boolean; email: string }) {
   const [el, setEl] = useState<HTMLInputElement | null>(null)
   const copy = async () => toast((await copyText(link, el)) ? 'Link copied.' : 'Select the link and copy it with Ctrl+C.')
+  const onlyHere = /^https?:\/\/(localhost|127\.|\[::1\])/i.test(link)
   return (
-    <Notice tone={emailed ? 'good' : 'warn'}>
+    <Notice tone={emailed && !onlyHere ? 'good' : 'warn'}>
       <div className="col">
+        {onlyHere && <span><b>This link only works on this computer.</b> Invite clients from your server's console.</span>}
         {emailed ? <span>The invitation was emailed to <b>{email}</b>. The link is also here in case it lands in spam.</span> : <span>No mail server is set up, so nothing was emailed. Send this link to <b>{email}</b> yourself. It works once and for 7 days.</span>}
         <div className="row"><input ref={setEl} readOnly value={link} aria-label="Invitation link" onFocus={(e) => e.currentTarget.select()} style={{ flex: '1 1 260px', width: 'auto' }} /><Button icon="copy" onClick={copy}>Copy the link</Button></div>
       </div>
