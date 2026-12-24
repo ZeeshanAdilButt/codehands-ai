@@ -300,6 +300,8 @@ export const TABLE: Record<string, Entry> = {
   // ---- the console: this machine ----
   'GET /api/ai': local('which builder this machine uses'),
   'PUT /api/ai/settings': local('the AI key of this machine'),
+  'GET /api/ai/run-with': w({ same: 'both workspaces have the same workflow live under the same name' }),
+  'PUT /api/ai/run-with': w({ body: () => ({ model: null }) }),
   'PUT /api/ai/last': local('the builder last used on this machine'),
   'POST /api/ai/test': local('tries the builder of this machine'),
   'GET /api/database': local('the database of this machine'),
