@@ -57,6 +57,8 @@ button[aria-pressed='true'].sm, .op-seg button[aria-pressed='true'] { background
 .op-seg-n { font-size: 11.5px; font-weight: 600; color: var(--muted); background: var(--sunk); border-radius: 999px; padding: 0 6px; font-variant-numeric: tabular-nums; }
 
 .op-toolbar { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s3); align-items: flex-end; }
+/* where the bar is a card too, the card style (loaded later) would stack it */
+.card.op-toolbar { flex-direction: row; }
 .op-toolbar label.field { min-width: 140px; flex: 0 1 180px; }
 .op-toolbar label.grow { flex: 1 1 240px; }
 .op-search { position: relative; display: flex; align-items: center; }
