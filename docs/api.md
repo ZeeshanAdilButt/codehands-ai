@@ -41,7 +41,7 @@ Who may write: in the tables below `owner` means the agency (`agency-owner`; mos
 
 | Call | Role | What it gives the screen |
 | --- | --- | --- |
-| `GET /v1/connector-library` | owner, builder | every connection kind in plain words (Gmail, IMAP and SMTP, REST, SQL, HubSpot, Odoo, Business Central) with its settings and what the secret holds, and the document types a workflow can take in |
+| `GET /v1/connector-library` | owner, builder | every connection kind in plain words (Gmail, SMTP for sending, REST, SQL, HubSpot, Odoo, Business Central) with its settings and what the secret holds, and the document types a workflow can take in |
 | `POST /v1/connections/:name/test` | owner, builder | `{ env? }`: opens the connection and makes one harmless call (`select 1`, or one read-only request). Answers `{ ok, detail, ms }`. It talks to the real system |
 
 ### Box drawer (Config, Prompt, Tests, Runs, Code)
@@ -147,7 +147,7 @@ A rule whose type does not fit the expected value (a tolerance on a text) is com
 | `GET /v1/vault`, `GET /v1/features` | owner, builder | whether secrets can be stored (`writable`, `ok`, `error`, how many this workspace has); what this installation can do (`storeSecrets`, `gmail` and `slackEvents` with `available` and the `reason` when not) |
 | `GET /v1/mcp-sources`, `PUT /v1/mcp-sources/:name`, `DELETE /v1/mcp-sources/:name` | any / client-admin | per-tenant HTTP MCP servers (`transportType: "http"` only via API), allow-lists, and server-scoped Vault tokens (`mcp:<tenantId>:<name>`). A changed `url` needs the `token` again: a saved token is not sent to another address |
 | `GET /v1/models`, `PUT /v1/models/:name` | any / owner | price list, switched-off models, fallback, `contextWindow` (largest input in tokens; absent means the published figure) |
-| `GET /v1/sources`, `PUT /v1/sources/:name` | any / owner | what starts runs: email boxes, webhooks, queues (`PUT` also accepts optional `signingSecret` stored in Vault as `slack-signing:<tenantId>:<name>`) |
+| `GET /v1/sources`, `PUT /v1/sources/:name` | any / owner | what starts runs: email boxes, webhooks, Slack (message queues are not available: kind `rabbitmq` or `queue` answers 400; `PUT` also accepts optional `signingSecret` stored in Vault as `slack-signing:<tenantId>:<name>`) |
 
 **A token for a webhook sender.** Do not give an outside system `AP_API_KEY`: whoever holds it can act in any role. `POST /v1/sources/:name/token` answers `201 { token }` (`jfw_...`, shown once; only its hash is stored). The sender calls `POST /v1/ingress/:name` with `authorization: Bearer jfw_...` and `x-tenant-id`. The token starts that source and opens nothing else; `x-role` is ignored. A new token replaces the earlier one, `DELETE /v1/sources/:name/token` removes it.
 

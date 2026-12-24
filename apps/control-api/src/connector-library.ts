@@ -58,16 +58,14 @@ const json = (...f: [string, string][]): SecretSpec => ({ format: 'json', fields
 export const CONNECTOR_LIBRARY: ConnectorKind[] = [
   { kind: 'gmail', label: 'Gmail', group: 'email', port: 'http', canWrite: true, summary: 'Read a Gmail mailbox, label messages and send replies.', secret: 'the Google client id, client secret and a refresh token', secretSpec: json(['clientId', 'Google client id'], ['clientSecret', 'Google client secret'], ['refreshToken', 'Refresh token']), fields: [], components: ['triggers/email', 'actions/send-email'], testCall: 'reads the mailbox profile' },
   {
-    kind: 'smtp', label: 'Email (IMAP and SMTP)', group: 'email', port: 'http', canWrite: true, summary: 'Read and send mail through any provider that offers IMAP and SMTP.', secret: 'the mailbox password', secretSpec: plain('password', 'Mailbox password'),
+    kind: 'smtp', label: 'Email (SMTP, sending only)', group: 'email', port: 'http', canWrite: true, summary: 'Send mail through any SMTP server. Incoming mail is read from Gmail only.', secret: 'the mailbox password', secretSpec: plain('password', 'Mailbox password'),
     fields: [
       { key: 'host', label: 'Outgoing mail server (SMTP)', placeholder: 'smtp.example.com', required: true },
       { key: 'port', label: 'SMTP port', placeholder: '587' },
       { key: 'user', label: 'Login (usually the email address)', placeholder: 'orders@example.com', required: true },
       { key: 'from', label: 'Send as', placeholder: 'Orders <orders@example.com>' },
-      { key: 'imap.host', label: 'Incoming mail server (IMAP), to read mail', placeholder: 'imap.example.com' },
-      { key: 'imap.mailbox', label: 'Mailbox to read', placeholder: 'INBOX' },
     ],
-    components: ['triggers/email', 'actions/send-email'], testCall: 'only opens the connection, nothing is sent',
+    components: ['actions/send-email'], testCall: 'only opens the connection, nothing is sent',
   },
   { kind: 'hubspot', label: 'HubSpot', group: 'business system', port: 'http', canWrite: true, summary: 'Find and update contacts, companies and deals.', secret: 'a HubSpot private app access token', secretSpec: plain('token', 'Access token'), fields: [], components: ['actions/http-request'], testCall: 'lists one contact' },
   { kind: 'odoo', label: 'Odoo', group: 'business system', port: 'http', canWrite: true, summary: 'Read products and customers, create draft sale orders.', secret: 'an Odoo API key of a dedicated user', secretSpec: plain('apiKey', 'API key'), fields: [url('Odoo address', 'https://company.odoo.com'), { key: 'database', label: 'Database name' }], components: ['actions/http-request'], testCall: 'only opens the connection, nothing is sent' },
@@ -96,8 +94,7 @@ export const CONNECTOR_LIBRARY: ConnectorKind[] = [
   { kind: 'sql-postgres', label: 'Postgres database', group: 'database', port: 'database', canWrite: false, summary: 'Look things up in a Postgres database. Read only unless you say otherwise.', secret: 'the connection string', secretSpec: plain('connectionString', 'Connection string', 'postgres://user:password@host:5432/database'), fields: [], components: ['code/verify-erp'], testCall: 'runs select 1' },
   { kind: 'mysql', label: 'MySQL database', group: 'database', port: 'database', canWrite: false, summary: 'Look things up in a MySQL database. Read only unless you say otherwise.', secret: 'the connection string', secretSpec: plain('connectionString', 'Connection string', 'mysql://user:password@host:3306/database'), fields: [], components: ['code/verify-erp'], testCall: 'runs select 1' },
   { kind: 'mssql', label: 'SQL Server database', group: 'database', port: 'database', canWrite: false, summary: 'Look things up in a SQL Server database. Use a login that can only read.', secret: 'the connection string', secretSpec: plain('connectionString', 'Connection string', 'Server=host;Database=db;User Id=user;Password=...'), fields: [], components: ['code/verify-erp'], testCall: 'runs select 1' },
-  { kind: 'slack', label: 'Slack', group: 'chat', port: 'http', canWrite: true, summary: 'Send review questions to people in Slack and take their answers.', secret: 'the Slack bot token (starts with xoxb-)', secretSpec: plain('token', 'Bot token'), fields: [], components: ['reviews/person'], testCall: 'asks Slack who the bot is (auth.test)' },
-  { kind: 'whatsapp', label: 'WhatsApp', group: 'chat', port: 'http', canWrite: true, summary: 'Send review questions through the WhatsApp Business Cloud API and take the answers.', secret: 'the Meta access token', secretSpec: plain('token', 'Access token'), fields: [{ key: 'phoneNumberId', label: 'Phone number id', help: 'From the WhatsApp section of your Meta app.', required: true }], components: ['reviews/person'], testCall: 'reads the phone number record' },
+  { kind: 'slack', label: 'Slack', group: 'chat', port: 'http', canWrite: true, summary: 'Post to Slack through the Slack API.', secret: 'the Slack bot token (starts with xoxb-)', secretSpec: plain('token', 'Bot token'), fields: [], components: ['reviews/person'], testCall: 'asks Slack who the bot is (auth.test)' },
 ]
 
 export const kindOf = (kind: string) => CONNECTOR_LIBRARY.find((k) => k.kind === kind)
@@ -124,8 +121,6 @@ export function settingsFor(kind: string, values: Record<string, string | undefi
   }
   if (kind === 'smtp') {
     if (out.port === 465) out.secure = true
-    if (out.imap && !out.imap.mailbox) out.imap.mailbox = 'INBOX'
-    if (out.imap) out.imap.user = out.user
   }
   if (kind === 'rest') {
     const t = values.authType
@@ -165,10 +160,12 @@ export const DOCUMENT_INPUTS = [
 /** The library as plain text for the interview prompt. */
 export function connectorLibraryText(): string {
   const lines = CONNECTOR_LIBRARY.map((k) => `- ${k.kind} (${k.label}, ${k.group}): ${k.summary}${k.canWrite ? '' : ' Read only.'}`)
-  const docs = DOCUMENT_INPUTS.map((d) => `${d.label}`).join(', ')
+  // the server image has no OCR: scans are offered only where it was set up
+  const scans = !!process.env.DOCLING_PYTHON
+  const docs = DOCUMENT_INPUTS.filter((d) => scans || d.kind !== 'scan').map((d) => `${d.label}`).join(', ')
   return [
     'CONNECTOR LIBRARY (name a connection in spec_patch.connections with one of these kinds; the owner sets the secret in the console, never write one):',
     ...lines,
-    `DOCUMENTS the process can take in: ${docs}. A document that arrives by email or upload is stored first and read by the library box code/attachment-text (convert-to-text); triggers/document starts a run from an uploaded file.`,
+    `DOCUMENTS the process can take in: ${docs}. A document that arrives by email or upload is stored first and read by the library box code/attachment-text (convert-to-text); triggers/document starts a run from an uploaded file.${scans ? '' : ' Scans and photos cannot be read here.'}`,
   ].join('\n')
 }
