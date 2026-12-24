@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { GET, POST } from '../web/src/api'
+import { eventWords } from '../web/src/account-events'
 import { qrPath } from '../web/src/qr'
 import { browserName, codesText, groupKey, landing, linkStep, needsNewSignIn, secondStepOf, startEnrol, confirmEnrol, verifyStep } from '../web/src/two-factor'
 
@@ -83,6 +84,10 @@ describe('signing in with a second step', () => {
 })
 
 describe('what a person reads', () => {
+  it('says what happened in the sign-in log, also for an event it does not know', () => {
+    expect(eventWords('two_factor.reset')).toBe('Reset two-step sign-in')
+    expect(eventWords('something.new_here')).toBe('something new here')
+  })
   it('shows the typed key in groups of four', () => expect(groupKey('ABCDEFGHIJ')).toBe('ABCD EFGH IJ'))
   it('saves the recovery codes one to a line, saying what they are', () => {
     expect(codesText(['a-b', 'c-d'])).toMatch(/recovery codes.*\n\na-b\nc-d\n$/s)

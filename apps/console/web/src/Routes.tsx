@@ -12,6 +12,7 @@ import { Database } from './screens/Database'
 import { Alerts, Cost, Judges, Proposals, Schedules } from './screens/Ops'
 import { Feedback } from './screens/Feedback'
 import { Retention } from './screens/Retention'
+import { Security } from './screens/Security'
 import { Prompts } from './screens/PromptMetrics'
 import { RunDetail, Review, Runs, Tests } from './screens/Runs'
 import { Builder, Workflows } from './screens/Workflows'
@@ -59,6 +60,7 @@ export function agencyRoute(path: string, role: RouteRole): { key: string; el: R
   if (a === 'models') return { key: '/models', el: <Models /> }
   if (a === 'memory') return { key: '/memory', el: <Memory /> }
   if (a === 'people') return { key: '/people', el: role.owner ? <People key={role.tenant} workspace={role.tenant} mine="agency-owner" /> : <OwnerOnly what="Only the agency owner invites people to the agency and to every workspace." /> }
+  if (a === 'security' && !role.projects) return { key: '/security', el: role.owner ? <Security /> : <OwnerOnly what="Only the agency owner sees who signed in and decides who needs two-step sign-in." /> }
   if (a === 'retention') return { key: '/retention', el: role.owner ? <Retention key={role.tenant} /> : <OwnerOnly what="Only the agency owner decides how long run data is kept." /> }
   if (a === 'settings') return { key: '/settings', el: role.owner ? <Settings /> : <OwnerOnly what="Only the agency owner changes the AI settings and the saved key." /> }
   if (a === 'database') return { key: '/database', el: role.owner ? <Database /> : <OwnerOnly what="Only the agency owner changes the database." /> }

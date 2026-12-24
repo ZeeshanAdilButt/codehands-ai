@@ -63,6 +63,7 @@ When an account has two-step sign-in on, or the installation requires it, the si
 | Quality (Judges, Prompt proposals) | One navigation item, two tabs. Create a judge and check it against your pass and fail marks; compare, approve or reject a proposed prompt | `/v1/judges` |
 | Prompt proposals | Compare, approve (saved under the label `proposed`) or reject | `/v1/prompt-proposals` |
 | Models, Memory | As before | `/v1/models`, `/v1/memories` |
+| Security | Owner only, not in the desktop app: who has to use two-step sign-in (nobody, the agency, everyone), who has it on, with Reset for a lost phone, and the last 100 sign-in events | `/v1/security/two-factor`, `/v1/users`, `/v1/account-events` |
 | Data retention | How long this workspace keeps run data, turned on by the owner, and what has been removed | `/v1/retention` |
 | AI settings | Provider readiness, connection tests, API keys and model names (owner). A refused key shows as not ready. Claude Code signed in with an API key is used only when the owner ticks that it may be | `/api/ai/*` |
 | Database | Which database is in use, test a Postgres and save it for the next start (owner). See [Choosing the database](#choosing-the-database) | `/api/database` |

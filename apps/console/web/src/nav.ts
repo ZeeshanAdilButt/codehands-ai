@@ -13,6 +13,8 @@ export interface NavItem {
   /** `owner` items are for the agency owner only; `desktop` items exist only in the desktop app. */
   who: 'agency' | 'owner'
   desktop?: boolean
+  /** Only where people sign in: the desktop app has no sign-in of its own. */
+  web?: boolean
   /** Needs the builder, which only the console on the owner's machine has. */
   builder?: boolean
   /** Other paths that keep this item highlighted. */
@@ -44,6 +46,7 @@ export const NAV: NavItem[] = [
   { path: '/models', label: 'Models', icon: 'cpu', group: 'Setup', who: 'agency' },
   { path: '/memory', label: 'Memory', icon: 'database', group: 'Setup', who: 'agency', keywords: 'rules facts' },
   { path: '/people', label: 'People', icon: 'users', group: 'Setup', who: 'owner', keywords: 'invite team access' },
+  { path: '/security', label: 'Security', icon: 'lock', group: 'Setup', who: 'owner', web: true, keywords: 'two-step two factor sign-in log audit reset' },
   { path: '/retention', label: 'Data retention', icon: 'trash', group: 'Setup', who: 'owner', keywords: 'keep delete remove purge old data days privacy' },
   { path: '/settings', label: 'AI settings', icon: 'settings', group: 'Setup', who: 'owner', builder: true, keywords: 'provider key claude codex billing login' },
   { path: '/database', label: 'Database', icon: 'server', group: 'Setup', who: 'owner', builder: true, keywords: 'postgres connection string storage' },
@@ -59,7 +62,7 @@ export const CLIENT_NAV: NavItem[] = [
 ]
 
 export function navFor(o: { owner: boolean; desktop: boolean; hosted?: boolean }): NavItem[] {
-  return NAV.filter((n) => (n.who === 'agency' || o.owner) && (!n.desktop || o.desktop) && !(o.hosted && n.builder))
+  return NAV.filter((n) => (n.who === 'agency' || o.owner) && (!n.desktop || o.desktop) && !(n.web && o.desktop) && !(o.hosted && n.builder))
 }
 
 /** A screen address that cannot work on a hosted server, which has no builder. */

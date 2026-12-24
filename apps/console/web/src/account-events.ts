@@ -1,0 +1,30 @@
+/** The sign-in log of the installation, in words. */
+const WORDS: Record<string, string> = {
+  login: 'Signed in',
+  'login.failed': 'Sign-in refused',
+  logout: 'Signed out',
+  'session.revoked': 'Ended one of their sign-ins',
+  'sessions.ended_others': 'Ended their other sign-ins',
+  'password.changed': 'Changed the password',
+  'password.reset': 'Reset the password',
+  'password.reset_requested': 'Asked for a password reset',
+  'password.reset_link_made': 'Made a password reset link',
+  'two_factor.enabled': 'Turned two-step sign-in on',
+  'two_factor.disabled': 'Turned two-step sign-in off',
+  'two_factor.reset': 'Reset two-step sign-in',
+  'two_factor.failed': 'Wrong two-step code',
+  'two_factor.recovery_used': 'Used a recovery code',
+  'two_factor.recovery_regenerated': 'Made new recovery codes',
+  'two_factor.rule_changed': 'Changed who needs two-step sign-in',
+  'invitation.created': 'Invited someone',
+  'invitation.accepted': 'Accepted an invitation',
+  'invitation.revoked': 'Withdrew an invitation',
+  'identity.linked': 'Linked a GitHub or Google account',
+  'member.removed': 'Removed a seat',
+  'member.role_changed': 'Changed a role',
+  'user.created': 'Made an account',
+  'workspace.created': 'Made a workspace',
+  'workspace.updated': 'Changed a workspace',
+}
+
+export const eventWords = (action: string): string => WORDS[action] ?? action.replace(/[._]+/g, ' ')
