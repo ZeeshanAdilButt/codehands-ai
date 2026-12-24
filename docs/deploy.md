@@ -236,7 +236,7 @@ Then, for each release:
 
 1. Set the version in `package.json` and `apps/desktop/package.json`, and write its `CHANGELOG.md` section with a `Rollback:` line. Merge to main.
 2. `git tag v0.2.0` on the merged commit and `git push origin v0.2.0`. Nothing else starts `.github/workflows/release.yml`.
-3. It runs the CI checks, builds and scans the image (it stops on a high or critical finding that has a fix), and packages the desktop app. Approve the `release` environment when it asks: it then pushes the image to `ghcr.io/<repository>:<version>` and makes a draft release with the zip, `SHA256SUMS` and the lists of what is inside (SPDX).
+3. It runs the CI checks, builds and scans the image (it stops on a high or critical finding that has a fix), packages the desktop app and drives the packaged app with `pnpm desktop:verify` (stand-ins only, nothing paid). Approve the `release` environment when it asks: it then pushes the image to `ghcr.io/<repository>:<version>` and makes a draft release with the zip, `SHA256SUMS` and the lists of what is inside (SPDX).
 4. Read the draft and publish it.
 
 The workflow has not run yet. Expect to fix something on the first tag, the Windows packaging most likely.

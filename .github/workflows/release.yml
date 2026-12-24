@@ -99,6 +99,8 @@ jobs:
           node-version: 22
       - run: pnpm install --frozen-lockfile
       - run: pnpm desktop:package
+      # starts the packaged app and drives its window with stand-in models: a package that does not work is not released
+      - run: pnpm desktop:verify
       - shell: pwsh
         env:
           TAG: ${{ github.ref_name }}
