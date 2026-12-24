@@ -11,7 +11,7 @@ How people get into Code Hands AI and what each of them can touch. This replaces
 | Role | Scope | In short |
 | --- | --- | --- |
 | `agency-owner` | all workspaces | everything, including people, workspaces, models, budgets, going live |
-| `agency-builder` | all workspaces | builds: workflows, bundles, connections, tests, runs. Cannot put a bundle on `live`, manage people or workspaces, change models or budgets, purge data |
+| `agency-builder` | all workspaces | builds: workflows, bundles, connections, tests, runs. Cannot put a bundle on `live` or `canary`, manage people or workspaces, change models or budgets, purge data |
 | `client-admin` | their workspace | the client view, review answers, runs, replays and cancels, tests, memories, their own people. Prompts only if the workspace allows |
 | `client-staff` | their workspace | the client view, answers the review queue, starts runs, proposes memories |
 
@@ -22,7 +22,7 @@ The agency sees all its clients. A client user sees only their workspace: asking
 1. `apps/control-api/src/permissions.ts` gives every route one gate: `public`, `session`, or a permission.
 2. `apps/control-api/src/auth.ts` runs before every `/v1` handler: it finds the route's gate, authenticates, picks the workspace, and checks the role holds the permission. A route with no entry is refused (`503`), so a forgotten route is never open.
 3. `packages/services/src/accounts/roles.ts` holds the matrix (permission to roles) and the rules for who may grant which role.
-4. Handlers do not test roles. The few that narrow lists (members, invitations) use the caller's seats. The one extra rule, only an owner puts a bundle on `live`, is in the labels handler.
+4. Handlers do not test roles. The few that narrow lists (members, invitations) use the caller's seats. The extra rules are in their handlers: only an owner puts a bundle on `live` or `canary`, only those who build start a version that is not live, and a replay with its own prompt text needs `prompts.write`.
 5. RLS in Postgres is the backstop: services use a handle bound to the tenant from step 2, and the database enforces it even if a handler had a bug.
 
 Tests: `tests/accounts.test.ts` (accounts, matrix, grants), `tests/auth-api.test.ts` (sign-in over HTTP, and every route against every role and the machine key, 300 pairs, plus a check that no route lacks a gate), `tests/client-view.test.ts` (what clients see and cannot see), `tests/oauth.test.ts`, `tests/smtp.test.ts`.

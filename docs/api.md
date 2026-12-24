@@ -123,7 +123,7 @@ A rule whose type does not fit the expected value (a tolerance on a text) is com
 | --- | --- | --- |
 | `GET /v1/workflows/:name/deployments` | any | labels, bundles (with prompt versions and score) and the label history |
 | `GET /v1/workflows/:name/compare?from=&to=` | any | boxes added, removed or changed, arrows, per-box settings and prompt texts between two bundles |
-| `POST /v1/workflows/:name/labels` | owner | `{ label, bundleId, minScore?, splitPercent? }`. A canary needs `splitPercent`. Staging, live and canary must compile with no missing component |
+| `POST /v1/workflows/:name/labels` | builder | `{ label, bundleId, minScore?, splitPercent? }`. `live` and `canary` need the owner, because both take live runs. A canary needs `splitPercent`. Staging, live and canary must compile with no missing component |
 | `POST /v1/workflows/:name/rollback` | owner | `{ label? }` goes one step back; 409 when there is nothing earlier |
 
 ### Memory
@@ -302,7 +302,7 @@ States are `working`, `needs-you`, `done`, `problem`, `stopped`.
 
 Roles: owner is `agency-owner`, builder is `agency-builder`. A route needs a permission; the roles holding it are listed. The table comes from `apps/control-api/src/permissions.ts` and `packages/services/src/accounts/roles.ts`; the tests check every route against every role.
 
-Two rules sit on top: only an owner may put a bundle on the `live` label (builders may use `draft`, `staging`, `canary`), and a client admin holds the prompt permissions only while the workspace allows prompts.
+Three rules sit on top: only an owner may put a bundle on the `live` or `canary` label (builders may use `draft` and `staging`), a replay with its own prompt text needs `prompts.write`, and a client admin holds the prompt permissions only while the workspace allows prompts.
 
 | Route | Permission | Roles |
 | --- | --- | --- |

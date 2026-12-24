@@ -211,6 +211,14 @@ describe('routes', () => {
     expect((await req(builder, 'POST', '/v1/workflows/x/labels', { label: 'staging', bundleId: 'b' }, { 'x-tenant-id': T })).status).not.toBe(403)
     expect((await req(builder, 'POST', '/v1/workflows/x/rollback', {}, { 'x-tenant-id': T })).status).toBe(403)
   })
+
+  it('a canary takes live runs, so only an owner sets one', async () => {
+    const canary = { label: 'canary', bundleId: 'b', splitPercent: 100 }
+    const builder = await req(tokens['agency-builder:*'], 'POST', '/v1/workflows/x/labels', canary, { 'x-tenant-id': T })
+    expect(builder.status).toBe(403)
+    expect(builder.body.error).toMatch(/owner/)
+    expect((await req(tokens['agency-owner:*'], 'POST', '/v1/workflows/x/labels', canary, { 'x-tenant-id': T })).status).not.toBe(403)
+  })
 })
 
 describe('workspaces keep clients apart', () => {

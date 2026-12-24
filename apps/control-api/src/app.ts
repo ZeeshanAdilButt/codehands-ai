@@ -261,8 +261,8 @@ export function createApp(p: Platform, o: AppOptions = {}) {
 
   app.post('/v1/workflows/:name/labels', async (c) => {
     const b = await json(c, z.object({ label: Label, bundleId: z.string(), minScore: z.number().optional(), splitPercent: z.number().int().min(1).max(100).optional() }))
-    // builders may use draft, staging and canary; only an owner puts a bundle live
-    if (b.label === 'live' && !can(c.get('role'), 'live.promote')) throw new HttpError(403, 'only an agency owner can put a bundle live')
+    // builders may use draft and staging; a canary takes a share of live runs, so it needs an owner like live does
+    if ((b.label === 'live' || b.label === 'canary') && !can(c.get('role'), 'live.promote')) throw new HttpError(403, 'only an agency owner can put a bundle on live traffic (live or canary)')
     await s.deployments.promote(t(c), c.req.param('name'), b.bundleId, b.label, { by: c.get('actor'), minScore: b.minScore, splitPercent: b.splitPercent })
     return c.json({ ok: true })
   })
