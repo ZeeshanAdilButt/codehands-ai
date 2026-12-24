@@ -88,7 +88,9 @@ nothing another customer may not read.
 
 **Values.** `values` fill `{{customer.tone}}` in a prompt or in a customer's text; `{{customer.name}}` is the name, and
 `{{customer.tone|friendly}}` says what to use without one. A value that is missing and has no default stops the box in a
-test run, a replay and a run on `draft` or `staging`; in a live run the place stays in the text as it was written.
+run with a clear error, in a live run too. Only a text saved before live runs did so (`needsValues: false` in the lists of
+versions) goes on as it was: a live run sends the place as it is written. A value given to the customer afterwards is used
+in a replay; the same delivery sent again still gives the run that stopped.
 
 **Own workflow.** `workflows` is `{ asked: other }`: a live run asked for on the first goes to the second, if that one is
 live. Tests and drafts run what was asked for. A message delivered twice gives one run, whatever changed in between.

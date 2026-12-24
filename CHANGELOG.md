@@ -18,6 +18,10 @@ from the library, or makes bundles that an older version cannot run, says so.
 
 - A run keeps the customer texts it started with until it ends. Before, a text saved while a run waited for a person
   reached that run.
+- `{{customer.x}}` with no value and no fallback stops the box in a live run, as it already did in a test, and is no longer
+  sent to the model as written. `{{customer.x|friendly}}` says what to use instead. The Prompts screen names the customers
+  without a value before a text goes live. Prompts that run today keep running: every text saved before this upgrade goes on
+  as it did, also after "Label live", until its text is saved as a new version. Tests and replays stop for those as before.
 
 Rollback: the version before is meant to read this database (not tried with an old build). It ignores customers, drafts and
 `replace`, and adds any live text. Two things to know: a message that went to a customer's own workflow is not found again by
