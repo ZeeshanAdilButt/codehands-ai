@@ -26,7 +26,7 @@ Who may write: in the tables below `owner` means the agency (`agency-owner`; mos
 | `GET /healthz` | none | liveness |
 | `GET /v1/workflows` | any | one row per workflow: labels, bundle count, run summary |
 | `GET /v1/workflows/:name?label=` | any | the workflow as stored (`ir`), its tuning, labels, and diagnostics (errors, warnings, boxes that need code) |
-| `GET /v1/workflows/:name/graph?bundle=&label=` | any | the canvas picture of one deployment (`graph`, `ir`, `check.errors`); by bundle id, else by label (live when not said) |
+| `GET /v1/workflows/:name/graph?bundle=&label=` | any | the canvas picture of one deployment (`graph`, `ir`, `check.errors`) and per box the order of the fields it takes and gives, as its contract lists them (`fields`, for showing recorded data); by bundle id, else by label (live when not said) |
 | `POST /v1/workflows/validate` | any | `{ yaml }` or `{ ir }`: check a draft without saving; every mapping error, missing box and build job |
 | `POST /v1/workflows/:name/bundles` | owner | `{ yaml, codeRef? }` saves new wiring as a draft; `{ baseBundleId, prompts?, nodeConfig? }` saves a prompt or setting change as a new bundle. A draft may have boxes with no component; per-box settings are checked |
 | `GET /v1/workflows/:name/needs-code?label=` | any | boxes whose component does not exist, each with the contract worked out from the wiring (the Builder) |

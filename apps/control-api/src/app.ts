@@ -4,7 +4,7 @@ import { streamSSE } from 'hono/streaming'
 import { routePath } from 'hono/route'
 import { z, ZodError } from 'zod'
 import { newId, PlatformError, type ComponentDef, modelCapabilitySchema, parseWorkflow, parseWorkflowYaml, portsOf, irToGraph } from '@ap/core'
-import { CompileError, analyzeWorkflow, toJson } from '@ap/runtime'
+import { CompileError, analyzeWorkflow, fieldOrders, toJson } from '@ap/runtime'
 import { cors } from 'hono/cors'
 import { bodyLimit } from 'hono/body-limit'
 import { AuthError, BUNDLE_LABELS, can, runDocument, safeEqual } from '@ap/services'
@@ -265,7 +265,7 @@ export function createApp(p: Platform, o: AppOptions = {}) {
     const id = c.req.query('bundle') ?? (labels[c.req.query('label') ?? 'live'] ?? labels.draft ?? Object.values(labels)[0])?.bundleId
     const b = id ? await s.deployments.get(t(c), id) : undefined
     if (!b) throw new HttpError(404, 'That deployment was not found.')
-    return c.json({ name, bundleId: b.id, graph: irToGraph(b.ir, p.registry.scoped(t(c))), ir: b.ir, check: { errors: analyzeWorkflow(b.ir, p.registry.scoped(t(c))).errors.map((text) => ({ text })) } })
+    return c.json({ name, bundleId: b.id, graph: irToGraph(b.ir, p.registry.scoped(t(c))), fields: fieldOrders(b.ir, p.registry.scoped(t(c))), ir: b.ir, check: { errors: analyzeWorkflow(b.ir, p.registry.scoped(t(c))).errors.map((text) => ({ text })) } })
   })
 
   /** Check a draft workflow without saving it: every mapping type error, missing component and unreachable box. */
