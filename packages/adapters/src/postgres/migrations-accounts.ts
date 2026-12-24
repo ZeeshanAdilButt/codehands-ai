@@ -74,7 +74,30 @@ drop policy if exists tenant_isolation on invitations; create policy tenant_isol
 grant select on invitations to ap_app;
 `
 
+/**
+ * Two-step sign-in. Installation tables like the ones above: no tenant_id, no grant to ap_app.
+ * A person is enrolled when `secret_sealed` is set. A challenge is a sign-in that waits for the second step.
+ */
+const m102 = `
+create table user_two_factor (
+  user_id text primary key references users(id) on delete cascade,
+  secret_sealed text, pending_sealed text, pending_expires_at timestamptz, enabled_at timestamptz,
+  last_step int, fail_count int not null default 0, fail_since timestamptz
+);
+create table two_factor_recovery_codes (
+  user_id text not null references users(id) on delete cascade, code_hash text not null,
+  created_at timestamptz not null default now(), used_at timestamptz, primary key (user_id, code_hash)
+);
+create table sign_in_challenges (
+  token_hash text primary key, user_id text not null references users(id) on delete cascade,
+  mode text not null, method text not null, redirect text, ip text,
+  attempts int not null default 0, expires_at timestamptz not null
+);
+create table account_settings (key text primary key, value text not null);
+`
+
 export const ACCOUNT_MIGRATIONS: { id: number; name: string; sql: () => string }[] = [
   { id: 100, name: 'accounts and workspaces', sql: () => m100 },
   { id: 101, name: 'row level security on memberships and invitations', sql: () => m101 },
+  { id: 102, name: 'two-factor sign-in', sql: () => m102 },
 ]

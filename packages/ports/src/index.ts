@@ -124,6 +124,14 @@ export interface Vault {
   get(ref: string): Promise<string | undefined>
 }
 
+/** Encrypts a value that is kept in the database. `aad` names its owner: a sealed value opens only with the same one. */
+export interface Sealer {
+  /** Whether there is a key to seal with. */
+  available(): boolean
+  seal(plain: string, aad: string): string
+  open(sealed: string, aad: string): string
+}
+
 export interface QueueMessage<T = unknown> {
   id: string
   tenantId: string
