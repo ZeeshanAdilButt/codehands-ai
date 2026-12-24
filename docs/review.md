@@ -56,17 +56,17 @@ the policy test uses the one path form that works; the retention test never look
 test checks stale reclaim only once and not the attempt limit; the layer test checks package layers only.
 New tests close each of these.
 
-## Known, not fixed (written down on purpose)
+## Known issues and where they stand
 
-| ID | Sev | Where | Why not fixed now |
+| ID | Sev | Where | State |
 | --- | --- | --- | --- |
-| N-02 | medium | `recorder.ts:20` | `seq = max + 1` can collide when two writers add events to one run at the same moment on real Postgres. PGlite serializes writers so it cannot be proved here. The unique index turns it into an error, not a silent duplicate. |
-| N-03 | low | `harness.ts` `withTimeout` | A timed-out box cannot be cancelled; its promise keeps running and may record calls after `node.failed`. Needs an abort signal in `ctx`, which is a public-surface change for later. |
-| N-04 | low | `graph.ts` for-each | Items run one at a time (documented in spikes.md). |
-| N-05 | low | `app.ts` | Auth is still roles from headers. Real sign-in is out of scope. |
+| N-02 | medium | `recorder.ts:20` | Fixed: the event log of a run is locked while its next number is read (`lockRunLog` in `recorder.ts`), proved on real Postgres in `tests/postgres-races.test.ts`. |
+| N-03 | low | `harness.ts` `withTimeout` | Fixed for calls through `ctx`: each try has a signal and a late call is refused (`tests/box-timeout.test.ts`). A database query that is already running is not cancelled. |
+| N-04 | low | `graph.ts` for-each | Changed: a for-each runs one item at a time unless `parallel` (2 to 8) is set on it. |
+| N-05 | low | `app.ts` | Fixed: people sign in with accounts (see accounts.md). |
 | N-06 | low | everywhere | An exit of a box is called `port` in code, the database (`node_runs.port`), events and `ComponentDef.ports`, which collides with the hexagonal "ports". Renaming touches a column, event data and the API; it is explained in the glossary of extending.md instead. Worth doing with the Code Hands AI rename at merge time. |
 | N-07 | low | `harness.ts` | A paused box counts one step again when it resumes (the box re-enters the harness). |
-| N-08 | low | `queue.ts` | The per-tenant active limit is checked in a subquery and can be passed by one when two workers claim at the same moment. |
+| N-08 | low | `queue.ts` | Fixed: claims of one queue happen one at a time under an advisory lock, so the limit holds (`tests/postgres-races.test.ts`). |
 | N-09 | low | `services/memory.ts` | `uses` is counted for every prompt resolution, including retries and bundle scoring. |
 
 ## The two flaky tests
