@@ -1,18 +1,11 @@
 import { workingValue } from './recording.ts'
 import { endWait } from './waits.ts'
-import type { Database } from './index.ts'
+import type { CalledResult, Database } from './index.ts'
 
-/**
+/*
  * Runs that a box of another run started (`runs.caller_run_id`). With `caller_wait_id` the caller waits for the end;
  * without it the two only know of each other. The engine starts them, and the engine and the services end them.
  */
-export interface CalledResult {
-  runId: string
-  status: 'finished' | 'failed' | 'cancelled'
-  /** What the run gave: `{ nodes: { <box>: ... } }`. */
-  output?: unknown
-  error?: string
-}
 
 /**
  * Tells the caller that a run is over, by ending the wait it has for it. Returns the wait when this call ended it; then

@@ -251,6 +251,15 @@ export interface WaitOutcome {
   result?: unknown
 }
 
+/** How a run ended that a box of another run started. */
+export interface CalledResult {
+  runId: string
+  status: 'finished' | 'failed' | 'cancelled'
+  /** What the run gave: `{ nodes: { <box>: ... } }`. */
+  output?: unknown
+  error?: string
+}
+
 /** What a box of the kind `wait` gets on top. Only the platform's library has such boxes, so a client's box never sees this. */
 export interface WaitingContext extends ComponentContext {
   /**
@@ -493,7 +502,6 @@ export * from './mail.ts'
 export * from './recording.ts'
 export * from './child-env.ts'
 export * from './state.ts'
-import type { CalledResult } from './called-runs.ts'
 export * from './waits.ts'
 export * from './messages.ts'
 export * from './called-runs.ts'
