@@ -161,7 +161,7 @@ What the box gets is `ctx` (the same members as above, checked by the same allow
 - start a program, a thread or a native addon, or read the server's memory;
 - take the server down with an endless loop or by using up memory;
 - keep anything in a module variable for the next run;
-- import a file outside its own client folder, or a package other than `zod`, the platform's own and Node's. A box of a deployment may not import Node's either (`node:crypto` and the like): its code is what was stored and the platform, nothing else.
+- import a file outside its own client folder, or a package other than `zod`, the platform's own and Node's. A box of a deployment may not import Node's either (`node:crypto` and the like): its code is what was stored and the platform, nothing else. All of it together, with the files the boxes import, may be 10 MB; keep data in a data table or a document.
 
 So a box written by hand that used `process.env`, files, `child_process` or a cache in a variable has to get what it needs through `ctx` instead.
 
