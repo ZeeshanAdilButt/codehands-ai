@@ -5,10 +5,10 @@
 import { createContext, useContext, useMemo, useState, type ReactNode } from 'react'
 import { Icon } from './icons'
 import { Code, CopyButton, ScrollTable } from './operate-ui'
-import { MAX_DEPTH, MAX_FIELDS, MAX_ROWS, arranged, asDate, asFile, asLink, asMoney, columnsOf, currencyOf, fieldsOf, filterValue, headOf, isEmpty, isLong, isNumeric, isObj, labelOf, leaves, parsedJson, splitHidden, summaryOf, type Obj } from './readable-value'
+import { MAX_DEPTH, MAX_FIELDS, MAX_ROWS, arranged, asDate, asFile, asLink, asMoney, columnsOf, currencyOf, fieldsOf, filterValue, headOf, inOrder, isEmpty, isLong, isNumeric, isObj, isShort, jsonParts, labelOf, leaves, parsedJson, splitHidden, summaryOf, type BoxFields, type FieldOrder, type Obj } from './readable-value'
 
 /** What a hidden value was. The value itself is not on the page. */
-const Hidden = ({ what }: { what: string }) => <span className="rd-hidden" title="Hidden when it was recorded. The real value is not shown here."><Icon name="lock" size={12} />{what} hidden</span>
+const Hidden = ({ what }: { what: string }) => <span className="rd-hidden" title="Hidden when it was recorded. The real value is not shown here."><Icon name="lock" size={11} />{what} hidden</span>
 const Text = ({ text }: { text: string }) => <>{splitHidden(text).map((p, i) => ('hidden' in p ? <Hidden key={i} what={p.hidden} /> : p.text))}</>
 
 function LongText({ text }: { text: string }) {
@@ -24,7 +24,7 @@ function LongText({ text }: { text: string }) {
 
 function StringValue({ text, depth }: { text: string; depth: number }) {
   const inside = useMemo(() => parsedJson(text), [text])
-  if (inside !== undefined && !isEmpty(inside)) return <div className="col" style={{ gap: 'var(--s1)' }}><Value value={inside} depth={depth} /></div>
+  if (inside !== undefined && !isEmpty(inside)) return <Value value={inside} depth={depth} />
   const link = asLink(text)
   if (link) return <a className="op-wrap" href={link} target="_blank" rel="noreferrer noopener">{text}</a>
   const date = asDate(text)
@@ -63,12 +63,14 @@ function Fields({ value, currency, depth }: { value: Obj; currency?: string; dep
   const [n, setN] = useState(MAX_FIELDS)
   const own = currencyOf(value) ?? currency
   const all = fieldsOf(value)
+  // many short fields stand in two columns where there is room, so that what follows them is still in sight
+  const many = all.filter(([, v]) => isShort(v)).length > 5
   return (
     <>
-      <dl className="rd-fields">
+      <dl className="rd-fields" data-many={many || undefined}>
         {all.slice(0, n).map(([k, v]) => {
           const block = !isEmpty(v) && typeof v === 'object' && !asFile(v)
-          return <div key={k} data-block={block || undefined}><dt title={k}>{labelOf(k)}</dt><dd><Value value={v} name={k} currency={own} depth={depth + 1} /></dd></div>
+          return <div key={k} data-block={block || undefined} data-short={isShort(v) || undefined}><dt title={k}>{labelOf(k)}</dt><dd><Value value={v} name={k} currency={own} depth={depth + 1} /></dd></div>
         })}
       </dl>
       <More left={all.length - n} step={MAX_FIELDS} onMore={() => setN(n + MAX_FIELDS)} />
@@ -83,11 +85,12 @@ const FOLD_FROM = 12
 
 function List({ list, currency, depth }: { list: unknown[]; currency?: string; depth: number }) {
   const [n, setN] = useState(MAX_ROWS)
+  const searching = useContext(Searching)
   const columns = useMemo(() => columnsOf(list), [list])
   const more = <More left={list.length - n} step={MAX_ROWS} onMore={() => setN(n + MAX_ROWS)} />
   if (columns) {
     const rows = list as Obj[]
-    const right = new Set(columns.filter((c) => isNumeric(rows, c)))
+    const right = new Set(columns.filter((c) => c !== 'item' && isNumeric(rows, c)))
     return (
       <>
         <ScrollTable label={`Table with ${list.length} rows`}>
@@ -100,7 +103,6 @@ function List({ list, currency, depth }: { list: unknown[]; currency?: string; d
       </>
     )
   }
-  const searching = useContext(Searching)
   const short = list.every((x) => x === null || typeof x !== 'object' || asFile(x))
   return (
     <>
@@ -115,18 +117,22 @@ function List({ list, currency, depth }: { list: unknown[]; currency?: string; d
 
 const asJson = (v: unknown) => (typeof v === 'string' ? v : JSON.stringify(v, null, 2) ?? '')
 
-/** Fields from which a search in the data is worth its place. */
+/** The boxes of the workflow the data comes from: their names and the order of their fields. */
+export const DataBoxes = createContext<BoxFields | undefined>(undefined)
+
+/** Single values from which a search in the data is worth its place. */
 const SEARCH_FROM = 15
 
 /**
- * `title` names the value ("What came in"), `none` is said when there is no value. `plain` leaves the bar with search, JSON and
- * copy out, for a value inside another view. `raw` is the value as it was recorded, when `value` was arranged for reading.
+ * `title` names the value ("Input"), `none` is said when there is no value. `order` is the order of its fields in the contract.
+ * `plain` leaves the bar with search, JSON and copy out, for a value inside another view. JSON shows the value as it is stored.
  */
-export function Readable({ value, title, none = 'Nothing was recorded.', plain, raw = value }: { value: unknown; raw?: unknown; title?: string; none?: ReactNode; plain?: boolean }) {
+export function Readable({ value, title, none = 'Nothing was recorded.', plain, order }: { value: unknown; title?: string; none?: ReactNode; plain?: boolean; order?: FieldOrder }) {
+  const boxes = useContext(DataBoxes)
   const [json, setJson] = useState(false)
-  const [words, setWords] = useState('')
+  const [words, setWords] = useState<string>()
   const missing = value === null || value === undefined
-  const read = useMemo(() => arranged(value), [value])
+  const read = useMemo(() => arranged(inOrder(value, order), boxes), [value, order, boxes])
   const big = useMemo(() => leaves(read, SEARCH_FROM) >= SEARCH_FROM, [read])
   const shown = useMemo(() => (words ? filterValue(read, words) : read), [read, words])
   if (plain) return missing ? <span className="muted">{none}</span> : <div className="rd"><Value value={read} depth={0} /></div>
@@ -136,15 +142,36 @@ export function Readable({ value, title, none = 'Nothing was recorded.', plain, 
         {title && <h3>{title}</h3>}
         {!missing && (
           <span className="rd-tools">
-            <button type="button" className="sm quiet" aria-pressed={json} onClick={() => setJson(!json)}>{json ? 'Show as fields' : 'JSON'}</button>
-            <CopyButton text={asJson(raw)} />
+            {big && !json && <button type="button" className="sm quiet" aria-expanded={words !== undefined} onClick={() => setWords(words === undefined ? '' : undefined)}>Search</button>}
+            <button type="button" className="sm quiet" aria-pressed={json} onClick={() => setJson(!json)}>{json ? 'Fields' : 'JSON'}</button>
+            <CopyButton text={asJson(value)} />
           </span>
         )}
       </header>
-      {big && !json && <input className="rd-search" type="search" value={words} onChange={(e) => setWords(e.target.value)} placeholder="Search in this data" aria-label={`Search in ${title ? title.toLowerCase() : 'this data'}`} />}
-      {missing ? <p className="muted small">{none}</p> : json ? <pre className="rd-json" tabIndex={0} aria-label={`${title ?? 'Data'} as JSON`}>{asJson(raw)}</pre>
-        : shown === undefined ? <p className="muted small">Nothing in this data matches "{words}".</p>
+      {words !== undefined && !json && <input className="rd-search" type="search" autoFocus value={words} onChange={(e) => setWords(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && setWords(undefined)} aria-label={`Search in ${title ? title.toLowerCase() : 'this data'}`} />}
+      {missing ? <p className="muted">{none}</p> : json ? <pre className="rd-json" tabIndex={0} aria-label={`${title ?? 'Data'} as JSON`}>{asJson(value)}</pre>
+        : shown === undefined ? <p className="muted">Nothing matches "{words}".</p>
           : <Searching.Provider value={!!words}><Value key={words} value={shown} depth={0} /></Searching.Provider>}
+    </section>
+  )
+}
+
+/**
+ * Something that was said to a model or by it, with the name of who said it. Data inside the text is shown as fields; the exact
+ * text, character by character, is one click away.
+ */
+export function Said({ who, text, order, children }: { who: string; text: unknown; order?: FieldOrder; children?: ReactNode }) {
+  const boxes = useContext(DataBoxes)
+  const [exact, setExact] = useState(false)
+  const parts = useMemo(() => (typeof text === 'string' ? jsonParts(text) : undefined), [text])
+  const data = !parts || parts.some((p) => 'json' in p)
+  return (
+    <section className="rp-say">
+      <header className="rd-head"><h3>{who}</h3><span className="rd-tools">{data && <button type="button" className="sm quiet" aria-pressed={exact} onClick={() => setExact(!exact)}>{exact ? 'Readable' : 'Exact text'}</button>}<CopyButton text={asJson(text)} /></span></header>
+      {exact ? <pre className="rd-json" tabIndex={0} aria-label={`${who}, exact text`}>{asJson(text)}</pre>
+        : parts ? <div className="rd">{parts.map((p, i) => ('text' in p ? <LongText key={i} text={p.text} /> : <Value key={i} value={arranged(p.json, boxes)} depth={0} />))}</div>
+          : <Readable plain value={text} order={order} />}
+      {children}
     </section>
   )
 }
