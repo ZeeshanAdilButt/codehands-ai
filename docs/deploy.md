@@ -316,6 +316,8 @@ For a managed database, run `deploy/restore.sh` from any machine with the Postgr
 
 **The key is not in a backup.** Both kinds hold hidden run values sealed with `AP_EXECUTION_KEY`. A restored server needs the same key: with another one, waiting runs cannot go on and those values cannot be read. Keep a copy of the key apart from the backups.
 
+**A wrong key stops the start.** The database keeps a check value made with the key, so the API and the workers do not start with another one. An embedded database keeps its key in the file `db.execution-key` beside the `db` folder: back that file up with the data. When it is missing and the database holds sealed values, no new key is made and the start stops. If the old key is really gone, set `AP_ACCEPT_NEW_EXECUTION_KEY=1` for one start: the program goes on, and the values sealed with the old key stay unreadable.
+
 **Restore test.** A backup nobody has restored is a hope. `deploy/restore-test.sh` restores the newest dump into a scratch database (`jiffy_restore_test`), compares the restored data with the data inside the dump by checksum, checks every migration and every row-level security policy came back, and drops the scratch database. It never touches the live one.
 
 ```bash

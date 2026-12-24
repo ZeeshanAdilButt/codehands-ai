@@ -2,7 +2,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeF
 import { dirname, join } from 'node:path'
 import { allMigrations } from '@ap/adapters'
 import { QUALITY_MIGRATIONS } from '@ap/quality'
-import { FileVault, maskConnectionString, NewerDatabaseError, reachPostgres, type ProbeConnect } from '@ap/control-api'
+import { FileVault, maskConnectionString, ExecutionKeyError, NewerDatabaseError, reachPostgres, type ProbeConnect } from '@ap/control-api'
 import type { DatabaseRoot } from '@ap/ports'
 
 /**
@@ -135,7 +135,7 @@ export async function openOnChosenDatabase<P>(o: { dataDir: string; env: NodeJS.
   } catch (e) {
     if (saved) throw startError(setting, saved, e)
     if (fromEnv) throw envError(fromEnv, e)
-    if (e instanceof NewerDatabaseError) throw Object.assign(new DatabaseStartError(e.message), { builtin: true })
+    if (e instanceof NewerDatabaseError || e instanceof ExecutionKeyError) throw Object.assign(new DatabaseStartError(e.message), { builtin: true })
     if (keep && existsSync(upgradeCopyDir(o.dataDir))) throw Object.assign(new DatabaseStartError(`The database could not be opened: ${reason(e)} A copy from before the last upgrade is in ${upgradeCopyDir(o.dataDir)}.`), { builtin: true })
     throw e
   }

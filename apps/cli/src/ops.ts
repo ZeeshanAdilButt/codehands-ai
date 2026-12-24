@@ -129,6 +129,7 @@ async function main() {
   } else if (cmd === 'api') {
     const p = await openPlatform()
     await waitForMigrations(p.root)
+    await p.checkExecutionKey()
     if (process.env.AP_DEMO === '1' && !(await p.services.admin.tenants()).filter((x) => x.id !== GUEST_WORKSPACE).length) await seedOrderIntake(p, 'demo')
     else if (process.env.AP_DEMO === '1') await registerDemoSystems(p)
     await prepareGuest(p)
@@ -149,6 +150,7 @@ async function main() {
   } else if (cmd === 'worker') {
     const p = await openPlatform()
     await waitForMigrations(p.root)
+    await p.checkExecutionKey()
     if (process.env.AP_DEMO === '1' || p.accounts.guestOn) await registerDemoSystems(p)
     const state = workerHealth()
     const loop = p.worker.loop(500, workerConcurrency(), (pass) => state.tick(pass))

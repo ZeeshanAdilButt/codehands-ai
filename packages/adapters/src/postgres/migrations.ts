@@ -330,6 +330,11 @@ alter table review_notice_settings add column if not exists slack_buttons jsonb;
 `
 
 /** Indexes for the lists, the costs and the queue, so none of them reads all of history. Reviews and feedback by run are in 25. */
+/** Seals a known word with the key for hidden run values, so another key is noticed at the start. */
+const m49 = `
+create table if not exists execution_key_check (id int primary key check (id = 1), value text not null);
+`
+
 const m42 = `
 create index if not exists runs_recent on runs (tenant_id, created_at desc);
 create index if not exists runs_status on runs (tenant_id, status, created_at desc);
@@ -383,6 +388,7 @@ alter table node_runs add column if not exists private_input text, add column if
   { id: 39, name: 'indexes for operator checks and metrics', sql: () => m39 },
   { id: 40, name: 'answering reviews from email and Slack', sql: () => m40 },
   { id: 42, name: 'indexes for lists, costs and the queue', sql: () => m42 },
+  { id: 49, name: 'a check value for the execution key', sql: () => m49 },
 ]
 
 /** Core migrations and account migrations, in id order. */
