@@ -326,6 +326,8 @@ export const TABLE: Record<string, Entry> = {
 
   // ---- the console: one workspace ----
   'GET /api/about': w(),
+  'GET /api/ai/phase-usage/:client': w({ params: { client: () => 'acme' } }),
+  'POST /api/clients/:name/continue': w({ params: client, body: () => ({}), control: [201] }),
   'GET /api/interviews': w(),
   'POST /api/interviews': w({ body: () => ({ client: 'Another', provider: 'scripted', text: 'We answer support emails.' }) , reads: true, control: [200] }),
   'GET /api/interviews/:id': w({ params: iv }),
@@ -348,6 +350,7 @@ export const TABLE: Record<string, Entry> = {
   'POST /api/clients/:name/edit': w({ params: client, body: (f) => ({ edit: { op: 'set-model', id: f.box, model: 'fake-reader' } }) }),
   'POST /api/clients/:name/builds': w({ params: client, body: () => ({ provider: 'scripted', boxes: ['no-such-box'] }), control: [400], reads: true }),
   'GET /api/builds/:id': w({ params: build }),
+  'POST /api/builds/:id/review': w({ params: build, body: () => ({ provider: 'scripted' }), control: [409], reads: true }),
   'POST /api/builds/:id/accept': w({ params: build, body: () => ({}), control: [200, 409], reads: true }),
   'POST /api/builds/:id/reject': w({ params: build, control: [200, 409], reads: true }),
   'POST /api/clients/:name/deploy': w({ params: client, body: () => ({}) }),

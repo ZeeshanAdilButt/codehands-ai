@@ -8,6 +8,7 @@ import { createApp, ROUTES } from '@ap/control-api'
 import { createHostedApp } from '../../cli/src/web.ts'
 import { createConsoleApp, createConsoleContext, ensureFirstOwner, type ConsoleContext } from '../src/index.ts'
 import { TABLE, type Entry, type Fixtures } from './route-access.table.ts'
+import { readTotals, usageFile } from '../src/phases.ts'
 
 /**
  * Every route the server registers, checked for one thing: it gives nothing of one workspace to a request made for
@@ -50,6 +51,11 @@ const must = async (tenant: string, method: string, path: string, body?: unknown
 async function seed(tenant: string, said: string) {
   const first = await must(tenant, 'POST', '/api/interviews', { client: 'Acme', provider: 'scripted', text: `We answer support emails. ${said}` })
   const interview = first.interview.id as string
+  // Both interviews use the scripted provider. Give their model labels distinct markers.
+  const usage = usageFile(c.projectData, tenant, 'acme')
+  const totals = readTotals(usage)
+  totals[0].model = said
+  writeFileSync(usage, JSON.stringify(totals))
   await must(tenant, 'POST', `/api/interviews/${interview}/generate`)
   const dir = join(c.clientsDir, tenant, 'acme')
   writeFileSync(join(dir, 'notes.md'), `${said}\n`)
@@ -135,6 +141,7 @@ async function snapshot(): Promise<string> {
     out.push(`${t}:${rows.map((r) => JSON.stringify(r)).sort().join('\n')}`)
   }
   out.push(folderHash(join(c.clientsDir, B)), folderHash(join(c.projectData, 'tenants', B)))
+  out.push(readFileSync(usageFile(c.projectData, B, 'acme'), 'utf8'))
   for (const s of c.interviews.list().filter((s) => s.tenant === B)) out.push(JSON.stringify(s))
   return out.join('\n')
 }

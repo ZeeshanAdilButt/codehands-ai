@@ -7,6 +7,7 @@ const names = { understand: 'Understand', plan: 'Plan', analyze: 'Analyze', impl
 type Phase = keyof typeof names
 export type InterviewPhase = 'understand' | 'plan' | 'analyze'
 const phases = Object.keys(names) as Phase[]
+const calls = (count: number) => count + (count === 1 ? ' call' : ' calls')
 const help: Record<Phase, string> = {
   understand: 'First message and clarifying questions',
   plan: 'Design steps and acceptance criteria',
@@ -88,11 +89,13 @@ function PhaseDialog({ choices, client, close }: { choices: Choices; client?: st
         phases.flatMap(phase => usage.data!.filter(row => row.phase === phase).map(row => (
           <div className="col" style={{ overflowWrap: 'anywhere' }} key={JSON.stringify([phase, row.provider, row.model])}>
             <b>{names[phase]} · {row.provider} / {row.model}</b>
-            <span>{row.calls} calls · {row.failed} failed · {row.tokensIn} input / {row.tokensOut} output tokens{row.missingTokens ? ' (incomplete counts)' : ''}</span>
+            <span>{calls(row.calls)} · {row.failed} failed · {row.missingTokens === row.calls && !row.tokensIn && !row.tokensOut
+              ? 'Token counts unavailable'
+              : `${row.tokensIn} input / ${row.tokensOut} output tokens${row.missingTokens ? ' (incomplete counts)' : ''}`}</span>
             <span>{[
               row.calls > row.estimatedCalls + row.unknownCalls && '$' + row.reportedUsd.toFixed(6) + ' reported',
               row.estimatedCalls > 0 && '$' + row.estimatedUsd.toFixed(6) + ' estimated',
-              row.unknownCalls > 0 && 'Unknown cost for ' + row.unknownCalls + ' calls',
+              row.unknownCalls > 0 && 'Unknown cost for ' + calls(row.unknownCalls),
             ].filter(Boolean).join(' · ')}</span>
           </div>
         )))}
