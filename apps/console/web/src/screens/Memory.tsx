@@ -68,7 +68,7 @@ export function Memory() {
     return (
       <li key={x.id}><div className="ql-row" data-off={x.status === 'retired' || x.status === 'rejected' || undefined}>
         <span className="ql-what"><b>{x.text}</b><span className="small muted">{scopeWords(x)}. <Source m={x} />{x.approvedBy && `, approved by ${x.approvedBy}`}</span></span>
-        <span className="ql-num" data-warn={x.status === 'proposed' || undefined}><Standing m={x} /></span>
+        <span className="ql-num"><Standing m={x} /></span>
         <span className="row">
           {x.status === 'proposed' && <><Button size="sm" disabled={!!busy} onClick={() => setDeciding({ m: x, how: 'approve' })}>Approve</Button><Button size="sm" variant="quiet" disabled={!!busy} onClick={() => setDeciding({ m: x, how: 'reject' })}>Reject</Button></>}
           {x.status === 'approved' && <Button size="sm" disabled={!!busy} onClick={() => setDeciding({ m: x, how: 'retire' })}>Forget it</Button>}
@@ -94,7 +94,7 @@ export function Memory() {
     <>
       <PageHeader title="Memory" description={says} actions={<Button variant="primary" onClick={() => setAdding(true)}>Add a note</Button>} />
       <div className="op-filters" role="search" aria-label="Filters">
-        <Segmented label="Status" value={status} onChange={setStatus} options={[{ value: 'proposed', label: 'Needs approval', count: waiting }, { value: 'approved', label: 'In use', count: inUse }, { value: 'retired', label: 'Forgotten', count: n('retired') + n('rejected') > 0 ? n('retired') : undefined }, { value: 'all', label: 'All' }]} />
+        <Segmented label="Status" value={status} onChange={setStatus} options={[{ value: 'proposed', label: 'Needs approval', count: counts.data && waiting }, { value: 'approved', label: 'In use', count: counts.data && inUse }, { value: 'retired', label: 'Forgotten', count: n('retired') + n('rejected') > 0 ? n('retired') : undefined }, { value: 'all', label: 'All' }]} />
         <SearchBox label="Search notes" value={q} onChange={setQ} placeholder="Search the notes" />
         <select aria-label="Where it applies" value={scope} onChange={(e) => setScope(e.target.value)}><option value="">Applies anywhere</option>{Object.entries(SCOPES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
         <select aria-label="Group by" value={group} onChange={(e) => setGroup(e.target.value)}><option value="none">Not grouped</option><option value="workflow">Grouped by workflow</option></select>

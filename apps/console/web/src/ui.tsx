@@ -318,7 +318,9 @@ export function ConfirmHost() {
 export interface Crumb { label: string; href?: string }
 
 /** The top of a screen: breadcrumbs, the title, one line of description, and the actions on the right. */
-export function PageHeader({ title, description, actions, breadcrumbs }: { title: ReactNode; description?: ReactNode; actions?: ReactNode; breadcrumbs?: Crumb[] }) {
+/** `description` says what is true now. Pass it as undefined while that is not known: its line is kept free, so the page does not jump. */
+export function PageHeader(props: { title: ReactNode; description?: ReactNode; actions?: ReactNode; breadcrumbs?: Crumb[] }) {
+  const { title, description, actions, breadcrumbs } = props
   return (
     <header className="page-head">
       <div className="title">
@@ -328,7 +330,7 @@ export function PageHeader({ title, description, actions, breadcrumbs }: { title
           </nav>
         )}
         <h1>{title}</h1>
-        {description && <p className="muted">{description}</p>}
+        {description ? <p className="muted">{description}</p> : 'description' in props && <p aria-hidden="true">{'\u00a0'}</p>}
       </div>
       {actions && <div className="row page-actions">{actions}</div>}
     </header>
@@ -336,7 +338,7 @@ export function PageHeader({ title, description, actions, breadcrumbs }: { title
 }
 /** The older name, kept for screens that have not moved to PageHeader. */
 export function PageHead({ title, sub, children }: { title: ReactNode; sub?: ReactNode; children?: ReactNode }) {
-  return <PageHeader title={title} description={sub} actions={children} />
+  return <PageHeader title={title} {...(sub ? { description: sub } : {})} actions={children} />
 }
 
 /** A boxed group. With a title it gets a header row (title, description, actions); `flush` removes the padding for tables and lists. */
@@ -426,10 +428,9 @@ export function Loading({ what }: { what?: string }) {
 export function InlineError({ title = 'Something went wrong', message, onRetry }: { title?: string; message?: ReactNode; onRetry?: () => void }) {
   return (
     <div className="empty inline-error" role="alert">
-      <span className="empty-icon bad"><Icon name="alertCircle" size={20} /></span>
-      <h3>{title}</h3>
+      <h3 className="row"><Icon name="alertCircle" size={16} />{title}</h3>
       {message && <p>{message}</p>}
-      {onRetry && <Button size="sm" icon="refresh" onClick={onRetry}>Try again</Button>}
+      {onRetry && <Button size="sm" onClick={onRetry}>Try again</Button>}
     </div>
   )
 }

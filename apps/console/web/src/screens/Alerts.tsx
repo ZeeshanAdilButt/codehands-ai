@@ -46,7 +46,7 @@ export function Alerts({ canEdit }: { canEdit: boolean }) {
         {canEdit && <Button variant="primary" onClick={() => setAdding(true)}>Add a rule</Button>}
       </>} />
 
-      <Section id="fired" title="What happened" actions={<Segmented label="Show" value={show} onChange={setShow} options={[{ value: 'open', label: 'New', count: open }, { value: 'all', label: 'All' }]} />}>
+      <Section id="fired" title="What happened" actions={<Segmented label="Show" value={show} onChange={setShow} options={[{ value: 'open', label: 'New', count: all.data && open }, { value: 'all', label: 'All' }]} />}>
         <Async state={alerts} what="alerts" rows={4}>{() => alerts.data!.length === 0 ? <EmptyState title={show === 'open' ? 'Nothing to look at' : 'No alerts yet'}>{show === 'open' ? 'You have seen every alert.' : 'When a rule finds something, it shows here with what it found and when.'}</EmptyState> : (
           <ul className="ql">
             {alerts.data!.map((a) => (
