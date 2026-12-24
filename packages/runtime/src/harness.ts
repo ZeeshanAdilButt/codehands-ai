@@ -247,11 +247,11 @@ export class Harness {
           await env.broker.settle(signal)
           // the box's own process found the input wrong: recorded and thrown as when it is found here, and not tried again
           if (comp.isolated && (e as { badInput?: boolean }).badInput) {
-            await this.fail(env, nodeId, visit, input, String((e as Error).message), started)
+            await this.fail(env, nodeId, visit, input, String((e as Error).message), started, { attempt, prompts: used })
             throw new InputError(`box "${nodeId}": ${(e as Error).message}`)
           }
           if (isFatal(e)) {
-            await this.fail(env, nodeId, visit, input, String((e as Error).message), started)
+            await this.fail(env, nodeId, visit, input, String((e as Error).message), started, { attempt, prompts: used })
             throw e
           }
           lastError = e
@@ -296,7 +296,7 @@ export class Harness {
       return { output: success.output, port: success.port }
     }
     const msg = String((lastError as Error)?.message ?? lastError)
-    await this.fail(env, nodeId, visit, input, msg, started)
+    await this.fail(env, nodeId, visit, input, msg, started, { attempt, prompts: used })
     if (onFail === 'skip') {
       return { output: null, port: 'default' }
     }
@@ -304,9 +304,9 @@ export class Harness {
     throw new FatalError(`box "${nodeId}" failed after ${attempt} ${attempt === 1 ? 'try' : 'tries'}${over}: ${msg}`, 'box_failed')
   }
 
-  private async fail(env: RunEnv, nodeId: string, visit: number, input: unknown, error: string, started: number) {
+  private async fail(env: RunEnv, nodeId: string, visit: number, input: unknown, error: string, started: number, tried: { attempt?: number; prompts?: ResolvedPrompt[] } = {}) {
     await this.deps.sink.write({ tenantId: env.tenantId, runId: env.runId, type: 'node.failed', nodeId, key: `${nodeId}:${visit}:failed:${stableHash(error)}`, data: { visit, error } })
-    await this.upsertNodeRun(env, nodeId, visit, { status: 'failed', input, error, ms: Date.now() - started, finished: new Date() })
+    await this.upsertNodeRun(env, nodeId, visit, { status: 'failed', input, error, ms: Date.now() - started, finished: new Date(), ...tried })
   }
 
   private async upsertNodeRun(
@@ -471,7 +471,7 @@ export class Harness {
         }
         signal.throwIfAborted()
         if (!used.some((u) => u.key === key)) used.push(rp)
-        if (rp.memoryIds.length && !replay) await d.sink.write({ ...ids, type: 'memory.used', nodeId, data: { key, memoryIds: rp.memoryIds } })
+        if (rp.memoryIds.length && !replay) await d.sink.write({ ...ids, type: 'memory.used', nodeId, data: { visit, key, memoryIds: rp.memoryIds } })
         return rp
       },
       tools: {
@@ -483,7 +483,7 @@ export class Harness {
           if (!tool) throw new FatalError(`tool "${name}" does not exist`, 'no_tool')
           // a long tool (a coding agent on a local runner) can write progress events into the run log while it works
           const emit = async (data: Record<string, unknown>) => {
-            if (!signal.aborted) await d.sink.write({ ...ids, type: 'runner.event', nodeId, data: { tool: name, ...data } })
+            if (!signal.aborted) await d.sink.write({ ...ids, type: 'runner.event', nodeId, data: { visit, tool: name, ...data } })
           }
           const noop = tool.standIn && standsIn(!!tool.standIn.read) ? () => tool.standIn!.answer as T : undefined
           return broker.call<T>(nodeId, 'tool', name, input, async () => ({ output: (await tool.call(input, { ...toolDeps, emit })) as T }), { attempt, visit, noop, signal })
