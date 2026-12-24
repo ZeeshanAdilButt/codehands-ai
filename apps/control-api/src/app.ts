@@ -8,7 +8,6 @@ import { cors } from 'hono/cors'
 import { bodyLimit } from 'hono/body-limit'
 import { AuthError, BUNDLE_LABELS, can } from '@ap/services'
 import { QualityError } from '@ap/quality'
-import { allMigrations } from '@ap/adapters'
 import { verifySlackSignature } from '@ap/connectors'
 import type { Platform } from './platform.ts'
 import type { BlueprintRegistry } from '@ap/blueprints'
@@ -23,6 +22,7 @@ import { installAuth } from './auth.ts'
 import { bindOAuthState, registerAccountRoutes, requireSameBrowser } from './account-routes.ts'
 import { registerClientRoutes } from './client-routes.ts'
 import { mountHumanRoutes, type HumanRoutes } from './human-routes.ts'
+import { schemaState } from './schema.ts'
 
 export { HttpError } from './context.ts'
 
@@ -143,10 +143,12 @@ export function createApp(p: Platform, o: AppOptions = {}) {
   app.get('/readyz', async (c) => {
     try {
       await p.root.query('select 1')
-      const applied = new Set((await p.root.query<{ id: number }>('select id from schema_migrations')).map((r) => r.id))
-      const missing = allMigrations().map((m) => m.id).filter((id) => !applied.has(id))
-      if (missing.length) return c.json({ ok: false, database: 'up', missingMigrations: missing }, 503)
-      return c.json({ ok: true, database: 'up', migrations: applied.size })
+      const s = await schemaState(p.root)
+      const newer = s.unknown.map((m) => m.id)
+      if (s.missing.length || s.missingQuality.length || s.breaking.length) {
+        return c.json({ ok: false, database: 'up', missingMigrations: s.missing, ...(s.missingQuality.length ? { missingQualityMigrations: s.missingQuality } : {}), ...(newer.length ? { newerDatabase: newer } : {}) }, 503)
+      }
+      return c.json({ ok: true, database: 'up', migrations: s.applied, ...(newer.length ? { newerDatabase: newer } : {}) })
     } catch {
       return c.json({ ok: false, database: 'down' }, 503)
     }

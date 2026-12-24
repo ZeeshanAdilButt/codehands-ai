@@ -1,5 +1,6 @@
 export * from './platform.ts'
 export * from './version.ts'
+export * from './schema.ts'
 export * from './timers.ts'
 export * from './chat-apis.ts'
 export * from './demo.ts'
