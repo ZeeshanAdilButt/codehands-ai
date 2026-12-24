@@ -10,8 +10,18 @@ describe('data shown to a client as labelled rows', () => {
 
   it('opens one level of a nested object and no more', () => {
     expect(rows({ customer: { name: 'Sample Ltd', address: { city: 'Town' } } })).toEqual([
-      { label: 'Customer, name', text: 'Sample Ltd' }, { label: 'Customer, address', text: '{"city":"Town"}' },
+      { label: 'Customer, name', text: 'Sample Ltd' }, { label: 'Customer, address', text: 'City: Town' },
     ])
+  })
+
+  it('never prints JSON: what is too deep to read in a row is left to the full data', () => {
+    expect(rows({ batch: { items: [{ index: 0, nodes: { read: { lines: [1] } } }] } })).toEqual([
+      { label: 'Batch, items', columns: ['Index', 'Nodes'], table: [['0', 'see the full data']] },
+    ])
+  })
+
+  it('leaves out the "nodes" wrapper of a result that lists what each step made', () => {
+    expect(rows({ nodes: { kind: { label: 'order' } } })).toEqual([{ label: 'Kind, label', text: 'order' }])
   })
 
   it('shows a list of objects as a small table and a list of values in one line', () => {
