@@ -499,6 +499,8 @@ button.sm.quiet.rd-more { min-height: 26px; padding: 0; text-decoration: underli
 .rv-actions button.pri, .rv-actions button.op-danger { min-height: 38px; padding: 0 var(--s4); }
 .rv-actions kbd { margin-left: 6px; }
 @media (max-width: 760px) { .rv-actions kbd { display: none; } }
+/* above the menu at the bottom of a phone */
+@media (max-width: 860px) { .rv-actions { bottom: var(--bottom); } }
 
 /* ---- judges ---- */
 .jg-table { display: grid; gap: var(--s2); max-width: 640px; }
