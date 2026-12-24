@@ -234,6 +234,24 @@ export async function runOperatorCheck(p: Platform, o: CheckOptions): Promise<Fi
   return found
 }
 
+/** What `ops status` prints: enough to see trouble on a server that has no monitoring system. It needs the database only. */
+export async function statusReport(root: DatabaseRoot, env: Env = process.env): Promise<{ text: string; critical: boolean }> {
+  const found = await findProblems({ root, env, uptimeMs: Infinity })
+  const critical = found.failed || found.problems.some((x) => x.critical)
+  const out = [found.problems.length ? 'PROBLEMS' : 'No problem found.', ...found.problems.map((x) => `  ${x.critical ? 'critical' : 'warning '}  ${x.message}`)]
+  if (found.unknown.length || found.failed) out.push(`Some checks could not be made: ${found.unknown.join(', ') || 'the database did not answer'}`)
+  if (found.problems.some((x) => x.key === 'database')) return { text: out.join('\n'), critical }
+  const queue = await root.query(`select status, count(*)::int as n from queue_messages where queue = 'runs' and status in ('ready','active','failed') group by status order by status`)
+  out.push('', `Run jobs: ${queue.map((q) => `${q.n} ${q.status}`).join(', ') || 'none'}; oldest waiting ${Math.round(await oldestWaiting(root))} s`)
+  out.push('', 'Heartbeats (seconds ago)')
+  for (const b of await new HeartbeatService(root).ages()) out.push(`  ${b.name.padEnd(16)} ${b.instance.padEnd(24)} ${Math.round(b.age)}`)
+  const told = await root.query(`select message, since from operator_alerts order by since`)
+  if (told.length) out.push('', 'Told to the operator and still open', ...told.map((a) => `  ${new Date(a.since).toISOString()}  ${a.message}`))
+  const failed = await root.query<{ n: number }>(`select count(*)::int as n from runs where mode = 'live' and status = 'failed' and finished_at > now() - interval '1 hour'`)
+  out.push('', `Live runs that failed in the last hour: ${failed[0].n}`)
+  return { text: out.join('\n'), critical }
+}
+
 /**
  * Runs the check every minute, for `ops api` and `ops worker`. Not part of `startTimers`: the desktop app has no worker
  * to watch. A check still running is not started again.
