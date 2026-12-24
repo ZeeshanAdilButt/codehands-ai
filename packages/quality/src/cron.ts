@@ -78,17 +78,29 @@ function fmt(tz: string): Intl.DateTimeFormat {
   return f
 }
 
-/** Wall-clock fields of an instant in a zone. */
-export function localParts(t: number, tz: string): { y: number; m: number; d: number; h: number; mi: number } {
-  const p: Record<string, number> = {}
-  for (const x of fmt(tz).formatToParts(new Date(t))) if (x.type !== 'literal') p[x.type] = Number(x.value)
-  return { y: p.year, m: p.month, d: p.day, h: p.hour, mi: p.minute }
+/**
+ * How far a zone's wall clock is ahead of UTC at an instant. Asking the zone data costs, and zones change their clocks
+ * on quarter hours, so it is asked once per quarter hour.
+ */
+const offsets = new Map<string, number>()
+function offsetAt(t: number, tz: string): number {
+  const at = Math.floor(t / 900_000) * 900_000
+  const key = `${tz}|${at}`
+  let offset = offsets.get(key)
+  if (offset === undefined) {
+    const p: Record<string, number> = {}
+    for (const x of fmt(tz).formatToParts(new Date(at))) if (x.type !== 'literal') p[x.type] = Number(x.value)
+    offset = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - at
+    if (offsets.size >= 20_000) offsets.clear()
+    offsets.set(key, offset)
+  }
+  return offset
 }
 
-function offsetAt(t: number, tz: string): number {
-  const p = localParts(t, tz)
-  const s = Math.floor(t / 1000) * 1000
-  return Date.UTC(p.y, p.m - 1, p.d, p.h, p.mi, new Date(s).getUTCSeconds()) - s
+/** Wall-clock fields of an instant in a zone. */
+export function localParts(t: number, tz: string): { y: number; m: number; d: number; h: number; mi: number } {
+  const w = new Date(t + offsetAt(t, tz))
+  return { y: w.getUTCFullYear(), m: w.getUTCMonth() + 1, d: w.getUTCDate(), h: w.getUTCHours(), mi: w.getUTCMinutes() }
 }
 
 /** The instant a wall-clock time happens in a zone, or undefined when it does not exist that day. */
@@ -129,14 +141,16 @@ export function nextCron(c: CronSpec | string, after: Date, tz = 'UTC'): Date | 
     const m = dt.getUTCMonth() + 1
     const d = dt.getUTCDate()
     if (!dayMatches(spec, y, m, d)) continue
-    let best: number | undefined
+    // wall times map to instants in the same order (a repeated one to its first), so the first hit is the answer and
+    // times up to the start's own need no look: working out each one is what costs
     for (const h of hours) {
+      if (i === 0 && h < start.h) continue
       for (const mi of minutes) {
+        if (i === 0 && h === start.h && mi <= start.mi) continue
         const t = zonedToUtc(y, m, d, h, mi, tz)
-        if (t !== undefined && t > after.getTime() && (best === undefined || t < best)) best = t
+        if (t !== undefined && t > after.getTime()) return new Date(t)
       }
     }
-    if (best !== undefined) return new Date(best)
   }
   return undefined
 }

@@ -125,6 +125,14 @@ describe('schedules', () => {
     await p.close()
   })
 
+  it('a month of missed minutes in a time zone is worked out in seconds', async () => {
+    const { p, clock, s } = await scheduled()
+    await s.create(T, { workflow: 'triage', name: 'p', cron: '* * * * *', timezone: 'Europe/Berlin', input: { text: 'refund' }, missedPolicy: 'run_one' })
+    clock.t = at('2026-12-15T08:00:00Z')
+    expect(await s.tick()).toMatchObject({ fired: 1, skipped: 43_199 })
+    await p.close()
+  }, 60_000)
+
   it('a paused schedule never fires, and resuming starts from now with no backlog', async () => {
     const { p, clock, s } = await scheduled()
     const { id } = await s.create(T, { workflow: 'triage', name: 'p', intervalSeconds: 3600, input: { text: 'refund' }, missedPolicy: 'catch_up' })

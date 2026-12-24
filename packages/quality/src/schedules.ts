@@ -215,6 +215,8 @@ export class ScheduleService {
         dropped++
       }
       t = nextFire(s, t)
+      // a long walk lets the rest of the process work in between
+      if ((dropped + times.length) % 500 === 0) await new Promise((r) => setImmediate(r))
     }
     const onTime = times.filter((x) => now.getTime() - x.getTime() <= grace)
     const missed = times.filter((x) => now.getTime() - x.getTime() > grace)
