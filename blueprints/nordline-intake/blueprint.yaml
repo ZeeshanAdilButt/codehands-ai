@@ -1,0 +1,16 @@
+name: nordline-intake
+title: The mailbox of a wholesaler, order by order
+summary: A sample to try and to learn from. The mail of the invented Nordline Wholesale is sorted. Orders come in as sheets, as PDFs, in two number formats and typed into the mail, and each one is checked against the ERP before it is booked. What is not right goes to a person with the reasons.
+problem: Every customer sends orders in their own way, with their own product codes, and the same mailbox also gets packing lists, complaints and out of office notes.
+business_types: [wholesale, distribution]
+tags: [sample, course, mailbox, sheets, packing lists, repeats, product codes]
+systems:
+  - { name: nordline-erp, kind: database (read only), why: "customers, their product codes, prices, and what was ordered from suppliers" }
+  - { name: nordline-erp-write, kind: http, why: "to book orders and goods, with a key so a step that is tried again books once" }
+people_in_the_loop:
+  - Order desk, when a check fails, when a file has no text, when an order came before, and for every question
+interview:
+  - In which ways do your customers send orders, and who still types them in the mail?
+  - Which customers use their own product codes, and which write a comma where others write a point?
+  - From which amount on should a person look at every order?
+  - What else arrives in the same mailbox?
