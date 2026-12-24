@@ -86,7 +86,7 @@ describe('the console server as the desktop app runs it', () => {
     env = {
       PATH: path, Path: path, PATHEXT: process.env.PATHEXT, SystemRoot: sys, ComSpec: process.env.ComSpec, TEMP: process.env.TEMP, TMP: process.env.TMP, TMPDIR: process.env.TMPDIR,
       GIT_CONFIG_GLOBAL: cfg, GIT_CONFIG_NOSYSTEM: '1', HOME: scratch, USERPROFILE: scratch,
-      JIFFY_DATA_DIR: data, JIFFY_DESKTOP_SECRET: secret, JIFFY_REPO_ROOT: repoRoot, JIFFY_STATIC_DIR: web, JIFFY_AI_SCRIPT: script, FAKE_COMPONENT_FILE: component,
+      JIFFY_DATA_DIR: data, JIFFY_DESKTOP_SECRET: secret, JIFFY_REPO_ROOT: repoRoot, JIFFY_STATIC_DIR: web, JIFFY_AI_SCRIPT: script, CLAUDE_FAKE_COMPONENT_FILE: component,
     }
     port = await findFreePort([], [8900, 8999])
   })
