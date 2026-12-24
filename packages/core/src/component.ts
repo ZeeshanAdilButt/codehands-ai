@@ -93,6 +93,8 @@ export interface ComponentDef<C = any, I = any, O = any, Ctx = any> {
    * `*` means any. Anything else is refused at run time.
    */
   connections?: string[]
+  /** A stand-in for a box that runs in its own process: its input, answer and exit shapes are checked there. */
+  isolated?: boolean
   run(args: { input: I; config: C; ctx: Ctx }): Promise<O | PortResult<O>>
 }
 

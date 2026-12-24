@@ -178,15 +178,16 @@ export class Harness {
     await env.tracker.add({ steps: 1 }, nodeId)
 
     const rawInput = this.mapInput(node, comp, root)
+    // a box in its own process checks its input there, with its real shapes; a parse here only feeds the policy rules
     const parsedIn = comp.input.safeParse(rawInput)
-    if (!parsedIn.success) {
+    if (!parsedIn.success && !comp.isolated) {
       const msg = `input is not valid: ${parsedIn.error.issues.map((i) => `${i.path.join('.') || 'input'} ${i.message}`).join('; ')}`
       await this.fail(env, nodeId, visit, rawInput, msg, started)
       throw new InputError(`box "${nodeId}": ${msg}`)
     }
-    const input = parsedIn.data
+    const input = parsedIn.success && !comp.isolated ? parsedIn.data : rawInput
 
-    if (kindInfo(comp.kind).writes) await this.checkPolicy(env, nodeId, node.use, input)
+    if (kindInfo(comp.kind).writes) await this.checkPolicy(env, nodeId, node.use, parsedIn.success ? parsedIn.data : rawInput)
 
     const feedback: string[] = []
     const used: ResolvedPrompt[] = []
@@ -200,7 +201,7 @@ export class Harness {
         const signal = env.signal ? AbortSignal.any([env.signal, own.signal]) : own.signal
         try {
           const ctx = this.buildContext(env, nodeId, visit, attempt, feedback, used, comp, config, signal)
-          const result = await withTimeout(comp.run({ input, config, ctx }), timeoutSec, `box "${nodeId}"`, own, signal)
+          const result = await withTimeout(comp.run({ input, config, ctx, ...(comp.isolated ? { checked: true } : {}) }), timeoutSec, `box "${nodeId}"`, own, signal)
           const exits = portsOf(comp, config)
           let port = 'default'
           let rawOut: unknown = result
@@ -211,7 +212,7 @@ export class Harness {
             throw new FatalError(`box "${nodeId}" (${node.use}) must leave through one of: ${exits.join(', ')}`, 'no_port')
           }
           if (exits?.length && !exits.includes(port)) throw new FatalError(`box "${nodeId}" left through unknown exit "${port}"`, 'bad_port')
-          const parsedOut = comp.output.safeParse(rawOut)
+          const parsedOut = comp.isolated ? { success: true as const, data: rawOut } : comp.output.safeParse(rawOut)
           if (!parsedOut.success) {
             throw new RetryWithFeedback(`The answer did not match the required shape: ${parsedOut.error.issues.map((i) => `${i.path.join('.') || 'answer'} ${i.message}`).join('; ')}`)
           }
@@ -221,6 +222,11 @@ export class Harness {
           if (isGraphInterruptError(e)) throw e
           env.signal?.throwIfAborted()
           await env.broker.settle(signal)
+          // the box's own process found the input wrong: recorded and thrown as when it is found here, and not tried again
+          if (comp.isolated && (e as { badInput?: boolean }).badInput) {
+            await this.fail(env, nodeId, visit, input, String((e as Error).message), started)
+            throw new InputError(`box "${nodeId}": ${(e as Error).message}`)
+          }
           if (isFatal(e)) {
             await this.fail(env, nodeId, visit, input, String((e as Error).message), started)
             throw e
