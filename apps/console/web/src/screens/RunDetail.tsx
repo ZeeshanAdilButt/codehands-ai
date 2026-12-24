@@ -2,13 +2,17 @@
 import { useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { GET, POST, PUT, useGet, Hosted } from '../api'
 import { Canvas, type Graph, type GNode } from '../Canvas'
-import { Notice, PageHead, Spinner, Tabs, toast, useDialog } from '../ui'
-import { Confirm, EmptyState, ErrorState, Skeleton, StatusPill, Tag, ago, dur, exact, num, plural, short, usd, useNarrow, useQuery } from '../operate-ui'
+import { PageHead, Spinner, Tabs, toast, useDialog } from '../ui'
+import { Confirm, EmptyState, ErrorState, Skeleton, StatusPill, ago, dur, exact, num, plural, short, usd, useNarrow, useQuery } from '../operate-ui'
+import { DataBoxes } from '../Readable'
+import { labelOf, type BoxFields, type FieldOrder } from '../readable-value'
 import { RunDocuments } from '../DocumentView'
 import { PracticeNotice } from '../PracticeNotice'
+import { answerName, onPlan } from '../RunWith'
 import { envOfLabel } from '../practice'
+import { runCustomerLine } from '../customer-view'
 import { findSpan, firstSpan, openFor, walk, withChildren, type Span, type Trace } from '../waterfall'
-import { BoxPane, CallPane, ItemPane, LoopPane, PausePane, RunPane, type Ctx, type RunSummary } from './RunPanes'
+import { BoxPane, CallPane, ItemPane, LoopPane, PausePane, RunPane, stepUrl, type Ctx, type RunSummary, type Step } from './RunPanes'
 import { Waterfall } from './RunWaterfall'
 
 type View = 'steps' | 'flow' | 'replays'
@@ -29,7 +33,7 @@ export function RunDetail({ id }: { id: string }) {
   useEffect(() => { if (status) setPace(live ? 1500 : status === 'waiting' ? 5000 : undefined) }, [status, live])
   useEffect(() => setHeavy((loaded.data?.totals.spans ?? 0) > 1000), [loaded.data])
   const wf = run.data?.run.workflow
-  const g = useGet<{ graph: Graph; ir: any }>(wf ? `/v1/workflows/${wf}/graph?bundle=${run.data!.run.bundleId}` : null)
+  const g = useGet<{ graph: Graph; fields?: Record<string, { in: FieldOrder; out: FieldOrder }>; ir: any }>(wf ? `/v1/workflows/${wf}/graph?bundle=${run.data!.run.bundleId}` : null)
   const [view, setView] = useState<View>('steps')
   const [naming, setNaming] = useState(false)
   const [cancelling, setCancelling] = useState(false)
@@ -39,7 +43,13 @@ export function RunDetail({ id }: { id: string }) {
   const detail = useRef<HTMLDivElement>(null)
 
   const meta = useMemo(() => Object.fromEntries((g.data?.graph.nodes ?? []).map((n) => [n.id, n])) as Record<string, GNode>, [g.data])
-  const label = useMemo(() => (n: string) => meta[n]?.label ?? n, [meta])
+  // a box without a name of its own is called by its id, written as words; the id stands beside a name that says something else
+  const label = useMemo(() => (n: string) => (meta[n] && meta[n].label !== n ? meta[n].label : labelOf(n)), [meta])
+  const idOf = useMemo(() => (n: string) => (label(n).toLowerCase() === labelOf(n).toLowerCase() ? undefined : n), [label])
+  const boxes = useMemo<BoxFields>(() => Object.fromEntries([...(g.data?.graph.nodes ?? [])].sort((a, b) => a.x - b.x || a.y - b.y).map((n) => [n.id, { label: label(n.id), ...g.data?.fields?.[n.id] }])), [g.data, label])
+  /** Boxes that were looked at or pointed at: choosing one shows it at once, and it is still asked for again. */
+  const steps = useRef(new Map<string, Step>())
+  const resting = useRef<number | undefined>(undefined)
   const trace = useMemo(() => loaded.data && { ...loaded.data, root: pages.reduce((r, p) => withChildren(r, p.parent, p.children), loaded.data.root) }, [loaded.data, pages])
 
   // ---- which row is chosen: the address says it, else what failed, what waits, or the run ----
@@ -87,52 +97,59 @@ export function RunDetail({ id }: { id: string }) {
       setPages((p) => [...p, { parent: parent.id, children: page.children }])
     } catch (e) { toast((e as Error).message, true) }
   }
-  const ctx: Ctx | undefined = trace && { run: d, trace, meta, label, select, every: tracePace }
+  const skips = (n: string) => g.data?.ir?.nodes?.[n]?.config?.on_fail === 'skip'
+  const ctx: Ctx | undefined = trace && { run: d, trace, meta, label, idOf, boxes, skips, steps: steps.current, select, every: tracePace }
+  const near = (s: Span) => {
+    const url = s.kind === 'box' && s.end !== null ? stepUrl(id, s.node!, s.visit!) : undefined
+    clearTimeout(resting.current)
+    if (!url || steps.current.has(url)) return
+    // only a row the pointer rests on, not every row it passes
+    resting.current = window.setTimeout(() => void GET<Step>(url).then((x) => steps.current.set(url, x), () => undefined), 80)
+  }
   const t = trace?.totals
 
   return (
     <>
-      <PageHead title={<><a href="#/runs" className="muted" style={{ textDecoration: 'none' }}>Runs</a> / <span className="op-mono">{short(id)}</span></>} sub={<>{r.workflow}{r.customer ? ` for ${r.customer}` : ''} · started {exact(r.startedAt ?? r.createdAt)}</>}>
+      <PageHead title={<><a href="#/runs" className="muted" style={{ textDecoration: 'none' }}>Runs</a> / <span className="op-mono">{short(id)}</span></>} sub={(
+        <span className="rp-facts">
+          <span>{r.workflow}{r.askedWorkflow && ` instead of ${r.askedWorkflow}`}{r.customer && <> for {r.customerName ? <a href={`#/customers/${encodeURIComponent(r.customer)}`}>{r.customerName}</a> : r.customer}</>}{r.customer ? runCustomerLine(r) : runCustomerLine(r) && `, ${runCustomerLine(r)}`}</span>
+          <span>{r.trigger ? `${r.trigger}, ` : ''}{exact(r.startedAt ?? r.createdAt)}</span>
+          {root && <span>{live ? 'working for' : 'worked'} {dur(root.workMs)}</span>}
+          {t && t.waitMs > 0 && <span>waited {dur(t.waitMs)}{t.personMs >= t.waitMs * 0.9 ? ' for a person' : ''}</span>}
+          {r.answeredBy.length > 0 && <span>answered by {r.answeredBy.map(answerName).join(', ')}</span>}
+          <span title={`${num(r.tokens)} tokens`}>{usd(r.costUsd)}{r.costUsd === 0 && r.answeredBy.some(onPlan) && ' on your plan'}</span>
+          {r.bundleId && <span>version <a href={`#/deployments/${r.workflow}`}>{short(r.bundleId)}</a></span>}
+        </span>
+      )}>
         <StatusPill status={r.status} />
         {(live || r.status === 'waiting') && <button className="sm" onClick={() => setCancelling(true)}>Cancel the run</button>}
         {r.status === 'finished' && r.mode !== 'replay' && <button className="sm" onClick={() => setNaming(true)}>Save as a test case</button>}
-        {!hosted && !live && rerunBox && <button className="sm pri" onClick={() => select(rerunBox, 'rerun')}>Rerun from a box</button>}
+        {!hosted && !live && (failedBox ?? rerunBox) && <button className={waiting ? 'sm' : 'sm pri'} onClick={() => select((failedBox ?? rerunBox)!, 'rerun')}>Rerun from a box</button>}
+        {waiting && <a className="btn sm pri" href={`#/review/${waiting.id}`}>Answer</a>}
       </PageHead>
 
       {r.status === 'failed' && (
         <div className="notice bad op-stack" role="alert">
-          <b>This run failed{failedBox ? ` at the box ${label(failedBox.name)}` : ''}{failedBox && (failedBox.attempt ?? 1) > 1 ? ` after ${plural(failedBox.attempt!, 'try', 'tries')}` : ''}.</b>
-          <span className="op-wrap">{r.error ?? failedBox?.error ?? 'No reason was recorded.'}</span>
-          {failedBox && <span className="row"><button className="sm" onClick={() => select(failedBox)}>Show that box</button>{!hosted && <button className="sm" onClick={() => select(failedBox, 'rerun')}>Rerun from there</button>}</span>}
+          {failedBox ? <b>Failed at <button type="button" className="linklike" onClick={() => select(failedBox)}>{label(failedBox.name)}</button>{idOf(failedBox.name) && <span className="rp-id">{idOf(failedBox.name)}</span>}{(failedBox.attempt ?? 1) > 1 ? ` after ${failedBox.attempt} tries` : ''}</b> : <b>This run failed</b>}
+          <span className="op-wrap">{(failedBox?.error && r.error?.includes(failedBox.error) ? failedBox.error : r.error ?? failedBox?.error) ?? 'No reason was recorded.'}</span>
         </div>
       )}
-      {waiting && <Notice tone="warn"><b>Waiting for a person at {label(waiting.nodeId ?? '')}.</b> {waiting.question} Asked {ago(waiting.askedAt)}. <a href={`#/review/${waiting.id}`}>Answer it in the review queue</a>.</Notice>}
-      {r.parentRunId && <Notice>Made from <a href={`#/runs/${r.parentRunId}`}>run {short(r.parentRunId)}</a> by a replay or a rerun. Boxes before the changed one answered from that run's record. {span?.kind !== 'run' && root && <button className="sm" onClick={() => select(root)}>Compare the results</button>}</Notice>}
+      {r.parentRunId && <p className="small">Made from <a href={`#/runs/${r.parentRunId}`}>run {short(r.parentRunId)}</a>.{span?.kind !== 'run' && root && <> <button type="button" className="linklike" onClick={() => select(root)}>Compare the results</button></>}</p>}
 
-      <dl className="rp-numbers" aria-label="This run in numbers">
-        <div><dt>{live ? 'Going for' : 'Worked'}</dt><dd>{root ? dur(root.workMs) : '-'}</dd></div>
-        {t && t.waitMs > 0 && <div><dt>{t.personMs > 0 && t.personMs >= t.waitMs * 0.9 ? 'Waited for a person' : 'Waited'}</dt><dd>{dur(t.waitMs)}</dd></div>}
-        <div><dt>Cost</dt><dd title={`${num(r.tokens)} tokens`}>{usd(r.costUsd)}{r.tokens > 0 && <span className="muted small"> {num(r.tokens)} tokens</span>}</dd></div>
-        {t && <div><dt>Boxes</dt><dd>{num(t.boxes)}</dd></div>}
-        {t && t.retries > 0 && <div><dt>Tried again</dt><dd>{plural(t.retries, 'time')}</dd></div>}
-        <div><dt>Started by</dt><dd>{r.trigger ?? 'unknown'}</dd></div>
-        {r.bundleId && <div><dt>Version</dt><dd><a href={`#/deployments/${r.workflow}`}>{short(r.bundleId)}</a></dd></div>}
-      </dl>
-
-      <Tabs label="Run details" value={view} onChange={setView} tabs={[['steps', 'Steps'], ['flow', 'Flow'], ['replays', `Replays (${d.replays.length})`]]} />
+      <Tabs label="Run details" value={view} onChange={setView} tabs={[['steps', 'Steps'], ['flow', 'Flow'], ...(d.replays.length ? [['replays', `Replays (${d.replays.length})`] as ['replays', string]] : [])]} />
 
       {view === 'steps' && (!trace || !ctx || !root ? (loaded.error ? <ErrorState what="the steps of this run" error={loaded.error} retry={loaded.reload} /> : <Skeleton rows={8} label="Loading the steps" />) : (
         <>
-          {(trace.shown < trace.totals.spans || trace.callsLeftOut > 0) && <p className="small muted">This is a long run: {num(trace.shown)} of its {num(trace.totals.spans)} steps are loaded, with everything that failed and the slowest path. Opening a step loads what is inside it.{trace.callsLeftOut > 0 ? ` Its oldest ${num(trace.callsLeftOut)} calls are only in the details of their boxes.` : ''}</p>}
-          <div className="rp-split">
+          {(trace.shown < trace.totals.spans || trace.callsLeftOut > 0) && <p className="small muted">{num(trace.shown)} of {num(trace.totals.spans)} steps are loaded. Open a step to load the rest of it.{trace.callsLeftOut > 0 ? ` The oldest ${num(trace.callsLeftOut)} calls are only in their boxes.` : ''}</p>}
+          <div className="card flush rp-split">
             <div className="rp-side">
-              <Waterfall trace={trace} selected={span?.id ?? ''} onSelect={(s) => select(s)} label={label} kindOf={(n) => meta[n]?.kind} open={open} setOpen={setOpen} onMore={more} />
-              <NotRun graph={g.data?.graph} root={root} status={r.status} />
+              <Waterfall trace={trace} selected={span?.id ?? ''} onSelect={(s) => select(s)} onNear={near} label={label} idOf={idOf} kindOf={(n) => meta[n]?.kind} open={open} setOpen={setOpen} onMore={more} />
+              <NotRun graph={g.data?.graph} root={root} status={r.status} label={label} />
             </div>
-            <section className="card rp-detail" aria-label="Details of the chosen step" ref={detail}>
-              <RunDocuments runId={id}><Detail key={span?.id ?? `${box}:${visit}`} ctx={ctx} span={span} parents={chosen?.parents ?? []} box={box} visit={visit ?? 1} tab={Q.get('tab')} onTab={(x) => Q.set({ tab: x })}>
+            <section className="rp-detail" aria-label="Details of the chosen step" ref={detail}>
+              <DataBoxes.Provider value={boxes}><RunDocuments runId={id}><Detail key={span?.id ?? `${box}:${visit}`} ctx={ctx} span={span} parents={chosen?.parents ?? []} box={box} visit={visit ?? 1} tab={Q.get('tab')} onTab={(x) => Q.set({ tab: x })}>
                 {!live && <RunVerdict id={id} />}
-              </Detail></RunDocuments>
+              </Detail></RunDocuments></DataBoxes.Provider>
             </section>
           </div>
         </>
@@ -164,12 +181,12 @@ function Detail({ ctx, span, parents, box, visit, tab, onTab, children }: { ctx:
   return <BoxPane ctx={ctx} node={span.node!} visit={span.visit!} span={own} attempt={span.kind === 'try' ? span.attempt : undefined} initialTab={tab} onTab={onTab} />
 }
 
-function NotRun({ graph, root, status }: { graph?: Graph; root: Span; status: string }) {
+function NotRun({ graph, root, status, label }: { graph?: Graph; root: Span; status: string; label: (n: string) => string }) {
   const ran = new Set<string>()
   walk(root, (s) => { if (s.node) ran.add(s.node) })
   const left = (graph?.nodes ?? []).filter((n) => !ran.has(n.id))
   if (!left.length || status === 'finished' || ran.size === 0) return null
-  return <p className="small muted">Did not run{['failed', 'cancelled'].includes(status) ? '' : ' yet'}: {left.map((n) => n.label).join(', ')}.</p>
+  return <p className="small muted rp-notrun">Did not run{['failed', 'cancelled'].includes(status) ? '' : ' yet'}: {left.map((n) => label(n.id)).join(', ')}.</p>
 }
 
 function Flow({ graph: g, root, selected, onSelect }: { graph: { data?: { graph: Graph }; error?: string; reload: () => void }; root?: Span; selected: string | null; onSelect: (n: string) => void }) {
@@ -186,7 +203,6 @@ function Flow({ graph: g, root, selected, onSelect }: { graph: { data?: { graph:
   return (
     <div className="op-flow" aria-label="The workflow with the status of each box">
       {g.data ? <Canvas graph={g.data.graph} statuses={statuses} notes={notes} selected={selected} onSelect={onSelect} /> : g.error ? <ErrorState what="the workflow picture" error={g.error} retry={g.reload} /> : <Skeleton rows={6} label="Loading the workflow" />}
-      <p className="small muted">Click a box to see what happened in it. Boxes with no status did not run.</p>
     </div>
   )
 }
@@ -257,14 +273,10 @@ function RunVerdict({ id }: { id: string }) {
   const now = saved ?? earlier.data?.label
   return (
     <section className="rp-verdict" aria-label="Rate this run">
-      <div className="row">
-        <b>Was this run good?</b>
-        <button className="sm" disabled={!!busy} onClick={() => save('pass')}>{busy === 'pass' ? <Spinner /> : 'Pass'}</button>
-        <button className="sm" disabled={!!busy} onClick={() => save('fail')}>{busy === 'fail' ? <Spinner /> : 'Fail'}</button>
-        <input type="text" className="grow" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Optional note" aria-label="Note" />
-        {now && <Tag tone={now === 'pass' ? 'g' : 'w'}>Saved: {now}</Tag>}
-      </div>
-      <span className="small muted">Your answer is kept and used when judges are checked against human opinion.</span>
+      <span>Was this run good?</span>
+      <button className="sm" aria-pressed={now === 'pass'} disabled={!!busy} onClick={() => save('pass')}>{busy === 'pass' ? <Spinner /> : 'Yes'}</button>
+      <button className="sm" aria-pressed={now === 'fail'} disabled={!!busy} onClick={() => save('fail')}>{busy === 'fail' ? <Spinner /> : 'No'}</button>
+      <input type="text" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Note" aria-label="Note" />
     </section>
   )
 }

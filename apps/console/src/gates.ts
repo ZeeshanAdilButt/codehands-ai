@@ -9,6 +9,8 @@ export const CONSOLE_ROUTES: Record<string, Gate> = {
   'GET /api/about': { perm: 'status.read' },
   'GET /api/ai': { perm: 'builder.use' },
   'PUT /api/ai/settings': { perm: 'ai.configure' },
+  'GET /api/ai/run-with': { perm: 'builder.use' },
+  'PUT /api/ai/run-with': { perm: 'ai.configure' },
   'PUT /api/ai/last': { perm: 'builder.use' },
   'POST /api/ai/test': { perm: 'builder.use' },
   // one database for the whole machine, so no workspace header

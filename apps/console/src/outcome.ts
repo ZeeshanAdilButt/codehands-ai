@@ -93,7 +93,7 @@ const REFUSAL_HEAD: Record<Refusal, string> = {
 const REFUSAL_NEXT: Record<Refusal, string> = {
   budget: 'Raise the run budget on the Cost screen, or pick a smaller sample.',
   validation: 'Pick another sample, or fix the input so it has the fields the first box needs.',
-  policy: 'Read the rule on the Policies screen. A rule that needs a person normally sends the run to the Review queue instead.',
+  policy: 'Read the rule on the Policies screen. A rule that needs a person normally sends the run to Review instead.',
   connection: 'Open Connectors, connect it (a stand-in is enough for a test), and run the test again.',
   deployment: 'Deploy the workflow as a draft first.',
 }
@@ -121,7 +121,7 @@ export function describeOutcome(view: ViewLike, ir?: IrLike): Outcome {
     return {
       ...base, outputs: lastOut, kind: 'waiting', waiting,
       headline: who ? `Waiting for a person at "${who.box}"` : 'Waiting for a person',
-      detail: who ? `${who.question} Answer it in the Review queue and the run carries on. This is how the workflow is meant to behave when it is not sure.` : 'Open the Review queue to answer.',
+      detail: who ? `${who.question} Answer it in Review and the run carries on. This is how the workflow is meant to behave when it is not sure.` : 'Open Review to answer.',
     }
   }
   if (run.status === 'cancelled') return { ...base, outputs: lastOut, kind: 'cancelled', headline: 'Cancelled', detail: 'The run was stopped before it finished.' }

@@ -4,7 +4,7 @@ import { streamSSE } from 'hono/streaming'
 import { routePath } from 'hono/route'
 import { z, ZodError } from 'zod'
 import { newId, PlatformError, type ComponentDef, modelCapabilitySchema, parseWorkflow, parseWorkflowYaml, portsOf, irToGraph } from '@ap/core'
-import { CompileError, analyzeWorkflow, toJson } from '@ap/runtime'
+import { CompileError, analyzeWorkflow, fieldOrders, toJson } from '@ap/runtime'
 import { cors } from 'hono/cors'
 import { bodyLimit } from 'hono/body-limit'
 import { AuthError, BUNDLE_LABELS, can, runDocument, safeEqual } from '@ap/services'
@@ -16,6 +16,7 @@ import { prepareBuildJobs } from './builder.ts'
 import { CONNECTOR_LIBRARY, DOCUMENT_INPUTS, kindOf } from './connector-library.ts'
 import { mountQuality } from './quality-routes.ts'
 import { mountReviewNotices } from './notice-routes.ts'
+import { mountCustomers } from './customer-routes.ts'
 import { mountConnectionSetup } from './connections-routes.ts'
 import { ImportBody, importYaml } from './workflow-import.ts'
 import { mountVersionFiles } from './version-files.ts'
@@ -267,7 +268,7 @@ export function createApp(p: Platform, o: AppOptions = {}) {
     const b = id ? await s.deployments.get(t(c), id) : undefined
     if (!b) throw new HttpError(404, 'That deployment was not found.')
     const boxes = await p.componentsOf(t(c), b)
-    return c.json({ name, bundleId: b.id, graph: irToGraph(b.ir, boxes), ir: b.ir, check: { errors: analyzeWorkflow(b.ir, boxes).errors.map((text) => ({ text })) } })
+    return c.json({ name, bundleId: b.id, graph: irToGraph(b.ir, boxes), fields: fieldOrders(b.ir, boxes), ir: b.ir, check: { errors: analyzeWorkflow(b.ir, boxes).errors.map((text) => ({ text })) } })
   })
 
   /** Check a draft workflow without saving it: every mapping type error, missing component and unreachable box. */
@@ -571,7 +572,7 @@ export function createApp(p: Platform, o: AppOptions = {}) {
   // ---- Prompts (the Prompt tab) ----
   app.get('/v1/prompts', async (c) => c.json(await s.prompts.list(t(c))))
   app.get('/v1/prompts/:key', async (c) => c.json({ versions: await s.prompts.versions(t(c), c.req.param('key')), layers: await s.prompts.layers(t(c), c.req.param('key')) }))
-  // how each version did: runs, pass rate, retries, review corrections, tokens, cost, test score (Box drawer History, Quality > Prompts)
+  // how each version did: runs, pass rate, retries, review corrections, tokens, cost, test score (box drawer, Prompts > Numbers)
   app.get('/v1/prompts/:key/metrics', async (c) => {
     const key = c.req.param('key')
     return c.json((await s.prompts.metrics(t(c), { key, workflow: c.req.query('workflow') }))[0] ?? { key, versions: [] })
@@ -782,6 +783,7 @@ export function createApp(p: Platform, o: AppOptions = {}) {
   mountQuality(app, p, { t, json, HttpError })
   mountReviewNotices(app, p, { t, json })
   mountVersionFiles(app, p, t)
+  mountCustomers(app, p, { t, json })
   mountConnectionSetup(app, p, { t, builder: !!o.mount })
 
   o.mount?.(app)

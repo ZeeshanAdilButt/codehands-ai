@@ -128,6 +128,22 @@ export const ROUTES: Record<string, Gate> = {
   'POST /v1/prompts/:key/versions': P('prompts.write'),
   'PUT /v1/prompts/:key/labels/:label': P('prompts.write'),
   'PUT /v1/prompts/:key/layers/:customer': P('prompts.write'),
+  // the text a customer has of their own: a draft until it is made live, then in use by the next run
+  'GET /v1/customer-texts': P('prompts.read'),
+  'GET /v1/prompts/:key/customers': P('prompts.read'),
+  'GET /v1/prompts/:key/customer-metrics': P('prompts.read'),
+  'POST /v1/prompts/:key/customers/:customer/versions': P('prompts.write'),
+  'PUT /v1/prompts/:key/customers/:customer/labels/:label': P('prompts.write'),
+  'POST /v1/prompts/:key/preview': P('prompts.read'),
+  'GET /v1/prompt-use': P('platform.read'),
+  // the customers of a client: how a message is recognised, their values and their own workflows
+  'GET /v1/customers': P('platform.read'),
+  'GET /v1/customers/:id': P('platform.read'),
+  'POST /v1/customers': P('build.write'),
+  'PATCH /v1/customers/:id': P('build.write'),
+  'POST /v1/customers/:id/archive': P('build.write'),
+  'POST /v1/customers/:id/restore': P('build.write'),
+  'POST /v1/customers/:id/match-test': P('platform.read'),
 
   // ---- the agency: code, wiring, raw runs ----
   'GET /v1/components': P('platform.read'),

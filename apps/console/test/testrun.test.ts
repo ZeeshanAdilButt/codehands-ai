@@ -166,7 +166,7 @@ describe('samples and Run a test on the workflow', () => {
     expect(outcome.kind).toBe('waiting')
     expect(outcome.headline).toMatch(/Waiting for a person at "Order desk/)
     expect(outcome.waiting[0].question.length).toBeGreaterThan(5)
-    expect(outcome.detail).toMatch(/Review queue/)
+    expect(outcome.detail).toMatch(/Review/)
     expect(outcome.path.at(-1)).toMatchObject({ id: 'desk', state: 'waiting' })
     expect((await call('GET', '/v1/reviews')).body.some((x: any) => x.runId === outcome.runId)).toBe(true)
   })
@@ -347,7 +347,7 @@ describe('what a run did, in plain words', () => {
     const o = describeOutcome(view({ run: { status: 'waiting', finishedAt: null }, nodes: [{ nodeId: 'a', status: 'finished', startedAt: '1' }, { nodeId: 'b', status: 'running', startedAt: '2' }], reviews: [{ id: 'v1', nodeId: 'b', status: 'asked', question: 'Is this order fine?' }] }), ir)
     expect(o.kind).toBe('waiting')
     expect(o.headline).toBe('Waiting for a person at "Create the order"')
-    expect(o.detail).toMatch(/Is this order fine\? Answer it in the Review queue/)
+    expect(o.detail).toMatch(/Is this order fine\? Answer it in Review/)
     expect(o.path[1].state).toBe('waiting')
   })
   it('failed names the box and the cause', () => {

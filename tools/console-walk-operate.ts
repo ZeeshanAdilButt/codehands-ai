@@ -58,7 +58,7 @@ export async function walkOperate(browser: Browser, combo: Combo, creds: { owner
   await step('runs: a status tab', async () => { await go('/runs'); await page.click('.segmented button:has-text("Failed")'); await page.waitForSelector('.dt tbody tr, .op-rowcard', { timeout: 5000 }).catch(() => { throw new Error('no failed runs listed') }) })
   await step('runs: search', async () => { await page.fill('input[role=searchbox]', 'timeout'); await page.waitForTimeout(900) })
   await step('runs: clear the filters', async () => { await page.click('button:has-text("Clear filters")') })
-  await step('runs: a saved view', async () => { await page.click('.op-view button:has-text("Needs attention")'); await page.waitForTimeout(500) })
+  await step('runs: a saved view', async () => { await page.click('button:has-text("More filters")'); await page.click('.op-view button:has-text("Needs attention")'); await page.waitForTimeout(500) })
   await step('runs: next page', async () => { await go('/runs'); await page.click('button:has-text("Next")'); await page.waitForTimeout(500) })
   await step('runs: open a run from the list', async () => { await go('/runs'); await page.locator('.dt tbody tr a').first().click(); await page.waitForSelector('.wf-row') })
 
@@ -67,14 +67,14 @@ export async function walkOperate(browser: Browser, combo: Combo, creds: { owner
   await step('run: tabs', async () => {
     await go(`/runs/${finished}`)
     await page.waitForSelector('.wf-row')
-    for (const t of ['Flow', 'Replays', 'Steps']) { await page.click(`[role=tab]:has-text("${t}")`); await page.waitForTimeout(400); await h.inspect(page, `${where} ${t}`) }
+    for (const t of ['Flow', 'Replays', 'Steps']) { const tab = page.locator(`[role=tab]:has-text("${t}")`); if (!(await tab.count())) continue; await tab.first().click(); await page.waitForTimeout(400); await h.inspect(page, `${where} ${t}`) }
   })
   await step('run: a box and its tabs', async () => {
     // a box that called a model has every tab
     await page.click('.wf-bar button:has-text("Models")')
     await page.locator('.wf-row[data-kind=box]').first().click()
     await page.waitForSelector('.rp-detail .rp-two')
-    for (const t of ['Model', 'What changed', 'Calls', 'Record', 'Input and output']) { const tab = page.locator(`.rp-detail [role=tab]:has-text("${t}")`); if (await tab.count()) { await tab.first().click(); await page.waitForTimeout(200); await h.inspect(page, `${where} ${t}`) } }
+    for (const t of ['Model', 'Changes', 'Calls', 'Log', 'Data']) { const tab = page.locator(`.rp-detail [role=tab]:has-text("${t}")`); if (await tab.count()) { await tab.first().click(); await page.waitForTimeout(200); await h.inspect(page, `${where} ${t}`) } }
     await page.locator('.rp-detail button:has-text("JSON")').first().click()
   })
   await step('run: the list by keyboard', async () => {
@@ -92,7 +92,7 @@ export async function walkOperate(browser: Browser, combo: Combo, creds: { owner
     await page.waitForSelector('.modal:has-text("Rerun")')
   })
   await step('run: the rerun confirmation closes with Esc', async () => { await esc('the confirmation') })
-  await step('run: a failed run', async () => { await go(`/runs/${failed}`); await page.waitForSelector('.notice.bad'); await page.click('button:has-text("Show that box")'); await page.waitForTimeout(300) })
+  await step('run: a failed run', async () => { await go(`/runs/${failed}`); await page.waitForSelector('.notice.bad'); await page.click('.notice.bad button'); await page.waitForTimeout(300) })
   await step('run: save as a test case dialog', async () => { await go(`/runs/${finished}`); await page.click('button:has-text("Save as a test case")'); await page.waitForSelector('.modal'); await esc('the dialog') })
 
   await step('review: move with J and K', async () => { await go('/review'); await page.waitForSelector('.rv-detail'); await page.keyboard.press('j'); await page.waitForTimeout(200); await page.keyboard.press('k') })

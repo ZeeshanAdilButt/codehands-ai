@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import { useGet } from '../api'
-import { PromptEditor } from '../PromptEditor'
-import { PageHead } from '../ui'
-import { Async, EmptyState, ScrollTable, Section, Tag, TextDiff, WorkflowSelect, ago, exact, num, pct, short, usd, useQuery } from '../operate-ui'
+import { CustomerTextEditor, CustomerTextHistory, ModelView, PromptHistory, PromptText, promptLink, type PromptData } from '../PromptEditor'
+import { linesOfUse, versionInUse, type CustomerText, type PromptUse } from '../prompt-view'
+import { DataTable, LinkButton, PageHeader, Tabs } from '../ui'
+import { Async, EmptyState, ScrollTable, SearchBox, Section, Tag, WorkflowSelect, ago, exact, num, pct, plural, short, usd, useNarrow, useQuery } from '../operate-ui'
 
 export interface VersionMetrics {
   versionId: string; version: number; labels: string[]; note: string | null; createdBy: string | null; createdAt: string
@@ -38,7 +39,7 @@ export function VersionMetricsTable({ k, versions, compact }: { k: string; versi
             const t = v.testDeployments.at(-1)
             return (
               <tr key={v.versionId}>
-                <td><span className="col" style={{ gap: 2 }}><b>v{v.version}</b><span className="row" style={{ gap: 4 }}>{v.labels.map((l) => <Tag key={l} tone={l === 'live' ? 'g' : undefined}>{l}</Tag>)}</span><span className="small muted" title={`${exact(v.createdAt)}${v.note ? `: ${v.note}` : ''}`}>{ago(v.createdAt)}</span>{v.note && !compact && <span className="small muted op-wrap" style={{ maxWidth: 220 }}>{v.note}</span>}</span></td>
+                <td><span className="col" style={{ gap: 2 }}><b>Version {v.version}</b><span className="row" style={{ gap: 4 }}>{v.labels.map((l) => <Tag key={l} tone={l === 'live' ? 'g' : undefined}>{l}</Tag>)}</span><span className="small muted" title={`${exact(v.createdAt)}${v.note ? `: ${v.note}` : ''}`}>{ago(v.createdAt)}</span>{v.note && !compact && <span className="small muted op-wrap" style={{ maxWidth: 220 }}>{v.note}</span>}</span></td>
                 <td className="r op-num">{num(v.runs)}{v.handedOff ? <div className="small muted">{v.handedOff} to a person</div> : null}</td>
                 <td className="r op-num">{pct(v.passRate)} {delta(v.passRate, prev?.passRate, true, (n) => pct(n))}</td>
                 <td className="r op-num">{v.retriesPerRun === null ? '-' : v.retriesPerRun.toFixed(2)} {delta(v.retriesPerRun, prev?.retriesPerRun, false, (n) => n.toFixed(2))}</td>
@@ -56,48 +57,126 @@ export function VersionMetricsTable({ k, versions, compact }: { k: string; versi
   )
 }
 
-/** Quality > Prompts: every prompt key of a workflow with its versions and their numbers, and what changed in the wording. */
-export function Prompts() {
-  const Q = useQuery()
-  const wf = Q.get('workflow') ?? ''
-  const m = useGet<KeyMetrics[]>(`/v1/prompt-metrics${wf ? `?workflow=${encodeURIComponent(wf)}` : ''}`)
-  const [open, setOpen] = useState<string>()
-  const [editing, setEditing] = useState<string>()
+type Item = { key: string; description: string | null; latest: number; live: number | null; draft: number | null; customers: number }
+type Who = { id: string; name: string; active: boolean }
+
+/** Every prompt on the left; on the right its text for everyone or for one customer, beside what the model sees. */
+export function Prompts({ k }: { k?: string }) {
+  const list = useGet<Item[]>('/v1/prompts')
+  const uses = useGet<Record<string, PromptUse[]>>('/v1/prompt-use')
+  const narrow = useNarrow(860)
+  const [find, setFind] = useState('')
+  const items = (list.data ?? []).filter((p) => `${p.key} ${boxesOf(uses.data?.[p.key])}`.toLowerCase().includes(find.trim().toLowerCase()))
+  const open = k ?? (narrow ? undefined : list.data?.[0]?.key)
   return (
     <>
-      <PageHead title="Prompts" sub="Every version of every prompt and what it did: live runs of the last 90 days, how many passed without a person changing the result, retries, review corrections, tokens, cost and the test score of the deployments that use it.">
-        <WorkflowSelect value={wf} onChange={(v) => Q.set({ workflow: v || undefined })} anyLabel="All workflows" />
-      </PageHead>
-      <Async state={m} what="the prompt numbers" rows={6}>{() => m.data!.length === 0 ? (
-        <Section><EmptyState title="No prompts yet">Prompts appear when a workflow is deployed. Their numbers fill in as runs use them and as deployments are scored on the tests.</EmptyState></Section>
+      <PageHeader title="Prompts" description="Every save is a new version, kept in the database." breadcrumbs={narrow && k ? [{ label: 'All prompts', href: '#/prompts' }] : undefined} />
+      <Async state={list} what="the prompts" rows={6}>{() => !list.data!.length ? (
+        <Section><EmptyState title="No prompts yet" action={<LinkButton href="#/workflows">Go to Workflows</LinkButton>}>A prompt appears here when a workflow that uses it is deployed.</EmptyState></Section>
       ) : (
-        <>
-          {m.data!.map((k) => (
-            <Section key={k.key} flush id={`p-${k.key}`} title={<code>{k.key}</code>} hint={`${k.versions.length} version${k.versions.length === 1 ? '' : 's'}. Pass rate: the box finished, did not hand the work to a person, and no review changed a field it produced. Live runs of the last 90 days only. Test score: the golden set on the first deployment that used the version.`}
-              actions={<>
-                <button className="sm" aria-expanded={editing === k.key} onClick={() => setEditing(editing === k.key ? undefined : k.key)}>{editing === k.key ? 'Close the text' : 'Edit, history, customers'}</button>
-                {k.versions.length > 1 && <button className="sm" aria-expanded={open === k.key} onClick={() => setOpen(open === k.key ? undefined : k.key)}>{open === k.key ? 'Hide the wording' : 'What changed in the wording'}</button>}
-              </>}>
-              <VersionMetricsTable k={k.key} versions={k.versions} />
-              {editing === k.key && <div style={{ padding: 'var(--s3)' }}><PromptEditor k={k.key} onSaved={m.reload} /></div>}
-              {open === k.key && <Wording k={k.key} />}
-            </Section>
-          ))}
-        </>
+        <div className="pr-layout">
+          {!(narrow && k) && (
+            <nav className="pr-list" aria-label="Prompts">
+              {list.data!.length > 8 && <SearchBox label="Search prompts" placeholder="Search" value={find} onChange={setFind} />}
+              {items.map((p) => {
+                const live = versionInUse(uses.data?.[p.key] ?? []) ?? p.live
+                return (
+                  <a key={p.key} href={promptLink(p.key)} aria-current={p.key === open ? 'page' : undefined}>
+                    <b>{p.key}</b>
+                    <span className="small muted">{boxesOf(uses.data?.[p.key]) || 'Not in a deployed workflow'}</span>
+                    <span className="small muted">{[live !== null && `version ${live} live`, p.draft !== null && p.draft !== live && `version ${p.draft} draft`, p.customers > 0 && plural(p.customers, 'customer text')].filter(Boolean).join(', ')}</span>
+                  </a>
+                )
+              })}
+              {!items.length && <p className="small muted">No prompt has that in its name.</p>}
+            </nav>
+          )}
+          {open && <OnePrompt key={open} k={open} uses={uses.data?.[open] ?? []} />}
+        </div>
       )}</Async>
     </>
   )
 }
+const boxesOf = (uses?: PromptUse[]) => linesOfUse(uses ?? []).map((u) => `${u.boxes} in ${u.workflow}`).join(', ')
 
-function Wording({ k }: { k: string }) {
-  const p = useGet<{ versions: { id: string; version: number; text: string }[] }>(`/v1/prompts/${encodeURIComponent(k)}`)
+function OnePrompt({ k, uses }: { k: string; uses: PromptUse[] }) {
+  const Q = useQuery()
+  const who = Q.get('for')
+  const p = useGet<PromptData>(`/v1/prompts/${encodeURIComponent(k)}`)
+  const texts = useGet<CustomerText[]>(`/v1/prompts/${encodeURIComponent(k)}/customers`)
+  const customers = useGet<{ customers: Who[]; unlisted: { id: string }[] }>('/v1/customers')
+  const [seenBy, setSeenBy] = useState('')
+  const tab = (Q.get('tab') || 'text') as 'text' | 'versions' | 'numbers'
+  const own = texts.data?.find((t) => t.customer === who)
+  const name = customers.data?.customers.find((c) => c.id === who)?.name ?? own?.name ?? who
+  const versions = p.data?.versions ?? []
+  const inUse = versionInUse(uses)
+  const place = uses.find((u) => u.label === 'live') ?? uses[0]
+  const at = { workflow: place?.workflow, nodeId: place?.boxes[0]?.id }
+  const people = [
+    ...(customers.data?.customers ?? []).filter((c) => c.active || c.id === who || texts.data?.some((t) => t.customer === c.id)),
+    ...(texts.data ?? []).filter((t) => t.name === null).map((t) => ({ id: t.customer, name: t.customer })),
+  ]
+  const reload = () => { p.reload(); texts.reload() }
   return (
-    <Async state={p} what="the wording" rows={3}>{() => (
-      <div className="col" style={{ padding: 'var(--s3)' }}>
-        {p.data!.versions.slice(0, -1).map((v, i) => (
-          <div key={v.id} className="col" style={{ gap: 'var(--s1)' }}><b>Version {p.data!.versions[i + 1].version} to version {v.version}</b><TextDiff a={p.data!.versions[i + 1].text} b={v.text} /></div>
-        ))}
+    <section className="card pr-work" aria-label={k}>
+      <header className="pr-head">
+        <div className="col" style={{ gap: 2 }}>
+          <h2>{k}</h2>
+          {linesOfUse(uses).map((u) => <span key={u.workflow} className="small muted">{u.boxes} in <a href={`#/workflow/${encodeURIComponent(u.workflow)}`}>{u.workflow}</a>: {u.versions}</span>)}
+        </div>
+        <label className="field">Text for
+          <select value={who} onChange={(e) => Q.set({ for: e.target.value || undefined, tab: undefined })}>
+            <option value="">Everyone</option>
+            {who && !people.some((c) => c.id === who) && <option value={who}>{name}</option>}
+            {people.map((c) => <option key={c.id} value={c.id}>{c.name}{texts.data?.some((t) => t.customer === c.id && (t.live !== null || t.draft !== null)) ? ' (own text)' : ''}</option>)}
+          </select>
+        </label>
+      </header>
+      <Tabs label={k} value={tab} onChange={(t) => Q.set({ tab: t === 'text' ? undefined : t })} tabs={[['text', 'Text'], ['versions', 'Versions', who ? own?.versions.length ?? 0 : versions.length], ['numbers', 'Numbers']]} />
+      <Async state={p} what="the prompt" rows={8}>{() => !versions.length ? <EmptyState title="This prompt has no text">Deploy the workflow again to add its first version.</EmptyState> : (
+        <Async state={texts} what="the customer texts" rows={8}>{() => (
+          tab === 'numbers' ? <Numbers k={k} />
+          : tab === 'versions' ? (!who ? <PromptHistory k={k} versions={versions} reload={reload} /> : own ? <CustomerTextHistory k={k} customer={who} name={name} own={own} reload={reload} /> : <EmptyState title={`${name} has no text of their own yet`}>The versions show here once you save one.</EmptyState>)
+          : who ? <CustomerTextEditor key={who} k={k} customer={who} name={name} own={own} reload={reload} beside={(ask) => <ModelView k={k} ask={{ ...at, customer: who, version: inUse, ...ask }} />} />
+          : <PromptText k={k} versions={versions} reload={reload} beside={(ask) => (
+            <ModelView k={k} everyone ask={{ ...at, ...ask, customer: seenBy || undefined }} head={people.length > 0 && (
+              <select aria-label="Seen for" value={seenBy} onChange={(e) => setSeenBy(e.target.value)}><option value="">without a customer</option>{people.map((c) => <option key={c.id} value={c.id}>for {c.name}</option>)}</select>
+            )} />
+          )} />
+        )}</Async>
+      )}</Async>
+    </section>
+  )
+}
+
+interface CustomerRow { customer: string | null; name: string | null; textVersion: number | null; mode: string | null; runs: number; passRate: number; reviewCorrectionRate: number; failed: number; avgCostUsd: number }
+
+/** What each version did in live runs, and the same by customer. */
+function Numbers({ k }: { k: string }) {
+  const Q = useQuery()
+  const wf = Q.get('workflow')
+  const q = wf ? `?workflow=${encodeURIComponent(wf)}` : ''
+  const m = useGet<KeyMetrics>(`/v1/prompts/${encodeURIComponent(k)}/metrics${q}`)
+  const c = useGet<CustomerRow[]>(`/v1/prompts/${encodeURIComponent(k)}/customer-metrics${q}`)
+  return (
+    <div className="col" style={{ gap: 'var(--s4)' }}>
+      <div className="pr-numbers">
+        <p className="small muted">Live runs of the last 90 days. A run passes when no person had to take over or correct it.</p>
+        <WorkflowSelect value={wf} onChange={(v) => Q.set({ workflow: v || undefined })} anyLabel="All workflows" />
       </div>
-    )}</Async>
+      <Async state={m} what="the numbers" rows={4}>{() => <VersionMetricsTable k={k} versions={m.data!.versions} />}</Async>
+      <h3>By customer</h3>
+      <Async state={c} what="the numbers by customer" rows={3}>{() => (
+        <DataTable<CustomerRow> caption="Numbers by customer" rows={c.data!} rowKey={(r) => JSON.stringify([r.customer, r.textVersion, r.mode])} empty={<p className="small muted">No live run has used this prompt yet.</p>} columns={[
+          { key: 'who', header: 'Customer', primary: true, cell: (r) => r.name ?? r.customer ?? 'No customer' },
+          { key: 'text', header: 'Their text', cell: (r) => (r.textVersion === null ? <span className="muted">none</span> : `version ${r.textVersion}`) },
+          { key: 'runs', header: 'Runs', align: 'right', sort: (r) => r.runs, cell: (r) => num(r.runs) },
+          { key: 'pass', header: 'Pass rate', align: 'right', sort: (r) => r.passRate, cell: (r) => pct(r.passRate) },
+          { key: 'fixed', header: 'Corrected by a person', align: 'right', sort: (r) => r.reviewCorrectionRate, cell: (r) => pct(r.reviewCorrectionRate) },
+          { key: 'cost', header: 'Avg cost', align: 'right', sort: (r) => r.avgCostUsd, cell: (r) => usd(r.avgCostUsd) },
+        ]} />
+      )}</Async>
+    </div>
   )
 }

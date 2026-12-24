@@ -27,12 +27,41 @@ Every place that asks an AI shows an **Ask with** choice and remembers the last 
 | --- | --- | --- |
 | Anthropic API key | Messages API with `ANTHROPIC_API_KEY`, or a key saved in AI settings | Returns files as JSON for builds; Code Hands AI writes them inside the working copy only |
 | DeepSeek, OpenAI, OpenAI-compatible | Chat Completions with a key from the environment or the local AI vault | [Setup and workflow routing](../README.md#choose-a-provider-for-ask-ai). Builds use the same JSON file checks as Anthropic. |
-| Claude Code CLI | `claude -p --output-format json --no-session-persistence`, prompt on stdin | Chat: `--tools ""`. Build: `--tools Read,Write,Edit,Glob,Grep --permission-mode acceptEdits` in the working copy. Runs without `ANTHROPIC_API_KEY` so it uses the Claude subscription sign-in, unless you tick the box in AI settings |
+| Claude Code CLI | `claude -p --output-format json --no-session-persistence`, prompt on stdin | Chat: `--tools ""`. Build: `--tools Read,Write,Edit,Glob,Grep --permission-mode acceptEdits` in the working copy. Runs without `ANTHROPIC_API_KEY` so it uses the Claude subscription sign-in, unless you tick the box in AI settings. With a key in Claude's own settings file, `--setting-sources ""` is added so that the account is used |
 | Codex CLI | `codex exec --skip-git-repo-check --ephemeral --json -s read-only` (chat) or `-s workspace-write` (build), `-C DIR`, `-o FILE`, prompt on stdin | |
 
-To use Ask AI with a ChatGPT login, select **Codex CLI** under **Ask with**. You can leave the Anthropic key and Codex model fields empty. On Windows, Code Hands AI checks `PATH` first, then looks for the Codex executable bundled with the registered OpenAI extension in `%USERPROFILE%\.vscode\extensions`. A blank model or `default` lets Codex choose its own model. Check **AI settings** to see which login is active. Individual workflow steps use their own model settings.
+To use Ask AI with a ChatGPT login, select **Codex CLI** under **Ask with**. You can leave the Anthropic key and Codex model fields empty. On Windows, Code Hands AI checks `PATH` first, then looks for the Codex executable bundled with the registered OpenAI extension in `%USERPROFILE%\.vscode\extensions`. A blank model or `default` lets Codex choose its own model. Check **AI settings** to see which login is active. Workflow steps are separate: see [below](#workflows-that-run-on-your-own-plan).
 
 The flags were read from `claude --help` and `codex exec --help` on claude 2.1.314 and codex-cli 0.164.0. Readiness is checked without spending anything (`--version`, `claude auth status`, `codex login status`). The Test button makes one tiny real call.
+
+## Workflows that run on your own plan
+
+**AI settings, Run workflows with** says who answers the steps that name no real model of their own (they name a `fake-` stand-in, as every sample and every Ask AI workflow does at first). A step that names a real model keeps it.
+
+| Choice | Who answers | Cost on the run |
+| --- | --- | --- |
+| Claude Code on this computer | `claude -p`, signed in with a Claude account | $0 on your plan. With "Let Claude Code use ANTHROPIC_API_KEY" ticked and a key in use: the program's own figure |
+| Codex on this computer | `codex exec`, signed in with ChatGPT. An API key sign-in is refused | $0 on your plan |
+| A model with an API key | A model that is on under **Models** and whose key is saved | tokens times the price in Models |
+| Practice answers | the stand-ins: free and made up | the practice price in Models |
+
+**What the choice changes.** It is written into each deployment when that is made, so a run can be explained by its deployment later.
+
+- Drafts and staging versions follow a new choice at once.
+- Live and canary keep what they were published with until you publish again or press **Change them too**. **Roll back** on Deployments undoes that, and **Compare** shows it.
+- A prompt or setting change keeps what the deployment had. Runs that already started keep theirs too.
+- Workspaces where nobody chose yet take the last program (or practice answers) that was chosen on this computer.
+- With a real choice, a step never falls back to a practice answer. If the choice cannot answer, the step fails and says why.
+
+**What the program may do: answer.** The text of a step can come from a stranger, so both programs start with no tools, in an empty temporary folder, without your settings, instructions, MCP servers or a saved session. Claude Code is told so with `--tools "" --setting-sources "" --safe-mode --strict-mcp-config --disable-slash-commands --no-session-persistence`; Codex with `-s read-only --ephemeral --ignore-user-config --ignore-rules` and each tool switched off by name. What the program reports is watched too: when it was started with a tool or tries one, it is ended with everything it started and the answer is thrown away.
+
+**Two at a time.** At most two steps use the programs at once (**Steps at the same time**); the others wait in line. Waiting does not count toward the time limit of a box, but it does count toward the `maxSeconds` budget of a run.
+
+**A reached limit** is not tried again. The step fails with "The limit of your ChatGPT plan is reached" and the time it ends, if the program said one. For up to five minutes the next steps get the same message without starting the program.
+
+**Only on your own computer.** `pnpm start`, `pnpm console` and the desktop app offer the programs. They do not when `AP_CONSOLE_URL` or `AP_PUBLIC_URL` is another address, when guests may sign in (`AP_GUEST_LOGIN=1`) or in a container. The hosted server (`apps/cli`) never has them.
+
+**Not proven yet.** The options were read from `--help` of Claude Code 2.1.330 and codex-cli 0.164.0 and tried with stand-in programs. No real question was asked with them, so make one small run first and read its answer. Codex may still read a global `AGENTS.md` in its own folder. Test judges are not part of a run: one that names a stand-in still gives practice answers.
 
 ## The interview
 

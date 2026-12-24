@@ -50,6 +50,26 @@ export class InputTooLarge extends Error {
 }
 
 /**
+ * The plan behind a model is used up for now. Another try would get the same answer, so neither the gateway nor the
+ * harness makes one (`noRetry`); a fallback model or the box's `retry_for` still applies.
+ */
+export class PlanLimitReached extends Error {
+  readonly noRetry = true
+  readonly planLimit = true
+  constructor(message: string, /** When the provider said it starts again. */ readonly resetsAt?: Date) {
+    super(message)
+  }
+}
+export function isPlanLimit(e: unknown): e is PlanLimitReached {
+  return !!e && typeof e === 'object' && (e as any).planLimit === true
+}
+
+/** A model that cannot be used until a person changes something (a sign-in, a missing program). Not tried again by itself. */
+export class ModelNotReady extends Error {
+  readonly noRetry = true
+}
+
+/**
  * A component throws this to ask the harness for another try. The message goes back to the model as feedback
  * (`ctx.feedback`), so it should name the exact problem: a field, a row, the numbers that do not add up.
  * Lives in core so a component can throw it without importing the runtime.

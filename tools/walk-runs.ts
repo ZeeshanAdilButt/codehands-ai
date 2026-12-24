@@ -62,12 +62,12 @@ const boxes = [
 const REPLIES = `workflow: order-replies
 version: 1
 nodes:
-  received: { use: triggers/walk-order }
-  lines: { use: flow/for-each, over: $.trigger.lines }
-  stock: { use: code/walk-stock, in: { line: $.item }, config: { on_fail: skip } }
-  write: { use: agents/walk-reply, in: { order: $.trigger, stock: $.nodes.lines.items } }
-  check: { use: reviews/walk-reply, in: { to: $.nodes.write.to, subject: $.nodes.write.subject, reply: $.nodes.write.reply, confidence: $.nodes.write.confidence } }
-  book: { use: code/walk-book, in: { orderNumber: $.trigger.orderNumber, total: $.trigger.total, currency: $.trigger.currency, reply: $.nodes.check } }
+  received: { label: Order arrives, use: triggers/walk-order }
+  lines: { label: Each order line, use: flow/for-each, over: $.trigger.lines }
+  stock: { label: Check the stock, use: code/walk-stock, in: { line: $.item }, config: { on_fail: skip } }
+  write: { label: Write the reply, use: agents/walk-reply, in: { order: $.trigger, stock: $.nodes.lines.items } }
+  check: { label: May it go out, use: reviews/walk-reply, in: { to: $.nodes.write.to, subject: $.nodes.write.subject, reply: $.nodes.write.reply, confidence: $.nodes.write.confidence } }
+  book: { label: Book the order, use: code/walk-book, in: { orderNumber: $.trigger.orderNumber, total: $.trigger.total, currency: $.trigger.currency, reply: $.nodes.check } }
 edges:
   - received -> lines
   - lines -> stock
@@ -79,8 +79,8 @@ const COUNT = `workflow: stock-count
 version: 1
 nodes:
   list: { use: triggers/walk-list }
-  products: { use: flow/for-each, over: $.trigger.skus, config: { parallel: 4 } }
-  count: { use: code/walk-one, in: { sku: $.item } }
+  products: { label: Each product, use: flow/for-each, over: $.trigger.skus, config: { parallel: 4 } }
+  count: { label: Count the stock, use: code/walk-one, in: { sku: $.item } }
 edges:
   - list -> products
   - products -> count

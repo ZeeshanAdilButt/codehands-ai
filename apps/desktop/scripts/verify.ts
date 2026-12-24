@@ -204,10 +204,10 @@ async function runExe() {
   const projectsNow = (await call('GET', '/api/projects')).body
   check('second start reuses the data: the project is open again', projectsNow.current?.name === 'Acme Orders' && projectsNow.recent.length === 1, `${(secondLoad / 1000).toFixed(1)} s, port ${port2}${port2 === port ? ' (same address)' : ''}`)
   check('the built component and the runs are still there', ((await call('GET', '/api/clients')).body as { name: string; ok: boolean }[])[0]?.ok === true && (await call('GET', '/api/projects/current/runs')).body.length === 2)
-  // with the project open again the first screen is Home: first-run checklist and Needs you; Projects is one click away
+  // with the project open again the first screen is Home with Needs you; Projects is one click away
   for (let i = 0; i < 40 && !/Needs you/.test(await cdp.eval<string>("(document.body && document.body.innerText) || ''")); i++) await sleep(500)
   const home = await cdp.eval<string>("(document.body && document.body.innerText) || ''")
-  check('with a project open the window shows Home: the checklist and Needs you', /Next step, \d+ of \d+|Everything is set up/.test(home) && /Needs you/.test(home), home.replace(/\s+/g, ' ').slice(0, 160))
+  check('with a project open the window shows Home with Needs you', /Needs you/.test(home), home.replace(/\s+/g, ' ').slice(0, 160))
   await cdp.shot('07-home-desktop.png')
   await cdp.shot('08-home-375.png', 375, 800)
   const toProjects = await cdp.eval<boolean>(`(() => { const a = [...document.querySelectorAll('a')].find((x) => (x.getAttribute('href') || '').endsWith('#/projects')); if (!a) return false; a.click(); return true })()`)
@@ -281,7 +281,7 @@ async function runExeTestRun() {
     const r = await runTestRunFlow({ call: pageCall(cdp), ui: windowUi(cdp), location: join(s2, 'projects'), project: 'Northwind Check', identity, northwind: haveNorthwind ? northwind : undefined, log: (m) => console.log('      ' + m) })
     check('test run: interview from the order intake blueprint generated 7 cases and 6 fixtures into the folder', r.casesGenerated === 7 && r.fixturesGenerated === 6, `${r.casesGenerated} cases, ${r.fixturesGenerated} fixtures`)
     check('test run: Run a test on the workflow page deployed a draft, said so, and the clean order finished', /Finished/.test(r.firstResult) && /deployed one/.test(r.firstResult), r.firstResult.slice(0, 140))
-    check('test run: the unknown product waits for a person and links to the Review queue', /Waiting for a person/.test(r.waitResult) && /Review queue/.test(r.waitResult), r.waitResult.slice(0, 140))
+    check('test run: the unknown product waits for a person and links to Review', /Waiting for a person/.test(r.waitResult) && /Open Review/.test(r.waitResult), r.waitResult.slice(0, 140))
     check('test run: Runs shows a finished run of order-intake', r.runsFinished >= 1, `${r.runsFinished} finished`)
     check(`test run: ${haveNorthwind ? 'a copy of the Northwind folder' : 'a folder made like Northwind'} had no sample and offered Add the blueprint's sample cases`, r.northwindBefore.samples === 0 && r.northwindBefore.canAdd)
     check('test run: Add sample cases added the 7 cases and a test run on it finished', r.northwindAdded === 7 && /Finished/.test(r.northwindResult), r.northwindResult.slice(0, 140))

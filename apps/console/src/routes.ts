@@ -14,7 +14,7 @@ import {
 import { describeOutcome } from './outcome.ts'
 import { fileText, planPrompt, type PromptPlan, type SyncVersion } from './prompt-sync.ts'
 import { repeatScore } from './repeat.ts'
-import { HARNESS_SETTINGS, modelsInSpec, modelSpecSchema, parseClientTables, parseWorkflow, parseWorkflowYaml, PlatformError, stableStringify, TABLES_FILE, type ModelSpec } from '@ap/core'
+import { HARNESS_SETTINGS, isStandInModel, modelsInSpec, modelSpecSchema, parseClientTables, parseWorkflow, parseWorkflowYaml, PlatformError, stableStringify, TABLES_FILE, type ModelSpec } from '@ap/core'
 import { safeFileName } from '@ap/services'
 import { scopedDocuments, workingValue } from '@ap/ports'
 import { readEvents } from '@ap/runtime'
@@ -26,6 +26,7 @@ import { projectRoutes } from './project-routes.ts'
 import { codeRoutes } from './code-routes.ts'
 import { platformStep, STEP_NAME } from './step-source.ts'
 import { databaseRoutes } from './database-routes.ts'
+import { chooseRunWith, runWithView } from './run-with.ts'
 
 
 const NL = String.fromCharCode(10)
@@ -92,7 +93,7 @@ export function builderRoutes(c: ConsoleContext) {
   api.put('/ai/settings', async (ctx) => {
     const { chatApi, anthropicApiKey, ...settings } = await body(ctx, z.object({
       anthropicApiKey: z.string().nullable().optional(), anthropicModel: z.string().optional(),
-      claudeModel: z.string().optional(), codexModel: z.string().optional(), claudeUseEnvKey: z.boolean().optional(),
+      claudeModel: z.string().optional(), codexModel: z.string().optional(), claudeUseEnvKey: z.boolean().optional(), localAtOnce: z.number().int().min(1).max(8).optional(),
       chatApi: z.object({
         id: z.enum(CHAT_APIS), model: z.string().trim().max(256).optional(),
         apiKey: z.string().trim().min(1).max(8192).regex(/^[!-~]+$/).nullable().optional(),
@@ -119,6 +120,12 @@ export function builderRoutes(c: ConsoleContext) {
     }
     if (Object.keys(settings).length) c.settings.update(settings)
     return ctx.json(await aiView(true))
+  })
+  /** "Run workflows with": who answers for the steps that name no real model. */
+  api.get('/ai/run-with', async (ctx) => ctx.json(await runWithView(c, TT(), { fresh: ctx.req.query('fresh') === '1', offer: ctx.req.query('offer') === '1' })))
+  api.put('/ai/run-with', async (ctx) => {
+    const b = await body(ctx, z.object({ model: z.string().min(1).max(256).nullable(), live: z.boolean().optional() }))
+    return ctx.json(await chooseRunWith(c, TT(), b, ctx.get('actor')))
   })
   api.put('/ai/last', async (ctx) => {
     const b = await body(ctx, z.object({ provider: Provider }))
@@ -953,7 +960,8 @@ export function builderRoutes(c: ConsoleContext) {
     const nr = await db.query('select node_id, status, model, prompt_versions from node_runs where run_id = $1 and node_id = $2 order by visit', [runId, nodeId])
     if (!nr.length) throw new HttpError(404, 'This box did not run in that run, so there is nothing to rerun from it.')
     const ids = [...new Set(nr.flatMap((n: any) => (Array.isArray(n.prompt_versions) ? (n.prompt_versions as string[]) : [])))]
-    const rows = ids.length ? await db.query('select id, key, version, text from prompt_versions where id = any($1::text[])', [ids]) : []
+    // a customer's text that was used instead of the prompt is the text this box ran with
+    const rows = ids.length ? await db.query(`select id, key, version, text from prompt_versions where id = any($1::text[]) union all select id, key, version, text from prompt_layers where id = any($1::text[]) and mode = 'replace'`, [ids]) : []
     return { run, model: (nr.find((n: any) => n.model)?.model as string | undefined) ?? null, prompts: rows.map((r: any) => ({ key: r.key as string, version: r.version as number, text: r.text as string })) }
   }
   // ---- Real test cases of a box, saved from a run ----
@@ -1085,8 +1093,9 @@ export function builderRoutes(c: ConsoleContext) {
   api.post('/runs/:id/rerun-box/estimate', async (ctx) => {
     const b = await body(ctx, z.object({ nodeId: z.string(), model: modelSpecSchema.optional() }))
     const db = c.p.root.forTenant(TT())
-    const run = (await db.query('select id from runs where id = $1', [ctx.req.param('id')]))[0]
+    const run = (await db.query('select id, bundle_id from runs where id = $1', [ctx.req.param('id')]))[0]
     if (!run) throw new HttpError(404, 'That run was not found.')
+    const runWith = run.bundle_id ? (await c.p.services.deployments.get(TT(), run.bundle_id))?.tuning.runWith : undefined
     const nodes = await db.query('select node_id, visit, model, tokens_in, tokens_out, cost_usd from node_runs where run_id = $1 order by started_at nulls last, visit', [ctx.req.param('id')])
     const from = nodes.findIndex((n: any) => n.node_id === b.nodeId)
     if (from < 0) throw new HttpError(404, 'This box did not run in that run, so there is nothing to rerun from it.')
@@ -1099,16 +1108,18 @@ export function builderRoutes(c: ConsoleContext) {
       }
     }
     const rows = nodes.slice(from).map((n: any) => {
-      const model: string | null = n.node_id === b.nodeId && primaryModel ? primaryModel : n.model
+      const named: string | null = n.node_id === b.nodeId && primaryModel ? primaryModel : n.model
+      const model = named && runWith && isStandInModel(named) ? runWith : named
       const p = price(model)
       const usd = p ? (n.tokens_in * p.inputPerMTok + n.tokens_out * p.outputPerMTok) / 1_000_000 : 0
       return { nodeId: n.node_id as string, model, tokensIn: n.tokens_in as number, tokensOut: n.tokens_out as number, usd, beforeUsd: n.cost_usd as number }
     })
-    const real = !!b.model && modelsInSpec(b.model).some((m) => !m.startsWith('fake') && price(m)?.provider !== 'fake')
+    // a stand-in is answered by what the deployment runs with: a plan costs nothing, but it is a real answer
+    const real = !!b.model && modelsInSpec(b.model).some((m) => !!runWith || (!m.startsWith('fake') && price(m)?.provider !== 'fake'))
     const label = b.model ? (typeof b.model === 'string' ? b.model : `${b.model.strategy} (${modelsInSpec(b.model).join(', ')})`) : (nodes[from].model ?? null)
     return ctx.json({
       from: b.nodeId, model: label, boxes: rows, skipped: from,
-      estimateUsd: rows.reduce((a: number, r: any) => a + r.usd, 0), beforeUsd: rows.reduce((a: number, r: any) => a + r.beforeUsd, 0), real,
+      estimateUsd: rows.reduce((a: number, r: any) => a + r.usd, 0), beforeUsd: rows.reduce((a: number, r: any) => a + r.beforeUsd, 0), real, runWith: runWith ?? null,
       note: rows.every((r: any) => r.tokensIn + r.tokensOut === 0) ? 'These boxes recorded no tokens, so there is nothing to price. A box that calls no model costs nothing.' : null,
     })
   })
