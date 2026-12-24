@@ -4,7 +4,7 @@ import { LoadMore, usePaged } from '../paged'
 import { PageHead, Spinner, Tabs, toast } from '../ui'
 import { Readable } from '../Readable'
 import { labelOf } from '../readable-value'
-import { Async, EmptyState, ErrorState, Meter, Section, Segmented, Skeleton, StatusPill, Tag, ago, dur, exact, plural, short, useNarrow, useShortcuts } from '../operate-ui'
+import { Async, EmptyState, ErrorState, Meter, Section, Segmented, Skeleton, StatusPill, Tag, ago, dur, exact, plural, short, useNarrow, useShortcuts, useStepNames } from '../operate-ui'
 
 interface Item {
   id: string; runId: string; nodeId: string; workflow: string; question: string; data: any; options: string[] | null; askedAt: string
@@ -63,12 +63,13 @@ export function Review({ linked }: { linked?: string }) {
   const items = (q.data ?? []).filter((x) => !gone.has(x.id))
   // a new link while this screen is open: the list in hand may be older than the review it points at
   useEffect(() => { if (linked) q.reload() }, [linked])
+  const late = items.filter((i) => Date.now() - new Date(i.askedAt).getTime() > slaHours * 3600e3).length
   // a link to a review that is over must not fall through to another item with a live Approve button
   const over = !!linked && !!q.data && !gone.has(linked) && !items.some((x) => x.id === linked)
   return (
     <>
-      <PageHead title="Review" sub={"Look at the original and what the system understood, then approve it, fix it or reject it with a reason. Each answer is for one item only."}>
-        <Tabs label="Review views" value={tab} onChange={setTab} tabs={[['queue', `Waiting${q.data ? ` (${items.length})` : ''}`], ['history', 'Answered']]} />
+      <PageHead title="Review" sub={!q.data ? 'Loading what waits for you' : items.length === 0 ? 'Nothing waits for you.' : <>{items.length === 1 ? '1 waits' : `${items.length} wait`} for you{late ? <>, <span style={{ color: 'var(--bad)' }}>{late} longer than {slaHours} h</span></> : ''}.</>}>
+        <Tabs label="Review views" value={tab} onChange={setTab} tabs={[['queue', 'Waiting'], ['history', 'Answered']]} />
       </PageHead>
       {tab !== 'queue' ? <History /> : over ? (
         <section className="card"><EmptyState title="This review is not waiting any more" action={<a href="#/review"><button>Show what is waiting</button></a>}>It was already answered, or its run was stopped. Nothing is needed from you.</EmptyState></section>
@@ -90,19 +91,17 @@ function Queue({ state, items, linked, slaHours, slaIsDefault, onAnswered }: { s
   const cur = shown[idx]
   useEffect(() => { if (shown.length && !shown.some((i) => i.id === sel)) setSel(shown[0].id) }, [shown, sel])
   const move = (by: number) => { const n = shown[Math.min(shown.length - 1, Math.max(0, idx + by))]; if (n) setSel(n.id) }
-  const overdue = shown.filter((i) => now - new Date(i.askedAt).getTime() > slaHours * 3600e3).length
   const workflows = [...new Set(items.map((i) => i.workflow))]
   const advance = (id: string) => { const next = shown[idx + 1] ?? shown[idx - 1]; onAnswered(id); setSel(next && next.id !== id ? next.id : undefined) }
 
   if (state.error && !state.data) return <section className="card"><ErrorState what="the queue" error={state.error} retry={state.reload} /></section>
   if (!state.data) return <section className="card"><Skeleton rows={7} label="Loading the queue" /></section>
-  if (items.length === 0) return <section className="card"><EmptyState title="Nothing is waiting for you" action={<><a href="#/runs"><button>See recent runs</button></a><a href="#/alerts"><button>Set a waiting time alert</button></a></>}>When a workflow reaches a Review box, the run stops there and shows up here with the original and what the system understood. You can change how long is too long under Alerts.</EmptyState></section>
+  if (items.length === 0) return <section className="card"><EmptyState title="Nothing is waiting for you" action={<><a href="#/runs"><button>See recent runs</button></a><a href="#/alerts"><button>Set a waiting time alert</button></a></>}>When a run needs a person it stops and shows up here, with the original beside what the system understood.</EmptyState></section>
 
   const list = (
     <nav className="rv-list" aria-label="Waiting items">
       <div className="rv-list-head">
-        <span><b>{plural(shown.length, 'item')}</b> waiting{overdue ? <> · <Tag tone="b">{overdue} overdue</Tag></> : null}</span>
-        <span className="row">
+        <span className="row" style={{ gap: 'var(--s1)', flexWrap: 'nowrap' }}>
           {workflows.length > 1 && <select aria-label="Workflow" value={wf} onChange={(e) => setWf(e.target.value)} style={{ width: 'auto', minHeight: 32 }}><option value="">All workflows</option>{workflows.map((w) => <option key={w}>{w}</option>)}</select>}
           <select aria-label="Order" value={order} onChange={(e) => setOrder(e.target.value as any)} style={{ width: 'auto', minHeight: 32 }}><option value="oldest">Oldest first</option><option value="workflow">By workflow</option></select>
         </span>
@@ -115,8 +114,7 @@ function Queue({ state, items, linked, slaHours, slaIsDefault, onAnswered }: { s
             <li key={i.id}>
               <button className="rv-item" aria-current={i.id === cur?.id ? 'true' : undefined} onClick={() => setSel(i.id)} aria-label={`${n + 1} of ${shown.length}: ${i.question}. Waiting ${dur(waited)}${late ? ', overdue' : ''}`}>
                 <span className="rv-item-q op-ellipsis">{i.question}</span>
-                <span className="small muted op-ellipsis">{i.workflow}{i.customer ? ` · ${i.customer}` : ''}</span>
-                <span className="row small"><Tag tone={late ? 'b' : waited > slaHours * 3600e3 * 0.75 ? 'w' : 'n'}>{late ? `Overdue by ${dur(waited - slaHours * 3600e3)}` : `Waiting ${dur(waited)}`}</Tag></span>
+                <span className="rv-item-meta"><span className="op-ellipsis">{i.customer ?? i.workflow}</span><span data-late={late || undefined}>{ago(i.askedAt, now)}</span></span>
               </button>
             </li>
           )
@@ -127,7 +125,7 @@ function Queue({ state, items, linked, slaHours, slaIsDefault, onAnswered }: { s
 
   return (
     <div className="rv">
-      {narrow ? <details className="card rv-narrow"><summary><b>Queue</b> · item {idx + 1} of {shown.length}</summary>{list}</details> : <div className="card flush">{list}</div>}
+      {narrow ? <details className="rv-narrow"><summary><b>{idx + 1} of {shown.length}</b>, show the list</summary>{list}</details> : list}
       {cur ? <Detail key={cur.id} item={cur} index={idx} count={shown.length} slaHours={slaHours} slaIsDefault={slaIsDefault} now={now} onMove={move} onDone={() => advance(cur.id)} /> : <section className="card"><EmptyState title="Nothing matches this workflow" /></section>}
     </div>
   )
@@ -135,6 +133,7 @@ function Queue({ state, items, linked, slaHours, slaIsDefault, onAnswered }: { s
 
 function Detail({ item, index, count, slaHours, slaIsDefault, now, onMove, onDone }: { item: Item; index: number; count: number; slaHours: number; slaIsDefault: boolean; now: number; onMove: (by: number) => void; onDone: () => void }) {
   const { rows, overall } = useMemo(() => rowsOf(item.data), [item.data])
+  const name = useStepNames([item.workflow])
   const options = item.options?.length ? item.options : ['approved', 'rejected']
   const approve = approveOf(options)
   const reject = rejectOf(options)
@@ -189,21 +188,17 @@ function Detail({ item, index, count, slaHours, slaIsDefault, now, onMove, onDon
   }, !busy)
 
   return (
-    <section className="card rv-detail" aria-label={item.question}>
+    <section className="rv-detail" aria-label={item.question}>
       <header className="rv-head">
         <div className="col" style={{ gap: 2 }}>
           <h2 className="op-wrap">{item.question}</h2>
-          <span className="small muted">{item.workflow} · box {item.nodeId}{item.customer ? ` · for ${item.customer}` : ''}{item.trigger ? ` · started by ${item.trigger}` : ''}</span>
+          <span className="small muted"><a href={`#/runs/${item.runId}`}>{item.workflow}</a>, at {name(item.workflow, item.nodeId)}{item.customer ? `, for ${item.customer}` : ''}{item.trigger ? `, started by ${item.trigger}` : ''}</span>
         </div>
-        <div className="col" style={{ gap: 2, alignItems: 'flex-end' }}>
-          <Tag tone={late ? 'b' : 'n'}>{late ? `Overdue by ${dur(waited - slaHours * 3600e3)}` : `Waiting ${dur(waited)}`}</Tag>
-          <span className="small muted" title={exact(item.askedAt)}>Asked {ago(item.askedAt)}. Target {slaHours} h{slaIsDefault ? ' (the default, change it under Alerts)' : ''}.</span>
-          <Meter value={waited} max={slaHours * 3600e3} label={`Waited ${dur(waited)} of the ${slaHours} hour target`} warnAt={0.75} />
-        </div>
+        <span className="small muted" title={exact(item.askedAt)}>{late ? <span style={{ color: 'var(--bad)' }}>Late by {dur(waited - slaHours * 3600e3)}</span> : `Waiting ${dur(waited)}`}. Target {slaHours} h{slaIsDefault ? <>, <a href="#/alerts">change it</a></> : ''}.</span>
       </header>
 
       <div className="rv-panes">
-        <div className="rv-pane"><h3>The original</h3><Source value={item.source} /></div>
+        <div className="rv-pane rv-paper"><h3>The original</h3><Source value={item.source} /></div>
         <div className="rv-pane">
           <div className="row" style={{ justifyContent: 'space-between' }}><h3>What the system understood</h3>{overall !== undefined && <span className="row small"><Meter value={overall} label={`Overall confidence ${Math.round(overall * 100)} percent`} warnAt={0} tone={overall >= 0.8 ? 'g' : overall >= 0.5 ? 'w' : 'b'} /><b className="op-num">{Math.round(overall * 100)}% sure</b></span>}</div>
           {rows.length === 0 ? <Readable value={item.data} title="Result" /> : (
@@ -231,8 +226,8 @@ function Detail({ item, index, count, slaHours, slaIsDefault, now, onMove, onDon
               })}
             </ul>
           )}
-          {rows.length > 0 && !rows.some((r) => r.confidence !== undefined) && overall === undefined && <p className="small muted">This box does not report how sure it is, so no confidence is shown.</p>}
-          {item.correctionsBefore > 0 && <p className="small muted">People have corrected this box {plural(item.correctionsBefore, 'time')} before. See the answered tab for what they changed.</p>}
+          {rows.length > 0 && !rows.some((r) => r.confidence !== undefined) && overall === undefined && <p className="small muted">This step does not say how sure it is.</p>}
+          {item.correctionsBefore > 0 && <p className="small muted">People have corrected this step {plural(item.correctionsBefore, 'time')} before. What they changed is under Answered.</p>}
         </div>
       </div>
 
@@ -267,7 +262,6 @@ function Detail({ item, index, count, slaHours, slaIsDefault, now, onMove, onDon
           <button className="sm" onClick={() => onMove(-1)} disabled={index === 0} aria-label="Previous item">Previous <kbd>K</kbd></button>
           <span>{index + 1} of {count}</span>
           <button className="sm" onClick={() => onMove(1)} disabled={index >= count - 1} aria-label="Next item">Next <kbd>J</kbd></button>
-          <a href={`#/runs/${item.runId}`}>Open the run</a>
         </div>
       </footer>
     </section>
@@ -302,8 +296,8 @@ function Answered({ only, setOnly }: { only: 'all' | 'corrected' | 'rejected'; s
   const [open, setOpen] = useState<string>()
   const rows = h.rows ?? []
   return (
-    <Section flush title="Answered" hint="What people decided, what they changed, and whether a correction came back into use. A correction helps later runs once it becomes an approved memory.">
-      <div style={{ padding: '0 var(--s4)' }}><Segmented label="Show" value={only} onChange={setOnly} options={[{ value: 'all', label: 'All' }, { value: 'corrected', label: 'Corrected' }, { value: 'rejected', label: 'Rejected' }]} /></div>
+    <Section flush>
+      <div><Segmented label="Show" value={only} onChange={setOnly} options={[{ value: 'all', label: 'All' }, { value: 'corrected', label: 'Corrected' }, { value: 'rejected', label: 'Rejected' }]} /></div>
       <Async state={{ data: h.rows, error: h.error, reload: h.reload }} what="answered reviews" rows={6}>{() => rows.length === 0 ? <EmptyState title="Nothing here yet">Answered reviews appear here with who decided, how long it waited and what they changed.</EmptyState> : (
         <ul className="op-cards" style={{ margin: 0, padding: 0, listStyle: 'none' }}>
           {rows.map((x) => (
@@ -326,7 +320,7 @@ function Answered({ only, setOnly }: { only: 'all' | 'corrected' | 'rejected'; s
 
 function Reuse({ past, open, onOpen, onDone }: { past: Past; open: boolean; onOpen: (o: boolean) => void; onDone: () => void }) {
   const r = past.reuse
-  const [text, setText] = useState(`In ${past.workflow}, at the box ${past.nodeId}, a person corrected: ${Object.entries(past.changes ?? {}).map(([k, v]) => `${k} should be ${typeof v === 'string' ? v : JSON.stringify(v)}`).join('; ')}.`.slice(0, 400))
+  const [text, setText] = useState(`In ${past.workflow}, at the step ${past.nodeId}, a person corrected: ${Object.entries(past.changes ?? {}).map(([k, v]) => `${k} should be ${typeof v === 'string' ? v : JSON.stringify(v)}`).join('; ')}.`.slice(0, 400))
   const [busy, setBusy] = useState(false)
   const add = async () => {
     setBusy(true)
