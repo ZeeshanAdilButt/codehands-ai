@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { GET, POST } from './api'
 import { PROVIDER_NAMES, oauthError, providerUrl, withoutOauthError } from './oauth-links'
-import { confirmEnrol, errorCode, landing, linkStep, needsNewSignIn, secondStepOf, startEnrol, verifyStep, type SecondStep, type Secret } from './two-factor'
+import { confirmEnrol, errorCode, landing, linkStep, needsNewSignIn, secondStepOf, startEnrol, verifyStep, type SecondStep, type Secret, restartWords } from './two-factor'
 import { RecoveryCodes, SetupForm, useForm } from './TwoFactorSetup'
 import { Button, ErrorBox, LinkButton, Field as FormField, Input, Notice, Skeleton } from './ui'
 
@@ -49,7 +49,7 @@ export function TwoStep({ step, onDone, onRestart }: { step: SecondStep; onDone:
   const [loadError, setLoadError] = useState<string>()
   const asked = useRef(false)
   const stopped = (e: unknown) => {
-    if (needsNewSignIn(e)) return setOver(errorCode(e) === 'already_enabled' ? 'Two-step sign-in is already on for this account. Sign in again.' : 'That took too long. Sign in again.')
+    if (needsNewSignIn(e)) return setOver(restartWords(errorCode(e)))
     throw e
   }
   const arrive = (redirect?: string) => {
@@ -118,6 +118,7 @@ export function TwoStep({ step, onDone, onRestart }: { step: SecondStep; onDone:
         <Button type="submit" variant="primary" block loading={verify.busy} disabled={!code.trim()}>Sign in</Button>
       </form>
       <p className="muted small">Lost your phone and the recovery codes? Ask your agency to reset two-step sign-in.</p>
+      <p className="muted small" style={{ overflowWrap: 'anywhere' }}>Are you the only owner? Whoever runs the server can reset it with <code>pnpm ops two-factor-reset --email you@agency.example</code> (see "A lost phone" in docs/accounts.md).</p>
       <a className="small" href="#/" onClick={(e) => { e.preventDefault(); onRestart() }}>Back to sign in</a>
     </Frame>
   )
@@ -129,7 +130,7 @@ export function TwoStepLink({ onDone }: { onDone: () => void }) {
   const [error, setError] = useState<string>()
   const load = () => {
     setError(undefined)
-    linkStep(GET).then(setStep, (e) => setError(needsNewSignIn(e) ? 'That took too long. Sign in again.' : (e as Error).message))
+    linkStep(GET).then(setStep, (e) => setError(needsNewSignIn(e) ? restartWords(errorCode(e)) : (e as Error).message))
   }
   useEffect(load, [])
   if (step) return <TwoStep step={step} onDone={onDone} onRestart={toSignIn} />

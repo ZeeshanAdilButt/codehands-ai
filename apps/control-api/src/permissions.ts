@@ -165,6 +165,8 @@ export const ROUTES: Record<string, Gate> = {
   'PUT /v1/connections/:name/setup': P('connections.write'),
   'PUT /v1/connections/:name/secret': P('connections.write'),
   'DELETE /v1/connections/:name/secret': P('connections.write'),
+  'DELETE /v1/connections/:name': P('connections.write'),
+  'DELETE /v1/sources/:name': P('connections.write'),
   'GET /v1/vault': P('connections.write'),
   'GET /v1/features': P('platform.read', true),
   'GET /v1/connector-library': P('platform.read'),

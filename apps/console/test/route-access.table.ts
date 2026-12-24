@@ -237,6 +237,8 @@ export const TABLE: Record<string, Entry> = {
   'PUT /v1/sources/:name': w({ params: { name: () => 'shared-source' }, body: (f) => ({ kind: 'webhook', workflow: f.wf, settings: { note: 'changed' } }) }),
   'POST /v1/sources/:name/token': w({ params: { name: () => 'shared-source' } }),
   'DELETE /v1/sources/:name/token': w({ params: { name: () => 'shared-source' } }),
+  // the walk pauses it first (PATCH below), so B may remove it
+  'DELETE /v1/sources/:name': w({ params: { name: () => 'shared-source' } }),
   'POST /v1/ingress/:source': w({ params: { source: () => 'shared-source' }, body: () => ({}) }),
   // after the call above, which a paused trigger refuses
   'PATCH /v1/sources/:name': w({ params: { name: () => 'shared-source' }, body: () => ({ enabled: false }) }),
@@ -355,6 +357,8 @@ export const TABLE: Record<string, Entry> = {
   'PUT /api/connections/:name': w({ params: conn, body: () => ({ kind: 'rest', values: { baseUrl: 'http://127.0.0.1:9/typed', authType: 'none' } }) }),
   'PUT /api/connections/:name/secret': w({ params: conn, body: () => ({ secret: { token: 'x' } }), control: [200, 400], reads: true }),
   'DELETE /api/connections/:name/secret': w({ params: conn, reads: true }),
+  // after the calls above, which need the connection. 409 when a live workflow of the workspace uses it
+  'DELETE /v1/connections/:name': w({ params: conn, control: [200, 409], reads: true }),
   'GET /api/runs/:id/prompts': w({ params: run }),
   'GET /api/runs/:id/case-boxes': w({ params: run }),
   'POST /api/runs/:id/boxes/:node/case': w({ params: { ...run, node: (f) => f.box }, body: () => ({}), control: [200, 201, 409], reads: true }),

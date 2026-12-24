@@ -1,7 +1,7 @@
 import { useContext, useEffect, useMemo, useState } from 'react'
-import { POST, PUT, go, useGet, Hosted } from '../api'
+import { ApiError, POST, PUT, go, useGet, Hosted } from '../api'
 import { Canvas, type Graph, type GNode } from '../Canvas'
-import { KIND_LABEL, KindIcon, Notice, PageHead, Spinner, Tabs, toast, useDialog } from '../ui'
+import { KIND_LABEL, KindIcon, Notice, PageHead, Spinner, Tabs, confirmDialog, toast, useDialog } from '../ui'
 import { Async, ChangeList, Code, Confirm, EmptyState, ErrorState, Meter, Skeleton, Stat, StatusPill, Tag, TextDiff, ago, diffJson, dur, exact, num, plural, short, usd, useQuery } from '../operate-ui'
 import { PracticeNotice } from '../PracticeNotice'
 import { envOfLabel } from '../practice'
@@ -399,7 +399,13 @@ function KeepBoxCase({ runId, n }: { runId: string; n: NodeRow }) {
   const keep = async () => {
     setBusy(true)
     try {
-      const r = await POST<{ added: boolean; name: string; file: string; checks: CaseCheck[] }>(`/api/runs/${runId}/boxes/${n.nodeId}/case`, { visit: n.visit })
+      const save = (more: { keepHiddenValues?: boolean } = {}) => POST<{ added: boolean; name: string; file: string; checks: CaseCheck[] }>(`/api/runs/${runId}/boxes/${n.nodeId}/case`, { visit: n.visit, ...more })
+      const r = await save().catch(async (e) => {
+        if (!(e instanceof ApiError && e.body?.hiddenValues)) throw e
+        const yes = await confirmDialog({ title: 'Write the hidden values into the project?', body: <p>{e.message}</p>, confirmLabel: 'Keep the real values', tone: 'danger' })
+        return yes ? save({ keepHiddenValues: true }) : undefined
+      })
+      if (!r) return
       setDone(r)
       toast(r.added ? `Kept as the test case "${r.name}".` : `This input is already the test case "${r.name}".`)
     } catch (e) {

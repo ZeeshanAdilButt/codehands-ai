@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ScriptedProvider } from '@ap/ai-providers'
+import { privateValues } from '@ap/ports'
 import { COMPONENT_TS, SCRIPT_REPLIES } from '../../../packages/builder/test/fixture.ts'
 import { createConsoleApp, createConsoleContext, type ConsoleContext } from '../src/index.ts'
 
@@ -159,6 +160,20 @@ describe('console API', () => {
     const boxRun = (await POST('/api/clients/demo-orders/boxes/summary/cases/run')).body
     expect(boxRun).toMatchObject({ box: 'summary', real: 1 })
     expect(boxRun.checks.filter((l: any) => l.status === 'fail')).toEqual([])
+    // a run that holds hidden values writes them into a file of the project only after an explicit yes
+    const recorded = join(scratch, 'clients', 'demo-shop', 'demo-orders', 'components', 'code', 'summarise-order', 'tests', 'recorded.yaml')
+    const db = c.p.root.forTenant('demo-shop')
+    const [row] = await db.query(`select visit, input from node_runs where run_id = $1 and node_id = 'summary'`, [run.body.runId])
+    const shown = JSON.stringify({ ...row!.input, contact: '[REDACTED_EMAIL]' })
+    const scope = ['demo-shop', run.body.runId, 'summary', String(row!.visit), 'input']
+    await db.query(`update node_runs set input = $2::jsonb, private_input = $3 where run_id = $1 and node_id = 'summary'`,
+      [run.body.runId, shown, privateValues(scope, { ...row!.input, contact: 'kim@private.example' }, shown, c.p.engineDeps.executionKey)])
+    const ask = await POST(`/api/runs/${run.body.runId}/boxes/summary/case`, { name: 'with an address' })
+    expect([ask.status, ask.body.hiddenValues]).toEqual([409, true])
+    expect(ask.body.error).toMatch(/committed with the project/)
+    expect(readFileSync(recorded, 'utf8')).not.toContain('kim@private.example')
+    expect((await POST(`/api/runs/${run.body.runId}/boxes/summary/case`, { name: 'with an address', keepHiddenValues: true })).status).toBe(201)
+    expect(readFileSync(recorded, 'utf8')).toContain('kim@private.example')
     expect((await GET('/api/workflows/order-intake-demo/graph?label=draft')).body.check.needsCode).toEqual([])
     // a sample whose attachment names a made-up reference is refused before the run, in words that say what to change
     const madeUp = await POST('/api/clients/demo-orders/run', { input: { ...samples[0].input, attachments: [{ filename: 'INV-1.pdf', contentType: 'application/pdf', ref: 'sample-ref-1' }] } })

@@ -94,7 +94,7 @@ export function AskList() {
               {!busy && why && <span className="small muted">{why}</span>}
             </div>
             {busy && <TurnProgress id={id} provider={provider} continued={false} what="Reading your description" />}
-            <p className="small muted">Ask AI knows the connectors you can use (Gmail, IMAP and SMTP, REST, SQL, HubSpot, Odoo, Business Central) and that PDF, Word and Excel files can be inputs.</p>
+            <p className="small muted">Ask AI knows the connectors you can use (Gmail, SMTP for sending, REST, SQL, HubSpot, Odoo, Business Central) and that PDF, Word and Excel files can be inputs.</p>
           </form>
         </Card>
         <Card title="Your interviews" description="Saved here, so you can pick one up later." flush>

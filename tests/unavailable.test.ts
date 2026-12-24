@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { readFileSync } from 'node:fs'
 import { createApp, createPlatform, CONNECTOR_LIBRARY, connectorLibraryText, type Platform } from '@ap/control-api'
 import { buildTurnPrompt, emptySpec, generateClientFiles, newInterview, ProcessSpecSchema, specToIr } from '@ap/builder'
 
@@ -36,6 +37,12 @@ describe('the connector library', () => {
       if (before === undefined) delete process.env.DOCLING_PYTHON
       else process.env.DOCLING_PYTHON = before
     }
+  })
+})
+
+describe('what the screens and the guide say Ask AI can use', () => {
+  it('promises no reading of mail over IMAP', () => {
+    for (const file of ['../apps/console/web/src/screens/AskAI.tsx', '../docs/README.md']) expect(readFileSync(new URL(file, import.meta.url), 'utf8')).not.toContain('IMAP')
   })
 })
 

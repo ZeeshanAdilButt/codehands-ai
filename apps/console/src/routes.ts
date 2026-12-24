@@ -966,7 +966,7 @@ export function builderRoutes(c: ConsoleContext) {
   })
   /** Saves what one box got and gave in this run as a real test case of that box, then runs the box's cases with the code as it is. */
   api.post('/runs/:id/boxes/:node/case', async (ctx) => {
-    const b = await body(ctx, z.object({ visit: z.number().int().min(1).optional(), name: z.string().max(120).optional(), ignore: z.array(z.string().max(200)).max(50).optional() }))
+    const b = await body(ctx, z.object({ visit: z.number().int().min(1).optional(), name: z.string().max(120).optional(), ignore: z.array(z.string().max(200)).max(50).optional(), keepHiddenValues: z.boolean().optional() }))
     const nodeId = ctx.req.param('node')
     const { view, client, boxes } = await caseBoxesOf(ctx.req.param('id'))
     const box = boxes.find((x) => x.id === nodeId)
@@ -992,6 +992,11 @@ export function builderRoutes(c: ConsoleContext) {
       if (e.data?.attempt !== undefined && e.data.attempt !== row.attempt) continue
       if (e.type === 'call.model' || e.type === 'call.tool') calls.push({ kind: e.type === 'call.model' ? 'model' : 'tool', name: e.data.name, output: e.data.output })
       else needs.add(e.type === 'call.http' ? `the web connection ${e.data.name}` : `the database connection ${e.data.name}`)
+    }
+    // the case file is part of the project: values that the run screen shows as markers go into it only after a yes
+    if (!b.keepHiddenValues) {
+      const [hidden] = await db.query(`select 1 from events where run_id = $1 and node_id = $2 and type in ('call.model', 'call.tool') and private_data is not null limit 1`, [view.run.id, nodeId])
+      if (hidden || nr?.private_input || nr?.private_output) throw new HttpError(409, 'This run holds personal values that are hidden on screen. A test case keeps the real values in a file of the client folder, which is committed with the project, so whoever can read the repository can read them.', { hiddenValues: true })
     }
     const r = addRecordedCase(box.dir, nodeId, {
       name: b.name?.trim() || `run ${view.run.id.slice(-8)}${row.visit > 1 ? `, visit ${row.visit}` : ''}`,

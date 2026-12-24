@@ -219,7 +219,7 @@ Some answers cannot be compared word for word ("write a polite reply"). For thos
 
 The rule behind all of it: *a model may suggest, score and warn, but a person approves anything that changes what the system does.*
 
-**See it.** `pnpm blueprints run` runs the test set of each of the six blueprints with stand-ins.
+**See it.** `pnpm blueprints run` runs the test set of each of the five blueprints with stand-ins.
 
 **Limits.** Scoring a changed model really calls that model, so it costs money. "Hardness" (how often a case fails across versions) is not built. The score gate before going live is advice in the console; the server enforces a minimum only if the caller sends `minScore`.
 
@@ -371,7 +371,7 @@ A proposal can be written by hand, or suggested by a model from what people corr
 4. Checks run: changed files are listed, anything outside the requested box is flagged and refused, the type check runs, the new component's cases run.
 5. You read the diff and press **Accept** or **Reject**. Nothing is committed, pushed or made live by itself.
 
-Starting from a blueprint matters too: the closest of six ready-made workflows becomes the starting spec by plain text ranking, with no AI, so the canvas is already a working workflow and the AI fills the gaps instead of starting from nothing.
+Starting from a blueprint matters too: the closest of five ready-made workflows becomes the starting spec by plain text ranking, with no AI, so the canvas is already a working workflow and the AI fills the gaps instead of starting from nothing.
 
 **See it.** Ask AI, then Generate files, then Build it. The scripted walk-through (`pnpm console:walk`) does this with stand-ins.
 
@@ -392,7 +392,7 @@ Starting from a blueprint matters too: the closest of six ready-made workflows b
 - can hand work to sub-agents with a fresh context, and compacts old progress so the context stays small;
 - stops cleanly on budgets: turns, cost, tokens, seconds, or no progress.
 
-Tested with scripted models (27 tests in `tests/long-run.test.ts`). The `code-change` blueprint uses a local runner that sends coding jobs to Claude Code or Codex.
+Tested with scripted models (27 tests in `tests/long-run.test.ts`).
 
 **See it.** [long-running.md](long-running.md).
 
