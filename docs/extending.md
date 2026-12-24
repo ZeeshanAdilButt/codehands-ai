@@ -36,7 +36,8 @@ A component is one file with a contract (config, input, output) and one function
    using `defineComponent` from `../define.ts`. The name must start with the folder; a test checks it.
 2. **Declare what it uses**: `tools: [...]` (tool names), `connections: [...]` (connection names, or `config.<key>` for a
    name the box's config holds), `prompts: [...]` (prompt keys, for the palette). A box can only use what it declares.
-3. **Exits**: for a route, decision or review add `ports: ['a', 'b']` (or a function of the config) and return
+3. **Exits**: for a route, decision or review add `ports: ['a', 'b']` (or a function of the config; a client folder's own box
+   may only take the list from its config, see "How a client folder's own box is run") and return
    `exit('a', output)` from `run`.
 4. **Register**: in `packages/components/src/index.ts` add one `import` and add the component to the `library` array.
    A client repo does not edit this file: it passes `createPlatform({ components: [...] })`.
