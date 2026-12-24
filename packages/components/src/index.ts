@@ -24,6 +24,7 @@ import longRun from './agents/long-run.ts'
 
 export * from './define.ts'
 export * from './schemas.ts'
+export * from './text.ts'
 export * from './tools/index.ts'
 export * from './demo/fake-model.ts'
 export * from './demo/erp.ts'

@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { exit } from '@ap/core'
+import { exit, InputError } from '@ap/core'
 import { defineComponent } from '../define.ts'
 
 /** What is done, as far as it says whether the same thing came again. Anything else in the data is left out. */
@@ -46,11 +46,12 @@ export default defineComponent({
     /** What the number belongs to: two customers may both have an order 100. */
     who: z.string().nullish(),
     /** The number that is only used once, like an order number. */
-    number: z.string().min(1, 'there is no number to tell this one from another'),
+    number: z.string().nullish(),
     about: About,
   }),
   output: z.object({ runId: z.string().optional(), why: z.array(z.string()) }),
   async run({ input, config, ctx }) {
+    if (!input.number?.trim()) throw new InputError('there is no number to tell this one from another, so nobody can say whether it was done before')
     const key = [input.who ?? 'unknown', input.number].map(plain).join(' / ')
     const r = await ctx.tools.call<{ mine: boolean; runId?: string; at?: string; about?: unknown }>('table-claim', { table: config.table, key, about: input.about })
     if (r.mine) return exit('new', { why: [] })

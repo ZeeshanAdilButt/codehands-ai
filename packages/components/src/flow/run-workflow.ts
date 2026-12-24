@@ -19,7 +19,8 @@ export default defineComponent({
   input: z.record(z.string(), z.unknown()),
   output: z.object({ runId: z.string().optional(), output: z.unknown().optional(), error: z.string().optional() }),
   outputs: ({ config }) => (config.wait === false ? z.object({ runId: z.string() }) : z.object({ runId: z.string(), output: z.unknown(), error: z.string() })),
-  check: ({ config, exits }) => (config.wait ? ['finished', 'failed'] : []).filter((e) => !exits.includes(e)).map((e) => `its exit "${e}" has to lead somewhere`),
+  // finished may be the end: the other workflow did all there was to do. A failure that leads nowhere is work that gets lost
+  check: ({ config, exits }) => (config.wait && !exits.includes('failed') ? ['its exit "failed" has to lead somewhere'] : []),
   async run({ input, config, ctx }) {
     const r = await (ctx as WaitingContext).runWorkflow({ workflow: config.workflow, input, wait: config.wait })
     if (!config.wait) return { runId: r.runId }
