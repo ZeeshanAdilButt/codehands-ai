@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { loadClientComponents, openProject, createProject, projectKey, readProject, type NewProjectOptions, type ProjectMeta, type ProjectRegistry, type SdkSources } from '@ap/builder'
+import { loadClientComponents, type LoadReport, openProject, createProject, projectKey, readProject, type NewProjectOptions, type ProjectMeta, type ProjectRegistry, type SdkSources } from '@ap/builder'
 import type { ComponentRegistry } from '@ap/core'
 
 /** Raised when a route needs a project folder and none is open. The routes turn it into a plain 409. */
@@ -29,6 +29,8 @@ export interface ProjectManagerOptions {
   registry: ProjectRegistry
   sdk: SdkSources
   components: ComponentRegistry
+  /** Told what each load of client boxes gave, so a box that did not load is not silently missing. */
+  onLoaded?: (report: LoadReport) => void
   /** Environment for git and gh (tests point it at a clean config). */
   gitEnv?: NodeJS.ProcessEnv
 }
@@ -132,7 +134,10 @@ export class ProjectManager {
   async loadComponents() {
     const clients = this.clientsDir()
     if (!existsSync(clients)) return
-    for (const ws of readdirSync(clients, { withFileTypes: true }).filter((d) => d.isDirectory())) await loadClientComponents(join(clients, ws.name), this.o.components.scoped(ws.name))
+    for (const ws of readdirSync(clients, { withFileTypes: true }).filter((d) => d.isDirectory())) {
+      const report = await loadClientComponents(join(clients, ws.name), this.o.components.scoped(ws.name))
+      this.o.onLoaded?.(report)
+    }
   }
 
   /** Reads the project marker of a folder without opening it (the picker shows the name). */

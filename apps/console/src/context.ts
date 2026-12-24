@@ -7,7 +7,7 @@ import * as zodNs from 'zod'
 import * as coreNs from '@ap/core'
 import * as portsNs from '@ap/ports'
 import * as componentsNs from '@ap/components'
-import { BuildManager, InterviewStore, ProjectRegistry, catalogOf, closeBoxes, esbuildImporter, isolatedImporter, limitsFrom, loadClientComponents, preflight, registerHostModules, setComponentImporter, type SdkSources } from '@ap/builder'
+import { BuildManager, InterviewStore, ProjectRegistry, catalogOf, closeBoxes, esbuildImporter, isolatedImporter, limitsFrom, loadClientComponents, preflight, registerHostModules, setComponentImporter, type LoadReport, type SdkSources } from '@ap/builder'
 import { combinedFakeModel, createPlatform, EnvVault, FileVault, LayeredVault, registerDemoSystems, seedOrderIntake, type Platform } from '@ap/control-api'
 import type { FetchFn } from '@ap/connectors'
 import type { BlueprintRegistry } from '@ap/blueprints'
@@ -104,6 +104,11 @@ export interface ConsoleOptions {
 export const defaultRepoRoot = fileURLToPath(new URL('../../../', import.meta.url))
 
 /** Everything the console needs on one machine: the platform with the demo workspace, the AI choices, the interview and build stores. */
+/** A client box that did not load is missing from the library: the log says which, and why. */
+function logFailedBoxes(log: Platform['log'], report: LoadReport): void {
+  for (const f of report.failed) log.warn('a client box could not be loaded, so it is not available', { file: f.file, error: f.error })
+}
+
 export async function createConsoleContext(o: ConsoleOptions = {}): Promise<ConsoleContext> {
   const repoRoot = o.repoRoot ?? defaultRepoRoot
   const dataDir = o.dataDir ?? join(repoRoot, '.data', 'console')
@@ -180,6 +185,7 @@ export async function createConsoleContext(o: ConsoleOptions = {}): Promise<Cons
     registry: new ProjectRegistry(o.projects?.registryFile ?? join(dataDir, 'projects.json')),
     sdk: o.projects?.sdk ?? { root: repoRoot, zodDir: join(repoRoot, 'node_modules', 'zod') },
     components: p.registry,
+    onLoaded: (report) => logFailedBoxes(p.log, report),
     gitEnv: o.projects?.gitEnv,
   })
   const isolate = env.AP_BOX_ISOLATION === 'on' || (env.AP_BOX_ISOLATION !== 'off' && (!o.projects || ISOLATE_DESKTOP_BY_DEFAULT))
@@ -188,10 +194,7 @@ export async function createConsoleContext(o: ConsoleOptions = {}): Promise<Cons
   if (isolate) {
     const sdk = o.projects?.sdk ?? { root: defaultRepoRoot, zodDir: join(defaultRepoRoot, 'node_modules', 'zod') }
     const load = isolatedImporter({ repoRoot: sdk.root, zodDir: sdk.zodDir, cacheDir, limits: limitsFrom(env) })
-    setComponentImporter((file) => load(file).catch((e) => {
-      p.log.warn('a client box could not be loaded to run apart from the server, so it is not available', { file, error: e })
-      throw e
-    }))
+    setComponentImporter(load)
   } else {
     p.log.warn('box isolation is off: the code of client boxes runs inside the server process, with its secrets and files')
     if (o.projects) {
@@ -237,7 +240,7 @@ export async function createConsoleContext(o: ConsoleOptions = {}): Promise<Cons
     if (o.projects.open) await projects.open(o.projects.open)
   } else {
     // accepted client components of every workspace are loaded again on start
-    for (const t of readdirSync(fixedClientsDir, { withFileTypes: true }).filter((d) => d.isDirectory())) await loadClientComponents(join(fixedClientsDir, t.name), p.registry.scoped(t.name))
+    for (const t of readdirSync(fixedClientsDir, { withFileTypes: true }).filter((d) => d.isDirectory())) logFailedBoxes(p.log, await loadClientComponents(join(fixedClientsDir, t.name), p.registry.scoped(t.name)))
   }
   void providers.readiness().catch(() => {}) // warm the readiness check so the first screen is quick
 

@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { afterAll, describe, expect, it } from 'vitest'
+import { afterAll, describe, expect, it, vi } from 'vitest'
 import { setComponentImporter } from '@ap/builder'
 import { createConsoleContext, type ConsoleContext } from '../src/index.ts'
 
@@ -34,6 +34,19 @@ afterAll(() => {
 })
 
 describe('client boxes of the local console', () => {
+  it('says in the log why a box was left out', async () => {
+    const lines: string[] = []
+    const write = vi.spyOn(process.stderr, 'write').mockImplementation(((l: any) => (lines.push(String(l)), true)) as any)
+    const clientsDir = join(scratch, 'refused', 'clients')
+    const dir = join(clientsDir, 'demo-shop', 'acme', 'components', 'triggers', 'email')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'component.ts'), "import { defineComponent } from '@ap/core'\nimport { z } from 'zod'\nexport default defineComponent({ kind: 'trigger', name: 'triggers/email', config: z.object({}), input: z.object({}), output: z.object({}), async run() { return {} } })\n")
+    const c = await createConsoleContext({ repoRoot, dataDir: join(scratch, 'refused', 'data'), clientsDir, memory: true, env: { PATH: process.env.PATH } })
+    write.mockRestore()
+    expect(lines.join('')).toContain('platform\'s own library')
+    await c.close()
+  }, 60_000)
+
   it('run apart from the server unless that is switched off', async () => {
     const c = await started('default', {})
     const def = c.p.registry.scoped('demo-shop').get('code/fee')!
