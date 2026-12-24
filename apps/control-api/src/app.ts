@@ -1,4 +1,4 @@
-import { categories, recordingPolicy } from '@ap/ports'
+import { categories, recordingPolicy, scopedDocuments } from '@ap/ports'
 import { Hono, type Context } from 'hono'
 import { streamSSE } from 'hono/streaming'
 import { routePath } from 'hono/route'
@@ -7,7 +7,7 @@ import { newId, PlatformError, type ComponentDef, modelCapabilitySchema, parseWo
 import { CompileError, analyzeWorkflow, toJson } from '@ap/runtime'
 import { cors } from 'hono/cors'
 import { bodyLimit } from 'hono/body-limit'
-import { AuthError, BUNDLE_LABELS, can, safeEqual } from '@ap/services'
+import { AuthError, BUNDLE_LABELS, can, runDocument, safeEqual } from '@ap/services'
 import { QualityError } from '@ap/quality'
 import { verifySlackSignature } from '@ap/connectors'
 import type { Platform } from './platform.ts'
@@ -89,6 +89,8 @@ export interface AppOptions {
   blueprints?: BlueprintRegistry
 }
 
+/** Documents a browser may show in place. No HTML and no SVG: they can carry script. */
+const SHOWN_DOCUMENTS = new Set(['application/pdf', 'image/png', 'image/jpeg', 'image/gif', 'image/webp', 'text/plain'])
 const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`)
 /** A page with one sentence and nothing to run: the end of a sign-in that happened outside the app window. */
 function donePage(c: Context<any>, text: string) {
@@ -372,6 +374,26 @@ export function createApp(p: Platform, o: AppOptions = {}) {
     const r = await s.runs.step(t(c), c.req.param('id'), c.req.param('node'), visit, { after: Query.after.parse(c.req.query('after')) })
     if (!r) throw new HttpError(404, 'this run has no such box visit')
     return c.json(r)
+  })
+  /**
+   * The original of a document a run was given. It is the file itself, with the values the run page hides, so each opening is
+   * written to the audit log. Only kinds a browser shows without running anything keep their type; the rest is a download.
+   */
+  app.get('/v1/runs/:id/document', async (c) => {
+    const ref = z.string().min(1).max(1000).parse(c.req.query('ref'))
+    const doc = await runDocument(p.root.forTenant(t(c)), c.req.param('id'), ref)
+    const file = doc && (await scopedDocuments(p.documents, t(c)).get(ref))
+    if (!doc || !file) throw new HttpError(404, 'this run has no such document, or it is not stored any more')
+    await s.admin.writeAudit(t(c), c.get('actor'), 'document.opened', c.req.param('id'), { ref })
+    const type = doc.contentType.split(';')[0]!.trim().toLowerCase()
+    const shown = SHOWN_DOCUMENTS.has(type)
+    return c.body(typeof file.data === 'string' ? file.data : new Uint8Array(file.data), 200, {
+      'content-type': type === 'text/plain' ? 'text/plain; charset=utf-8' : shown ? type : 'application/octet-stream',
+      'content-disposition': `${shown ? 'inline' : 'attachment'}; filename="${doc.filename.replace(/[^\w.-]/g, '_')}"; filename*=UTF-8''${encodeURIComponent(doc.filename)}`,
+      'x-content-type-options': 'nosniff',
+      'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'",
+      'cache-control': 'no-store',
+    })
   })
   app.get('/v1/runs/:id/events', async (c) => c.json(await s.runs.eventsAfter(t(c), c.req.param('id'), Query.after.parse(c.req.query('after')))))
   /** Live view: server-sent events until the run finishes, fails, or waits. */

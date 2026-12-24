@@ -159,6 +159,48 @@ describe('GET /v1/runs/:id/steps/:node', () => {
   })
 })
 
+describe('GET /v1/runs/:id/document', () => {
+  const ref = `${T}/mail/m1/order.pdf`
+  const page = `${T}/mail/m1/note.html`
+  const other = `${T}/mail/m2/secret.txt`
+  const url = (r: string) => `/v1/runs/${runId}/document?ref=${encodeURIComponent(r)}`
+  beforeAll(async () => {
+    const keep = async (key: string, filename: string, type: string, run: string | null) => {
+      await p.documents.put(key, `body of ${filename}`, { contentType: type })
+      await p.root.query('insert into documents (tenant_id, key, filename, content_type, run_id) values ($1,$2,$3,$4,$5)', [T, key, filename, type, run])
+    }
+    await keep(ref, 'Order "7".pdf', 'application/pdf', runId)
+    await keep(page, 'note.html', 'text/html', runId)
+    await keep(other, 'secret.txt', 'text/plain', 'run_other')
+  })
+
+  it('opens a document of this run, and says so in the audit log', async () => {
+    const r = await app.request(url(ref), as())
+    expect(r.status).toBe(200)
+    expect(await r.text()).toBe('body of Order "7".pdf')
+    expect(r.headers.get('content-type')).toBe('application/pdf')
+    expect(r.headers.get('content-disposition')).toMatch(/^inline; filename="Order__7_.pdf"/)
+    expect(r.headers.get('cache-control')).toBe('no-store')
+    expect((await p.services.admin.audit(T))[0]).toMatchObject({ action: 'document.opened', target: runId, detail: { ref } })
+  })
+
+  it('a page with script in it is only ever a download', async () => {
+    const r = await app.request(url(page), as())
+    expect(r.headers.get('content-type')).toBe('application/octet-stream')
+    expect(r.headers.get('content-disposition')).toMatch(/^attachment/)
+    expect(r.headers.get('x-content-type-options')).toBe('nosniff')
+  })
+
+  it('refuses the document of another run, a made-up one, another workspace and the client', async () => {
+    expect((await get(url(other))).status).toBe(404)
+    expect((await get(url('../../etc/passwd'))).status).toBe(404)
+    expect((await get(url(ref), as('t2'))).status).toBe(404)
+    expect((await get(url(ref), as(T, 'client-admin'))).status).toBe(403)
+    expect((await app.request(url(ref))).status).toBe(401)
+    expect((await get(`/v1/runs/${runId}/document`)).status).toBe(400)
+  })
+})
+
 describe('GET /v1/runs/:id', () => {
   it('names the customer text a run used, and an old one stays readable after a new one', async () => {
     await p.services.prompts.setLayer(T, 'greet', 'acme', 'Be short.')

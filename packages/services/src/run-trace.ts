@@ -138,3 +138,13 @@ export async function runStep(db: Database, runId: string, nodeId: string, visit
   }
 }
 export type RunStep = NonNullable<Awaited<ReturnType<typeof runStep>>>
+
+/** A document that came with this run (or with the run it repeats), by the place its data names. Undefined for any other one. */
+export async function runDocument(db: Database, runId: string, ref: string): Promise<{ filename: string; contentType: string } | undefined> {
+  const d = (await db.query(
+    `select d.filename, d.content_type from documents d join runs r on r.id = $1
+     where d.key = $2 and (d.run_id = r.id or d.run_id = r.parent_run_id or strpos(r.input::text, to_jsonb($2::text)::text) > 0)`,
+    [runId, ref],
+  ))[0]
+  return d && { filename: (d.filename as string | null) ?? 'document', contentType: (d.content_type as string | null) ?? 'application/octet-stream' }
+}
