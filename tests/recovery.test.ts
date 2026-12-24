@@ -202,6 +202,15 @@ describe('runs lost between two writes are picked up again', () => {
     expect((await p.services.runs.review(T, reviewId)).data).toEqual({ text: 'write to [REDACTED_EMAIL]' })
   })
 
+  it('takes the same hidden correction sent twice, and refuses another one', async () => {
+    const { p, reviewId } = await waitingOnAddress()
+    const answer = (email: string) => p.services.runs.answerReview(T, reviewId, { decision: 'approve', changes: { email } })
+    await answer('new@acme.test')
+    await p.worker.drain()
+    await expect(answer('new@acme.test')).resolves.toBeTruthy()
+    await expect(answer('other@acme.test')).rejects.toThrow('already answered')
+  })
+
   it('marks failed a run whose message used all its attempts', async () => {
     const p = await platform()
     const runId = await create(p, 'plain')

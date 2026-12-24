@@ -383,6 +383,7 @@ alter table node_runs add column if not exists private_input text, add column if
   { id: 39, name: 'indexes for operator checks and metrics', sql: () => m39 },
   { id: 40, name: 'answering reviews from email and Slack', sql: () => m40 },
   { id: 42, name: 'indexes for lists, costs and the queue', sql: () => m42 },
+  { id: 47, name: 'telling a repeated review answer from another one', sql: () => 'alter table reviews add column if not exists answer_check text;' },
 ]
 
 /** Core migrations and account migrations, in id order. */
