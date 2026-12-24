@@ -64,6 +64,9 @@ export function causeOf(error: string | null | undefined): string {
   return (e || 'No reason recorded').slice(0, 160)
 }
 
+/** The same reason as one run gave it, for a person to read: real numbers and names, without the "box ... failed" in front. */
+const exampleOf = (error: string | null | undefined): string => (error ?? '').replace(/^box "[^"]+" failed:\s*/i, '').replace(/\s+/g, ' ').trim().slice(0, 240) || 'No reason recorded'
+
 const ESCAPE_LIKE = /[\\%_]/g
 
 /** Read views for the Runs and Review screens, and the review answer that resumes a paused run. */
@@ -124,7 +127,8 @@ export class RunsService {
          (select node_id from reviews v where v.run_id = r.id and v.status = 'asked' order by v.asked_at limit 1) as waiting_node,
          (select asked_at from reviews v where v.run_id = r.id and v.status = 'asked' order by v.asked_at limit 1) as waiting_since,
          (select node_id from node_runs n where n.run_id = r.id order by n.started_at desc nulls last, n.visit desc limit 1) as last_node,
-         (select coalesce(sum(n.ms),0)::int from node_runs n where n.run_id = r.id) as active_ms
+         (select coalesce(sum(n.ms),0)::int from node_runs n where n.run_id = r.id) as active_ms,
+         left(coalesce(r.output->>'summary', r.input->>'subject', r.input->>'title'), 160) as about
        from runs r ${main.where} order by ${order} limit ${limit} offset ${offset}`,
       main.args,
     )
@@ -137,11 +141,11 @@ export class RunsService {
        from runs r ${loose.where ? `${loose.where} and` : 'where'} r.status = 'failed' order by r.created_at desc limit 500`,
       loose.args,
     )
-    const groups = new Map<string, { cause: string; nodeId: string | null; count: number; runIds: string[]; lastSeen: string }>()
+    const groups = new Map<string, { cause: string; example: string; nodeId: string | null; count: number; runIds: string[]; lastSeen: string }>()
     for (const r of failed) {
       const cause = causeOf(r.error)
       const key = `${r.failed_node ?? ''}|${cause}`
-      const g = groups.get(key) ?? { cause, nodeId: (r.failed_node as string | null) ?? null, count: 0, runIds: [], lastSeen: iso(r.created_at)! }
+      const g = groups.get(key) ?? { cause, example: exampleOf(r.error), nodeId: (r.failed_node as string | null) ?? null, count: 0, runIds: [], lastSeen: iso(r.created_at)! }
       g.count++
       if (g.runIds.length < 3) g.runIds.push(r.id as string)
       groups.set(key, g)
@@ -156,6 +160,8 @@ export class RunsService {
           trigger: r.trigger_kind as string | null, customer: r.customer as string | null, costUsd: r.cost_usd as number, tokens: r.tokens as number, error: r.error as string | null,
           parentRunId: r.parent_run_id as string | null, createdAt: iso(r.created_at), finishedAt: iso(r.finished_at), durationMs: ms, boxes: r.boxes as number,
           stoppedAt: (stopped as string | null) ?? null, waitingSince: iso(r.waiting_since),
+          // from the recorded values, so what the recording hides stays hidden: a line with a hidden part says nothing in a list
+          about: r.about && !hasRedaction(r.about) ? (r.about as string) : null,
         }
       }),
       total: total.n as number,
