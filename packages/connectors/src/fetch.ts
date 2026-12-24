@@ -1,4 +1,4 @@
-import { guardedFetch } from '@ap/ports'
+import { guardedFetch } from '@ap/core'
 
 /** The only way connectors reach the network. Tests pass a stub; production passes global fetch, with the address check. */
 export type FetchFn = (url: string, init?: any) => Promise<Response>

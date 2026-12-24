@@ -1,4 +1,5 @@
-import { guardedFetch, type Http, type HttpRequest, type HttpResponse } from '@ap/ports'
+import { guardedFetch } from '@ap/core'
+import type { Http, HttpRequest, HttpResponse } from '@ap/ports'
 
 export type FetchLike = (url: string, init: any) => Promise<{ status: number; headers: { forEach(cb: (v: string, k: string) => void): void }; text(): Promise<string> }>
 

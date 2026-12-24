@@ -1,5 +1,5 @@
-import { untilAborted } from '@ap/core'
-import { guardedFetch, type Http, type HttpRequest, type HttpResponse } from '@ap/ports'
+import { guardedFetch, untilAborted } from '@ap/core'
+import type { Http, HttpRequest, HttpResponse } from '@ap/ports'
 import { createAuthenticator, authFromConnection, type AuthConfig, type Authenticator } from './auth.ts'
 import { parseSecret, realFetch, realSleep, type Deps, type DriverContext } from './fetch.ts'
 

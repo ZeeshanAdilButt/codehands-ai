@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { createPgliteDatabase, FetchHttp } from '@ap/adapters'
-import { guardedFetch } from '@ap/ports'
+import { guardedFetch } from '@ap/core'
 import {
   authFromConnection, bindParams, checkReadOnlySql, connectMcp, createRestHttp, createSqlDatabase, mssqlDriverFromPool, mysqlDriverFromPool, parseSecret, pgDriverFromPool, restDriver, SqlRefused,
   type SqlDriver,

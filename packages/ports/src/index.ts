@@ -1,7 +1,6 @@
 import type { ModelCapability, ModelPolicy, PlatformEvent } from '@ap/core'
 
 export * from './documents.ts'
-export * from './outbound.ts'
 
 /** What a log line says besides what happened. `error` is turned into its message; the error object is never written. */
 export interface LogFields {
