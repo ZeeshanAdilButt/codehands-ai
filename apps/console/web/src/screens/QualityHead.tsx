@@ -6,7 +6,7 @@ import { PageHeader, Tabs } from '../ui'
 export function QualityHead({ tab, says, actions }: { tab: 'judges' | 'proposals' | 'feedback'; says?: ReactNode; actions?: ReactNode }) {
   return (
     <>
-      <PageHeader title="Quality" description={says} actions={actions} />
+      <PageHeader title="Quality" description={says ?? null} actions={actions} />
       <Tabs label="Quality" value={tab} onChange={(t) => go(`/${t}`)} tabs={[['judges', 'Judges'], ['proposals', 'Prompt proposals'], ['feedback', 'Corrections']]} />
     </>
   )

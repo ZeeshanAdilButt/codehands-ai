@@ -45,7 +45,7 @@ function Data({ value }: { value: unknown }) {
 
 function Overview() {
   const o = useGet<any>('/v1/client/overview', { every: 6000 })
-  if (!o.data) return <><PageHeader title="Overview" description={undefined} />{o.error ? <InlineError title="Could not load your overview" message={o.error} onRetry={o.reload} /> : <Loading what="your overview" />}</>
+  if (!o.data) return <><PageHeader title="Overview" description={null} />{o.error ? <InlineError title="Could not load your overview" message={o.error} onRetry={o.reload} /> : <Loading what="your overview" />}</>
   const list = o.data.workflows as any[]
   const waiting = o.data.openReviews as number
   const sum = (k: string) => list.reduce((a, w) => a + w.last7Days[k], 0)
@@ -173,7 +173,7 @@ function ClientReviews() {
   const guest = useContext(Guest)
   return (
     <>
-      <PageHeader title="Waiting for you" description={!q.data ? undefined : q.data.length === 0 ? 'You are up to date.' : `${plural(q.data.length, 'question')} the automation could not settle alone.`} />
+      <PageHeader title="Waiting for you" description={!q.data ? null : q.data.length === 0 ? 'You are up to date.' : `${plural(q.data.length, 'question')} the automation could not settle alone.`} />
       {!q.data ? q.error ? <InlineError title="Could not load what is waiting" message={q.error} onRetry={q.reload} /> : <Loading /> : q.data.length === 0 ? <EmptyState title="Nothing is waiting">When an automation needs a decision from you, it shows up here.</EmptyState> : (
         <ul className="ql">
           {q.data.map((rv: any) => (
@@ -193,7 +193,7 @@ function ClientReviews() {
 
 function ClientCosts() {
   const c = useGet<any>('/v1/client/costs?days=30')
-  if (!c.data) return <><PageHeader title="Costs" description={undefined} />{c.error ? <InlineError title="Could not load the costs" message={c.error} onRetry={c.reload} /> : <Loading what="costs" />}</>
+  if (!c.data) return <><PageHeader title="Costs" description={null} />{c.error ? <InlineError title="Could not load the costs" message={c.error} onRetry={c.reload} /> : <Loading what="costs" />}</>
   const today = c.data.today
   return (
     <>

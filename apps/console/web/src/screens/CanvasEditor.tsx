@@ -256,7 +256,7 @@ export function ArrowDrawer({ edge, graph, ed, onClose, onDelete }: { edge: any;
   }, [onClose])
   return (
     <aside ref={dialog} className="drawer wf-arrow-drawer" role="dialog" aria-label="Arrow">
-      <div className="dhead"><b>Arrow</b><IconButton icon="x" label="Close" onClick={onClose} autoFocus /></div>
+      <div className="dhead"><b>Arrow</b><IconButton icon="x" label="Close" onClick={onClose} /></div>
       <div className="dbody">
         <p>After <b>{nameOf(edge.from)}</b>{exits.length > 1 && <> with <b>{edge.port}</b></>}, go to <b>{nameOf(edge.to)}</b>.</p>
         <div className="row"><Button variant="danger" icon="trash" loading={ed.busy} onClick={onDelete}>Remove this arrow</Button></div>

@@ -92,7 +92,7 @@ export function Memory() {
   const says = !counts.data ? undefined : !counts.data.length ? 'Notes that go into the prompts of your workflows. Nothing is noted yet.' : `${inUse === 0 ? 'No note is' : `${plural(inUse, 'note')} ${inUse === 1 ? 'is' : 'are'}`} in use.${waiting ? ` ${waiting === 1 ? 'One waits' : `${waiting} wait`} for your approval.` : ''}`
   return (
     <>
-      <PageHeader title="Memory" description={says} actions={<Button variant="primary" onClick={() => setAdding(true)}>Add a note</Button>} />
+      <PageHeader title="Memory" description={says ?? null} actions={<Button variant="primary" onClick={() => setAdding(true)}>Add a note</Button>} />
       <div className="op-filters" role="search" aria-label="Filters">
         <Segmented label="Status" value={status} onChange={setStatus} options={[{ value: 'proposed', label: 'Needs approval', count: counts.data && waiting }, { value: 'approved', label: 'In use', count: counts.data && inUse }, { value: 'retired', label: 'Forgotten', count: n('retired') + n('rejected') > 0 ? n('retired') : undefined }, { value: 'all', label: 'All' }]} />
         <SearchBox label="Search notes" value={q} onChange={setQ} placeholder="Search the notes" />

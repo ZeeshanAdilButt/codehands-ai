@@ -32,7 +32,7 @@ export function Schedules() {
   ]
   return (
     <>
-      <PageHeader title="Schedules" description={says} actions={<Button variant="primary" onClick={() => setAdding(true)}>Add a schedule</Button>} />
+      <PageHeader title="Schedules" description={says ?? null} actions={<Button variant="primary" onClick={() => setAdding(true)}>Add a schedule</Button>} />
       <Async state={list} what="schedules" rows={4}>{() => all.length === 0 ? (
         <EmptyState title="No schedules yet" action={<Button onClick={() => setAdding(true)}>Add a schedule</Button>}>Good first ones: a check of yesterday's failures every morning, or a nightly copy from a system that cannot call you.</EmptyState>
       ) : (

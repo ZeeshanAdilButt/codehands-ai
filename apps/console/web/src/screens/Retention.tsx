@@ -13,7 +13,7 @@ export function Retention() {
   const says = !v ? undefined : v.enabled ? `Run data in this workspace is removed ${plural(v.fullDays, 'day')} after a run ends.` : 'Run data in this workspace is kept for good. Nothing is removed by itself.'
   return (
     <>
-      <PageHeader title="Data retention" description={says} />
+      <PageHeader title="Data retention" description={says ?? null} />
       <Async state={view} what="data retention" rows={4}>{() => <Form view={view.data!} reload={view.reload} />}</Async>
     </>
   )

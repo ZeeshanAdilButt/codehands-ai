@@ -73,7 +73,7 @@ export function Setup({ owner, projects }: { owner: boolean; projects?: Projects
   const left = steps.filter((s) => !s.done).length
   return (
     <>
-      <PageHeader title="Setup" description={!listed ? undefined : !loaded ? 'Checking what is set up' : left ? `${left} of ${steps.length} left to do.` : 'Everything is set up.'} />
+      <PageHeader title="Setup" description={!listed ? null : !loaded ? 'Checking what is set up' : left ? `${left} of ${steps.length} left to do.` : 'Everything is set up.'} />
       <Card flush>
         {!listed ? <EmptyState title="Owner only">Only the agency owner sets this server up.</EmptyState> : !loaded ? <SkeletonLines n={6} /> : (
           <ol className="setup">

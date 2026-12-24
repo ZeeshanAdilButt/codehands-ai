@@ -41,7 +41,7 @@ export function Alerts({ canEdit }: { canEdit: boolean }) {
   const says = !all.data || !rules.data ? undefined : `${open ? `${plural(open, 'alert')} to look at.` : 'Nothing to look at.'} ${on ? `${plural(on, 'rule')} ${on === 1 ? 'is' : 'are'} watching, every minute.` : 'No rule is on, so nothing is being watched.'}`
   return (
     <>
-      <PageHeader title="Alerts" description={says} actions={<>
+      <PageHeader title="Alerts" description={says ?? null} actions={<>
         <Button loading={busy === 'eval'} onClick={() => act('eval', async () => { const r = await POST('/v1/alerts/evaluate'); toast(r.length ? `${plural(r.length, 'new alert')}.` : 'Checked. Nothing to report.') }, undefined)}>Check now</Button>
         {canEdit && <Button variant="primary" onClick={() => setAdding(true)}>Add a rule</Button>}
       </>} />

@@ -103,7 +103,7 @@ export function Tests() {
 
   return (
     <>
-      <PageHeader title="Tests" description={says} actions={wfs.data && wfs.data.length > 0 && <>
+      <PageHeader title="Tests" description={says ?? null} actions={wfs.data && wfs.data.length > 0 && <>
         <Select aria-label="Workflow" value={name} onChange={(e) => { setOpen(undefined); Q.set({ workflow: e.target.value }) }} style={{ width: 'auto' }}>{wfs.data.map((w) => <option key={w.name}>{w.name}</option>)}</Select>
         {mx.data && <Button variant="primary" onClick={() => setAdding(true)}>Add a case</Button>}
       </>} />

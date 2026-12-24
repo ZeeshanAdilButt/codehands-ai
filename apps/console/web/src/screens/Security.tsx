@@ -50,7 +50,7 @@ export function Security() {
   const says = !users.data ? undefined : `${on === 0 ? 'Nobody uses' : on === users.data.length ? (on === 1 ? 'The one person here uses' : 'Everyone uses') : `${on} of ${users.data.length} people use`} two-step sign-in.`
   return (
     <>
-      <PageHeader title="Security" description={says} />
+      <PageHeader title="Security" description={says ?? null} />
       <Facts><Fact title="Two-step sign-in" hint="A code from the phone after the password. It covers every workspace.">
         {rule.error ? <ErrorBox error={rule.error} onRetry={rule.reload} /> : !rule.data ? <SkeletonLines n={2} />
           : <RuleForm key={rule.data.required} rule={rule.data} ownOn={own?.twoFactor} saved={() => { rule.reload(); reload() }} />}

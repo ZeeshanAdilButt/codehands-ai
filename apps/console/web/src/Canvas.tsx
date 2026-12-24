@@ -181,7 +181,7 @@ function Inner({ graph, selected, onSelect, statuses, notes, stats, editing, siz
   }, [rf, size.w, size.h])
 
   // fit on mount, when the container changes size, when boxes are added or removed, after Tidy and on the Fit button
-  useEffect(() => { if (initialized && nodes.length) fit() }, [initialized, nodes.length, shape, size.w, size.h, cols, layoutTick, fitTick, fit])
+  useEffect(() => { if (initialized && nodes.length) fit() }, [initialized, nodes.length, shape, size.w, size.h, cols, bare, layoutTick, fitTick, fit])
 
   /** Puts boxes at positions, remembers them, and returns what they were. */
   const place = useCallback((to: Record<string, Pos>) => {

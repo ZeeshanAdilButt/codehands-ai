@@ -70,7 +70,7 @@ export function Database() {
 
   return (
     <>
-      <PageHeader title="Database" description={d ? (d.restartNeeded ? 'Another database is saved and waits for a restart.' : d.inUse.source === 'builtin' ? 'Everything is kept in the built-in database on this machine.' : 'Everything is kept in your own Postgres.') : undefined} />
+      <PageHeader title="Database" description={d ? (d.restartNeeded ? 'Another database is saved and waits for a restart.' : d.inUse.source === 'builtin' ? 'Everything is kept in the built-in database on this machine.' : 'Everything is kept in your own Postgres.') : null} />
       <ErrorBox error={view.error} onRetry={view.reload} />
       {!d ? <Loading what="the database settings" /> : (
         <>

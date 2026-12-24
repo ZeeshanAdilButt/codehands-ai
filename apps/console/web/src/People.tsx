@@ -156,7 +156,7 @@ export function People({ workspace, mine }: { workspace: string; mine: 'agency-o
   }
   return (
     <>
-      <PageHeader title="People" description={says} actions={<Button variant="primary" onClick={() => setInviting(true)}>Invite someone</Button>} />
+      <PageHeader title="People" description={says ?? null} actions={<Button variant="primary" onClick={() => setInviting(true)}>Invite someone</Button>} />
       {inviting && (made ? (
         <Dialog title="The invitation is ready" onClose={closeInvite} footer={<Button variant="primary" onClick={closeInvite}>Done</Button>}><LinkBox {...made} /></Dialog>
       ) : (

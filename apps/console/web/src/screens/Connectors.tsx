@@ -310,7 +310,7 @@ export function Connectors({ canEdit }: { canEdit: boolean }) {
 
   return (
     <>
-      <PageHeader title="Connections" description={says} actions={canEdit && <Button variant="primary" onClick={() => setAdding('system')}>Connect a system</Button>} />
+      <PageHeader title="Connections" description={says ?? null} actions={canEdit && <Button variant="primary" onClick={() => setAdding('system')}>Connect a system</Button>} />
       {oauthError && <Notice tone="bad">{oauthError}</Notice>}
       {vault.data && !vault.data.ok && <Notice tone="bad">The secret store could not be opened: {vault.data.error}</Notice>}
       {!canEdit && <Notice>Only the agency sets up connections.</Notice>}

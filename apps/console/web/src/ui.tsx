@@ -215,8 +215,11 @@ export function useDialog<T extends HTMLElement>({ modal = true }: { modal?: boo
     const before = document.activeElement as HTMLElement | null
     const el = ref.current
     const items = () => [...(el?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])].filter((x) => x.offsetParent !== null || x === document.activeElement)
-    // a field with autofocus already has focus; otherwise the first control (or the dialog itself) takes it
-    if (el && !el.contains(document.activeElement)) (items()[0] ?? el).focus({ preventScroll: true })
+    // a field with autofocus already has focus; otherwise the first control under the head takes it, not the Close button
+    if (el && !el.contains(document.activeElement)) {
+      if (!el.hasAttribute('tabindex')) el.tabIndex = -1
+      ;(items().find((x) => !x.closest('.dialog-head, .dhead')) ?? el).focus({ preventScroll: true })
+    }
     const onKey = (e: KeyboardEvent) => {
       if (!modal || e.key !== 'Tab' || !el) return
       const list = items()
@@ -318,9 +321,8 @@ export function ConfirmHost() {
 export interface Crumb { label: string; href?: string }
 
 /** The top of a screen: breadcrumbs, the title, one line of description, and the actions on the right. */
-/** `description` says what is true now. Pass it as undefined while that is not known: its line is kept free, so the page does not jump. */
-export function PageHeader(props: { title: ReactNode; description?: ReactNode; actions?: ReactNode; breadcrumbs?: Crumb[] }) {
-  const { title, description, actions, breadcrumbs } = props
+/** `description` says what is true now. Pass null while that is not known yet: its line is kept free, so the page does not jump. */
+export function PageHeader({ title, description, actions, breadcrumbs }: { title: ReactNode; description?: ReactNode; actions?: ReactNode; breadcrumbs?: Crumb[] }) {
   return (
     <header className="page-head">
       <div className="title">
@@ -330,7 +332,7 @@ export function PageHeader(props: { title: ReactNode; description?: ReactNode; a
           </nav>
         )}
         <h1>{title}</h1>
-        {description ? <p className="muted">{description}</p> : 'description' in props && <p aria-hidden="true">{'\u00a0'}</p>}
+        {description ? <p className="muted">{description}</p> : description === null && <p aria-hidden="true">{'\u00a0'}</p>}
       </div>
       {actions && <div className="row page-actions">{actions}</div>}
     </header>
@@ -338,7 +340,7 @@ export function PageHeader(props: { title: ReactNode; description?: ReactNode; a
 }
 /** The older name, kept for screens that have not moved to PageHeader. */
 export function PageHead({ title, sub, children }: { title: ReactNode; sub?: ReactNode; children?: ReactNode }) {
-  return <PageHeader title={title} {...(sub ? { description: sub } : {})} actions={children} />
+  return <PageHeader title={title} description={sub} actions={children} />
 }
 
 /** A boxed group. With a title it gets a header row (title, description, actions); `flush` removes the padding for tables and lists. */
