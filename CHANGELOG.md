@@ -17,6 +17,7 @@ before runs has no number after the next upgrade: it is used, but the screen say
 
 ### Added
 
+- The run page starts with the pipeline: the steps that ran, where the run stands and why, and what comes next. A click on a step shows what it got and what it gave. Under it the email stands as an email beside the result, as in Review. The list with the times is now the tab Time and cost.
 - The Playground: one screen to run a workflow with a sample or an earlier run, change the input, a prompt or a model, see
   both results side by side, save what is better as a version and make it live. A test run can carry prompt texts and models
   to try, so trying makes no versions. It takes the place of Rerun on the run page.
