@@ -149,6 +149,10 @@ describe('Dockerfile', () => {
     expect(d).toMatch(/^USER node/m)
   })
 
+  it('starts from a base image pinned by digest', () => {
+    expect(read('deploy/Dockerfile')).toMatch(/^FROM node:22\.\d+\.\d+-slim@sha256:[0-9a-f]{64}$/m)
+  })
+
   // Docker creates a mount point that the image lacks as root, and the app user then cannot write into it
   it('creates every folder a volume is mounted on, owned by the user the app runs as', () => {
     const d = read('deploy/Dockerfile')

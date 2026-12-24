@@ -1,6 +1,7 @@
 # One image for the control API, the worker and the one-off commands (migrate, backup, create-owner).
 # The code runs from TypeScript source through tsx, the same way `pnpm api` does on a laptop.
-FROM node:22.11-slim
+# pinned by digest, so every build starts from the same image; move it on when a newer 22.x has fixes
+FROM node:22.22.3-slim@sha256:e21fc383b50d5347dc7a9f1cae45b8f4e2f0d39f7ade28e4eef7d2934522b752
 
 ENV PNPM_HOME=/pnpm \
     PATH=/pnpm:$PATH \
