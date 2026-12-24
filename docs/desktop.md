@@ -34,7 +34,7 @@ Nothing from a project ever lands in the app folder, and nothing from the app's 
 
 **Logs.** `server.log` and `shell.log` are set aside as `.1` at the next start once they pass 10 MB. A log that cannot be written does not stop the app.
 
-**Your own Postgres.** Setup, Database tests one and saves it for the next start (see [console.md](console.md#choosing-the-database)). Switch with Stop then Start in the tray; closing the window only hides it. `DATABASE_URL` in your Windows environment wins over the saved choice. If that database cannot be reached the app does not start, says why, and offers **Use the built-in database**. The saved choice is renamed to `database.enc.json.set-aside`, not deleted. A `DATABASE_URL` variable is only ignored until the app is closed, so remove it from Windows to make the switch last. On a database that already has people but no `owner@jiffy.local`, the app shows the sign-in page: use an account from that database.
+**Your own Postgres.** Setup, Database tests one and saves it for the next start (see [console.md](console.md#choosing-the-database)). Switch with Stop then Start in the tray; closing the window only hides it. `DATABASE_URL` in your Windows environment wins over the saved choice. If that database cannot be reached the app does not start, says why, and offers **Use the built-in database**. The saved choice is renamed to `database.enc.json.set-aside`, not deleted. A `DATABASE_URL` variable is only ignored until the app is closed, so remove it from Windows to make the switch last. On a database that already has people but no `owner@codehands.local`, the app shows the sign-in page: use an account from that database.
 
 ## Start with Windows (off by default)
 
@@ -101,7 +101,7 @@ The first screen until a project is open (after that the first screen is Home, a
 ### Save and restore a workflow
 
 1. Create a project outside the public platform checkout. Keep separate Git repositories for clients with different access needs.
-2. **Generate files** saves the workflow under `clients/<workspace>/<workflow>/`. **Build it** runs your selected assistant in a working copy. Check the diff and tests, then choose **Accept** to copy the approved implementation into the project.
+2. **Write the workflow** saves the workflow under `clients/<workspace>/<workflow>/`. **Build it** runs your selected assistant in a working copy. Check the diff and tests, then choose **Accept** to copy the approved implementation into the project.
 3. Select **Review workflow files** on the workflow page. This lists Git changes in that workflow, including generated definitions, schemas, prompts, fixtures, test cases, accepted components and the manifest. Check the contents for private data, untick anything unrelated and commit. For a smaller commit, **Commit these changes** after Accept selects only the accepted files.
 4. Use **Projects** to check for remaining changes and review the repository and account before pushing. A local commit stays on this disk. Use an approved private remote or an encrypted backup for recovery on another machine.
 5. To restore the files, clone that private repository and choose **Open existing project** at the folder containing `jiffy.project.json`. Set up connections again and run the checks. Git does not restore the app database, live prompt edits stored only there, run history, interviews or credentials. Back up app data separately with the server stopped.

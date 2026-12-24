@@ -38,7 +38,7 @@ describe('desktop mode sign-in', () => {
     const { token } = await r.json()
     expect(token).toMatch(/^jfs_/)
     const me = await desktop.request('/v1/auth/me', { headers: { host: HOST, authorization: `Bearer ${token}` } })
-    expect((await me.json()).user.email).toBe('owner@jiffy.local')
+    expect((await me.json()).user.email).toBe('owner@codehands.local')
   })
 
   it('refuses a missing or wrong secret', async () => {
@@ -50,7 +50,7 @@ describe('desktop mode sign-in', () => {
     const r = await session(plain, { [DESKTOP_SECRET_HEADER]: secret })
     expect(r.status).toBe(404)
     // the normal sign-in still needs a password
-    const login = await plain.request('/v1/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'owner@jiffy.local', password: 'wrong wrong wrong' }) })
+    const login = await plain.request('/v1/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'owner@codehands.local', password: 'wrong wrong wrong' }) })
     expect(login.status).toBe(401)
     const me = await plain.request('/v1/auth/me')
     expect(me.status).toBe(401)

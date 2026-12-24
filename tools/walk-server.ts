@@ -7,7 +7,7 @@
  *   pnpm --filter @ap/console exec vite build --outDir ../../../.data/walk-dist --emptyOutDir
  *   npx tsx tools/walk-server.ts --port 8791 --data .data/walk --dist .data/walk-dist   (add --desktop for the desktop app's projects mode)
  *
- * Sign in as owner@jiffy.local with the password printed on start. It never calls a real model or system, and it uses its own
+ * Sign in as owner@codehands.local with the password printed on start. It never calls a real model or system, and it uses its own
  * data folder, so it can run next to `pnpm start`.
  */
 import { mkdirSync, rmSync } from 'node:fs'

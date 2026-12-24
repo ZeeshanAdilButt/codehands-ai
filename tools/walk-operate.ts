@@ -180,9 +180,9 @@ export async function seedOperate(c: ConsoleContext) {
     const id = await p.services.memory.propose(T, { scope: scope as any, scopeRef: ref || undefined, text: i < texts.length ? text! : `${text} (variant ${i})`, by: pick(people), sourceRunId: run })
     memIds.push(id)
     // a waiting one is approved or rejected, and only an approved one is retired
-    if (i % 11 === 5) await p.services.memory.setStatus(T, id, 'rejected', 'owner@jiffy.local')
-    else if (i % 3 !== 0 || i % 7 === 0) await p.services.memory.approve(T, id, 'owner@jiffy.local')
-    if (i % 7 === 0 && i % 11 !== 5) await p.services.memory.setStatus(T, id, 'retired', 'owner@jiffy.local')
+    if (i % 11 === 5) await p.services.memory.setStatus(T, id, 'rejected', 'owner@codehands.local')
+    else if (i % 3 !== 0 || i % 7 === 0) await p.services.memory.approve(T, id, 'owner@codehands.local')
+    if (i % 7 === 0 && i % 11 !== 5) await p.services.memory.setStatus(T, id, 'retired', 'owner@codehands.local')
   }
   await db.query(`update memories set uses = (abs(hashtext(id)) % 40) where status in ('approved', 'retired')`)
   await db.query(`update memories set created_at = now() - (abs(hashtext(id)) % 25 || ' days')::interval where true`)
@@ -199,7 +199,7 @@ export async function seedOperate(c: ConsoleContext) {
   await db.query(`update bundles set created_at = now() - interval '5 days', code_ref = 'git a41c9e2' where id = $1`, [bB.id])
   await db.query(`update bundles set created_at = now() - interval '2 days', code_ref = 'git a41c9e2' where id = $1`, [bC.id])
   await db.query(`update bundles set created_at = now() - interval '3 hours', code_ref = 'git 7be3d10' where id = $1`, [bD.id])
-  await p.services.deployments.promote(T, 'order-intake', bB.id, 'live', { by: 'owner@jiffy.local' })
+  await p.services.deployments.promote(T, 'order-intake', bB.id, 'live', { by: 'owner@codehands.local' })
   await p.services.deployments.promote(T, 'order-intake', bC.id, 'staging', { by: 'sam' })
   await p.services.deployments.promote(T, 'order-intake', bD.id, 'draft', { by: 'sam' })
   const finishedReal = (await p.services.runs.list(T, { workflow: 'order-intake', status: 'finished', limit: 50 })).filter((r: any) => !String(r.id).startsWith('run_seed'))
@@ -232,7 +232,7 @@ export async function seedOperate(c: ConsoleContext) {
   ])
   const caseNames = (await p.services.tests.cases(T, 'order-intake')).map((x: any) => x.name)
   const delta = (better: boolean) => caseNames.map((n: string, i: number) => ({ caseId: `c${i}`, name: n, baseline: i === 1 ? 0.5 : 1, candidate: better ? 1 : i === 2 ? 0.5 : i === 1 ? 0.5 : 1, diff: better ? (i === 1 ? 0.5 : 0) : i === 2 ? -0.5 : 0 }))
-  const proposal = (id: string, status: string, text: string, better: boolean, base: number, cand: number) => [T, id, 'order-intake', key, baseBundle.id, v0.id, v0.text, text, better ? 'Orders written as "a box of 10" were read as one item. The new wording says what a box means.' : 'Shorter wording to save tokens.', status, Math.max(3, caseNames.length), base, cand, cand - base, delta(better), status === 'approved' ? 3 : null, 'claude-sonnet', status === 'pending' ? null : 'owner@jiffy.local', new Date(now - (status === 'pending' ? 5 : 30) * 3600e3).toISOString(), status === 'pending' ? null : new Date(now - 4 * 3600e3).toISOString()]
+  const proposal = (id: string, status: string, text: string, better: boolean, base: number, cand: number) => [T, id, 'order-intake', key, baseBundle.id, v0.id, v0.text, text, better ? 'Orders written as "a box of 10" were read as one item. The new wording says what a box means.' : 'Shorter wording to save tokens.', status, Math.max(3, caseNames.length), base, cand, cand - base, delta(better), status === 'approved' ? 3 : null, 'claude-sonnet', status === 'pending' ? null : 'owner@codehands.local', new Date(now - (status === 'pending' ? 5 : 30) * 3600e3).toISOString(), status === 'pending' ? null : new Date(now - 4 * 3600e3).toISOString()]
   await insert(c, 'prompt_proposals', ['tenant_id', 'id', 'workflow', 'prompt_key', 'bundle_id', 'base_version_id', 'base_text', 'candidate_text', 'rationale', 'status', 'cases', 'baseline_score', 'candidate_score', 'score_diff', ['details', 'json'], 'created_version', 'created_by', 'decided_by', 'created_at', 'decided_at'], [
     proposal('pp_1', 'pending', `${v0.text}\n\nA "box of 10" means a quantity of 10. Return the number of items, never the number of boxes.`, true, 0.9, 1),
     proposal('pp_2', 'pending', v0.text.split('\n').slice(0, Math.max(2, Math.floor(v0.text.split('\n').length / 2))).join('\n'), false, 0.9, 0.8),

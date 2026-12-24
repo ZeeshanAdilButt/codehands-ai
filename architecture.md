@@ -43,7 +43,7 @@ pnpm lint:layers    # the import rules between packages (prints "layers ok")
 pnpm blueprints     # list the five ready-made workflows
 ```
 
-Or run `C:\CodeHandsAI\Code Hands AI.exe` (the desktop app, section 2). First sign-in in the browser version: user `owner@jiffy.local`, password in `.data/console/first-login.txt` (the desktop app signs you in by itself).
+Or run `C:\CodeHandsAI\Code Hands AI.exe` (the desktop app, section 2). First sign-in in the browser version: user `owner@codehands.local`, password in `.data/console/first-login.txt` (the desktop app signs you in by itself).
 
 **Eight facts that explain most of the system.**
 
@@ -134,7 +134,7 @@ There are two ways to run the same server code (`apps/console/src/app.ts`, `crea
 | --- | --- | --- |
 | Start | `pnpm start` runs `pnpm console:build` then `tsx apps/console/src/main.ts` | Double-click `C:\CodeHandsAI\Code Hands AI.exe`; tray icon; closing the window hides it |
 | Address | `http://127.0.0.1:8788` (`PORT` to change) | A free port on `127.0.0.1` (the last one used is tried first), shown only inside its own window |
-| Sign-in | Real sign-in page. First start creates `owner@jiffy.local` with a generated password in `.data/console/first-login.txt` | No password page. The Electron shell makes a per-launch secret and trades it for a session (`apps/console/src/desktop.ts`) |
+| Sign-in | Real sign-in page. First start creates `owner@codehands.local` with a generated password in `.data/console/first-login.txt` | No password page. The Electron shell makes a per-launch secret and trades it for a session (`apps/console/src/desktop.ts`) |
 | Where code and folders go | `clients/<workspace>/<name>/` inside this repository | `<project>\clients\<workspace>\<name>\` inside a project folder you create or open (its own git repository) |
 | Data (database, files, vault, settings) | `.data/console/` in the repository (ignored by git) | `%APPDATA%\Code Hands AI\data\` (per-project state in `projects\<key>\`) |
 | Logs | The terminal | `%APPDATA%\Code Hands AI\logs\server.log` and `shell.log` |
@@ -259,7 +259,7 @@ The short version: **no code is written by AI until you press Build it, and then
 | 3 | Answer questions (`POST /api/interviews/:id/turn`) | The model proposes, code checks | Yes | State is saved in `interviews/<id>.json` after every turn (`packages/builder/src/interview.ts`). The model must answer one JSON object: `say`, `spec_patch`, `checklist`, `questions`, `ready`. Code validates the patch, removes repeated questions and decides whether a topic really counts as known. The canvas is redrawn from the spec by code after each turn | 1 per turn, 2 if the reply was not usable |
 | 3b | What changed, and locked boxes | Fixed code | No | Every builder message carries the list of what its turn changed in the spec (boxes and the fields that changed, arrows, trigger, test cases, shapes, connections, facts; `diffSpecs` in `packages/builder/src/spec-diff.ts`). A **locked** box cannot be changed, removed or rewired by the model: its part of the patch is dropped and the message names it (`holdLocked`), and the prompt lists the locked boxes. A box whose code is built is locked until the owner unlocks it (`PUT /api/interviews/:id/lock`). Before Generate, `GET /api/interviews/:id/changes` lists what changed since the last Generate, the files Generate would write or keep, and built boxes whose contract changed | 0 |
 | 4 | The saved spec | Data | | `spec.json` content: trigger, steps (kind, label, library component or none, config, input mapping, contract fields, exits, prompt, connection), edges, shapes, connections, tests, facts (`packages/builder/src/spec.ts`) | 0 |
-| 5 | **Generate files** (`POST /api/interviews/:id/generate`) | **Fixed generators** | **No** | `generateClientFiles` renders the files from the spec and `writeClientFiles` writes them (list below). Same spec, same files (golden-file tests in `packages/builder/test/golden`). Blocked only when there are no steps or no trigger; topics not discussed become "open points" in the README | 0 |
+| 5 | **Write the workflow** (`POST /api/interviews/:id/generate`) | **Fixed generators** | **No** | `generateClientFiles` renders the files from the spec and `writeClientFiles` writes them (list below). Same spec, same files (golden-file tests in `packages/builder/test/golden`). Blocked only when there are no steps or no trigger; topics not discussed become "open points" in the README | 0 |
 | 5b | Rebuild check (`GET /api/clients/:name/rebuild-check`, `pnpm rebuild:check`) | Fixed code | No | Generate saves its inputs besides `spec.json` (README open points, the blueprint) and a hash of every file in `.jiffy/rebuild.json`. The check makes every file again from `spec.json` and those inputs and lists any that would come out different, so a change to the generator, the library or a hand-edited `spec.json` shows up file by file. Generate uses only the platform's own components (library and blueprints), so accepting a Build never changes what the same spec makes (`packages/builder/src/rebuild.ts`) | 0 |
 | 5c | Frozen accepted code (`.jiffy/frozen.json`) | Fixed code | No | Build accept records a hash of each accepted component's `contract.ts`, `tests/cases.yaml` and `component.ts`; the Code tab's Save updates the code's hash. Generate refuses (409) to rewrite the contract or cases of a box whose code is built unless the request names that box in `rebuild`; it then marks the box "needs a new build" until a new Build is accepted. The rebuild check reports accepted files changed outside the console (`frozenDrift`, `packages/builder/src/freeze.ts`) | 0 |
 | 5d | Real test cases of a box (`components/<box>/tests/recorded.yaml`) | Fixed code | No | On the Run screen, a box whose code is in the client folder can keep what it got and gave in that run as a test case (`POST /api/runs/:id/boxes/:node/case`): the input, its settings in that run, the output, and the model and tool answers of the try that worked. Database and web calls cannot be given back, so such a case is reported "not run". The same input is kept once. Generate never writes the file and a Build may not change it (`diffSandbox`); every Build, Code tab Save and `POST /api/clients/:name/boxes/:box/cases/run` runs these cases and says what the code gives now against what it gave in the run. `ignore` lists fields that change every run (`packages/builder/src/box-cases.ts`) | 0 |
@@ -843,7 +843,7 @@ sequenceDiagram
     Srv->>AI: One call, only what changed in a session
     AI-->>Srv: JSON reply
   end
-  Owner->>Web: Generate files
+  Owner->>Web: Write the workflow
   Web->>Srv: POST /api/interviews/id/generate
   Srv->>Gen: The spec
   Gen->>FS: workflow.yaml, schemas, contracts, prompts, cases, README, spec.json, manifest
