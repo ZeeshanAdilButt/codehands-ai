@@ -36,7 +36,7 @@ afterAll(() => {
 describe('client boxes of the local console', () => {
   it('run apart from the server unless that is switched off', async () => {
     const c = await started('default', {})
-    const def = c.p.registry.get('code/fee')!
+    const def = c.p.registry.scoped('demo-shop').get('code/fee')!
     expect([def.isolated, def.description]).toEqual([true, 'none'])
     await c.close()
   }, 60_000)
