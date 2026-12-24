@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path'
 import { serve } from '@hono/node-server'
 import { allMigrations, createLogger, createPgDatabase, createPgliteDatabase, dumpLogical, exitOnCrash, maskSecrets, migrate, restoreLogical } from '@ap/adapters'
 import { AuthError, AccountService } from '@ap/services'
-import { createPlatform, migrateAll, registerDemoSystems, seedOrderIntake, startTimers, type Platform } from '@ap/control-api'
+import { createPlatform, instanceName, migrateAll, registerDemoSystems, seedOrderIntake, startTimers, startWorkerHeartbeat, type Platform } from '@ap/control-api'
 import { fileURLToPath } from 'node:url'
 import { addressProblem, createHostedApp } from './web.ts'
 import { workerHealth } from './health.ts'
@@ -62,7 +62,7 @@ async function openPlatform(): Promise<Platform> {
   if (wrong) die(wrong)
   const dir = dataDir()
   // the migrate service has already run; the API and the worker only check (see docs/deploy.md)
-  return createPlatform({ autoMigrate: false, dataDir: dir && !process.env.DATABASE_URL ? join(dir, 'db') : undefined, documentsDir: process.env.AP_FILES_DIR ?? (dir ? join(dir, 'files') : undefined) })
+  return createPlatform({ autoMigrate: false, worker: { workerId: instanceName() }, dataDir: dir && !process.env.DATABASE_URL ? join(dir, 'db') : undefined, documentsDir: process.env.AP_FILES_DIR ?? (dir ? join(dir, 'files') : undefined) })
 }
 
 /** The ids recorded in the database. A database that was never migrated has none; any other failure is thrown. */
@@ -166,11 +166,13 @@ async function main() {
       }
       send(404, { error: 'not found' })
     }).listen(port, '0.0.0.0')
+    const beat = startWorkerHeartbeat(p, instanceName(), () => state.alive())
     p.log.info('worker running', { healthPort: port })
     shutdown(async () => {
       p.log.info('worker stopping, after the job in hand')
       stopped = true
       await loop
+      await beat.stop()
       health.close()
       await p.close()
       p.log.info('worker stopped')

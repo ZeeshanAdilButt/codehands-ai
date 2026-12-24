@@ -1,5 +1,6 @@
 export * from './platform.ts'
 export * from './timers.ts'
+export * from './beats.ts'
 export * from './chat-apis.ts'
 export * from './demo.ts'
 export * from './app.ts'
