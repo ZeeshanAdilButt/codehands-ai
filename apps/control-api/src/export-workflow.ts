@@ -8,9 +8,9 @@ type Config = Record<string, unknown>
 const TABLE_TOOLS = ['table-insert', 'table-find', 'table-update']
 const sorted = (s: Iterable<string>) => [...new Set(s)].sort()
 
-/** Every text inside a value, with the names of the fields above it. */
+/** Every text and number inside a value, with the names of the fields above it. YAML reads `password: 12345678` as a number. */
 function* leaves(v: unknown, path: string[] = []): Generator<{ path: string[]; text: string }> {
-  if (typeof v === 'string') yield { path, text: v }
+  if (typeof v === 'string' || typeof v === 'number') yield { path, text: String(v) }
   else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) yield* leaves(x, Array.isArray(v) ? path : [...path, k])
 }
 

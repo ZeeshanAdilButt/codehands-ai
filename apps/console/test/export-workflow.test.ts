@@ -144,11 +144,11 @@ describe('exporting a workflow', () => {
   })
 
   it('stops on settings that look like secrets though they are not in the vault, and writes no file', async () => {
-    const bad = { apiKey: 'abc', nested: { smtp_password: 'x1' }, url: 'postgres://me:hunter2@db.example/x', note: 'sk-ant-abcdefgh1234' }
+    const bad = { apiKey: 'abc', nested: { smtp_password: 'x1' }, url: 'postgres://me:hunter2@db.example/x', note: 'sk-ant-abcdefgh1234', pin: { password: 48151623 } }
     const id = await tuned({ nodeConfig: { save: { options: bad } } })
     const m = await refused(id)
-    for (const place of ['apiKey', 'nested.smtp_password', 'url', 'note']) expect(m).toContain(`setting "options.${place}"`)
-    for (const value of ['hunter2', 'sk-ant']) expect(m).not.toContain(value)
+    for (const place of ['apiKey', 'nested.smtp_password', 'url', 'note', 'pin.password']) expect(m).toContain(`setting "options.${place}"`)
+    for (const value of ['hunter2', 'sk-ant', '48151623']) expect(m).not.toContain(value)
     const out = join(scratch, 'out', 'bad.json')
     await expect(exportToFile({ tenant: T, workflow: 'flow', deployment: id, out, dataDir: join(scratch, 'data', 'platform'), env: {} })).rejects.toThrow(/nothing was written/)
     expect(existsSync(out)).toBe(false)
