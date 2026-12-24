@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PUT } from '../web/src/api'
-import { linkPatch } from '../web/src/screens/ReviewNotices'
+import { linkPatch } from '../web/src/link-patch'
 
 afterEach(() => vi.unstubAllGlobals())
 

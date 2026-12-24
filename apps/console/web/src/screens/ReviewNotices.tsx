@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { POST, PUT, type Loaded } from '../api'
+import { linkPatch } from '../link-patch'
 import { Spinner } from '../ui'
 import { Async, Section, Tag, ago, exact, useAct } from '../operate-ui'
 
@@ -30,13 +31,6 @@ export function ReviewNotices({ state }: { state: Loaded<NoticeView> }) {
       <Async state={state} what="review notices" rows={3}>{() => <Form view={state.data!} reload={state.reload} />}</Async>
     </Section>
   )
-}
-
-/** What Save sends about email links. With links off the hours stay as stored, so they can always be switched off. */
-export function linkPatch(links: boolean, hours: number): { answerLinks: boolean; linkHours?: number } | { error: string } {
-  if (!links) return { answerLinks: false }
-  if (!Number.isInteger(hours) || hours < 1 || hours > 168) return { error: 'Hours a link works must be a whole number from 1 to 168.' }
-  return { answerLinks: true, linkHours: hours }
 }
 
 const lines = (s: string) => [...new Set(s.split(/[\s,;]+/).map((x) => x.trim().toLowerCase()).filter(Boolean))]
