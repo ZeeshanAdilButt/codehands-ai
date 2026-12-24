@@ -4,6 +4,20 @@ What changes in each release. The form is [Keep a Changelog](https://keepachange
 [semantic versioning](https://semver.org/). Every release has a `Rollback:` line. A release that removes a component
 from the library, or makes bundles that an older version cannot run, says so.
 
+## [Unreleased]
+
+Rollback: a workflow with a `flow/wait` box does not run on an older version. Cancel its waiting runs first. The
+database change only adds, so an older version can use the database.
+
+### Added
+
+- `flow/wait`: a run waits for a while or until a date, without holding a worker, and goes on by itself.
+- A run writes down what it waits for and until when. The Runs screen, the run page and the API show it.
+
+### Changed
+
+- A run that fails closes the question it had open for a person.
+
 ## [0.1.0]
 
 The first numbered release.

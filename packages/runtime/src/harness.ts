@@ -1,11 +1,11 @@
 import { interrupt } from '@langchain/langgraph'
 import { getPath, isPath, isPortResult, modelRequestTarget, portsOf, stableHash, type ComponentDef, type ComponentRegistry, type ModelPolicy, type NodeIR } from '@ap/core'
 import type {
-  BudgetGuard, ComponentContext, ConnectionFactory, Database, Documents, EventSink, Http, HumanAnswer, Model, PolicyEngine,
-  PromptStore, ResolvedPrompt, TenantToolResolver, Tool, ToolServiceFactories, ToolServices, TuningSnapshot,
+  BudgetGuard, Clock, ComponentContext, ConnectionFactory, Database, Documents, EventSink, Http, HumanAnswer, Model, PolicyEngine,
+  PromptStore, ResolvedPrompt, TenantToolResolver, Tool, ToolServiceFactories, ToolServices, TuningSnapshot, WaitingContext, WaitOutcome,
 } from '@ap/ports'
 import { renderTemplate, newId, HARNESS_SETTINGS, kindInfo, parseDuration, untilAborted } from '@ap/core'
-import { hasRedaction, privateValues, recording, scopedDocuments } from '@ap/ports'
+import { endWait, hasRedaction, lostResult, openWait, privateValues, readWait, recording, scopedDocuments, waitId } from '@ap/ports'
 import { CallBroker, RunTracker, type ReplayPlan } from './calls.ts'
 import { isFirst } from './compile.ts'
 import { InputError, LoopExceeded, PolicyBlocked, RetryWithFeedback, RetryLater, isFatal, FatalError } from './errors.ts'
@@ -25,6 +25,8 @@ export interface HarnessDeps {
   tenantTools?: TenantToolResolver
   /** Services a tool may use (see `ToolServices` in ports). */
   toolServices?: ToolServiceFactories
+  /** The time deadlines are counted from and compared with. Tests pass their own. */
+  clock?: Clock
 }
 
 export interface RunEnv {
@@ -508,6 +510,8 @@ export class Harness {
         return this.askHuman(env, nodeId, visit, payload)
       },
     }
+    // not part of what a client's box gets: the kind is the library's own (see KIND_INFO)
+    const waiting: Partial<WaitingContext> = comp.kind === 'wait' && !d.registry.owns(comp.name) ? { wait: (o) => quiet(this.wait(env, nodeId, visit, o)) } : {}
 
     const { prompt, askHuman } = ctx
     const { database, http } = ctx.connections
@@ -515,6 +519,7 @@ export class Harness {
     const generate = model.generate
     return {
       ...ctx,
+      ...waiting,
       model: { generate: (req) => quiet(generate(req)) },
       prompt: (key, vars) => quiet(prompt(key, vars)),
       askHuman: (payload) => quiet(askHuman(payload)),
@@ -523,6 +528,44 @@ export class Harness {
         database: (name) => quiet(database(name).then((db): Database => ({ ...db, query: (sql, params) => quiet(db.query(sql, params)), exec: (sql) => quiet(db.exec(sql)) }))),
         http: (name) => quiet(http(name).then((h): Http => ({ request: (req) => quiet(h.request(req)) }))),
       },
+    }
+  }
+
+  /**
+   * Lets go of the run until the wait is over. The box runs from its beginning again when the run is woken, so this is
+   * called again then, and finds the row it wrote. What a wake-up brings along is never used: only the row counts.
+   */
+  private async wait(env: RunEnv, nodeId: string, visit: number, o: Parameters<WaitingContext['wait']>[0]): Promise<WaitOutcome> {
+    const ids = { tenantId: env.tenantId, runId: env.runId }
+    const ended = (id: string | undefined, w: WaitOutcome) =>
+      this.deps.sink.write({ ...ids, type: 'wait.ended', nodeId, key: `wait:${nodeId}:${visit}:ended`, data: { ...(id ? { waitId: id } : { replayed: true }), visit, kind: o.kind, state: w.state, until: w.until, result: w.result } })
+    if (env.replay) {
+      const rec = env.replay.source.waits.get(`${nodeId}|${visit}`)
+      if (hasRedaction(rec)) throw new FatalError('Cannot replay a redacted message.', 'replay_miss')
+      if (!rec && env.replay.source.runId === null) await this.deps.sink.write({ ...ids, type: 'replay.unanswered', nodeId, data: { kind: o.kind, name: nodeId, visit } })
+      if (!rec) throw new FatalError(`replay: box "${nodeId}" waited, but the recording does not say how that ended`, 'replay_miss')
+      await ended(undefined, rec)
+      return rec
+    }
+    if (env.noPause) throw new FatalError(`box "${nodeId}" waits, which a for-each that runs items at once cannot; take out "parallel"`, 'no_pause')
+    const id = waitId(env.runId, nodeId, visit)
+    const now = () => this.deps.clock?.now() ?? new Date()
+    const until = o.until ?? (o.forMs === undefined ? undefined : new Date(now().getTime() + o.forMs))
+    if (await openWait(env.db, { ...ids, id, nodeId, visit, kind: o.kind, dueAt: until })) {
+      await this.deps.sink.write({ ...ids, type: 'wait.started', nodeId, key: `wait:${nodeId}:${visit}:started`, data: { waitId: id, visit, kind: o.kind, until: until?.toISOString() } })
+    }
+    for (;;) {
+      const w = (await readWait(env.db, env.tenantId, id, this.deps.executionKey))!
+      if (w.state === 'closed') throw new FatalError(`the wait of box "${nodeId}" was closed`, 'wait_closed')
+      if (w.state !== 'open') {
+        if (lostResult(w)) throw new FatalError(`what box "${nodeId}" waited for holds a hidden value that is never stored, so the run cannot go on from here`, 'hidden_value')
+        const outcome: WaitOutcome = { state: w.state, until: w.dueAt?.toISOString(), result: w.result ?? undefined }
+        await ended(id, outcome)
+        return outcome
+      }
+      // a date that is past already: there is nothing to pause for
+      if (w.dueAt && w.dueAt <= now()) { await endWait(env.db, env.tenantId, id, { state: 'expired' }); continue }
+      interrupt({ waitId: id, nodeId, kind: w.kind, until: w.dueAt?.toISOString() })
     }
   }
 
@@ -544,15 +587,20 @@ export class Harness {
     if (!exists.length) {
       const displayedData = safe.json(payload.data ?? null)
       const privateData = privateValues([env.tenantId, reviewId, 'data'], payload.data ?? null, displayedData, this.deps.executionKey)
-      await env.db.query(
-        `insert into reviews (id, tenant_id, run_id, node_id, workflow, status, question, data, private_data, options) values ($1,$2,$3,$4,$5,'asked',$6,$7::jsonb,$8,$9::jsonb) on conflict (id) do nothing`,
-        [reviewId, env.tenantId, env.runId, nodeId, env.workflow, safe.text(payload.question), displayedData, privateData, safe.json(payload.options ?? null)],
-      )
+      await env.db.transaction(async (tx) => {
+        await tx.query(
+          `insert into reviews (id, tenant_id, run_id, node_id, workflow, status, question, data, private_data, options) values ($1,$2,$3,$4,$5,'asked',$6,$7::jsonb,$8,$9::jsonb) on conflict (id) do nothing`,
+          [reviewId, env.tenantId, env.runId, nodeId, env.workflow, safe.text(payload.question), displayedData, privateData, safe.json(payload.options ?? null)],
+        )
+        await openWait(tx, { ...ids, id: reviewId, nodeId, visit, kind: 'person' })
+      })
       await this.deps.sink.write({ ...ids, type: 'review.asked', nodeId, key: `review:${nodeId}:${visit}:asked`, data: { reviewId, visit, question: payload.question, data: payload.data, options: payload.options } })
     }
     const answer = interrupt({ reviewId, nodeId, question: payload.question }) as HumanAnswer
     // only reached after resume
     await env.db.query(`update reviews set status = 'answered', answer = $2::jsonb, answered_by = $3, answered_at = coalesce(answered_at, now()) where id = $1`, [reviewId, safe.json(answer), answer.by ?? null])
+    // over already when the answer came through `answerReview`; not when a caller handed it straight to the engine
+    await endWait(env.db, env.tenantId, reviewId, { state: 'answered' })
     await this.deps.sink.write({ ...ids, type: 'review.answered', nodeId, key: `review:${nodeId}:${visit}:answered`, data: { reviewId, visit, answer } })
     if (answer.changes && Object.keys(answer.changes).length) {
       await env.db.query(`insert into feedback (id, tenant_id, review_id, run_id, node_id, before, after) values ($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb) on conflict (id) do nothing`, [

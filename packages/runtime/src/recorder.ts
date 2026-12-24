@@ -25,6 +25,7 @@ export class Recorder implements EventSink {
     const data = safe.json(event.data ?? {})
     const replayData = event.type.startsWith('call.') ? { output: event.data?.output }
       : event.type === 'review.answered' ? { answer: event.data?.answer }
+      : event.type === 'wait.ended' ? { result: event.data?.result }
       : event.type === 'node.finished' ? { prompts: event.data?.prompts } : undefined
     const sealed = replayData && privateValues([event.tenantId, event.runId, event.type, event.nodeId ?? ''], replayData, safe.json(replayData), this.executionKey)
     const full: PlatformEvent = { ...event, ts, data: JSON.parse(data) }

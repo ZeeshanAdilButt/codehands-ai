@@ -7,7 +7,7 @@ export const TRACE_SPANS = 1500
 export const TRACE_SPANS_MAX = 5000
 /** Calls and notes read for one trace, the newest. The boxes of a run are always all read. */
 const TRACE_CALLS = 20_000
-const BOX_EVENTS = ['node.started', 'node.finished', 'node.failed', 'node.retried', 'node.retry_scheduled', 'review.answered']
+const BOX_EVENTS = ['node.started', 'node.finished', 'node.failed', 'node.retried', 'node.retry_scheduled', 'review.answered', 'wait.ended']
 
 type Row = Record<string, any>
 const number = (v: unknown) => (typeof v === 'number' ? v : typeof v === 'string' && v.trim() && Number.isFinite(Number(v)) ? Number(v) : undefined)
@@ -17,7 +17,7 @@ const given = <T extends object>(o: T): T => Object.fromEntries(Object.entries(o
 async function lightEvents(db: Database, runId: string): Promise<{ events: TraceEvent[]; leftOut: number }> {
   const columns = `e.seq, e.type, e.node_id, e.ts, d.visit, d.attempt, d.ms, d."costUsd" as cost, d."tokensIn" as tokens_in, d."tokensOut" as tokens_out, d.name, d.error, d.replayed, d.count, d.parallel, d.at,
       coalesce(d.output->>'model', d.input->>'model') as model, d."reviewId" as review_id,
-      case e.type when 'budget.exceeded' then d.reason when 'policy.blocked' then d.message when 'runner.event' then d.kind
+      case e.type when 'budget.exceeded' then d.reason when 'policy.blocked' then d.message when 'runner.event' then d.kind when 'wait.ended' then d.kind
         when 'memory.used' then case when jsonb_typeof(d."memoryIds") = 'array' then jsonb_array_length(d."memoryIds")::text end end as text
     from events e, lateral jsonb_to_record(case when jsonb_typeof(e.data) = 'object' then e.data else '{}'::jsonb end) as d(visit jsonb, attempt jsonb, ms jsonb, "costUsd" jsonb, "tokensIn" jsonb, "tokensOut" jsonb,
       name text, error text, replayed jsonb, count jsonb, parallel jsonb, at text, "reviewId" text, kind text, reason text, message text, "memoryIds" jsonb, input jsonb, output jsonb)`
@@ -44,11 +44,13 @@ export async function traceInput(db: Database, runId: string, now = Date.now()):
   const { events, leftOut } = await lightEvents(db, runId)
   const boxes = await db.query('select node_id, visit, attempt, status, error, port, started_at, finished_at, ms, model, tokens_in, tokens_out, cost_usd from node_runs where run_id = $1', [runId])
   const reviews = await db.query(`select id, node_id, status, asked_at, answered_at, answered_by, answer->>'decision' as decision from reviews where run_id = $1 order by asked_at`, [runId])
+  const waits = await db.query(`select id, node_id, visit, kind, state, due_at, created_at, ended_at from run_waits where run_id = $1 and kind <> 'person' order by created_at`, [runId])
   const ir = run.bundle_id ? ((await db.query('select ir from bundles where id = $1', [run.bundle_id]))[0]?.ir as WorkflowIR | undefined) : undefined
   return {
     run: { id: run.id, workflow: run.workflow, status: run.status, mode: run.mode, error: run.error, costUsd: run.cost_usd, createdAt: iso(run.created_at)!, startedAt: iso(run.started_at), finishedAt: iso(run.finished_at) },
     boxes: boxes.map((n) => ({ nodeId: n.node_id, visit: n.visit, attempt: n.attempt, status: n.status, error: n.error, port: n.port, startedAt: iso(n.started_at), finishedAt: iso(n.finished_at), ms: n.ms, model: n.model, tokensIn: n.tokens_in, tokensOut: n.tokens_out, costUsd: n.cost_usd })),
     reviews: reviews.map((r) => ({ id: r.id, nodeId: r.node_id, status: r.status, askedAt: iso(r.asked_at)!, answeredAt: iso(r.answered_at), answeredBy: r.answered_by, decision: r.decision })),
+    waits: waits.map((w) => ({ id: w.id, nodeId: w.node_id, visit: w.visit, kind: w.kind, state: w.state, until: iso(w.due_at), startedAt: iso(w.created_at)!, endedAt: iso(w.ended_at) })),
     events,
     ...(ir?.nodes && ir.edges ? { graph: traceGraph(ir) } : {}),
     now,

@@ -73,6 +73,16 @@ The local runner (Code Hands) is a one-machine data plane: ingress, queue and wo
 
 Retries have two levels and they must not be confused. **Box retries** are the harness retrying a model with feedback, inside one step. **Step retries** are the worker retrying a failed step after a crash or a timeout. Step retries are only safe if every Action is **idempotent**: an Action gets an idempotency key made from the run id and box id, and passes it to the outside system, or checks before it writes.
 
+### What a paused run waits for
+
+Before a run lets go of its worker it writes down what it waits for: one row in `run_waits` per box visit, with its kind (`person`, `time`, `message`, `child`), the time it ends by itself, and its state (`open`, `answered`, `expired`, `closed`). `runs.waiting_on` names the row the run is paused at now. Three rules make this safe after a crash:
+
+- **A wait ends once.** Whoever ends it runs one update that only finds an `open` row. Of a deadline and an answer in the same second one wins, and the other does nothing.
+- **The row is the truth, the queue message is a knock.** A wake-up carries no answer. The box runs again from its beginning, finds its row and reads how the wait ended; if the row is still open it goes on waiting. The deadline is the one of the first time.
+- **A run that nobody woke is found.** A timer ends waits past their date every 5 seconds, 100 at a time. The sweep for lost runs queues a run whose own wait is over and that has no message. It never touches a run whose wait is still open, however old.
+
+The engine reads the row once more after it marked the run as waiting, so a wait that ended in that moment costs nothing. Cancelling or failing a run closes its waits. A replay takes the end of the wait from the record and never waits. Code: `packages/ports/src/waits.ts`, `WaitsService`, `RunHarness.wait`.
+
 ## Code layers
 
 ```
@@ -123,6 +133,7 @@ Events are small, typed and append-only. A first list:
 | `node.started`, `node.finished`, `node.failed`, `node.retried` | each box |
 | `call.model`, `call.tool`, `call.connection` | every outside call, with input, output, timing, cost |
 | `review.asked`, `review.answered`, `review.changed` | people |
+| `wait.started`, `wait.ended` | a box waits for a time, a message or another run |
 | `memory.used`, `memory.proposed` | learning |
 
 Everything the UI shows is a view over these: the run tables, the box-by-box run view, success rates, cost, "waiting on people", "was this feedback used later". Adding a new screen means adding a view, not changing how workers write.

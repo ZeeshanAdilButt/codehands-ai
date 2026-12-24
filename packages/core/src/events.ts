@@ -7,7 +7,7 @@ import { z } from 'zod'
  *
  * `data` of the events that carry something worth knowing:
  * - `run.requested`: workflow, trigger, dedupeKey, mode. `run.started`/`run.resumed`: bundleId.
- * - `run.waiting`: reason, review. `run.finished`: costUsd, tokens, steps, ms. `run.failed`: error, code.
+ * - `run.waiting`: reason (`review`, `time`, `message` or `child`), and `review` or `wait` with what it waits for. `run.finished`: costUsd, tokens, steps, ms. `run.failed`: error, code.
  * - `node.started`: visit, use. `node.finished`: visit, port (the exit taken), output, ms, attempts, prompts.
  *   `node.failed`: visit, error. `node.retried`: visit, attempt, error.
  *   `node.retry_scheduled`: visit, attempt, error, at (next round), until (end of retry_for). `run.retry_scheduled`: at, reason.
@@ -15,11 +15,13 @@ import { z } from 'zod'
  *   replayed, noop). Replay reads these back.
  * - `replay.unanswered`: kind (`model`, `tool`, `connection`, `http` or `person`), name, visit.
  * - `review.asked`: reviewId, question, data, options. `review.answered`: answer. `review.changed`: changes.
+ * - `wait.started`: waitId, visit, kind, until (when it ends by itself). `wait.ended`: waitId, visit, kind,
+ *   state (`answered` or `expired`), until, result. Replay reads the last one back and never waits.
  */
 export const EVENT_INFO = {
   'run.requested': 'a run row was created (before any worker touches it)',
   'run.started': 'a worker pinned the run to a bundle and began',
-  'run.waiting': 'the run paused for a person; the worker let go',
+  'run.waiting': 'the run paused for a person, a time, a message or another run; the worker let go',
   'run.resumed': 'a worker continued a waiting run',
   'run.finished': 'the run ended with an output',
   'run.failed': 'the run ended with an error',
@@ -38,6 +40,8 @@ export const EVENT_INFO = {
   'review.asked': 'a box asked a person',
   'review.answered': 'a person answered',
   'review.changed': 'the person changed the data (also stored as feedback)',
+  'wait.started': 'a box began to wait for a time, a message or another run',
+  'wait.ended': 'the wait of a box was over, and the box went on',
   'replay.unanswered': 'a replay with no recording needed an outside answer or a person, and there was none',
   'memory.used': 'approved memories went into a prompt',
   'memory.proposed': 'not written as an event: a suggested memory is recorded in audit_log',

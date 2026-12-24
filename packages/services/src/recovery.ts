@@ -19,7 +19,7 @@ const HAS_MESSAGE = `exists (select 1 from queue_messages q where q.tenant_id = 
 
 /**
  * Repairs runs that a stop between two writes left with nothing to move them: created but never queued, answered but
- * never resumed, or given up by the queue but not marked. Queuing a run twice is harmless: messages of one run never
+ * never resumed, waited long enough but never woken, or given up by the queue but not marked. Queuing a run twice is harmless: messages of one run never
  * run together, a finished run returns at once and a resume names its review.
  */
 export class RecoveryService {
@@ -31,7 +31,8 @@ export class RecoveryService {
     const done = { requeued: 0, failed: 0 }
 
     const unqueued = await this.root.query<{ id: string; stale: boolean }>(
-      `select r.id, r.created_at < now() - ${interval('$5')} as stale from runs r
+      // a run that waited for a month is not a month late: its age counts from its last wait
+      `select r.id, greatest(r.created_at, (select max(w.ended_at) from run_waits w where w.tenant_id = r.tenant_id and w.run_id = r.id)) < now() - ${interval('$5')} as stale from runs r
        where r.tenant_id = $1 and r.status in ('queued','running') and r.mode <> 'replay' and r.created_at <= now() - ${interval('$3')}
          and not ${HAS_MESSAGE} order by r.created_at limit $4`,
       [tenantId, RUN_QUEUE, older, PER_PASS, tooOld],
@@ -41,7 +42,7 @@ export class RecoveryService {
     const answered = await this.root.query<{ id: string; stale: boolean; review_id: string; answer: HumanAnswer; pending_answer: string | null }>(
       `select r.id, v.answered_at < now() - ${interval('$5')} as stale, v.id as review_id, v.answer, v.pending_answer from runs r
        join lateral (select id, answer, pending_answer, answered_at from reviews where run_id = r.id and status = 'answered' order by answered_at desc limit 1) v on true
-       where r.tenant_id = $1 and r.status = 'waiting' and v.answered_at <= now() - ${interval('$3')} and v.answer is not null
+       where r.tenant_id = $1 and r.status = 'waiting' and (r.waiting_on is null or r.waiting_on = v.id) and v.answered_at <= now() - ${interval('$3')} and v.answer is not null
          and not exists (select 1 from reviews a where a.run_id = r.id and a.status = 'asked')
          and not ${HAS_MESSAGE} order by v.answered_at limit $4`,
       [tenantId, RUN_QUEUE, older, PER_PASS, tooOld],
@@ -55,6 +56,16 @@ export class RecoveryService {
         done.failed++
       }
     }
+
+    // a wait that is over and a run that nobody woke. One that waits for something still open is left alone, however long
+    const waited = await this.root.query<{ id: string; stale: boolean; wait_id: string }>(
+      `select r.id, w.ended_at < now() - ${interval('$5')} as stale, w.id as wait_id from runs r
+       join run_waits w on w.tenant_id = r.tenant_id and w.id = r.waiting_on
+       where r.tenant_id = $1 and r.status = 'waiting' and w.kind <> 'person' and w.state in ('answered','expired') and w.ended_at <= now() - ${interval('$3')}
+         and not ${HAS_MESSAGE} order by w.ended_at limit $4`,
+      [tenantId, RUN_QUEUE, older, PER_PASS, tooOld],
+    )
+    for (const r of waited) await this.repair(tenantId, r, { type: 'wake', runId: r.id, waitId: r.wait_id }, done)
 
     // replays run inside the process that asked for them, not through the queue
     const replays = await this.root.query<{ id: string }>(
@@ -70,12 +81,12 @@ export class RecoveryService {
   }
 
   private async repair(tenantId: string, run: { id: string; stale: boolean }, job: RunJob, done: { requeued: number; failed: number }) {
-    const reviewId = job.type === 'start' ? null : job.reviewId!
+    const about = job.type === 'start' ? null : job.type === 'wake' ? job.waitId : job.reviewId!
     const [seen] = await this.root.query<{ given_up: number; swept: number }>(
       `select count(*) filter (where status = 'failed' and attempts >= max_attempts)::int as given_up,
               count(*) filter (where dedupe_key like 'sweep:%')::int as swept
-       from queue_messages where tenant_id = $1 and queue = $2 and payload->>'runId' = $3 and ($4::text is null or payload->>'reviewId' = $4)`,
-      [tenantId, RUN_QUEUE, run.id, reviewId],
+       from queue_messages where tenant_id = $1 and queue = $2 and payload->>'runId' = $3 and ($4::text is null or coalesce(payload->>'reviewId', payload->>'waitId') = $4)`,
+      [tenantId, RUN_QUEUE, run.id, about],
     )
     const why = seen.given_up || seen.swept >= SWEEP_TRIES ? 'worker gave up: the attempts for this run are used up' : run.stale ? 'this run was lost and is now too old to start by itself' : undefined
     if (why) {

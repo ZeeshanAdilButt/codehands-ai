@@ -8,6 +8,7 @@
  *       try                only when the box needed more than one
  *         model, tool, database, http
  *         person           the wait for an answer
+ *         pause            with `waitFor`: a time, a message or another run
  *       pause              the wait until the next try (retry_for)
  *     loop                 a for-each
  *       item               one item of its list, with the boxes it went through
@@ -67,6 +68,8 @@ export interface Span {
   by?: string
   decision?: string
   reviewId?: string
+  /** On a pause that is not between two tries: what for, and when it ends by itself. */
+  waitFor?: { kind: string; until?: string; expired?: true }
   /** The event the span was read from, for a call. */
   seq?: number
   /** On the slowest path: see `markSlowest`. */
@@ -114,6 +117,17 @@ export interface TraceReview {
   answeredBy?: string | null
   decision?: string | null
 }
+/** A wait for something other than a person: see `run_waits`. */
+export interface TraceWait {
+  id: string
+  nodeId: string
+  visit: number
+  kind: string
+  state: string
+  until?: string | null
+  startedAt: string
+  endedAt?: string | null
+}
 /** One event with only what the tree needs. A purged event has no `data` fields left. */
 export interface TraceEvent {
   seq: number
@@ -129,6 +143,7 @@ export interface TraceInput {
   run: TraceRun
   boxes: TraceBox[]
   reviews: TraceReview[]
+  waits?: TraceWait[]
   events: TraceEvent[]
   graph?: TraceGraph
   now: number
@@ -226,13 +241,13 @@ export function buildTrace(input: TraceInput): Span {
       ...(row.port && row.port !== 'default' ? { exit: row.port } : {}),
       ...(row.model ? { model: row.model } : {}),
     })
-    fillBox(s, row, own, (reviews.get(row.nodeId) ?? []).filter((r) => r.id.endsWith(`_${row.visit}`) || (reviews.get(row.nodeId)!.length === 1 && !/_\d+$/.test(r.id))))
+    fillBox(s, row, own, (reviews.get(row.nodeId) ?? []).filter((r) => r.id.endsWith(`_${row.visit}`) || (reviews.get(row.nodeId)!.length === 1 && !/_\d+$/.test(r.id))), (input.waits ?? []).filter((w) => w.nodeId === row.nodeId && w.visit === row.visit))
     return { row, seq: seqOf.get(k), span: s }
   })
   visits.sort((a, b) => (a.seq !== undefined && b.seq !== undefined ? a.seq - b.seq : startOf(a.span) - startOf(b.span)) || a.row.visit - b.row.visit)
 
   /** Tries, calls, waits and notes of one visit. */
-  function fillBox(box: Span, row: TraceBox, own: TraceEvent[], asked: TraceReview[]) {
+  function fillBox(box: Span, row: TraceBox, own: TraceEvent[], asked: TraceReview[], held: TraceWait[]) {
     const from = startOf(box)
     const to = endOf(box)
     const inside = (t: number) => Math.min(Math.max(t, from), to)
@@ -294,6 +309,20 @@ export function buildTrace(input: TraceInput): Span {
       // from the answer until a worker picked the run up again
       if (answered && end !== null && at(answered.ts) - end >= QUEUE_SHOWN_MS) parent.children.push(span({ id: `queue:${r.id}`, kind: 'queue', name: 'queue', node: row.nodeId, visit: row.visit, from: end, to: inside(at(answered.ts)), state: 'ok' }))
     }
+    for (const w of held) {
+      const open = w.state === 'open' && !over
+      const start = inside(at(w.startedAt))
+      const parent = home(start)
+      const end = w.endedAt ? inside(at(w.endedAt)) : open ? null : to
+      parent.children.push(span({
+        id: `wait:${w.id}`, kind: 'pause', name: row.nodeId, node: row.nodeId, visit: row.visit, from: start, to: end, state: open ? 'waiting' : w.state === 'closed' || w.state === 'open' ? 'cancelled' : 'ok',
+        waitFor: { kind: w.kind, ...(w.until ? { until: w.until } : {}), ...(w.state === 'expired' ? { expired: true as const } : {}) },
+      }))
+      if (open) { box.state = 'waiting'; parent.state = 'waiting' }
+      const went = own.find((e) => e.type === 'wait.ended')
+      if (went && end !== null && at(went.ts) - end >= QUEUE_SHOWN_MS) parent.children.push(span({ id: `queue:${w.id}`, kind: 'queue', name: 'queue', node: row.nodeId, visit: row.visit, from: end, to: inside(at(went.ts)), state: 'ok' }))
+    }
+    if (!held.length) for (const e of own) if (e.type === 'wait.ended') home(at(e.ts)).children.push(span({ id: `wait:${e.seq}`, kind: 'pause', name: row.nodeId, node: row.nodeId, visit: row.visit, from: inside(at(e.ts)), to: inside(at(e.ts)), state: 'ok', replayed: true, recordedMs: 0, waitFor: { kind: e.data.text ?? 'time' } }))
     // a replay takes the person's answer from the record: it happened, and nobody waited
     if (!asked.length) for (const e of own) if (e.type === 'review.answered') home(at(e.ts)).children.push(span({ id: `person:${e.seq}`, kind: 'person', name: row.nodeId, node: row.nodeId, visit: row.visit, from: inside(at(e.ts)), to: inside(at(e.ts)), state: 'ok', replayed: true, recordedMs: 0 }))
     const calls = tries.flatMap((x) => x.children).concat(box.children)

@@ -94,7 +94,7 @@ export function RunPane({ ctx, children }: { ctx: Ctx; children?: ReactNode }) {
       {r.purged && <Notice>The data of this run was deleted by the retention rule. When it ran, what it cost and how it ended are kept.</Notice>}
       {stopped?.map((n) => <Why key={n.seq}><b>Stopped at a limit.</b> {n.text}</Why>)}
       {d.reviews.filter((x) => x.status === 'asked').map(decision)}
-      <InOut input={r.input} output={output} none={live ? 'The run is still going. Its result shows here when it ends.' : r.status === 'waiting' ? 'There is no result yet: the run waits for a person.' : r.status === 'finished' ? 'The run finished with no result.' : 'The run stopped before it had a result.'} />
+      <InOut input={r.input} output={output} none={live ? 'The run is still going. Its result shows here when it ends.' : r.status === 'waiting' ? 'There is no result yet: the run is waiting.' : r.status === 'finished' ? 'The run finished with no result.' : 'The run stopped before it had a result.'} />
       {last && <p className="small muted">The result is what the last box, <button type="button" className="linklike" onClick={() => ctx.select(last)}>{ctx.label(last.node!)}</button>, gave.</p>}
       {boxes.length > 0 && last && <details><summary>Results of the other boxes ({boxes.length})</summary><div className="col rp-boxes">{boxes.map(([k, v]) => <Readable key={k} title={ctx.label(k)} value={v} />)}</div></details>}
       {d.reviews.filter((x) => x.status !== 'asked').map(decision)}
@@ -324,6 +324,7 @@ export function ItemPane({ ctx, span, loop }: { ctx: Ctx; span: Span; loop?: Spa
 
 /** A wait that no box did anything in. */
 export function PausePane({ ctx, span }: { ctx: Ctx; span: Span }) {
-  const words = span.kind === 'pause' ? `A try of ${ctx.label(span.name)} failed, and the box is set to try again later. Nothing works in the meantime, and it costs nothing.` : 'The run was ready to go on, and no worker was free yet. When this is long or often, more workers help.'
-  return <div className="rp"><Head icon={<Icon name="clock" />} title={nameOf(span, ctx.label)} status={span.end === null ? 'waiting' : undefined} /><Facts items={[dur(span.ms), <span className="muted">from {exact(span.start)}{span.end ? ` to ${exact(span.end)}` : ''}</span>]} /><p>{words}</p></div>
+  const f = span.waitFor
+  const words = f ? (span.end === null ? (f.until ? `Goes on by itself on ${exact(f.until)}.` : 'It goes on when that is over.') : f.expired && f.kind !== 'time' ? 'Nothing came in time.' : '') : span.kind === 'pause' ? `A try of ${ctx.label(span.name)} failed, and the box is set to try again later. Nothing works in the meantime, and it costs nothing.` : 'The run was ready to go on, and no worker was free yet. When this is long or often, more workers help.'
+  return <div className="rp"><Head icon={<Icon name="clock" />} title={nameOf(span, ctx.label)} status={span.end === null ? 'waiting' : undefined} /><Facts items={[dur(span.ms), <span className="muted">from {exact(span.start)}{span.end ? ` to ${exact(span.end)}` : ''}</span>]} />{words && <p>{words}</p>}</div>
 }

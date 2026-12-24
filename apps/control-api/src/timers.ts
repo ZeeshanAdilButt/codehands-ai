@@ -8,6 +8,7 @@ export interface TimerOptions {
   mailMs?: number
   retentionMs?: number
   recoveryMs?: number
+  waitMs?: number
   housekeepingMs?: number
 }
 
@@ -15,12 +16,12 @@ export interface TimerOptions {
  * Every timer, with how long it may go without a completed pass, in seconds. The operator check judges this list, so a
  * timer is named here to be able to run at all.
  */
-export const TIMER_LIMITS = { schedules: 180, alerts: 300, notices: 300, mail: 600, recovery: 300, retention: 2700, housekeeping: 50 * 3600 }
+export const TIMER_LIMITS = { schedules: 180, alerts: 300, notices: 300, mail: 600, waits: 300, recovery: 300, retention: 2700, housekeeping: 50 * 3600 }
 type TimerName = keyof typeof TIMER_LIMITS
 
 /**
  * Everything that happens by the clock: due schedules, Gmail polling, alert rules, telling reviewers that a run
- * waits, picking up lost runs, and removing run data that is past the age an owner set. One process per installation runs these (the console, `ops api`, or `serve`); run workers are separate.
+ * waits, ending waits whose time is up, picking up lost runs, and removing run data that is past the age an owner set. One process per installation runs these (the console, `ops api`, or `serve`); run workers are separate.
  * A failed pass is logged and tried again on the next tick.
  */
 export function startTimers(p: Platform, o: TimerOptions = {}): { stop: () => Promise<void> } {
@@ -88,6 +89,7 @@ export function startTimers(p: Platform, o: TimerOptions = {}): { stop: () => Pr
   const timers = [
     every(o.alertMs ?? 60_000, 'alerts', 'alert check', checkAlerts),
     every(o.noticeMs ?? 15_000, 'notices', 'review notices', sendNotices),
+    every(o.waitMs ?? 5_000, 'waits', 'ending waits', (t) => p.services.waits.expire(t)),
     every(o.recoveryMs ?? 60_000, 'recovery', 'lost run recovery', (t) => p.services.recovery.sweep(t)),
     retention,
     housekeeping,

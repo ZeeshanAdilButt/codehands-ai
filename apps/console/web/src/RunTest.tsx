@@ -35,7 +35,7 @@ type Phase =
 const money = (n: number) => `$${n.toFixed(n < 1 ? 4 : 2)}`
 const seconds = (ms: number | null) => (ms === null ? 'not known' : ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`)
 const tone = (k: Outcome['kind']) => (k === 'finished' ? 'success' : k === 'waiting' ? 'accent' : k === 'cancelled' ? undefined : 'danger') as 'success' | 'accent' | 'danger' | undefined
-const kindWord = (k: Outcome['kind']) => ({ finished: 'Finished', waiting: 'Waiting for a person', failed: 'Failed', refused: 'Refused', cancelled: 'Cancelled', running: 'Running' })[k]
+const kindWord = (k: Outcome['kind']) => ({ finished: 'Finished', waiting: 'Waiting', failed: 'Failed', refused: 'Refused', cancelled: 'Cancelled', running: 'Running' })[k]
 
 /**
  * "Run a test": pick a sample, press the button, see what happened in plain words. It deploys a draft when there is none,

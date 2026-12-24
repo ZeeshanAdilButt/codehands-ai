@@ -1,4 +1,4 @@
-import { hasRedaction, operational, privateValues, workingValue, recording, openState, sealState } from '@ap/ports'
+import { closeWaits, hasRedaction, operational, privateValues, readWait, workingValue, recording, openState, sealState } from '@ap/ports'
 import { Command } from '@langchain/langgraph'
 import { BadRequestError, NotFoundError, stableHash, newId, type BundleCode, type ComponentRegistry, type PlatformEvent, type WorkflowIR } from '@ap/core'
 import type { Database, DatabaseRoot, HumanAnswer, TuningSnapshot } from '@ap/ports'
@@ -133,18 +133,21 @@ export class RunEngine {
 
   /**
    * Runs or continues one run until it finishes, fails or waits for a person.
-   * `resume` carries a review answer. A start for a run that already has checkpoints continues from the last one
+   * `resume` carries a review answer. `opts.waitId` says that this wait is over: the box that waits reads how from the
+   * wait's own row, so nothing is handed to it, and the message does nothing to a run that waits for something else by now.
+   * A start for a run that already has checkpoints continues from the last one
    * (this is what a worker does after a crash).
    * `retryAt` is set when a box with `retry_for` waits for its next round: the run is queued again and the caller
    * (the queue worker) starts it at that time; it continues from its last checkpoint.
    */
-  async process(tenantId: string, runId: string, resume?: HumanAnswer, opts: { reviewId?: string; signal?: AbortSignal } = {}): Promise<{ status: RunStatus; retryAt?: Date }> {
+  async process(tenantId: string, runId: string, resume?: HumanAnswer, opts: { reviewId?: string; waitId?: string; signal?: AbortSignal } = {}): Promise<{ status: RunStatus; retryAt?: Date }> {
     const db = this.d.root.forTenant(tenantId)
     const recorder = this.recorder(db)
     const sink = recorder
     const [run] = await db.query('select * from runs where id = $1', [runId])
     if (!run) throw new NotFoundError(`run ${runId} not found`)
     if (['finished', 'failed', 'cancelled'].includes(run.status)) return { status: run.status }
+    if (opts.waitId && run.status === 'waiting' && run.waiting_on !== opts.waitId) return { status: 'waiting' }
 
     const ids = { tenantId, runId }
     const safe = await recording(db, tenantId)
@@ -191,7 +194,7 @@ export class RunEngine {
       }
 
       // only from a status a pass may start from: a cancel that came since the read above wins
-      const [taken] = await db.query(`update runs set status = 'running', started_at = coalesce(started_at, now()) where id = $1 and status in ('queued','waiting','running') returning id`, [runId])
+      const [taken] = await db.query(`update runs set status = 'running', waiting_on = null, started_at = coalesce(started_at, now()) where id = $1 and status in ('queued','waiting','running') returning id`, [runId])
       if (!taken) return { status: (await db.query('select status from runs where id = $1', [runId]))[0].status }
       await recorder.write({ ...ids, type: wasWaiting ? 'run.resumed' : 'run.started', data: { bundleId: bundle.id }, key: wasWaiting ? undefined : 'run.started' })
 
@@ -240,16 +243,20 @@ export class RunEngine {
         if (!opts.signal?.aborted || opts.signal.reason?.name === 'Shutdown') await db.query('update runs set cost_usd = $1, tokens = $2, steps = $3 where id = $4', [tracker.costUsd, tracker.tokens, tracker.steps, runId]).catch(() => {})
       }
       if (out?.__interrupt__?.length) {
+        const pause = out.__interrupt__[0].value as { reviewId?: string; waitId?: string; kind?: string }
         // conditional: if an answer already woke another worker, that worker owns the status now
-        await db.query(`update runs set status = 'waiting' where id = $1 and status = 'running'`, [runId])
+        await db.query(`update runs set status = 'waiting', waiting_on = $2 where id = $1 and status = 'running'`, [runId, pause.waitId ?? pause.reviewId ?? null])
         // a question asked just as the run was cancelled is closed, not left for a person
         await checkCancelled().catch(async (e) => {
           await db.query(`update reviews set status = 'cancelled' where run_id = $1 and status = 'asked'`, [runId])
+          await closeWaits(db, runId)
           throw e
         })
-        await recorder.write({ ...ids, type: 'run.waiting', data: { reason: 'review', review: out.__interrupt__[0].value } })
+        await recorder.write({ ...ids, type: 'run.waiting', data: pause.waitId ? { reason: pause.kind, wait: pause } : { reason: 'review', review: pause } })
         // the pause is saved now; if it is the one the answer in hand is for, the box takes it in a pass of its own
-        if (early && out.__interrupt__[0].value?.reviewId === opts.reviewId) return this.process(tenantId, runId, early, opts)
+        if (early && pause.reviewId === opts.reviewId) return this.process(tenantId, runId, early, opts)
+        // what it waits for can be over before the pause was saved, and its wake-up used up: the run goes on at once
+        if (pause.waitId && (await readWait(db, tenantId, pause.waitId, this.d.executionKey))?.state !== 'open') return this.process(tenantId, runId, undefined, { waitId: pause.waitId, signal: opts.signal })
         return { status: 'waiting' }
       }
       opts.signal?.throwIfAborted()
@@ -257,7 +264,7 @@ export class RunEngine {
       const displayed = safe.json(output)
       const privateOutput = privateValues([tenantId, runId, 'output'], output, displayed, this.d.executionKey)
       // only the pass that holds the run ends it: never over a cancel or a failure that was recorded meanwhile
-      const [ended] = await db.query(`update runs set status = 'finished', active_state = null, output = $1::jsonb, private_output = $3, finished_at = now() where id = $2 and status = 'running' returning id`, [displayed, runId, privateOutput])
+      const [ended] = await db.query(`update runs set status = 'finished', waiting_on = null, active_state = null, output = $1::jsonb, private_output = $3, finished_at = now() where id = $2 and status = 'running' returning id`, [displayed, runId, privateOutput])
       if (!ended) return { status: (await db.query('select status from runs where id = $1', [runId]))[0].status }
       await recorder.write({ ...ids, type: 'run.finished', data: { costUsd: tracker.costUsd, tokens: tracker.tokens, steps: tracker.steps, ms: Date.now() - new Date(run.created_at).getTime() } })
       await this.d.budgets.record(tenantId, { costUsd: 0, tokens: 0, runs: run.mode === 'live' ? 1 : 0 })
@@ -289,7 +296,15 @@ export class RunEngine {
   }
 
   async failRun(db: Database, recorder: Recorder, ids: { tenantId: string; runId: string }, error: string, code?: string) {
-    const [failed] = await db.query(`update runs set status = 'failed', active_state = null, error = $1, finished_at = now() where id = $2 and status not in ('finished','failed','cancelled') returning id`, [(await recording(db, ids.tenantId)).text(error), ids.runId])
+    const shown = (await recording(db, ids.tenantId)).text(error)
+    const failed = await db.transaction(async (tx) => {
+      const rows = await tx.query(`update runs set status = 'failed', waiting_on = null, active_state = null, error = $1, finished_at = now() where id = $2 and status not in ('finished','failed','cancelled') returning id`, [shown, ids.runId])
+      if (!rows.length) return false
+      // nobody is asked, and nothing waited for, on behalf of a run that is over
+      await tx.query(`update reviews set status = 'cancelled' where run_id = $1 and status = 'asked'`, [ids.runId])
+      await closeWaits(tx, ids.runId)
+      return true
+    })
     if (!failed) return
     await recorder.write({ ...ids, type: 'run.failed', data: { error, code } })
     await forget(db, ids.runId).catch(() => {})

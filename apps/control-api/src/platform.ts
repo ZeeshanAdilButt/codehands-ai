@@ -15,7 +15,7 @@ import {
 import { RunEngine, analyzeWorkflow, validateTuning, type EngineDeps } from '@ap/runtime'
 import {
   AdminService, BudgetService, ConnectionService, DeploymentService, IngressService, McpService, MemoryService, MonitoringService, PolicyService,
-  PromptService, RetentionService, RunsService, RecoveryService, HousekeepingService, positiveInt, TestService, Worker, type BundleLabel, type BundleRecord, type BundleValidator, type Drivers,
+  PromptService, RetentionService, RunsService, WaitsService, RecoveryService, HousekeepingService, positiveInt, TestService, Worker, type BundleLabel, type BundleRecord, type BundleValidator, type Drivers,
   AccountService, ClientTableService, ClientViewService, HeartbeatService, OAuthService, ReviewAnswers, ReviewNoticeService, type FetchLike, type McpConnector, type ScryptCost,
 } from '@ap/services'
 import { createQuality, migrateQuality, type Mailer as AlertMailer } from '@ap/quality'
@@ -263,7 +263,7 @@ export async function createPlatform(o: PlatformOptions = {}) {
   const toolMap = new Map<string, Tool>(libraryTools.map((t) => [t.name, t]))
   for (const t of [...createDocumentTools(documentStore), ...(o.tools ?? []), ...(o.extraTools ?? []), ...(mcp?.tools ?? [])]) toolMap.set(t.name, t)
   const engineDeps: EngineDeps = {
-    executionKey: key,
+    executionKey: key, clock: o.clock,
     root, registry, prompts, model, documents, tools: toolMap, connections, budgets, policy,
     tenantTools: (tenantId, name) => mcpService.resolveTool(tenantId, name),
     // what tools may use besides files: one line per capability (see ToolServices in ports)
@@ -293,6 +293,7 @@ export async function createPlatform(o: PlatformOptions = {}) {
     onGiveUpError: (m, error) => log.error('a run whose worker was lost could not be marked failed', { workspace: m.tenantId, error }),
   })
   const runs = new RunsService(root, queue, key)
+  const waits = new WaitsService(root, queue, o.clock)
   const recovery = new RecoveryService(root, queue, engine)
   const housekeeping = new HousekeepingService(root)
   // the judges are part of `quality`, made further down; they are only reached while a set with a judge rule is used
@@ -384,7 +385,7 @@ export async function createPlatform(o: PlatformOptions = {}) {
     },
     registerDatabase: (name: string, db: Database) => void dbInstances.set(name, db),
     registerHttp: (name: string, h: Http) => void httpInstances.set(name, h),
-    services: { clientTables, clientView, admin, retention,memory, prompts, budgets, policy, monitoring, deployments, connections, runs, recovery, housekeeping, tests, ingress, mcp: mcpService },
+    services: { clientTables, clientView, admin, retention,memory, prompts, budgets, policy, monitoring, deployments, connections, runs, waits, recovery, housekeeping, tests, ingress, mcp: mcpService },
     close: async () => {
       await mcpService.close()
       await mcp?.close()

@@ -84,7 +84,7 @@ So the path is data you can read, draw and test, and the model is a worker insid
 
 **In Code Hands AI.** The path is `workflow.yaml`: boxes, arrows, and where each box gets its input. The same file is drawn on the canvas, checked by the compiler and turned into a LangGraph graph. The model can never edit it while a run is happening. Arrows can branch (`safe.yes -> create`, `safe.no -> desk`), loop back, or repeat for each attachment (`flow/for-each`).
 
-There are nine kinds of box: `trigger`, `agent`, `long-agent`, `route`, `decision`, `for-each`, `code`, `review` and `action`. An `agent` box calls a model once, for one job. Only the `long-agent` kind plans and chooses its own steps (see [15](#15-long-tasks-save-your-place)).
+There are ten kinds of box: `trigger`, `agent`, `long-agent`, `route`, `decision`, `for-each`, `wait`, `code`, `review` and `action`. An `agent` box calls a model once, for one job. Only the `long-agent` kind plans and chooses its own steps (see [15](#15-long-tasks-save-your-place)).
 
 A useful way to think about it is a dial:
 

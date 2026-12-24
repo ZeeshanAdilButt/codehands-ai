@@ -3,6 +3,7 @@ import { go, useGet } from '../api'
 import { PageHead } from '../ui'
 import { DataTable, type Column } from '../ui'
 import { EmptyState, ErrorState, Section, Segmented, SearchBox, StatusPill, Pager, Tag, Skeleton, ago, dur, exact, num, plural, short, usd, useNarrow, useQuery, useStored } from '../operate-ui'
+import { WAITING_FOR } from '../waterfall'
 import { RunDetail } from './RunDetail'
 import { Review } from './Review'
 import { Tests } from './Tests'
@@ -13,6 +14,7 @@ interface RunRow {
   id: string; workflow: string; bundleId: string | null; status: string; mode: string; trigger: string | null; customer: string | null
   costUsd: number; tokens: number; error: string | null; parentRunId: string | null; createdAt: string; finishedAt: string | null
   durationMs: number | null; boxes: number; stoppedAt: string | null; waitingSince: string | null
+  waitingFor: { kind: string; until: string | null } | null
 }
 interface RunList {
   items: RunRow[]; total: number; totalCostUsd: number; limit: number; offset: number; counts: Record<string, number>
@@ -101,14 +103,14 @@ export function Runs() {
 
   return (
     <>
-      <PageHead title="Runs" sub={"Every time a workflow ran, what went wrong, and what is waiting for a person."}>
+      <PageHead title="Runs" sub={"Every time a workflow ran, what went wrong, and what is waiting."}>
         <button className="sm" aria-pressed={live} onClick={() => setLive(!live)} title="Refresh the list every 5 seconds while this page is open">{live ? 'Live: on' : 'Live: off'}</button>
         <button className="sm" onClick={list.reload}>Refresh</button>
       </PageHead>
 
       {(waitingNow > 0 || failedNow > 0) && !params.status && (
         <div className="op-stats" aria-label="What needs you">
-          <button className="op-stat" style={{ textAlign: 'left', cursor: 'pointer' }} onClick={() => set({ status: 'waiting' })} disabled={!waitingNow}><span className="op-stat-label">Waiting for a person</span><span className="op-stat-value">{num(waitingNow)}</span><span className="op-stat-sub">Open them in the review queue</span></button>
+          <button className="op-stat" style={{ textAlign: 'left', cursor: 'pointer' }} onClick={() => set({ status: 'waiting' })} disabled={!waitingNow}><span className="op-stat-label">Waiting</span><span className="op-stat-value">{num(waitingNow)}</span><span className="op-stat-sub">See what each one waits for</span></button>
           <button className="op-stat" data-tone={failedNow ? 'b' : undefined} style={{ textAlign: 'left', cursor: 'pointer' }} onClick={() => set({ status: 'failed' })} disabled={!failedNow}><span className="op-stat-label">Failed</span><span className="op-stat-value">{num(failedNow)}</span><span className="op-stat-sub">See why, grouped by cause</span></button>
           <div className="op-stat"><span className="op-stat-label">In this view</span><span className="op-stat-value">{num(allCount)}</span><span className="op-stat-sub">{usd(d?.totalCostUsd)} spent</span></div>
         </div>
@@ -187,7 +189,7 @@ const columns = (fresh: Set<string>): Column<RunRow>[] => [
 
 /** Where a run stopped and why, in a line. A finished run has nothing to say. */
 function Where({ r }: { r: RunRow }) {
-  if (r.status === 'waiting') return <span className="op-stack"><b>{r.stoppedAt ?? 'A review'}</b><span className="small muted">Waiting for a person{r.waitingSince ? ` for ${dur(Date.now() - new Date(r.waitingSince).getTime())}` : ''}</span></span>
+  if (r.status === 'waiting') return <span className="op-stack"><b>{r.stoppedAt ?? 'A review'}</b><span className="small muted">{r.waitingFor?.kind === 'time' && r.waitingFor.until ? `Waiting until ${exact(r.waitingFor.until)}` : <>{WAITING_FOR[r.waitingFor?.kind ?? 'person'] ?? 'Waiting'}{r.waitingSince ? ` for ${dur(Date.now() - new Date(r.waitingSince).getTime())}` : ''}</>}</span></span>
   if (r.status === 'failed') return <span className="op-stack"><b>{r.stoppedAt ?? 'Before the first box'}</b><span className="small muted op-ellipsis" title={r.error ?? ''}>{r.error ?? 'No reason recorded'}</span></span>
   if (r.status === 'running' || r.status === 'queued') return <span className="op-stack"><b>{r.stoppedAt ?? 'Not started'}</b><span className="small muted">{r.status === 'queued' ? 'In the queue' : 'Working on it'}</span></span>
   if (r.status === 'cancelled') return <span className="muted">Cancelled{r.stoppedAt ? ` at ${r.stoppedAt}` : ''}</span>

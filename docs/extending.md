@@ -68,12 +68,26 @@ A wait over 10 seconds does not hold a worker: the run is queued again for that 
 `connections.database/http`, `documents`, `askHuman`, plus `runId`, `tenantId`, `attempt`, `feedback`, `customer`,
 `idempotencyKey` and `dryRun`. An Action passes `ctx.idempotencyKey` to the outside system.
 
+### Waiting for a time
+
+`flow/wait` lets go of the run and goes on later. It has one exit.
+
+```yaml
+pause:    { use: flow/wait, config: { for: 2h } }                    # 30s, 10m, 2h, 3d
+due_date: { use: flow/wait, in: { until: $.nodes.read.payment_due } } # a date from the data
+```
+
+A date without a time is the start of that day in UTC, and a date in the past goes on at once. The longest wait is
+366 days. It is refused in a for-each with `parallel`. The kind `wait` is for the platform's own boxes: a client's box
+cannot be of it, and its `ctx` has no way to wait.
+
 ## 2. A new component kind
 
 Only when a box needs different *treatment*, not just a different job. Most new things are a new component of an existing kind.
 
 1. Add a line to `KIND_INFO` in `packages/core/src/component.ts`: `folder`, default `tries`, and `writes` (true when the
-   box changes something outside; policy rules then apply to it and replay gives it stand-in answers).
+   box changes something outside; policy rules then apply to it and replay gives it stand-in answers). `pauses` says why
+   such a box can let go of the run (it is then refused where items run at once), `own` keeps the kind for the library.
 2. Create the folder `packages/components/src/<folder>/` (the layer lint picks it up from `KIND_INFO`).
 3. If the kind changes how the graph is built (like `trigger` and `for-each`), also change
    `packages/runtime/src/compile.ts` and `graph.ts`; plain kinds need nothing else.

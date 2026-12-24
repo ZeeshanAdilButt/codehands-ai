@@ -1,13 +1,21 @@
 import type { DatabaseRoot } from '@ap/ports'
 import { ACCOUNT_MIGRATIONS } from './migrations-accounts.ts'
 
-/** Tables that carry tenant_id and get row-level security. */
-export const TENANT_TABLES = [
+/** Tables that carry tenant_id and got row-level security in migration 2. A later table gets it from `isolated` in its own migration. */
+const FIRST_TENANT_TABLES = [
   'runs', 'events', 'node_runs', 'checkpoints', 'checkpoint_writes', 'reviews', 'feedback',
   'prompts', 'prompt_versions', 'prompt_labels', 'prompt_layers', 'memories', 'connections',
   'bundles', 'bundle_labels', 'label_history', 'test_cases', 'test_results', 'budgets', 'usage_daily',
   'rollups_hourly', 'policies', 'queue_messages', 'models', 'documents', 'audit_log', 'ingress_sources',
 ] as const
+/** Tables that carry tenant_id and get row-level security. */
+export const TENANT_TABLES = [...FIRST_TENANT_TABLES, 'run_waits'] as const
+
+const isolated = (table: string) => `
+alter table ${table} enable row level security;
+drop policy if exists tenant_isolation on ${table}; create policy tenant_isolation on ${table} using (tenant_id = current_setting('app.tenant_id', true)) with check (tenant_id = current_setting('app.tenant_id', true));
+grant select, insert, update, delete on ${table} to ap_app;
+`
 
 const m1 = `
 create table tenants (id text primary key, name text not null, created_at timestamptz not null default now());
@@ -166,7 +174,7 @@ function rlsSql(): string {
     `grant usage on schema public to ap_app;`,
     `grant select on tenants to ap_app;`,
   ]
-  for (const t of TENANT_TABLES) {
+  for (const t of FIRST_TENANT_TABLES) {
     parts.push(`alter table ${t} enable row level security;`)
     parts.push(
       `drop policy if exists tenant_isolation on ${t}; create policy tenant_isolation on ${t} using (tenant_id = current_setting('app.tenant_id', true)) with check (tenant_id = current_setting('app.tenant_id', true));`,
@@ -360,6 +368,27 @@ create index if not exists queue_served on queue_messages (queue, tenant_id, loc
 create index if not exists queue_run on queue_messages ((payload->>'runId')) where status <> 'done';
 `
 
+/**
+ * What a paused run waits for, one row per box visit: a person, a time, a message or another run. A wait ends once, by
+ * the update that finds it `open` (packages/ports/src/waits.ts). `waiting_on` names the wait the run is paused at now.
+ * `caller_run_id` and `caller_wait_id`: the run, and its wait, that started this one as a part of itself.
+ */
+const m57 = `
+create table if not exists run_waits (
+  tenant_id text not null, id text not null, run_id text not null, node_id text not null, visit int not null,
+  kind text not null, due_at timestamptz, state text not null default 'open',
+  result jsonb, private_result text, created_at timestamptz not null default now(), ended_at timestamptz,
+  primary key (tenant_id, id)
+);
+create index if not exists run_waits_due on run_waits (tenant_id, due_at) where state = 'open' and due_at is not null;
+create index if not exists run_waits_run on run_waits (tenant_id, run_id);
+${isolated('run_waits')}
+alter table runs add column if not exists waiting_on text;
+alter table runs add column if not exists caller_run_id text;
+alter table runs add column if not exists caller_wait_id text;
+create index if not exists runs_caller on runs (tenant_id, caller_run_id) where caller_run_id is not null;
+`
+
 export const MIGRATIONS: { id: number; name: string; sql: () => string }[] = [
   { id: 1, name: 'core tables', sql: () => m1 },
   { id: 2, name: 'row level security', sql: rlsSql },
@@ -397,6 +426,7 @@ alter table node_runs add column if not exists private_input text, add column if
   { id: 42, name: 'indexes for lists, costs and the queue', sql: () => m42 },
   { id: 47, name: 'telling a repeated review answer from another one', sql: () => 'alter table reviews add column if not exists answer_check text;' },
   { id: 49, name: 'a check value for the execution key', sql: () => m49 },
+  { id: 57, name: 'what a paused run waits for', sql: () => m57 },
 ]
 
 /** Core migrations and account migrations, in id order. */

@@ -124,6 +124,7 @@ export function analyzeWorkflow(ir: WorkflowIR, registry: ComponentRegistry): An
       if (why) errors.push(`box "${id}": ${why}`)
       continue
     }
+    if (kindInfo(comp.kind).own && registry.owns(node.use)) errors.push(`box "${id}": "${node.use}" is of the kind "${comp.kind}", which only the platform's own boxes can be`)
     const checked = checkBoxConfig(id, comp, node.config)
     errors.push(...checked.errors)
     if (checked.parsed) configs[id] = checked.parsed
@@ -150,6 +151,11 @@ export function analyzeWorkflow(ir: WorkflowIR, registry: ComponentRegistry): An
     if (e.to === triggerId) errors.push(`edge ${e.from} -> ${e.to}: nothing may lead into the trigger`)
   }
 
+  for (const [id, comp] of comps) {
+    if (!comp?.check || !configs[id] || registry.owns(comp.name)) continue
+    for (const e of comp.check({ config: configs[id], in: ir.nodes[id].in, exits: [...(out.get(id)?.keys() ?? [])] })) errors.push(`box "${id}": ${e}`)
+  }
+
   // Loops: a for-each body is everything reachable from its "default" exit.
   const loops = new Map<string, Set<string>>()
   const bodyOf = new Map<string, string>()
@@ -174,7 +180,7 @@ export function analyzeWorkflow(ir: WorkflowIR, registry: ComponentRegistry): An
       for (const b of body) {
         const comp = comps.get(b)
         const why = !comp ? undefined
-          : comp.kind === 'review' || comp.kind === 'long-agent' ? 'it can wait for a person'
+          : kindInfo(comp.kind).pauses ? kindInfo(comp.kind).pauses
           : kindInfo(comp.kind).writes ? 'it writes to another system'
           : ir.nodes[b].config.retry_for !== undefined || configs[b]?.retry_for !== undefined ? 'retry_for puts the whole run to sleep'
           : reach(b, out, (from) => !body.has(from)).has(b) ? 'it is part of a cycle'

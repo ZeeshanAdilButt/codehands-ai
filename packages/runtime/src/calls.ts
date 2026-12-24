@@ -1,6 +1,6 @@
 import { stableHash, untilAborted, type CallRecord } from '@ap/core'
 import { hasRedaction } from '@ap/ports'
-import type { BudgetLimits, EventSink, HumanAnswer, ResolvedPrompt } from '@ap/ports'
+import type { BudgetLimits, EventSink, HumanAnswer, ResolvedPrompt, WaitOutcome } from '@ap/ports'
 import { BudgetExceeded, ReplayMiss } from './errors.ts'
 
 /** What a finished run recorded, indexed for replay. */
@@ -14,6 +14,8 @@ export interface ReplaySource {
   prompts: Map<string, ResolvedPrompt>
   /** `${nodeId}|${visit}` -> the person's answer */
   reviews: Map<string, HumanAnswer>
+  /** `${nodeId}|${visit}` -> how the wait of that box ended */
+  waits: Map<string, WaitOutcome>
 }
 
 export interface ReplayPlan {
@@ -27,7 +29,7 @@ export interface ReplayPlan {
 }
 
 export function buildReplaySource(runId: string | null, events: { type: string; nodeId?: string; data: any }[]): ReplaySource {
-  const src: ReplaySource = { runId, calls: new Map(), prompts: new Map(), reviews: new Map() }
+  const src: ReplaySource = { runId, calls: new Map(), prompts: new Map(), reviews: new Map(), waits: new Map() }
   for (const e of events) {
     if (e.type.startsWith('call.') && e.nodeId && !e.data.error) {
       const list = src.calls.get(e.nodeId) ?? []
@@ -38,6 +40,7 @@ export function buildReplaySource(runId: string | null, events: { type: string; 
       for (const p of (e.data.prompts ?? []) as ResolvedPrompt[]) src.prompts.set(`${e.nodeId}|${p.key}`, p)
     }
     if (e.type === 'review.answered' && e.nodeId) src.reviews.set(`${e.nodeId}|${e.data.visit}`, e.data.answer as HumanAnswer)
+    if (e.type === 'wait.ended' && e.nodeId) src.waits.set(`${e.nodeId}|${e.data.visit}`, { state: e.data.state, until: e.data.until, result: e.data.result })
   }
   return src
 }

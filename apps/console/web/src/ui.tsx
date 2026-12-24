@@ -722,8 +722,9 @@ const KIND_PATH: Record<string, string> = {
   review: 'M12 4a4 4 0 100 8 4 4 0 000-8zM4 21c0-4.4 3.6-7 8-7s8 2.6 8 7',
   action: 'M5 12h14M13 6l6 6-6 6',
   tool: 'M4 20l6-6M14 4l6 6-4 4-6-6z',
+  wait: 'M12 4a8 8 0 100 16 8 8 0 000-16zM12 8v4l3 2',
 }
-export const KIND_LABEL: Record<string, string> = { trigger: 'Trigger', agent: 'Agent', route: 'Route', decision: 'Decision', 'for-each': 'For each', code: 'Code step', review: 'Review', action: 'Action', tool: 'Tool' }
+export const KIND_LABEL: Record<string, string> = { trigger: 'Trigger', agent: 'Agent', route: 'Route', decision: 'Decision', 'for-each': 'For each', code: 'Code step', review: 'Review', action: 'Action', tool: 'Tool', wait: 'Wait' }
 export function KindIcon({ kind, size = 16 }: { kind: string; size?: number }) {
   return (
     <svg className="ico" viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">

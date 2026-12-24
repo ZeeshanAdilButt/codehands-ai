@@ -39,6 +39,7 @@ interface ViewLike {
   nodes: { nodeId: string; status: string; error?: string | null; port?: string | null; output?: unknown; ms?: number | null; startedAt?: string | null }[]
   reviews: { id: string; nodeId: string; status: string; question?: string | null }[]
   events: { type: string; data?: any }[]
+  waitingFor?: { nodeId: string; kind: string; until?: string | null } | null
 }
 interface IrLike {
   nodes: Record<string, { label?: string }>
@@ -103,7 +104,7 @@ export function describeOutcome(view: ViewLike, ir?: IrLike): Outcome {
   const nodes = [...view.nodes].sort((a, b) => String(a.startedAt ?? '').localeCompare(String(b.startedAt ?? '')))
   const asked = view.reviews.filter((r) => r.status === 'asked')
   const path: PathStep[] = nodes.map((n) => {
-    const waiting = asked.some((r) => r.nodeId === n.nodeId)
+    const waiting = asked.some((r) => r.nodeId === n.nodeId) || (n.status === 'running' && view.waitingFor?.nodeId === n.nodeId)
     return { id: n.nodeId, label: labelOf(ir, n.nodeId), state: n.status === 'failed' ? 'failed' : waiting ? 'waiting' : n.status === 'running' ? 'running' : 'ok', ...(n.port && n.port !== 'default' ? { exit: n.port } : {}), ms: n.ms ?? null }
   })
   const start = run.startedAt ?? run.createdAt
@@ -118,6 +119,11 @@ export function describeOutcome(view: ViewLike, ir?: IrLike): Outcome {
   if (run.status === 'waiting') {
     const waiting = asked.map((r) => ({ reviewId: r.id, box: labelOf(ir, r.nodeId), question: r.question ?? 'A person has to look at this.' }))
     const who = waiting[0]
+    const f = view.waitingFor
+    if (!who && f && f.kind !== 'person') {
+      const what = f.kind === 'message' ? 'Waiting for a reply' : f.kind === 'child' ? 'Waiting for another workflow' : 'Waiting until its time'
+      return { ...base, outputs: lastOut, kind: 'waiting', waiting, headline: `${what} at "${labelOf(ir, f.nodeId)}"`, detail: f.until ? `It goes on by itself on ${new Date(f.until).toUTCString()} at the latest.` : 'It goes on by itself when that is over.' }
+    }
     return {
       ...base, outputs: lastOut, kind: 'waiting', waiting,
       headline: who ? `Waiting for a person at "${who.box}"` : 'Waiting for a person',

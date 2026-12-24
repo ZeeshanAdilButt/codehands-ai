@@ -1,8 +1,8 @@
 import { createHmac } from 'node:crypto'
 import { BadRequestError, ConflictError, NotFoundError, stableHash } from '@ap/core'
-import { executionKey, hasRedaction, openState, recording, redactor, sealState, workingValue } from '@ap/ports'
+import { closeWaits, endWait, executionKey, hasRedaction, openState, recording, redactor, sealState, workingValue } from '@ap/ports'
 import { runStep, runTrace, spanChildren, usedTexts } from './run-trace.ts'
-import type { HumanAnswer, DatabaseRoot, Logger, Queue, RunProcessor } from '@ap/ports'
+import type { HumanAnswer, DatabaseRoot, Logger, Queue, RunProcessor, WaitKind, WaitState } from '@ap/ports'
 
 export const RUN_QUEUE = 'runs'
 /** Where an answer to a review came from, for the audit log. */
@@ -10,8 +10,11 @@ export interface AnswerOrigin {
   via?: 'console' | 'email-link' | 'slack' | 'mcp'
   slackUser?: string
 }
-/** `reviewId` says which review the answer is for, so a message delivered twice can never answer a later one. */
-export type RunJob = { type: 'start'; runId: string } | { type: 'resume'; runId: string; answer: HumanAnswer; reviewId?: string } | { type: 'sealedResume'; runId: string; state: string; reviewId?: string }
+/**
+ * `reviewId` says which review the answer is for, so a message delivered twice can never answer a later one. A `wake` says
+ * that a wait is over and nothing more: the run reads how it ended from the wait's row.
+ */
+export type RunJob = { type: 'start'; runId: string } | { type: 'wake'; runId: string; waitId: string } | { type: 'resume'; runId: string; answer: HumanAnswer; reviewId?: string } | { type: 'sealedResume'; runId: string; state: string; reviewId?: string }
 
 /**
  * Whether a later answer loses nothing by the stored one having won: the same decision, and no correction of its own
@@ -121,11 +124,12 @@ export class RunsService {
       `select r.id, r.workflow, r.bundle_id, r.status, r.mode, r.trigger_kind, r.customer, r.cost_usd, r.tokens, r.error, r.parent_run_id, r.created_at, r.started_at, r.finished_at,
          (select count(*)::int from node_runs n where n.run_id = r.id) as boxes,
          (select node_id from node_runs n where n.run_id = r.id and n.status = 'failed' order by n.started_at desc nulls last limit 1) as failed_node,
-         (select node_id from reviews v where v.run_id = r.id and v.status = 'asked' order by v.asked_at limit 1) as waiting_node,
-         (select asked_at from reviews v where v.run_id = r.id and v.status = 'asked' order by v.asked_at limit 1) as waiting_since,
+         coalesce(w.node_id, (select node_id from reviews v where v.run_id = r.id and v.status = 'asked' order by v.asked_at limit 1)) as waiting_node,
+         coalesce(w.created_at, (select asked_at from reviews v where v.run_id = r.id and v.status = 'asked' order by v.asked_at limit 1)) as waiting_since,
+         w.kind as waiting_kind, w.due_at as waiting_until,
          (select node_id from node_runs n where n.run_id = r.id order by n.started_at desc nulls last, n.visit desc limit 1) as last_node,
          (select coalesce(sum(n.ms),0)::int from node_runs n where n.run_id = r.id) as active_ms
-       from runs r ${main.where} order by ${order} limit ${limit} offset ${offset}`,
+       from runs r left join run_waits w on w.tenant_id = r.tenant_id and w.id = r.waiting_on ${main.where} order by ${order} limit ${limit} offset ${offset}`,
       main.args,
     )
     const total = (await db.query(`select count(*)::int as n, coalesce(sum(r.cost_usd),0)::float as cost from runs r ${main.where}`, main.args))[0]
@@ -156,6 +160,8 @@ export class RunsService {
           trigger: r.trigger_kind as string | null, customer: r.customer as string | null, costUsd: r.cost_usd as number, tokens: r.tokens as number, error: r.error as string | null,
           parentRunId: r.parent_run_id as string | null, createdAt: iso(r.created_at), finishedAt: iso(r.finished_at), durationMs: ms, boxes: r.boxes as number,
           stoppedAt: (stopped as string | null) ?? null, waitingSince: iso(r.waiting_since),
+          /** For a run that waits: what for (`person`, `time`, `message`, `child`) and when that ends by itself. */
+          waitingFor: r.status === 'waiting' ? { kind: (r.waiting_kind ?? 'person') as WaitKind, until: iso(r.waiting_until) } : null,
         }
       }),
       total: total.n as number,
@@ -180,6 +186,9 @@ export class RunsService {
     if (!run) return undefined
     const nodes = o.summary ? [] : await db.query('select node_id, visit, attempt, status, input, output, error, port, started_at, finished_at, ms, model, prompt_versions, tokens_in, tokens_out, tokens_cached, tokens_cache_write, cost_usd from node_runs where run_id = $1 order by started_at, visit', [runId])
     const reviews = await db.query('select id, node_id, status, question, data, answer, answered_by, asked_at, answered_at from reviews where run_id = $1 order by asked_at', [runId])
+    // what the run waited for besides people, and what it waits for now
+    const waits = await db.query(`select id, node_id, visit, kind, state, due_at, created_at, ended_at from run_waits where run_id = $1 order by created_at, id`, [runId])
+    const now = waits.find((w) => run.status === 'waiting' && w.id === run.waiting_on)
     // the run page asks for the newest only: each event can carry a whole model or web call, and the page reloads
     const events = o.summary ? [] : await db.query('select * from (select seq, type, node_id, ts, data from events where run_id = $1 order by seq desc limit $2) e order by seq', [runId, o.latestEvents ?? null])
     const eventsTotal = o.latestEvents || o.summary ? Number((await db.query('select count(*)::int as n from events where run_id = $1', [runId]))[0]!.n) : events.length
@@ -189,6 +198,9 @@ export class RunsService {
       run: { startedAt: iso(run.started_at), id: run.id, workflow: run.workflow, bundleId: run.bundle_id, status: run.status, mode: run.mode, label: (run.meta?.label ?? 'live') as string, parentRunId: run.parent_run_id, trigger: run.trigger_kind, customer: run.customer, input: run.input, output: run.output, error: run.error, costUsd: run.cost_usd, tokens: run.tokens, steps: run.steps, createdAt: iso(run.created_at), finishedAt: iso(run.finished_at), purged: !!run.meta?.purged },
       nodes: nodes.map((n) => ({ nodeId: n.node_id, visit: n.visit, attempt: n.attempt, status: n.status, input: n.input, output: n.output, error: n.error, port: n.port, startedAt: iso(n.started_at), finishedAt: iso(n.finished_at), ms: n.ms, model: n.model, promptVersions: n.prompt_versions, tokensIn: n.tokens_in, tokensOut: n.tokens_out, cachedTokens: n.tokens_cached, cacheWriteTokens: n.tokens_cache_write, costUsd: n.cost_usd })),
       reviews: reviews.map((r) => ({ id: r.id, nodeId: r.node_id, status: r.status, question: r.question, data: r.data, answer: r.answer, answeredBy: r.answered_by, askedAt: iso(r.asked_at), answeredAt: iso(r.answered_at) })),
+      waits: waits.filter((w) => w.kind !== 'person').map((w) => ({ id: w.id as string, nodeId: w.node_id as string, visit: w.visit as number, kind: w.kind as WaitKind, state: w.state as WaitState, until: iso(w.due_at), startedAt: iso(w.created_at), endedAt: iso(w.ended_at) })),
+      /** The one thing a waiting run is paused at. */
+      waitingFor: now ? { id: now.id as string, nodeId: now.node_id as string, kind: now.kind as WaitKind, since: iso(now.created_at), until: iso(now.due_at) } : null,
       events: events.map((e) => ({ seq: e.seq, type: e.type, nodeId: e.node_id, ts: iso(e.ts), data: e.data })),
       eventsTotal,
       /** The texts the boxes ran with, by id (a box's promptVersions lists the ids): prompt versions, the texts added for a customer, and memories. */
@@ -340,6 +352,7 @@ export class RunsService {
         [reviewId, recorded, answer.by ?? null, pending, check],
       )
       if (rows.length) {
+        await endWait(tx, tenantId, reviewId, { state: 'answered' })
         // names of the corrected fields only: no values and no comment
         const detail = { decision: answer.decision, via: o.via, runId: r.run_id, changed: Object.keys(answer.changes ?? {}), slackUser: o.slackUser }
         await tx.query(`insert into audit_log (tenant_id, actor, action, target, detail) values ($1,$2,'review.answered',$3,$4::jsonb)`, [tenantId, answer.by ?? 'system', reviewId, JSON.stringify(detail)])
@@ -373,13 +386,14 @@ export class RunsService {
   /** Cancels a queued, running or waiting run and closes its open reviews. A run that is over is left alone. Returns whether anything changed. */
   async cancel(tenantId: string, runId: string): Promise<boolean> {
     return this.root.forTenant(tenantId).transaction(async (tx) => {
-      const rows = await tx.query(`update runs set status = 'cancelled', active_state = null, finished_at = now() where id = $1 and status in ('queued','running','waiting') returning id`, [runId])
+      const rows = await tx.query(`update runs set status = 'cancelled', waiting_on = null, active_state = null, finished_at = now() where id = $1 and status in ('queued','running','waiting') returning id`, [runId])
       if (!rows.length) return false
       await tx.query('delete from checkpoint_writes where thread_id = $1', [runId])
       await tx.query('delete from checkpoints where thread_id = $1', [runId])
       // a box that was working is over too; the pass that runs it sees the cancel and stops
       await tx.query(`update node_runs set status = 'cancelled', finished_at = now() where run_id = $1 and status in ('running','retrying')`, [runId])
       await tx.query(`update reviews set status = 'cancelled' where run_id = $1 and status = 'asked'`, [runId])
+      await closeWaits(tx, runId)
       // the same lock the event recorder takes (see lockRunLog), before the last sequence number is read
       await tx.query('select pg_advisory_xact_lock(2, hashtext($1))', [runId])
       await tx.query(`insert into events (tenant_id, run_id, seq, type, ts, data) select $1, $2, coalesce(max(seq),0)+1, 'run.cancelled', now(), '{}'::jsonb from events where run_id = $2`, [tenantId, runId])
@@ -430,7 +444,7 @@ export class Worker {
         ? JSON.parse(openState([msg.tenantId, job.runId, 'resume'], job.state, this.o.executionKey))
         : job.type === 'resume' ? job.answer : undefined
       const reviewId = job.type === 'resume' || job.type === 'sealedResume' ? job.reviewId : undefined
-      const r = await this.engine.process(msg.tenantId, job.runId, resume, { signal: lost.signal, ...(reviewId ? { reviewId } : {}) })
+      const r = await this.engine.process(msg.tenantId, job.runId, resume, { signal: lost.signal, ...(reviewId ? { reviewId } : {}), ...(job.type === 'wake' ? { waitId: job.waitId } : {}) })
       // a box with retry_for waits for its next round: the run starts again then, from its checkpoint
       if (r.retryAt) await this.queue.enqueue({ tenantId: msg.tenantId, queue: RUN_QUEUE, payload: { type: 'start', runId: job.runId } satisfies RunJob, runAt: r.retryAt, dedupeKey: `retry:${job.runId}:${r.retryAt.toISOString()}` })
       await this.queue.complete(msg.id, msg.attempts)

@@ -219,6 +219,23 @@ export interface ComponentContext {
   askHuman(payload: { question: string; data?: unknown; options?: string[] }): Promise<HumanAnswer>
 }
 
+/** What a paused run can wait for. A `person` answers a review; the others are for the platform's own waiting boxes. */
+export type WaitKind = 'person' | 'time' | 'message' | 'child'
+/** `closed`: the run ended first. */
+export type WaitState = 'open' | 'answered' | 'expired' | 'closed'
+export interface WaitOutcome {
+  state: 'answered' | 'expired'
+  /** When it would have ended, or did end, by itself. */
+  until?: string
+  result?: unknown
+}
+
+/** What a box of the kind `wait` gets on top. Only the platform's library has such boxes, so a client's box never sees this. */
+export interface WaitingContext extends ComponentContext {
+  /** Lets go of the run until this is over. `forMs` counts from the first time the box asks. One wait per box visit. */
+  wait(o: { kind: Exclude<WaitKind, 'person'>; until?: Date; forMs?: number }): Promise<WaitOutcome>
+}
+
 /** Who is asking: lets a service narrow what it returns (a customer's memories stay with that customer). */
 export interface ToolScope {
   tenantId: string
@@ -384,9 +401,10 @@ export interface RunCreator {
 export interface RunProcessor {
   /**
    * `retryAt`: a box waits to try again; start the run again at that time. `reviewId`: the review `resume` answers;
-   * an answer for a review the run is no longer waiting at is ignored. `signal`: stop the pass, it is not ours any more.
+   * an answer for a review the run is no longer waiting at is ignored. `waitId`: the wait that is over; a run that waits
+   * for something else by now is left alone. `signal`: stop the pass, it is not ours any more.
    */
-  process(tenantId: string, runId: string, resume?: HumanAnswer, opts?: { reviewId?: string; signal?: AbortSignal }): Promise<{ status: string; retryAt?: Date }>
+  process(tenantId: string, runId: string, resume?: HumanAnswer, opts?: { reviewId?: string; waitId?: string; signal?: AbortSignal }): Promise<{ status: string; retryAt?: Date }>
   markFailed(tenantId: string, runId: string, error: string): Promise<void>
 }
 
@@ -406,3 +424,4 @@ export * from './mail.ts'
 export * from './recording.ts'
 export * from './child-env.ts'
 export * from './state.ts'
+export * from './waits.ts'
