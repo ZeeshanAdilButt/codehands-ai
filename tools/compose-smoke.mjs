@@ -38,6 +38,23 @@ const env = readFileSync(join(root, 'deploy/env/agency-cloud.env.example'), 'utf
   })
   .join('\n')
 
+function run(command, args, o = {}) {
+  console.log(`$ ${command} ${args.join(' ')}`)
+  const r = spawnSync(command, args, { cwd: root, env: { ...clean, COMPOSE_PROJECT_NAME: PROJECT }, stdio: 'inherit', ...o })
+  if (r.status !== 0) throw new Error(`${command} ${args[0]} failed (${r.status})`)
+}
+
+/** Tags a copy of this commit with another version number, goes back, and lets the script upgrade to it. */
+function upgrade(version) {
+  const git = (...args) => run('git', ['-c', 'user.name=smoke', '-c', 'user.email=smoke@example.test', ...args])
+  const file = join(root, 'package.json')
+  writeFileSync(file, readFileSync(file, 'utf8').replace(/"version": "[^"]*"/, `"version": "${version}"`))
+  git('commit', '--quiet', '-am', 'smoke: a next version')
+  git('tag', `v${version}`)
+  git('checkout', '--quiet', 'HEAD~1')
+  run('sh', ['deploy/upgrade.sh', `v${version}`])
+}
+
 /** Variables of this shell would win over the .env written here. */
 const clean = { ...process.env }
 for (const k of [...Object.keys(settings), 'ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'DATABASE_URL', 'SMTP_URL', 'APP_IMAGE', 'APP_IMAGE_REPO']) delete clean[k]
@@ -133,6 +150,16 @@ try {
   token = undefined
   token = (await api('POST', '/v1/auth/login', { email: 'smoke@example.test', password: ownerPassword })).token
   if ((await status(runId)) !== 'finished') throw new Error('the restored database does not have the finished run')
+
+  // only on a CI runner: it commits and tags in the checkout to make a next version to upgrade to
+  if (process.env.GITHUB_ACTIONS) {
+    step('upgrade to a next version with deploy/upgrade.sh')
+    upgrade('999.0.0')
+    await ready()
+    if (!String(compose(['exec', '-T', 'api', 'node', '--import', 'tsx', 'apps/cli/src/ops.ts', 'version'])).includes('999.0.0')) throw new Error('the upgraded api is not the new version')
+    token = (await api('POST', '/v1/auth/login', { email: 'smoke@example.test', password: ownerPassword })).token
+    if ((await status(runId)) !== 'finished') throw new Error('the upgraded stack does not have the finished run')
+  }
 
   console.log('\nCOMPOSE SMOKE TEST PASSED')
 } catch (e) {

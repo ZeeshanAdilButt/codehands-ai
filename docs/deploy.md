@@ -11,6 +11,7 @@ What is in the repo for this:
 | `deploy/Caddyfile` | the front door: TLS, everything to the API container |
 | `deploy/env/agency-cloud.env.example`, `client-cloud.env.example` | every setting, with what it means |
 | `deploy/backup.sh`, `backup-loop.sh`, `restore.sh`, `restore-test.sh` | Postgres dump on a schedule, restoring one, and the proof that a dump restores |
+| `deploy/upgrade.sh` | upgrades the stack to a release, and goes back when that fails |
 | `.github/workflows/ci.yml` | install, type check, layer lint, tests, compose check, image build, real Postgres smoke |
 | `apps/cli/src/ops.ts` (`pnpm ops ...`) | migrate, api, worker, create-owner, reset-link, outbox, backup, restore |
 
@@ -52,7 +53,7 @@ One VM (or one small instance) per client keeps clients apart without extra work
 4. Create the client's workspace and invite their admin (`POST /v1/workspaces`, `POST /v1/invitations`, or the console).
 5. Add the model keys to `.env` (`ANTHROPIC_API_KEY`), `docker compose up -d` again to apply.
 
-Update: `git pull`, `docker compose up -d --build`. The migration job runs first. Roll back code by checking out the earlier commit; migrations only add, so the older code still runs on a newer schema (a migration that removes something would say so in its commit).
+Updating and going back are one command: see [Upgrading](#upgrading).
 
 ## The client's cloud
 
@@ -153,14 +154,57 @@ Run one migrator at a time: the compose file does, and on other platforms run it
 
 ## Upgrading
 
-1. Take a dump (see Backups) and copy it off the machine.
-2. **Connection secrets.** A connection whose `secretRef` looks like one of the platform's own settings is refused after the upgrade: names that start with `AP_` (except `AP_CONNECTION_`), `POSTGRES_`, `SMTP_URL` and its like, `PGHOST` and its like, `DATABASE_URL`, `JIFFY_`, `ANTHROPIC_`, `OPENAI_`, `DEEPSEEK_`, `COMPATIBLE_` or `CLAUDE_`. Find them before you upgrade:
-   ```bash
-   docker compose exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "select tenant_id, name, env, secret_ref from connections where secret_ref is not null"'
-   ```
-   For each one, add the same value to `.env` as `AP_CONNECTION_<NAME>` and save the connection again (`PUT /v1/connections/:name`) with that name as `secretRef`. One you missed says so on the Connections screen and in the run that needs it; nothing else stops. Names such as `CRM_TOKEN` keep working.
-3. Put the new version in place and run `docker compose up -d --build`. The `migrate` service applies the new migrations before the API and the worker start.
-4. **Slack addresses on alert rules.** An older version kept them readable in the database. A console, a desktop app, or a server with `JIFFY_VAULT_KEY` moves them into its secret store at the first start. A server without the key cannot store secrets, so they stay as they are, still work, and the API log says `a Slack address on an alert rule is still stored in plain text`. To get them out, set `AP_NOTIFY_SLACK_WEBHOOK` (see "Telling reviewers that a run waits"), then save each such rule with the channel `{ "kind": "slack" }` and no `url`. Dumps taken before still hold the old address, so make a new one in Slack.
+One command on the server, in the git checkout the stack runs from, with the stack running:
+
+```bash
+deploy/upgrade.sh v0.2.0
+```
+
+It fetches the tag, gets the image, stops the stack, takes a backup, migrates, starts the API and checks that it is ready and says the new version, starts as many workers as ran before, and opens the front door last. The stack does not answer from the stop until the front door opens. Nothing is stopped until the image is there and the new `docker-compose.yml` accepts your `.env`. Files in the `files` and `secrets` volumes are not touched.
+
+**When it fails** after the stop, it starts the version that ran before, on the same database, and says so. No data is lost. The image that ran before is kept as `jiffy-ai:rollback`, and `.env` then names it.
+
+There is one exception. A migration whose name starts with `breaking:` changes the database in a way the older version cannot use (it then refuses to start). If one was applied and no new worker had started, the script restores the backup it just took. If new workers had started, a restore would lose what they did and could repeat actions in outside systems, so the script leaves the stack stopped, prints the two commands (restore, start) and exits with code 2. You decide.
+
+`UPGRADE_HEALTH_SECONDS` (default 180) is how long the new API and workers get to become healthy.
+
+The script is for the compose file with its own `postgres` service. With a managed database or another container platform, do the same steps by hand: back up, run `pnpm ops migrate` with the new image, then replace the API and workers.
+
+### Released images or your own build
+
+By default the image is built on the server from the checkout. To pull the released image instead, put this in `.env` (the registry and name of the releases you use):
+
+```
+APP_IMAGE_REPO=ghcr.io/OWNER/REPO
+```
+
+A private package needs `docker login ghcr.io` on the server once. With released images, start the stack with `docker compose up -d --no-build`: with `--build`, compose would build the checkout and give it the release's name. `.env` also has `APP_IMAGE`, the image the stack runs; the upgrade writes it.
+
+To check a file downloaded from a release, put `SHA256SUMS` from the same release beside it and run `sha256sum -c SHA256SUMS --ignore-missing` (on Windows: `Get-FileHash FILE -Algorithm SHA256` and compare with its line).
+
+### Going back after an upgrade that worked
+
+Supported one release back. `CHANGELOG.md` says for each release whether that is safe.
+
+```bash
+docker compose stop ingress api worker backup
+git checkout v0.1.0
+# in .env: APP_IMAGE=jiffy-ai:rollback (the image from before the last upgrade), or the released image of that version
+docker compose up -d --no-build
+```
+
+When the release you leave had a breaking migration, restore the backup from before the upgrade first (see Restoring), and expect to lose what happened since.
+
+### Once, coming from an install without a version number
+
+`git fetch --tags`, `git checkout v0.1.0`, `docker compose up -d --build`, after a backup copied off the machine. Check two things first:
+
+- **Connection secrets.** A connection whose `secretRef` looks like one of the platform's own settings is refused after the upgrade: names that start with `AP_` (except `AP_CONNECTION_`), `POSTGRES_`, `SMTP_URL` and its like, `PGHOST` and its like, `DATABASE_URL`, `JIFFY_`, `ANTHROPIC_`, `OPENAI_`, `DEEPSEEK_`, `COMPATIBLE_` or `CLAUDE_`. Find them before you upgrade:
+  ```bash
+  docker compose exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "select tenant_id, name, env, secret_ref from connections where secret_ref is not null"'
+  ```
+  For each one, add the same value to `.env` as `AP_CONNECTION_<NAME>` and save the connection again (`PUT /v1/connections/:name`) with that name as `secretRef`. One you missed says so on the Connections screen and in the run that needs it; nothing else stops. Names such as `CRM_TOKEN` keep working.
+- **Slack addresses on alert rules.** An older version kept them readable in the database. A console, a desktop app, or a server with `JIFFY_VAULT_KEY` moves them into its secret store at the first start. A server without the key cannot store secrets, so they stay as they are, still work, and the API log says `a Slack address on an alert rule is still stored in plain text`. To get them out, set `AP_NOTIFY_SLACK_WEBHOOK` (see "Telling reviewers that a run waits"), then save each such rule with the channel `{ "kind": "slack" }` and no `url`. Dumps taken before still hold the old address, so make a new one in Slack.
 
 ## How long run data is kept
 
@@ -189,7 +233,7 @@ Run a dump by hand: `docker compose run --rm --no-deps --entrypoint /bin/sh back
 
 ### Restoring
 
-`deploy/restore.sh` restores one dump and replaces everything in the database. It drops and creates the database first when it holds tables (so a dump taken before an upgrade restores cleanly; the database user needs `CREATEDB`), and it creates the role `ap_app`, which a dump does not contain.
+`deploy/restore.sh` restores one dump and replaces everything in the database. When the database holds tables, the dump goes into a new database, which then takes its name; the one from before is kept as `jiffy_before_restore_...` and the script prints the command that removes it. So a restore that fails changes nothing, a dump taken before an upgrade restores cleanly, and the server needs room for both copies for a while (the database user needs `CREATEDB` and owns the database). Settings made on the database itself (`ALTER DATABASE ... SET`, rights granted on it) are not carried over; the compose stack has none. The script also creates the role `ap_app`, which a dump does not contain.
 
 Restore on the running stack:
 ```bash
@@ -230,7 +274,7 @@ Run it after the first backup, then monthly, and after any Postgres upgrade. The
 
 ## When Docker is up: the first-run checklist
 
-Run these in order on a machine with Docker. Each says what to expect. `node tools/compose-smoke.mjs` does the important part by itself (CI runs it): in a checkout without a `.env` it starts the stack under its own project name, runs a workflow that waits for a person, restarts, approves, backs up, restores onto an empty server and removes everything. Tell us about anything that differs: it is the first time they run.
+Run these in order on a machine with Docker. Each says what to expect. `node tools/compose-smoke.mjs` does the important part by itself (CI runs it, and on CI also upgrades to a next version with `deploy/upgrade.sh`; that step has not run yet): in a checkout without a `.env` it starts the stack under its own project name, runs a workflow that waits for a person, restarts, approves, backs up, restores onto an empty server and removes everything. Tell us about anything that differs: it is the first time they run.
 
 ```bash
 # 0. static check of the compose file with the example settings

@@ -160,7 +160,7 @@ describe('Dockerfile', () => {
 })
 
 describe('backup scripts', () => {
-  const scripts = ['deploy/backup.sh', 'deploy/backup-loop.sh', 'deploy/restore-test.sh', 'deploy/restore.sh']
+  const scripts = ['deploy/backup.sh', 'deploy/backup-loop.sh', 'deploy/restore-test.sh', 'deploy/restore.sh', 'deploy/upgrade.sh']
   it('parse as shell', () => {
     const sh = spawnSync('sh', ['-c', 'exit 0'])
     if (sh.error) return // no shell on this machine; the CI job runs `sh -n`
@@ -190,11 +190,15 @@ describe('backup scripts', () => {
     expect(r).toContain('trap cleanup EXIT')
     expect(r).not.toMatch(/drop database[^\n]*PGDATABASE/) // never the live one
   })
-  it('the restore creates the role a dump cannot hold, before it restores, and checks the dump before removing anything', () => {
+  it('the restore creates the role a dump cannot hold, before it restores, and never removes the database it replaces', () => {
     const r = read('deploy/restore.sh')
     expect(r.indexOf('create role ap_app')).toBeGreaterThan(0)
     expect(r.indexOf('create role ap_app')).toBeLessThan(r.indexOf('pg_restore --no-owner'))
-    expect(r.indexOf('pg_restore --list')).toBeLessThan(r.indexOf('dropdb'))
+    expect(r.indexOf('pg_restore --list')).toBeLessThan(r.indexOf('createdb'))
+    // the only database it drops is the one it made itself, when the restore into it failed
+    const drops = r.split('\n').filter((l) => /\bdropdb\b/.test(l) && !/^\s*(#|echo)/.test(l))
+    expect(drops).toEqual([expect.stringContaining('dropdb --if-exists "$TARGET"')])
+    expect(r.indexOf('rename to')).toBeGreaterThan(r.indexOf('pg_restore --no-owner'))
     expect(read('docs/deploy.md')).toContain('/deploy/restore.sh')
   })
   it('the loop runs the backup script that the compose file mounts', () => {
