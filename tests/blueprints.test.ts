@@ -56,9 +56,12 @@ describe('blueprint registry', () => {
     expect(pick('match supplier invoices to purchase orders and stop duplicate payments')).toBe('invoice-matching')
     expect(pick('qualify the people who fill in our contact form and score them')).toBe('lead-qualifying')
     expect(pick('read contracts and forms into structured data')).toBe('document-intake')
-    expect(pick('let a coding agent write changes and open a pull request')).toBe('code-change')
     expect(pick('zzz qqq')).toBeUndefined()
     expect(reg.closest('we retype purchase orders from email into our ERP')?.blueprint.meta.name).toBe('order-intake')
+  })
+  it('does not offer the code change blueprint, which nothing can run', () => {
+    expect(reg.list().map((b) => b.meta.name)).not.toContain('code-change')
+    expect(blueprints.flatMap((b) => b.components.map((c) => c.name))).not.toContain('code/run-coding-job')
   })
   it('keeps the shared prompt seeds of order intake equal to the demo defaults', async () => {
     const { defaultPrompts } = await import('@ap/components')
@@ -79,8 +82,8 @@ describe('blueprint API', () => {
       }
       const all = await get('/v1/blueprints')
       expect(all.body.map((b: any) => b.name)).toEqual(blueprints.map((b) => b.meta.name).sort())
-      expect((await get('/v1/blueprints?businessType=software')).body.map((b: any) => b.name)).toEqual(expect.arrayContaining(['code-change', 'lead-qualifying']))
-      expect((await get('/v1/blueprints?uses=actions/open-pull-request')).body.map((b: any) => b.name)).toEqual(['code-change'])
+      expect((await get('/v1/blueprints?businessType=software')).body.map((b: any) => b.name)).toContain('lead-qualifying')
+      expect((await get('/v1/blueprints?uses=actions/open-pull-request')).body).toEqual([])
       const near = (await get('/v1/blueprints?q=' + encodeURIComponent('answer our support emails faster'))).body
       expect(near[0].name).toBe('support-ticket-triage')
       const one = await get('/v1/blueprints/invoice-matching')

@@ -96,6 +96,11 @@ describe('a workflow from the owner computer to a client on the server', () => {
     expect(Object.keys(file).sort()).toEqual(['format', 'models', 'prompts', 'workflow', 'yaml'])
   })
 
+  it('has no box that nothing can run', () => {
+    expect(local.p.registry.get('code/run-coding-job')).toBeUndefined()
+    expect(server.registry.get('code/run-coding-job')).toBeUndefined()
+  })
+
   it('is refused when it has its own data tables', async () => {
     const tables = join(scratch, 'clients', T, 'fee-reader', 'tables.yaml')
     writeFileSync(tables, 'tables: []\n')

@@ -13,7 +13,6 @@ Everything here runs in the demo engine with fakes. No blueprint calls a paid mo
 | `support-ticket-triage` | software, e-commerce, services | Support email is sorted, matched to help articles, and a suggested reply is put on the ticket (never sent). Urgent or unsure goes to senior support first | senior support | 7 cases, passing |
 | `lead-qualifying` | software, agencies, b2b services | A web form is checked against the CRM, scored against the ideal customer, filed hot (sales told), nurture, or dropped | none (sales acts on the message) | 6 cases, passing |
 | `document-intake` | legal, property, insurance, hr, finance | Contracts and forms become typed records; missing required fields go to the back office | back office | 7 cases, passing |
-| `code-change` | software teams, agencies | Plan, approve the plan, code on the local runner, tests with a loop back on failure, review the diff, approve, open a pull request | tech lead (3 gates) | 7 cases, passing |
 
 Run them:
 
@@ -21,7 +20,7 @@ Run them:
 pnpm blueprints                      # list
 pnpm blueprints search match supplier invoices
 pnpm blueprints run                  # every test set, in the demo engine
-pnpm blueprints run code-change
+pnpm blueprints run order-intake
 pnpm vitest run tests/blueprints.test.ts
 ```
 
@@ -117,6 +116,8 @@ The control API serves it: `GET /v1/blueprints?q=&businessType=&uses=a,b` and `G
 | `agents/long-run` | long-agent | The long-task agent, see [long-running.md](long-running.md) |
 
 ## The code change blueprint and the local runner (Code Hands)
+
+**Not available: no process starts a code runner.** `code-change` is not in the library, so it cannot be picked, listed or run with `pnpm blueprints`. The folder and its test are kept; what follows describes that code.
 
 `code-change` is the blueprint where an agent writes code. The agent is not a model call inside the platform: it is a CLI agent on a machine the client controls, started by the local runner.
 
