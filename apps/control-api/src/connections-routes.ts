@@ -71,14 +71,14 @@ export async function removeConnectionSecret(p: Platform, tenant: string, name: 
   return { ok: true, removed }
 }
 
-/** The live workflow that reaches for this connection, if one does: by a box's own settings or by the box's code. */
-async function liveUser(p: Platform, tenant: string, name: string): Promise<string | undefined> {
+/** The live workflow that uses this, if one does: named in a box's own settings (`text`) or by the box's code. */
+async function liveUser(p: Platform, tenant: string, text: string, byCode: (box: { connections?: string[]; tools?: string[] }) => boolean): Promise<string | undefined> {
   const live = await p.root.forTenant(tenant).query<{ workflow: string; bundle_id: string }>(`select workflow, bundle_id from bundle_labels where label in ('live', 'canary')`)
   const boxes = p.registry.scoped(tenant)
   for (const l of live) {
     const b = await p.services.deployments.get(tenant, l.bundle_id)
     if (!b) continue
-    if (JSON.stringify([b.ir, b.tuning]).includes(JSON.stringify(name)) || Object.values(b.ir.nodes).some((n) => boxes.get(n.use)?.connections?.includes(name))) return l.workflow
+    if (JSON.stringify([b.ir, b.tuning]).includes(text) || Object.values(b.ir.nodes).some((n) => byCode(boxes.get(n.use) ?? {}))) return l.workflow
   }
   return undefined
 }
@@ -91,7 +91,7 @@ export async function removeConnection(p: Platform, tenant: string, name: string
   const env = Environment.parse(rawEnv ?? undefined)
   const row = await existing(p, tenant, name, env)
   if (!row) throw new NotFoundError(`There is no connection called ${name} for ${env}.`)
-  const user = env === 'live' ? await liveUser(p, tenant, name) : undefined
+  const user = env === 'live' ? await liveUser(p, tenant, JSON.stringify(name), (box) => !!box.connections?.includes(name)) : undefined
   if (user) throw new HttpError(409, `The live workflow ${user} uses the connection ${name}, so it cannot be removed.`)
   if (row.secretRef === vaultRef(tenant, name, env)) await (p.vault as Partial<WritableVault>).delete?.(row.secretRef)
   await p.root.forTenant(tenant).query('delete from connections where name = $1 and env = $2', [name, env])
@@ -99,13 +99,24 @@ export async function removeConnection(p: Platform, tenant: string, name: string
   return { ok: true }
 }
 
-/** Removes a trigger with its token and signing secret. One that starts a live workflow has to be paused first. */
+/** Gmail is signed in to once for a workspace. The sign-in goes when no email trigger, live workflow or other source uses it. */
+async function removeUnusedMailSignIn(p: Platform, tenant: string) {
+  const [mail, others] = [await p.services.mcp.getSource(tenant, 'email'), await p.services.mcp.listSources(tenant)]
+  if (mail?.kind !== 'gmail' || others.some((s) => s.name !== 'email' && s.secretRef === mail.secretRef)) return
+  if ((await p.services.ingress.sources(tenant)).some((s) => s.kind === 'email')) return
+  const tool = 'mcp.email.'
+  if (await liveUser(p, tenant, tool, (box) => !!box.tools?.some((t) => t.startsWith(tool)))) return
+  await p.services.mcp.removeSource(tenant, 'email')
+}
+
+/** Removes a trigger with its token, signing secret and unused Gmail sign-in. One that starts a live workflow has to be paused first. */
 export async function removeSource(p: Platform, tenant: string, name: string, actor: string) {
   const row = (await p.services.ingress.sources(tenant)).find((x) => x.name === name)
   if (!row) throw new NotFoundError(`no ingress source "${name}"`)
   if (row.enabled && (await p.services.deployments.labels(tenant, row.workflow as string)).live) throw new HttpError(409, `This trigger starts the live workflow ${row.workflow}. Pause it first, then remove it.`)
   await (p.vault as Partial<WritableVault>).delete?.(`slack-signing:${tenant}:${name}`)
   await p.root.forTenant(tenant).query('delete from ingress_sources where name = $1', [name])
+  if (row.kind === 'email') await removeUnusedMailSignIn(p, tenant)
   await audit(p, tenant, actor, 'source.removed', name)
   return { ok: true }
 }

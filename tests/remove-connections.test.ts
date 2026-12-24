@@ -85,4 +85,34 @@ describe('removing a saved connection or trigger', () => {
     const audit = await p.root.query<{ action: string }>(`select action from audit_log where action in ('connection.removed', 'source.removed') order by action`)
     expect(audit.map((x) => x.action)).toEqual(['connection.removed', 'source.removed', 'source.removed'])
   })
+
+  it('removes the stored Gmail sign-in with the last email trigger, and keeps it while something else uses it', async () => {
+    const signIn = (tenant: string) => p.services.mcp.upsertSource(tenant, { name: 'email', kind: 'gmail', transportType: 'http', url: 'https://gmail.googleapis.com/gmail/v1', allowTools: ['search_messages'], secretRef: `mcp:${tenant}:email`, token: '{"refreshToken":"stand-in"}' })
+    const kept = async (tenant = T) => [!!(await vault.get(`mcp:${tenant}:email`)), !!(await p.services.mcp.getSource(tenant, 'email'))]
+    const trigger = (name: string) => call('PUT', `/v1/sources/${name}`, { kind: 'email', workflow: 'nothing-live' })
+    await p.services.admin.ensureTenant('other-shop')
+    await signIn(T)
+    await signIn('other-shop')
+    await trigger('mail-a')
+    await trigger('mail-b')
+    await call('PATCH', '/v1/sources/mail-b', { enabled: false })
+
+    // a paused trigger still counts, and a webhook has nothing to do with it
+    await call('PUT', '/v1/sources/hook', { kind: 'webhook', workflow: 'nothing-live' })
+    expect((await call('DELETE', '/v1/sources/hook')).status).toBe(200)
+    expect((await call('DELETE', '/v1/sources/mail-a')).status).toBe(200)
+    expect(await kept()).toEqual([true, true])
+    expect((await call('DELETE', '/v1/sources/mail-b')).status).toBe(200)
+    expect(await kept()).toEqual([false, false])
+    expect(await kept('other-shop')).toEqual([true, true])
+
+    // a live workflow that reads mail with the same sign-in
+    await signIn(T)
+    await trigger('mail-c')
+    const ir = parseWorkflowYaml("workflow: reader\nnodes:\n  start: { use: triggers/manual }\n  a: { use: code/ask-erp }\nedges:\n  - start -> a\n")
+    const bundle = await p.services.deployments.createBundle(T, { workflow: 'reader', ir: { ...ir, description: 'mcp.email.search_messages' } as typeof ir })
+    await p.services.deployments.setLabel(T, 'reader', 'live', bundle.id)
+    expect((await call('DELETE', '/v1/sources/mail-c')).status).toBe(200)
+    expect(await kept()).toEqual([true, true])
+  })
 })

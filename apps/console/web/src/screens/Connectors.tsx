@@ -377,7 +377,7 @@ export function Connectors({ canEdit }: { canEdit: boolean }) {
                       <Button size="sm" icon="key" onClick={() => void replaceToken(src.name)}>New token</Button>
                       <Button size="sm" variant="danger" onClick={() => void dropToken(src.name)}>Remove token</Button>
                       </>}
-                      <Button size="sm" variant="danger" onClick={() => void remove(`/v1/sources/${src.name}`, `Remove the trigger ${src.name}?`, 'It stops starting runs, and its token and signing secret are deleted.', sources.reload)}>Remove</Button>
+                      <Button size="sm" variant="danger" onClick={() => void remove(`/v1/sources/${src.name}`, `Remove the trigger ${src.name}?`, src.kind === 'email' ? 'It stops starting runs. When no other email trigger or live workflow uses the Gmail sign-in, that is deleted too.' : 'It stops starting runs, and its token and signing secret are deleted.', () => { sources.reload(); mcp.reload() })}>Remove</Button>
                     </span>
                   )}
                 </div>
