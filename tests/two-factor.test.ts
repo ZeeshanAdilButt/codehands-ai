@@ -283,6 +283,88 @@ describe('turning it on and off', () => {
   })
 })
 
+describe('the rule for the installation', () => {
+  it('turns on only for an enrolled owner, and signs out whoever it covers and is not enrolled', async () => {
+    await setup()
+    await acc.createWorkspace({ id: 'acme', name: 'Acme' }, 'o')
+    const builder = await acc.createUser({ email: 'b@a.test', password: PW, role: 'agency-builder' })
+    await acc.createUser({ email: 's@acme.test', password: PW, role: 'client-staff', tenantId: 'acme' })
+    const builderSession = await acc.login('b@a.test', PW)
+    const staffSession = await acc.login('s@acme.test', PW)
+
+    expect(await code(acc.setTwoFactorRule('agency', 'o@a.test', ownerId))).toBe('409:enrol_first')
+    expect(await code(new AccountService(root!, { clock }).setTwoFactorRule('agency', 'o@a.test', ownerId))).toBe('409:two_factor_unavailable')
+    const { secret } = await enrol(ownerId)
+    expect(await acc.twoFactorRule()).toEqual({ required: 'off', available: true })
+    expect(await acc.setTwoFactorRule('agency', 'o@a.test', ownerId)).toEqual({ required: 'agency', available: true, sessionsEnded: 1 })
+    expect(await acc.authenticate(builderSession.token)).toBeUndefined()
+    expect(await acc.authenticate(staffSession.token)).toBeTruthy()
+    expect((await events('two_factor.rule_changed'))[0].detail).toEqual({ from: 'off', to: 'agency', sessionsEnded: 1 })
+
+    const n = await needed(acc.login('b@a.test', PW))
+    expect(n.mode).toBe('setup')
+    const bound = await acc.enrolDuringSignIn(n.challenge)
+    const s = await acc.confirmDuringSignIn(n.challenge, codeFor(bound.secret))
+    expect(s.recoveryCodes).toHaveLength(10)
+    expect(await acc.authenticate(s.token)).toBeTruthy()
+    nextStep()
+    expect(await code(acc.twoFactor.disable(builder, codeFor(bound.secret)))).toBe('409:two_factor_required')
+    expect(await code(acc.twoFactor.disable(ownerId, codeFor(secret)))).toBe('409:two_factor_required')
+    expect((await acc.twoFactor.status(builder)).required).toBe(true)
+
+    // after an owner reset, a covered person binds a phone again at the next sign-in
+    await acc.resetTwoFactor(builder, 'o@a.test')
+    expect((await needed(acc.login('b@a.test', PW))).mode).toBe('setup')
+
+    await acc.setTwoFactorRule('everyone', 'o@a.test', ownerId)
+    expect(await acc.authenticate(staffSession.token)).toBeUndefined()
+    expect((await needed(acc.login('s@acme.test', PW))).mode).toBe('setup')
+
+    await acc.setTwoFactorRule('off', 'cli')
+    expect((await acc.login('s@acme.test', PW)).token).toMatch(/^jfs_/)
+  })
+
+  it('ends the old sessions of a client who is given an agency seat', async () => {
+    await setup()
+    await acc.createWorkspace({ id: 'acme', name: 'Acme' }, 'o')
+    await acc.createUser({ email: 's@acme.test', password: PW, role: 'client-staff', tenantId: 'acme' })
+    await enrol(ownerId)
+    await acc.setTwoFactorRule('agency', 'o@a.test', ownerId)
+    const old = await acc.login('s@acme.test', PW)
+    const inv = await acc.invite({ email: 's@acme.test', role: 'agency-builder', by: 'o@a.test' })
+    const n = await needed(acc.acceptInvitation(new URL(inv.link).searchParams.get('token')!, { password: PW }))
+    expect(n.mode).toBe('setup')
+    expect(await acc.authenticate(old.token)).toBeUndefined()
+  })
+
+  it('is read and changed by a signed-in owner over HTTP, never by the machine key', async () => {
+    const p = await miniPlatform(basicLib, { accountCost: COST, mailer: new MemoryMailer(), env: { AP_ACCOUNT_KEY: KEY } })
+    try {
+      const app = createApp(p, { apiKey: 'svc-key' })
+      const id = await p.accounts.createUser({ email: 'o@a.test', password: PW, role: 'agency-owner' })
+      await p.accounts.createUser({ email: 'b@a.test', password: PW, role: 'agency-builder' })
+      const owner = (await p.accounts.login('o@a.test', PW)).token
+      const builder = (await p.accounts.login('b@a.test', PW)).token
+      const call = async (token: string, method: string, body?: unknown) => {
+        const r = await app.request('/v1/security/two-factor', { method, headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', 'x-role': 'agency-owner' }, body: body ? JSON.stringify(body) : undefined })
+        return { status: r.status, body: (await r.json()) as any }
+      }
+      expect(await call(owner, 'GET')).toEqual({ status: 200, body: { required: 'off', available: true } })
+      expect((await call(builder, 'GET')).status).toBe(403)
+      expect((await call('svc-key', 'PUT', { required: 'agency' })).status).toBe(400)
+      expect((await call(owner, 'PUT', { required: 'sometimes' })).status).toBe(400)
+      expect((await call(owner, 'PUT', { required: 'agency' })).body.code).toBe('enrol_first')
+      const { secret } = await p.accounts.twoFactor.start(id, PW)
+      await p.accounts.twoFactor.confirm(id, totp(base32Decode(secret), Math.floor(Date.now() / 30_000)))
+      const fresh = await needed(p.accounts.login('o@a.test', PW))
+      const s = await p.accounts.verifySecondStep(fresh.challenge, totp(base32Decode(secret), Math.floor(Date.now() / 30_000) + 1))
+      expect(await call(s.token, 'PUT', { required: 'agency' })).toEqual({ status: 200, body: { required: 'agency', available: true, sessionsEnded: 1 } })
+    } finally {
+      await p.close()
+    }
+  })
+})
+
 describe('the way back in', () => {
   it('lets an owner reset another person, who then signs in with the password alone', async () => {
     const p = await miniPlatform(basicLib, { accountCost: COST, mailer: new MemoryMailer(), env: { AP_ACCOUNT_KEY: KEY } })

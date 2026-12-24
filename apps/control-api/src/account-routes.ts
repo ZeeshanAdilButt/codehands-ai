@@ -325,6 +325,13 @@ export function registerAccountRoutes(app: Hono<Env>, o: AccountRouteOptions) {
     await a.setUserStatus(c.req.param('id'), 'active', c.get('actor'))
     return c.json({ ok: true })
   })
+  app.get('/v1/security/two-factor', async (c) => c.json(await a.twoFactorRule()))
+  app.put('/v1/security/two-factor', async (c) => {
+    const k = c.get('caller')
+    if (!k.user) throw new HttpError(400, 'a signed-in owner changes this; on the server `pnpm ops two-factor-off` turns it off')
+    const b = await body(c, z.object({ required: z.enum(['off', 'agency', 'everyone']) }))
+    return c.json(await a.setTwoFactorRule(b.required, c.get('actor'), k.user.userId, ctxOf(c)))
+  })
   /** For a signed-in owner only: with the machine key, which makes reset links too, anybody's account could be taken over. */
   app.post('/v1/users/:id/two-factor/reset', async (c) => {
     const k = c.get('caller')

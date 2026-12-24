@@ -4,7 +4,7 @@ import { checkPasswordPolicy, DEFAULT_COST, hashPassword, needsRehash, verifyPas
 import { RateLimiter } from './ratelimit.ts'
 import { hashToken, newAccountId, newToken } from './tokens.ts'
 import { isAgencyRole, isRole, type Role } from './roles.ts'
-import { TwoFactor } from './two-factor.ts'
+import { TwoFactor, type TwoFactorRule } from './two-factor.ts'
 
 const MIN = 60_000
 const HOUR = 60 * MIN
@@ -233,6 +233,35 @@ export class AccountService {
       await tx.query('update users set status = $2 where id = $1', [userId, status])
       await this.event(actor, status === 'disabled' ? 'user.disabled' : 'user.enabled', userId, {}, undefined, tx)
     })
+  }
+
+  // ---- the two-step rule for the installation ----
+
+  async twoFactorRule() {
+    return { required: await this.twoFactor.rule(), available: this.twoFactor.available }
+  }
+
+  /**
+   * Requiring it needs a key and an owner who already has it, so nobody is locked out by the change. Everyone it
+   * covers who has not set it up is signed out, and sets it up at the next sign-in. `off` needs neither.
+   */
+  async setTwoFactorRule(required: TwoFactorRule, actor: string, actingUserId?: string, ctx: Ctx = {}) {
+    if (required !== 'off') {
+      if (!this.twoFactor.available) throw new AuthError(409, 'two-step sign-in is not set up on this server (AP_ACCOUNT_KEY)', 'two_factor_unavailable')
+      if (!actingUserId || !(await this.twoFactor.enrolled(actingUserId))) throw new AuthError(409, 'turn on two-step sign-in for your own account first', 'enrol_first')
+    }
+    const sessionsEnded = await this.root.transaction(async (tx) => {
+      const from = await this.twoFactor.rule(tx)
+      await tx.query(`insert into account_settings (key, value) values ('two_factor_required', $1) on conflict (key) do update set value = excluded.value`, [required])
+      const ended = required === 'off' ? [] : await tx.query(
+        `delete from sessions s where not exists (select 1 from user_two_factor f where f.user_id = s.user_id and f.secret_sealed is not null)
+           and ($1::boolean or exists (select 1 from memberships m where m.user_id = s.user_id and m.role like 'agency-%')) returning s.id`,
+        [required === 'everyone'],
+      )
+      await this.event(actor, 'two_factor.rule_changed', undefined, { from, to: required, sessionsEnded: ended.length }, ctx.ip, tx)
+      return ended.length
+    })
+    return { required, available: this.twoFactor.available, sessionsEnded }
   }
 
   // ---- sessions ----
@@ -727,6 +756,8 @@ export class AccountService {
     const used = await tx.query('update invitations set accepted_at = $2::timestamptz where id = $1 and accepted_at is null and revoked_at is null returning id', [invitationId, this.at()])
     if (!used.length) throw new AuthError(404, 'this invitation is not valid any more', 'bad_token')
     await tx.query('insert into memberships (id, user_id, role, tenant_id) values ($1,$2,$3,$4) on conflict do nothing', [newAccountId('mem'), userId, role, tenantId])
+    // a seat can bring a person under the two-step rule: the sessions they already have were made without it
+    if (!(await this.twoFactor.enrolled(userId, tx)) && (await this.twoFactor.covers(userId, tx))) await tx.query('delete from sessions where user_id = $1', [userId])
   }
 
   // ---- OAuth identities (used by OAuthService) ----

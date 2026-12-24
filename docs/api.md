@@ -274,6 +274,8 @@ For connecting a workspace's Gmail account to its `email` MCP source, `GET /v1/o
 | `POST /v1/users/:id/disable`, `.../enable` | `{ ok }`. Disabling ends their sessions. Not yourself, not the last owner |
 | `POST /v1/users/:id/reset-link` | `{ link, expiresAt }`: a reset link made by hand, for when there is no mail |
 | `GET /v1/outbox` | messages that were not emailed, with their links |
+| `GET /v1/security/two-factor` | `{ required: "off" \| "agency" \| "everyone", available }`: who must use two-step sign-in, and whether this server has a key for it |
+| `PUT /v1/security/two-factor` | `{ required }` to `{ required, available, sessionsEnded }`. A signed-in owner only (`400` for the machine key). Requiring it needs your own two-step sign-in (`409 enrol_first`) and a key (`409 two_factor_unavailable`) |
 | `GET /v1/account-events?limit=` | sign-ins (and failures), sign-outs, ended sessions, password changes, invitations, role changes. `limit` is 1 to 500, 100 by default |
 
 ### The client view
@@ -346,6 +348,8 @@ Two rules sit on top: only an owner may put a bundle on the `live` label (builde
 | `POST /v1/users/:id/two-factor/reset` | `users.admin` | owner |
 | `GET /v1/outbox` | `users.admin` | owner |
 | `GET /v1/account-events` | `users.admin` | owner |
+| `GET /v1/security/two-factor` | `users.admin` | owner |
+| `PUT /v1/security/two-factor` | `users.admin` | owner |
 | `GET /v1/client/overview` | `status.read` | owner, builder, client admin, client staff |
 | `GET /v1/client/runs` | `status.read` | owner, builder, client admin, client staff |
 | `GET /v1/client/runs/:id` | `status.read` | owner, builder, client admin, client staff |

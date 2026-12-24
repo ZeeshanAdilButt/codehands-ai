@@ -19,6 +19,7 @@ import type { DatabaseRoot } from '@ap/ports'
  *   create-owner --email E [--name N]   first agency owner; password from AP_OWNER_PASSWORD or --password-stdin
  *   reset-link --email E          print a password reset link (works without mail)
  *   two-factor-reset --email E    forget a person's authenticator and recovery codes, and sign them out
+ *   two-factor-off                stop requiring two-step sign-in (when the account key is lost)
  *   outbox                        invitation and reset links that were not emailed
  *   backup --out FILE             logical backup as JSON (small installations; use pg_dump for big ones)
  *   restore --in FILE             load a logical backup into a fresh, migrated database
@@ -211,6 +212,11 @@ async function main() {
     await acc.resetTwoFactor(u!.id, 'cli')
     log(`two-step sign-in is off for ${u!.email}; they sign in with the password and can set it up again`)
     await root.close()
+  } else if (cmd === 'two-factor-off') {
+    const root = await openRoot()
+    await new AccountService(root).setTwoFactorRule('off', 'cli')
+    log('two-step sign-in is no longer required of anyone; people who have it on still use it')
+    await root.close()
   } else if (cmd === 'outbox') {
     const root = await openRoot()
     const rows = await new AccountService(root).outbox()
@@ -238,7 +244,7 @@ async function main() {
     log(`restored ${r.rows} rows in ${r.tables} tables`)
     await root.close()
   } else {
-    die('usage: ops migrate [--status] | api | worker | create-owner --email E | reset-link --email E | two-factor-reset --email E | outbox | backup --out FILE | restore --in FILE')
+    die('usage: ops migrate [--status] | api | worker | create-owner --email E | reset-link --email E | two-factor-reset --email E | two-factor-off | outbox | backup --out FILE | restore --in FILE')
   }
 }
 

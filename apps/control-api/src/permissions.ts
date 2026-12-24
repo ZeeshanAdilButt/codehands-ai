@@ -71,6 +71,8 @@ export const ROUTES: Record<string, Gate> = {
   'POST /v1/users/:id/two-factor/reset': P('users.admin', true),
   'GET /v1/outbox': P('users.admin', true),
   'GET /v1/account-events': P('users.admin', true),
+  'GET /v1/security/two-factor': P('users.admin', true),
+  'PUT /v1/security/two-factor': P('users.admin', true),
 
   // ---- the client's own view ----
   'GET /v1/client/overview': P('status.read'),
