@@ -36,16 +36,17 @@ export async function platformFor(bp: Blueprint, o: PlatformOptions = {}): Promi
 /**
  * Gives a workspace what a blueprint needs to run its sample cases: the models it uses, run budgets, and its stand-in
  * systems (fake databases and web services that live in this process). Safe to call again: it does nothing when the
- * workspace already has the blueprint's connections.
+ * workspace already has the blueprint's connections, except for a blueprint that shares them with another one and adds
+ * only what is missing (`setupAgain`). `dataDir` is where the stand-ins may keep what was written to them.
  */
-export async function prepareWorkspaceForBlueprint(p: Platform, bp: Blueprint, tenantId: string): Promise<{ systems: string[] }> {
+export async function prepareWorkspaceForBlueprint(p: Platform, bp: Blueprint, tenantId: string, o: { dataDir?: string } = {}): Promise<{ systems: string[] }> {
   const s = p.services
   for (const m of bp.models) await s.admin.upsertModel(tenantId, m)
   if (!(await s.budgets.list(tenantId)).length) await s.budgets.set(tenantId, 'run', { maxCostUsd: 0.5, maxSteps: 400, maxSeconds: 300 })
   const have = new Set((await s.connections.list(tenantId)).map((c) => c.name))
   const wanted = bp.meta.systems.map((x) => x.name)
-  if (wanted.length && wanted.every((n) => have.has(n))) return { systems: wanted }
-  await bp.setup?.(p, tenantId)
+  if (!bp.setupAgain && wanted.length && wanted.every((n) => have.has(n))) return { systems: wanted }
+  await bp.setup?.(p, tenantId, o)
   return { systems: wanted }
 }
 
@@ -53,14 +54,14 @@ export async function prepareWorkspaceForBlueprint(p: Platform, bp: Blueprint, t
  * Sets one tenant up for a blueprint: the first prompts (labelled live), the models, whatever fake systems,
  * connections and policies the blueprint asks for, a run budget, and a bundle of its workflow labelled live.
  */
-export async function seedBlueprint(p: Platform, bp: Blueprint, tenantId = 'demo') {
+export async function seedBlueprint(p: Platform, bp: Blueprint, tenantId = 'demo', o: { dataDir?: string } = {}) {
   const s = p.services
   await s.admin.ensureTenant(tenantId, `${bp.meta.title} (demo)`)
   for (const [key, text] of Object.entries(bp.prompts)) await s.prompts.addVersion(tenantId, key, text, { by: 'seed', note: 'first version', label: 'live' })
   for (const m of bp.models) await s.admin.upsertModel(tenantId, m)
   await s.budgets.set(tenantId, 'run', { maxCostUsd: 0.5, maxSteps: 400, maxSeconds: 300 })
   await s.budgets.set(tenantId, 'tenant-day', { maxCostUsd: 5 })
-  const fakes = (await bp.setup?.(p, tenantId)) ?? {}
+  const fakes = (await bp.setup?.(p, tenantId, o)) ?? {}
   const ir = parseWorkflowYaml(bp.workflowYaml)
   const bundle = await s.deployments.createBundle(tenantId, { workflow: ir.workflow, ir, codeRef: `blueprint:${bp.meta.name}`, by: 'seed' })
   await s.deployments.promote(tenantId, ir.workflow, bundle.id, 'live', { by: 'seed' })

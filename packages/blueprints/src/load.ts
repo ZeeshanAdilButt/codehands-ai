@@ -16,6 +16,7 @@ export interface BlueprintParts {
   fakeModel: Blueprint['fakeModel']
   models?: ModelSeed[]
   setup?: Blueprint['setup']
+  setupAgain?: boolean
   restore?: Blueprint['restore']
   start?: Blueprint['start']
 }
@@ -45,6 +46,7 @@ export function defineBlueprint(from: string, parts: BlueprintParts): Blueprint 
     models: parts.models ?? defaultModels,
     fakeModel: parts.fakeModel,
     setup: parts.setup,
+    setupAgain: parts.setupAgain,
     restore: parts.restore,
     start: parts.start,
   }
