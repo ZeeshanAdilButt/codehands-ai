@@ -47,7 +47,12 @@ export function chooseUse(kind: string, id: string, wanted: string | undefined, 
   const hit = wanted ? catalog.find((c) => c.name === wanted) : undefined
   if (hit) return { use: hit.name, needsCode: false }
   if (wanted && USE_RE.test(wanted)) return { use: wanted, needsCode: true }
-  return { use: `${FOLDER[kind] ?? 'code'}/${slug(id)}`, needsCode: true }
+  // a new box never takes the name of a library box: the client's box could not be loaded under it
+  const made = `${FOLDER[kind] ?? 'code'}/${slug(id)}`
+  const taken = (name: string) => catalog.some((c) => c.name === name && !c.own)
+  let use = made
+  for (let n = 2; taken(use); n++) use = `${made}-${n}`
+  return { use, needsCode: true }
 }
 
 const promptKeyOf = (s: Step) => `${slug(s.id)}.main`

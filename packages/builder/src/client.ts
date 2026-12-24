@@ -206,6 +206,7 @@ export interface LoadReport {
 /** Loads `<dir>/*\/components/<folder>/<name>/component.ts`. Give the registry of the workspace the folder belongs to (`registry.scoped`). */
 export async function loadClientComponents(clientsDir: string, registry: ComponentRegistry, only?: string): Promise<LoadReport> {
   const report: LoadReport = { loaded: [], failed: [] }
+  registry.forgetRefused(only)
   if (!existsSync(clientsDir)) return report
   for (const c of readdirSync(clientsDir)) {
     if (only && c !== only) continue
@@ -225,7 +226,9 @@ export async function loadClientComponents(clientsDir: string, registry: Compone
           registerOrReplace(registry, def)
           report.loaded.push(def.name)
         } catch (e) {
-          report.failed.push({ file: relative(clientsDir, file).replace(/\\/g, '/'), error: (e as Error).message })
+          const error = (e as Error).message
+          registry.refuse(`${folder}/${name}`, `the client's own box "${folder}/${name}" could not be used: ${error}`, c)
+          report.failed.push({ file: relative(clientsDir, file).replace(/\\/g, '/'), error })
         }
       }
     }

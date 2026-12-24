@@ -1,6 +1,7 @@
 /** One client's box is that client's alone, whatever another client called theirs. */
 import { afterAll, describe, expect, it } from 'vitest'
-import { ComponentRegistry } from '@ap/core'
+import { ComponentRegistry, parseWorkflowYaml } from '@ap/core'
+import { analyzeWorkflow } from '@ap/runtime'
 import { closeBoxes, loadClientComponents, setComponentImporter } from '@ap/builder'
 import { createPlatform } from '@ap/control-api'
 import { clientFolder } from '../packages/builder/test/box-fixture.ts'
@@ -44,7 +45,12 @@ describe('boxes of two workspaces', () => {
 
     const refused = await loadClientComponents(box('north', 'actions/send-email', 1), registry.scoped('north'))
     expect(refused.failed.map((x) => x.error)).toEqual([expect.stringContaining('platform\'s own library')])
-    expect(registry.scoped('north').get('actions/send-email')).toBe(library)
+    // the workflow that names it does not quietly get the library's box instead: it says why it cannot run
+    const north = registry.scoped('north')
+    expect(north.get('actions/send-email')).toBeUndefined()
+    const flow = parseWorkflowYaml('workflow: send\nversion: 1\nnodes:\n  start: { use: triggers/manual }\n  a: { use: actions/send-email }\nedges:\n  - start -> a\n')
+    expect(analyzeWorkflow(flow, north).errors.join(' ')).toMatch(/platform's own library/)
+    expect(registry.scoped('south').get('actions/send-email')).toBe(library)
     await p.close()
   })
 })
