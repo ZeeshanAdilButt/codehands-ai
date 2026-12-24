@@ -88,7 +88,9 @@ const pkgDir = (dir, name) => {
 const nm = (name, from) => copy(real(from), join('node_modules', name))
 nm('@electric-sql/pglite', pkgDir(root, '@electric-sql/pglite'))
 nm('zod', pkgDir(root, 'zod')) // vendored into each project as its copy of zod
-nm('yaml', pkgDir(root, 'yaml')) // the platform sources a box run apart is bundled from import it
+// The isolated box loader resolves and allows YAML under repoRoot/node_modules.
+// The packaged repoRoot is stage/repo, one level below the server bundle.
+copy(real(pkgDir(root, 'yaml')), join('repo', 'node_modules', 'yaml'))
 const esb = real(pkgDir(join(root, 'packages', 'builder'), 'esbuild'))
 nm('esbuild', esb)
 nm('@esbuild/win32-x64', join(dirname(esb), '@esbuild', 'win32-x64'))
