@@ -98,11 +98,11 @@ The console uses the first of these, decided once at start: `DATABASE_URL` from 
 
 A connection string is a secret. It is kept encrypted in its own file (not in the connector vault, so no workflow can name it), no answer returns it and it is shown only with the password as `****`.
 
-Switching does not move data, and takes effect at the next start. An empty database gets its tables, the demo workspace and a first owner account as on a first start. Client folders and uploaded files stay on the machine. When the saved database cannot be reached, or the saved file cannot be opened, the console does not start and says why: falling back to the built-in database would look like lost data. Delete `database.enc.json` to go back, or set `DATABASE_URL`. The command line tools (`pnpm ops`) do not read the saved choice.
+Switching does not move data, and takes effect at the next start. An empty database gets its tables, the demo workspace and a first owner account as on a first start. Client folders and uploaded files stay on the machine. When the saved database cannot be reached, or the saved file cannot be opened, the console does not start and says why: falling back to the built-in database would look like lost data. Delete `database.enc.json` to go back, or set `DATABASE_URL`. The command line tools (`pnpm ops`) do not read the saved choice, except `export-workflow`.
 
 ## Data tables
 
-A client folder may declare tables of its own in one file, `tables.yaml`. The **Data tables** card on the client folder screen edits it, shows the exact SQL it means, and lets the agency owner apply it. Saving the file changes nothing in the database.
+A client folder may declare tables of its own in one file, `tables.yaml`. The **Data tables** card on the client folder screen edits it, shows the exact SQL it means, and lets the agency owner apply it. Saving the file changes nothing in the database. A deployment keeps the `tables.yaml` it was made with, so an exported workflow names the tables it needs.
 
 ```yaml
 tables:

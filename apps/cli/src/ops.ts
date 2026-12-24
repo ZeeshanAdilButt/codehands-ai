@@ -20,6 +20,8 @@ import type { DatabaseRoot } from '@ap/ports'
  *   outbox                        invitation and reset links that were not emailed
  *   backup --out FILE             logical backup as JSON (small installations; use pg_dump for big ones)
  *   restore --in FILE             load a logical backup into a fresh, migrated database
+ *   export-workflow --workspace W --workflow N --out FILE [--label L | --deployment ID]
+ *                                 one deployment (default: the live one) as a file, without secrets or run data
  */
 const args = process.argv.slice(2)
 const cmd = args[0]
@@ -195,8 +197,23 @@ async function main() {
     const r = await restoreLogical(root, JSON.parse(readFileSync(file, 'utf8')))
     log(`restored ${r.rows} rows in ${r.tables} tables`)
     await root.close()
+  } else if (cmd === 'export-workflow') {
+    const need = (n: string) => {
+      const v = opt(n)
+      return v && !v.startsWith('--') ? v : die(`--${n} is required. Usage: ops export-workflow --workspace W --workflow N --out FILE [--label L | --deployment ID]`)
+    }
+    const o = { tenant: need('workspace'), workflow: need('workflow'), out: need('out'), label: flag('label') ? need('label') : undefined, deployment: flag('deployment') ? need('deployment') : undefined }
+    if (o.label && o.deployment) die('Give --label or --deployment, not both.')
+    // loaded here only: no other command needs the blueprints
+    const { exportToFile } = await import('./export-workflow.ts')
+    const { deployment, pkg, out } = await exportToFile({ ...o, dataDir: dataDir() }).catch((e: Error) => die(e.message))
+    const list = (names: string[]) => names.join(', ') || 'none'
+    log(`Exported deployment ${deployment} of ${pkg.workflow} to ${out}`)
+    log(`Boxes: ${Object.keys(pkg.ir.nodes).length}. Prompts: ${list(Object.keys(pkg.prompts))}. Custom code: ${list(Object.keys(pkg.code?.components ?? {}))}.`)
+    log(`The other installation needs connections: ${list(pkg.needs.connections)}. Models: ${list(pkg.needs.models)}. Data tables: ${list(pkg.needs.tables)}.`)
+    log(`Hash: ${pkg.hash}`)
   } else {
-    die('usage: ops migrate [--status] | api | worker | create-owner --email E | reset-link --email E | outbox | backup --out FILE | restore --in FILE')
+    die('usage: ops migrate [--status] | api | worker | create-owner --email E | reset-link --email E | outbox | backup --out FILE | restore --in FILE | export-workflow --workspace W --workflow N --out FILE [--label L | --deployment ID]')
   }
 }
 

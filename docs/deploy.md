@@ -12,7 +12,7 @@ What is in the repo for this:
 | `deploy/env/agency-cloud.env.example`, `client-cloud.env.example` | every setting, with what it means |
 | `deploy/backup.sh`, `backup-loop.sh`, `restore-test.sh` | Postgres dump on a schedule, and the proof that a dump restores |
 | `.github/workflows/ci.yml` | install, type check, layer lint, tests, compose check, image build, real Postgres smoke |
-| `apps/cli/src/ops.ts` (`pnpm ops ...`) | migrate, api, worker, create-owner, reset-link, outbox, backup, restore |
+| `apps/cli/src/ops.ts` (`pnpm ops ...`) | migrate, api, worker, create-owner, reset-link, outbox, backup, restore, export-workflow |
 
 Docker was not running on the machine where this was written. The compose file is checked statically (`tests/deploy.test.ts`: services, dependencies, health checks, published ports, volumes, every variable it reads exists in the env template) and everything else is tested on embedded Postgres (PGlite). **Nothing here has been started with Docker or run against a real Postgres yet.** The first-run checklist near the end is what to run once Docker is up.
 
@@ -205,9 +205,27 @@ docker compose down -v
 
 On Windows with Docker Desktop use WSL or Git Bash for the `sed` and `curl` lines.
 
+## Exporting a workflow
+
+On the computer where the workflow was built:
+
+```sh
+pnpm ops export-workflow --workspace acme --workflow order-intake --out order-intake.json
+```
+
+It exports the live deployment. Use `--label draft` or `--deployment ID` for another one. Without `DATABASE_URL` or `AP_DATA_DIR` it reads the console's own data folder. The embedded database is copied to a temporary folder first, so the console can stay open; the copy is deleted afterwards.
+
+The file holds the workflow, its box settings, the prompts it uses, its custom components with the files they import, `tables.yaml`, a format version and a hash. Everything comes from the deployment, so later changes in the client folder do not matter and the same deployment always gives the same hash. Connections, models and data tables are listed by name only.
+
+It does not hold secrets, connection settings, runs, documents, test cases, approved memories or extra prompt text for one customer. The export stops, and names the place, when a setting, prompt or file contains a saved secret of the workspace or looks like a key or password. That check cannot recognise every secret, so look through the file before you send it to anyone.
+
+A deployment made before it could hold what the export needs is refused with "Deploy the workflow again".
+
+Boxes that belong to the library or a blueprint are not in the file: the other installation must have them.
+
 ## Not done yet
 
-- Building on a hosted stack (see "What the hosted console can do"). A deployment carries its own custom boxes and the worker can run them, but there is no way yet to move a deployment from your computer to the stack. Also, a Gmail sign-in cannot be saved (the server's secret store is read only).
+- Building on a hosted stack (see "What the hosted console can do"). A deployment carries its own custom boxes and the worker can run them, and `pnpm ops export-workflow` writes one to a file (see below), but there is no import yet. Also, a Gmail sign-in cannot be saved (the server's secret store is read only).
 - Object storage for files, a cloud secret manager adapter, a shared (not per process) login throttle.
 - pg-boss as the queue; today the Postgres queue in `packages/adapters/src/queue.ts` runs.
 - Zero-downtime deploys: `docker compose up -d --build` replaces the API and workers one service at a time with a short gap. Runs in flight resume from their checkpoints.
