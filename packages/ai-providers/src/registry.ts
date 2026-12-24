@@ -15,8 +15,8 @@ export interface RegistryOptions {
   anthropicFetch?: typeof fetch
   /** The Anthropic key saved by the owner, from wherever it is kept encrypted. */
   savedAnthropicKey?: () => Promise<string | undefined>
-  claude?: { command?: string; prefixArgs?: string[] }
-  codex?: { command?: string; prefixArgs?: string[] }
+  claude?: { command?: string; prefixArgs?: string[]; passEnv?: RegExp[] }
+  codex?: { command?: string; prefixArgs?: string[]; passEnv?: RegExp[] }
 }
 
 /** The "Ask with" choices behind one interface. Remembers the last pick. */

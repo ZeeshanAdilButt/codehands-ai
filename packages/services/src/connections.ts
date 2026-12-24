@@ -235,7 +235,7 @@ export class ConnectionService implements ConnectionFactory {
       }
     }
     return {
-      query: (sql, params) => during(() => db.query(sql, params)) as ReturnType<Database['query']>,
+      query: <R,>(sql: string, params?: unknown[]) => during(() => db.query<R>(sql, params)),
       exec: (sql) => during(() => db.exec(sql)),
       transaction: (fn) => during(() => db.transaction(fn)),
     }
