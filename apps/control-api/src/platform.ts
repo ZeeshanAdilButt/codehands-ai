@@ -14,7 +14,7 @@ import { RunEngine, analyzeWorkflow, validateTuning, type EngineDeps } from '@ap
 import {
   AdminService, BudgetService, ConnectionService, DeploymentService, IngressService, McpService, MemoryService, MonitoringService, PolicyService,
   PromptService, RetentionService, RunsService, TestService, Worker, type BundleLabel, type BundleValidator, type Drivers,
-  AccountService, ClientTableService, ClientViewService, OAuthService, ReviewNoticeService, type FetchLike, type McpConnector, type ScryptCost,
+  AccountService, ClientTableService, ClientViewService, HeartbeatService, OAuthService, ReviewNoticeService, type FetchLike, type McpConnector, type ScryptCost,
 } from '@ap/services'
 import { createQuality, migrateQuality, type Mailer as AlertMailer } from '@ap/quality'
 import { createRegistry, tools as libraryTools, orderIntakeModel } from '@ap/components'
@@ -48,7 +48,8 @@ export interface PlatformOptions {
   /** Connection kinds added to the built-in ones (`postgres`, `pglite`, `fetch`, `fake`). */
   drivers?: { database?: Drivers['database']; http?: Drivers['http'] }
   vault?: Vault
-  worker?: { retryInMs?: number }
+  /** `workerId` names this process in the queue's `locked_by` and in its heartbeat. */
+  worker?: { retryInMs?: number; workerId?: string }
   /** Accounts: outgoing mail (default: SMTP_URL from the environment, else none), the console address for links, scrypt cost, clock. */
   mailer?: Mailer
   consoleUrl?: string
@@ -281,7 +282,8 @@ export async function createPlatform(o: PlatformOptions = {}) {
   for (const { id } of await root.query<{ id: string }>(`select distinct tenant_id as id from alert_rules where channels::text like '%"url"%'`).catch(() => [])) {
     await quality.alerts.hideStoredWebhooks(id).catch((error) => log.error('a Slack address on an alert rule is still stored in plain text', { workspace: id, error }))
   }
-  const worker = new Worker(queue, engine, { retryInMs: o.worker?.retryInMs ?? 200, log })
+  const worker = new Worker(queue, engine, { retryInMs: o.worker?.retryInMs ?? 200, workerId: o.worker?.workerId, log })
+  const heartbeats = new HeartbeatService(root)
   const defaultMailboxFactory = async (tenantId: string, src: { name: string; settings: Record<string, any> }): Promise<Mailbox | undefined> => {
     const secretRef = `mcp:${tenantId}:email`
     const secret = await vault.get(secretRef)
@@ -308,11 +310,11 @@ export async function createPlatform(o: PlatformOptions = {}) {
     detail: { source, messages: stuck },
   })
   const pollMailboxes = () => ingress.pollEnabledEmails(mailboxFactory, mailboxFailed, mailStuck)
-  const startMailboxPolling = (intervalMs = 60_000) => ingress.loop(mailboxFactory, intervalMs, mailboxFailed, mailStuck)
+  const startMailboxPolling = (intervalMs = 60_000, onPass?: () => unknown) => ingress.loop(mailboxFactory, intervalMs, mailboxFailed, mailStuck, onPass)
 
   return {
     root, registry, engine, engineDeps, queue, worker, documents, vault, fake, chatProviders, accounts, oauth, mailer, consoleUrl, publicUrl, quality, documentStore, tools: toolMap,
-    pollMailboxes, startMailboxPolling, reviewNotices, log,
+    pollMailboxes, startMailboxPolling, reviewNotices, heartbeats, log,
     /**
      * Parses a workflow file, stores it as a bundle (checked against the library) and points a label at it.
      * The one call every seed, CLI and test uses to put a workflow in place.
