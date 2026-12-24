@@ -107,6 +107,7 @@ export function defineComponent<C, I, O, Ctx = any>(def: ComponentDef<C, I, O, C
 
 export class ComponentRegistry {
   private map = new Map<string, ComponentDef>()
+  private workspaces = new Map<string, Map<string, ComponentDef>>()
   register(def: ComponentDef): this {
     if (this.map.has(def.name)) throw new Error(`component already registered: ${def.name}`)
     this.map.set(def.name, def)
@@ -124,6 +125,52 @@ export class ComponentRegistry {
   }
   list(): ComponentDef[] {
     return [...this.map.values()]
+  }
+  /** Adds a box, replacing an older one of the same name. */
+  put(def: ComponentDef): void {
+    this.map.set(def.name, def)
+  }
+  /** What one workspace sees: the boxes of its own client folders first, then the shared library. */
+  scoped(workspace: string): ComponentRegistry {
+    let own = this.workspaces.get(workspace)
+    if (!own) this.workspaces.set(workspace, (own = new Map()))
+    return new WorkspaceRegistry(this, own)
+  }
+  /** Forgets every workspace's own boxes (the project they came from is closed). */
+  clearWorkspaces(): void {
+    for (const own of this.workspaces.values()) own.clear()
+  }
+}
+
+/** The shared library seen by one workspace. What it registers is that workspace's alone. */
+class WorkspaceRegistry extends ComponentRegistry {
+  constructor(private shared: ComponentRegistry, private own: Map<string, ComponentDef>) {
+    super()
+  }
+  override register(def: ComponentDef): this {
+    if (this.has(def.name)) throw new Error(`component already registered: ${def.name}`)
+    this.put(def)
+    return this
+  }
+  override put(def: ComponentDef): void {
+    // a box of the library means the same thing in every workspace
+    if (this.shared.has(def.name)) throw new Error(`"${def.name}" is a box of the platform's own library. Give the client's box another name.`)
+    this.own.set(def.name, def)
+  }
+  override unregister(name: string): boolean {
+    return this.own.delete(name)
+  }
+  override get(name: string): ComponentDef | undefined {
+    return this.own.get(name) ?? this.shared.get(name)
+  }
+  override has(name: string): boolean {
+    return !!this.get(name)
+  }
+  override list(): ComponentDef[] {
+    return [...this.shared.list().filter((d) => !this.own.has(d.name)), ...this.own.values()]
+  }
+  override scoped(workspace: string): ComponentRegistry {
+    return this.shared.scoped(workspace)
   }
 }
 
