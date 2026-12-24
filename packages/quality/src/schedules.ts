@@ -251,11 +251,11 @@ export class ScheduleService {
   }
 
   /** Poll until `stop()` is called, like the worker loop. */
-  loop(pollMs = 15_000, onError?: (e: unknown) => void): { stop: () => Promise<void> } {
+  loop(pollMs = 15_000, onError?: (e: unknown) => void, onPass?: () => unknown): { stop: () => Promise<void> } {
     let stopped = false
     const done = (async () => {
       while (!stopped) {
-        await this.tick({ onError }).catch((e) => onError?.(e))
+        await this.tick({ onError }).then(() => onPass?.()).catch((e) => onError?.(e))
         for (let waited = 0; waited < pollMs && !stopped; waited += 250) await new Promise((r) => setTimeout(r, Math.min(250, pollMs)))
       }
     })()
