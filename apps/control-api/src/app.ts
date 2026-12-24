@@ -305,7 +305,7 @@ export function createApp(p: Platform, o: AppOptions = {}) {
     return c.json(await s.runs.search(t(c), { status: q.status, workflow: q.workflow, trigger: q.trigger, customer: q.customer, mode: q.mode, from: q.from, to: q.to, q: q.q, sort: q.sort as (typeof sorts)[number] | undefined, limit: num(q.limit), offset: num(q.offset) }))
   })
   app.get('/v1/runs/:id', async (c) => {
-    const r = await s.runs.get(t(c), c.req.param('id'))
+    const r = await s.runs.get(t(c), c.req.param('id'), { latestEvents: 2000 })
     if (!r) throw new HttpError(404, 'run not found')
     return c.json(r)
   })

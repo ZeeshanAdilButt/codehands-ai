@@ -17,6 +17,8 @@ interface RunView {
   nodes: NodeRow[]
   reviews: { id: string; nodeId: string; status: string; question: string; data: unknown; answer: any; answeredBy: string | null; askedAt: string; answeredAt: string | null }[]
   events: EventRow[]
+  /** All the events of the run; the page gets only the newest ones. */
+  eventsTotal?: number
   prompts: { id: string; key: string; version: number; text: string }[]
   replays: { id: string; status: string; mode: string; costUsd: number; createdAt: string }[]
 }
@@ -110,7 +112,7 @@ export function RunDetail({ id }: { id: string }) {
         <Stat label="Started by" value={r.trigger ?? 'unknown'} sub={r.bundleId ? <a href={`#/deployments/${r.workflow}`}>Deployment {short(r.bundleId)}</a> : undefined} />
       </div>
 
-      <Tabs label="Run details" value={tab} onChange={setTab} tabs={[['timeline', 'Timeline'], ['flow', 'Flow'], ['data', 'Input and result'], ['events', `Events (${d.events.length})`], ['replays', `Replays (${d.replays.length})`]]} />
+      <Tabs label="Run details" value={tab} onChange={setTab} tabs={[['timeline', 'Timeline'], ['flow', 'Flow'], ['data', 'Input and result'], ['events', `Events (${d.eventsTotal ?? d.events.length})`], ['replays', `Replays (${d.replays.length})`]]} />
 
       {tab === 'timeline' && (
         <section className="card flush" aria-label="Boxes of this run">
@@ -136,6 +138,7 @@ export function RunDetail({ id }: { id: string }) {
       )}
 
       {tab === 'data' && <DataTab run={d} parent={parent.data} />}
+      {tab === 'events' && (d.eventsTotal ?? 0) > d.events.length && <Notice>Showing the latest {num(d.events.length)} of {num(d.eventsTotal!)} events. Boxes from early in the run may show no calls.</Notice>}
       {tab === 'events' && <EventsTab events={d.events} start={r.startedAt ?? r.createdAt} label={label} />}
       {tab === 'replays' && <ReplaysTab run={d} />}
 
