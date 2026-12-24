@@ -48,8 +48,19 @@ const fakes = join(here, '..', 'test', 'fakes')
 // only a shim for node, not its folder: whatever else is installed beside node (a real claude or codex) must stay out of reach
 const shims = join(scratch, 'shims')
 mkdirSync(shims)
+// The launch check records the terminal's actual working directory. A probe must never count as a launch.
+const opened = join(shims, 'codex-project.txt')
+writeFileSync(join(shims, 'codex.cmd'), [
+  '@echo off',
+  'if "%~1"=="--version" (echo codex-cli 1.0.0 & exit /b 0)',
+  'if "%~1"=="login" (echo Logged in using ChatGPT & exit /b 0)',
+  'if not "%~1"=="" exit /b 1',
+  'cd > "%~dp0codex-project.txt"',
+  '',
+].join('\r\n'))
 writeFileSync(join(shims, 'node.cmd'), `@"${process.execPath}" %*\r\n`)
-const PATH = [fakes, shims, dirname(findExecutable('git')!), join(sys, 'System32')].join(';')
+// Prefer the signed-in stand-in for this walkthrough over the signed-out fixture.
+const PATH = [shims, fakes, dirname(findExecutable('git')!), join(sys, 'System32')].join(';')
 const identity = { name: 'Verify Owner', email: 'verify@example.com' }
 const env: NodeJS.ProcessEnv = {
   PATH, Path: PATH, PATHEXT: process.env.PATHEXT, SystemRoot: sys, ComSpec: process.env.ComSpec, TEMP: process.env.TEMP, TMP: process.env.TMP, APPDATA: join(scratch, 'appdata'), LOCALAPPDATA: process.env.LOCALAPPDATA,
@@ -120,7 +131,7 @@ const pageCall = (c: Cdp): Call => async (method, path, body) => {
 let DEBUG = 0
 const newDebugPort = async () => (DEBUG = await findFreePort([], [9400, 9899]))
 let app: ChildProcess | undefined
-const launch = (extra: string[] = [], e: NodeJS.ProcessEnv = env) => spawn(exe!, [`--remote-debugging-port=${DEBUG}`, ...extra], { env: e, stdio: 'ignore', windowsHide: false })
+const launch = (extra: string[] = [], e: NodeJS.ProcessEnv = env) => spawn(exe!, [`--remote-debugging-port=${DEBUG}`, '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', ...extra], { env: e, stdio: 'ignore', windowsHide: false })
 const exited = (p: ChildProcess, ms: number) => new Promise<number | null | 'timeout'>((res) => { if (p.exitCode !== null) return res(p.exitCode); const t = setTimeout(() => res('timeout'), ms); p.once('exit', (c) => (clearTimeout(t), res(c))) })
 const lastPort = () => JSON.parse(readFileSync(join(userData, 'shell-settings.json'), 'utf8')).lastPort as number
 
@@ -167,10 +178,35 @@ async function runExe() {
   await sleep(3000)
   await cdp.shot('03-client-desktop.png')
   await cdp.shot('04-client-375.png', 375, 800)
+  const press = async (label: string) => {
+    for (let i = 0; i < 60; i++) {
+      if (await cdp.eval<boolean>(`(() => {
+        const b = [...document.querySelectorAll('button')].find(el => !el.disabled && el.innerText.trim() === ${JSON.stringify(label)})
+        if (!b) return false
+        b.click()
+        return true
+      })()`)) return
+      await sleep(250)
+    }
+    throw new Error('Button missing or disabled: ' + label)
+  }
+  await press('Review workflow files')
+  const ui = windowUi(cdp)
+  await ui.waitFor('.file-chips input:checked', 15_000)
+  const selected = await cdp.eval<string[]>(`[...document.querySelectorAll('.file-chips label')].filter(el => el.querySelector('input:checked')).map(el => el.querySelector('code').textContent)`)
+  const folder = 'clients/demo-shop/demo-orders/'
+  check('workflow review selects the generated files for this workflow only', selected.includes(folder + 'workflow.yaml') && selected.includes(folder + 'spec.json') && selected.every(f => f.startsWith(folder)))
+  await cdp.shot('workflow-files.png')
+  await press('Cancel')
   await cdp.eval('location.hash = "/projects"; location.reload()')
   await sleep(2500)
   await cdp.shot('05-project-desktop.png')
   await cdp.shot('06-project-375.png', 375, 800)
+  check('Codex has not been opened by a readiness probe', !existsSync(opened))
+  await press('Open in Codex')
+  for (let i = 0; i < 80 && !existsSync(opened); i++) await sleep(250)
+  const cwd = existsSync(opened) && readFileSync(opened, 'utf8').trim()
+  check('Open in Codex starts the stand-in CLI in the selected project', !!cwd && resolve(cwd).toLowerCase() === resolve(flow.root).toLowerCase(), cwd || 'No launch recorded')
   const overflow = await cdp.eval<boolean>('document.documentElement.scrollWidth > document.documentElement.clientWidth')
   check('no sideways scroll at the window width', !overflow)
   cdp.close()

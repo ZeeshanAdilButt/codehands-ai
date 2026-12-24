@@ -130,7 +130,7 @@ describe('the preview', () => {
     const seen = await texts().preview(T, 'last', { customer: 'contoso' })
     expect(seen.parts.map((x) => x.source)).toEqual(['prompt', 'customer'])
     expect(seen.missing).toEqual([])
-    expect((await texts().preview(T, 'last', { text: 'A {{customer.zip}}', customer: 'contoso' })).missing).toEqual(['zip'])
+    expect((await texts().preview(T, 'last', { text: 'A {{customer.vat}}', customer: 'contoso' })).missing).toEqual(['vat'])
   })
 
   it('says which customers lack a value, and none with a fallback', async () => {
