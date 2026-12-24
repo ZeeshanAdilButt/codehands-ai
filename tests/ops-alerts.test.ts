@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach } from 'vitest'
 import { createLogger, createPgliteDatabase, MemoryMailer } from '@ap/adapters'
-import { findProblems, runOperatorCheck, type PlatformOptions } from '@ap/control-api'
+import { findProblems, runOperatorCheck, statusReport, type PlatformOptions } from '@ap/control-api'
 import { HeartbeatService } from '@ap/services'
 import type { DatabaseRoot, HttpRequest } from '@ap/ports'
 import { manual, miniPlatform, T } from './helpers.ts'
@@ -133,6 +133,19 @@ describe('operator alerts', () => {
     await s.check(HOUR, { AP_OPERATOR_EMAIL: 'ops@example.test, second@example.test' })
     expect(s.posts()).toHaveLength(2)
     expect(s.mail.sent.map((m) => m.to)).toEqual(['ops@example.test', 'second@example.test'])
+  })
+
+  it('ops status says what is wrong, and whether it is critical', async () => {
+    const s = await setup()
+    await s.allAlive()
+    expect(await statusReport(s.p.root, {})).toMatchObject({ critical: false, text: expect.stringContaining('No problem found.') })
+    await s.aged('worker', '%', 600)
+    await s.check()
+    const bad = await statusReport(s.p.root, {})
+    expect(bad.critical).toBe(true)
+    expect(bad.text).toMatch(/critical\s+no worker is running/)
+    expect(bad.text).toContain('timer:alerts')
+    expect(bad.text).toContain('still open')
   })
 
   it('a database that does not answer is said directly, with a pause between messages', async () => {

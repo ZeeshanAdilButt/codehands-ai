@@ -33,6 +33,7 @@ Everything in this folder, grouped by what you want to do. If you are new, read 
 | Read | You get |
 | --- | --- |
 | [deploy.md](deploy.md) | Docker Compose, environments, backups, running it in a client's own cloud |
+| [runbook.md](runbook.md) | Something is wrong on a server: what to look at and what to do |
 | [api.md](api.md) | The control API, by screen |
 | [operate-screens.md](operate-screens.md) | The Operate screens: Runs, Review, Tests, Deployments, Schedules, Alerts, Cost, Judges, Models, Memory |
 

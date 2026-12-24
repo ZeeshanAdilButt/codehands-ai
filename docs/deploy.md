@@ -164,6 +164,8 @@ The API and every worker check once a minute: the database, the workers, each ti
 - `AP_OPERATOR_SLACK_WEBHOOK`: a Slack incoming webhook. `AP_OPERATOR_EMAIL`: addresses, comma separated (needs `SMTP_URL`). One message when a problem starts, again after 6 hours if it goes on, and one when it is over. A message names no workspace, run or person.
 - `AP_HEARTBEAT_URL`: an outside check that expects a ping (healthchecks.io or similar). The API calls it every minute only while nothing critical is open, so the outside service notices a dead host, a dead API or a lost network, which the server itself cannot say. Treat the address as a secret.
 
+`pnpm ops status` prints the same checks on demand and exits 1 when one is critical. What to do about each problem is in the [runbook](runbook.md).
+
 Also point an uptime monitor at `https://<site>/readyz`. `AP_BACKUP_MAX_AGE_HOURS` (26 under compose) is how old the last good backup may be.
 
 ## Metrics
@@ -265,4 +267,4 @@ On Windows with Docker Desktop use WSL or Git Bash for the `sed` and `curl` line
 - Object storage for files, a cloud secret manager adapter, a shared (not per process) login throttle.
 - pg-boss as the queue; today the Postgres queue in `packages/adapters/src/queue.ts` runs.
 - Zero-downtime deploys: `docker compose up -d --build` replaces the API and workers one service at a time with a short gap. Runs in flight resume from their checkpoints.
-- Alerting on a failed backup beyond the container log. Point the client's monitoring at the `backup` container's log, or at the age of the newest file in the volume.
+- Alerting on a failed backup where no compose `backup` service runs: the operator check watches the age of the backup heartbeat, which only `deploy/backup-loop.sh` writes. With another backup tool, watch it there.
