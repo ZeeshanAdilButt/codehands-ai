@@ -104,7 +104,15 @@ function FoldersTree({ view, changes, open, onOpen }: { view: FolderView; change
 /** The list of files, by step or by folder. `plain`: only files that are there, without the code of built in steps. */
 export function FilesNav({ view, changes, open, onOpen, plain }: { view: FolderView; changes?: Changes; open?: string; onOpen: (f: string) => void; plain?: boolean }) {
   const [by, setBy] = usePersisted<'steps' | 'folders'>('workflow-files-by', 'steps')
-  useEffect(() => { document.querySelector('.wf-tree [aria-current]')?.scrollIntoView({ block: 'nearest' }) }, [open, by])
+  // only the list moves, never the page
+  useEffect(() => {
+    const tree = document.querySelector('.wf-tree')
+    const row = tree?.querySelector('[aria-current]')
+    if (!tree || !row) return
+    const [t, r] = [tree.getBoundingClientRect(), row.getBoundingClientRect()]
+    if (r.top < t.top) tree.scrollTop -= t.top - r.top
+    else if (r.bottom > t.bottom) tree.scrollTop += r.bottom - t.bottom
+  }, [open, by])
   // on a phone the list is above the file: go to the file that was picked
   const pick = (f: string) => {
     onOpen(f)
