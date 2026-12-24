@@ -125,8 +125,8 @@ describe('sign in', () => {
 
 describe('routes', () => {
   it('every /v1 route has a gate, and no gate is left over', () => {
-    const real = new Set(app.routes.filter((r) => r.path.startsWith('/v1/') && r.method !== 'ALL').map((r) => `${r.method} ${r.path}`))
-    expect([...real].filter((k) => !(k in ROUTES)).sort()).toEqual([])
+    const real = new Set(app.routes.filter((r) => r.method !== 'ALL').map((r) => `${r.method} ${r.path}`))
+    expect([...real].filter((k) => k.split(' ')[1].startsWith('/v1/') && !(k in ROUTES)).sort()).toEqual([])
     expect(Object.keys(ROUTES).filter((k) => !real.has(k)).sort()).toEqual([])
   })
 
