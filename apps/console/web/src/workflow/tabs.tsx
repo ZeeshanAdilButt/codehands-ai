@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { Suspense, lazy, useState } from 'react'
 import { useGet } from '../api'
 import { DataTables } from '../DataTables'
 import { StatusPill, Tag, ago, dur, exact, short, usd } from '../operate-ui'
@@ -7,6 +7,9 @@ import { RunTest } from '../RunTest'
 import { DownloadForServer } from '../ServerMove'
 import { Button, Chip, DataTable, EmptyState, ErrorBox, KindIcon, LinkButton, Loading, type Column } from '../ui'
 import { AddCaseDialog, Expected } from './cases'
+import type { VersionRow } from './VersionFiles'
+
+const VersionFiles = lazy(() => import('./VersionFiles'))
 
 const NotDeployed = ({ what }: { what: string }) => <EmptyState icon="rocket" title="Not deployed yet">{what}</EmptyState>
 
@@ -92,22 +95,36 @@ export function RunsTab({ workflow, deployed }: { workflow?: string; deployed: b
 
 /* ---------- versions ---------- */
 
-interface Version { id: string; createdAt: string; createdBy: string | null; labels: string[]; testScore: number | null }
+type VersionPick = { version?: string; with?: string }
 
-export function VersionsTab({ workflow, deployed, refresh }: { workflow?: string; deployed: boolean; refresh: number }) {
-  const v = useGet<{ bundles: Version[] }>(workflow && deployed ? `/v1/workflows/${encodeURIComponent(workflow)}/deployments?n=${refresh}` : null)
+/** The files a version runs with. On a server, where there is no folder, this is the Code tab. */
+export function StoredCode({ workflow, deployed, version, against, onPick, onStep }: { workflow?: string; deployed: boolean; version: string; against: string; onPick: (v: VersionPick) => void; onStep: (id: string) => void }) {
+  const v = useGet<{ bundles: VersionRow[] }>(workflow && deployed ? `/v1/workflows/${encodeURIComponent(workflow)}/deployments` : null)
+  if (!deployed) return <NotDeployed what="Its files are listed here after the first deploy." />
+  if (v.error && !v.data) return <ErrorBox error={v.error} onRetry={v.reload} />
+  if (!v.data) return <Loading what="the files" />
+  const all = v.data.bundles
+  const pick = all.find((b) => b.id === version) ?? all.find((b) => b.labels.includes('live')) ?? all.find((b) => b.labels.includes('draft')) ?? all[0]
+  if (!pick) return <NotDeployed what="Its files are listed here after the first deploy." />
+  return <Suspense fallback={<Loading what="the files" />}><VersionFiles workflow={workflow!} versions={all} version={pick.id} against={all.some((b) => b.id === against && b.id !== pick.id) ? against : undefined} onPick={onPick} onStep={onStep} /></Suspense>
+}
+
+export function VersionsTab({ workflow, deployed, refresh, onOpen }: { workflow?: string; deployed: boolean; refresh: number; onOpen: (v: VersionPick) => void }) {
+  const v = useGet<{ bundles: VersionRow[] }>(workflow && deployed ? `/v1/workflows/${encodeURIComponent(workflow)}/deployments?n=${refresh}` : null)
   if (!deployed) return <NotDeployed what="Every deploy makes a version, and each one is kept here." />
   if (v.error && !v.data) return <ErrorBox error={v.error} onRetry={v.reload} />
   if (!v.data) return <Loading what="the versions" />
-  const cols: Column<Version>[] = [
+  const next = (id: string) => v.data!.bundles[v.data!.bundles.findIndex((b) => b.id === id) + 1]?.id
+  const cols: Column<VersionRow>[] = [
     { key: 'when', header: 'Deployed', primary: true, cell: (b) => <span title={exact(b.createdAt)}>{ago(b.createdAt)}</span> },
     { key: 'labels', header: 'Used as', cell: (b) => <span className="row">{b.labels.map((l) => <Chip key={l} status={l === 'live' ? 'success' : undefined}>{l}</Chip>)}</span> },
     { key: 'by', header: 'By', cell: (b) => b.createdBy ?? <span className="muted">unknown</span> },
     { key: 'id', header: 'Version', cell: (b) => <span className="op-mono small muted">{short(b.id)}</span> },
+    { key: 'open', header: 'Files', align: 'right', cell: (b) => <span className="row wf-end">{next(b.id) && <Button size="sm" onClick={() => onOpen({ version: b.id, with: next(b.id) })}>What changed</Button>}<Button size="sm" onClick={() => onOpen({ version: b.id })}>See the files</Button></span> },
   ]
   return (
     <section className="col">
-      <div className="card flush"><DataTable<Version> caption="Versions of this workflow" rows={v.data.bundles} rowKey={(b) => b.id} columns={cols} /></div>
+      <div className="card flush"><DataTable<VersionRow> caption="Versions of this workflow" rows={v.data.bundles} rowKey={(b) => b.id} columns={cols} /></div>
       <div className="row"><LinkButton href={`#/deployments/${encodeURIComponent(workflow!)}`} icon="rocket">Make a version live, or go back</LinkButton></div>
     </section>
   )

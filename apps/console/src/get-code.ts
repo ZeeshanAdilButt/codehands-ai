@@ -1,7 +1,7 @@
-import { existsSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { dirname, join } from 'node:path'
-import { clientSlug, codeRuleBreaks, makeFolder, notLoadable, promptKeysOf, readBlueprintSamples, writeOut, type CopiedStep } from '@ap/builder'
+import { clientSlug, codeRuleBreaks, editWorkflowYaml, makeFolder, promptKeysOf, readClientIr, stepFiles, readBlueprintSamples, writeOut, type CopiedStep } from '@ap/builder'
 import type { ConsoleContext } from './context.ts'
 import type { FolderTools } from './code-routes.ts'
 import { HttpError } from './errors.ts'
@@ -75,7 +75,7 @@ export async function getCode(c: ConsoleContext, h: FolderTools, workflow: strin
     throw new HttpError(409, (e as Error).message)
   }
 
-  // looked at in a folder of its own first, so a step that would not load never reaches the client folders
+  // looked at in a folder of its own first, so a step a client folder may not hold never gets there
   const trial = join(c.dataDir, 'tmp', `code-${randomUUID()}`)
   try {
     makeFolder(trial, made.files)
@@ -83,8 +83,7 @@ export async function getCode(c: ConsoleContext, h: FolderTools, workflow: strin
       const folder = join(trial, 'components', ...as.split('/'))
       const file = join(folder, 'component.ts')
       const breaks = await codeRuleBreaks({ base: trial, roots: [folder, join(trial, 'schemas')], files: [file] })
-      const why = breaks[0]?.text ?? (await notLoadable(file, as))
-      if (why) throw new HttpError(409, `The step ${as} could not be copied: ${why}`)
+      if (breaks[0]) throw new HttpError(409, `The step ${as} could not be copied: ${breaks[0].text}`)
     }
   } finally {
     rmSync(trial, { recursive: true, force: true })
@@ -96,4 +95,54 @@ export async function getCode(c: ConsoleContext, h: FolderTools, workflow: strin
   makeFolder(h.clientDir(folder), made.files)
   await h.loadOwn(folder)
   return { folder, copied: copied.map((x) => ({ from: x.use, as: x.as })) }
+}
+
+/** Steps that work only as a part of the platform, with the reason a person reads. */
+const STAYS: [RegExp, string][] = [
+  [/^triggers\//, 'This step only says what starts the workflow. It has no code of its own to change.'],
+  [/^flow\//, 'The platform itself repeats the steps in this one, so it cannot be copied. Copy the steps inside it.'],
+  [/^agents\/long-run$/, 'This step is made of many parts of the platform, so it cannot be copied. Change its settings on the canvas.'],
+]
+
+/** "Make my own copy": the code of one built in step goes into the folder under a new name, and the step uses it from now on. */
+export async function copyStep(c: ConsoleContext, h: FolderTools, client: string, id: string): Promise<{ use: string; file: string }> {
+  const ir = readClientIr(h.workspaceDir(), client)
+  const node = Object.hasOwn(ir.nodes, id) ? ir.nodes[id] : undefined
+  if (!node) throw new HttpError(404, 'That step is not in the workflow any more.')
+  const why = STAYS.find(([m]) => m.test(node.use))?.[1]
+  if (why) throw new HttpError(409, why)
+  const step = platformStep(c, node.use)
+  if (!step) throw new HttpError(409, 'This step has its own code already.')
+  const root = h.clientDir(client)
+  const registry = h.componentsOf(client)
+  const at = (use: string) => join(root, 'components', ...use.split('/'))
+  const as = copyName(node.use, (n) => !!registry.get(n) || !!platformStep(c, n) || existsSync(at(n)))
+  const source = readFileSync(step.file, 'utf8')
+  const shapes = join(dirname(step.file), 'schemas.ts')
+  let files
+  try {
+    files = stepFiles({ use: node.use, as, what: registry.get(node.use)?.description ?? '', source, beside: true, ...(source.includes("'./schemas.ts'") && existsSync(shapes) ? { shapes: readFileSync(shapes, 'utf8') } : {}) })
+  } catch (e) {
+    throw new HttpError(409, (e as Error).message)
+  }
+  const dir = at(as)
+  mkdirSync(dirname(dir), { recursive: true })
+  mkdirSync(dir) // a new folder: nothing of the owner is written over
+  try {
+    for (const f of files) writeFileSync(join(root, ...f.path.split('/')), f.content, { flag: 'wx' })
+    const breaks = await codeRuleBreaks({ base: root, roots: [dir], files: [join(dir, 'component.ts')] })
+    if (breaks[0]) throw new HttpError(409, `This step could not be copied: ${breaks[0].text}`)
+    await h.loadOwn(client)
+    if (!h.componentsOf(client).get(as)) throw new HttpError(409, 'The copy of this step could not be loaded, so nothing was changed.')
+    // read now, not before the load: the file may have been saved in an editor meanwhile
+    const file = join(root, 'workflow.yaml')
+    const out = editWorkflowYaml(readFileSync(file, 'utf8'), { op: 'set-use', id, use: as }, h.componentsOf(client))
+    writeFileSync(file + '.tmp', out.text)
+    renameSync(file + '.tmp', file)
+  } catch (e) {
+    rmSync(dir, { recursive: true, force: true })
+    await h.loadOwn(client).catch(() => {})
+    throw e
+  }
+  return { use: as, file: `components/${as}/component.ts` }
 }

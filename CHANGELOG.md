@@ -13,6 +13,8 @@ from the library, or makes bundles that an older version cannot run, says so.
 - A customer's prompt text has versions, a draft and a live one, and can replace the prompt instead of being added to it.
   Texts saved before are kept in the same words; the newest of each customer is live.
 - Prompts has its own place in the menu, with what the model will see for a customer.
+- On the Code tab a file can be changed and saved, a built in step can be copied to make it your own, and files that differ from
+  what is live are marked. Versions shows the files each version runs with.
 - Workflows can run with the Claude Code or Codex on your own computer, without an API key: **Run workflows with** in AI
   settings, or one click on Home. A run says who answered. Existing deployments keep practice answers until you change them.
 
