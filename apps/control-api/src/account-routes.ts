@@ -16,6 +16,8 @@ export interface AccountRouteOptions {
   cookieSecure?: boolean
   /** Runs after a guest came in, without making them wait: keeps the sample data recent. */
   onGuest?: () => Promise<void>
+  /** Other addresses the sign-in page may be served from (`AP_CORS_ORIGINS`). */
+  trustedOrigins?: string[]
 }
 
 const Email = z.string().min(3).max(254)
@@ -109,7 +111,7 @@ export function registerAccountRoutes(app: Hono<Env>, o: AccountRouteOptions) {
   app.post('/v1/auth/guest', async (c) => {
     // this call needs no password, so another site could use it to put a guest session in the place of somebody's own
     const origin = c.req.header('origin')
-    if (origin && ![new URL(c.req.url).origin, new URL(o.consoleUrl).origin].includes(origin)) throw new HttpError(403, 'start a guest visit from the sign-in page')
+    if (origin && ![new URL(c.req.url).origin, new URL(o.consoleUrl).origin, ...(o.trustedOrigins ?? [])].includes(origin)) throw new HttpError(403, 'start a guest visit from the sign-in page')
     const s = await a.startGuestSession(ctxOf(c))
     void o.onGuest?.()
     return c.json(startSession(c, s))
@@ -258,7 +260,8 @@ export function registerAccountRoutes(app: Hono<Env>, o: AccountRouteOptions) {
   app.get('/v1/workspaces', async (c) => {
     const k = c.get('caller')
     const all = k.kind === 'service' || k.memberships.some((m) => isAgencyRole(m.role))
-    return c.json(await a.workspaces(all ? undefined : k.memberships.map((m) => m.tenantId!).filter(Boolean)))
+    const list = await a.workspaces(all ? undefined : k.memberships.map((m) => m.tenantId!).filter(Boolean))
+    return c.json(k.user?.guest ? list.map((w) => ({ ...w, contactEmail: null })) : list)
   })
   app.post('/v1/workspaces', async (c) => {
     const b = await body(c, z.object({ id: z.string(), name: z.string(), contactEmail: z.string().optional() }))

@@ -10,3 +10,13 @@ export const GUEST_EMAIL = 'guest@guest.invalid'
 export const GUEST_ACTOR = 'guest-login'
 /** A visit ends after this long, used or not. */
 export const GUEST_VISIT_MS = 2 * 60 * 60 * 1000
+
+/** One home or office usually has a whole /64 of IPv6 addresses, so these count as one visitor. */
+export function visitorNetwork(ip: string): string {
+  if (!ip.includes(':') || ip.includes('.')) return ip
+  const [head = '', tail] = ip.split('%')[0]!.split('::')
+  const parts = (s?: string) => (s ? s.split(':') : [])
+  const first = parts(head)
+  const all = tail === undefined ? first : [...first, ...Array<string>(Math.max(0, 8 - first.length - parts(tail).length)).fill('0'), ...parts(tail)]
+  return all.slice(0, 4).map((x) => (parseInt(x, 16) || 0).toString(16)).join(':')
+}

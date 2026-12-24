@@ -1,4 +1,4 @@
-import { GUEST_ACTOR, GUEST_EMAIL, GUEST_VISIT_MS, GUEST_WORKSPACE } from './guest.ts'
+import { GUEST_ACTOR, GUEST_EMAIL, GUEST_VISIT_MS, GUEST_WORKSPACE, visitorNetwork } from './guest.ts'
 import type { Clock, Database, DatabaseRoot, Logger, Mailer, Sealer } from '@ap/ports'
 import { AuthError } from './errors.ts'
 import { checkPasswordPolicy, DEFAULT_COST, hashPassword, needsRehash, verifyPassword, type ScryptCost } from './password.ts'
@@ -91,6 +91,11 @@ export interface InvitationRow {
 
 const iso = (d: unknown) => (d ? new Date(d as any).toISOString() : null)
 export const normalizeEmail = (e: string) => e.trim().toLowerCase()
+
+/** The shared guest account is made by a guest visit only: nobody can own it, invite it or give it a password. */
+function notTheGuest(email: string) {
+  if (normalizeEmail(email) === GUEST_EMAIL) throw new AuthError(400, 'this address belongs to the guest visits and cannot be used for a person')
+}
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 const WORKSPACE_ID = /^[a-z0-9][a-z0-9-]{1,38}$/
 
@@ -193,6 +198,7 @@ export class AccountService {
   /** First-run setup and the CLI: a user with a role. Setup refuses when any user exists. */
   async createUser(o: { email: string; name?: string; password?: string; role: Role; tenantId?: string | null }, opts: { onlyIfEmpty?: boolean; actor?: string } = {}): Promise<string> {
     const tenantId = isAgencyRole(o.role) ? null : (o.tenantId ?? null)
+    notTheGuest(o.email)
     return this.root.transaction(async (tx) => {
       if (opts.onlyIfEmpty) {
         await tx.query('select pg_advisory_xact_lock(7001)')
@@ -334,7 +340,8 @@ export class AccountService {
 
   async logout(token: string, ctx: Ctx = {}) {
     const r = (await this.root.query('delete from sessions where token_hash = $1 returning user_id', [hashToken(token)]))[0]
-    if (r) await this.event(await this.emailOf(r.user_id), 'logout', r.user_id, {}, ctx.ip)
+    const email = r && (await this.emailOf(r.user_id))
+    if (r && email !== GUEST_EMAIL) await this.event(email!, 'logout', r.user_id, {}, ctx.ip)
   }
 
   async sessions(userId: string) {
@@ -390,7 +397,7 @@ export class AccountService {
    */
   async startGuestSession(ctx: Ctx = {}): Promise<SessionStart> {
     if (!(await this.guestAvailable())) throw new AuthError(403, 'this installation does not let guests in', 'guest_off')
-    const from = ctx.ip ?? ''
+    const from = visitorNetwork(ctx.ip ?? '')
     if (this.guestByIp.blocked(from)) throw new AuthError(429, 'too many guest visits from this address, try again later', 'throttled')
     this.guestByIp.hit(from)
     const id = await this.root.transaction(async (tx) => {
@@ -402,9 +409,9 @@ export class AccountService {
       await tx.query('delete from sessions where user_id = $1 and absolute_expires_at <= $2::timestamptz', [user, this.at()])
       return user
     })
-    const s = await this.startSession(id, ctx, GUEST_VISIT_MS)
-    await this.event(GUEST_EMAIL, 'login', id, { method: 'guest' }, ctx.ip)
-    return s
+    // not written to the account events: visits would push what people did off the security screen
+    this.log?.info('guest visit started')
+    return this.startSession(id, ctx, GUEST_VISIT_MS)
   }
 
   /** The person of a challenge, refused when the account was disabled meanwhile. */
@@ -582,7 +589,7 @@ export class AccountService {
     this.resets.hit(key)
     if (ipKey) this.resets.hit(ipKey)
     const u = await this.userByEmail(key)
-    if (!u || u.status !== 'active') return floor
+    if (!u || u.status !== 'active' || key === GUEST_EMAIL) return floor
     const link = this.resetLink(await this.makeReset(u.id))
     const sending = this.deliver('reset', u.email, 'Reset your Code Hands AI password', `Someone asked to reset the password for ${u.email}.\n\nOpen this link within ${Math.round(this.resetTtl / MIN)} minutes to choose a new one:\n${link}\n\nIf this was not you, ignore this message.`, link)
       .then(() => this.event(u.email, 'password.reset_requested', u.id, {}, ctx.ip))
@@ -595,8 +602,9 @@ export class AccountService {
 
   /** The owner makes a link by hand (works without mail). */
   async resetLinkFor(userId: string, actor: string): Promise<{ link: string; expiresAt: string }> {
-    const u = (await this.root.query(`select id from users where id = $1 and status = 'active'`, [userId]))[0]
+    const u = (await this.root.query(`select id, email from users where id = $1 and status = 'active'`, [userId]))[0]
     if (!u) throw new AuthError(404, 'user not found')
+    notTheGuest(u.email)
     const link = this.resetLink(await this.makeReset(userId))
     await this.event(actor, 'password.reset_link_made', userId)
     return { link, expiresAt: this.at(this.resetTtl) }
@@ -648,8 +656,11 @@ export class AccountService {
     if (!WORKSPACE_ID.test(o.id)) throw new AuthError(400, 'the workspace id must be 2 to 39 characters: lowercase letters, digits and dashes, not starting with a dash')
     if (!o.name.trim()) throw new AuthError(400, 'the workspace needs a name')
     if (await this.workspace(o.id)) throw new AuthError(409, 'a workspace with this id already exists')
-    await this.root.query('insert into tenants (id, name, contact_email) values ($1,$2,$3)', [o.id, o.name.trim(), o.contactEmail ?? null])
-    await this.event(actor, 'workspace.created', o.id, { name: o.name })
+    // together, because the event says who made it
+    await this.root.transaction(async (tx) => {
+      await tx.query('insert into tenants (id, name, contact_email) values ($1,$2,$3)', [o.id, o.name.trim(), o.contactEmail ?? null])
+      await this.event(actor, 'workspace.created', o.id, { name: o.name }, undefined, tx)
+    })
     return (await this.workspace(o.id))!
   }
 
@@ -710,6 +721,7 @@ export class AccountService {
   async invite(o: { email: string; role: Role; tenantId?: string | null; by: string }): Promise<{ id: string; link: string; emailed: boolean; expiresAt: string }> {
     const email = normalizeEmail(o.email)
     if (!EMAIL.test(email)) throw new AuthError(400, 'that is not an email address')
+    notTheGuest(email)
     if (!isRole(o.role)) throw new AuthError(400, 'unknown role')
     const tenantId = isAgencyRole(o.role) ? null : (o.tenantId ?? null)
     if (!isAgencyRole(o.role) && !tenantId) throw new AuthError(400, 'a client role needs a workspace')

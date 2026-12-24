@@ -66,11 +66,14 @@ export async function seedOrderIntake(p: Platform, tenantId = 'demo-shop', o: { 
 export async function prepareGuest(p: Platform): Promise<void> {
   if (!p.accounts.guestOn) return
   try {
-    if (!(await p.accounts.workspace(GUEST_WORKSPACE))) await p.accounts.createWorkspace({ id: GUEST_WORKSPACE, name: 'Sample shop' }, GUEST_ACTOR)
+    if (!(await p.accounts.workspace(GUEST_WORKSPACE)))
+      await p.accounts.createWorkspace({ id: GUEST_WORKSPACE, name: 'Sample shop' }, GUEST_ACTOR).catch(async (e) => {
+        if (!(await p.accounts.workspace(GUEST_WORKSPACE))) throw e // else another server that starts now was first
+      })
     if (!(await p.accounts.guestWorkspaceIsOurs())) return p.log.warn('guests are not let in: a person made a workspace with the name that is meant for them', { workspace: GUEST_WORKSPACE })
     await registerDemoSystems(p)
-    // also after a first start that was cut off half way
-    if (!(await p.services.ingress.sources(GUEST_WORKSPACE)).some((x) => x.name === 'orders-mailbox')) await seedOrderIntake(p, GUEST_WORKSPACE, { name: 'Sample shop' })
+    // the workflow goes live last, so a first start that was cut off half way is done again
+    if (!(await p.services.deployments.labels(GUEST_WORKSPACE, 'order-intake')).live) await seedOrderIntake(p, GUEST_WORKSPACE, { name: 'Sample shop' })
     await refreshGuestSamples(p)
   } catch (error) {
     p.log.error('the sample workspace for guests could not be made', { error }) // the server is there for its own people first
@@ -82,11 +85,13 @@ const RENEW_AFTER_DAYS = 5
 export async function refreshGuestSamples(p: Platform): Promise<void> {
   if (!p.accounts.guestOn || !(await p.accounts.guestWorkspaceIsOurs())) return
   const db = p.root.forTenant(GUEST_WORKSPACE)
-  if ((await db.query(`select 1 from runs where created_at > now() - make_interval(days => $1) limit 1`, [RENEW_AFTER_DAYS])).length) return
-  for (const r of await db.query(`select id from runs where status = 'waiting'`)) await p.services.runs.cancel(GUEST_WORKSPACE, r.id)
+  const mails = loadEmails()
+  const [{ n: recent } = { n: 0 }] = await db.query(`select count(*)::int as n from runs where created_at > now() - make_interval(days => $1)`, [RENEW_AFTER_DAYS])
+  if (recent >= mails.length) return
+  for (const r of await db.query(`select id from runs where status = 'waiting' and created_at <= now() - make_interval(days => $1)`, [RENEW_AFTER_DAYS])) await p.services.runs.cancel(GUEST_WORKSPACE, r.id)
   // the day is part of the message id, so two processes that do this at once start each order only once
   const day = new Date().toISOString().slice(0, 10)
   const mailbox = new FakeMailbox()
-  mailbox.deliver(...loadEmails().map((m) => ({ ...m, messageId: `${day}-${m.messageId}` })))
+  mailbox.deliver(...mails.map((m) => ({ ...m, messageId: `${day}-${m.messageId}` })))
   await p.services.ingress.pollMailbox(GUEST_WORKSPACE, 'orders-mailbox', mailbox)
 }

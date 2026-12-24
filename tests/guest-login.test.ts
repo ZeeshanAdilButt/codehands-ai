@@ -1,13 +1,15 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { GUEST_EMAIL, GUEST_WORKSPACE } from '@ap/services'
+import { GUEST_EMAIL, GUEST_WORKSPACE, visitorNetwork } from '@ap/services'
 import { createApp, createPlatform, prepareGuest, refreshGuestSamples, type Platform } from '@ap/control-api'
+import { GUEST_MAY } from '../apps/control-api/src/auth.ts'
+import { ROUTES } from '../apps/control-api/src/permissions.ts'
 
 /** "Continue as guest": a look at sample data without an account, that cannot change anything or see anything else. */
 const cost = { N: 16, r: 8, p: 1 }
 const PASS = 'a long test passphrase'
 const json = { 'content-type': 'application/json' }
 const make = async (on: boolean) => {
-  const p = await createPlatform({ accountCost: cost, env: on ? { AP_GUEST_LOGIN: '1' } : {} })
+  const p = await createPlatform({ accountCost: cost, env: on ? { AP_GUEST_LOGIN: '1', AP_SUPPORT_CONTACT: 'help@agency.example.test' } : {} })
   await prepareGuest(p)
   return { p, app: createApp(p, {}) }
 }
@@ -40,6 +42,38 @@ describe('a workspace of a person with the same name', () => {
     expect((await visit(createApp(p, {}))).status).toBe(403)
     expect(await p.root.forTenant(GUEST_WORKSPACE).query('select 1 from runs')).toHaveLength(0)
     await p.close()
+  })
+})
+
+describe('a first start that is cut off', () => {
+  it('is finished by the next start', async () => {
+    const p = await createPlatform({ accountCost: cost, env: { AP_GUEST_LOGIN: '1' } })
+    await p.accounts.createUser({ email: 'owner@example.test', password: PASS, role: 'agency-owner' })
+    const deploy = p.deployWorkflow
+    p.deployWorkflow = () => Promise.reject(new Error('the power went'))
+    await prepareGuest(p) // logs it and lets the server start
+    p.deployWorkflow = deploy
+    expect(await p.root.forTenant(GUEST_WORKSPACE).query('select 1 from runs')).toHaveLength(0)
+    await prepareGuest(p)
+    await p.worker.drain()
+    const states = (await p.root.forTenant(GUEST_WORKSPACE).query('select status from runs')).map((r) => r.status)
+    expect(states).toHaveLength(6)
+    expect(states).not.toContain('failed')
+    // and one that lost some of the sample mails
+    await p.root.forTenant(GUEST_WORKSPACE).query(`delete from runs where status = 'finished'`)
+    await prepareGuest(p)
+    expect(await p.root.forTenant(GUEST_WORKSPACE).query('select 1 from runs')).toHaveLength(6)
+    await p.close()
+  })
+})
+
+describe('visitorNetwork', () => {
+  it('counts one IPv6 network as one visitor and an IPv4 address as itself', () => {
+    expect(visitorNetwork('203.0.113.9')).toBe('203.0.113.9')
+    expect(visitorNetwork('2001:db8:1:2:3:4:5:6')).toBe('2001:db8:1:2')
+    expect(visitorNetwork('2001:db8:1:2::9')).toBe('2001:db8:1:2')
+    expect(visitorNetwork('2001:db8::1')).toBe('2001:db8:0:0')
+    expect(visitorNetwork('::1')).toBe('0:0:0:0')
   })
 })
 
@@ -109,6 +143,41 @@ describe('with AP_GUEST_LOGIN=1', () => {
     expect(next.status).toBe(200)
     expect((await g.call('POST', '/v1/auth/logout', {})).status).toBe(200)
     expect((await next.call('GET', '/v1/client/overview')).status).toBe(200)
+  })
+
+  it('is refused on every route that is not on its short list', async () => {
+    const g = await visit(app)
+    const open: string[] = []
+    for (const [route, gate] of Object.entries(ROUTES)) {
+      if (gate === 'public' || GUEST_MAY.has(route)) continue
+      const [method, path] = route.split(' ') as [string, string]
+      if (!path.startsWith('/v1/')) continue
+      const r = await g.call(method, path.replace(/:[a-zA-Z]+(\{[^}]*\})?/g, 'x'), method === 'GET' ? undefined : {})
+      if (r.status !== 403) open.push(`${route}: ${r.status}`)
+    }
+    expect(open).toEqual([])
+  })
+
+  it('does not learn who works here: names, notes and the support address are left out', async () => {
+    const q = p.root.forTenant(GUEST_WORKSPACE)
+    const [rv] = await q.query(`select id, run_id from reviews where status = 'asked' limit 1`)
+    await p.services.runs.answerReview(GUEST_WORKSPACE, rv!.id, { decision: 'rejected', comment: 'a private note', by: 'owner@example.test' } as any)
+    const g = await visit(app)
+    for (const path of [`/v1/client/runs/${rv!.run_id}`, `/v1/reviews/${rv!.id}`, '/v1/client/overview', '/v1/workspaces', '/v1/reviews']) {
+      const r = await g.call('GET', path)
+      expect(r.status, path).toBe(200)
+      expect(await r.text(), path).not.toMatch(/owner@example|a private note|help@agency/)
+    }
+  })
+
+  it('keeps its address and its visits out of the way of real people', async () => {
+    const owner = (await p.accounts.login('owner@example.test', PASS)).principal
+    await expect(p.accounts.createUser({ email: GUEST_EMAIL, password: PASS, role: 'agency-owner' })).rejects.toThrow('guest visits')
+    await expect(p.accounts.invite({ email: GUEST_EMAIL.toUpperCase(), role: 'agency-owner', by: owner.email })).rejects.toThrow('guest visits')
+    await expect(p.accounts.resetLinkFor((await p.accounts.userByEmail(GUEST_EMAIL))!.id, owner.email)).rejects.toThrow('guest visits')
+    await p.accounts.requestReset(GUEST_EMAIL)
+    expect(await p.root.query('select 1 from password_resets r join users u on u.id = r.user_id where u.email = $1', [GUEST_EMAIL])).toHaveLength(0)
+    expect(await p.root.query('select 1 from account_events where actor = $1', [GUEST_EMAIL])).toHaveLength(0)
   })
 
   it('cannot be started by another site, and is limited per address', async () => {

@@ -193,7 +193,7 @@ export function createApp(p: Platform, o: AppOptions = {}) {
   installAuth(app, p.accounts, { apiKey, trustedOrigins: origins, sourceToken: (tenant, source, token) => s.ingress.sourceTokenMatches(tenant, source, token) })
   // after the guard, so an unknown caller is turned away from a protected route without its body being read
   app.use('/v1/*', (c, next) => (/^\/v1\/(auth|ingress\/slack)\//.test(c.req.path) ? anyones : signedIn)(c, next))
-  registerAccountRoutes(app, { accounts: p.accounts, oauth: p.oauth, consoleUrl: p.consoleUrl, setupToken: o.setupToken ?? process.env.AP_SETUP_TOKEN, cookieSecure: o.cookieSecure, onGuest: () => refreshGuestSamples(p).catch((error) => p.log.warn('the sample data for guests was not renewed', { error })) })
+  registerAccountRoutes(app, { accounts: p.accounts, oauth: p.oauth, consoleUrl: p.consoleUrl, setupToken: o.setupToken ?? process.env.AP_SETUP_TOKEN, cookieSecure: o.cookieSecure, trustedOrigins: origins, onGuest: () => refreshGuestSamples(p).catch((error) => p.log.warn('the sample data for guests was not renewed', { error })) })
   registerClientRoutes(app, p)
 
   const t = (c: Context<Env>) => c.get('tenant')
@@ -456,7 +456,11 @@ export function createApp(p: Platform, o: AppOptions = {}) {
   app.get('/v1/reviews', async (c) => c.json(await s.runs.openReviews(t(c), { liveOnly: !can(c.get('role'), 'build.write') })))
   /** Reviews people have answered: what they decided, changed, how long it waited, and whether the correction was reused. */
   app.get('/v1/reviews/history', async (c) => c.json(await s.runs.reviewHistory(t(c), { limit: Number(c.req.query('limit')) || undefined, offset: Number(c.req.query('offset')) || undefined, workflow: c.req.query('workflow'), show: z.enum(['corrected', 'rejected']).optional().parse(c.req.query('show')), liveOnly: !can(c.get('role'), 'build.write') })))
-  app.get('/v1/reviews/:id', async (c) => c.json(await s.runs.review(t(c), c.req.param('id'))))
+  app.get('/v1/reviews/:id', async (c) => {
+    const r = await s.runs.review(t(c), c.req.param('id'))
+    // a guest is a stranger: who answered and what they wrote is not theirs to read
+    return c.json(c.get('caller').user?.guest ? { id: r.id, runId: r.runId, status: r.status, question: r.question, data: r.data } : r)
+  })
   app.get('/v1/feedback', async (c) => c.json(await s.runs.feedback(t(c), Query.limit.parse(c.req.query('limit')), Number(c.req.query('offset')) || 0)))
   app.post('/v1/reviews/:id/answer', async (c) => {
     const b = await json(c, z.object({ decision: z.string(), changes: z.record(z.string(), z.unknown()).optional(), comment: z.string().optional() }))

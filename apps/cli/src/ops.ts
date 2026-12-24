@@ -3,7 +3,7 @@ import { createServer } from 'node:http'
 import { dirname, join } from 'node:path'
 import { serve } from '@hono/node-server'
 import { createLogger, createPgDatabase, createPgliteDatabase, dumpLogical, exitOnCrash, maskSecrets, migrate, restoreLogical } from '@ap/adapters'
-import { AuthError, AccountService, workerConcurrency } from '@ap/services'
+import { AuthError, AccountService, GUEST_WORKSPACE, workerConcurrency } from '@ap/services'
 import { APP_VERSION, NewerDatabaseError, schemaState, knownMigrations, createPlatform, instanceName, migrateAll, prepareGuest, registerDemoSystems, seedOrderIntake, startOperatorWatch, startTimers, startWorkerHeartbeat, statusReport, type Platform } from '@ap/control-api'
 import { fileURLToPath } from 'node:url'
 import { addressProblem, createHostedApp } from './web.ts'
@@ -129,7 +129,7 @@ async function main() {
   } else if (cmd === 'api') {
     const p = await openPlatform()
     await waitForMigrations(p.root)
-    if (process.env.AP_DEMO === '1' && !(await p.services.admin.tenants()).length) await seedOrderIntake(p, 'demo')
+    if (process.env.AP_DEMO === '1' && !(await p.services.admin.tenants()).filter((x) => x.id !== GUEST_WORKSPACE).length) await seedOrderIntake(p, 'demo')
     else if (process.env.AP_DEMO === '1') await registerDemoSystems(p)
     await prepareGuest(p)
     const port = Number(process.env.PORT ?? 8787)

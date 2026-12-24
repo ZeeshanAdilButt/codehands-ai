@@ -43,7 +43,7 @@ Tests: `tests/accounts.test.ts` (accounts, matrix, grants), `tests/auth-api.test
 
 A person can add a second step: a six digit code from any authenticator app (TOTP, RFC 6238: SHA-1, 6 digits, 30 seconds). **The server's clock must be right**, or every code is refused.
 
-- Every way of signing in ends at one gate: password, first-run setup, accepting an invitation, GitHub and Google. They give no session until the code is given. The desktop app is the one exception: it has no sign-in screen and proves itself with a secret of its own launch.
+- Every way of signing in ends at one gate: password, first-run setup, accepting an invitation, GitHub and Google. They give no session until the code is given. There are two exceptions: the desktop app, which has no sign-in screen and proves itself with a secret of its own launch, and a guest visit, which only reads sample data.
 - Turning it on asks for the current password, shows a key, and takes effect only once a code from that key is right. The other sessions end then.
 - Ten **recovery codes** are shown once. Each works once, in the same field as the app's code. Only their hashes are kept.
 - A code works once. A sign-in step lasts 10 minutes and takes 5 tries; an account takes 10 wrong codes an hour, counted in the database.
@@ -110,13 +110,14 @@ Client users get the client view (`/v1/client/...`), the review queue and run st
 
 ## Guests
 
-With `AP_GUEST_LOGIN=1` the sign-in page also offers **Continue as guest**, for someone who wants to see the product without an account. It is off by default. Restart the server after changing it (with Docker: the `api` and the `worker`).
+With `AP_GUEST_LOGIN=1` the sign-in page also offers **Continue as guest**, for someone who wants to see the product without an account. It is off by default. Start the server again after changing it. With Docker that is `docker compose up -d`; `docker compose restart` keeps the old setting.
 
 - A guest sees the client view of one workspace, `guest-sample`, that is made for this and holds sample orders only. Its models and its ERP are stand-ins, so a visit costs nothing and reaches no other system. The sample orders come in again when they are 5 days old.
-- A guest can only read. Answering a review, starting a run, the password, two-step sign-in and the list of sessions are all refused by the guard, because every guest shares one account.
-- A visit ends after 2 hours. An address can start 30 visits an hour.
+- A guest can call a short list of reading routes and nothing else (`GUEST_MAY` in `apps/control-api/src/auth.ts`), because every guest shares one account. Who answered a sample review, what they wrote and the support address are left out. The version of the software is shown.
+- A visit ends after 2 hours. An address (for IPv6 its /64 network) can start 30 visits an hour, counted in each API process on its own. Visits are not written to the account events.
+- The address `guest@guest.invalid` is reserved: it cannot be invited, get a password or a reset link.
 - Giving the guest account another role or workspace has no effect: a guest always gets this workspace with the lowest role.
-- To stop it, turn the setting off: visits that are going on end with the restart. Suspending the workspace or disabling the Guest account on the People screen stops new visits at once.
+- To stop it, turn the setting off: visits that are going on end with the restart. Without a restart, disable the Guest account on the People screen (it is there after the first visit), or suspend the workspace with `PATCH /v1/workspaces/guest-sample`.
 - Until the first owner exists there is no guest visit, so the set-up page stays in place.
 
 Do not put real data in `guest-sample`. The desktop app signs its owner in by itself, so it never shows this page.
