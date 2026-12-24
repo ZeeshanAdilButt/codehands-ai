@@ -196,7 +196,7 @@ export function builderRoutes(c: ConsoleContext) {
     const s = newInterview({ id, client: slug, title: b.title ?? b.client, provider: b.provider, tenant: TT(), ...(hit && spec ? { blueprint: refOf(hit), spec } : {}) })
     c.providers.remember(b.provider)
     // saved only once the first turn succeeds: a failed start would otherwise leave an empty interview behind on every try
-    return runTurn(ctx, s, { text: b.text }, b.provider, 'understand', b, true)
+    return runTurn(ctx, s, { text: b.text }, b.provider, 'understand', b, { fresh: true })
   })
 
   /** What the provider is doing right now, per interview, so the screen can show it is working. Kept in memory only. */
@@ -207,7 +207,7 @@ export function builderRoutes(c: ConsoleContext) {
     return ctx.json({ busy: !p.done, provider: p.provider, startedAt: p.startedAt, elapsedMs: Date.now() - p.startedAt, events: p.events })
   })
 
-  const runTurn = async (ctx: { json: (o: unknown, s?: any) => Response }, s: InterviewState, input: OwnerInput, provider: ProviderId, phase: keyof typeof focus, choice: Choice, fresh = false) => {
+  const runTurn = async (ctx: { json: (o: unknown, s?: any) => Response }, s: InterviewState, input: OwnerInput, provider: ProviderId, phase: keyof typeof focus, choice: Choice, { fresh = false, note: instruction }: { fresh?: boolean; note?: string } = {}) => {
     if (busy.has(s.id)) throw new HttpError(409, 'The builder is still thinking about the last message.')
     busy.add(s.id)
     const prog = { tenant: TT(), provider, startedAt: Date.now(), events: [] as { at: number; text: string }[], done: false }
@@ -220,7 +220,7 @@ export function builderRoutes(c: ConsoleContext) {
       if (prog.events.length > 40) prog.events.splice(0, prog.events.length - 40)
     }
     try {
-      const next = await takeTurn(s, input, { provider: forPhase(provider, phase, choice, s.client), catalog: c.catalog(TT()), models: await models(), connectors: connectorLibraryText(), sessionDir: join(c.projectData, 'scratch', s.id, provider), onProgress: note, built: builtOf(s) }, focus[phase])
+      const next = await takeTurn(s, input, { provider: forPhase(provider, phase, choice, s.client), catalog: c.catalog(TT()), models: await models(), connectors: connectorLibraryText(), sessionDir: join(c.projectData, 'scratch', s.id, provider), onProgress: note, built: builtOf(s) }, instruction)
       c.interviews.save(next)
       c.providers.remember(provider)
       return ctx.json(viewOf(next))
@@ -259,8 +259,9 @@ export function builderRoutes(c: ConsoleContext) {
   })
 
   api.post('/interviews/:id/turn', async (ctx) => {
-    const b = await body(ctx, ModelChoice.extend({ provider: Provider, phase: PlanningPhase.default('plan'), text: z.string().optional(), answers: Answers.optional() }))
-    return runTurn(ctx, interview(ctx.req.param('id')), { text: b.text, answers: b.answers }, b.provider, b.phase, b)
+    const b = await body(ctx, ModelChoice.extend({ provider: Provider, phase: PlanningPhase.optional(), text: z.string().optional(), answers: Answers.optional() }))
+    // a phase adds its instruction only when the person chose it; a normal reply counts as planning but reads the same prompt as before
+    return runTurn(ctx, interview(ctx.req.param('id')), { text: b.text, answers: b.answers }, b.provider, b.phase ?? 'plan', b, { note: b.phase && focus[b.phase] })
   })
 
   /** Sends the compiler's complaints back to the builder as the next turn. */

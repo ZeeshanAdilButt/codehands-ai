@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -7,6 +7,7 @@ import { findExecutable, runProcess, ScriptedProvider } from '@ap/ai-providers'
 import { COMPONENT_TS, SCRIPT_REPLIES } from '../../../packages/builder/test/fixture.ts'
 import { gitOnlyDir, prependPath, writeStandInGh } from '../../../packages/builder/test/standins.ts'
 import { createConsoleApp, createConsoleContext, type ConsoleContext, type Launcher } from '../src/index.ts'
+import { focus } from '../src/phases.ts'
 import { workflowFiles } from '../web/src/workflow-files.ts'
 
 const repoRoot = join(fileURLToPath(new URL('.', import.meta.url)), '..', '..', '..')
@@ -145,11 +146,18 @@ describe('everything works inside the selected project', () => {
   const ws = () => join(projectRoot, 'clients', 'demo-shop', 'demo-orders')
 
   it('an interview generates files into the project, not into the app folder', async () => {
+    const chat = vi.spyOn(ScriptedProvider.prototype, 'chat')
     const first = await call('POST', '/api/interviews', { client: 'Demo Orders', provider: 'scripted', text: 'Orders come by email.', blueprint: 'none' })
     expect(first.status).toBe(200)
     ivId = first.body.interview.id
     await call('POST', `/api/interviews/${ivId}/turn`, { provider: 'scripted', answers: [{ questionId: 'q1', text: 'An ERP' }, { questionId: 'q2', text: 'Under 10000' }] })
     await call('POST', `/api/interviews/${ivId}/turn`, { provider: 'scripted', phase: 'analyze', answers: [{ questionId: 'q3', text: 'Stop and retry' }] })
+    // the start and a normal reply carry no phase instruction; a phase the person chose does
+    const prompts = chat.mock.calls.map(([req]) => req.prompt)
+    chat.mockRestore()
+    expect(prompts).toHaveLength(3)
+    expect(prompts.map((p) => p.includes('NOTE:'))).toEqual([false, false, true])
+    expect(prompts[2]).toContain(focus.analyze)
     expect((await call('PUT', `/api/interviews/${ivId}/lock`, { box: 'kind', locked: true })).status).toBe(200)
     const gen = await call('POST', `/api/interviews/${ivId}/generate`)
     expect(gen.status).toBe(200)

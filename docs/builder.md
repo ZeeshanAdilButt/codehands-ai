@@ -87,10 +87,12 @@ Open **Phase models & cost** from Ask AI or a workflow. Pick a provider and opti
 | Phase | When it runs | Example choice |
 | --- | --- | --- |
 | Understand | First message or a clarifying turn | Low-cost model for gathering requirements |
-| Plan | Select Plan in the conversation and send a message | Low-cost model for the first draft |
+| Plan | A normal reply, or select Plan in the conversation and send a message | Low-cost model for the first draft |
 | Analyze | Select Analyze or request a compiler fix | Stronger reasoning for complex cases |
 | Implement | Build it, including generated tests and repairs | A coding model through Codex or Claude Code |
 | Review | Request AI review on a pending build and confirm | An independent reviewer |
+
+A normal reply uses the Plan model but adds no phase instruction. Selecting Understand, Plan or Analyze adds the instruction of that phase to your messages until you change it back.
 
 The selector changes the next request. It does not start a five-call sequence. Review shares allowed diffs and check outcomes with the chosen provider. It leaves the approval decision to the human reviewer.
 

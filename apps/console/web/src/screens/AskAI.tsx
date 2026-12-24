@@ -144,7 +144,9 @@ export function AskInterview({ id }: { id: string }) {
   const [error, setError] = useState<{ text: string; retry: Try } | undefined>()
   const [loadErr, setLoadErr] = useState<string>()
   const choices = usePhaseModels()
-  const [phase, setPhase] = useState<InterviewPhase>('plan')
+  // empty: a normal reply, sent without a phase instruction and with the model chosen for Plan
+  const [chosen, setChosen] = useState<InterviewPhase | ''>('')
+  const phase = chosen || 'plan'
   const [fallback, setProvider] = useState<string | null>(null)
   const selected = choices.pick(phase, fallback)
   const provider = selected.provider
@@ -196,7 +198,7 @@ export function AskInterview({ id }: { id: string }) {
     setError({ text: (e as Error).message, retry })
   }
   const bodyNow = () => ({
-    ...selected, phase, text: text.trim() || undefined,
+    ...selected, phase: chosen || undefined, text: text.trim() || undefined,
     answers: open.filter((q) => skips[q.id] || answers[q.id]?.trim()).map((q) => (skips[q.id] ? { questionId: q.id, skipped: true } : { questionId: q.id, text: answers[q.id] })),
   })
 
@@ -332,8 +334,8 @@ export function AskInterview({ id }: { id: string }) {
               <Textarea rows={2} value={text} onChange={(e) => setDraft({ ...draft, text: e.target.value })} placeholder="Write here" onKeyDown={(e) => e.key === 'Enter' && (e.ctrlKey || e.metaKey) && hasInput && !busy && provider && send()} />
             </Field>
             <div className="row">
-              <Select aria-label="Current phase" disabled={!!busy} value={phase} onChange={e => setPhase(e.target.value as InterviewPhase)}>
-                <option value="understand">Understand</option><option value="plan">Plan</option><option value="analyze">Analyze</option>
+              <Select aria-label="Current phase" disabled={!!busy} value={chosen} onChange={e => setChosen(e.target.value as InterviewPhase | '')}>
+                <option value="">Normal reply</option><option value="understand">Understand</option><option value="plan">Plan</option><option value="analyze">Analyze</option>
               </Select>
               <PhaseModels choices={choices} phase={phase} client={iv.client} />
             </div>
