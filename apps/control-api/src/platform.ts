@@ -285,7 +285,7 @@ export async function createPlatform(o: PlatformOptions = {}) {
   for (const { id } of await root.query<{ id: string }>(`select distinct tenant_id as id from alert_rules where channels::text like '%"url"%'`).catch(() => [])) {
     await quality.alerts.hideStoredWebhooks(id).catch((error) => log.error('a Slack address on an alert rule is still stored in plain text', { workspace: id, error }))
   }
-  const worker = new Worker(queue, engine, { retryInMs: o.worker?.retryInMs, log })
+  const worker = new Worker(queue, engine, { retryInMs: o.worker?.retryInMs, drainMs: positiveInt(env.AP_WORKER_DRAIN_MS, 20_000), log })
   const defaultMailboxFactory = async (tenantId: string, src: { name: string; settings: Record<string, any> }): Promise<Mailbox | undefined> => {
     const secretRef = `mcp:${tenantId}:email`
     const secret = await vault.get(secretRef)

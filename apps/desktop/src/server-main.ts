@@ -4,7 +4,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { serve } from '@hono/node-server'
 import { createConsoleApp, createConsoleContext, DatabaseStartError, ensureFirstOwner, startTimers } from '@ap/console'
-import { RUN_QUEUE, workerConcurrency } from '@ap/services'
+import { positiveInt, RUN_QUEUE, workerConcurrency } from '@ap/services'
 import { BUSY_MARK, lockFolder, READY_MARK, STEP_MARK } from './shell-lib.ts'
 
 /**
@@ -85,7 +85,8 @@ const stop = async () => {
   stopping = true
   try {
     await timers.stop()
-    await workers.stop()
+    // the shell kills this process 20 s after it asks it to stop, so jobs are handed back sooner than on a server
+    await workers.stop(positiveInt(env.AP_WORKER_DRAIN_MS, 10_000))
     server.close()
     ;(server as unknown as { closeAllConnections?: () => void }).closeAllConnections?.()
     await c.close() // releases the database files

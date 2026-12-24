@@ -194,7 +194,8 @@ export class RunEngine {
       } finally {
         // what was spent is saved whether the pass ends, fails or is cut off, so the next pass and the Runs screen know
         // a pass that lost the run leaves the counts to the pass that has it
-        if (!opts.signal?.aborted) await db.query('update runs set cost_usd = $1, tokens = $2, steps = $3 where id = $4', [tracker.costUsd, tracker.tokens, tracker.steps, runId]).catch(() => {})
+        // a worker that is stopping still holds the run, so what it spent is saved
+        if (!opts.signal?.aborted || opts.signal.reason?.name === 'Shutdown') await db.query('update runs set cost_usd = $1, tokens = $2, steps = $3 where id = $4', [tracker.costUsd, tracker.tokens, tracker.steps, runId]).catch(() => {})
       }
       if (out?.__interrupt__?.length) {
         // conditional: if an answer already woke another worker, that worker owns the status now
