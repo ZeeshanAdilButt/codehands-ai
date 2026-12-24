@@ -54,6 +54,15 @@ describe('a webhook sender has a token for one source', () => {
     expect((await call('POST', '/v1/ingress/orders', { ...sender, authorization: `Bearer ${next}` }, { n: 5 })).status).toBe(401)
   })
 
+  it('starts one run for a delivery sent twice with the same idempotency-key', async () => {
+    const { token } = (await (await call('POST', '/v1/sources/orders/token', owner)).json()) as { token: string }
+    const sender = { authorization: `Bearer ${token}`, 'x-tenant-id': 't1', 'idempotency-key': 'delivery-1' }
+    const runs = async () => (await p.root.query('select count(*)::int as n from runs'))[0].n
+    const before = await runs()
+    for (let i = 0; i < 2; i++) expect((await call('POST', '/v1/ingress/orders', sender, { n: 9 })).status).toBeLessThan(300)
+    expect((await runs()) - before).toBe(1)
+  })
+
   it('only the people who set up sources can make one', async () => {
     expect((await call('POST', '/v1/sources/orders/token', { ...owner, 'x-role': 'client-admin' })).status).toBe(403)
     expect((await call('POST', '/v1/sources/nothing/token', owner)).status).toBe(404)
