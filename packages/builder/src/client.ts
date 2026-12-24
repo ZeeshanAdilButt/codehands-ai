@@ -193,6 +193,14 @@ export function setComponentImporter(fn: ComponentImporter | undefined) {
 }
 export const importComponent: ComponentImporter = (file) => importer(file)
 
+/** The definition a component file exports, checked against the name it is used by. */
+export function componentIn(mod: { default?: unknown }, name: string): ComponentDef {
+  const def = mod.default as ComponentDef | undefined
+  if (!def?.name || !def.run || !def.config || !def.input || !def.output) throw new Error('the file does not default-export defineComponent({...})')
+  if (def.name !== name) throw new Error(`the component is named "${def.name}" but its folder says "${name}"`)
+  return def
+}
+
 export interface LoadReport {
   loaded: string[]
   failed: { file: string; error: string }[]
@@ -216,10 +224,7 @@ export async function loadClientComponents(clientsDir: string, into: ComponentRe
         const file = join(fdir, name, 'component.ts')
         if (!existsSync(file)) continue
         try {
-          const mod = await importComponent(file)
-          const def = mod.default as ComponentDef | undefined
-          if (!def?.name || !def.run || !def.config || !def.input || !def.output) throw new Error('the file does not default-export defineComponent({...})')
-          if (def.name !== `${folder}/${name}`) throw new Error(`the component is named "${def.name}" but its folder says "${folder}/${name}"`)
+          const def = componentIn(await importComponent(file), `${folder}/${name}`)
           if (typeof into === 'function') into(c, def)
           else into.replace(def)
           report.loaded.push(def.name)

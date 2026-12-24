@@ -3,11 +3,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ChatApiProvider, ProviderRegistry, ScriptedProvider, SettingsStore, type AiProvider } from '@ap/ai-providers'
-import * as zodNs from 'zod'
-import * as coreNs from '@ap/core'
-import * as portsNs from '@ap/ports'
-import * as componentsNs from '@ap/components'
-import { BuildManager, InterviewStore, ProjectRegistry, catalogOf, esbuildImporter, registerHostModules, setComponentImporter, type SdkSources } from '@ap/builder'
+import { BuildManager, InterviewStore, ProjectRegistry, catalogOf, esbuildImporter, setComponentImporter, type SdkSources } from '@ap/builder'
 import { combinedFakeModel, createPlatform, EnvVault, FileVault, LayeredVault, registerDemoSystems, seedOrderIntake, type Platform } from '@ap/control-api'
 import type { FetchFn } from '@ap/connectors'
 import type { BlueprintRegistry } from '@ap/blueprints'
@@ -105,6 +101,7 @@ export async function createConsoleContext(o: ConsoleOptions = {}): Promise<Cons
   const here = env.AP_CONSOLE_URL || `http://127.0.0.1:${o.port ?? env.PORT ?? 8788}`
   const vault = new FileVault({ file: join(dataDir, 'vault.enc.json'), keyFile: join(dataDir, 'vault.key'), passphrase: env.JIFFY_VAULT_KEY })
   const aiVault = new FileVault({ file: join(dataDir, 'ai-keys.enc.json'), keyFile: join(dataDir, 'ai-keys.key'), passphrase: env.JIFFY_VAULT_KEY })
+  const codeCacheDir = join(dataDir, 'component-cache')
   // DATABASE_URL, else the database saved on the Database screen, else the built-in one
   const chosen = await openOnChosenDatabase({ dataDir, env, postgres: o.postgres }, (database) => createPlatform({
     ...database,
@@ -118,6 +115,7 @@ export async function createConsoleContext(o: ConsoleOptions = {}): Promise<Cons
     consoleUrl: here,
     publicUrl: here,
     components,
+    codeCacheDir,
     fakeModel: combinedFakeModel(allBlueprints.map((b) => b.fakeModel)),
     worker: { retryInMs: 200 },
     // a busy model provider is waited out twice (0.5 s, then 1 s) before its fallback; every try counts for the breaker
@@ -155,8 +153,7 @@ export async function createConsoleContext(o: ConsoleOptions = {}): Promise<Cons
   })
   // client components are compiled here and use this process's own zod and platform (one copy of each), so they load
   // from any folder: a desktop project, or a JIFFY_CLIENTS_DIR outside the repository, has no node_modules
-  registerHostModules({ zod: zodNs, '@ap/core': coreNs, '@ap/ports': portsNs, '@ap/components': componentsNs })
-  setComponentImporter(esbuildImporter({ cacheDir: join(dataDir, 'component-cache') }))
+  setComponentImporter(esbuildImporter({ cacheDir: codeCacheDir }))
   const buildManagers = new Map<string, BuildManager>()
   const buildsFor = (tenant: string) => {
     const root = projects.root()

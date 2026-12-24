@@ -121,6 +121,9 @@ importers:
       '@ap/blueprints':
         specifier: workspace:*
         version: link:../../packages/blueprints
+      '@ap/builder':
+        specifier: workspace:*
+        version: link:../../packages/builder
       '@ap/components':
         specifier: workspace:*
         version: link:../../packages/components
@@ -145,6 +148,9 @@ importers:
       '@ap/services':
         specifier: workspace:*
         version: link:../../packages/services
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
 
   apps/desktop:
     dependencies:

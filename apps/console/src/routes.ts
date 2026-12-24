@@ -8,7 +8,7 @@ import { z, ZodError } from 'zod'
 import { parse as parseYaml } from 'yaml'
 import { insideRoot, type ProviderId } from '@ap/ai-providers'
 import {
-  EditError, editWorkflowYaml, canGenerate, checkClient, checkWorkflow, clientSlug, generateFolder, rebuildCheck, writeRebuildRecord, diffSpecs, frozenWrites, frozenDrift, markStale, readFrozen, lockedBoxes, setLock, planWrite, emptySpec, ProcessSpecSchema, irToGraph, listClientFiles, newInterview, readClientIr, specToIr,
+  EditError, editWorkflowYaml, canGenerate, checkClient, checkWorkflow, clientSlug, generateFolder, rebuildCheck, writeRebuildRecord, diffSpecs, frozenWrites, frozenDrift, markStale, readFrozen, lockedBoxes, setLock, planWrite, emptySpec, ProcessSpecSchema, irToGraph, listClientFiles, newInterview, packCode, readClientIr, specToIr,
   takeTurn, writeClientFiles, addRecordedCase, readRecordedCases, runComponentCases, type RecordedCall, specFromBlueprint, refOf, TOPICS, readBlueprintSamples, blueprintSampleFiles, readCases, sampleCases, hasUsableCases, upsertCaseYaml, type InterviewState, type OwnerInput, MAX_REPAIRS,
 } from '@ap/builder'
 import { describeOutcome } from './outcome.ts'
@@ -580,6 +580,10 @@ export function builderRoutes(c: ConsoleContext) {
     if (check.needsCode.length) throw new HttpError(409, `These boxes still need code: ${check.needsCode.map((n) => n.label ?? n.nodeId).join(', ')}. Use Build it first.`, { check })
     const dir = clientDir(name)
     const ir = parseWorkflowYaml(readFileSync(join(dir, 'workflow.yaml'), 'utf8'))
+    // before anything is written: code that cannot be packed stops the deploy
+    const code = await packCode({ workspaceDir: cdir(), client: clientSlug(name), ir }).catch((e) => {
+      throw new HttpError(409, `The custom code could not be packed into the deployment. ${(e as Error).message}`)
+    })
     const { seeded, kept } = await takePrompts(name, choices)
     const bpName = blueprintOf(name)
     const bp = bpName ? c.blueprints.get(bpName) : undefined
@@ -594,7 +598,7 @@ export function builderRoutes(c: ConsoleContext) {
       if (['pglite', 'fake'].includes(x.kind)) await c.p.services.connections.upsert(TT(), { ...x, env: 'staging' })
       else needsStaging.push(x.name)
     }
-    const bundle = await c.p.services.deployments.createBundle(TT(), { workflow: ir.workflow, ir, codeRef: c.projects.codeRef(TT(), clientSlug(name)), by: 'console', promptLabel: 'draft' })
+    const bundle = await c.p.services.deployments.createBundle(TT(), { workflow: ir.workflow, ir, codeRef: c.projects.codeRef(TT(), clientSlug(name)), code, by: 'console', promptLabel: 'draft' })
     await c.p.services.deployments.setLabel(TT(), ir.workflow, 'draft', bundle.id, { by: 'console' })
     c.projects.recordRun({ kind: 'deploy', client: clientSlug(name), workspace: TT(), workflow: ir.workflow, bundleId: bundle.id })
     return { workflow: ir.workflow, bundleId: bundle.id, promptsSeeded: seeded, promptsKept: kept, needsStaging, ...(samples ? { sampleSystems: samples.systems } : {}) }
@@ -1063,7 +1067,7 @@ export function builderRoutes(c: ConsoleContext) {
     if (!pick && !bundleId) throw new HttpError(404, `Workflow ${name} was not found.`)
     const b = await c.p.services.deployments.get(TT(), bundleId ?? pick.bundleId)
     if (!b) throw new HttpError(404, 'That deployment was not found.')
-    const own = c.p.components.for(TT(), b.codeRef)
+    const own = await c.p.componentsOf(TT(), b)
     const ck = checkWorkflow(b.ir, own)
     return ctx.json({ name, bundleId: b.id, graph: irToGraph(b.ir, own), ir: b.ir, check: ck })
   })
@@ -1165,7 +1169,7 @@ export function builderRoutes(c: ConsoleContext) {
     } catch (e) {
       throw new HttpError(400, (e as Error).message)
     }
-    // the platform uses the new code at once, so a run after this Save runs it
+    // checks and the next deploy see the new code at once; a deployment keeps the code it was made with
     const load = await loadOwn(owner)
     return ctx.json({ ...saved, file: `clients/${TT()}/${owner}/components/${b.name}/component.ts`, saved: true, client: owner, load, check: checkClient(cdir(), owner, componentsOf(owner)) })
   })

@@ -182,7 +182,7 @@ export function createApp(p: Platform, o: AppOptions = {}) {
     const pick = labels[c.req.query('label') ?? 'live'] ?? labels.draft ?? Object.values(labels)[0]
     if (!pick) throw new HttpError(404, `workflow ${name} not found`)
     const b = (await s.deployments.get(t(c), pick.bundleId))!
-    const a = analyzeWorkflow(b.ir, p.components.for(t(c), b.codeRef))
+    const a = analyzeWorkflow(b.ir, await p.componentsOf(t(c), b))
     return c.json({ name, bundle: { id: b.id, createdAt: b.createdAt, testScore: b.testScore, codeRef: b.codeRef }, labels, ir: b.ir, tuning: b.tuning, diagnostics: { errors: a.errors, warnings: a.warnings, needsCode: a.missing } })
   })
 
@@ -200,7 +200,7 @@ export function createApp(p: Platform, o: AppOptions = {}) {
     const pick = labels[c.req.query('label') ?? 'draft'] ?? Object.values(labels)[0]
     if (!pick) throw new HttpError(404, 'workflow not found')
     const b = (await s.deployments.get(t(c), pick.bundleId))!
-    return c.json(prepareBuildJobs(b.ir, p.components.for(t(c), b.codeRef)))
+    return c.json(prepareBuildJobs(b.ir, await p.componentsOf(t(c), b)))
   })
 
   // ---- Deployments ----
@@ -228,7 +228,11 @@ export function createApp(p: Platform, o: AppOptions = {}) {
     if (b.yaml) {
       const ir = parseWorkflowYaml(b.yaml)
       if (ir.workflow !== name) throw new HttpError(400, `the file is for workflow "${ir.workflow}", not "${name}"`)
-      const nb = await s.deployments.createBundle(t(c), { workflow: name, ir, codeRef: b.codeRef, by: c.get('actor') })
+      // new wiring brings no code: its custom boxes keep the code of the version it changes
+      const labels = await s.deployments.labels(t(c), name)
+      const before = labels.draft ?? labels.live
+      const code = before && (await s.deployments.get(t(c), before.bundleId))?.code
+      const nb = await s.deployments.createBundle(t(c), { workflow: name, ir, codeRef: b.codeRef, code, by: c.get('actor') })
       await s.deployments.setLabel(t(c), name, 'draft', nb.id, { by: c.get('actor') })
       return c.json({ id: nb.id }, 201)
     }

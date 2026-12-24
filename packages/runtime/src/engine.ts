@@ -1,6 +1,6 @@
 import { hasRedaction, operational, privateValues, workingValue, recording, openState, sealState } from '@ap/ports'
 import { Command } from '@langchain/langgraph'
-import { BadRequestError, NotFoundError, stableHash, newId, type ComponentRegistry, type PlatformEvent, type WorkflowIR } from '@ap/core'
+import { BadRequestError, NotFoundError, stableHash, newId, type BundleCode, type ComponentRegistry, type PlatformEvent, type WorkflowIR } from '@ap/core'
 import type { Database, DatabaseRoot, HumanAnswer, TuningSnapshot } from '@ap/ports'
 import { DbCheckpointSaver } from './checkpointer.ts'
 import { CallBroker, RunTracker, buildReplaySource, type ReplayPlan } from './calls.ts'
@@ -15,8 +15,11 @@ export interface Bundle {
   workflow: string
   ir: WorkflowIR
   tuning: TuningSnapshot
-  /** Names the folder the deployment's own components come from. */
+  /** Names the folder the deployment was made from. */
   codeRef?: string | null
+  /** Its own components, with the hash they were stored under. */
+  code?: BundleCode | null
+  codeHash?: string | null
 }
 
 /** What the engine needs to know about deployments (the service in `services` implements it). */
@@ -30,7 +33,7 @@ export interface EngineDeps extends Omit<HarnessDeps, 'sink'> {
   root: DatabaseRoot
   bundles: BundleResolver
   /** The components one deployment may use. Without it every deployment uses `registry`. */
-  componentsFor?: (tenantId: string, codeRef?: string | null) => ComponentRegistry
+  componentsFor?: (tenantId: string, bundle: Bundle) => Promise<ComponentRegistry>
   /** Extra listeners on every event (monitoring rollups). Built per tenant handle. */
   listeners?: (db: Database) => EventListener[]
   /** Called when a listener throws. Defaults to a console warning. */
@@ -151,7 +154,7 @@ export class RunEngine {
     }
 
     try {
-      const registry = this.d.componentsFor?.(tenantId, bundle.codeRef) ?? this.d.registry
+      const registry = (await this.d.componentsFor?.(tenantId, bundle)) ?? this.d.registry
       const compiled = await this.compileFor(bundle, registry)
       const wasWaiting = run.status === 'waiting'
       const saver = new DbCheckpointSaver(db, tenantId, this.d.executionKey, opts.signal)

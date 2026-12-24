@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { dirname, join, posix } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import type { Loader, Plugin } from 'esbuild'
 import type { ComponentImporter } from './client.ts'
 
 /**
@@ -24,48 +25,66 @@ export function registerHostModules(mods: Record<string, object>) {
 /** The packages a component may import: the ones this loader gives it. */
 export const HOST_NAME = /^(zod|@ap\/(core|components|ports))$/
 
-export function esbuildImporter(o: { cacheDir: string }): ComponentImporter {
-  return async (file) => {
-    const esbuild = await import('esbuild')
-    const host = ((globalThis as Record<string, unknown>)[HOST] ?? {}) as Record<string, Record<string, unknown>>
-    const built = await esbuild.build({
-      entryPoints: [file],
-      bundle: true,
-      write: false,
-      format: 'esm',
-      platform: 'node',
-      target: 'node22',
-      logLevel: 'silent',
-      absWorkingDir: dirname(file),
-      tsconfigRaw: '{}', // never read the project's tsconfig (its paths are for the type checker, not for loading)
-      loader: { '.ts': 'ts' },
-      plugins: [
-        {
-          name: 'jiffy-host',
-          setup(b) {
-            b.onResolve({ filter: HOST_NAME }, (a) => ({ path: a.path, namespace: 'jiffy-host' }))
-            b.onLoad({ filter: /.*/, namespace: 'jiffy-host' }, (a) => {
-              const ns = host[a.path]
-              if (!ns) return { errors: [{ text: `${a.path} is not available to components in this app.` }] }
-              const names = Object.keys(ns).filter((k) => k !== 'default' && /^[A-Za-z_$][\w$]*$/.test(k))
-              // `export { v as catch }` is legal where `export const catch` is not (zod has a `catch`)
-              const lines = [`const m = globalThis[${JSON.stringify(HOST)}][${JSON.stringify(a.path)}];`, ...names.map((n, i) => `const v${i} = m[${JSON.stringify(n)}]; export { v${i} as ${n} };`), 'export default m.default ?? m;']
-              return { contents: lines.join(String.fromCharCode(10)), loader: 'js' }
-            })
-          },
-        },
-      ],
-    }).catch((e) => {
-      const msg = (e as { errors?: { text: string; location?: { file: string; line: number } | null }[] }).errors
-        ?.slice(0, 3)
-        .map((x) => `${x.text}${x.location ? ` (${x.location.file}:${x.location.line})` : ''}`)
-        .join('; ')
-      throw new Error(msg || (e as Error).message)
-    })
-    const text = built.outputFiles[0].text
-    mkdirSync(o.cacheDir, { recursive: true })
-    const out = join(o.cacheDir, createHash('sha1').update(file).update(text).digest('hex').slice(0, 16) + '.mjs')
-    writeFileSync(out, text)
-    return import(/* @vite-ignore */ pathToFileURL(out).href)
+/** Files that are not on disk: every import between them is answered from `files`, and nothing else is ever read. */
+function fromMemory(files: Record<string, string>): Plugin {
+  const find = (p: string) => [p, p.replace(/\.js$/, '.ts'), ...['.ts', '.tsx', '.js', '.jsx', '.json', '/index.ts', '/index.js'].map((e) => p + e)].find((x) => Object.hasOwn(files, x))
+  return {
+    name: 'from-memory',
+    setup(b) {
+      b.onResolve({ filter: /.*/ }, (a) => {
+        if (HOST_NAME.test(a.path)) return undefined
+        const path = a.kind === 'entry-point' ? find(a.path) : a.path.startsWith('.') ? find(posix.join(posix.dirname(a.importer), a.path)) : undefined
+        return path ? { path, namespace: 'memory' } : { errors: [{ text: `"${a.path}" is not part of this deployment.` }] }
+      })
+      b.onLoad({ filter: /.*/, namespace: 'memory' }, (a) => ({ contents: files[a.path], loader: (/\.(tsx|jsx?|json)$/.exec(a.path)?.[1] ?? 'ts') as Loader }))
+    },
   }
+}
+
+export const esbuildImporter = (o: { cacheDir: string }): ComponentImporter => (file) => compileComponent(file, o)
+
+/** Compiles one component and imports it: a file on disk, or with `files` one of those. */
+export async function compileComponent(file: string, o: { cacheDir: string; files?: Record<string, string>; scope?: string }): Promise<{ default?: unknown } & Record<string, unknown>> {
+  const esbuild = await import('esbuild')
+  const host = ((globalThis as Record<string, unknown>)[HOST] ?? {}) as Record<string, Record<string, unknown>>
+  const built = await esbuild.build({
+    entryPoints: [file],
+    bundle: true,
+    write: false,
+    format: 'esm',
+    platform: 'node',
+    target: 'node22',
+    logLevel: 'silent',
+    ...(o.files ? {} : { absWorkingDir: dirname(file) }),
+    tsconfigRaw: '{}', // never read the project's tsconfig (its paths are for the type checker, not for loading)
+    loader: { '.ts': 'ts' },
+    plugins: [
+      ...(o.files ? [fromMemory(o.files)] : []),
+      {
+        name: 'jiffy-host',
+        setup(b) {
+          b.onResolve({ filter: HOST_NAME }, (a) => ({ path: a.path, namespace: 'jiffy-host' }))
+          b.onLoad({ filter: /.*/, namespace: 'jiffy-host' }, (a) => {
+            const ns = host[a.path]
+            if (!ns) return { errors: [{ text: `${a.path} is not available to components in this app.` }] }
+            const names = Object.keys(ns).filter((k) => k !== 'default' && /^[A-Za-z_$][\w$]*$/.test(k))
+            // `export { v as catch }` is legal where `export const catch` is not (zod has a `catch`)
+            const lines = [`const m = globalThis[${JSON.stringify(HOST)}][${JSON.stringify(a.path)}];`, ...names.map((n, i) => `const v${i} = m[${JSON.stringify(n)}]; export { v${i} as ${n} };`), 'export default m.default ?? m;']
+            return { contents: lines.join(String.fromCharCode(10)), loader: 'js' }
+          })
+        },
+      },
+    ],
+  }).catch((e) => {
+    const msg = (e as { errors?: { text: string; location?: { file: string; line: number } | null }[] }).errors
+      ?.slice(0, 3)
+      .map((x) => `${x.text}${x.location ? ` (${x.location.file}:${x.location.line})` : ''}`)
+      .join('; ')
+    throw new Error(msg || (e as Error).message)
+  })
+  const text = built.outputFiles[0].text
+  mkdirSync(o.cacheDir, { recursive: true })
+  const out = join(o.cacheDir, createHash('sha1').update(`${o.scope ?? ''}|${file}`).update(text).digest('hex').slice(0, 16) + '.mjs')
+  writeFileSync(out, text)
+  return import(/* @vite-ignore */ pathToFileURL(out).href)
 }

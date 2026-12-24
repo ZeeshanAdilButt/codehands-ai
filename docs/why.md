@@ -325,7 +325,7 @@ A proposal can be written by hand, or suggested by a model from what people corr
 
 **See it.** Connectors screen, and `tests/rls.test.ts` (checks every tenant table), `tests/auth-api.test.ts` (every route against every role).
 
-**Limits, and they matter.** AI-written component code runs inside the server process, so read the diff before you Accept. The Ask AI Anthropic key sits in plain text in `settings.json`, not in the vault. A client component with the same name as another client's replaces it. There is no two-factor sign-in, and recorded payloads are not redacted. SQL Server has no read-only transaction. Nobody has done an independent security review or penetration test. The full honest list is in [architecture.md](../architecture.md#honest-list-of-security-gaps-and-what-was-never-tested).
+**Limits, and they matter.** AI-written component code runs inside the server process, so read the diff before you Accept. The Ask AI Anthropic key sits in plain text in `settings.json`, not in the vault. There is no two-factor sign-in, and recorded payloads are not redacted. SQL Server has no read-only transaction. Nobody has done an independent security review or penetration test. The full honest list is in [architecture.md](../architecture.md#honest-list-of-security-gaps-and-what-was-never-tested).
 
 ---
 

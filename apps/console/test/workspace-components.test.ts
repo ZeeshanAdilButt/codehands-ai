@@ -101,7 +101,10 @@ describe('components of the same name', () => {
     await c.p.services.deployments.setLabel('acme', 'invoices', 'draft', b.id)
     const id = await start('acme', 'invoices', 'borrowed')
     await c.p.engine.process('acme', id)
-    expect(await said('acme', id)).toMatch(/^acme /)
+    const { run } = (await c.p.services.runs.get('acme', id))!
+    expect([run.status, run.error]).toEqual(['failed', expect.stringContaining('Deploy this workflow again')])
+    // nor does a screen that shows it
+    expect((await c.p.componentsOf('acme', b)).get(BOX)?.description).toMatch(/^Says acme /)
   })
 
   it('a prompt or setting change keeps the deployment on its own components', async () => {

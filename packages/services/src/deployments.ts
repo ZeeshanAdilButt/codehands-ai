@@ -1,5 +1,5 @@
 import { recording } from '@ap/ports'
-import { BadRequestError, ConflictError, NotFoundError, newId, stableHash, type WorkflowIR } from '@ap/core'
+import { BadRequestError, ConflictError, NotFoundError, newId, bundleCodeHash, stableHash, type BundleCode, type WorkflowIR } from '@ap/core'
 import type { DatabaseRoot, TuningSnapshot } from '@ap/ports'
 import type { PromptService } from './prompts.ts'
 
@@ -12,6 +12,9 @@ export interface BundleRecord {
   ir: WorkflowIR
   tuning: TuningSnapshot
   codeRef?: string | null
+  /** The deployment's own components. Only `get` reads them: a list of deployments does not need their code. */
+  code?: BundleCode | null
+  codeHash?: string | null
   testScore?: number | null
   createdBy?: string | null
   createdAt: string
@@ -27,21 +30,22 @@ export interface BundleRecord {
  * Throws a BadRequestError that lists every problem. `label` is the label the bundle is about to get:
  * a draft may still have boxes with no component ("needs code"); staging, live and canary may not.
  */
-export type BundleValidator = (b: { tenantId: string; workflow: string; ir: WorkflowIR; tuning: TuningSnapshot; codeRef?: string | null }, label: BundleLabel) => void
+export type BundleValidator = (b: { tenantId: string; workflow: string; ir: WorkflowIR; tuning: TuningSnapshot; codeRef?: string | null; code?: BundleCode | null; codeHash?: string | null }, label: BundleLabel) => void | Promise<void>
 
 export class DeploymentService {
   constructor(private root: DatabaseRoot, private prompts: PromptService, private validate: BundleValidator = () => {}) {}
 
-  async createBundle(tenantId: string, b: { workflow: string; ir: WorkflowIR; codeRef?: string; tuning?: Partial<TuningSnapshot>; by?: string; promptLabel?: string }): Promise<BundleRecord> {
+  async createBundle(tenantId: string, b: { workflow: string; ir: WorkflowIR; codeRef?: string; code?: BundleCode | null; tuning?: Partial<TuningSnapshot>; by?: string; promptLabel?: string }): Promise<BundleRecord> {
     const tuning: TuningSnapshot = {
       prompts: b.tuning?.prompts ?? (await this.prompts.snapshot(tenantId, b.promptLabel ?? 'live')),
       nodeConfig: b.tuning?.nodeConfig ?? {},
     }
-    this.validate({ tenantId, workflow: b.workflow, ir: b.ir, tuning, codeRef: b.codeRef }, 'draft')
-    const id = `bnd_${stableHash({ ir: b.ir, tuning, codeRef: b.codeRef, at: Date.now(), r: Math.random() }).slice(0, 16)}`
+    const codeHash = b.code ? bundleCodeHash(b.code) : null
+    await this.validate({ tenantId, workflow: b.workflow, ir: b.ir, tuning, codeRef: b.codeRef, code: b.code, codeHash }, 'draft')
+    const id = `bnd_${stableHash({ ir: b.ir, tuning, codeRef: b.codeRef, codeHash, at: Date.now(), r: Math.random() }).slice(0, 16)}`
     await this.root.forTenant(tenantId).query(
-      'insert into bundles (id, tenant_id, workflow, ir, code_ref, tuning, created_by) values ($1,$2,$3,$4::jsonb,$5,$6::jsonb,$7)',
-      [id, tenantId, b.workflow, JSON.stringify(b.ir), b.codeRef ?? null, JSON.stringify(tuning), b.by ?? null],
+      'insert into bundles (id, tenant_id, workflow, ir, code_ref, tuning, created_by, code, code_hash) values ($1,$2,$3,$4::jsonb,$5,$6::jsonb,$7,$8::jsonb,$9)',
+      [id, tenantId, b.workflow, JSON.stringify(b.ir), b.codeRef ?? null, JSON.stringify(tuning), b.by ?? null, b.code ? JSON.stringify(b.code) : null, codeHash],
     )
     await this.audit(tenantId, b.by, 'bundle.created', id, { workflow: b.workflow })
     return (await this.get(tenantId, id))!
@@ -52,14 +56,14 @@ export class DeploymentService {
     const base = await this.get(tenantId, baseBundleId)
     if (!base) throw new NotFoundError(`bundle ${baseBundleId} not found`)
     return this.createBundle(tenantId, {
-      workflow: base.workflow, ir: base.ir, codeRef: base.codeRef ?? undefined, by,
+      workflow: base.workflow, ir: base.ir, codeRef: base.codeRef ?? undefined, code: base.code, by,
       tuning: { prompts: { ...base.tuning.prompts, ...(changes.prompts ?? {}) }, nodeConfig: { ...base.tuning.nodeConfig, ...(changes.nodeConfig ?? {}) } },
     })
   }
 
   async get(tenantId: string, id: string): Promise<BundleRecord | undefined> {
     const r = (await this.root.forTenant(tenantId).query('select * from bundles where id = $1', [id]))[0]
-    return r && this.toRecord(r)
+    return r && { ...this.toRecord(r), code: r.code, codeHash: r.code_hash }
   }
 
   private toRecord(r: any): BundleRecord {
@@ -68,7 +72,7 @@ export class DeploymentService {
 
   async list(tenantId: string, workflow?: string) {
     const db = this.root.forTenant(tenantId)
-    const rows = await db.query('select * from bundles where ($1::text is null or workflow = $1) order by created_at desc', [workflow ?? null])
+    const rows = await db.query('select id, workflow, ir, tuning, code_ref, test_score, created_by, created_at from bundles where ($1::text is null or workflow = $1) order by created_at desc', [workflow ?? null])
     const labels = await db.query('select workflow, label, bundle_id, split_percent from bundle_labels')
     return rows.map((r) => ({ ...this.toRecord(r), labels: labels.filter((l) => l.bundle_id === r.id).map((l) => l.label as string) }))
   }
@@ -85,7 +89,7 @@ export class DeploymentService {
     if (!b) throw new NotFoundError(`bundle ${bundleId} not found`)
     if (b.workflow !== workflow) throw new ConflictError(`bundle ${bundleId} is not a bundle of ${workflow}`)
     // a rollback must always work, even when the library has changed since; everything else is checked
-    if (o.kind !== 'rollback') this.validate({ tenantId, workflow, ir: b.ir, tuning: b.tuning, codeRef: b.codeRef }, label)
+    if (o.kind !== 'rollback') await this.validate({ tenantId, workflow, ir: b.ir, tuning: b.tuning, codeRef: b.codeRef, code: b.code, codeHash: b.codeHash }, label)
     const db = this.root.forTenant(tenantId)
     await db.transaction(async (tx) => {
       const prev = await tx.query('select bundle_id from bundle_labels where workflow = $1 and label = $2', [workflow, label])
@@ -137,7 +141,7 @@ export class DeploymentService {
       .filter((u) => u.nodeIds.length)
   }
 
-  /** What changed between two bundles of a workflow: boxes, arrows, per-box settings and prompt texts. */
+  /** What changed between two bundles of a workflow: boxes, arrows, per-box settings, prompt texts and custom code. */
   async compare(tenantId: string, workflow: string, fromId: string, toId: string) {
     const [a, b] = [await this.get(tenantId, fromId), await this.get(tenantId, toId)]
     for (const [id, x] of [[fromId, a], [toId, b]] as const) {
@@ -166,7 +170,9 @@ export class DeploymentService {
     const prompts = keys.filter((k) => A.tuning.prompts[k] !== B.tuning.prompts[k]).map((k) => ({ key: k, from: ver(A.tuning.prompts[k]), to: ver(B.tuning.prompts[k]) }))
     const boxes = [...new Set([...Object.keys(A.tuning.nodeConfig), ...Object.keys(B.tuning.nodeConfig)])]
     const nodeConfig = boxes.filter((n) => !same(A.tuning.nodeConfig[n], B.tuning.nodeConfig[n])).map((n) => ({ nodeId: n, from: A.tuning.nodeConfig[n] ?? {}, to: B.tuning.nodeConfig[n] ?? {} }))
-    return { from: { id: A.id, testScore: A.testScore }, to: { id: B.id, testScore: B.testScore }, nodes, edges: { added: eb.filter((e) => !ea.includes(e)), removed: ea.filter((e) => !eb.includes(e)) }, prompts, nodeConfig }
+    const [fa, fb] = [A.code?.files ?? {}, B.code?.files ?? {}]
+    const code = [...new Set([...Object.keys(fa), ...Object.keys(fb)])].filter((f) => fa[f] !== fb[f]).sort().map((f) => ({ file: f, from: fa[f] ?? null, to: fb[f] ?? null }))
+    return { from: { id: A.id, testScore: A.testScore }, to: { id: B.id, testScore: B.testScore }, nodes, edges: { added: eb.filter((e) => !ea.includes(e)), removed: ea.filter((e) => !eb.includes(e)) }, prompts, nodeConfig, code }
   }
 
   /** Which bundle a new run goes to. `live` can send a share of runs to `canary` (split rollout). */

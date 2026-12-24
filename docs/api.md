@@ -26,7 +26,7 @@ Who may write: in the tables below `owner` means the agency (`agency-owner`; mos
 | `GET /v1/workflows` | any | one row per workflow: labels, bundle count, run summary |
 | `GET /v1/workflows/:name?label=` | any | the workflow as stored (`ir`), its tuning, labels, and diagnostics (errors, warnings, boxes that need code) |
 | `POST /v1/workflows/validate` | any | `{ yaml }` or `{ ir }`: check a draft without saving; every mapping error, missing box and build job |
-| `POST /v1/workflows/:name/bundles` | owner | `{ yaml, codeRef? }` saves new wiring as a draft; `{ baseBundleId, prompts?, nodeConfig? }` saves a prompt or setting change as a new bundle. A draft may have boxes with no component; per-box settings are checked |
+| `POST /v1/workflows/:name/bundles` | owner | `{ yaml, codeRef? }` saves new wiring as a draft, with the custom code of the draft (or else live) version it follows; `{ baseBundleId, prompts?, nodeConfig? }` saves a prompt or setting change as a new bundle. A draft may have boxes with no component; per-box settings are checked |
 | `GET /v1/workflows/:name/needs-code?label=` | any | boxes whose component does not exist, each with the contract worked out from the wiring (the Builder) |
 
 ### Blueprints (the Ask AI interview and the library)
@@ -121,7 +121,7 @@ A rule whose type does not fit the expected value (a tolerance on a text) is com
 | Call | Role | What it gives the screen |
 | --- | --- | --- |
 | `GET /v1/workflows/:name/deployments` | any | labels, bundles (with prompt versions and score) and the label history |
-| `GET /v1/workflows/:name/compare?from=&to=` | any | boxes added, removed or changed, arrows, per-box settings and prompt texts between two bundles |
+| `GET /v1/workflows/:name/compare?from=&to=` | any | boxes added, removed or changed, arrows, per-box settings, prompt texts and custom code files between two bundles |
 | `POST /v1/workflows/:name/labels` | owner | `{ label, bundleId, minScore?, splitPercent? }`. A canary needs `splitPercent`. Staging, live and canary must compile with no missing component |
 | `POST /v1/workflows/:name/rollback` | owner | `{ label? }` goes one step back; 409 when there is nothing earlier |
 

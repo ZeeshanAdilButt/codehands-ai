@@ -207,7 +207,7 @@ On Windows with Docker Desktop use WSL or Git Bash for the `sed` and `curl` line
 
 ## Not done yet
 
-- Building on a hosted stack (see "What the hosted console can do"). The stack also loads only the library's boxes, so a workflow with its own client-folder boxes cannot run there yet, and a Gmail sign-in cannot be saved (the server's secret store is read only).
+- Building on a hosted stack (see "What the hosted console can do"). A deployment carries its own custom boxes and the worker can run them, but there is no way yet to move a deployment from your computer to the stack. Also, a Gmail sign-in cannot be saved (the server's secret store is read only).
 - Object storage for files, a cloud secret manager adapter, a shared (not per process) login throttle.
 - pg-boss as the queue; today the Postgres queue in `packages/adapters/src/queue.ts` runs.
 - Zero-downtime deploys: `docker compose up -d --build` replaces the API and workers one service at a time with a short gap. Runs in flight resume from their checkpoints.

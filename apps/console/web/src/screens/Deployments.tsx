@@ -12,6 +12,7 @@ interface Compare {
   edges: { added: string[]; removed: string[] }
   prompts: { key: string; from: { version: number; text: string } | null; to: { version: number; text: string } | null }[]
   nodeConfig: { nodeId: string; from: Record<string, unknown>; to: Record<string, unknown> }[]
+  code: { file: string; from: string | null; to: string | null }[]
 }
 type Move = { kind: 'label'; label: 'staging' | 'live'; bundle: Bundle } | { kind: 'rollback'; from: Bundle; to: Bundle }
 
@@ -178,10 +179,11 @@ function ComparePanel({ wf, from, to, bundles, onClose, onPick }: { wf: string; 
   const c = useGet<Compare>(`/v1/workflows/${wf}/compare?from=${from}&to=${to}`)
   const a = bundles.find((b) => b.id === from)
   const b = bundles.find((x) => x.id === to)
-  const code = a && b && a.codeRef !== b.codeRef
+  const ref = a && b && a.codeRef !== b.codeRef
+  const code = ref || !!c.data?.code.length
   const n = c.data ? { prompts: c.data.prompts.length, models: c.data.nodeConfig.length, boxes: c.data.nodes.added.length + c.data.nodes.removed.length + c.data.nodes.changed.length, arrows: c.data.edges.added.length + c.data.edges.removed.length } : undefined
   return (
-    <Section id="cmp" title={<>What changed: <span className="op-mono">{short(from)}</span> to <span className="op-mono">{short(to)}</span></>} hint="Prompts, model and settings, boxes and arrows, and the code reference between the two deployments."
+    <Section id="cmp" title={<>What changed: <span className="op-mono">{short(from)}</span> to <span className="op-mono">{short(to)}</span></>} hint="Prompts, model and settings, boxes and arrows, and the custom code between the two deployments."
       actions={<><select aria-label="Compare to" value={to} onChange={(e) => onPick({ from, to: e.target.value })} style={{ width: 'auto', minHeight: 32 }}>{bundles.filter((x) => x.id !== from).map((x) => <option key={x.id} value={x.id}>{short(x.id)}{x.labels.length ? ` (${x.labels.join(', ')})` : ''}</option>)}</select><button className="sm" onClick={onClose}>Close</button></>}>
       <Async state={c} what="the comparison" rows={4}>{() => (
         <div className="col">
@@ -194,7 +196,10 @@ function ComparePanel({ wf, from, to, bundles, onClose, onPick }: { wf: string; 
           {c.data!.nodeConfig.length > 0 && <div className="col" style={{ gap: 'var(--s1)' }}><b>Settings and models</b><ul className="small" style={{ margin: 0, paddingLeft: 'var(--s4)' }}>{c.data!.nodeConfig.map((x) => <li key={x.nodeId}>Box <b>{x.nodeId}</b>: {Object.keys({ ...x.from, ...x.to }).filter((k) => JSON.stringify(x.from[k]) !== JSON.stringify(x.to[k])).map((k) => `${k} ${x.from[k] === undefined ? 'was not set' : `was ${JSON.stringify(x.from[k])}`}, now ${x.to[k] === undefined ? 'unset' : JSON.stringify(x.to[k])}`).join('; ')}</li>)}</ul></div>}
           {(c.data!.nodes.added.length > 0 || c.data!.nodes.removed.length > 0 || c.data!.nodes.changed.length > 0) && <div className="col" style={{ gap: 'var(--s1)' }}><b>Boxes</b><ul className="small" style={{ margin: 0, paddingLeft: 'var(--s4)' }}>{c.data!.nodes.added.map((x) => <li key={x}>Added <b>{x}</b></li>)}{c.data!.nodes.removed.map((x) => <li key={x}>Removed <b>{x}</b></li>)}{c.data!.nodes.changed.map((x) => <li key={x.id}>Changed <b>{x.id}</b></li>)}</ul></div>}
           {(c.data!.edges.added.length > 0 || c.data!.edges.removed.length > 0) && <div className="col" style={{ gap: 'var(--s1)' }}><b>Arrows</b><ul className="small op-mono" style={{ margin: 0, paddingLeft: 'var(--s4)' }}>{c.data!.edges.added.map((x) => <li key={x}>+ {x}</li>)}{c.data!.edges.removed.map((x) => <li key={x}>- {x}</li>)}</ul></div>}
-          {code && <p className="small">Code reference: <span className="op-mono">{a?.codeRef ?? 'none'}</span> to <span className="op-mono">{b?.codeRef ?? 'none'}</span></p>}
+          {c.data!.code.map((f) => (
+            <div key={f.file} className="col" style={{ gap: 'var(--s1)' }}><b>{f.from === null ? 'Added' : f.to === null ? 'Removed' : 'Changed'} <span className="op-mono">{f.file}</span></b><TextDiff a={f.from ?? ''} b={f.to ?? ''} /></div>
+          ))}
+          {ref && <p className="small">Code reference: <span className="op-mono">{a?.codeRef ?? 'none'}</span> to <span className="op-mono">{b?.codeRef ?? 'none'}</span></p>}
           {n && !n.prompts && !n.models && !n.boxes && !n.arrows && !code && <p className="muted small">These two deployments are the same in every way that affects a run.</p>}
         </div>
       )}</Async>

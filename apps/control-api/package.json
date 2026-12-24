@@ -4,5 +4,5 @@
   "private": true,
   "type": "module",
   "exports": { ".": "./src/index.ts" },
-  "dependencies": { "@ap/core": "workspace:*","@ap/ports": "workspace:*","@ap/runtime": "workspace:*","@ap/adapters": "workspace:*","@ap/services": "workspace:*","@ap/components": "workspace:*","@ap/quality": "workspace:*","@ap/connectors": "workspace:*","@ap/documents": "workspace:*","@ap/blueprints": "workspace:*" }
+  "dependencies": { "@ap/core": "workspace:*","@ap/ports": "workspace:*","@ap/runtime": "workspace:*","@ap/adapters": "workspace:*","@ap/services": "workspace:*","@ap/components": "workspace:*","@ap/quality": "workspace:*","@ap/connectors": "workspace:*","@ap/documents": "workspace:*","@ap/blueprints": "workspace:*","@ap/builder": "workspace:*","zod": "^4.6.7" }
 }
