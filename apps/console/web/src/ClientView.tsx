@@ -117,7 +117,7 @@ function ClientRun({ id, admin }: { id: string; admin?: boolean }) {
       <PageHeader title={d.workflow} breadcrumbs={[{ label: 'Runs', href: '#/runs' }, { label: d.workflow }]} description={`Started ${when(d.startedAt)}${d.finishedAt ? `, finished ${when(d.finishedAt)}` : ''}`} actions={<><Chip tone={STATE[d.state]?.tone}>{STATE[d.state]?.label ?? d.state}</Chip>{admin && (d.state === 'working' || d.state === 'needs-you') && <Button variant="danger" onClick={() => void stop()}>Stop this run</Button>}</>} />
       {d.note && <Notice>{d.note}{d.support ? <> Need help? Contact {d.support}</> : null}</Notice>}
       <section className="card flush">
-        <div className="list">{d.steps.map((s: any, i: number) => <div key={i} className="list-item"><b>{s.name}</b><Chip tone={s.state === 'done' ? 'g' : s.state === 'problem' ? 'b' : undefined}>{s.state}</Chip></div>)}</div>
+        <div className="list">{d.steps.map((s: any, i: number) => <div key={i} className="list-item"><b>{s.name}</b><Chip tone={s.state === 'done' ? 'g' : s.state === 'problem' ? 'b' : s.state === 'needs-you' ? 'w' : undefined}>{s.state === 'needs-you' ? 'needs you' : s.state}</Chip></div>)}</div>
       </section>
       {d.result && <section className="card"><h2>Result</h2><Data value={d.result} /></section>}
       {d.reviews.map((rv: any) => <ReviewCard key={rv.id} review={rv} onDone={r.reload} />)}

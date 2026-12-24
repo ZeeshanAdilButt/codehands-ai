@@ -122,6 +122,15 @@ describe('client view', () => {
     expect(run.state).not.toBe('needs-you')
   })
 
+  it('shows no step still working in a run that was stopped', async () => {
+    const waiting = (await get(staff, '/v1/client/runs?state=needs-you')).body[0]
+    expect((await app.request(`/v1/runs/${waiting.id}/cancel`, { method: 'POST', headers: { authorization: `Bearer ${agency}`, 'x-tenant-id': T } })).status).toBe(200)
+    const run = (await get(staff, `/v1/client/runs/${waiting.id}`)).body
+    expect(run.state).toBe('stopped')
+    expect(run.steps.map((s: any) => s.state)).not.toContain('working')
+    expect(run.steps.map((s: any) => s.state)).toContain('stopped')
+  })
+
   it('keeps the raw run, wiring and prompts away from client staff, but not from the agency', async () => {
     const id = (await get(staff, '/v1/client/runs')).body[0].id
     for (const path of [`/v1/runs/${id}`, `/v1/runs/${id}/events`, '/v1/runs', '/v1/workflows/order-intake', '/v1/prompts', '/v1/connections', '/v1/models', '/v1/budgets', '/v1/monitoring/order-intake', '/v1/components']) {

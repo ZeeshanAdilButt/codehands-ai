@@ -81,7 +81,7 @@ export class ClientViewService {
     const label = (id: string) => String(bundle?.ir?.nodes?.[id]?.label ?? id)
     const nodes = await db.query('select node_id, visit, status, started_at, finished_at from node_runs where run_id = $1 order by started_at, visit', [runId])
     const reviews = await db.query('select id, node_id, status, question, data, answer, answered_by, asked_at, answered_at from reviews where run_id = $1 order by asked_at', [runId])
-    const nodeState = (s: string) => (s === 'ok' || s === 'finished' ? 'done' : s === 'failed' ? 'problem' : s === 'waiting' ? 'needs-you' : 'working')
+    const nodeState = (s: string) => (s === 'ok' || s === 'finished' ? 'done' : s === 'failed' ? 'problem' : r.status === 'cancelled' || r.status === 'failed' ? 'stopped' : s === 'waiting' ? 'needs-you' : 'working')
     return {
       id: r.id as string, workflow: r.workflow as string, state: clientStatus(r.status), customer: (r.customer ?? null) as string | null,
       costUsd: Number(r.cost_usd), startedAt: iso(r.created_at)!, finishedAt: iso(r.finished_at),
