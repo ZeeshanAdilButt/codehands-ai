@@ -1,3 +1,4 @@
+import { workingValue } from '@ap/ports'
 import { NotFoundError, newId } from '@ap/core'
 import type { Clock, DatabaseRoot, Model, Replayer } from '@ap/ports'
 import { scoreRun, testRules, type BoxJudge, type DeploymentService, type FieldRule, type PromptService } from '@ap/services'
@@ -57,6 +58,7 @@ export class ProposalService {
     private deployments: DeploymentService,
     private clock: Clock = { now: () => new Date() },
     private judge?: BoxJudge,
+    private executionKey?: Buffer,
   ) {}
 
   /** What went wrong lately: test cases that miss on the baseline replay, and failed live runs. */
@@ -77,8 +79,10 @@ export class ProposalService {
       try {
         const rep = await this.replayer.replay({ tenantId, sourceRunId: c.source_run_id, bundleId, useBundlePrompts: true, promptTexts: candidate === undefined ? undefined : { [key]: candidate }, allowLiveModel: true })
         if (rep.status === 'finished') {
-          const out = (await db.query('select output from runs where id = $1', [rep.runId]))[0].output
-          const s = await scoreRun({ tenantId, runId: rep.runId, expected: c.expected, actual: pickPath(out, pick), rules, judge: this.judge })
+          const [row] = await db.query('select output, private_output from runs where id = $1', [rep.runId])
+          const out = workingValue([tenantId, rep.runId, 'output'], row.output, row.private_output, this.executionKey)
+          const expected = workingValue([tenantId, c.id, 'expected'], c.expected, c.private_expected, this.executionKey)
+          const s = await scoreRun({ tenantId, runId: rep.runId, expected, actual: pickPath(out, pick), rules, judge: this.judge })
           r = { score: s.score, misses: s.misses }
         } else r.misses = [`replay ended as ${rep.status}`]
       } catch (e) {
@@ -93,7 +97,7 @@ export class ProposalService {
     const db = this.root.forTenant(tenantId)
     const bundleId = o.bundleId ?? (await this.deployments.labels(tenantId, o.workflow)).live?.bundleId
     if (!bundleId) throw new QualityError(400, `workflow ${o.workflow} has no live bundle to score against; pass bundleId`)
-    const cases = await db.query(`select id, name, source_run_id, input, expected from test_cases c where workflow = $1 and source_run_id is not null
+    const cases = await db.query(`select id, name, source_run_id, input, expected, private_expected from test_cases c where workflow = $1 and source_run_id is not null
        and not exists (select 1 from runs r where r.id = c.source_run_id and r.meta->>'purged' = 'true') order by created_at`, [o.workflow])
     if (!cases.length) throw new QualityError(400, `workflow ${o.workflow} has no test cases with a recorded run; mark some runs as correct first`)
     const versions = await this.prompts.versions(tenantId, o.key)

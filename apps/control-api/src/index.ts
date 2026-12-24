@@ -12,3 +12,4 @@ export type { Env, Caller } from './context.ts'
 export { FileVault, LayeredVault, EnvVault, checkPostgres, reachPostgres, maskConnectionString, type DatabaseCheck, type ProbeConnect } from '@ap/adapters'
 // for the local console, which reaches the lower layers through this package
 export { exitOnCrash } from '@ap/adapters'
+export { errorMessage } from '@ap/ports'

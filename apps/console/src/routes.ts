@@ -15,6 +15,8 @@ import { describeOutcome } from './outcome.ts'
 import { fileText, planPrompt, type PromptPlan, type SyncVersion } from './prompt-sync.ts'
 import { repeatScore } from './repeat.ts'
 import { HARNESS_SETTINGS, modelsInSpec, modelSpecSchema, parseClientTables, parseWorkflow, parseWorkflowYaml, PlatformError, stableStringify, TABLES_FILE, type ModelSpec } from '@ap/core'
+import { workingValue } from '@ap/ports'
+import { readEvents } from '@ap/runtime'
 import { loadEmails, prepareWorkspaceForBlueprint, resolveFiles, connectorLibraryText, kindOf, settingsFor, missingSettings, buildSecret } from '@ap/control-api'
 import { firstLoginPending, savedAnthropicKey, type ConsoleContext } from './context.ts'
 import { HttpError } from './errors.ts'
@@ -932,10 +934,17 @@ export function builderRoutes(c: ConsoleContext) {
     const bundle = view.run.bundleId ? await c.p.services.deployments.get(TT(), view.run.bundleId) : undefined
     const raw = { ...((bundle?.ir.nodes[nodeId]?.config as Record<string, unknown>) ?? readClientIr(cdir(), client).nodes[nodeId]?.config ?? {}), ...(bundle?.tuning.nodeConfig[nodeId] ?? {}) }
     const config = Object.fromEntries(Object.entries(raw).filter(([k]) => !(HARNESS_SETTINGS as readonly string[]).includes(k)))
+    const db = c.p.root.forTenant(TT())
+    const key = c.p.engineDeps.executionKey
+    const [nr] = await db.query('select input, private_input, output, private_output from node_runs where run_id = $1 and node_id = $2 and visit = $3', [view.run.id, nodeId, row.visit])
+    const boxInput = nr ? workingValue([TT(), view.run.id, nodeId, String(row.visit), 'input'], nr.input, nr.private_input, key) : row.input
+    const boxOutput = nr ? workingValue([TT(), view.run.id, nodeId, String(row.visit), 'output'], nr.output, nr.private_output, key) : row.output
+    const rawEvents = await readEvents(db, view.run.id, { key })
     const calls: RecordedCall[] = []
     const needs = new Set<string>()
-    for (const e of view.events as any[]) {
-      if (e.node_id !== nodeId || !e.type.startsWith('call.') || (e.data?.visit ?? row.visit) !== row.visit || e.data?.error) continue
+    for (const e of rawEvents as any[]) {
+      const eNodeId = e.nodeId ?? e.node_id
+      if (eNodeId !== nodeId || !e.type.startsWith('call.') || (e.data?.visit ?? row.visit) !== row.visit || e.data?.error) continue
       // only the try that worked: the calls of failed tries gave answers the box did not use
       if (e.data?.attempt !== undefined && e.data.attempt !== row.attempt) continue
       if (e.type === 'call.model' || e.type === 'call.tool') calls.push({ kind: e.type === 'call.model' ? 'model' : 'tool', name: e.data.name, output: e.data.output })
@@ -945,8 +954,8 @@ export function builderRoutes(c: ConsoleContext) {
       name: b.name?.trim() || `run ${view.run.id.slice(-8)}${row.visit > 1 ? `, visit ${row.visit}` : ''}`,
       from: { run: view.run.id, visit: row.visit, at: row.finishedAt ?? undefined },
       ...(Object.keys(config).length ? { config } : {}),
-      input: row.input,
-      expect: row.output,
+      input: boxInput,
+      expect: boxOutput,
       ...(b.ignore?.length ? { ignore: b.ignore } : {}),
       ...(calls.length ? { calls } : {}),
       ...(needs.size ? { needs: [...needs] } : {}),

@@ -1,4 +1,5 @@
 import type { ModelCapability } from '@ap/core'
+import { recording } from '@ap/ports'
 import type { DatabaseRoot } from '@ap/ports'
 import type { ModelInfo } from './types.ts'
 
@@ -67,6 +68,7 @@ export class AdminService {
   }
 
   async writeAudit(tenantId: string, actor: string, action: string, target?: string, detail: object = {}) {
-    await this.root.forTenant(tenantId).query('insert into audit_log (tenant_id, actor, action, target, detail) values ($1,$2,$3,$4,$5::jsonb)', [tenantId, actor, action, target ?? null, JSON.stringify(detail)])
+    const safe = await recording(this.root.forTenant(tenantId), tenantId)
+    await this.root.forTenant(tenantId).query('insert into audit_log (tenant_id, actor, action, target, detail) values ($1,$2,$3,$4,$5::jsonb)', [tenantId, actor, action, target ? safe.text(target) : null, safe.json(detail)])
   }
 }

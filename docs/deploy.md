@@ -43,7 +43,8 @@ One VM (or one small instance) per client keeps clients apart without extra work
    cp deploy/env/agency-cloud.env.example .env
    chmod 600 .env
    # edit .env: SITE_ADDRESS, AP_PUBLIC_URL, AP_CONSOLE_URL, then every CHANGE
-   # make secrets with: openssl rand -hex 24
+   # Set AP_EXECUTION_KEY to the output of openssl rand -hex 32. Keep it for future releases.
+   # make other secrets with: openssl rand -hex 24
    docker compose up -d --build
    ```
    The `migrate`, `api` and `worker` commands refuse to start while a setting still says `CHANGE`, and compose does not start while `POSTGRES_PASSWORD` is empty.
@@ -51,6 +52,13 @@ One VM (or one small instance) per client keeps clients apart without extra work
 3. Create the first owner (see below), open `https://SITE_ADDRESS`, sign in.
 4. Create the client's workspace and invite their admin (`POST /v1/workspaces`, `POST /v1/invitations`, or the console).
 5. Add the model keys to `.env` (`ANTHROPIC_API_KEY`), `docker compose up -d` again to apply.
+
+### Required PostgreSQL upgrade before migration 7
+
+1. Stop new submissions, drain active work and back up the database. If the deployment already has an `AP_EXECUTION_KEY`, keep that exact key.
+2. Otherwise generate a key once with `openssl rand -hex 32`. Set `AP_EXECUTION_KEY` to the resulting 64 hexadecimal characters in the protected Compose `.env` or cloud secret manager. Inject the same value into the API and **every** worker. Store a recovery copy separately from database backups. PostgreSQL application processes refuse to start without it.
+3. Run `pnpm ops migrate` before restarting the API and workers. Compose runs this job automatically. Check `pnpm ops migrate --status` for core migration 7 and verify readiness on each process before reopening traffic.
+4. Retain the key for as long as any encrypted recording, test case or backup is needed. Changing it without re-encrypting those records makes them unreadable. See [recording privacy](recording-privacy.md).
 
 Update: `git pull`, `docker compose up -d --build`. The migration job runs first. Roll back code by checking out the earlier commit; migrations only add, so the older code still runs on a newer schema (a migration that removes something would say so in its commit).
 

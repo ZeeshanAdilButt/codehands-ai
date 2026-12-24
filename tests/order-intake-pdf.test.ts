@@ -14,6 +14,7 @@ let runId: string
 beforeAll(async () => {
   p = await createPlatform()
   seed = await seedOrderIntake(p, T, { workflowFile: here('../workflows/order-intake-documents/workflow.yaml') })
+  await p.root.forTenant(T).query('insert into recording_policies (tenant_id, policy) values ($1, $2::jsonb)', [T, JSON.stringify({ disabled: ['email', 'gmail', 'phone'] })])
   await p.services.ingress.defineSource(T, { name: 'pdf-mailbox', kind: 'email', workflow: 'order-intake-documents' })
   const mail = JSON.parse(readFileSync(here('../fixtures/emails-pdf/01-pdf-order.json'), 'utf8'))
   const mailbox = new FakeMailbox()
@@ -71,6 +72,7 @@ describe('answering a review from an email link through the control API', () => 
   it('serves the confirm page on GET and answers on POST', async () => {
     const q = await createPlatform({ worker: { retryInMs: 0 } })
     const s = await seedOrderIntake(q, 'acme')
+    await q.root.forTenant('acme').query('insert into recording_policies (tenant_id, policy) values ($1, $2::jsonb)', ['acme', JSON.stringify({ disabled: ['email', 'gmail'] })])
     const mailbox = new FakeMailbox()
     mailbox.deliver(JSON.parse(readFileSync(here('../blueprints/order-intake/fixtures/02-unknown-product.json'), 'utf8')))
     const got = await q.services.ingress.pollMailbox('acme', 'orders-mailbox', mailbox)

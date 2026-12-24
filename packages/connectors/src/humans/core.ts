@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
-import type { Database, DatabaseRoot, HumanAnswer } from '@ap/ports'
+import { workingValue, type Database, type DatabaseRoot, type HumanAnswer } from '@ap/ports'
 
 /**
  * Reviews that reach people outside the console (docs/open-source.md section 10: "humans as a tool call").
@@ -143,6 +143,7 @@ export interface DispatcherOptions {
   baseUrl: string
   linkTtlHours?: number
   now?: () => Date
+  executionKey?: Buffer
   /** Who may answer. Called with the channel and the person's id (Slack user id, email, phone). Default: anyone who has the signed link or is in the chat the message went to. */
   authorize?: (a: { tenantId: string; reviewId: string; channel: string; by: string }) => Promise<boolean> | boolean
 }
@@ -165,9 +166,9 @@ export class ReviewDispatcher {
     )
   }
 
-  private async openReviews(db: Database): Promise<ReviewRow[]> {
-    const rows = await db.query(`select id, run_id, node_id, workflow, question, data, options, asked_at from reviews where status = 'asked' order by asked_at`)
-    return rows.map((r) => ({ id: r.id, runId: r.run_id, nodeId: r.node_id, workflow: r.workflow, question: r.question, data: r.data, options: r.options, askedAt: new Date(r.asked_at) }))
+  private async openReviews(db: Database, tenantId: string): Promise<ReviewRow[]> {
+    const rows = await db.query(`select id, run_id, node_id, workflow, question, data, private_data, options, asked_at from reviews where status = 'asked' order by asked_at`)
+    return rows.map((r) => ({ id: r.id, runId: r.run_id, nodeId: r.node_id, workflow: r.workflow, question: r.question, data: workingValue([tenantId, r.id, 'data'], r.data, r.private_data, this.o.executionKey), options: r.options, askedAt: new Date(r.asked_at) }))
   }
 
   private routeFor(routes: any[], r: { workflow: string | null; nodeId: string }) {
@@ -186,7 +187,7 @@ export class ReviewDispatcher {
     const now = this.now()
     let sent = 0
     let failed = 0
-    for (const r of await this.openReviews(db)) {
+    for (const r of await this.openReviews(db, tenantId)) {
       const route = this.routeFor(routes, r)
       if (!route) continue
       const done = new Set((await db.query<{ step: number }>('select step from review_deliveries where review_id = $1', [r.id])).map((x) => x.step))
@@ -252,16 +253,17 @@ export class ReviewDispatcher {
   async linkPage(token: string, action?: Decision): Promise<{ status: number; html: string }> {
     const p = verifyLink(this.o.linkSecret, token, Math.floor(this.now().getTime() / 1000))
     if (!p) return { status: 403, html: page('Link not valid', '<p>This link is wrong or has expired. Open the review in the console instead.</p>') }
-    const rev = (await this.o.root.forTenant(p.t).query('select question, data, status from reviews where id = $1', [p.r]))[0]
+    const rev = (await this.o.root.forTenant(p.t).query('select question, data, private_data, status from reviews where id = $1', [p.r]))[0]
     if (!rev) return { status: 404, html: page('Not found', '<p>This review does not exist any more.</p>') }
     if (rev.status === 'answered') return { status: 200, html: page('Already answered', '<p>Someone already answered this review.</p>') }
+    const revData = workingValue([p.t, p.r, 'data'], rev.data, rev.private_data, this.o.executionKey)
     const label = action === 'approve' ? 'Approve' : action === 'reject' ? 'Reject' : 'Approve with changes'
     const changeField = action === 'change' ? `<label>Corrections, as <code>field = value</code> lines or JSON<textarea name="changes" rows="6"></textarea></label>` : ''
     return {
       status: 200,
       html: page(
         escapeHtml(rev.question ?? 'Review'),
-        `<pre>${escapeHtml(summarize(rev.data, 4000))}</pre>
+        `<pre>${escapeHtml(summarize(revData, 4000))}</pre>
 <form method="post" action="/hr/${escapeHtml(token)}/${action ?? 'approve'}">
 ${changeField}<label>Comment (optional)<input name="comment"></label>
 <label>Your name or email<input name="by" required></label>

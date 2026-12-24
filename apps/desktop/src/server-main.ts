@@ -1,3 +1,4 @@
+import { errorMessage } from '@ap/console'
 import { createRequire } from 'node:module'
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
@@ -104,7 +105,7 @@ process.stdin.on('end', () => void stop())
 process.stdin.on('close', () => void stop())
 process.on('SIGINT', () => void stop())
 process.on('SIGTERM', () => void stop())
-process.on('uncaughtException', (error) => c.p.log.error('uncaught exception', { error }))
-process.on('unhandledRejection', (error) => c.p.log.error('unhandled rejection', { error }))
+process.on('uncaughtException', (error) => c.p.log.error('uncaught exception', { error: errorMessage(error) }))
+process.on('unhandledRejection', (error) => c.p.log.error('unhandled rejection', { error: errorMessage(error) }))
 
 console.log(`${READY_MARK}${JSON.stringify({ port, pid: process.pid })}`)

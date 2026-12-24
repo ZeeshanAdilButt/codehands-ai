@@ -1,4 +1,4 @@
-import type { Database } from '@ap/ports'
+import { hasRedaction, type Database } from '@ap/ports'
 
 /**
  * How a replay's output is compared with what a test case expects. With no rules every expected field must be
@@ -113,8 +113,8 @@ export function scoreOutput(expected: unknown, actual: unknown, rules: FieldRule
     }
     looked = true
     t.total++
-    if (JSON.stringify(e) === JSON.stringify(a)) t.matched++
-    else miss(t, path, a === undefined ? 'the output has no value here' : 'not exactly the same')
+    if (!hasRedaction(e) && JSON.stringify(e) === JSON.stringify(a)) t.matched++
+    else miss(t, path, hasRedaction(e) ? 'redacted placeholder cannot match' : a === undefined ? 'the output has no value here' : 'not exactly the same')
   }
 
   /** Pairs expected items with output items so that as many as possible pass, whatever their places. */
