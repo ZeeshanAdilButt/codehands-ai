@@ -12,6 +12,13 @@ export interface TimerOptions {
 }
 
 /**
+ * Every timer, with how long it may go without a completed pass, in seconds. The operator check judges this list, so a
+ * timer is named here to be able to run at all.
+ */
+export const TIMER_LIMITS = { schedules: 180, alerts: 300, notices: 300, mail: 600, recovery: 300, retention: 2700, housekeeping: 50 * 3600 }
+type TimerName = keyof typeof TIMER_LIMITS
+
+/**
  * Everything that happens by the clock: due schedules, Gmail polling, alert rules, telling reviewers that a run
  * waits, picking up lost runs, and removing run data that is past the age an owner set. One process per installation runs these (the console, `ops api`, or `serve`); run workers are separate.
  * A failed pass is logged and tried again on the next tick.
@@ -24,13 +31,13 @@ export function startTimers(p: Platform, o: TimerOptions = {}): { stop: () => Pr
   const beat = beater(p, instance)
   void p.heartbeats.prune().catch(() => undefined)
   const beats = new Set<Promise<void>>()
-  const alive = (name: string, detail?: Record<string, unknown>) => {
+  const alive = (name: TimerName, detail?: Record<string, unknown>) => {
     if (stopped) return
     const task = beat(`timer:${name}`, detail)
     beats.add(task)
     void task.finally(() => beats.delete(task))
   }
-  const every = (ms: number, name: string, what: string, pass: (tenantId: string) => Promise<unknown>, workspaces = () => p.services.admin.activeTenants()) => {
+  const every = (ms: number, name: TimerName, what: string, pass: (tenantId: string) => Promise<unknown>, workspaces = () => p.services.admin.activeTenants()) => {
     let busy = false
     const tick = () => {
       if (busy || stopped) return
@@ -96,7 +103,7 @@ export function startTimers(p: Platform, o: TimerOptions = {}): { stop: () => Pr
       await Promise.all(running)
       await Promise.all(beats)
       // a clean stop leaves nothing to look stale
-      for (const name of ['schedules', 'mail', 'alerts', 'notices', 'recovery', 'retention', 'housekeeping']) await p.heartbeats.remove(`timer:${name}`, instance).catch(() => undefined)
+      for (const name of Object.keys(TIMER_LIMITS)) await p.heartbeats.remove(`timer:${name}`, instance).catch(() => undefined)
     },
   }
 }

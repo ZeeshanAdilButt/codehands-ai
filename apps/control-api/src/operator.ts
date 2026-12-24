@@ -2,6 +2,7 @@ import { statfs } from 'node:fs/promises'
 import { HeartbeatService, type Heartbeat } from '@ap/services'
 import type { DatabaseRoot } from '@ap/ports'
 import type { Platform } from './platform.ts'
+import { TIMER_LIMITS } from './timers.ts'
 
 /**
  * Trouble the person who runs the installation has to know about, as opposed to the alerts a workspace sets up. The
@@ -25,8 +26,6 @@ export interface Findings {
 
 type Env = Record<string, string | undefined>
 
-/** How long each timer may go without a completed pass, in seconds. */
-const TIMERS = { schedules: 180, alerts: 300, notices: 300, mail: 600, recovery: 300, retention: 2700 }
 const WORKER_STALE = 120
 /** Under this uptime nothing is judged missing or stale: the other processes may only just have started. */
 const SETTLE = 120
@@ -87,7 +86,7 @@ export async function findProblems(o: { root: DatabaseRoot; env: Env; uptimeMs: 
     }
   }
 
-  const timerKeys = Object.keys(TIMERS).map((n) => `timer:${n}`)
+  const timerKeys = Object.keys(TIMER_LIMITS).map((n) => `timer:${n}`)
   await check(['worker_down', ...timerKeys, 'backup_old'], async () => {
     const beats = await new HeartbeatService(root).ages()
     /** A thing that beats: fine while fresh. Missing counts once this process has watched for long enough. */
@@ -98,7 +97,7 @@ export async function findProblems(o: { root: DatabaseRoot; env: Env; uptimeMs: 
       else bad(key, message, critical)
     }
     judge('worker_down', 'worker', WORKER_STALE, SETTLE, 'no worker is running: runs stay queued', true)
-    for (const [n, limit] of Object.entries(TIMERS)) judge(`timer:${n}`, `timer:${n}`, limit, Math.max(limit, SETTLE), `the ${n} timer has not completed a pass for over ${limit / 60} minutes`, true)
+    for (const [n, limit] of Object.entries(TIMER_LIMITS)) judge(`timer:${n}`, `timer:${n}`, limit, Math.max(limit, SETTLE), `the ${n} timer has not completed a pass for over ${limit / 60} minutes`, true)
     const hours = Number(env.AP_BACKUP_MAX_AGE_HOURS)
     if (hours > 0) judge('backup_old', 'backup', hours * 3600, 600, `the last good backup is older than ${hours} hours, or there is none`, false)
   })
