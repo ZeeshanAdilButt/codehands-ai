@@ -131,10 +131,10 @@ describe('telling reviewers that a run waits', () => {
     await p.close()
   })
 
-  it('does not announce a test run: a draft, or a test from the console on any deployment', async () => {
+  it('does not announce a test run: a draft, staging, or a test from the console on any deployment', async () => {
     const { p, on, mail, posts } = await setup()
     const { live } = await p.services.deployments.labels(T, 'approvals')
-    await p.services.deployments.setLabel(T, 'approvals', 'draft', live.bundleId, { by: 'test' })
+    for (const label of ['draft', 'staging'] as const) await p.services.deployments.setLabel(T, 'approvals', label, live.bundleId, { by: 'test' })
     await on()
     // as the console starts them: through the ingress, with its label and request id
     const start = async (label: string, requestId?: string) => {
@@ -145,6 +145,7 @@ describe('telling reviewers that a run waits', () => {
       return review
     }
     await start('draft', 'console-1700000000000-abcd')
+    await start('staging', 'order-4710')
     await start('live', 'console-test-1700000000000-abcd')
     expect(await p.reviewNotices.send(T)).toEqual({ sent: 0, failed: 0 })
     expect(mail.sent).toHaveLength(0)

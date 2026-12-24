@@ -8,7 +8,7 @@ import { workingValue, type DatabaseRoot, type Http, type Mailer, type Vault, ty
  * address that is a member also gets a signed link of its own that answers without signing in (see review-answers.ts).
  *
  * Each review is told once per recipient: a row is claimed before anything is sent, so two processes on one database do not
- * send twice. A send that failed is tried again a few times. A process that stops in the middle of a send does not repeat it.
+ * send twice. A send that failed is tried again a few times, and so is one that a stopped process left half done.
  */
 
 const MAX_TRIES = 5
@@ -251,7 +251,7 @@ export class ReviewNoticeService {
 
   /**
    * One pass for one workspace: every waiting review of a real run that somebody has not been told about. A test run is not
-   * one: a draft, or anything started by the console's Run a test (its request id starts with `console-test-`).
+   * one: a run on draft or staging, or anything started by the console's Run a test (its request id starts with `console-test-`).
    */
   async send(tenantId: string): Promise<{ sent: number; failed: number }> {
     const r = await this.row(tenantId)
@@ -265,7 +265,7 @@ export class ReviewNoticeService {
       `select v.id, v.workflow, v.node_id, v.question, v.data, v.private_data, v.options from reviews v
          join runs u on u.id = v.run_id
          join review_notice_settings s on s.tenant_id = v.tenant_id
-        where s.tenant_id = $1 and v.status = 'asked' and u.mode <> 'replay' and v.asked_at >= s.enabled_at
+        where s.tenant_id = $1 and v.status = 'asked' and u.mode = 'live' and v.asked_at >= s.enabled_at
           and coalesce(u.meta->>'label', 'live') <> 'draft' and coalesce(u.dedupe_key, '') not like 'api:console-test-%'
           and exists (
             select 1 from unnest($2::text[], $3::text[]) t(channel, recipient)
