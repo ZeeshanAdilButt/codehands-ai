@@ -27,6 +27,8 @@ export interface Fixtures {
   schedule: string
   budget: string
   proposal: string
+  /** A second one, so that approving and rejecting each find one still waiting. */
+  otherProposal: string
   invitation: string
   member: string
   user: string
@@ -154,7 +156,7 @@ export const TABLE: Record<string, Entry> = {
   'GET /v1/reviews/history': w(),
   'GET /v1/reviews/:id': w({ params: { id: (f) => f.review } }),
   'POST /v1/reviews/:id/answer': w({ params: { id: (f) => f.review }, body: () => ({ decision: 'rejected', comment: 'no' }) }),
-  'GET /v1/feedback': w({ same: 'feedback comes from corrections; the seeded answer changes nothing' }),
+  'GET /v1/feedback': w(),
 
   // ---- runs ----
   'POST /v1/workflows/:name/runs': w({ params: wf, body: () => ({ input: {} }) }),
@@ -196,7 +198,7 @@ export const TABLE: Record<string, Entry> = {
   'GET /v1/workflows/:name/tests/export': w({ params: wf }),
   'PATCH /v1/tests/:id': w({ params: { id: (f) => f.testCase }, body: () => ({ name: 'renamed' }) }),
   'DELETE /v1/tests/:id': w({ params: { id: (f) => f.testCase } }),
-  'GET /v1/workflows/:name/test-rules': w({ params: wf, same: 'empty in both: not seeded' }),
+  'GET /v1/workflows/:name/test-rules': w({ params: wf, same: 'empty in both: rules of its own would change how the seeded cases are scored' }),
   'PUT /v1/workflows/:name/test-rules': w({ params: wf, body: () => ({ rules: [] }), reads: true }),
 
   // ---- prompts and memory ----
@@ -213,7 +215,7 @@ export const TABLE: Record<string, Entry> = {
   'POST /v1/memories/:id/reject': w({ params: memory, control: [200, 409], reads: true }),
   'POST /v1/memories/:id/retire': w({ params: memory }),
   'POST /v1/memories/:id/widen': w({ params: memory, body: () => ({ to: 'global' }), control: [200, 400] , reads: true }),
-  'GET /v1/memory-suggestions': w({ same: 'empty in both: not seeded' }),
+  'GET /v1/memory-suggestions': w({ same: 'worked out from corrections of answered reviews; not seeded' }),
   'POST /v1/memory-suggestions': w({ body: (f) => ({ workflow: f.wf, nodeId: f.box, model: 'fake-fast' }), reads: true, control: [201, 400, 404, 409] }),
 
   'GET /v1/recording-policy': w(),
@@ -242,7 +244,7 @@ export const TABLE: Record<string, Entry> = {
   'PUT /v1/models/:name': w({ params: { name: () => 'fake-fast' }, body: () => ({ provider: 'fake', inputPerMTok: 9 }) }),
 
   // ---- monitoring, budgets, audit, retention ----
-  'GET /v1/monitoring/alerts': w({ same: 'empty in both: not seeded' }),
+  'GET /v1/monitoring/alerts': w({ same: 'worked out from old reviews and run figures; not seeded' }),
   'GET /v1/monitoring/:workflow': w({ params: { workflow: (f) => f.wf } }),
   'GET /v1/monitoring/:workflow/compare': w({ params: { workflow: (f) => f.wf } }),
   'GET /v1/budgets': w(),
@@ -262,17 +264,17 @@ export const TABLE: Record<string, Entry> = {
   'POST /v1/judges/:id/calibrate': w({ params: judge, body: () => ({}), control: [200, 400, 409], reads: true }),
   'GET /v1/judges/:id/calibrations': w({ params: judge, same: 'a calibration needs labelled runs and a model' }),
   'POST /v1/workflows/:name/prompt-proposals': w({ params: wf, body: () => ({ key: 'shared-prompt', model: 'fake-fast' }), control: [201, 400, 404, 409], reads: true }),
-  'GET /v1/prompt-proposals': w({ same: 'empty in both: not seeded' }),
-  'GET /v1/prompt-proposals/:id': w({ params: { id: (f) => f.proposal }, noControl: 'a proposal needs a real failure and a model to write it' }),
-  'POST /v1/prompt-proposals/:id/approve': w({ params: { id: (f) => f.proposal }, body: () => ({}), noControl: 'a proposal needs a real failure and a model to write it' }),
-  'POST /v1/prompt-proposals/:id/reject': w({ params: { id: (f) => f.proposal }, noControl: 'a proposal needs a real failure and a model to write it' }),
+  'GET /v1/prompt-proposals': w(),
+  'GET /v1/prompt-proposals/:id': w({ params: { id: (f) => f.proposal } }),
+  'POST /v1/prompt-proposals/:id/approve': w({ params: { id: (f) => f.proposal }, body: () => ({}) }),
+  'POST /v1/prompt-proposals/:id/reject': w({ params: { id: (f) => f.otherProposal } }),
   'GET /v1/alert-rules': w(),
   'POST /v1/alert-rules': w({ body: () => ({ type: 'success_drop' }) }),
   'PUT /v1/alert-rules/:id': w({ params: rule, body: () => ({ enabled: false }) }),
   'DELETE /v1/alert-rules/:id': w({ params: rule }),
-  'GET /v1/alerts': w({ same: 'empty in both: not seeded' }),
+  'GET /v1/alerts': w(),
   'POST /v1/alerts/evaluate': w({ reads: true }),
-  'POST /v1/alerts/:id/ack': w({ params: { id: (f) => f.alert }, noControl: 'an alert is only raised by real run figures over time' }),
+  'POST /v1/alerts/:id/ack': w({ params: { id: (f) => f.alert } }),
   'GET /v1/schedules': w(),
   'POST /v1/schedules': w({ body: (f) => ({ workflow: f.wf, name: 'another', intervalSeconds: 3600 }) }),
   'POST /v1/schedules/tick': w({ reads: true }),

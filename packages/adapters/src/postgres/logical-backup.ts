@@ -67,7 +67,14 @@ export async function restoreLogical(root: DatabaseRoot, dump: LogicalDump): Pro
     for (const t of order) {
       const data = dump.tables[t] ?? []
       if (!data.length) continue
-      await tx.query(`insert into ${q(t)} select * from jsonb_populate_recordset(null::${q(t)}, $1::jsonb)`, [JSON.stringify(data)])
+      // only the columns the file has are named, so a column added since the backup was made gets its default
+      const inFile = new Set(data.flatMap((row) => Object.keys(row)))
+      const columns = (await tx.query(`select column_name from information_schema.columns where table_schema = 'public' and table_name = $1 order by ordinal_position`, [t]))
+        .map((c) => c.column_name as string)
+        .filter((c) => inFile.has(c))
+        .map(q)
+        .join(', ')
+      await tx.query(`insert into ${q(t)} (${columns}) select ${columns} from jsonb_populate_recordset(null::${q(t)}, $1::jsonb)`, [JSON.stringify(data)])
       rows += data.length
     }
     // serial columns must continue after the highest restored id

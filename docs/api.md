@@ -82,7 +82,7 @@ Who may write: in the tables below `owner` means the agency (`agency-owner`; mos
 | --- | --- | --- |
 | `GET /v1/reviews` | any | open reviews with their data, options, the run's own input (`source`), who it is for and how many corrections the box had before. Client roles see only the reviews of live runs |
 | `GET /v1/reviews/history?limit=&offset=&workflow=&show=` | any | answered reviews: decision, changes, comment, how long it waited, and whether the correction was reused (`reuse`). `show=corrected` or `rejected` filters on the server. Client roles see only live runs |
-| `GET /v1/reviews/:id` | any | one review with its run status, answer and who answered |
+| `GET /v1/reviews/:id` | any | one review with its run status, answer and who answered. For client people a review of a test or draft run is 404, here and when answering |
 | `POST /v1/reviews/:id/answer` | any | `{ decision, changes?, comment? }`; `decision` must be one of the options; the first answer wins; repeating the same decision is harmless; another decision, or different changes, after it gets `409` with who answered; resumes the run |
 | `GET /v1/feedback?limit=&offset=` | any | what people changed in reviews (for memory proposals), newest first |
 
@@ -529,7 +529,7 @@ Who is told, per workspace, when a run waits for a person. Test runs are not ann
 
 `POST /hooks/slack/:tenantId` is Slack's interactivity address for one workspace: 401 without a valid signature of that workspace's signing secret or while the buttons are off; only listed, active members can answer, once.
 
-`GET /hr/:token` and `POST /hr/:token` are the public pages behind the link in a reviewer's email: the signature, expiry, workspace, switch, address list and membership are checked each time; `GET` changes nothing; `POST` (form fields `decision` = `approve`, `change` or `reject`, `comment`, `changes`) answers the review once.
+`GET /hr/:token` and `POST /hr/:token` are the public pages behind the link in a reviewer's email: the signature, expiry, workspace, switch, address list and membership are checked each time; `GET` changes nothing; `POST` (form fields `decision` = `approve`, `change` or `reject`, `comment`, `changes`) answers the review once. Pressing Enter in a field sends nothing. A form that cannot be taken (corrections typed with `approve`, or none with `change`) answers 400 with the page again and what was typed; with `reject` the typed corrections are kept in the comment. A correction has to name a field of the data, by its name or the label shown; yes and no are read as true and false for a field that is one of them. For client people a link never opens a review of a test or draft run.
 
 ### Schedules
 
@@ -557,7 +557,6 @@ Who is told, per workspace, when a run waits for a person. Test runs are not ann
 
 ## Gaps (not built, on purpose)
 
-- Two-factor sign-in and SSO with a client's own identity provider.
+- SSO with a client's own identity provider.
 - The Code tab (component source at a commit) and "save wiring as a commit" (phase 2); the API stores bundles only.
 - A memory limit setting (the limit is a constructor option).
-- Redaction rules per client.

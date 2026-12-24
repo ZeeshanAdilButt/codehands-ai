@@ -28,30 +28,42 @@ export function choicesFor(options: string[]): Choice[] {
   return (Object.keys(DECISIONS) as Choice[]).filter((c) => !options.length || options.includes(DECISIONS[c]))
 }
 
-export type Refusal = 'not-member' | 'suspended' | 'answered' | 'closed' | 'gone'
+export type Refusal = 'not-member' | 'suspended' | 'answered' | 'closed' | 'gone' | 'test-run'
 
 export class ReviewAnswers {
   constructor(private root: DatabaseRoot, private runs: RunsService, private accounts: AccountService, private executionKey?: Buffer) {}
 
+  /** The roles with which this address may answer for this workspace now, or why it may not. */
+  private async seats(tenantId: string, email: string) {
+    const workspace = await this.accounts.workspace(tenantId)
+    if (!workspace || workspace.status !== 'active') return { refused: 'suspended' as const }
+    const who = email.trim().toLowerCase()
+    const roles = (await this.accounts.members())
+      .filter((m) => m.email.toLowerCase() === who && m.status === 'active' && (m.tenantId === null || m.tenantId === tenantId))
+      .map((m) => m.role)
+      .filter((role) => can(role, 'review.answer', { allowPrompts: workspace.allowPrompts }))
+    return roles.length ? { roles, workspace: workspace.name } : { refused: 'not-member' as const }
+  }
+
   /** Why this address may not answer for this workspace now, or nothing when it may. */
   async refusal(tenantId: string, email: string): Promise<Refusal | undefined> {
-    const workspace = await this.accounts.workspace(tenantId)
-    if (!workspace || workspace.status !== 'active') return 'suspended'
-    const who = email.trim().toLowerCase()
-    const seats = (await this.accounts.members()).filter((m) => m.email.toLowerCase() === who && m.status === 'active' && (m.tenantId === null || m.tenantId === tenantId))
-    return seats.some((m) => can(m.role, 'review.answer', { allowPrompts: workspace.allowPrompts })) ? undefined : 'not-member'
+    return (await this.seats(tenantId, email)).refused
   }
 
   /** The review as it may be shown to this person, or why not. Changes nothing. */
   async open(tenantId: string, reviewId: string, email: string): Promise<{ review: ReviewToAnswer } | { refused: Refusal }> {
-    const refused = await this.refusal(tenantId, email)
-    if (refused) return { refused }
-    const r = (await this.root.forTenant(tenantId).query('select workflow, node_id, status, question, data, private_data, options from reviews where id = $1', [reviewId]))[0]
+    const seats = await this.seats(tenantId, email)
+    if (seats.refused) return { refused: seats.refused }
+    const r = (await this.root.forTenant(tenantId).query(
+      'select v.workflow, v.node_id, v.status, v.question, v.data, v.private_data, v.options, u.mode from reviews v join runs u on u.id = v.run_id where v.id = $1',
+      [reviewId],
+    ))[0]
     if (!r) return { refused: 'gone' }
+    // as in the console: client people are not shown test and draft runs
+    if (r.mode !== 'live' && !seats.roles.some((role) => can(role, 'build.write'))) return { refused: 'test-run' }
     if (r.status !== 'asked') return { refused: r.status === 'answered' ? 'answered' : 'closed' }
     const choices = choicesFor((r.options ?? []) as string[])
-    const workspace = (await this.accounts.workspace(tenantId))!.name
-    return { review: { workspace, workflow: r.workflow, step: r.node_id, question: r.question ?? 'Review', data: workingValue([tenantId, reviewId, 'data'], r.data, r.private_data, this.executionKey), choices } }
+    return { review: { workspace: seats.workspace, workflow: r.workflow, step: r.node_id, question: r.question ?? 'Review', data: workingValue([tenantId, reviewId, 'data'], r.data, r.private_data, this.executionKey), choices } }
   }
 
   /** The console's own call. The caller has checked `open` just before. */

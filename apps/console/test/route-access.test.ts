@@ -86,6 +86,20 @@ async function seed(tenant: string, said: string) {
   await must(tenant, 'PUT', '/v1/review-notices', { emails: [`${said}@x.test`] })
   await must(tenant, 'PUT', '/v1/recording-policy', { fields: [said] })
 
+  // what only real run figures or a model would make, written as their rows: corrections, proposals, an alert
+  const row = (table: string, values: Record<string, unknown>) => {
+    const columns = Object.keys(values)
+    const marks = columns.map((_, i) => '$' + (i + 1)).join(', ')
+    return c.p.root.query(`insert into ${table} (${columns.join(', ')}) values (${marks})`, Object.values(values))
+  }
+  await row('feedback', { id: `fb-${tenant}`, tenant_id: tenant, review_id: waiting?.id ?? 'no-review', run_id: started.runId, node_id: box, before: JSON.stringify({ said }), after: JSON.stringify({ said: `${said} corrected` }) })
+  const proposal = async (id: string) => {
+    await row('prompt_proposals', { id, tenant_id: tenant, workflow: wf, prompt_key: 'shared-prompt', base_text: said, candidate_text: `${said} better`, rationale: said })
+    return id
+  }
+  const alert = `alert-${tenant}`
+  await row('alerts', { id: alert, tenant_id: tenant, rule_id: rule, type: 'success_drop', workflow: wf, alert_key: 'seeded', message: said })
+
   // a review to answer: take one that is waiting, else there is none and the id is a made-up one
   const open = await must(tenant, 'GET', '/v1/reviews')
   const review = (open[0]?.id as string | undefined) ?? 'no-review'
@@ -93,7 +107,7 @@ async function seed(tenant: string, said: string) {
   const build = `b${tenant.replace('-', '')}build`
   c.buildsFor(tenant)
   writeFileSync(join(c.projectData, 'tenants', tenant, 'builds', `${build}.json`), JSON.stringify({ id: build, client: 'acme', status: 'failed', startedAt: new Date().toISOString(), boxes: [], note: said, log: [said], files: [], checks: [] }))
-  return { wf, run: started.runId as string, liveRun: (live as { runId: string }).runId, review, bundle, box, testCase, memory, judge, rule, schedule, budget, interview, build, alert: 'no-alert', proposal: 'no-proposal' }
+  return { wf, run: started.runId as string, liveRun: (live as { runId: string }).runId, review, bundle, box, testCase, memory, judge, rule, schedule, budget, interview, build, alert, proposal: await proposal(`approve-${tenant}`), otherProposal: await proposal(`reject-${tenant}`) }
 }
 
 const folderHash = (dir: string): string => {
@@ -228,6 +242,13 @@ describe('workspaces stay apart on every route', () => {
     }
     expect(allowed).toEqual([])
   }, 120000)
+
+  it('says nothing to A of what the builder is doing on an interview of B', async () => {
+    // the answer holds no content, so the search for B's marker above cannot see this one
+    const path = `/api/interviews/${fx.interview}/progress`
+    expect((await call('owner', B, 'GET', path)).body).toHaveProperty('provider', 'scripted')
+    expect((await call('owner', A, 'GET', path)).body).toEqual({ busy: false, events: [], elapsedMs: 0 })
+  })
 
   it('answers the same calls for B itself, so the refusals above are not wrong addresses', async () => {
     const failed: string[] = []

@@ -325,7 +325,7 @@ A proposal can be written by hand, or suggested by a model from what people corr
 
 **See it.** Connectors screen, and `tests/rls.test.ts` (checks every tenant table), `tests/auth-api.test.ts` (every route against every role).
 
-**Limits, and they matter.** AI-written component code runs inside the server process, so read the diff before you Accept. A client component with the same name as another client's replaces it. There is no two-factor sign-in, and recorded payloads are not redacted. SQL Server has no read-only transaction. Nobody has done an independent security review or penetration test. The full honest list is in [architecture.md](../architecture.md#honest-list-of-security-gaps-and-what-was-never-tested).
+**Limits, and they matter.** A client's own component code, which a model may have written, runs in a process of its own under `pnpm start` and `pnpm console`, but inside the app in the desktop app, and a Docker stack does not load it yet ([extending.md](extending.md)). A process of its own keeps it from the server's secrets and files, not from the network, so read the diff before you Accept. Recorded runs hide what they recognise, such as emails and keys, but patterns miss things, so treat the database as sensitive ([recording-privacy.md](recording-privacy.md)). SQL Server has no read-only transaction. Nobody has done an independent security review or penetration test. The full honest list is in [architecture.md](../architecture.md#honest-list-of-security-gaps-and-what-was-never-tested).
 
 ---
 
@@ -452,9 +452,8 @@ The loop on the right is the important part. Running produces records. Records p
 Honesty matters more than a long feature list. In short, at the time of writing:
 
 - Everything above is built and tested against **stand-ins**: a fake model, fake ERP, fake mail, a fake coding agent and an embedded Postgres. Real Claude Code, Codex, Anthropic, OpenAI, Gmail, Slack, WhatsApp, SMTP, GitHub and Google sign-in have never been called by any test.
-- The Docker stack validates and the image builds in CI, but it has never been started from the image.
-- Mailbox polling exists as code, but no running process calls it.
-- No OpenTelemetry, no prompt caching, no per-client redaction, no outside security review.
+- CI has a job that builds the Docker image and starts the whole stack with stand-ins. It has not been run on a real server with a real domain.
+- No OpenTelemetry, no prompt caching, no outside security review.
 
 The full, dated table of what is real, stubbed or untried is section 16 of [architecture.md](../architecture.md#16-real-stubbed-or-untried).
 

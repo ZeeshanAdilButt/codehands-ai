@@ -16,5 +16,7 @@ describe('reading corrections', () => {
     expect(parseChanges('{"qty": 5}')).toEqual({ changes: { qty: 5 } })
     expect(parseChanges('qty = 20\ncustomerName: Acme Ltd\nplease check')).toEqual({ changes: { qty: 20, customerName: 'Acme Ltd' }, comment: 'please check' })
     expect(parseChanges('   ')).toEqual({ changes: {} })
+    // the name shown on the page is taken for the field it stands for
+    expect(parseChanges('Contact name = Jane Doe\nqty: 3', ['contactName', 'qty'])).toEqual({ changes: { contactName: 'Jane Doe', qty: 3 } })
   })
 })

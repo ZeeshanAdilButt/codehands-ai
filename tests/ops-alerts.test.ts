@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach } from 'vitest'
 import { createLogger, createPgliteDatabase, MemoryMailer } from '@ap/adapters'
-import { findProblems, runOperatorCheck, statusReport, type PlatformOptions } from '@ap/control-api'
+import { findProblems, runOperatorCheck, statusReport, type PlatformOptions, TIMER_LIMITS } from '@ap/control-api'
 import { HeartbeatService } from '@ap/services'
 import type { DatabaseRoot, HttpRequest } from '@ap/ports'
 import { manual, miniPlatform, T } from './helpers.ts'
@@ -32,7 +32,7 @@ async function setup(o: PlatformOptions = {}) {
   const beats = new HeartbeatService(p.root)
   /** Every timer and one worker, `age` seconds ago. */
   const allAlive = async (age = 0) => {
-    for (const n of ['schedules', 'alerts', 'notices', 'mail', 'recovery', 'retention']) await beats.beat(`timer:${n}`, 'api')
+    for (const n of Object.keys(TIMER_LIMITS)) await beats.beat(`timer:${n}`, 'api')
     await beats.beat('worker', 'w1')
     await aged('%', '%', age)
   }
@@ -85,6 +85,15 @@ describe('operator alerts', () => {
     await s.aged('timer:alerts', '%', 600)
     await s.check(HOUR, { AP_HEARTBEAT_URL: PING }, true)
     expect(pings()).toBe(1)
+  })
+
+  it('says when the daily clean-up has stopped, and not while it is a day old', async () => {
+    const s = await setup()
+    await s.allAlive()
+    await s.aged('timer:housekeeping', '%', 25 * 3600)
+    expect(await s.keys()).toEqual([])
+    await s.aged('timer:housekeeping', '%', 6 * 24 * 3600)
+    expect(await s.keys()).toEqual(['timer:housekeeping'])
   })
 
   it('raises nothing right after the start, for one stale row beside a fresh one, or for a busy workspace', async () => {

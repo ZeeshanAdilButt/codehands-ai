@@ -52,6 +52,25 @@ describe('logical backup and restore', () => {
     await b.forTenant(T).query(`insert into events (tenant_id, run_id, seq, type, ts) values ($1,'r',1,'x',now())`, [T])
   })
 
+  it('restores a file made before a column existed: the new column gets its default', async () => {
+    const a = await miniPlatform(basicLib, { accountCost: COST })
+    closers.push(() => a.close())
+    await a.reviewNotices.save(T, { enabled: true, emails: ['desk@x.test'] })
+    const dump = await dumpLogical(a.root)
+    // what an install from before the answer links writes: no such columns, and not their migration
+    for (const row of dump.tables.review_notice_settings) {
+      delete row.answer_links
+      delete row.link_hours
+    }
+    dump.migrations = dump.migrations.filter((id) => id !== 40)
+
+    const b = await createPgliteDatabase()
+    closers.push(() => b.close())
+    await migrateAll(b)
+    await restoreLogical(b, JSON.parse(JSON.stringify(dump)))
+    expect((await b.forTenant(T).query('select answer_links, link_hours, enabled from review_notice_settings'))[0]).toEqual({ answer_links: false, link_hours: 72, enabled: true })
+  })
+
   it('refuses to restore into a database that already has data, or one that is behind on migrations', async () => {
     const a = await miniPlatform(basicLib, { accountCost: COST })
     closers.push(() => a.close())
