@@ -1,7 +1,7 @@
 import type { Context, Hono } from 'hono'
-import { changeDialog, escapeHtml, page, parseChanges, reviewBlocks, signLink, slackApi, slackHttp, slackLine, summarize, verifyLink, verifySlackSignature, type LinkPayload } from '@ap/connectors'
+import { changeDialog, dataRows, escapeHtml, fieldLabel, page, parseChanges, reviewBlocks, signLink, slackApi, slackHttp, slackLine, summarize, verifyLink, verifySlackSignature, type LinkPayload } from '@ap/connectors'
 import type { FetchFn } from '@ap/connectors'
-import { choicesFor, DECISIONS, type AnswerLinks, type Choice, type ReviewAnswers, type ReviewNoticeService, type SlackSender } from '@ap/services'
+import { choicesFor, DECISIONS, type AnswerLinks, type Choice, type ReviewAnswers, type ReviewNoticeService, type ReviewToAnswer, type SlackSender } from '@ap/services'
 
 /**
  * Public endpoints for people answering outside the console. None of them uses the console's API key: each one proves
@@ -74,23 +74,35 @@ export function mountHumanRoutes(app: Hono<any>, p: { links: ReturnType<typeof a
     return { link: link as LinkPayload & { to: string }, ...found }
   }
 
+  const fieldsOf = (data: unknown) => (data && typeof data === 'object' && !Array.isArray(data) ? Object.keys(data) : [])
+
+  /** The review with its form. After a mistake it comes back with the reason and with what was typed. */
+  const form = (c: Context, token: string, review: ReviewToAnswer, link: LinkPayload & { to: string }, typed: Record<string, string> = {}, problem?: string) => {
+    // the comment is a textarea and the first button does nothing, so pressing Enter never answers
+    const buttons = review.choices.map((k) => `<button type="submit" name="decision" value="${k}">${LABELS[k]}</button>`).join(' ')
+    const first = fieldsOf(review.data)[0]
+    const hours = Math.floor((link.e * 1000 - (p.now?.() ?? new Date()).getTime()) / 3600_000)
+    const left = hours >= 48 ? `${Math.floor(hours / 24)} more days` : `${Math.max(hours, 1)} more hours`
+    // a textarea drops a first line break, so one is added for it to drop
+    const kept = (v: string | undefined) => `\n${escapeHtml(v ?? '')}`
+    const answer = review.choices.length
+      ? `<form method="post" action="/hr/${escapeHtml(token)}"><button type="submit" disabled hidden></button>
+<label>Comment (optional)<textarea name="comment" rows="2">${kept(typed.comment)}</textarea></label>
+${review.choices.includes('change') ? `<label>What should change? One per line, for example <code>${escapeHtml(first ? fieldLabel(first) : 'qty')} = new value</code><textarea name="changes" rows="4">${kept(typed.changes)}</textarea></label>` : ''}
+${buttons}</form>`
+      : `<p><a href="${escapeHtml(p.consoleUrl)}">This review can only be answered in the console.</a></p>`
+    return show(c, problem ? 400 : 200, review.question, `${problem ? `<p role="alert">${problem}</p>` : ''}<p>${escapeHtml(review.workspace)}, ${escapeHtml(review.workflow ?? 'a workflow')}, step ${escapeHtml(review.step)}</p>
+${dataRows(review.data)}
+<p>Answering as ${escapeHtml(link.to)}. The link works for ${left}.</p>
+${answer}`)
+  }
+
   app.get('/hr/:token', async (c) => {
     // nothing changes on GET: mail scanners open links
     const token = c.req.param('token')
     const x = await check(token)
     if (!('review' in x)) return 'refused' in x && x.refused === 'answered' ? closed(c, 200, 'Already answered', 'This review was already answered.') : notValid(c)
-    const { review, link } = x
-    const buttons = review.choices.map((k) => `<button type="submit" name="decision" value="${k}">${LABELS[k]}</button>`).join(' ')
-    const form = review.choices.length
-      ? `<form method="post" action="/hr/${escapeHtml(token)}">
-<label>Comment (optional)<input name="comment"></label>
-${review.choices.includes('change') ? '<label>Corrections, as <code>field = value</code> lines or JSON<textarea name="changes" rows="6"></textarea></label>' : ''}
-${buttons}</form>`
-      : `<p><a href="${escapeHtml(p.consoleUrl)}">This review can only be answered in the console.</a></p>`
-    return show(c, 200, review.question, `<p>${escapeHtml(review.workspace)}, ${escapeHtml(review.workflow ?? 'a workflow')}, step ${escapeHtml(review.step)}</p>
-<pre>${escapeHtml(summarize(review.data, 4000))}</pre>
-<p>Answering as ${escapeHtml(link.to)}. The link works until ${new Date(link.e * 1000).toISOString().slice(0, 16).replace('T', ' ')} UTC.</p>
-${form}`)
+    return form(c, token, x.review, x.link)
   })
 
   app.post('/hr/:token', async (c) => {
@@ -103,13 +115,18 @@ ${form}`)
       if (x.refused !== 'gone' && x.refused !== 'closed') await p.answers.refused(t, r, to, { via: 'email-link', reason: x.refused! })
       return notValid(c)
     }
-    const form = Object.fromEntries(new URLSearchParams(await c.req.text())) as Record<string, string>
-    const choice = x.review.choices.find((k) => k === form.decision)
-    if (!choice) return show(c, 400, 'Not done', '<p>Choose one of the buttons on the page.</p>')
-    const parsed = parseChanges(choice === 'change' ? (form.changes ?? '') : '')
-    if (choice === 'change' && !Object.keys(parsed.changes).length) return show(c, 400, 'Not done', '<p>Write at least one correction, for example <code>qty = 20</code>, and go back to try again.</p>')
+    const typed = Object.fromEntries(new URLSearchParams(await c.req.text())) as Record<string, string>
+    const again = (problem: string) => form(c, c.req.param('token'), x.review, x.link, typed, problem)
+    const choice = x.review.choices.find((k) => k === typed.decision)
+    if (!choice) return again('Choose one of the buttons on the page.')
+    const corrections = (typed.changes ?? '').replace(/\r\n/g, '\n').trim()
+    if (choice === 'approve' && corrections) return again('You wrote corrections. Press Approve with corrections, or clear them.')
+    const parsed = parseChanges(choice === 'change' ? corrections : '', fieldsOf(x.review.data))
+    if (choice === 'change' && !Object.keys(parsed.changes).length) return again('Write at least one correction, then press Approve with corrections.')
+    // a rejection keeps what was written in the corrections field as part of its comment
+    const comment = [typed.comment?.replace(/\r\n/g, '\n'), choice === 'reject' ? corrections : parsed.comment].filter(Boolean).join(' ') || undefined
     try {
-      await p.answers.answer(t, r, { decision: DECISIONS[choice], by: to, comment: [form.comment, parsed.comment].filter(Boolean).join(' ') || undefined, changes: choice === 'change' ? parsed.changes : undefined }, { via: 'email-link' })
+      await p.answers.answer(t, r, { decision: DECISIONS[choice], by: to, comment, changes: choice === 'change' ? parsed.changes : undefined }, { via: 'email-link' })
     } catch (e) {
       if ((e as { kind?: string }).kind === 'conflict') return closed(c, 200, 'Already answered', 'This review was already answered or closed.')
       throw e

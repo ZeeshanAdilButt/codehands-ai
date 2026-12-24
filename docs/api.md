@@ -529,7 +529,7 @@ Who is told, per workspace, when a run waits for a person. Test runs are not ann
 
 `POST /hooks/slack/:tenantId` is Slack's interactivity address for one workspace: 401 without a valid signature of that workspace's signing secret or while the buttons are off; only listed, active members can answer, once.
 
-`GET /hr/:token` and `POST /hr/:token` are the public pages behind the link in a reviewer's email: the signature, expiry, workspace, switch, address list and membership are checked each time; `GET` changes nothing; `POST` (form fields `decision` = `approve`, `change` or `reject`, `comment`, `changes`) answers the review once.
+`GET /hr/:token` and `POST /hr/:token` are the public pages behind the link in a reviewer's email: the signature, expiry, workspace, switch, address list and membership are checked each time; `GET` changes nothing; `POST` (form fields `decision` = `approve`, `change` or `reject`, `comment`, `changes`) answers the review once. Pressing Enter in a field sends nothing. A form that cannot be taken (corrections typed with `approve`, or none with `change`) answers 400 with the page again and what was typed; with `reject` the typed corrections are kept in the comment.
 
 ### Schedules
 

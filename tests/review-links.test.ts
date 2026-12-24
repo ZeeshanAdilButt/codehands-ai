@@ -68,6 +68,58 @@ describe('answering a review from an email link', () => {
     expect(await s.mailTo(MEMBER)).not.toContain('/hr/')
   })
 
+  it('never answers when Enter is pressed: no line input, and the first button of the form is not a decision', async () => {
+    const s = await setup()
+    await s.ask()
+    const html = await (await s.app.request(s.path(s.link(await s.mailTo(MEMBER))!))).text()
+    expect(html).not.toContain('<input')
+    expect(html).toContain('<textarea name="comment"')
+    const first = /<button[^>]*>/.exec(html)![0]
+    expect(first).toContain('disabled')
+    expect(first).not.toContain('name="decision"')
+  })
+
+  it('keeps what was typed and does not answer when corrections come with Approve', async () => {
+    const s = await setup()
+    const { runId } = await s.ask()
+    const at = s.path(s.link(await s.mailTo(MEMBER))!)
+    const res = await s.submit(at, { decision: 'approve', comment: 'a <note>', changes: 'qty = 20' })
+    const html = await res.text()
+    expect(res.status).toBe(400)
+    expect(html).toContain('You wrote corrections')
+    expect(html).toContain('qty = 20</textarea>')
+    expect(html).toContain('a &lt;note&gt;</textarea>')
+    expect(html).toContain('<form method="post"')
+    expect((await s.status(runId)).status).toBe('asked')
+  })
+
+  it('keeps the typed corrections in the comment of a rejection', async () => {
+    const s = await setup()
+    const { runId } = await s.ask()
+    const at = s.path(s.link(await s.mailTo(MEMBER))!)
+    expect((await s.submit(at, { decision: 'reject', comment: 'wrong price', changes: 'qty = 20' })).status).toBe(200)
+    expect((await s.status(runId)).answer).toMatchObject({ decision: 'rejected', comment: 'wrong price qty = 20' })
+  })
+
+  it('is written for a person: named rows, plain words, a dark mode, and corrections by the name that is shown', async () => {
+    const s = await setup()
+    const { runId } = await s.ask('Order two')
+    const at = s.path(s.link(await s.mailTo(MEMBER))!)
+    const html = await (await s.app.request(at)).text()
+    expect(html).toContain('<dt>Text</dt><dd>Order two</dd>')
+    expect(html).not.toContain('"text"')
+    expect(html).not.toContain('JSON')
+    expect(html).toContain('What should change?')
+    expect(html).toContain('color-scheme:light dark')
+    expect(html).toMatch(/The link works for \d+ more (hours|days)/)
+    const empty = await s.submit(at, { decision: 'change', comment: 'see below', changes: '' })
+    expect(empty.status).toBe(400)
+    expect(await empty.text()).toContain('see below</textarea>')
+    expect((await s.submit(at, { decision: 'change', changes: 'Text = Order three' })).status).toBe(200)
+    await s.p.worker.drain()
+    expect((await s.p.services.runs.get(T, runId))!.nodes.find((n) => n.nodeId === 'desk')!.output).toMatchObject({ data: { text: 'Order three' } })
+  })
+
   it('shows the question and changes nothing on GET, answers once on POST, and is audited', async () => {
     const s = await setup()
     const { runId } = await s.ask()
