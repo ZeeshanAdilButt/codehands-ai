@@ -13,6 +13,8 @@ import { T, deploy, manual, miniPlatform } from './helpers.ts'
 const lines: string[] = []
 const log = createLogger({ write: (l) => lines.push(l) })
 const read = () => lines.map((l) => JSON.parse(l))
+/** Without the one line every changing or refused call gets (tests/ops-request-id.test.ts). */
+const said = () => read().filter((l) => l.event !== 'request')
 
 const boom = defineComponent({
   kind: 'code',
@@ -159,7 +161,7 @@ describe('what the server logs', () => {
     let status = 0
     for (let i = 0; i < 9; i++) status = (await app.request('/v1/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'ann@x.test', password: 'a very secret guess' }) })).status
     expect(status).toBe(429)
-    expect(read()).toEqual([expect.objectContaining({ level: 'warn', event: 'sign-in refused', route: 'POST /v1/auth/login', status: 429 })])
+    expect(said()).toEqual([expect.objectContaining({ level: 'warn', event: 'sign-in refused', route: 'POST /v1/auth/login', status: 429 })])
     expect(lines.join()).not.toMatch(/secret guess|ann@x\.test/)
   })
 

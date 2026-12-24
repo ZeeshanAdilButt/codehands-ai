@@ -15,6 +15,7 @@ Code Hands AI control API (Hono, JSON over HTTP). Code: `apps/control-api/src/ap
 | Live | `GET /v1/runs/:id/stream` is server-sent events; each event has the event type as its name and the event row as data. |
 
 Who may write: in the tables below `owner` means the agency (`agency-owner`; most calls also `agency-builder`; going live is `agency-owner` only). `client-admin` = prompts (when the workspace allows them), memories, replay, scoring. `client-staff` = start runs, answer reviews, mark a run correct, cancel, propose a memory. The exact role list for every route is in "Who may call what" below; the guard in `auth.ts` enforces it before any handler runs.
+- Every answer has `X-Request-Id`. A call that changes something, is refused, fails or takes over 2 seconds is logged with that id, and a run it starts is logged with the run id, so one call can be followed to the job (docs/runbook.md). A 500 body is `{ error, requestId }`. An `X-Request-Id` you send is not this id: on a webhook it is the key that stops a retry becoming a second run.
 
 ## Screens and their endpoints
 
