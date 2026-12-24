@@ -69,11 +69,27 @@ const least = (a?: number, b?: number) => (a === undefined ? b : b === undefined
 
 export type RunStatus = 'queued' | 'running' | 'waiting' | 'finished' | 'failed' | 'cancelled'
 
+/**
+ * What a person tries in one run, kept in `meta.try`: other prompt texts and other settings of boxes. Only a test run and a
+ * replay use it; a live run always works with its version.
+ */
+export interface TriedChanges {
+  prompts?: Record<string, string>
+  nodeConfig?: Record<string, Record<string, unknown>>
+}
+/** The tuning of a version with the settings that are tried in this run over it. */
+const withTried = (tuning: TuningSnapshot, tried?: TriedChanges): TuningSnapshot => (!tried?.nodeConfig ? tuning : {
+  ...tuning,
+  nodeConfig: { ...tuning.nodeConfig, ...Object.fromEntries(Object.entries(tried.nodeConfig).map(([id, c]) => [id, { ...(tuning.nodeConfig[id] ?? {}), ...c }])) },
+})
+
 export interface ReplayOptions {
   tenantId: string
   sourceRunId: string
   bundleId?: string
   promptTexts?: Record<string, string>
+  /** Settings of boxes to try, over those of the bundle. */
+  nodeConfig?: Record<string, Record<string, unknown>>
   useBundlePrompts?: boolean
   allowLiveModel?: boolean
 }
@@ -314,12 +330,13 @@ export class RunEngine {
         }
         replay = { source, promptTexts: m.promptTexts, useBundlePrompts: m.useBundlePrompts, allowLiveModel: m.allowLiveModel !== false }
       }
+      const tried: TriedChanges | undefined = run.mode === 'live' ? undefined : run.meta?.try
       const broker = new CallBroker({ sink, tenantId, runId, tracker, replay, signal })
       const reviewIds = Object.entries(compiled.ir.nodes).filter(([, n]) => registry.get(n.use)?.kind === 'review').map(([id]) => id)
       const waitsFor = Object.values(compiled.ir.nodes).filter((n) => registry.get(n.use)?.kind === 'wait' && isPath(n.in.sent)).map((n) => splitPath(n.in.sent as string)[1]!)
       const env: RunEnv = {
         tenantId, runId, workflow: run.workflow, db, customer: run.customer ?? undefined, customerPin, strict: run.mode !== 'live', environment: STAGING_LABELS.includes(run.meta?.label ?? 'live') ? 'staging' : 'live',
-        tuning: bundle.tuning, tracker, broker, replay, reviewIds, asking: new Set(waitsFor), signal, checkCancelled,
+        tuning: withTried(bundle.tuning, tried), triedPrompts: replay ? replay.promptTexts : tried?.prompts, tracker, broker, replay, reviewIds, asking: new Set(waitsFor), signal, checkCancelled,
       }
       const graph = buildGraph(compiled, registry, new Harness({ ...this.d, registry, sink, startCalled: (o) => this.startCalled(run as any, o) }), env, saver)
 
@@ -441,7 +458,7 @@ export class RunEngine {
       bundleId: o.bundleId ?? src.bundle_id ?? undefined, mode: 'replay', parentRunId: o.sourceRunId,
       // the versions the first run had, also for a prompt that is tried with another text
       customerPin: this.pinOf(o.tenantId, src as { id: string }), recognised: src.meta?.recognised,
-      meta: { replay: { sourceRunId: o.sourceRunId, promptTexts: o.promptTexts, useBundlePrompts: o.useBundlePrompts, allowLiveModel: o.allowLiveModel !== false } },
+      meta: { replay: { sourceRunId: o.sourceRunId, promptTexts: o.promptTexts, useBundlePrompts: o.useBundlePrompts, allowLiveModel: o.allowLiveModel !== false }, ...(o.nodeConfig ? { try: { prompts: o.promptTexts, nodeConfig: o.nodeConfig } } : {}) },
     })
     const r = await this.process(o.tenantId, runId)
     return { runId, status: r.status }

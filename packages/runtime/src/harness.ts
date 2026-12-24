@@ -48,6 +48,8 @@ export interface RunEnv {
   tracker: RunTracker
   broker: CallBroker
   replay?: ReplayPlan
+  /** Prompt texts a person tries in this run, by key. Never set for a live run. */
+  triedPrompts?: Record<string, string>
   /** Aborted when this pass no longer holds the run: stop, and record nothing more. */
   signal?: AbortSignal
   /** Throws when the run has been cancelled, so a late answer is never recorded. */
@@ -567,7 +569,7 @@ export class Harness {
         else {
           rp = await d.prompts.resolve({
             tenantId: env.tenantId, key, vars, customer: env.customer, customerPin: env.customerPin, strict: env.strict, workflow: env.workflow, nodeId,
-            pinnedVersionId: env.tuning.prompts[key], overrideText: replay?.promptTexts?.[key],
+            pinnedVersionId: env.tuning.prompts[key], overrideText: env.triedPrompts?.[key],
           })
         }
         signal.throwIfAborted()

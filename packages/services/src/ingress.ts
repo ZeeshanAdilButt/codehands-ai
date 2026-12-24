@@ -28,7 +28,9 @@ export type PolledMessages = { messageId: string; runId: string; deduped: boolea
 export type IngressKind = 'webhook' | 'api' | 'email' | 'rabbitmq' | (string & {})
 
 /** What starts a run, without what came in. */
-interface Intake { workflow: string; kind: IngressKind; dedupeKey: string; headers?: Record<string, string>; customer?: string; label?: string; test?: boolean }
+interface Intake { workflow: string; kind: IngressKind; dedupeKey: string; headers?: Record<string, string>; customer?: string; label?: string; test?: boolean; tried?: TriedRun }
+/** A test run that starts on a version of its own choice, made from another run, with changes to try (`TriedChanges` of the engine). */
+export interface TriedRun { bundleId: string; parentRunId?: string; changes: Record<string, unknown> }
 /** A crash between the row of a late reply and its own run is repaired after this long. */
 const LEFT_BEHIND_MS = 60_000
 
@@ -162,6 +164,7 @@ export class IngressService {
     return this.runs.createRun({
       tenantId, workflow: who.workflow, askedWorkflow: a.workflow, input: payload, triggerKind: a.kind, dedupeKey: a.dedupeKey,
       customer: who.customer, recognised: who.recognised, label: a.label, test: a.test,
+      ...(a.test && a.tried ? { bundleId: a.tried.bundleId, parentRunId: a.tried.parentRunId, meta: { try: a.tried.changes } } : {}),
     })
   }
 
@@ -174,8 +177,8 @@ export class IngressService {
   }
 
   /** API: the caller's request id is the dedupe key; no id means every call is a new run. */
-  async api(tenantId: string, workflow: string, body: unknown, o: { requestId?: string; customer?: string; label?: string; test?: boolean; kind?: IngressKind } = {}) {
-    return this.accept({ tenantId, workflow, kind: o.kind ?? 'api', payload: body, dedupeKey: o.requestId ? `api:${o.requestId}` : `api:auto:${Math.random().toString(36).slice(2)}${Date.now()}`, customer: o.customer, label: o.label, test: o.test })
+  async api(tenantId: string, workflow: string, body: unknown, o: { requestId?: string; customer?: string; label?: string; test?: boolean; kind?: IngressKind; tried?: TriedRun } = {}) {
+    return this.accept({ tenantId, workflow, kind: o.kind ?? 'api', payload: body, dedupeKey: o.requestId ? `api:${o.requestId}` : `api:auto:${Math.random().toString(36).slice(2)}${Date.now()}`, customer: o.customer, label: o.label, test: o.test, tried: o.tried })
   }
 
   /**
