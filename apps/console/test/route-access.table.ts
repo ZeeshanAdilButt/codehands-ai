@@ -27,6 +27,7 @@ export interface Fixtures {
   schedule: string
   budget: string
   proposal: string
+  proposalToReject: string
   invitation: string
   member: string
   user: string
@@ -262,17 +263,17 @@ export const TABLE: Record<string, Entry> = {
   'POST /v1/judges/:id/calibrate': w({ params: judge, body: () => ({}), control: [200, 400, 409], reads: true }),
   'GET /v1/judges/:id/calibrations': w({ params: judge, same: 'a calibration needs labelled runs and a model' }),
   'POST /v1/workflows/:name/prompt-proposals': w({ params: wf, body: () => ({ key: 'shared-prompt', model: 'fake-fast' }), control: [201, 400, 404, 409], reads: true }),
-  'GET /v1/prompt-proposals': w({ same: 'empty in both: not seeded' }),
-  'GET /v1/prompt-proposals/:id': w({ params: { id: (f) => f.proposal }, noControl: 'a proposal needs a real failure and a model to write it' }),
-  'POST /v1/prompt-proposals/:id/approve': w({ params: { id: (f) => f.proposal }, body: () => ({}), noControl: 'a proposal needs a real failure and a model to write it' }),
-  'POST /v1/prompt-proposals/:id/reject': w({ params: { id: (f) => f.proposal }, noControl: 'a proposal needs a real failure and a model to write it' }),
+  'GET /v1/prompt-proposals': w(),
+  'GET /v1/prompt-proposals/:id': w({ params: { id: (f) => f.proposal } }),
+  'POST /v1/prompt-proposals/:id/approve': w({ params: { id: (f) => f.proposal }, body: () => ({}) }),
+  'POST /v1/prompt-proposals/:id/reject': w({ params: { id: (f) => f.proposalToReject } }),
   'GET /v1/alert-rules': w(),
   'POST /v1/alert-rules': w({ body: () => ({ type: 'success_drop' }) }),
   'PUT /v1/alert-rules/:id': w({ params: rule, body: () => ({ enabled: false }) }),
   'DELETE /v1/alert-rules/:id': w({ params: rule }),
   'GET /v1/alerts': w({ same: 'empty in both: not seeded' }),
   'POST /v1/alerts/evaluate': w({ reads: true }),
-  'POST /v1/alerts/:id/ack': w({ params: { id: (f) => f.alert }, noControl: 'an alert is only raised by real run figures over time' }),
+  'POST /v1/alerts/:id/ack': w({ params: { id: (f) => f.alert } }),
   'GET /v1/schedules': w(),
   'POST /v1/schedules': w({ body: (f) => ({ workflow: f.wf, name: 'another', intervalSeconds: 3600 }) }),
   'POST /v1/schedules/tick': w({ reads: true }),

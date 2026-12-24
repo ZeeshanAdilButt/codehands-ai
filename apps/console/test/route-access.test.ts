@@ -93,7 +93,11 @@ async function seed(tenant: string, said: string) {
   const build = `b${tenant.replace('-', '')}build`
   c.buildsFor(tenant)
   writeFileSync(join(c.projectData, 'tenants', tenant, 'builds', `${build}.json`), JSON.stringify({ id: build, client: 'acme', status: 'failed', startedAt: new Date().toISOString(), boxes: [], note: said, log: [said], files: [], checks: [] }))
-  return { wf, run: started.runId as string, liveRun: (live as { runId: string }).runId, review, bundle, box, testCase, memory, judge, rule, schedule, budget, interview, build, alert: 'no-alert', proposal: 'no-proposal' }
+  // a prompt proposal and an alert come only out of real failures over time, so their rows are written as the services write them
+  const db = c.p.root.forTenant(tenant)
+  for (const id of ['shared-proposal', 'shared-proposal-2']) await db.query(`insert into prompt_proposals (tenant_id, id, workflow, prompt_key, base_text, candidate_text, rationale) values ($1,$2,$3,'shared-prompt',$4,$4,$4)`, [tenant, id, wf, said])
+  await db.query(`insert into alerts (tenant_id, id, rule_id, type, workflow, alert_key, message) values ($1,'shared-alert',$2,'success_drop',$3,'k',$4)`, [tenant, rule, wf, said])
+  return { wf, run: started.runId as string, liveRun: (live as { runId: string }).runId, review, bundle, box, testCase, memory, judge, rule, schedule, budget, interview, build, alert: 'shared-alert', proposal: 'shared-proposal', proposalToReject: 'shared-proposal-2' }
 }
 
 const folderHash = (dir: string): string => {
