@@ -66,6 +66,8 @@ export function createRestHttp(o: RestOptions): Http {
       const full = /^https?:\/\//i.test(req.url) ? req.url : `${base ?? ''}${req.url.startsWith('/') ? '' : '/'}${req.url}`
       if (!/^https?:\/\//i.test(full)) throw new RestError(`no base url for ${req.url}`)
       if (allow.size && !allow.has(new URL(full).host.toLowerCase())) throw new RestError(`host ${new URL(full).host} is not allowed for this connection`)
+      // a connection set up with https never sends its secret in clear text
+      if (/^https:/i.test(base ?? '') && /^http:/i.test(full)) throw new RestError(`this connection uses https, so nothing is sent to the http address of ${new URL(full).host}`)
       let refreshed = false
       for (let attempt = 0; ; attempt++) {
         req.signal?.throwIfAborted()

@@ -19,12 +19,6 @@ import { blueprints as allBlueprints, createBlueprintRegistry } from '../../../b
 
 export const DEMO_TENANT = 'demo-shop'
 
-/**
- * A client folder's boxes run in their own processes (packages/builder/src/isolation). `AP_BOX_ISOLATION=on` or `off`
- * says otherwise. The desktop app stays off until the packaged build has been shown to work with it.
- */
-const ISOLATE_DESKTOP_BY_DEFAULT = false
-
 /** Where blueprint stand-in systems (fake ERPs) keep their data, beside the platform database. */
 export const standInsDir = (dataDir: string) => join(dataDir, 'platform', 'stand-ins')
 
@@ -190,7 +184,8 @@ export async function createConsoleContext(o: ConsoleOptions = {}): Promise<Cons
     onLoaded: (report) => logFailedBoxes(p.log, report),
     gitEnv: o.projects?.gitEnv,
   })
-  const isolate = env.AP_BOX_ISOLATION === 'on' || (env.AP_BOX_ISOLATION !== 'off' && (!o.projects || ISOLATE_DESKTOP_BY_DEFAULT))
+  // a client folder's boxes run in their own processes (packages/builder/src/isolation), in the desktop app as well
+  const isolate = env.AP_BOX_ISOLATION !== 'off'
   preflight() // also takes the server's own node option out of what the programs it starts inherit
   const cacheDir = join(dataDir, 'component-cache')
   if (isolate) {

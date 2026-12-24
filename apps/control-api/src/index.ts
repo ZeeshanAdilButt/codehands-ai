@@ -1,6 +1,7 @@
 export * from './platform.ts'
 export * from './version.ts'
 export * from './schema.ts'
+export { ACCEPT_NEW_KEY, ExecutionKeyError } from './execution-key.ts'
 export * from './timers.ts'
 export * from './beats.ts'
 export * from './operator.ts'

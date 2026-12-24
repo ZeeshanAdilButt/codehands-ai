@@ -222,6 +222,12 @@ When the release you leave had a breaking migration, restore the backup from bef
   For each one, add the same value to `.env` as `AP_CONNECTION_<NAME>` and save the connection again (`PUT /v1/connections/:name`) with that name as `secretRef`. One you missed says so on the Connections screen and in the run that needs it; nothing else stops. Names such as `CRM_TOKEN` keep working.
 - **Slack addresses on alert rules.** An older version kept them readable in the database. A console, a desktop app, or a server with `JIFFY_VAULT_KEY` moves them into its secret store at the first start. A server without the key cannot store secrets, so they stay as they are, still work, and the API log says `a Slack address on an alert rule is still stored in plain text`. To get them out, set `AP_NOTIFY_SLACK_WEBHOOK` (see "Telling reviewers that a run waits"), then save each such rule with the channel `{ "kind": "slack" }` and no `url`. Dumps taken before still hold the old address, so make a new one in Slack.
 
+## Client boxes
+
+A client folder's own boxes run on the server too. Put the folders in `clients/` beside `docker-compose.yml`, as `clients/<workspace>/<name>/components/<folder>/<box>/component.ts`, and restart the API and the workers (`docker compose up -d --force-recreate api worker`). The compose file mounts `./clients` read only and sets `AP_CLIENTS_DIR`; without compose, set that variable for `pnpm ops api` and `pnpm ops worker`.
+
+Each box runs in a process of its own and is known only to the workspace its folder is named after, so two clients may use the same box name. There is no setting that runs them inside the server: a box that cannot be run apart does not load, and the log says why. This keeps secrets, files and memory away from a faulty box. It does not block the network and is not a defence against code written to attack, so put only code you have read in `clients/`. [Extending](extending.md) lists the limits and their settings.
+
 ## Cutting a release
 
 Once, in the repository settings (the workflow cannot do these):
@@ -236,7 +242,7 @@ Then, for each release:
 
 1. Set the version in `package.json` and `apps/desktop/package.json`, and write its `CHANGELOG.md` section with a `Rollback:` line. Merge to main.
 2. `git tag v0.2.0` on the merged commit and `git push origin v0.2.0`. Nothing else starts `.github/workflows/release.yml`.
-3. It runs the CI checks, builds and scans the image (it stops on a high or critical finding that has a fix), and packages the desktop app. Approve the `release` environment when it asks: it then pushes the image to `ghcr.io/<repository>:<version>` and makes a draft release with the zip, `SHA256SUMS` and the lists of what is inside (SPDX).
+3. It runs the CI checks, builds and scans the image (it stops on a high or critical finding that has a fix), packages the desktop app and drives the packaged app with `pnpm desktop:verify` (stand-ins only, nothing paid). Approve the `release` environment when it asks: it then pushes the image to `ghcr.io/<repository>:<version>` and makes a draft release with the zip, `SHA256SUMS` and the lists of what is inside (SPDX).
 4. Read the draft and publish it.
 
 The workflow has not run yet. Expect to fix something on the first tag, the Windows packaging most likely.
@@ -315,6 +321,8 @@ For a managed database, run `deploy/restore.sh` from any machine with the Postgr
 - **The secrets typed on screen**, in the `secrets` volume (see "Secrets typed on screen").
 
 **The key is not in a backup.** Both kinds hold hidden run values sealed with `AP_EXECUTION_KEY`. A restored server needs the same key: with another one, waiting runs cannot go on and those values cannot be read. Keep a copy of the key apart from the backups.
+
+**A wrong key stops the start.** The database keeps a check value made with the key, so the API and the workers do not start with another one. An embedded database keeps its key in the file `db.execution-key` beside the `db` folder: back that file up with the data. When it is missing and the database holds sealed values, no new key is made and the start stops. If the old key is really gone, set `AP_ACCEPT_NEW_EXECUTION_KEY=1` for one start: the program goes on, and the values sealed with the old key stay unreadable.
 
 **Restore test.** A backup nobody has restored is a hope. `deploy/restore-test.sh` restores the newest dump into a scratch database (`jiffy_restore_test`), compares the restored data with the data inside the dump by checksum, checks every migration and every row-level security policy came back, and drops the scratch database. It never touches the live one.
 

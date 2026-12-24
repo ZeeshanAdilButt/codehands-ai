@@ -6,6 +6,7 @@ import { execFileSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { rewriteImportMetaUrl } from './import-meta-url.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const desktop = resolve(here, '..')
@@ -41,7 +42,7 @@ const importMetaUrl = {
       if (rel.startsWith('..') || rel.includes('node_modules') || rel.startsWith('apps/desktop/')) return undefined
       const text = readFileSync(a.path, 'utf8')
       if (!text.includes('import.meta.url')) return undefined
-      return { contents: text.split('import.meta.url').join(`(globalThis.__JIFFY_APP_ROOT + ${JSON.stringify(rel)})`), loader: 'ts', resolveDir: dirname(a.path) }
+      return { contents: rewriteImportMetaUrl(text, `(globalThis.__JIFFY_APP_ROOT + ${JSON.stringify(rel)})`), loader: 'ts', resolveDir: dirname(a.path) }
     })
   },
 }

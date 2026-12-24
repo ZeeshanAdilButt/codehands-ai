@@ -39,6 +39,13 @@ describe('release workflow', () => {
     expect(runs(wf.jobs.publish)).not.toContain('docker build')
   })
 
+  it('starts the packaged desktop app and drives it before the zip is made', () => {
+    const steps = runs(wf.jobs.desktop)
+    const at = ['pnpm desktop:package', 'pnpm desktop:verify', 'Compress-Archive'].map((s) => steps.indexOf(s))
+    expect(at.every((i) => i >= 0)).toBe(true)
+    expect(at).toEqual([...at].sort((a, b) => a - b))
+  })
+
   it('keeps the tag name out of the script text', () => {
     for (const [, job] of jobs) expect(runs(job)).not.toContain('${{')
   })

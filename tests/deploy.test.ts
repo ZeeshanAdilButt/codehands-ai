@@ -88,6 +88,14 @@ describe('docker-compose.yml', () => {
     for (const f of ['deploy/env/agency-cloud.env.example', 'deploy/env/client-cloud.env.example']) expect(envKeys(f).has('JIFFY_VAULT_KEY'), f).toBe(true)
   })
 
+  it('gives the API and the worker the client folders, read only', () => {
+    const merged = parse(read('docker-compose.yml'), { merge: true }) as any
+    for (const s of ['api', 'worker']) {
+      expect(services[s].volumes, s).toContain('./clients:/app/clients:ro')
+      expect(merged.services[s].environment.AP_CLIENTS_DIR, s).toBe('/app/clients')
+    }
+  })
+
   it('runs the app image by the name in APP_IMAGE, so an earlier image can be gone back to', () => {
     const merged = parse(read('docker-compose.yml'), { merge: true }) as any
     for (const s of ['api', 'worker', 'migrate']) expect(merged.services[s].image, s).toContain('${APP_IMAGE')

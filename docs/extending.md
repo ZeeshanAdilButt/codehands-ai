@@ -153,7 +153,7 @@ A workflow is a file: boxes, arrows, and where each box's input comes from.
 
 A box in a client folder (`clients/<workspace>/<name>/components/<folder>/<box>/component.ts`) is code that a model or a person wrote for one client. It runs in a process of its own, one per try. The library and the blueprints' boxes ship with the product and run in the server.
 
-`AP_BOX_ISOLATION` is `on` or `off`. Left unset, it is on for `pnpm start` and `pnpm console`, and **off in the desktop app** until the packaged build has been shown to work with it. Off means the box runs inside the server, with its secrets and files, and the log says so. A box that cannot be run apart is not run in the server instead: it does not load, and the log says why. A server stack (`docker compose`) does not load client boxes yet.
+`AP_BOX_ISOLATION` is `on` or `off`. Left unset, it is on: for `pnpm start`, `pnpm console` and the desktop app. Off means the box runs inside the server, with its secrets and files, and the log says so. A box that cannot be run apart is not run in the server instead: it does not load, and the log says why. A server stack loads the client folders too: see [client boxes](deploy.md#client-boxes).
 
 What the box gets is `ctx` (the same members as above, checked by the same allow lists and recorded the same way) and the network. What it cannot do:
 

@@ -62,6 +62,9 @@ importers:
       '@ap/adapters':
         specifier: workspace:*
         version: link:../../packages/adapters
+      '@ap/builder':
+        specifier: workspace:*
+        version: link:../../packages/builder
       '@ap/components':
         specifier: workspace:*
         version: link:../../packages/components

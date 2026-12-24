@@ -94,7 +94,7 @@ export async function runFlow(o: FlowOptions): Promise<FlowResult> {
   if (!rec.changes?.length || !rec.changes[0].diff) throw new Error('the build has no diff')
   const buildChecks = rec.checks.map((c: any) => ({ name: c.name as string, status: c.status as string }))
   const failed = buildChecks.filter((c: { status: string }) => c.status === 'fail')
-  if (failed.length) throw new Error('build checks failed: ' + JSON.stringify(failed))
+  if (failed.length) throw new Error('build checks failed: ' + JSON.stringify(rec.checks.filter((c: { status: string }) => c.status === 'fail')).slice(0, 1200))
   if (!buildChecks.some((c: { name: string; status: string }) => c.name === 'Type check' && c.status === 'pass')) throw new Error('the type check did not pass: ' + JSON.stringify(buildChecks))
   if (existsSync(join(clientDir, 'components', 'code', 'summarise-order', 'component.ts'))) throw new Error('a build wrote into the project before Accept')
   const acc = ok(await call('POST', `/api/builds/${b.id}/accept`), 200, 'accept') as { build: { accepted: string[] } }

@@ -11,8 +11,8 @@ export class FetchHttp implements Http {
     // a stand-in never leaves the process, so its host names are not looked up
     const f = this.o.fetch ? guardedFetch(this.o.fetch, { resolve: false }) : guardedFetch(globalThis.fetch as any as FetchLike)
     const url = req.url.startsWith('http') ? req.url : (this.o.baseUrl ?? '') + req.url
-    // the connection's own headers carry its secret: they go to the host of its base address and nowhere else
-    const own = this.o.headers && this.o.baseUrl && URL.canParse(url) && new URL(url).host === new URL(this.o.baseUrl).host ? this.o.headers : {}
+    // the connection's own headers carry its secret: they go to the origin of its base address (protocol, host and port) and nowhere else
+    const own = this.o.headers && this.o.baseUrl && URL.canParse(url) && new URL(url).origin === new URL(this.o.baseUrl).origin ? this.o.headers : {}
     const ctl = new AbortController()
     const t = setTimeout(() => ctl.abort(), this.o.timeoutMs ?? 30000)
     try {

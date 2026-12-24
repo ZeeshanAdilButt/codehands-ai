@@ -7,6 +7,7 @@ import { AuthError, AccountService, GUEST_WORKSPACE, workerConcurrency } from '@
 import { APP_VERSION, NewerDatabaseError, schemaState, knownMigrations, createPlatform, instanceName, migrateAll, prepareGuest, registerDemoSystems, seedOrderIntake, startOperatorWatch, startTimers, startWorkerHeartbeat, statusReport, type Platform } from '@ap/control-api'
 import { fileURLToPath } from 'node:url'
 import { addressProblem, createHostedApp } from './web.ts'
+import { loadServerBoxes } from './boxes.ts'
 import { workerHealth } from './health.ts'
 import { serverOptions } from './server.ts'
 import type { DatabaseRoot } from '@ap/ports'
@@ -129,6 +130,9 @@ async function main() {
   } else if (cmd === 'api') {
     const p = await openPlatform()
     await waitForMigrations(p.root)
+    await p.checkExecutionKey()
+    // before anything is served or run: a workflow may use a client's box
+    const boxes = await loadServerBoxes(p, process.env)
     if (process.env.AP_DEMO === '1' && !(await p.services.admin.tenants()).filter((x) => x.id !== GUEST_WORKSPACE).length) await seedOrderIntake(p, 'demo')
     else if (process.env.AP_DEMO === '1') await registerDemoSystems(p)
     await prepareGuest(p)
@@ -142,6 +146,7 @@ async function main() {
       server.close()
       await watch.stop()
       await timers.stop()
+      boxes.close()
       await p.close()
     }
     shutdown(close)
@@ -149,6 +154,9 @@ async function main() {
   } else if (cmd === 'worker') {
     const p = await openPlatform()
     await waitForMigrations(p.root)
+    await p.checkExecutionKey()
+    // before anything is served or run: a workflow may use a client's box
+    const boxes = await loadServerBoxes(p, process.env)
     if (process.env.AP_DEMO === '1' || p.accounts.guestOn) await registerDemoSystems(p)
     const state = workerHealth()
     const loop = p.worker.loop(500, workerConcurrency(), (pass) => state.tick(pass))
@@ -175,6 +183,7 @@ async function main() {
       await loop.stop()
       await beat.stop()
       health.close()
+      boxes.close()
       await p.close()
       p.log.info('worker stopped')
     })
@@ -182,6 +191,7 @@ async function main() {
     exitOnCrash(p.log, async () => {
       void loop.stop()
       health.close()
+      boxes.close()
       await p.close()
     })
   } else if (cmd === 'create-owner') {

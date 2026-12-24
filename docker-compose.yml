@@ -22,6 +22,8 @@ x-app: &app
     AP_BACKUP_MAX_AGE_HOURS: ${AP_BACKUP_MAX_AGE_HOURS:-26}
     # the encrypted secrets typed on screen (with JIFFY_VAULT_KEY in .env); not part of the database backup
     AP_SECRETS_DIR: /data/secrets
+    # the client folders, <workspace>/<name>/components/...: their boxes are loaded at the start, each run in a process of its own
+    AP_CLIENTS_DIR: /app/clients
   restart: unless-stopped
 
 services:
@@ -59,6 +61,7 @@ services:
     volumes:
       - files:/data/files
       - secrets:/data/secrets
+      - ./clients:/app/clients:ro
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -80,6 +83,7 @@ services:
     volumes:
       - files:/data/files
       - secrets:/data/secrets
+      - ./clients:/app/clients:ro
     depends_on:
       migrate:
         condition: service_completed_successfully

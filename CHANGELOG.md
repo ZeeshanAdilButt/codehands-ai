@@ -13,16 +13,20 @@ The first numbered release.
 - One version number, shown in the account menu, by `GET /v1/auth/me` and by `pnpm ops version`.
 - `deploy/upgrade.sh` upgrades a compose server with a backup first and goes back when it fails.
 - Released images and the desktop app, with checksums and a list of what is in them.
+- A server loads the client folders in `clients/`, and each box of them runs in a process of its own ([client boxes](docs/deploy.md#client-boxes)).
 
 ### Changed
 
 - A version refuses a database that a newer version changed in a way it cannot use, and says which.
 - `deploy/restore.sh` keeps the database it replaces.
-- With `pnpm start` and `pnpm console`, a client's own box now runs in a process of its own (`docs/extending.md`). It can
-  no longer read server settings or files, and its `ports` must be a fixed list or a list taken from its settings.
-  `AP_BOX_ISOLATION=off` runs it inside the server as before.
+- A client's own box now runs in a process of its own (`docs/extending.md`): with `pnpm start` and `pnpm console`, in the
+  desktop app, and on a server. It can no longer read server settings or files, and its `ports` must be a fixed list or a
+  list taken from its settings: a box whose exits are worked out by another function does not load.
+  `AP_BOX_ISOLATION=off` runs boxes inside the program as before, except on a server stack, which has no such setting.
 - A client box with the name of a library box is refused. A workflow that names it does not compile and says why:
   give the box another name.
+- A start stops when the key for hidden run values is missing or is not the one the database was sealed with. `AP_ACCEPT_NEW_EXECUTION_KEY=1` goes on without the old values.
+- A connection set up with `https` sends nothing to an `http` address.
 
 ### Removed
 

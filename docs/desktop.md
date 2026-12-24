@@ -66,6 +66,8 @@ Rename-Item "$d\data" "data-old"
 Copy-Item "D:\backups\Code Hands AI backup 2026-01-02 03-04-05" "$d\data" -Recurse
 ```
 
+The key for hidden run values is the file `data\platform\db.execution-key` (it serves a Postgres chosen on screen too). If it is missing or is not the right one while the database holds hidden values, the app says so and does not start: put the file back from a backup. If it is really gone, start once with the environment variable `AP_ACCEPT_NEW_EXECUTION_KEY` set to `1`; the old hidden values stay unreadable.
+
 A vault saved with `JIFFY_VAULT_KEY` set needs the same value on the computer that restores it.
 
 **Before an upgrade** of the built-in database the app copies it to `data\platform\db-before-upgrade` and keeps the last such copy. If the copy cannot be made, nothing is upgraded. The copy is the old database as it was: a Slack address an older version kept on an alert rule can still be read in it, so make a new address in Slack, or delete the copy once you are sure of the upgrade. To go back to it: Quit, rename `data\platform\db` to `db-failed`, rename `db-before-upgrade` to `db`, and start the **older** version of the app (the new one would upgrade it again).
@@ -108,6 +110,7 @@ The first screen until a project is open (after that the first screen is Home, a
 | Packager | `@electron/packager` 20.3.0 with the Electron zip from the local download cache. It needs no other toolchain (no Visual Studio, Python or installer builder). The output is a folder with `Code Hands AI.exe`; `asar` is off because the server reads data files and starts programs from inside the folder |
 | Server | One bundle, `server.mjs`, made with esbuild from `apps/desktop/src/server-main.ts`. It runs as a child of the shell using the app itself as Node (`ELECTRON_RUN_AS_NODE`). Only `@electric-sql/pglite` (its wasm), `esbuild` and `zod` ship as `node_modules` |
 | Project components | Compiled at load time by esbuild, with `zod`, `@ap/core`, `@ap/components` and `@ap/ports` pointed at the running app's own copies, so there is one `zod` in the process |
+| Boxes apart | A project's own boxes run in processes of their own (the app itself as Node), with no file access and none of the app's environment. `AP_BOX_ISOLATION=off` puts them back inside the server ([Extending](extending.md)) |
 | Type check | The native `tsc.exe` of TypeScript 7 ships in `tools\tsc` and runs against each project's vendored SDK |
 | Files read at run time | `repo\` in the app folder has the layout of the repository for the blueprints, the sample data and the library sources (paths from `import.meta.url` are rewritten into it) |
 | Stop | The shell writes `stop` to the server's stdin; it closes the workers, the schedules loop, the HTTP server and the database, removes `server.pid` and exits. A named pipe made from the data folder's path stops a second server opening the same data; Windows lets go of it when the process ends, so a power cut leaves nothing that blocks the next start. `server.pid` only names the running process |

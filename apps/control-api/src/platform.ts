@@ -1,6 +1,3 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { dirname } from 'node:path'
-import { randomBytes } from 'node:crypto'
 import { errorMessage, executionKey } from '@ap/ports'
 import { BadRequestError, ComponentRegistry, parseWorkflowYaml, type ComponentDef } from '@ap/core'
 import {
@@ -24,6 +21,7 @@ import { createQuality, migrateQuality, type Mailer as AlertMailer } from '@ap/q
 import { createRegistry, tools as libraryTools, orderIntakeModel } from '@ap/components'
 import { answerLinks, slackSender } from './human-routes.ts'
 import { NewerDatabaseError, schemaState } from './schema.ts'
+import { ACCEPT_NEW_KEY, checkExecutionKey, keyFromFile } from './execution-key.ts'
 import { chatApis, type ChatApiId, type SavedChatKey } from './chat-apis.ts'
 
 export interface PlatformOptions {
@@ -111,6 +109,27 @@ export async function createPlatform(o: PlatformOptions = {}) {
   const log = o.log ?? createLogger()
   const root: DatabaseRoot = o.database ?? (o.databaseUrl ?? env.DATABASE_URL ? createPgDatabase((o.databaseUrl ?? env.DATABASE_URL)!) : await createPgliteDatabase({ dataDir: o.dataDir }))
   if (o.autoMigrate !== false) await migrateAll(root)
+  // The embedded database and its key must survive separate desktop sessions.
+  let configuredKey = env.AP_EXECUTION_KEY ?? process.env.AP_EXECUTION_KEY
+  const keyFile = o.executionKeyFile ?? (o.databaseUrl || env.DATABASE_URL ? undefined : o.dataDir && o.dataDir + '.execution-key')
+  if (!configuredKey && !keyFile && (o.databaseUrl || env.DATABASE_URL)) {
+    throw new Error('Set AP_EXECUTION_KEY to the same 64 hexadecimal characters on the API and every PostgreSQL worker')
+  }
+  const acceptNewKey = env[ACCEPT_NEW_KEY] === '1'
+  const keyFrom = configuredKey ? 'AP_EXECUTION_KEY' : keyFile
+  let key: Buffer
+  let checkKey: () => Promise<void>
+  try {
+    if (!configuredKey && keyFile) configuredKey = await keyFromFile(root, keyFile, acceptNewKey)
+    key = executionKey(configuredKey)
+    // a key nobody set lasts as long as this process, as the in-memory database it goes with
+    checkKey = async () => void (configuredKey && (await checkExecutionKey(root, key, acceptNewKey, keyFrom)))
+    // a process that does not migrate calls this once the migrations are there
+    if (o.autoMigrate !== false) await checkKey()
+  } catch (e) {
+    if (!o.database) await root.close()
+    throw e
+  }
   const documents: Documents = o.documentsDir ? new LocalFolderDocuments(o.documentsDir) : new MemoryDocuments()
   const vault = o.vault ?? new EnvVault(env)
 
@@ -235,23 +254,6 @@ export async function createPlatform(o: PlatformOptions = {}) {
   const mcpService = new McpService(root, vault, mcpConnector)
   const toolMap = new Map<string, Tool>(libraryTools.map((t) => [t.name, t]))
   for (const t of [...createDocumentTools(documentStore), ...(o.tools ?? []), ...(o.extraTools ?? []), ...(mcp?.tools ?? [])]) toolMap.set(t.name, t)
-  // The embedded database and its key must survive separate desktop sessions.
-  let configuredKey = env.AP_EXECUTION_KEY ?? process.env.AP_EXECUTION_KEY
-  const keyFile = o.executionKeyFile ?? (o.databaseUrl || env.DATABASE_URL ? undefined : o.dataDir && o.dataDir + '.execution-key')
-  if (!configuredKey && !keyFile && (o.databaseUrl || env.DATABASE_URL)) {
-    throw new Error('Set AP_EXECUTION_KEY to the same 64 hexadecimal characters on the API and every PostgreSQL worker')
-  }
-  if (!configuredKey && keyFile) {
-    const file = keyFile
-    mkdirSync(dirname(file), { recursive: true })
-    try {
-      writeFileSync(file, randomBytes(32).toString('hex'), { flag: 'wx', mode: 0o600 })
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e
-    }
-    configuredKey = readFileSync(file, 'utf8').trim()
-  }
-  const key = executionKey(configuredKey)
   const engineDeps: EngineDeps = {
     executionKey: key,
     root, registry, prompts, model, documents, tools: toolMap, connections, budgets, policy,
@@ -353,6 +355,7 @@ export async function createPlatform(o: PlatformOptions = {}) {
 
   return {
     root, registry, engine, engineDeps, queue, worker, documents, vault, fake, chatProviders, accounts, oauth, mailer, consoleUrl, publicUrl, quality, documentStore, tools: toolMap,
+    checkExecutionKey: checkKey,
     pollMailboxes, startMailboxPolling, reviewNotices, answers, links, connectorFetch: o.connectorFetch, now, heartbeats, outHttp, log,
     /**
      * Parses a workflow file, stores it as a bundle (checked against the library) and points a label at it.

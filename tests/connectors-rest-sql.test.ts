@@ -24,6 +24,16 @@ describe('REST connector auth styles', () => {
     expect(f.seen[1].headers.authorization).toBe(`Basic ${Buffer.from('u:p:w').toString('base64')}`)
   })
 
+  it('sends nothing over http for a connection set up with https, also to a host it allows', async () => {
+    const f = fakeFetch(() => ({ json: {} }))
+    const http = createRestHttp({ baseUrl: 'https://api.example.test', allowHosts: ['api.example.test', 'files.example.test'], fetch: f.fetch, auth: { type: 'bearer', token: 'T' } })
+    for (const url of ['http://api.example.test/next', 'http://files.example.test/a']) await expect(http.request({ method: 'GET', url })).rejects.toThrow(/https/)
+    expect(f.seen).toHaveLength(0)
+    // a system that was set up with http keeps working
+    await createRestHttp({ baseUrl: 'http://erp.local', fetch: f.fetch, auth: { type: 'bearer', token: 'T' } }).request({ method: 'GET', url: 'http://erp.local/a' })
+    expect(f.seen).toHaveLength(1)
+  })
+
   it('gets an OAuth 2 client credentials token once, reuses it, and refreshes after expiry and after a 401', async () => {
     let tokens = 0
     let clock = 1_000_000
