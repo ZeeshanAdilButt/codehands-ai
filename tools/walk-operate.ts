@@ -251,11 +251,11 @@ export async function seedOperate(c: ConsoleContext) {
   const r2 = await al.createRule(T, { type: 'success_drop', workflow: 'order-intake', params: { dropPoints: 5, minRuns: 5 }, channels: [{ kind: 'console' }], autoRollback: false, by: 'owner' })
   const r3 = await al.createRule(T, { type: 'budget', channels: [{ kind: 'console' }], by: 'owner' })
   const alertRows: unknown[][] = [
-    [T, 'al_1', r1, 'review_waiting', 'order-intake', 'order-intake:reviews', 'order-intake: 3 review(s) have waited more than 24 h. The oldest has waited 49 h.', {}, [], null, false, new Date(now - 25 * 60e3).toISOString()],
+    [T, 'al_1', r1, 'review_waiting', 'order-intake', 'order-intake:reviews', 'order-intake: 3 reviews have waited more than 24 h. The oldest has waited 49 h.', {}, [], null, false, new Date(now - 25 * 60e3).toISOString()],
     [T, 'al_2', r2, 'success_drop', 'order-intake', 'order-intake:sd', 'order-intake: success rate fell from 94% to 82% on the live deployment (11 and 20 runs).', {}, [], null, false, new Date(now - 5 * 3600e3).toISOString()],
     [T, 'al_3', r3, 'budget', null, 'budget:tenant', 'workspace has spent 4.31 of 5 USD today (86%).', {}, [], null, false, new Date(now - 9 * 3600e3).toISOString()],
     [T, 'al_4', r2, 'success_drop', 'order-intake', 'order-intake:sd2', 'order-intake: success rate fell from 97% to 88%.', {}, [], bB.id, true, new Date(now - 4 * 86400e3).toISOString()],
-    [T, 'al_5', r1, 'review_waiting', 'order-intake', 'order-intake:reviews2', 'order-intake: 2 review(s) have waited more than 24 h.', {}, [], null, true, new Date(now - 6 * 86400e3).toISOString()],
+    [T, 'al_5', r1, 'review_waiting', 'order-intake', 'order-intake:reviews2', 'order-intake: 2 reviews have waited more than 24 h.', {}, [], null, true, new Date(now - 6 * 86400e3).toISOString()],
   ]
   await insert(c, 'alerts', ['tenant_id', 'id', 'rule_id', 'type', 'workflow', 'alert_key', 'message', ['detail', 'json'], ['delivery', 'json'], 'rolled_back_to', 'acknowledged', 'fired_at'], alertRows)
   const spend = (await db.query(`select coalesce(sum(cost_usd),0)::float as s from runs where mode = 'live' and created_at >= date_trunc('day', now() at time zone 'UTC') at time zone 'UTC'`))[0].s as number
