@@ -13,7 +13,11 @@ export function SecurityDialog({ onClose }: { onClose: () => void }) {
   const sessions = useGet<Session[]>('/v1/auth/sessions')
   const [secret, setSecret] = useState<Secret>()
   const [codes, setCodes] = useState<string[]>()
+  // said after the codes are saved, so that it does not lie over them
+  const [turnedOn, setTurnedOn] = useState(false)
   const saved = () => {
+    if (turnedOn) toast('Two-step sign-in is on. Your other sign-ins were ended.')
+    setTurnedOn(false)
     setCodes(undefined)
     status.reload()
     sessions.reload()
@@ -27,7 +31,7 @@ export function SecurityDialog({ onClose }: { onClose: () => void }) {
             const r = await POST<{ recoveryCodes: string[] }>('/v1/auth/two-factor/confirm', { code: code.trim() })
             setSecret(undefined)
             setCodes(r.recoveryCodes)
-            toast('Two-step sign-in is on. Your other sign-ins were ended.')
+            setTurnedOn(true)
           }} />
           <Button block onClick={() => setSecret(undefined)}>Cancel</Button>
         </>
