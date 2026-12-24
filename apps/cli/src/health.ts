@@ -4,22 +4,22 @@
  */
 export function workerHealth(now: () => number = Date.now) {
   let last = now()
-  let busy = false
-  let since = 0
+  // when each pass in hand began: a worker does several at a time
+  const since = new Set<{ at: number }>()
   return {
     async tick<T>(job: () => Promise<T>): Promise<T> {
-      busy = true
-      since = now()
+      const pass = { at: now() }
+      since.add(pass)
       try {
         return await job()
       } finally {
-        busy = false
+        since.delete(pass)
         last = now()
       }
     },
-    alive: () => busy || now() - last < 60_000,
-    /** How long the pass in hand has been going, or null between passes. A hung job shows here; nothing stops it. */
-    currentJobSeconds: () => (busy ? Math.round((now() - since) / 1000) : null),
+    alive: () => since.size > 0 || now() - last < 60_000,
+    /** How long the oldest pass in hand has been going, or null between passes. A hung job shows here; nothing stops it. */
+    currentJobSeconds: () => (since.size ? Math.round((now() - Math.min(...[...since].map((p) => p.at))) / 1000) : null),
     secondsSinceLastLoop: () => Math.round((now() - last) / 1000),
   }
 }

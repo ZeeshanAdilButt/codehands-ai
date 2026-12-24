@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest'
+import { z } from 'zod'
+import { defineComponent } from '@ap/components'
 import type { Queue, RunProcessor } from '@ap/ports'
 import { RUN_QUEUE, Worker } from '@ap/services'
 import { basicLib, deploy, miniPlatform, T } from './helpers.ts'
@@ -11,6 +13,77 @@ nodes:
 edges:
   - start -> d
 `
+
+/** Holds every box that uses it until the test lets go. */
+function gate() {
+  let open!: () => void
+  const held = new Promise<void>((r) => (open = r))
+  let inside = 0
+  const box = defineComponent({
+    kind: 'code', name: 'code/gate', config: z.object({}), input: z.object({ n: z.number() }), output: z.object({ n: z.number() }),
+    async run({ input }) {
+      inside++
+      await held
+      return input
+    },
+  })
+  return { box, open, inside: () => inside }
+}
+const HELD = `
+workflow: held
+nodes:
+  start: { use: triggers/manual }
+  g: { use: code/gate, in: { n: $.trigger.n } }
+edges:
+  - start -> g
+`
+const until = async (what: () => boolean | Promise<boolean>) => {
+  for (let i = 0; i < 2000 && !(await what()); i++) await new Promise((r) => setTimeout(r, 10))
+}
+
+describe('one worker does several jobs, and no workspace keeps the others waiting', () => {
+  it('a workspace with one message is served before the backlog of another', async () => {
+    const p = await miniPlatform(basicLib)
+    for (let i = 0; i < 20; i++) await p.queue.enqueue({ tenantId: 't1', queue: 'fair', payload: { runId: `a${i}` } })
+    await p.queue.enqueue({ tenantId: 't2', queue: 'fair', payload: { runId: 'b' } })
+    const served: string[] = []
+    for (let i = 0; i < 3; i++) {
+      const m = (await p.queue.claim('fair'))!
+      served.push(m.tenantId)
+      await p.queue.complete(m.id, m.attempts)
+    }
+    expect(served.slice(0, 2)).toContain('t2')
+    await p.close()
+  })
+
+  it('a workspace at its limit is passed over', async () => {
+    const p = await miniPlatform(basicLib, { env: { AP_WORKER_MAX_PER_WORKSPACE: '1' } })
+    for (const [tenantId, runId] of [['t1', 'a'], ['t1', 'b'], ['t2', 'c']]) await p.queue.enqueue({ tenantId, queue: 'limit', payload: { runId } })
+    expect([(await p.queue.claim('limit'))!.tenantId, (await p.queue.claim('limit'))!.tenantId].sort()).toEqual(['t1', 't2'])
+    expect(await p.queue.claim('limit')).toBeUndefined()
+    await p.close()
+  })
+
+  it('loop with a concurrency of 3 works on three runs at once, and stop waits for all of them', async () => {
+    const g = gate()
+    const p = await miniPlatform([...basicLib, g.box])
+    await deploy(p, HELD)
+    const ids: string[] = []
+    for (let i = 0; i < 3; i++) {
+      const { runId } = await p.engine.createRun({ tenantId: T, workflow: 'held', input: { n: i }, triggerKind: 'api' })
+      ids.push(runId)
+      await p.queue.enqueue({ tenantId: T, queue: RUN_QUEUE, payload: { type: 'start', runId } })
+    }
+    const loop = p.worker.loop(10, 3)
+    await until(() => g.inside() === 3)
+    expect(g.inside()).toBe(3)
+    const stopped = loop.stop()
+    g.open()
+    await stopped
+    for (const id of ids) expect((await p.services.runs.get(T, id))!.run.status).toBe('finished')
+    await p.close()
+  })
+})
 
 describe('a run job that throws is tried again later, and later still', () => {
   it('waits 5 s, 30 s, 3 minutes, then 5 minutes', async () => {

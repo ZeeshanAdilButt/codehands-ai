@@ -12,6 +12,11 @@ export type RunJob = { type: 'start'; runId: string } | { type: 'resume'; runId:
 const agreesWith = (later: HumanAnswer, stored: HumanAnswer) =>
   later.decision === stored.decision && (!Object.keys(later.changes ?? {}).length || stableHash(later.changes) === stableHash(stored.changes ?? {}))
 
+/** A setting that is a count. Blank, zero or not a whole number means the default. */
+export const positiveInt = (v: string | undefined, fallback: number) => (Number.isInteger(Number(v)) && Number(v) > 0 ? Number(v) : fallback)
+/** How many jobs one worker process does at a time. */
+export const workerConcurrency = (env: Record<string, string | undefined> = process.env) => positiveInt(env.AP_WORKER_CONCURRENCY, 4)
+
 /** 5 s, 30 s, 3 minutes, then 5 minutes: a database or network fault of a moment does not use up the attempts. */
 const backoffMs = (attempts: number) => Math.min(5_000 * 6 ** (attempts - 1), 300_000)
 
@@ -373,15 +378,19 @@ export class Worker {
     }
   }
 
-  /** Poll until `stop()` is called. */
-  loop(pollMs = 500): { stop: () => Promise<void> } {
+  /**
+   * Poll until `stop()` is called, with `concurrency` jobs at a time. `around` wraps every pass (the health address
+   * of `ops worker` uses it).
+   */
+  loop(pollMs = 500, concurrency = 1, around: (pass: () => Promise<boolean>) => Promise<boolean> = (pass) => pass()): { stop: () => Promise<void> } {
     let stopped = false
-    const done = (async () => {
+    const lane = async () => {
       while (!stopped) {
-        const did = await this.safeTick()
+        const did = await around(() => this.safeTick())
         if (!did) await new Promise((r) => setTimeout(r, pollMs))
       }
-    })()
+    }
+    const done = Promise.all(Array.from({ length: concurrency }, lane))
     return { stop: async () => { stopped = true; await done } }
   }
 }

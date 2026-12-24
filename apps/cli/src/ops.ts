@@ -3,7 +3,7 @@ import { createServer } from 'node:http'
 import { dirname, join } from 'node:path'
 import { serve } from '@hono/node-server'
 import { allMigrations, createLogger, createPgDatabase, createPgliteDatabase, dumpLogical, exitOnCrash, maskSecrets, migrate, restoreLogical } from '@ap/adapters'
-import { AuthError, AccountService } from '@ap/services'
+import { AuthError, AccountService, workerConcurrency } from '@ap/services'
 import { createPlatform, migrateAll, registerDemoSystems, seedOrderIntake, startTimers, type Platform } from '@ap/control-api'
 import { fileURLToPath } from 'node:url'
 import { addressProblem, createHostedApp } from './web.ts'
@@ -145,13 +145,7 @@ async function main() {
     await waitForMigrations(p.root)
     if (process.env.AP_DEMO === '1') await registerDemoSystems(p)
     const state = workerHealth()
-    let stopped = false
-    const loop = (async () => {
-      while (!stopped) {
-        const did = await state.tick(() => p.worker.safeTick())
-        if (!did) await new Promise((r) => setTimeout(r, 500))
-      }
-    })()
+    const loop = p.worker.loop(500, workerConcurrency(), (pass) => state.tick(pass))
     const port = Number(process.env.HEALTH_PORT ?? 8788)
     const health = createServer(async (req, res) => {
       const send = (code: number, body: object) => {
@@ -168,16 +162,15 @@ async function main() {
     }).listen(port, '0.0.0.0')
     p.log.info('worker running', { healthPort: port })
     shutdown(async () => {
-      p.log.info('worker stopping, after the job in hand')
-      stopped = true
-      await loop
+      p.log.info('worker stopping, after the jobs in hand')
+      await loop.stop()
       health.close()
       await p.close()
       p.log.info('worker stopped')
     })
     // no waiting for the job in hand: the process is not to be trusted with it any more, and the queue hands it on
     exitOnCrash(p.log, async () => {
-      stopped = true
+      void loop.stop()
       health.close()
       await p.close()
     })

@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { serve } from '@hono/node-server'
 import { exitOnCrash, startTimers } from '@ap/control-api'
+import { workerConcurrency } from '@ap/services'
 import { createConsoleApp } from './app.ts'
 import { createConsoleContext, defaultRepoRoot, ensureFirstOwner, FIRST_LOGIN_FILE } from './context.ts'
 import { DatabaseStartError } from './database.ts'
@@ -30,7 +31,7 @@ const c = await createConsoleContext({ scriptFile: process.env.JIFFY_AI_SCRIPT, 
 const owner = await ensureFirstOwner(c)
 
 // everything one machine needs: the worker for runs, and what happens by the clock (schedules, mail, alerts, review notices)
-const loop = c.p.worker.loop(300)
+const loop = c.p.worker.loop(300, workerConcurrency())
 const timers = startTimers(c.p, { mailMs: Number(process.env.AP_MAIL_POLL_MS ?? 60_000) })
 
 const server = serve({ fetch: createConsoleApp(c, { staticDir }).fetch, port, hostname: '127.0.0.1' })
