@@ -13,6 +13,7 @@ import { Alerts, Cost, Judges, Proposals, Schedules } from './screens/Ops'
 import { Feedback } from './screens/Feedback'
 import { Retention } from './screens/Retention'
 import { Security } from './screens/Security'
+import { Customer, Customers } from './screens/Customers'
 import { Prompts } from './screens/PromptMetrics'
 import { RunDetail, Review, Runs, Tests } from './screens/Runs'
 import { Builder, Workflows } from './screens/Workflows'
@@ -23,11 +24,11 @@ export interface RouteRole { owner: boolean; tenant: string; projects?: { info: 
 
 const OwnerOnly = ({ what }: { what: string }) => <Card flush><EmptyState icon="lock" title="Owner only">{what}</EmptyState></Card>
 
-/** Judges, prompt numbers and prompt proposals are views of one thing, quality, so they share a small tab strip above their own screens. */
-function Quality({ tab, children }: { tab: 'judges' | 'prompts' | 'proposals'; children: ReactNode }) {
+/** Judges and prompt proposals are views of one thing, quality, so they share a small tab strip above their own screens. */
+function Quality({ tab, children }: { tab: 'judges' | 'proposals'; children: ReactNode }) {
   return (
     <>
-      <Tabs label="Quality" value={tab} onChange={(t) => go(`/${t}`)} tabs={[['judges', 'Judges'], ['prompts', 'Prompts'], ['proposals', 'Prompt proposals']]} />
+      <Tabs label="Quality" value={tab} onChange={(t) => go(`/${t}`)} tabs={[['judges', 'Judges'], ['proposals', 'Prompt proposals']]} />
       {children}
     </>
   )
@@ -55,7 +56,8 @@ export function agencyRoute(path: string, role: RouteRole): { key: string; el: R
   if (a === 'cost') return { key: '/cost', el: <Cost canEdit={role.owner} /> }
   if (a === 'judges') return { key: '/judges', el: <Quality tab="judges"><Judges /></Quality> }
   if (a === 'proposals') return { key: '/judges', el: <Quality tab="proposals"><Proposals /></Quality> }
-  if (a === 'prompts') return { key: '/judges', el: <Quality tab="prompts"><Prompts /></Quality> }
+  if (a === 'prompts') return { key: '/prompts', el: <Prompts k={b && decodeURIComponent(b)} /> }
+  if (a === 'customers') return { key: '/customers', el: b ? <Customer key={b} id={decodeURIComponent(b)} /> : <Customers /> }
   if (a === 'connections') return { key: '/connections', el: <Connectors canEdit /> }
   if (a === 'models') return { key: '/models', el: <Models /> }
   if (a === 'memory') return { key: '/memory', el: <Memory /> }
