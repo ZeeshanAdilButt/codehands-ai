@@ -111,6 +111,10 @@ Source: [Model Context Protocol](https://modelcontextprotocol.io) and the offici
 - **As a server.** `createJiffyMcpServer` exposes the platform's tools plus `jiffy_start_run`, `jiffy_get_run`, `jiffy_list_reviews` and `jiffy_answer_review`. `pnpm mcp` runs it on stdio, or `pnpm mcp --http 8788 --token <secret>` on Streamable HTTP at `/mcp` (bearer token required, never open, stateless). Every call is written to `audit_log` as `mcp.call`.
 - Status: tests with stdio, Streamable HTTP and in-memory transports. Not tried with a real third-party client such as Claude Code.
 
+## Addresses that are never called
+
+Every HTTP call to an address a person typed (the `fetch`, `rest` and named connectors, token addresses, MCP sources, alert and review webhooks) goes through one check, `guardedFetch` in `packages/ports/src/outbound.ts`. Link-local and cloud metadata addresses (`169.254.0.0/16`, `fe80::/10`, `fd00:ec2::/32`, `metadata.google.internal` and the like) are refused, also as the target of a redirect. A redirect to another host drops the authorization and other custom headers. A `fetch` connection sends its secret only to the host of its `baseUrl`, so it needs one. Private networks and localhost stay allowed. A name that resolves differently between the check and the connect is not covered: on a cloud host, block the metadata address at the firewall as well.
+
 ## People outside the console
 
 `packages/connectors/src/humans`. The Review box already writes a row in `reviews` and pauses the run. The `ReviewDispatcher` reads open reviews and sends them where a **route** says (`review_routes`: by workflow and box, a list of steps with minutes, kind `ask`, `remind` or `escalate`, a channel and a recipient). One `tick(tenant)` sends every step that is due and not yet sent (a claim row per review and step makes it safe to run often and from several workers). Run it with `startReviewDispatch` or from the worker loop. Answers call the same `answerReview` the console uses, which is idempotent: a second answer on another channel is told "Already answered".

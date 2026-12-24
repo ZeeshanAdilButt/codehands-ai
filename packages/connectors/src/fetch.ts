@@ -1,7 +1,9 @@
-/** The only way connectors reach the network. Tests pass a stub; production passes global fetch. */
+import { guardedFetch } from '@ap/ports'
+
+/** The only way connectors reach the network. Tests pass a stub; production passes global fetch, with the address check. */
 export type FetchFn = (url: string, init?: any) => Promise<Response>
 
-export const realFetch: FetchFn = (url, init) => (globalThis.fetch as any)(url, init)
+export const realFetch: FetchFn = guardedFetch((url, init) => (globalThis.fetch as any)(url, init) as Promise<Response>)
 
 export type Sleep = (ms: number) => Promise<void>
 export const realSleep: Sleep = (ms) => new Promise((r) => setTimeout(r, ms))
