@@ -41,7 +41,13 @@ export function Waterfall({ trace, selected, onSelect, label, kindOf, open, setO
     setZoomTo(z)
     setPan(z > 1 ? Math.min(100, Math.max(0, (((bar.left + bar.width / 2) / 100) * z - 0.5) / (z - 1) * 100)) : 0)
   }
-  const toggle = (id: string, to: boolean) => { const next = new Set(open); if (to) next.add(id); else next.delete(id); setOpen(next) }
+  const toggle = (s: Span, to: boolean) => {
+    const next = new Set(open)
+    if (to) next.add(s.id); else next.delete(s.id)
+    setOpen(next)
+    // of a long run nothing inside may be loaded yet: opening the row asks for it
+    if (to && s.hidden && !s.children.length) void more(s, 0, s.hidden)
+  }
   const focus = (id: string) => tree.current?.querySelector<HTMLElement>(`[data-id="${CSS.escape(id)}"]`)?.focus()
   // a row that a link chose must be in sight, in the list only: the page itself does not jump
   useEffect(() => {
@@ -55,8 +61,8 @@ export function Waterfall({ trace, selected, onSelect, label, kindOf, open, setO
     const jump = (n: number) => { const t = spans[Math.min(Math.max(n, 0), spans.length - 1)]!; onSelect(t.span); requestAnimationFrame(() => focus(t.span.id)) }
     const keys: Record<string, () => void> = {
       ArrowDown: () => jump(i + 1), ArrowUp: () => jump(i - 1), Home: () => jump(0), End: () => jump(spans.length - 1),
-      ArrowRight: () => (r.canOpen && !r.open ? toggle(r.span.id, true) : r.open ? jump(i + 1) : undefined),
-      ArrowLeft: () => { if (r.canOpen && r.open) toggle(r.span.id, false); else if (r.parents.length) jump(spans.findIndex((x) => x.span.id === r.parents.at(-1))) },
+      ArrowRight: () => (r.canOpen && !r.open ? toggle(r.span, true) : r.open ? jump(i + 1) : undefined),
+      ArrowLeft: () => { if (r.canOpen && r.open) toggle(r.span, false); else if (r.parents.length) jump(spans.findIndex((x) => x.span.id === r.parents.at(-1))) },
       Enter: () => onSelect(r.span), ' ': () => onSelect(r.span),
     }
     const f = keys[e.key]
@@ -97,7 +103,7 @@ export function Waterfall({ trace, selected, onSelect, label, kindOf, open, setO
               <div key={s.id} className="wf-row" role="treeitem" data-id={s.id} data-state={s.state} data-kind={s.kind} aria-level={r.depth + 1} aria-expanded={r.canOpen ? r.open : undefined} aria-selected={s.id === selected} aria-label={words}
                 tabIndex={s.id === current ? 0 : -1} onClick={() => onSelect(s)} onKeyDown={(e) => onKey(e, i)} style={{ '--depth': r.depth } as React.CSSProperties}>
                 <span className="wf-name">
-                  {r.canOpen ? <button type="button" className="wf-fold" tabIndex={-1} aria-hidden="true" onClick={(e) => { e.stopPropagation(); toggle(s.id, !r.open) }}><Icon name={r.open ? 'chevronDown' : 'chevronRight'} size={14} /></button> : <span className="wf-fold" />}
+                  {r.canOpen ? <button type="button" className="wf-fold" tabIndex={-1} aria-hidden="true" onClick={(e) => { e.stopPropagation(); toggle(s, !r.open) }}><Icon name={r.open ? 'chevronDown' : 'chevronRight'} size={14} /></button> : <span className="wf-fold" />}
                   {s.kind === 'box' || s.kind === 'loop' ? <KindIcon kind={s.kind === 'loop' ? 'for-each' : kindOf(s.name) ?? 'code'} size={15} /> : <Icon name={ICONS[s.kind] ?? 'code'} size={14} />}
                   <span className="wf-label" title={s.name}>{nameOf(s, label)}</span>
                   {s.kind === 'box' && r.parents.length === 1 && (s.visit ?? 1) > 1 && <span className="wf-note">visit {s.visit}</span>}

@@ -123,7 +123,7 @@ export function RunDetail({ id }: { id: string }) {
 
       {view === 'steps' && (!trace || !ctx || !root ? (loaded.error ? <ErrorState what="the steps of this run" error={loaded.error} retry={loaded.reload} /> : <Skeleton rows={8} label="Loading the steps" />) : (
         <>
-          {(trace.shown < trace.totals.spans || trace.callsLeftOut > 0) && <p className="small muted">This is a long run: {num(trace.shown)} of its {num(trace.totals.spans)} steps are loaded, with everything that failed and the slowest path. The rows that say how many more there are load the rest.{trace.callsLeftOut > 0 ? ` Its oldest ${num(trace.callsLeftOut)} calls are only in the details of their boxes.` : ''}</p>}
+          {(trace.shown < trace.totals.spans || trace.callsLeftOut > 0) && <p className="small muted">This is a long run: {num(trace.shown)} of its {num(trace.totals.spans)} steps are loaded, with everything that failed and the slowest path. Opening a step loads what is inside it.{trace.callsLeftOut > 0 ? ` Its oldest ${num(trace.callsLeftOut)} calls are only in the details of their boxes.` : ''}</p>}
           <div className="rp-split">
             <div className="rp-side">
               <Waterfall trace={trace} selected={span?.id ?? ''} onSelect={(s) => select(s)} label={label} kindOf={(n) => meta[n]?.kind} open={open} setOpen={setOpen} onMore={more} />
