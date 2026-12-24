@@ -2,6 +2,11 @@ import { BadRequestError, ConflictError, NotFoundError, stableHash } from '@ap/c
 import type { HumanAnswer, DatabaseRoot, Logger, Queue, RunProcessor } from '@ap/ports'
 
 export const RUN_QUEUE = 'runs'
+/** Where an answer to a review came from, for the audit log. */
+export interface AnswerOrigin {
+  via?: 'console' | 'email-link' | 'slack' | 'mcp'
+  slackUser?: string
+}
 /** `reviewId` says which review the answer is for, so a message delivered twice can never answer a later one. */
 export type RunJob = { type: 'start'; runId: string } | { type: 'resume'; runId: string; answer: HumanAnswer; reviewId?: string }
 
@@ -264,17 +269,26 @@ export class RunsService {
    * message is added on every call (its dedupe key makes that harmless), so a call that died between the two
    * steps is repaired by the next one.
    */
-  async answerReview(tenantId: string, reviewId: string, answer: HumanAnswer): Promise<{ runId: string }> {
+  async answerReview(tenantId: string, reviewId: string, answer: HumanAnswer, o: AnswerOrigin = {}): Promise<{ runId: string }> {
     const db = this.root.forTenant(tenantId)
     const r = (await db.query('select id, run_id, status, options from reviews where id = $1', [reviewId]))[0]
     if (!r) throw new NotFoundError(`review ${reviewId} not found`)
     if (r.status === 'cancelled') throw new ConflictError(`review ${reviewId} was closed because its run was cancelled`)
     const options = (r.options ?? []) as string[]
     if (options.length && !options.includes(answer.decision)) throw new BadRequestError(`decision "${answer.decision}" is not one of the review options: ${options.join(', ')}`)
-    const won = await db.query(
-      `update reviews set status = 'answered', answer = $2::jsonb, answered_by = $3, answered_at = now() where id = $1 and status = 'asked' returning id`,
-      [reviewId, JSON.stringify(answer), answer.by ?? null],
-    )
+    // the answer that counts and its audit row are written together, or neither is
+    const won = await db.transaction(async (tx) => {
+      const rows = await tx.query(
+        `update reviews set status = 'answered', answer = $2::jsonb, answered_by = $3, answered_at = now() where id = $1 and status = 'asked' returning id`,
+        [reviewId, JSON.stringify(answer), answer.by ?? null],
+      )
+      if (rows.length) {
+        // names of the corrected fields only: no values and no comment
+        const detail = { decision: answer.decision, via: o.via, runId: r.run_id, changed: Object.keys(answer.changes ?? {}), slackUser: o.slackUser }
+        await tx.query(`insert into audit_log (tenant_id, actor, action, target, detail) values ($1,$2,'review.answered',$3,$4::jsonb)`, [tenantId, answer.by ?? 'system', reviewId, JSON.stringify(detail)])
+      }
+      return rows
+    })
     let stored: HumanAnswer | null = answer
     let by: string | null = null
     if (!won.length) {

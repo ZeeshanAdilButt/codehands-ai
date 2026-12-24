@@ -32,7 +32,7 @@ const build = () =>
       },
       getRun: async (runId) => p.services.runs.get(tenant, runId),
       listReviews: async () => p.services.runs.openReviews(tenant),
-      answerReview: async (reviewId, answer) => p.services.runs.answerReview(tenant, reviewId, { ...answer, by: 'mcp' }),
+      answerReview: async (reviewId, answer) => p.services.runs.answerReview(tenant, reviewId, { ...answer, by: 'mcp' }, { via: 'mcp' }),
     },
     // every call from an outside client is written to the audit log
     onCall: async (c) => {
