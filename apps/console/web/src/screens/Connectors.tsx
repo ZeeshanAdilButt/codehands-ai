@@ -6,9 +6,13 @@ import { copyText } from '../People'
 import { toggleStarter } from '../StarterList'
 import { desktopShell } from '../desktop-shell'
 import { isPractice } from '../practice'
-import { Button, Card, Chip, EmptyState, ErrorBox, Field, Icon, Input, Loading, Notice, PageHeader, Select, StatusText, confirmDialog, toast } from '../ui'
+import { Section, plural } from '../operate-ui'
+import { Button, Dialog, EmptyState, ErrorBox, Field, Icon, Input, Loading, Menu, Notice, PageHeader, Select, confirmDialog, toast, type MenuItem } from '../ui'
 
 const SAFE_NAME = /^[a-z][a-z0-9-]*$/
+/** Picked in the list of systems, though it is saved somewhere else than a connection. */
+const MCP = 'tool-server'
+const STARTS: Record<string, string> = { email: 'When an email arrives', webhook: 'When another system calls', slack: 'When something happens in Slack' }
 
 interface FieldSpec { key: string; label: string; placeholder?: string; required?: boolean; help?: string; options?: string[]; showIf?: { key: string; in: string[] } }
 interface Spec { format: 'plain' | 'json'; fields: { key: string; label: string; help?: string }[] }
@@ -51,6 +55,8 @@ export function Connectors({ canEdit }: { canEdit: boolean }) {
   const features = useGet<Features>(canEdit ? '/v1/features' : null)
   const cannotStore = features.data && !features.data.storeSecrets
   const slackOff = features.data && !features.data.slackEvents.available ? features.data.slackEvents.reason : undefined
+  /** The form that is open: a system to connect, or something that starts runs. */
+  const [adding, setAdding] = useState<'system' | 'starter'>()
   const [mcpName, setMcpName] = useState('')
   const [mcpUrl, setMcpUrl] = useState('')
   const [mcpAllow, setMcpAllow] = useState('')
@@ -106,6 +112,7 @@ export function Connectors({ canEdit }: { canEdit: boolean }) {
     try {
       const r = await PUT(`/v1/connections/${name}/setup`, { env, kind, values, readOnly: k?.canWrite ? readOnly : true, ...(typed ? { secret } : {}), ...(envRef.trim() ? { envRef: envRef.trim() } : {}) })
       toast(r.secretStored ? `Connection ${name} saved. The secret is stored encrypted ${where}.` : `Connection ${name} saved. It has no secret yet, so Test will say so.`)
+      setAdding(undefined)
       setName('')
       setTouched(false)
       setValues({})
@@ -169,8 +176,8 @@ export function Connectors({ canEdit }: { canEdit: boolean }) {
     setMcpErr(undefined)
     const n = mcpName.trim().toLowerCase()
     const u = mcpUrl.trim()
-    if (!SAFE_NAME.test(n)) return setMcpErr('MCP source name must use lowercase letters, digits and dashes, starting with a letter.')
-    if (!u) return setMcpErr('Enter the remote HTTP MCP URL.')
+    if (!SAFE_NAME.test(n)) return setMcpErr('Use lower case letters, digits and dashes in the name, starting with a letter.')
+    if (!u) return setMcpErr('Enter the address of the server.')
     setMcpBusy(true)
     try {
       const allowTools = mcpAllow.split(',').map((s) => s.trim()).filter(Boolean)
@@ -181,7 +188,8 @@ export function Connectors({ canEdit }: { canEdit: boolean }) {
         ...(mcpToken.trim() ? { token: mcpToken.trim() } : {}),
         enabled: true,
       })
-      toast(`MCP source ${n} saved.`)
+      toast(`${n} is connected.`)
+      setAdding(undefined)
       setMcpName('')
       setMcpUrl('')
       setMcpAllow('')
@@ -194,10 +202,10 @@ export function Connectors({ canEdit }: { canEdit: boolean }) {
     }
   }
   const removeMcp = async (m: McpSource) => {
-    if (!(await confirmDialog({ title: `Remove MCP source ${m.name}?`, body: <p>Workflows using <code>mcp.{m.name}.*</code> will no longer be able to call it.</p>, confirmLabel: 'Remove', tone: 'danger' }))) return
+    if (!(await confirmDialog({ title: `Remove ${m.name}?`, body: <p>Workflows that use its tools (<code>mcp.{m.name}.*</code>) cannot call them any more.</p>, confirmLabel: 'Remove', tone: 'danger' }))) return
     try {
       await DEL(`/v1/mcp-sources/${m.name}`)
-      toast(`MCP source ${m.name} removed.`)
+      toast(`${m.name} removed.`)
       mcp.reload()
     } catch (e) {
       toast((e as Error).message, true)
@@ -239,8 +247,8 @@ export function Connectors({ canEdit }: { canEdit: boolean }) {
     setSrcErr(undefined)
     const n = srcName.trim().toLowerCase()
     const wf = srcWorkflow.trim()
-    if (!SAFE_NAME.test(n)) return setSrcErr('Trigger name must use lowercase letters, digits and dashes, starting with a letter.')
-    if (!wf) return setSrcErr('Pick a workflow to trigger.')
+    if (!SAFE_NAME.test(n)) return setSrcErr('Use lower case letters, digits and dashes in the name, starting with a letter.')
+    if (!wf) return setSrcErr('Pick the workflow it starts.')
     setSrcBusy(true)
     try {
       await PUT(`/v1/sources/${n}`, {
@@ -249,7 +257,8 @@ export function Connectors({ canEdit }: { canEdit: boolean }) {
         settings: {},
         ...(srcKind === 'slack' && srcSecret.trim() ? { signingSecret: srcSecret.trim() } : {}),
       })
-      toast(`Inbound trigger ${n} saved for ${wf}.`)
+      toast(`${n} now starts ${wf}.`)
+      setAdding(undefined)
       // a new webhook needs a token for its sender; saving an existing one keeps the token it has
       if (srcKind === 'webhook' && !(sources.data ?? []).some((x) => x.name === n && x.kind === 'webhook')) await newToken(n)
       setSrcName('')
@@ -267,7 +276,7 @@ export function Connectors({ canEdit }: { canEdit: boolean }) {
     await newToken(source).catch((e) => toast((e as Error).message, true))
   }
   const dropToken = async (source: string) => {
-    if (!(await confirmDialog({ title: `Remove the token of ${source}?`, body: <p>Calls with it are refused from now on. The trigger itself stays.</p>, confirmLabel: 'Remove the token', tone: 'danger' }))) return
+    if (!(await confirmDialog({ title: `Remove the token of ${source}?`, body: <p>Calls with it are refused from now on. The address itself stays.</p>, confirmLabel: 'Remove the token', tone: 'danger' }))) return
     try {
       await DEL(`/v1/sources/${source}/token`)
       setToken(undefined)
@@ -282,7 +291,7 @@ export function Connectors({ canEdit }: { canEdit: boolean }) {
     setPolling(true)
     try {
       const r = await POST<{ polled: number; started: number; failed: number }>('/v1/ingress/poll', {})
-      toast(`Polled ${r.polled} mailbox(es): ${r.started} run(s) started${r.failed ? `, ${r.failed} failed` : ''}.`)
+      toast(`Checked ${plural(r.polled, 'mailbox', 'mailboxes')}: ${plural(r.started, 'run')} started${r.failed ? `, ${r.failed} failed` : ''}.`)
     } catch (e) {
       toast((e as Error).message, true)
     } finally {
@@ -290,236 +299,214 @@ export function Connectors({ canEdit }: { canEdit: boolean }) {
     }
   }
 
+  const list = [...(conns.data ?? [])].sort((a, b) => a.name.localeCompare(b.name))
+  const others = (mcp.data ?? []).filter((m) => m.name !== 'email')
+  const lacking = list.filter((c) => !isPractice(c.kind) && !c.secretSet).length
+  const nSystems = list.length + others.length + (emailMcp ? 1 : 0)
+  const says = conns.data && sources.data ? `${plural(nSystems, 'system')} connected${lacking ? `, ${lacking} without a secret` : ''}. ${sources.data.length ? `${plural(sources.data.length, 'way', 'ways')} to start a run.` : 'Nothing starts a run by itself yet.'}` : undefined
+  const gmailOff = features.data && !features.data.gmail.available
+  const close = () => { setAdding(undefined); setKind(''); setError(undefined); setMcpErr(undefined); setSrcErr(undefined); setSecret({}); setMcpToken(''); setSrcSecret('') }
+  const pickKind = (x: string) => { setKind(x); setValues({}); setSecret({}); setError(undefined) }
+
   return (
     <>
-      <PageHeader title="Connections" description={`The outside systems this workspace can talk to. A secret you type here is stored encrypted ${where} and is never shown again.`} />
+      <PageHeader title="Connections" description={says} actions={canEdit && <Button variant="primary" onClick={() => setAdding('system')}>Connect a system</Button>} />
       {oauthError && <Notice tone="bad">{oauthError}</Notice>}
       {vault.data && !vault.data.ok && <Notice tone="bad">The secret store could not be opened: {vault.data.error}</Notice>}
-      <Card
-        title="MCP Sources (Gmail & Remote HTTP MCP)"
-        description={<>Connect Gmail via OAuth or add remote HTTP MCP servers (such as Slack HTTP MCP). Workflows call them as <code>mcp.&lt;name&gt;.&lt;tool&gt;</code> via <code>code/call-tool</code>.</>}
-      >
-        <div className="col" style={{ gap: 'var(--s3)' }}>
-          <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 'var(--s2)' }}>
-            <div className="row" style={{ alignItems: 'center', gap: 'var(--s2)' }}>
-              <b>Gmail (OAuth)</b>
-              <StatusText tone={emailMcp ? 'g' : 'w'}>{emailMcp ? 'Connected (mcp.email.*)' : 'Not connected'}</StatusText>
+      {!canEdit && <Notice>Only the agency sets up connections.</Notice>}
+
+      <Section title="Systems" hint={canEdit ? `What workflows can read from and write to. A secret is stored encrypted ${where} and is never shown again.` : undefined}>
+        {!conns.data ? <Loading what="connections" /> : (
+          <div className="list cx">
+            <div className="list-item">
+              <span className="cx-what">
+                <b>Gmail</b>
+                <span className="small muted">{emailMcp ? 'Connected. Workflows can read this mailbox and send from it.' : gmailOff ? `Cannot be connected here. ${features.data!.gmail.reason}` : 'Not connected'}</span>
+                <ErrorBox error={gmailErr} />
+                {waiting && <Notice action={<Button size="sm" onClick={() => { setWaiting(false); mcp.reload() }}>I have finished</Button>}>Finish signing in with Google in your browser, then come back here.</Notice>}
+              </span>
+              {canEdit && (
+                <span className="row">
+                  {!gmailOff && <Button size="sm" loading={gmailBusy} onClick={() => { setWasConnected(had); void connectGmail() }}>{emailMcp ? 'Connect again' : 'Connect Gmail'}</Button>}
+                  {emailMcp && <Menu label="More for Gmail" align="end" triggerClass="btn sm quiet" trigger={<Icon name="more" size={16} />} items={[{ label: 'Remove Gmail', danger: true, onSelect: () => void removeMcp(emailMcp) }]} />}
+                </span>
+              )}
             </div>
-            {canEdit && (
-              <Button variant="primary" loading={gmailBusy} disabled={features.data && !features.data.gmail.available} onClick={() => { setWasConnected(had); void connectGmail() }}>
-                {emailMcp ? 'Reconnect Gmail (OAuth)' : 'Connect Gmail (OAuth)'}
-              </Button>
-            )}
-          </div>
-          {canEdit && features.data && !features.data.gmail.available && <span className="small muted">Gmail cannot be connected here. {features.data.gmail.reason}</span>}
-          <ErrorBox error={gmailErr} />
-          {waiting && <Notice action={<Button size="sm" onClick={() => { setWaiting(false); mcp.reload() }}>I have finished</Button>}>Finish signing in with Google in your browser, then come back here.</Notice>}
-          {mcp.data && mcp.data.length > 0 && (
-            <div className="list">
-              {mcp.data.map((m) => (
-                <div key={m.id} className="list-item" style={{ justifyContent: 'space-between', alignItems: 'center', gap: 'var(--s2)' }}>
-                  <div className="col" style={{ gap: 2 }}>
-                    <div className="row" style={{ gap: 'var(--s2)', alignItems: 'center' }}>
-                      <b>{m.name}</b>
-                      <Chip>{m.kind ?? m.transportType}</Chip>
-                      {m.allowTools.length > 0 && <span className="small muted">tools: {m.allowTools.join(', ')}</span>}
-                    </div>
-                    {m.url && <span className="small muted">{m.url}</span>}
-                  </div>
-                  {canEdit && <Button size="sm" variant="danger" onClick={() => void removeMcp(m)}>Remove</Button>}
-                </div>
-              ))}
-            </div>
-          )}
-          {canEdit && (
-            <form className="col" onSubmit={(e) => { e.preventDefault(); void saveMcp() }} autoComplete="off" noValidate>
-              <h3>Add or update HTTP MCP source (e.g. Slack)</h3>
-              <div className="form-grid">
-                <Field label="Source name" help="Tools become mcp.<name>.<tool>"><Input type="text" value={mcpName} onChange={(e) => setMcpName(e.target.value.toLowerCase())} placeholder="slack" /></Field>
-                <Field label="HTTP MCP URL"><Input type="url" value={mcpUrl} onChange={(e) => setMcpUrl(e.target.value)} placeholder="https://mcp.slack.com/mcp" /></Field>
-                <Field label="Allowed tools (comma-separated)" help="Leave blank to expose all tools from the server."><Input type="text" value={mcpAllow} onChange={(e) => setMcpAllow(e.target.value)} placeholder="slack_list_channels, slack_get_channel_history" /></Field>
-                <SecretInput label="Bearer token (optional)" disabled={cannotStore} help={cannotStore ? 'This server cannot store secrets. Set JIFFY_VAULT_KEY on the server.' : 'Stored encrypted in Vault under mcp:<workspace>:<name>.'} value={mcpToken} onChange={setMcpToken} />
-              </div>
-              <ErrorBox error={mcpErr} />
-              <div className="row"><Button type="submit" variant="primary" loading={mcpBusy} disabled={!mcpName.trim() || !mcpUrl.trim()}>Save MCP source</Button></div>
-            </form>
-          )}
-        </div>
-      </Card>
-      <Card
-        title="Inbound Triggers (Email, Slack and webhooks)"
-        description="Start workflows automatically when new Gmail messages arrive, when the Slack Events API sends a signed event, or when another system calls a webhook."
-      >
-        <div className="col" style={{ gap: 'var(--s3)' }}>
-          {sources.data && sources.data.length > 0 && (
-            <div className="list">
-              {sources.data.map((src) => (
-                <div key={src.name} className="list-item" style={{ justifyContent: 'space-between', alignItems: 'center', gap: 'var(--s2)' }}>
-                  <div className="col" style={{ gap: 2 }}>
-                    <div className="row" style={{ gap: 'var(--s2)', alignItems: 'center' }}>
-                      <b>{src.name}</b>
-                      <Chip>{src.kind}</Chip>
-                      <Chip tone={src.enabled ? 'g' : 'w'}>{src.enabled ? 'On' : 'Paused'}</Chip>
-                      <span className="small muted">→ workflow: <code>{src.workflow}</code></span>
-                    </div>
-                    {mcp.data && workflows.data && triggerWarnings(src, !!emailMcp, live).map((w) => <span key={w} className="small" style={{ color: 'var(--warn)' }}>{w}</span>)}
-                    {src.kind === 'slack' && (
-                      <span className="small muted" style={{ overflowWrap: 'anywhere' }}>Address for Slack: <code>{slackUrl(window.location.origin, getTenant(), src.name)}</code></span>
-                    )}
-                    {src.kind === 'webhook' && (
-                      <span className="small muted" style={{ overflowWrap: 'anywhere' }}>Address for the sender: <code>{window.location.origin}/v1/ingress/{src.name}</code></span>
-                    )}
-                  </div>
-                  {canEdit && (
-                    <span className="row">
-                      <Button size="sm" onClick={async () => { if (await toggleStarter({ key: src.name, name: src.name, on: src.enabled, type: 'trigger', trigger: src })) sources.reload() }}>{src.enabled ? 'Pause' : 'Resume'}</Button>
-                      {src.kind === 'webhook' && <>
-                      <Button size="sm" icon="key" onClick={() => void replaceToken(src.name)}>New token</Button>
-                      <Button size="sm" variant="danger" onClick={() => void dropToken(src.name)}>Remove token</Button>
-                      </>}
-                      <Button size="sm" variant="danger" onClick={() => void remove(`/v1/sources/${src.name}`, `Remove the trigger ${src.name}?`, src.kind === 'email' ? 'It stops starting runs. When no other email trigger or live workflow uses the Gmail sign-in, that is deleted too.' : 'It stops starting runs, and its token and signing secret are deleted.', () => { sources.reload(); mcp.reload() })}>Remove</Button>
-                    </span>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
-          {call && (
-            <Notice tone="warn">
-              <div className="col" style={{ gap: 'var(--s2)', minWidth: 0 }}>
-                <b>Token for {token.source}. It is shown only now.</b>
-                <span className="small">Give the sender the address and these two headers.</span>
-                <code style={{ overflowWrap: 'anywhere' }}>{call.url}</code>
-                {call.headers.map((h) => <code key={h} style={{ overflowWrap: 'anywhere' }}>{h}</code>)}
-                {onThisComputerOnly(window.location.origin) && <span className="small">This address only works on this computer. To receive calls from outside, run the workflow on a server.</span>}
-                <span className="row"><Button size="sm" icon="copy" onClick={() => void copy(token.token)}>Copy the token</Button><Button size="sm" onClick={() => void copy(call.curl)}>Copy a test command</Button><Button size="sm" onClick={() => setToken(undefined)}>Done</Button></span>
-              </div>
-            </Notice>
-          )}
-          {canEdit && (
-            <form className="col" onSubmit={(e) => { e.preventDefault(); void saveSource() }} autoComplete="off" noValidate>
-              <h3>Add or update inbound trigger</h3>
-              <div className="form-grid">
-                <Field label="Trigger name"><Input type="text" value={srcName} onChange={(e) => setSrcName(e.target.value.toLowerCase())} placeholder={srcKind === 'email' ? 'inbox' : 'slack-events'} /></Field>
-                <Field label="Kind">
-                  <Select value={srcKind} onChange={(e) => setSrcKind(e.target.value as 'email' | 'slack' | 'webhook')}>
-                    <option value="email">email (Gmail polling)</option>
-                    <option value="webhook">webhook (another system calls)</option>
-                    <option value="slack" disabled={!!slackOff}>slack (Events API webhook){slackOff ? ', not available here' : ''}</option>
-                  </Select>
-                </Field>
-                <Field label="Target workflow">
-                  <Select value={srcWorkflow} onChange={(e) => setSrcWorkflow(e.target.value)}>
-                    <option value="">Pick a workflow</option>
-                    {(workflows.data ?? []).map((w) => <option key={w.name} value={w.name}>{w.name}</option>)}
-                  </Select>
-                </Field>
-                {srcKind === 'slack' && (
-                  <SecretInput label="Slack Signing Secret" help="Stored encrypted in Vault under slack-signing:<workspace>:<name>." value={srcSecret} onChange={setSrcSecret} />
-                )}
-              </div>
-              {slackOff && <span className="small muted">Slack triggers cannot be added here. {slackOff}</span>}
-              <ErrorBox error={srcErr} />
-              <div className="row" style={{ gap: 'var(--s2)' }}>
-                <Button type="submit" variant="primary" loading={srcBusy} disabled={!srcName.trim() || !srcWorkflow.trim()}>Save inbound trigger</Button>
-                <Button type="button" loading={polling} onClick={() => void pollNow()}>Poll Gmail now</Button>
-              </div>
-            </form>
-          )}
-        </div>
-      </Card>
-      <Card title="In this workspace" flush>
-        {!conns.data ? <Loading what="connections" /> : conns.data.length === 0 ? <EmptyState icon="plug" title="No connections yet">A connection is how a workflow reaches an outside system, such as a mailbox or an ERP. {canEdit ? 'Connect your first system below.' : 'Your agency sets them up.'}</EmptyState> : (
-          <div className="list">
-            {conns.data.map((c: any) => {
+            {list.map((c: any) => {
               const key = `${c.name}/${c.env}`
               const r = results[key]
               const kk = lib.data?.connectors.find((x) => x.kind === c.kind)
               const spec2 = kk ? specOf(kk, { authType: c.settings?.auth?.type ?? '' }) : undefined
               const stored = typeof c.secretRef === 'string' && c.secretRef.startsWith('ws/')
+              const practice = isPractice(c.kind)
+              const more: MenuItem[] = [
+                ...(!cannotStore && spec2 && c.secretSet ? [{ label: 'Replace the secret', onSelect: () => { setReplacing(key); setNewSecret({}) } }] : []),
+                ...(!cannotStore && stored && c.secretSet ? [{ label: 'Remove the secret', danger: true, onSelect: () => void forget(c) }] : []),
+                { label: `Remove ${c.name}`, danger: true, onSelect: () => void remove(`/v1/connections/${c.name}?env=${c.env}`, `Remove the connection ${c.name}?`, 'The connection and the secret typed for it are deleted. A workflow that names it cannot use it until it is saved again.', conns.reload) },
+              ]
               return (
-                <div key={key} className="list-item" style={{ alignItems: 'flex-start' }}>
-                  <span className="col" style={{ gap: 'var(--s2)', flex: '1 1 340px', minWidth: 0 }}>
-                    <span className="row"><b>{c.name}</b><Chip>{c.kind}</Chip>{isPractice(c.kind) && <Chip status="warning">pretend system</Chip>}<Chip>{c.env === 'live' ? 'live runs' : c.env}</Chip><Chip status={c.readOnly ? undefined : 'warning'}>{c.readOnly ? 'read only' : 'can write'}</Chip></span>
-                    {isPractice(c.kind) && <span className="small">A stand-in for trying workflows: no real order is placed and nothing outside is changed. To use your real system, save it under the name <b>{c.name}</b>{canEdit ? ' with the form below' : ''}.</span>}
-                    {!isPractice(c.kind) && <span className="small">
-                      {c.secretRef ? <><StatusText tone={c.secretSet ? 'g' : 'w'}>Secret {c.secretSet ? 'set' : 'not set'}</StatusText> <span className="muted">{stored ? `stored ${where}` : <>environment variable <code>{c.secretRef}</code></>}</span></> : <StatusText tone="w">Secret not set</StatusText>}
-                    </span>}
+                <div key={key} className="list-item">
+                  <span className="cx-what">
+                    <b>{c.name}</b>
+                    <span className="small muted">{practice ? 'Pretend system' : kk?.label ?? c.kind}, {c.env === 'live' ? 'for live runs' : c.env === 'staging' ? 'for drafts and tests' : `for ${c.env}`}, {c.readOnly ? 'read only' : 'workflows can change things in it'}</span>
+                    {!practice && !c.secretSet && <span className="small cx-warn">{c.secretRef && !stored ? <>No secret yet: the environment variable <code>{c.secretRef}</code> is not set.</> : 'No secret yet, so workflows cannot use it.'}</span>}
                     {canEdit && replacing === key && spec2 && (
-                      <form className="col" style={{ minWidth: 240, maxWidth: 420 }} onSubmit={(e) => { e.preventDefault(); void replace(c) }}>
+                      <form className="col cx-secret" onSubmit={(e) => { e.preventDefault(); void replace(c) }}>
                         {spec2.fields.map((f) => <SecretInput key={f.key} label={f.label} help={f.help} value={newSecret[f.key] ?? ''} onChange={(v) => setNewSecret({ ...newSecret, [f.key]: v })} />)}
                         <div className="row"><Button type="submit" size="sm" variant="primary" disabled={!Object.values(newSecret).some((v) => v.trim())}>Save the secret</Button><Button size="sm" onClick={() => { setReplacing(undefined); setNewSecret({}) }}>Cancel</Button></div>
                       </form>
                     )}
-                    {r && <span className="small" role="status"><Chip status={r.ok ? 'success' : 'danger'}>{r.ok ? 'works' : 'failed'}</Chip> <span className="muted">{r.detail}{r.ms !== undefined ? ` (${r.ms} ms)` : ''}</span></span>}
+                    {r && <span className={`small ${r.ok ? '' : 'cx-bad'}`} role="status">{r.ok ? 'It works.' : 'The test failed.'} {r.detail}{r.ms !== undefined ? ` (${r.ms} ms)` : ''}</span>}
                   </span>
                   {canEdit && (
                     <span className="row">
-                      <Button size="sm" loading={testing === key} onClick={() => test(c)} icon="bolt">Test</Button>
-                      {canEdit && !cannotStore && replacing !== key && spec2 && <Button size="sm" icon="key" onClick={() => { setReplacing(key); setNewSecret({}) }}>{c.secretSet ? 'Replace secret' : 'Set secret'}</Button>}
-                      {canEdit && !cannotStore && stored && c.secretSet && <Button size="sm" variant="danger" onClick={() => forget(c)}>Remove secret</Button>}
-                      <Button size="sm" variant="danger" onClick={() => void remove(`/v1/connections/${c.name}?env=${c.env}`, `Remove the connection ${c.name}?`, 'The connection and the secret typed for it are deleted. A workflow that names it cannot use it until it is saved again.', conns.reload)}>Remove</Button>
+                      {!cannotStore && replacing !== key && spec2 && !c.secretSet && <Button size="sm" onClick={() => { setReplacing(key); setNewSecret({}) }}>Add the secret</Button>}
+                      <Button size="sm" loading={testing === key} onClick={() => test(c)} aria-label={`Test ${c.name}`}>Test</Button>
+                      <Menu label={`More for ${c.name}`} align="end" triggerClass="btn sm quiet" trigger={<Icon name="more" size={16} />} items={more} />
                     </span>
                   )}
                 </div>
               )
             })}
+            {others.map((m) => (
+              <div key={m.id} className="list-item">
+                <span className="cx-what">
+                  <b>{m.name}</b>
+                  <span className="small muted">Tool server{m.enabled ? '' : ', off'}, {m.allowTools.length ? `can use ${m.allowTools.join(', ')}` : 'every tool it offers'}</span>
+                  {m.url && <span className="small muted">{m.url}</span>}
+                </span>
+                {canEdit && <Menu label={`More for ${m.name}`} align="end" triggerClass="btn sm quiet" trigger={<Icon name="more" size={16} />} items={[{ label: `Remove ${m.name}`, danger: true, onSelect: () => void removeMcp(m) }]} />}
+              </div>
+            ))}
           </div>
         )}
-      </Card>
+        {list.some((c) => isPractice(c.kind)) && <p className="small muted">Pretend systems are for trying workflows: nothing outside is changed. To use the real system, connect it under the same name.</p>}
+      </Section>
 
-      {canEdit ? (
-        <Card title="Connect a system" description="Pick what you want to reach. Secrets are optional now and can be added later.">
-          {!lib.data ? <Loading what="the connector library" /> : (
-            <>
+      <Section title="What starts a run" hint="Schedules have their own screen." actions={canEdit && <>
+        {emailMcp && <Button size="sm" variant="quiet" loading={polling} onClick={() => void pollNow()}>Check the mailbox now</Button>}
+        <Button size="sm" onClick={() => setAdding('starter')}>Add a starter</Button>
+      </>}>
+        {call && (
+          <Notice tone="warn">
+            <div className="col" style={{ gap: 'var(--s2)', minWidth: 0 }}>
+              <b>Token for {token.source}. It is shown only now.</b>
+              <span className="small">Give the sender the address and these two headers.</span>
+              <code style={{ overflowWrap: 'anywhere' }}>{call.url}</code>
+              {call.headers.map((h) => <code key={h} style={{ overflowWrap: 'anywhere' }}>{h}</code>)}
+              {onThisComputerOnly(window.location.origin) && <span className="small">This address only works on this computer. To receive calls from outside, run the workflow on a server.</span>}
+              <span className="row"><Button size="sm" onClick={() => void copy(token.token)}>Copy the token</Button><Button size="sm" onClick={() => void copy(call.curl)}>Copy a test command</Button><Button size="sm" onClick={() => setToken(undefined)}>Done</Button></span>
+            </div>
+          </Notice>
+        )}
+        {!sources.data ? <Loading what="starters" /> : sources.data.length === 0 ? <EmptyState title="Nothing starts a run by itself yet">A run can start when an email arrives, when another system calls, or on a schedule.</EmptyState> : (
+          <div className="list cx">
+            {sources.data.map((src) => (
+              <div key={src.name} className="list-item">
+                <span className="cx-what">
+                  <span><b>{src.name}</b>{!src.enabled && <span className="cx-warn"> paused</span>}</span>
+                  <span className="small muted">{STARTS[src.kind] ?? src.kind}, <a href={`#/workflow/${encodeURIComponent(src.workflow)}`}>{src.workflow}</a> runs</span>
+                  {src.kind === 'slack' && <span className="small muted">Address for Slack: <code>{slackUrl(window.location.origin, getTenant(), src.name)}</code></span>}
+                  {src.kind === 'webhook' && <span className="small muted">Address for the sender: <code>{window.location.origin}/v1/ingress/{src.name}</code></span>}
+                  {mcp.data && workflows.data && triggerWarnings(src, !!emailMcp, live).map((w) => <span key={w} className="small cx-warn">{w}</span>)}
+                </span>
+                {canEdit && (
+                  <span className="row">
+                    <Button size="sm" aria-label={`${src.enabled ? 'Pause' : 'Resume'} ${src.name}`} onClick={async () => { if (await toggleStarter({ key: src.name, name: src.name, on: src.enabled, type: 'trigger', trigger: src })) sources.reload() }}>{src.enabled ? 'Pause' : 'Resume'}</Button>
+                    <Menu label={`More for ${src.name}`} align="end" triggerClass="btn sm quiet" trigger={<Icon name="more" size={16} />} items={[
+                      ...(src.kind === 'webhook' ? [{ label: 'Make a new token', onSelect: () => void replaceToken(src.name) }, { label: 'Remove the token', danger: true, onSelect: () => void dropToken(src.name) }] : []),
+                      { label: `Remove ${src.name}`, danger: true, onSelect: () => void remove(`/v1/sources/${src.name}`, `Remove ${src.name}?`, src.kind === 'email' ? 'It stops starting runs. When no other email starter or live workflow uses the Gmail sign-in, that is deleted too.' : 'It stops starting runs, and its token and signing secret are deleted.', () => { sources.reload(); mcp.reload() }) },
+                    ]} />
+                  </span>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </Section>
+
+      {lib.data && <p className="small muted">Files a workflow can read: {lib.data.documents.map((d: any) => d.label).join(', ')}. They arrive by email or upload. Scanned pages need Docling.</p>}
+
+      {adding === 'system' && !kind && (
+        <Dialog size="lg" title="Connect a system" onClose={close}>
+          {!lib.data ? <Loading what="the systems" /> : (
+            <div className="col" style={{ gap: 'var(--s4)' }}>
               {groups.map((g) => (
                 <div key={g} className="col" style={{ gap: 'var(--s2)' }}>
-                  <span className="small muted" style={{ fontWeight: 600, textTransform: 'capitalize' }}>{g}</span>
-                  <div className="cards">
-                    {lib.data!.connectors.filter((x) => x.group === g).map((x) => (
-                      <button key={x.kind} type="button" className={`pick ${kind === x.kind ? 'on' : ''}`} aria-pressed={kind === x.kind} onClick={() => { setKind(x.kind); setValues({}); setSecret({}); setError(undefined) }}>
-                        <b>{x.label}</b><span className="small muted">{x.summary}</span>
-                      </button>
-                    ))}
+                  <h3 className="cx-group">{g}</h3>
+                  <div className="cx-picks">
+                    {lib.data!.connectors.filter((x) => x.group === g).map((x) => <button key={x.kind} type="button" className="pick" onClick={() => pickKind(x.kind)}><b>{x.label}</b><span className="small muted">{x.summary}</span></button>)}
                   </div>
                 </div>
               ))}
-              {k && (
-                <form className="col" onSubmit={(e) => { e.preventDefault(); void save() }} autoComplete="off" noValidate>
-                  <h3>{k.label}</h3>
-                  <div className="form-grid">
-                    <Field label="Name this connection" help="Workflows refer to the system by this name." error={nameError}><Input type="text" value={name} onBlur={() => setTouched(true)} onChange={(e) => setName(e.target.value.toLowerCase())} placeholder="crm" /></Field>
-                    <Field label="Used for" help="Drafts and tests use staging, so they never touch the real system."><Select value={env} onChange={(e) => setEnv(e.target.value)}><option value="live">live runs</option><option value="staging">drafts and tests (staging)</option></Select></Field>
-                    {k.fields.filter(shown).map((f) => f.options ? (
-                      <Field key={f.key} label={`${f.label}${f.required ? ' (required)' : ''}`} help={f.help}><Select value={values[f.key] ?? ''} onChange={(e) => { setValues({ ...values, [f.key]: e.target.value }); setSecret({}) }}><option value="">Pick one</option>{f.options.map((o) => <option key={o}>{o}</option>)}</Select></Field>
-                    ) : (
-                      <Field key={f.key} label={`${f.label}${f.required ? ' (required)' : ''}`} help={f.help}><Input type="text" value={values[f.key] ?? ''} placeholder={f.placeholder} onChange={(e) => setValues({ ...values, [f.key]: e.target.value })} /></Field>
-                    ))}
-                  </div>
-                  <h3>Secret</h3>
-                  {spec ? (
-                    <div className="form-grid">
-                      {spec.fields.map((f) => <SecretInput key={f.key} label={f.label} help={f.help} disabled={cannotStore} value={secret[f.key] ?? ''} onChange={(v) => setSecret({ ...secret, [f.key]: v })} />)}
-                    </div>
-                  ) : <p className="muted small">Pick the sign-in style above to see what to type.</p>}
-                  {cannotStore ? <p className="small muted"><Icon name="lock" size={13} /> This server cannot store secrets. Set <code>JIFFY_VAULT_KEY</code> on the server, or name an environment variable below.</p>
-                    : <p className="small muted"><Icon name="lock" size={13} /> It holds {k.secret}. It is encrypted into a file {where} (<code>vault.enc.json</code>) and the page cannot read it back. You can leave it empty and add it later.</p>}
-                  <details>
-                    <summary className="small muted">Advanced: use an environment variable instead</summary>
-                    <div style={{ marginTop: 'var(--s2)' }}><Field label="Name of the environment variable" help="For a server where the secret is set by the host. The name starts with AP_CONNECTION_. Typing a secret above takes priority."><Input type="text" value={envRef} onChange={(e) => setEnvRef(e.target.value.toUpperCase())} placeholder="AP_CONNECTION_CRM_TOKEN" /></Field></div>
-                  </details>
-                  {k.canWrite && <label className="check-row"><input type="checkbox" checked={!readOnly} onChange={(e) => setReadOnly(!e.target.checked)} /><span>Let workflows change things in this system<br /><span className="small muted">Leave this off unless a box has to write. Read only is the safer default.</span></span></label>}
-                  <span className="small muted">Test on this kind: {k.testCall}.</span>
-                  <ErrorBox error={error} />
-                  <div className="row"><Button type="submit" variant="primary" loading={busy} disabled={!name || !kind}>Save the connection</Button></div>
-                </form>
-              )}
-              <div className="small muted">Documents a workflow can take in: {lib.data.documents.map((d: any) => d.label).join(', ')}. They arrive by email or upload and are read into text first; scans need Docling.</div>
-            </>
+              <div className="col" style={{ gap: 'var(--s2)' }}>
+                <h3>Anything else</h3>
+                <div className="cx-picks"><button type="button" className="pick" onClick={() => pickKind(MCP)}><b>Tool server (MCP)</b><span className="small muted">Tools that another product offers over HTTP, for example Slack.</span></button></div>
+              </div>
+            </div>
           )}
-        </Card>
-      ) : <Notice>Only the agency sets up connections.</Notice>}
-      <Notice tone="warn">Test talks to the real system the connection points at, with one read-only call. Nothing in this console does that unless you press Test and confirm.</Notice>
+        </Dialog>
+      )}
+      {adding === 'system' && kind === MCP && (
+        <Dialog as="form" title="Connect a tool server" description="Workflows call its tools by name. Saving under a name that exists replaces it." onClose={close} busy={mcpBusy} onSubmit={() => void saveMcp()}
+          footer={<><Button onClick={() => pickKind('')} disabled={mcpBusy}>Choose another</Button><Button type="submit" variant="primary" loading={mcpBusy} disabled={!mcpName.trim() || !mcpUrl.trim()}>Connect it</Button></>}>
+          <Field label="Name" help={<>A tool is then called <code>mcp.{mcpName.trim() || 'name'}.tool</code></>}><Input type="text" autoFocus value={mcpName} onChange={(e) => setMcpName(e.target.value.toLowerCase())} placeholder="slack" /></Field>
+          <Field label="Address"><Input type="url" value={mcpUrl} onChange={(e) => setMcpUrl(e.target.value)} placeholder="https://mcp.slack.com/mcp" /></Field>
+          <Field label="Tools it may use" optional help="With a comma between them. Empty means every tool the server offers."><Input type="text" value={mcpAllow} onChange={(e) => setMcpAllow(e.target.value)} placeholder="slack_list_channels, slack_get_channel_history" /></Field>
+          <SecretInput label="Token, if it needs one" disabled={cannotStore} help={cannotStore ? 'This server cannot store secrets. Set JIFFY_VAULT_KEY on the server.' : `Stored encrypted ${where}.`} value={mcpToken} onChange={setMcpToken} />
+          <ErrorBox error={mcpErr} />
+        </Dialog>
+      )}
+      {adding === 'system' && k && (
+        <Dialog as="form" size="lg" title={`Connect ${k.label}`} description={k.summary} onClose={close} busy={busy} onSubmit={() => void save()}
+          footer={<><Button onClick={() => pickKind('')} disabled={busy}>Choose another</Button><Button type="submit" variant="primary" loading={busy} disabled={!name}>Save the connection</Button></>}>
+          <div className="form-grid">
+            <Field label="Name" help="Workflows refer to the system by this name." error={nameError}><Input type="text" autoFocus value={name} onBlur={() => setTouched(true)} onChange={(e) => setName(e.target.value.toLowerCase())} placeholder="crm" /></Field>
+            <Field label="Used for" help="Drafts and tests use their own connection, so they never touch the real system."><Select value={env} onChange={(e) => setEnv(e.target.value)}><option value="live">Live runs</option><option value="staging">Drafts and tests</option></Select></Field>
+            {k.fields.filter(shown).map((f) => f.options ? (
+              <Field key={f.key} label={f.label} optional={!f.required} help={f.help}><Select value={values[f.key] ?? ''} onChange={(e) => { setValues({ ...values, [f.key]: e.target.value }); setSecret({}) }}><option value="">Pick one</option>{f.options.map((o) => <option key={o}>{o}</option>)}</Select></Field>
+            ) : (
+              <Field key={f.key} label={f.label} optional={!f.required} help={f.help}><Input type="text" value={values[f.key] ?? ''} placeholder={f.placeholder} onChange={(e) => setValues({ ...values, [f.key]: e.target.value })} /></Field>
+            ))}
+          </div>
+          <div className="col cx-secrets">
+            <h3>Secret</h3>
+            <p className="small muted">{cannotStore ? <>This server cannot store secrets. Set <code>JIFFY_VAULT_KEY</code> on the server, or name an environment variable below.</> : <>It holds {k.secret}. It is stored encrypted {where} and cannot be read back. You can add it later.</>}</p>
+            {spec ? (
+              <div className="form-grid">
+                {spec.fields.map((f) => <SecretInput key={f.key} label={f.label} help={f.help} disabled={cannotStore} value={secret[f.key] ?? ''} onChange={(v) => setSecret({ ...secret, [f.key]: v })} />)}
+              </div>
+            ) : <p className="small muted">Pick the sign-in style above to see what to type.</p>}
+            <details>
+              <summary className="small muted">Use an environment variable instead</summary>
+              <div style={{ marginTop: 'var(--s2)' }}><Field label="Name of the environment variable" help="For a server where the host sets the secret. The name starts with AP_CONNECTION_. A secret typed above is used first."><Input type="text" value={envRef} onChange={(e) => setEnvRef(e.target.value.toUpperCase())} placeholder="AP_CONNECTION_CRM_TOKEN" /></Field></div>
+            </details>
+          </div>
+          {k.canWrite && <label className="check-row"><input type="checkbox" checked={!readOnly} onChange={(e) => setReadOnly(!e.target.checked)} /><span>Let workflows change things in this system<br /><span className="small muted">Leave this off unless a step has to write. Read only is safer.</span></span></label>}
+          <ErrorBox error={error} />
+        </Dialog>
+      )}
+      {adding === 'starter' && (
+        <Dialog as="form" title="Add a starter" description="Saving under a name that exists changes that one." onClose={close} busy={srcBusy} onSubmit={() => void saveSource()}
+          footer={<><Button onClick={close} disabled={srcBusy}>Cancel</Button><Button type="submit" variant="primary" loading={srcBusy} disabled={!srcName.trim() || !srcWorkflow.trim()}>Add the starter</Button></>}>
+          <Field label="Start a run" help={slackOff ? `Slack is not available here. ${slackOff}` : undefined}>
+            <Select autoFocus value={srcKind} onChange={(e) => setSrcKind(e.target.value as 'email' | 'slack' | 'webhook')}>
+              <option value="email">{STARTS.email}</option>
+              <option value="webhook">{STARTS.webhook}</option>
+              <option value="slack" disabled={!!slackOff}>{STARTS.slack}{slackOff ? ', not available here' : ''}</option>
+            </Select>
+          </Field>
+          <Field label="Of the workflow">
+            <Select value={srcWorkflow} onChange={(e) => setSrcWorkflow(e.target.value)}>
+              <option value="">Pick a workflow</option>
+              {(workflows.data ?? []).map((w) => <option key={w.name} value={w.name}>{w.name}</option>)}
+            </Select>
+          </Field>
+          <Field label="Name"><Input type="text" value={srcName} onChange={(e) => setSrcName(e.target.value.toLowerCase())} placeholder={srcKind === 'email' ? 'inbox' : srcKind === 'slack' ? 'slack-events' : 'web-orders'} /></Field>
+          {srcKind === 'slack' && <SecretInput label="Slack signing secret" help={`Stored encrypted ${where}.`} value={srcSecret} onChange={setSrcSecret} />}
+          <ErrorBox error={srcErr} />
+        </Dialog>
+      )}
     </>
   )
 }

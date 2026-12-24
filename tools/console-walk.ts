@@ -307,8 +307,10 @@ async function walkInteractions(browser: Browser, combo: Combo, creds: { owner: 
   await step('schedules form', async () => { await go('/schedules') })
   await step('connections: every kind', async () => {
     await go('/connections')
+    await page.click('button:has-text("Connect a system")'); await page.waitForSelector('button.pick')
     const n = await page.locator('button.pick').count()
-    for (let i = 0; i < n; i++) { await page.locator('button.pick').nth(i).click(); await page.waitForTimeout(80); await inspect(page, `${where} kind ${i}`) }
+    for (let i = 0; i < n; i++) { await page.locator('button.pick').nth(i).click(); await page.waitForTimeout(80); await inspect(page, `${where} kind ${i}`); await page.click('.modal button:has-text("Choose another")') }
+    await page.keyboard.press('Escape')
   })
   await step('people invite, empty', async () => { await go('/people'); await page.click('button:has-text("Create the invitation")', { timeout: 1500 }).catch(() => undefined) })
   await step('people invite, bad email', async () => { await page.fill('input[placeholder="name@company.com"]', 'nope'); await page.click('button:has-text("Create the invitation")', { timeout: 1500 }).catch(() => undefined); await page.waitForTimeout(500) })
