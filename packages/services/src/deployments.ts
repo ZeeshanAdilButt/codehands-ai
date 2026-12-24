@@ -23,11 +23,11 @@ export interface BundleRecord {
  * rolling back moves it to the previous bundle. Runs are pinned to the bundle they started on.
  */
 /**
- * Checks a bundle against the component library. Services do not import the compiler, so the app passes it in.
+ * Checks a bundle against the components its workspace may use. Services do not import the compiler, so the app passes it in.
  * Throws a BadRequestError that lists every problem. `label` is the label the bundle is about to get:
  * a draft may still have boxes with no component ("needs code"); staging, live and canary may not.
  */
-export type BundleValidator = (b: { workflow: string; ir: WorkflowIR; tuning: TuningSnapshot }, label: BundleLabel) => void
+export type BundleValidator = (b: { tenantId: string; workflow: string; ir: WorkflowIR; tuning: TuningSnapshot; codeRef?: string | null }, label: BundleLabel) => void
 
 export class DeploymentService {
   constructor(private root: DatabaseRoot, private prompts: PromptService, private validate: BundleValidator = () => {}) {}
@@ -37,7 +37,7 @@ export class DeploymentService {
       prompts: b.tuning?.prompts ?? (await this.prompts.snapshot(tenantId, b.promptLabel ?? 'live')),
       nodeConfig: b.tuning?.nodeConfig ?? {},
     }
-    this.validate({ workflow: b.workflow, ir: b.ir, tuning }, 'draft')
+    this.validate({ tenantId, workflow: b.workflow, ir: b.ir, tuning, codeRef: b.codeRef }, 'draft')
     const id = `bnd_${stableHash({ ir: b.ir, tuning, codeRef: b.codeRef, at: Date.now(), r: Math.random() }).slice(0, 16)}`
     await this.root.forTenant(tenantId).query(
       'insert into bundles (id, tenant_id, workflow, ir, code_ref, tuning, created_by) values ($1,$2,$3,$4::jsonb,$5,$6::jsonb,$7)',
@@ -85,7 +85,7 @@ export class DeploymentService {
     if (!b) throw new NotFoundError(`bundle ${bundleId} not found`)
     if (b.workflow !== workflow) throw new ConflictError(`bundle ${bundleId} is not a bundle of ${workflow}`)
     // a rollback must always work, even when the library has changed since; everything else is checked
-    if (o.kind !== 'rollback') this.validate({ workflow, ir: b.ir, tuning: b.tuning }, label)
+    if (o.kind !== 'rollback') this.validate({ tenantId, workflow, ir: b.ir, tuning: b.tuning, codeRef: b.codeRef }, label)
     const db = this.root.forTenant(tenantId)
     await db.transaction(async (tx) => {
       const prev = await tx.query('select bundle_id from bundle_labels where workflow = $1 and label = $2', [workflow, label])

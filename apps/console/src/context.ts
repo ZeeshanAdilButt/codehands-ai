@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ChatApiProvider, ProviderRegistry, ScriptedProvider, SettingsStore, type AiProvider } from '@ap/ai-providers'
@@ -7,7 +7,7 @@ import * as zodNs from 'zod'
 import * as coreNs from '@ap/core'
 import * as portsNs from '@ap/ports'
 import * as componentsNs from '@ap/components'
-import { BuildManager, InterviewStore, ProjectRegistry, catalogOf, esbuildImporter, loadClientComponents, registerHostModules, setComponentImporter, type SdkSources } from '@ap/builder'
+import { BuildManager, InterviewStore, ProjectRegistry, catalogOf, esbuildImporter, registerHostModules, setComponentImporter, type SdkSources } from '@ap/builder'
 import { combinedFakeModel, createPlatform, EnvVault, FileVault, LayeredVault, registerDemoSystems, seedOrderIntake, type Platform } from '@ap/control-api'
 import type { FetchFn } from '@ap/connectors'
 import type { BlueprintRegistry } from '@ap/blueprints'
@@ -50,7 +50,8 @@ export interface ConsoleContext {
   /** One build manager per workspace: its client folders are clients/<workspace>/. */
   buildsFor: (tenant: string) => BuildManager
   blueprints: BlueprintRegistry
-  catalog: () => ReturnType<typeof catalogOf>
+  /** The components a workspace may use: the platform's own and the ones built in its client folders. */
+  catalog: (tenant: string) => ReturnType<typeof catalogOf>
   /** The platform's own components (library and blueprints), without any built in a client folder. Generate uses only these, so accepting a Build never changes what a spec generates. */
   baseCatalog: () => ReturnType<typeof catalogOf>
   close: () => Promise<void>
@@ -141,18 +142,16 @@ export async function createConsoleContext(o: ConsoleOptions = {}): Promise<Cons
   if (o.scriptFile && existsSync(o.scriptFile)) extra.push(new ScriptedProvider(JSON.parse(readFileSync(o.scriptFile, 'utf8'))))
   const providers = new ProviderRegistry({ settings, env, extra, overrides: o.providerOverrides, anthropicBaseUrl: o.anthropicBaseUrl, claude: o.claude, codex: o.codex })
 
-  const catalog = () => catalogOf(p.registry)
-  const baseNames = new Set(p.registry.list().map((d) => d.name))
-  const baseCatalog = () => catalog().filter((e) => baseNames.has(e.name))
+  const catalog = (tenant: string) => catalogOf(p.components.for(tenant))
+  const baseCatalog = () => catalogOf(p.registry)
   const projects = new ProjectManager({
     enabled: !!o.projects,
     fixedClientsDir,
     dataDir,
     registry: new ProjectRegistry(o.projects?.registryFile ?? join(dataDir, 'projects.json')),
     sdk: o.projects?.sdk ?? { root: repoRoot, zodDir: join(repoRoot, 'node_modules', 'zod') },
-    components: p.registry,
+    components: p.components,
     gitEnv: o.projects?.gitEnv,
-    baseNames,
   })
   // client components are compiled here and use this process's own zod and platform (one copy of each), so they load
   // from any folder: a desktop project, or a JIFFY_CLIENTS_DIR outside the repository, has no node_modules
@@ -170,8 +169,8 @@ export async function createConsoleContext(o: ConsoleOptions = {}): Promise<Cons
         repoRoot,
         clientsDir: join(cdir, tenant),
         dataDir: join(projects.dataDir(), 'tenants', tenant),
-        registry: p.registry,
-        catalog: catalog(),
+        registry: p.components.for(tenant),
+        catalog: catalog(tenant),
         librarySrc: o.tools?.librarySrc ?? join(repoRoot, 'packages', 'components', 'src'),
         // a project type-checks against its own vendored SDK, with no internet and no global install
         ...(root ? { tsconfigBase: join(root, '.jiffy', 'sdk', 'tsconfig.base.json') } : {}),
@@ -194,7 +193,7 @@ export async function createConsoleContext(o: ConsoleOptions = {}): Promise<Cons
     if (o.projects.open) await projects.open(o.projects.open)
   } else {
     // accepted client components of every workspace are loaded again on start
-    for (const t of readdirSync(fixedClientsDir, { withFileTypes: true }).filter((d) => d.isDirectory())) await loadClientComponents(join(fixedClientsDir, t.name), p.registry)
+    await projects.loadComponents()
   }
   void providers.readiness().catch(() => {}) // warm the readiness check so the first screen is quick
 

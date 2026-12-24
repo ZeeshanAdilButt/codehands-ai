@@ -15,6 +15,8 @@ export interface Bundle {
   workflow: string
   ir: WorkflowIR
   tuning: TuningSnapshot
+  /** Names the folder the deployment's own components come from. */
+  codeRef?: string | null
 }
 
 /** What the engine needs to know about deployments (the service in `services` implements it). */
@@ -27,6 +29,8 @@ export interface EngineDeps extends Omit<HarnessDeps, 'sink'> {
   executionKey?: Buffer
   root: DatabaseRoot
   bundles: BundleResolver
+  /** The components one deployment may use. Without it every deployment uses `registry`. */
+  componentsFor?: (tenantId: string, codeRef?: string | null) => ComponentRegistry
   /** Extra listeners on every event (monitoring rollups). Built per tenant handle. */
   listeners?: (db: Database) => EventListener[]
   /** Called when a listener throws. Defaults to a console warning. */
@@ -107,10 +111,10 @@ export class RunEngine {
     return { runId: id, deduped: false }
   }
 
-  private async compileFor(bundle: Bundle): Promise<CompiledWorkflow> {
+  private async compileFor(bundle: Bundle, registry: ComponentRegistry): Promise<CompiledWorkflow> {
     let c = this.compiled.get(bundle.id)
     if (!c) {
-      c = compileWorkflow(bundle.ir, this.d.registry)
+      c = compileWorkflow(bundle.ir, registry)
       this.compiled.set(bundle.id, c)
     }
     return c
@@ -147,7 +151,8 @@ export class RunEngine {
     }
 
     try {
-      const compiled = await this.compileFor(bundle)
+      const registry = this.d.componentsFor?.(tenantId, bundle.codeRef) ?? this.d.registry
+      const compiled = await this.compileFor(bundle, registry)
       const wasWaiting = run.status === 'waiting'
       const saver = new DbCheckpointSaver(db, tenantId, this.d.executionKey, opts.signal)
       const cfg = { configurable: { thread_id: runId }, recursionLimit: RECURSION_LIMIT }
@@ -189,12 +194,12 @@ export class RunEngine {
         replay = { source, promptTexts: m.promptTexts, useBundlePrompts: m.useBundlePrompts, allowLiveModel: m.allowLiveModel !== false }
       }
       const broker = new CallBroker({ sink, tenantId, runId, tracker, replay, signal: opts.signal })
-      const reviewIds = Object.entries(compiled.ir.nodes).filter(([, n]) => this.d.registry.get(n.use)?.kind === 'review').map(([id]) => id)
+      const reviewIds = Object.entries(compiled.ir.nodes).filter(([, n]) => registry.get(n.use)?.kind === 'review').map(([id]) => id)
       const env: RunEnv = {
         tenantId, runId, workflow: run.workflow, db, customer: run.customer ?? undefined, environment: STAGING_LABELS.includes(run.meta?.label ?? 'live') ? 'staging' : 'live',
         tuning: bundle.tuning, tracker, broker, replay, reviewIds, signal: opts.signal,
       }
-      const graph = buildGraph(compiled, this.d.registry, new Harness({ ...this.d, sink }), env, saver)
+      const graph = buildGraph(compiled, registry, new Harness({ ...this.d, registry, sink }), env, saver)
 
       let input: any
       if (resume) input = new Command({ resume })

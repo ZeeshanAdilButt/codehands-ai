@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto'
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { loadClientComponents, openProject, createProject, projectKey, readProject, type NewProjectOptions, type ProjectMeta, type ProjectRegistry, type SdkSources } from '@ap/builder'
-import type { ComponentRegistry } from '@ap/core'
+import type { ComponentRegistry, WorkspaceComponents } from '@ap/core'
 
 /** Raised when a route needs a project folder and none is open. The routes turn it into a plain 409. */
 export class NoProjectError extends Error {
@@ -28,11 +28,9 @@ export interface ProjectManagerOptions {
   dataDir: string
   registry: ProjectRegistry
   sdk: SdkSources
-  components: ComponentRegistry
+  components: WorkspaceComponents
   /** Environment for git and gh (tests point it at a clean config). */
   gitEnv?: NodeJS.ProcessEnv
-  /** Names of the components the platform ships, which are never unloaded. */
-  baseNames: Set<string>
 }
 
 /**
@@ -121,40 +119,28 @@ export class ProjectManager {
   }
 
   private switchTo(next: ProjectView | undefined) {
-    this.unloadComponents()
+    this.o.components.clear() // the ones of the project that was open; the library stays
     this.cur = next
     if (next) mkdirSync(join(this.o.dataDir, 'projects', next.key), { recursive: true })
   }
 
-  /** Components that belong to the open project: `clients/<ws>/<name>/components/<folder>/<box>`. */
-  private projectComponentNames(): string[] {
-    const out: string[] = []
-    if (!this.cur) return out
-    const clients = join(this.cur.root, 'clients')
-    if (!existsSync(clients)) return out
-    for (const ws of readdirSync(clients)) {
-      const wsDir = join(clients, ws)
-      if (!statSync(wsDir).isDirectory()) continue
-      for (const name of readdirSync(wsDir)) {
-        const base = join(wsDir, name, 'components')
-        if (!existsSync(base)) continue
-        for (const folder of readdirSync(base)) {
-          const fd = join(base, folder)
-          if (!statSync(fd).isDirectory()) continue
-          for (const box of readdirSync(fd)) if (existsSync(join(fd, box, 'component.ts'))) out.push(`${folder}/${box}`)
-        }
-      }
-    }
-    return out
+  /** What a deployment of this client folder keeps to find its own components again. */
+  codeRef(workspace: string, client: string): string {
+    return `${this.tag() ? `projects/${this.tag()}/` : ''}clients/${workspace}/${client}`
   }
-  private unloadComponents() {
-    for (const n of this.projectComponentNames()) if (!this.o.baseNames.has(n)) this.o.components.unregister(n)
+  /** The components a client folder may use: its own, then its workspace's, then the library. */
+  componentsOf(workspace: string, client: string): ComponentRegistry {
+    return this.o.components.for(workspace, this.codeRef(workspace, client))
   }
-  /** Loads the project's own components of every workspace folder (`clients/<workspace>/<name>/components/...`). */
+  /** Loads the components built in a workspace's client folders, or in `only` one of them. */
+  loadWorkspace(workspace: string, only?: string) {
+    return loadClientComponents(join(this.clientsDir(), workspace), (client, def) => this.o.components.add(workspace, this.codeRef(workspace, client), def), only)
+  }
+  /** Loads the components of every workspace folder (`clients/<workspace>/<name>/components/...`). */
   async loadComponents() {
     const clients = this.clientsDir()
     if (!existsSync(clients)) return
-    for (const ws of readdirSync(clients, { withFileTypes: true }).filter((d) => d.isDirectory())) await loadClientComponents(join(clients, ws.name), this.o.components)
+    for (const ws of readdirSync(clients, { withFileTypes: true }).filter((d) => d.isDirectory())) await this.loadWorkspace(ws.name)
   }
 
   /** Reads the project marker of a folder without opening it (the picker shows the name). */

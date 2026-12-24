@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import { errorMessage, executionKey } from '@ap/ports'
-import { BadRequestError, ComponentRegistry, parseWorkflowYaml, type ComponentDef } from '@ap/core'
+import { BadRequestError, ComponentRegistry, parseWorkflowYaml, type ComponentDef, WorkspaceComponents } from '@ap/core'
 import {
   applyConnectorMigrations, connectMcp, connectMcpSources, connectorDrivers, createGmailHttp, createGmailMcpTools,
   createJiffyMcpServer, DbCursorStore, GmailClient, GmailMailbox, inMemoryMcpTransport, ReviewDispatcher,
@@ -110,9 +110,11 @@ export async function createPlatform(o: PlatformOptions = {}) {
   const policy = new PolicyService(root)
   const monitoring = new MonitoringService(root)
   const registry = o.registry ?? createRegistry(o.components)
+  const components = new WorkspaceComponents(registry)
   const validateBundle: BundleValidator = (b, label) => {
-    const a = analyzeWorkflow(b.ir, registry)
-    const errors = [...validateTuning(b.ir, registry, b.tuning.nodeConfig), ...a.errors]
+    const own = components.for(b.tenantId, b.codeRef)
+    const a = analyzeWorkflow(b.ir, own)
+    const errors = [...validateTuning(b.ir, own, b.tuning.nodeConfig), ...a.errors]
     if (label !== 'draft') for (const m of a.missing) errors.push(`box "${m.nodeId}": component "${m.use}" does not exist`)
     if (errors.length) throw new BadRequestError(`the bundle cannot be used as ${label}: ${errors.join('; ')}`, errors)
   }
@@ -245,6 +247,7 @@ export async function createPlatform(o: PlatformOptions = {}) {
     // what tools may use besides files: one line per capability (see ToolServices in ports)
     toolServices: { memory: (scope) => memory.reader(scope), tables: (scope) => clientTables.rows(scope.tenantId, scope.environment === 'live' ? 'live' : 'staging') },
     bundles: deployments,
+    componentsFor: (tenantId, codeRef) => components.for(tenantId, codeRef),
     listeners: (db: Database) => [
       monitoring.listener(db),
       // the two things a person on call looks for; everything else about a run is in its events
@@ -319,7 +322,7 @@ export async function createPlatform(o: PlatformOptions = {}) {
   const startMailboxPolling = (intervalMs = 60_000) => ingress.loop(mailboxFactory, intervalMs, mailboxFailed)
 
   return {
-    root, registry, engine, engineDeps, queue, worker, documents, vault, fake, chatProviders, accounts, oauth, mailer, consoleUrl, publicUrl, quality, documentStore, tools: toolMap,
+    root, /** The shared library. What one workspace or deployment may use is in `components`. */ registry, components, engine, engineDeps, queue, worker, documents, vault, fake, chatProviders, accounts, oauth, mailer, consoleUrl, publicUrl, quality, documentStore, tools: toolMap,
     pollMailboxes, startMailboxPolling, reviewNotices, log,
     /**
      * Parses a workflow file, stores it as a bundle (checked against the library) and points a label at it.

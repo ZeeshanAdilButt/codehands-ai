@@ -227,12 +227,12 @@ describe('everything works inside the selected project', () => {
   })
 
   it('does not unload shipped components and unloads the closed project components', async () => {
-    expect(c.p.registry.has('code/summarise-order')).toBe(true)
+    expect(c.p.components.for('demo-shop').has('code/summarise-order')).toBe(true)
     await call('POST', '/api/projects/close')
-    expect(c.p.registry.has('code/summarise-order')).toBe(false)
-    expect(c.p.registry.has('agents/read-order')).toBe(true)
+    expect(c.p.components.for('demo-shop').has('code/summarise-order')).toBe(false)
+    expect(c.p.components.for('demo-shop').has('agents/read-order')).toBe(true)
     await call('POST', '/api/projects/open', { root: projectRoot })
-    expect(c.p.registry.has('code/summarise-order')).toBe(true)
+    expect(c.p.components.for('demo-shop').has('code/summarise-order')).toBe(true)
   })
 })
 

@@ -8,7 +8,7 @@ import { z, ZodError } from 'zod'
 import { parse as parseYaml } from 'yaml'
 import { insideRoot, type ProviderId } from '@ap/ai-providers'
 import {
-  EditError, editWorkflowYaml, canGenerate, checkClient, checkWorkflow, clientSlug, generateFolder, rebuildCheck, writeRebuildRecord, diffSpecs, frozenWrites, frozenDrift, markStale, readFrozen, lockedBoxes, setLock, planWrite, emptySpec, ProcessSpecSchema, irToGraph, listClientFiles, loadClientComponents, newInterview, readClientIr, specToIr,
+  EditError, editWorkflowYaml, canGenerate, checkClient, checkWorkflow, clientSlug, generateFolder, rebuildCheck, writeRebuildRecord, diffSpecs, frozenWrites, frozenDrift, markStale, readFrozen, lockedBoxes, setLock, planWrite, emptySpec, ProcessSpecSchema, irToGraph, listClientFiles, newInterview, readClientIr, specToIr,
   takeTurn, writeClientFiles, addRecordedCase, readRecordedCases, runComponentCases, type RecordedCall, specFromBlueprint, refOf, TOPICS, readBlueprintSamples, blueprintSampleFiles, readCases, sampleCases, hasUsableCases, upsertCaseYaml, type InterviewState, type OwnerInput, MAX_REPAIRS,
 } from '@ap/builder'
 import { describeOutcome } from './outcome.ts'
@@ -66,6 +66,9 @@ export function builderRoutes(c: ConsoleContext) {
     if (!s || (s.tenant ?? c.tenant) !== TT()) throw new HttpError(404, 'That interview was not found.')
     return s
   }
+  /** The components a client folder may use, and loading the ones built in it. */
+  const componentsOf = (name: string) => c.projects.componentsOf(TT(), clientSlug(name))
+  const loadOwn = (name: string) => c.projects.loadWorkspace(TT(), clientSlug(name))
   const clientDir = (name: string) => join(cdir(), clientSlug(name))
   const needClient = (name: string) => {
     if (!existsSync(clientDir(name))) throw new HttpError(404, `There is no client folder called ${name}.`)
@@ -144,8 +147,8 @@ export function builderRoutes(c: ConsoleContext) {
     let graph = null as ReturnType<typeof irToGraph> | null
     let graphError: string | undefined
     try {
-      const { ir } = specToIr(s.spec, c.catalog())
-      graph = irToGraph(parseWorkflow(ir), c.p.registry)
+      const { ir } = specToIr(s.spec, c.catalog(TT()))
+      graph = irToGraph(parseWorkflow(ir), componentsOf(s.client))
     } catch (e) {
       graphError = (e as Error).message
     }
@@ -174,7 +177,7 @@ export function builderRoutes(c: ConsoleContext) {
     const hit = wanted === 'none' ? undefined : wanted === 'auto' ? c.blueprints.closest(b.text)?.blueprint : c.blueprints.get(wanted)
     let spec
     try {
-      spec = hit ? specFromBlueprint(hit, c.catalog()) : undefined
+      spec = hit ? specFromBlueprint(hit, c.catalog(TT())) : undefined
     } catch {
       spec = undefined
     }
@@ -205,7 +208,7 @@ export function builderRoutes(c: ConsoleContext) {
       if (prog.events.length > 40) prog.events.splice(0, prog.events.length - 40)
     }
     try {
-      const next = await takeTurn(s, input, { provider: c.providers.get(provider), catalog: c.catalog(), models: await models(), connectors: connectorLibraryText(), sessionDir: join(c.projectData, 'scratch', s.id, provider), onProgress: note, built: builtOf(s) }, extra)
+      const next = await takeTurn(s, input, { provider: c.providers.get(provider), catalog: c.catalog(TT()), models: await models(), connectors: connectorLibraryText(), sessionDir: join(c.projectData, 'scratch', s.id, provider), onProgress: note, built: builtOf(s) }, extra)
       c.interviews.save(next)
       c.providers.remember(provider)
       return ctx.json(viewOf(next))
@@ -230,7 +233,7 @@ export function builderRoutes(c: ConsoleContext) {
   api.post('/interviews/:id/fix', async (ctx) => {
     const b = await body(ctx, z.object({ provider: Provider }))
     const s = interview(ctx.req.param('id'))
-    const check = checkClient(cdir(), s.client, c.p.registry)
+    const check = checkClient(cdir(), s.client, componentsOf(s.client))
     if (check.ok) throw new HttpError(409, 'The workflow has no compile errors, so there is nothing to fix.')
     const lines = check.errors.map((e) => `- ${e.text}${e.hint ? ` (${e.hint})` : ''}`).join('\n')
     return runTurn(ctx, s, { text: `The compiler found these problems in the workflow you described. Please fix them in spec_patch:\n${lines}` }, b.provider)
@@ -307,9 +310,9 @@ export function builderRoutes(c: ConsoleContext) {
     const report = writeClientFiles(cdir(), s.client, g.files)
     writeRebuildRecord(clientDir(s.client), g.record)
     markStale(clientDir(s.client), [...new Set(hits.map((h) => h.use))])
-    await loadClientComponents(cdir(), c.p.registry, clientSlug(s.client))
+    await loadOwn(s.client)
     c.interviews.save({ ...s, phase: 'generated', generatedAt: new Date().toISOString(), spec })
-    return ctx.json({ report: { dir: `clients/${TT()}/${clientSlug(s.client)}`, written: report.written, kept: report.kept }, changes, rebuild: hits.map((h) => ({ id: h.id, label: h.label })), check: checkClient(cdir(), s.client, c.p.registry), boxes: g.boxes })
+    return ctx.json({ report: { dir: `clients/${TT()}/${clientSlug(s.client)}`, written: report.written, kept: report.kept }, changes, rebuild: hits.map((h) => ({ id: h.id, label: h.label })), check: checkClient(cdir(), s.client, componentsOf(s.client)), boxes: g.boxes })
   })
 
   api.delete('/interviews/:id', (ctx) => {
@@ -347,7 +350,7 @@ export function builderRoutes(c: ConsoleContext) {
             .filter((n) => statSync(join(cdir(), n)).isDirectory() && existsSync(join(cdir(), n, 'workflow.yaml')))
             .map((n) => {
               const ir = readClientIr(cdir(), n)
-              const ck = checkWorkflow(ir, c.p.registry)
+              const ck = checkWorkflow(ir, componentsOf(n))
               return { name: n, workflow: ir.workflow, boxes: Object.keys(ir.nodes).length, ok: ck.ok, needsCode: ck.needsCode.length, errors: ck.errors.length, built: scope().builds.list(clientSlug(n)).filter((b: { status: string }) => b.status === 'accepted').length }
             })
         : [],
@@ -357,12 +360,12 @@ export function builderRoutes(c: ConsoleContext) {
   api.get('/clients/:name', async (ctx) => {
     const name = ctx.req.param('name')
     needClient(name)
-    const check = checkClient(cdir(), name, c.p.registry)
+    const check = checkClient(cdir(), name, componentsOf(name))
     let graph = null
     let ir = null
     try {
       ir = readClientIr(cdir(), name)
-      graph = irToGraph(ir, c.p.registry)
+      graph = irToGraph(ir, componentsOf(name))
     } catch {
       /* no workflow yet */
     }
@@ -389,7 +392,7 @@ export function builderRoutes(c: ConsoleContext) {
 
   api.post('/clients/:name/check', (ctx) => {
     needClient(ctx.req.param('name'))
-    return ctx.json(checkClient(cdir(), ctx.req.param('name'), c.p.registry))
+    return ctx.json(checkClient(cdir(), ctx.req.param('name'), componentsOf(ctx.req.param('name'))))
   })
 
   // ---- The client's own data tables: declared in tables.yaml, applied by the owner ----
@@ -465,13 +468,13 @@ export function builderRoutes(c: ConsoleContext) {
     // an arrow from a box with one exit does not need the exit named; a box with several must say which
     if ((edit.op === 'connect' || edit.op === 'disconnect') && !edit.port) {
       const fromId = edit.from
-      const from = irToGraph(readClientIr(cdir(), name), c.p.registry).nodes.find((n) => n.id === fromId)
+      const from = irToGraph(readClientIr(cdir(), name), componentsOf(name)).nodes.find((n) => n.id === fromId)
       if (from && from.exits.length > 1) throw new HttpError(400, `The box ${from.label} has several exits (${from.exits.join(', ')}). Say which exit the arrow starts from.`)
       edit = { ...edit, port: from?.exits[0] ?? 'default' }
     }
     let out
     try {
-      out = editWorkflowYaml(readFileSync(file, 'utf8'), edit, c.p.registry)
+      out = editWorkflowYaml(readFileSync(file, 'utf8'), edit, componentsOf(name))
       parseWorkflowYaml(out.text) // never write a file the platform could not read back
     } catch (e) {
       throw new HttpError(400, e instanceof EditError ? e.message : `The change would make workflow.yaml unreadable: ${(e as Error).message}`)
@@ -479,7 +482,7 @@ export function builderRoutes(c: ConsoleContext) {
     writeFileSync(file + '.tmp', out.text)
     renameSync(file + '.tmp', file)
     const ir = readClientIr(cdir(), name)
-    return ctx.json({ id: out.id, notes: out.notes, ir, graph: irToGraph(ir, c.p.registry), check: checkClient(cdir(), name, c.p.registry), deployedNote: 'This changes the client folder only. Deploy as draft to run it.' })
+    return ctx.json({ id: out.id, notes: out.notes, ir, graph: irToGraph(ir, componentsOf(name)), check: checkClient(cdir(), name, componentsOf(name)), deployedNote: 'This changes the client folder only. Deploy as draft to run it.' })
   })
 
   // ---- Build it ----
@@ -506,8 +509,8 @@ export function builderRoutes(c: ConsoleContext) {
     const b = await body(ctx, z.object({ reason: z.string().max(2000).optional() }))
     try {
       const r = scope().builds.accept(ctx.req.param('id'), { reason: b.reason, by: ctx.get('actor') })
-      const loaded = await loadClientComponents(cdir(), c.p.registry, r.client)
-      return ctx.json({ build: r, loaded, check: checkClient(cdir(), r.client, c.p.registry) })
+      const loaded = await loadOwn(r.client)
+      return ctx.json({ build: r, loaded, check: checkClient(cdir(), r.client, componentsOf(r.client)) })
     } catch (e) {
       throw new HttpError(409, (e as Error).message)
     }
@@ -571,8 +574,8 @@ export function builderRoutes(c: ConsoleContext) {
   /** Deploys a client folder as the draft: the check, the prompts, the stand-in systems and a bundle labelled draft. Used by Deploy and by a test run that finds no draft. */
   const deployFolder = async (name: string, choices: PromptChoices = {}) => {
     needClient(name)
-    await loadClientComponents(cdir(), c.p.registry, clientSlug(name))
-    const check = checkClient(cdir(), name, c.p.registry)
+    await loadOwn(name)
+    const check = checkClient(cdir(), name, componentsOf(name))
     if (!check.ok) throw new HttpError(409, 'The workflow does not compile yet, so it cannot be deployed.', { check })
     if (check.needsCode.length) throw new HttpError(409, `These boxes still need code: ${check.needsCode.map((n) => n.label ?? n.nodeId).join(', ')}. Use Build it first.`, { check })
     const dir = clientDir(name)
@@ -591,7 +594,7 @@ export function builderRoutes(c: ConsoleContext) {
       if (['pglite', 'fake'].includes(x.kind)) await c.p.services.connections.upsert(TT(), { ...x, env: 'staging' })
       else needsStaging.push(x.name)
     }
-    const bundle = await c.p.services.deployments.createBundle(TT(), { workflow: ir.workflow, ir, codeRef: `${c.projects.tag() ? `projects/${c.projects.tag()}/` : ''}clients/${TT()}/${clientSlug(name)}`, by: 'console', promptLabel: 'draft' })
+    const bundle = await c.p.services.deployments.createBundle(TT(), { workflow: ir.workflow, ir, codeRef: c.projects.codeRef(TT(), clientSlug(name)), by: 'console', promptLabel: 'draft' })
     await c.p.services.deployments.setLabel(TT(), ir.workflow, 'draft', bundle.id, { by: 'console' })
     c.projects.recordRun({ kind: 'deploy', client: clientSlug(name), workspace: TT(), workflow: ir.workflow, bundleId: bundle.id })
     return { workflow: ir.workflow, bundleId: bundle.id, promptsSeeded: seeded, promptsKept: kept, needsStaging, ...(samples ? { sampleSystems: samples.systems } : {}) }
@@ -671,7 +674,7 @@ export function builderRoutes(c: ConsoleContext) {
     const bpName = src.kind === 'blueprint' ? src.bp.meta.name : src.blueprint
     const holder = { dir: src.dir, meta: { name: src.kind === 'blueprint' ? src.bp.meta.name : `client-${src.name}` } }
     const trig = Object.entries((src.kind === 'blueprint' ? src.bp.ir : readClientIr(cdir(), src.name)).nodes).find(([, n]) => n.use.startsWith('triggers/'))?.[1]
-    const schema = trig ? c.p.registry.get(trig.use)?.input : undefined
+    const schema = trig ? (src.kind === 'folder' ? componentsOf(src.name) : c.p.registry).get(trig.use)?.input : undefined
     // does the input have the shape the trigger takes? (attachments are checked as the references they become)
     const fits = (input: Record<string, unknown>) => {
       if (!schema) return true
@@ -1060,8 +1063,9 @@ export function builderRoutes(c: ConsoleContext) {
     if (!pick && !bundleId) throw new HttpError(404, `Workflow ${name} was not found.`)
     const b = await c.p.services.deployments.get(TT(), bundleId ?? pick.bundleId)
     if (!b) throw new HttpError(404, 'That deployment was not found.')
-    const ck = checkWorkflow(b.ir, c.p.registry)
-    return ctx.json({ name, bundleId: b.id, graph: irToGraph(b.ir, c.p.registry), ir: b.ir, check: ck })
+    const own = c.p.components.for(TT(), b.codeRef)
+    const ck = checkWorkflow(b.ir, own)
+    return ctx.json({ name, bundleId: b.id, graph: irToGraph(b.ir, own), ir: b.ir, check: ck })
   })
 
   /** Source of a component, for the Code tab. Library components come from packages/components; accepted client components from clients/. */
@@ -1162,8 +1166,8 @@ export function builderRoutes(c: ConsoleContext) {
       throw new HttpError(400, (e as Error).message)
     }
     // the platform uses the new code at once, so a run after this Save runs it
-    const load = await loadClientComponents(cdir(), c.p.registry, owner)
-    return ctx.json({ ...saved, file: `clients/${TT()}/${owner}/components/${b.name}/component.ts`, saved: true, client: owner, load, check: checkClient(cdir(), owner, c.p.registry) })
+    const load = await loadOwn(owner)
+    return ctx.json({ ...saved, file: `clients/${TT()}/${owner}/components/${b.name}/component.ts`, saved: true, client: owner, load, check: checkClient(cdir(), owner, componentsOf(owner)) })
   })
 
   api.get('/about', async (ctx) => {

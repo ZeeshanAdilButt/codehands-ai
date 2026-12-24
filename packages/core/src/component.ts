@@ -105,8 +105,14 @@ export function defineComponent<C, I, O, Ctx = any>(def: ComponentDef<C, I, O, C
 
 export class ComponentRegistry {
   private map = new Map<string, ComponentDef>()
+  /** With a parent, this registry holds extras: a name it does not have is looked up there, and nothing here changes the parent. */
+  constructor(private parent?: ComponentRegistry) {}
   register(def: ComponentDef): this {
     if (this.map.has(def.name)) throw new Error(`component already registered: ${def.name}`)
+    return this.replace(def)
+  }
+  /** Adds a component, or puts it in the place of the one with the same name. */
+  replace(def: ComponentDef): this {
     this.map.set(def.name, def)
     return this
   }
@@ -114,14 +120,50 @@ export class ComponentRegistry {
   unregister(name: string): boolean {
     return this.map.delete(name)
   }
+  /** Removes this registry's own components. The parent's stay. */
+  clear(): void {
+    this.map.clear()
+  }
   get(name: string): ComponentDef | undefined {
-    return this.map.get(name)
+    return this.map.get(name) ?? this.parent?.get(name)
   }
   has(name: string): boolean {
-    return this.map.has(name)
+    return this.map.has(name) || !!this.parent?.has(name)
   }
   list(): ComponentDef[] {
-    return [...this.map.values()]
+    return [...(this.parent?.list() ?? []).filter((d) => !this.map.has(d.name)), ...this.map.values()]
+  }
+}
+
+/**
+ * Which components a deployment sees: the ones built in its own folder, then the others of its workspace, then the
+ * library. Two workspaces, or two workflows of one workspace, can so have different code under the same name.
+ * `codeRef` names the folder and is what a deployment keeps. It is only ever looked up inside the deployment's own
+ * workspace, so a made-up one cannot reach another workspace's code.
+ */
+export class WorkspaceComponents {
+  private workspaces = new Map<string, { all: ComponentRegistry; folders: Map<string, ComponentRegistry> }>()
+  constructor(readonly library: ComponentRegistry) {}
+  private of(tenantId: string) {
+    let w = this.workspaces.get(tenantId)
+    if (!w) this.workspaces.set(tenantId, (w = { all: new ComponentRegistry(this.library), folders: new Map() }))
+    return w
+  }
+  /** The components of one deployment, or of the whole workspace when there is no `codeRef` or its folder has none of its own. */
+  for(tenantId: string, codeRef?: string | null): ComponentRegistry {
+    const w = this.of(tenantId)
+    return (codeRef ? w.folders.get(codeRef) : undefined) ?? w.all
+  }
+  add(tenantId: string, codeRef: string, def: ComponentDef): void {
+    const w = this.of(tenantId)
+    let folder = w.folders.get(codeRef)
+    if (!folder) w.folders.set(codeRef, (folder = new ComponentRegistry(w.all)))
+    folder.replace(def)
+    w.all.replace(def)
+  }
+  /** Forgets every workspace's own components (another project is opened). Registries handed out before stay valid. */
+  clear(): void {
+    for (const w of this.workspaces.values()) for (const r of [w.all, ...w.folders.values()]) r.clear()
   }
 }
 

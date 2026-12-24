@@ -193,19 +193,16 @@ export function setComponentImporter(fn: ComponentImporter | undefined) {
 }
 export const importComponent: ComponentImporter = (file) => importer(file)
 
-/** Puts a definition into the registry, replacing an older one of the same name (the registry has no replace). */
-export function registerOrReplace(registry: ComponentRegistry, def: ComponentDef) {
-  if (!registry.has(def.name)) registry.register(def)
-  else (registry as any).map?.set(def.name, def)
-}
-
 export interface LoadReport {
   loaded: string[]
   failed: { file: string; error: string }[]
 }
 
-/** Loads `clients/*\/components/<folder>/<name>/component.ts` into the registry so workflows can use them. */
-export async function loadClientComponents(clientsDir: string, registry: ComponentRegistry, only?: string): Promise<LoadReport> {
+/**
+ * Loads `clients/*\/components/<folder>/<name>/component.ts` so workflows can use them: into one registry, or handed to
+ * `into` with the client folder each one came from.
+ */
+export async function loadClientComponents(clientsDir: string, into: ComponentRegistry | ((client: string, def: ComponentDef) => void), only?: string): Promise<LoadReport> {
   const report: LoadReport = { loaded: [], failed: [] }
   if (!existsSync(clientsDir)) return report
   for (const c of readdirSync(clientsDir)) {
@@ -223,7 +220,8 @@ export async function loadClientComponents(clientsDir: string, registry: Compone
           const def = mod.default as ComponentDef | undefined
           if (!def?.name || !def.run || !def.config || !def.input || !def.output) throw new Error('the file does not default-export defineComponent({...})')
           if (def.name !== `${folder}/${name}`) throw new Error(`the component is named "${def.name}" but its folder says "${folder}/${name}"`)
-          registerOrReplace(registry, def)
+          if (typeof into === 'function') into(c, def)
+          else into.replace(def)
           report.loaded.push(def.name)
         } catch (e) {
           report.failed.push({ file: relative(clientsDir, file).replace(/\\/g, '/'), error: (e as Error).message })

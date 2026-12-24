@@ -49,7 +49,7 @@ const loadedByStart = async () => {
   writeFileSync(script, `import { writeFileSync } from 'node:fs'
 const { createConsoleContext } = await import(${JSON.stringify(pathToFileURL(join(repoRoot, 'apps/console/src/context.ts')).href)})
 const c = await createConsoleContext({ dataDir: ${JSON.stringify(join(scratch, 'data-2'))}, clientsDir: ${JSON.stringify(join(scratch, 'clients'))}, memory: true, env: {} })
-const def = c.p.registry.get(${JSON.stringify(BOX)})
+const def = c.p.components.for(${JSON.stringify(T)}).get(${JSON.stringify(BOX)})
 // the schema must be built with the app's own zod, or the engine refuses the component's shapes
 const { z } = await import(${JSON.stringify(pathToFileURL(join(repoRoot, 'node_modules/zod/index.js')).href)})
 writeFileSync(${JSON.stringify(out)}, JSON.stringify({ name: def?.name, sameZod: def?.input instanceof z.ZodType }))
@@ -78,19 +78,19 @@ describe('a clients folder outside the repository', () => {
   })
 
   it('loads the new code after Save on the Code tab', async () => {
-    const before = c!.p.registry.get(BOX)
+    const before = c!.p.components.for(T).get(BOX)
     const r = await call('PUT', '/api/components/source', { name: BOX, content: readFileSync(file(), 'utf8') + '\nexport const saved = true\n' })
     expect(r.status).toBe(200)
     expect(r.body.checks.filter((k: any) => k.status === 'fail')).toEqual([])
     expect(r.body.load).toMatchObject({ loaded: expect.arrayContaining([BOX]), failed: [] })
-    expect(c!.p.registry.get(BOX)).not.toBe(before)
+    expect(c!.p.components.for(T).get(BOX)).not.toBe(before)
   })
 
   it('loads the component again on the next start', async () => {
     await c!.close()
     c = undefined
     await start()
-    expect(c!.p.registry.has(BOX)).toBe(true)
+    expect(c!.p.components.for(T).has(BOX)).toBe(true)
   })
 
   it('loads the component in a process started like pnpm start', async () => {
