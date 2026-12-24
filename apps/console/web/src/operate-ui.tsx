@@ -5,7 +5,7 @@
  */
 import { inWords } from './readable-value'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { useGet, useHash } from './api'
+import { GET, getTenant, useGet, useHash } from './api'
 import { Button, Chip, Dialog, EmptyState as SharedEmpty, InlineError, SegmentedControl, SkeletonLines, toast, type IconName } from './ui'
 import './operate.css'
 
@@ -43,7 +43,14 @@ export function ago(iso: string | null | undefined, now = Date.now()): string {
   return new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: ms > 300 * 86_400_000 ? 'numeric' : undefined })
 }
 export const exact = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'medium' }) : '')
+/** A failure's cause as the server groups it has N in place of every number. On screen it starts like a sentence and the numbers are left open. */
+export const causeWords = (c: string) => { const t = c.replace(/\bN(\.N)?\b/g, '#'); return t.charAt(0).toUpperCase() + t.slice(1) }
 export const short = (id: string) => id.slice(-8)
+/**
+ * "Version 3" for a deployment id. The server gives every version of a workflow, newest first, and none is ever deleted, so a
+ * version is known by its place in that row and keeps its number. The id belongs in a title.
+ */
+export const verOf = (bundles: { id: string }[], id: string) => { const i = bundles.findIndex((b) => b.id === id); return i < 0 ? `Version ${short(id)}` : `Version ${bundles.length - i}` }
 export const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`
 /** What a memory was, or can be, learned from, in words: "2 corrections and 1 run marked wrong". */
 export const learnedFrom = (corrections: number, fails: number) =>
@@ -167,6 +174,52 @@ export function StatusPill({ status, label }: { status: string; label?: string }
   return <Chip tone={s.tone} icon={s.icon}>{label ?? s.label}</Chip>
 }
 
+/** Of ids that are step names, the label a person gave the step: read once per workflow and kept for the visit. */
+const stepNames = new Map<string, Record<string, string>>()
+export function useStepNames(workflows: (string | null | undefined)[]) {
+  const names = [...new Set(workflows.filter((w): w is string => !!w))].slice(0, 12)
+  const [, loaded] = useState(0)
+  const tenant = getTenant()
+  useEffect(() => {
+    let alive = true
+    for (const w of names) {
+      const key = `${tenant}:${w}`
+      if (stepNames.has(key)) continue
+      stepNames.set(key, {})
+      GET<any>(`/v1/workflows/${encodeURIComponent(w)}`)
+        .then((x) => {
+          stepNames.set(key, Object.fromEntries(Object.entries(x.ir?.nodes ?? {}).flatMap(([id, n]: [string, any]) => (n.label ? [[id, n.label as string]] : []))))
+          if (alive) loaded((n) => n + 1)
+        })
+        // a workflow that is gone has no names to give: the id stays on screen, and the next visit asks again
+        .catch(() => void stepNames.delete(key))
+    }
+    return () => { alive = false }
+  }, [names.join('|'), tenant])
+  return useCallback((workflow: string | null | undefined, step: string | null | undefined) => (step ? stepNames.get(`${tenant}:${workflow}`)?.[step] ?? step : ''), [tenant])
+}
+
+const TICK: Record<string, string> = { finished: 'finished', failed: 'failed', waiting: 'waiting', running: 'running', queued: 'running' }
+/**
+ * The run line: one tick per run, oldest at the left. Finished is short and quiet, failed is tall and red, waiting for a person is
+ * blue, running is open. It means the same wherever it is shown. `runs` come newest first, as the server gives them.
+ */
+export function RunLine({ runs, max = 40, links }: { runs: { id: string; status: string; createdAt: string; workflow?: string }[]; max?: number; links?: boolean }) {
+  const shown = runs.slice(0, max).reverse()
+  const n = (s: string) => shown.filter((r) => (TICK[r.status] ?? 'other') === s).length
+  const say = [n('failed') && `${n('failed')} failed`, n('waiting') && plural(n('waiting'), 'needs you', 'need you'), n('running') && `${n('running')} running`, n('finished') && `${n('finished')} finished`].filter(Boolean).join(', ')
+  return (
+    <span className={`runline${links ? ' big' : ''}`} role="img" aria-label={`Last ${plural(shown.length, 'run')}: ${say || 'none'}`}>
+      {shown.map((r) => {
+        const title = `${statusLabel(r.status)}, ${ago(r.createdAt)}`
+        const s = TICK[r.status] ?? 'other'
+        // the ticks are a shortcut for the mouse: the list under them has the same runs as links
+        return links ? <a key={r.id} data-s={s} title={title} href={`#/runs/${r.id}`} tabIndex={-1} aria-hidden="true" /> : <i key={r.id} data-s={s} title={title} />
+      })}
+    </span>
+  )
+}
+
 export function Tag({ tone, children, title }: { tone?: 'g' | 'w' | 'b' | 'a' | 'n'; children: ReactNode; title?: string }) {
   return <span title={title}><Chip tone={tone === 'n' ? undefined : tone} plain>{children}</Chip></span>
 }
@@ -281,7 +334,7 @@ export interface BarPoint { label: string; value: number; note?: string }
  * labels are drawn, and the same numbers are available as a table to screen readers.
  */
 export function BarChart({ data, format = (n) => String(n), title, yLabel, height = 160 }: { data: BarPoint[]; format?: (n: number) => string; title: string; yLabel: string; height?: number }) {
-  const W = 640
+  const W = useNarrow(1000) ? 640 : 1120
   const pad = { l: 52, r: 8, t: 8, b: 26 }
   const max = Math.max(...data.map((d) => d.value), 0.0000001)
   const ticks = [0, max / 2, max]
@@ -310,7 +363,6 @@ export function BarChart({ data, format = (n) => String(n), title, yLabel, heigh
         })}
       </svg>
       <table className="sr"><caption>{title}</caption><thead><tr><th>Day</th><th>{yLabel}</th></tr></thead><tbody>{data.map((d) => <tr key={d.label}><td>{d.label}</td><td>{format(d.value)}</td></tr>)}</tbody></table>
-      <figcaption className="small muted">{yLabel}. Hover a bar for its day.</figcaption>
     </figure>
   )
 }

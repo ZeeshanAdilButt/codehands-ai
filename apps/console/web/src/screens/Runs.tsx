@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { go, useGet } from '../api'
 import { PageHead } from '../ui'
 import { DataTable, type Column } from '../ui'
-import { EmptyState, ErrorState, Section, Segmented, SearchBox, StatusPill, Pager, Tag, Skeleton, ago, dur, exact, num, plural, short, usd, useNarrow, useQuery, useStored } from '../operate-ui'
+import { EmptyState, ErrorState, Section, Segmented, SearchBox, RunLine, StatusPill, Pager, Tag, Skeleton, ago, causeWords, dur, exact, num, plural, short, usd, useNarrow, useQuery, useStepNames, useStored } from '../operate-ui'
 import { RunDetail } from './RunDetail'
 import { Review } from './Review'
 import { Tests } from './Tests'
@@ -97,26 +97,40 @@ export function Runs() {
   const tabs = STATUS_TABS.map(([v, label]) => ({ value: v, label, count: !d ? undefined : v === '' ? allCount : sum(...v.split(',')) }))
   if (!tabs.some((t) => t.value === (params.status ?? ''))) tabs.push({ value: params.status ?? '', label: (params.status ?? '').split(',').map((s) => STATUS_TABS.find((t) => t[0] === s)?.[1] ?? s).join(' and '), count: d ? sum(...(params.status ?? '').split(',')) : undefined })
   const waitingNow = counts.waiting ?? 0
+  const name = useStepNames((d?.items ?? []).map((r) => r.workflow))
   const failedNow = counts.failed ?? 0
 
   return (
     <>
-      <PageHead title="Runs" sub={"Every time a workflow ran, what went wrong, and what is waiting for a person."}>
-        <button className="sm" aria-pressed={live} onClick={() => setLive(!live)} title="Refresh the list every 5 seconds while this page is open">{live ? 'Live: on' : 'Live: off'}</button>
+      <PageHead title="Runs" sub={!d ? 'Loading the numbers' : allCount === 0 ? 'Nothing has run yet.' : <>{waitingNow > 0 ? <a href="#/review">{waitingNow.toLocaleString()} {waitingNow === 1 ? 'needs' : 'need'} you</a> : 'Nothing needs you'}, {num(failedNow)} failed, {num(sum('running', 'queued'))} running. {usd(d.totalCostUsd)} spent{filtered ? ' on these' : ''}.</>}>
+        <button className="sm quiet" aria-pressed={live} onClick={() => setLive(!live)} title="Refresh the list every 5 seconds while this page is open">{live ? 'Live: on' : 'Live: off'}</button>
         <button className="sm" onClick={list.reload}>Refresh</button>
       </PageHead>
 
-      {(waitingNow > 0 || failedNow > 0) && !params.status && (
-        <div className="op-stats" aria-label="What needs you">
-          <button className="op-stat" style={{ textAlign: 'left', cursor: 'pointer' }} onClick={() => set({ status: 'waiting' })} disabled={!waitingNow}><span className="op-stat-label">Waiting for a person</span><span className="op-stat-value">{num(waitingNow)}</span><span className="op-stat-sub">Open them in the review queue</span></button>
-          <button className="op-stat" data-tone={failedNow ? 'b' : undefined} style={{ textAlign: 'left', cursor: 'pointer' }} onClick={() => set({ status: 'failed' })} disabled={!failedNow}><span className="op-stat-label">Failed</span><span className="op-stat-value">{num(failedNow)}</span><span className="op-stat-sub">See why, grouped by cause</span></button>
-          <div className="op-stat"><span className="op-stat-label">In this view</span><span className="op-stat-value">{num(allCount)}</span><span className="op-stat-sub">{usd(d?.totalCostUsd)} spent</span></div>
-        </div>
-      )}
+      {d && d.items.length > 4 && !offset && (params.sort || 'newest') === 'newest' && <RunLine runs={d.items} max={narrow ? 40 : 50} links />}
 
-      <section className="card" aria-label="Filters">
+      <section className="col" aria-label="Filters" style={{ gap: 'var(--s2)' }}>
+        <div className="row" style={{ justifyContent: 'space-between' }}>
+          <Segmented label="Status" options={tabs} value={params.status ?? ''} onChange={(v) => set({ status: v })} />
+          <button className="sm quiet" aria-pressed={!!params.replays} onClick={() => set({ replays: params.replays ? '' : '1' })} title="Replays and reruns are runs made from another run">{params.replays ? 'Hide replays' : 'Show replays'}</button>
+        </div>
+        <Fold narrow={narrow} open={filtered}>
+          <div className="op-filters">
+            <SearchBox label="Search runs" value={params.q ?? ''} onChange={(v) => set({ q: v })} placeholder="Search customer, error or run id" />
+            <select aria-label="Workflow" value={params.workflow ?? ''} onChange={(e) => set({ workflow: e.target.value })}><option value="">All workflows</option>{(d?.workflows ?? []).map((w) => <option key={w.value} value={w.value}>{w.value} ({w.runs})</option>)}</select>
+            <select aria-label="Started by" value={params.trigger ?? ''} onChange={(e) => set({ trigger: e.target.value })}><option value="">Started by anything</option>{(d?.triggers ?? []).map((w) => <option key={w.value} value={w.value}>{w.value} ({w.runs})</option>)}</select>
+            <select aria-label="Customer" value={params.customer ?? ''} onChange={(e) => set({ customer: e.target.value })}><option value="">All customers</option>{(d?.customers ?? []).map((w) => <option key={w.value} value={w.value}>{w.value} ({w.runs})</option>)}</select>
+            <select aria-label="When" value={params.range || (params.from ? 'custom' : 'all')} onChange={(e) => set({ range: e.target.value === 'all' ? '' : e.target.value, from: undefined, to: undefined })}>{RANGES.map((r) => <option key={r[0]} value={r[0]}>{r[1]}</option>)}<option value="custom">Between dates</option></select>
+            <select aria-label="Order" value={params.sort || 'newest'} onChange={(e) => set({ sort: e.target.value })}>{SORTS.map((s) => <option key={s[0]} value={s[0]}>{s[1]}</option>)}</select>
+            {(params.range === 'custom' || (!params.range && params.from)) && (
+              <div className="dates">
+                <label className="field">From<input type="date" value={params.from ?? ''} onChange={(e) => Q.set({ range: 'custom', from: e.target.value, o: undefined })} /></label>
+                <label className="field">To<input type="date" value={params.to ?? ''} onChange={(e) => Q.set({ range: 'custom', to: e.target.value, o: undefined })} /></label>
+              </div>
+            )}
+          </div>
+        </Fold>
         <div className="op-views" role="group" aria-label="Saved views">
-          <span className="small muted">Views</span>
           {allViews.map((v) => (
             <span key={v.id} className="op-view">
               <button aria-pressed={activeView?.id === v.id} onClick={() => (activeView?.id === v.id ? clear() : Q.set({ ...Object.fromEntries(FILTER_KEYS.map((k) => [k, undefined])), ...v.params, o: undefined }))}>{v.name}</button>
@@ -124,6 +138,7 @@ export function Runs() {
             </span>
           ))}
           {filtered && !activeView && !naming && <button className="sm" onClick={() => setNaming(true)}>Save this view</button>}
+          {filtered && !naming && <button className="sm quiet" onClick={clear}>Clear filters</button>}
           {naming && (
             <form className="row" onSubmit={(e) => { e.preventDefault(); if (!viewName.trim()) return; setViews([...views, { id: `v${Date.now()}`, name: viewName.trim().slice(0, 40), params: Object.fromEntries(FILTER_KEYS.filter((k) => params[k]).map((k) => [k, params[k]])) }]); setViewName(''); setNaming(false) }}>
               <input type="text" aria-label="Name of the view" autoFocus placeholder="Name this view" value={viewName} onChange={(e) => setViewName(e.target.value)} style={{ width: 180 }} />
@@ -132,87 +147,70 @@ export function Runs() {
             </form>
           )}
         </div>
-
-        <Segmented label="Status" options={tabs} value={params.status ?? ''} onChange={(v) => set({ status: v })} />
-
-        <Fold narrow={narrow} open={filtered}>
-        <div className="op-toolbar">
-          <label className="field grow">Search<SearchBox label="Search runs" value={params.q ?? ''} onChange={(v) => set({ q: v })} placeholder="Run id, customer, workflow or error text" /></label>
-          <label className="field">Workflow<select value={params.workflow ?? ''} onChange={(e) => set({ workflow: e.target.value })}><option value="">All workflows</option>{(d?.workflows ?? []).map((w) => <option key={w.value} value={w.value}>{w.value} ({w.runs})</option>)}</select></label>
-          <label className="field">Started by<select value={params.trigger ?? ''} onChange={(e) => set({ trigger: e.target.value })}><option value="">Anything</option>{(d?.triggers ?? []).map((w) => <option key={w.value} value={w.value}>{w.value} ({w.runs})</option>)}</select></label>
-          <label className="field">Customer<select value={params.customer ?? ''} onChange={(e) => set({ customer: e.target.value })}><option value="">All customers</option>{(d?.customers ?? []).map((w) => <option key={w.value} value={w.value}>{w.value} ({w.runs})</option>)}</select></label>
-          <label className="field">When<select value={params.range || (params.from ? 'custom' : 'all')} onChange={(e) => set({ range: e.target.value === 'all' ? '' : e.target.value, from: undefined, to: undefined })}>{RANGES.map((r) => <option key={r[0]} value={r[0]}>{r[1]}</option>)}<option value="custom">Between dates</option></select></label>
-          {(params.range === 'custom' || (!params.range && params.from)) && (
-            <>
-              <label className="field">From<input type="date" value={params.from ?? ''} onChange={(e) => Q.set({ range: 'custom', from: e.target.value, o: undefined })} /></label>
-              <label className="field">To<input type="date" value={params.to ?? ''} onChange={(e) => Q.set({ range: 'custom', to: e.target.value, o: undefined })} /></label>
-            </>
-          )}
-          <label className="field">Order<select value={params.sort || 'newest'} onChange={(e) => set({ sort: e.target.value })}>{SORTS.map((s) => <option key={s[0]} value={s[0]}>{s[1]}</option>)}</select></label>
-          <button className="sm" aria-pressed={!!params.replays} onClick={() => set({ replays: params.replays ? '' : '1' })} title="Replays and reruns are runs made from another run">{params.replays ? 'Replays: shown' : 'Replays: hidden'}</button>
-          {filtered && <button className="sm" onClick={clear}>Clear filters</button>}
-        </div>
-        </Fold>
       </section>
 
-      {d && d.causes.length > 0 && (params.status === 'failed' || !params.status) && failedNow > 0 && <Causes key={params.status ?? 'all'} causes={d.causes} failed={failedNow} open0={params.status === 'failed'} />}
+      {d && d.causes.length > 0 && (params.status === 'failed' || !params.status) && failedNow > 0 && <Causes key={params.status ?? 'all'} causes={d.causes} failed={failedNow} open0={params.status === 'failed'} name={(id) => name(d.items.find((r) => r.stoppedAt === id)?.workflow ?? d.items[0]?.workflow, id)} />}
 
       <Section flush>
-        <div className="op-section-head" style={{ padding: 'var(--s3) var(--s4) 0' }} aria-live="polite">
-          <span className="small muted">{d ? <>{plural(d.total, 'run')}{filtered ? ' match these filters' : ''}, {usd(d.totalCostUsd)} in total. Updated {ago(new Date(stamp).toISOString())}{live && visible ? ', refreshing every 5 seconds' : ''}.</> : 'Loading runs'}</span>
-        </div>
         {list.error && !d ? <ErrorState what="runs" error={list.error} retry={list.reload} /> : !d ? <Skeleton rows={8} label="Loading runs" /> : d.items.length === 0 ? (
           filtered ? <EmptyState title="No runs match these filters" action={<button onClick={clear}>Clear filters</button>}>Try a wider date range, another status, or a shorter search.</EmptyState>
-            : <EmptyState title="No runs yet" action={<><a href="#/"><button>Open a workflow</button></a><a href="#/schedules"><button>Set up a schedule</button></a></>}>A run starts when a workflow gets an email, a web request, a message on a queue, a schedule fires, or you start one from a client folder. It shows up here the moment it begins.</EmptyState>
+            : <EmptyState title="No runs yet" action={<><a href="#/workflows"><button>Open a workflow</button></a><a href="#/schedules"><button>Set up a schedule</button></a></>}>A run starts when an email or a web request comes in, when a schedule is due, or when you start one yourself. It shows up here the moment it begins.</EmptyState>
         ) : (
-          <DataTable<RunRow> caption="Runs" rows={d.items} rowKey={(r) => r.id} rowHref={(r) => `#/runs/${r.id}`} columns={columns(fresh.current)} />
+          <DataTable<RunRow> caption="Runs" rows={d.items} rowKey={(r) => r.id} rowHref={(r) => `#/runs/${r.id}`} columns={columns(fresh.current, name)} />
         )}
         {d && <Pager offset={d.offset} limit={d.limit} total={d.total} onPage={(o) => Q.set({ o: o ? String(o) : undefined })} />}
+        {d && <p className="small muted" aria-live="polite">{filtered ? `${plural(d.total, 'run')} match these filters. ` : ''}Updated {ago(new Date(stamp).toISOString())}.</p>}
       </Section>
     </>
   )
 }
 
-const columns = (fresh: Set<string>): Column<RunRow>[] => [
-  { key: 'status', header: 'Status', cell: (r) => <StatusPill status={r.status} /> },
-  { key: 'run', header: 'Run', primary: true, cell: (r) => <><span className="op-mono" aria-label={`Run ${short(r.id)}`}>{short(r.id)}</span>{r.mode !== 'live' && <> <Tag title={r.mode === 'test' ? 'A draft, staging or test run: it does not count as live' : 'Made from another run'}>{r.mode}</Tag></>}{fresh.has(r.id) && <> <Tag tone="a">new</Tag></>}</> },
-  { key: 'workflow', header: 'Workflow', cell: (r) => <span className="op-wrap">{r.workflow}</span> },
-  { key: 'customer', header: 'Customer', cell: (r) => r.customer ?? <span className="muted">none</span> },
-  { key: 'trigger', header: 'Started by', secondary: true, cell: (r) => r.trigger ?? <span className="muted">unknown</span> },
-  { key: 'started', header: 'Started', cell: (r) => <span className="muted op-num" title={exact(r.createdAt)}>{ago(r.createdAt)}</span> },
-  { key: 'duration', header: 'Duration', align: 'right', cell: (r) => <span className="op-num">{r.status === 'queued' ? '-' : dur(r.durationMs)}</span> },
+type Name = (workflow: string, step: string | null) => string
+
+const columns = (fresh: Set<string>, name: Name): Column<RunRow>[] => [
+  { key: 'run', header: 'Run', primary: true, cell: (r) => <>{r.workflow}{r.customer && <span className="op-for"> for {r.customer}</span>}<span className="sr">, run {short(r.id)}</span></> },
+  { key: 'status', header: 'Status', phone: 'end', cell: (r) => <span className="row" style={{ gap: 'var(--s1)', flexWrap: 'nowrap' }}><StatusPill status={r.status} />{r.mode !== 'live' && <Tag title={r.mode === 'test' ? 'A draft, staging or test run: it does not count as live' : 'Made from another run'}>{r.mode}</Tag>}{fresh.has(r.id) && <Tag>new</Tag>}</span> },
+  { key: 'where', header: 'What happened', phone: 'wide', cell: (r) => <Where r={r} name={name} /> },
+  { key: 'trigger', header: 'Started by', secondary: true, phone: 'hide', cell: (r) => <span className="muted">{r.trigger ?? 'unknown'}</span> },
+  { key: 'started', header: 'Started', phone: 'bare', cell: (r) => <span className="muted op-num" title={exact(r.createdAt)}>{ago(r.createdAt)}</span> },
+  { key: 'duration', header: 'Took', align: 'right', cell: (r) => <span className="op-num">{r.status === 'queued' ? '-' : dur(r.durationMs)}</span> },
   { key: 'cost', header: 'Cost', align: 'right', cell: (r) => <span className="op-num">{usd(r.costUsd)}</span> },
-  { key: 'where', header: 'Where it stopped', cell: (r) => <Where r={r} /> },
+  { key: 'id', header: 'Id', secondary: true, phone: 'hide', cell: (r) => <span className="op-mono muted" title={r.id}>{short(r.id)}</span> },
 ]
 
-/** Where a run stopped and why, in a line. A finished run has nothing to say. */
-function Where({ r }: { r: RunRow }) {
-  if (r.status === 'waiting') return <span className="op-stack"><b>{r.stoppedAt ?? 'A review'}</b><span className="small muted">Waiting for a person{r.waitingSince ? ` for ${dur(Date.now() - new Date(r.waitingSince).getTime())}` : ''}</span></span>
-  if (r.status === 'failed') return <span className="op-stack"><b>{r.stoppedAt ?? 'Before the first box'}</b><span className="small muted op-ellipsis" title={r.error ?? ''}>{r.error ?? 'No reason recorded'}</span></span>
-  if (r.status === 'running' || r.status === 'queued') return <span className="op-stack"><b>{r.stoppedAt ?? 'Not started'}</b><span className="small muted">{r.status === 'queued' ? 'In the queue' : 'Working on it'}</span></span>
-  if (r.status === 'cancelled') return <span className="muted">Cancelled{r.stoppedAt ? ` at ${r.stoppedAt}` : ''}</span>
-  return <span className="muted">{plural(r.boxes, 'box', 'boxes')} ran</span>
+/** What a run did, in one line: where it stopped and why, or how far it got. */
+function Where({ r, name }: { r: RunRow; name: Name }) {
+  const at = r.stoppedAt ? name(r.workflow, r.stoppedAt) : ''
+  if (r.status === 'waiting') return <span className="op-line">{at || 'A review'}{r.waitingSince && <span className="muted">, waiting {dur(Date.now() - new Date(r.waitingSince).getTime())}</span>}</span>
+  if (r.status === 'failed') return <span className="op-line" title={r.error ?? ''}>{at || 'Before the first step'}<span className="muted">: {r.error ?? 'no reason recorded'}</span></span>
+  if (r.status === 'queued') return <span className="muted">In the queue</span>
+  if (r.status === 'running') return <span className="op-line">{at || 'Starting'}</span>
+  if (r.status === 'cancelled') return <span className="muted">{at ? `Stopped at ${at}` : ''}</span>
+  return <span className="muted">{plural(r.boxes, 'step')}</span>
 }
 
-function Causes({ causes, failed, open0 }: { causes: RunList['causes']; failed: number; open0: boolean }) {
+function Causes({ causes, failed, open0, name }: { causes: RunList['causes']; failed: number; open0: boolean; name: (step: string) => string }) {
   const [open, setOpen] = useState(open0)
+  const top = causes[0]
   return (
-    <Section flush id="causes" title="Why runs failed" hint={`${plural(failed, 'failed run')} grouped by what went wrong. Ids and numbers in the message are ignored, so "order 12 not found" and "order 98 not found" count as one cause.`} actions={<button className="sm" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Hide' : 'Show'}</button>}>
+    <section aria-label="Why runs failed" className="col" style={{ gap: 'var(--s2)' }}>
+      <div className="op-why">
+        <span className="op-line"><b>{plural(failed, 'run')} failed for {plural(causes.length, 'reason')}.</b> <span className="muted">Most often: {causeWords(top.cause)} ({top.count})</span></span>
+        <button className="sm" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Hide the reasons' : 'Show the reasons'}</button>
+      </div>
       {open && (
-        <ol className="op-causes" aria-label="Failure causes">
+        <ol className="op-causes" aria-label="Reasons">
           {causes.map((c) => (
             <li key={`${c.nodeId}|${c.cause}`}>
-              <span className="what"><b className="op-wrap">{c.cause}</b><span className="small muted">{c.nodeId ? `At the box ${c.nodeId}` : 'Before the first box'}. Last seen {ago(c.lastSeen)}.</span></span>
-              <span className="n" aria-label={`${plural(c.count, 'run')}, ${Math.round((c.count / Math.max(1, failed)) * 100)} percent of failures`}>{c.count}<span className="small muted" style={{ display: 'block', font: '12px var(--fb)' }}>{Math.round((c.count / Math.max(1, failed)) * 100)}%</span></span>
-              <span className="links"><span className="muted">Examples:</span>{c.runIds.map((id) => <a key={id} className="op-mono" href={`#/runs/${id}`}>{short(id)}</a>)}</span>
+              <span className="what"><b className="op-wrap">{causeWords(c.cause)}</b><span className="small muted">{c.nodeId ? `At ${name(c.nodeId)}` : 'Before the first step'}, last {ago(c.lastSeen)}. See {c.runIds.map((id, i) => <span key={id}>{i ? ', ' : ''}<a className="op-mono" href={`#/runs/${id}`}>{short(id)}</a></span>)}</span></span>
+              <span className="n" aria-label={`${plural(c.count, 'run')}, ${Math.round((c.count / Math.max(1, failed)) * 100)} percent of failures`}>{c.count}</span>
             </li>
           ))}
         </ol>
       )}
-    </Section>
+    </section>
   )
 }
-
 
 /** On a phone the filter fields fold away behind one line, open when a filter is on. */
 function Fold({ narrow, open, children }: { narrow: boolean; open: boolean; children: React.ReactNode }) {
