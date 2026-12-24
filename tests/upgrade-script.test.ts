@@ -136,7 +136,7 @@ describe.skipIf(!hasSh)('deploy/upgrade.sh', { timeout: 90_000 }, () => {
   })
 
   it('restores the backup when a breaking migration was applied and no new worker had started', async () => {
-    for (const env of [{ STUB_BREAKING: '40' }, { STUB_BREAKING_QUALITY: '3' }]) {
+    for (const env of [{ STUB_BREAKING: '40' }, { STUB_BREAKING_QUALITY: '3' }] as Record<string, string>[]) {
       const r = await checkout()({ STUB_FAIL: 'exec -T api node', ...env })
       expect(r.code, r.out).toBe(1)
       expect(r.at('/deploy/restore.sh /backups/jiffy-1.dump')).toBeGreaterThan(0)

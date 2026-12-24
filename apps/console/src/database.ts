@@ -85,7 +85,8 @@ const read = (file: string) => (existsSync(file) ? readFileSync(file, 'utf8').tr
 /** Whether the recorded lists hold a change this version does not have. */
 const madeByNewer = (last: string, want: string) => last.split(';').some((list, i) => {
   const known = (want.split(';')[i] ?? '').split(',')
-  return !!list && list.split(',').some((id) => !known.includes(id))
+  // only a migration id counts: anything else in the file says nothing about which version wrote it
+  return list.split(',').some((id) => /^\d+$/.test(id) && !known.includes(id))
 })
 
 /** Copies the built-in database aside before this version changes it. A second try keeps the first copy: the database may be half upgraded by then. */
