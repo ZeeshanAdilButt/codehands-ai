@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, rmSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { dirname, join } from 'node:path'
-import { clientSlug, codeRuleBreaks, makeFolder, notLoadable, promptKeysOf, readBlueprintSamples, writeOut, type CopiedStep } from '@ap/builder'
+import { clientSlug, codeRuleBreaks, makeFolder, promptKeysOf, readBlueprintSamples, writeOut, type CopiedStep } from '@ap/builder'
 import type { ConsoleContext } from './context.ts'
 import type { FolderTools } from './code-routes.ts'
 import { HttpError } from './errors.ts'
@@ -75,7 +75,7 @@ export async function getCode(c: ConsoleContext, h: FolderTools, workflow: strin
     throw new HttpError(409, (e as Error).message)
   }
 
-  // looked at in a folder of its own first, so a step that would not load never reaches the client folders
+  // looked at in a folder of its own first, so a step a client folder may not hold never gets there
   const trial = join(c.dataDir, 'tmp', `code-${randomUUID()}`)
   try {
     makeFolder(trial, made.files)
@@ -83,8 +83,7 @@ export async function getCode(c: ConsoleContext, h: FolderTools, workflow: strin
       const folder = join(trial, 'components', ...as.split('/'))
       const file = join(folder, 'component.ts')
       const breaks = await codeRuleBreaks({ base: trial, roots: [folder, join(trial, 'schemas')], files: [file] })
-      const why = breaks[0]?.text ?? (await notLoadable(file, as))
-      if (why) throw new HttpError(409, `The step ${as} could not be copied: ${why}`)
+      if (breaks[0]) throw new HttpError(409, `The step ${as} could not be copied: ${breaks[0].text}`)
     }
   } finally {
     rmSync(trial, { recursive: true, force: true })
