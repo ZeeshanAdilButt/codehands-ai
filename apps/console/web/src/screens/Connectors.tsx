@@ -4,7 +4,7 @@ import { gmailArrived, startGmailConnect } from '../connect'
 import { onThisComputerOnly, slackUrl, triggerWarnings, webhookCall } from '../starters'
 import { copyText } from '../People'
 import { toggleStarter } from '../StarterList'
-import { desktopShell } from './Projects'
+import { desktopShell } from '../desktop-shell'
 import { isPractice } from '../practice'
 import { Button, Card, Chip, EmptyState, ErrorBox, Field, Icon, Input, Loading, Notice, PageHeader, Select, StatusText, confirmDialog, toast } from '../ui'
 

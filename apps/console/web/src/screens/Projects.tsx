@@ -2,13 +2,7 @@ import { useEffect, useId, useState } from 'react'
 import { ApiError, POST, go, useGet, when } from '../api'
 import { Button, Card, Chip, Dialog, EmptyState, ErrorBox, Field, Icon, Input, Loading, Notice, PageHeader, Select, Textarea, confirmDialog, toast } from '../ui'
 import { aiReady } from '../checklist'
-
-/** What the desktop shell offers the page (a folder picker and a way to sign in again). Missing in a plain browser. */
-export interface DesktopShell {
-  pickFolder?: (o: { title: string; defaultPath?: string }) => Promise<string | null>
-  signIn?: () => Promise<boolean>
-}
-export const desktopShell = (): DesktopShell | undefined => (window as unknown as { jiffyDesktop?: DesktopShell }).jiffyDesktop
+import { desktopShell } from '../desktop-shell'
 
 export interface ProjectsInfo {
   enabled: boolean

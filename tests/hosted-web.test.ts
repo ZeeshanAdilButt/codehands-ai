@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { gunzipSync } from 'node:zlib'
 import { createApp, createPlatform, type Platform } from '@ap/control-api'
 import { createHostedApp } from '../apps/cli/src/web.ts'
 
@@ -33,6 +34,25 @@ describe('the hosted app', () => {
     expect((await app.request('/v1/reviews')).status).toBe(401)
     // Home leaves the builder parts out on a 4xx from these, so they must be refused, not served the page
     for (const path of ['/api/about', '/api/ai', '/api/interviews', '/api/clients', '/v1/nothing-here']) expect((await app.request(path)).status, path).toBe(404)
+  })
+
+  it('sends the page files small and lets the browser keep them, but always asks again for the page', async () => {
+    const code = 'console.log("the console");'.repeat(400)
+    writeFileSync(join(dist, 'assets', 'big-abc123.js'), code)
+    const app = createHostedApp(p, dist)
+    const r = await app.request('/assets/big-abc123.js', { headers: { 'accept-encoding': 'gzip' } })
+    expect(r.headers.get('content-encoding')).toBe('gzip')
+    expect(r.headers.get('cache-control')).toBe('public, max-age=31536000, immutable')
+    const sent = Buffer.from(await r.arrayBuffer())
+    expect(sent.length).toBeLessThan(code.length / 10)
+    expect(gunzipSync(sent).toString()).toBe(code)
+    // a browser that cannot unpack gets it plain
+    expect(await (await app.request('/assets/big-abc123.js')).text()).toBe(code)
+    for (const path of ['/', '/index.html', '/accept-invite']) expect((await app.request(path)).headers.get('cache-control'), path).toBe('no-cache')
+    // a file of an older version is missing, not the page under its name
+    const gone = await app.request('/assets/big-old999.js')
+    expect(gone.status).toBe(404)
+    expect(gone.headers.get('cache-control') ?? '').not.toContain('immutable')
   })
 
   it('lets a signed-in browser write, when the ingress ends TLS and the app itself sees plain http', async () => {
