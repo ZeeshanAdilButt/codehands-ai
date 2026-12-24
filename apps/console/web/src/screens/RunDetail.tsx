@@ -14,6 +14,7 @@ import { runCustomerLine } from '../customer-view'
 import { findSpan, firstSpan, openFor, walk, withChildren, type Span, type Trace } from '../waterfall'
 import { BoxPane, CallPane, ItemPane, LoopPane, PausePane, RunPane, stepUrl, type Ctx, type RunSummary, type Step } from './RunPanes'
 import { Waterfall } from './RunWaterfall'
+import { playgroundLink } from './Playground'
 
 type View = 'steps' | 'flow' | 'replays'
 const CALLS = ['model', 'tool', 'database', 'http']
@@ -78,7 +79,6 @@ export function RunDetail({ id }: { id: string }) {
   const failed = root && r.status === 'failed' ? firstSpan(root) : undefined
   const failedBox = failed?.kind === 'box' ? failed : undefined
   const modelBox = root && findSpan(root, (s) => s.kind === 'box' && !!s.model)?.span
-  const rerunBox = modelBox ?? root?.children.filter((s) => s.kind === 'box').slice(0, 2).at(-1)
 
   const select = (s: Span, tab?: string) => {
     setView('steps')
@@ -124,7 +124,7 @@ export function RunDetail({ id }: { id: string }) {
         <StatusPill status={r.status} />
         {(live || r.status === 'waiting') && <button className="sm" onClick={() => setCancelling(true)}>Cancel the run</button>}
         {r.status === 'finished' && r.mode !== 'replay' && <button className="sm" onClick={() => setNaming(true)}>Save as a test case</button>}
-        {!hosted && !live && (failedBox ?? rerunBox) && <button className={waiting ? 'sm' : 'sm pri'} onClick={() => select((failedBox ?? rerunBox)!, 'rerun')}>Rerun from a step</button>}
+        {!hosted && !live && !r.purged && <a className={waiting ? 'btn sm' : 'btn sm pri'} href={playgroundLink(r.workflow, { run: id, step: (span?.kind === 'box' && span.model ? span : failedBox ?? modelBox)?.node })}>Try a change</a>}
         {waiting && <a className="btn sm pri" href={`#/review/${waiting.id}`}>Answer</a>}
       </PageHead>
 
@@ -136,7 +136,7 @@ export function RunDetail({ id }: { id: string }) {
       )}
       {r.parentRunId && <p className="small">Made from <a href={`#/runs/${r.parentRunId}`}>run {short(r.parentRunId)}</a>.{span?.kind !== 'run' && root && <> <button type="button" className="linklike" onClick={() => select(root)}>Compare the results</button></>}</p>}
 
-      <Tabs label="Run details" value={view} onChange={setView} tabs={[['steps', 'Steps'], ['flow', 'Flow'], ...(d.replays.length ? [['replays', `Replays (${d.replays.length})`] as ['replays', string]] : [])]} />
+      <Tabs label="Run details" value={view} onChange={setView} tabs={[['steps', 'Steps'], ['flow', 'Flow'], ...(d.replays.length ? [['replays', `Made from it (${d.replays.length})`] as ['replays', string]] : [])]} />
 
       {view === 'steps' && (!trace || !ctx || !root ? (loaded.error ? <ErrorState what="the steps of this run" error={loaded.error} retry={loaded.reload} /> : <Skeleton rows={8} label="Loading the steps" />) : (
         <>
@@ -210,7 +210,7 @@ function Flow({ graph: g, root, selected, onSelect }: { graph: { data?: { graph:
 function ReplaysTab({ run }: { run: RunSummary }) {
   return (
     <section className="card flush">
-      {run.replays.length === 0 ? <EmptyState title="Nothing has been made from this run">Use Rerun from a step to try another model or prompt on this run. Each attempt shows up here with its cost, and you can compare its result with this one.</EmptyState> : (
+      {run.replays.length === 0 ? <EmptyState title="Nothing has been made from this run">Use Try a change to run it again with another input, prompt or model. Each attempt shows up here with its cost, and you can compare its result with this one.</EmptyState> : (
         <ul className="op-cards" style={{ margin: 0, padding: 0, listStyle: 'none' }}>
           {run.replays.map((x) => (
             <li key={x.id}><a className="op-rowcard" href={`#/runs/${x.id}?span=run`}><span className="top"><span className="row"><StatusPill status={x.status} /><b className="op-mono">{short(x.id)}</b></span><span className="small muted">{ago(x.createdAt)}</span></span><span className="meta"><span>{usd(x.costUsd)}</span><span>{x.mode}</span><span>Open it to compare its result with this run</span></span></a></li>

@@ -3,6 +3,7 @@ import { Hosted, useGet, when } from '../api'
 import { PromptEditor } from '../PromptEditor'
 import { WorkflowPage } from '../workflow/WorkflowPage'
 import { VersionMetricsTable, type KeyMetrics } from './PromptMetrics'
+import { playgroundLink } from './Playground'
 import {
   Button, Card, Chip, DataTable, EmptyState, IconButton, KIND_LABEL, KindIcon, LinkButton, Loading, Notice, PageHeader, Skeleton, Tabs, useDialog,
   type Column,
@@ -14,6 +15,8 @@ interface Row {
   key: string
   name: string
   href: string
+  /** The name the workflow has when it runs; a folder can be called something else. */
+  workflow: string
   labels: string[]
   summary?: { runs: number; successRate: number | null; costUsd: number }
   folder?: { needsCode: number; errors: number }
@@ -22,10 +25,10 @@ interface Row {
 export function workflowRows(deployed: any[], folders: any[]): Row[] {
   const rows: Row[] = folders.map((f) => {
     const w = deployed.find((x) => x.name === f.workflow)
-    return { key: `f:${f.name}`, name: f.name, href: `#/clients/${f.name}`, labels: Object.keys(w?.labels ?? {}), summary: w?.summary, folder: f }
+    return { key: `f:${f.name}`, name: f.name, href: `#/clients/${f.name}`, workflow: f.workflow ?? f.name, labels: Object.keys(w?.labels ?? {}), summary: w?.summary, folder: f }
   })
   const known = new Set(folders.map((f) => f.workflow))
-  return [...rows, ...deployed.filter((w) => !known.has(w.name)).map((w) => ({ key: `w:${w.name}`, name: w.name, href: `#/workflow/${encodeURIComponent(w.name)}`, labels: Object.keys(w.labels), summary: w.summary }))]
+  return [...rows, ...deployed.filter((w) => !known.has(w.name)).map((w) => ({ key: `w:${w.name}`, name: w.name, href: `#/workflow/${encodeURIComponent(w.name)}`, workflow: w.name, labels: Object.keys(w.labels), summary: w.summary }))]
     .sort((x, y) => (x.name < y.name ? -1 : x.name > y.name ? 1 : 0))
 }
 const labelWord = (l: string) => l.charAt(0).toUpperCase() + l.slice(1)
@@ -60,6 +63,7 @@ export function Workflows() {
       <Card flush>
         {!ready ? <Loading what="workflows" /> : (
           <DataTable caption="Workflows" columns={cols} rows={rows} rowKey={(w) => w.key} rowHref={(w) => w.href}
+            actions={hosted ? undefined : (w) => (w.folder?.needsCode || w.folder?.errors ? null : <LinkButton size="sm" icon="play" href={playgroundLink(w.workflow)} aria-label={`Run ${w.name}`}>Run</LinkButton>)}
             empty={<EmptyState icon="workflow" title="No workflow yet">{hosted ? 'A workflow appears here once it has been deployed to this server.' : 'Tell Ask AI what you do by hand today, or start from a blueprint.'}</EmptyState>} />
         )}
       </Card>

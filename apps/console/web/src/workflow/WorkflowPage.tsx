@@ -8,8 +8,9 @@ import { PromptConflicts, type PromptChoices, type PromptConflict } from '../Pro
 import { AddBoxDialog, ArrowDrawer, StepSettings, useEditor } from '../screens/CanvasEditor'
 import { BuildSteps } from '../screens/Client'
 import { WorkflowFilesButton, type ProjectsInfo } from '../screens/Projects'
+import { playgroundLink } from '../screens/Playground'
 import { BoxDrawer } from '../screens/Workflows'
-import { Button, Chip, EmptyState, ErrorBox, Loading, Notice, PageHeader, SegmentedControl, Skeleton, Tabs, confirmDialog, toast } from '../ui'
+import { Button, Chip, EmptyState, ErrorBox, LinkButton, Loading, Notice, PageHeader, SegmentedControl, Skeleton, Tabs, confirmDialog, toast } from '../ui'
 import { PromptsTab, RunsTab, SettingsTab, StoredCode, TestsTab, VersionsTab } from './tabs'
 import './workflow.css'
 
@@ -90,6 +91,7 @@ export function WorkflowPage({ folder, workflow, owner }: { folder?: string; wor
       {head(
         <>
           {labels.map((l) => <Chip key={l} status={l === 'live' ? 'success' : undefined}>{l === 'live' ? 'Live' : l === 'draft' ? 'Draft' : l}</Chip>)}
+          {!hosted && workflow && !blocked && <LinkButton icon="play" href={playgroundLink(workflow)}>Run</LinkButton>}
           {folder && <Button variant="primary" icon="rocket" loading={busy} disabled={busy || !!blocked} title={blocked} onClick={() => void deploy()}>Deploy as draft</Button>}
         </>,
         d?.description ? <span className="wf-desc" title={d.description}>{d.description}</span> : undefined,
