@@ -240,7 +240,7 @@ The rule behind all of it: *a model may suggest, score and warn, but a person ap
 
 Every `node.finished` event stores the final text, the template and every version id that went in. In the console, edit a prompt on the Workflows > box > Prompt tab, or on Quality > Prompts. Saving makes a new draft version, and Deploy as draft on the client folder puts it in a bundle. The same place shows the version history, compares any version with the draft, goes back to an older text (saved again as the newest version) and holds the extra text per customer.
 
-**See it.** Runs > a run > a box > Prompt shows the exact text that was sent. Deployments > What changed shows a line diff of prompts between two deployments.
+**See it.** Runs > a run > a box > Model shows what was sent, and Exact text every character of it. Deployments > What changed shows a line diff of prompts between two deployments.
 
 **Files and screen.** Deploy as draft also reads `prompts/*.md` from the client folder. A file that did not change since it was last taken never replaces a screen edit. If both changed, the console shows the two texts and asks which to deploy.
 

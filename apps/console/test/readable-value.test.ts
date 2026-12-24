@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { arranged, asDate, asFile, asLink, asMoney, columnsOf, currencyOf, fieldsOf, filterValue, headOf, inWords, isLong, isNumeric, labelOf, leaves, parsedJson, promptParts, splitHidden, summaryOf } from '../web/src/readable-value.ts'
+import { arranged, asDate, asFile, asLink, asMoney, columnsOf, currencyOf, fieldsOf, filterValue, headOf, inOrder, inWords, isLong, isNumeric, isWide, jsonParts, labelOf, leaves, parsedJson, promptParts, splitHidden, summaryOf } from '../web/src/readable-value.ts'
 
 describe('labels', () => {
   it('reads every common way to write a key as words', () => {
@@ -86,8 +86,26 @@ describe('search and size', () => {
 })
 
 describe('reading order and prompts', () => {
-  it('puts short fields first, then long texts, then what has fields of its own', () => {
-    expect(fieldsOf({ body: 'one\ntwo', from: 'a', lines: [{ sku: 1 }], total: 3, empty: [] }).map(([k]) => k)).toEqual(['from', 'total', 'empty', 'body', 'lines'])
+  it('puts short fields first, then documents, tables, long texts, and what has fields of its own', () => {
+    const v = { body: 'one\ntwo', address: { city: 'Oslo' }, from: 'a', lines: [{ sku: 1 }, { sku: 2 }], files: [{ ref: 'r', filename: 'a.pdf' }], total: 3, empty: [] }
+    expect(fieldsOf(v).map(([k]) => k)).toEqual(['from', 'total', 'empty', 'files', 'lines', 'body', 'address'])
+  })
+  // the database gives the keys back by their length
+  const stored = { from: 'a', notes: null, total: 3, urgent: true, subject: 's', currency: 'EUR', orderNumber: 'PO-1' }
+  it('takes the order of the contract, also inside lists', () => {
+    const order = { from: {}, subject: {}, orderNumber: {}, currency: {}, total: {}, urgent: {}, notes: {}, lines: { sku: {}, name: {}, qty: {} } }
+    expect(Object.keys(inOrder(stored, order) as object)).toEqual(['from', 'subject', 'orderNumber', 'currency', 'total', 'urgent', 'notes'])
+    expect(inOrder({ lines: [{ qty: 1, sku: 'A', name: 'x' }] }, order)).toEqual({ lines: [{ sku: 'A', name: 'x', qty: 1 }] })
+    expect(columnsOf((inOrder({ lines: [{ qty: 1, sku: 'A' }, { qty: 2, sku: 'B' }] }, order) as any).lines)).toEqual(['sku', 'qty'])
+  })
+  it('without a contract what names the thing comes first', () => {
+    expect(Object.keys(inOrder(stored) as object)).toEqual(['subject', 'orderNumber', 'from', 'notes', 'total', 'currency', 'urgent'])
+  })
+  it('puts a field the contract does not name after the ones it names', () => {
+    expect(Object.keys(inOrder({ b: 1, subject: 's', a: 1 }, { b: {}, a: {} }) as object)).toEqual(['b', 'a', 'subject'])
+  })
+  it('a table or a long text needs the whole width, short fields do not', () => {
+    expect([isWide(stored), isWide({ lines: [{ a: 1, b: 2, c: 3 }, { a: 1, b: 2, c: 3 }] }), isWide({ body: 'word '.repeat(200) }), isWide('ok'), isWide(null)]).toEqual([false, true, true, false, false])
   })
   it('names a hidden place in one line', () => {
     expect(inWords('call [REDACTED_PHONE] now')).toBe('call (phone number hidden) now')
@@ -97,6 +115,21 @@ describe('reading order and prompts', () => {
     expect(promptParts(sent, { customer: true, memory: true })).toEqual([{ kind: 'prompt', text: 'Write.' }, { kind: 'customer', text: 'Be formal.' }, { kind: 'memory', text: '- Never say sorry.' }])
     expect(promptParts(sent, { customer: false, memory: false })).toEqual([{ kind: 'prompt', text: sent }])
     expect(promptParts('Write.', { customer: true, memory: true })).toEqual([{ kind: 'prompt', text: 'Write.' }])
+  })
+})
+
+describe('data inside a prompt', () => {
+  it('is set apart from the text around it', () => {
+    expect(jsonParts('About order PO-1.\n\nLines:\n[{"sku":"A","note":"a ] in a text"},{"sku":"B"}]\n\nUse 120 words.')).toEqual([{ text: 'About order PO-1.\n\nLines:' }, { json: [{ sku: 'A', note: 'a ] in a text' }, { sku: 'B' }] }, { text: 'Use 120 words.' }])
+    expect(jsonParts('Read:\n```json\n{"a":1,"b":2}\n```\nThen answer.')).toEqual([{ text: 'Read:' }, { json: { a: 1, b: 2 } }, { text: 'Then answer.' }])
+  })
+  it('leaves brackets that are no data, and hidden values, in the text', () => {
+    for (const s of ['Write to [REDACTED_EMAIL] {name}', 'see [1] and {}', 'an open { bracket', '', ' two  spaces ']) expect(jsonParts(s)).toEqual([{ text: s }])
+  })
+  it('does not take long for a text full of open brackets', () => {
+    const t = Date.now()
+    expect(jsonParts('['.repeat(50_000))).toHaveLength(1)
+    expect(Date.now() - t).toBeLessThan(1500)
   })
 })
 
@@ -110,6 +143,13 @@ describe('the result of a for-each', () => {
   it('names the boxes when there are several, or when one gave nothing', () => {
     expect(arranged(each([{ a: { n: 1 }, b: 'x' }]))).toEqual({ count: 1, items: [{ item: 1, a: { n: 1 }, b: 'x' }] })
     expect(arranged(each([{ stock: null }]))).toEqual({ count: 1, items: [{ item: 1, stock: null }] })
+    expect(arranged(each([{ stock: { sku: 'A' } }, { stock: null }]))).toEqual({ count: 2, items: [{ item: 1, sku: 'A' }, { item: 2 }] })
+  })
+  it('uses the names of the boxes, the order they run in and the order of their fields', () => {
+    const boxes = { read: { label: 'Read the order', out: { po: {}, total: {} } }, book: { label: 'Book it' } }
+    const v = arranged(each([{ book: 'ok', read: { total: 3, po: 'P' } }]), boxes) as { items: object[] }
+    expect(Object.keys(v.items[0]!)).toEqual(['item', 'Read the order', 'Book it'])
+    expect(Object.keys((v.items[0] as any)['Read the order'])).toEqual(['po', 'total'])
   })
   it('leaves every other list alone', () => {
     const v = { items: [{ index: 1, name: 'x' }] }
