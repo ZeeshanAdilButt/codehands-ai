@@ -96,7 +96,7 @@ services:
       api:
         condition: service_healthy
 
-  # A Postgres dump every BACKUP_INTERVAL_HOURS into the backups volume. Copy them off this machine (docs/deploy.md).
+  # A Postgres dump and a copy of the uploaded files every BACKUP_INTERVAL_HOURS into the backups volume. Copy them off this machine (docs/deploy.md).
   backup:
     image: postgres:16.4-alpine
     restart: unless-stopped
@@ -107,11 +107,13 @@ services:
       PGDATABASE: jiffy
       PGPASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
       BACKUP_DIR: /backups
+      FILES_DIR: /data/files
       BACKUP_INTERVAL_HOURS: ${BACKUP_INTERVAL_HOURS:-24}
       BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-14}
     volumes:
       - ./deploy:/deploy:ro
       - backups:/backups
+      - files:/data/files:ro
     depends_on:
       migrate:
         condition: service_completed_successfully

@@ -29,7 +29,7 @@ internet -> ingress (Caddy, TLS) -> api (control API) -> postgres
 - **api**: `pnpm ops api` on port 8787 inside the network. Serves the API and the console's web page, and does what happens by the clock: schedules, Gmail polling, alert rules and review notices. Does not run runs. Run one of it.
 - **worker**: `pnpm ops worker`. Takes run jobs off the Postgres queue. Scale with `docker compose up -d --scale worker=3`; the queue hands each job to one worker. Port 8788 serves its health.
 - **ingress**: Caddy on 80 and 443. With a domain name in `SITE_ADDRESS` it gets and renews a certificate itself.
-- **backup**: `pg_dump` into the `backups` volume every `BACKUP_INTERVAL_HOURS`, keeping `BACKUP_KEEP_DAYS` days.
+- **backup**: `pg_dump` and a copy of the uploaded files into the `backups` volume every `BACKUP_INTERVAL_HOURS`, keeping `BACKUP_KEEP_DAYS` days.
 
 Health: `GET /healthz` (the process answers) and `GET /readyz` (the database answers and every migration is applied; `503` otherwise) on the API; the same two on the worker's port. The compose health checks use `/readyz`, so the ingress starts only when the API is ready, and the load balancer in front of a client's cloud should use it too.
 
@@ -146,23 +146,37 @@ The API, the worker, the console and the desktop server write one JSON object pe
 
 ## Backups
 
-Two layers, both for Postgres:
+Two layers:
 
-1. **Scheduled dumps.** The `backup` service writes `jiffy-YYYYMMDDTHHMMSSZ.dump` (custom format) and a `.sha256` into the `backups` volume every 24 hours (first one a minute after start), and deletes dumps older than 14 days. The dump goes to a `.part` file first, so a half-written file is never taken for a good one. **A volume on the same machine is not a backup against losing the machine.** Copy the dumps elsewhere: a nightly `rclone` or `aws s3 sync` of the volume's folder to storage the client or we own, or a disk snapshot of the VM. Do not rely on the one volume.
-2. **A logical copy**, for small installations and for moving between machines: `pnpm ops backup --out file.json` and `pnpm ops restore --in file.json` (into a fresh, migrated database). It is tested (`tests/backup.test.ts`: every table, sign-in still works, tenants still apart, ids continue). It skips sessions. The file holds password hashes and all client data: keep it as private as the database.
+1. **Scheduled backups.** Every 24 hours (first one a minute after start) the `backup` service writes two files with the same time in their name into the `backups` volume, each with a `.sha256`:
+   - `jiffy-YYYYMMDDTHHMMSSZ.dump`: the database (custom format).
+   - `jiffy-YYYYMMDDTHHMMSSZ.files.tar`: every uploaded file, from the `files` volume.
 
-Run a dump by hand: `docker compose run --rm --no-deps --entrypoint /bin/sh backup /deploy/backup.sh`.
+   Each goes to a `.part` file first, so a half-written one is never taken for a good one. Backups older than 14 days are deleted, but only after a whole backup worked. If the files cannot be copied, the log says `FILES BACKUP FAILED` and `BACKUP FAILED`, and the dump of that time stays without a files copy. Look for those lines: `docker compose logs backup`.
 
-Restore into the running database (this replaces its contents):
+   Every backup holds all files, so the volume needs about 14 times the size of the uploads. Lower `BACKUP_KEEP_DAYS` if that is too much.
+   **A volume on the same machine is not a backup against losing the machine.** Copy the backups to another one every night (see below).
+2. **A logical copy**, for small installations and for moving between machines: `pnpm ops backup --out file.json` and `pnpm ops restore --in file.json` (into a fresh, migrated database). It is tested (`tests/backup.test.ts`: every table, sign-in still works, tenants still apart, ids continue). It skips sessions and uploaded files. The file holds password hashes and all client data: keep it as private as the database.
+
+Run a backup by hand: `docker compose run --rm --no-deps --entrypoint /bin/sh backup /deploy/backup.sh`.
+
+Copy the backups to another machine, for example from a nightly cron job on the server. They hold client data, so the other machine must be as private as this one:
+```bash
+docker run --rm -v jiffy_backups:/b:ro -v /srv/jiffy-copy:/out alpine cp -a /b/. /out/
+rsync -a --ignore-existing /srv/jiffy-copy/ backup@other-machine:/srv/jiffy-backups/
+```
+Keep `AP_EXECUTION_KEY` and the rest of `.env` in a safe place too, apart from the backups. Without the key, saved recordings cannot be opened.
+
+Restore (this replaces the database). `deploy/restore.sh` takes the dump and finds the files copy with the same time. It checks both before it changes anything:
 ```bash
 docker compose stop api worker ingress
 docker compose run --rm --no-deps --entrypoint /bin/sh backup -c 'ls -1t /backups/*.dump | head -3'   # pick one
-docker compose run --rm --no-deps --entrypoint /bin/sh backup -c 'pg_restore --no-owner --clean --if-exists --exit-on-error -d jiffy /backups/jiffy-20261115T020000Z.dump'
+docker compose run --rm --no-deps -v jiffy_files:/restore --entrypoint /bin/sh backup /deploy/restore.sh /backups/jiffy-20261115T020000Z.dump
 docker compose up -d
 ```
-Files in `AP_FILES_DIR` are not in the dump; back that folder up as well.
+The files are added to what is there; nothing is deleted. On a new machine, put `.env` and the backups in place first, start only the database with `docker compose up -d postgres`, then run the last two commands.
 
-**Restore test.** A backup nobody has restored is a hope. `deploy/restore-test.sh` restores the newest dump into a scratch database (`jiffy_restore_test`), compares the restored data with the data inside the dump by checksum, checks every migration and every row-level security policy came back, and drops the scratch database. It never touches the live one.
+**Restore test.** A backup nobody has restored is a hope. `deploy/restore-test.sh` restores the newest dump into a scratch database (`jiffy_restore_test`), compares the restored data with the data inside the dump by checksum, checks every migration and every row-level security policy came back. It then unpacks the files copy of the same backup and checks that every uploaded file the database knows is in it. At the end it removes the scratch database and the unpacked files. It never touches the live ones.
 
 ```bash
 docker compose run --rm --no-deps --entrypoint /bin/sh backup /deploy/restore-test.sh

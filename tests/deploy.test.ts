@@ -123,7 +123,7 @@ describe('Dockerfile', () => {
 })
 
 describe('backup scripts', () => {
-  const scripts = ['deploy/backup.sh', 'deploy/backup-loop.sh', 'deploy/restore-test.sh']
+  const scripts = ['deploy/backup.sh', 'deploy/backup-loop.sh', 'deploy/restore-test.sh', 'deploy/restore.sh']
   it('parse as shell', () => {
     const sh = spawnSync('sh', ['-c', 'exit 0'])
     if (sh.error) return // no shell on this machine; the CI job runs `sh -n`
@@ -140,6 +140,15 @@ describe('backup scripts', () => {
     expect(b).toContain('-mtime')
     expect(b).toContain('set -eu')
   })
+  it('the uploaded files are copied with every dump, read only, and the image lets the app write them', () => {
+    expect(services.backup.volumes).toContain('files:/data/files:ro')
+    expect(services.backup.environment.FILES_DIR).toBe('/data/files')
+    for (const s of ['api', 'worker']) expect(services[s].volumes, s).toContain('files:/data/files')
+    expect(read('deploy/Dockerfile')).toMatch(/mkdir -p \/data\/files && chown -R node:node \/data/)
+    const b = read('deploy/backup.sh')
+    expect(b.indexOf('pg_dump --format')).toBeLessThan(b.indexOf('tar -cf')) // a file can be extra, never missing
+    expect(b.indexOf('FILES BACKUP FAILED')).toBeLessThan(b.indexOf('-mtime')) // a failed copy deletes nothing
+  })
   it('the restore test restores into a scratch database, compares the data, checks the schema, and cleans up', () => {
     const r = read('deploy/restore-test.sh')
     expect(r).toContain('create database')
@@ -147,7 +156,15 @@ describe('backup scripts', () => {
     expect(r).toContain('sha256sum')
     expect(r).toContain('pg_policies')
     expect(r).toContain('trap cleanup EXIT')
+    expect(r).toContain('tar -xf')
     expect(r).not.toMatch(/drop database[^\n]*PGDATABASE/) // never the live one
+  })
+  it('a restore checks both files first, makes the role a new server lacks, and changes the database all or nothing', () => {
+    const r = read('deploy/restore.sh')
+    const order = ['sha256sum -c', 'create role ap_app', 'pg_restore --', 'tar -xf'].map((x) => r.indexOf(x))
+    expect(order).not.toContain(-1)
+    expect(order).toEqual([...order].sort((a, b) => a - b))
+    expect(r).toContain('--single-transaction')
   })
   it('the loop runs the backup script that the compose file mounts', () => {
     expect(read('deploy/backup-loop.sh')).toContain('/deploy/backup.sh')
