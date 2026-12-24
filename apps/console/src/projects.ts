@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { loadClientComponents, openProject, createProject, projectKey, readProject, type NewProjectOptions, type ProjectMeta, type ProjectRegistry, type SdkSources } from '@ap/builder'
 import type { ComponentRegistry } from '@ap/core'
@@ -31,8 +31,6 @@ export interface ProjectManagerOptions {
   components: ComponentRegistry
   /** Environment for git and gh (tests point it at a clean config). */
   gitEnv?: NodeJS.ProcessEnv
-  /** Names of the components the platform ships, which are never unloaded. */
-  baseNames: Set<string>
 }
 
 /**
@@ -127,34 +125,14 @@ export class ProjectManager {
   }
 
   /** Components that belong to the open project: `clients/<ws>/<name>/components/<folder>/<box>`. */
-  private projectComponentNames(): string[] {
-    const out: string[] = []
-    if (!this.cur) return out
-    const clients = join(this.cur.root, 'clients')
-    if (!existsSync(clients)) return out
-    for (const ws of readdirSync(clients)) {
-      const wsDir = join(clients, ws)
-      if (!statSync(wsDir).isDirectory()) continue
-      for (const name of readdirSync(wsDir)) {
-        const base = join(wsDir, name, 'components')
-        if (!existsSync(base)) continue
-        for (const folder of readdirSync(base)) {
-          const fd = join(base, folder)
-          if (!statSync(fd).isDirectory()) continue
-          for (const box of readdirSync(fd)) if (existsSync(join(fd, box, 'component.ts'))) out.push(`${folder}/${box}`)
-        }
-      }
-    }
-    return out
-  }
   private unloadComponents() {
-    for (const n of this.projectComponentNames()) if (!this.o.baseNames.has(n)) this.o.components.unregister(n)
+    this.o.components.clearWorkspaces()
   }
   /** Loads the project's own components of every workspace folder (`clients/<workspace>/<name>/components/...`). */
   async loadComponents() {
     const clients = this.clientsDir()
     if (!existsSync(clients)) return
-    for (const ws of readdirSync(clients, { withFileTypes: true }).filter((d) => d.isDirectory())) await loadClientComponents(join(clients, ws.name), this.o.components)
+    for (const ws of readdirSync(clients, { withFileTypes: true }).filter((d) => d.isDirectory())) await loadClientComponents(join(clients, ws.name), this.o.components.scoped(ws.name))
   }
 
   /** Reads the project marker of a folder without opening it (the picker shows the name). */

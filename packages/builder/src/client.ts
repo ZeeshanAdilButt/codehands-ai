@@ -193,10 +193,9 @@ export function setComponentImporter(fn: ComponentImporter | undefined) {
 }
 export const importComponent: ComponentImporter = (file) => importer(file)
 
-/** Puts a definition into the registry, replacing an older one of the same name (the registry has no replace). */
+/** Puts a definition into the registry, replacing an older one of the same name. */
 export function registerOrReplace(registry: ComponentRegistry, def: ComponentDef) {
-  if (!registry.has(def.name)) registry.register(def)
-  else (registry as any).map?.set(def.name, def)
+  registry.put(def)
 }
 
 export interface LoadReport {
@@ -204,7 +203,7 @@ export interface LoadReport {
   failed: { file: string; error: string }[]
 }
 
-/** Loads `clients/*\/components/<folder>/<name>/component.ts` into the registry so workflows can use them. */
+/** Loads `<dir>/*\/components/<folder>/<name>/component.ts`. Give the registry of the workspace the folder belongs to (`registry.scoped`). */
 export async function loadClientComponents(clientsDir: string, registry: ComponentRegistry, only?: string): Promise<LoadReport> {
   const report: LoadReport = { loaded: [], failed: [] }
   if (!existsSync(clientsDir)) return report

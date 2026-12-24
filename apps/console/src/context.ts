@@ -62,7 +62,7 @@ export interface ConsoleContext {
   /** One build manager per workspace: its client folders are clients/<workspace>/. */
   buildsFor: (tenant: string) => BuildManager
   blueprints: BlueprintRegistry
-  catalog: () => ReturnType<typeof catalogOf>
+  catalog: (tenant?: string) => ReturnType<typeof catalogOf>
   /** The platform's own components (library and blueprints), without any built in a client folder. Generate uses only these, so accepting a Build never changes what a spec generates. */
   baseCatalog: () => ReturnType<typeof catalogOf>
   close: () => Promise<void>
@@ -169,9 +169,10 @@ export async function createConsoleContext(o: ConsoleOptions = {}): Promise<Cons
   if (o.scriptFile && existsSync(o.scriptFile)) extra.push(new ScriptedProvider(JSON.parse(readFileSync(o.scriptFile, 'utf8'))))
   const providers = new ProviderRegistry({ settings, env, extra, overrides: o.providerOverrides, anthropicBaseUrl: o.anthropicBaseUrl, anthropicFetch: o.modelFetch, savedAnthropicKey: () => savedAnthropicKey(aiVault), claude: o.claude, codex: o.codex })
 
-  const catalog = () => catalogOf(p.registry)
+  const catalog = (tenant?: string) => catalogOf(tenant ? p.registry.scoped(tenant) : p.registry)
   const baseNames = new Set(p.registry.list().map((d) => d.name))
-  const baseCatalog = () => catalog().filter((e) => baseNames.has(e.name))
+  // no workspace's own boxes: the registry itself holds only the platform's
+  const baseCatalog = () => catalogOf(p.registry).filter((e) => baseNames.has(e.name))
   const projects = new ProjectManager({
     enabled: !!o.projects,
     fixedClientsDir,
@@ -180,7 +181,6 @@ export async function createConsoleContext(o: ConsoleOptions = {}): Promise<Cons
     sdk: o.projects?.sdk ?? { root: repoRoot, zodDir: join(repoRoot, 'node_modules', 'zod') },
     components: p.registry,
     gitEnv: o.projects?.gitEnv,
-    baseNames,
   })
   const isolate = env.AP_BOX_ISOLATION === 'on' || (env.AP_BOX_ISOLATION !== 'off' && (!o.projects || ISOLATE_DESKTOP_BY_DEFAULT))
   preflight() // also takes the server's own node option out of what the programs it starts inherit
@@ -212,8 +212,8 @@ export async function createConsoleContext(o: ConsoleOptions = {}): Promise<Cons
         repoRoot,
         clientsDir: join(cdir, tenant),
         dataDir: join(projects.dataDir(), 'tenants', tenant),
-        registry: p.registry,
-        catalog: catalog(),
+        registry: p.registry.scoped(tenant),
+        catalog: catalog(tenant),
         librarySrc: o.tools?.librarySrc ?? join(repoRoot, 'packages', 'components', 'src'),
         // a project type-checks against its own vendored SDK, with no internet and no global install
         ...(root ? { tsconfigBase: join(root, '.jiffy', 'sdk', 'tsconfig.base.json') } : {}),
@@ -237,7 +237,7 @@ export async function createConsoleContext(o: ConsoleOptions = {}): Promise<Cons
     if (o.projects.open) await projects.open(o.projects.open)
   } else {
     // accepted client components of every workspace are loaded again on start
-    for (const t of readdirSync(fixedClientsDir, { withFileTypes: true }).filter((d) => d.isDirectory())) await loadClientComponents(join(fixedClientsDir, t.name), p.registry)
+    for (const t of readdirSync(fixedClientsDir, { withFileTypes: true }).filter((d) => d.isDirectory())) await loadClientComponents(join(fixedClientsDir, t.name), p.registry.scoped(t.name))
   }
   void providers.readiness().catch(() => {}) // warm the readiness check so the first screen is quick
 
