@@ -12,6 +12,7 @@ import { Avatar, Button, ConfirmHost, Dialog, EmptyState, Card, Field, Icon, Ico
 interface Me {
   user: { id: string; email: string; name: string }
   memberships: { id: string; role: string; tenantId: string | null; workspace?: { id: string; name: string } }[]
+  version?: string
 }
 
 export const Logo = () => (
@@ -241,6 +242,7 @@ export function Shell({ me, reloadMe }: { me: Me; reloadMe: () => Promise<void> 
     { label: '', separator: true },
     { label: 'Keyboard shortcuts', icon: 'keyboard', hint: '?', onSelect: () => setHelp(true) },
     ...(!desktop ? [{ label: 'Change password', icon: 'key' as const, onSelect: () => setChanging(true) }, { label: 'Sign out', icon: 'logout' as const, danger: true, onSelect: () => void signOut() }] : []),
+    ...(me.version ? [{ label: `Version ${me.version}`, heading: true } as MenuItem] : []),
   ]
 
   const navLink = (n: NavItem) => {

@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path'
 import { serve } from '@hono/node-server'
 import { allMigrations, createLogger, createPgDatabase, createPgliteDatabase, dumpLogical, exitOnCrash, maskSecrets, migrate, restoreLogical } from '@ap/adapters'
 import { AuthError, AccountService } from '@ap/services'
-import { createPlatform, migrateAll, registerDemoSystems, seedOrderIntake, startTimers, type Platform } from '@ap/control-api'
+import { APP_VERSION, createPlatform, migrateAll, registerDemoSystems, seedOrderIntake, startTimers, type Platform } from '@ap/control-api'
 import { fileURLToPath } from 'node:url'
 import { addressProblem, createHostedApp } from './web.ts'
 import { workerHealth } from './health.ts'
@@ -22,6 +22,7 @@ import type { DatabaseRoot } from '@ap/ports'
  *   outbox                        invitation and reset links that were not emailed
  *   backup --out FILE             logical backup as JSON (small installations; use pg_dump for big ones)
  *   restore --in FILE             load a logical backup into a fresh, migrated database
+ *   version                       print the version of this code; opens no database
  */
 const args = process.argv.slice(2)
 const cmd = args[0]
@@ -111,7 +112,9 @@ function shutdown(fn: () => Promise<void>) {
 }
 
 async function main() {
-  if (cmd === 'migrate') {
+  if (cmd === 'version') {
+    log(APP_VERSION)
+  } else if (cmd === 'migrate') {
     refuseTemplateValues()
     const root = await openRoot()
     if (flag('status')) {
@@ -229,7 +232,7 @@ async function main() {
     log(`restored ${r.rows} rows in ${r.tables} tables`)
     await root.close()
   } else {
-    die('usage: ops migrate [--status] | api | worker | create-owner --email E | reset-link --email E | outbox | backup --out FILE | restore --in FILE')
+    die('usage: ops migrate [--status] | api | worker | create-owner --email E | reset-link --email E | outbox | backup --out FILE | restore --in FILE | version')
   }
 }
 
