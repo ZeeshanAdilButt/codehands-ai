@@ -129,6 +129,7 @@ A rule whose type does not fit the expected value (a tolerance on a text) is com
 | Call | Role | What it gives the screen |
 | --- | --- | --- |
 | `GET /v1/workflows/:name/deployments` | any | labels, bundles (with prompt versions and score) and the label history |
+| `GET /v1/workflows/:name/deployments/:id/files` | any | what one bundle runs with, as files: `workflow.yaml` with the tuned settings, the pinned prompt texts and the stored custom code, each with a line on what it is for and the steps that use it |
 | `GET /v1/workflows/:name/compare?from=&to=` | any | boxes added, removed or changed, arrows, per-box settings, prompt texts and custom code files between two bundles |
 | `POST /v1/workflows/:name/labels` | builder | `{ label, bundleId, minScore?, splitPercent? }`. `live` and `canary` need the owner, because both take live runs. A canary needs `splitPercent`. Staging, live and canary must compile with no missing component |
 | `POST /v1/workflows/:name/rollback` | owner | `{ label? }` goes one step back; 409 when there is nothing earlier |
@@ -411,6 +412,7 @@ Three rules sit on top: only an owner may put a bundle on the `live` or `canary`
 | `GET /v1/workflows/:name/needs-code` | `platform.read` | owner, builder |
 | `GET /v1/workflows/:name/boxes/:nodeId/runs` | `platform.read` | owner, builder |
 | `GET /v1/workflows/:name/compare` | `platform.read` | owner, builder |
+| `GET /v1/workflows/:name/deployments/:id/files` | `platform.read` | owner, builder |
 | `GET /v1/components/:folder/:name/usage` | `platform.read` | owner, builder |
 | `GET /v1/sources` | `platform.read` | owner, builder |
 | `GET /v1/blueprints`, `GET /v1/blueprints/:name` | `platform.read` | owner, builder |
