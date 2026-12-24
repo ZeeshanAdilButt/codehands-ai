@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { pgDriverFromPool, createSqlDatabase } from '@ap/connectors'
 import { ConnectionService } from '@ap/services'
 import { basicLib, miniPlatform, T } from './helpers.ts'
@@ -20,7 +20,7 @@ describe('one pool per client database', () => {
         },
       },
       http: {},
-    })
+    }, undefined, 50)
     const row = { name: 'erp', env: 'live' as const, kind: 'counted', settings: {}, readOnly: true, secretRef: 'AP_CONNECTION_ERP' }
     await service.upsert(T, row)
     return { p, service, made, closed, set: (s: string) => (secret = s), breakIt: (b: boolean) => (broken = b) }
@@ -34,9 +34,23 @@ describe('one pool per client database', () => {
     t.set('two')
     await t.service.database(T, 'erp', 'live')
     await t.service.database(T, 'erp', 'live')
-    expect([t.made, t.closed]).toEqual([['one', 'two'], ['one']])
+    await vi.waitFor(() => expect([t.made, t.closed]).toEqual([['one', 'two'], ['one']]))
     await t.service.close()
     expect(t.closed).toEqual(['one', 'two'])
+    await t.p.close()
+  })
+
+  it('a replaced pool stays open while a box that holds it still asks it', async () => {
+    const t = await setup()
+    const held = await t.service.database(T, 'erp', 'live')
+    t.set('two')
+    await t.service.database(T, 'erp', 'live')
+    for (let i = 0; i < 5; i++) {
+      await new Promise((r) => setTimeout(r, 20))
+      await held.query('select 1')
+    }
+    expect(t.closed).toEqual([])
+    await vi.waitFor(() => expect(t.closed).toEqual(['one']))
     await t.p.close()
   })
 

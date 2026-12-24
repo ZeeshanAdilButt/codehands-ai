@@ -99,6 +99,15 @@ export function readOnlyDatabase(name: string, inner: Database, o: { dryRunWrite
 }
 
 const MAX_POOLS = 100
+/** A pool that was replaced is closed once nothing has used it for this long: a running box may still hold it. */
+const RETIRE_MS = 5 * 60_000
+interface Pool {
+  stamp: string
+  db: Promise<Database>
+  /** Queries running on it now, and when the last one started or ended. */
+  busy: number
+  at: number
+}
 /** A database that could not be made, or cannot be closed cleanly, has nothing left to do for it. */
 const closeDatabase = (db: Promise<Database>) => db.then((d) => (d as { close?: () => Promise<void> }).close?.()).catch(() => {})
 
@@ -122,8 +131,10 @@ class Bucket {
 export class ConnectionService implements ConnectionFactory {
   private buckets = new Map<string, Bucket>()
   /** One client database (with its pool) per connection, made again when its row or secret changes. Least used first. */
-  private pools = new Map<string, { stamp: string; db: Promise<Database> }>()
-  constructor(private root: DatabaseRoot, private vault: Vault, private drivers: Drivers, private clock: Clock = { now: () => new Date() }) {}
+  private pools = new Map<string, Pool>()
+  /** Replaced pools that are not closed yet. */
+  private retired = new Set<Pool>()
+  constructor(private root: DatabaseRoot, private vault: Vault, private drivers: Drivers, private clock: Clock = { now: () => new Date() }, private retireMs = RETIRE_MS) {}
 
   async upsert(tenantId: string, c: ConnectionRow & { stagingTarget?: string }): Promise<void> {
     if (c.secretRef && /[\s=]/.test(c.secretRef)) throw new BadRequestError('secretRef is a name in the vault, not the secret itself')
@@ -176,31 +187,65 @@ export class ConnectionService implements ConnectionFactory {
     return () => b!.take(name)
   }
 
-  private pooled(key: string, stamp: string, make: () => Promise<Database>): Promise<Database> {
+  private pooled(key: string, stamp: string, make: () => Promise<Database>): Pool {
     const had = this.pools.get(key)
     this.pools.delete(key)
     if (had?.stamp === stamp) {
       this.pools.set(key, had)
-      return had.db
+      return had
     }
-    if (had) void closeDatabase(had.db)
-    const db = make()
-    this.pools.set(key, { stamp, db })
-    db.catch(() => {
-      if (this.pools.get(key)?.db === db) this.pools.delete(key)
+    if (had) this.retire(had)
+    const pool: Pool = { stamp, db: make(), busy: 0, at: Date.now() }
+    this.pools.set(key, pool)
+    pool.db.catch(() => {
+      if (this.pools.get(key) === pool) this.pools.delete(key)
     })
     if (this.pools.size > MAX_POOLS) {
       const [oldest, entry] = this.pools.entries().next().value!
       this.pools.delete(oldest)
-      void closeDatabase(entry.db)
+      this.retire(entry)
     }
-    return db
+    return pool
+  }
+
+  private retire(pool: Pool): void {
+    this.retired.add(pool)
+    pool.at = Date.now()
+    const look = () => {
+      if (!this.retired.has(pool)) return
+      const left = pool.at + this.retireMs - Date.now()
+      if (pool.busy || left > 0) return void setTimeout(look, Math.max(left, 20)).unref()
+      this.retired.delete(pool)
+      void closeDatabase(pool.db)
+    }
+    setTimeout(look, this.retireMs).unref()
+  }
+
+  /** The database of a pool, counting what runs on it, so that it is not closed under a query. */
+  private async counted(pool: Pool): Promise<Database> {
+    const db = await pool.db
+    const during = async <T>(work: () => Promise<T>): Promise<T> => {
+      pool.busy++
+      pool.at = Date.now()
+      try {
+        return await work()
+      } finally {
+        pool.busy--
+        pool.at = Date.now()
+      }
+    }
+    return {
+      query: (sql, params) => during(() => db.query(sql, params)) as ReturnType<Database['query']>,
+      exec: (sql) => during(() => db.exec(sql)),
+      transaction: (fn) => during(() => db.transaction(fn)),
+    }
   }
 
   /** Closes every client database this service opened. */
   async close(): Promise<void> {
-    const all = [...this.pools.values()]
+    const all = [...this.pools.values(), ...this.retired]
     this.pools.clear()
+    this.retired.clear()
     await Promise.all(all.map((e) => closeDatabase(e.db)))
   }
 
@@ -211,7 +256,7 @@ export class ConnectionService implements ConnectionFactory {
     const secret = await this.secretOf(tenantId, r)
     const context = { settings: r.settings, secret }
     // these two answer with an instance that somebody else registered and owns: nothing to keep or to close
-    const inner = await (r.kind === 'pglite' || r.kind === 'fake' ? make(context) : this.pooled(`${tenantId}/${name}/${env}`, stableHash({ kind: r.kind, ...context }), () => make(context)))
+    const inner = await (r.kind === 'pglite' || r.kind === 'fake' ? make(context) : this.counted(this.pooled(`${tenantId}/${name}/${env}`, stableHash({ kind: r.kind, ...context }), () => make(context))))
     const take = this.limit(tenantId, name, env, r.rate_limit_per_min)
     const guarded: Database = r.read_only ? readOnlyDatabase(name, inner, { dryRunWrites: env === 'staging' && !!r.settings?.dryRunWrites }) : inner
     return {
