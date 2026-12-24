@@ -6,7 +6,7 @@ import { RecoveryCodes, SetupForm, useForm } from './TwoFactorSetup'
 import { Button, ErrorBox, LinkButton, Field as FormField, Input, Notice, Skeleton } from './ui'
 
 const Logo = () => (
-  <svg viewBox="0 0 32 32" aria-hidden="true" width="32" height="32"><rect width="32" height="32" rx="8" fill="var(--accent)" /><path d="M18 5L8 18h7l-1 9 10-13h-7z" fill="var(--accent-ink)" /></svg>
+  <svg viewBox="0 0 32 32" aria-hidden="true" width="32" height="32"><rect width="32" height="32" rx="8" fill="var(--ink)" /><path d="M18 5L8 18h7l-1 9 10-13h-7z" fill="var(--bg)" /></svg>
 )
 
 function Frame({ title, sub, children }: { title: string; sub?: string; children: ReactNode }) {

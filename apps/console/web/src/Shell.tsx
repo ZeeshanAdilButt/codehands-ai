@@ -18,7 +18,7 @@ interface Me {
 }
 
 export const Logo = () => (
-  <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="var(--accent)" /><path d="M18 5L8 18h7l-1 9 10-13h-7z" fill="var(--accent-ink)" /></svg>
+  <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="var(--ink)" /><path d="M18 5L8 18h7l-1 9 10-13h-7z" fill="var(--bg)" /></svg>
 )
 
 type Theme = 'light' | 'dark' | 'auto'

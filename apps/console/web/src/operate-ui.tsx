@@ -152,17 +152,18 @@ const STATUS: Record<string, { tone?: 'g' | 'w' | 'b' | 'a'; label: string; icon
   finished: { tone: 'g', label: 'Finished', icon: 'checkCircle' },
   ok: { tone: 'g', label: 'Done', icon: 'checkCircle' },
   failed: { tone: 'b', label: 'Failed', icon: 'xCircle' },
-  waiting: { tone: 'w', label: 'Needs you', icon: 'clock' },
-  running: { tone: 'a', label: 'Running', icon: 'play' },
+  waiting: { tone: 'a', label: 'Needs you', icon: 'clock' },
+  running: { label: 'Running', icon: 'play' },
   queued: { label: 'Queued', icon: 'list' },
   cancelled: { label: 'Cancelled', icon: 'minus' },
   skipped: { label: 'Skipped', icon: 'minus' },
 }
 export const statusLabel = (s: string) => STATUS[s]?.label ?? s
 
-/** A status as an icon and a word, so it never depends on colour alone. */
+/** A status in a word. What went as planned is quiet; trouble and what waits for you stand out. */
 export function StatusPill({ status, label }: { status: string; label?: string }) {
   const s = STATUS[status] ?? { label: status, icon: 'minus' as IconName }
+  if (!s.tone || s.tone === 'g') return <span className="op-quiet">{label ?? s.label}</span>
   return <Chip tone={s.tone} icon={s.icon}>{label ?? s.label}</Chip>
 }
 
