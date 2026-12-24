@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -168,6 +168,25 @@ describe('packing and loading', () => {
     write(join(scratch, 'pack', 'secret.ts'), 'export const s = 1\n')
     write(join(root, 'f', 'components', BOX, 'component.ts'), `import { s } from '../../../../../secret.ts'\nexport default s\n`)
     await expect(packCode({ workspaceDir: root, client: 'f', ir })).rejects.toThrow(/outside the workspace/)
+  })
+  it('refuses a tables.yaml that is a link to a file elsewhere, and more code than an import takes', async () => {
+    const root = join(scratch, 'pack-2', 'ws')
+    write(join(scratch, 'pack-2', 'outside', 'tables.yaml'), 'tables: {}\n')
+    mkdirSync(root, { recursive: true })
+    // a linked folder: Windows lets anyone make one, unlike a linked file
+    symlinkSync(join(scratch, 'pack-2', 'outside'), join(root, 'linked'), 'junction')
+    await expect(packCode({ workspaceDir: root, client: 'linked', ir })).rejects.toThrow(/outside the workspace/)
+    write(join(root, 'big', 'components', BOX, 'component.ts'), `import data from './data.json'\nexport default data\n`)
+    write(join(root, 'big', 'components', BOX, 'data.json'), JSON.stringify('x'.repeat(11 * 1024 * 1024)))
+    await expect(packCode({ workspaceDir: root, client: 'big', ir })).rejects.toThrow(/larger than 10 MB/)
+  })
+  it('a box that imports a part of zod is packed without it, and runs', async () => {
+    const root = join(scratch, 'pack-3', 'ws')
+    write(join(root, 'f', 'components', BOX, 'component.ts'), component('part').replace(`from 'zod'`, `from 'zod/v4'`).replace(/^import \{ Who.*$/m, 'const Who = z.object({ who: z.string() })'))
+    const code = (await packCode({ workspaceDir: root, client: 'f', ir }))!
+    expect(Object.keys(code.files)).toEqual([`f/components/${BOX}/component.ts`])
+    const [def] = await isolatedCode({ repoRoot, zodDir: join(repoRoot, 'node_modules', 'zod'), cacheDir: join(scratch, 'cache') }).load(code, 't')
+    expect(def.name).toBe(BOX)
   })
   it('never reads a file that is not in the deployment, and has nothing to pack for library boxes', async () => {
     const onDisk = join(scratch, 'pack', 'secret.ts').replace(/\\/g, '/')

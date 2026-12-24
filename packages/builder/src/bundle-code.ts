@@ -1,8 +1,14 @@
-import { existsSync, readFileSync, readdirSync, realpathSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs'
+import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { TABLES_FILE, type BundleCode, type ComponentDef, type WorkflowIR } from '@ap/core'
 import { componentIn } from './client.ts'
-import { HOST_NAME, buildHere, importBuilt } from './component-loader.ts'
+import { buildHere, importBuilt } from './component-loader.ts'
+
+/** What the server gives a box: the platform and zod, its parts (`zod/v4`) too. Nothing of these is stored. */
+const PLATFORM = /^(zod(\/.+)?|@ap\/(core|components|ports))$/
+
+/** The most a deployment may carry. An import takes files up to 20 MB, and JSON text is longer than the code in it. */
+const MAX_CODE_BYTES = 10 * 1024 * 1024
 
 /**
  * Collects the custom code a workflow needs from the client folders of its workspace: each box's component and the local
@@ -20,20 +26,28 @@ export async function packCode(o: { workspaceDir: string; client: string; ir: Pi
     if (from) components[use] = from
   }
   const files: Record<string, string> = {}
+  let bytes = 0
+  /** Reads one file of the workspace, where it really is: a link to a file elsewhere is not followed. */
+  const take = (path: string, what: string) => {
+    const at = isAbsolute(path) ? path : join(root, path)
+    const inside = relative(root, realpathSync(at))
+    // on another drive Windows has no relative path, and gives the whole one
+    if (inside === '..' || inside.startsWith('..' + sep) || isAbsolute(inside)) throw new Error(`${what} ${path}, which is outside the workspace's client folders, so it cannot be deployed.`)
+    bytes += statSync(at).size
+    if (bytes > MAX_CODE_BYTES) throw new Error(`The custom code and the files it imports are larger than ${MAX_CODE_BYTES / 1024 / 1024} MB together, so they cannot be deployed. Keep data in a data table or a document.`)
+    files[path] = readFileSync(at, 'utf8')
+  }
   const tables = `${o.client}/${TABLES_FILE}`
-  if (existsSync(join(root, tables))) files[tables] = readFileSync(join(root, tables), 'utf8')
+  if (existsSync(join(root, tables))) take(tables, 'The declaration of data tables is')
   if (!Object.keys(components).length) return files[tables] === undefined ? undefined : { version: 1, components, files }
   const esbuild = await import('esbuild')
   const built = await esbuild.build({
     entryPoints: Object.values(components).map((f) => resolve(root, f)),
     outdir: join(root, '.pack'), // nothing is written; esbuild wants a name when there are several entry points
     bundle: true, write: false, metafile: true, format: 'esm', platform: 'node', logLevel: 'silent', absWorkingDir: root, tsconfigRaw: '{}',
-    plugins: [{ name: 'host-modules', setup: (b) => void b.onResolve({ filter: HOST_NAME }, (a) => ({ path: a.path, external: true })) }],
+    plugins: [{ name: 'host-modules', setup: (b) => void b.onResolve({ filter: PLATFORM }, (a) => ({ path: a.path, external: true })) }],
   })
-  for (const f of Object.keys(built.metafile.inputs).sort()) {
-    if (f.startsWith('..') || resolve(root, f) === f) throw new Error(`A component imports ${f}, which is outside the workspace's client folders, so it cannot be deployed.`)
-    files[f] = readFileSync(join(root, f), 'utf8')
-  }
+  for (const f of Object.keys(built.metafile.inputs).sort()) take(f, 'A component imports')
   return { version: 1, components, files }
 }
 
