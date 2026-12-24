@@ -75,6 +75,14 @@ export function wantedConnections(ir: { nodes?: Record<string, { use?: string; c
   return [...found]
 }
 
+/**
+ * A workflow of the user's own is live. The workspace that came with sample data has one live from the start: in the browser
+ * nothing in it counts, and on the desktop, where it is where you work, only what one of your client folders made.
+ */
+export function isLive(x: { desktop: boolean; demo: boolean; workflows: { name: string; labels: Record<string, unknown> }[]; folders: string[] }): boolean {
+  return x.workflows.some((w) => !!w.labels.live && (!x.demo || (x.desktop && x.folders.includes(w.name))))
+}
+
 /** A provider Ask AI could use now. The scripted one is for tests. */
 export const aiReady = (providers: { id: string; ready: boolean }[] | undefined): boolean => !!providers?.some((p) => p.ready && p.id !== 'scripted')
 

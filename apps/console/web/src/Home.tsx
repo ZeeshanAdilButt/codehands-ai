@@ -1,6 +1,6 @@
 import { useContext } from 'react'
 import { Hosted, getTenant, useGet, when } from './api'
-import { aiReady, checklist, homeState, nextStep, serverChecklist, stepNumber, wantedConnections, type HomeFacts, type Step } from './checklist'
+import { aiReady, checklist, homeState, isLive, nextStep, serverChecklist, stepNumber, wantedConnections, type HomeFacts, type Step } from './checklist'
 import type { ProjectsInfo } from './screens/Projects'
 import { Button, Card, Chip, DataTable, EmptyState, Icon, LinkButton, Notice, PageHeader, ProgressBar, Skeleton, SkeletonLines, Stat, type Column, type IconName } from './ui'
 
@@ -61,7 +61,7 @@ export function Home({ projects, owner }: { projects?: ProjectsInfo; owner: bool
     aiReady: aiReady(ai.data?.providers),
     desktop,
     hasProject: desktop ? !!projects?.current : !!about.data && !about.data.demo,
-    live: !about.data?.demo && (workflows.data ?? []).some((w) => w.labels.live),
+    live: isLive({ desktop, demo: !!about.data?.demo, workflows: workflows.data ?? [], folders: (clients.data ?? []).map((c) => c.workflow) }),
     interviews: interviews.data?.length ?? 0,
     generated: Math.max((interviews.data ?? []).filter((i) => i.phase === 'generated').length, clients.data?.length ?? 0),
     builtBox: (clients.data ?? []).some((c) => c.built > 0 || (c.needsCode === 0 && c.boxes > 0)),

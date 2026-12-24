@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { aiReady, checklist, homeState, nextStep, serverChecklist, stepNumber, wantedConnections, type HomeFacts, type ServerFacts } from '../web/src/checklist.ts'
+import { aiReady, checklist, homeState, isLive, nextStep, serverChecklist, stepNumber, wantedConnections, type HomeFacts, type ServerFacts } from '../web/src/checklist.ts'
 
 const none: HomeFacts = { aiReady: false, hasProject: false, desktop: true, interviews: 0, generated: 0, builtBox: false, ranSample: false, live: false }
 
@@ -89,5 +89,18 @@ describe('the checklist on a server, which has no builder', () => {
     ]
     const ir = { nodes: { a: { use: 'code/verify-erp' }, b: { use: 'actions/send-email', config: {} }, c: { use: 'actions/http-request', config: { connection: 'shop' } }, d: { use: 'code/plain' }, e: {} } }
     expect(wantedConnections(ir, components)).toEqual(['erp', 'mail', 'shop'])
+  })
+})
+
+describe('whether something of yours is live', () => {
+  const workflows = [{ name: 'order-intake', labels: { live: {} } }, { name: 'returns', labels: { draft: {} } }]
+
+  it('does not count the sample workflow of the Demo workspace', () => {
+    expect(isLive({ desktop: false, demo: true, workflows, folders: ['order-intake'] })).toBe(false)
+    expect(isLive({ desktop: false, demo: false, workflows, folders: [] })).toBe(true)
+  })
+  it('on the desktop, where that workspace is the one you work in, counts what a client folder of yours made', () => {
+    expect(isLive({ desktop: true, demo: true, workflows, folders: ['returns'] })).toBe(false)
+    expect(isLive({ desktop: true, demo: true, workflows, folders: ['order-intake'] })).toBe(true)
   })
 })
