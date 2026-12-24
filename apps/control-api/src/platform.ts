@@ -336,6 +336,7 @@ export async function createPlatform(o: PlatformOptions = {}) {
     close: async () => {
       await mcpService.close()
       await mcp?.close()
+      await connections.close()
       if (!o.database) await root.close()
     },
   }
