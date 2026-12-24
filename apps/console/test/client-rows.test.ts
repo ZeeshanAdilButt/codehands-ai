@@ -36,5 +36,6 @@ describe('data shown to a client as labelled rows', () => {
     expect(rows([{ a: 1 }])).toEqual([{ label: 'Items', columns: ['A'], table: [['1']] }])
     expect(rows(null)).toEqual([])
     expect(rows({})).toEqual([])
+    expect(rows({ extra: {} })).toEqual([{ label: 'Extra', text: '-' }])
   })
 })

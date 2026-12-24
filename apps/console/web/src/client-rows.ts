@@ -13,7 +13,8 @@ function text(v: unknown): string {
   if (flat(v)) return plain(v)
   if (Array.isArray(v)) return v.every(flat) ? v.map(plain).join(', ') || '-' : 'see the full data'
   const entries = Object.entries(v as object)
-  return entries.length && entries.length <= 6 && entries.every(([, x]) => flat(x)) ? entries.map(([k, x]) => `${words(k)}: ${plain(x)}`).join(', ') : 'see the full data'
+  if (!entries.length) return '-'
+  return entries.length <= 6 && entries.every(([, x]) => flat(x)) ? entries.map(([k, x]) => `${words(k)}: ${plain(x)}`).join(', ') : 'see the full data'
 }
 
 function row(label: string, v: unknown): Row {
