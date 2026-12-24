@@ -58,7 +58,7 @@ export async function walkOperate(browser: Browser, combo: Combo, creds: { owner
   await step('runs: a status tab', async () => { await go('/runs'); await page.click('.segmented button:has-text("Failed")'); await page.waitForSelector('.dt tbody tr, .op-rowcard', { timeout: 5000 }).catch(() => { throw new Error('no failed runs listed') }) })
   await step('runs: search', async () => { await page.fill('input[role=searchbox]', 'timeout'); await page.waitForTimeout(900) })
   await step('runs: clear the filters', async () => { await page.click('button:has-text("Clear filters")') })
-  await step('runs: a saved view', async () => { await page.click('.op-view button:has-text("Needs attention")'); await page.waitForTimeout(500) })
+  await step('runs: a saved view', async () => { await page.click('button:has-text("More filters")'); await page.click('.op-view button:has-text("Needs attention")'); await page.waitForTimeout(500) })
   await step('runs: next page', async () => { await go('/runs'); await page.click('button:has-text("Next")'); await page.waitForTimeout(500) })
   await step('runs: open a run from the list', async () => { await go('/runs'); await page.locator('.dt tbody tr a').first().click(); await page.waitForSelector('.wf-row') })
 

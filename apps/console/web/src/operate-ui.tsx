@@ -43,8 +43,8 @@ export function ago(iso: string | null | undefined, now = Date.now()): string {
   return new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: ms > 300 * 86_400_000 ? 'numeric' : undefined })
 }
 export const exact = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'medium' }) : '')
-/** A failure's cause as the server groups it has N in place of every number. On screen it starts like a sentence and the numbers are left open. */
-export const causeWords = (c: string) => { const t = c.replace(/\bN(\.N)?\b/g, '#'); return t.charAt(0).toUpperCase() + t.slice(1) }
+/** Why runs failed, in the words of the newest one. The `cause` is only the key the server groups by, with the numbers taken out. */
+export const causeWords = (c: { cause: string; example?: string }) => { const t = c.example ?? c.cause; return t.charAt(0).toUpperCase() + t.slice(1) }
 export const short = (id: string) => id.slice(-8)
 /**
  * "Version 3" for a deployment id. The server gives every version of a workflow, newest first, and none is ever deleted, so a
@@ -200,23 +200,50 @@ export function useStepNames(workflows: (string | null | undefined)[]) {
 }
 
 const TICK: Record<string, string> = { finished: 'finished', failed: 'failed', waiting: 'waiting', running: 'running', queued: 'running' }
+type LineRun = { id: string; status: string; createdAt: string; workflow?: string }
+const tickOf = (r: LineRun) => TICK[r.status] ?? 'other'
+const lineWords = (shown: LineRun[]) => {
+  const n = (s: string) => shown.filter((r) => tickOf(r) === s).length
+  return [n('failed') && `${n('failed')} failed`, n('waiting') && plural(n('waiting'), 'needs you', 'need you'), n('running') && `${n('running')} running`, n('finished') && `${n('finished')} finished`].filter(Boolean).join(', ') || 'none'
+}
+
 /**
  * The run line: one tick per run, oldest at the left. Finished is short and quiet, failed is tall and red, waiting for a person is
  * blue, running is open. It means the same wherever it is shown. `runs` come newest first, as the server gives them.
  */
-export function RunLine({ runs, max = 40, links }: { runs: { id: string; status: string; createdAt: string; workflow?: string }[]; max?: number; links?: boolean }) {
+export function RunLine({ runs, max = 40 }: { runs: LineRun[]; max?: number }) {
   const shown = runs.slice(0, max).reverse()
-  const n = (s: string) => shown.filter((r) => (TICK[r.status] ?? 'other') === s).length
-  const say = [n('failed') && `${n('failed')} failed`, n('waiting') && plural(n('waiting'), 'needs you', 'need you'), n('running') && `${n('running')} running`, n('finished') && `${n('finished')} finished`].filter(Boolean).join(', ')
   return (
-    <span className={`runline${links ? ' big' : ''}`} role="img" aria-label={`Last ${plural(shown.length, 'run')}: ${say || 'none'}`}>
-      {shown.map((r) => {
-        const title = `${statusLabel(r.status)}, ${ago(r.createdAt)}`
-        const s = TICK[r.status] ?? 'other'
-        // the ticks are a shortcut for the mouse: the list under them has the same runs as links
-        return links ? <a key={r.id} data-s={s} title={title} href={`#/runs/${r.id}`} tabIndex={-1} aria-hidden="true" /> : <i key={r.id} data-s={s} title={title} />
-      })}
+    <span className="runline" role="img" aria-label={`Last ${plural(shown.length, 'run')}: ${lineWords(shown)}`}>
+      {shown.map((r) => <i key={r.id} data-s={tickOf(r)} title={`${statusLabel(r.status)}, ${ago(r.createdAt)}`} />)}
     </span>
+  )
+}
+
+/**
+ * The large run line at the top of a screen. Every tick opens its run, and the line under it says which run is pointed at. It is
+ * one stop for the Tab key: the arrows, Home and End move along it.
+ */
+export function RunStrip<R extends LineRun>({ runs, max = 50, say }: { runs: R[]; max?: number; say: (r: R) => string }) {
+  const shown = runs.slice(0, max).reverse()
+  const [at, setAt] = useState<string>()
+  const box = useRef<HTMLDivElement>(null)
+  const cur = shown.find((r) => r.id === at)
+  const stop = cur?.id ?? shown[shown.length - 1]?.id
+  const move = (e: React.KeyboardEvent) => {
+    const i = shown.findIndex((r) => r.id === stop)
+    const to = e.key === 'ArrowLeft' ? i - 1 : e.key === 'ArrowRight' ? i + 1 : e.key === 'Home' ? 0 : e.key === 'End' ? shown.length - 1 : -1
+    if (to < 0 || to >= shown.length) return
+    e.preventDefault()
+    ;(box.current?.children[to] as HTMLElement | undefined)?.focus()
+  }
+  return (
+    <div className="runstrip" onMouseLeave={() => setAt(undefined)}>
+      <div ref={box} className="runline big" role="group" aria-label={`Last ${plural(shown.length, 'run')}: ${lineWords(shown)}`} onKeyDown={move}>
+        {shown.map((r) => <a key={r.id} data-s={tickOf(r)} href={`#/runs/${r.id}`} aria-label={say(r)} tabIndex={r.id === stop ? 0 : -1} onFocus={() => setAt(r.id)} onBlur={() => setAt(undefined)} onMouseEnter={() => setAt(r.id)} />)}
+      </div>
+      <p aria-hidden="true">{cur ? say(cur) : `The last ${plural(shown.length, 'run')}, newest at the right. Point at one to see it, click to open it.`}</p>
+    </div>
   )
 }
 

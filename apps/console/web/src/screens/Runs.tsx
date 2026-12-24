@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { go, useGet } from '../api'
 import { PageHead } from '../ui'
 import { DataTable, type Column } from '../ui'
-import { EmptyState, ErrorState, Section, Segmented, SearchBox, RunLine, StatusPill, Pager, Tag, Skeleton, ago, causeWords, dur, exact, num, plural, short, usd, useNarrow, useQuery, useStepNames, useStored } from '../operate-ui'
+import { EmptyState, ErrorState, Section, Segmented, SearchBox, RunStrip, StatusPill, Pager, Tag, Skeleton, ago, causeWords, dur, exact, num, plural, short, usd, useNarrow, useQuery, useStepNames, useStored } from '../operate-ui'
 import { RunDetail } from './RunDetail'
 import { Review } from './Review'
 import { Tests } from './Tests'
@@ -12,12 +12,12 @@ export { RunDetail, Review, Tests }
 interface RunRow {
   id: string; workflow: string; bundleId: string | null; status: string; mode: string; trigger: string | null; customer: string | null
   costUsd: number; tokens: number; error: string | null; parentRunId: string | null; createdAt: string; finishedAt: string | null
-  durationMs: number | null; boxes: number; stoppedAt: string | null; waitingSince: string | null
+  durationMs: number | null; boxes: number; stoppedAt: string | null; waitingSince: string | null; about?: string | null
 }
 interface RunList {
   items: RunRow[]; total: number; totalCostUsd: number; limit: number; offset: number; counts: Record<string, number>
   workflows: { value: string; runs: number }[]; triggers: { value: string; runs: number }[]; customers: { value: string; runs: number }[]
-  causes: { cause: string; nodeId: string | null; count: number; runIds: string[]; lastSeen: string }[]
+  causes: { cause: string; example?: string; nodeId: string | null; count: number; runIds: string[]; lastSeen: string }[]
 }
 
 const RANGES: [string, string, number][] = [['all', 'Any time', 0], ['1h', 'Last hour', 3600e3], ['24h', 'Last 24 hours', 86400e3], ['7d', 'Last 7 days', 7 * 86400e3], ['30d', 'Last 30 days', 30 * 86400e3]]
@@ -82,6 +82,9 @@ export function Runs() {
   useEffect(() => { const id = setInterval(() => tick((n) => n + 1), 10000); return () => clearInterval(id) }, [])
 
   const [views, setViews] = useStored<View[]>('jiffy-run-views', [])
+  // the filters used less often are behind one button, which stays open while one of them is on
+  const extra = [params.trigger, params.replays, params.sort && params.sort !== 'newest', narrow && (params.workflow || params.customer || params.range || params.from)].filter(Boolean).length
+  const [more, setMore] = useState(extra > 0)
   const [naming, setNaming] = useState(false)
   const [viewName, setViewName] = useState('')
   const filtered = norm(params) !== '[]'
@@ -99,54 +102,60 @@ export function Runs() {
   const waitingNow = counts.waiting ?? 0
   const name = useStepNames((d?.items ?? []).map((r) => r.workflow))
   const failedNow = counts.failed ?? 0
+  const everyday = <>
+    <select aria-label="Workflow" value={params.workflow ?? ''} onChange={(e) => set({ workflow: e.target.value })}><option value="">All workflows</option>{(d?.workflows ?? []).map((w) => <option key={w.value} value={w.value}>{w.value} ({w.runs})</option>)}</select>
+    <select aria-label="Customer" value={params.customer ?? ''} onChange={(e) => set({ customer: e.target.value })}><option value="">All customers</option>{(d?.customers ?? []).map((w) => <option key={w.value} value={w.value}>{w.value} ({w.runs})</option>)}</select>
+    <select aria-label="When" value={params.range || (params.from ? 'custom' : 'all')} onChange={(e) => set({ range: e.target.value === 'all' ? '' : e.target.value, from: undefined, to: undefined })}>{RANGES.map((r) => <option key={r[0]} value={r[0]}>{r[1]}</option>)}<option value="custom">Between dates</option></select>
+  </>
 
   return (
     <>
       <PageHead title="Runs" sub={!d ? 'Loading the numbers' : allCount === 0 ? 'Nothing has run yet.' : <>{waitingNow > 0 ? <a href="#/review">{waitingNow.toLocaleString()} {waitingNow === 1 ? 'needs' : 'need'} you</a> : 'Nothing needs you'}, {num(failedNow)} failed, {num(sum('running', 'queued'))} running. {usd(d.totalCostUsd)} spent{filtered ? ' on these' : ''}.</>}>
-        <button className="sm quiet" aria-pressed={live} onClick={() => setLive(!live)} title="Refresh the list every 5 seconds while this page is open">{live ? 'Live: on' : 'Live: off'}</button>
+        <button className="sm quiet op-live" aria-pressed={live} onClick={() => setLive(!live)} title="Refresh the list every 5 seconds while this page is open">{live ? 'Live: on' : 'Live: off'}</button>
         <button className="sm" onClick={list.reload}>Refresh</button>
       </PageHead>
 
-      {d && d.items.length > 4 && !offset && (params.sort || 'newest') === 'newest' && <RunLine runs={d.items} max={narrow ? 40 : 50} links />}
+      {d && d.items.length > 4 && !offset && (params.sort || 'newest') === 'newest' && <RunStrip runs={d.items} max={narrow ? 40 : 50} say={(r) => sayRun(r, name)} />}
 
       <section className="col" aria-label="Filters" style={{ gap: 'var(--s2)' }}>
-        <div className="row" style={{ justifyContent: 'space-between' }}>
-          <Segmented label="Status" options={tabs} value={params.status ?? ''} onChange={(v) => set({ status: v })} />
-          <button className="sm quiet" aria-pressed={!!params.replays} onClick={() => set({ replays: params.replays ? '' : '1' })} title="Replays and reruns are runs made from another run">{params.replays ? 'Hide replays' : 'Show replays'}</button>
+        <Segmented label="Status" options={tabs} value={params.status ?? ''} onChange={(v) => set({ status: v })} />
+        <div className="op-filters">
+          <SearchBox label="Search runs" value={params.q ?? ''} onChange={(v) => set({ q: v })} placeholder="Search customer, error or run id" />
+          {!narrow && everyday}
+          <button aria-expanded={more} onClick={() => setMore(!more)}>{narrow ? 'Filters' : 'More filters'}{extra ? ` (${extra} on)` : ''}</button>
+          {filtered && <button className="quiet" onClick={clear}>Clear filters</button>}
         </div>
-        <Fold narrow={narrow} open={filtered}>
-          <div className="op-filters">
-            <SearchBox label="Search runs" value={params.q ?? ''} onChange={(v) => set({ q: v })} placeholder="Search customer, error or run id" />
-            <select aria-label="Workflow" value={params.workflow ?? ''} onChange={(e) => set({ workflow: e.target.value })}><option value="">All workflows</option>{(d?.workflows ?? []).map((w) => <option key={w.value} value={w.value}>{w.value} ({w.runs})</option>)}</select>
-            <select aria-label="Started by" value={params.trigger ?? ''} onChange={(e) => set({ trigger: e.target.value })}><option value="">Started by anything</option>{(d?.triggers ?? []).map((w) => <option key={w.value} value={w.value}>{w.value} ({w.runs})</option>)}</select>
-            <select aria-label="Customer" value={params.customer ?? ''} onChange={(e) => set({ customer: e.target.value })}><option value="">All customers</option>{(d?.customers ?? []).map((w) => <option key={w.value} value={w.value}>{w.value} ({w.runs})</option>)}</select>
-            <select aria-label="When" value={params.range || (params.from ? 'custom' : 'all')} onChange={(e) => set({ range: e.target.value === 'all' ? '' : e.target.value, from: undefined, to: undefined })}>{RANGES.map((r) => <option key={r[0]} value={r[0]}>{r[1]}</option>)}<option value="custom">Between dates</option></select>
-            <select aria-label="Order" value={params.sort || 'newest'} onChange={(e) => set({ sort: e.target.value })}>{SORTS.map((s) => <option key={s[0]} value={s[0]}>{s[1]}</option>)}</select>
-            {(params.range === 'custom' || (!params.range && params.from)) && (
-              <div className="dates">
-                <label className="field">From<input type="date" value={params.from ?? ''} onChange={(e) => Q.set({ range: 'custom', from: e.target.value, o: undefined })} /></label>
-                <label className="field">To<input type="date" value={params.to ?? ''} onChange={(e) => Q.set({ range: 'custom', to: e.target.value, o: undefined })} /></label>
-              </div>
-            )}
+        {(params.range === 'custom' || (!params.range && params.from)) && (
+          <div className="op-more">
+            <label className="field">From<input type="date" value={params.from ?? ''} onChange={(e) => Q.set({ range: 'custom', from: e.target.value, o: undefined })} /></label>
+            <label className="field">To<input type="date" value={params.to ?? ''} onChange={(e) => Q.set({ range: 'custom', to: e.target.value, o: undefined })} /></label>
           </div>
-        </Fold>
-        <div className="op-views" role="group" aria-label="Saved views">
-          {allViews.map((v) => (
-            <span key={v.id} className="op-view">
-              <button aria-pressed={activeView?.id === v.id} onClick={() => (activeView?.id === v.id ? clear() : Q.set({ ...Object.fromEntries(FILTER_KEYS.map((k) => [k, undefined])), ...v.params, o: undefined }))}>{v.name}</button>
-              {v.own && <button className="x" aria-label={`Delete the view ${v.name}`} onClick={() => setViews(views.filter((x) => x.id !== v.id))}>x</button>}
-            </span>
-          ))}
-          {filtered && !activeView && !naming && <button className="sm" onClick={() => setNaming(true)}>Save this view</button>}
-          {filtered && !naming && <button className="sm quiet" onClick={clear}>Clear filters</button>}
-          {naming && (
-            <form className="row" onSubmit={(e) => { e.preventDefault(); if (!viewName.trim()) return; setViews([...views, { id: `v${Date.now()}`, name: viewName.trim().slice(0, 40), params: Object.fromEntries(FILTER_KEYS.filter((k) => params[k]).map((k) => [k, params[k]])) }]); setViewName(''); setNaming(false) }}>
-              <input type="text" aria-label="Name of the view" autoFocus placeholder="Name this view" value={viewName} onChange={(e) => setViewName(e.target.value)} style={{ width: 180 }} />
-              <button className="sm pri" type="submit" disabled={!viewName.trim()}>Save</button>
-              <button className="sm" type="button" onClick={() => setNaming(false)}>Cancel</button>
-            </form>
-          )}
-        </div>
+        )}
+        {more && (
+          <div className="op-more">
+            {narrow && everyday}
+            <select aria-label="Started by" value={params.trigger ?? ''} onChange={(e) => set({ trigger: e.target.value })}><option value="">Started by anything</option>{(d?.triggers ?? []).map((w) => <option key={w.value} value={w.value}>{w.value} ({w.runs})</option>)}</select>
+            <select aria-label="Order" value={params.sort || 'newest'} onChange={(e) => set({ sort: e.target.value })}>{SORTS.map((s) => <option key={s[0]} value={s[0]}>{s[1]}</option>)}</select>
+            <label className="row" title="Replays and reruns are runs made from another run"><input type="checkbox" checked={!!params.replays} onChange={() => set({ replays: params.replays ? '' : '1' })} /> Show replays</label>
+            <div className="op-views" role="group" aria-label="Saved views">
+              <span className="small muted">Saved views</span>
+              {allViews.map((v) => (
+                <span key={v.id} className="op-view">
+                  <button aria-pressed={activeView?.id === v.id} onClick={() => (activeView?.id === v.id ? clear() : Q.set({ ...Object.fromEntries(FILTER_KEYS.map((k) => [k, undefined])), ...v.params, o: undefined }))}>{v.name}</button>
+                  {v.own && <button className="x" aria-label={`Delete the view ${v.name}`} onClick={() => setViews(views.filter((x) => x.id !== v.id))}>x</button>}
+                </span>
+              ))}
+              {filtered && !activeView && !naming && <button className="sm" onClick={() => setNaming(true)}>Save this view</button>}
+              {naming && (
+                <form className="row" onSubmit={(e) => { e.preventDefault(); if (!viewName.trim()) return; setViews([...views, { id: `v${Date.now()}`, name: viewName.trim().slice(0, 40), params: Object.fromEntries(FILTER_KEYS.filter((k) => params[k]).map((k) => [k, params[k]])) }]); setViewName(''); setNaming(false) }}>
+                  <input type="text" aria-label="Name of the view" autoFocus placeholder="Name this view" value={viewName} onChange={(e) => setViewName(e.target.value)} style={{ width: 180 }} />
+                  <button className="sm pri" type="submit" disabled={!viewName.trim()}>Save</button>
+                  <button className="sm" type="button" onClick={() => setNaming(false)}>Cancel</button>
+                </form>
+              )}
+            </div>
+          </div>
+        )}
       </section>
 
       {d && d.causes.length > 0 && (params.status === 'failed' || !params.status) && failedNow > 0 && <Causes key={params.status ?? 'all'} causes={d.causes} failed={failedNow} open0={params.status === 'failed'} name={(id) => name(d.items.find((r) => r.stoppedAt === id)?.workflow ?? d.items[0]?.workflow, id)} />}
@@ -168,14 +177,13 @@ export function Runs() {
 type Name = (workflow: string, step: string | null) => string
 
 const columns = (fresh: Set<string>, name: Name): Column<RunRow>[] => [
-  { key: 'run', header: 'Run', primary: true, cell: (r) => <>{r.workflow}{r.customer && <span className="op-for"> for {r.customer}</span>}<span className="sr">, run {short(r.id)}</span></> },
+  { key: 'run', header: 'Run', primary: true, cell: (r) => <span title={`Run ${r.id}`}>{r.workflow}{r.customer && <span className="op-for"> for {r.customer}</span>}<span className="sr">, run {short(r.id)}</span></span> },
   { key: 'status', header: 'Status', phone: 'end', cell: (r) => <span className="row" style={{ gap: 'var(--s1)', flexWrap: 'nowrap' }}><StatusPill status={r.status} />{r.mode !== 'live' && <Tag title={r.mode === 'test' ? 'A draft, staging or test run: it does not count as live' : 'Made from another run'}>{r.mode}</Tag>}{fresh.has(r.id) && <Tag>new</Tag>}</span> },
   { key: 'where', header: 'What happened', phone: 'wide', cell: (r) => <Where r={r} name={name} /> },
   { key: 'trigger', header: 'Started by', secondary: true, phone: 'hide', cell: (r) => <span className="muted">{r.trigger ?? 'unknown'}</span> },
   { key: 'started', header: 'Started', phone: 'bare', cell: (r) => <span className="muted op-num" title={exact(r.createdAt)}>{ago(r.createdAt)}</span> },
   { key: 'duration', header: 'Took', align: 'right', cell: (r) => <span className="op-num">{r.status === 'queued' ? '-' : dur(r.durationMs)}</span> },
   { key: 'cost', header: 'Cost', align: 'right', cell: (r) => <span className="op-num">{usd(r.costUsd)}</span> },
-  { key: 'id', header: 'Id', secondary: true, phone: 'hide', cell: (r) => <span className="op-mono muted" title={r.id}>{short(r.id)}</span> },
 ]
 
 /** What a run did, in one line: where it stopped and why, or how far it got. */
@@ -186,7 +194,14 @@ function Where({ r, name }: { r: RunRow; name: Name }) {
   if (r.status === 'queued') return <span className="muted">In the queue</span>
   if (r.status === 'running') return <span className="op-line">{at || 'Starting'}</span>
   if (r.status === 'cancelled') return <span className="muted">{at ? `Stopped at ${at}` : ''}</span>
-  return <span className="muted">{plural(r.boxes, 'step')}</span>
+  return r.about ? <span className="op-line" title={r.about}>{r.about}</span> : null
+}
+
+/** One run in a sentence, for the run line. */
+function sayRun(r: RunRow, name: Name): string {
+  const at = r.stoppedAt ? ` at ${name(r.workflow, r.stoppedAt)}` : ''
+  const what = r.status === 'failed' ? `Failed${at}: ${r.error?.replace(/^box "[^"]+" failed:\s*/i, '') ?? 'no reason recorded'}` : r.status === 'waiting' ? `Waits for a person${at}` : r.status === 'finished' ? `Finished${r.about ? `: ${r.about}` : ''}` : r.status === 'cancelled' ? `Cancelled${at}` : r.status === 'queued' ? 'In the queue' : `Running${at}`
+  return `${r.workflow}${r.customer ? ` for ${r.customer}` : ''}, ${ago(r.createdAt)}. ${what}`
 }
 
 function Causes({ causes, failed, open0, name }: { causes: RunList['causes']; failed: number; open0: boolean; name: (step: string) => string }) {
@@ -195,14 +210,14 @@ function Causes({ causes, failed, open0, name }: { causes: RunList['causes']; fa
   return (
     <section aria-label="Why runs failed" className="col" style={{ gap: 'var(--s2)' }}>
       <div className="op-why">
-        <span className="op-line"><b>{plural(failed, 'run')} failed for {plural(causes.length, 'reason')}.</b> <span className="muted">Most often: {causeWords(top.cause)} ({top.count})</span></span>
+        <span className="op-line"><b>{plural(failed, 'run')} failed for {plural(causes.length, 'reason')}.</b> <span className="muted">Most often: {causeWords(top)} ({top.count})</span></span>
         <button className="sm" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Hide the reasons' : 'Show the reasons'}</button>
       </div>
       {open && (
         <ol className="op-causes" aria-label="Reasons">
           {causes.map((c) => (
             <li key={`${c.nodeId}|${c.cause}`}>
-              <span className="what"><b className="op-wrap">{causeWords(c.cause)}</b><span className="small muted">{c.nodeId ? `At ${name(c.nodeId)}` : 'Before the first step'}, last {ago(c.lastSeen)}. See {c.runIds.map((id, i) => <span key={id}>{i ? ', ' : ''}<a className="op-mono" href={`#/runs/${id}`}>{short(id)}</a></span>)}</span></span>
+              <span className="what"><b className="op-wrap">{causeWords(c)}</b><span className="small muted">{c.nodeId ? `At ${name(c.nodeId)}` : 'Before the first step'}, last {ago(c.lastSeen)}. See {c.runIds.map((id, i) => <span key={id}>{i ? ', ' : ''}<a className="op-mono" href={`#/runs/${id}`}>{short(id)}</a></span>)}</span></span>
               <span className="n" aria-label={`${plural(c.count, 'run')}, ${Math.round((c.count / Math.max(1, failed)) * 100)} percent of failures`}>{c.count}</span>
             </li>
           ))}
@@ -210,9 +225,4 @@ function Causes({ causes, failed, open0, name }: { causes: RunList['causes']; fa
       )}
     </section>
   )
-}
-
-/** On a phone the filter fields fold away behind one line, open when a filter is on. */
-function Fold({ narrow, open, children }: { narrow: boolean; open: boolean; children: React.ReactNode }) {
-  return narrow ? <details open={open}><summary className="small"><b>Filters</b>{open ? ' (some are on)' : ''}</summary><div style={{ paddingTop: 'var(--s3)' }}>{children}</div></details> : <>{children}</>
 }

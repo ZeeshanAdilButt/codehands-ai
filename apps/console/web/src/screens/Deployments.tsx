@@ -6,7 +6,7 @@ import { ImportWorkflow } from '../ServerMove'
 import { PracticeNotice } from '../PracticeNotice'
 import { StarterList, toggleStarter, useStarters } from '../StarterList'
 import { scoreGate, tally } from '../score-gate'
-import { Async, Confirm, EmptyState, ErrorState, Meter, ScrollTable, RunLine, Section, Skeleton, Tag, TextDiff, ago, dur, exact, num, pct, plural, short, usd, useAct, useQuery, verOf } from '../operate-ui'
+import { Async, Confirm, EmptyState, ErrorState, Meter, ScrollTable, RunStrip, Section, Skeleton, Tag, TextDiff, ago, dur, exact, num, pct, plural, short, statusLabel, usd, useAct, useQuery, verOf } from '../operate-ui'
 
 interface Bundle { id: string; createdAt: string; createdBy: string | null; codeRef: string | null; testScore: number | null; labels: string[]; promptVersions: Record<string, string> }
 interface Dep { labels: Record<string, { bundleId: string; splitPercent?: number }>; bundles: Bundle[]; history: { label: string; bundle_id: string | null; previous_bundle_id: string | null; by: string | null; at: string; kind: string }[] }
@@ -44,7 +44,7 @@ export function Deployments({ name }: { name?: string }) {
   const agency = !!me.data?.memberships?.some((m: any) => m.role === 'agency-owner' || m.role === 'agency-builder')
   const importer = agency ? <ImportWorkflow onDone={(w) => { wfs.reload(); Q.set({ workflow: w }); d.reload() }} /> : null
 
-  const recent = useGet<{ items: { id: string; status: string; createdAt: string }[]; total: number; counts: Record<string, number> }>(wf ? `/v1/run-list?${new URLSearchParams({ workflow: wf, mode: 'live', limit: '60', from: new Date(Math.floor((Date.now() - 7 * 86400e3) / 3600e3) * 3600e3).toISOString() })}` : null)
+  const recent = useGet<{ items: { id: string; status: string; createdAt: string; error: string | null }[]; total: number; counts: Record<string, number> }>(wf ? `/v1/run-list?${new URLSearchParams({ workflow: wf, mode: 'live', limit: '60', from: new Date(Math.floor((Date.now() - 7 * 86400e3) / 3600e3) * 3600e3).toISOString() })}` : null)
   // the server gives every version, newest first, so a version is known by its place in that row and keeps its number
   const ver = (id: string) => verOf(d.data?.bundles ?? [], id)
   const byId = useMemo(() => Object.fromEntries((d.data?.bundles ?? []).map((b) => [b.id, b])) as Record<string, Bundle>, [d.data])
@@ -91,7 +91,7 @@ export function Deployments({ name }: { name?: string }) {
 
       {wfs.error && !wfs.data ? <section className="card"><ErrorState what="workflows" error={wfs.error} retry={wfs.reload} /></section> : !wfs.data ? <section className="card"><Skeleton rows={5} /></section> : !wf ? <section className="card"><EmptyState title="No workflow yet" action={hosted ? undefined : <a href="#/ask"><button>Ask AI to build one</button></a>}>{hosted ? 'A workflow appears here once it has been deployed to this server.' : 'Build a workflow with Ask AI, then deploy it as a draft from its client folder.'}</EmptyState></section> : d.error && !d.data ? <section className="card"><ErrorState what="the deployments" error={d.error} retry={d.reload} /></section> : !d.data ? <section className="card"><Skeleton rows={6} label="Loading the deployments" /></section> : (
         <>
-          {recent.data && recent.data.items.length > 4 && <RunLine runs={recent.data.items} max={60} links />}
+          {recent.data && recent.data.items.length > 4 && <RunStrip runs={recent.data.items} max={60} say={(r) => `${ago(r.createdAt)}. ${statusLabel(r.status)}${r.error ? `: ${r.error}` : ''}`} />}
           <section aria-label="Where each version is" className="col">
             <ol className="dp-flow">
               {FLOW.map(([label, title, hint], i) => {

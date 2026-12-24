@@ -1,5 +1,5 @@
 /**
- * The first-run checklist on Home. It follows real state, not clicks: each step is done when the thing it asks for exists.
+ * The setup list, under Settings. Home shows the way to a first workflow from the same steps. It follows real state, not clicks: each step is done when the thing it asks for exists.
  * Pure, so the rules can be tested.
  */
 export interface HomeFacts {
@@ -29,9 +29,9 @@ export function checklist(f: HomeFacts): Step[] {
     f.desktop
       ? { id: 'project', title: 'Create or open a project', why: 'A project is a folder with its own git history. Everything you build is saved in it.', done: f.hasProject, href: '#/projects', cta: 'Open projects' }
       : { id: 'project', title: 'Pick a client workspace', why: 'One workspace per client keeps their data, runs and costs apart. The Demo workspace is sample data: make one for your client, or choose it in the sidebar.', done: f.hasProject, href: '#/', cta: 'New client workspace', event: 'jiffy:new-workspace' },
-    { id: 'interview', title: 'Start an interview', why: 'Describe the process in your own words. Ask AI asks only what you alone can answer.', done: f.interviews > 0, href: '#/ask', cta: 'Start an interview' },
-    { id: 'generate', title: 'Generate the files', why: 'When enough is known, Ask AI writes the workflow, the data shapes, the prompts and the tests into a client folder.', done: f.generated > 0, href: '#/ask', cta: 'Go to your interviews' },
-    { id: 'build', title: 'Build a box', why: 'A box the library does not have is written by AI in a sandboxed copy. You read the diff before anything is accepted.', done: f.builtBox, href: '#/workflows', cta: 'Open a client folder' },
+    { id: 'interview', title: 'Describe your work', why: 'Say in your own words what comes in, what happens to it and what goes out. Ask AI asks about the rest.', done: f.interviews > 0, href: '#/ask', cta: 'Describe your work' },
+    { id: 'generate', title: 'Generate the files', why: 'When enough is known, Ask AI writes the workflow, the data shapes, the prompts and the tests for you to read.', done: f.generated > 0, href: '#/ask', cta: 'Continue in Ask AI' },
+    { id: 'build', title: 'Build the steps that need code', why: 'A step the library does not have is written by AI in a safe copy. You read the change before anything is accepted.', done: f.builtBox, href: '#/workflows', cta: 'Open workflows' },
     { id: 'run', title: 'Run a test of a workflow', why: 'Press Run a test on a workflow. It deploys a draft if needed and runs one sample. A real model may incur charges.', done: f.ranSample, href: f.runTarget ? `#/workflow/${encodeURIComponent(f.runTarget)}?test=1` : '#/workflows', cta: f.runTarget ? 'Run a test' : 'Open workflows' },
     { id: 'live', title: 'Make it live', why: 'Put the version you tested on live, on the Deployments screen. For a client who signs in, use Download for the server on the client folder page.', done: f.live, href: '#/deployments', cta: 'Open Deployments' },
   ]

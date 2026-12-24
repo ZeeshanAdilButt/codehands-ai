@@ -12,6 +12,7 @@ import { Database } from './screens/Database'
 import { Alerts, Cost, Judges, Proposals, Schedules } from './screens/Ops'
 import { Feedback } from './screens/Feedback'
 import { Retention } from './screens/Retention'
+import { Setup } from './Setup'
 import { Security } from './screens/Security'
 import { Prompts } from './screens/PromptMetrics'
 import { RunDetail, Review, Runs, Tests } from './screens/Runs'
@@ -56,6 +57,7 @@ export function agencyRoute(path: string, role: RouteRole): { key: string; el: R
   if (a === 'judges') return { key: '/judges', el: <Quality tab="judges"><Judges /></Quality> }
   if (a === 'proposals') return { key: '/judges', el: <Quality tab="proposals"><Proposals /></Quality> }
   if (a === 'prompts') return { key: '/judges', el: <Quality tab="prompts"><Prompts /></Quality> }
+  if (a === 'setup') return { key: '/setup', el: <Setup owner={role.owner} projects={role.projects?.info} /> }
   if (a === 'connections') return { key: '/connections', el: <Connectors canEdit /> }
   if (a === 'models') return { key: '/models', el: <Models /> }
   if (a === 'memory') return { key: '/memory', el: <Memory /> }

@@ -42,6 +42,7 @@ export const NAV: NavItem[] = [
   { path: '/schedules', label: 'Schedules', icon: 'clock', group: 'Operate', who: 'agency', go: 's', keywords: 'cron interval' },
   { path: '/alerts', label: 'Alerts', icon: 'bell', group: 'Operate', who: 'agency', badge: 'alerts', keywords: 'rules failing email slack notify reviewers' },
   { path: '/cost', label: 'Cost', icon: 'coins', group: 'Operate', who: 'agency', go: 'c', keywords: 'budget spend money' },
+  { path: '/setup', label: 'Setup', icon: 'check', group: 'Settings', who: 'agency', keywords: 'checklist first steps getting started' },
   { path: '/connections', label: 'Connections', icon: 'plug', group: 'Settings', who: 'agency', keywords: 'connectors secrets gmail erp' },
   { path: '/models', label: 'Models', icon: 'cpu', group: 'Settings', who: 'agency' },
   { path: '/memory', label: 'Memory', icon: 'database', group: 'Settings', who: 'agency', keywords: 'rules facts' },

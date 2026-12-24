@@ -1,70 +1,32 @@
-import { useContext } from 'react'
-import { Hosted, getTenant, useGet, when } from './api'
-import { aiReady, checklist, homeState, isLive, nextStep, serverChecklist, stepNumber, wantedConnections, type HomeFacts, type Step } from './checklist'
+import { useGet, when } from './api'
+import type { Step } from './checklist'
+import { doStep, useSetup } from './Setup'
 import type { ProjectsInfo } from './screens/Projects'
 import { Card, Chip, DataTable, EmptyState, Icon, LinkButton, PageHeader, Skeleton, SkeletonLines, type Column } from './ui'
 import { RunLine, ago, causeWords, dur, plural, short, usd, useStepNames } from './operate-ui'
 
 interface Need { key: string; n: number; tone?: 'w' | 'b' | 'a'; title: string; note: string; href: string }
-interface Recent { items: { id: string; workflow: string; status: string; createdAt: string }[]; total: number; counts: Record<string, number>; causes: { cause: string; nodeId: string | null; count: number; runIds: string[]; lastSeen: string }[] }
+interface Recent { items: { id: string; workflow: string; status: string; createdAt: string }[]; total: number; counts: Record<string, number>; causes: { cause: string; example?: string; nodeId: string | null; count: number; runIds: string[]; lastSeen: string }[] }
 
-/** The server owner's steps for the current workspace, from the /v1 routes. Undefined until everything has answered. */
-function useServerSteps(on: boolean, workflows: any[] | undefined): Step[] | undefined {
-  const target = (workflows?.find((w) => w.labels.live) ?? workflows?.[0])?.name
-  const spaces = useGet<any[]>(on ? '/v1/workspaces' : null)
-  const flow = useGet<any>(on && target ? `/v1/workflows/${encodeURIComponent(target)}` : null, { every: 15000 })
-  const components = useGet<any[]>(on ? '/v1/components' : null)
-  const connections = useGet<any[]>(on ? '/v1/connections' : null, { every: 15000 })
-  const members = useGet<any[]>(on ? '/v1/members' : null)
-  const invites = useGet<any[]>(on ? '/v1/invitations' : null)
-  if (!on || !workflows || !spaces.data || !components.data || !connections.data || !members.data || !invites.data || (target && !flow.data)) return undefined
-  const tenant = getTenant()
-  return serverChecklist({
-    hasWorkspace: spaces.data.length > 0,
-    imported: !!target,
-    wanted: wantedConnections(flow.data?.ir, components.data),
-    connected: connections.data.filter((x) => x.env === 'live').map((x) => x.name),
-    live: workflows.some((w) => w.labels.live),
-    invited: [...members.data, ...invites.data].some((x) => x.tenantId === tenant && String(x.role).startsWith('client-')),
-  })
-}
-
-/** A step is done by going somewhere, or by an action of the frame around the screen. */
-const doStep = (s: Step) => (e: React.MouseEvent) => {
-  if (!s.event) return
-  e.preventDefault()
-  dispatchEvent(new CustomEvent(s.event))
-}
-
-/** The checklist in three plain steps. Every line of it is in one of them, and the first line not done says what to do now. */
+/** The way to a first workflow, in three steps. Every line of the setup list (Settings, Setup) is in one of them, and the first one not done is the button. */
 const THREE: { title: string; says: string; ids: string[] }[] = [
   { title: 'Describe the work', says: 'Say in your own words what comes in, what happens to it and what goes out. Ask AI asks about the rest.', ids: ['ai', 'project', 'interview'] },
   { title: 'Read what was built', says: 'You get a picture of the steps, with the parts that need a person marked. Nothing is used until you accept it.', ids: ['generate', 'build'] },
   { title: 'Try it, then switch it on', says: 'Run it on one example, look at the result, and make it live when it is right.', ids: ['run', 'live'] },
 ]
 
-function StartHere({ steps, next }: { steps: Step[]; next: Step }) {
-  const at = THREE.findIndex((g) => g.ids.includes(next.id))
+function StartHere({ next }: { next?: Step }) {
+  const at = next ? THREE.findIndex((g) => g.ids.includes(next.id)) : -1
   return (
     <section className="start" aria-label="Your first workflow">
       {THREE.map((g, i) => (
         <div key={g.title} className={`start-step${i === at ? ' now' : ''}`} aria-current={i === at ? 'step' : undefined}>
           <h2><span>{i < at ? <Icon name="check" size={15} /> : i + 1}</span>{g.title}{i < at && <span className="sr"> (done)</span>}</h2>
-          <p>{i === at && next.id !== g.ids[g.ids.length - 1] ? next.why : g.says}</p>
-          {i === at && <span className="row"><LinkButton variant="primary" href={next.href} onClick={doStep(next)}>{next.cta}</LinkButton>{i === 0 && <LinkButton variant="quiet" href="#/blueprints">Start from a blueprint</LinkButton>}</span>}
+          <p>{next && i === at && next.id !== g.ids[g.ids.length - 1] ? next.why : g.says}</p>
+          {!next && i === 0 && <Skeleton h={36} w={160} />}{next && i === at && <span className="row"><LinkButton variant="primary" href={next.href} onClick={doStep(next)}>{next.cta}</LinkButton>{i === 0 && <LinkButton variant="quiet" href="#/blueprints">Start from a blueprint</LinkButton>}</span>}
         </div>
       ))}
-      <AllSteps steps={steps} next={next} />
     </section>
-  )
-}
-
-function AllSteps({ steps, next }: { steps: Step[]; next: Step }) {
-  return (
-    <details className="start-foot">
-      <summary>Next step, {stepNumber(steps, next)} of {steps.length}: {next.title}</summary>
-      <ol>{steps.map((s) => <li key={s.id} className={s.done ? 'done' : undefined}>{s.done || s === next ? s.title : <a href={s.href} onClick={doStep(s)}>{s.title}</a>}{s.done && ' (done)'}</li>)}</ol>
-    </details>
   )
 }
 
@@ -76,40 +38,11 @@ const weekUrl = () => `/v1/run-list?${new URLSearchParams({ mode: 'live,test', l
  * three plain steps to its first workflow in place of empty lists.
  */
 export function Home({ projects, owner }: { projects?: ProjectsInfo; owner: boolean }) {
-  const hosted = useContext(Hosted)
-  const ai = useGet<any>(hosted ? null : '/api/ai')
-  const interviews = useGet<any[]>(hosted ? null : '/api/interviews', { every: 15000 })
-  const clients = useGet<any[]>(hosted ? null : '/api/clients', { every: 15000 })
-  const workflows = useGet<any[]>('/v1/workflows', { every: 15000 })
-  const runs = useGet<any[]>('/v1/runs?limit=1', { every: 15000 })
   const week = useGet<Recent>(weekUrl(), { every: 15000 })
   const reviews = useGet<any[]>('/v1/reviews', { every: 10000 })
   const alerts = useGet<any[]>('/v1/alerts?limit=50', { every: 20000 })
   const proposals = useGet<any[]>('/v1/prompt-proposals', { every: 30000 })
-  const about = useGet<any>(hosted ? null : '/api/about')
-  const desktop = !!projects?.enabled
-
-  const state = hosted ? 'no-builder' : homeState({ ai, interviews, clients, workflows, runs })
-  const loaded = state === 'ready'
-  const builder = state !== 'no-builder'
-  const deployed = new Set((workflows.data ?? []).map((w) => w.name))
-  const facts: HomeFacts = {
-    aiReady: aiReady(ai.data?.providers),
-    desktop,
-    hasProject: desktop ? !!projects?.current : !!about.data && !about.data.demo,
-    live: isLive({ desktop, demo: !!about.data?.demo, workflows: workflows.data ?? [], folders: (clients.data ?? []).map((c) => c.workflow) }),
-    interviews: interviews.data?.length ?? 0,
-    generated: Math.max((interviews.data ?? []).filter((i) => i.phase === 'generated').length, clients.data?.length ?? 0),
-    builtBox: (clients.data ?? []).some((c) => c.built > 0 || (c.needsCode === 0 && c.boxes > 0)),
-    ranSample: (clients.data ?? []).some((c) => deployed.has(c.workflow)) && (runs.data?.length ?? 0) > 0,
-    runTarget: clients.data?.[0]?.workflow ?? workflows.data?.[0]?.name,
-  }
-  const serverSteps = useServerSteps(hosted && owner, workflows.data)
-  // only the owner makes workspaces: anybody else picks one in the sidebar
-  const steps = builder ? checklist(facts).map((s) => (s.event && !owner ? { ...s, event: undefined, cta: 'Choose a workspace' } : s)) : serverSteps ?? []
-  const listed = builder || (hosted && owner)
-  const stepsLoaded = builder ? loaded && !!about.data : !!serverSteps
-  const next = stepsLoaded ? nextStep(steps) : undefined
+  const { steps, listed, loaded: stepsLoaded, next, desktop, builder, interviews, clients, workflows, runs, about } = useSetup(owner, projects)
 
   const w = week.data
   const failed = w?.counts.failed ?? 0
@@ -144,20 +77,20 @@ export function Home({ projects, owner }: { projects?: ProjectsInfo; owner: bool
   const waiting = reviews.data?.length ?? 0
   const line = !needsLoaded || !w ? 'Loading the numbers' : fresh ? 'Nothing has run here yet.' : `${waiting ? `${plural(waiting, 'review')} ${waiting === 1 ? 'waits' : 'wait'} for you.` : 'Nothing waits for you.'} ${w.total ? `${failed ? failed.toLocaleString() : 'None'} of ${plural(w.total, 'run')} failed this week.` : 'No runs this week.'}`
 
-  // in a workspace that is running, what needs a person comes before what is left to set up
-  const setup = !listed ? null : !stepsLoaded ? (fresh ? <Skeleton h={180} /> : null) : next && (fresh && builder ? <StartHere steps={steps} next={next} /> : (
+  // the rest of the setup is under Settings: Home shows the way only while there is nothing else to show
+  const setup = !fresh || !listed ? null : !stepsLoaded ? (builder ? <StartHere /> : <Skeleton h={64} />) : next && (builder ? <StartHere next={next} /> : (
     <section className="next-step" aria-label="Next step">
-      <div className="col" style={{ gap: 0 }}><b>{next.title}</b><p>Next step, {stepNumber(steps, next)} of {steps.length}. {next.why}</p></div>
-      <LinkButton variant={fresh ? 'primary' : 'secondary'} href={next.href} onClick={doStep(next)}>{next.cta}</LinkButton>
+      <div className="col" style={{ gap: 0 }}><b>{next.title}</b><p>{next.why}</p></div>
+      <LinkButton variant="primary" href={next.href} onClick={doStep(next)}>{next.cta}</LinkButton>
     </section>
   ))
 
   return (
     <>
       <PageHeader title={about.data?.demo ? <>Home <Chip>Demo data</Chip></> : 'Home'} description={line}
-        actions={!fresh && (waiting ? <LinkButton variant="primary" href="#/review">Start reviewing</LinkButton> : builder && !next ? <LinkButton variant="primary" href="#/ask">Build a workflow</LinkButton> : undefined)} />
+        actions={!fresh && (waiting ? <LinkButton variant="primary" href="#/review">Start reviewing</LinkButton> : builder ? <LinkButton variant="primary" href="#/ask">Build a workflow</LinkButton> : undefined)} />
 
-      {fresh && setup}
+      {setup}
 
       {!(fresh && !needs.length) && (
         <div className="home-grid">
@@ -180,7 +113,7 @@ export function Home({ projects, owner }: { projects?: ProjectsInfo; owner: bool
           <Card title="What failed this week" flush actions={failed > 0 && <LinkButton size="sm" variant="quiet" href="#/runs?status=failed&range=7d">See {failed === 1 ? 'it' : `all ${failed}`}</LinkButton>}>
             {!w ? <div className="loading"><SkeletonLines n={4} /></div> : !w.causes.length ? <EmptyState title="Nothing failed">{w.total ? `All ${plural(w.total, 'run')} this week went through or are still going.` : 'No runs this week.'}</EmptyState> : (
               <div>{w.causes.slice(0, 5).map((c) => (
-                <a key={`${c.nodeId}|${c.cause}`} className="need" href={`#/runs/${c.runIds[0]}`} title={`Open the latest, run ${short(c.runIds[0])}`}><span className="need-n" data-tone="b">{c.count}</span><span className="need-body"><b style={{ fontWeight: 400 }}>{causeWords(c.cause)}</b><span>{c.nodeId ? `At ${stepName(c.nodeId)}, last` : 'Last'} {ago(c.lastSeen)}</span></span><Icon name="chevronRight" size={16} /></a>
+                <a key={`${c.nodeId}|${c.cause}`} className="need" href={`#/runs/${c.runIds[0]}`} title={`Open the latest, run ${short(c.runIds[0])}`}><span className="need-n" data-tone="b">{c.count}</span><span className="need-body"><b style={{ fontWeight: 400 }}>{causeWords(c)}</b><span>{c.nodeId ? `At ${stepName(c.nodeId)}, last` : 'Last'} {ago(c.lastSeen)}</span></span><Icon name="chevronRight" size={16} /></a>
               ))}</div>
             )}
           </Card>
@@ -198,10 +131,8 @@ export function Home({ projects, owner }: { projects?: ProjectsInfo; owner: bool
         </Card>
       )}
 
-      {!fresh && setup}
-
       {builder && openIv.length > 0 && (
-        <Card title="Interviews to finish" flush actions={<LinkButton size="sm" variant="quiet" href="#/ask">All interviews</LinkButton>}>
+        <Card title="Conversations to finish" flush actions={<LinkButton size="sm" variant="quiet" href="#/ask">Open Ask AI</LinkButton>}>
           <div className="list">{openIv.map((i) => (
             <a key={i.id} className="list-item" href={`#/ask/${i.id}`}><b>{i.title}</b><span className="small muted">{i.known} of {i.topics} topics known, {ago(i.updatedAt)}</span></a>
           ))}</div>
