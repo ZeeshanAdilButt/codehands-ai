@@ -354,6 +354,21 @@ export function Card({ title, description, actions, flush, children, className, 
   return <section className={cx('card', flush && 'flush', className)} aria-labelledby={title ? id : undefined} {...rest}>{head}{children}</section>
 }
 
+/** One fact about the thing on the page: its name at the left, the fact and what you can do with it at the right. For pages that are a short list of settings. */
+export function Facts({ children }: { children: ReactNode }) {
+  return <div className="facts">{children}</div>
+}
+export function Fact({ title, hint, actions, children }: { title: string; hint?: ReactNode; actions?: ReactNode; children: ReactNode }) {
+  const id = useId()
+  return (
+    <section className="fact" aria-labelledby={id}>
+      <div className="fact-name"><h2 id={id}>{title}</h2>{hint && <p className="small muted">{hint}</p>}</div>
+      <div className="fact-body">{children}</div>
+      {actions && <div className="fact-act">{actions}</div>}
+    </section>
+  )
+}
+
 /** A row of controls that belong together (filters and view options above a table, the tools of a canvas). */
 export function Toolbar({ label, children, className }: { label: string; children: ReactNode; className?: string }) {
   return <div role="toolbar" aria-label={label} className={cx('toolbar', className)}>{children}</div>

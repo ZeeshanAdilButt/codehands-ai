@@ -83,7 +83,7 @@ function History({ rows, base, back }: { rows: HistoryRow[]; base?: HistoryRow; 
           <div className="list-item">
             <span className="col" style={{ gap: 2 }}>
               <span className="row"><b>Version {v.version ?? '(no number)'}</b>{v.marks}</span>
-              <span className="small muted">{[when(v.createdAt), writtenBy(v.createdBy), v.note].filter(Boolean).join(' · ')}</span>
+              <span className="small muted">{[when(v.createdAt), writtenBy(v.createdBy), v.note].filter(Boolean).join(', ')}</span>
             </span>
             <span className="row">
               <Button size="sm" aria-expanded={compare === v.id} onClick={() => setCompare(compare === v.id ? undefined : v.id)}>{compare === v.id ? 'Hide' : !base || base.id === v.id ? 'Show' : 'Compare'}</Button>
@@ -193,7 +193,7 @@ export function CustomerTextHistory({ k, customer, name, own, reload }: { k: str
 
 const PIECE_TITLE: Record<Shown['from'], (n?: string) => string | undefined> = {
   text: () => undefined,
-  box: () => 'The box fills this in from the message',
+  box: () => 'The step fills this in from the message',
   value: (n) => `The customer's value "${n}"`,
   default: (n) => `What to use without a value "${n}"`,
   missing: (n) => `There is no value "${n}"`,
