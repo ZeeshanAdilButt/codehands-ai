@@ -457,13 +457,15 @@ export function createApp(p: Platform, o: AppOptions = {}) {
   /** Reviews people have answered: what they decided, changed, how long it waited, and whether the correction was reused. */
   app.get('/v1/reviews/history', async (c) => c.json(await s.runs.reviewHistory(t(c), { limit: Number(c.req.query('limit')) || undefined, offset: Number(c.req.query('offset')) || undefined, workflow: c.req.query('workflow'), show: z.enum(['corrected', 'rejected']).optional().parse(c.req.query('show')), liveOnly: !can(c.get('role'), 'build.write') })))
   app.get('/v1/reviews/:id', async (c) => {
-    const r = await s.runs.review(t(c), c.req.param('id'))
+    const r = await s.runs.review(t(c), c.req.param('id'), { liveOnly: !can(c.get('role'), 'build.write') })
     // a guest is a stranger: who answered and what they wrote is not theirs to read
     return c.json(c.get('caller').user?.guest ? { id: r.id, runId: r.runId, status: r.status, question: r.question, data: r.data } : r)
   })
   app.get('/v1/feedback', async (c) => c.json(await s.runs.feedback(t(c), Query.limit.parse(c.req.query('limit')), Number(c.req.query('offset')) || 0)))
   app.post('/v1/reviews/:id/answer', async (c) => {
     const b = await json(c, z.object({ decision: z.string(), changes: z.record(z.string(), z.unknown()).optional(), comment: z.string().optional() }))
+    // the same people as for reading: a review they are not shown is not theirs to answer
+    if (!can(c.get('role'), 'build.write')) await s.runs.review(t(c), c.req.param('id'), { liveOnly: true })
     const answered = await s.runs.answerReview(t(c), c.req.param('id'), { ...b, by: c.get('actor') }, { via: 'console' })
     c.set('runId', answered.runId)
     p.log.info('review answered', { requestId: c.get('requestId'), workspace: t(c), run: answered.runId })

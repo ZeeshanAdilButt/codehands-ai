@@ -212,11 +212,12 @@ export class RunsService {
   }
 
   /** One review with the run it belongs to (the Review screen's detail pane). */
-  async review(tenantId: string, reviewId: string) {
+  /** `liveOnly`: for people who are not shown test and draft runs, such a review is not there. */
+  async review(tenantId: string, reviewId: string, o: { liveOnly?: boolean } = {}) {
     const r = (await this.root.forTenant(tenantId).query(
       `select v.id, v.run_id, v.node_id, v.workflow, v.status, v.question, v.data, v.private_data, v.options, v.answer, v.answered_by, v.asked_at, v.answered_at, u.customer, u.status as run_status
-       from reviews v join runs u on u.id = v.run_id where v.id = $1`,
-      [reviewId],
+       from reviews v join runs u on u.id = v.run_id where v.id = $1 and ($2::boolean is not true or u.mode = 'live')`,
+      [reviewId, o.liveOnly ?? false],
     ))[0]
     if (!r) throw new NotFoundError(`review ${reviewId} not found`)
     return { id: r.id, runId: r.run_id, nodeId: r.node_id, workflow: r.workflow, status: r.status, question: r.question, data: workingValue([tenantId, r.id, 'data'], r.data, r.private_data, this.executionKey), options: r.options, answer: r.answer, answeredBy: r.answered_by, askedAt: iso(r.asked_at), answeredAt: iso(r.answered_at), customer: r.customer, runStatus: r.run_status }
