@@ -60,7 +60,7 @@ describe('request id', () => {
   it('leaves the id a sender gave alone: the same webhook body twice is one run', async () => {
     const { p, app } = await setup()
     await p.services.ingress.defineSource(T, { name: 'hook', kind: 'webhook', workflow: 'doubled' })
-    const send = () => app.request('/v1/ingress/hook', { method: 'POST', headers, body: JSON.stringify({ n: 1 }) }).then((r) => r.json() as Promise<{ runId: string }>)
+    const send = async () => (await (await app.request('/v1/ingress/hook', { method: 'POST', headers, body: JSON.stringify({ n: 1 }) })).json()) as { runId: string }
     expect((await send()).runId).toBe((await send()).runId)
   })
 
