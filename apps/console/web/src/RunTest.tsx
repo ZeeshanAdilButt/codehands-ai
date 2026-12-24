@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ApiError, GET, POST, useGet } from './api'
 import { Button, Card, Chip, EmptyState, Field, LinkButton, Loading, Notice, Select, Spinner, confirmDialog, toast } from './ui'
 import { RepeatScore } from './RepeatScore'
@@ -176,14 +176,16 @@ function Result({ phase, deployedNow, sample, again, keepWaiting, onTestSystem }
   const deployNote = deployedNow ? <Notice tone="good">There was no draft, so Code Hands AI deployed one from the client files first.</Notice> : null
   if (phase.at === 'starting') return <div className="row muted" aria-live="polite"><Spinner /> Starting the test (deploying a draft first if there is none).</div>
   if (phase.at === 'running') return <div className="col" aria-live="polite">{deployNote}<div className="row muted"><Spinner /> Running the sample... {Math.max(0, Math.round((now - phase.since) / 1000))} s</div></div>
-  if (phase.at === 'refused') return <Notice tone="warn" action={<>
+  // the buttons go under the message: beside it they squeeze it to a letter a line on a phone
+  const notice = (tone: 'warn' | 'bad', message: ReactNode, buttons: ReactNode) => <Notice tone={tone}>{message}<div className="row" style={{ marginTop: 8 }}>{buttons}</div></Notice>
+  if (phase.at === 'refused') return notice('warn', <><b>The test did not start.</b> {phase.message}</>, <>
     {phase.refusal === 'real-system' && onTestSystem && phase.systems && <Button size="sm" onClick={() => void onTestSystem(phase.systems!)}>Run once against your test system</Button>}
     <Button size="sm" onClick={again}>Try again</Button>
-  </>}><b>The test did not start.</b> {phase.message}</Notice>
+  </>)
   // a run that started is followed again, never started again: that would pay for the same test twice
   const follow = (runId: string) => <><LinkButton size="sm" href={`#/runs/${runId}`}>Open the run</LinkButton><Button size="sm" onClick={keepWaiting}>Keep waiting</Button></>
-  if (phase.at === 'broken') return <Notice tone="bad" action={phase.runId ? follow(phase.runId) : <Button size="sm" onClick={again}>Try again</Button>}><b>Something went wrong.</b> {phase.message}</Notice>
-  if (phase.at === 'timeout') return <Notice tone="warn" action={follow(phase.runId)}><b>This is taking longer than a minute.</b> The run may still finish. Keep waiting, or open it to see where it is.</Notice>
+  if (phase.at === 'broken') return notice('bad', <><b>Something went wrong.</b> {phase.message}</>, phase.runId ? follow(phase.runId) : <Button size="sm" onClick={again}>Try again</Button>)
+  if (phase.at === 'timeout') return notice('warn', <><b>This is taking longer than a minute.</b> The run may still finish. Keep waiting, or open it to see where it is.</>, follow(phase.runId))
   const o = phase.outcome
   const same = sample?.expectedStatus && ['finished', 'waiting', 'failed'].includes(o.kind) ? sample.expectedStatus === o.kind : undefined
   return (
