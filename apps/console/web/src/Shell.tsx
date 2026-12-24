@@ -87,6 +87,9 @@ function NewWorkspace({ onClose, onMade }: { onClose: () => void; onMade: (id: s
 }
 
 /** The frame around every signed-in screen: navigation by task, switchers, command palette, phone bar, and the screen itself. */
+/** On a phone the settings are a strip that scrolls sideways: the page you are on is moved into sight. */
+const intoStrip = (a: HTMLAnchorElement | null) => { const nav = a?.parentElement; if (a && nav && nav.scrollWidth > nav.clientWidth) nav.scrollLeft = a.offsetLeft - nav.offsetLeft - (nav.clientWidth - a.offsetWidth) / 2 }
+
 export function Shell({ me, reloadMe }: { me: Me; reloadMe: () => Promise<void> }) {
   const hash = useHash()
   const [theme, setTheme] = useState(getTheme)
@@ -346,7 +349,7 @@ export function Shell({ me, reloadMe }: { me: Me; reloadMe: () => Promise<void> 
           {!desktop && about.data?.firstLoginPending && <FirstPasswordBanner onChange={() => setChanging(true)} />}
           <Hosted.Provider value={hosted}><Guest.Provider value={me.guest === true}>{inSettings ? (
             <div className="settings">
-              <nav className="settings-nav" aria-label="Settings">{settings.map((n) => <a key={n.path} href={`#${n.path}`} aria-current={current?.path === n.path ? 'page' : undefined}>{n.label}</a>)}</nav>
+              <nav className="settings-nav" aria-label="Settings">{settings.map((n) => <a key={n.path} ref={current?.path === n.path ? intoStrip : undefined} href={`#${n.path}`} aria-current={current?.path === n.path ? 'page' : undefined}>{n.label}</a>)}</nav>
               <div className="page-in">{view}</div>
             </div>
           ) : view}</Guest.Provider></Hosted.Provider>
@@ -357,7 +360,7 @@ export function Shell({ me, reloadMe }: { me: Me; reloadMe: () => Promise<void> 
         {bottom.map((b) => b.path ? (
           <a key={b.label} href={`#${b.path}`} aria-current={current?.path === b.path ? 'page' : undefined}><Icon name={b.icon} size={20} />{b.label}{!!b.badge && <span className="count" aria-label={`${b.badge} waiting`}>{b.badge}</span>}</a>
         ) : (
-          <button key={b.label} onClick={b.onClick} aria-expanded={menu}><Icon name={b.icon} size={20} />{b.label}{waiting > 0 && <span className="count" aria-label={`${waiting} waiting`}>{waiting}</span>}</button>
+          <button key={b.label} onClick={b.onClick} aria-expanded={menu}><Icon name={b.icon} size={20} />{b.label}{waiting > attention.reviews && <span className="count" aria-label={`${waiting - attention.reviews} waiting`}>{waiting - attention.reviews}</span>}</button>
         ))}
       </nav>
 
