@@ -16,6 +16,7 @@ x-app: &app
   env_file: .env
   environment: &app-env
     DATABASE_URL: postgres://jiffy:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/jiffy
+    AP_EXECUTION_KEY: ${AP_EXECUTION_KEY:?set AP_EXECUTION_KEY in .env (openssl rand -hex 32)}
     AP_FILES_DIR: /data/files
   restart: unless-stopped
 

@@ -40,6 +40,7 @@ jobs:
         run: |
           cp deploy/env/agency-cloud.env.example .env
           sed -i 's/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=ci-password-0123456789/' .env
+          sed -i 's/^AP_EXECUTION_KEY=.*/AP_EXECUTION_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef/' .env
           docker compose config --quiet
       - name: build the image
         run: docker build -f deploy/Dockerfile -t jiffy-ai:ci .
@@ -65,6 +66,7 @@ jobs:
     env:
       DATABASE_URL: postgres://jiffy:ci@localhost:5432/jiffy
       AP_OWNER_PASSWORD: ci-owner-passphrase-1
+      AP_EXECUTION_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4

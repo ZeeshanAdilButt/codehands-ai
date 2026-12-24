@@ -5,12 +5,13 @@ import type {
   PromptStore, ResolvedPrompt, TenantToolResolver, Tool, ToolServiceFactories, ToolServices, TuningSnapshot,
 } from '@ap/ports'
 import { renderTemplate, newId, HARNESS_SETTINGS, kindInfo, parseDuration, untilAborted } from '@ap/core'
-import { scopedDocuments } from '@ap/ports'
+import { hasRedaction, privateValues, recording, scopedDocuments } from '@ap/ports'
 import { CallBroker, RunTracker, type ReplayPlan } from './calls.ts'
 import { isFirst } from './compile.ts'
 import { InputError, LoopExceeded, PolicyBlocked, RetryWithFeedback, RetryLater, isFatal, FatalError } from './errors.ts'
 
 export interface HarnessDeps {
+  executionKey?: Buffer
   registry: ComponentRegistry
   sink: EventSink
   prompts: PromptStore
@@ -125,6 +126,10 @@ export class Harness {
     return this.deps.sink
   }
 
+  get executionKey(): Buffer | undefined {
+    return this.deps.executionKey
+  }
+
   mapInput(node: NodeIR, comp: ComponentDef, root: Record<string, unknown>): unknown {
     if (comp.kind === 'trigger') return root.request
     const out: Record<string, unknown> = {}
@@ -178,6 +183,12 @@ export class Harness {
     await env.tracker.add({ steps: 1 }, nodeId)
 
     const rawInput = this.mapInput(node, comp, root)
+    const recorded = env.replay?.source.recordedEmail
+    if (env.replay && recorded?.nodeId !== nodeId && hasRedaction(rawInput)) {
+      const message = 'Cannot replay this box because it needs a redacted historical value.'
+      await this.fail(env, nodeId, visit, rawInput, message, started)
+      throw new FatalError(message, 'replay_miss')
+    }
     // a box in its own process checks its input there, with its real shapes; a parse here only feeds the policy rules
     const parsedIn = comp.input.safeParse(rawInput)
     if (!parsedIn.success && !comp.isolated) {
@@ -201,7 +212,7 @@ export class Harness {
         const signal = env.signal ? AbortSignal.any([env.signal, own.signal]) : own.signal
         try {
           const ctx = this.buildContext(env, nodeId, visit, attempt, feedback, used, comp, config, signal)
-          const result = await withTimeout(comp.run({ input, config, ctx, ...(comp.isolated ? { checked: true } : {}) }), timeoutSec, `box "${nodeId}"`, own, signal)
+          const result = recorded?.nodeId === nodeId ? recorded.output : await withTimeout(comp.run({ input, config, ctx, ...(comp.isolated ? { checked: true } : {}) }), timeoutSec, `box "${nodeId}"`, own, signal)
           const exits = portsOf(comp, config)
           let port = 'default'
           let rawOut: unknown = result
@@ -290,20 +301,26 @@ export class Harness {
     env: RunEnv, nodeId: string, visit: number,
     p: { status: string; started?: Date; finished?: Date; input?: unknown; output?: unknown; error?: string; port?: string; ms?: number; attempt?: number; prompts?: ResolvedPrompt[] },
   ) {
+    const safe = await recording(env.db, env.tenantId)
     const versions = (p.prompts ?? []).flatMap((x) => x.versions)
+    const displayedIn = p.input === undefined ? null : safe.json(p.input)
+    const displayedOut = p.output === undefined ? null : safe.json(p.output)
+    const privateIn = p.input === undefined ? null : privateValues([env.tenantId, env.runId, nodeId, String(visit), 'input'], p.input, displayedIn!, this.deps.executionKey)
+    const privateOut = p.output === undefined ? null : privateValues([env.tenantId, env.runId, nodeId, String(visit), 'output'], p.output, displayedOut!, this.deps.executionKey)
     await env.db.query(
-      `insert into node_runs (id, tenant_id, run_id, node_id, visit, attempt, status, input, output, error, port, started_at, finished_at, ms, prompt_versions)
-       values ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9::jsonb,$10,$11,$12,$13,$14,$15::jsonb)
+      `insert into node_runs (id, tenant_id, run_id, node_id, visit, attempt, status, input, output, private_input, private_output, error, port, started_at, finished_at, ms, prompt_versions)
+       values ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9::jsonb,$10,$11,$12,$13,$14,$15,$16,$17::jsonb)
        on conflict (run_id, node_id, visit) do update set status = excluded.status, attempt = excluded.attempt,
          input = coalesce(excluded.input, node_runs.input), output = coalesce(excluded.output, node_runs.output),
+         private_input = coalesce(excluded.private_input, node_runs.private_input), private_output = coalesce(excluded.private_output, node_runs.private_output),
          error = excluded.error, port = coalesce(excluded.port, node_runs.port),
          finished_at = coalesce(excluded.finished_at, node_runs.finished_at), ms = coalesce(excluded.ms, node_runs.ms),
          prompt_versions = coalesce(excluded.prompt_versions, node_runs.prompt_versions)`,
       [
         newId('nr'), env.tenantId, env.runId, nodeId, visit, p.attempt ?? 1, p.status,
-        p.input === undefined ? null : JSON.stringify(p.input), p.output === undefined ? null : JSON.stringify(p.output),
-        p.error ?? null, p.port ?? null, p.started ?? null, p.finished ?? null, p.ms ?? null,
-        versions.length ? JSON.stringify(versions) : null,
+        displayedIn, displayedOut, privateIn, privateOut,
+        p.error ? safe.text(p.error) : null, p.port ?? null, p.started ?? null, p.finished ?? null, p.ms ?? null,
+        versions.length ? safe.json(versions) : null,
       ],
     )
     if (p.status === 'ok' || p.status === 'failed') {
@@ -432,6 +449,7 @@ export class Harness {
         signal.throwIfAborted()
         let rp: ResolvedPrompt
         const rec = replay && !replay.useBundlePrompts && !replay.promptTexts?.[key] ? replay.source.prompts.get(`${nodeId}|${key}`) : undefined
+        if (rec && hasRedaction(rec.template)) throw new FatalError('Cannot replay a redacted prompt.', 'replay_miss')
         if (rec) rp = { ...rec, text: renderTemplate(rec.template, vars) }
         else {
           rp = await d.prompts.resolve({
@@ -501,6 +519,7 @@ export class Harness {
     const ids = { tenantId: env.tenantId, runId: env.runId }
     if (env.replay) {
       const rec = env.replay.source.reviews.get(`${nodeId}|${visit}`)
+      if (hasRedaction(rec)) throw new FatalError('Cannot replay a redacted answer.', 'replay_miss')
       if (!rec && env.replay.source.runId === null) await this.deps.sink.write({ ...ids, type: 'replay.unanswered', nodeId, data: { kind: 'person', name: nodeId, visit } })
       if (!rec) throw new FatalError(`replay: box "${nodeId}" asked a person, but the recording has no answer for it`, 'replay_miss')
       await this.deps.sink.write({ ...ids, type: 'review.answered', nodeId, key: `review:${nodeId}:${visit}:answered`, data: { visit, answer: rec, replayed: true } })
@@ -508,21 +527,24 @@ export class Harness {
     }
     if (env.noPause) throw new FatalError(`box "${nodeId}" asks a person, which a for-each that runs items at once cannot wait for; take out "parallel"`, 'no_pause')
     const reviewId = `rev_${env.runId}_${nodeId}_${visit}`
+    const safe = await recording(env.db, env.tenantId)
     const exists = await env.db.query('select status from reviews where id = $1', [reviewId])
     if (!exists.length) {
+      const displayedData = safe.json(payload.data ?? null)
+      const privateData = privateValues([env.tenantId, reviewId, 'data'], payload.data ?? null, displayedData, this.deps.executionKey)
       await env.db.query(
-        `insert into reviews (id, tenant_id, run_id, node_id, workflow, status, question, data, options) values ($1,$2,$3,$4,$5,'asked',$6,$7::jsonb,$8::jsonb) on conflict (id) do nothing`,
-        [reviewId, env.tenantId, env.runId, nodeId, env.workflow, payload.question, JSON.stringify(payload.data ?? null), JSON.stringify(payload.options ?? null)],
+        `insert into reviews (id, tenant_id, run_id, node_id, workflow, status, question, data, private_data, options) values ($1,$2,$3,$4,$5,'asked',$6,$7::jsonb,$8,$9::jsonb) on conflict (id) do nothing`,
+        [reviewId, env.tenantId, env.runId, nodeId, env.workflow, safe.text(payload.question), displayedData, privateData, safe.json(payload.options ?? null)],
       )
       await this.deps.sink.write({ ...ids, type: 'review.asked', nodeId, key: `review:${nodeId}:${visit}:asked`, data: { reviewId, visit, question: payload.question, data: payload.data, options: payload.options } })
     }
     const answer = interrupt({ reviewId, nodeId, question: payload.question }) as HumanAnswer
     // only reached after resume
-    await env.db.query(`update reviews set status = 'answered', answer = $2::jsonb, answered_by = $3, answered_at = coalesce(answered_at, now()) where id = $1`, [reviewId, JSON.stringify(answer), answer.by ?? null])
+    await env.db.query(`update reviews set status = 'answered', answer = $2::jsonb, answered_by = $3, answered_at = coalesce(answered_at, now()) where id = $1`, [reviewId, safe.json(answer), answer.by ?? null])
     await this.deps.sink.write({ ...ids, type: 'review.answered', nodeId, key: `review:${nodeId}:${visit}:answered`, data: { reviewId, visit, answer } })
     if (answer.changes && Object.keys(answer.changes).length) {
       await env.db.query(`insert into feedback (id, tenant_id, review_id, run_id, node_id, before, after) values ($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb) on conflict (id) do nothing`, [
-        `fb_${reviewId}`, env.tenantId, reviewId, env.runId, nodeId, JSON.stringify(payload.data ?? null), JSON.stringify(answer.changes),
+        `fb_${reviewId}`, env.tenantId, reviewId, env.runId, nodeId, safe.json(payload.data ?? null), safe.json(answer.changes),
       ])
       await this.deps.sink.write({ ...ids, type: 'review.changed', nodeId, key: `review:${nodeId}:${visit}:changed`, data: { reviewId, changes: answer.changes } })
     }

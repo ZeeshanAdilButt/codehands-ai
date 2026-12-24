@@ -1,3 +1,7 @@
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname } from 'node:path'
+import { randomBytes } from 'node:crypto'
+import { errorMessage, executionKey } from '@ap/ports'
 import { BadRequestError, ComponentRegistry, parseWorkflowYaml, type ComponentDef } from '@ap/core'
 import {
   applyConnectorMigrations, connectMcp, connectMcpSources, connectorDrivers, createGmailHttp, createGmailMcpTools,
@@ -23,6 +27,8 @@ import { chatApis, type ChatApiId, type SavedChatKey } from './chat-apis.ts'
 export interface PlatformOptions {
   /** Real Postgres. Without it, embedded PGlite is used (in memory, or in `dataDir`). */
   databaseUrl?: string
+  /** Where the key for hidden run values is kept (made on first use) when `AP_EXECUTION_KEY` is not set. For one process on one computer: a server with several needs the variable. */
+  executionKeyFile?: string
   dataDir?: string
   /**
    * Use this database instead of opening one. The caller owns it: `close()` leaves it open. A second platform on the
@@ -221,7 +227,25 @@ export async function createPlatform(o: PlatformOptions = {}) {
   const mcpService = new McpService(root, vault, mcpConnector)
   const toolMap = new Map<string, Tool>(libraryTools.map((t) => [t.name, t]))
   for (const t of [...createDocumentTools(documentStore), ...(o.tools ?? []), ...(o.extraTools ?? []), ...(mcp?.tools ?? [])]) toolMap.set(t.name, t)
+  // The embedded database and its key must survive separate desktop sessions.
+  let configuredKey = env.AP_EXECUTION_KEY ?? process.env.AP_EXECUTION_KEY
+  const keyFile = o.executionKeyFile ?? (o.databaseUrl || env.DATABASE_URL ? undefined : o.dataDir && o.dataDir + '.execution-key')
+  if (!configuredKey && !keyFile && (o.databaseUrl || env.DATABASE_URL)) {
+    throw new Error('Set AP_EXECUTION_KEY to the same 64 hexadecimal characters on the API and every PostgreSQL worker')
+  }
+  if (!configuredKey && keyFile) {
+    const file = keyFile
+    mkdirSync(dirname(file), { recursive: true })
+    try {
+      writeFileSync(file, randomBytes(32).toString('hex'), { flag: 'wx', mode: 0o600 })
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e
+    }
+    configuredKey = readFileSync(file, 'utf8').trim()
+  }
+  const key = executionKey(configuredKey)
   const engineDeps: EngineDeps = {
+    executionKey: key,
     root, registry, prompts, model, documents, tools: toolMap, connections, budgets, policy,
     tenantTools: (tenantId, name) => mcpService.resolveTool(tenantId, name),
     // what tools may use besides files: one line per capability (see ToolServices in ports)
@@ -249,14 +273,14 @@ export async function createPlatform(o: PlatformOptions = {}) {
     },
     onGiveUpError: (m, error) => log.error('a run whose worker was lost could not be marked failed', { workspace: m.tenantId, error }),
   })
-  const runs = new RunsService(root, queue)
+  const runs = new RunsService(root, queue, key)
   const recovery = new RecoveryService(root, queue, engine)
   const housekeeping = new HousekeepingService(root)
   // the judges are part of `quality`, made further down; they are only reached while a set with a judge rule is used
   const tests = new TestService(root, engine, {
     list: (tenantId, workflow) => quality.judges.list(tenantId, workflow),
     grade: (tenantId, judgeId, runId) => quality.judges.grade(tenantId, judgeId, runId),
-  })
+  }, key)
   const ingress = new IngressService(root, engine, queue, documents)
   const mailer = o.mailer ?? mailerFromEnv(env)
   const publicUrl = o.publicUrl ?? env.AP_PUBLIC_URL ?? 'http://localhost:8787'
@@ -281,12 +305,12 @@ export async function createPlatform(o: PlatformOptions = {}) {
   const outHttp = o.alertHttp ?? new FetchHttp()
   // telling reviewers that a run waits, by the same mail server and a Slack incoming webhook kept in the vault
   const reviewNotices = new ReviewNoticeService(root, { mailer, vault, http: outHttp, consoleUrl, now: o.clock ? () => o.clock!.now() : undefined })
-  const quality = createQuality({ root, model, replayer: engine, prompts, deployments, memory, starter: ingress, http: outHttp, mailer: alertMailer, clock: o.qualityClock, slackWebhook: (tenantId) => reviewNotices.slackUrl(tenantId), vault })
+  const quality = createQuality({ executionKey: key, root, model, replayer: engine, prompts, deployments, memory, starter: ingress, http: outHttp, mailer: alertMailer, clock: o.qualityClock, slackWebhook: (tenantId) => reviewNotices.slackUrl(tenantId), vault })
   // addresses an earlier version kept in plain text on alert rules go to the vault (nothing to do before `migrate` made the table)
   for (const { id } of await root.query<{ id: string }>(`select distinct tenant_id as id from alert_rules where channels::text like '%"url"%'`).catch(() => [])) {
     await quality.alerts.hideStoredWebhooks(id).catch((error) => log.error('a Slack address on an alert rule is still stored in plain text', { workspace: id, error }))
   }
-  const worker = new Worker(queue, engine, { retryInMs: o.worker?.retryInMs, drainMs: positiveInt(env.AP_WORKER_DRAIN_MS, 20_000), log })
+  const worker = new Worker(queue, engine, { executionKey: key, retryInMs: o.worker?.retryInMs, drainMs: positiveInt(env.AP_WORKER_DRAIN_MS, 20_000), log })
   const defaultMailboxFactory = async (tenantId: string, src: { name: string; settings: Record<string, any> }): Promise<Mailbox | undefined> => {
     const secretRef = `mcp:${tenantId}:email`
     const secret = await vault.get(secretRef)
@@ -306,11 +330,11 @@ export async function createPlatform(o: PlatformOptions = {}) {
     })
   }
   const mailboxFactory = o.mailboxFactory ?? defaultMailboxFactory
-  const mailboxFailed = (workspace: string, source: string, error: unknown) => log.error('mailbox poll failed', { workspace: workspace === '*' ? undefined : workspace, source: source === '*' ? undefined : source, error })
+  const mailboxFailed = (workspace: string, source: string, error: unknown) => log.error('mailbox poll failed', { workspace: workspace === '*' ? undefined : workspace, source: source === '*' ? undefined : source, error: errorMessage(error) })
   const mailStuck = (workspace: string, source: string, stuck: { messageId: string; error: string }[]) => quality.alerts.raise(workspace, {
     type: 'mail_intake', key: `${source}:${stuck[0].messageId}`,
-    message: `${stuck.length === 1 ? 'An email' : `${stuck.length} emails`} for "${source}" could not be taken in, so no run was started for ${stuck.length === 1 ? 'it' : 'them'}: ${stuck.slice(0, 3).map((m) => m.messageId).join(', ')} (${stuck[0].error}). Other mail goes on, and ${stuck.length === 1 ? 'this one is' : 'these are'} tried again at every poll.`,
-    detail: { source, messages: stuck },
+    message: `${stuck.length === 1 ? 'An email' : `${stuck.length} emails`} for "${source}" could not be taken in, so no run was started for ${stuck.length === 1 ? 'it' : 'them'}: ${stuck.slice(0, 3).map((m) => m.messageId).join(', ')} (${errorMessage(stuck[0].error)}). Other mail goes on, and ${stuck.length === 1 ? 'this one is' : 'these are'} tried again at every poll.`,
+    detail: { source, messages: stuck.map((m) => ({ ...m, error: errorMessage(m.error) })) },
   })
   const pollMailboxes = () => ingress.pollEnabledEmails(mailboxFactory, mailboxFailed, mailStuck)
   const startMailboxPolling = (intervalMs = 60_000) => ingress.loop(mailboxFactory, intervalMs, mailboxFailed, mailStuck)
@@ -330,7 +354,7 @@ export async function createPlatform(o: PlatformOptions = {}) {
     },
     /** Reviews reaching Slack, email and WhatsApp. Answers go to the same call the console uses. */
     createReviewDispatcher: (d: { channels: ReviewChannel[]; linkSecret: string; baseUrl: string; authorize?: ConstructorParameters<typeof ReviewDispatcher>[0]['authorize'] }) =>
-      new ReviewDispatcher({ root, answer: (t, r, a) => runs.answerReview(t, r, a), ...d }),
+      new ReviewDispatcher({ root, executionKey: key, answer: (t, r, a) => runs.answerReview(t, r, a), ...d }),
     registerDatabase: (name: string, db: Database) => void dbInstances.set(name, db),
     registerHttp: (name: string, h: Http) => void httpInstances.set(name, h),
     services: { clientTables, clientView, admin, retention,memory, prompts, budgets, policy, monitoring, deployments, connections, runs, recovery, housekeeping, tests, ingress, mcp: mcpService },

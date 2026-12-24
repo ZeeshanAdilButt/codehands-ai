@@ -384,3 +384,5 @@ export interface Replayer {
   }): Promise<{ runId: string; status: string }>
 }
 export * from './mail.ts'
+export * from './recording.ts'
+export * from './state.ts'

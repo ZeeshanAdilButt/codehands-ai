@@ -1,7 +1,9 @@
 import { BadRequestError, ConflictError, NotFoundError, newId, stableHash } from '@ap/core'
+import { privateValues, recording, workingValue, keepHidden } from '@ap/ports'
 import type { Database, DatabaseRoot, Replayer } from '@ap/ports'
 import { checkCase, cleanTags, expectedProblem, formatCases, nameProblem, parseCases, tagsProblem, type CaseContent, type CaseFormat } from './case-files.ts'
 import { parseRules, scoreOutput, scoreRun, testRules, type BoxJudge, type FieldRule } from './scoring.ts'
+export { scoreOutput }
 
 const refuse = (problems: (string | undefined)[]) => {
   const bad = problems.filter((p): p is string => !!p)
@@ -25,7 +27,7 @@ const PURGED_REASON = 'Cannot be checked: the retention policy removed the recor
  * calls are answered from the recording; a case that has none and needs one does not pass.
  */
 export class TestService {
-  constructor(private root: DatabaseRoot, private replayer: Replayer, private judge?: BoxJudge) {}
+  constructor(private root: DatabaseRoot, private replayer: Replayer, private judge?: BoxJudge, private executionKey?: Buffer) {}
 
   /** The field rules of a workflow's test set. */
   async rules(tenantId: string, workflow: string): Promise<FieldRule[]> {
@@ -69,15 +71,19 @@ export class TestService {
   /** "Mark this run as correct": the run's output (or the one given) becomes the expected output. */
   async createCaseFromRun(tenantId: string, runId: string, o: { name: string; expected?: unknown; tags?: string[]; pick?: (output: any) => unknown }): Promise<string> {
     const db = this.root.forTenant(tenantId)
-    const run = (await db.query('select workflow, input, output, status, mode from runs where id = $1', [runId]))[0]
+    const run = (await db.query('select workflow, input, output, private_output, status, mode from runs where id = $1', [runId]))[0]
     if (!run) throw new NotFoundError(`run ${runId} not found`)
     if (run.status !== 'finished') throw new ConflictError('only a finished run can become a test case')
     // a replay has no recording of its own to trust: the scoring run of a case without one holds stand-ins and unanswered calls
     if (run.mode === 'replay') throw new ConflictError('a replay cannot become a test case: only a finished live run, or a test run, can')
-    const expected = o.expected ?? (o.pick ? o.pick(run.output) : run.output)
+    const output = workingValue([tenantId, runId, 'output'], run.output, run.private_output, this.executionKey)
+    const expected = o.expected !== undefined && o.expected !== null ? keepHidden(o.expected, run.output, output) : o.pick ? o.pick(output) : output
     if (scoreOutput(expected, expected).total === 0) throw new BadRequestError('the expected output has no fields to compare; check what you picked from the run output')
+    const safe = await recording(db, tenantId)
     const id = newId('case')
-    await db.query('insert into test_cases (id, tenant_id, workflow, name, source_run_id, input, expected, tags) values ($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb,$8::jsonb)', [id, tenantId, run.workflow, o.name, runId, JSON.stringify(run.input), JSON.stringify(expected), JSON.stringify(o.tags ?? [])])
+    const displayed = safe.json(expected)
+    const sealed = privateValues([tenantId, id, 'expected'], expected, displayed, this.executionKey)
+    await db.query('insert into test_cases (id, tenant_id, workflow, name, source_run_id, input, expected, tags, private_expected) values ($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb,$8::jsonb,$9)', [id, tenantId, run.workflow, safe.text(o.name), runId, safe.json(run.input), displayed, safe.json(o.tags ?? []), sealed])
     return id
   }
 
@@ -92,7 +98,10 @@ export class TestService {
   /** `position` keeps the order of a file: rows of one transaction share `now()`, and ids are random. */
   private async insert(db: Database, tenantId: string, workflow: string, c: CaseContent, position = 0): Promise<string> {
     const id = newId('case')
-    await db.query(`insert into test_cases (id, tenant_id, workflow, name, input, expected, tags, created_at) values ($1,$2,$3,$4,$5::jsonb,$6::jsonb,$7::jsonb, now() + $8::int * interval '1 microsecond')`, [id, tenantId, workflow, c.name, JSON.stringify(c.input), JSON.stringify(c.expected), JSON.stringify(c.tags), position])
+    // the input is what the author typed and what the test sends, so it is kept as it is; the expected output is shown like a recorded one
+    const displayed = (await recording(db, tenantId)).json(c.expected)
+    const sealed = privateValues([tenantId, id, 'expected'], c.expected, displayed, this.executionKey)
+    await db.query(`insert into test_cases (id, tenant_id, workflow, name, input, expected, tags, created_at, private_expected) values ($1,$2,$3,$4,$5::jsonb,$6::jsonb,$7::jsonb, now() + $8::int * interval '1 microsecond', $9)`, [id, tenantId, workflow, c.name, JSON.stringify(c.input), displayed, JSON.stringify(c.tags), position, sealed])
     return id
   }
 
@@ -113,15 +122,21 @@ export class TestService {
    */
   async updateCase(tenantId: string, caseId: string, patch: { name?: unknown; expected?: unknown; tags?: unknown }, by?: string): Promise<void> {
     await this.root.forTenant(tenantId).transaction(async (db) => {
-      const row = (await db.query('select name, expected, tags from test_cases where id = $1', [caseId]))[0]
+      const row = (await db.query('select name, expected, private_expected, tags from test_cases where id = $1', [caseId]))[0]
       if (!row) throw new NotFoundError(`test case ${caseId} not found`)
       const changed = patch.expected !== undefined && stableHash(patch.expected) !== stableHash(row.expected)
       refuse([patch.name === undefined ? undefined : nameProblem(patch.name), changed ? expectedProblem(patch.expected) : undefined, tagsProblem(patch.tags)])
-      await db.query('update test_cases set name = $2, expected = $3::jsonb, tags = $4::jsonb where id = $1', [
+      const scope = [tenantId, caseId, 'expected']
+      const expected = changed ? keepHidden(patch.expected, row.expected, workingValue(scope, row.expected, row.private_expected, this.executionKey)) : undefined
+      // a credential is never kept, so its marker may stay; any other marker left over would make the case impossible to pass
+      if (changed && /\[REDACTED_(?!SECRET\]|CUSTOM\])[A-Z_]+\]/.test(JSON.stringify(expected))) throw new BadRequestError('The expected output has a hidden value in a place where it cannot be matched to the original. Type the real value there.')
+      const displayed = changed ? (await recording(db, tenantId)).json(expected) : JSON.stringify(row.expected)
+      await db.query('update test_cases set name = $2, expected = $3::jsonb, tags = $4::jsonb, private_expected = $5 where id = $1', [
         caseId,
         patch.name === undefined ? row.name : (patch.name as string).trim(),
-        JSON.stringify(changed ? patch.expected : row.expected),
+        displayed,
         JSON.stringify(patch.tags === undefined ? row.tags : cleanTags(patch.tags)),
+        changed ? privateValues(scope, expected, displayed, this.executionKey) : row.private_expected,
       ])
       if (changed) {
         const gone = await db.query('delete from test_results where case_id = $1 returning bundle_id', [caseId])
@@ -214,7 +229,7 @@ export class TestService {
    */
   async scoreBundle(tenantId: string, workflow: string, bundleId: string, o: { pick?: (output: any) => unknown } = {}) {
     const db = this.root.forTenant(tenantId)
-    const cases = await db.query('select id, name, source_run_id, input, expected from test_cases where workflow = $1 order by created_at, id', [workflow])
+    const cases = await db.query('select id, name, source_run_id, input, expected, private_expected from test_cases where workflow = $1 order by created_at, id', [workflow])
     const rules = await testRules(db, workflow)
     const results: { caseId: string; name: string; score: number; runId?: string; status: string; misses: string[]; reasons?: Record<string, string>; recorded: boolean }[] = []
     for (const c of cases) {
@@ -239,8 +254,10 @@ export class TestService {
           status = 'needs_recording'
           misses = [needsRecording(unanswered.node_id, unanswered.data)]
         } else if (rep.status === 'finished') {
-          const out = (await db.query('select output from runs where id = $1', [rep.runId]))[0].output
-          const s = await scoreRun({ tenantId, runId: rep.runId, expected: c.expected, actual: o.pick ? o.pick(out) : out, rules, judge: this.judge })
+          const [row] = await db.query('select output, private_output from runs where id = $1', [rep.runId])
+          const out = workingValue([tenantId, rep.runId, 'output'], row.output, row.private_output, this.executionKey)
+          const expected = workingValue([tenantId, c.id, 'expected'], c.expected, c.private_expected, this.executionKey)
+          const s = await scoreRun({ tenantId, runId: rep.runId, expected, actual: o.pick ? o.pick(out) : out, rules, judge: this.judge })
           score = s.score
           misses = s.misses
           reasons = s.reasons
@@ -251,7 +268,8 @@ export class TestService {
       } catch (e) {
         misses = [String((e as Error).message)]
       }
-      await db.query('insert into test_results (id, tenant_id, case_id, bundle_id, run_id, score, details) values ($1,$2,$3,$4,$5,$6,$7::jsonb)', [newId('tr'), tenantId, c.id, bundleId, runId ?? null, score, JSON.stringify({ misses, ...(reasons ? { reasons } : {}), status, ...(recorded ? {} : { recorded }) })])
+      const details = { misses, ...(reasons ? { reasons } : {}), status, ...(recorded ? {} : { recorded }) }
+      await db.query('insert into test_results (id, tenant_id, case_id, bundle_id, run_id, score, details) values ($1,$2,$3,$4,$5,$6,$7::jsonb)', [newId('tr'), tenantId, c.id, bundleId, runId ?? null, score, (await recording(db, tenantId)).json(details)])
       results.push({ caseId: c.id, name: c.name, score, runId, status, misses, ...(reasons ? { reasons } : {}), recorded })
     }
     const checked = results.filter((r) => r.status !== PURGED)

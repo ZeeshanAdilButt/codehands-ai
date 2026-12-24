@@ -1,9 +1,10 @@
 import { BadRequestError, ConflictError, NotFoundError, stableHash } from '@ap/core'
+import { hasRedaction, openState, recording, redactor, sealState, workingValue } from '@ap/ports'
 import type { HumanAnswer, DatabaseRoot, Logger, Queue, RunProcessor } from '@ap/ports'
 
 export const RUN_QUEUE = 'runs'
 /** `reviewId` says which review the answer is for, so a message delivered twice can never answer a later one. */
-export type RunJob = { type: 'start'; runId: string } | { type: 'resume'; runId: string; answer: HumanAnswer; reviewId?: string }
+export type RunJob = { type: 'start'; runId: string } | { type: 'resume'; runId: string; answer: HumanAnswer; reviewId?: string } | { type: 'sealedResume'; runId: string; state: string; reviewId?: string }
 
 /**
  * Whether a later answer loses nothing by the stored one having won: the same decision, and no correction of its own
@@ -60,7 +61,7 @@ const ESCAPE_LIKE = /[\\%_]/g
 
 /** Read views for the Runs and Review screens, and the review answer that resumes a paused run. */
 export class RunsService {
-  constructor(private root: DatabaseRoot, private queue: Queue) {}
+  constructor(private root: DatabaseRoot, private queue: Queue, private executionKey?: Buffer) {}
 
   async list(tenantId: string, f: { workflow?: string; status?: string; limit?: number; mode?: string } = {}) {
     const rows = await this.root.forTenant(tenantId).query(
@@ -205,12 +206,12 @@ export class RunsService {
   /** One review with the run it belongs to (the Review screen's detail pane). */
   async review(tenantId: string, reviewId: string) {
     const r = (await this.root.forTenant(tenantId).query(
-      `select v.id, v.run_id, v.node_id, v.workflow, v.status, v.question, v.data, v.options, v.answer, v.answered_by, v.asked_at, v.answered_at, u.customer, u.status as run_status
+      `select v.id, v.run_id, v.node_id, v.workflow, v.status, v.question, v.data, v.private_data, v.options, v.answer, v.answered_by, v.asked_at, v.answered_at, u.customer, u.status as run_status
        from reviews v join runs u on u.id = v.run_id where v.id = $1`,
       [reviewId],
     ))[0]
     if (!r) throw new NotFoundError(`review ${reviewId} not found`)
-    return { id: r.id, runId: r.run_id, nodeId: r.node_id, workflow: r.workflow, status: r.status, question: r.question, data: r.data, options: r.options, answer: r.answer, answeredBy: r.answered_by, askedAt: iso(r.asked_at), answeredAt: iso(r.answered_at), customer: r.customer, runStatus: r.run_status }
+    return { id: r.id, runId: r.run_id, nodeId: r.node_id, workflow: r.workflow, status: r.status, question: r.question, data: workingValue([tenantId, r.id, 'data'], r.data, r.private_data, this.executionKey), options: r.options, answer: r.answer, answeredBy: r.answered_by, askedAt: iso(r.asked_at), answeredAt: iso(r.answered_at), customer: r.customer, runStatus: r.run_status }
   }
 
   /** What people changed in reviews: the raw material for memory and prompt proposals. */
@@ -235,13 +236,19 @@ export class RunsService {
       `with corrections as materialized (
          select fr.workflow, f.node_id, count(*)::int as n from feedback f join runs fr on fr.id = f.run_id group by fr.workflow, f.node_id
        )
-       select r.id, r.run_id, r.node_id, r.workflow, r.question, r.data, r.options, r.asked_at, u.customer, u.trigger_kind, u.input as run_input,
+       select r.id, r.run_id, r.node_id, r.workflow, r.question, r.data, r.private_data, r.options, r.asked_at, u.customer, u.trigger_kind, u.input as run_input, u.private_input,
          coalesce(c.n, 0) as corrections_before
        from reviews r join runs u on u.id = r.run_id left join corrections c on c.workflow = r.workflow and c.node_id = r.node_id
        where r.status = 'asked' and ($1::boolean is not true or u.mode = 'live') order by r.asked_at`,
       [o.liveOnly ?? false],
     )
-    return rows.map((r) => ({ id: r.id, runId: r.run_id, nodeId: r.node_id, workflow: r.workflow, question: r.question, data: r.data, options: r.options, askedAt: iso(r.asked_at), customer: r.customer, trigger: r.trigger_kind as string | null, source: r.run_input, correctionsBefore: r.corrections_before as number }))
+    return rows.map((r) => ({
+      id: r.id, runId: r.run_id, nodeId: r.node_id, workflow: r.workflow, question: r.question,
+      data: workingValue([tenantId, r.id, 'data'], r.data, r.private_data, this.executionKey),
+      options: r.options, askedAt: iso(r.asked_at), customer: r.customer, trigger: r.trigger_kind as string | null,
+      source: workingValue([tenantId, r.run_id, 'input'], { input: r.run_input }, r.private_input, this.executionKey).input,
+      correctionsBefore: r.corrections_before as number,
+    }))
   }
 
   /**
@@ -287,20 +294,30 @@ export class RunsService {
     if (r.status === 'cancelled') throw new ConflictError(`review ${reviewId} was closed because its run was cancelled`)
     const options = (r.options ?? []) as string[]
     if (options.length && !options.includes(answer.decision)) throw new BadRequestError(`decision "${answer.decision}" is not one of the review options: ${options.join(', ')}`)
+    if (answer.changes && hasRedaction(answer.changes)) throw new BadRequestError('Cannot submit redacted placeholder values in review changes.')
+    const safe = await recording(db, tenantId)
+    const recorded = safe.json(answer)
+    const pending = recorded === JSON.stringify(answer) ? null : sealState([tenantId, r.run_id, 'resume'], JSON.stringify(answer), this.executionKey)
     const won = await db.query(
-      `update reviews set status = 'answered', answer = $2::jsonb, answered_by = $3, answered_at = now() where id = $1 and status = 'asked' returning id`,
-      [reviewId, JSON.stringify(answer), answer.by ?? null],
+      `update reviews set status = 'answered', answer = $2::jsonb, answered_by = $3, pending_answer = $4, answered_at = now() where id = $1 and status = 'asked' returning id`,
+      [reviewId, recorded, answer.by ?? null, pending],
     )
     let stored: HumanAnswer | null = answer
+    let sealed: string | null = pending
     let by: string | null = null
     if (!won.length) {
-      const now = (await db.query('select status, answer, answered_by from reviews where id = $1', [reviewId]))[0]
+      const now = (await db.query('select status, answer, pending_answer, answered_by from reviews where id = $1', [reviewId]))[0]
       // a cancel can land between the read above and the update
       if (now.status === 'cancelled') throw new ConflictError(`review ${reviewId} was closed because its run was cancelled`)
       stored = now.answer
+      sealed = now.pending_answer
       by = now.answered_by
     }
-    if (stored) await this.queue.enqueue({ tenantId, queue: RUN_QUEUE, payload: { type: 'resume', runId: r.run_id, answer: stored, reviewId } satisfies RunJob, dedupeKey: `resume:${reviewId}` })
+    const payload: RunJob | null = sealed
+      ? { type: 'sealedResume', runId: r.run_id, state: sealed, reviewId }
+      : stored ? { type: 'resume', runId: r.run_id, answer: stored, reviewId } : null
+    if (payload) await this.queue.enqueue({ tenantId, queue: RUN_QUEUE, payload, dedupeKey: `resume:${reviewId}` })
+    if (sealed) await db.query('update reviews set pending_answer = null where id = $1', [reviewId])
     if (!stored || !agreesWith(answer, stored)) throw new ConflictError(`review ${reviewId} was already answered${by ? ` by ${by}` : ''}${stored ? `: ${stored.decision}` : ''}`)
     return { runId: r.run_id }
   }
@@ -308,7 +325,7 @@ export class RunsService {
   /** Cancels a queued, running or waiting run and closes its open reviews. A run that is over is left alone. Returns whether anything changed. */
   async cancel(tenantId: string, runId: string): Promise<boolean> {
     return this.root.forTenant(tenantId).transaction(async (tx) => {
-      const rows = await tx.query(`update runs set status = 'cancelled', finished_at = now() where id = $1 and status in ('queued','running','waiting') returning id`, [runId])
+      const rows = await tx.query(`update runs set status = 'cancelled', active_state = null, finished_at = now() where id = $1 and status in ('queued','running','waiting') returning id`, [runId])
       if (!rows.length) return false
       await tx.query('delete from checkpoint_writes where thread_id = $1', [runId])
       await tx.query('delete from checkpoints where thread_id = $1', [runId])
@@ -332,6 +349,7 @@ export class Worker {
     private queue: Queue,
     private engine: RunProcessor,
     private o: {
+      executionKey?: Buffer
       workerId?: string
       retryInMs?: number
       /** How often a busy worker tells the queue it is alive (must be well under the queue's stale time). */
@@ -357,7 +375,11 @@ export class Worker {
     this.jobs.add(lost)
     const beat = setInterval(() => void this.queue.touch(msg.id, msg.attempts).then((mine) => { if (mine === false) lost.abort(new Error('another worker took this run over')) }).catch(() => {}), this.o.heartbeatMs ?? 30_000)
     try {
-      const r = await this.engine.process(msg.tenantId, job.runId, job.type === 'resume' ? job.answer : undefined, { signal: lost.signal, ...(job.type === 'resume' && job.reviewId ? { reviewId: job.reviewId } : {}) })
+      const resume = job.type === 'sealedResume'
+        ? JSON.parse(openState([msg.tenantId, job.runId, 'resume'], job.state, this.o.executionKey))
+        : job.type === 'resume' ? job.answer : undefined
+      const reviewId = job.type === 'resume' || job.type === 'sealedResume' ? job.reviewId : undefined
+      const r = await this.engine.process(msg.tenantId, job.runId, resume, { signal: lost.signal, ...(reviewId ? { reviewId } : {}) })
       // a box with retry_for waits for its next round: the run starts again then, from its checkpoint
       if (r.retryAt) await this.queue.enqueue({ tenantId: msg.tenantId, queue: RUN_QUEUE, payload: { type: 'start', runId: job.runId } satisfies RunJob, runAt: r.retryAt, dedupeKey: `retry:${job.runId}:${r.retryAt.toISOString()}` })
       await this.queue.complete(msg.id, msg.attempts)
@@ -367,9 +389,9 @@ export class Worker {
         await this.queue.release(msg.id, msg.attempts)
         return true
       }
-      const text = String((e as Error).message ?? e)
+      const text = redactor().text(String((e as Error).message ?? e))
       const { final } = await this.queue.fail(msg.id, text, { retryInMs: this.o.retryInMs ?? backoffMs(msg.attempts), attempts: msg.attempts })
-      this.o.log?.warn('run job failed', { workspace: msg.tenantId, run: job.runId, final, error: e })
+      this.o.log?.warn('run job failed', { workspace: msg.tenantId, run: job.runId, final, error: text })
       if (final) await this.engine.markFailed(msg.tenantId, job.runId, `worker gave up: ${text}`)
     } finally {
       clearInterval(beat)

@@ -105,7 +105,7 @@ function copyBeforeUpgrade(dataDir: string, folder: string) {
  * Picks the database and opens the platform on it. A saved database that cannot be used stops the start: falling back to
  * the built-in one would look like lost data and would run its old schedules again.
  */
-export async function openOnChosenDatabase<P>(o: { dataDir: string; env: NodeJS.ProcessEnv; postgres?: PostgresAccess; /** Copy the built-in database aside before an upgrade (the desktop app). */ keepCopy?: boolean }, open: (database: { database?: DatabaseRoot; databaseUrl?: string }) => Promise<P>) {
+export async function openOnChosenDatabase<P>(o: { dataDir: string; env: NodeJS.ProcessEnv; postgres?: PostgresAccess; /** Copy the built-in database aside before an upgrade (the desktop app). */ keepCopy?: boolean }, open: (database: { database?: DatabaseRoot; databaseUrl?: string; executionKeyFile?: string }) => Promise<P>) {
   const setting = new DatabaseSetting(o.dataDir, o.env.JIFFY_VAULT_KEY)
   const fromEnv = o.env.DATABASE_URL || undefined
   const saved = fromEnv ? undefined : await setting.saved()
@@ -117,7 +117,9 @@ export async function openOnChosenDatabase<P>(o: { dataDir: string; env: NodeJS.
   try {
     if (saved) await reachPostgres(saved, { connect: o.postgres?.connect })
     if (url && o.postgres?.open) opened = await o.postgres.open(url)
-    const platform = await open(opened ? { database: opened } : { databaseUrl: url })
+    // a database chosen on the screen has no environment to put a key in: the key file of the built-in one serves it too
+    const executionKeyFile = saved ? use.folder + '.execution-key' : undefined
+    const platform = await open({ ...(opened ? { database: opened } : { databaseUrl: url }), executionKeyFile })
     if (keep && existsSync(use.folder)) writeFileSync(join(use.folder, SCHEMA_FILE), schemaOfThisVersion() + '\n')
     return { platform, use, close: async () => void (await opened?.close()) }
   } catch (e) {
