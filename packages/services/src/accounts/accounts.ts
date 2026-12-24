@@ -254,18 +254,31 @@ export class AccountService {
     return this.principalFor(r.user_id, r.id)
   }
 
-  async logout(token: string) {
-    await this.root.query('delete from sessions where token_hash = $1', [hashToken(token)])
+  private async emailOf(userId: string): Promise<string> {
+    return (await this.root.query('select email from users where id = $1', [userId]))[0]?.email ?? userId
+  }
+
+  async logout(token: string, ctx: Ctx = {}) {
+    const r = (await this.root.query('delete from sessions where token_hash = $1 returning user_id', [hashToken(token)]))[0]
+    if (r) await this.event(await this.emailOf(r.user_id), 'logout', r.user_id, {}, ctx.ip)
   }
 
   async sessions(userId: string) {
-    const rows = await this.root.query('select id, created_at, last_used_at, expires_at, ip, user_agent from sessions where user_id = $1 order by created_at desc', [userId])
+    const rows = await this.root.query('select id, created_at, last_used_at, expires_at, ip, user_agent from sessions where user_id = $1 and expires_at > $2::timestamptz and absolute_expires_at > $2::timestamptz order by created_at desc', [userId, this.at()])
     return rows.map((s) => ({ id: s.id as string, createdAt: iso(s.created_at)!, lastUsedAt: iso(s.last_used_at)!, expiresAt: iso(s.expires_at)!, ip: (s.ip ?? null) as string | null, userAgent: (s.user_agent ?? null) as string | null }))
   }
 
-  async revokeSession(userId: string, sessionId: string) {
+  async revokeSession(userId: string, sessionId: string, ctx: Ctx = {}) {
     const r = await this.root.query('delete from sessions where id = $1 and user_id = $2 returning id', [sessionId, userId])
     if (!r.length) throw new AuthError(404, 'session not found')
+    await this.event(await this.emailOf(userId), 'session.revoked', userId, { sessionId }, ctx.ip)
+  }
+
+  /** Signs the person out everywhere but here. Returns how many sessions ended. */
+  async endOtherSessions(userId: string, keepSessionId: string, ctx: Ctx = {}): Promise<number> {
+    const r = await this.root.query('delete from sessions where user_id = $1 and id <> $2 returning id', [userId, keepSessionId])
+    await this.event(await this.emailOf(userId), 'sessions.ended_others', userId, { count: r.length }, ctx.ip)
+    return r.length
   }
 
   // ---- sign in ----
@@ -329,7 +342,10 @@ export class AccountService {
     if (why) throw new AuthError(400, why, 'weak_password')
     await this.root.query('update users set password_hash = $2 where id = $1', [userId, await hashPassword(next, this.cost)])
     await this.root.query('delete from sessions where user_id = $1 and id <> $2', [userId, keepSessionId ?? ''])
-    await this.event(u.email, 'password.changed', userId)
+    // a reset link asked for before the change must not be able to undo it
+    await this.root.query('update password_resets set used_at = $2::timestamptz where user_id = $1 and used_at is null', [userId, this.at()])
+    await this.dropDeadLinks()
+    await this.event(u.email, 'password.changed', userId, {}, ctx.ip)
   }
 
   // ---- delivery of links ----

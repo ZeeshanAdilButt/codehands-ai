@@ -202,9 +202,10 @@ Every route is refused with `503` if it has no entry in `apps/control-api/src/pe
 | `POST /v1/auth/login` | `{ email, password }` | `{ token, expiresAt, user, memberships }` and the cookie. `401 bad_credentials` for a wrong password or unknown email (same answer), `429 throttled` after 8 failures per email, or 64 per address, in 15 minutes (the same for an unknown email) |
 | `POST /v1/auth/logout` | | `{ ok }`; ends this session, clears the cookie |
 | `GET /v1/auth/me` | | `{ user: { id, email, name }, memberships: [{ id, role, tenantId, workspace? }] }`. With the machine key: `{ service: true, role }` |
-| `POST /v1/auth/password` | `{ current, next }` | `{ ok }`; ends every other session |
+| `POST /v1/auth/password` | `{ current, next }` | `{ ok }`; ends every other session and cancels an unused reset link |
 | `GET /v1/auth/sessions` | | `[{ id, createdAt, lastUsedAt, expiresAt, ip, userAgent, current }]` |
 | `DELETE /v1/auth/sessions/:id` | | `{ ok }` |
+| `POST /v1/auth/sessions/end-others` | | `{ ok, ended }`; signs you out everywhere but here |
 
 A membership is a seat: `role` is `agency-owner`, `agency-builder`, `client-admin` or `client-staff`; `tenantId` is null for agency seats; `workspace` is `{ id, name, status, allowPrompts }` for client seats. The console decides what to show from the seats (client seats: the client view only).
 
@@ -256,7 +257,7 @@ For connecting a workspace's Gmail account to its `email` MCP source, `GET /v1/o
 | `POST /v1/users/:id/disable`, `.../enable` | `{ ok }`. Disabling ends their sessions. Not yourself, not the last owner |
 | `POST /v1/users/:id/reset-link` | `{ link, expiresAt }`: a reset link made by hand, for when there is no mail |
 | `GET /v1/outbox` | messages that were not emailed, with their links |
-| `GET /v1/account-events?limit=` | sign-ins (and failures), password changes, invitations, role changes |
+| `GET /v1/account-events?limit=` | sign-ins (and failures), sign-outs, ended sessions, password changes, invitations, role changes. `limit` is 1 to 500, 100 by default |
 
 ### The client view
 
@@ -302,6 +303,7 @@ Two rules sit on top: only an owner may put a bundle on the `live` label (builde
 | `POST /v1/auth/password` | signed in | any signed-in person |
 | `GET /v1/auth/sessions` | signed in | any signed-in person |
 | `DELETE /v1/auth/sessions/:id` | signed in | any signed-in person |
+| `POST /v1/auth/sessions/end-others` | signed in | any signed-in person |
 | `GET /v1/workspaces` | `workspace.read` | owner, builder, client admin, client staff |
 | `POST /v1/workspaces` | `workspace.admin` | owner |
 | `PATCH /v1/workspaces/:id` | `workspace.admin` | owner |

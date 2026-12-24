@@ -91,7 +91,7 @@ export function registerAccountRoutes(app: Hono<Env>, o: AccountRouteOptions) {
 
   app.post('/v1/auth/logout', async (c) => {
     const t = c.get('caller').token
-    if (t) await a.logout(t)
+    if (t) await a.logout(t, ctxOf(c))
     deleteCookie(c, SESSION_COOKIE, { path: '/' })
     return c.json({ ok: true })
   })
@@ -118,8 +118,13 @@ export function registerAccountRoutes(app: Hono<Env>, o: AccountRouteOptions) {
   app.delete('/v1/auth/sessions/:id', async (c) => {
     const k = c.get('caller')
     if (!k.user) throw new HttpError(400, 'the API key has no sessions')
-    await a.revokeSession(k.user.userId, c.req.param('id'))
+    await a.revokeSession(k.user.userId, c.req.param('id'), ctxOf(c))
     return c.json({ ok: true })
+  })
+  app.post('/v1/auth/sessions/end-others', async (c) => {
+    const k = c.get('caller')
+    if (!k.user) throw new HttpError(400, 'the API key has no sessions')
+    return c.json({ ok: true, ended: await a.endOtherSessions(k.user.userId, k.user.sessionId, ctxOf(c)) })
   })
 
   // ---- reset ----
@@ -253,5 +258,8 @@ export function registerAccountRoutes(app: Hono<Env>, o: AccountRouteOptions) {
   app.post('/v1/users/:id/reset-link', async (c) => c.json(await a.resetLinkFor(c.req.param('id'), c.get('actor'))))
   /** Invitation and reset links that were not emailed (no SMTP, or it failed). */
   app.get('/v1/outbox', async (c) => c.json(await a.outbox()))
-  app.get('/v1/account-events', async (c) => c.json(await a.audit(Number(c.req.query('limit') ?? 100))))
+  app.get('/v1/account-events', async (c) => {
+    const n = Math.trunc(Number(c.req.query('limit') || 100))
+    return c.json(await a.audit(Number.isNaN(n) ? 100 : Math.min(500, Math.max(1, n))))
+  })
 }

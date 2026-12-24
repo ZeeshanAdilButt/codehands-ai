@@ -43,6 +43,7 @@ export const ROUTES: Record<string, Gate> = {
   'POST /v1/auth/password': 'session',
   'GET /v1/auth/sessions': 'session',
   'DELETE /v1/auth/sessions/:id': 'session',
+  'POST /v1/auth/sessions/end-others': 'session',
 
   // ---- workspaces, members, invitations ----
   'GET /v1/workspaces': P('workspace.read', true),
