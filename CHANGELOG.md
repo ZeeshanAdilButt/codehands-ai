@@ -19,7 +19,10 @@ from the library, or makes bundles that an older version cannot run, says so.
 - A run keeps the customer texts it started with until it ends. Before, a text saved while a run waited for a person
   reached that run.
 
-Rollback: the version before reads this database. It ignores customers, drafts and `replace`, and adds any live text.
+Rollback: the version before is meant to read this database (not tried with an old build). It ignores customers, drafts and
+`replace`, and adds any live text. Two things to know: a message that went to a customer's own workflow is not found again by
+the version before, so if it is delivered a second time it starts a second run; and a customer text saved while the version
+before runs has no number after the next upgrade: it is used, but the screen says "not in use" until it is saved again.
 
 ## [0.1.0]
 

@@ -402,7 +402,8 @@ export class PromptService implements PromptStore {
     const parts = customerParts(template, customerValues(a.customer, pin), a.vars)
     const missing = parts.find((p) => p.from === 'missing')
     if (missing && a.strict) {
-      const why = a.customer ? `the customer "${pin?.name ?? a.customer}" has no value "${missing.name}"` : 'this run has no customer'
+      // without the customer's name: the text of an error also goes to logs
+      const why = a.customer ? `the customer of this run has no value "${missing.name}"` : 'this run has no customer'
       throw new FatalError(`The prompt "${a.key}" uses {{customer.${missing.name}}}, and ${why}. Give the customer that value, or write what to use without one: {{customer.${missing.name}|...}}.`, 'customer_value_missing')
     }
     template = parts.map((p) => p.text).join('')

@@ -86,7 +86,7 @@ Question: what starts on a timer? Plain timing ("Every weekday at 08:00") for cr
 
 Who writes to the client. The list shows each customer with how they are recognised, their runs, success and cost of the last 30 days. Names that only runs or prompt texts know are listed below it and can be added as a customer.
 
-One customer: their prompts (which version is live, which is a draft), recent runs, how we recognise them, their values (`{{customer.tone}}` in a prompt) and the workflow they use instead of the normal one. Rules look at the mail address, the mail domain (the exact domain, not the ones below it), a field in the data or a web request header. A rule that another customer already has is refused. When the rules of two customers fit one message, the run has no customer. Try a message takes a pasted email or JSON and says whose it is; nothing is saved. An archived customer is no longer recognised; runs, texts and values stay.
+One customer: their prompts (which version is live, which is a draft), recent runs, how we recognise them, their values (`{{customer.tone}}` in a prompt) and the workflow they use instead of the normal one. Rules look at the mail address, the mail domain (the exact domain, not the ones below it), a field in the data or a header of a webhook (other ways in have no headers to look at). A rule that another customer already has is refused. When the rules of two customers fit one message, the run has no customer. Try a message takes a pasted email or JSON and says whose it is; nothing is saved. An archived customer is no longer recognised; runs, texts and values stay.
 
 A From address can be forged. Use a rule to choose a tone or a workflow, not to give somebody access.
 
