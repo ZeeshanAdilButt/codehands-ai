@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url'
 import { findExecutable } from '@ap/ai-providers'
 import { COMPONENT_TS, SCRIPT_REPLIES } from '../../../packages/builder/test/fixture.ts'
 import { ServerProcess, findFreePort, mintSession } from '../src/shell-lib.ts'
-import { BLUEPRINT_REPLY, runFlow, runTestRunFlow, type Call, type Ui } from '../test/e2e-flow.ts'
+import { BLUEPRINT_REPLY, runBoxProbeFlow, runFlow, runTestRunFlow, type Call, type Ui } from '../test/e2e-flow.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const arg = (n: string) => {
@@ -298,6 +298,28 @@ async function runExeTestRun() {
   check('test run: Quit stops this app too', (await exited(app!, 60_000)) === 0)
 }
 
+/** A third start, with boxes run apart from the server. The desktop app may only do that by default once both pass. */
+async function runExeIsolation() {
+  const s3 = join(scratch, 'boxes')
+  mkdirSync(s3, { recursive: true })
+  const ud = join(s3, 'userdata')
+  const env3: NodeJS.ProcessEnv = { ...env, APPDATA: join(s3, 'appdata'), USERPROFILE: s3, HOME: s3, JIFFY_USER_DATA: ud, JIFFY_DATA_DIR: join(ud, 'data'), JIFFY_PROJECTS_DIR: join(s3, 'projects'), AP_BOX_ISOLATION: 'on', VERIFY_BOX_CANARY: 'canary' }
+  await newDebugPort()
+  app = launch([], env3)
+  const cdp = await Cdp.connect(DEBUG, 'http://127.0.0.1:')
+  try {
+    const r = await runBoxProbeFlow({ call: pageCall(cdp), location: join(s3, 'projects'), project: 'Box Check', identity, secrets: ['JIFFY_DESKTOP_SECRET', 'VERIFY_BOX_CANARY'] })
+    check('isolation on: a box of the project runs', r.ran, r.detail)
+    check('isolation on: the box sees nothing of the server environment (launch secret, canary)', r.server === 'absent', r.server ?? r.detail)
+  } catch (e) {
+    check('isolation on: a box of the project runs', false, (e as Error).message)
+  }
+  cdp.close()
+  const q = launch(['--quit'], env3)
+  await exited(q, 30_000)
+  check('isolation on: Quit stops this app too', (await exited(app!, 60_000)) === 0)
+}
+
 async function runServer() {
   const secret = 'verify-secret-'.padEnd(48, 'x')
   const port = await findFreePort([], [9100, 9199])
@@ -325,6 +347,7 @@ try {
   if (exe) {
     await runExe()
     await runExeTestRun()
+    await runExeIsolation()
   }
   else await runServer()
 } catch (e) {
