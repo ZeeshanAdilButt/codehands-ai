@@ -304,6 +304,18 @@ const m26 = `
 update runs set mode = 'test' where mode = 'live' and (meta->>'label' in ('draft', 'staging') or dedupe_key like 'api:console-test-%');
 `
 
+/** Signs of life of the timers, workers and backups, and the problems the operator has been told about. Not workspace data. */
+const m38 = `
+create table if not exists heartbeats (
+  name text not null, instance text not null, at timestamptz not null default now(),
+  detail jsonb not null default '{}', primary key (name, instance)
+);
+create table if not exists operator_alerts (
+  key text primary key, message text not null,
+  since timestamptz not null default now(), last_sent_at timestamptz not null default now()
+);
+`
+
 export const MIGRATIONS: { id: number; name: string; sql: () => string }[] = [
   { id: 1, name: 'core tables', sql: () => m1 },
   { id: 2, name: 'row level security', sql: rlsSql },
@@ -320,6 +332,7 @@ export const MIGRATIONS: { id: number; name: string; sql: () => string }[] = [
   { id: 20, name: 'per-source webhook tokens', sql: () => m20 },
   { id: 25, name: 'corrections and reviews by run', sql: () => m25 },
   { id: 26, name: 'test runs are not live runs', sql: () => m26 },
+  { id: 38, name: 'heartbeats and operator alerts', sql: () => m38 },
 ]
 
 /** Core migrations and account migrations, in id order. */

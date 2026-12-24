@@ -9,7 +9,7 @@ export interface LogicalDump {
 
 /** Rows that only mean something while a person is signed in or a flow is half done. They are not worth carrying to another machine. */
 // mail_outbox holds invitation and reset links that still work: a new one is made where it is needed
-const SKIP = new Set(['schema_migrations', 'quality_migrations', 'sessions', 'sign_in_challenges', 'oauth_states', 'mail_outbox'])
+const SKIP = new Set(['schema_migrations', 'quality_migrations', 'sessions', 'sign_in_challenges', 'oauth_states', 'mail_outbox', 'heartbeats', 'operator_alerts'])
 
 const q = (name: string) => `"${name.replace(/"/g, '""')}"`
 
