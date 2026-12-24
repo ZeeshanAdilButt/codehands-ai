@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
-import { mkdirSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { mkdirSync, realpathSync, writeFileSync } from 'node:fs'
+import { isBuiltin } from 'node:module'
+import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { ComponentImporter } from './client.ts'
 
@@ -23,6 +24,66 @@ export function registerHostModules(mods: Record<string, object>) {
 
 /** The packages a component may import: the ones this loader gives it. */
 export const HOST_NAME = /^(zod|@ap\/(core|components|ports))$/
+
+function buildError(e: unknown): never {
+  const msg = (e as { errors?: { text: string; location?: { file: string; line: number } | null }[] }).errors
+    ?.slice(0, 3)
+    .map((x) => `${x.text}${x.location ? ` (${x.location.file}:${x.location.line})` : ''}`)
+    .join('; ')
+  throw new Error(msg || (e as Error).message)
+}
+
+/**
+ * A box as one self-contained module, for a process that may read no file: its own files, the shapes it shares, zod and
+ * the platform packages, all inside; only `node:` imports stay outside. Nothing runs here. The box's own files may
+ * import only what is inside the client's folder, so a bundle can never carry a server file into the box.
+ */
+export async function bundleBox(file: string, o: { repoRoot: string; zodDir: string }): Promise<string> {
+  const esbuild = await import('esbuild')
+  const real = (p: string) => realpathSync.native(p)
+  // <client>/components/<folder>/<name>/component.ts
+  const client = real(resolve(file, '../../../..'))
+  const inClient = (p: string) => p.startsWith(client + sep)
+  const source = (name: string) => join(o.repoRoot, 'packages', name, 'src', 'index.ts')
+  const SEEN = Symbol()
+  const built = await esbuild
+    .build({
+      stdin: { contents: `import * as m from ${JSON.stringify(resolve(file))}; import { z } from 'zod'; export { m, z }`, resolveDir: dirname(file), loader: 'js' },
+      bundle: true,
+      write: false,
+      format: 'esm',
+      platform: 'node',
+      target: 'node22',
+      logLevel: 'silent',
+      absWorkingDir: dirname(file),
+      tsconfigRaw: '{}',
+      // the bundle is loaded from memory, where there is no real address to give
+      define: { 'import.meta.url': '"file:///C:/box/box.mjs"' },
+      plugins: [
+        {
+          name: 'box',
+          setup(b) {
+            b.onResolve({ filter: /.*/ }, async (a) => {
+              if (a.pluginData === SEEN || a.kind === 'entry-point') return
+              const own = isAbsolute(a.importer) && inClient(real(a.importer))
+              const platform = /^@ap\/(core|components|ports)$/.exec(a.path)
+              if (platform) return { path: source(platform[1]) }
+              const zod = /^zod($|\/)/.test(a.path)
+              if (zod || (!own && a.path === 'yaml')) return b.resolve(a.path, { kind: a.kind, resolveDir: zod ? dirname(o.zodDir) : o.repoRoot, pluginData: SEEN })
+              if (!own) return
+              if (isBuiltin(a.path) || a.path.startsWith('node:')) return { path: a.path, external: true }
+              if (!a.path.startsWith('.') && !isAbsolute(a.path)) return { errors: [{ text: `imports "${a.path}": components may import zod, @ap/core, @ap/components, @ap/ports and their own files, nothing else` }] }
+              const found = await b.resolve(a.path, { kind: a.kind, resolveDir: a.resolveDir, pluginData: SEEN })
+              if (!found.errors.length && !inClient(real(found.path))) return { errors: [{ text: `imports "${a.path}", which is outside the client's folder` }] }
+              return found
+            })
+          },
+        },
+      ],
+    })
+    .catch(buildError)
+  return built.outputFiles[0].text
+}
 
 export function esbuildImporter(o: { cacheDir: string }): ComponentImporter {
   return async (file) => {
@@ -55,13 +116,7 @@ export function esbuildImporter(o: { cacheDir: string }): ComponentImporter {
           },
         },
       ],
-    }).catch((e) => {
-      const msg = (e as { errors?: { text: string; location?: { file: string; line: number } | null }[] }).errors
-        ?.slice(0, 3)
-        .map((x) => `${x.text}${x.location ? ` (${x.location.file}:${x.location.line})` : ''}`)
-        .join('; ')
-      throw new Error(msg || (e as Error).message)
-    })
+    }).catch(buildError)
     const text = built.outputFiles[0].text
     mkdirSync(o.cacheDir, { recursive: true })
     const out = join(o.cacheDir, createHash('sha1').update(file).update(text).digest('hex').slice(0, 16) + '.mjs')
