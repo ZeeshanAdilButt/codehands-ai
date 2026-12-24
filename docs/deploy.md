@@ -15,7 +15,7 @@ What is in the repo for this:
 | `.github/workflows/ci.yml` | install, type check, layer lint, tests, compose check, image build, real Postgres smoke |
 | `apps/cli/src/ops.ts` (`pnpm ops ...`) | migrate, api, worker, create-owner, reset-link, outbox, backup, restore |
 
-Docker was not running on the machine where this was written. The compose file is checked statically (`tests/deploy.test.ts`: services, dependencies, health checks, published ports, volumes, every variable it reads exists in the env template) and everything else is tested on embedded Postgres (PGlite). **Nothing here has been started with Docker or run against a real Postgres yet.** The first-run checklist near the end is what to run once Docker is up.
+The compose file is checked statically (`tests/deploy.test.ts`: services, dependencies, health checks, published ports, volumes, every variable it reads exists in the env template) and the tests run on embedded Postgres (PGlite). CI also has jobs that run migrations, backup, restore, the races and the load test on real Postgres, build the image, and start the whole stack with Docker and stand-ins (`tools/compose-smoke.mjs`). **Never run for real:** `deploy/upgrade.sh` on a server with data, the front door with a real domain and certificate, and the release workflow. Run the first-run checklist near the end on your own server.
 
 ## The pieces
 
@@ -166,7 +166,7 @@ docker compose run --rm migrate pnpm ops migrate --status   # list applied and P
 pnpm migrate                                          # the same, from a checkout, with DATABASE_URL set
 ```
 
-An update that adds indexes (migration 42 and quality migration 3) blocks writes on a table while it builds its index, seconds at a few hundred thousand rows: stop the workers for that update. Run one migrator at a time: the compose file does, and on other platforms run it as a single task before starting the new API and workers. The API and worker do not migrate on their own (`autoMigrate` is off for them); they wait up to two minutes for the migrations to appear.
+An update that adds indexes (migration 42 and quality migration 3) runs in one transaction, so writes to a table stay blocked until the last index of the last table is built, seconds at a few hundred thousand rows: stop the API and the workers for that update (`deploy/upgrade.sh` does). Run one migrator at a time: the compose file does, and on other platforms run it as a single task before starting the new API and workers. The API and worker do not migrate on their own (`autoMigrate` is off for them); they wait up to two minutes for the migrations to appear.
 
 ## Upgrading
 
@@ -213,7 +213,7 @@ When the release you leave had a breaking migration, restore the backup from bef
 
 ### Once, coming from an install without a version number
 
-`git fetch --tags`, `git checkout v0.1.0`, `docker compose up -d --build`, after a backup copied off the machine. Check two things first:
+`git fetch --tags`, `git checkout v0.1.0`, `docker compose stop ingress api worker`, `docker compose up -d --build`, after a backup copied off the machine. The stop matters: the update builds indexes, and a running API or worker would wait on them. Check two things first:
 
 - **Connection secrets.** A connection whose `secretRef` looks like one of the platform's own settings is refused after the upgrade: names that start with `AP_` (except `AP_CONNECTION_`), `POSTGRES_`, `SMTP_URL` and its like, `PGHOST` and its like, `DATABASE_URL`, `JIFFY_`, `ANTHROPIC_`, `OPENAI_`, `DEEPSEEK_`, `COMPATIBLE_` or `CLAUDE_`. Find them before you upgrade:
   ```bash
