@@ -1,5 +1,6 @@
 import { useEffect, useId, useState } from 'react'
-import { ApiError, POST, go, useGet, when } from '../api'
+import { ApiError, GET, POST, go, useGet, when } from '../api'
+import { workflowFiles } from '../workflow-files'
 import { Button, Card, Chip, Dialog, EmptyState, ErrorBox, Field, Icon, Input, Loading, Notice, PageHeader, Select, Textarea, confirmDialog, toast } from '../ui'
 import { aiReady } from '../checklist'
 import { desktopShell } from '../desktop-shell'
@@ -239,10 +240,10 @@ function ChangedFiles({ files }: { files: FileStatus[] }) {
   )
 }
 
-/** Open the project folder in Explorer, and Claude Code in a terminal there (it reads the project's CLAUDE.md). */
+/** Open the selected project in Explorer or a local CLI. */
 export function ProjectButtons() {
   const [busy, setBusy] = useState('')
-  const run = async (what: 'open-folder' | 'open-claude') => {
+  const run = async (what: 'open-folder' | 'open-claude' | 'open-codex') => {
     setBusy(what)
     try {
       await POST(`/api/projects/current/${what}`)
@@ -254,13 +255,42 @@ export function ProjectButtons() {
   return (
     <>
       <Button disabled={!!busy} icon="terminal" onClick={() => void run('open-claude')}>Open in Claude Code</Button>
+      <Button disabled={!!busy} icon="terminal" onClick={() => void run('open-codex')}>Open in Codex</Button>
       <Button disabled={!!busy} icon="folder" onClick={() => void run('open-folder')}>Open folder</Button>
     </>
   )
 }
 
+/** Read Git on demand, including edits made by a CLI while this page was open. */
+export function WorkflowFilesButton({ projectKey, tenant, name, disabled }: { projectKey: string; tenant: string; name: string; disabled: boolean }) {
+  const [busy, setBusy] = useState(false)
+  const [review, setReview] = useState<{ files: FileStatus[]; identity: Current['identity']; branch?: string } | null>(null)
+  const load = async () => {
+    setBusy(true)
+    try {
+      const current = await GET<Current>('/api/projects/current')
+      if (current.project.key !== projectKey) throw new Error('The project changed. Reopen this workflow.')
+      if (!current.status.isRepo) throw new Error('Open a Git project to commit files.')
+      const files = workflowFiles(current.status.files, tenant, name)
+      if (!files.length) return toast('No uncommitted files in this workflow.')
+      setReview({ files, identity: current.identity, branch: current.status.branch ?? undefined })
+    } catch (e) {
+      toast(msg(e), true)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <>
+      <Button icon="gitCommit" loading={busy} disabled={disabled || busy} onClick={() => void load()}>Review workflow files</Button>
+      {review && <CommitDialog {...review} initial={review.files.map(f => f.path)} projectKey={projectKey}
+        onClose={() => setReview(null)} onDone={() => { setReview(null); toast('Workflow files committed locally. Nothing was pushed.') }} />}
+    </>
+  )
+}
+
 /** The Commit button's dialog. The owner edits the message and ticks the files; nothing is pushed. It says exactly what will be committed. */
-export function CommitDialog({ files, initial, identity, onClose, onDone, defaultMessage, branch }: { files: FileStatus[] | { path: string }[]; initial: string[]; identity: { name?: string; email?: string }; onClose: () => void; onDone: () => void; defaultMessage?: string; branch?: string }) {
+export function CommitDialog({ files, initial, identity, onClose, onDone, defaultMessage, branch, projectKey }: { files: FileStatus[] | { path: string }[]; initial: string[]; identity: { name?: string; email?: string }; onClose: () => void; onDone: () => void; defaultMessage?: string; branch?: string; projectKey?: string }) {
   const [message, setMessage] = useState(defaultMessage ?? '')
   const [picked, setPicked] = useState(new Set(initial))
   const [needsId, setNeedsId] = useState(!identity.name || !identity.email)
@@ -271,7 +301,7 @@ export function CommitDialog({ files, initial, identity, onClose, onDone, defaul
     setBusy(true)
     setErr(undefined)
     try {
-      await POST('/api/projects/current/commit', { message, files: [...picked], ...(needsId ? { identity: id } : {}) })
+      await POST('/api/projects/current/commit', { message, files: [...picked], projectKey, ...(needsId ? { identity: id } : {}) })
       onDone()
     } catch (e) {
       if (e instanceof ApiError && e.body?.needsIdentity) setNeedsId(true)
@@ -284,7 +314,7 @@ export function CommitDialog({ files, initial, identity, onClose, onDone, defaul
   return (
     <Dialog
       as="form" onSubmit={() => void commit()} busy={busy} onClose={onClose} size="lg" title="Commit these changes"
-      description="Only the files ticked below are committed. Nothing is pushed."
+      description="Check the selected files for client data and secrets. Only ticked files are committed locally. Nothing is pushed."
       footer={<><Button onClick={onClose} disabled={busy}>Cancel</Button><Button type="submit" variant="primary" icon="gitCommit" loading={busy} disabled={!message.trim() || picked.size === 0 || (needsId && (!id.name.trim() || !id.email.trim()))}>Commit {picked.size} file{picked.size === 1 ? '' : 's'}</Button></>}
     >
       <Field label="Commit message" help="Describe the change in your own words."><Textarea autoFocus rows={3} value={message} onChange={(e) => setMessage(e.target.value)} /></Field>

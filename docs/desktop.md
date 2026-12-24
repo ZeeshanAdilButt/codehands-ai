@@ -98,7 +98,17 @@ The first screen until a project is open (after that the first screen is Home, a
 
 **GitHub** is optional and off until you press "Create a private GitHub repo and push". A dialog names the account (from the `gh` CLI you already signed in with), the repository and its visibility (private by default) and needs a tick before it does anything. Pushing later is a separate button. Nothing is published automatically.
 
-**Build it** runs your local Claude Code or Codex (the "Ask with" choice) in a copy of the project kept in the app's data folder, then shows the diff, the type check and the tests. Accept writes the files into the project. **Commit these changes** commits only the accepted files with a message you edit, under your identity. **Open in Claude Code** opens a terminal in the project (it reads the generated `CLAUDE.md`); **Open folder** opens Explorer. The header of every screen shows the project, its branch and whether it has changes.
+### Save and restore a workflow
+
+1. Create a project outside the public platform checkout. Keep separate Git repositories for clients with different access needs.
+2. **Generate files** saves the workflow under `clients/<workspace>/<workflow>/`. **Build it** runs your selected assistant in a working copy. Check the diff and tests, then choose **Accept** to copy the approved implementation into the project.
+3. Select **Review workflow files** on the workflow page. This lists Git changes in that workflow, including generated definitions, schemas, prompts, fixtures, test cases, accepted components and the manifest. Check the contents for private data, untick anything unrelated and commit. For a smaller commit, **Commit these changes** after Accept selects only the accepted files.
+4. Use **Projects** to check for remaining changes and review the repository and account before pushing. A local commit stays on this disk. Use an approved private remote or an encrypted backup for recovery on another machine.
+5. To restore the files, clone that private repository and choose **Open existing project** at the folder containing `jiffy.project.json`. Set up connections again and run the checks. Git does not restore the app database, live prompt edits stored only there, run history, interviews or credentials. Back up app data separately with the server stopped.
+
+### Use Codex
+
+Check **Codex CLI** in AI settings. The app checks PATH, then the registered VS Code extension on Windows. **Ask with** selects the assistant for a managed build. **Open in Codex** in Projects starts an interactive terminal in the selected project. Its edits go directly into the working files and bypass the Build it review copy. Review and test them before committing. New projects include `AGENTS.md` pointing to the shared project instructions. Existing projects keep their own instructions.
 
 **Runs** use the platform database in the app's data folder. Deploys and runs made from a project are also listed per project (`projects\<key>\runs.jsonl`, shown in the project card).
 

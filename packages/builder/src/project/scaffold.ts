@@ -166,6 +166,7 @@ export async function createProject(o: NewProjectOptions): Promise<NewProject> {
   writeFileSync(join(root, '.gitignore'), GITIGNORE)
   writeFileSync(join(root, 'README.md'), readmeText(name, o.blueprint))
   writeFileSync(join(root, 'CLAUDE.md'), claudeMdText(name))
+  writeFileSync(join(root, 'AGENTS.md'), L('# Project instructions', '', 'Read CLAUDE.md for the workflow layout, component contracts and checks before editing.', 'Show the changed files and test results. Only commit or push when the owner asks.'))
   writeFileSync(join(root, 'tsconfig.json'), projectTsconfig())
   writeFileSync(join(root, 'clients', '.gitkeep'), '')
   vendorSdk(root, o.sdk)

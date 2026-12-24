@@ -7,6 +7,7 @@ import { findExecutable, runProcess, ScriptedProvider } from '@ap/ai-providers'
 import { COMPONENT_TS, SCRIPT_REPLIES } from '../../../packages/builder/test/fixture.ts'
 import { gitOnlyDir, prependPath, writeStandInGh } from '../../../packages/builder/test/standins.ts'
 import { createConsoleApp, createConsoleContext, type ConsoleContext, type Launcher } from '../src/index.ts'
+import { workflowFiles } from '../web/src/workflow-files.ts'
 
 const repoRoot = join(fileURLToPath(new URL('.', import.meta.url)), '..', '..', '..')
 const OWNER = { name: 'Test Owner', email: 'owner@example.com' }
@@ -19,7 +20,11 @@ let env: NodeJS.ProcessEnv
 let token = ''
 let projectRoot = ''
 const launched: string[] = []
-const launcher: Launcher = { openFolder: (r) => void launched.push('folder:' + r), openClaude: (r) => void launched.push('claude:' + r) }
+const launcher: Launcher = {
+  openFolder: (r) => void launched.push('folder:' + r),
+  openClaude: (r) => void launched.push('claude:' + r),
+  openCodex: async (r) => void launched.push('codex:' + r),
+}
 
 const call = async (method: string, path: string, body?: unknown, a = app, tenant = 'demo-shop') => {
   const res = await a.request(path, { method, headers: { 'content-type': 'application/json', 'x-tenant-id': tenant, authorization: `Bearer ${token}` }, body: body === undefined ? undefined : JSON.stringify(body) })
@@ -108,6 +113,7 @@ describe('Projects: new, open, recent', () => {
     expect(r.body.log).toHaveLength(1)
     expect(await git(projectRoot, 'log', '-1', '--pretty=%an <%ae>|%s')).toBe('Test Owner <owner@example.com>|Start the Acme Orders project')
     expect(existsSync(join(projectRoot, 'CLAUDE.md'))).toBe(true)
+    expect(existsSync(join(projectRoot, 'AGENTS.md'))).toBe(true)
     expect(existsSync(join(projectRoot, '.jiffy', 'sdk', 'node_modules', 'zod', 'package.json'))).toBe(true)
     // the same name again does not overwrite anything
     expect((await call('POST', '/api/projects', { name: 'Acme Orders', identity: OWNER })).status).toBe(409)
@@ -120,6 +126,7 @@ describe('Projects: new, open, recent', () => {
   it('remembers recent projects, closes, and opens an existing folder (and refuses other folders)', async () => {
     expect((await call('GET', '/api/projects')).body.recent.map((p: any) => p.name)).toEqual(['Acme Orders'])
     expect((await call('POST', '/api/projects/close')).status).toBe(200)
+    expect((await call('POST', '/api/projects/current/open-codex')).status).toBe(409)
     expect((await call('GET', '/api/clients')).status).toBe(409)
     mkdirSync(join(scratch, 'plain-folder'))
     expect((await call('POST', '/api/projects/inspect', { root: join(scratch, 'plain-folder') })).body).toEqual({ isProject: false })
@@ -185,6 +192,8 @@ describe('everything works inside the selected project', () => {
     // nothing is committed by accepting
     expect(await git(projectRoot, 'rev-list', '--count', 'HEAD')).toBe('1')
     const accepted = acc.body.build.accepted.map((p: string) => `clients/demo-shop/demo-orders/${p}`)
+    const selected = workflowFiles((await call('GET', '/api/projects/current')).body.status.files, 'demo-shop', 'demo-orders').map(f => f.path)
+    expect(selected).toEqual(expect.arrayContaining([...accepted, 'clients/demo-shop/demo-orders/workflow.yaml', 'clients/demo-shop/demo-orders/spec.json', 'clients/demo-shop/demo-orders/.jiffy/manifest.json']))
     const none = await call('POST', '/api/projects/current/commit', { message: '', files: accepted })
     expect(none.status).toBe(409)
     expect(none.body.error).toMatch(/message/)
@@ -205,6 +214,22 @@ describe('everything works inside the selected project', () => {
     expect(left).not.toContain(accepted[0])
   }, 180000)
 
+  it('commits the remaining workflow files without touching another workflow, a sibling workspace or local secrets', async () => {
+    writeFileSync(join(ws(), '.env'), 'EXAMPLE=test')
+    const cur = (await call('GET', '/api/projects/current')).body
+    const files = workflowFiles([...cur.status.files, { path: 'clients/demo-shop/demo-orders-2/workflow.yaml' }, { path: 'clients/other/demo-orders/spec.json' }], 'demo-shop', 'demo-orders').map(f => f.path)
+    expect(files).toContain('clients/demo-shop/demo-orders/workflow.yaml')
+    expect(files.every(p => p.startsWith('clients/demo-shop/demo-orders/'))).toBe(true)
+    expect(files.some(p => p.endsWith('/.env'))).toBe(false)
+    const wrong = await call('POST', '/api/projects/current/commit', { projectKey: 'another-project', files, message: 'Wrong folder' })
+    expect(wrong.status).toBe(409)
+    const saved = await call('POST', '/api/projects/current/commit', { projectKey: cur.project.key, files, message: 'Save the workflow' })
+    expect(saved.status).toBe(201)
+    expect(saved.body.commit.files).toEqual(files)
+    expect(saved.body.status.clean).toBe(true)
+    expect(await git(projectRoot, 'show', 'HEAD:clients/demo-shop/demo-orders/workflow.yaml')).toContain('summarise-order')
+  }, 60000)
+
   it('deploys and runs from the project files, and keeps an index of the runs by project', async () => {
     const dep = await call('POST', '/api/clients/demo-orders/deploy')
     expect([dep.status, dep.body.error]).toEqual([201, undefined])
@@ -220,10 +245,11 @@ describe('everything works inside the selected project', () => {
     expect(readFileSync(join(projectRoot, '.gitignore'), 'utf8')).toMatch(/\.data\//)
   }, 120000)
 
-  it('opens the folder and Claude Code through the launcher, without starting anything itself', async () => {
+  it('opens the selected project in Explorer, Claude Code and Codex, ignoring supplied paths', async () => {
     expect((await call('POST', '/api/projects/current/open-folder')).status).toBe(200)
     expect((await call('POST', '/api/projects/current/open-claude')).status).toBe(200)
-    expect(launched).toEqual([`folder:${projectRoot}`, `claude:${projectRoot}`])
+    expect((await call('POST', '/api/projects/current/open-codex', { root: scratch })).status).toBe(200)
+    expect(launched).toEqual([`folder:${projectRoot}`, `claude:${projectRoot}`, `codex:${projectRoot}`])
   })
 
   it('does not unload shipped components and unloads the closed project components', async () => {

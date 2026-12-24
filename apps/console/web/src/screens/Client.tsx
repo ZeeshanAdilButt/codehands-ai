@@ -9,7 +9,7 @@ import { Button, Card, Chip, Dialog, Diff, EmptyState, ErrorBox, IconButton, Inp
 import { BoxDrawer } from './Workflows'
 import { DataTables } from '../DataTables'
 import { RunTest } from '../RunTest'
-import { CommitDialog, type ProjectsInfo } from './Projects'
+import { CommitDialog, WorkflowFilesButton, type ProjectsInfo } from './Projects'
 import { AddBoxDialog, CanvasEditor, useEditor } from './CanvasEditor'
 import { PromptConflicts, type PromptChoices, type PromptConflict } from '../PromptConflicts'
 import { DownloadForServer } from '../ServerMove'
@@ -135,6 +135,7 @@ export function Client({ name, owner }: { name: string; owner: boolean }) {
     <>
       <PageHeader title={d.name} breadcrumbs={[{ label: 'Workflows', href: '#/workflows' }, { label: d.name }]} description={d.description || 'A client folder written by Ask AI.'}
         actions={<>
+          {proj.data?.enabled && proj.data.current && <WorkflowFilesButton key={`${proj.data.current.key}/${tenantOf()}/${d.name}`} projectKey={proj.data.current.key} tenant={tenantOf()} name={d.name} disabled={!!busy || rec?.status === 'running'} />}
           {d.workflow && <LinkButton href={`#/workflow/${d.workflow}`} icon="workflow">Open workflow</LinkButton>}
           {d.workflow && <DownloadForServer name={d.name} disabled={d.files.includes('tables.yaml') ? 'Its own data tables cannot be created on a server yet' : check.needsCode.length ? 'Build the boxes that need code first' : !check.ok ? 'Fix the compiler problems first' : undefined} />}
           <Button variant="primary" icon="rocket" loading={busy === 'deploy'} disabled={!!busy || !check.ok || check.needsCode.length > 0} onClick={() => void deploy()} title={check.needsCode.length ? 'Build the boxes that need code first' : !check.ok ? 'Fix the compiler problems first' : undefined}>{busy === 'deploy' ? 'Deploying' : 'Deploy as draft'}</Button>
