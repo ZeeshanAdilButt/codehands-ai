@@ -3,6 +3,7 @@
  * prompt proposals, models, memory, blueprints). They use only the design tokens. When the shared primitives of the design
  * system land (Button, Chip, DataTable, EmptyState, Skeleton, ConfirmDialog, Tabs, Toast), these are the ones to swap.
  */
+import { inWords } from './readable-value'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useGet, useHash } from './api'
 import { Button, Chip, Dialog, EmptyState as SharedEmpty, InlineError, SegmentedControl, SkeletonLines, toast, type IconName } from './ui'
@@ -356,19 +357,25 @@ export function diffJson(before: unknown, after: unknown): Change[] {
   }
   return out
 }
-const show = (v: Leaf | undefined) => (v === undefined ? '' : typeof v === 'string' ? v : JSON.stringify(v))
+const show = (v: Leaf | undefined) => (v === undefined ? '' : typeof v === 'string' ? inWords(v) : JSON.stringify(v))
 
-/** A field by field comparison. Changes first; unchanged fields are one click away. */
-export function ChangeList({ changes, before = 'Before', after = 'After', empty = 'Nothing changed.' }: { changes: Change[]; before?: string; after?: string; empty?: string }) {
+const ORDER: Record<Change['kind'], number> = { changed: 0, added: 1, removed: 2, same: 3 }
+/**
+ * A field by field comparison. Changes first; unchanged fields are one click away. Nothing is red or struck through: a box that
+ * leaves out a field of its input did nothing wrong. `removed` names the fields that are left out ("not passed on") and folds them.
+ */
+export function ChangeList({ changes, before = 'Before', after = 'After', empty = 'Nothing changed.', removed }: { changes: Change[]; before?: string; after?: string; empty?: string; removed?: string }) {
   const [all, setAll] = useState(false)
-  const moved = changes.filter((c) => c.kind !== 'same')
+  const [left, setLeft] = useState(false)
+  const moved = changes.filter((c) => c.kind !== 'same' && (!removed || left || c.kind !== 'removed')).sort((a, b) => ORDER[a.kind] - ORDER[b.kind])
   const rows = all ? changes : moved
   const n = (k: Change['kind']) => changes.filter((c) => c.kind === k).length
   return (
     <div className="col" style={{ gap: 'var(--s2)' }}>
       <div className="row small muted">
-        <span>{plural(n('added'), 'field')} added</span><span aria-hidden="true">·</span><span>{n('changed')} changed</span><span aria-hidden="true">·</span><span>{n('removed')} removed</span><span aria-hidden="true">·</span><span>{n('same')} unchanged</span>
+        <span>{plural(n('added'), 'field')} added</span><span aria-hidden="true">·</span><span>{n('changed')} changed</span><span aria-hidden="true">·</span><span>{n('removed')} {removed ?? 'removed'}</span><span aria-hidden="true">·</span><span>{n('same')} unchanged</span>
         {n('same') > 0 && moved.length > 0 && <button className="sm quiet" aria-pressed={all} onClick={() => setAll(!all)}>{all ? 'Hide unchanged' : 'Show unchanged'}</button>}
+        {removed && n('removed') > 0 && <button className="sm quiet" aria-pressed={left} onClick={() => setLeft(!left)}>{left ? `Hide ${removed}` : `Show ${removed}`}</button>}
       </div>
       {rows.length === 0 ? <p className="muted small">{empty}</p> : (
         <ul className="op-changes" aria-label="Changed fields">
