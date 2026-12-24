@@ -93,7 +93,10 @@ export interface ComponentDef<C = any, I = any, O = any, Ctx = any> {
    * `*` means any. Anything else is refused at run time.
    */
   connections?: string[]
-  run(args: { input: I; config: C; ctx: Ctx }): Promise<O | PortResult<O>>
+  /** A stand-in for a box that runs in its own process: its input, answer and exit shapes are checked there. */
+  isolated?: boolean
+  /** `started` is given to such a stand-in only: it calls it once it has its process, and the try's time starts there. */
+  run(args: { input: I; config: C; ctx: Ctx; started?: () => void }): Promise<O | PortResult<O>>
 }
 
 export function defineComponent<C, I, O, Ctx = any>(def: ComponentDef<C, I, O, Ctx>): ComponentDef<C, I, O, Ctx> {
@@ -103,8 +106,20 @@ export function defineComponent<C, I, O, Ctx = any>(def: ComponentDef<C, I, O, C
   return def
 }
 
+interface Refused {
+  why: string
+  client: string
+}
+/** The boxes of one place a workspace has them in, and the ones there that could not be used. */
+interface Place {
+  own: Map<string, ComponentDef>
+  refused: Map<string, Refused>
+}
+const place = (): Place => ({ own: new Map(), refused: new Map() })
+
 export class ComponentRegistry {
   private map = new Map<string, ComponentDef>()
+  private workspaces = new Map<string, { all: Place; folders: Map<string, Place> }>()
   register(def: ComponentDef): this {
     if (this.map.has(def.name)) throw new Error(`component already registered: ${def.name}`)
     this.map.set(def.name, def)
@@ -122,6 +137,124 @@ export class ComponentRegistry {
   }
   list(): ComponentDef[] {
     return [...this.map.values()]
+  }
+  /** Adds a box, replacing an older one of the same name. */
+  put(def: ComponentDef): void {
+    this.map.set(def.name, def)
+  }
+  private workspace(name: string) {
+    let ws = this.workspaces.get(name)
+    if (!ws) this.workspaces.set(name, (ws = { all: place(), folders: new Map() }))
+    return ws
+  }
+  /**
+   * What one workspace sees: the boxes of its own client folders first, then the shared library. With the `ref` of a
+   * folder that was loaded, that folder's boxes come before those of the workspace's other folders, so two workflows of
+   * a workspace can have different code under one name. A `ref` is only looked up inside the workspace.
+   */
+  scoped(workspace: string, ref?: string | null): ComponentRegistry {
+    return ref && this.hasFolder(workspace, ref) ? this.folder(workspace, ref) : new OwnRegistry(this, [this.workspace(workspace).all])
+  }
+  /** Where the boxes of one client folder are put when it is loaded. The whole workspace sees them too. */
+  folder(workspace: string, ref: string): ComponentRegistry {
+    const ws = this.workspace(workspace)
+    let own = ws.folders.get(ref)
+    if (!own) ws.folders.set(ref, (own = place()))
+    return new OwnRegistry(this, [own, ws.all])
+  }
+  /** Whether a client folder of this workspace has been loaded, with or without boxes of its own. */
+  hasFolder(workspace: string, ref: string): boolean {
+    return !!this.workspaces.get(workspace)?.folders.has(ref)
+  }
+  /** The library with boxes that nothing else sees: the ones a deployment carries. */
+  with(defs: ComponentDef[]): ComponentRegistry {
+    const r = new OwnRegistry(this, [place()])
+    for (const d of defs) r.put(d)
+    return r
+  }
+  /** Forgets every workspace's own boxes (the project they came from is closed). */
+  clearWorkspaces(): void {
+    for (const { all, folders } of this.workspaces.values()) {
+      for (const p of [all, ...folders.values()]) {
+        p.own.clear()
+        p.refused.clear()
+      }
+      folders.clear()
+    }
+  }
+  /** Says that a box of a client's folder could not be used, so no other box of that name is used in its place. */
+  refuse(_name: string, _why: string, _client: string): void {}
+  /** Why there is no box of this name, when a client's folder has one that was refused. */
+  whyNot(_name: string): string | undefined {
+    return undefined
+  }
+  /** Before a client's folder (or every folder) is loaded again. */
+  forgetRefused(_client?: string): void {}
+  /** Whether the box of this name is the workspace's own, not one of the shared library. */
+  owns(_name: string): boolean {
+    return false
+  }
+}
+
+/** The shared library seen from somewhere with boxes of its own. The nearest place wins, and what is added is added to all of them. */
+class OwnRegistry extends ComponentRegistry {
+  constructor(private shared: ComponentRegistry, private places: Place[]) {
+    super()
+  }
+  /** The nearest place that says anything about this name: a box there, or that there is one which was refused. */
+  private at(name: string): Place | undefined {
+    return this.places.find((p) => p.own.has(name) || p.refused.has(name))
+  }
+  override register(def: ComponentDef): this {
+    if (this.has(def.name)) throw new Error(`component already registered: ${def.name}`)
+    this.put(def)
+    return this
+  }
+  override put(def: ComponentDef): void {
+    // a box of the library means the same thing in every workspace
+    if (this.shared.has(def.name)) throw new Error(`"${def.name}" is a box of the platform's own library. Give the client's box another name.`)
+    for (const p of this.places) p.own.set(def.name, def)
+  }
+  override unregister(name: string): boolean {
+    let had = false
+    for (const p of this.places) {
+      p.refused.delete(name)
+      had = p.own.delete(name) || had
+    }
+    return had
+  }
+  override get(name: string): ComponentDef | undefined {
+    const p = this.at(name)
+    return p ? p.own.get(name) : this.shared.get(name)
+  }
+  override refuse(name: string, why: string, client: string): void {
+    for (const p of this.places) p.refused.set(name, { why, client })
+  }
+  override whyNot(name: string): string | undefined {
+    const p = this.at(name)
+    return p?.own.has(name) ? undefined : p?.refused.get(name)?.why
+  }
+  override forgetRefused(client?: string): void {
+    for (const { refused } of this.places) for (const [name, r] of refused) if (!client || r.client === client) refused.delete(name)
+  }
+  override owns(name: string): boolean {
+    return !!this.at(name)?.own.has(name)
+  }
+  override has(name: string): boolean {
+    return !!this.get(name)
+  }
+  override list(): ComponentDef[] {
+    const own = new Set(this.places.flatMap((p) => [...p.own.keys()]).filter((name) => this.owns(name)))
+    return [...this.shared.list().filter((d) => !this.at(d.name)), ...[...own].map((name) => this.get(name)!)]
+  }
+  override scoped(workspace: string, ref?: string | null): ComponentRegistry {
+    return this.shared.scoped(workspace, ref)
+  }
+  override folder(workspace: string, ref: string): ComponentRegistry {
+    return this.shared.folder(workspace, ref)
+  }
+  override hasFolder(workspace: string, ref: string): boolean {
+    return this.shared.hasFolder(workspace, ref)
   }
 }
 

@@ -12,11 +12,18 @@ x-app: &app
   build:
     context: .
     dockerfile: deploy/Dockerfile
-  image: jiffy-ai:local
+  # deploy/upgrade.sh sets this to the version it installs, and back again when an upgrade fails
+  image: ${APP_IMAGE:-jiffy-ai:local}
   env_file: .env
   environment: &app-env
     DATABASE_URL: postgres://jiffy:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/jiffy
+    AP_EXECUTION_KEY: ${AP_EXECUTION_KEY:?set AP_EXECUTION_KEY in .env (openssl rand -hex 32)}
     AP_FILES_DIR: /data/files
+    AP_BACKUP_MAX_AGE_HOURS: ${AP_BACKUP_MAX_AGE_HOURS:-26}
+    # the encrypted secrets typed on screen (with JIFFY_VAULT_KEY in .env); not part of the database backup
+    AP_SECRETS_DIR: /data/secrets
+    # the client folders, <workspace>/<name>/components/...: only for deployments made before their code was stored in them
+    AP_CLIENTS_DIR: /app/clients
   restart: unless-stopped
 
 services:
@@ -46,12 +53,15 @@ services:
 
   api:
     <<: *app
-    command: ["pnpm", "ops", "api"]
+    # node directly, so the stop signal reaches the program and not only a package manager in front of it
+    command: ["node", "--import", "tsx", "apps/cli/src/ops.ts", "api"]
     environment:
       <<: *app-env
       PORT: "8787"
     volumes:
       - files:/data/files
+      - secrets:/data/secrets
+      - ./clients:/app/clients:ro
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -64,12 +74,16 @@ services:
 
   worker:
     <<: *app
-    command: ["pnpm", "ops", "worker"]
+    command: ["node", "--import", "tsx", "apps/cli/src/ops.ts", "worker"]
+    # on stop or update the worker gives the jobs in hand AP_WORKER_DRAIN_MS (20 s), then hands them to the next worker
+    stop_grace_period: 5m
     environment:
       <<: *app-env
       HEALTH_PORT: "8788"
     volumes:
       - files:/data/files
+      - secrets:/data/secrets
+      - ./clients:/app/clients:ro
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -96,7 +110,7 @@ services:
       api:
         condition: service_healthy
 
-  # A Postgres dump every BACKUP_INTERVAL_HOURS into the backups volume. Copy them off this machine (docs/deploy.md).
+  # A Postgres dump and a copy of the uploaded files every BACKUP_INTERVAL_HOURS into the backups volume. Copy them off this machine (docs/deploy.md).
   backup:
     image: postgres:16.4-alpine
     restart: unless-stopped
@@ -107,11 +121,13 @@ services:
       PGDATABASE: jiffy
       PGPASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
       BACKUP_DIR: /backups
+      FILES_DIR: /data/files
       BACKUP_INTERVAL_HOURS: ${BACKUP_INTERVAL_HOURS:-24}
       BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-14}
     volumes:
       - ./deploy:/deploy:ro
       - backups:/backups
+      - files:/data/files:ro
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -119,6 +135,7 @@ services:
 volumes:
   pgdata:
   files:
+  secrets:
   backups:
   caddy_data:
   caddy_config:

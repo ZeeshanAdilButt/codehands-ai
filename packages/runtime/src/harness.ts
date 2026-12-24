@@ -41,6 +41,8 @@ export interface RunEnv {
   replay?: ReplayPlan
   /** Aborted when this pass no longer holds the run: stop, and record nothing more. */
   signal?: AbortSignal
+  /** Throws when the run has been cancelled, so a late answer is never recorded. */
+  checkCancelled?: () => Promise<void>
   /** Set inside a for-each that runs items at once: nothing there can pause the run. */
   noPause?: boolean
   /** Ids of review boxes, to tell whether a person looked at this run. */
@@ -60,10 +62,22 @@ export const RETRY_IN_PLACE_MS = 10_000
 export const defaultRetryEvery = (forMs: number) => Math.min(300_000, Math.max(5_000, Math.round(forMs / 10)))
 const words = (ms: number) => (ms % 86_400_000 === 0 ? `${ms / 86_400_000}d` : ms % 3600_000 === 0 ? `${ms / 3600_000}h` : ms % 60_000 === 0 ? `${ms / 60_000}m` : `${Math.round(ms / 1000)}s`)
 
-/** One try of a box, for at most `seconds`. Over that, the try's signal fires and its answer is left behind. */
-function withTimeout<T>(p: Promise<T>, seconds: number, label: string, own: AbortController, signal: AbortSignal): Promise<T> {
-  const t = setTimeout(() => own.abort(new Error(`${label} took longer than ${seconds}s`)), seconds * 1000)
-  return untilAborted(p, signal).finally(() => clearTimeout(t))
+/**
+ * One try of a box, for at most `seconds`. Over that, the try's signal fires and its answer is left behind. A box that
+ * may have to wait for a process (`queues`) starts the time itself, so the wait in line is not counted against it.
+ */
+function withTimeout<T>(run: (started: () => void) => Promise<T>, queues: boolean, seconds: number, label: string, own: AbortController, signal: AbortSignal): Promise<T> {
+  let t: ReturnType<typeof setTimeout> | undefined
+  let over = false
+  const started = () => {
+    if (!over) t ??= setTimeout(() => own.abort(new Error(`${label} took longer than ${seconds}s`)), seconds * 1000)
+  }
+  const p = run(started)
+  if (!queues) started()
+  return untilAborted(p, signal).finally(() => {
+    over = true
+    clearTimeout(t)
+  })
 }
 
 /** The box's view of the file store: nothing is read or written once its try is over. */
@@ -187,15 +201,16 @@ export class Harness {
       await this.fail(env, nodeId, visit, rawInput, message, started)
       throw new FatalError(message, 'replay_miss')
     }
+    // a box in its own process checks its input there, with its real shapes; a parse here only feeds the policy rules
     const parsedIn = comp.input.safeParse(rawInput)
-    if (!parsedIn.success) {
+    if (!parsedIn.success && !comp.isolated) {
       const msg = `input is not valid: ${parsedIn.error.issues.map((i) => `${i.path.join('.') || 'input'} ${i.message}`).join('; ')}`
       await this.fail(env, nodeId, visit, rawInput, msg, started)
       throw new InputError(`box "${nodeId}": ${msg}`)
     }
-    const input = parsedIn.data
+    const input = parsedIn.success && !comp.isolated ? parsedIn.data : rawInput
 
-    if (kindInfo(comp.kind).writes) await this.checkPolicy(env, nodeId, node.use, input)
+    if (kindInfo(comp.kind).writes) await this.checkPolicy(env, nodeId, node.use, parsedIn.success ? parsedIn.data : rawInput)
 
     const feedback: string[] = []
     const used: ResolvedPrompt[] = []
@@ -209,7 +224,7 @@ export class Harness {
         const signal = env.signal ? AbortSignal.any([env.signal, own.signal]) : own.signal
         try {
           const ctx = this.buildContext(env, nodeId, visit, attempt, feedback, used, comp, config, signal)
-          const result = recorded?.nodeId === nodeId ? recorded.output : await withTimeout(comp.run({ input, config, ctx }), timeoutSec, `box "${nodeId}"`, own, signal)
+          const result = recorded?.nodeId === nodeId ? recorded.output : await withTimeout((started) => comp.run({ input, config, ctx, ...(comp.isolated ? { checked: true, started } : {}) }), !!comp.isolated, timeoutSec, `box "${nodeId}"`, own, signal)
           const exits = portsOf(comp, config)
           let port = 'default'
           let rawOut: unknown = result
@@ -220,7 +235,7 @@ export class Harness {
             throw new FatalError(`box "${nodeId}" (${node.use}) must leave through one of: ${exits.join(', ')}`, 'no_port')
           }
           if (exits?.length && !exits.includes(port)) throw new FatalError(`box "${nodeId}" left through unknown exit "${port}"`, 'bad_port')
-          const parsedOut = comp.output.safeParse(rawOut)
+          const parsedOut = comp.isolated ? { success: true as const, data: rawOut } : comp.output.safeParse(rawOut)
           if (!parsedOut.success) {
             throw new RetryWithFeedback(`The answer did not match the required shape: ${parsedOut.error.issues.map((i) => `${i.path.join('.') || 'answer'} ${i.message}`).join('; ')}`)
           }
@@ -230,8 +245,13 @@ export class Harness {
           if (isGraphInterruptError(e)) throw e
           env.signal?.throwIfAborted()
           await env.broker.settle(signal)
+          // the box's own process found the input wrong: recorded and thrown as when it is found here, and not tried again
+          if (comp.isolated && (e as { badInput?: boolean }).badInput) {
+            await this.fail(env, nodeId, visit, input, String((e as Error).message), started, { attempt, prompts: used })
+            throw new InputError(`box "${nodeId}": ${(e as Error).message}`)
+          }
           if (isFatal(e)) {
-            await this.fail(env, nodeId, visit, input, String((e as Error).message), started)
+            await this.fail(env, nodeId, visit, input, String((e as Error).message), started, { attempt, prompts: used })
             throw e
           }
           lastError = e
@@ -264,6 +284,7 @@ export class Harness {
       throw new RetryLater(`box "${nodeId}" will try again at ${new Date(at).toISOString()}: ${msg}`, new Date(at), nodeId)
     }
     // Bookkeeping happens outside the try above: a database error here is not the box's fault and must not run the box again.
+    await env.checkCancelled?.()
     env.signal?.throwIfAborted()
     if (success) {
       const ms = Date.now() - started
@@ -275,7 +296,7 @@ export class Harness {
       return { output: success.output, port: success.port }
     }
     const msg = String((lastError as Error)?.message ?? lastError)
-    await this.fail(env, nodeId, visit, input, msg, started)
+    await this.fail(env, nodeId, visit, input, msg, started, { attempt, prompts: used })
     if (onFail === 'skip') {
       return { output: null, port: 'default' }
     }
@@ -283,9 +304,9 @@ export class Harness {
     throw new FatalError(`box "${nodeId}" failed after ${attempt} ${attempt === 1 ? 'try' : 'tries'}${over}: ${msg}`, 'box_failed')
   }
 
-  private async fail(env: RunEnv, nodeId: string, visit: number, input: unknown, error: string, started: number) {
+  private async fail(env: RunEnv, nodeId: string, visit: number, input: unknown, error: string, started: number, tried: { attempt?: number; prompts?: ResolvedPrompt[] } = {}) {
     await this.deps.sink.write({ tenantId: env.tenantId, runId: env.runId, type: 'node.failed', nodeId, key: `${nodeId}:${visit}:failed:${stableHash(error)}`, data: { visit, error } })
-    await this.upsertNodeRun(env, nodeId, visit, { status: 'failed', input, error, ms: Date.now() - started, finished: new Date() })
+    await this.upsertNodeRun(env, nodeId, visit, { status: 'failed', input, error, ms: Date.now() - started, finished: new Date(), ...tried })
   }
 
   private async upsertNodeRun(
@@ -450,7 +471,7 @@ export class Harness {
         }
         signal.throwIfAborted()
         if (!used.some((u) => u.key === key)) used.push(rp)
-        if (rp.memoryIds.length && !replay) await d.sink.write({ ...ids, type: 'memory.used', nodeId, data: { key, memoryIds: rp.memoryIds } })
+        if (rp.memoryIds.length && !replay) await d.sink.write({ ...ids, type: 'memory.used', nodeId, data: { visit, key, memoryIds: rp.memoryIds } })
         return rp
       },
       tools: {
@@ -462,7 +483,7 @@ export class Harness {
           if (!tool) throw new FatalError(`tool "${name}" does not exist`, 'no_tool')
           // a long tool (a coding agent on a local runner) can write progress events into the run log while it works
           const emit = async (data: Record<string, unknown>) => {
-            if (!signal.aborted) await d.sink.write({ ...ids, type: 'runner.event', nodeId, data: { tool: name, ...data } })
+            if (!signal.aborted) await d.sink.write({ ...ids, type: 'runner.event', nodeId, data: { visit, tool: name, ...data } })
           }
           const noop = tool.standIn && standsIn(!!tool.standIn.read) ? () => tool.standIn!.answer as T : undefined
           return broker.call<T>(nodeId, 'tool', name, input, async () => ({ output: (await tool.call(input, { ...toolDeps, emit })) as T }), { attempt, visit, noop, signal })

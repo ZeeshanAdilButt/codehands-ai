@@ -154,7 +154,7 @@ Step retries are only safe because of **idempotency**: doing the same thing twic
 
 Add rules that are not up to the model at all. For example: "an order over 10,000 always needs a person".
 
-**In Code Hands AI.** A `reviews/person` box calls `ctx.askHuman`. The engine saves a checkpoint, marks the run `waiting`, and lets the worker go. When someone answers (in the console, or by a signed Slack, WhatsApp or email link), a `resume` job continues the run exactly where it stopped. If two people answer at once, one wins. If the person corrects the data, the correction is stored as feedback, which later feeds the quality loop ([7](#7-tests-and-judges-know-if-a-change-made-things-better)).
+**In Code Hands AI.** A `reviews/person` box calls `ctx.askHuman`. The engine saves a checkpoint, marks the run `waiting`, and lets the worker go. When someone answers (in the console, or, where the owner allowed it, from a signed email link or a Slack button), a `resume` job continues the run exactly where it stopped. If two people answer at once, one wins. If the person corrects the data, the correction is stored as feedback, which later feeds the quality loop ([7](#7-tests-and-judges-know-if-a-change-made-things-better)).
 
 Policy rules (`packages/services/src/policy.ts`) are simple on purpose: compare a number in an action's input (`gt`, `lt`, `equals`), then `block` the action or require review. The demo has one rule: orders over 10,000 need a person.
 
@@ -162,7 +162,7 @@ There is no auto-approve anywhere. A review can be answered only by a person wit
 
 **See it.** Run `pnpm demo`: two orders pause for a person (an unknown product, and a total above the limit) and finish after the order desk answers. In the console, open Review, answer, and watch the run resume.
 
-**Limits.** Slack, WhatsApp and email-link answers are open to whoever holds the link, unless the route lists `allowedUsers`. Both channels were only tested against stand-ins.
+**Limits.** Answering outside the console is off until the owner turns it on. An email link lets whoever holds it answer as that person, without a password or second step, until it expires. WhatsApp is not available. Both channels were only tested against stand-ins.
 
 ---
 
@@ -212,14 +212,14 @@ Some answers cannot be compared word for word ("write a polite reply"). For thos
 
 **In Code Hands AI** (`packages/quality`, `packages/services/src/testsets.ts`):
 
-- **Test sets.** On a finished live run, **Save as a test case** records its input, the recording and the expected output. A bundle is scored by replaying every case on it and comparing the output. A case passes at score 1, the bundle's score is the mean (`bundles.test_score`). The Tests screen shows pass rate per deployment and what each change fixed or broke.
+- **Test sets.** On a finished run that is not a replay, **Save as a test case** records its input, the recording and the expected output. A bundle is scored by replaying every case on it and comparing the output. A case passes at score 1, the bundle's score is the mean (`bundles.test_score`). The Tests screen shows pass rate per deployment and what each change fixed or broke.
 - **Judges.** A judge is a model-graded pass or fail on one box, with its own versioned prompt. Calibration compares it to people's labels (from review answers and hand marks) and reports agreement, Cohen's kappa and a confusion table. Under 0.8 agreement it warns you.
 - **Prompt proposals.** A model suggests a better prompt, replay scores the old and new prompt on every case, and a person approves or rejects. Approval only saves a version labelled `proposed`. It never goes live by itself.
 - **Failure clusters.** Failed runs grouped by cause, with ids and numbers removed, so "order 4411 not found" and "order 9 not found" count as one problem.
 
 The rule behind all of it: *a model may suggest, score and warn, but a person approves anything that changes what the system does.*
 
-**See it.** `pnpm blueprints run` runs the test set of each of the six blueprints with stand-ins.
+**See it.** `pnpm blueprints run` runs the test set of each of the five blueprints with stand-ins.
 
 **Limits.** Scoring a changed model really calls that model, so it costs money. "Hardness" (how often a case fails across versions) is not built. The score gate before going live is advice in the console; the server enforces a minimum only if the caller sends `minScore`.
 
@@ -284,7 +284,7 @@ A worked example from `pnpm demo`: one clean order cost 0.00114 USD with the sta
 
 **See it.** The Cost screen, and Models.
 
-**Limits.** No prompt caching, streaming or native tool-calling loop. No chunking of long inputs: a too-long input becomes a failed box. A new workspace has no budgets until the owner sets them. Workflow runs use API keys only; they never use a subscription.
+**Limits.** Prompt caching for Claude calls only. No streaming or native tool-calling loop. No chunking of long inputs: a too-long input becomes a failed box. A new workspace has no budgets until the owner sets them. Workflow runs use API keys only; they never use a subscription.
 
 ---
 
@@ -325,7 +325,7 @@ A proposal can be written by hand, or suggested by a model from what people corr
 
 **See it.** Connectors screen, and `tests/rls.test.ts` (checks every tenant table), `tests/auth-api.test.ts` (every route against every role).
 
-**Limits, and they matter.** AI-written component code runs inside the server process, so read the diff before you Accept. The Ask AI Anthropic key sits in plain text in `settings.json`, not in the vault. A client component with the same name as another client's replaces it. There is no two-factor sign-in, and recorded payloads are not redacted. SQL Server has no read-only transaction. Nobody has done an independent security review or penetration test. The full honest list is in [architecture.md](../architecture.md#honest-list-of-security-gaps-and-what-was-never-tested).
+**Limits, and they matter.** A client's own component code, which a model may have written, runs in a process of its own: under `pnpm start`, in the desktop app and on a server ([extending.md](extending.md)). That is also so for the code a deployment carries, and for a workflow imported from a file. That keeps it from the server's secrets and files, not from the network, so read the diff before you Accept. Recorded runs hide what they recognise, such as emails and keys, but patterns miss things, so treat the database as sensitive ([recording-privacy.md](recording-privacy.md)). SQL Server has no read-only transaction. Nobody has done an independent security review or penetration test. The full honest list is in [architecture.md](../architecture.md#honest-list-of-security-gaps-and-what-was-never-tested).
 
 ---
 
@@ -371,11 +371,11 @@ A proposal can be written by hand, or suggested by a model from what people corr
 4. Checks run: changed files are listed, anything outside the requested box is flagged and refused, the type check runs, the new component's cases run.
 5. You read the diff and press **Accept** or **Reject**. Nothing is committed, pushed or made live by itself.
 
-Starting from a blueprint matters too: the closest of six ready-made workflows becomes the starting spec by plain text ranking, with no AI, so the canvas is already a working workflow and the AI fills the gaps instead of starting from nothing.
+Starting from a blueprint matters too: the closest of five ready-made workflows becomes the starting spec by plain text ranking, with no AI, so the canvas is already a working workflow and the AI fills the gaps instead of starting from nothing.
 
 **See it.** Ask AI, then Generate files, then Build it. The scripted walk-through (`pnpm console:walk`) does this with stand-ins.
 
-**Limits.** The "sandbox" is a copy of the folder plus the provider's own tool limits, not an operating-system sandbox. The checks import and run the new component inside the server process (see [12](#12-tools-connections-and-secrets-least-power)). The real Claude Code and Codex CLIs were only checked for readiness, never run through the app by a test.
+**Limits.** The "sandbox" is a copy of the folder plus the provider's own tool limits, not an operating-system sandbox. The checks run the new component in a process of its own, before you have read it (see [12](#12-tools-connections-and-secrets-least-power)). The real Claude Code and Codex CLIs were only checked for readiness, never run through the app by a test.
 
 ---
 
@@ -392,7 +392,7 @@ Starting from a blueprint matters too: the closest of six ready-made workflows b
 - can hand work to sub-agents with a fresh context, and compacts old progress so the context stays small;
 - stops cleanly on budgets: turns, cost, tokens, seconds, or no progress.
 
-Tested with scripted models (27 tests in `tests/long-run.test.ts`). The `code-change` blueprint uses a local runner that sends coding jobs to Claude Code or Codex.
+Tested with scripted models (27 tests in `tests/long-run.test.ts`).
 
 **See it.** [long-running.md](long-running.md).
 
@@ -452,9 +452,8 @@ The loop on the right is the important part. Running produces records. Records p
 Honesty matters more than a long feature list. In short, at the time of writing:
 
 - Everything above is built and tested against **stand-ins**: a fake model, fake ERP, fake mail, a fake coding agent and an embedded Postgres. Real Claude Code, Codex, Anthropic, OpenAI, Gmail, Slack, WhatsApp, SMTP, GitHub and Google sign-in have never been called by any test.
-- The Docker stack validates and the image builds in CI, but it has never been started from the image.
-- Mailbox polling exists as code, but no running process calls it.
-- No OpenTelemetry, no prompt caching, no per-client redaction, no outside security review.
+- CI has a job that builds the Docker image and starts the whole stack with stand-ins. It has not been run on a real server with a real domain.
+- No OpenTelemetry, no outside security review.
 
 The full, dated table of what is real, stubbed or untried is section 16 of [architecture.md](../architecture.md#16-real-stubbed-or-untried).
 

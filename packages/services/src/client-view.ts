@@ -1,4 +1,4 @@
-import type { DatabaseRoot } from '@ap/ports'
+import { workingValue, type DatabaseRoot } from '@ap/ports'
 
 const iso = (d: unknown) => (d ? new Date(d as any).toISOString() : null)
 const DAY = 24 * 3600_000
@@ -18,15 +18,18 @@ export function clientStatus(s: string): 'working' | 'needs-you' | 'done' | 'pro
  * count; replays and test runs are the agency's business.
  */
 export class ClientViewService {
-  constructor(private root: DatabaseRoot, private clock: { now(): Date } = { now: () => new Date() }) {}
+  /** `support` is who a client asks for help (AP_SUPPORT_CONTACT): an address or a short line, or nothing. */
+  constructor(private root: DatabaseRoot, private clock: { now(): Date } = { now: () => new Date() }, private support: string | null = null, private executionKey?: Buffer) {}
 
   /** One card per workflow: is it live, how did the last week go, what waits for the client. */
   async overview(tenantId: string) {
     const db = this.root.forTenant(tenantId)
     const since = new Date(this.clock.now().getTime() - 7 * DAY).toISOString()
     const live = await db.query(`select workflow, bundle_id from bundle_labels where label = 'live'`)
-    const known = await db.query('select distinct workflow from bundles')
-    const names = [...new Set([...known.map((r) => r.workflow as string), ...live.map((r) => r.workflow as string)])].sort()
+    // a workflow the agency is still trying (draft or staging only) is not the client's: it has to be live, or to have
+    // really run for them. Test and replay runs are not mode 'live'.
+    const ran = await db.query(`select distinct workflow from runs where mode = 'live'`)
+    const names = [...new Set([...ran.map((r) => r.workflow as string), ...live.map((r) => r.workflow as string)])].sort()
     const stats = await db.query(
       `select workflow,
          count(*)::int as runs,
@@ -38,8 +41,9 @@ export class ClientViewService {
        from runs where mode = 'live' and created_at >= $1::timestamptz group by workflow`,
       [since],
     )
-    const open = await db.query(`select workflow, count(*)::int as n from reviews where status = 'asked' group by workflow`)
+    const open = await db.query(`select v.workflow, count(*)::int as n from reviews v where v.status = 'asked' and not exists (select 1 from runs r where r.id = v.run_id and r.mode <> 'live') group by v.workflow`)
     return {
+      support: this.support,
       workflows: names.map((name) => {
         const s = stats.find((r) => r.workflow === name)
         const settled = (s?.finished ?? 0) + (s?.failed ?? 0)
@@ -57,18 +61,21 @@ export class ClientViewService {
     }
   }
 
-  async runs(tenantId: string, f: { workflow?: string; status?: string; limit?: number } = {}) {
+  async runs(tenantId: string, f: { workflow?: string; status?: string; limit?: number; offset?: number } = {}) {
     const statuses = f.status ? { 'needs-you': ['waiting'], working: ['queued', 'running'], done: ['finished'], problem: ['failed'], stopped: ['cancelled'] }[f.status] ?? [f.status] : null
     const rows = await this.root.forTenant(tenantId).query(
       `select id, workflow, status, customer, cost_usd, created_at, finished_at from runs
        where mode = 'live' and ($1::text is null or workflow = $1) and ($2::text[] is null or status = any($2::text[]))
-       order by created_at desc limit $3`,
-      [f.workflow ?? null, statuses, Math.min(f.limit ?? 50, 200)],
+       order by created_at desc, id desc limit $3 offset $4`,
+      [f.workflow ?? null, statuses, Math.min(Math.max(f.limit || 50, 1), 200), Math.max(f.offset || 0, 0)],
     )
     return rows.map((r) => ({ id: r.id as string, workflow: r.workflow as string, state: clientStatus(r.status), customer: (r.customer ?? null) as string | null, costUsd: Number(r.cost_usd), startedAt: iso(r.created_at)!, finishedAt: iso(r.finished_at) }))
   }
 
-  /** One run: the steps in plain words with their state, what came out, and the questions that were asked. Never the inputs, prompts or errors of a step. */
+  /**
+   * One run: the steps in plain words with their state, what came out, and the questions that were asked. Never the inputs,
+   * prompts or errors of a step. As in the review list, a question that waits for an answer carries the real values.
+   */
   async run(tenantId: string, runId: string) {
     const db = this.root.forTenant(tenantId)
     const r = (await db.query(`select id, workflow, bundle_id, status, customer, output, cost_usd, created_at, finished_at from runs where id = $1 and mode = 'live'`, [runId]))[0]
@@ -76,15 +83,18 @@ export class ClientViewService {
     const bundle = r.bundle_id ? (await db.query('select ir from bundles where id = $1', [r.bundle_id]))[0] : undefined
     const label = (id: string) => String(bundle?.ir?.nodes?.[id]?.label ?? id)
     const nodes = await db.query('select node_id, visit, status, started_at, finished_at from node_runs where run_id = $1 order by started_at, visit', [runId])
-    const reviews = await db.query('select id, node_id, status, question, data, answer, answered_by, asked_at, answered_at from reviews where run_id = $1 order by asked_at', [runId])
-    const nodeState = (s: string) => (s === 'ok' || s === 'finished' ? 'done' : s === 'failed' ? 'problem' : s === 'waiting' ? 'needs-you' : 'working')
+    const reviews = await db.query('select id, node_id, status, question, data, private_data, answer, answered_by, asked_at, answered_at from reviews where run_id = $1 order by asked_at', [runId])
+    // a step that asked a person is still stored as running, so its open question says that it waits
+    const asking = new Set(reviews.filter((x) => x.status === 'asked').map((x) => x.node_id))
+    const nodeState = (s: string, id: string) => (s === 'ok' || s === 'finished' ? 'done' : s === 'failed' ? 'problem' : r.status === 'cancelled' || r.status === 'failed' ? 'stopped' : s === 'waiting' || asking.has(id) ? 'needs-you' : 'working')
     return {
       id: r.id as string, workflow: r.workflow as string, state: clientStatus(r.status), customer: (r.customer ?? null) as string | null,
       costUsd: Number(r.cost_usd), startedAt: iso(r.created_at)!, finishedAt: iso(r.finished_at),
-      note: r.status === 'failed' ? 'This run could not finish. Your agency has been told and can look at it.' : null,
-      steps: nodes.map((n) => ({ name: label(n.node_id), state: nodeState(n.status), startedAt: iso(n.started_at), finishedAt: iso(n.finished_at) })),
+      note: r.status === 'failed' ? 'This run could not finish. Contact your agency if you need it looked at.' : null,
+      support: this.support,
+      steps: nodes.map((n) => ({ name: label(n.node_id), state: nodeState(n.status, n.node_id), startedAt: iso(n.started_at), finishedAt: iso(n.finished_at) })),
       result: r.status === 'finished' ? (r.output ?? null) : null,
-      reviews: reviews.map((x) => ({ id: x.id as string, step: label(x.node_id), state: x.status === 'asked' ? 'open' : 'answered', question: x.question as string | null, data: x.data, answer: x.answer, answeredBy: (x.answered_by ?? null) as string | null, askedAt: iso(x.asked_at)!, answeredAt: iso(x.answered_at) })),
+      reviews: reviews.map((x) => ({ id: x.id as string, step: label(x.node_id), state: x.status === 'asked' ? 'open' : 'answered', question: x.question as string | null, data: x.status === 'asked' ? workingValue([tenantId, x.id, 'data'], x.data, x.private_data, this.executionKey) : x.data, answer: x.answer, answeredBy: (x.answered_by ?? null) as string | null, askedAt: iso(x.asked_at)!, answeredAt: iso(x.answered_at) })),
     }
   }
 
@@ -93,7 +103,11 @@ export class ClientViewService {
     const db = this.root.forTenant(tenantId)
     const now = this.clock.now()
     const from = new Date(now.getTime() - (days - 1) * DAY).toISOString().slice(0, 10)
-    const daily = await db.query('select day::text as day, cost_usd, tokens, runs from usage_daily where day >= $1::date order by day', [from])
+    const daily = await db.query(
+      `select to_char(created_at at time zone 'UTC', 'YYYY-MM-DD') as day, count(*)::int as runs, coalesce(sum(cost_usd),0)::float as cost_usd
+       from runs where mode = 'live' and created_at >= $1::timestamptz group by 1 order by 1`,
+      [`${from}T00:00:00Z`],
+    )
     const by = await db.query(
       `select workflow, count(*)::int as runs, coalesce(sum(cost_usd),0)::float as cost from runs where mode = 'live' and created_at >= $1::timestamptz group by workflow order by cost desc`,
       [new Date(now.getTime() - days * DAY).toISOString()],

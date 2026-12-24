@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { CLIENT_NAV, GROUPS, NAV, activeItem, navFor, rankCommands } from '../web/src/nav.ts'
+import { CLIENT_NAV, GROUPS, NAV, activeItem, navFor, needsBuilder, rankCommands } from '../web/src/nav.ts'
 
 describe('navigation', () => {
   it('groups every item under one of the four task groups', () => {
     for (const n of NAV) expect(GROUPS).toContain(n.group)
     expect(NAV.filter((n) => n.group === 'Build').map((n) => n.label)).toEqual(['Projects', 'Ask AI', 'Blueprints', 'Workflows'])
     expect(NAV.filter((n) => n.group === 'Operate').map((n) => n.label)).toEqual(['Runs', 'Review queue', 'Feedback', 'Tests', 'Deployments', 'Schedules', 'Alerts', 'Cost', 'Quality'])
-    expect(NAV.filter((n) => n.group === 'Setup').map((n) => n.label)).toEqual(['Connections', 'Models', 'Memory', 'People', 'Data retention', 'AI settings', 'Database'])
+    expect(NAV.filter((n) => n.group === 'Setup').map((n) => n.label)).toEqual(['Connections', 'Models', 'Memory', 'People', 'Security', 'Data retention', 'AI settings', 'Database'])
   })
   it('hides owner and desktop items from people who cannot use them', () => {
     const labels = (o: { owner: boolean; desktop: boolean }) => navFor(o).map((n) => n.label)
@@ -14,6 +14,20 @@ describe('navigation', () => {
     expect(labels({ owner: false, desktop: false })).not.toContain('Projects')
     expect(labels({ owner: true, desktop: true })).toContain('People')
     expect(labels({ owner: true, desktop: true })).toContain('Projects')
+  })
+  it('shows Security to the owner where people sign in: on the web, not in the desktop app', () => {
+    const labels = (o: { owner: boolean; desktop: boolean; hosted?: boolean }) => navFor(o).map((n) => n.label)
+    expect(labels({ owner: true, desktop: false })).toContain('Security')
+    expect(labels({ owner: true, desktop: false, hosted: true })).toContain('Security')
+    expect(labels({ owner: true, desktop: true })).not.toContain('Security')
+    expect(labels({ owner: false, desktop: false })).not.toContain('Security')
+  })
+  it('hides what cannot work on a hosted server, which has no builder', () => {
+    const labels = navFor({ owner: true, desktop: false, hosted: true }).map((n) => n.label)
+    for (const gone of ['Ask AI', 'Blueprints', 'AI settings', 'Database']) expect(labels).not.toContain(gone)
+    for (const kept of ['Home', 'Workflows', 'Runs', 'Review queue', 'Deployments', 'Connections', 'People']) expect(labels).toContain(kept)
+    for (const path of ['/ask', '/ask/iv-1', '/clients/acme', '/settings', '/database', '/projects', '/blueprints']) expect(needsBuilder(path), path).toBe(true)
+    for (const path of ['/', '/workflows', '/workflow/x', '/runs/r1', '/review?x=1']) expect(needsBuilder(path), path).toBe(false)
   })
   it('keeps the right item highlighted on a nested screen', () => {
     const items = navFor({ owner: true, desktop: true })

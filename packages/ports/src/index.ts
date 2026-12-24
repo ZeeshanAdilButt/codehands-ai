@@ -21,12 +21,23 @@ export interface Database {
   query<T = Record<string, any>>(sql: string, params?: unknown[]): Promise<T[]>
   exec(sql: string): Promise<void>
   transaction<T>(fn: (tx: Database) => Promise<T>): Promise<T>
+  /** Set when it refuses writes by itself, in the way its kind of database allows, so nobody has to open a read-only transaction around it. */
+  readonly readOnly?: boolean
 }
 
 export interface DatabaseRoot extends Database {
   /** A handle where Postgres row-level security only lets this tenant's rows through. */
   forTenant(tenantId: string): Database
   close(): Promise<void>
+  /** The connection pool right now, where there is one. */
+  stats?(): PoolStats
+}
+
+export interface PoolStats {
+  total: number
+  idle: number
+  waiting: number
+  max: number
 }
 
 export interface HttpRequest {
@@ -124,6 +135,14 @@ export interface Vault {
   get(ref: string): Promise<string | undefined>
 }
 
+/** Encrypts a value that is kept in the database. `aad` names its owner: a sealed value opens only with the same one. */
+export interface Sealer {
+  /** Whether there is a key to seal with. */
+  available(): boolean
+  seal(plain: string, aad: string): string
+  open(sealed: string, aad: string): string
+}
+
 export interface QueueMessage<T = unknown> {
   id: string
   tenantId: string
@@ -137,6 +156,8 @@ export interface Queue {
   claim(queue: string, opts?: { workerId?: string }): Promise<QueueMessage | undefined>
   /** `attempts` (as claimed) makes it count only while this claim still holds the message. */
   complete(id: string, attempts?: number): Promise<void>
+  /** Hand a claimed message back without spending the attempt: the worker is stopping, nothing was wrong with the job. */
+  release(id: string, attempts: number): Promise<void>
   /** Give a claimed message back. `final` is true when its attempts are used up and it will not run again. */
   fail(id: string, error: string, opts?: { retryInMs?: number; attempts?: number }): Promise<{ final: boolean }>
   /** Says the worker is still busy, so the message is not taken back as stale. False when the claim no longer holds it. */
@@ -322,10 +343,18 @@ export interface PolicyEngine {
 }
 
 export interface Mailbox {
-  /** New messages since the last call. */
+  /** New messages since the last committed call. */
   fetchNew(): Promise<RawEmail[]>
+  /**
+   * Called after the last `fetchNew` was worked through, with the ids of the messages that could not be taken in. The
+   * mailbox moves on and offers those again later; without this call, all of them come again. Returns the ones that
+   * have now failed often enough to tell somebody, each once.
+   */
+  commit?(failed: string[]): Promise<string[]>
 }
 export interface RawEmail {
+  /** Set when the message itself could not be read; it counts as failed. */
+  unreadable?: string
   messageId: string
   from: string
   to?: string
@@ -347,6 +376,7 @@ export interface RunCreator {
     dedupeKey?: string
     customer?: string
     label?: string
+    test?: boolean
     bundleId?: string
   }): Promise<{ runId: string; deduped: boolean }>
 }
@@ -374,4 +404,5 @@ export interface Replayer {
 }
 export * from './mail.ts'
 export * from './recording.ts'
+export * from './child-env.ts'
 export * from './state.ts'

@@ -5,6 +5,9 @@ import { splitPath } from '@ap/core'
 export type JSchema = Record<string, any>
 
 export function toJson(schema: z.ZodType, io: 'input' | 'output'): JSchema {
+  // a box run apart from the server brings its own, made where its real shapes are (builder/src/isolation)
+  const kept = (schema as { jsonSchema?: Record<string, JSchema | undefined> }).jsonSchema?.[io]
+  if (kept) return structuredClone(kept)
   return z.toJSONSchema(schema, { io, unrepresentable: 'any', reused: 'inline', cycles: 'ref' } as any) as JSchema
 }
 

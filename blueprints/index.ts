@@ -1,13 +1,23 @@
 import { BlueprintRegistry } from '@ap/blueprints'
+import type { ComponentDef } from '@ap/core'
 import orderIntake from './order-intake/index.ts'
 import invoiceMatching from './invoice-matching/index.ts'
 import supportTicketTriage from './support-ticket-triage/index.ts'
 import leadQualifying from './lead-qualifying/index.ts'
 import documentIntake from './document-intake/index.ts'
-import codeChange from './code-change/index.ts'
 
-/** Every blueprint in the library. Add a new folder, then add it here. */
-export const blueprints = [orderIntake, invoiceMatching, supportTicketTriage, leadQualifying, documentIntake, codeChange]
+/**
+ * Every blueprint in the library. Add a new folder, then add it here.
+ * `code-change` is not listed: no process starts a code runner, so it could not run.
+ */
+export const blueprints = [orderIntake, invoiceMatching, supportTicketTriage, leadQualifying, documentIntake]
+
+/** The boxes of every blueprint, each once. The console, the API and the workers load the same ones, so a workflow runs on all of them. */
+export function blueprintComponents(): ComponentDef[] {
+  const byName = new Map<string, ComponentDef>()
+  for (const d of blueprints.flatMap((b) => b.components)) if (!byName.has(d.name)) byName.set(d.name, d)
+  return [...byName.values()]
+}
 
 export function createBlueprintRegistry(): BlueprintRegistry {
   const r = new BlueprintRegistry()

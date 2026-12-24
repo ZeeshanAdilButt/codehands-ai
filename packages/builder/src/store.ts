@@ -23,6 +23,7 @@ export class InterviewStore {
     renameSync(f + '.tmp', f)
   }
   get(id: string): InterviewState | undefined {
+    if (!/^[A-Za-z0-9_-]+$/.test(id)) return undefined
     const f = this.file(id)
     return existsSync(f) ? withTopics(JSON.parse(readFileSync(f, 'utf8')) as InterviewState) : undefined
   }

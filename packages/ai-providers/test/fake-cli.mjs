@@ -6,7 +6,8 @@ const args = process.argv.slice(2)
 const record = process.env.FAKE_RECORD
 let stdin = ''
 if (!process.stdin.isTTY) stdin = readFileSync(0, 'utf8')
-if (record) appendFileSync(record, JSON.stringify({ args, stdin, cwd: process.cwd(), hasKey: !!process.env.ANTHROPIC_API_KEY }) + '\n')
+// the sign-in question before each call is not a call: it is not recorded
+if (record && args[0] !== 'auth') appendFileSync(record, JSON.stringify({ args, stdin, cwd: process.cwd(), hasKey: !!process.env.ANTHROPIC_API_KEY }) + '\n')
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const delay = Number(process.env.FAKE_DELAY_MS ?? 0)

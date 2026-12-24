@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { FakeMailbox, MemoryMailer } from '@ap/adapters'
+import { parseWorkflowYaml } from '@ap/core'
 import { createApp, createPlatform, loadEmails, seedOrderIntake, type Platform } from '@ap/control-api'
 
 const T = 'demo-shop'
@@ -15,7 +16,7 @@ const get = async (token: string, path: string, h: Record<string, string> = {}) 
 }
 
 beforeAll(async () => {
-  p = await createPlatform({ accountCost: { N: 16, r: 8, p: 1 }, mailer: new MemoryMailer() })
+  p = await createPlatform({ accountCost: { N: 16, r: 8, p: 1 }, mailer: new MemoryMailer(), env: { AP_SUPPORT_CONTACT: 'help@agency.example.test' } })
   await seedOrderIntake(p, T)
   await p.root.forTenant(T).query('insert into recording_policies (tenant_id, policy) values ($1, $2::jsonb)', [T, JSON.stringify({ disabled: ['email'] })])
   const mailbox = new FakeMailbox(true)
@@ -43,6 +44,26 @@ describe('client view', () => {
     expect(r.body.openReviews).toBe(wf.openReviews)
   })
 
+  it('lists what is live or has really run for the client, never a workflow still being tried', async () => {
+    const tried = await p.services.deployments.createBundle(T, { workflow: 'just-trying', ir: parseWorkflowYaml('workflow: just-trying\nnodes:\n  start: { use: triggers/manual }\nedges: []\n') })
+    await p.services.deployments.setLabel(T, 'just-trying', 'draft', tried.id)
+    await p.services.ingress.accept({ tenantId: T, workflow: 'just-trying', kind: 'api', payload: {}, dedupeKey: 'tried-once', label: 'draft' })
+    await p.worker.drain()
+    const names = (await get(staff, '/v1/client/overview')).body.workflows.map((w: any) => w.name)
+    expect(names).toContain('order-intake')
+    expect(names).not.toContain('just-trying')
+  })
+
+  it('gives the client someone to ask, and promises nobody was told about a failed run', async () => {
+    expect((await get(staff, '/v1/client/overview')).body.support).toBe('help@agency.example.test')
+    const id = (await get(staff, '/v1/client/runs')).body[0].id
+    await p.root.query(`update runs set status = 'failed' where id = $1`, [id])
+    const run = (await get(staff, `/v1/client/runs/${id}`)).body
+    expect(run.support).toBe('help@agency.example.test')
+    expect(run.note).toBe('This run could not finish. Contact your agency if you need it looked at.')
+    await p.root.query(`update runs set status = 'finished' where id = $1`, [id])
+  })
+
   it('lists runs in the client words and filters by state', async () => {
     const all = (await get(staff, '/v1/client/runs')).body
     expect(all.length).toBeGreaterThanOrEqual(6)
@@ -51,6 +72,14 @@ describe('client view', () => {
     expect(waiting.length).toBeGreaterThanOrEqual(2)
     expect(waiting.every((x: any) => x.state === 'needs-you')).toBe(true)
     expect((await get(staff, '/v1/client/runs?workflow=nothing')).body).toEqual([])
+  })
+
+  it('says which step waits for the client', async () => {
+    const id = (await get(staff, '/v1/client/runs?state=needs-you')).body[0].id
+    const run = (await get(staff, `/v1/client/runs/${id}`)).body
+    expect(run.state).toBe('needs-you')
+    expect(run.steps.find((s: any) => s.name === run.reviews.find((x: any) => x.state === 'open').step).state).toBe('needs-you')
+    expect(run.steps.map((s: any) => s.state)).not.toContain('working')
   })
 
   it('shows one run as named steps with their state and the result, and the questions asked', async () => {
@@ -100,6 +129,15 @@ describe('client view', () => {
     const run = (await get(staff, `/v1/client/runs/${item.runId}`)).body
     expect(run.reviews[0]).toMatchObject({ state: 'answered', answeredBy: 'dana@demo.test' }) // the actor is the signed-in person, not a header
     expect(run.state).not.toBe('needs-you')
+  })
+
+  it('shows no step still working in a run that was stopped', async () => {
+    const waiting = (await get(staff, '/v1/client/runs?state=needs-you')).body[0]
+    expect((await app.request(`/v1/runs/${waiting.id}/cancel`, { method: 'POST', headers: { authorization: `Bearer ${agency}`, 'x-tenant-id': T } })).status).toBe(200)
+    const run = (await get(staff, `/v1/client/runs/${waiting.id}`)).body
+    expect(run.state).toBe('stopped')
+    expect(run.steps.map((s: any) => s.state)).not.toContain('working')
+    expect(run.steps.map((s: any) => s.state)).toContain('stopped')
   })
 
   it('keeps the raw run, wiring and prompts away from client staff, but not from the agency', async () => {

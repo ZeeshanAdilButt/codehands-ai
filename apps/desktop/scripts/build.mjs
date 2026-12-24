@@ -6,6 +6,7 @@ import { execFileSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { rewriteImportMetaUrl } from './import-meta-url.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const desktop = resolve(here, '..')
@@ -41,7 +42,7 @@ const importMetaUrl = {
       if (rel.startsWith('..') || rel.includes('node_modules') || rel.startsWith('apps/desktop/')) return undefined
       const text = readFileSync(a.path, 'utf8')
       if (!text.includes('import.meta.url')) return undefined
-      return { contents: text.split('import.meta.url').join(`(globalThis.__JIFFY_APP_ROOT + ${JSON.stringify(rel)})`), loader: 'ts', resolveDir: dirname(a.path) }
+      return { contents: rewriteImportMetaUrl(text, `(globalThis.__JIFFY_APP_ROOT + ${JSON.stringify(rel)})`), loader: 'ts', resolveDir: dirname(a.path) }
     })
   },
 }
@@ -87,6 +88,7 @@ const pkgDir = (dir, name) => {
 const nm = (name, from) => copy(real(from), join('node_modules', name))
 nm('@electric-sql/pglite', pkgDir(root, '@electric-sql/pglite'))
 nm('zod', pkgDir(root, 'zod')) // vendored into each project as its copy of zod
+nm('yaml', pkgDir(root, 'yaml')) // the platform sources a box run apart is bundled from import it
 const esb = real(pkgDir(join(root, 'packages', 'builder'), 'esbuild'))
 nm('esbuild', esb)
 nm('@esbuild/win32-x64', join(dirname(esb), '@esbuild', 'win32-x64'))
@@ -97,7 +99,7 @@ copy(join(dirname(ts), '@typescript', 'typescript-win32-x64', 'lib'), join('tool
 const rootPkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
 writeFileSync(
   join(stage, 'package.json'),
-  JSON.stringify({ name: 'jiffy-ai', productName: 'Code Hands AI', version: JSON.parse(readFileSync(join(desktop, 'package.json'), 'utf8')).version, description: 'Code Hands AI desktop app', main: 'main.cjs', private: true, jiffy: { built: new Date().toISOString(), pnpm: rootPkg.packageManager } }, null, 2) + '\n',
+  JSON.stringify({ name: 'jiffy-ai', productName: 'Code Hands AI', version: rootPkg.version, description: 'Code Hands AI desktop app', main: 'main.cjs', private: true, jiffy: { built: new Date().toISOString(), pnpm: rootPkg.packageManager } }, null, 2) + '\n',
 )
 
 const size = (d) => readdirSync(d, { withFileTypes: true }).reduce((n, e) => n + (e.isDirectory() ? size(join(d, e.name)) : statSync(join(d, e.name)).size), 0)

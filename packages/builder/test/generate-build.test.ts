@@ -6,8 +6,8 @@ import { ScriptedProvider } from '@ap/ai-providers'
 import { createRegistry } from '@ap/components'
 import { compileWorkflow } from '@ap/runtime'
 import {
-  BuildManager, catalogOf, checkClient, generateClientFiles, loadClientComponents, newInterview, readClientIr, takeTurn, writeClientFiles, plainIssues,
-  type InterviewState,
+  BuildManager, catalogOf, checkClient, chooseUse, generateClientFiles, loadClientComponents, newInterview, readClientIr, takeTurn, writeClientFiles, plainIssues,
+  type InterviewState, closeBoxes, isolatedImporter, setComponentImporter,
 } from '../src/index.ts'
 import { COMPONENT_TS, SCRIPT_REPLIES } from './fixture.ts'
 
@@ -129,6 +129,27 @@ describe('build it: sandbox, provider, checks, accept or reject', () => {
     expect(checkClient(clientsDir, 'Demo Shop', reg).needsCode).toEqual([])
   }, 120000)
 
+  it('a new box that never ends fails its check while the server keeps answering', async () => {
+    const { mgr, clientsDir } = setup()
+    writeFileSync(join(clientsDir, 'demo-shop', 'components/code/summarise-order/tests/cases.yaml'), 'box: summary\ncases:\n  - { name: one order, input: { order: { total: 1, lines: [] } }, expect: { summary: x } }\n')
+    setComponentImporter(isolatedImporter({ repoRoot, zodDir: join(repoRoot, 'node_modules', 'zod'), cacheDir: join(scratch, 'box-cache') }))
+    let ticks = 0
+    const tick = setInterval(() => ticks++, 1000)
+    try {
+      const looping = COMPONENT_TS.replace("return { summary:", "for (;;) {}\n    return { summary:")
+      const rec = mgr.start('Demo Shop', ['summary'], new ScriptedProvider([{ files: [{ path: 'components/code/summarise-order/component.ts', content: looping }], notes: 'x' }]), { repairs: 0 })
+      await mgr.idle()
+      const failed = mgr.get(rec.id)!.checks.filter((c) => c.status === 'fail')
+      expect(failed.map((c) => c.detail)).toContain('It did not finish in 30 seconds')
+      // timers of this process went on firing through the whole case
+      expect(ticks).toBeGreaterThan(20)
+    } finally {
+      clearInterval(tick)
+      setComponentImporter(undefined)
+      closeBoxes()
+    }
+  }, 300000)
+
   it('rejects: nothing is copied and the working copy is removed', async () => {
     const { clientsDir, mgr } = setup()
     const rec = mgr.start('Demo Shop', ['summary'], new ScriptedProvider([{ files: [{ path: 'components/code/summarise-order/component.ts', content: COMPONENT_TS }], notes: 'x' }]))
@@ -178,4 +199,19 @@ describe('build it: sandbox, provider, checks, accept or reject', () => {
     expect(mgr.get(rec.id)).toMatchObject({ status: 'failed', error: 'model unreachable' })
     expect(() => mgr.start('Demo Shop', ['read'], new ScriptedProvider([]))).toThrow(/None of those boxes needs code/)
   }, 60000)
+})
+
+describe('the name of a box that needs code', () => {
+  it('is never one of a library box, and stays the same for a box the client already has', () => {
+    for (const entry of catalog) {
+      const [folder, name] = entry.name.split('/')
+      const kind = ({ triggers: 'trigger', agents: 'agent', routes: 'route', decisions: 'decision', reviews: 'review', actions: 'action' } as Record<string, string>)[folder!] ?? 'code'
+      if (folder === 'flow') continue
+      const made = chooseUse(kind, name!, undefined, catalog)
+      expect([made.needsCode, catalog.some((c) => c.name === made.use)], entry.name).toEqual([true, false])
+    }
+    const own = [...catalog, { ...catalog[0]!, name: 'code/fee', own: true }]
+    expect(chooseUse('code', 'fee', undefined, own).use).toBe('code/fee')
+    expect(chooseUse('route', 'classify', undefined, catalog).use).toBe('routes/classify-2')
+  })
 })

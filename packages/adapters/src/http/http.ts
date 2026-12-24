@@ -1,3 +1,4 @@
+import { guardedFetch } from '@ap/core'
 import type { Http, HttpRequest, HttpResponse } from '@ap/ports'
 
 export type FetchLike = (url: string, init: any) => Promise<{ status: number; headers: { forEach(cb: (v: string, k: string) => void): void }; text(): Promise<string> }>
@@ -7,14 +8,17 @@ export class FetchHttp implements Http {
   constructor(private o: { baseUrl?: string; headers?: Record<string, string>; timeoutMs?: number; fetch?: FetchLike } = {}) {}
 
   async request(req: HttpRequest): Promise<HttpResponse> {
-    const f: FetchLike = this.o.fetch ?? (globalThis.fetch as any)
+    // a stand-in never leaves the process, so its host names are not looked up
+    const f = this.o.fetch ? guardedFetch(this.o.fetch, { resolve: false }) : guardedFetch(globalThis.fetch as any as FetchLike)
     const url = req.url.startsWith('http') ? req.url : (this.o.baseUrl ?? '') + req.url
+    // the connection's own headers carry its secret: they go to the origin of its base address (protocol, host and port) and nowhere else
+    const own = this.o.headers && this.o.baseUrl && URL.canParse(url) && new URL(url).origin === new URL(this.o.baseUrl).origin ? this.o.headers : {}
     const ctl = new AbortController()
     const t = setTimeout(() => ctl.abort(), this.o.timeoutMs ?? 30000)
     try {
       const res = await f(url, {
         method: req.method,
-        headers: { 'content-type': 'application/json', ...(this.o.headers ?? {}), ...(req.headers ?? {}), ...(req.idempotencyKey ? { 'idempotency-key': req.idempotencyKey } : {}) },
+        headers: { 'content-type': 'application/json', ...own, ...(req.headers ?? {}), ...(req.idempotencyKey ? { 'idempotency-key': req.idempotencyKey } : {}) },
         body: req.body === undefined ? undefined : JSON.stringify(req.body),
         signal: req.signal ? AbortSignal.any([ctl.signal, req.signal]) : ctl.signal,
       })

@@ -71,7 +71,7 @@ describe('LangGraph JS spike (v1.7)', () => {
     expect(out.log).toEqual(['split', 'sum:12'])
     const hist: any[] = []
     for await (const h of g.getStateHistory(cfg)) hist.push(h)
-    expect(hist.length).toBeGreaterThan(3)
+    expect(hist).toHaveLength(2) // our saver keeps the newest checkpoint and its parent, no older ones
     // fork: go back to the checkpoint before "join" and change the state
     const before = hist.find((h) => h.next?.includes('join'))
     expect(before).toBeTruthy()

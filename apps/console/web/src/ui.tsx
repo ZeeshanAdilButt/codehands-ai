@@ -4,6 +4,7 @@ import {
 } from 'react'
 import { createPortal } from 'react-dom'
 import { loadFailures } from './api'
+import { takeFocusBack } from './focus'
 import { Icon, type IconName } from './icons'
 
 export { Icon, type IconName }
@@ -225,12 +226,16 @@ export function useDialog<T extends HTMLElement>({ modal = true }: { modal?: boo
       else if (!e.shiftKey && (document.activeElement === last || !el.contains(document.activeElement))) { e.preventDefault(); first.focus() }
     }
     document.addEventListener('keydown', onKey)
+    // a step that replaces the one with the focused button leaves focus on the body, where Escape is not heard
+    const lost = modal && el ? new MutationObserver(() => takeFocusBack(el, document.activeElement, document.body)) : null
+    lost?.observe(el!, { childList: true, subtree: true })
     if (modal) {
       openDialogs++
       document.documentElement.classList.add('dialog-open')
     }
     return () => {
       document.removeEventListener('keydown', onKey)
+      lost?.disconnect()
       if (modal && --openDialogs === 0) document.documentElement.classList.remove('dialog-open')
       if (before && document.contains(before)) before.focus()
     }
@@ -619,7 +624,8 @@ export function Menu({ trigger, items, label, align = 'start', className, trigge
     const first = list.current?.querySelector<HTMLElement>('[role^=menuitem]:not([aria-disabled=true])')
     ;(list.current?.querySelector<HTMLElement>('[aria-checked=true]') ?? first)?.focus()
     const down = (e: MouseEvent) => { if (!list.current?.contains(e.target as Node) && !btn.current?.contains(e.target as Node)) close(false) }
-    const away = () => close(false)
+    // scrolling a long menu itself is not going away from it
+    const away = (e: Event) => { if (!list.current?.contains(e.target as Node)) close(false) }
     document.addEventListener('mousedown', down)
     addEventListener('resize', away)
     addEventListener('scroll', away, true)
@@ -636,8 +642,11 @@ export function Menu({ trigger, items, label, align = 'start', className, trigge
     else if (e.key === 'Tab') close(false)
   }
   const w = width ?? 260
+  // a trigger near the bottom of the window opens its menu upwards, or most of it would be out of reach
+  const below = rect ? innerHeight - rect.bottom : 0
+  const up = !!rect && below < 320 && rect.top > below
   const style: React.CSSProperties = rect
-    ? { top: Math.min(rect.bottom + 6, innerHeight - 80), width: w, ...(align === 'end' ? { right: Math.max(8, innerWidth - rect.right) } : { left: Math.max(8, Math.min(rect.left, innerWidth - w - 8)) }), maxHeight: Math.max(160, innerHeight - rect.bottom - 24) }
+    ? { ...(up ? { bottom: below + rect.height + 6, maxHeight: rect.top - 24 } : { top: rect.bottom + 6, maxHeight: below - 24 }), width: w, ...(align === 'end' ? { right: Math.max(8, innerWidth - rect.right) } : { left: Math.max(8, Math.min(rect.left, innerWidth - w - 8)) }) }
     : { visibility: 'hidden' }
   return (
     <>

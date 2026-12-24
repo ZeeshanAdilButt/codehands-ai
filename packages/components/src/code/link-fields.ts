@@ -8,7 +8,7 @@ import { defineComponent } from '../define.ts'
 export default defineComponent({
   kind: 'code',
   name: 'code/link-fields',
-  description: 'Finds the page and position of each extracted field in the document it came from.',
+  description: 'Finds the page and position of each extracted field in the document it came from. The places are stored; no screen shows them yet.',
   config: z.object({}),
   tools: ['link-fields'],
   input: z.object({ documentId: z.string().optional(), fields: z.any() }),

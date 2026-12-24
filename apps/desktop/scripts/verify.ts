@@ -4,12 +4,13 @@
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createConnection } from 'node:net'
+import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { findExecutable } from '@ap/ai-providers'
 import { COMPONENT_TS, SCRIPT_REPLIES } from '../../../packages/builder/test/fixture.ts'
 import { ServerProcess, findFreePort, mintSession } from '../src/shell-lib.ts'
-import { BLUEPRINT_REPLY, runFlow, runTestRunFlow, type Call, type Ui } from '../test/e2e-flow.ts'
+import { BLUEPRINT_REPLY, runBoxProbeFlow, runFlow, runTestRunFlow, type Call, type Ui } from '../test/e2e-flow.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const arg = (n: string) => {
@@ -34,8 +35,8 @@ const portOpen = (port: number) =>
     s.on('error', () => res(false))
   })
 
-// ---- a scratch area under C:\work, removed at the end ----------------------------------------------------------
-const scratch = mkdtempSync(join('C:\\work', 'jv-'))
+// ---- a scratch area in the temp folder, removed at the end ----------------------------------------------------
+const scratch = mkdtempSync(join(tmpdir(), 'jv-'))
 const userData = join(scratch, 'userdata')
 const projects = join(scratch, 'projects')
 const cfg = join(scratch, 'gitconfig')
@@ -44,12 +45,16 @@ writeFileSync(join(scratch, 'script.json'), JSON.stringify(SCRIPT_REPLIES))
 writeFileSync(join(scratch, 'component.ts'), COMPONENT_TS)
 const sys = process.env.SystemRoot ?? 'C:\\Windows'
 const fakes = join(here, '..', 'test', 'fakes')
-const PATH = [fakes, dirname(findExecutable('git')!), dirname(process.execPath), join(sys, 'System32')].join(';')
+// only a shim for node, not its folder: whatever else is installed beside node (a real claude or codex) must stay out of reach
+const shims = join(scratch, 'shims')
+mkdirSync(shims)
+writeFileSync(join(shims, 'node.cmd'), `@"${process.execPath}" %*\r\n`)
+const PATH = [fakes, shims, dirname(findExecutable('git')!), join(sys, 'System32')].join(';')
 const identity = { name: 'Verify Owner', email: 'verify@example.com' }
 const env: NodeJS.ProcessEnv = {
   PATH, Path: PATH, PATHEXT: process.env.PATHEXT, SystemRoot: sys, ComSpec: process.env.ComSpec, TEMP: process.env.TEMP, TMP: process.env.TMP, APPDATA: join(scratch, 'appdata'), LOCALAPPDATA: process.env.LOCALAPPDATA,
   USERPROFILE: scratch, HOME: scratch, GIT_CONFIG_GLOBAL: cfg, GIT_CONFIG_NOSYSTEM: '1',
-  JIFFY_USER_DATA: userData, JIFFY_DATA_DIR: join(userData, 'data'), JIFFY_PROJECTS_DIR: projects, JIFFY_AI_SCRIPT: join(scratch, 'script.json'), FAKE_COMPONENT_FILE: join(scratch, 'component.ts'),
+  JIFFY_USER_DATA: userData, JIFFY_DATA_DIR: join(userData, 'data'), JIFFY_PROJECTS_DIR: projects, JIFFY_AI_SCRIPT: join(scratch, 'script.json'), CLAUDE_FAKE_COMPONENT_FILE: join(scratch, 'component.ts'),
 }
 
 // ---- Chrome DevTools Protocol, to look at and drive the real window ---------------------------------------------
@@ -111,7 +116,9 @@ const pageCall = (c: Cdp): Call => async (method, path, body) => {
 }
 
 // ---- running the packaged app ----------------------------------------------------------------------------------
-let DEBUG = 9333 // the first app's DevTools port can linger a moment after it quits, so the second start uses another
+// a fresh free DevTools port for every start: the last one can linger a moment, and another program may hold a fixed one
+let DEBUG = 0
+const newDebugPort = async () => (DEBUG = await findFreePort([], [9400, 9899]))
 let app: ChildProcess | undefined
 const launch = (extra: string[] = [], e: NodeJS.ProcessEnv = env) => spawn(exe!, [`--remote-debugging-port=${DEBUG}`, ...extra], { env: e, stdio: 'ignore', windowsHide: false })
 const exited = (p: ChildProcess, ms: number) => new Promise<number | null | 'timeout'>((res) => { if (p.exitCode !== null) return res(p.exitCode); const t = setTimeout(() => res('timeout'), ms); p.once('exit', (c) => (clearTimeout(t), res(c))) })
@@ -119,6 +126,7 @@ const lastPort = () => JSON.parse(readFileSync(join(userData, 'shell-settings.js
 
 async function runExe() {
   // first start
+  await newDebugPort()
   let t0 = Date.now()
   app = launch()
   let cdp = await Cdp.connect(DEBUG, 'http://127.0.0.1:')
@@ -185,7 +193,7 @@ async function runExe() {
   check('Quit: the database lock file is released', !existsSync(join(userData, 'data', 'server.pid')))
 
   // second start reuses the data
-  DEBUG = 9335
+  await newDebugPort()
   t0 = Date.now()
   app = launch()
   cdp = await Cdp.connect(DEBUG, 'http://127.0.0.1:')
@@ -261,7 +269,7 @@ async function runExeTestRun() {
   const env2: NodeJS.ProcessEnv = { ...env, APPDATA: join(s2, 'appdata'), USERPROFILE: s2, HOME: s2, JIFFY_USER_DATA: ud, JIFFY_DATA_DIR: join(ud, 'data'), JIFFY_PROJECTS_DIR: join(s2, 'projects'), JIFFY_AI_SCRIPT: script }
   const northwind = arg('northwind') ?? 'clients\\demo-shop\\northwind-supplies'
   const haveNorthwind = existsSync(join(northwind, 'workflow.yaml'))
-  DEBUG = 9337
+  await newDebugPort()
   const wasEmpty = !existsSync(ud)
   const t0 = Date.now()
   app = launch([], env2)
@@ -288,6 +296,28 @@ async function runExeTestRun() {
   const q = launch(['--quit'], env2)
   await exited(q, 30_000)
   check('test run: Quit stops this app too', (await exited(app!, 60_000)) === 0)
+}
+
+/** A third start, with boxes run apart from the server. The desktop app may only do that by default once both pass. */
+async function runExeIsolation() {
+  const s3 = join(scratch, 'boxes')
+  mkdirSync(s3, { recursive: true })
+  const ud = join(s3, 'userdata')
+  const env3: NodeJS.ProcessEnv = { ...env, APPDATA: join(s3, 'appdata'), USERPROFILE: s3, HOME: s3, JIFFY_USER_DATA: ud, JIFFY_DATA_DIR: join(ud, 'data'), JIFFY_PROJECTS_DIR: join(s3, 'projects'), AP_BOX_ISOLATION: 'on', VERIFY_BOX_CANARY: 'canary' }
+  await newDebugPort()
+  app = launch([], env3)
+  const cdp = await Cdp.connect(DEBUG, 'http://127.0.0.1:')
+  try {
+    const r = await runBoxProbeFlow({ call: pageCall(cdp), location: join(s3, 'projects'), project: 'Box Check', identity, secrets: ['JIFFY_DESKTOP_SECRET', 'VERIFY_BOX_CANARY'] })
+    check('isolation on: a box of the project runs', r.ran, r.detail)
+    check('isolation on: the box sees nothing of the server environment (launch secret, canary)', r.server === 'absent', r.server ?? r.detail)
+  } catch (e) {
+    check('isolation on: a box of the project runs', false, (e as Error).message)
+  }
+  cdp.close()
+  const q = launch(['--quit'], env3)
+  await exited(q, 30_000)
+  check('isolation on: Quit stops this app too', (await exited(app!, 60_000)) === 0)
 }
 
 async function runServer() {
@@ -317,6 +347,7 @@ try {
   if (exe) {
     await runExe()
     await runExeTestRun()
+    await runExeIsolation()
   }
   else await runServer()
 } catch (e) {

@@ -72,10 +72,37 @@ describe('docker-compose.yml', () => {
     const ops = read('apps/cli/src/ops.ts')
     for (const s of ['api', 'worker', 'migrate']) {
       const cmd = services[s].command as string[]
-      expect(cmd.slice(0, 2)).toEqual(['pnpm', 'ops'])
-      expect(ops).toContain(`cmd === '${cmd[2]}'`)
+      expect(cmd.slice(0, -1)).toEqual(s === 'migrate' ? ['pnpm', 'ops'] : ['node', '--import', 'tsx', 'apps/cli/src/ops.ts'])
+      expect(ops).toContain(`cmd === '${cmd.at(-1)}'`)
     }
     expect(JSON.parse(read('package.json')).scripts.ops).toContain('apps/cli/src/ops.ts')
+  })
+
+  it('gives the API and the worker the same folder for secrets typed on screen, which the backups do not take', () => {
+    for (const s of ['api', 'worker']) {
+      expect(services[s].volumes, s).toContain('secrets:/data/secrets')
+      expect((parse(read('docker-compose.yml'), { merge: true }) as any).services[s].environment.AP_SECRETS_DIR, s).toBe('/data/secrets')
+    }
+    expect(services.backup.volumes.join()).not.toContain('secrets')
+    expect(read('deploy/Dockerfile')).toContain('COPY blueprints blueprints')
+    for (const f of ['deploy/env/agency-cloud.env.example', 'deploy/env/client-cloud.env.example']) expect(envKeys(f).has('JIFFY_VAULT_KEY'), f).toBe(true)
+  })
+
+  it('gives the API and the worker the client folders, read only', () => {
+    const merged = parse(read('docker-compose.yml'), { merge: true }) as any
+    for (const s of ['api', 'worker']) {
+      expect(services[s].volumes, s).toContain('./clients:/app/clients:ro')
+      expect(merged.services[s].environment.AP_CLIENTS_DIR, s).toBe('/app/clients')
+    }
+  })
+
+  it('runs the app image by the name in APP_IMAGE, so an earlier image can be gone back to', () => {
+    const merged = parse(read('docker-compose.yml'), { merge: true }) as any
+    for (const s of ['api', 'worker', 'migrate']) expect(merged.services[s].image, s).toContain('${APP_IMAGE')
+  })
+
+  it('gives the worker time to finish the job in hand before it is killed', () => {
+    expect(services.worker.stop_grace_period).toBe('5m')
   })
 
   it('has a Caddyfile that sends /v1 to the API port the API listens on', () => {
@@ -83,6 +110,15 @@ describe('docker-compose.yml', () => {
     expect(c).toContain('handle /v1/*')
     expect(c).toContain('reverse_proxy api:8787')
     expect(services.api.environment.PORT).toBe('8787')
+  })
+})
+
+describe('the front door', () => {
+  it('forbids framing, asks for TLS only when it serves TLS, and limits bodies', () => {
+    const c = read('deploy/Caddyfile')
+    expect(c).toContain(`Content-Security-Policy "frame-ancestors 'none'"`)
+    expect(c).toMatch(/@tls protocol https\s+header @tls Strict-Transport-Security "max-age=\d+"/)
+    expect(c).toMatch(/request_body \{\s+max_size 25MB/)
   })
 })
 
@@ -120,10 +156,23 @@ describe('Dockerfile', () => {
     expect(d).toMatch(/pnpm install --frozen-lockfile/)
     expect(d).toMatch(/^USER node/m)
   })
+
+  it('starts from a base image pinned by digest', () => {
+    expect(read('deploy/Dockerfile')).toMatch(/^FROM node:22\.\d+\.\d+-slim@sha256:[0-9a-f]{64}$/m)
+  })
+
+  // Docker creates a mount point that the image lacks as root, and the app user then cannot write into it
+  it('creates every folder a volume is mounted on, owned by the user the app runs as', () => {
+    const d = read('deploy/Dockerfile')
+    const made = /mkdir -p ([^&\n]+)&& chown -R node:node/.exec(d)![1].trim().split(/\s+/)
+    for (const s of ['api', 'worker']) {
+      for (const v of services[s].volumes) expect(made, `${s}: ${v}`).toContain(String(v).split(':')[1])
+    }
+  })
 })
 
 describe('backup scripts', () => {
-  const scripts = ['deploy/backup.sh', 'deploy/backup-loop.sh', 'deploy/restore-test.sh']
+  const scripts = ['deploy/backup.sh', 'deploy/backup-loop.sh', 'deploy/restore-test.sh', 'deploy/restore.sh', 'deploy/upgrade.sh']
   it('parse as shell', () => {
     const sh = spawnSync('sh', ['-c', 'exit 0'])
     if (sh.error) return // no shell on this machine; the CI job runs `sh -n`
@@ -139,6 +188,19 @@ describe('backup scripts', () => {
     expect(b).toContain('sha256sum')
     expect(b).toContain('-mtime')
     expect(b).toContain('set -eu')
+    // held invitation and reset links stay out of the dump
+    expect(b).toContain('--exclude-table-data=public.mail_outbox')
+    // and the restore test does not count the missing rows as a difference
+    expect(read('deploy/restore-test.sh')).toContain('--exclude-table-data=public.mail_outbox')
+  })
+  it('the uploaded files are copied with every dump, read only, and the image lets the app write them', () => {
+    expect(services.backup.volumes).toContain('files:/data/files:ro')
+    expect(services.backup.environment.FILES_DIR).toBe('/data/files')
+    for (const s of ['api', 'worker']) expect(services[s].volumes, s).toContain('files:/data/files')
+    expect(read('deploy/Dockerfile')).toMatch(/mkdir -p \/data\/files [^&]*&& chown -R node:node \/data /)
+    const b = read('deploy/backup.sh')
+    expect(b.indexOf('pg_dump --format')).toBeLessThan(b.indexOf('tar -cf')) // a file can be extra, never missing
+    expect(b.indexOf('FILES BACKUP FAILED')).toBeLessThan(b.indexOf('-mtime')) // a failed copy deletes nothing
   })
   it('the restore test restores into a scratch database, compares the data, checks the schema, and cleans up', () => {
     const r = read('deploy/restore-test.sh')
@@ -147,7 +209,34 @@ describe('backup scripts', () => {
     expect(r).toContain('sha256sum')
     expect(r).toContain('pg_policies')
     expect(r).toContain('trap cleanup EXIT')
+    expect(r).toContain('tar -xf')
     expect(r).not.toMatch(/drop database[^\n]*PGDATABASE/) // never the live one
+  })
+  it('the restore creates the role a dump cannot hold, before it restores, and never removes the database it replaces', () => {
+    const r = read('deploy/restore.sh')
+    expect(r.indexOf('create role ap_app')).toBeGreaterThan(0)
+    expect(r.indexOf('create role ap_app')).toBeLessThan(r.indexOf('pg_restore --no-owner'))
+    expect(r.indexOf('pg_restore --list')).toBeLessThan(r.indexOf('createdb'))
+    // the only database it drops is the one it made itself, when the restore into it failed
+    const drops = r.split('\n').filter((l) => /\bdropdb\b/.test(l) && !/^\s*(#|echo)/.test(l))
+    expect(drops).toEqual([expect.stringContaining('dropdb --if-exists "$TARGET"')])
+    expect(r.indexOf('rename to')).toBeGreaterThan(r.indexOf('pg_restore --no-owner'))
+    expect(read('docs/deploy.md')).toContain('/deploy/restore.sh')
+  })
+  it('a restore checks both files first, makes the role a new server lacks, and changes the database all or nothing', () => {
+    const r = read('deploy/restore.sh')
+    const order = ['sha256sum -c', 'pg_restore --list', 'createdb', 'create role ap_app', 'pg_restore --no-owner', 'tar -xf', 'rename to'].map((x) => r.indexOf(x))
+    expect(order).not.toContain(-1)
+    expect(order).toEqual([...order].sort((a, b) => a - b))
+    expect(r).toContain('--single-transaction')
+  })
+  it('a dump without its files copy is refused unless --no-files is asked for', () => {
+    const r = read('deploy/restore.sh')
+    expect(r).toContain('[ -n "$NO_FILES" ] || set -- "$@" "$(basename "$FILES")"')
+    expect(read('docs/deploy.md')).toContain('--no-files')
+  })
+  it('asks for the key that the server refuses to start without', () => {
+    for (const f of ['agency', 'client']) expect(read(`deploy/env/${f}-cloud.env.example`), f).toMatch(/^AP_EXECUTION_KEY=CHANGE$/m)
   })
   it('the loop runs the backup script that the compose file mounts', () => {
     expect(read('deploy/backup-loop.sh')).toContain('/deploy/backup.sh')
@@ -171,9 +260,39 @@ describe('CI workflow', () => {
     expect(steps('real-postgres')).toContain('pnpm ops migrate')
     expect(wf.jobs['real-postgres'].services.postgres.image).toMatch(/^postgres:\d/)
   })
+  it('scans the whole history for committed secrets', () => {
+    expect(steps('secret-scan')).toMatch(/gitleaks:v\d+\.\d+\.\d+@sha256:[0-9a-f]{64} git --redact/)
+    expect((wf.jobs['secret-scan'].steps as any[])[0].with['fetch-depth']).toBe(0)
+    expect(read('.gitleaks.toml')).toContain('useDefault = true')
+  })
   it('pins every action to a major version and reads no secrets', () => {
     const text = read('.github/workflows/ci.yml')
     for (const m of text.matchAll(/uses: ([^\s]+)/g)) expect(m[1]).toMatch(/@v\d+$/)
     expect(text).not.toContain('secrets.')
+  })
+})
+
+describe('the runbook', () => {
+  const book = () => read('docs/runbook.md')
+  it('has ten numbered sections and names only commands and services that exist', () => {
+    const t = book()
+    expect([...t.matchAll(/^## (\d+)\. /gm)].map((m) => Number(m[1]))).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
+    const ops = read('apps/cli/src/ops.ts')
+    const commands = [...t.matchAll(/pnpm ops ([a-z-]+)/g)].map((m) => m[1])
+    expect(commands).toContain('status')
+    for (const c of commands) expect(ops, c).toContain(`cmd === '${c}'`)
+    const named = [...t.matchAll(/docker compose (?:logs|ps|up|restart|exec|run|stop)((?: +(?:--?[a-z-]+(?:[ =](?:\d+[mhs]|[a-z]+=\d+|\/bin\/sh))?|[a-z]+))+)/g)]
+    for (const m of named) {
+      // the words before the first one that is not a flag or a service
+      for (const w of m[1].trim().split(/\s+/)) {
+        if (w.startsWith('-') || /^\d|=|^\//.test(w)) continue
+        expect(Object.keys(services), m[0]).toContain(w)
+        if (/docker compose (run|exec)/.test(m[0])) break
+      }
+    }
+  })
+  it('is where the deployment guide sends a person', () => {
+    expect(read('docs/deploy.md')).toContain('(runbook.md)')
+    expect(read('docs/README.md')).toContain('(runbook.md)')
   })
 })

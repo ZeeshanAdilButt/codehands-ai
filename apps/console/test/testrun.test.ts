@@ -216,7 +216,33 @@ describe('samples and Run a test on the workflow', () => {
     await c.p.services.connections.upsert(T, erp as any)
     expect(r.status).toBe(409)
     expect(r.body.refusal).toBe('real-system')
-    expect(r.body.error).toMatch(/never calls a real system/)
+    expect(r.body.error).toMatch(/does not call a real system unless you say so/)
+    expect(r.body.systems).toEqual(['erp'])
+  })
+
+  it('runs against the test system when the owner says so, and never takes that as leave to touch live', async () => {
+    const conns = await c.p.services.connections.list(T)
+    const staging = conns.find((x: any) => x.name === 'erp' && x.env === 'staging')!
+    const live = conns.find((x: any) => x.name === 'erp' && x.env === 'live')!
+    const real = (x: any) => c.p.services.connections.upsert(T, { ...x, kind: 'postgres', settings: {} } as any)
+
+    await real(staging)
+    const draft = await call('POST', '/api/workflows/order-intake/test-run', { sample: 'case:0', allowStaging: true })
+    await c.p.services.connections.upsert(T, staging as any)
+    expect(draft.status).toBe(202)
+    await c.p.worker.drain()
+
+    const bundleId = (await c.p.services.deployments.labels(T, 'order-intake')).draft.bundleId
+    await c.p.services.deployments.setLabel(T, 'order-intake', 'live', bundleId, { by: 'test' })
+    const runs = async () => (await call('GET', '/v1/runs?limit=500')).body.length
+    const before = await runs()
+    await real(live)
+    const onLive = await call('POST', '/api/workflows/order-intake/test-run', { sample: 'case:0', label: 'live', allowStaging: true })
+    await c.p.services.connections.upsert(T, live as any)
+    expect(onLive.status).toBe(409)
+    expect(onLive.body.refusal).toBe('real-system')
+    expect(onLive.body.error).toMatch(/never calls a real system/)
+    expect(await runs()).toBe(before)
   })
 
   it('runs the demo blueprint workflow too, on any label, with no client folder', async () => {
@@ -357,7 +383,7 @@ describe('a process built from scratch with no real example', () => {
       steps: [{ id: 'text', label: 'Get the text', kind: 'code', use: 'code/attachment-text', inputs: { ref: 'no-such-file', filename: 'a.txt', contentType: 'text/plain' } }],
       edges: ['start -> text'],
     })
-    const g = generateClientFiles(spec, c.catalog())
+    const g = generateClientFiles(spec, c.catalog(T))
     writeClientFiles(join(scratch, 'clients', T), 'scratch-mail', g.files)
     const info = (await call('GET', '/api/workflows/scratch-mail/samples')).body
     expect(info.samples).toHaveLength(1)
@@ -377,7 +403,7 @@ describe('a process built from scratch with no real example', () => {
   it('says why a draft cannot be made when the workflow does not compile', async () => {
     const { generateClientFiles, writeClientFiles, ProcessSpecSchema } = await import('@ap/builder')
     const spec = ProcessSpecSchema.parse({ name: 'broken-flow', trigger: { kind: 'email', use: 'triggers/email' }, steps: [{ id: 'text', label: 'Get the text', kind: 'code', use: 'code/attachment-text' }], edges: ['start -> text'] })
-    writeClientFiles(join(scratch, 'clients', T), 'broken-flow', generateClientFiles(spec, c.catalog()).files)
+    writeClientFiles(join(scratch, 'clients', T), 'broken-flow', generateClientFiles(spec, c.catalog(T)).files)
     const r = await call('POST', '/api/workflows/broken-flow/test-run', {})
     expect(r.status).toBe(409)
     expect(r.body.refusal).toBe('cannot-deploy')

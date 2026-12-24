@@ -65,7 +65,7 @@ export function Prompts() {
   const [editing, setEditing] = useState<string>()
   return (
     <>
-      <PageHead title="Prompts" sub="Every version of every prompt and what it did: live runs, how many passed without a person changing the result, retries, review corrections, tokens, cost and the test score of the deployments that use it.">
+      <PageHead title="Prompts" sub="Every version of every prompt and what it did: live runs of the last 90 days, how many passed without a person changing the result, retries, review corrections, tokens, cost and the test score of the deployments that use it.">
         <WorkflowSelect value={wf} onChange={(v) => Q.set({ workflow: v || undefined })} anyLabel="All workflows" />
       </PageHead>
       <Async state={m} what="the prompt numbers" rows={6}>{() => m.data!.length === 0 ? (
@@ -73,7 +73,7 @@ export function Prompts() {
       ) : (
         <>
           {m.data!.map((k) => (
-            <Section key={k.key} flush id={`p-${k.key}`} title={<code>{k.key}</code>} hint={`${k.versions.length} version${k.versions.length === 1 ? '' : 's'}. Pass rate: the box finished, did not hand the work to a person, and no review changed a field it produced. Live runs only. Test score: the golden set on the first deployment that used the version.`}
+            <Section key={k.key} flush id={`p-${k.key}`} title={<code>{k.key}</code>} hint={`${k.versions.length} version${k.versions.length === 1 ? '' : 's'}. Pass rate: the box finished, did not hand the work to a person, and no review changed a field it produced. Live runs of the last 90 days only. Test score: the golden set on the first deployment that used the version.`}
               actions={<>
                 <button className="sm" aria-expanded={editing === k.key} onClick={() => setEditing(editing === k.key ? undefined : k.key)}>{editing === k.key ? 'Close the text' : 'Edit, history, customers'}</button>
                 {k.versions.length > 1 && <button className="sm" aria-expanded={open === k.key} onClick={() => setOpen(open === k.key ? undefined : k.key)}>{open === k.key ? 'Hide the wording' : 'What changed in the wording'}</button>}

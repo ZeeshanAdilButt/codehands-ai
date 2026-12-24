@@ -1,4 +1,4 @@
-import { untilAborted } from '@ap/core'
+import { guardedFetch, untilAborted } from '@ap/core'
 import type { Http, HttpRequest, HttpResponse } from '@ap/ports'
 import { createAuthenticator, authFromConnection, type AuthConfig, type Authenticator } from './auth.ts'
 import { parseSecret, realFetch, realSleep, type Deps, type DriverContext } from './fetch.ts'
@@ -51,7 +51,8 @@ function encodeBody(body: unknown, headers: Record<string, string>): string | Ui
  * and one token refresh on 401. It is the base for every named connector (HubSpot, Odoo, Business Central, Gmail).
  */
 export function createRestHttp(o: RestOptions): Http {
-  const fetchFn = o.fetch ?? realFetch
+  // a stand-in never leaves the process, so its host names are not looked up
+  const fetchFn = o.fetch ? guardedFetch(o.fetch, { resolve: false }) : realFetch
   const sleep = o.sleep ?? realSleep
   const now = o.now ?? Date.now
   const auth: Authenticator = o.auth && 'apply' in o.auth ? o.auth : createAuthenticator(o.auth ?? { type: 'none' }, o)
@@ -65,6 +66,8 @@ export function createRestHttp(o: RestOptions): Http {
       const full = /^https?:\/\//i.test(req.url) ? req.url : `${base ?? ''}${req.url.startsWith('/') ? '' : '/'}${req.url}`
       if (!/^https?:\/\//i.test(full)) throw new RestError(`no base url for ${req.url}`)
       if (allow.size && !allow.has(new URL(full).host.toLowerCase())) throw new RestError(`host ${new URL(full).host} is not allowed for this connection`)
+      // a connection set up with https never sends its secret in clear text
+      if (/^https:/i.test(base ?? '') && /^http:/i.test(full)) throw new RestError(`this connection uses https, so nothing is sent to the http address of ${new URL(full).host}`)
       let refreshed = false
       for (let attempt = 0; ; attempt++) {
         req.signal?.throwIfAborted()
@@ -75,11 +78,14 @@ export function createRestHttp(o: RestOptions): Http {
         const ctl = new AbortController()
         const timer = setTimeout(() => ctl.abort(), o.timeoutMs ?? 30_000)
         let res: Response
+        let text: string
         try {
           res = await fetchFn(a.url, { method: req.method, headers: a.headers, body: body as any, signal: req.signal ? AbortSignal.any([ctl.signal, req.signal]) : ctl.signal })
+          // the time limit covers the body too: a system may send its headers and then stop
+          text = await res.text()
         } catch (e: any) {
           req.signal?.throwIfAborted()
-          throw new RestError(e?.name === 'AbortError' ? `request timed out: ${req.method} ${new URL(full).pathname}` : `network error: ${e?.message ?? e}`)
+          throw new RestError(e?.name === 'AbortError' ? `request timed out: ${req.method} ${new URL(full).pathname} (the system did not answer within ${(o.timeoutMs ?? 30_000) / 1000} s)` : `network error: ${e?.message ?? e}`)
         } finally {
           clearTimeout(timer)
         }
@@ -93,11 +99,9 @@ export function createRestHttp(o: RestOptions): Http {
         if (retryable && attempt < maxRetries) {
           const wait = retryAfterMs(res.headers, now()) ?? Math.min(maxWait, 500 * 2 ** attempt)
           if (wait > maxWait) throw new RestError(`rate limited; the system asks to wait ${Math.round(wait / 1000)} s (limit ${Math.round(maxWait / 1000)} s)`, res.status)
-          await res.text().catch(() => '')
           await untilAborted(sleep(wait), req.signal)
           continue
         }
-        const text = await res.text()
         const outHeaders: Record<string, string> = {}
         res.headers.forEach((v, k) => (outHeaders[k] = v))
         let parsed: unknown = text

@@ -53,6 +53,8 @@ Channels: `console` (the stored alert list, `GET /v1/alerts`), `email` (a list o
 
 **Automatic rollback is off by default.** A `success_drop` or `time_doubling` rule with `autoRollback: true` and a named workflow moves the `live` label back to the previous bundle when the live bundle is the one that misbehaved. It is written to the audit log with the actor `alert:<rule id>` and noted in the alert text. Creating such a rule needs the owner role.
 
+One alert needs no rule: `mail_intake`. An email that could not be taken in after ten polls is put on the alert list once, with its Message-ID and the reason. Other mail goes on, and the message is tried again at every poll until it gets in or is gone from the mailbox. It goes to the alert list only, not to email or Slack.
+
 Alert email goes through the server's mail relay (`SMTP_URL`); without one the delivery is recorded as failed. Not built: paging services and escalation.
 
 ## 5. Schedules

@@ -87,7 +87,9 @@ describe('R1-02 retention removes every copy of a payload', () => {
     expect((await p.services.runs.get(T, runId))!.run.status).toBe('finished')
     const db = p.root.forTenant(T)
     const count = async (sql: string) => Number((await db.query(sql, [runId]))[0].n)
-    expect(await count('select count(*) as n from checkpoints where thread_id = $1')).toBeGreaterThan(0)
+    // a run keeps none once it is over; one that ended under an earlier version still has them
+    expect(await count('select count(*) as n from checkpoints where thread_id = $1')).toBe(0)
+    await db.query(`insert into checkpoints (tenant_id, thread_id, ns, checkpoint_id, type, checkpoint, metadata) values ($2,$1,'','old','json','e30=','e30=')`, [runId, T])
     expect(await count('select count(*) as n from feedback where run_id = $1 and after is not null')).toBe(1)
     const docKeys = await p.documents.list(`${T}/`)
     expect(docKeys.length).toBeGreaterThan(0)
@@ -173,22 +175,23 @@ describe('R1-04 queue leases and poison messages, R1-18 attempts', () => {
   it('a worker that is still busy keeps its message', async () => {
     const p = await createPlatform()
     await p.services.admin.ensureTenant(T)
-    const q = new PgQueue(p.root, { staleAfterMs: 150 })
+    // a busy computer can stand still for a second, so the time without a sign of life is well over that
+    const q = new PgQueue(p.root, { staleAfterMs: 4000 })
     await q.enqueue({ tenantId: T, queue: RUN_QUEUE, payload: { type: 'start', runId: 'run_x' } })
     let processed = 0
-    const slow = { process: async () => { processed++; await new Promise((r) => setTimeout(r, 700)); return { status: 'finished' } }, markFailed: async () => {} }
+    const slow = { process: async () => { processed++; await new Promise((r) => setTimeout(r, 7000)); return { status: 'finished' } }, markFailed: async () => {} }
     const w = new Worker(q, slow as any, { heartbeatMs: 40 })
     const busy = w.tick()
     let stolen = 0
-    for (let i = 0; i < 12; i++) {
-      await new Promise((r) => setTimeout(r, 50))
+    for (let i = 0; i < 60; i++) {
+      await new Promise((r) => setTimeout(r, 100))
       if (await q.claim(RUN_QUEUE, { workerId: 'other' })) stolen++
     }
     await busy
     expect(stolen).toBe(0)
     expect(processed).toBe(1)
     await p.close()
-  })
+  }, 30_000)
 
   it('the run is marked failed when the queue gives up, whatever the worker option says', async () => {
     const p = await createPlatform()

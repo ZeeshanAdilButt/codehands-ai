@@ -11,7 +11,6 @@ export * from './systems/odoo.ts'
 export * from './systems/business-central.ts'
 export * from './mcp.ts'
 export * from './humans/core.ts'
-export * from './humans/channels.ts'
 
 import type { Http, Database } from '@ap/ports'
 import { restDriver } from './rest.ts'
@@ -70,3 +69,4 @@ export function connectorDrivers(deps: Deps = {}): {
     },
   }
 }
+export * from './humans/slack.ts'

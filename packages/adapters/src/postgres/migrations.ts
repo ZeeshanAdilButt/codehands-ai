@@ -169,7 +169,7 @@ function rlsSql(): string {
   for (const t of TENANT_TABLES) {
     parts.push(`alter table ${t} enable row level security;`)
     parts.push(
-      `create policy tenant_isolation on ${t} using (tenant_id = current_setting('app.tenant_id', true)) with check (tenant_id = current_setting('app.tenant_id', true));`,
+      `drop policy if exists tenant_isolation on ${t}; create policy tenant_isolation on ${t} using (tenant_id = current_setting('app.tenant_id', true)) with check (tenant_id = current_setting('app.tenant_id', true));`,
     )
     parts.push(`grant select, insert, update, delete on ${t} to ap_app;`)
   }
@@ -205,7 +205,7 @@ create table if not exists mcp_sources (
 );
 create unique index if not exists mcp_sources_tenant_name on mcp_sources (tenant_id, name);
 alter table mcp_sources enable row level security;
-create policy tenant_isolation on mcp_sources using (tenant_id = current_setting('app.tenant_id', true)) with check (tenant_id = current_setting('app.tenant_id', true));
+drop policy if exists tenant_isolation on mcp_sources; create policy tenant_isolation on mcp_sources using (tenant_id = current_setting('app.tenant_id', true)) with check (tenant_id = current_setting('app.tenant_id', true));
 grant select, insert, update, delete on mcp_sources to ap_app;
 `
 
@@ -220,7 +220,7 @@ create table if not exists test_rules (
   updated_at timestamptz not null default now(), primary key (tenant_id, workflow)
 );
 alter table test_rules enable row level security;
-create policy tenant_isolation on test_rules using (tenant_id = current_setting('app.tenant_id', true)) with check (tenant_id = current_setting('app.tenant_id', true));
+drop policy if exists tenant_isolation on test_rules; create policy tenant_isolation on test_rules using (tenant_id = current_setting('app.tenant_id', true)) with check (tenant_id = current_setting('app.tenant_id', true));
 grant select, insert, update, delete on test_rules to ap_app;
 `
 
@@ -241,7 +241,7 @@ create table if not exists client_table_changes (
 );
 create index if not exists client_table_changes_table on client_table_changes (tenant_id, table_name, id);
 alter table client_table_changes enable row level security;
-create policy tenant_isolation on client_table_changes using (tenant_id = current_setting('app.tenant_id', true)) with check (tenant_id = current_setting('app.tenant_id', true));
+drop policy if exists tenant_isolation on client_table_changes; create policy tenant_isolation on client_table_changes using (tenant_id = current_setting('app.tenant_id', true)) with check (tenant_id = current_setting('app.tenant_id', true));
 grant select on client_table_changes to ap_app;
 `
 
@@ -262,8 +262,8 @@ create table if not exists review_notices (
 );
 alter table review_notice_settings enable row level security;
 alter table review_notices enable row level security;
-create policy tenant_isolation on review_notice_settings using (tenant_id = current_setting('app.tenant_id', true)) with check (tenant_id = current_setting('app.tenant_id', true));
-create policy tenant_isolation on review_notices using (tenant_id = current_setting('app.tenant_id', true)) with check (tenant_id = current_setting('app.tenant_id', true));
+drop policy if exists tenant_isolation on review_notice_settings; create policy tenant_isolation on review_notice_settings using (tenant_id = current_setting('app.tenant_id', true)) with check (tenant_id = current_setting('app.tenant_id', true));
+drop policy if exists tenant_isolation on review_notices; create policy tenant_isolation on review_notices using (tenant_id = current_setting('app.tenant_id', true)) with check (tenant_id = current_setting('app.tenant_id', true));
 grant select, insert, update, delete on review_notice_settings to ap_app;
 grant select, insert, update, delete on review_notices to ap_app;
 `
@@ -278,7 +278,7 @@ create table if not exists retention_settings (
   updated_by text, updated_at timestamptz not null default now(), last_run_at timestamptz
 );
 alter table retention_settings enable row level security;
-create policy tenant_isolation on retention_settings using (tenant_id = current_setting('app.tenant_id', true)) with check (tenant_id = current_setting('app.tenant_id', true));
+drop policy if exists tenant_isolation on retention_settings; create policy tenant_isolation on retention_settings using (tenant_id = current_setting('app.tenant_id', true)) with check (tenant_id = current_setting('app.tenant_id', true));
 grant select, insert, update, delete on retention_settings to ap_app;
 `
 
@@ -286,6 +286,78 @@ grant select, insert, update, delete on retention_settings to ap_app;
 const m17 = `
 alter table node_runs add column if not exists tokens_cached int not null default 0;
 alter table node_runs add column if not exists tokens_cache_write int not null default 0;
+`
+
+/** The custom code of a deployment. Empty on deployments made before, which hold only the path in code_ref. */
+const m18 = `
+alter table bundles add column if not exists code jsonb;
+alter table bundles add column if not exists code_hash text;
+`
+
+/** A webhook sender's own token for one source. Only its hash is kept. */
+const m20 = `
+alter table ingress_sources add column if not exists token_hash text;
+`
+
+/** The corrections and reviews of a run are looked up by the run. */
+const m25 = `
+create index if not exists feedback_run on feedback (tenant_id, run_id);
+create index if not exists reviews_run on reviews (tenant_id, run_id);
+`
+
+/** Draft, staging and console test runs were stored as live ones. They are test runs: they stay, and stop counting. */
+const m26 = `
+update runs set mode = 'test' where mode = 'live' and (meta->>'label' in ('draft', 'staging') or dedupe_key like 'api:console-test-%');
+`
+
+/** Signs of life of the timers, workers and backups, and the problems the operator has been told about. Not workspace data. */
+const m38 = `
+create table if not exists heartbeats (
+  name text not null, instance text not null, at timestamptz not null default now(),
+  detail jsonb not null default '{}', primary key (name, instance)
+);
+create table if not exists operator_alerts (
+  key text primary key, message text not null,
+  since timestamptz not null default now(), last_sent_at timestamptz not null default now()
+);
+`
+
+/** The operator checks and the metrics read recent model calls and finished runs by time, across workspaces. */
+const m39 = `
+create index if not exists events_model_calls on events (ts) where type = 'call.model';
+create index if not exists runs_finished on runs (finished_at) where finished_at is not null;
+`
+
+/** Answering a review without signing in: by an email link, or by Slack buttons. Both are off until an owner turns them on. */
+const m40 = `
+alter table review_notice_settings add column if not exists answer_links boolean not null default false;
+alter table review_notice_settings add column if not exists link_hours int not null default 72;
+alter table review_notice_settings add column if not exists slack_buttons jsonb;
+`
+
+/** Seals a known word with the key for hidden run values, so another key is noticed at the start. */
+const m49 = `
+create table if not exists execution_key_check (id int primary key check (id = 1), value text not null);
+`
+
+/** Indexes for the lists, the costs and the queue, so none of them reads all of history. Reviews and feedback by run are in 25. */
+const m42 = `
+create index if not exists runs_recent on runs (tenant_id, created_at desc);
+create index if not exists runs_status on runs (tenant_id, status, created_at desc);
+create index if not exists runs_parent on runs (parent_run_id) where parent_run_id is not null;
+create index if not exists runs_bundle on runs (tenant_id, bundle_id, created_at desc) where bundle_id is not null;
+create index if not exists runs_ended on runs (tenant_id, finished_at);
+create index if not exists reviews_answered on reviews (tenant_id, answered_at desc nulls last) where status = 'answered';
+create index if not exists feedback_review on feedback (review_id);
+create index if not exists node_runs_box on node_runs (tenant_id, node_id, started_at desc nulls last);
+create index if not exists events_node on events (run_id, node_id);
+create index if not exists test_cases_source on test_cases (tenant_id, source_run_id);
+create index if not exists test_results_case on test_results (case_id, created_at desc);
+create index if not exists test_results_bundle on test_results (bundle_id, case_id, created_at desc);
+create index if not exists audit_log_recent on audit_log (tenant_id, id desc);
+create index if not exists queue_waiting on queue_messages (queue, tenant_id, run_at, created_at) where status = 'ready';
+create index if not exists queue_served on queue_messages (queue, tenant_id, locked_at desc);
+create index if not exists queue_run on queue_messages ((payload->>'runId')) where status <> 'done';
 `
 
 export const MIGRATIONS: { id: number; name: string; sql: () => string }[] = [
@@ -315,6 +387,16 @@ alter table node_runs add column if not exists private_input text, add column if
   { id: 15, name: 'telling reviewers that a run waits', sql: () => m15 },
   { id: 16, name: 'how long run data is kept', sql: () => m16 },
   { id: 17, name: 'cached input tokens of a box', sql: () => m17 },
+  { id: 18, name: 'custom code inside a deployment', sql: () => m18 },
+  { id: 20, name: 'per-source webhook tokens', sql: () => m20 },
+  { id: 25, name: 'corrections and reviews by run', sql: () => m25 },
+  { id: 26, name: 'test runs are not live runs', sql: () => m26 },
+  { id: 38, name: 'heartbeats and operator alerts', sql: () => m38 },
+  { id: 39, name: 'indexes for operator checks and metrics', sql: () => m39 },
+  { id: 40, name: 'answering reviews from email and Slack', sql: () => m40 },
+  { id: 42, name: 'indexes for lists, costs and the queue', sql: () => m42 },
+  { id: 47, name: 'telling a repeated review answer from another one', sql: () => 'alter table reviews add column if not exists answer_check text;' },
+  { id: 49, name: 'a check value for the execution key', sql: () => m49 },
 ]
 
 /** Core migrations and account migrations, in id order. */

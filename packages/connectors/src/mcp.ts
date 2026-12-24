@@ -7,6 +7,7 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js'
+import { realFetch } from './fetch.ts'
 
 /**
  * MCP (https://modelcontextprotocol.io), both directions.
@@ -52,7 +53,7 @@ export async function connectMcp(o: McpSourceOptions): Promise<McpToolSource> {
     (o.server?.type === 'stdio'
       ? new StdioClientTransport({ command: o.server.command, args: o.server.args, env: o.server.env, cwd: o.server.cwd, stderr: 'ignore' })
       : o.server?.type === 'http'
-        ? new StreamableHTTPClientTransport(new URL(o.server.url), { requestInit: { headers: o.server.headers } })
+        ? new StreamableHTTPClientTransport(new URL(o.server.url), { requestInit: { headers: o.server.headers }, fetch: (url, init) => realFetch(String(url), init) })
         : (() => {
             throw new Error('mcp source needs a server or a transport')
           })())

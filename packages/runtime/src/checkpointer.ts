@@ -9,6 +9,9 @@ const unb64 = (s: string) => new Uint8Array(Buffer.from(s, 'base64'))
  * LangGraph checkpointer that stores every checkpoint and pending write in our own Postgres tables
  * (through the Database port, so it works on PGlite and on real Postgres).
  *
+ * Only the newest checkpoint and its parent are kept: a run goes on from those, and a full copy of its state per step
+ * would grow with the square of a for-each's items. The engine deletes the rest of a run's when it ends.
+ *
  * It extends MemorySaver: a thread is loaded from the database the first time it is touched, all
  * reads are served from memory, and every write is written through. Create one per run attempt;
  * a worker that restarts builds a new one and reads the same rows back.
@@ -75,6 +78,7 @@ export class DbCheckpointSaver extends MemorySaver {
        on conflict (thread_id, ns, checkpoint_id) do update set checkpoint = excluded.checkpoint, metadata = excluded.metadata`,
       [this.tenantId, threadId, ns, checkpoint.id, parent ?? null, sealState([this.tenantId, threadId, ns, checkpoint.id, 'cp'], b64(cp), this.executionKey), sealState([this.tenantId, threadId, ns, checkpoint.id, 'md'], b64(md), this.executionKey)],
     )
+    if (parent) await this.dropBefore(threadId, ns, parent)
     return out
   }
 
@@ -96,6 +100,18 @@ export class DbCheckpointSaver extends MemorySaver {
         [this.tenantId, threadId, ns, cpId, taskId, idx, rec[1], sealState([this.tenantId, threadId, ns, cpId, taskId, String(idx)], b64(rec[2]), this.executionKey)],
       )
     }
+  }
+
+  /** Ids are ordered by time. */
+  private async dropBefore(threadId: string, ns: string, checkpointId: string) {
+    const st = (this as any).storage as Record<string, Record<string, Record<string, unknown>>>
+    for (const id of Object.keys(st[threadId]?.[ns] ?? {})) if (id < checkpointId) delete st[threadId][ns][id]
+    const wr = (this as any).writes as Record<string, unknown>
+    for (const key of Object.keys(wr)) {
+      const [thread, at, id] = JSON.parse(key)
+      if (thread === threadId && at === ns && id < checkpointId) delete wr[key]
+    }
+    for (const table of ['checkpoint_writes', 'checkpoints']) await this.db.query(`delete from ${table} where thread_id = $1 and ns = $2 and checkpoint_id < $3`, [threadId, ns, checkpointId])
   }
 
   override async deleteThread(threadId: string) {

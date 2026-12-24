@@ -138,6 +138,20 @@ export function workingValue(scope: string[], displayed: any, sealed?: string | 
   return result
 }
 
+/**
+ * What a person sent back after editing `displayed`: a marker they left where it was stands for the value it hides.
+ * In a list whose length changed, places no longer match, so markers there stay markers (the caller refuses them).
+ */
+export function keepHidden(edited: any, displayed: any, original: any): unknown {
+  if (typeof edited === 'string') return edited === displayed && hasRedaction(edited) ? original : edited
+  if (edited === null || typeof edited !== 'object' || displayed === null || typeof displayed !== 'object') return edited
+  if (Array.isArray(edited)) {
+    if (!Array.isArray(displayed) || edited.length !== displayed.length) return edited
+    return edited.map((v, i) => keepHidden(v, displayed[i], original?.[i]))
+  }
+  return Object.fromEntries(Object.entries(edited).map(([k, v]) => [k, Object.hasOwn(displayed, k) ? keepHidden(v, displayed[k], original?.[k]) : v]))
+}
+
 export function errorMessage(error: unknown) {
   return redactor().text(error instanceof Error ? error.message : String(error))
 }

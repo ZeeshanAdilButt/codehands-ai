@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react'
-import { DEL, POST, download, useGet } from '../api'
+import { useContext, useMemo, useState } from 'react'
+import { DEL, POST, download, useGet, Hosted } from '../api'
 import { DataTable, PageHead, Spinner, toast, type Column } from '../ui'
 import { Async, Code, Confirm, EmptyState, ErrorState, Meter, ScrollTable, Section, Skeleton, StatusPill, Tag, ago, exact, flatten, plural, short, usd, useAct, useQuery } from '../operate-ui'
 import { ScoringRules, type Rule } from './ScoringRules'
@@ -25,7 +25,7 @@ const passed = (r?: Result) => !!r && r.score >= 0.999
 function summarise(m: Matrix) {
   const rows = m.bundles.map((b) => {
     const rs = m.results[b.id] ?? {}
-    const scored = m.cases.filter((c) => rs[c.id])
+    const scored = m.cases.filter((c) => rs[c.id] && rs[c.id].status !== 'purged')
     const ok = scored.filter((c) => passed(rs[c.id]))
     return { b, scored: scored.length, ok: ok.length, rate: scored.length ? ok.length / scored.length : null, mean: b.testScore }
   })
@@ -36,13 +36,14 @@ function summarise(m: Matrix) {
     if (older && r.scored) for (const c of m.cases) {
       const now = m.results[r.b.id]?.[c.id]
       const was = m.results[older.b.id]?.[c.id]
-      if (now && was) { if (passed(now) && !passed(was)) fixed++; if (!passed(now) && passed(was)) broke++ }
+      if (now && was && now.status !== 'purged' && was.status !== 'purged') { if (passed(now) && !passed(was)) fixed++; if (!passed(now) && passed(was)) broke++ }
     }
     return { ...r, older: older?.b, fixed, broke }
   })
 }
 
 export function Tests() {
+  const hosted = useContext(Hosted)
   const Q = useQuery()
   const wfs = useGet<any[]>('/v1/workflows')
   const name = Q.get('workflow') || wfs.data?.[0]?.name
@@ -104,7 +105,7 @@ export function Tests() {
         {wfs.data && wfs.data.length > 0 && <select id="tw" aria-label="Workflow" value={name} onChange={(e) => Q.set({ workflow: e.target.value })} style={{ width: 'auto' }}>{wfs.data.map((w) => <option key={w.name}>{w.name}</option>)}</select>}
       </PageHead>
 
-      {wfs.error && !wfs.data ? <section className="card"><ErrorState what="workflows" error={wfs.error} retry={wfs.reload} /></section> : !wfs.data ? <section className="card"><Skeleton rows={5} /></section> : !name ? <section className="card"><EmptyState title="No workflow yet" action={<a href="#/ask"><button>Ask AI to build one</button></a>}>Tests belong to a workflow. Build or deploy one first.</EmptyState></section> : mx.error && !mx.data ? <section className="card"><ErrorState what="the tests" error={mx.error} retry={mx.reload} /></section> : !mx.data ? <section className="card"><Skeleton rows={7} label="Loading the tests" /></section> : (
+      {wfs.error && !wfs.data ? <section className="card"><ErrorState what="workflows" error={wfs.error} retry={wfs.reload} /></section> : !wfs.data ? <section className="card"><Skeleton rows={5} /></section> : !name ? <section className="card"><EmptyState title="No workflow yet" action={hosted ? undefined : <a href="#/ask"><button>Ask AI to build one</button></a>}>Tests belong to a workflow. {hosted ? 'Deploy one to this server first.' : 'Build or deploy one first.'}</EmptyState></section> : mx.error && !mx.data ? <section className="card"><ErrorState what="the tests" error={mx.error} retry={mx.reload} /></section> : !mx.data ? <section className="card"><Skeleton rows={7} label="Loading the tests" /></section> : (
         <>
           {live && next && live.rate !== null && next.rate !== null ? (
             <section className="card" aria-label="Before and after">
@@ -140,8 +141,8 @@ export function Tests() {
                     <li key={c.id}>
                       <div className="op-rowcard">
                         <span className="top">
-                          <span className="row">{r ? <StatusPill status={passed(r) ? 'finished' : 'failed'} label={passed(r) ? 'Passes' : r.status === 'needs_recording' ? 'Cannot be checked' : r.status && r.status !== 'finished' ? `Ended ${r.status}` : `${Math.round(r.score * 100)}% right`} /> : <Tag>Not scored on this one</Tag>}<b className="op-wrap">{c.name}</b></span>
-                          <span className="row">{c.tags.map((t) => <Tag key={t}>{t}</Tag>)}{r && !passed(r) && <button className="sm" aria-expanded={open} onClick={() => setOpenCase(open ? undefined : c.id)}>{open ? 'Hide why' : 'Why it failed'}</button>}<button className="sm" aria-label={`Edit ${c.name}`} onClick={() => setEditing(c)}>Edit</button><button className="sm" aria-label={`Delete ${c.name}`} onClick={() => setDeleting(c)}>Delete</button></span>
+                          <span className="row">{r?.status === 'purged' ? <Tag tone="w">Cannot be checked</Tag> : r ? <StatusPill status={passed(r) ? 'finished' : 'failed'} label={passed(r) ? 'Passes' : r.status === 'needs_recording' ? 'Cannot be checked' : r.status && r.status !== 'finished' ? `Ended ${r.status}` : `${Math.round(r.score * 100)}% right`} /> : <Tag>Not scored on this one</Tag>}<b className="op-wrap">{c.name}</b></span>
+                          <span className="row">{c.tags.map((t) => <Tag key={t}>{t}</Tag>)}{r && !passed(r) && <button className="sm" aria-expanded={open} onClick={() => setOpenCase(open ? undefined : c.id)}>{open ? 'Hide why' : r.status === 'purged' ? 'Why' : 'Why it failed'}</button>}<button className="sm" aria-label={`Edit ${c.name}`} onClick={() => setEditing(c)}>Edit</button><button className="sm" aria-label={`Delete ${c.name}`} onClick={() => setDeleting(c)}>Delete</button></span>
                         </span>
                         <span className="meta">{c.sourceRunId ? <a href={`#/runs/${c.sourceRunId}`}>From run {short(c.sourceRunId)}</a> : <span title="Written by hand or imported. It is run on its input, with no recorded answers from outside systems or people.">No recording</span>}<span>Added {ago(c.createdAt)}</span>{r?.runId && <a href={`#/runs/${r.runId}`}>The replay</a>}</span>
                         {open && r && <WhyFailed c={c} r={r} rules={rules.data?.rules ?? []} />}
@@ -232,8 +233,8 @@ function WhyFailed({ c, r, rules }: { c: Case; r: Result; rules: Rule[] }) {
   })
   return (
     <div className="col" role="region" aria-label={`Why ${c.name} failed`}>
-      {r.status === 'needs_recording' && <div className="notice bad" role="alert">{r.misses[0]}</div>}
-      {r.status && r.status !== 'finished' && r.status !== 'needs_recording' && <div className="notice bad" role="alert">The replay ended {r.status}{out.data?.run.error ? `: ${out.data.run.error}` : ''}. {r.recorded && r.misses[0] && r.misses[0] !== 'replay did not finish' ? r.misses[0] : ''}</div>}
+      {(r.status === 'needs_recording' || r.status === 'purged') && <div className="notice bad" role="alert">{r.misses[0]}</div>}
+      {r.status && !['finished', 'needs_recording', 'purged'].includes(r.status) && <div className="notice bad" role="alert">The replay ended {r.status}{out.data?.run.error ? `: ${out.data.run.error}` : ''}. {r.recorded && r.misses[0] && r.misses[0] !== 'replay did not finish' ? r.misses[0] : ''}</div>}
       {rows.length > 0 && r.status === 'finished' && (
         <ScrollTable label="Fields that differ">
           <table className="op-table"><thead><tr><th>Field</th><th>You expected</th><th>The replay gave</th><th>Why it is a miss</th></tr></thead><tbody>
@@ -248,7 +249,7 @@ function WhyFailed({ c, r, rules }: { c: Case; r: Result; rules: Rule[] }) {
 
 /** One click adds a finished run of this workflow as a test case. */
 function AddFromRuns({ workflow, existing, onAdded }: { workflow: string; existing: Set<string>; onAdded: () => void }) {
-  const runs = useGet<{ items: { id: string; customer: string | null; createdAt: string; trigger: string | null; costUsd: number }[] }>(`/v1/run-list?workflow=${encodeURIComponent(workflow)}&status=finished&mode=live&limit=12`)
+  const runs = useGet<{ items: { id: string; customer: string | null; createdAt: string; trigger: string | null; costUsd: number }[] }>(`/v1/run-list?workflow=${encodeURIComponent(workflow)}&status=finished&mode=live,test&limit=12`)
   const { busy, act } = useAct(onAdded)
   const cands = (runs.data?.items ?? []).filter((r) => !existing.has(r.id))
   return (

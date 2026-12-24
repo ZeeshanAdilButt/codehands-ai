@@ -17,6 +17,7 @@ import { ScriptedProvider } from '@ap/ai-providers'
 import { COMPONENT_TS, SCRIPT_REPLIES } from '../packages/builder/test/fixture.ts'
 import { fakeFetch } from '../tests/connectors-helpers.ts'
 import { seedOperate } from './walk-operate.ts'
+import { seedRunPages } from './walk-runs.ts'
 import { createConsoleApp, createConsoleContext, defaultRepoRoot, ensureFirstOwner } from '../apps/console/src/index.ts'
 
 const args = process.argv.slice(2)
@@ -72,12 +73,14 @@ const samples = await call('GET', '/api/clients/demo-orders/samples')
 await call('POST', '/api/clients/demo-orders/run', { input: samples[0].input })
 await c.p.worker.drain()
 await seedOperate(c)
+const runPages = await seedRunPages(c)
 await c.p.accounts.createWorkspace({ id: 'acme-support', name: 'Acme Support' }, 'walk')
 await c.p.accounts.createUser({ email: 'client@jiffy.local', password: 'a long walkthrough phrase', role: 'client-admin', tenantId: 'acme-support' })
 
 const loop = c.p.worker.loop(300)
 const server = serve({ fetch: app.fetch, port, hostname: '127.0.0.1' })
 console.log(`Walk server on http://127.0.0.1:${port}`)
+console.log(`Runs to look at: ${JSON.stringify(runPages)}`)
 console.log(`Owner: ${owner.email} / ${owner.password}   Client admin: client@jiffy.local / a long walkthrough phrase (workspace acme-support)`)
 const stop = async () => {
   await loop.stop()

@@ -17,14 +17,14 @@ Everything in this folder, grouped by what you want to do. If you are new, read 
 | [console.md](console.md) | The local web console: every screen and what it is for |
 | [desktop.md](desktop.md) | The Windows desktop app: projects, data folder, start with Windows |
 | [builder.md](builder.md) | Ask AI, the interview, generated files, Build it, Accept |
-| [blueprints.md](blueprints.md) | Six ready-made workflows and how to start from one |
+| [blueprints.md](blueprints.md) | Five ready-made workflows and how to start from one |
 
 ## Understand a part in depth
 
 | Read | You get |
 | --- | --- |
 | [quality.md](quality.md) | Test sets, judges, calibration, prompt proposals, failure clusters, alerts |
-| [connectors.md](connectors.md) | Connections: Gmail, IMAP and SMTP, REST, SQL, HubSpot, Odoo, Business Central, MCP, Slack and WhatsApp reviews |
+| [connectors.md](connectors.md) | Connections: Gmail, SMTP for sending, REST, SQL, HubSpot, Odoo, Business Central, MCP, answering reviews from email or Slack |
 | [long-running.md](long-running.md) | The long-running agent: plan, checkpoint, hand off, stop on a budget |
 | [accounts.md](accounts.md) | People, roles, client workspaces, invitations |
 
@@ -33,6 +33,7 @@ Everything in this folder, grouped by what you want to do. If you are new, read 
 | Read | You get |
 | --- | --- |
 | [deploy.md](deploy.md) | Docker Compose, environments, backups, running it in a client's own cloud |
+| [runbook.md](runbook.md) | Something is wrong on a server: what to look at and what to do |
 | [api.md](api.md) | The control API, by screen |
 | [operate-screens.md](operate-screens.md) | The Operate screens: Runs, Review, Tests, Deployments, Schedules, Alerts, Cost, Judges, Models, Memory |
 

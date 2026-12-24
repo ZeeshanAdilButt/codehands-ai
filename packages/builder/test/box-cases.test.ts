@@ -91,6 +91,12 @@ describe('real test cases of a box', () => {
     expect(await run('crashes.ts', CODE.replace('const note = ', "throw new Error('no such field')\n    const note = "))).toEqual([['fail', 'It threw: no such field']])
   })
 
+  it('a box that reads ctx.signal runs its test cases', async () => {
+    const ctx: any = caseContext()
+    expect(ctx.signal).toBeInstanceOf(AbortSignal)
+    expect(() => ctx.signal.throwIfAborted()).not.toThrow()
+  })
+
   it('a case context gives plain values and recorded answers in order, and refuses the rest', async () => {
     const ctx: any = caseContext({ calls: [{ kind: 'tool', name: 'a', output: 1 }, { kind: 'tool', name: 'b', output: 2 }, { kind: 'tool', name: 'a', output: 3 }] })
     expect([ctx.attempt, ctx.dryRun]).toEqual([1, true])

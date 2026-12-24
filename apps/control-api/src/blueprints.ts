@@ -1,5 +1,5 @@
-import { readFileSync } from 'node:fs'
-import { basename, join } from 'node:path'
+import { existsSync, readFileSync, realpathSync } from 'node:fs'
+import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { ComponentRegistry, parseWorkflowYaml, type ComponentDef } from '@ap/core'
 import type { Blueprint, BlueprintCase } from '@ap/blueprints'
 import { createRegistry } from '@ap/components'
@@ -67,6 +67,17 @@ export async function seedBlueprint(p: Platform, bp: Blueprint, tenantId = 'demo
   return { tenantId, bundle, fakes }
 }
 
+/** The path of a case's `$file`, which has to stay inside the folder the case is in, links included. */
+function ownFile(dir: string, file: string): string {
+  const full = resolve(dir, file)
+  const inside = (root: string, path: string) => {
+    const rel = relative(root, path)
+    return !!rel && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel)
+  }
+  if (!inside(resolve(dir), full) || (existsSync(full) && !inside(realpathSync(dir), realpathSync(full)))) throw new Error(`the sample's file "${file}" is outside its own folder`)
+  return full
+}
+
 /** Stores every `{ $file }` value of a case input as a file and swaps in `{ filename, contentType, ref }`. */
 export async function resolveFiles(p: Platform, bp: { dir: string; meta: { name: string } }, tenantId: string, value: unknown): Promise<unknown> {
   if (Array.isArray(value)) return Promise.all(value.map((v) => resolveFiles(p, bp, tenantId, v)))
@@ -76,7 +87,7 @@ export async function resolveFiles(p: Platform, bp: { dir: string; meta: { name:
       const filename = basename(o.$file)
       const contentType = typeof o.contentType === 'string' ? o.contentType : 'text/plain'
       const ref = `${tenantId}/blueprints/${bp.meta.name}/${filename}`
-      await p.documents.put(ref, readFileSync(join(bp.dir, o.$file)), { contentType })
+      await p.documents.put(ref, readFileSync(ownFile(bp.dir, o.$file)), { contentType })
       return { filename, contentType, ref }
     }
     const out: Record<string, unknown> = {}

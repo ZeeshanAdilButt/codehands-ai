@@ -4,7 +4,7 @@ import { Button, Chip, Dot, Icon, Skeleton } from './ui'
 
 export interface Login { billing: 'api-key' | 'subscription' | 'unknown'; source: string; summary: string; howToSwitch?: string }
 export interface Readiness {
-  id: string; label: string; ready: boolean; detail: string; buildMode: string; login?: Login
+  id: string; label: string; ready: boolean; refused?: boolean; detail: string; buildMode: string; login?: Login
   api?: { model: string; baseUrl?: string; source?: string; keyName: string }
 }
 

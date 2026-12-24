@@ -8,17 +8,18 @@ import { z, ZodError } from 'zod'
 import { parse as parseYaml } from 'yaml'
 import { insideRoot, type ProviderId } from '@ap/ai-providers'
 import {
-  EditError, editWorkflowYaml, canGenerate, checkClient, checkWorkflow, clientSlug, generateFolder, rebuildCheck, writeRebuildRecord, diffSpecs, frozenWrites, frozenDrift, markStale, readFrozen, lockedBoxes, setLock, planWrite, emptySpec, ProcessSpecSchema, irToGraph, listClientFiles, loadClientComponents, newInterview, readClientIr, specToIr,
+  EditError, editWorkflowYaml, canGenerate, checkClient, checkWorkflow, clientSlug, generateFolder, rebuildCheck, writeRebuildRecord, diffSpecs, frozenWrites, frozenDrift, markStale, readFrozen, lockedBoxes, setLock, planWrite, emptySpec, ProcessSpecSchema, irToGraph, listClientFiles, newInterview, packCode, readClientIr, specToIr,
   takeTurn, writeClientFiles, addRecordedCase, readRecordedCases, runComponentCases, type RecordedCall, specFromBlueprint, refOf, TOPICS, readBlueprintSamples, blueprintSampleFiles, readCases, sampleCases, hasUsableCases, upsertCaseYaml, type InterviewState, type OwnerInput, MAX_REPAIRS,
 } from '@ap/builder'
 import { describeOutcome } from './outcome.ts'
 import { fileText, planPrompt, type PromptPlan, type SyncVersion } from './prompt-sync.ts'
 import { repeatScore } from './repeat.ts'
 import { HARNESS_SETTINGS, modelsInSpec, modelSpecSchema, parseClientTables, parseWorkflow, parseWorkflowYaml, PlatformError, stableStringify, TABLES_FILE, type ModelSpec } from '@ap/core'
-import { workingValue } from '@ap/ports'
+import { safeFileName } from '@ap/services'
+import { scopedDocuments, workingValue } from '@ap/ports'
 import { readEvents } from '@ap/runtime'
-import { loadEmails, prepareWorkspaceForBlueprint, resolveFiles, connectorLibraryText, kindOf, settingsFor, missingSettings, buildSecret } from '@ap/control-api'
-import { firstLoginPending, type ConsoleContext } from './context.ts'
+import { loadEmails, prepareWorkspaceForBlueprint, resolveFiles, connectorLibraryText, kindOf, saveConnection, replaceConnectionSecret, removeConnectionSecret, needsOf, withFallbacks } from '@ap/control-api'
+import { firstLoginPending, savedAnthropicKey, type ConsoleContext } from './context.ts'
 import { HttpError } from './errors.ts'
 import { NoProjectError } from './projects.ts'
 import { projectRoutes } from './project-routes.ts'
@@ -66,6 +67,9 @@ export function builderRoutes(c: ConsoleContext) {
     if (!s || (s.tenant ?? c.tenant) !== TT()) throw new HttpError(404, 'That interview was not found.')
     return s
   }
+  /** The components a client folder may use, and loading the ones built in it. */
+  const componentsOf = (name: string) => c.projects.componentsOf(TT(), clientSlug(name))
+  const loadOwn = (name: string) => c.projects.loadWorkspace(TT(), clientSlug(name))
   const clientDir = (name: string) => join(cdir(), clientSlug(name))
   const needClient = (name: string) => {
     if (!existsSync(clientDir(name))) throw new HttpError(404, `There is no client folder called ${name}.`)
@@ -79,11 +83,11 @@ export function builderRoutes(c: ConsoleContext) {
   // ---- AI providers ("Ask with") ----
   const aiView = async (fresh = false) => {
     const readiness = await c.providers.readiness(fresh)
-    return { providers: readiness, pick: await c.providers.defaultPick(), last: c.providers.last() ?? null, settings: c.settings.publicView(c.env) }
+    return { providers: readiness, pick: await c.providers.defaultPick(), last: c.providers.last() ?? null, settings: c.settings.publicView(c.env, await savedAnthropicKey(c.aiVault)) }
   }
   api.get('/ai', async (ctx) => ctx.json(await aiView()))
   api.put('/ai/settings', async (ctx) => {
-    const { chatApi, ...settings } = await body(ctx, z.object({
+    const { chatApi, anthropicApiKey, ...settings } = await body(ctx, z.object({
       anthropicApiKey: z.string().nullable().optional(), anthropicModel: z.string().optional(),
       claudeModel: z.string().optional(), codexModel: z.string().optional(), claudeUseEnvKey: z.boolean().optional(),
       chatApi: z.object({
@@ -105,7 +109,12 @@ export function builderRoutes(c: ConsoleContext) {
       }
       if (model !== undefined) c.settings.update({ [`${id}Model`]: model })
     }
-    if (Object.keys(settings).length) c.settings.update(settings as any)
+    if (anthropicApiKey !== undefined) {
+      if (anthropicApiKey?.trim()) await c.aiVault.set('anthropic', JSON.stringify({ apiKey: anthropicApiKey.trim() }))
+      else await c.aiVault.delete('anthropic')
+      c.settings.update({ anthropicApiKey: undefined })
+    }
+    if (Object.keys(settings).length) c.settings.update(settings)
     return ctx.json(await aiView(true))
   })
   api.put('/ai/last', async (ctx) => {
@@ -144,8 +153,8 @@ export function builderRoutes(c: ConsoleContext) {
     let graph = null as ReturnType<typeof irToGraph> | null
     let graphError: string | undefined
     try {
-      const { ir } = specToIr(s.spec, c.catalog())
-      graph = irToGraph(parseWorkflow(ir), c.p.registry)
+      const { ir } = specToIr(s.spec, c.catalog(TT()))
+      graph = irToGraph(parseWorkflow(ir), componentsOf(s.client))
     } catch (e) {
       graphError = (e as Error).message
     }
@@ -174,28 +183,28 @@ export function builderRoutes(c: ConsoleContext) {
     const hit = wanted === 'none' ? undefined : wanted === 'auto' ? c.blueprints.closest(b.text)?.blueprint : c.blueprints.get(wanted)
     let spec
     try {
-      spec = hit ? specFromBlueprint(hit, c.catalog()) : undefined
+      spec = hit ? specFromBlueprint(hit, c.catalog(TT())) : undefined
     } catch {
       spec = undefined
     }
     const s = newInterview({ id, client: slug, title: b.title ?? b.client, provider: b.provider, tenant: TT(), ...(hit && spec ? { blueprint: refOf(hit), spec } : {}) })
-    c.interviews.save(s)
     c.providers.remember(b.provider)
-    return runTurn(ctx, s, { text: b.text }, b.provider)
+    // saved only once the first turn succeeds: a failed start would otherwise leave an empty interview behind on every try
+    return runTurn(ctx, s, { text: b.text }, b.provider, undefined, true)
   })
 
   /** What the provider is doing right now, per interview, so the screen can show it is working. Kept in memory only. */
-  const progress = new Map<string, { provider: string; startedAt: number; events: { at: number; text: string }[]; done: boolean }>()
+  const progress = new Map<string, { tenant: string; provider: string; startedAt: number; events: { at: number; text: string }[]; done: boolean }>()
   api.get('/interviews/:id/progress', (ctx) => {
     const p = progress.get(ctx.req.param('id'))
-    if (!p) return ctx.json({ busy: false, events: [], elapsedMs: 0 })
+    if (!p || p.tenant !== TT()) return ctx.json({ busy: false, events: [], elapsedMs: 0 })
     return ctx.json({ busy: !p.done, provider: p.provider, startedAt: p.startedAt, elapsedMs: Date.now() - p.startedAt, events: p.events })
   })
 
-  const runTurn = async (ctx: { json: (o: unknown, s?: any) => Response }, s: InterviewState, input: OwnerInput, provider: ProviderId, extra?: string) => {
+  const runTurn = async (ctx: { json: (o: unknown, s?: any) => Response }, s: InterviewState, input: OwnerInput, provider: ProviderId, extra?: string, fresh = false) => {
     if (busy.has(s.id)) throw new HttpError(409, 'The builder is still thinking about the last message.')
     busy.add(s.id)
-    const prog = { provider, startedAt: Date.now(), events: [] as { at: number; text: string }[], done: false }
+    const prog = { tenant: TT(), provider, startedAt: Date.now(), events: [] as { at: number; text: string }[], done: false }
     progress.set(s.id, prog)
     const note = (text: string) => {
       const last = prog.events.at(-1)
@@ -205,12 +214,12 @@ export function builderRoutes(c: ConsoleContext) {
       if (prog.events.length > 40) prog.events.splice(0, prog.events.length - 40)
     }
     try {
-      const next = await takeTurn(s, input, { provider: c.providers.get(provider), catalog: c.catalog(), models: await models(), connectors: connectorLibraryText(), sessionDir: join(c.projectData, 'scratch', s.id, provider), onProgress: note, built: builtOf(s) }, extra)
+      const next = await takeTurn(s, input, { provider: c.providers.get(provider), catalog: c.catalog(TT()), models: await models(), connectors: connectorLibraryText(), sessionDir: join(c.projectData, 'scratch', s.id, provider), onProgress: note, built: builtOf(s) }, extra)
       c.interviews.save(next)
       c.providers.remember(provider)
       return ctx.json(viewOf(next))
     } catch (e) {
-      const kept = (e as any).state as InterviewState | undefined
+      const kept = fresh ? undefined : ((e as any).state as InterviewState | undefined)
       if (kept) c.interviews.save(kept)
       throw new HttpError(502, (e as Error).message, kept ? viewOf(kept) : {})
     } finally {
@@ -230,7 +239,7 @@ export function builderRoutes(c: ConsoleContext) {
   api.post('/interviews/:id/fix', async (ctx) => {
     const b = await body(ctx, z.object({ provider: Provider }))
     const s = interview(ctx.req.param('id'))
-    const check = checkClient(cdir(), s.client, c.p.registry)
+    const check = checkClient(cdir(), s.client, componentsOf(s.client))
     if (check.ok) throw new HttpError(409, 'The workflow has no compile errors, so there is nothing to fix.')
     const lines = check.errors.map((e) => `- ${e.text}${e.hint ? ` (${e.hint})` : ''}`).join('\n')
     return runTurn(ctx, s, { text: `The compiler found these problems in the workflow you described. Please fix them in spec_patch:\n${lines}` }, b.provider)
@@ -307,9 +316,9 @@ export function builderRoutes(c: ConsoleContext) {
     const report = writeClientFiles(cdir(), s.client, g.files)
     writeRebuildRecord(clientDir(s.client), g.record)
     markStale(clientDir(s.client), [...new Set(hits.map((h) => h.use))])
-    await loadClientComponents(cdir(), c.p.registry, clientSlug(s.client))
+    await loadOwn(s.client)
     c.interviews.save({ ...s, phase: 'generated', generatedAt: new Date().toISOString(), spec })
-    return ctx.json({ report: { dir: `clients/${TT()}/${clientSlug(s.client)}`, written: report.written, kept: report.kept }, changes, rebuild: hits.map((h) => ({ id: h.id, label: h.label })), check: checkClient(cdir(), s.client, c.p.registry), boxes: g.boxes })
+    return ctx.json({ report: { dir: `clients/${TT()}/${clientSlug(s.client)}`, written: report.written, kept: report.kept }, changes, rebuild: hits.map((h) => ({ id: h.id, label: h.label })), check: checkClient(cdir(), s.client, componentsOf(s.client)), boxes: g.boxes })
   })
 
   api.delete('/interviews/:id', (ctx) => {
@@ -347,7 +356,7 @@ export function builderRoutes(c: ConsoleContext) {
             .filter((n) => statSync(join(cdir(), n)).isDirectory() && existsSync(join(cdir(), n, 'workflow.yaml')))
             .map((n) => {
               const ir = readClientIr(cdir(), n)
-              const ck = checkWorkflow(ir, c.p.registry)
+              const ck = checkWorkflow(ir, componentsOf(n))
               return { name: n, workflow: ir.workflow, boxes: Object.keys(ir.nodes).length, ok: ck.ok, needsCode: ck.needsCode.length, errors: ck.errors.length, built: scope().builds.list(clientSlug(n)).filter((b: { status: string }) => b.status === 'accepted').length }
             })
         : [],
@@ -357,12 +366,12 @@ export function builderRoutes(c: ConsoleContext) {
   api.get('/clients/:name', async (ctx) => {
     const name = ctx.req.param('name')
     needClient(name)
-    const check = checkClient(cdir(), name, c.p.registry)
+    const check = checkClient(cdir(), name, componentsOf(name))
     let graph = null
     let ir = null
     try {
       ir = readClientIr(cdir(), name)
-      graph = irToGraph(ir, c.p.registry)
+      graph = irToGraph(ir, componentsOf(name))
     } catch {
       /* no workflow yet */
     }
@@ -380,6 +389,35 @@ export function builderRoutes(c: ConsoleContext) {
   })
 
   /** Makes the folder's files again from spec.json and the inputs of the last Generate, and says whether they come out the same. */
+  /**
+   * The workflow as one file to import on a server: the YAML, the prompt texts (the workspace's, else the folder's)
+   * and the model entries it names. No connection, secret or key is part of it.
+   */
+  api.get('/clients/:name/export', async (ctx) => {
+    const name = ctx.req.param('name')
+    needClient(name)
+    const dir = clientDir(name)
+    if (existsSync(tablesFile(name))) throw new HttpError(409, 'This workflow uses its own data tables, which the server cannot create yet.')
+    await loadOwn(name)
+    const check = checkClient(cdir(), name, componentsOf(name))
+    if (!check.ok || check.needsCode.length) throw new HttpError(409, 'The workflow does not compile yet, or has boxes that need code, so it cannot be downloaded for the server.', { check })
+    const yaml = readFileSync(join(dir, 'workflow.yaml'), 'utf8')
+    const ir = parseWorkflowYaml(yaml)
+    const need = needsOf(componentsOf(name), ir)
+    const pdir = join(dir, 'prompts')
+    const inFolder = existsSync(pdir) ? readdirSync(pdir).filter((n) => n.endsWith('.md')).map((n) => n.slice(0, -3)) : []
+    const prompts: Record<string, string> = {}
+    for (const key of new Set([...inFolder, ...need.prompts])) {
+      const versions = await c.p.services.prompts.versions(TT(), key)
+      const current = versions.find((v) => v.labels.includes('draft')) ?? versions[0]
+      const file = join(pdir, `${key}.md`)
+      const text = current?.text ?? (existsSync(file) ? fileText(readFileSync(file, 'utf8')) : undefined)
+      if (text !== undefined) prompts[key] = text
+    }
+    const models = withFallbacks(await c.p.services.admin.models(TT()), need.models).map(({ enabled, ...m }) => m)
+    return ctx.json({ format: 1, workflow: ir.workflow, yaml, prompts, models })
+  })
+
   api.get('/clients/:name/rebuild-check', (ctx) => {
     needClient(ctx.req.param('name'))
     const dir = clientDir(ctx.req.param('name'))
@@ -389,7 +427,7 @@ export function builderRoutes(c: ConsoleContext) {
 
   api.post('/clients/:name/check', (ctx) => {
     needClient(ctx.req.param('name'))
-    return ctx.json(checkClient(cdir(), ctx.req.param('name'), c.p.registry))
+    return ctx.json(checkClient(cdir(), ctx.req.param('name'), componentsOf(ctx.req.param('name'))))
   })
 
   // ---- The client's own data tables: declared in tables.yaml, applied by the owner ----
@@ -465,13 +503,13 @@ export function builderRoutes(c: ConsoleContext) {
     // an arrow from a box with one exit does not need the exit named; a box with several must say which
     if ((edit.op === 'connect' || edit.op === 'disconnect') && !edit.port) {
       const fromId = edit.from
-      const from = irToGraph(readClientIr(cdir(), name), c.p.registry).nodes.find((n) => n.id === fromId)
+      const from = irToGraph(readClientIr(cdir(), name), componentsOf(name)).nodes.find((n) => n.id === fromId)
       if (from && from.exits.length > 1) throw new HttpError(400, `The box ${from.label} has several exits (${from.exits.join(', ')}). Say which exit the arrow starts from.`)
       edit = { ...edit, port: from?.exits[0] ?? 'default' }
     }
     let out
     try {
-      out = editWorkflowYaml(readFileSync(file, 'utf8'), edit, c.p.registry)
+      out = editWorkflowYaml(readFileSync(file, 'utf8'), edit, componentsOf(name))
       parseWorkflowYaml(out.text) // never write a file the platform could not read back
     } catch (e) {
       throw new HttpError(400, e instanceof EditError ? e.message : `The change would make workflow.yaml unreadable: ${(e as Error).message}`)
@@ -479,7 +517,7 @@ export function builderRoutes(c: ConsoleContext) {
     writeFileSync(file + '.tmp', out.text)
     renameSync(file + '.tmp', file)
     const ir = readClientIr(cdir(), name)
-    return ctx.json({ id: out.id, notes: out.notes, ir, graph: irToGraph(ir, c.p.registry), check: checkClient(cdir(), name, c.p.registry), deployedNote: 'This changes the client folder only. Deploy as draft to run it.' })
+    return ctx.json({ id: out.id, notes: out.notes, ir, graph: irToGraph(ir, componentsOf(name)), check: checkClient(cdir(), name, componentsOf(name)), deployedNote: 'This changes the client folder only. Deploy as draft to run it.' })
   })
 
   // ---- Build it ----
@@ -506,8 +544,8 @@ export function builderRoutes(c: ConsoleContext) {
     const b = await body(ctx, z.object({ reason: z.string().max(2000).optional() }))
     try {
       const r = scope().builds.accept(ctx.req.param('id'), { reason: b.reason, by: ctx.get('actor') })
-      const loaded = await loadClientComponents(cdir(), c.p.registry, r.client)
-      return ctx.json({ build: r, loaded, check: checkClient(cdir(), r.client, c.p.registry) })
+      const loaded = await loadOwn(r.client)
+      return ctx.json({ build: r, loaded, check: checkClient(cdir(), r.client, componentsOf(r.client)) })
     } catch (e) {
       throw new HttpError(409, (e as Error).message)
     }
@@ -571,12 +609,16 @@ export function builderRoutes(c: ConsoleContext) {
   /** Deploys a client folder as the draft: the check, the prompts, the stand-in systems and a bundle labelled draft. Used by Deploy and by a test run that finds no draft. */
   const deployFolder = async (name: string, choices: PromptChoices = {}) => {
     needClient(name)
-    await loadClientComponents(cdir(), c.p.registry, clientSlug(name))
-    const check = checkClient(cdir(), name, c.p.registry)
+    await loadOwn(name)
+    const check = checkClient(cdir(), name, componentsOf(name))
     if (!check.ok) throw new HttpError(409, 'The workflow does not compile yet, so it cannot be deployed.', { check })
     if (check.needsCode.length) throw new HttpError(409, `These boxes still need code: ${check.needsCode.map((n) => n.label ?? n.nodeId).join(', ')}. Use Build it first.`, { check })
     const dir = clientDir(name)
     const ir = parseWorkflowYaml(readFileSync(join(dir, 'workflow.yaml'), 'utf8'))
+    // before anything is written: code that cannot be packed stops the deploy
+    const code = await packCode({ workspaceDir: cdir(), client: clientSlug(name), ir }).catch((e) => {
+      throw new HttpError(409, `The custom code could not be packed into the deployment. ${(e as Error).message}`)
+    })
     const { seeded, kept } = await takePrompts(name, choices)
     const bpName = blueprintOf(name)
     const bp = bpName ? c.blueprints.get(bpName) : undefined
@@ -591,7 +633,7 @@ export function builderRoutes(c: ConsoleContext) {
       if (['pglite', 'fake'].includes(x.kind)) await c.p.services.connections.upsert(TT(), { ...x, env: 'staging' })
       else needsStaging.push(x.name)
     }
-    const bundle = await c.p.services.deployments.createBundle(TT(), { workflow: ir.workflow, ir, codeRef: `${c.projects.tag() ? `projects/${c.projects.tag()}/` : ''}clients/${TT()}/${clientSlug(name)}`, by: 'console', promptLabel: 'draft' })
+    const bundle = await c.p.services.deployments.createBundle(TT(), { workflow: ir.workflow, ir, codeRef: c.projects.codeRef(TT(), clientSlug(name)), code, by: 'console', promptLabel: 'draft' })
     await c.p.services.deployments.setLabel(TT(), ir.workflow, 'draft', bundle.id, { by: 'console' })
     c.projects.recordRun({ kind: 'deploy', client: clientSlug(name), workspace: TT(), workflow: ir.workflow, bundleId: bundle.id })
     return { workflow: ir.workflow, bundleId: bundle.id, promptsSeeded: seeded, promptsKept: kept, needsStaging, ...(samples ? { sampleSystems: samples.systems } : {}) }
@@ -608,10 +650,11 @@ export function builderRoutes(c: ConsoleContext) {
       const staged = []
       for (const a of input.attachments as any[]) {
         if (a && typeof a.data === 'string') {
-          const ref = `${TT()}/console/${createHash('sha256').update(String(input.messageId ?? a.filename) + a.data).digest('hex').slice(0, 12)}/${a.filename}`
-          await c.p.documents.put(ref, a.data, { contentType: a.contentType })
-          await c.p.root.forTenant(TT()).query('insert into documents (tenant_id, key, filename, content_type, size) values ($1,$2,$3,$4,$5) on conflict do nothing', [TT(), ref, a.filename, a.contentType, a.data.length])
-          staged.push({ filename: a.filename, contentType: a.contentType, ref })
+          const filename = safeFileName(String(a.filename ?? ''))
+          const ref = `${TT()}/console/${createHash('sha256').update(String(input.messageId ?? a.filename) + a.data).digest('hex').slice(0, 12)}/${filename}`
+          await scopedDocuments(c.p.documents, TT()).put(ref, a.data, { contentType: a.contentType })
+          await c.p.root.forTenant(TT()).query('insert into documents (tenant_id, key, filename, content_type, size) values ($1,$2,$3,$4,$5) on conflict do nothing', [TT(), ref, filename, a.contentType, a.data.length])
+          staged.push({ filename, contentType: a.contentType, ref })
         } else if (a && typeof a.ref === 'string' && !a.ref.startsWith(`${TT()}/`)) {
           // a made-up reference such as "sample-ref-1" names no stored file: say so before the run, not as a storage error inside it
           throw new HttpError(400, `The attachment "${a.filename ?? a.ref}" in this sample points at "${a.ref}", which is not a stored file. In tests/cases.yaml give it the document's text in "data" (with contentType text/plain) instead of "ref", or start the interview from a blueprint, which brings sample files.`)
@@ -622,7 +665,7 @@ export function builderRoutes(c: ConsoleContext) {
     return input
   }
   const startRun = async (workflow: string, input: Record<string, unknown>, label: string, client?: string, test = false) => {
-    const r = await c.p.services.ingress.api(TT(), workflow, await stageInput(input), { label, requestId: `console-${test ? 'test-' : ''}${Date.now()}-${Math.random().toString(36).slice(2, 6)}` })
+    const r = await c.p.services.ingress.api(TT(), workflow, await stageInput(input), { label, test, requestId: `console-${test ? 'test-' : ''}${Date.now()}-${Math.random().toString(36).slice(2, 6)}` })
     c.projects.recordRun({ kind: 'run', client: client ?? workflow, workspace: TT(), workflow, runId: (r as any)?.runId ?? (r as any)?.id })
     return r as { runId: string }
   }
@@ -671,7 +714,7 @@ export function builderRoutes(c: ConsoleContext) {
     const bpName = src.kind === 'blueprint' ? src.bp.meta.name : src.blueprint
     const holder = { dir: src.dir, meta: { name: src.kind === 'blueprint' ? src.bp.meta.name : `client-${src.name}` } }
     const trig = Object.entries((src.kind === 'blueprint' ? src.bp.ir : readClientIr(cdir(), src.name)).nodes).find(([, n]) => n.use.startsWith('triggers/'))?.[1]
-    const schema = trig ? c.p.registry.get(trig.use)?.input : undefined
+    const schema = trig ? (src.kind === 'folder' ? componentsOf(src.name) : c.p.registry).get(trig.use)?.input : undefined
     // does the input have the shape the trigger takes? (attachments are checked as the references they become)
     const fits = (input: Record<string, unknown>) => {
       if (!schema) return true
@@ -682,7 +725,13 @@ export function builderRoutes(c: ConsoleContext) {
     const odd: Sample[] = []
     for (const x of sampleCases(src.dir)) {
       const e = expectedOf(x.expect)
-      const input = (await resolveFiles(c.p, holder, TT(), x.input)) as Record<string, unknown>
+      let input: Record<string, unknown>
+      try {
+        input = (await resolveFiles(c.p, holder, TT(), x.input)) as Record<string, unknown>
+      } catch (err) {
+        c.p.log.warn('a sample case was left out', { case: x.name, error: (err as Error).message })
+        continue
+      }
       const ok = fits(input)
       ;(ok ? good : odd).push({ id: `case:${x.index}`, label: `${x.madeUp ? x.name : `${bpName ? 'Blueprint sample' : 'Test case'}: ${x.name}`}${ok ? '' : ' (may not fit what the trigger takes)'}`, input, expectedStatus: e.status, expected: e.text, madeUp: x.madeUp })
     }
@@ -774,7 +823,7 @@ export function builderRoutes(c: ConsoleContext) {
     const have = new Set(conns.filter((x: any) => x.env === 'staging').map((x: any) => x.name))
     for (const x of conns.filter((y: any) => y.env === 'live' && !have.has(y.name) && ['pglite', 'fake'].includes(y.kind))) await c.p.services.connections.upsert(TT(), { ...x, env: 'staging' })
   }
-  /** Real systems (anything but the stand-ins) that a test run would call: a test never does that. */
+  /** Real systems (anything but the stand-ins) that a test run would call: it does so only when the owner says so, and never on live. */
   const realSystemsUsed = async (ir: unknown, label: string) => {
     const env = ['draft', 'staging'].includes(label) ? 'staging' : 'live'
     const text = JSON.stringify(ir)
@@ -798,7 +847,7 @@ export function builderRoutes(c: ConsoleContext) {
 
   api.post('/workflows/:name/test-run', async (ctx) => {
     const name = ctx.req.param('name')
-    const b = await body(ctx, z.object({ sample: z.string().optional(), input: z.record(z.string(), z.unknown()).optional(), label: z.enum(['draft', 'staging', 'live']).optional() }))
+    const b = await body(ctx, z.object({ sample: z.string().optional(), input: z.record(z.string(), z.unknown()).optional(), label: z.enum(['draft', 'staging', 'live']).optional(), allowStaging: z.boolean().optional() }))
     const src = sourceOf(name)
     const samples = await samplesOf(src)
     const picked = b.sample ? samples.find((x) => x.id === b.sample) : samples[0]
@@ -825,7 +874,11 @@ export function builderRoutes(c: ConsoleContext) {
     const bundleId = deployed?.bundleId ?? (await c.p.services.deployments.labels(TT(), name))[label]?.bundleId
     const bundle = bundleId ? await c.p.services.deployments.get(TT(), bundleId) : undefined
     const real = bundle ? await realSystemsUsed(bundle.ir, label) : []
-    if (real.length) throw new HttpError(409, `A test run never calls a real system, and this workflow is connected to ${real.join(', ')}. Connect a stand-in for the test, or switch that connection to a stand-in.`, { refusal: 'real-system' })
+    // on draft and staging the connections are the test ones, which the owner may choose to use; live ones are never used by a test
+    if (real.length && !(b.allowStaging && label !== 'live'))
+      throw new HttpError(409, label === 'live'
+        ? `A test run never calls a real system, and this workflow is connected to ${real.join(', ')}. Run the test on the draft instead.`
+        : `A test run does not call a real system unless you say so. This workflow's test connections are real: ${real.join(', ')}.`, { refusal: 'real-system', systems: real })
     const r = await startRun(name, input, label, src.kind === 'folder' ? src.name : undefined, true)
     return ctx.json({ runId: r.runId, label, deployedNow: !!deployed, promptsSeeded: deployed?.promptsSeeded ?? [], sample: picked ? { id: picked.id, label: picked.label, expectedStatus: picked.expectedStatus ?? null, expected: picked.expected, madeUp: picked.madeUp } : null }, 202)
   })
@@ -918,7 +971,7 @@ export function builderRoutes(c: ConsoleContext) {
   })
   /** Saves what one box got and gave in this run as a real test case of that box, then runs the box's cases with the code as it is. */
   api.post('/runs/:id/boxes/:node/case', async (ctx) => {
-    const b = await body(ctx, z.object({ visit: z.number().int().min(1).optional(), name: z.string().max(120).optional(), ignore: z.array(z.string().max(200)).max(50).optional() }))
+    const b = await body(ctx, z.object({ visit: z.number().int().min(1).optional(), name: z.string().max(120).optional(), ignore: z.array(z.string().max(200)).max(50).optional(), keepHiddenValues: z.boolean().optional() }))
     const nodeId = ctx.req.param('node')
     const { view, client, boxes } = await caseBoxesOf(ctx.req.param('id'))
     const box = boxes.find((x) => x.id === nodeId)
@@ -944,6 +997,11 @@ export function builderRoutes(c: ConsoleContext) {
       if (e.data?.attempt !== undefined && e.data.attempt !== row.attempt) continue
       if (e.type === 'call.model' || e.type === 'call.tool') calls.push({ kind: e.type === 'call.model' ? 'model' : 'tool', name: e.data.name, output: e.data.output })
       else needs.add(e.type === 'call.http' ? `the web connection ${e.data.name}` : `the database connection ${e.data.name}`)
+    }
+    // the case file is part of the project: values that the run screen shows as markers go into it only after a yes
+    if (!b.keepHiddenValues) {
+      const [hidden] = await db.query(`select 1 from events where run_id = $1 and node_id = $2 and type in ('call.model', 'call.tool') and private_data is not null limit 1`, [view.run.id, nodeId])
+      if (hidden || nr?.private_input || nr?.private_output) throw new HttpError(409, 'This run holds personal values that are hidden on screen. A test case keeps the real values in a file of the client folder, which is committed with the project, so whoever can read the repository can read them.', { hiddenValues: true })
     }
     const r = addRecordedCase(box.dir, nodeId, {
       name: b.name?.trim() || `run ${view.run.id.slice(-8)}${row.visit > 1 ? `, visit ${row.visit}` : ''}`,
@@ -1060,8 +1118,9 @@ export function builderRoutes(c: ConsoleContext) {
     if (!pick && !bundleId) throw new HttpError(404, `Workflow ${name} was not found.`)
     const b = await c.p.services.deployments.get(TT(), bundleId ?? pick.bundleId)
     if (!b) throw new HttpError(404, 'That deployment was not found.')
-    const ck = checkWorkflow(b.ir, c.p.registry)
-    return ctx.json({ name, bundleId: b.id, graph: irToGraph(b.ir, c.p.registry), ir: b.ir, check: ck })
+    const own = await c.p.componentsOf(TT(), b)
+    const ck = checkWorkflow(b.ir, own)
+    return ctx.json({ name, bundleId: b.id, graph: irToGraph(b.ir, own), ir: b.ir, check: ck })
   })
 
   /** Source of a component, for the Code tab. Library components come from packages/components; accepted client components from clients/. */
@@ -1078,72 +1137,14 @@ export function builderRoutes(c: ConsoleContext) {
   })
 
   // ---- Connections with secrets ----
-  // The secret goes browser -> this server -> the encrypted vault file. Nothing here answers with a secret, ever:
-  // the answers carry the name it is stored under and whether it is set.
-  const Parts = z.record(z.string(), z.string().max(8000))
-  const CName = /^[a-z][a-z0-9-]{0,39}$/
-  const vaultRef = (name: string, env: string) => `ws/${TT()}/${name}/${env}`
-  const existing = async (name: string, env: string) => (await c.p.services.connections.list(TT())).find((x: any) => x.name === name && x.env === env)
-
+  // The work is the control API's (`/v1/connections/:name/setup` and `/secret`); these are the names this screen calls.
   api.get('/vault', async (ctx) => {
     const names = await c.vault.names()
     return ctx.json({ ok: !c.vault.error, error: c.vault.error ?? null, stored: names.length, where: 'an encrypted file in the data folder of this machine, outside git', key: c.env.JIFFY_VAULT_KEY ? 'a passphrase from JIFFY_VAULT_KEY' : 'a key file next to it (vault.key)' })
   })
-
-  api.put('/connections/:name', async (ctx) => {
-    const name = ctx.req.param('name')
-    if (!CName.test(name)) throw new HttpError(400, 'The name is lower case letters, digits and dashes, starting with a letter.')
-    const b = await body(ctx, z.object({ env: z.enum(['live', 'staging']).default('live'), kind: z.string(), values: Parts.default({}), secret: Parts.optional(), readOnly: z.boolean().default(true), envRef: z.string().regex(/^[A-Z][A-Z0-9_]{1,63}$/).optional() }))
-    const k = kindOf(b.kind)
-    if (!k) throw new HttpError(400, `There is no connector kind called ${b.kind}.`)
-    const missing = missingSettings(b.kind, b.values)
-    if (missing.length) throw new HttpError(400, `Fill in: ${missing.join(', ')}.`)
-    const typed = b.secret && Object.values(b.secret).some((v) => v.trim())
-    let secretRef = (await existing(name, b.env))?.secretRef ?? undefined
-    if (b.envRef) secretRef = b.envRef
-    if (typed) {
-      let value: string
-      try {
-        value = buildSecret(b.kind, b.values, b.secret!)
-      } catch (e) {
-        throw new HttpError(400, (e as Error).message)
-      }
-      secretRef = vaultRef(name, b.env)
-      try {
-        await c.vault.set(secretRef, value)
-      } catch (e) {
-        throw new HttpError(500, (e as Error).message)
-      }
-    }
-    await c.p.services.connections.upsert(TT(), { name, env: b.env, kind: b.kind, settings: settingsFor(b.kind, b.values) as Record<string, any>, readOnly: k.canWrite ? b.readOnly : true, ...(secretRef ? { secretRef } : {}) })
-    return ctx.json({ ok: true, name, env: b.env, secretRef: secretRef ?? null, secretStored: !!secretRef && !!(await c.p.vault.get(secretRef)) })
-  })
-
-  api.put('/connections/:name/secret', async (ctx) => {
-    const name = ctx.req.param('name')
-    const b = await body(ctx, z.object({ env: z.enum(['live', 'staging']).default('live'), secret: Parts }))
-    const row = await existing(name, b.env)
-    if (!row) throw new HttpError(404, `There is no connection called ${name} for ${b.env}.`)
-    let value: string
-    try {
-      value = buildSecret(row.kind, { authType: (row.settings as any)?.auth?.type }, b.secret)
-    } catch (e) {
-      throw new HttpError(400, (e as Error).message)
-    }
-    const ref = vaultRef(name, b.env)
-    await c.vault.set(ref, value)
-    await c.p.services.connections.upsert(TT(), { ...row, secretRef: ref })
-    return ctx.json({ ok: true, secretRef: ref, secretStored: true })
-  })
-
-  api.delete('/connections/:name/secret', async (ctx) => {
-    const name = ctx.req.param('name')
-    const env = z.enum(['live', 'staging']).default('live').parse(ctx.req.query('env') ?? undefined)
-    const row = await existing(name, env)
-    if (!row) throw new HttpError(404, `There is no connection called ${name} for ${env}.`)
-    const removed = row.secretRef?.startsWith(`ws/${TT()}/`) ? await c.vault.delete(row.secretRef) : false
-    return ctx.json({ ok: true, removed })
-  })
+  api.put('/connections/:name', async (ctx) => ctx.json(await saveConnection(c.p, TT(), ctx.req.param('name'), await ctx.req.json().catch(() => ({})))))
+  api.put('/connections/:name/secret', async (ctx) => ctx.json(await replaceConnectionSecret(c.p, TT(), ctx.req.param('name'), await ctx.req.json().catch(() => ({})))))
+  api.delete('/connections/:name/secret', async (ctx) => ctx.json(await removeConnectionSecret(c.p, TT(), ctx.req.param('name'), ctx.req.query('env'))))
 
   /**
    * Save from the Code tab. Only a client's own component can be edited here: library code is shared by every client and
@@ -1161,14 +1162,14 @@ export function builderRoutes(c: ConsoleContext) {
     } catch (e) {
       throw new HttpError(400, (e as Error).message)
     }
-    // the platform uses the new code at once, so a run after this Save runs it
-    const load = await loadClientComponents(cdir(), c.p.registry, owner)
-    return ctx.json({ ...saved, file: `clients/${TT()}/${owner}/components/${b.name}/component.ts`, saved: true, client: owner, load, check: checkClient(cdir(), owner, c.p.registry) })
+    // checks and the next deploy see the new code at once; a deployment keeps the code it was made with
+    const load = await loadOwn(owner)
+    return ctx.json({ ...saved, file: `clients/${TT()}/${owner}/components/${b.name}/component.ts`, saved: true, client: owner, load, check: checkClient(cdir(), owner, componentsOf(owner)) })
   })
 
   api.get('/about', async (ctx) => {
     const fl = await firstLoginPending(c)
-    return ctx.json({ name: 'Code Hands AI', firstLoginPending: fl.pending && fl.email === ctx.get('caller').user?.email, tenant: TT(), workspace: (await c.p.accounts.workspace(TT()))?.name ?? TT(), demo: TT() === c.tenant, clientsDir: `clients/${TT()}`, desktop: c.projects.enabled, project: c.projects.current ? { name: c.projects.current.name, root: c.projects.current.root } : null })
+    return ctx.json({ name: 'Code Hands AI', firstLoginPending: fl.pending && fl.email === ctx.get('caller').user?.email, tenant: TT(), workspace: (await c.p.accounts.workspace(TT()))?.name ?? TT(), demo: TT() === c.tenant, boxIsolation: c.boxIsolation, clientsDir: `clients/${TT()}`, desktop: c.projects.enabled, project: c.projects.current ? { name: c.projects.current.name, root: c.projects.current.root } : null })
   })
 
   api.route('/projects', projectRoutes(c))

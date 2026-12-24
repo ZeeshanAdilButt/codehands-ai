@@ -117,7 +117,7 @@ export class PromptService implements PromptStore {
    * - `reviewCorrectionRate`: the share of those visits where a person changed, in a review, a field this box produced;
    * - `avgTokens`, `avgCostUsd`: per visit, from the recorded model calls (live calls only, so replays at cost 0 do not dilute it);
    * - `testScore`: the test score of the first deployment that pinned this version (where it came in), with every such deployment listed, newest first.
-   * `workflow` narrows the runs to one workflow. Versions nobody ran are listed with zeros, so a new version shows up at once.
+   * Runs are those of the last 90 days. `workflow` narrows them to one workflow. Versions nobody ran are listed with zeros, so a new version shows up at once.
    */
   async metrics(tenantId: string, o: { key?: string; workflow?: string } = {}): Promise<PromptKeyMetrics[]> {
     const db = this.root.forTenant(tenantId)
@@ -132,7 +132,7 @@ export class PromptService implements PromptStore {
       `with used as (
          select n.run_id, n.node_id, n.visit, n.status, n.port, n.attempt, n.tokens_in, n.tokens_out, n.cost_usd, coalesce(n.output::text, '') as out, pv.vid
          from node_runs n
-         join runs r on r.id = n.run_id and r.mode = 'live' and ($2::text is null or r.workflow = $2)
+         join runs r on r.id = n.run_id and r.mode = 'live' and ($2::text is null or r.workflow = $2) and r.created_at > now() - interval '90 days'
          cross join lateral (select jsonb_array_elements_text(coalesce(n.prompt_versions, '[]'::jsonb)) as vid) pv
          where n.status in ('ok', 'failed')
        ),
@@ -163,7 +163,8 @@ export class PromptService implements PromptStore {
     const scored = bundles.filter((b) => b.test_score !== null)
     const results = scored.length
       ? await db.query(
-          `select distinct on (bundle_id, case_id) bundle_id, case_id, score from test_results where bundle_id = any($1::text[]) order by bundle_id, case_id, created_at desc, id desc`,
+          // the newest result of each case; one that could not be checked is neither passed nor failed
+          `select * from (select distinct on (bundle_id, case_id) bundle_id, case_id, score, details->>'status' as status from test_results where bundle_id = any($1::text[]) order by bundle_id, case_id, created_at desc, id desc) x where status is distinct from 'purged'`,
           [scored.map((b) => b.id)],
         )
       : []

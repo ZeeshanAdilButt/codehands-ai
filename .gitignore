@@ -3,6 +3,13 @@ node_modules
 *.log
 dist
 .env
+.env.*
+!.env.example
 check.js
 preview.html
 .build
+# client folders hold a client's own work and belong in a separate private project: only the sample is part of this public repository
+/clients/*
+!/clients/demo-shop/
+/clients/demo-shop/*
+!/clients/demo-shop/northwind-supplies/

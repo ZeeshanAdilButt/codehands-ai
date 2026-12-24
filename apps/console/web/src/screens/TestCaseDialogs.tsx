@@ -114,7 +114,7 @@ export function ImportCases({ workflow, onSaved, onClose }: { workflow: string; 
       description="Every case in the file is added, or none of them when a row has a problem."
       footer={<><Button onClick={onClose} disabled={busy}>Cancel</Button><Button type="submit" variant="primary" loading={busy} disabled={!text.trim()}>Import</Button></>}>
       <div className="col" style={{ gap: 'var(--s3)' }}>
-        <Field label="File (CSV or JSON)"><input type="file" accept=".csv,.json,text/csv,application/json" onChange={(e) => void read(e.target.files?.[0])} /></Field>
+        <Field label="File (CSV or JSON)" help="Up to 10,000 cases and 10,000,000 characters. Split a larger file."><input type="file" accept=".csv,.json,text/csv,application/json" onChange={(e) => void read(e.target.files?.[0])} /></Field>
         <Field label="Format"><Select value={format} onChange={(e) => setFormat(e.target.value as 'json' | 'csv')}><option value="csv">CSV</option><option value="json">JSON</option></Select></Field>
         <Field label="Contents" help={format === 'csv' ? 'The first line is name,input,expected,tags. The input and expected cells hold JSON; separate tags with semicolons.' : 'A list such as [{ "name": "...", "input": {...}, "expected": { "nodes": {...} }, "tags": [] }].'}>
           <Textarea className="mono" rows={8} spellCheck={false} value={text} onChange={(e) => { setText(e.target.value); setProblems([]) }} />

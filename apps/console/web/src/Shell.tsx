@@ -1,17 +1,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { POST, getTenant, setTenant, useGet, useHash } from './api'
+import { Guest, Hosted, POST, getTenant, setTenant, useGet, useHash } from './api'
 import { useAttention } from './attention'
 import { ChangePassword, FirstPasswordBanner } from './Account'
 import { ClientHome } from './ClientView'
-import { CLIENT_NAV, GROUPS, activeItem, navFor, type NavGroup, type NavItem } from './nav'
+import { SecurityDialog } from './Security'
+import { CLIENT_NAV, GROUPS, activeItem, navFor, needsBuilder, type NavGroup, type NavItem } from './nav'
 import { Palette, navCommands, type Command } from './Palette'
 import { agencyRoute } from './Routes'
 import { Projects, ProjectHeader, type ProjectsInfo } from './screens/Projects'
-import { Avatar, Button, ConfirmHost, Dialog, EmptyState, Card, Field, Icon, IconButton, Input, KeyHint, Menu, Toaster, Tooltip, toast, useMedia, usePersisted, useScrollHints, type IconName, type MenuItem } from './ui'
+import { Avatar, Button, ConfirmHost, Dialog, EmptyState, Card, ErrorBox, Field, Icon, IconButton, Loading, Input, KeyHint, Menu, Toaster, Tooltip, toast, useMedia, usePersisted, useScrollHints, type IconName, type MenuItem } from './ui'
 
 interface Me {
+  guest?: boolean
   user: { id: string; email: string; name: string }
   memberships: { id: string; role: string; tenantId: string | null; workspace?: { id: string; name: string } }[]
+  version?: string
 }
 
 export const Logo = () => (
@@ -100,8 +103,13 @@ export function Shell({ me, reloadMe }: { me: Me; reloadMe: () => Promise<void> 
   const [changing, setChanging] = useState(false)
   const [palette, setPalette] = useState(false)
   const [help, setHelp] = useState(false)
-  const about = useGet<any>(tenant ? '/api/about' : null)
-  const projectsGet = useGet<ProjectsInfo>(isAgency ? '/api/projects' : null)
+  const [security, setSecurity] = useState(false)
+  // a hosted server has no builder routes: asked first, so nothing under /api is called where it does not exist
+  const features = useGet<{ builder: boolean }>(isAgency ? '/v1/features' : null)
+  const builder = features.data?.builder === true
+  const hosted = features.data?.builder === false
+  const about = useGet<any>(tenant && builder ? '/api/about' : null)
+  const projectsGet = useGet<ProjectsInfo>(builder ? '/api/projects' : null)
   const desktop = !!projectsGet.data?.enabled
   const projects = desktop ? { info: projectsGet.data!, reload: () => { projectsGet.reload(); about.reload() } } : undefined
   const mainRef = useRef<HTMLElement>(null)
@@ -147,8 +155,15 @@ export function Shell({ me, reloadMe }: { me: Me; reloadMe: () => Promise<void> 
   }, [theme])
   useEffect(() => setMenu(false), [hash])
   // a dialog opening over the phone menu closes the menu, so the next tap does not land on it
-  useEffect(() => { if (adding || changing || help) setMenu(false) }, [adding, changing, help])
+  useEffect(() => { if (adding || changing || help || security) setMenu(false) }, [adding, changing, help, security])
   useEffect(() => { if (menu && phone) document.documentElement.classList.add('dialog-open'); return () => document.documentElement.classList.remove('dialog-open') }, [menu, phone])
+
+  // the Home checklist asks for a new workspace; only the owner makes one
+  useEffect(() => {
+    const open = () => { if (isOwner) setAdding(true) }
+    addEventListener('jiffy:new-workspace', open)
+    return () => removeEventListener('jiffy:new-workspace', open)
+  }, [isOwner])
 
   const signOut = async () => {
     await POST('/v1/auth/logout').catch(() => undefined)
@@ -156,18 +171,19 @@ export function Shell({ me, reloadMe }: { me: Me; reloadMe: () => Promise<void> 
   }
   const cycleTheme = () => setTheme(theme === 'auto' ? 'dark' : theme === 'dark' ? 'light' : 'auto')
 
-  const items = useMemo(() => (isAgency ? navFor({ owner: isOwner, desktop }) : CLIENT_NAV.filter((n) => n.who === 'agency' || me.memberships.some((m) => m.role === 'client-admin' && m.tenantId === tenant))), [isAgency, isOwner, desktop, me.memberships, tenant])
+  const items = useMemo(() => (isAgency ? navFor({ owner: isOwner, desktop, hosted }) : CLIENT_NAV.filter((n) => n.who === 'agency' || me.memberships.some((m) => m.role === 'client-admin' && m.tenantId === tenant))), [isAgency, isOwner, desktop, hosted, me.memberships, tenant])
   const [first, second] = hash.split('?')[0].split('/').filter(Boolean)
   const needProject = desktop && !projectsGet.data!.current
   const routed = isAgency && !needProject ? agencyRoute(hash, { owner: isOwner, tenant, projects }) : undefined
   const currentKey = needProject ? '/projects' : isAgency ? routed!.key : first ? `/${first}` : '/'
   const current = isAgency ? activeItem(items, currentKey) : items.find((n) => n.path === currentKey || n.also?.includes(currentKey)) ?? items[0]
   // until the workspace of a link is the current one, its screen is not shown: it would ask the wrong workspace
-  const view = needProject ? <Projects info={projectsGet.data!} reload={projects!.reload} /> : wanted && wanted !== tenant && options.length ? (
+  const view = isAgency && !features.data ? (features.error ? <ErrorBox error={features.error} onRetry={features.reload} /> : <Loading what="the console" />)
+    : needProject ? <Projects info={projectsGet.data!} reload={projects!.reload} /> : wanted && wanted !== tenant && options.length ? (
     <Card flush><EmptyState icon="users" title="Another workspace">{options.some((o) => o.id === wanted) ? 'Opening it...' : 'This link is for a workspace your account has no seat in.'}</EmptyState></Card>
   ) : !tenant ? (
     <Card flush><EmptyState icon="users" title="No workspace yet">{isAgency ? 'Create the first client workspace with the New client workspace button in the sidebar.' : 'Your account has no workspace yet. Ask your agency.'}</EmptyState></Card>
-  ) : isAgency ? routed!.el : <ClientHome tab={first ?? 'overview'} id={second} admin={me.memberships.some((m) => m.role === 'client-admin' && m.tenantId === tenant)} workspace={tenant} />
+  ) : isAgency ? (hosted && needsBuilder(hash) ? <Card flush><EmptyState icon="monitor" title="This is done on your own machine">Building happens in the console on your own machine. This server runs the workflows and takes the reviews. Start the console there to open this screen.</EmptyState></Card> : routed!.el) : <ClientHome tab={first ?? 'overview'} id={second} admin={me.memberships.some((m) => m.role === 'client-admin' && m.tenantId === tenant)} workspace={tenant} />
   const wide = /^\/ask\/.+/.test(hash.split('?')[0])
 
   const currentSpace = options.find((o) => o.id === tenant)
@@ -187,7 +203,7 @@ export function Shell({ me, reloadMe }: { me: Me; reloadMe: () => Promise<void> 
     const acts: Command[] = []
     if (isAgency) {
       if (desktop) acts.push({ id: 'a:project', label: 'New project', group: 'Actions', icon: 'plus', keywords: 'create folder', run: () => { location.hash = '/projects' } })
-      acts.push({ id: 'a:interview', label: 'New interview', group: 'Actions', icon: 'sparkles', keywords: 'ask ai build describe start', run: () => { location.hash = '/ask' } })
+      if (!hosted) acts.push({ id: 'a:interview', label: 'New interview', group: 'Actions', icon: 'sparkles', keywords: 'ask ai build describe start', run: () => { location.hash = '/ask' } })
       if (isOwner) acts.push({ id: 'a:workspace', label: 'New client workspace', group: 'Actions', icon: 'plus', keywords: 'client create', run: () => setAdding(true) })
     }
     if (document.querySelector('.stage')) acts.push({ id: 'a:full', label: 'Open full screen canvas', group: 'Actions', icon: 'expand', hint: 'F', keywords: 'fullscreen workflow picture', run: () => dispatchEvent(new CustomEvent('jiffy:fullscreen')) })
@@ -197,7 +213,7 @@ export function Shell({ me, reloadMe }: { me: Me; reloadMe: () => Promise<void> 
     )
     if (!desktop) acts.push({ id: 'a:out', label: 'Sign out', group: 'Actions', icon: 'logout', run: () => void signOut() })
     return [...navCommands(items), ...acts]
-  }, [items, isAgency, isOwner, desktop, theme, palette])
+  }, [items, isAgency, isOwner, desktop, hosted, theme, palette])
 
   /* keyboard: Ctrl+K and / open the palette, ? the help, g then a letter goes somewhere */
   const gAt = useRef(0)
@@ -238,7 +254,9 @@ export function Shell({ me, reloadMe }: { me: Me; reloadMe: () => Promise<void> 
     ...(['auto', 'light', 'dark'] as Theme[]).map((t) => ({ id: t, label: t === 'auto' ? 'Match my system' : t === 'light' ? 'Light' : 'Dark', icon: (t === 'auto' ? 'monitor' : t === 'light' ? 'sun' : 'moon') as 'monitor', checked: theme === t, onSelect: () => setTheme(t) })),
     { label: '', separator: true },
     { label: 'Keyboard shortcuts', icon: 'keyboard', hint: '?', onSelect: () => setHelp(true) },
-    ...(!desktop ? [{ label: 'Change password', icon: 'key' as const, onSelect: () => setChanging(true) }, { label: 'Sign out', icon: 'logout' as const, danger: true, onSelect: () => void signOut() }] : []),
+    ...(me.guest ? [{ label: 'Leave the guest visit', icon: 'logout' as const, onSelect: () => void signOut() }] : !desktop ? [{ label: 'Sign-in and security', icon: 'lock' as const, onSelect: () => setSecurity(true) }, { label: 'Change password', icon: 'key' as const, onSelect: () => setChanging(true) }, { label: 'Sign out', icon: 'logout' as const, danger: true, onSelect: () => void signOut() }] : []),
+    ...(me.version ? [{ label: `Version ${me.version}`, heading: true } as MenuItem] : []),
+    ...(about.data?.boxIsolation === false ? [{ label: 'Box isolation is off', heading: true } as MenuItem] : []),
   ]
 
   const navLink = (n: NavItem) => {
@@ -257,7 +275,7 @@ export function Shell({ me, reloadMe }: { me: Me; reloadMe: () => Promise<void> 
   const waiting = attention.reviews + attention.alerts
 
   const bottom: { path?: string; label: string; icon: Parameters<typeof Icon>[0]['name']; badge?: number; onClick?: () => void }[] = isAgency
-    ? [{ path: '/', label: 'Home', icon: 'home' }, { path: '/ask', label: 'Ask AI', icon: 'sparkles' }, { path: '/runs', label: 'Runs', icon: 'play' }, { path: '/review', label: 'Review', icon: 'inbox', badge: attention.reviews }, { label: 'More', icon: 'menu', onClick: () => setMenu(true) }]
+    ? [{ path: '/', label: 'Home', icon: 'home' }, hosted ? { path: '/workflows', label: 'Workflows', icon: 'workflow' } : { path: '/ask', label: 'Ask AI', icon: 'sparkles' }, { path: '/runs', label: 'Runs', icon: 'play' }, { path: '/review', label: 'Review', icon: 'inbox', badge: attention.reviews }, { label: 'More', icon: 'menu', onClick: () => setMenu(true) }]
     : [{ path: '/', label: 'Overview', icon: 'home' }, { path: '/runs', label: 'Runs', icon: 'play' }, { path: '/review', label: 'Waiting', icon: 'inbox', badge: attention.reviews }, { path: '/costs', label: 'Costs', icon: 'coins' }, { label: 'More', icon: 'menu', onClick: () => setMenu(true) }]
 
   return (
@@ -310,7 +328,7 @@ export function Shell({ me, reloadMe }: { me: Me; reloadMe: () => Promise<void> 
         </div>
         <div className="side-foot">
           <Menu label="Account and theme" items={themeItems} triggerClass="userbtn" align="start" width={248}
-            trigger={<><Avatar name={me.user.name || me.user.email} /><span className="who"><b>{me.user.name || me.user.email}</b><span>{desktop ? 'This computer' : me.user.email}</span></span><Icon name="more" size={16} /></>} />
+            trigger={<><Avatar name={me.user.name || me.user.email} /><span className="who"><b>{me.user.name || me.user.email}</b><span>{desktop ? 'This computer' : me.guest ? 'Sample data' : me.user.email}</span></span><Icon name="more" size={16} /></>} />
         </div>
       </aside>
 
@@ -318,7 +336,7 @@ export function Shell({ me, reloadMe }: { me: Me; reloadMe: () => Promise<void> 
         <main id="main" ref={mainRef} tabIndex={-1} className={`main ${wide ? 'wide' : ''}`} key={`${tenant}:${projectsGet.data?.current?.key ?? ''}:${currentKey}:${wide ? first + second : ''}`}>
           {desktop && !needProject && <ProjectHeader info={projectsGet.data!} />}
           {!desktop && about.data?.firstLoginPending && <FirstPasswordBanner onChange={() => setChanging(true)} />}
-          {view}
+          <Hosted.Provider value={hosted}><Guest.Provider value={me.guest === true}>{view}</Guest.Provider></Hosted.Provider>
         </main>
       </div>
 
@@ -330,8 +348,9 @@ export function Shell({ me, reloadMe }: { me: Me; reloadMe: () => Promise<void> 
         ))}
       </nav>
 
-      {palette && <Palette commands={commands} projects={desktop ? projectsGet.data!.recent : []} openProject={(r) => void openProject(r)} onClose={() => setPalette(false)} />}
+      {palette && <Palette commands={commands} hosted={hosted || !isAgency} projects={desktop ? projectsGet.data!.recent : []} openProject={(r) => void openProject(r)} onClose={() => setPalette(false)} />}
       {help && <ShortcutsDialog onClose={() => setHelp(false)} />}
+      {security && <SecurityDialog onClose={() => setSecurity(false)} />}
       {changing && <ChangePassword first={!!about.data?.firstLoginPending} onClose={() => setChanging(false)} onDone={() => { setChanging(false); about.reload() }} />}
       {adding && <NewWorkspace onClose={() => setAdding(false)} onMade={(id, name) => { setAdding(false); setMade([...made, { id, name }]); spaces.reload(); choose(id) }} />}
       <Toaster />

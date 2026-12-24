@@ -61,7 +61,7 @@ export function Runs() {
   const url = useMemo(() => {
     const u = new URLSearchParams()
     for (const [k, v] of Object.entries({ status: params.status, workflow: params.workflow, trigger: params.trigger, customer: params.customer, q: params.q, sort: params.sort, from, to })) if (v) u.set(k, v)
-    u.set('mode', params.replays ? 'all' : 'live')
+    u.set('mode', params.replays ? 'all' : 'live,test')
     u.set('limit', '50')
     if (offset) u.set('offset', String(offset))
     return `/v1/run-list?${u}`
@@ -175,7 +175,7 @@ export function Runs() {
 
 const columns = (fresh: Set<string>): Column<RunRow>[] => [
   { key: 'status', header: 'Status', cell: (r) => <StatusPill status={r.status} /> },
-  { key: 'run', header: 'Run', primary: true, cell: (r) => <><span className="op-mono" aria-label={`Run ${short(r.id)}`}>{short(r.id)}</span>{r.mode !== 'live' && <> <Tag title="Made from another run">{r.mode}</Tag></>}{fresh.has(r.id) && <> <Tag tone="a">new</Tag></>}</> },
+  { key: 'run', header: 'Run', primary: true, cell: (r) => <><span className="op-mono" aria-label={`Run ${short(r.id)}`}>{short(r.id)}</span>{r.mode !== 'live' && <> <Tag title={r.mode === 'test' ? 'A draft, staging or test run: it does not count as live' : 'Made from another run'}>{r.mode}</Tag></>}{fresh.has(r.id) && <> <Tag tone="a">new</Tag></>}</> },
   { key: 'workflow', header: 'Workflow', cell: (r) => <span className="op-wrap">{r.workflow}</span> },
   { key: 'customer', header: 'Customer', cell: (r) => r.customer ?? <span className="muted">none</span> },
   { key: 'trigger', header: 'Started by', secondary: true, cell: (r) => r.trigger ?? <span className="muted">unknown</span> },

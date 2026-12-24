@@ -101,3 +101,43 @@ describe('how long run data is kept', () => {
     expect(got.body.purges).toEqual([expect.objectContaining({ runs: 1, files: 0, trigger: 'schedule', actor: 'system' })])
   })
 })
+
+describe('a purge in batches, with everything of a run', () => {
+  const add = (n: number) =>
+    p.root.query(`insert into runs (id, tenant_id, workflow, status, trigger_kind, input, finished_at) select 'r' || lpad(x::text, 4, '0'), $1, 'w', 'finished', 'api', '{}'::jsonb, now() - interval '400 days' + x * interval '1 second' from generate_series(1, ${n}) x`, [T])
+  const count = async (sql: string) => (await p.root.query<{ n: number }>(`select count(*)::int as n from ${sql}`))[0].n
+
+  it('takes 200 runs a time, with an audit entry for each', async () => {
+    await setup()
+    await add(450)
+    expect(await p.services.retention.purge(T)).toEqual({ runs: 450 })
+    expect((await audit('retention.purge')).map((a) => (a.detail as { runs: number }).runs).sort((a, b) => a - b)).toEqual([50, 200, 200])
+  })
+
+  it('removes the read text of documents and what a tool sent back', async () => {
+    await setup()
+    const id = await oldRun(400)
+    const q = (sql: string, params: unknown[] = []) => p.root.query(sql, [T, ...params])
+    await p.documents.put(`${T}/api/a.txt`, new TextEncoder().encode('secret'))
+    await q(`insert into documents (tenant_id, key, run_id) values ($1,$2,$3)`, [`${T}/api/a.txt`, id])
+    await q(`insert into document_reads (tenant_id, id, key, sha256, reader, page_count) values ($1,'d1',$2,'h','text',1)`, [`${T}/api/a.txt`])
+    await q(`insert into document_pages (tenant_id, document_id, page, text) values ($1,'d1',1,'secret')`)
+    await q(`insert into document_fields (tenant_id, document_id, field, value, match) values ($1,'d1','total','secret','line')`)
+    await q(`insert into events (tenant_id, run_id, seq, type, ts, data) values ($1,$2,999,'runner.event',now(),'{"output":"secret"}'::jsonb)`, [id])
+    await p.services.retention.purge(T)
+    expect([await count('document_reads'), await count('document_pages'), await count('document_fields')]).toEqual([0, 0, 0])
+    expect(await count(`events where data::text like '%secret%'`)).toBe(0)
+  })
+
+  it('a file that cannot be removed holds back its own batch only, and the purge says so', async () => {
+    await setup()
+    await add(250)
+    await p.root.query(`insert into documents (tenant_id, key, run_id) values ($1,'stuck','r0001')`, [T])
+    const remove = p.documents.delete!.bind(p.documents)
+    p.documents.delete = async (key: string) => (key === 'stuck' ? Promise.reject(new Error('disk says no')) : remove(key))
+    await expect(p.services.retention.purge(T)).rejects.toThrow('disk says no')
+    expect(await count(`runs where meta->>'purged' = 'true'`)).toBe(50)
+    p.documents.delete = remove
+    expect(await p.services.retention.purge(T)).toEqual({ runs: 200 })
+  })
+})

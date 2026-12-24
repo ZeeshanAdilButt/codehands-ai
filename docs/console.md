@@ -17,7 +17,7 @@ pnpm console        # start without building (needs a build)
 pnpm console:dev    # Vite dev server on :5188, forwarding /v1 and /api to :8788
 ```
 
-Environment: `PORT`, `JIFFY_DATA_DIR`, `JIFFY_CLIENTS_DIR`, `JIFFY_OWNER_EMAIL`, `JIFFY_OWNER_PASSWORD`, `ANTHROPIC_API_KEY`, `AP_API_KEY` (a machine key for scripts), `DOCLING_PYTHON` (reading scans), and the names of the secrets that connections point at. The server listens on `127.0.0.1` only, refuses other `Host` values and refuses writes from other sites.
+Environment: `PORT`, `JIFFY_DATA_DIR`, `JIFFY_CLIENTS_DIR`, `JIFFY_OWNER_EMAIL`, `JIFFY_OWNER_PASSWORD`, `ANTHROPIC_API_KEY`, `AP_API_KEY` (a machine key for scripts), `DOCLING_PYTHON` (reading scans), and the names of the secrets that connections point at. `JIFFY_CLIENTS_DIR` and `JIFFY_DATA_DIR` can be folders outside the repository: custom components load and type-check there too. The server listens on `127.0.0.1` only, refuses other `Host` values and refuses writes from other sites.
 
 ### The login the first start creates
 
@@ -29,39 +29,43 @@ On the first start (no users yet) one **agency owner** is created: `owner@jiffy.
 | --- | --- |
 | Agency owner | Everything: all client workspaces (switcher in the sidebar, "New client workspace"), the builder, going live, AI settings and the saved key, alert rules, budgets |
 | Agency builder | The builder and the operating screens; cannot put a bundle live, or change AI settings, alert rules or budgets |
-| Client admin, client staff | Their own workspace only, and only the client view: overview, runs, the questions waiting for them (they can answer), costs. No code, prompts, wiring or other clients |
+| Client admin, client staff | Their own workspace only, and only the client view: overview, runs, the questions waiting for them (they can answer), costs. Data is shown as labelled rows, rejecting asks first, and only workflows that are live or have really run are listed. A client admin can stop a run that is working or waiting. `AP_SUPPORT_CONTACT` is shown as who to ask for help. No code, prompts, wiring or other clients |
 
-Sign-in, accept-invitation (`/accept-invite?token=`) and reset-password (`/reset-password?token=`, asked for under "Forgot your password?") are pages of the console. Without a mail server the agency owner reads the link from `GET /v1/outbox` or `pnpm ops outbox`.
+Sign-in, accept-invitation (`/accept-invite?token=`) and reset-password (`/reset-password?token=`, asked for under "Forgot your password?") are pages of the console. Where GitHub or Google sign-in is set up, sign-in and accept-invitation also show a button for each, and a failed one says why. Without a mail server the agency owner reads the link from `GET /v1/outbox` or `pnpm ops outbox`.
+
+When an account has two-step sign-in on, or the installation requires it, the sign-in page asks for the code from an authenticator app (or a recovery code), and sets it up first where needed: a QR code drawn in the browser, the key to type by hand, and ten recovery codes shown once. This follows a password, an invitation, GitHub or Google (`#/two-step`). "Sign-in and security" in the account menu turns it on or off, makes new recovery codes, and lists where you are signed in, with a button to end each one or all others. The desktop app has no sign-in page and no such item. How it works on the server: [accounts.md](accounts.md).
 
 ## What is stored where
 
 | What | Where | In git |
 | --- | --- | --- |
-| Client folders written by Ask AI | `clients/WORKSPACE/NAME/` | yes, commit them when you are happy |
+| Client folders written by Ask AI | `clients/WORKSPACE/NAME/` | no: they hold a client's own work and this repository is public, so everything here except the sample is ignored. Keep them in a private repository of your own |
 | Database (embedded Postgres) and stored files | `.data/console/platform/` | no |
 | A Postgres saved on the Database screen (encrypted) | `.data/console/database.enc.json` and `database.key` | no |
 | Interviews, build records, sandboxes | `.data/console/interviews/`, `.data/console/tenants/WORKSPACE/` | no |
-| Settings and a saved API key | `.data/console/settings.json` | no |
+| Settings | `.data/console/settings.json` | no |
+| A saved AI API key, encrypted | `.data/console/ai-keys.enc.json` (key in `ai-keys.key`) | no |
 
 ## Screens
 
 | Screen | What it does | Backed by |
 | --- | --- | --- |
-| Home | The first screen: one next step, a first-run checklist that follows what really exists (AI provider ready, project or workspace, interview, generated files, a built box, a deployed and run sample), what needs you (reviews, failed runs, alerts, prompt proposals, folders that do not compile) and the busiest workflows | `/api/ai`, `/api/interviews`, `/api/clients`, `/v1/workflows`, `/v1/runs`, `/v1/reviews`, `/v1/alerts`, `/v1/prompt-proposals` |
+| Home | The first screen: one next step, a first-run checklist that follows what really exists (AI provider ready, project or client workspace other than Demo, interview, generated files, a built box, a deployed and run sample, a live version), what needs you (reviews, failed runs, alerts, prompt proposals, folders that do not compile) and the busiest workflows. On a server the owner gets the server's list instead: client workspace, import a workflow, connect its systems, make it live, invite the client | `/api/ai`, `/api/interviews`, `/api/clients`, `/v1/workflows`, `/v1/runs`, `/v1/reviews`, `/v1/alerts`, `/v1/prompt-proposals`; on a server `/v1/workspaces`, `/v1/connections`, `/v1/components`, `/v1/members`, `/v1/invitations` |
 | Workflows | Deployed workflows and client folders | `/v1/workflows`, `/api/clients` |
 | Ask AI | The interview, the checklist, the canvas, generate, fix. Lists what each turn changed, keeps locked and built boxes out of the builder's reach, and asks before Generate changes the contract of accepted code (that box then needs a new build). Starts from the closest blueprint (or one you pick, or none), knows the connector library and that PDF, Word and Excel can be inputs | `/api/interviews/*`, `/v1/blueprints` |
-| Client folder | Compiler check, files, Build it, diff, accept or reject, deploy as draft, Run a test, [data tables](#data-tables) | `/api/clients/*`, `/api/builds/*`, `/api/workflows/:name/samples`, `/api/workflows/:name/test-run`, `/api/runs/:id/outcome` |
-| Blueprints | The six ready-made workflows: search, what they need, questions they ask, "Start Ask AI from this" | `/v1/blueprints` |
-| Connections | Connections of the workspace; connect Gmail, IMAP and SMTP, REST, SQL, HubSpot, Odoo or Business Central; Test | `/v1/connector-library`, `/v1/connections`, `/v1/connections/:name/test` |
-| Runs, Review queue, Tests, Deployments | As before | `/v1/runs`, `/v1/reviews`, `/v1/workflows/*` |
+| Client folder | Compiler check, files, Build it, diff, accept or reject, deploy as draft (which then says what still needs a test connection), Run a test (on a real test connection only after "Run once against your test system" and a confirm), [data tables](#data-tables) | `/api/clients/*`, `/api/builds/*`, `/api/workflows/:name/samples`, `/api/workflows/:name/test-run`, `/api/runs/:id/outcome` |
+| Blueprints | The five ready-made workflows: search, what they need, questions they ask, "Start Ask AI from this" | `/v1/blueprints` |
+| Connections | Connections of the workspace with their secrets; connect Gmail (on the desktop the sign-in finishes in your browser), MCP servers and the systems in the connector library; Test. Triggers (Gmail, Slack, webhook with its own token) can be added, paused and resumed, and warn when they cannot work yet. Works on a server too | `/v1/features`, `/v1/connector-library`, `/v1/connections...`, `/v1/vault`, `/v1/sources...`, `/v1/mcp-sources...` |
+| Runs, Review queue, Tests, Deployments | Deployments also lists what starts each workflow (triggers and schedules) with Pause and Resume, and names them when a version is made live. A run page is a list of its steps with their times beside the readable detail of the chosen one, see [operate-screens.md](operate-screens.md#run-detail) | `/v1/runs`, `/v1/reviews`, `/v1/workflows/*` |
 | Schedules | Cron or interval, preview of the next runs, pause, resume, remove | `/v1/schedules` |
 | Alerts | What fired, rules (the owner edits), check now, and who is told when a run waits for a person (email, Slack, a test message) | `/v1/alerts`, `/v1/alert-rules`, `/v1/review-notices` |
-| Cost | Totals, per day, box and model, top runs, budgets (the owner edits) | `/v1/cost/*` |
+| Cost | Totals, per day, box and model, top runs, budgets that warn, and a daily limit that stops runs (the owner edits both) | `/v1/cost/*`, `/v1/budgets` |
 | Quality (Judges, Prompt proposals) | One navigation item, two tabs. Create a judge and check it against your pass and fail marks; compare, approve or reject a proposed prompt | `/v1/judges` |
 | Prompt proposals | Compare, approve (saved under the label `proposed`) or reject | `/v1/prompt-proposals` |
 | Models, Memory | As before | `/v1/models`, `/v1/memories` |
+| Security | Owner only, not in the desktop app: who has to use two-step sign-in (nobody, the agency, everyone), who has it on, with Reset for a lost phone, and the last 100 sign-in events | `/v1/security/two-factor`, `/v1/users`, `/v1/account-events` |
 | Data retention | How long this workspace keeps run data, turned on by the owner, and what has been removed | `/v1/retention` |
-| AI settings | Provider readiness, connection tests, API keys and model names (owner) | `/api/ai/*` |
+| AI settings | Provider readiness, connection tests, API keys and model names (owner). A refused key shows as not ready. Claude Code signed in with an API key is used only when the owner ticks that it may be | `/api/ai/*` |
 | Database | Which database is in use, test a Postgres and save it for the next start (owner). See [Choosing the database](#choosing-the-database) | `/api/database` |
 
 Built since: the Ask AI session per interview with live progress and the login that is billed; People (invitations with a role, pending list, copy link, revoke); Password and the first-password bar; Code tab editing for a client component (library code stays read only); canvas editing (palette, drag or form arrows, delete a box) on the client folder page; Rerun from this box on a run; Connectors with secrets in an encrypted local vault (`vault.enc.json` and `vault.key` in the data folder, or `JIFFY_VAULT_KEY`). Never committed or pushed by any of it. Still not built: editing the canvas from the Ask AI interview picture, editing library code, SSO.
@@ -79,6 +83,7 @@ They sit behind the same guard as `/v1`, one entry each in `apps/console/src/gat
 | interviews, `GET /api/clients...`, `POST /api/clients/:name/check`, `GET /api/clients/:name/rebuild-check`, `GET /api/interviews/:id/changes`, `PUT /api/interviews/:id/lock`, `POST /api/clients/:name/builds`, `GET /api/builds/:id`, `POST /api/builds/:id/reject`, `GET /api/clients/:name/samples` | `builder.use` |
 | `POST /api/builds/:id/accept`, `POST /api/clients/:name/deploy`, `POST /api/clients/:name/run` | `build.write` (agency) |
 | `GET /api/workflows/:name/graph`, `GET /api/components/source` | `platform.read` (agency) |
+| `GET /api/clients/:name/export` (the workflow as one file for a server: YAML, prompt texts, model entries; 409 when it cannot move) | `builder.use` |
 | `GET /api/clients/:name/tables` | `builder.use` |
 | `PUT /api/clients/:name/tables` | `build.write` (agency) |
 | `POST /api/clients/:name/tables/apply` | `tables.apply` (agency owner) |
@@ -98,11 +103,11 @@ The console uses the first of these, decided once at start: `DATABASE_URL` from 
 
 A connection string is a secret. It is kept encrypted in its own file (not in the connector vault, so no workflow can name it), no answer returns it and it is shown only with the password as `****`.
 
-Switching does not move data, and takes effect at the next start. An empty database gets its tables, the demo workspace and a first owner account as on a first start. Client folders and uploaded files stay on the machine. When the saved database cannot be reached, or the saved file cannot be opened, the console does not start and says why: falling back to the built-in database would look like lost data. Delete `database.enc.json` to go back, or set `DATABASE_URL`. The command line tools (`pnpm ops`) do not read the saved choice.
+Switching does not move data, and takes effect at the next start. An empty database gets its tables, the demo workspace and a first owner account as on a first start. Client folders and uploaded files stay on the machine. When the saved database cannot be reached, or the saved file cannot be opened, the console does not start and says why: falling back to the built-in database would look like lost data. Delete `database.enc.json` to go back, or set `DATABASE_URL`. The command line tools (`pnpm ops`) do not read the saved choice, except `export-workflow`.
 
 ## Data tables
 
-A client folder may declare tables of its own in one file, `tables.yaml`. The **Data tables** card on the client folder screen edits it, shows the exact SQL it means, and lets the agency owner apply it. Saving the file changes nothing in the database.
+A client folder may declare tables of its own in one file, `tables.yaml`. The **Data tables** card on the client folder screen edits it, shows the exact SQL it means, and lets the agency owner apply it. Saving the file changes nothing in the database. A deployment keeps the `tables.yaml` it was made with, so an exported workflow names the tables it needs.
 
 ```yaml
 tables:
@@ -197,8 +202,8 @@ Pressing Test on the real AI providers (Anthropic API key, Claude Code CLI, Code
 | `PUT /api/components/source`, `POST /api/clients/:name/edit` | `build.write` |
 | `GET /api/runs/:id/prompts`, `GET /api/runs/:id/box/:node`, `GET /api/runs/:id/case-boxes` | `platform.read` |
 | `GET /api/runs/:id/repeat-score` (this test and the earlier ones with the same input, box by box, from the records) | `platform.read` |
-| `POST /api/runs/:id/boxes/:node/case` (keep a box's real input and answer as its test case), `POST /api/clients/:name/boxes/:box/cases/run` | `builder.use` |
-| `POST /api/runs/:id/rerun-box` | `run.replay` |
+| `POST /api/runs/:id/boxes/:node/case` (keep a box's real input and answer as its test case; when the run holds hidden values it answers 409 with `hiddenValues` until `keepHiddenValues: true` is sent, see [recording-privacy.md](recording-privacy.md)), `POST /api/clients/:name/boxes/:box/cases/run` | `builder.use` |
+| `POST /api/runs/:id/rerun-box` | `build.write` |
 | `POST /api/runs/:id/rerun-box/estimate` | `platform.read` |
 | `GET /api/vault`, `PUT /api/connections/:name`, `PUT` and `DELETE /api/connections/:name/secret` | `connections.write` |
 
@@ -209,4 +214,4 @@ pnpm --filter @ap/console exec vite build --outDir ../../../.data/walk-dist --em
 npx tsx tools/walk-server.ts --port 8791 --data .data/walk --dist .data/walk-dist
 ```
 
-Stand-in Claude Code and Codex programs (slow on purpose), a scripted model, a stand-in network, and a client folder already built and run. It uses its own data folder and port, so it can run beside `pnpm start`.
+Stand-in Claude Code and Codex programs (slow on purpose), a scripted model, a stand-in network, and a client folder already built and run. It uses its own data folder and port, so it can run beside `pnpm start`. It prints the ids of five runs made for looking at the run page (`tools/walk-runs.ts`): one that finished with a for-each, a retry and a person's correction, one that failed after three tries, one that waits, a replay, and one with more steps than the page loads at once.

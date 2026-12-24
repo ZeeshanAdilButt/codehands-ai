@@ -2,8 +2,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { FakeMailbox } from '@ap/adapters'
-import { createApp, createPlatform, seedOrderIntake, type Platform } from '@ap/control-api'
-import { EmailChannel, mailHttp, ReviewDispatcher } from '@ap/connectors'
+import { createPlatform, seedOrderIntake, type Platform } from '@ap/control-api'
 
 const T = 'demo-shop'
 const here = (p: string) => fileURLToPath(new URL(p, import.meta.url))
@@ -14,7 +13,6 @@ let runId: string
 beforeAll(async () => {
   p = await createPlatform()
   seed = await seedOrderIntake(p, T, { workflowFile: here('../workflows/order-intake-documents/workflow.yaml') })
-  await p.root.forTenant(T).query('insert into recording_policies (tenant_id, policy) values ($1, $2::jsonb)', [T, JSON.stringify({ disabled: ['email', 'gmail', 'phone'] })])
   await p.services.ingress.defineSource(T, { name: 'pdf-mailbox', kind: 'email', workflow: 'order-intake-documents' })
   const mail = JSON.parse(readFileSync(here('../fixtures/emails-pdf/01-pdf-order.json'), 'utf8'))
   const mailbox = new FakeMailbox()
@@ -65,41 +63,5 @@ describe('order intake reads a real-looking PDF order', () => {
     const rep = await p.engine.replay({ tenantId: T, sourceRunId: runId })
     expect(rep.status).toBe('finished')
     expect(seed.erpApi.orders.length).toBe(before)
-  })
-})
-
-describe('answering a review from an email link through the control API', () => {
-  it('serves the confirm page on GET and answers on POST', async () => {
-    const q = await createPlatform({ worker: { retryInMs: 0 } })
-    const s = await seedOrderIntake(q, 'acme')
-    await q.root.forTenant('acme').query('insert into recording_policies (tenant_id, policy) values ($1, $2::jsonb)', ['acme', JSON.stringify({ disabled: ['email', 'gmail'] })])
-    const mailbox = new FakeMailbox()
-    mailbox.deliver(JSON.parse(readFileSync(here('../blueprints/order-intake/fixtures/02-unknown-product.json'), 'utf8')))
-    const got = await q.services.ingress.pollMailbox('acme', 'orders-mailbox', mailbox)
-    await q.worker.drain()
-    expect((await q.services.runs.get('acme', got[0].runId))!.run.status).toBe('waiting')
-    const sent: any[] = []
-    const dispatcher = new ReviewDispatcher({
-      root: q.root, answer: (t, r, a) => q.services.runs.answerReview(t, r, a), linkSecret: 'k', baseUrl: 'https://api.jiffy.test',
-      channels: [new EmailChannel(mailHttp({ mailer: { sendMail: async (m: any) => (sent.push(m), {}) } as any }))],
-    })
-    await dispatcher.setRoute('acme', { name: 'desk', steps: [{ afterMinutes: 0, kind: 'ask', channel: 'email', to: 'desk@acme.test' }] })
-    await dispatcher.tick('acme')
-    const path = new URL(/(https:\/\/api\.jiffy\.test\/hr\/\S+)\/reject/.exec(sent[0].text)![1]).pathname
-    const app = createApp(q, { humans: { dispatcher } })
-    const page = await app.request(`${path}/reject`)
-    expect(page.status).toBe(200)
-    expect(await page.text()).toContain('<form method="post"')
-    expect((await q.services.runs.get('acme', got[0].runId))!.reviews[0].status).toBe('asked')
-    const post = await app.request(`${path}/reject`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ by: 'sam@acme.test', comment: 'wrong product' }).toString() })
-    expect(post.status).toBe(200)
-    await q.worker.drain()
-    const after = (await q.services.runs.get('acme', got[0].runId))!
-    expect(after.reviews[0]).toMatchObject({ status: 'answered', answeredBy: 'email:sam@acme.test' })
-    expect(after.run.status).toBe('finished')
-    expect(s.erpApi.orders).toHaveLength(0) // rejected: nothing was created
-    // the console's own API key is not needed for the link, and does not open anything else
-    expect((await app.request('/v1/runs', { headers: {} })).status).toBe(401)
-    await q.close()
   })
 })

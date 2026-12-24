@@ -1,7 +1,11 @@
-import { useMemo, useState } from 'react'
-import { POST, useGet } from '../api'
+import { useContext, useMemo, useState } from 'react'
+import { POST, useGet, Hosted } from '../api'
 import { DataTable, PageHead, type Column } from '../ui'
 import { RunTest } from '../RunTest'
+import { ImportWorkflow } from '../ServerMove'
+import { PracticeNotice } from '../PracticeNotice'
+import { StarterList, toggleStarter, useStarters } from '../StarterList'
+import { scoreGate, tally } from '../score-gate'
 import { Async, Confirm, EmptyState, ErrorState, Meter, ScrollTable, Section, Skeleton, Tag, TextDiff, ago, dur, exact, pct, plural, short, usd, useAct, useQuery } from '../operate-ui'
 
 interface Bundle { id: string; createdAt: string; createdBy: string | null; codeRef: string | null; testScore: number | null; labels: string[]; promptVersions: Record<string, string> }
@@ -12,6 +16,7 @@ interface Compare {
   edges: { added: string[]; removed: string[] }
   prompts: { key: string; from: { version: number; text: string } | null; to: { version: number; text: string } | null }[]
   nodeConfig: { nodeId: string; from: Record<string, unknown>; to: Record<string, unknown> }[]
+  code: { file: string; from: string | null; to: string | null }[]
 }
 type Move = { kind: 'label'; label: 'staging' | 'live'; bundle: Bundle } | { kind: 'rollback'; from: Bundle; to: Bundle }
 
@@ -22,26 +27,26 @@ const FLOW: ['draft' | 'staging' | 'live', string, string][] = [
 ]
 
 export function Deployments({ name }: { name?: string }) {
+  const hosted = useContext(Hosted)
   const Q = useQuery()
   const wfs = useGet<any[]>('/v1/workflows')
   const wf = Q.get('workflow') || name || wfs.data?.[0]?.name
   const d = useGet<Dep>(wf ? `/v1/workflows/${wf}/deployments` : null)
-  const mx = useGet<{ cases: { id: string }[]; results: Record<string, Record<string, { score: number }>> }>(wf ? `/v1/workflows/${wf}/test-matrix` : null)
+  const mx = useGet<{ cases: { id: string }[]; results: Record<string, Record<string, { score: number; status?: string | null }>> }>(wf ? `/v1/workflows/${wf}/test-matrix` : null)
   const me = useGet<any>('/v1/auth/me')
+  const starters = useStarters(wf)
   const isOwner = !!me.data?.memberships?.some((m: any) => m.role === 'agency-owner')
   const { busy, act } = useAct(() => (d.reload(), mx.reload()))
   const [move, setMove] = useState<Move>()
   const [sure, setSure] = useState(false)
   const [compare, setCompare] = useState<{ from: string; to: string }>()
   const [runLabel, setRunLabel] = useState<'draft' | 'staging' | 'live'>()
+  const agency = !!me.data?.memberships?.some((m: any) => m.role === 'agency-owner' || m.role === 'agency-builder')
+  const importer = agency ? <ImportWorkflow onDone={(w) => { wfs.reload(); Q.set({ workflow: w }); d.reload() }} /> : null
 
   const byId = useMemo(() => Object.fromEntries((d.data?.bundles ?? []).map((b) => [b.id, b])) as Record<string, Bundle>, [d.data])
-  const rate = (id: string) => {
-    const rs = mx.data?.results[id]
-    const cases = mx.data?.cases ?? []
-    const scored = cases.filter((c) => rs?.[c.id])
-    return scored.length ? { ok: scored.filter((c) => rs![c.id].score >= 0.999).length, scored: scored.length } : null
-  }
+  const tallyOf = (id: string) => tally(mx.data?.cases ?? [], mx.data?.results[id])
+  const rate = (id: string) => { const t = tallyOf(id); return t.scored ? { ok: t.ok, scored: t.scored } : null }
   const liveId = d.data?.labels.live?.bundleId
   const live = liveId ? byId[liveId] : undefined
   // the one live went back to if it is rolled back: the bundle that was on the label before this one was put there
@@ -51,16 +56,9 @@ export function Deployments({ name }: { name?: string }) {
   // the bar is the best of live and the canary: a deployment going live may not pass fewer cases than either
   const canaryId = d.data?.labels.canary?.bundleId
   const gate = (b: Bundle) => {
-    const mine = rate(b.id)
-    if (!mine) return { ok: false, text: 'Not scored. Run the tests first.', tone: 'w' as const }
-    // a case added or changed since the last score has not been checked, so it cannot count as passing
-    const unscored = (mx.data?.cases.length ?? 0) - mine.scored
-    if (unscored > 0) return { ok: false, text: `Passes ${mine.ok} of ${mine.scored} scored cases, and ${plural(unscored, 'case')} ${unscored === 1 ? 'is' : 'are'} not scored yet. Run the tests again.`, tone: 'w' as const }
-    const bars = [['live', live?.id], ['canary', canaryId]].filter(([, id]) => id && id !== b.id).map(([name, id]) => ({ name: name as string, r: rate(id as string) })).filter((x) => x.r)
-    if (!bars.length) return { ok: true, text: `Passes ${mine.ok} of ${mine.scored} test cases.`, tone: 'g' as const }
-    const a = mine.ok / mine.scored
-    const best = bars.map((x) => ({ name: x.name, v: x.r!.ok / x.r!.scored })).sort((x, y) => y.v - x.v)[0]
-    return a >= best.v - 1e-9 ? { ok: true, text: `Passes ${pct(a)} of cases; ${bars.map((x) => `${x.name} passes ${pct(x.r!.ok / x.r!.scored)}`).join(', ')}.`, tone: 'g' as const } : { ok: false, text: `Passes ${pct(a)} of cases, below the ${best.name} deployment's ${pct(best.v)}.`, tone: 'b' as const }
+    const bars = [['live', live?.id], ['canary', canaryId]].filter(([, id]) => id && id !== b.id).flatMap(([name, id]) => { const r = rate(id as string); return r ? [{ name: name as string, ...r }] : [] })
+    const { total, purged } = tallyOf(b.id)
+    return scoreGate(rate(b.id), total, bars, purged)
   }
 
   const allCols: Column<Bundle>[] = [
@@ -84,9 +82,10 @@ export function Deployments({ name }: { name?: string }) {
     <>
       <PageHead title="Deployments" sub={"Which version of a workflow is draft, staging and live, and how to move between them safely. Moving a label never changes a deployment."}>
         {wfs.data && wfs.data.length > 0 && <select aria-label="Workflow" value={wf} onChange={(e) => Q.set({ workflow: e.target.value })} style={{ width: 'auto' }}>{wfs.data.map((w) => <option key={w.name}>{w.name}</option>)}</select>}
+        {importer}
       </PageHead>
 
-      {wfs.error && !wfs.data ? <section className="card"><ErrorState what="workflows" error={wfs.error} retry={wfs.reload} /></section> : !wfs.data ? <section className="card"><Skeleton rows={5} /></section> : !wf ? <section className="card"><EmptyState title="No workflow yet" action={<a href="#/ask"><button>Ask AI to build one</button></a>}>Build a workflow with Ask AI, then deploy it as a draft from its client folder.</EmptyState></section> : d.error && !d.data ? <section className="card"><ErrorState what="the deployments" error={d.error} retry={d.reload} /></section> : !d.data ? <section className="card"><Skeleton rows={6} label="Loading the deployments" /></section> : (
+      {wfs.error && !wfs.data ? <section className="card"><ErrorState what="workflows" error={wfs.error} retry={wfs.reload} /></section> : !wfs.data ? <section className="card"><Skeleton rows={5} /></section> : !wf ? <section className="card"><EmptyState title="No workflow yet" action={hosted ? undefined : <a href="#/ask"><button>Ask AI to build one</button></a>}>{hosted ? 'A workflow appears here once it has been deployed to this server.' : 'Build a workflow with Ask AI, then deploy it as a draft from its client folder.'}</EmptyState></section> : d.error && !d.data ? <section className="card"><ErrorState what="the deployments" error={d.error} retry={d.reload} /></section> : !d.data ? <section className="card"><Skeleton rows={6} label="Loading the deployments" /></section> : (
         <>
           <section className="card" aria-label="Where each label points">
             <ol className="dp-flow">
@@ -106,13 +105,13 @@ export function Deployments({ name }: { name?: string }) {
                       {same && <Tag tone="g">Same as live</Tag>}
                       {r ? <span className="row"><Meter value={r.ok} max={r.scored} label={`${title}: ${r.ok} of ${r.scored} test cases pass`} tone={r.ok / r.scored >= 0.9 ? 'g' : 'w'} /><span className="small op-num">{r.ok}/{r.scored}</span></span> : <span className="small muted">Not scored</span>}
                       <span className="row">
-                        <button className="sm" onClick={() => setRunLabel(label)}>Run a sample</button>
+                        {!hosted && <button className="sm" onClick={() => setRunLabel(label)}>Run a sample</button>}
                         {label !== 'live' && live && live.id !== b.id && <button className="sm" onClick={() => setCompare({ from: live.id, to: b.id })}>What changed</button>}
                         {next && !same && <button className={`sm${next === 'live' ? ' pri' : ''}`} disabled={!!busy || (next === 'live' && !isOwner)} title={next === 'live' && !isOwner ? 'Only the agency owner puts a deployment live' : undefined} onClick={() => setMove({ kind: 'label', label: next, bundle: b })}>{next === 'staging' ? 'Move to staging' : 'Make live'}</button>}
                         {label === 'live' && previous && <button className="sm" disabled={!!busy || !isOwner} title={!isOwner ? 'Only the agency owner rolls back live' : undefined} onClick={() => setMove({ kind: 'rollback', from: b, to: previous })}>Roll back</button>}
                       </span>
                       {g && !same && <span className="small" style={{ color: g.tone === 'b' ? 'var(--bad)' : g.tone === 'w' ? 'var(--warn)' : 'var(--good)' }}>{g.ok ? 'Score gate: passes.' : 'Score gate: not met.'} {g.text}</span>}
-                    </> : <><span className="small muted">{hint} Nothing is {label === 'live' ? 'live' : `on ${title.toLowerCase()}`} yet.</span>{label === 'draft' && <span className="row"><button className="sm" onClick={() => setRunLabel('draft')}>Run a sample</button></span>}</>}
+                    </> : <><span className="small muted">{hint} Nothing is {label === 'live' ? 'live' : `on ${title.toLowerCase()}`} yet.</span>{label === 'draft' && !hosted && <span className="row"><button className="sm" onClick={() => setRunLabel('draft')}>Run a sample</button></span>}</>}
                     {i < FLOW.length - 1 && <span className="dp-arrow" aria-hidden="true">then</span>}
                   </li>
                 )
@@ -124,6 +123,12 @@ export function Deployments({ name }: { name?: string }) {
             </ol>
             <p className="op-note">Runs that already started keep the deployment they started on. Only new runs follow a label. {!isOwner && me.data ? 'Only the agency owner can put a deployment live or roll it back.' : ''}</p>
           </section>
+
+          <Section flush id="starters" title="What starts runs" hint="Pause stops new runs from a trigger or schedule. Runs already going carry on. Calls to the run API are not stopped by it.">
+            {starters.error && !starters.list ? <ErrorState what="the triggers" error={starters.error} retry={starters.reload} /> : !starters.list ? <Skeleton rows={2} label="Loading the triggers" />
+              : starters.list.length === 0 ? <EmptyState title="Nothing starts this by itself">Add a trigger on <a href="#/connections">Connections</a> or a <a href="#/schedules">schedule</a>.</EmptyState>
+                : <StarterList list={starters.list} onToggle={async (x) => { if (await toggleStarter(x)) starters.reload() }} />}
+          </Section>
 
           {d.data.labels.canary && <Canary wf={wf!} split={d.data.labels.canary.splitPercent ?? 100} rate={rate} onCompare={(from, to) => setCompare({ from, to })} />}
 
@@ -161,6 +166,10 @@ export function Deployments({ name }: { name?: string }) {
             <>
               <p>New runs of <b>{wf}</b> use deployment <b className="op-mono">{short(move.bundle.id)}</b> from now on.{live ? <> The current live deployment <span className="op-mono">{short(live.id)}</span> becomes the previous one and is what Roll back returns to.</> : ' Nothing was live before.'}</p>
               <p className="small muted">Runs that already started finish on the deployment they started on.</p>
+              {starters.list && (starters.list.some((x) => x.on)
+                ? <><p className="small"><b>Starting it from now on:</b></p><StarterList list={starters.list.filter((x) => x.on)} /></>
+                : <p className="notice warn">Nothing starts this automatically yet. Add a trigger on Connections or a schedule.</p>)}
+              <PracticeNotice workflow={wf!} bundle={move.bundle.id} env="live" />
               {(() => { const g = gate(move.bundle); return g.ok ? <p className="small" style={{ color: 'var(--good)' }}>Score gate met. {g.text}</p> : (
                 <div className="notice warn"><b>Score gate not met.</b> {g.text}<label className="row" style={{ marginTop: 'var(--s2)' }}><input type="checkbox" checked={sure} onChange={(e) => setSure(e.target.checked)} /> I want to put it live anyway</label></div>
               ) })()}
@@ -178,10 +187,11 @@ function ComparePanel({ wf, from, to, bundles, onClose, onPick }: { wf: string; 
   const c = useGet<Compare>(`/v1/workflows/${wf}/compare?from=${from}&to=${to}`)
   const a = bundles.find((b) => b.id === from)
   const b = bundles.find((x) => x.id === to)
-  const code = a && b && a.codeRef !== b.codeRef
+  const ref = a && b && a.codeRef !== b.codeRef
+  const code = ref || !!c.data?.code.length
   const n = c.data ? { prompts: c.data.prompts.length, models: c.data.nodeConfig.length, boxes: c.data.nodes.added.length + c.data.nodes.removed.length + c.data.nodes.changed.length, arrows: c.data.edges.added.length + c.data.edges.removed.length } : undefined
   return (
-    <Section id="cmp" title={<>What changed: <span className="op-mono">{short(from)}</span> to <span className="op-mono">{short(to)}</span></>} hint="Prompts, model and settings, boxes and arrows, and the code reference between the two deployments."
+    <Section id="cmp" title={<>What changed: <span className="op-mono">{short(from)}</span> to <span className="op-mono">{short(to)}</span></>} hint="Prompts, model and settings, boxes and arrows, and the custom code between the two deployments."
       actions={<><select aria-label="Compare to" value={to} onChange={(e) => onPick({ from, to: e.target.value })} style={{ width: 'auto', minHeight: 32 }}>{bundles.filter((x) => x.id !== from).map((x) => <option key={x.id} value={x.id}>{short(x.id)}{x.labels.length ? ` (${x.labels.join(', ')})` : ''}</option>)}</select><button className="sm" onClick={onClose}>Close</button></>}>
       <Async state={c} what="the comparison" rows={4}>{() => (
         <div className="col">
@@ -194,7 +204,10 @@ function ComparePanel({ wf, from, to, bundles, onClose, onPick }: { wf: string; 
           {c.data!.nodeConfig.length > 0 && <div className="col" style={{ gap: 'var(--s1)' }}><b>Settings and models</b><ul className="small" style={{ margin: 0, paddingLeft: 'var(--s4)' }}>{c.data!.nodeConfig.map((x) => <li key={x.nodeId}>Box <b>{x.nodeId}</b>: {Object.keys({ ...x.from, ...x.to }).filter((k) => JSON.stringify(x.from[k]) !== JSON.stringify(x.to[k])).map((k) => `${k} ${x.from[k] === undefined ? 'was not set' : `was ${JSON.stringify(x.from[k])}`}, now ${x.to[k] === undefined ? 'unset' : JSON.stringify(x.to[k])}`).join('; ')}</li>)}</ul></div>}
           {(c.data!.nodes.added.length > 0 || c.data!.nodes.removed.length > 0 || c.data!.nodes.changed.length > 0) && <div className="col" style={{ gap: 'var(--s1)' }}><b>Boxes</b><ul className="small" style={{ margin: 0, paddingLeft: 'var(--s4)' }}>{c.data!.nodes.added.map((x) => <li key={x}>Added <b>{x}</b></li>)}{c.data!.nodes.removed.map((x) => <li key={x}>Removed <b>{x}</b></li>)}{c.data!.nodes.changed.map((x) => <li key={x.id}>Changed <b>{x.id}</b></li>)}</ul></div>}
           {(c.data!.edges.added.length > 0 || c.data!.edges.removed.length > 0) && <div className="col" style={{ gap: 'var(--s1)' }}><b>Arrows</b><ul className="small op-mono" style={{ margin: 0, paddingLeft: 'var(--s4)' }}>{c.data!.edges.added.map((x) => <li key={x}>+ {x}</li>)}{c.data!.edges.removed.map((x) => <li key={x}>- {x}</li>)}</ul></div>}
-          {code && <p className="small">Code reference: <span className="op-mono">{a?.codeRef ?? 'none'}</span> to <span className="op-mono">{b?.codeRef ?? 'none'}</span></p>}
+          {c.data!.code.map((f) => (
+            <div key={f.file} className="col" style={{ gap: 'var(--s1)' }}><b>{f.from === null ? 'Added' : f.to === null ? 'Removed' : 'Changed'} <span className="op-mono">{f.file}</span></b><TextDiff a={f.from ?? ''} b={f.to ?? ''} /></div>
+          ))}
+          {ref && <p className="small">Code reference: <span className="op-mono">{a?.codeRef ?? 'none'}</span> to <span className="op-mono">{b?.codeRef ?? 'none'}</span></p>}
           {n && !n.prompts && !n.models && !n.boxes && !n.arrows && !code && <p className="muted small">These two deployments are the same in every way that affects a run.</p>}
         </div>
       )}</Async>

@@ -16,8 +16,8 @@ const MASKS: [RegExp, string][] = [
   // that sits inside a string (\"password\":\"...\"), then as written. Before the rules below, which stop at a space.
   [new RegExp(String.raw`(${NAMED}(?:\\["'])?\s*[=:]\s*)(\\["'])[\s\S]*?(\2|$)`, 'gi'), '$1$2***$3'],
   [new RegExp(String.raw`(${NAMED}["']?\s*[=:]\s*)(["'])(?:\\.|(?!\2)[^\\])*(\2|\\?$)`, 'gi'), '$1$2***$3'],
-  // the platform's own session, invitation and reset tokens
-  [/\bjf[sir]_[A-Za-z0-9_-]+/g, '***'],
+  // the platform's own session, invitation, reset, webhook and sign-in step tokens
+  [/\bjf[sirwc]_[A-Za-z0-9_-]+/g, '***'],
   // provider keys and tokens: OpenAI and Anthropic, Stripe, Slack, GitHub, Google, and signed JSON tokens
   [/\b(sk-|[sr]k_(?:live|test)_|xox[abeoprs]-|gh[opsur]_|github_pat_|AIza|ya29\.)[A-Za-z0-9._-]{8,}/g, '***'],
   [/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g, '***'],
@@ -56,4 +56,23 @@ export function createLogger(o: { write?: (line: string) => void; now?: () => Da
     write(JSON.stringify(line))
   }
   return { info: at('info'), warn: at('warn'), error: at('error') }
+}
+
+/**
+ * For a long-running server. A promise nobody handled, or an error nobody caught, leaves it in an unknown state: say
+ * so in one line, close what can be closed within a few seconds, and exit with a failure so the supervisor (compose,
+ * a service manager) starts it again.
+ */
+export function exitOnCrash(log: Logger, close: () => Promise<unknown> = async () => {}, o: { closeWithinMs?: number } = {}) {
+  let crashed = false
+  const crash = (event: string) => (error: unknown) => {
+    if (crashed) return
+    crashed = true
+    log.error(event, { error })
+    const exit = () => process.exit(1)
+    setTimeout(exit, o.closeWithinMs ?? 5000)
+    Promise.resolve().then(close).then(exit, exit)
+  }
+  process.on('unhandledRejection', crash('unhandled rejection'))
+  process.on('uncaughtException', crash('uncaught error'))
 }

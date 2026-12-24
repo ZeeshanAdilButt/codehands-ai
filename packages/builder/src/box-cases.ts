@@ -87,7 +87,7 @@ export class CaseNeeds extends Error {}
  * recorded calls, in order; anything else (databases, web requests, files, a person) cannot be given back, so it
  * throws `CaseNeeds` and the case is reported "not run".
  */
-export function caseContext(c: { calls?: RecordedCall[] } = {}) {
+export function caseContext(c: { calls?: RecordedCall[] } = {}, signal: AbortSignal = new AbortController().signal) {
   const left = [...(c.calls ?? [])]
   const next = (kind: RecordedCall['kind'], name?: string) => {
     const i = left.findIndex((x) => x.kind === kind && (name === undefined || x.name === name))
@@ -96,6 +96,8 @@ export function caseContext(c: { calls?: RecordedCall[] } = {}) {
   }
   const plain: Record<string, unknown> = {
     runId: 'case', tenantId: 'case', nodeId: 'case', attempt: 1, feedback: [], idempotencyKey: 'case', dryRun: true,
+    // fires only for a box run apart, whose case has a time limit (see build.ts)
+    signal,
     model: { generate: async () => next('model') },
     tools: { call: async (name: string) => next('tool', name) },
     // the model answers from the record, so the prompt text does not matter here

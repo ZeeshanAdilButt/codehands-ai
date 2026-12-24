@@ -40,8 +40,11 @@ export function changeType(answer: { decision?: string; changes?: Record<string,
   return `decision ${String(answer.decision ?? 'unknown').toLowerCase()}`
 }
 
-function sizeBucket(input: unknown): string {
-  const n = JSON.stringify(input ?? null).length
+const MAX_DAYS = 90
+/** The newest problem runs that are looked at. */
+const NEWEST = 2000
+
+function sizeBucket(n: number): string {
   return n < 1_000 ? 'small input' : n < 20_000 ? 'medium input' : 'large input'
 }
 
@@ -49,9 +52,8 @@ function inputFeatures(r: Record<string, any>): Record<string, string> {
   const f: Record<string, string> = {}
   f.customer = r.customer ?? '(none)'
   f.trigger = r.trigger_kind ?? '(none)'
-  if (r.input === null || r.input === undefined) f.size = 'no input kept'
-  else f.size = sizeBucket(r.input)
-  const att = r.input && typeof r.input === 'object' ? (r.input as any).attachments : undefined
+  f.size = r.input_size === null || r.input_size === undefined ? 'no input kept' : sizeBucket(r.input_size)
+  const att = r.attachments
   if (Array.isArray(att)) f.attachments = att.length === 0 ? 'no attachments' : att.length === 1 ? 'one attachment' : 'several attachments'
   return f
 }
@@ -67,20 +69,21 @@ export class ClusterService {
   async clusters(tenantId: string, q: { workflow: string; days?: number; from?: Date; to?: Date; examples?: number; limit?: number }): Promise<{ window: { from: string; to: string }; runs: number; problemRuns: number; clusters: FailureCluster[] }> {
     const db = this.root.forTenant(tenantId)
     const to = q.to ?? this.clock.now()
-    const from = q.from ?? new Date(to.getTime() - (q.days ?? 14) * 86400_000)
+    const days = Number.isFinite(q.days) ? Math.min(Math.max(q.days!, 1), MAX_DAYS) : 14
+    const from = q.from ?? new Date(to.getTime() - days * 86400_000)
     const base = [q.workflow, from.toISOString(), to.toISOString()]
     const total = (await db.query(`select count(*)::int as n from runs where workflow = $1 and mode = 'live' and created_at >= $2 and created_at <= $3 and status in ('finished','failed')`, base))[0].n as number
 
     const failed = await db.query(
-      `select r.id, r.error, r.customer, r.trigger_kind, r.input, r.created_at,
+      `select r.id, r.error, r.customer, r.trigger_kind, octet_length(r.input::text) as input_size, r.input->'attachments' as attachments, r.created_at,
               (select e.data->>'code' from events e where e.run_id = r.id and e.type = 'run.failed' order by e.seq desc limit 1) as code,
               coalesce((select n.node_id from node_runs n where n.run_id = r.id and n.status <> 'ok' order by n.started_at desc, n.visit desc limit 1),
                        (select e.node_id from events e where e.run_id = r.id and e.type = 'node.failed' order by e.seq desc limit 1)) as node
-       from runs r where r.workflow = $1 and r.mode = 'live' and r.status = 'failed' and r.created_at >= $2 and r.created_at <= $3`, base)
+       from runs r where r.workflow = $1 and r.mode = 'live' and r.status = 'failed' and r.created_at >= $2 and r.created_at <= $3 order by r.created_at desc limit ${NEWEST}`, base)
     const corrected = await db.query(
-      `select r.id, r.customer, r.trigger_kind, r.input, r.created_at, v.node_id, v.answer
+      `select r.id, r.customer, r.trigger_kind, octet_length(r.input::text) as input_size, r.input->'attachments' as attachments, r.created_at, v.node_id, v.answer
        from runs r join reviews v on v.run_id = r.id and v.status = 'answered'
-       where r.workflow = $1 and r.mode = 'live' and r.created_at >= $2 and r.created_at <= $3`, base)
+       where r.workflow = $1 and r.mode = 'live' and r.created_at >= $2 and r.created_at <= $3 order by r.created_at desc limit ${NEWEST}`, base)
 
     type Item = { runId: string; kind: 'failed' | 'corrected'; cause: string; nodeId: string | null; at: Date; features: Record<string, string> }
     const items: Item[] = []

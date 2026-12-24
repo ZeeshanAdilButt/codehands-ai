@@ -31,7 +31,8 @@ export function desktopOrigin(port: number) {
  * The checks in front of everything in desktop mode:
  *  - the Host header must be exactly 127.0.0.1:port (so "localhost", other names and a DNS rebinding page are refused);
  *  - a request that names an Origin must name our own;
- *  - a request the browser marks as coming from another site, or another port on this machine, is refused;
+ *  - a request the browser marks as coming from another site, or another port on this machine, is refused, except the
+ *    way back from Google's sign-in, which opens in the person's own browser and is protected by its one-time state;
  *  - a write must say where it comes from (our Origin, or a bearer token), so a plain form post from elsewhere never works;
  *  - there is no CORS: preflight requests are refused and no Access-Control header is ever added.
  */
@@ -45,7 +46,8 @@ export function desktopGuard(o: DesktopOptions): MiddlewareHandler {
     const from = c.req.header('origin')
     if (from && from !== origin) return refuse(c, 'Requests from other sites are refused.')
     const site = c.req.header('sec-fetch-site')
-    if (site && site !== 'same-origin' && site !== 'none') return refuse(c, 'Requests from other sites are refused.')
+    const fromGoogle = c.req.method === 'GET' && c.req.path === '/v1/oauth/google/email/callback'
+    if (site && site !== 'same-origin' && site !== 'none' && !fromGoogle) return refuse(c, 'Requests from other sites are refused.')
     const safe = c.req.method === 'GET' || c.req.method === 'HEAD'
     const bearer = /^Bearer\s+\S+/i.test(c.req.header('authorization') ?? '')
     if (!safe && !from && !bearer && site !== 'same-origin' && !c.req.header(DESKTOP_SECRET_HEADER)) return refuse(c, 'This request does not say where it comes from.')

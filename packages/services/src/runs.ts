@@ -1,8 +1,15 @@
+import { createHmac } from 'node:crypto'
 import { BadRequestError, ConflictError, NotFoundError, stableHash } from '@ap/core'
-import { hasRedaction, openState, recording, redactor, sealState, workingValue } from '@ap/ports'
+import { executionKey, hasRedaction, openState, recording, redactor, sealState, workingValue } from '@ap/ports'
+import { runStep, runTrace, spanChildren, usedTexts } from './run-trace.ts'
 import type { HumanAnswer, DatabaseRoot, Logger, Queue, RunProcessor } from '@ap/ports'
 
 export const RUN_QUEUE = 'runs'
+/** Where an answer to a review came from, for the audit log. */
+export interface AnswerOrigin {
+  via?: 'console' | 'email-link' | 'slack' | 'mcp'
+  slackUser?: string
+}
 /** `reviewId` says which review the answer is for, so a message delivered twice can never answer a later one. */
 export type RunJob = { type: 'start'; runId: string } | { type: 'resume'; runId: string; answer: HumanAnswer; reviewId?: string } | { type: 'sealedResume'; runId: string; state: string; reviewId?: string }
 
@@ -10,8 +17,24 @@ export type RunJob = { type: 'start'; runId: string } | { type: 'resume'; runId:
  * Whether a later answer loses nothing by the stored one having won: the same decision, and no correction of its own
  * that differs. Who answered and the comment do not change what the run does.
  */
-const agreesWith = (later: HumanAnswer, stored: HumanAnswer) =>
-  later.decision === stored.decision && (!Object.keys(later.changes ?? {}).length || stableHash(later.changes) === stableHash(stored.changes ?? {}))
+const agreesWith = (later: HumanAnswer, stored: HumanAnswer, sameChanges: () => boolean) =>
+  later.decision === stored.decision && (!Object.keys(later.changes ?? {}).length || sameChanges())
+
+/** Why a pass is stopped when its worker is told to stop: the run is handed back, not failed. */
+class Shutdown extends Error {
+  override name = 'Shutdown'
+  constructor() {
+    super('the worker is stopping')
+  }
+}
+
+/** A setting that is a count. Blank, zero or not a whole number means the default. */
+export const positiveInt = (v: string | undefined, fallback: number) => (Number.isInteger(Number(v)) && Number(v) > 0 ? Number(v) : fallback)
+/** How many jobs one worker process does at a time. */
+export const workerConcurrency = (env: Record<string, string | undefined> = process.env) => positiveInt(env.AP_WORKER_CONCURRENCY, 4)
+
+/** 5 s, 30 s, 3 minutes, then 5 minutes: a database or network fault of a moment does not use up the attempts. */
+const backoffMs = (attempts: number) => Math.min(5_000 * 6 ** (attempts - 1), 300_000)
 
 const iso = (d: unknown) => (d ? new Date(d as any).toISOString() : null)
 
@@ -73,7 +96,7 @@ export class RunsService {
       if (f.workflow) w.push(`r.workflow = ${arg(f.workflow)}`)
       if (f.trigger) w.push(`r.trigger_kind = ${arg(f.trigger)}`)
       if (f.customer) w.push(f.customer === '(none)' ? 'r.customer is null' : `r.customer = ${arg(f.customer)}`)
-      if (f.mode && f.mode !== 'all') w.push(`r.mode = ${arg(f.mode)}`)
+      if (f.mode && f.mode !== 'all') w.push(`r.mode = any(${arg(f.mode.split(','))}::text[])`)
       for (const [v, op] of [[f.from, '>='], [f.to, '<=']] as const) {
         if (!v) continue
         if (Number.isNaN(new Date(v).getTime())) throw new BadRequestError(`"${v}" is not a date`)
@@ -108,7 +131,7 @@ export class RunsService {
     const total = (await db.query(`select count(*)::int as n, coalesce(sum(r.cost_usd),0)::float as cost from runs r ${main.where}`, main.args))[0]
     const loose = filters(false)
     const counts = await db.query(`select r.status, count(*)::int as n from runs r ${loose.where} group by r.status`, loose.args)
-    const facet = async (col: string) => (await db.query(`select ${col} as v, count(*)::int as n from runs r where ${col} is not null group by 1 order by n desc, 1 limit 100`)).map((r) => ({ value: r.v as string, runs: r.n as number }))
+    const facet = async (col: string) => (await db.query(`select ${col} as v, count(*)::int as n from runs r where ${col} is not null and r.created_at > now() - interval '90 days' group by 1 order by n desc, 1 limit 100`)).map((r) => ({ value: r.v as string, runs: r.n as number }))
     const failed = await db.query(
       `select r.id, r.error, r.created_at, (select node_id from node_runs n where n.run_id = r.id and n.status = 'failed' order by n.started_at desc nulls last limit 1) as failed_node
        from runs r ${loose.where ? `${loose.where} and` : 'where'} r.status = 'failed' order by r.created_at desc limit 500`,
@@ -147,27 +170,47 @@ export class RunsService {
     }
   }
 
-  /** One run box by box: the run row, a row per box visit, reviews, and the event log. */
-  async get(tenantId: string, runId: string) {
+  /**
+   * One run box by box: the run row, a row per box visit, reviews, and the event log. `summary` leaves the boxes, events and
+   * prompt texts out: the run page reads those through `trace` and `step`, and asks for this again and again while a run goes on.
+   */
+  async get(tenantId: string, runId: string, o: { latestEvents?: number; summary?: boolean } = {}) {
     const db = this.root.forTenant(tenantId)
     const run = (await db.query('select * from runs where id = $1', [runId]))[0]
     if (!run) return undefined
-    const nodes = await db.query('select node_id, visit, attempt, status, input, output, error, port, started_at, finished_at, ms, model, prompt_versions, tokens_in, tokens_out, tokens_cached, tokens_cache_write, cost_usd from node_runs where run_id = $1 order by started_at, visit', [runId])
+    const nodes = o.summary ? [] : await db.query('select node_id, visit, attempt, status, input, output, error, port, started_at, finished_at, ms, model, prompt_versions, tokens_in, tokens_out, tokens_cached, tokens_cache_write, cost_usd from node_runs where run_id = $1 order by started_at, visit', [runId])
     const reviews = await db.query('select id, node_id, status, question, data, answer, answered_by, asked_at, answered_at from reviews where run_id = $1 order by asked_at', [runId])
-    const events = await db.query('select seq, type, node_id, ts, data from events where run_id = $1 order by seq', [runId])
-    const versionIds = [...new Set(nodes.flatMap((n) => (Array.isArray(n.prompt_versions) ? (n.prompt_versions as string[]) : [])))]
-    const prompts = versionIds.length ? await db.query('select id, key, version, text from prompt_versions where id = any($1::text[]) order by key, version', [versionIds]) : []
+    // the run page asks for the newest only: each event can carry a whole model or web call, and the page reloads
+    const events = o.summary ? [] : await db.query('select * from (select seq, type, node_id, ts, data from events where run_id = $1 order by seq desc limit $2) e order by seq', [runId, o.latestEvents ?? null])
+    const eventsTotal = o.latestEvents || o.summary ? Number((await db.query('select count(*)::int as n from events where run_id = $1', [runId]))[0]!.n) : events.length
+    const texts = await usedTexts(db, nodes.flatMap((n) => (Array.isArray(n.prompt_versions) ? (n.prompt_versions as string[]) : [])))
     const replays = await db.query('select id, status, mode, cost_usd, created_at from runs where parent_run_id = $1 order by created_at desc limit 20', [runId])
     return {
-      run: { startedAt: iso(run.started_at), id: run.id, workflow: run.workflow, bundleId: run.bundle_id, status: run.status, mode: run.mode, parentRunId: run.parent_run_id, trigger: run.trigger_kind, customer: run.customer, input: run.input, output: run.output, error: run.error, costUsd: run.cost_usd, tokens: run.tokens, steps: run.steps, createdAt: iso(run.created_at), finishedAt: iso(run.finished_at) },
+      run: { startedAt: iso(run.started_at), id: run.id, workflow: run.workflow, bundleId: run.bundle_id, status: run.status, mode: run.mode, label: (run.meta?.label ?? 'live') as string, parentRunId: run.parent_run_id, trigger: run.trigger_kind, customer: run.customer, input: run.input, output: run.output, error: run.error, costUsd: run.cost_usd, tokens: run.tokens, steps: run.steps, createdAt: iso(run.created_at), finishedAt: iso(run.finished_at), purged: !!run.meta?.purged },
       nodes: nodes.map((n) => ({ nodeId: n.node_id, visit: n.visit, attempt: n.attempt, status: n.status, input: n.input, output: n.output, error: n.error, port: n.port, startedAt: iso(n.started_at), finishedAt: iso(n.finished_at), ms: n.ms, model: n.model, promptVersions: n.prompt_versions, tokensIn: n.tokens_in, tokensOut: n.tokens_out, cachedTokens: n.tokens_cached, cacheWriteTokens: n.tokens_cache_write, costUsd: n.cost_usd })),
       reviews: reviews.map((r) => ({ id: r.id, nodeId: r.node_id, status: r.status, question: r.question, data: r.data, answer: r.answer, answeredBy: r.answered_by, askedAt: iso(r.asked_at), answeredAt: iso(r.answered_at) })),
       events: events.map((e) => ({ seq: e.seq, type: e.type, nodeId: e.node_id, ts: iso(e.ts), data: e.data })),
-      /** The prompt texts the boxes ran with, by version id (a box's promptVersions lists the ids). */
-      prompts: prompts.map((p) => ({ id: p.id as string, key: p.key as string, version: p.version as number, text: p.text as string })),
+      eventsTotal,
+      /** The texts the boxes ran with, by id (a box's promptVersions lists the ids): prompt versions, the texts added for a customer, and memories. */
+      ...texts,
       /** Runs made from this one by Replay or Rerun from a box. */
       replays: replays.map((r) => ({ id: r.id as string, status: r.status as string, mode: r.mode as string, costUsd: r.cost_usd as number, createdAt: iso(r.created_at) })),
     }
+  }
+
+  /** The run as a tree of spans: how long each box, item, try, call and wait took, and what it cost. */
+  trace(tenantId: string, runId: string, o: { limit?: number } = {}) {
+    return runTrace(this.root.forTenant(tenantId), runId, o)
+  }
+
+  /** The children of one span of the trace, a page at a time. */
+  traceSpan(tenantId: string, runId: string, span: string, o: { offset?: number; limit?: number } = {}) {
+    return spanChildren(this.root.forTenant(tenantId), runId, span, o)
+  }
+
+  /** One visit of a box with its data, calls, tries, reviews and prompt texts. */
+  step(tenantId: string, runId: string, nodeId: string, visit = 1, o: { after?: number } = {}) {
+    return runStep(this.root.forTenant(tenantId), runId, nodeId, visit, o)
   }
 
   /** New events of a run after a sequence number, for the live view (poll or stream). */
@@ -187,25 +230,28 @@ export class RunsService {
     return rows.map((r) => ({ runId: r.run_id, visit: r.visit, status: r.status, port: r.port, ms: r.ms, costUsd: r.cost_usd, tokensIn: r.tokens_in, tokensOut: r.tokens_out, model: r.model, error: r.error, startedAt: iso(r.started_at), bundleId: r.bundle_id, customer: r.customer }))
   }
 
-  /** One review with the run it belongs to (the Review screen's detail pane). */
-  async review(tenantId: string, reviewId: string) {
+  /**
+   * One review with the run it belongs to (the Review screen's detail pane). Hidden values are given only while it waits for an
+   * answer. `liveOnly`: for people who are not shown test and draft runs, such a review is not there.
+   */
+  async review(tenantId: string, reviewId: string, o: { liveOnly?: boolean } = {}) {
     const r = (await this.root.forTenant(tenantId).query(
       `select v.id, v.run_id, v.node_id, v.workflow, v.status, v.question, v.data, v.private_data, v.options, v.answer, v.answered_by, v.asked_at, v.answered_at, u.customer, u.status as run_status
-       from reviews v join runs u on u.id = v.run_id where v.id = $1`,
-      [reviewId],
+       from reviews v join runs u on u.id = v.run_id where v.id = $1 and ($2::boolean is not true or u.mode = 'live')`,
+      [reviewId, o.liveOnly ?? false],
     ))[0]
     if (!r) throw new NotFoundError(`review ${reviewId} not found`)
-    return { id: r.id, runId: r.run_id, nodeId: r.node_id, workflow: r.workflow, status: r.status, question: r.question, data: workingValue([tenantId, r.id, 'data'], r.data, r.private_data, this.executionKey), options: r.options, answer: r.answer, answeredBy: r.answered_by, askedAt: iso(r.asked_at), answeredAt: iso(r.answered_at), customer: r.customer, runStatus: r.run_status }
+    return { id: r.id, runId: r.run_id, nodeId: r.node_id, workflow: r.workflow, status: r.status, question: r.question, data: r.status === 'asked' ? workingValue([tenantId, r.id, 'data'], r.data, r.private_data, this.executionKey) : r.data, options: r.options, answer: r.answer, answeredBy: r.answered_by, askedAt: iso(r.asked_at), answeredAt: iso(r.answered_at), customer: r.customer, runStatus: r.run_status }
   }
 
   /** What people changed in reviews: the raw material for memory and prompt proposals. */
-  async feedback(tenantId: string, limit = 50) {
+  async feedback(tenantId: string, limit = 50, offset = 0) {
     // used later: also the times a memory learned from the correction went into a prompt
     const rows = await this.root.forTenant(tenantId).query(
       `select f.id, f.review_id, f.run_id, f.node_id, f.before, f.after, f.created_at,
          greatest(f.used_later, (select coalesce(sum(m.uses),0)::int from memories m where m.evidence @> jsonb_build_array(jsonb_build_object('id', f.id)))) as used_later
-       from feedback f order by f.created_at desc limit $1`,
-      [limit],
+       from feedback f order by f.created_at desc, f.id desc limit $1 offset $2`,
+      [limit, Math.max(offset, 0)],
     )
     return rows.map((r) => ({ id: r.id, reviewId: r.review_id, runId: r.run_id, nodeId: r.node_id, before: r.before, after: r.after, usedLater: r.used_later, createdAt: iso(r.created_at) }))
   }
@@ -214,11 +260,17 @@ export class RunsService {
    * The people's queue, oldest first. Each item carries what the person needs to decide: the review's data (the result of the
    * box before), the run's own input (the email or document), who it is for and what started the run.
    */
-  async openReviews(tenantId: string) {
+  async openReviews(tenantId: string, o: { liveOnly?: boolean } = {}) {
     const rows = await this.root.forTenant(tenantId).query(
-      `select r.id, r.run_id, r.node_id, r.workflow, r.question, r.data, r.private_data, r.options, r.asked_at, u.customer, u.trigger_kind, u.input as run_input, u.private_input,
-         (select count(*)::int from feedback f join runs fr on fr.id = f.run_id where fr.workflow = r.workflow and f.node_id = r.node_id) as corrections_before
-       from reviews r join runs u on u.id = r.run_id where r.status = 'asked' order by r.asked_at`,
+      // corrections are counted once for every box, not once for every waiting review
+      `with corrections as materialized (
+         select fr.workflow, f.node_id, count(*)::int as n from feedback f join runs fr on fr.id = f.run_id group by fr.workflow, f.node_id
+       )
+       select r.id, r.run_id, r.node_id, r.workflow, r.question, r.data, r.private_data, r.options, r.asked_at, u.customer, u.trigger_kind, u.input as run_input, u.private_input,
+         coalesce(c.n, 0) as corrections_before
+       from reviews r join runs u on u.id = r.run_id left join corrections c on c.workflow = r.workflow and c.node_id = r.node_id
+       where r.status = 'asked' and ($1::boolean is not true or u.mode = 'live') order by r.asked_at`,
+      [o.liveOnly ?? false],
     )
     return rows.map((r) => ({
       id: r.id, runId: r.run_id, nodeId: r.node_id, workflow: r.workflow, question: r.question,
@@ -233,7 +285,7 @@ export class RunsService {
    * Reviews that people have answered, newest first, with what they decided, what they changed, how long it waited, and whether
    * the correction was used again (a memory made from that run that is now approved, and how often it has been used).
    */
-  async reviewHistory(tenantId: string, o: { limit?: number; offset?: number; workflow?: string } = {}) {
+  async reviewHistory(tenantId: string, o: { limit?: number; offset?: number; workflow?: string; show?: 'corrected' | 'rejected'; liveOnly?: boolean } = {}) {
     const rows = await this.root.forTenant(tenantId).query(
       `select v.id, v.run_id, v.node_id, v.workflow, v.question, v.data, v.answer, v.answered_by, v.asked_at, v.answered_at, u.customer, u.trigger_kind, u.input as run_input,
          f.before as fb_before, f.after as fb_after, f.used_later,
@@ -241,9 +293,10 @@ export class RunsService {
          (select coalesce(sum(m.uses),0)::int from memories m where ((m.evidence is null and m.source_run_id = v.run_id) or m.evidence @> jsonb_build_array(jsonb_build_object('id', f.id))) and m.status = 'approved') as memory_uses,
          (select count(*)::int from memories m where ((m.evidence is null and m.source_run_id = v.run_id) or m.evidence @> jsonb_build_array(jsonb_build_object('id', f.id))) and m.status = 'approved') as memories_approved
        from reviews v join runs u on u.id = v.run_id left join feedback f on f.review_id = v.id
-       where v.status = 'answered' and ($3::text is null or v.workflow = $3)
-       order by v.answered_at desc nulls last limit $1 offset $2`,
-      [Math.min(Math.max(o.limit ?? 50, 1), 200), Math.max(o.offset ?? 0, 0), o.workflow ?? null],
+       where v.status = 'answered' and ($3::text is null or v.workflow = $3) and ($5::boolean is not true or u.mode = 'live')
+         and ($4::text is null or case $4 when 'corrected' then jsonb_typeof(v.answer->'changes') = 'object' and v.answer->'changes' <> '{}'::jsonb else coalesce(v.answer->>'decision', '') ilike '%reject%' end)
+       order by v.answered_at desc nulls last, v.id desc limit $1 offset $2`,
+      [Math.min(Math.max(o.limit ?? 50, 1), 200), Math.max(o.offset ?? 0, 0), o.workflow ?? null, o.show ?? null, o.liveOnly ?? false],
     )
     return rows.map((r) => {
       const a = (r.answer ?? {}) as { decision?: string; changes?: Record<string, unknown>; comment?: string }
@@ -264,7 +317,7 @@ export class RunsService {
    * message is added on every call (its dedupe key makes that harmless), so a call that died between the two
    * steps is repaired by the next one.
    */
-  async answerReview(tenantId: string, reviewId: string, answer: HumanAnswer): Promise<{ runId: string }> {
+  async answerReview(tenantId: string, reviewId: string, answer: HumanAnswer, o: AnswerOrigin = {}): Promise<{ runId: string }> {
     const db = this.root.forTenant(tenantId)
     const r = (await db.query('select id, run_id, status, options from reviews where id = $1', [reviewId]))[0]
     if (!r) throw new NotFoundError(`review ${reviewId} not found`)
@@ -275,35 +328,57 @@ export class RunsService {
     const safe = await recording(db, tenantId)
     const recorded = safe.json(answer)
     const pending = recorded === JSON.stringify(answer) ? null : sealState([tenantId, r.run_id, 'resume'], JSON.stringify(answer), this.executionKey)
-    const won = await db.query(
-      `update reviews set status = 'answered', answer = $2::jsonb, answered_by = $3, pending_answer = $4, answered_at = now() where id = $1 and status = 'asked' returning id`,
-      [reviewId, recorded, answer.by ?? null, pending],
-    )
+    // A correction with hidden values is only stored as markers, so two different ones would look alike: a keyed
+    // fingerprint of the real one tells them apart. A credential or a custom hidden field gets no fingerprint.
+    const check = pending && answer.changes && !/\[REDACTED_(SECRET|CUSTOM)\]/.test(recorded)
+      ? createHmac('sha256', this.executionKey ?? executionKey()).update(JSON.stringify([tenantId, reviewId, stableHash(answer.changes)])).digest('hex')
+      : null
+    // the answer that counts and its audit row are written together, or neither is
+    const won = await db.transaction(async (tx) => {
+      const rows = await tx.query(
+        `update reviews set status = 'answered', answer = $2::jsonb, answered_by = $3, pending_answer = $4, answer_check = $5, answered_at = now() where id = $1 and status = 'asked' returning id`,
+        [reviewId, recorded, answer.by ?? null, pending, check],
+      )
+      if (rows.length) {
+        // names of the corrected fields only: no values and no comment
+        const detail = { decision: answer.decision, via: o.via, runId: r.run_id, changed: Object.keys(answer.changes ?? {}), slackUser: o.slackUser }
+        await tx.query(`insert into audit_log (tenant_id, actor, action, target, detail) values ($1,$2,'review.answered',$3,$4::jsonb)`, [tenantId, answer.by ?? 'system', reviewId, JSON.stringify(detail)])
+      }
+      return rows
+    })
     let stored: HumanAnswer | null = answer
     let sealed: string | null = pending
     let by: string | null = null
+    let storedCheck: string | null = check
     if (!won.length) {
-      const now = (await db.query('select status, answer, pending_answer, answered_by from reviews where id = $1', [reviewId]))[0]
+      const now = (await db.query('select status, answer, pending_answer, answer_check, answered_by from reviews where id = $1', [reviewId]))[0]
       // a cancel can land between the read above and the update
       if (now.status === 'cancelled') throw new ConflictError(`review ${reviewId} was closed because its run was cancelled`)
       stored = now.answer
       sealed = now.pending_answer
       by = now.answered_by
+      storedCheck = now.answer_check
     }
     const payload: RunJob | null = sealed
       ? { type: 'sealedResume', runId: r.run_id, state: sealed, reviewId }
       : stored ? { type: 'resume', runId: r.run_id, answer: stored, reviewId } : null
     if (payload) await this.queue.enqueue({ tenantId, queue: RUN_QUEUE, payload, dedupeKey: `resume:${reviewId}` })
     if (sealed) await db.query('update reviews set pending_answer = null where id = $1', [reviewId])
-    if (!stored || !agreesWith(answer, stored)) throw new ConflictError(`review ${reviewId} was already answered${by ? ` by ${by}` : ''}${stored ? `: ${stored.decision}` : ''}`)
+    // with a fingerprint on the row the later correction needs the same one; without, the recorded forms are compared
+    const same = () => (storedCheck ? storedCheck === check : stableHash(answer.changes) === stableHash(stored!.changes ?? {}))
+    if (!stored || !agreesWith(answer, stored, same)) throw new ConflictError(`review ${reviewId} was already answered${by ? ` by ${by}` : ''}${stored ? `: ${stored.decision}` : ''}`)
     return { runId: r.run_id }
   }
 
-  /** Cancels a queued or waiting run and closes its open reviews. A run that is running or over is left alone. Returns whether anything changed. */
+  /** Cancels a queued, running or waiting run and closes its open reviews. A run that is over is left alone. Returns whether anything changed. */
   async cancel(tenantId: string, runId: string): Promise<boolean> {
     return this.root.forTenant(tenantId).transaction(async (tx) => {
-      const rows = await tx.query(`update runs set status = 'cancelled', active_state = null, finished_at = now() where id = $1 and status in ('queued','waiting') returning id`, [runId])
+      const rows = await tx.query(`update runs set status = 'cancelled', active_state = null, finished_at = now() where id = $1 and status in ('queued','running','waiting') returning id`, [runId])
       if (!rows.length) return false
+      await tx.query('delete from checkpoint_writes where thread_id = $1', [runId])
+      await tx.query('delete from checkpoints where thread_id = $1', [runId])
+      // a box that was working is over too; the pass that runs it sees the cancel and stops
+      await tx.query(`update node_runs set status = 'cancelled', finished_at = now() where run_id = $1 and status in ('running','retrying')`, [runId])
       await tx.query(`update reviews set status = 'cancelled' where run_id = $1 and status = 'asked'`, [runId])
       // the same lock the event recorder takes (see lockRunLog), before the last sequence number is read
       await tx.query('select pg_advisory_xact_lock(2, hashtext($1))', [runId])
@@ -327,11 +402,16 @@ export class Worker {
       retryInMs?: number
       /** How often a busy worker tells the queue it is alive (must be well under the queue's stale time). */
       heartbeatMs?: number
+      /** How long `stop` waits for the jobs in hand before it hands them back. Must be shorter than the stop grace of whatever runs the process. */
+      drainMs?: number
       /** Ignored: the queue decides when a message has used its attempts. */
       maxAttempts?: number
       log?: Logger
     } = {},
   ) {}
+
+  /** One per job in hand. */
+  private jobs = new Set<AbortController>()
 
   /** Handle one message. Returns false when the queue was empty. */
   async tick(): Promise<boolean> {
@@ -340,6 +420,10 @@ export class Worker {
     const job = msg.payload as RunJob
     // another worker may have taken the message (this one looked dead for too long): then this pass must stop
     const lost = new AbortController()
+    this.jobs.add(lost)
+    const what = { workspace: msg.tenantId, run: job.runId, job: msg.id, type: job.type, attempt: msg.attempts }
+    const started = Date.now()
+    this.o.log?.info('run job started', what)
     const beat = setInterval(() => void this.queue.touch(msg.id, msg.attempts).then((mine) => { if (mine === false) lost.abort(new Error('another worker took this run over')) }).catch(() => {}), this.o.heartbeatMs ?? 30_000)
     try {
       const resume = job.type === 'sealedResume'
@@ -350,13 +434,20 @@ export class Worker {
       // a box with retry_for waits for its next round: the run starts again then, from its checkpoint
       if (r.retryAt) await this.queue.enqueue({ tenantId: msg.tenantId, queue: RUN_QUEUE, payload: { type: 'start', runId: job.runId } satisfies RunJob, runAt: r.retryAt, dedupeKey: `retry:${job.runId}:${r.retryAt.toISOString()}` })
       await this.queue.complete(msg.id, msg.attempts)
+      this.o.log?.info('run job finished', { ...what, status: r.status, ms: Date.now() - started })
     } catch (e) {
+      // stopped by us, and the pass is over: the message goes back as it was, and the next worker goes on from the checkpoint
+      if (lost.signal.reason instanceof Shutdown) {
+        await this.queue.release(msg.id, msg.attempts)
+        return true
+      }
       const text = redactor().text(String((e as Error).message ?? e))
-      const { final } = await this.queue.fail(msg.id, text, { retryInMs: this.o.retryInMs ?? 1000, attempts: msg.attempts })
+      const { final } = await this.queue.fail(msg.id, text, { retryInMs: this.o.retryInMs ?? backoffMs(msg.attempts), attempts: msg.attempts })
       this.o.log?.warn('run job failed', { workspace: msg.tenantId, run: job.runId, final, error: text })
       if (final) await this.engine.markFailed(msg.tenantId, job.runId, `worker gave up: ${text}`)
     } finally {
       clearInterval(beat)
+      this.jobs.delete(lost)
     }
     return true
   }
@@ -383,15 +474,26 @@ export class Worker {
     }
   }
 
-  /** Poll until `stop()` is called. */
-  loop(pollMs = 500): { stop: () => Promise<void> } {
+  /**
+   * Poll until `stop()` is called, with `concurrency` jobs at a time. `around` wraps every pass (the health address
+   * of `ops worker` uses it). `stop` waits `drainMs` for the jobs in hand and then hands them back.
+   */
+  loop(pollMs = 500, concurrency = 1, around: (pass: () => Promise<boolean>) => Promise<boolean> = (pass) => pass()): { stop: (drainMs?: number) => Promise<void> } {
     let stopped = false
-    const done = (async () => {
+    const lane = async () => {
       while (!stopped) {
-        const did = await this.safeTick()
+        const did = await around(() => this.safeTick())
         if (!did) await new Promise((r) => setTimeout(r, pollMs))
       }
-    })()
-    return { stop: async () => { stopped = true; await done } }
+    }
+    const done = Promise.all(Array.from({ length: concurrency }, lane))
+    return {
+      stop: async (drainMs = this.o.drainMs ?? 20_000) => {
+        stopped = true
+        const late = setTimeout(() => this.jobs.forEach((job) => job.abort(new Shutdown())), drainMs)
+        await done
+        clearTimeout(late)
+      },
+    }
   }
 }

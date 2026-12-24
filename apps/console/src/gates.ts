@@ -29,6 +29,7 @@ export const CONSOLE_ROUTES: Record<string, Gate> = {
   'GET /api/clients': { perm: 'builder.use' },
   'GET /api/clients/:name': { perm: 'builder.use' },
   'GET /api/clients/:name/file': { perm: 'builder.use' },
+  'GET /api/clients/:name/export': { perm: 'builder.use' },
   'POST /api/clients/:name/check': { perm: 'builder.use' },
   // the client's own data tables: the agency edits tables.yaml, only the owner runs its SQL
   'GET /api/clients/:name/tables': { perm: 'builder.use' },
@@ -58,7 +59,8 @@ export const CONSOLE_ROUTES: Record<string, Gate> = {
   'POST /api/runs/:id/boxes/:node/case': { perm: 'builder.use' },
   'POST /api/clients/:name/boxes/:box/cases/run': { perm: 'builder.use' },
   'GET /api/runs/:id/box/:node': { perm: 'platform.read' },
-  'POST /api/runs/:id/rerun-box': { perm: 'run.replay' },
+  // takes a prompt text and a model, and makes a new deployment: building, not replaying
+  'POST /api/runs/:id/rerun-box': { perm: 'build.write' },
   'POST /api/runs/:id/rerun-box/estimate': { perm: 'platform.read' },
   'GET /api/workflows/:name/graph': { perm: 'platform.read' },
   'GET /api/components/source': { perm: 'platform.read' },
@@ -78,5 +80,6 @@ export const CONSOLE_ROUTES: Record<string, Gate> = {
   'POST /api/projects/current/push': { perm: 'build.write', tenantless: true },
   'POST /api/projects/current/open-folder': { perm: 'builder.use', tenantless: true },
   'POST /api/projects/current/open-claude': { perm: 'builder.use', tenantless: true },
+  'POST /api/projects/current/open-codex': { perm: 'builder.use', tenantless: true },
   'GET /api/projects/current/runs': { perm: 'builder.use', tenantless: true },
 }

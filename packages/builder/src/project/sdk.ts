@@ -110,7 +110,7 @@ export function vendorSdk(projectRoot: string, src: SdkSources) {
     if (!existsSync(from)) throw new Error(`The SDK source ${f.from} is missing from ${src.root}.`)
     mkdirSync(dirname(join(dir, f.to)), { recursive: true })
     let text = readFileSync(from, 'utf8').replace(/\r\n/g, '\n')
-    if (f.to === 'ports/index.ts') text = text.replace(/^export \* from '\.\/(?:recording|state)\.ts'\n?/gm, '')
+    if (f.to === 'ports/index.ts') text = text.replace(/^export \* from '\.\/(?:recording|state|child-env)\.ts'\n?/gm, '')
     writeFileSync(join(dir, f.to), text)
   }
   writeFileSync(join(dir, 'core', 'index.ts'), CORE_INDEX)
@@ -119,7 +119,8 @@ export function vendorSdk(projectRoot: string, src: SdkSources) {
   writeFileSync(join(dir, 'shims.d.ts'), SHIMS_D_TS)
   writeFileSync(join(dir, 'tsconfig.base.json'), JSON.stringify(SDK_TSCONFIG, null, 2) + '\n')
   mkdirSync(join(dir, 'node_modules'), { recursive: true })
-  cpSync(src.zodDir, join(dir, 'node_modules', 'zod'), { recursive: true, dereference: true })
+  // without a filter, Node 22 on Windows copies to a garbled folder when the path is not plain ASCII
+  cpSync(src.zodDir, join(dir, 'node_modules', 'zod'), { recursive: true, dereference: true, filter: () => true })
   writeFileSync(
     join(dir, 'README.md'),
     'The Code Hands AI SDK, vendored so this project type-checks and tests with no internet and no global install.\nIt is a copy of the platform\'s component contract (`@ap/core`, `@ap/ports`, `@ap/components`) and of `zod`.\nCode Hands AI refreshes it when it is out of date. Do not edit it by hand. `node_modules/` here is not committed.\n',

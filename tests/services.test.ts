@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { FakeBroker, FakeMailbox, FixedClock, createPgliteDatabase } from '@ap/adapters'
+import { createSqlDatabase, type SqlDriver } from '@ap/connectors'
 import { BudgetService, ConnectionService, MonitoringService, isReadOnlySql, readOnlyDatabase, scoreOutput, Worker } from '@ap/services'
 import { MemoryVault } from '@ap/adapters'
 import { createPlatform, seedOrderIntake, loadEmails, type Platform } from '@ap/control-api'
@@ -35,14 +36,30 @@ describe('read-only connections', () => {
     await db.close()
   })
 
+  it.each(['postgres', 'mysql', 'mssql'] as const)('a read-only %s connection answers reads and refuses writes, as a box uses it', async (dialect) => {
+    const sent: { sql: string; readOnly: boolean }[] = []
+    const driver: SqlDriver = {
+      dialect,
+      withTransaction: (o, fn) => fn({ run: async (sql) => (sent.push({ sql, readOnly: o.readOnly }), [{ ok: 1 }]) }),
+      close: async () => {},
+    }
+    const cs = new ConnectionService(p.root, new MemoryVault(), { database: { sql: async () => createSqlDatabase(driver) }, http: {} })
+    await cs.upsert(T, { name: dialect, env: 'live', kind: 'sql', settings: {}, readOnly: true })
+    const db = await cs.database(T, dialect, 'live')
+    expect(await db.query('select 1 as ok')).toEqual([{ ok: 1 }])
+    await expect(db.query('delete from orders')).rejects.toThrow(/read-only/)
+    await expect(db.exec('drop table orders')).rejects.toThrow(/read-only/)
+    expect(() => db.transaction(async () => {})).toThrow(/read-only/)
+    expect(sent).toEqual([{ sql: 'select 1 as ok', readOnly: true }])
+  })
   it('keeps secrets out of rows, fetches them from the vault, rate limits, and dry-runs staging writes', async () => {
     const clock = new FixedClock(new Date('2026-01-01T00:00:00Z'))
     const target = await createPgliteDatabase()
     await target.exec('create table x (a int)')
-    const vault = new MemoryVault({ ERP_PW: 'secret-value' })
+    const vault = new MemoryVault({ AP_CONNECTION_ERP: 'secret-value' })
     let seen: string | undefined
     const cs = new ConnectionService(p.root, vault, { database: { mem: async (c) => ((seen = c.secret), target) }, http: {} }, clock)
-    await cs.upsert(T, { name: 'rl', env: 'live', kind: 'mem', settings: {}, readOnly: true, secretRef: 'ERP_PW', rateLimitPerMin: 2 })
+    await cs.upsert(T, { name: 'rl', env: 'live', kind: 'mem', settings: {}, readOnly: true, secretRef: 'AP_CONNECTION_ERP', rateLimitPerMin: 2 })
     await cs.upsert(T, { name: 'rl', env: 'staging', kind: 'mem', settings: { dryRunWrites: true }, readOnly: true })
     await expect(cs.upsert(T, { name: 'bad', env: 'live', kind: 'mem', settings: {}, readOnly: true, secretRef: 'pw=hunter2' })).rejects.toThrow(/name in the vault/)
     const db = await cs.database(T, 'rl', 'live')
@@ -226,8 +243,12 @@ describe('run queue', () => {
     const c2 = await q.claim(rq)
     expect([c2!.id, c2!.attempts]).toEqual([one.id, 2])
     await q.fail(one.id, 'x')
-    const c3 = await q.claim(rq)
-    expect(c3!.attempts).toBe(3)
+    // the platform gives a message five tries
+    for (let attempt = 3; attempt <= 4; attempt++) {
+      expect((await q.claim(rq))!.attempts).toBe(attempt)
+      await q.fail(one.id, 'x')
+    }
+    expect((await q.claim(rq))!.attempts).toBe(5)
     await q.fail(one.id, 'final')
     expect((await q.stats(rq)).failed).toBe(1)
     expect(await q.claim(rq)).toBeUndefined()
@@ -241,7 +262,7 @@ describe('run queue', () => {
     const engine = { process: async () => { throw new Error('db down') }, markFailed: async (_t: string, id: string, e: string) => void failed.push(`${id}:${e}`) }
     await p.queue.enqueue({ tenantId: T, queue: 'runs', payload: { type: 'start', runId: 'run_fake' }, dedupeKey: 'w-fail' })
     const w = new Worker(p.queue, engine as any, { retryInMs: 0 })
-    expect(await w.drain()).toBe(3)
+    expect(await w.drain()).toBe(5)
     expect(failed).toEqual(['run_fake:worker gave up: db down'])
   })
 })

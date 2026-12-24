@@ -13,7 +13,6 @@ Everything here runs in the demo engine with fakes. No blueprint calls a paid mo
 | `support-ticket-triage` | software, e-commerce, services | Support email is sorted, matched to help articles, and a suggested reply is put on the ticket (never sent). Urgent or unsure goes to senior support first | senior support | 7 cases, passing |
 | `lead-qualifying` | software, agencies, b2b services | A web form is checked against the CRM, scored against the ideal customer, filed hot (sales told), nurture, or dropped | none (sales acts on the message) | 6 cases, passing |
 | `document-intake` | legal, property, insurance, hr, finance | Contracts and forms become typed records; missing required fields go to the back office | back office | 7 cases, passing |
-| `code-change` | software teams, agencies | Plan, approve the plan, code on the local runner, tests with a loop back on failure, review the diff, approve, open a pull request | tech lead (3 gates) | 7 cases, passing |
 
 Run them:
 
@@ -21,7 +20,7 @@ Run them:
 pnpm blueprints                      # list
 pnpm blueprints search match supplier invoices
 pnpm blueprints run                  # every test set, in the demo engine
-pnpm blueprints run code-change
+pnpm blueprints run order-intake
 pnpm vitest run tests/blueprints.test.ts
 ```
 
@@ -118,6 +117,8 @@ The control API serves it: `GET /v1/blueprints?q=&businessType=&uses=a,b` and `G
 
 ## The code change blueprint and the local runner (Code Hands)
 
+**Not available: no process starts a code runner.** `code-change` is not in the library, so it cannot be picked, listed or run with `pnpm blueprints`. The folder and its test are kept; what follows describes that code.
+
 `code-change` is the blueprint where an agent writes code. The agent is not a model call inside the platform: it is a CLI agent on a machine the client controls, started by the local runner.
 
 ```mermaid
@@ -139,7 +140,7 @@ What the runner guarantees:
 - **A private working copy.** Every job gets its own `git clone --local` under the runner's work folder, branch `jiffy/<job id>`. The source repository is never written to, never fetched into and gets no branch. The copy is deleted after the job unless the runner is told to keep it.
 - **Repositories by name.** The runner is built with `repos: { shop: { path, testCommand } }`. A job names `shop`; it can never name a path. A job id is letters, digits, dash and underscore, so it cannot escape the work folder.
 - **No questions, no web tools.** The agent is started with no way to ask for permission, and a tool it was not given is refused, not waited on. Claude Code has WebFetch and WebSearch switched off; Codex runs in its `workspace-write` sandbox.
-- **No secrets.** The agent's environment is ours minus anything that looks like a secret (`*TOKEN*`, `*SECRET*`, `*KEY*`, `AWS_*`, `GITHUB_*`, `DATABASE_URL`), keeping only the agent's own credentials (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `CODEX_HOME`, `CLAUDE_CONFIG_DIR`, the two base URLs).
+- **No server secrets.** The agent's environment is built from a list: what any program needs (path, home and temporary folders, language, proxy and certificate settings) plus the names in `passEnv`, by default the agent's own credentials (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `CODEX_HOME`, `CLAUDE_CONFIG_DIR`, the two base URLs). If your tests need another variable, add it to `passEnv` or `env`.
 - **A time limit.** The process tree is killed at `timeoutSec`.
 - **Everything is reported in one shape.** Events are written into the run's event log as `runner.event` while the agent works (start, text, tool, tool_result, result, error, stderr, diff, tests). Beyond 400 events per job they are counted, not written, but the diff and test events always are.
 - **A diff and a test result come back.** The diff is taken against the commit the job started from, new files included, even if the agent committed. The test command runs in the copy after the agent exits, and the last 4,000 characters of its output come back so the next try can fix exactly that.

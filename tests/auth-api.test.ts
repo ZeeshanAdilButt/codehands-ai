@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { MemoryMailer } from '@ap/adapters'
 import { createApp, type Platform } from '@ap/control-api'
 import { can, ROLES, type Role } from '@ap/services'
-import { ROUTES } from '../apps/control-api/src/permissions.ts'
+import { ROUTES, registerRoutes } from '../apps/control-api/src/permissions.ts'
 import { T, basicLib, deploy, miniPlatform, runOnce } from './helpers.ts'
 
 const PW = 'correct horse battery'
@@ -125,8 +125,8 @@ describe('sign in', () => {
 
 describe('routes', () => {
   it('every /v1 route has a gate, and no gate is left over', () => {
-    const real = new Set(app.routes.filter((r) => r.path.startsWith('/v1/') && r.method !== 'ALL').map((r) => `${r.method} ${r.path}`))
-    expect([...real].filter((k) => !(k in ROUTES)).sort()).toEqual([])
+    const real = new Set(app.routes.filter((r) => r.method !== 'ALL').map((r) => `${r.method} ${r.path}`))
+    expect([...real].filter((k) => k.split(' ')[1].startsWith('/v1/') && !(k in ROUTES)).sort()).toEqual([])
     expect(Object.keys(ROUTES).filter((k) => !real.has(k)).sort()).toEqual([])
   })
 
@@ -188,6 +188,21 @@ describe('routes', () => {
     await req(owner, 'PATCH', `/v1/workspaces/${T}`, { allowPrompts: false })
   })
 
+  it('checks the rule of the route that runs when two routes overlap', async () => {
+    registerRoutes({ 'POST /v1/zz/fixed': { perm: 'live.promote' }, 'POST /v1/zz/:x': { perm: 'status.read' } })
+    try {
+      const overlap = createApp(p)
+      overlap.post('/v1/zz/fixed', (c) => c.json({ ran: 'fixed' }))
+      overlap.post('/v1/zz/:x', (c) => c.json({ ran: 'x' }))
+      const headers = { authorization: `Bearer ${tokens[`client-staff:${T}`]}`, 'x-tenant-id': T }
+      expect((await overlap.request('/v1/zz/fixed', { method: 'POST', headers })).status).toBe(403)
+      expect((await overlap.request('/v1/zz/other', { method: 'POST', headers })).status).toBe(200)
+    } finally {
+      delete ROUTES['POST /v1/zz/fixed']
+      delete ROUTES['POST /v1/zz/:x']
+    }
+  })
+
   it('only an owner puts a bundle live; a builder may use the other labels', async () => {
     const builder = tokens['agency-builder:*']
     const live = await req(builder, 'POST', '/v1/workflows/x/labels', { label: 'live', bundleId: 'b' }, { 'x-tenant-id': T })
@@ -195,6 +210,14 @@ describe('routes', () => {
     expect(live.body.error).toMatch(/owner/)
     expect((await req(builder, 'POST', '/v1/workflows/x/labels', { label: 'staging', bundleId: 'b' }, { 'x-tenant-id': T })).status).not.toBe(403)
     expect((await req(builder, 'POST', '/v1/workflows/x/rollback', {}, { 'x-tenant-id': T })).status).toBe(403)
+  })
+
+  it('a canary takes live runs, so only an owner sets one', async () => {
+    const canary = { label: 'canary', bundleId: 'b', splitPercent: 100 }
+    const builder = await req(tokens['agency-builder:*'], 'POST', '/v1/workflows/x/labels', canary, { 'x-tenant-id': T })
+    expect(builder.status).toBe(403)
+    expect(builder.body.error).toMatch(/owner/)
+    expect((await req(tokens['agency-owner:*'], 'POST', '/v1/workflows/x/labels', canary, { 'x-tenant-id': T })).status).not.toBe(403)
   })
 })
 
@@ -239,6 +262,26 @@ describe('workspaces keep clients apart', () => {
     expect(theirs[0].id).not.toBe(mine[0].id)
     // a run id from the other workspace is simply not found
     expect((await req(acme, 'GET', `/v1/client/runs/${theirs[0].id}`)).status).toBe(404)
+  })
+})
+
+describe('what a role may do with runs', () => {
+  it('a replay with its own prompt text needs the right to write prompts', async () => {
+    const source = (await req(tokens['agency-owner:*'], 'GET', '/v1/runs?workflow=double-it&limit=1', undefined, { 'x-tenant-id': T })).body[0]
+    const replay = (token: string, body: object) => req(token, 'POST', `/v1/runs/${source.id}/replay`, body, { 'x-tenant-id': T })
+    const admin = tokens[`client-admin:${T}`]
+    expect((await replay(admin, { promptTexts: { 'code/double': 'Write a long poem' } })).status).toBe(403)
+    expect((await replay(admin, {})).status).toBe(200)
+    expect((await replay(admin, { promptTexts: {} })).status).toBe(200)
+    expect((await replay(tokens['agency-builder:*'], { promptTexts: { 'code/double': 'x' } })).status).not.toBe(403)
+  })
+
+  it('client staff start the live version only', async () => {
+    const staff = tokens[`client-staff:${T}`]
+    const start = (body: object) => req(staff, 'POST', '/v1/workflows/double-it/runs', body, { 'x-tenant-id': T })
+    for (const label of ['draft', 'staging', 'canary']) expect((await start({ input: { n: 1 }, label })).status, label).toBe(403)
+    expect((await start({ input: { n: 1 }, label: 'live' })).status).toBe(202)
+    expect((await start({ input: { n: 1 } })).status).toBe(202)
   })
 })
 

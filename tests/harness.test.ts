@@ -30,6 +30,7 @@ describe('harness: retries, limits, policy, scoped connections', () => {
     expect(r.run.status).toBe('failed')
     expect(r.run.error).toMatch(/box "f" failed after 2 tries: boom 2/)
     expect(r.events.map((e) => e.type)).toContain('node.failed')
+    expect(r.nodes.find((n) => n.nodeId === 'f')).toMatchObject({ status: 'failed', attempt: 2 })
     await p.close()
   })
 

@@ -1,4 +1,4 @@
-import type { Hono } from 'hono'
+import type { Context, Hono } from 'hono'
 import type { Platform } from './platform.ts'
 import { HttpError, type Env } from './context.ts'
 
@@ -9,12 +9,17 @@ import { HttpError, type Env } from './context.ts'
  */
 export function registerClientRoutes(app: Hono<Env>, p: Platform) {
   const v = p.services.clientView
-  app.get('/v1/client/overview', async (c) => c.json(await v.overview(c.get('tenant'))))
-  app.get('/v1/client/runs', async (c) => c.json(await v.runs(c.get('tenant'), { workflow: c.req.query('workflow'), status: c.req.query('state'), limit: Number(c.req.query('limit') ?? 50) })))
+  // a guest is a stranger: people's names, what they wrote and the support address are left out
+  const guest = (c: Context<Env>) => c.get('caller').user?.guest === true
+  app.get('/v1/client/overview', async (c) => {
+    const o = await v.overview(c.get('tenant'))
+    return c.json(guest(c) ? { ...o, support: null } : o)
+  })
+  app.get('/v1/client/runs', async (c) => c.json(await v.runs(c.get('tenant'), { workflow: c.req.query('workflow'), status: c.req.query('state'), limit: Number(c.req.query('limit') ?? 50), offset: Number(c.req.query('offset') ?? 0) })))
   app.get('/v1/client/runs/:id', async (c) => {
     const r = await v.run(c.get('tenant'), c.req.param('id'))
     if (!r) throw new HttpError(404, 'run not found')
-    return c.json(r)
+    return c.json(guest(c) ? { ...r, support: null, reviews: r.reviews.map((x) => ({ ...x, answer: null, answeredBy: null })) } : r)
   })
   app.get('/v1/client/costs', async (c) => c.json(await v.costs(c.get('tenant'), Math.min(Number(c.req.query('days') ?? 30), 366))))
 }

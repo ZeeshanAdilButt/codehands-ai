@@ -1,3 +1,4 @@
+import { childEnv } from '@ap/ports'
 import { findExecutable, runProcess } from '@ap/ai-providers'
 import { existsSync } from 'node:fs'
 import { isAbsolute, join, normalize } from 'node:path'
@@ -44,10 +45,13 @@ export interface RepoStatus {
 
 const NL = String.fromCharCode(10)
 
+/** What git and gh see of the environment: their own settings and sign-ins, and nothing of the server's (hooks run with it). */
+const toolEnv = (o: GitEnv) => childEnv(o.env ?? process.env, [/^(GIT|GH|SSH|GPG|GCM)_/i, /^(GITHUB_TOKEN|GNUPGHOME|DISPLAY|WAYLAND_DISPLAY|DBUS_SESSION_BUS_ADDRESS)$/i])
+
 async function git(root: string, args: string[], o: GitEnv & { stdin?: string } = {}) {
   const exe = findExecutable('git', o.env ?? process.env)
   if (!exe) throw new GitError('Git is not installed, or it is not on the PATH. Install Git for Windows and start Code Hands AI again.')
-  return runProcess(exe, args, { cwd: root, stdin: o.stdin, env: o.env ?? process.env, timeoutMs: 60_000 })
+  return runProcess(exe, args, { cwd: root, stdin: o.stdin, env: toolEnv(o), timeoutMs: 60_000 })
 }
 
 export const gitInstalled = (o: GitEnv = {}) => !!findExecutable('git', o.env ?? process.env)
@@ -214,7 +218,7 @@ export interface GithubState {
 async function gh(args: string[], o: GitEnv & { cwd?: string } = {}) {
   const exe = findExecutable('gh', o.env ?? process.env)
   if (!exe) return undefined
-  return runProcess(exe, args, { cwd: o.cwd, env: o.env ?? process.env, timeoutMs: 120_000 })
+  return runProcess(exe, args, { cwd: o.cwd, env: toolEnv(o), timeoutMs: 120_000 })
 }
 
 export async function githubState(o: GitEnv = {}): Promise<GithubState> {

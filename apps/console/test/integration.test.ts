@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ScriptedProvider } from '@ap/ai-providers'
@@ -129,21 +129,81 @@ describe('Ask AI from a blueprint, with connectors and documents, in a client wo
     const view = (await call('owner', 'GET', `/v1/runs/${run.body.runId}`)).body
     expect([view.run.status, view.run.error]).toEqual(['finished', null])
 
-    // the client sees the run in their own view, without code or prompts, and the agency sees the cost
+    // a run of the draft is a test: the client does not see it
+    expect(JSON.stringify((await call('client', 'GET', '/v1/client/runs')).body)).not.toContain(run.body.runId)
+    expect((await call('client', 'GET', `/v1/client/runs/${run.body.runId}`)).status).toBe(404)
+
+    // once live, the client sees the run in their own view, without code or prompts, and the agency sees the cost
+    const draft = (await c.p.services.deployments.labels('acme-support', view.run.workflow)).draft!
+    await c.p.services.deployments.promote('acme-support', view.run.workflow, draft.bundleId, 'live')
+    const real = await c.p.services.ingress.api('acme-support', view.run.workflow, view.run.input)
+    await c.p.worker.drain()
     const runs = (await call('client', 'GET', '/v1/client/runs')).body
-    expect(JSON.stringify(runs)).toContain(run.body.runId)
-    expect((await call('client', 'GET', `/v1/client/runs/${run.body.runId}`)).status).toBe(200)
-    expect((await call('client', 'GET', `/v1/runs/${run.body.runId}`)).status).toBe(403)
+    expect(JSON.stringify(runs)).toContain(real.runId)
+    expect((await call('client', 'GET', `/v1/client/runs/${real.runId}`)).status).toBe(200)
+    expect((await call('client', 'GET', `/v1/runs/${real.runId}`)).status).toBe(403)
     expect((await call('owner', 'GET', '/v1/cost/dashboard')).status).toBe(200)
   }, 120000)
 
   it('tests a connection and says plainly when its secret is not set', async () => {
-    expect((await call('owner', 'PUT', '/v1/connections/hubspot-crm', { kind: 'hubspot', settings: {}, readOnly: false, secretRef: 'HUBSPOT_TOKEN_TEST' })).status).toBe(200)
+    expect((await call('owner', 'PUT', '/v1/connections/hubspot-crm', { kind: 'hubspot', settings: {}, readOnly: false, secretRef: 'AP_CONNECTION_HUBSPOT_TEST' })).status).toBe(200)
     const r = await call('owner', 'POST', '/v1/connections/hubspot-crm/test', {})
     expect(r.body.ok).toBe(false)
-    expect(r.body.detail).toMatch(/HUBSPOT_TOKEN_TEST/)
+    expect(r.body.detail).toMatch(/AP_CONNECTION_HUBSPOT_TEST/)
     const sample = await call('owner', 'POST', '/v1/connections/knowledge/test', { env: 'live' })
     expect(sample.body.ok).toBe(true)
     expect((await call('client', 'POST', '/v1/connections/knowledge/test', {})).status).toBe(403)
   })
 })
+
+describe('what one workspace can reach', () => {
+  const stored = async () => Promise.all((await c.p.documents.list('')).map(async (k) => ({ key: k, text: Buffer.from((await c.p.documents.get(k))!.data).toString('utf8') })))
+
+  it('a sample case cannot read a file outside its own folder', async () => {
+    const dir = join(scratch, 'clients', 'acme-support', 'probe')
+    mkdirSync(join(dir, 'tests'), { recursive: true })
+    writeFileSync(join(dir, 'workflow.yaml'), 'workflow: probe\nversion: 1\nnodes:\n  start: { use: triggers/manual }\nedges: []\n')
+    const outside = join(scratch, 'private')
+    mkdirSync(outside)
+    writeFileSync(join(outside, 'marker.txt'), 'marker-of-another-owner')
+    writeFileSync(join(dir, 'own.txt'), 'the folder own text')
+    // a link inside the folder that leads out of it
+    symlinkSync(outside, join(dir, 'link'), 'junction')
+    for (const [name, $file] of [['up', '../../../private/marker.txt'], ['linked', 'link/marker.txt'], ['mine', 'own.txt']]) {
+      expect((await call('builder', 'POST', '/api/clients/probe/cases', { name, input: { doc: { $file } } })).status).toBeLessThan(300)
+    }
+    const r = await call('builder', 'GET', '/api/clients/probe/samples')
+    expect(r.status).toBe(200)
+    expect(r.body.map((x: any) => x.label)).toEqual(['Test case: mine'])
+    const all = (await stored()).map((d) => d.text).join('\n')
+    expect(all).toContain('the folder own text')
+    expect(all).not.toContain('marker-of-another-owner')
+  })
+
+  it('a build of another workspace is not found by a path in the id', async () => {
+    const builds = join(c.projectData, 'tenants', 'other-ws', 'builds')
+    mkdirSync(builds, { recursive: true })
+    writeFileSync(join(builds, 'bld_other.json'), JSON.stringify({ id: 'bld_other', client: 'theirs', status: 'ready' }))
+    mkdirSync(join(c.projectData, 'tenants', 'acme-support', 'builds'), { recursive: true })
+    const r = await call('builder', 'GET', `/api/builds/${encodeURIComponent('../../other-ws/builds/bld_other')}`)
+    expect(r.status).toBe(404)
+  })
+
+  it('progress of another workspace\'s interview says nothing, and a bad id is not found', async () => {
+    await c.p.accounts.createWorkspace({ id: 'second-ws', name: 'Second' }, 'test')
+    const list = (await call('builder', 'GET', '/api/interviews')).body
+    const id = (list.interviews ?? list)[0].id
+    expect((await call('builder', 'GET', `/api/interviews/${id}/progress`)).body.provider).toBe('scripted')
+    expect((await call('builder', 'GET', `/api/interviews/${id}/progress`, undefined, 'second-ws')).body).toEqual({ busy: false, events: [], elapsedMs: 0 })
+    expect((await call('builder', 'GET', '/api/interviews/bad.id')).status).toBe(404)
+  })
+
+  it('an attachment\'s name cannot place the file outside the workspace', async () => {
+    const r = await call('owner', 'POST', '/api/clients/acme-support/run', { input: { from: 'a@example.com', subject: 's', body: 'b', attachments: [{ filename: '../../../../other-ws/stolen.txt', contentType: 'text/plain', data: 'sent' }] } })
+    expect(r.status).toBe(202)
+    const keys = (await c.p.documents.list('')).filter((k) => k.includes('stolen'))
+    expect(keys).toEqual([expect.stringMatching(/^acme-support\/console\/[0-9a-f]{12}\/stolen\.txt$/)])
+    expect(existsSync(join(c.projectData, 'other-ws'))).toBe(false)
+  })
+})
+

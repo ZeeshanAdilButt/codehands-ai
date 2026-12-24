@@ -6,6 +6,7 @@ import react from '@vitejs/plugin-react'
 export default defineConfig({
   root: 'web',
   plugins: [react()],
-  build: { outDir: '../dist', emptyOutDir: true, sourcemap: false, chunkSizeWarningLimit: 900 },
+  // one stylesheet: the order of the rules must not depend on which part of the page is loaded first
+  build: { outDir: '../dist', emptyOutDir: true, sourcemap: false, cssCodeSplit: false, chunkSizeWarningLimit: 900 },
   server: { port: 5188, proxy: { '/v1': 'http://127.0.0.1:8788', '/api': 'http://127.0.0.1:8788', '/healthz': 'http://127.0.0.1:8788' } },
 })

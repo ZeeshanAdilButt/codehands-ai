@@ -1,5 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { DEL, PUT, useGet } from '../api'
+import { budgetBody, dailyLimit, type LimitRow } from '../budget'
 import { PageHead, Spinner } from '../ui'
 import { Async, BarChart, Confirm, EmptyState, ErrorState, HBars, Meter, ScrollTable, Section, Skeleton, Stat, Tag, num, plural, usd, useAct, useQuery } from '../operate-ui'
 
@@ -88,7 +89,38 @@ export function Cost({ canEdit }: { canEdit: boolean }) {
           </Section>
         </>
       )}
+      <DailyLimit canEdit={canEdit} />
       <Budgets state={b} canEdit={canEdit} workflows={base.data?.perWorkflow.map((w) => w.workflow) ?? []} customers={(base.data?.perClient ?? []).map((c) => c.client).filter((c) => c !== '(none)')} />
+    </>
+  )
+}
+
+/** The one limit on this screen that stops runs. */
+function DailyLimit({ canEdit }: { canEdit: boolean }) {
+  const state = useGet<{ limits: LimitRow[]; usageToday: { costUsd: number } }>('/v1/budgets')
+  return (
+    <Section id="daily-limit" title="Stop runs at a daily limit" hint="When today's spend (UTC day) reaches this, new model calls are refused and those runs fail. Raise the limit, then rerun them.">
+      <Async state={state} what="the daily limit" rows={2}>{() => <DailyLimitForm row={dailyLimit(state.data!.limits)} spent={state.data!.usageToday.costUsd} canEdit={canEdit} saved={state.reload} />}</Async>
+    </Section>
+  )
+}
+
+function DailyLimitForm({ row, spent, canEdit, saved }: { row: LimitRow | undefined; spent: number; canEdit: boolean; saved: () => void }) {
+  const now = row?.max_cost_usd == null ? '' : String(Number(row.max_cost_usd))
+  const [amount, setAmount] = useState(now)
+  const { busy, act } = useAct(saved)
+  useEffect(() => setAmount(now), [now])
+  const body = budgetBody(row, amount)
+  return (
+    <>
+      <p>{now ? <>Runs stop at <b>{usd(Number(now))}</b> a day.</> : 'No daily limit is set, so spend never stops a run.'} <span className="muted">Spent today: {usd(spent)}.</span></p>
+      {canEdit ? (
+        <div className="op-inline-form">
+          <label className="field" style={{ maxWidth: 220 }}>Dollars a day, empty for none<input type="number" min={0.01} step="0.5" value={amount} onChange={(e) => setAmount(e.target.value)} /></label>
+          <button className="pri" disabled={!body || amount === now || busy === 'limit'} onClick={() => act('limit', () => PUT('/v1/budgets/tenant-day', body), amount.trim() ? 'Daily limit saved.' : 'Daily limit removed.')}>{busy === 'limit' ? <Spinner /> : 'Save the limit'}</button>
+          {!body && <span className="small muted">Type an amount above zero.</span>}
+        </div>
+      ) : <p className="small muted">The agency owner sets this.</p>}
     </>
   )
 }
@@ -100,7 +132,7 @@ function Budgets({ state, canEdit, workflows, customers }: { state: ReturnType<t
   const needsRef = f.scope !== 'tenant'
   const bad = !(Number(f.max) > 0) || !(Number(f.warn) >= 1 && Number(f.warn) <= 100) || (needsRef && !f.ref)
   return (
-    <Section flush id="budgets" title="Budgets" hint="A budget warns you when spend this day or month reaches the warning percent. It does not stop runs; the per run limits do that.">
+    <Section flush id="budgets" title="Budgets" hint="A budget warns you when spend this day or month reaches the warning percent. A budget below only warns.">
       <Async state={state} what="budgets" rows={3}>{() => state.data!.length === 0 ? <EmptyState title="No budgets yet">{canEdit ? 'Start with a daily limit for the whole workspace. You get a warning at 80 percent, here and in Alerts.' : 'The agency owner sets budgets.'}</EmptyState> : (
         <ul className="op-cards" style={{ margin: 0, padding: 0, listStyle: 'none' }}>
           {state.data!.map((x) => (

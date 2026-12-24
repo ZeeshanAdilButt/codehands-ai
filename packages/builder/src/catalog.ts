@@ -11,6 +11,8 @@ export interface CatalogEntry {
   inputFields: { name: string; type: string; required: boolean }[]
   outputFields: { name: string; type: string }[]
   prompts: string[]
+  /** A box of the workspace's own client folders, not of the shared library. */
+  own?: boolean
 }
 
 const typeOf = (s: any): string => {
@@ -31,6 +33,7 @@ export function catalogOf(registry: ComponentRegistry): CatalogEntry[] {
     const ports = typeof d.ports === 'function' ? null : (d.ports ?? ['default'])
     return {
       name: d.name,
+      ...(registry.owns(d.name) ? { own: true } : {}),
       kind: d.kind,
       description: d.description ?? '',
       ports,

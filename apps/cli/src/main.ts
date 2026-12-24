@@ -7,6 +7,7 @@ import { createApp, createPlatform, startTimers, resolveBindHost, loadEmails, re
 import { parseWorkflowYaml } from '@ap/core'
 import { readFileSync } from 'node:fs'
 import type { Platform } from '@ap/control-api'
+import { workerConcurrency } from '@ap/services'
 import { createBlueprintRegistry } from '../../../blueprints/index.ts'
 
 const T = 'demo-shop'
@@ -112,7 +113,7 @@ async function serveApi() {
   const p = await createPlatform({ dataDir: dataDir ? join(dataDir, 'db') : undefined, documentsDir: dataDir ? join(dataDir, 'files') : undefined })
   if (flag('seed') || !(await p.services.admin.tenants()).length) await seedOrderIntake(p, T)
   else await registerDemoSystems(p) // the stand-in ERP lives in this process, so a restart registers it again
-  const loop = p.worker.loop(500)
+  const loop = p.worker.loop(500, workerConcurrency())
   const timers = startTimers(p)
   const port = Number(opt('port') ?? process.env.PORT ?? 8787)
   const host = resolveBindHost(opt('host') ?? process.env.HOST, process.env.AP_API_KEY)

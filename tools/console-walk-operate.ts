@@ -60,23 +60,35 @@ export async function walkOperate(browser: Browser, combo: Combo, creds: { owner
   await step('runs: clear the filters', async () => { await page.click('button:has-text("Clear filters")') })
   await step('runs: a saved view', async () => { await page.click('.op-view button:has-text("Needs attention")'); await page.waitForTimeout(500) })
   await step('runs: next page', async () => { await go('/runs'); await page.click('button:has-text("Next")'); await page.waitForTimeout(500) })
-  await step('runs: open a run from the list', async () => { await go('/runs'); await page.locator('.dt tbody tr a').first().click(); await page.waitForSelector('.op-stats') })
+  await step('runs: open a run from the list', async () => { await go('/runs'); await page.locator('.dt tbody tr a').first().click(); await page.waitForSelector('.wf-row') })
 
   const failed = await first('status=failed&workflow=order-intake&mode=live')
   const finished = await first('status=finished&workflow=order-intake&mode=live')
   await step('run: tabs', async () => {
     await go(`/runs/${finished}`)
-    for (const t of ['Flow', 'Input and result', 'Events', 'Replays', 'Timeline']) { await page.click(`[role=tab]:has-text("${t}")`); await page.waitForTimeout(400); await h.inspect(page, `${where} ${t}`) }
+    await page.waitForSelector('.wf-row')
+    for (const t of ['Flow', 'Replays', 'Steps']) { await page.click(`[role=tab]:has-text("${t}")`); await page.waitForTimeout(400); await h.inspect(page, `${where} ${t}`) }
   })
   await step('run: a box and its tabs', async () => {
-    await page.locator('.op-step-head button').nth(3).click()
-    for (const t of ['Input', 'Output', 'Prompt', 'Calls', 'What changed']) { const tab = page.locator(`.op-step-body [role=tab]:has-text("${t}")`); if (await tab.count()) { await tab.first().click(); await page.waitForTimeout(200) } }
+    // a box that called a model has every tab
+    await page.click('.wf-bar button:has-text("Models")')
+    await page.locator('.wf-row[data-kind=box]').first().click()
+    await page.waitForSelector('.rp-detail .rp-two')
+    for (const t of ['Model', 'What changed', 'Calls', 'Record', 'Input and output']) { const tab = page.locator(`.rp-detail [role=tab]:has-text("${t}")`); if (await tab.count()) { await tab.first().click(); await page.waitForTimeout(200); await h.inspect(page, `${where} ${t}`) } }
+    await page.locator('.rp-detail button:has-text("JSON")').first().click()
+  })
+  await step('run: the list by keyboard', async () => {
+    await page.click('.wf-bar button:has-text("All")')
+    await page.locator('.wf-row').first().focus()
+    await page.keyboard.press('ArrowDown')
+    await page.waitForTimeout(200)
+    if (!(await page.evaluate(() => document.activeElement?.classList.contains('wf-row') && document.activeElement !== document.querySelector('.wf-row')))) throw new Error('the arrow key does not move in the list')
   })
   await step('run: rerun estimate and confirmation', async () => {
-    await page.locator('.op-step-body [role=tab]:has-text("Rerun")').click()
-    await page.selectOption('.op-step-body select >> nth=0', { index: 1 })
+    await page.click('button:has-text("Rerun from a box")')
+    await page.selectOption('.rp-detail select >> nth=0', { index: 1 })
     await page.waitForSelector('.op-estimate:has-text("Estimated cost")')
-    await page.click('.op-step-body button.pri')
+    await page.locator('.rp-detail button.pri').last().click()
     await page.waitForSelector('.modal:has-text("Rerun")')
   })
   await step('run: the rerun confirmation closes with Esc', async () => { await esc('the confirmation') })
@@ -147,7 +159,8 @@ export async function walkOperate(browser: Browser, combo: Combo, creds: { owner
   })
   await step('tests: a case with no recording cannot be checked', async () => {
     await page.locator('button:has-text("Run now"), button:has-text("Run again")').first().click(); await page.waitForSelector('.modal:has-text("no recording")')
-    await page.click('.modal button:has-text("Run now")'); await gone('.modal')
+    // the dialog stays until every case is scored
+    await page.click('.modal button:has-text("Run now")'); await page.waitForSelector('.modal', { state: 'detached', timeout: 60_000 })
     await page.waitForSelector('li:has([aria-label="Edit walk import"]) button:has-text("Why it failed")', { timeout: 60_000 })
     await page.click('li:has([aria-label="Edit walk import"]) button:has-text("Why it failed")')
     await page.waitForSelector('li:has([aria-label="Edit walk import"]) .notice.bad:has-text("Cannot be checked")'); await shoot('cannot-be-checked')

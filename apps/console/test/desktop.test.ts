@@ -85,6 +85,16 @@ describe('desktop mode guard', () => {
     expect(pre.headers.get('access-control-allow-origin')).toBeNull()
   })
 
+  it('lets the browser come back from Google, on that one path only', async () => {
+    const back = await get({ host: HOST, 'sec-fetch-site': 'cross-site' }, '/v1/oauth/google/email/callback?state=x&code=y')
+    expect(back.status).toBe(200)
+    expect(back.headers.get('content-type')).toContain('text/html')
+    expect(back.headers.get('location')).toBeNull()
+    expect((await get({ host: HOST, 'sec-fetch-site': 'cross-site' }, '/v1/oauth/google/email/start')).status).toBe(403)
+    expect((await get({ host: 'rebind.example.com', 'sec-fetch-site': 'cross-site' }, '/v1/oauth/google/email/callback?state=x')).status).toBe(403)
+    expect((await get({ host: HOST, origin: 'https://evil.example' }, '/v1/oauth/google/email/callback?state=x')).status).toBe(403)
+  })
+
   it('never adds CORS headers', async () => {
     const r = await get({ host: HOST, origin: ORIGIN })
     expect([...r.headers.keys()].filter((k) => k.startsWith('access-control'))).toEqual([])

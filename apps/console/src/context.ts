@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ChatApiProvider, ProviderRegistry, ScriptedProvider, SettingsStore, type AiProvider } from '@ap/ai-providers'
@@ -7,20 +7,25 @@ import * as zodNs from 'zod'
 import * as coreNs from '@ap/core'
 import * as portsNs from '@ap/ports'
 import * as componentsNs from '@ap/components'
-import { BuildManager, InterviewStore, ProjectRegistry, catalogOf, esbuildImporter, loadClientComponents, registerHostModules, setComponentImporter, type SdkSources } from '@ap/builder'
-import { combinedFakeModel, createPlatform, EnvVault, FileVault, LayeredVault, registerDemoSystems, seedOrderIntake, type Platform } from '@ap/control-api'
+import { BuildManager, InterviewStore, ProjectRegistry, catalogOf, closeBoxes, codeHere, esbuildImporter, isolatedCode, isolatedImporter, limitsFrom, preflight, registerHostModules, setComponentImporter, type LoadReport, type SdkSources } from '@ap/builder'
+import { combinedFakeModel, createPlatform, createSealer, EnvVault, FileVault, LayeredVault, prepareGuest, registerDemoSystems, seedOrderIntake, type Platform } from '@ap/control-api'
 import type { FetchFn } from '@ap/connectors'
 import type { BlueprintRegistry } from '@ap/blueprints'
-import type { ComponentDef } from '@ap/core'
 import { ProjectManager } from './projects.ts'
 import { openOnChosenDatabase, type DatabaseUse, type PostgresAccess } from './database.ts'
 import { systemLauncher, type Launcher } from './launcher.ts'
-import { blueprints as allBlueprints, createBlueprintRegistry } from '../../../blueprints/index.ts'
+import { blueprintComponents, blueprints as allBlueprints, createBlueprintRegistry } from '../../../blueprints/index.ts'
 
 export const DEMO_TENANT = 'demo-shop'
 
 /** Where blueprint stand-in systems (fake ERPs) keep their data, beside the platform database. */
 export const standInsDir = (dataDir: string) => join(dataDir, 'platform', 'stand-ins')
+
+/** The Anthropic key the owner saved in AI settings, out of the encrypted vault. */
+export async function savedAnthropicKey(vault: FileVault): Promise<string | undefined> {
+  const saved = await vault.get('anthropic')
+  return saved ? (JSON.parse(saved) as { apiKey?: string }).apiKey : undefined
+}
 
 export interface ConsoleContext {
   p: Platform
@@ -36,6 +41,8 @@ export interface ConsoleContext {
   /** Where this project's interviews, working copies and scratch live. Under `dataDir/projects/KEY` in the desktop app. */
   readonly projectData: string
   env: NodeJS.ProcessEnv
+  /** Whether the boxes of client folders run in processes of their own. */
+  boxIsolation: boolean
   settings: SettingsStore
   /** Secrets typed into the Connectors screen: an encrypted file under the data folder, outside git. Environment variables are looked at first. */
   vault: FileVault
@@ -50,7 +57,8 @@ export interface ConsoleContext {
   /** One build manager per workspace: its client folders are clients/<workspace>/. */
   buildsFor: (tenant: string) => BuildManager
   blueprints: BlueprintRegistry
-  catalog: () => ReturnType<typeof catalogOf>
+  /** The components a workspace may use: the platform's own and the ones built in its client folders. */
+  catalog: (tenant: string) => ReturnType<typeof catalogOf>
   /** The platform's own components (library and blueprints), without any built in a client folder. Generate uses only these, so accepting a Build never changes what a spec generates. */
   baseCatalog: () => ReturnType<typeof catalogOf>
   close: () => Promise<void>
@@ -73,6 +81,10 @@ export interface ConsoleOptions {
   /** How a Postgres from DATABASE_URL or the Database screen is reached and opened (tests pass stand-ins). */
   postgres?: PostgresAccess
   env?: NodeJS.ProcessEnv
+  /** Told which step of the start is under way, so a slow first start can be waited for and shown. */
+  onProgress?: (step: string) => void
+  /** Copy the built-in database aside before this version upgrades it (the desktop app). */
+  keepCopyBeforeUpgrade?: boolean
   /** A script of model replies. Adds a "Scripted replies (testing only)" choice. */
   scriptFile?: string
   /** Replaces the network for connections (tests answer from a stand-in). */
@@ -81,13 +93,18 @@ export interface ConsoleOptions {
   providerOverrides?: ConstructorParameters<typeof ProviderRegistry>[0]['overrides']
   anthropicBaseUrl?: string
   modelFetch?: typeof fetch
-  claude?: { command?: string; prefixArgs?: string[] }
-  codex?: { command?: string; prefixArgs?: string[] }
+  claude?: { command?: string; prefixArgs?: string[]; passEnv?: RegExp[] }
+  codex?: { command?: string; prefixArgs?: string[]; passEnv?: RegExp[] }
 }
 
 export const defaultRepoRoot = fileURLToPath(new URL('../../../', import.meta.url))
 
 /** Everything the console needs on one machine: the platform with the demo workspace, the AI choices, the interview and build stores. */
+/** A client box that did not load is missing from the library: the log says which, and why. */
+function logFailedBoxes(log: Platform['log'], report: LoadReport): void {
+  for (const f of report.failed) log.warn('a client box could not be loaded, so it is not available', { file: f.file, error: f.error })
+}
+
 export async function createConsoleContext(o: ConsoleOptions = {}): Promise<ConsoleContext> {
   const repoRoot = o.repoRoot ?? defaultRepoRoot
   const dataDir = o.dataDir ?? join(repoRoot, '.data', 'console')
@@ -98,14 +115,23 @@ export async function createConsoleContext(o: ConsoleOptions = {}): Promise<Cons
 
   if (!o.memory) mkdirSync(join(dataDir, 'platform'), { recursive: true })
   // every blueprint's boxes and stand-in model are part of the platform, so a blueprint-based workflow compiles in any workspace
-  const seen = new Set<string>()
-  const components: ComponentDef[] = allBlueprints.flatMap((b) => b.components).filter((d) => !seen.has(d.name) && !!seen.add(d.name))
+  const components = blueprintComponents()
   // links in invitation and reset mail point at this console
   const here = env.AP_CONSOLE_URL || `http://127.0.0.1:${o.port ?? env.PORT ?? 8788}`
   const vault = new FileVault({ file: join(dataDir, 'vault.enc.json'), keyFile: join(dataDir, 'vault.key'), passphrase: env.JIFFY_VAULT_KEY })
   const aiVault = new FileVault({ file: join(dataDir, 'ai-keys.enc.json'), keyFile: join(dataDir, 'ai-keys.key'), passphrase: env.JIFFY_VAULT_KEY })
+  // a client folder's boxes run in their own processes (packages/builder/src/isolation), in the desktop app as well, and
+  // so do the ones a deployment carries
+  const isolate = env.AP_BOX_ISOLATION !== 'off'
+  preflight() // also takes the server's own node option out of what the programs it starts inherit
+  const cacheDir = join(dataDir, 'component-cache')
+  const sdk = o.projects?.sdk ?? { root: defaultRepoRoot, zodDir: join(defaultRepoRoot, 'node_modules', 'zod') }
+  const isolation = { repoRoot: sdk.root, zodDir: sdk.zodDir, cacheDir, limits: limitsFrom(env) }
+  // with isolation off, client code is compiled here and uses this process's own zod and platform (one copy of each)
+  if (!isolate) registerHostModules({ zod: zodNs, '@ap/core': coreNs, '@ap/ports': portsNs, '@ap/components': componentsNs })
+  o.onProgress?.('Setting up the database')
   // DATABASE_URL, else the database saved on the Database screen, else the built-in one
-  const chosen = await openOnChosenDatabase({ dataDir, env, postgres: o.postgres }, (database) => createPlatform({
+  const chosen = await openOnChosenDatabase({ dataDir, env, postgres: o.postgres, keepCopy: o.keepCopyBeforeUpgrade }, (database) => createPlatform({
     ...database,
     modelFetch: o.modelFetch,
     savedChatKey: async (id) => {
@@ -113,12 +139,14 @@ export async function createConsoleContext(o: ConsoleOptions = {}): Promise<Cons
       return saved ? JSON.parse(saved) : undefined
     },
     vault: new LayeredVault([new EnvVault(env), vault]),
+    // two-step sign-in secrets: AP_ACCOUNT_KEY when set (needed with a shared database), else a key file in the data folder
+    sealer: createSealer({ passphrase: env.AP_ACCOUNT_KEY, keyFile: join(dataDir, 'account.key') }),
     connectorFetch: o.connectorFetch,
     consoleUrl: here,
     publicUrl: here,
     components,
+    codeLoader: isolate ? isolatedCode(isolation) : codeHere({ cacheDir }),
     fakeModel: combinedFakeModel(allBlueprints.map((b) => b.fakeModel)),
-    worker: { retryInMs: 200 },
     // a busy model provider is waited out twice (0.5 s, then 1 s) before its fallback; every try counts for the breaker
     modelRetries: { retries: 2, backoffMs: 500 },
     dataDir: o.memory ? undefined : join(dataDir, 'platform', 'db'),
@@ -126,24 +154,37 @@ export async function createConsoleContext(o: ConsoleOptions = {}): Promise<Cons
     env,
   }))
   const p = chosen.platform
+  o.onProgress?.('Loading the sample workspace')
   const seeded = (await p.services.admin.tenants()).some((t: any) => t.id === DEMO_TENANT)
   if (!seeded) await seedOrderIntake(p, DEMO_TENANT)
   else await registerDemoSystems(p) // the stand-in ERP lives in this process, so a restart registers it again
+  await prepareGuest(p)
   // blueprints whose stand-in systems keep their data on disk register them again for every workspace they were set up in
   const standIns = o.memory ? undefined : standInsDir(dataDir)
   for (const t of await p.services.admin.tenants()) for (const b of allBlueprints) if (b.restore) await b.restore(p, t.id, { dataDir: standIns })
 
   const settings = new SettingsStore(join(dataDir, 'settings.json'))
+  // older versions kept the Anthropic key in settings.json in plain text: move it to the vault, and only then remove it
+  const plain = settings.read().anthropicApiKey
+  if (plain) {
+    try {
+      await aiVault.set('anthropic', JSON.stringify({ apiKey: plain }))
+      settings.update({ anthropicApiKey: undefined })
+    } catch (e) {
+      p.log.warn('the saved Anthropic key could not be moved to the encrypted vault, so it is still in settings.json', { error: e })
+    }
+  }
   const extra: AiProvider[] = [
-    ...p.chatProviders.map((api) => new ChatApiProvider(api, () => settings.read()[`${api.id}Model`])),
+    ...p.chatProviders.map((api) => new ChatApiProvider(api, () => settings.read()[`${api.id}Model`], o.modelFetch)),
     ...(o.extraProviders ?? []),
   ]
   if (o.scriptFile && existsSync(o.scriptFile)) extra.push(new ScriptedProvider(JSON.parse(readFileSync(o.scriptFile, 'utf8'))))
-  const providers = new ProviderRegistry({ settings, env, extra, overrides: o.providerOverrides, anthropicBaseUrl: o.anthropicBaseUrl, claude: o.claude, codex: o.codex })
+  const providers = new ProviderRegistry({ settings, env, extra, overrides: o.providerOverrides, anthropicBaseUrl: o.anthropicBaseUrl, anthropicFetch: o.modelFetch, savedAnthropicKey: () => savedAnthropicKey(aiVault), claude: o.claude, codex: o.codex })
 
-  const catalog = () => catalogOf(p.registry)
+  const catalog = (tenant?: string) => catalogOf(tenant ? p.registry.scoped(tenant) : p.registry)
   const baseNames = new Set(p.registry.list().map((d) => d.name))
-  const baseCatalog = () => catalog().filter((e) => baseNames.has(e.name))
+  // no workspace's own boxes: the registry itself holds only the platform's
+  const baseCatalog = () => catalogOf(p.registry).filter((e) => baseNames.has(e.name))
   const projects = new ProjectManager({
     enabled: !!o.projects,
     fixedClientsDir,
@@ -151,14 +192,12 @@ export async function createConsoleContext(o: ConsoleOptions = {}): Promise<Cons
     registry: new ProjectRegistry(o.projects?.registryFile ?? join(dataDir, 'projects.json')),
     sdk: o.projects?.sdk ?? { root: repoRoot, zodDir: join(repoRoot, 'node_modules', 'zod') },
     components: p.registry,
+    onLoaded: (report) => logFailedBoxes(p.log, report),
     gitEnv: o.projects?.gitEnv,
-    baseNames,
   })
-  if (o.projects) {
-    // components of a project folder are compiled here and use this process's own zod and platform (one copy of each)
-    registerHostModules({ zod: zodNs, '@ap/core': coreNs, '@ap/ports': portsNs, '@ap/components': componentsNs })
-    setComponentImporter(esbuildImporter({ cacheDir: join(dataDir, 'component-cache') }))
-  }
+  if (!isolate) p.log.warn('box isolation is off: the code of client boxes runs inside the server process, with its secrets and files')
+  // from any folder: a desktop project, or a JIFFY_CLIENTS_DIR outside the repository, has no node_modules
+  setComponentImporter(isolate ? isolatedImporter(isolation) : esbuildImporter({ cacheDir }))
   const buildManagers = new Map<string, BuildManager>()
   const buildsFor = (tenant: string) => {
     const root = projects.root()
@@ -171,8 +210,8 @@ export async function createConsoleContext(o: ConsoleOptions = {}): Promise<Cons
         repoRoot,
         clientsDir: join(cdir, tenant),
         dataDir: join(projects.dataDir(), 'tenants', tenant),
-        registry: p.registry,
-        catalog: catalog(),
+        registry: p.registry.scoped(tenant),
+        catalog: catalog(tenant),
         librarySrc: o.tools?.librarySrc ?? join(repoRoot, 'packages', 'components', 'src'),
         // a project type-checks against its own vendored SDK, with no internet and no global install
         ...(root ? { tsconfigBase: join(root, '.jiffy', 'sdk', 'tsconfig.base.json') } : {}),
@@ -189,18 +228,19 @@ export async function createConsoleContext(o: ConsoleOptions = {}): Promise<Cons
     if (!i) interviewStores.set(d, (i = new InterviewStore(d)))
     return i
   }
+  o.onProgress?.('Loading your projects')
   if (o.projects) {
     // the project that was open last time (or the one asked for) is opened again; its components load with it
     await projects.restore()
     if (o.projects.open) await projects.open(o.projects.open)
   } else {
     // accepted client components of every workspace are loaded again on start
-    for (const t of readdirSync(fixedClientsDir, { withFileTypes: true }).filter((d) => d.isDirectory())) await loadClientComponents(join(fixedClientsDir, t.name), p.registry)
+    await projects.loadComponents()
   }
   void providers.readiness().catch(() => {}) // warm the readiness check so the first screen is quick
 
   return {
-    p, env, vault, aiVault, tenant: DEMO_TENANT, repoRoot, dataDir, librarySrc: o.tools?.librarySrc ?? join(repoRoot, 'packages', 'components', 'src'), launcher: o.launcher ?? systemLauncher, settings, providers, projects, buildsFor, blueprints: createBlueprintRegistry(), catalog, baseCatalog, database: chosen.use, close: async () => { await p.close(); await chosen.close() },
+    p, env, boxIsolation: isolate, vault, aiVault, tenant: DEMO_TENANT, repoRoot, dataDir, librarySrc: o.tools?.librarySrc ?? join(repoRoot, 'packages', 'components', 'src'), launcher: o.launcher ?? systemLauncher, settings, providers, projects, buildsFor, blueprints: createBlueprintRegistry(), catalog, baseCatalog, database: chosen.use, close: async () => { await p.close(); closeBoxes(); await chosen.close() },
     get clientsDir() { return projects.clientsDir() },
     get projectData() { return projects.dataDir() },
     get interviews() { return interviewsNow() },

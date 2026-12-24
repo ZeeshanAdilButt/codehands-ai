@@ -182,8 +182,9 @@ export function checkClient(clientsDir: string, client: string, registry: Compon
 // ---- Components the owner accepted --------------------------------------------------------------------------
 
 /**
- * How a component file is loaded. By default it is a plain import (tsx and vitest run TypeScript). The packaged app has no
- * TypeScript loader, so it sets one that compiles the file first (see apps/desktop).
+ * How a component file is loaded. By default it is a plain import (tsx and vitest run TypeScript), which finds zod only
+ * inside the repository. The console and a server set isolatedImporter, which loads a component from any folder and runs it
+ * in a process of its own; esbuildImporter is for a console started with AP_BOX_ISOLATION=off (see component-loader.ts).
  */
 export type ComponentImporter = (file: string) => Promise<{ default?: unknown } & Record<string, unknown>>
 const plainImport: ComponentImporter = (file) => import(/* @vite-ignore */ pathToFileURL(file).href + `?v=${Date.now()}`)
@@ -193,10 +194,12 @@ export function setComponentImporter(fn: ComponentImporter | undefined) {
 }
 export const importComponent: ComponentImporter = (file) => importer(file)
 
-/** Puts a definition into the registry, replacing an older one of the same name (the registry has no replace). */
-export function registerOrReplace(registry: ComponentRegistry, def: ComponentDef) {
-  if (!registry.has(def.name)) registry.register(def)
-  else (registry as any).map?.set(def.name, def)
+/** The definition a component file exports, checked against the name it is used by. */
+export function componentIn(mod: { default?: unknown }, name: string): ComponentDef {
+  const def = mod.default as ComponentDef | undefined
+  if (!def?.name || !def.run || !def.config || !def.input || !def.output) throw new Error('the file does not default-export defineComponent({...})')
+  if (def.name !== name) throw new Error(`the component is named "${def.name}" but its folder says "${name}"`)
+  return def
 }
 
 export interface LoadReport {
@@ -204,12 +207,19 @@ export interface LoadReport {
   failed: { file: string; error: string }[]
 }
 
-/** Loads `clients/*\/components/<folder>/<name>/component.ts` into the registry so workflows can use them. */
-export async function loadClientComponents(clientsDir: string, registry: ComponentRegistry, only?: string): Promise<LoadReport> {
+/**
+ * Loads `<dir>/*\/components/<folder>/<name>/component.ts`. Give the registry of the workspace the folder belongs to
+ * (`registry.scoped`), and `folderOf` to keep the boxes of each client folder apart as well (`registry.folder`).
+ */
+export async function loadClientComponents(clientsDir: string, registry: ComponentRegistry, only?: string, folderOf?: (client: string) => ComponentRegistry): Promise<LoadReport> {
   const report: LoadReport = { loaded: [], failed: [] }
+  registry.forgetRefused(only)
   if (!existsSync(clientsDir)) return report
   for (const c of readdirSync(clientsDir)) {
     if (only && c !== only) continue
+    // a folder without boxes counts as loaded too
+    const into = folderOf?.(c) ?? registry
+    into.forgetRefused(c)
     const base = join(clientsDir, c, 'components')
     if (!existsSync(base)) continue
     for (const folder of readdirSync(base)) {
@@ -219,14 +229,13 @@ export async function loadClientComponents(clientsDir: string, registry: Compone
         const file = join(fdir, name, 'component.ts')
         if (!existsSync(file)) continue
         try {
-          const mod = await importComponent(file)
-          const def = mod.default as ComponentDef | undefined
-          if (!def?.name || !def.run || !def.config || !def.input || !def.output) throw new Error('the file does not default-export defineComponent({...})')
-          if (def.name !== `${folder}/${name}`) throw new Error(`the component is named "${def.name}" but its folder says "${folder}/${name}"`)
-          registerOrReplace(registry, def)
+          const def = componentIn(await importComponent(file), `${folder}/${name}`)
+          into.put(def)
           report.loaded.push(def.name)
         } catch (e) {
-          report.failed.push({ file: relative(clientsDir, file).replace(/\\/g, '/'), error: (e as Error).message })
+          const error = (e as Error).message
+          into.refuse(`${folder}/${name}`, `the client's own box "${folder}/${name}" could not be used: ${error}`, c)
+          report.failed.push({ file: relative(clientsDir, file).replace(/\\/g, '/'), error })
         }
       }
     }

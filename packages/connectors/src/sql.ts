@@ -111,6 +111,7 @@ export function createSqlDatabase(driver: SqlDriver, o: SqlOptions = {}): Databa
   const timeoutMs = o.timeoutMs ?? 30_000
   const d = driver.dialect
   const db: Database = {
+    readOnly,
     async query<T = Record<string, any>>(sql: string, params: unknown[] = []): Promise<T[]> {
       if (readOnly) {
         const c = checkReadOnlySql(sql, d)
@@ -142,7 +143,7 @@ export function createSqlDatabase(driver: SqlDriver, o: SqlOptions = {}): Databa
       )
     },
   }
-  return db
+  return Object.assign(db, { close: () => driver.close() })
 }
 
 // ---- real drivers (each loads its library only when used; never run in tests against a real server) ----
@@ -151,6 +152,8 @@ export function createSqlDatabase(driver: SqlDriver, o: SqlOptions = {}): Databa
 export async function postgresDriver(connectionString: string): Promise<SqlDriver> {
   const { default: pg } = await import('pg')
   const pool = new pg.Pool({ connectionString, max: 4 })
+  // the pool is kept: a connection the server drops while idle must not end the process. The next call connects again.
+  pool.on('error', () => {})
   return pgDriverFromPool(pool)
 }
 export function pgDriverFromPool(pool: { connect(): Promise<{ query(sql: string, p?: unknown[]): Promise<{ rows: any[] }>; release(): void }>; end(): Promise<void> }): SqlDriver {
@@ -214,6 +217,8 @@ export function mysqlDriverFromPool(pool: { getConnection(): Promise<{ query(o: 
 export async function mssqlDriver(connectionString: string): Promise<SqlDriver> {
   const mssql = await import('mssql')
   const pool = await new mssql.ConnectionPool(connectionString).connect()
+  // as for Postgres: the pool is kept, and an error on an idle connection must not end the process
+  pool.on('error', () => {})
   return mssqlDriverFromPool(pool as any)
 }
 export function mssqlDriverFromPool(pool: { request(): { input(n: string, v: unknown): unknown; query(sql: string): Promise<{ recordset?: any[] }> }; close(): Promise<void> }): SqlDriver {

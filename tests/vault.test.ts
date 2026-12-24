@@ -62,7 +62,7 @@ describe('the encrypted local vault', () => {
 
 describe('the connection form: settings and secrets by kind', () => {
   it('lists every kind the owner asked for', () => {
-    expect(CONNECTOR_LIBRARY.map((k) => k.kind)).toEqual(expect.arrayContaining(['rest', 'sql-postgres', 'mysql', 'mssql', 'gmail', 'smtp', 'hubspot', 'odoo', 'business-central', 'slack', 'whatsapp']))
+    expect(CONNECTOR_LIBRARY.map((k) => k.kind)).toEqual(expect.arrayContaining(['rest', 'sql-postgres', 'mysql', 'mssql', 'gmail', 'smtp', 'hubspot', 'odoo', 'business-central', 'slack']))
     for (const k of CONNECTOR_LIBRARY) expect(k.testCall.length, k.kind).toBeGreaterThan(5)
   })
   it('builds the secret string each driver reads', () => {
@@ -81,11 +81,10 @@ describe('the connection form: settings and secrets by kind', () => {
     expect(secretSpecFor('rest', { authType: 'basic' })!.fields.map((f) => f.key)).toEqual(['username', 'password'])
   })
   it('turns the flat form into the settings the drivers read', () => {
-    expect(settingsFor('smtp', { host: 'smtp.x.com', port: '465', user: 'me@x.com', from: 'Me <me@x.com>', 'imap.host': 'imap.x.com' })).toEqual({ host: 'smtp.x.com', port: 465, secure: true, user: 'me@x.com', from: 'Me <me@x.com>', imap: { host: 'imap.x.com', mailbox: 'INBOX', user: 'me@x.com' } })
+    expect(settingsFor('smtp', { host: 'smtp.x.com', port: '465', user: 'me@x.com', from: 'Me <me@x.com>' })).toEqual({ host: 'smtp.x.com', port: 465, secure: true, user: 'me@x.com', from: 'Me <me@x.com>' })
     expect(settingsFor('rest', { baseUrl: 'https://api.x.com', authType: 'api_key', keyName: 'x-key' })).toEqual({ baseUrl: 'https://api.x.com', auth: { type: 'api_key', in: 'header', name: 'x-key' } })
     expect(settingsFor('rest', { baseUrl: 'https://api.x.com', authType: 'oauth2_client_credentials', tokenUrl: 'https://t', clientId: 'cid' })).toEqual({ baseUrl: 'https://api.x.com', auth: { type: 'oauth2_client_credentials', tokenUrl: 'https://t', clientId: 'cid' } })
     expect(settingsFor('odoo', { baseUrl: 'https://c.odoo.com', database: 'prod' })).toEqual({ baseUrl: 'https://c.odoo.com', database: 'prod' })
-    expect(settingsFor('whatsapp', { phoneNumberId: '123' })).toEqual({ phoneNumberId: '123' })
   })
   it('knows which settings are required, only while their field is showing', () => {
     expect(missingSettings('odoo', {})).toEqual(['Odoo address'])

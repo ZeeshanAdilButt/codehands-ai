@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
-import { PUT, getTenant, useGet, when } from '../api'
+import { useContext, useEffect, useMemo, useState } from 'react'
+import { Hosted, PUT, getTenant, useGet, when } from '../api'
 import { boxStats } from '../canvas-stats'
 import { PromptEditor } from '../PromptEditor'
 import { RunTest } from '../RunTest'
@@ -13,8 +13,9 @@ import {
 const usd = (n: number) => `$${(n ?? 0).toFixed(n < 1 ? 4 : 2)}`
 
 export function Workflows() {
+  const hosted = useContext(Hosted)
   const wf = useGet<any[]>('/v1/workflows')
-  const clients = useGet<any[]>('/api/clients')
+  const clients = useGet<any[]>(hosted ? null : '/api/clients')
   const wfCols: Column<any>[] = [
     { key: 'name', header: 'Workflow', primary: true, sort: (w) => w.name, cell: (w) => w.name },
     { key: 'labels', header: 'Labels', cell: (w) => <span className="row">{Object.keys(w.labels).map((l) => <Chip key={l} status={l === 'live' ? 'success' : undefined}>{l}</Chip>)}</span> },
@@ -30,19 +31,19 @@ export function Workflows() {
   ]
   return (
     <>
-      <PageHeader title="Workflows" description="Everything this workspace runs, and the client folders Ask AI has written." actions={<LinkButton variant="primary" href="#/ask" icon="sparkles">Ask AI to build one</LinkButton>} />
+      <PageHeader title="Workflows" description={hosted ? 'Everything this workspace runs. Building is done in the console on your own machine.' : 'Everything this workspace runs, and the client folders Ask AI has written.'} actions={hosted ? undefined : <LinkButton variant="primary" href="#/ask" icon="sparkles">Ask AI to build one</LinkButton>} />
       <Card title="Deployed workflows" description="Open one to see its boxes, prompts and recent results." flush>
         {!wf.data ? <Loading what="workflows" /> : (
           <DataTable caption="Deployed workflows" columns={wfCols} rows={wf.data} rowKey={(w) => w.name} rowHref={(w) => `#/workflow/${w.name}`}
-            empty={<EmptyState icon="workflow" title="No workflow is deployed" action={<LinkButton variant="primary" size="sm" href="#/ask">Ask AI to build one</LinkButton>}>A deployed workflow is a client folder that was deployed as a draft. Finish an interview, generate the files, then deploy from the client folder.</EmptyState>} />
+            empty={hosted ? <EmptyState icon="workflow" title="No workflow is deployed">A workflow appears here once it has been deployed to this server.</EmptyState> : <EmptyState icon="workflow" title="No workflow is deployed" action={<LinkButton variant="primary" size="sm" href="#/ask">Ask AI to build one</LinkButton>}>A deployed workflow is a client folder that was deployed as a draft. Finish an interview, generate the files, then deploy from the client folder.</EmptyState>} />
         )}
       </Card>
-      <Card title="Client folders" description={<>Written by Ask AI into <code>clients/</code>. They are plain files you can commit.</>} flush>
+      {!hosted && <Card title="Client folders" description={<>Written by Ask AI into <code>clients/</code>. They are plain files you can commit.</>} flush>
         {!clients.data ? <Loading what="client folders" /> : (
           <DataTable caption="Client folders" columns={clientCols} rows={clients.data} rowKey={(c) => c.name} rowHref={(c) => `#/clients/${c.name}`}
             empty={<EmptyState icon="folder" title="No client folder yet" action={<LinkButton size="sm" href="#/ask">Go to Ask AI</LinkButton>}>A client folder holds the files of one workflow. It appears when you press Generate at the end of an interview.</EmptyState>} />
         )}
-      </Card>
+      </Card>}
     </>
   )
 }
@@ -78,13 +79,15 @@ type DTab = 'prompt' | 'tools' | 'output' | 'behaviour' | 'code' | 'history' | '
  */
 export function BoxDrawer({ id, ir, onClose, extra, extraLabel = 'This run', extraFirst }: { id: string; ir: any; onClose: () => void; /** A tab of its own for what belongs to the page that opened the drawer (a run's result, a delete button). */ extra?: React.ReactNode; extraLabel?: string; extraFirst?: boolean }) {
   const dialog = useDialog<HTMLElement>({ modal: false })
+  // the source of a box is read by the builder, which a hosted server does not have
+  const hosted = useContext(Hosted)
   const comps = useGet<any[]>('/v1/components')
   const [tab, setTab] = useState<DTab>(extra && extraFirst ? 'extra' : 'behaviour')
   const [touched, setTouched] = useState(false)
   const node = ir.nodes[id]
   const comp = comps.data?.find((c) => c.name === node.use)
   const promptKeys: string[] = [...new Set<string>([...(typeof node.config?.prompt === 'string' ? [node.config.prompt] : []), ...(comp?.prompts ?? [])])]
-  const tabs: [DTab, string][] = [...(extra ? ([['extra', extraLabel]] as [DTab, string][]) : []), ['prompt', 'Prompt'], ['tools', 'Tools'], ['output', 'Output'], ['behaviour', 'Behaviour'], ['code', 'Code'], ['history', 'History']]
+  const tabs: [DTab, string][] = [...(extra ? ([['extra', extraLabel]] as [DTab, string][]) : []), ['prompt', 'Prompt'], ['tools', 'Tools'], ['output', 'Output'], ['behaviour', 'Behaviour'], ...(hosted ? [] : ([['code', 'Code']] as [DTab, string][])), ['history', 'History']]
   // open on the prompt when the box has one, unless the person already chose a tab
   useEffect(() => { if (!touched && !(extra && extraFirst) && promptKeys.length) setTab('prompt') }, [comps.data])
   useEffect(() => {
@@ -177,7 +180,7 @@ function PromptVersions({ k, workflow }: { k: string; workflow?: string }) {
     <div className="col">
       <h3>Versions of <code>{k}</code></h3>
       <VersionMetricsTable k={k} versions={m.data.versions} compact />
-      <span className="small muted">Pass rate: the box finished, did not hand the work to a person, and no review changed a field it produced. Live runs of this workflow only. Test score: the golden set on the first deployment that used the version. <a href={`#/prompts${workflow ? `?workflow=${encodeURIComponent(workflow)}` : ''}`}>All prompts</a></span>
+      <span className="small muted">Pass rate: the box finished, did not hand the work to a person, and no review changed a field it produced. Live runs of this workflow in the last 90 days only. Test score: the golden set on the first deployment that used the version. <a href={`#/prompts${workflow ? `?workflow=${encodeURIComponent(workflow)}` : ''}`}>All prompts</a></span>
     </div>
   )
 }
@@ -217,7 +220,7 @@ function CodeTab({ name }: { name: string }) {
   return (
     <div className="col">
       <span className="small muted"><code>{d.file}</code> ({d.origin}).{' '}
-        {d.editable ? 'Saving writes this file, type checks it and runs its test cases. Nothing is committed or pushed. New runs use the saved code at once.' : 'Read only: library code is shared by every client. Change it in the repository with a pull request, or build a new component for one client from its client folder.'}
+        {d.editable ? 'Saving writes this file, type checks it and runs its test cases. Nothing is committed or pushed. Deployed versions keep their own code, so deploy the workflow again to run the change.' : 'Read only: library code is shared by every client. Change it in the repository with a pull request, or build a new component for one client from its client folder.'}
       </span>
       {d.editable ? (
         <>
@@ -245,9 +248,10 @@ function CodeTab({ name }: { name: string }) {
 }
 
 export function Builder({ name }: { name: string }) {
+  const hosted = useContext(Hosted)
   const [label, setLabel] = useState<string | null>(null)
   const wf = useGet<any>(`/v1/workflows/${name}`)
-  const g = useGet<{ bundleId: string; graph: Graph; ir: any; check: any }>(label ? `/api/workflows/${name}/graph?label=${label}` : null)
+  const g = useGet<{ bundleId: string; graph: Graph; ir: any; check: any }>(label ? `/v1/workflows/${name}/graph?label=${label}` : null)
   const mon = useGet<{ byBox: any[] }>(`/v1/monitoring/${encodeURIComponent(name)}`)
   const [sel, setSel] = useState<string | null>(null)
   const labels = Object.keys(wf.data?.labels ?? {})
@@ -255,7 +259,7 @@ export function Builder({ name }: { name: string }) {
     if (wf.data && !label) setLabel(labels.includes('live') ? 'live' : labels.includes('draft') ? 'draft' : labels[0] ?? null)
   }, [wf.data])
   const comps = useGet<any[]>('/v1/components')
-  const clients = useGet<any[]>('/api/clients')
+  const clients = useGet<any[]>(hosted ? null : '/api/clients')
   const folder = clients.data?.find((c) => c.workflow === name)
   const stats = useMemo(() => boxStats(g.data?.ir, mon.data?.byBox), [g.data?.ir, mon.data?.byBox])
   const compCols: Column<any>[] = [
@@ -273,16 +277,16 @@ export function Builder({ name }: { name: string }) {
           <LinkButton href={`#/deployments/${name}`} icon="rocket">Deployments</LinkButton>
         </>} />
       <ErrorBox error={g.error} onRetry={g.reload} />
-      {!g.data ? <Skeleton h={420} /> : (
+      {!g.data && wf.status === 404 ? <Card flush><EmptyState icon="workflow" title="Not deployed yet">{hosted ? 'This workflow appears here once it has been deployed to this server.' : 'The picture appears after the first deploy. Running a test below deploys a draft.'}</EmptyState></Card> : !g.data ? <Skeleton h={420} /> : (
         <>
           {g.data.check.errors.length > 0 && <Notice tone="bad">The compiler found problems: {g.data.check.errors.map((e: any) => e.text).join(' ')}</Notice>}
           <Canvas graph={g.data.graph} stats={stats} selected={sel} onSelect={setSel} layoutKey={`wf:${getTenant()}:${name}:${label}`} drawer={sel && g.data.ir.nodes[sel] ? <BoxDrawer id={sel} ir={g.data.ir} onClose={() => setSel(null)} /> : null} />
           <p className="muted small">Click a box to see its prompt, tools, output, behaviour, code and history. Drag boxes to move them (Shift and drag selects several), press F for full screen.{' '}
-            {folder ? <>Boxes and arrows are edited in the client folder: <a href={`#/clients/${folder.name}`}>open {folder.name}</a>.</> : 'This workflow has no client folder in this workspace, so its boxes and arrows cannot be edited here.'}
+            {folder ? <>Boxes and arrows are edited in the client folder: <a href={`#/clients/${folder.name}`}>open {folder.name}</a>.</> : hosted ? 'Boxes and arrows are edited in the console on your own machine.' : 'This workflow has no client folder in this workspace, so its boxes and arrows cannot be edited here.'}
           </p>
         </>
       )}
-      {wf.data && <RunTest workflow={name} choose title="Run a test" />}
+      {!hosted && (wf.data || wf.status === 404) && <RunTest workflow={name} choose title="Run a test" onRan={wf.data ? undefined : wf.reload} />}
       <Card title="Component library" description="What a box can be today. Boxes that do not fit are built from the client folder." flush>
         {!comps.data ? <Loading what="components" /> : <DataTable caption="Component library" columns={compCols} rows={comps.data} rowKey={(c) => c.name} defaultSort={{ key: 'kind', dir: 'asc' }} />}
       </Card>

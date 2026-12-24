@@ -12,7 +12,8 @@ Run `Code Hands AI.exe` from the app folder (on this machine: `C:\CodeHandsAI\Co
 | Start, Stop | Starts or stops the server (the database is closed cleanly on Stop) |
 | Start with Windows | Off by default. Asks first and says what changes (see below) |
 | Open data folder | Opens `%APPDATA%\Code Hands AI` |
-| Quit | Stops the server and exits |
+| Back up data | Stops the server, copies the data folder to a folder you choose, starts again (see below) |
+| Quit | Stops the server and exits. Asks first when a run is working |
 
 `"Code Hands AI.exe" --quit` asks the running app to stop everything and exit. A second launch only brings the window forward (one instance).
 
@@ -27,11 +28,17 @@ Run `Code Hands AI.exe` from the app folder (on this machine: `C:\CodeHandsAI\Co
 
 Nothing from a project ever lands in the app folder, and nothing from the app's data lands in a project folder.
 
-**Your own Postgres.** Setup, Database tests one and saves it for the next start (see [console.md](console.md#choosing-the-database)). Switch with Stop then Start in the tray; closing the window only hides it. `DATABASE_URL` in your Windows environment wins over the saved choice. If the saved database cannot be reached the app does not start and says why; delete `database.enc.json` in the data folder to go back to the built-in one. On a database that already has people but no `owner@jiffy.local`, the app shows the sign-in page: use an account from that database.
+**The first start** can take a few minutes on a busy computer. The starting screen names the step under way, and the app waits as long as the server keeps reporting steps (up to 10 minutes in all).
+
+**A run that was cut off** by Quit, a crash or a shutdown is taken up again as soon as the app starts (built-in database only). One that is cut off three times is marked failed, so that work which brings the app down cannot do it for ever.
+
+**Logs.** `server.log` and `shell.log` are set aside as `.1` at the next start once they pass 10 MB. A log that cannot be written does not stop the app.
+
+**Your own Postgres.** Setup, Database tests one and saves it for the next start (see [console.md](console.md#choosing-the-database)). Switch with Stop then Start in the tray; closing the window only hides it. `DATABASE_URL` in your Windows environment wins over the saved choice. If that database cannot be reached the app does not start, says why, and offers **Use the built-in database**. The saved choice is renamed to `database.enc.json.set-aside`, not deleted. A `DATABASE_URL` variable is only ignored until the app is closed, so remove it from Windows to make the switch last. On a database that already has people but no `owner@jiffy.local`, the app shows the sign-in page: use an account from that database.
 
 ## Start with Windows (off by default)
 
-The app never changes the startup list by itself. The tray item "Start with Windows" asks for a confirmation that says exactly what changes, then adds one startup entry for your account. Turn it off the same way. If you prefer to do it by hand, these one-line commands are the exact equivalent (run them yourself in PowerShell, the app does not run them):
+The app never changes the startup list by itself. The tray item "Start with Windows" asks for a confirmation that says exactly what changes, then adds one startup entry for your account. Turn it off the same way. The entry is called "Code Hands AI"; one that an older version made as "electron.app.Code Hands AI" shows as on and is removed when you turn it off. If you prefer to do it by hand, these one-line commands are the exact equivalent (run them yourself in PowerShell, the app does not run them):
 
 ```powershell
 # start with Windows: on
@@ -42,6 +49,35 @@ Remove-ItemProperty -Path HKCU:\Software\Microsoft\Windows\CurrentVersion\Run -N
 $s = (New-Object -ComObject WScript.Shell).CreateShortcut("$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Code Hands AI.lnk"); $s.TargetPath = "C:\CodeHandsAI\Code Hands AI.exe"; $s.Save()
 ```
 
+## Back up and restore
+
+**Back up data** in the tray makes a folder `Code Hands AI backup <date time>` in the place you choose (not inside the data folder). It holds the database, documents, vaults **with their keys**, AI settings and interviews, so keep it as private as the computer itself. It does not hold your project folders (they are yours, in git) or a Postgres of your own (use that server's tools, and `pnpm ops backup` from a source checkout).
+
+To restore:
+
+1. Quit the app.
+2. Rename `%APPDATA%\Code Hands AI\data` to `data-old` (keep it until you have checked the result).
+3. Copy the backup folder to `%APPDATA%\Code Hands AI` and name the copy `data`.
+4. Start the app.
+
+```powershell
+$d = "$env:APPDATA\Code Hands AI"
+Rename-Item "$d\data" "data-old"
+Copy-Item "D:\backups\Code Hands AI backup 2026-01-02 03-04-05" "$d\data" -Recurse
+```
+
+The key for hidden run values is the file `data\platform\db.execution-key` (it serves a Postgres chosen on screen too). If it is missing or is not the right one while the database holds hidden values, the app says so and does not start: put the file back from a backup. If it is really gone, start once with the environment variable `AP_ACCEPT_NEW_EXECUTION_KEY` set to `1`; the old hidden values stay unreadable.
+
+A vault saved with `JIFFY_VAULT_KEY` set needs the same value on the computer that restores it.
+
+**Before an upgrade** of the built-in database the app copies it to `data\platform\db-before-upgrade` and keeps the last such copy. If the copy cannot be made, nothing is upgraded. The copy is the old database as it was: a Slack address an older version kept on an alert rule can still be read in it, so make a new address in Slack, or delete the copy once you are sure of the upgrade. To go back to it: Quit, rename `data\platform\db` to `db-failed`, rename `db-before-upgrade` to `db`, and start the **older** version of the app (the new one would upgrade it again).
+
+## Upgrading and going back
+
+The app does not update itself. To upgrade: **Back up data** (above), quit, keep the old app folder, unzip the new release into a new folder and start it. To check the download first, compare `Get-FileHash <zip> -Algorithm SHA256` with its line in `SHA256SUMS` from the same release. The account menu shows the version that runs.
+
+To go back: quit and start the old folder. It refuses to start, and says so, when the new version changed the database in a way it cannot use: then restore the copy from before the upgrade (above). Release notes (`CHANGELOG.md`) say for each release whether going back is safe.
+
 ## Sign-in on a single-user machine
 
 The shell makes a random secret for every launch of the server and keeps it. It trades the secret for a session over a local request and puts the session cookie into its own window only. No web page ever sees the secret, so there is no password page. This is **desktop mode**, a separate switch (`desktop` option of `createConsoleApp`) that only the desktop server turns on. It is off in `pnpm start` and in any hosted deployment, where sign-in, workspaces, invitations and the client view work as before ([accounts.md](accounts.md)).
@@ -49,7 +85,7 @@ The shell makes a random secret for every launch of the server and keeps it. It 
 In desktop mode the server also:
 
 - binds to `127.0.0.1` only and answers only a request whose `Host` is exactly `127.0.0.1:PORT` (so `localhost`, other names and a DNS rebinding page are refused);
-- refuses any request that names another `Origin`, or that the browser marks as cross-site or same-site-other-port (`Sec-Fetch-Site`), reads included;
+- refuses any request that names another `Origin`, or that the browser marks as cross-site or same-site-other-port (`Sec-Fetch-Site`), reads included. The one exception is the way back from Google when you connect Gmail: it opens in your own browser, is accepted only with the one-time state the app issued, and answers with a small page that says to go back to the app;
 - refuses a write that does not say where it comes from, answers no preflight and adds no CORS header.
 
 ## Projects
@@ -62,7 +98,17 @@ The first screen until a project is open (after that the first screen is Home, a
 
 **GitHub** is optional and off until you press "Create a private GitHub repo and push". A dialog names the account (from the `gh` CLI you already signed in with), the repository and its visibility (private by default) and needs a tick before it does anything. Pushing later is a separate button. Nothing is published automatically.
 
-**Build it** runs your local Claude Code or Codex (the "Ask with" choice) in a copy of the project kept in the app's data folder, then shows the diff, the type check and the tests. Accept writes the files into the project. **Commit these changes** commits only the accepted files with a message you edit, under your identity. **Open in Claude Code** opens a terminal in the project (it reads the generated `CLAUDE.md`); **Open folder** opens Explorer. The header of every screen shows the project, its branch and whether it has changes.
+### Save and restore a workflow
+
+1. Create a project outside the public platform checkout. Keep separate Git repositories for clients with different access needs.
+2. **Generate files** saves the workflow under `clients/<workspace>/<workflow>/`. **Build it** runs your selected assistant in a working copy. Check the diff and tests, then choose **Accept** to copy the approved implementation into the project.
+3. Select **Review workflow files** on the workflow page. This lists Git changes in that workflow, including generated definitions, schemas, prompts, fixtures, test cases, accepted components and the manifest. Check the contents for private data, untick anything unrelated and commit. For a smaller commit, **Commit these changes** after Accept selects only the accepted files.
+4. Use **Projects** to check for remaining changes and review the repository and account before pushing. A local commit stays on this disk. Use an approved private remote or an encrypted backup for recovery on another machine.
+5. To restore the files, clone that private repository and choose **Open existing project** at the folder containing `jiffy.project.json`. Set up connections again and run the checks. Git does not restore the app database, live prompt edits stored only there, run history, interviews or credentials. Back up app data separately with the server stopped.
+
+### Use Codex
+
+Check **Codex CLI** in AI settings. The app checks PATH, then the registered VS Code extension on Windows. **Ask with** selects the assistant for a managed build. **Open in Codex** in Projects starts an interactive terminal in the selected project. Its edits go directly into the working files and bypass the Build it review copy. Review and test them before committing. The terminal of **Open in Codex** and of **Open in Claude Code** gets the usual names every program needs and the assistant's own (`OPENAI_` and `CODEX_`, or `ANTHROPIC_` and `CLAUDE_`), none of the app's keys; anything else the assistant needs goes in its own settings. New projects include `AGENTS.md` pointing to the shared project instructions. Existing projects keep their own instructions.
 
 **Runs** use the platform database in the app's data folder. Deploys and runs made from a project are also listed per project (`projects\<key>\runs.jsonl`, shown in the project card).
 
@@ -74,9 +120,10 @@ The first screen until a project is open (after that the first screen is Home, a
 | Packager | `@electron/packager` 20.3.0 with the Electron zip from the local download cache. It needs no other toolchain (no Visual Studio, Python or installer builder). The output is a folder with `Code Hands AI.exe`; `asar` is off because the server reads data files and starts programs from inside the folder |
 | Server | One bundle, `server.mjs`, made with esbuild from `apps/desktop/src/server-main.ts`. It runs as a child of the shell using the app itself as Node (`ELECTRON_RUN_AS_NODE`). Only `@electric-sql/pglite` (its wasm), `esbuild` and `zod` ship as `node_modules` |
 | Project components | Compiled at load time by esbuild, with `zod`, `@ap/core`, `@ap/components` and `@ap/ports` pointed at the running app's own copies, so there is one `zod` in the process |
+| Boxes apart | A project's own boxes run in processes of their own (the app itself as Node), with no file access and none of the app's environment. `AP_BOX_ISOLATION=off` puts them back inside the server ([Extending](extending.md)) |
 | Type check | The native `tsc.exe` of TypeScript 7 ships in `tools\tsc` and runs against each project's vendored SDK |
 | Files read at run time | `repo\` in the app folder has the layout of the repository for the blueprints, the sample data and the library sources (paths from `import.meta.url` are rewritten into it) |
-| Stop | The shell writes `stop` to the server's stdin; it closes the workers, the schedules loop, the HTTP server and the database, removes its lock file and exits. A lock file stops a second server opening the same data |
+| Stop | The shell writes `stop` to the server's stdin; it closes the workers, the schedules loop, the HTTP server and the database, removes `server.pid` and exits. A named pipe made from the data folder's path stops a second server opening the same data; Windows lets go of it when the process ends, so a power cut leaves nothing that blocks the next start. `server.pid` only names the running process |
 
 ## Build and package
 
@@ -90,9 +137,28 @@ pnpm desktop:verify         # drives the packaged app (see below)
 
 `apps/desktop/scripts/verify.ts` launches the packaged exe with a temporary data folder, stand-in models and a stand-in `claude` on the PATH (nothing paid or real is called), drives the real window through the DevTools protocol and checks: health, the window loads, no password page, the origin and host checks, a new project is scaffolded and committed, an interview with a scripted model generates files into the project, Build it produces a diff that Accept writes and Commit commits, a sample run finishes, a second launch is refused, and a second app start on an empty data folder does the job the owner could not: New project, an interview from the order intake blueprint, Generate files (7 cases and 6 fixtures must be there), Run a test pressed on the workflow page in the window (finished, and the unknown product waits for a person), a finished run in Runs, then the same on a copy of the Northwind folder through "Add the blueprint's sample cases", Quit stops the server and frees the lock, a second start reuses the data. It saves screenshots at desktop width and 375 px.
 
+## Installer, signing and updates: what is needed
+
+None of these is built. The app is an unsigned folder.
+
+**Unsigned installer** (needs no certificate)
+
+- Add `@electron/windows-installer` (Squirrel.Windows) as a development dependency and run it on the packaged folder.
+- In `main.ts`, before the single instance lock, handle the `--squirrel-install`, `--squirrel-updated`, `--squirrel-uninstall` and `--squirrel-obsolete` starts: do the step and exit.
+- Use the user model id Squirrel gives the shortcut, and point Start with Windows at `Update.exe --processStart "Code Hands AI.exe"`, because the program's folder changes with every version.
+
+**Automatic updates**
+
+- A code-signing certificate: Azure Trusted Signing, or an OV or EV certificate whose key is on a hardware token or in a cloud key store.
+- A release address: a folder on an HTTPS server holding `RELEASES` and the `.nupkg` files, or public GitHub releases read through `update.electronjs.org`.
+- A new version number in `apps/desktop/package.json` for every release.
+- In the app: Electron's `autoUpdater` pointed at that address, stopping the server before `quitAndInstall`. The database is already copied aside before an upgrade.
+- Signing through the `windowsSign` option of both `@electron/packager` and `@electron/windows-installer`.
+
+The installer, the squirrel starts and an update from a local folder can be built and tested without a certificate. Only the publisher name and the SmartScreen reputation need the real one.
+
 ## Not done
 
-- Code signing and an installer (the folder runs as it is).
+- Code signing, an installer and automatic updates (see above).
 - Linux and macOS builds.
 - One database per project: runs share the platform database and are indexed per project.
-- Auto update.

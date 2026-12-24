@@ -1,3 +1,5 @@
+import { hashToken, newToken } from './accounts/tokens.ts'
+import { AuthError } from './accounts/errors.ts'
 import { stableHash } from '@ap/core'
 import { BadRequestError, NotFoundError } from '@ap/core'
 import { scopedDocuments, type Broker, type Documents, type DatabaseRoot, type Mailbox, type Queue, type RunCreator } from '@ap/ports'
@@ -10,8 +12,15 @@ export function safeFileName(name: string): string {
   return clean || 'attachment'
 }
 
-/** The messages that started (or were deduped to) a run; `failed` lists the ones that could not be taken in. */
-export type PolledMessages = { messageId: string; runId: string; deduped: boolean }[] & { failed: { messageId: string; error: string }[] }
+interface FailedMessage { messageId: string; error: string }
+/** Told once about messages that keep failing. */
+type OnStuck = (tenantId: string, sourceName: string, stuck: FailedMessage[]) => Promise<void>
+
+/**
+ * The messages that started (or were deduped to) a run; `failed` lists the ones that could not be taken in, `stuck` those
+ * of them that have now failed often enough to tell somebody.
+ */
+export type PolledMessages = { messageId: string; runId: string; deduped: boolean }[] & { failed: FailedMessage[]; stuck: FailedMessage[] }
 
 /** What started a run. A new trigger picks its own name; nothing here has to change. */
 export type IngressKind = 'webhook' | 'api' | 'email' | 'rabbitmq' | (string & {})
@@ -32,19 +41,44 @@ export class IngressService {
     )
   }
 
+  /** A new token that may start this source and nothing else. It replaces the earlier one and is shown only now. */
+  async newSourceToken(tenantId: string, name: string): Promise<string> {
+    const token = newToken('jfw_')
+    await this.setSourceToken(tenantId, name, hashToken(token))
+    return token
+  }
+
+  async setSourceToken(tenantId: string, name: string, hash: string | null): Promise<void> {
+    const r = await this.root.forTenant(tenantId).query('update ingress_sources set token_hash = $2 where name = $1 returning name', [name, hash])
+    if (!r.length) throw new NotFoundError(`no ingress source "${name}"`)
+  }
+
+  /** Paused, a source starts nothing: webhooks, Slack events and mailbox polling all pass over it. */
+  async setEnabled(tenantId: string, name: string, enabled: boolean, actor: string): Promise<void> {
+    const db = this.root.forTenant(tenantId)
+    if (!(await db.query('update ingress_sources set enabled = $2 where name = $1 returning name', [name, enabled])).length) throw new NotFoundError(`no ingress source "${name}"`)
+    await db.query('insert into audit_log (tenant_id, actor, action, target) values ($1,$2,$3,$4)', [tenantId, actor, enabled ? 'source.resumed' : 'source.paused', name])
+  }
+
+  async sourceTokenMatches(tenantId: string, name: string, token: string): Promise<boolean> {
+    return (await this.root.forTenant(tenantId).query('select 1 from ingress_sources where name = $1 and token_hash = $2 and enabled', [name, hashToken(token)])).length > 0
+  }
+
   async sources(tenantId: string) {
     return this.root.forTenant(tenantId).query('select name, kind, workflow, settings, enabled from ingress_sources order by name')
   }
 
+  /** Where everything from outside comes in (webhook, Slack, mail, queue): a suspended workspace starts nothing. */
   private async source(tenantId: string, name: string) {
+    if ((await this.root.query(`select 1 from tenants where id = $1 and status = 'suspended'`, [tenantId])).length) throw new AuthError(403, 'this workspace is suspended', 'suspended')
     const r = (await this.root.forTenant(tenantId).query('select * from ingress_sources where name = $1 and enabled', [name]))[0]
     if (!r) throw new NotFoundError(`no ingress source "${name}"`)
     return r as { name: string; kind: IngressKind; workflow: string; settings: Record<string, any> }
   }
 
   /** The common path: create the run (deduped) and queue it. */
-  async accept(a: { tenantId: string; workflow: string; kind: IngressKind; payload: unknown; dedupeKey: string; customer?: string; label?: string }) {
-    const { runId, deduped } = await this.runs.createRun({ tenantId: a.tenantId, workflow: a.workflow, input: a.payload, triggerKind: a.kind, dedupeKey: a.dedupeKey, customer: a.customer, label: a.label })
+  async accept(a: { tenantId: string; workflow: string; kind: IngressKind; payload: unknown; dedupeKey: string; customer?: string; label?: string; test?: boolean }) {
+    const { runId, deduped } = await this.runs.createRun({ tenantId: a.tenantId, workflow: a.workflow, input: a.payload, triggerKind: a.kind, dedupeKey: a.dedupeKey, customer: a.customer, label: a.label, test: a.test })
     // also for a repeat: the first delivery may have died between the run row and the queue. The key keeps it at one
     // message, and a start for a run that is over does nothing.
     await this.queue.enqueue({ tenantId: a.tenantId, queue: RUN_QUEUE, payload: { type: 'start', runId } satisfies RunJob, dedupeKey: `start:${runId}` })
@@ -60,8 +94,8 @@ export class IngressService {
   }
 
   /** API: the caller's request id is the dedupe key; no id means every call is a new run. */
-  async api(tenantId: string, workflow: string, body: unknown, o: { requestId?: string; customer?: string; label?: string; kind?: IngressKind } = {}) {
-    return this.accept({ tenantId, workflow, kind: o.kind ?? 'api', payload: body, dedupeKey: o.requestId ? `api:${o.requestId}` : `api:auto:${Math.random().toString(36).slice(2)}${Date.now()}`, customer: o.customer, label: o.label })
+  async api(tenantId: string, workflow: string, body: unknown, o: { requestId?: string; customer?: string; label?: string; test?: boolean; kind?: IngressKind } = {}) {
+    return this.accept({ tenantId, workflow, kind: o.kind ?? 'api', payload: body, dedupeKey: o.requestId ? `api:${o.requestId}` : `api:auto:${Math.random().toString(36).slice(2)}${Date.now()}`, customer: o.customer, label: o.label, test: o.test })
   }
 
   /**
@@ -71,9 +105,10 @@ export class IngressService {
   async pollMailbox(tenantId: string, sourceName: string, mailbox: Mailbox) {
     const s = await this.source(tenantId, sourceName)
     const docs = scopedDocuments(this.docs, tenantId)
-    const out: PolledMessages = Object.assign([] as { messageId: string; runId: string; deduped: boolean }[], { failed: [] as { messageId: string; error: string }[] })
+    const out: PolledMessages = Object.assign([] as { messageId: string; runId: string; deduped: boolean }[], { failed: [], stuck: [] })
     for (const m of await mailbox.fetchNew()) {
       try {
+        if (m.unreadable) throw new Error(m.unreadable)
         const attachments = []
         const used = new Set<string>()
         for (const [i, a] of (m.attachments ?? []).entries()) {
@@ -98,6 +133,9 @@ export class IngressService {
         out.failed.push({ messageId: m.messageId, error: String((e as Error).message ?? e) })
       }
     }
+    // the mailbox moves on and keeps what did not get in, to offer it again
+    const stuck = new Set((await mailbox.commit?.(out.failed.map((f) => f.messageId))) ?? [])
+    out.stuck = out.failed.filter((f) => stuck.has(f.messageId))
     return out
   }
 
@@ -147,15 +185,21 @@ export class IngressService {
   async pollEnabledEmails(
     buildMailbox: (tenantId: string, source: { name: string; settings: Record<string, any> }) => Promise<Mailbox | undefined>,
     onError?: (tenantId: string, sourceName: string, err: unknown) => void,
+    onStuck?: OnStuck,
   ): Promise<{ polled: number; started: number; failed: number }> {
-    const tenants = await this.root.query<{ id: string }>('select id from tenants order by id')
+    const tenants = await this.root.query<{ id: string }>(`select id from tenants where status <> 'suspended' order by id`)
     let polled = 0
     let started = 0
     let failed = 0
     for (const { id: tenantId } of tenants) {
+      // one workspace that cannot be read does not stop the mail of the others
       const sources = await this.root.forTenant(tenantId).query<{ name: string; settings: Record<string, any> }>(
         `select name, settings from ingress_sources where kind = 'email' and enabled`,
-      )
+      ).catch((err) => {
+        failed++
+        onError?.(tenantId, '*', err)
+        return []
+      })
       for (const src of sources) {
         try {
           const mb = await buildMailbox(tenantId, src)
@@ -164,6 +208,8 @@ export class IngressService {
           const res = await this.pollMailbox(tenantId, src.name, mb)
           started += res.filter((r) => !r.deduped).length
           failed += res.failed.length
+          for (const f of res.failed) onError?.(tenantId, src.name, new Error(`message ${f.messageId} was not taken in and will be read again: ${f.error}`))
+          if (res.stuck.length) await onStuck?.(tenantId, src.name, res.stuck)
         } catch (err) {
           failed++
           onError?.(tenantId, src.name, err)
@@ -178,6 +224,8 @@ export class IngressService {
     buildMailbox: (tenantId: string, source: { name: string; settings: Record<string, any> }) => Promise<Mailbox | undefined>,
     intervalMs = 60_000,
     onError?: (tenantId: string, sourceName: string, err: unknown) => void,
+    onStuck?: OnStuck,
+    onPass?: () => unknown,
   ): { stop(): void } {
     let busy = false
     let stopped = false
@@ -185,7 +233,8 @@ export class IngressService {
       if (busy || stopped) return
       busy = true
       try {
-        await this.pollEnabledEmails(buildMailbox, onError)
+        await this.pollEnabledEmails(buildMailbox, onError, onStuck)
+        await onPass?.()
       } catch (e) {
         onError?.('*', '*', e)
       } finally {

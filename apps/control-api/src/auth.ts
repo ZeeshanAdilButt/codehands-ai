@@ -11,6 +11,8 @@ export interface AuthOptions {
   apiKey?: string
   /** Origins a browser may call from with the session cookie. The API's own origin is always allowed. */
   trustedOrigins?: string[]
+  /** Whether this is the token of that workspace's webhook source (`jfw_...`). It opens that one source and nothing else. */
+  sourceToken?: (tenantId: string, source: string, token: string) => Promise<boolean>
 }
 
 const LEGACY_ROLES: Record<string, Role> = { owner: 'agency-owner' }
@@ -27,6 +29,13 @@ function tokenOf(c: Context<Env>): { bearer?: string; cookie?: string } {
 
 export const servicePrincipalMembership = (role: Role): Membership => ({ id: 'service', role, tenantId: null })
 
+/** All a guest may call: what the client view reads, who am I, and leaving. A new route is closed to guests until it is named here. */
+export const GUEST_MAY = new Set([
+  'GET /v1/auth/me', 'POST /v1/auth/logout', 'GET /v1/workspaces',
+  'GET /v1/client/overview', 'GET /v1/client/runs', 'GET /v1/client/runs/:id', 'GET /v1/client/costs',
+  'GET /v1/reviews', 'GET /v1/reviews/:id',
+])
+
 /**
  * The guard in front of every /v1 route: who is calling, which workspace, and may they do this.
  * Order: find the route's gate, authenticate, choose the workspace, check the permission. The handlers behind it
@@ -35,14 +44,29 @@ export const servicePrincipalMembership = (role: Role): Membership => ({ id: 'se
 export function installAuth(app: Hono<Env>, accounts: AccountService, o: AuthOptions = {}) {
   const guard = async (c: Context<Env>, next: () => Promise<void>) => {
     if (c.req.method === 'OPTIONS') return next()
-    // the handler's own route: not the guards (method ALL) and not a catch-all such as the console's static files
-    const route = [...c.req.matchedRoutes].reverse().find((r) => r.method !== 'ALL' && !r.path.includes('*'))
+    // the route whose handler runs, the first one registered: not the guards (method ALL) and not a catch-all such as the console's static files
+    const route = c.req.matchedRoutes.find((r) => r.method !== 'ALL' && !r.path.includes('*'))
     if (!route) return next() // nothing matches: the router answers 404
     const gate = ROUTES[`${c.req.method} ${route.path}`]
     if (!gate) throw new HttpError(503, `route ${c.req.method} ${route.path} has no permission entry; refusing to serve it`)
     if (gate === 'public') return next()
 
     const { bearer, cookie } = tokenOf(c)
+    if (bearer?.startsWith('jfw_') && `${c.req.method} ${route.path}` === 'POST /v1/ingress/:source') {
+      const tenant = c.req.header('x-tenant-id')?.trim() ?? ''
+      let source = c.req.path.slice(c.req.path.lastIndexOf('/') + 1)
+      try {
+        source = decodeURIComponent(source)
+      } catch {
+        // not an escaped name: it is looked up as written, and is not found
+      }
+      if (!TENANT_ID.test(tenant) || !(await o.sourceToken?.(tenant, source, bearer))) throw new HttpError(401, 'this token does not open that source of that workspace')
+      c.set('caller', { kind: 'service', role: 'client-staff', memberships: [] })
+      c.set('role', 'client-staff')
+      c.set('actor', `webhook:${source}`)
+      c.set('tenant', tenant)
+      return next()
+    }
     let caller: Caller | undefined
     if (bearer && o.apiKey && safeEqual(bearer, o.apiKey)) {
       const asked = c.req.header('x-role')
@@ -61,6 +85,9 @@ export function installAuth(app: Hono<Env>, accounts: AccountService, o: AuthOpt
       }
       caller = { kind: 'user', role: user.memberships.map((m) => m.role).reduce((a, b) => higherRole(a, b), 'client-staff' as Role), memberships: user.memberships, user, token }
     }
+
+    // the guest account is shared by everyone who looks around: no writes, and nothing about the account itself
+    if (caller.user?.guest && !GUEST_MAY.has(`${c.req.method} ${route.path}`)) throw new HttpError(403, 'a guest can look around but not change anything: sign in with your own account for this')
 
     if (gate === 'session') {
       c.set('caller', caller)

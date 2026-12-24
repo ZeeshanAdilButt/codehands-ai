@@ -1,9 +1,12 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ApiError, GET, POST, useGet } from './api'
-import { Button, Card, Chip, EmptyState, Field, LinkButton, Loading, Notice, Select, Spinner, toast } from './ui'
+import { Button, Card, Chip, EmptyState, Field, LinkButton, Loading, Notice, Select, Spinner, confirmDialog, toast } from './ui'
 import { RepeatScore } from './RepeatScore'
+import { PracticeNotice } from './PracticeNotice'
+import { envOfLabel } from './practice'
+import { POLL_RETRY_MS, actionFor, afterPollError } from './test-follow'
 
-/** How long a test run is followed before the panel says it is taking too long and offers Try again. */
+/** How long a test run is followed before the panel says it is taking too long and offers Keep waiting. */
 export const TEST_TIMEOUT_MS = 60000
 
 interface Sample { id: string; label: string; expected: string; expectedStatus?: string; madeUp: boolean }
@@ -25,9 +28,9 @@ type Phase =
   | { at: 'starting' }
   | { at: 'running'; runId: string; since: number }
   | { at: 'done'; outcome: Outcome }
-  | { at: 'refused'; message: string; refusal?: string }
+  | { at: 'refused'; message: string; refusal?: string; systems?: string[] }
   | { at: 'timeout'; runId: string }
-  | { at: 'broken'; message: string }
+  | { at: 'broken'; message: string; runId?: string }
 
 const money = (n: number) => `$${n.toFixed(n < 1 ? 4 : 2)}`
 const seconds = (ms: number | null) => (ms === null ? 'not known' : ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`)
@@ -38,7 +41,7 @@ const kindWord = (k: Outcome['kind']) => ({ finished: 'Finished', waiting: 'Wait
  * "Run a test": pick a sample, press the button, see what happened in plain words. It deploys a draft when there is none,
  * then compares a finished run with a previous record without calling the model again.
  */
-export function RunTest({ workflow, label: fixed, title = 'Run a test', onRan, choose }: { workflow: string; /** Which deployment to run. Without it the draft is used (and made when missing). */ label?: string; title?: string; onRan?: () => void; /** Let the person pick the deployment when there is more than the draft. */ choose?: boolean }) {
+export function RunTest({ workflow, label: fixed, title = 'Run a test', onRan, choose, refresh }: { workflow: string; /** Which deployment to run. Without it the draft is used (and made when missing). */ label?: string; title?: string; onRan?: () => void; /** Let the person pick the deployment when there is more than the draft. */ choose?: boolean; /** Changes when the page deploys, so the card reads the deployments again. */ refresh?: number }) {
   const info = useGet<SamplesInfo>(`/api/workflows/${encodeURIComponent(workflow)}/samples`)
   const [pick, setPick] = useState('')
   const [runOn, setRunOn] = useState('draft')
@@ -48,18 +51,28 @@ export function RunTest({ workflow, label: fixed, title = 'Run a test', onRan, c
   const [sample, setSample] = useState<Sample>()
   const [adding, setAdding] = useState(false)
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
-  useEffect(() => () => clearTimeout(timer.current), [])
-  useEffect(() => { clearTimeout(timer.current); setPhase({ at: 'idle' }) }, [workflow, label, pick])
+  // counts up when what is shown changes, so an answer that was still on its way is dropped
+  const turn = useRef(0)
+  const stop = () => { turn.current++; clearTimeout(timer.current) }
+  useEffect(() => { if (refresh) info.reload() }, [refresh])
+  useEffect(() => stop, [])
+  useEffect(() => { stop(); setPhase({ at: 'idle' }) }, [workflow, label, pick])
   // arriving from the Home checklist (?test=1): bring the card into view
   useEffect(() => {
     if (info.data && /[?&]test=1/.test(location.hash)) document.getElementById('run-test')?.scrollIntoView({ block: 'center' })
   }, [!!info.data])
 
   const follow = (runId: string, since: number) => {
+    stop()
+    const mine = turn.current
+    let failures = 0
+    setPhase({ at: 'running', runId, since })
     const tick = async () => {
       if (Date.now() - since > TEST_TIMEOUT_MS) return setPhase({ at: 'timeout', runId })
       try {
         const o = await GET<Outcome>(`/api/runs/${runId}/outcome?compare=previous`)
+        if (turn.current !== mine) return
+        failures = 0
         if (o.kind === 'running') {
           setPhase({ at: 'running', runId, since })
           timer.current = setTimeout(tick, 700)
@@ -68,26 +81,33 @@ export function RunTest({ workflow, label: fixed, title = 'Run a test', onRan, c
           onRan?.()
         }
       } catch (e) {
-        setPhase({ at: 'broken', message: `The test started, but its result could not be read: ${(e as Error).message}` })
+        if (turn.current !== mine) return
+        if (afterPollError(++failures) === 'retry') timer.current = setTimeout(tick, POLL_RETRY_MS)
+        else setPhase({ at: 'broken', runId, message: `The test started, but its result could not be read: ${(e as Error).message}` })
       }
     }
     void tick()
   }
 
-  const run = async () => {
+  const run = async (allowStaging = false) => {
     const s = info.data?.samples.find((x) => x.id === (pick || info.data?.samples[0]?.id))
-    clearTimeout(timer.current)
+    stop()
     setPhase({ at: 'starting' })
     setSample(s)
     try {
-      const r = await POST<{ runId: string; deployedNow: boolean }>(`/api/workflows/${encodeURIComponent(workflow)}/test-run`, { ...(s ? { sample: s.id } : {}), ...(label ? { label } : {}) })
+      const r = await POST<{ runId: string; deployedNow: boolean }>(`/api/workflows/${encodeURIComponent(workflow)}/test-run`, { ...(s ? { sample: s.id } : {}), ...(label ? { label } : {}), ...(allowStaging ? { allowStaging } : {}) })
       setDeployedNow(r.deployedNow)
-      setPhase({ at: 'running', runId: r.runId, since: Date.now() })
+      info.reload()
       follow(r.runId, Date.now())
     } catch (e) {
-      if (e instanceof ApiError && e.status < 500) setPhase({ at: 'refused', message: e.message, refusal: e.body?.refusal })
+      if (e instanceof ApiError && e.status < 500) setPhase({ at: 'refused', message: e.message, refusal: e.body?.refusal, systems: e.body?.systems })
       else setPhase({ at: 'broken', message: (e as Error).message })
     }
+  }
+
+  // asked every time: the run can write to the systems it names
+  const runOnTestSystem = async (systems: string[]) => {
+    if (await confirmDialog({ title: 'Run against your test system?', body: `This run calls the test connections of ${systems.join(', ')}, and can write there. Live connections are not used.`, confirmLabel: 'Run it once', tone: 'danger' })) await run(true)
   }
 
   const addSamples = async () => {
@@ -104,7 +124,9 @@ export function RunTest({ workflow, label: fixed, title = 'Run a test', onRan, c
     }
   }
 
-  const busy = phase.at === 'starting' || phase.at === 'running'
+  const action = actionFor(phase)
+  const busy = action === 'busy'
+  const keepWaiting = () => { if ('runId' in phase && phase.runId) follow(phase.runId, Date.now()) }
   const where = label ? `the ${label} deployment` : 'the draft deployment'
   return (
     <Card title={title} description={`Runs ${where} once with a sample input. Real models can incur charges on each run. Comparing saved results uses no additional model calls.`} id="run-test">
@@ -128,21 +150,22 @@ export function RunTest({ workflow, label: fixed, title = 'Run a test', onRan, c
               {choose && !fixed && info.data.labels.some((l) => l !== 'draft') && (
                 <div style={{ minWidth: 160 }}><Field label="Run on"><Select value={runOn} disabled={busy} onChange={(e) => setRunOn(e.target.value)}>{['draft', ...info.data.labels.filter((l) => l !== 'draft')].map((l) => <option key={l} value={l}>{l}{l === 'draft' && !info.data!.labels.includes('draft') ? ' (made for you)' : ''}</option>)}</Select></Field></div>
               )}
-              <Button variant="primary" icon="play" loading={phase.at === 'starting' || phase.at === 'running'} disabled={busy} onClick={run} style={{ alignSelf: 'flex-end' }} data-testid="run-a-test">Run a test</Button>
+              <Button variant="primary" icon="play" loading={busy} disabled={busy} onClick={action === 'wait' ? keepWaiting : () => void run()} style={{ alignSelf: 'flex-end' }} data-testid="run-a-test">{action === 'wait' ? 'Keep waiting' : 'Run a test'}</Button>
             </div>
             {(() => {
               const s = info.data.samples.find((x) => x.id === (pick || info.data!.samples[0].id))
               return s?.madeUp ? <p className="small muted">This sample is made up from the fields the process receives. It is not a real example, so read the result with that in mind.</p> : s?.expected ? <p className="small muted">{s.expected}</p> : null
             })()}
             {!info.data.labels.includes(label ?? 'draft') && (label ?? 'draft') === 'draft' && <p className="small muted">There is no draft yet. Running a test deploys one first.</p>}
-            <Result phase={phase} deployedNow={deployedNow} sample={sample} again={run} />
+            {phase.at === 'done' && <PracticeNotice workflow={workflow} label={label ?? 'draft'} env={envOfLabel(label ?? 'draft')} />}
+            <Result phase={phase} deployedNow={deployedNow} sample={sample} again={() => void run()} keepWaiting={keepWaiting} onTestSystem={(label ?? 'draft') !== 'live' ? runOnTestSystem : undefined} />
           </div>
         )}
     </Card>
   )
 }
 
-function Result({ phase, deployedNow, sample, again }: { phase: Phase; deployedNow: boolean; sample?: Sample; again: () => void }) {
+function Result({ phase, deployedNow, sample, again, keepWaiting, onTestSystem }: { phase: Phase; deployedNow: boolean; sample?: Sample; again: () => void; keepWaiting: () => void; onTestSystem?: (systems: string[]) => Promise<void> }) {
   const [now, setNow] = useState(Date.now())
   useEffect(() => {
     if (phase.at !== 'running') return
@@ -153,9 +176,16 @@ function Result({ phase, deployedNow, sample, again }: { phase: Phase; deployedN
   const deployNote = deployedNow ? <Notice tone="good">There was no draft, so Code Hands AI deployed one from the client files first.</Notice> : null
   if (phase.at === 'starting') return <div className="row muted" aria-live="polite"><Spinner /> Starting the test (deploying a draft first if there is none).</div>
   if (phase.at === 'running') return <div className="col" aria-live="polite">{deployNote}<div className="row muted"><Spinner /> Running the sample... {Math.max(0, Math.round((now - phase.since) / 1000))} s</div></div>
-  if (phase.at === 'refused') return <Notice tone="warn" action={<Button size="sm" onClick={again}>Try again</Button>}><b>The test did not start.</b> {phase.message}</Notice>
-  if (phase.at === 'broken') return <Notice tone="bad" action={<Button size="sm" onClick={again}>Try again</Button>}><b>Something went wrong.</b> {phase.message}</Notice>
-  if (phase.at === 'timeout') return <Notice tone="warn" action={<><LinkButton size="sm" href={`#/runs/${phase.runId}`}>Open the run</LinkButton><Button size="sm" onClick={again}>Try again</Button></>}><b>This is taking longer than a minute.</b> The run may still finish. Open it to see where it is, or run the test again.</Notice>
+  // the buttons go under the message: beside it they squeeze it to a letter a line on a phone
+  const notice = (tone: 'warn' | 'bad', message: ReactNode, buttons: ReactNode) => <Notice tone={tone}>{message}<div className="row" style={{ marginTop: 8 }}>{buttons}</div></Notice>
+  if (phase.at === 'refused') return notice('warn', <><b>The test did not start.</b> {phase.message}</>, <>
+    {phase.refusal === 'real-system' && onTestSystem && phase.systems && <Button size="sm" onClick={() => void onTestSystem(phase.systems!)}>Run once against your test system</Button>}
+    <Button size="sm" onClick={again}>Try again</Button>
+  </>)
+  // a run that started is followed again, never started again: that would pay for the same test twice
+  const follow = (runId: string) => <><LinkButton size="sm" href={`#/runs/${runId}`}>Open the run</LinkButton><Button size="sm" onClick={keepWaiting}>Keep waiting</Button></>
+  if (phase.at === 'broken') return notice('bad', <><b>Something went wrong.</b> {phase.message}</>, phase.runId ? follow(phase.runId) : <Button size="sm" onClick={again}>Try again</Button>)
+  if (phase.at === 'timeout') return notice('warn', <><b>This is taking longer than a minute.</b> The run may still finish. Keep waiting, or open it to see where it is.</>, follow(phase.runId))
   const o = phase.outcome
   const same = sample?.expectedStatus && ['finished', 'waiting', 'failed'].includes(o.kind) ? sample.expectedStatus === o.kind : undefined
   return (

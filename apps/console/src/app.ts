@@ -1,8 +1,7 @@
-import { existsSync, readFileSync } from 'node:fs'
-import { join, relative } from 'node:path'
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
 import { Hono } from 'hono'
-import { serveStatic } from '@hono/node-server/serve-static'
-import { createApp, registerRoutes, requestFields, type AppOptions } from '@ap/control-api'
+import { createApp, registerRoutes, requestFields, serveWebFiles, type AppOptions } from '@ap/control-api'
 import { builderRoutes } from './routes.ts'
 import { CONSOLE_ROUTES } from './gates.ts'
 import { firstLoginPending, type ConsoleContext } from './context.ts'
@@ -45,13 +44,11 @@ export function createConsoleApp(c: ConsoleContext, o: { staticDir?: string; des
   })
 
   registerRoutes(CONSOLE_ROUTES)
-  app.route('/', createApp(c.p, { apiKey: o.apiKey, blueprints: c.blueprints, mount: (a) => void a.route('/api', builderRoutes(c)) }))
+  app.route('/', createApp(c.p, { apiKey: o.apiKey, blueprints: c.blueprints, oauthDonePage: !!o.desktop, mount: (a) => void a.route('/api', builderRoutes(c)) }))
 
   const dir = o.staticDir
   if (dir && existsSync(join(dir, 'index.html'))) {
-    const rel = relative(process.cwd(), dir).replaceAll(String.fromCharCode(92), '/') || '.'
-    app.use('/*', serveStatic({ root: rel }))
-    app.get('*', (ctx) => ctx.html(readFileSync(join(dir, 'index.html'), 'utf8'))) // the console routes itself in the browser
+    serveWebFiles(app, dir)
   } else {
     app.get('/', (ctx) => ctx.text('The console is not built yet. Run: pnpm console:build', 503))
   }

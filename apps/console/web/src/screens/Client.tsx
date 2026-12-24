@@ -9,9 +9,10 @@ import { Button, Card, Chip, Dialog, Diff, EmptyState, ErrorBox, IconButton, Inp
 import { BoxDrawer } from './Workflows'
 import { DataTables } from '../DataTables'
 import { RunTest } from '../RunTest'
-import { CommitDialog, type ProjectsInfo } from './Projects'
+import { CommitDialog, WorkflowFilesButton, type ProjectsInfo } from './Projects'
 import { AddBoxDialog, CanvasEditor, useEditor } from './CanvasEditor'
 import { PromptConflicts, type PromptChoices, type PromptConflict } from '../PromptConflicts'
+import { DownloadForServer } from '../ServerMove'
 
 const tenantOf = () => getTenant()
 const chk = (s: string): 'success' | 'danger' | undefined => (s === 'pass' ? 'success' : s === 'fail' ? 'danger' : undefined)
@@ -30,6 +31,9 @@ export function Client({ name, owner }: { name: string; owner: boolean }) {
   const build = useGet<any>(buildId ? `/api/builds/${buildId}` : null, { every: buildId ? 1500 : undefined })
   const proj = useGet<ProjectsInfo>('/api/projects')
   const [committing, setCommitting] = useState(false)
+  const [deploys, setDeploys] = useState(0)
+  // what the last Deploy as draft still needs, shown until the page is left
+  const [needsStaging, setNeedsStaging] = useState<string[]>()
   const [addingCase, setAddingCase] = useState(false)
   const [reason, setReason] = useState('')
   const [repairs, setRepairs] = useState(2)
@@ -93,6 +97,8 @@ export function Client({ name, owner }: { name: string; owner: boolean }) {
       setAnswers({})
       toast(`Deployed as draft${r.promptsSeeded.length ? `, ${r.promptsSeeded.length} prompt(s) added from files` : ''}${r.promptsKept.length ? `. Kept the screen text of ${r.promptsKept.join(', ')}` : ''}.`)
       c.reload()
+      setDeploys((n) => n + 1)
+      setNeedsStaging(r.needsStaging)
     } catch (e) {
       const found: PromptConflict[] | undefined = e instanceof ApiError ? e.body?.promptConflicts : undefined
       if (found) {
@@ -129,9 +135,22 @@ export function Client({ name, owner }: { name: string; owner: boolean }) {
     <>
       <PageHeader title={d.name} breadcrumbs={[{ label: 'Workflows', href: '#/workflows' }, { label: d.name }]} description={d.description || 'A client folder written by Ask AI.'}
         actions={<>
+          {proj.data?.enabled && proj.data.current && <WorkflowFilesButton key={`${proj.data.current.key}/${tenantOf()}/${d.name}`} projectKey={proj.data.current.key} tenant={tenantOf()} name={d.name} disabled={!!busy || rec?.status === 'running'} />}
           {d.workflow && <LinkButton href={`#/workflow/${d.workflow}`} icon="workflow">Open workflow</LinkButton>}
+          {d.workflow && <DownloadForServer name={d.name} disabled={d.files.includes('tables.yaml') ? 'Its own data tables cannot be created on a server yet' : check.needsCode.length ? 'Build the boxes that need code first' : !check.ok ? 'Fix the compiler problems first' : undefined} />}
           <Button variant="primary" icon="rocket" loading={busy === 'deploy'} disabled={!!busy || !check.ok || check.needsCode.length > 0} onClick={() => void deploy()} title={check.needsCode.length ? 'Build the boxes that need code first' : !check.ok ? 'Fix the compiler problems first' : undefined}>{busy === 'deploy' ? 'Deploying' : 'Deploy as draft'}</Button>
         </>} />
+
+      {check.needsCode.length > 0 ? (
+        <Notice tone="warn" action={<Button size="sm" iconRight="arrowRight" onClick={() => document.getElementById('build-it')?.scrollIntoView({ block: 'start' })}>Go to Build it</Button>}>Build the boxes that need code first. Then Deploy as draft works.</Notice>
+      ) : !check.ok && <Notice tone="warn">Fix the compiler problems below first. Then Deploy as draft works.</Notice>}
+
+      {needsStaging && (
+        <Notice tone={needsStaging.length ? 'warn' : 'good'}>
+          <b>Deployed as draft.</b>{needsStaging.length > 0 && <> Drafts use staging connections. Set these up on <a href="#/connections">Connections</a> with "Used for: drafts and tests": {needsStaging.join(', ')}.</>}{' '}
+          Next, <button type="button" className="linklike" onClick={() => document.getElementById('run-test')?.scrollIntoView({ block: 'start' })}>run a test</button> on this page, then make it live on <a href="#/deployments">Deployments</a>.
+        </Notice>
+      )}
 
       <Card title="Compiler check" actions={<Chip status={check.ok ? 'success' : 'danger'}>{check.ok ? 'Compiles' : `${check.errors.length} problem${check.errors.length > 1 ? 's' : ''}`}</Chip>}>
         {check.errors.length > 0 && <ul style={{ margin: 0, paddingLeft: 'var(--s4)' }}>{check.errors.map((e: any, i: number) => <li key={i}>{e.text}{e.hint && <span className="muted"> {e.hint}</span>}</li>)}</ul>}
@@ -144,7 +163,7 @@ export function Client({ name, owner }: { name: string; owner: boolean }) {
       {adding && <AddBoxDialog ed={ed} onClose={() => setAdding(false)} />}
       {d.graph && <CanvasEditor graph={d.graph} ir={d.ir} selectedBoxId={sel} ed={ed} selectedEdge={d.graph.edges.find((e: any) => e.id === edge)} onClearEdge={() => setEdge(null)} />}
 
-      <Card title="Build the boxes that need code" actions={check.needsCode.length > 1 ? <Button size="sm" disabled={!!busy || !provider || rec?.status === 'running'} onClick={() => startBuild('all')}>Build all</Button> : undefined}>
+      <Card id="build-it" title="Build the boxes that need code" actions={check.needsCode.length > 1 ? <Button size="sm" disabled={!!busy || !provider || rec?.status === 'running'} onClick={() => startBuild('all')}>Build all</Button> : undefined}>
         {check.needsCode.length === 0 ? <p className="muted">Nothing needs code. Every box is a library component or was already built.</p> : (
           <>
             <p className="muted">The AI works in a sandboxed copy of this folder and sees the contract, the README, the test cases and the nearest library components. It cannot touch anything else. You see the diff, the type check and the tests before anything is copied back. Nothing is committed or pushed.</p>
@@ -204,21 +223,21 @@ export function Client({ name, owner }: { name: string; owner: boolean }) {
                 <Field label="Why accept it anyway?"><Textarea rows={3} maxLength={2000} value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
               </>
             )}
-            {rec.status === 'review' && <div className="row">{failed.length > 0 ? <Button variant="danger" loading={busy === 'accept'} disabled={!!busy || !reason.trim()} onClick={() => decide('accept')}>Accept anyway</Button> : <Button variant="primary" loading={busy === 'accept'} disabled={!!busy} onClick={() => decide('accept')}>Accept the changes</Button>}<Button disabled={!!busy} onClick={() => decide('reject')}>Reject</Button><span className="small muted">Accepting copies the files into <code>clients/{d.name}</code>. Files outside the boxes are never copied. Review them, then commit when you are happy.</span></div>}
+            {rec.status === 'review' && <div className="row">{failed.length > 0 ? <Button variant="danger" loading={busy === 'accept'} disabled={!!busy || !reason.trim()} onClick={() => decide('accept')}>Accept anyway</Button> : <Button variant="primary" loading={busy === 'accept'} disabled={!!busy} onClick={() => decide('accept')}>Accept the changes</Button>}<Button disabled={!!busy} onClick={() => decide('reject')}>Reject</Button><span className="small muted">Accepting copies the files into <code>clients/{tenantOf()}/{d.name}</code>. Files outside the boxes are never copied. Review them, then commit when you are happy.</span></div>}
           </div>
         )}
       </Card>
 
       <DataTables key={name} name={name} owner={owner} />
 
-      {d.workflow && d.check.ok && <RunTest workflow={d.workflow} title="Run a test" />}
+      {d.workflow && d.check.ok && <RunTest workflow={d.workflow} title="Run a test" refresh={deploys} />}
 
       <div className="split">
         <Card title="Files" flush>
           <div className="list" role="region" aria-label="Files" tabIndex={0} style={{ maxHeight: 480, overflowY: 'auto' }}>{d.files.map((f: string) => <button key={f} className="list-item" onClick={() => setFile(f)} style={{ minHeight: 44 }}><code>{f}</code></button>)}</div>
         </Card>
         <Card title="Connections it asks for">
-          {d.connections.length === 0 ? <p className="muted">None.</p> : <div className="row">{d.connections.map((x: any) => <Chip key={x.name} status={x.connected ? 'success' : 'warning'}>{x.name}: {x.connected ? 'connected' : 'placeholder'}</Chip>)}</div>}
+          {d.connections.length === 0 ? <p className="muted">None.</p> : <div className="row">{d.connections.map((x: any) => (x.connected ? <Chip key={x.name} status="success">{x.name}: connected</Chip> : <a key={x.name} href="#/connections" title="Set it up on Connections"><Chip status="warning">{x.name}: placeholder</Chip></a>))}</div>}
           <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
             <h2 style={{ margin: 0 }}>Test cases</h2>
             <Button size="sm" icon="plus" onClick={() => setAddingCase(true)}>Add test case</Button>

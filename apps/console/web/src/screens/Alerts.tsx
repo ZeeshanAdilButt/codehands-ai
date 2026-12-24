@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { DEL, POST, PUT, useGet } from '../api'
+import { emailOk } from '../email'
 import { DataTable, PageHead, Spinner, toast, type Column } from '../ui'
 import { Async, Confirm, EmptyState, Section, Segmented, Stat, Tag, WorkflowSelect, ago, exact, plural, useAct } from '../operate-ui'
 import { ReviewNotices, type NoticeView } from './ReviewNotices'
@@ -55,7 +56,7 @@ export function Alerts({ canEdit }: { canEdit: boolean }) {
           <ul className="op-cards" style={{ margin: 0, padding: 0, listStyle: 'none' }}>
             {alerts.data!.map((a) => (
               <li key={a.id}><div className="op-rowcard">
-                <span className="top"><span className="row">{a.acknowledged ? <Tag>Seen</Tag> : <Tag tone="w">New</Tag>}<b>{TYPES[a.type]?.name ?? a.type}</b></span><span className="small muted" title={exact(a.firedAt)}>{ago(a.firedAt)}</span></span>
+                <span className="top"><span className="row">{a.acknowledged ? <Tag>Seen</Tag> : <Tag tone="w">New</Tag>}<b>{TYPES[a.type]?.name ?? (a.type === 'mail_intake' ? 'Mail could not be taken in' : a.type)}</b></span><span className="small muted" title={exact(a.firedAt)}>{ago(a.firedAt)}</span></span>
                 <span className="op-wrap">{a.message}</span>
                 {a.delivery?.filter((d) => !d.ok).map((d) => <span key={d.channel} className="small op-wrap" style={{ color: 'var(--bad)' }}>Not sent by {d.channel}: {d.error}</span>)}
                 <span className="meta">{a.workflow && <><a href={`#/runs?workflow=${a.workflow}`}>See its runs</a><a href={`#/deployments/${a.workflow}`}>Deployments</a></>}{a.rolledBackTo && <Tag tone="w">Live was rolled back</Tag>}{!a.acknowledged && <button className="sm" disabled={busy === a.id} onClick={() => act(a.id, () => POST(`/v1/alerts/${a.id}/ack`), 'Marked as seen.')}>Mark as seen</button>}</span>
@@ -118,7 +119,7 @@ function NewRule({ onCreated, slackReady }: { onCreated: () => void; slackReady:
   const [slack, setSlack] = useState(false)
   const { busy, act } = useAct(onCreated)
   const meta = TYPES[type]
-  const badEmail = email.trim() !== '' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())
+  const badEmail = email.trim() !== '' && !emailOk(email)
   const params = Object.fromEntries(meta.params.map(([k, , d]) => [k, Number(v[k] || d)]))
   const canRoll = (type === 'success_drop' || type === 'time_doubling') && !!workflow
   return (

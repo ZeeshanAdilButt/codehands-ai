@@ -64,6 +64,10 @@ export class McpService {
     if (!VALID_NAME.test(input.name)) {
       throw new BadRequestError(`invalid mcp source name "${input.name}": use lowercase letters, digits, - and _`)
     }
+    // `mcp:<workspace>:slack-signing` is where the Slack signing secret is kept: a source of that name would replace it
+    if (input.name === 'slack-signing' || input.secretRef?.endsWith(':slack-signing')) {
+      throw new BadRequestError('"slack-signing" is reserved; give the source another name')
+    }
     if (input.transportType === 'http' && !input.url) {
       throw new BadRequestError(`mcp source "${input.name}": http transport requires url`)
     }
@@ -74,6 +78,12 @@ export class McpService {
     const expectedPrefix = `mcp:${tenantId}:`
     if (input.secretRef && !input.secretRef.startsWith(expectedPrefix)) {
       throw new BadRequestError(`secretRef must start with "${expectedPrefix}"`)
+    }
+    if (!input.secretRef && !input.token) {
+      const saved = await this.getSource(tenantId, input.name)
+      if (saved?.secretRef && (saved.url ?? '') !== (input.url ?? '')) {
+        throw new BadRequestError(`the address of "${input.name}" changed, and its saved token belongs to the old one: give the token again, or remove the source and add it anew if the new address needs none`)
+      }
     }
     const secretRef = input.secretRef ?? (input.token ? `${expectedPrefix}${input.name}` : null)
     if (input.token) {

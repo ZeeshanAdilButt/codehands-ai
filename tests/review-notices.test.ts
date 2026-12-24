@@ -79,6 +79,26 @@ describe('telling reviewers that a run waits', () => {
     await p.close()
   })
 
+  it('tries a notice again when the server stopped in the middle of sending it, within the same number of tries', async () => {
+    const { p, ask, on, mail, clock } = await setup()
+    await on()
+    await ask()
+    await p.reviewNotices.send(T)
+    mail.sent.length = 0
+    // what a process killed during the send leaves behind
+    const stopped = (attempts: number) => p.root.query(`update review_notices set status = 'sending', attempts = $1, updated_at = $2`, [attempts, clock.at.toISOString()])
+    await stopped(1)
+    clock.at = new Date(clock.at.getTime() + 5 * 60_000)
+    expect(await p.reviewNotices.send(T), 'it may still be on its way').toEqual({ sent: 0, failed: 0 })
+    clock.at = new Date(clock.at.getTime() + 15 * 60_000)
+    expect(await p.reviewNotices.send(T)).toEqual({ sent: 3, failed: 0 })
+    expect(mail.sent).toHaveLength(2)
+    await stopped(5)
+    clock.at = new Date(clock.at.getTime() + 20 * 60_000)
+    expect(await p.reviewNotices.send(T)).toEqual({ sent: 0, failed: 0 })
+    await p.close()
+  })
+
   it('tells each address and Slack once, with a sign-in link and none of the run data', async () => {
     const { p, ask, on, mail, posts } = await setup()
     await on()
@@ -111,10 +131,10 @@ describe('telling reviewers that a run waits', () => {
     await p.close()
   })
 
-  it('does not announce a test run: a draft, or a test from the console on any deployment', async () => {
+  it('does not announce a test run: a draft, staging, or a test from the console on any deployment', async () => {
     const { p, on, mail, posts } = await setup()
     const { live } = await p.services.deployments.labels(T, 'approvals')
-    await p.services.deployments.setLabel(T, 'approvals', 'draft', live.bundleId, { by: 'test' })
+    for (const label of ['draft', 'staging'] as const) await p.services.deployments.setLabel(T, 'approvals', label, live.bundleId, { by: 'test' })
     await on()
     // as the console starts them: through the ingress, with its label and request id
     const start = async (label: string, requestId?: string) => {
@@ -125,6 +145,7 @@ describe('telling reviewers that a run waits', () => {
       return review
     }
     await start('draft', 'console-1700000000000-abcd')
+    await start('staging', 'order-4710')
     await start('live', 'console-test-1700000000000-abcd')
     expect(await p.reviewNotices.send(T)).toEqual({ sent: 0, failed: 0 })
     expect(mail.sent).toHaveLength(0)
@@ -296,7 +317,7 @@ describe('review notices over the API', () => {
     expect(mail.sent.at(-1)!.text).toContain(r.id)
     expect((await call('POST', `/v1/reviews/${r.id}/answer`, undefined, { decision: 'approved' })).status).toBe(401)
     expect((await call('GET', `/v1/reviews/${r.id}`)).status).toBe(401)
-    expect((await call('GET', '/hr/anything')).status).toBe(404)
+    expect((await call('GET', '/hr/anything')).status).toBe(403) // no link was given: email answering is off until the owner turns it on
     await on()
     await p.close()
   })

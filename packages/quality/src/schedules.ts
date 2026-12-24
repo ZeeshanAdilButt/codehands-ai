@@ -63,6 +63,7 @@ export class ScheduleService {
 
   async create(tenantId: string, s: ScheduleInput): Promise<{ id: string; nextRunAt: string }> {
     const kind = this.validate(s)
+    if (!(await this.root.forTenant(tenantId).query('select 1 as x from bundles where workflow = $1 limit 1', [s.workflow])).length) throw new NotFoundError(`workflow ${s.workflow} has no deployment`)
     const id = newId('sch')
     const now = this.clock.now()
     const row = { kind, cron: s.cron ?? null, interval_seconds: s.intervalSeconds ?? null, timezone: s.timezone ?? 'UTC', anchor: now }
@@ -149,37 +150,78 @@ export class ScheduleService {
     return out
   }
 
-  /** Start every fire that is due. Safe to call from many workers and to call twice. */
-  async tick(o: { tenantId?: string } = {}): Promise<{ fired: number; skipped: number; deduped: number }> {
+  /**
+   * Start every fire that is due. Safe to call from many workers and to call twice. A schedule that fails is recorded on
+   * that schedule and the others still run; `onError` is told, and without it the first failure is thrown at the end.
+   * A suspended workspace starts nothing: its schedules move on, so there is no backlog when it is active again.
+   */
+  async tick(o: { tenantId?: string; onError?: (e: unknown) => void } = {}): Promise<{ fired: number; skipped: number; deduped: number }> {
     const now = this.clock.now()
-    const due = await this.root.query('select * from schedules where not paused and next_run_at <= $1 and ($2::text is null or tenant_id = $2) order by next_run_at', [now.toISOString(), o.tenantId ?? null])
+    const due = await this.root.query(
+      `select s.*, t.status as workspace_status from schedules s join tenants t on t.id = s.tenant_id
+       where not s.paused and s.next_run_at <= $1 and ($2::text is null or s.tenant_id = $2) order by s.next_run_at`,
+      [now.toISOString(), o.tenantId ?? null],
+    )
     const total = { fired: 0, skipped: 0, deduped: 0 }
-    for (const s of due) {
-      // whoever logs a failed pass needs to know whose schedule it was
-      const r = await this.fireDue(s, now).catch((e) => { throw Object.assign(e as Error, { workspace: s.tenant_id as string }) })
-      total.fired += r.fired
-      total.skipped += r.skipped
-      total.deduped += r.deduped
+    let first: unknown
+    // whoever logs a failure needs to know whose schedule it was
+    const tell = (e: unknown, s: any) => {
+      const err = Object.assign(e as Error, { workspace: s.tenant_id as string, schedule: s.id as string })
+      if (o.onError) o.onError(err)
+      else first ??= err
     }
+    for (const s of due) {
+      try {
+        if (s.workspace_status === 'suspended') {
+          await this.root.forTenant(s.tenant_id).query('update schedules set next_run_at = $2 where id = $1', [s.id, nextFire(s, now).toISOString()])
+          continue
+        }
+        const r = await this.fireDue(s, now)
+        total.fired += r.fired
+        total.skipped += r.skipped
+        total.deduped += r.deduped
+        for (const e of r.errors) tell(e, s)
+      } catch (e) {
+        tell(e, s)
+        await this.recordFailure(s, now, e).catch((again) => tell(again, s))
+      }
+    }
+    if (first) throw first
     return total
+  }
+
+  /** A schedule that could not even be worked out: noted on it, and tried again in an hour, not on every tick. */
+  private async recordFailure(s: any, now: Date, e: unknown) {
+    const db = this.root.forTenant(s.tenant_id)
+    await db.query(`insert into schedule_fires (tenant_id, id, schedule_id, scheduled_for, status, note) values ($1,$2,$3,$4,'failed',$5)`, [s.tenant_id, newId('fire'), s.id, new Date(s.next_run_at).toISOString(), String((e as Error).message)])
+    await db.query('update schedules set next_run_at = $2 where id = $1', [s.id, new Date(now.getTime() + 3600_000).toISOString()])
   }
 
   private async fireDue(s: any, now: Date) {
     const tenantId = s.tenant_id as string
     const db = this.root.forTenant(tenantId)
     const grace = this.o.graceMs ?? 120_000
+    const policy = s.missed_policy as MissedPolicy
+    // after a long outage there can be millions of missed times: only the newest are kept, the rest are counted
+    const keep = (policy === 'catch_up' ? Math.max(1, s.max_catch_up) : policy === 'run_one' ? 1 : 0) + SKIPPED_LISTED
     const times: Date[] = []
+    let dropped = 0
     let t = new Date(s.next_run_at)
     const first = t
-    while (t <= now && times.length < 5000) {
+    while (t <= now) {
       times.push(t)
+      if (times.length > keep && now.getTime() - times[0].getTime() > grace) {
+        times.shift()
+        dropped++
+      }
       t = nextFire(s, t)
+      // a long walk lets the rest of the process work in between
+      if ((dropped + times.length) % 500 === 0) await new Promise((r) => setImmediate(r))
     }
     const onTime = times.filter((x) => now.getTime() - x.getTime() <= grace)
     const missed = times.filter((x) => now.getTime() - x.getTime() > grace)
     let fire: Date[]
     let skip: Date[]
-    const policy = s.missed_policy as MissedPolicy
     if (policy === 'catch_up') {
       fire = times.slice(-Math.max(1, s.max_catch_up))
       skip = times.slice(0, Math.max(0, times.length - fire.length))
@@ -192,8 +234,16 @@ export class ScheduleService {
     }
     let fired = 0
     let deduped = 0
+    const errors: unknown[] = []
     for (const at of fire) {
-      const r = await this.starter.api(tenantId, s.workflow, s.input ?? {}, { requestId: `sched:${s.id}:${at.toISOString()}`, customer: s.customer ?? undefined, kind: 'schedule' })
+      let r: { runId: string; deduped: boolean }
+      try {
+        r = await this.starter.api(tenantId, s.workflow, s.input ?? {}, { requestId: `sched:${s.id}:${at.toISOString()}`, customer: s.customer ?? undefined, kind: 'schedule' })
+      } catch (e) {
+        errors.push(e)
+        await db.query(`insert into schedule_fires (tenant_id, id, schedule_id, scheduled_for, status, note) values ($1,$2,$3,$4,'failed',$5)`, [tenantId, newId('fire'), s.id, at.toISOString(), String((e as Error).message)])
+        continue
+      }
       await db.query(
         `insert into schedule_fires (tenant_id, id, schedule_id, scheduled_for, status, run_id, deduped, note) values ($1,$2,$3,$4,'fired',$5,$6,$7)`,
         [tenantId, newId('fire'), s.id, at.toISOString(), r.runId, r.deduped, missedNote(at, now, grace)],
@@ -201,26 +251,31 @@ export class ScheduleService {
       if (r.deduped) deduped++
       else fired++
     }
-    for (const at of skip) {
+    const unlisted = dropped + Math.max(0, skip.length - SKIPPED_LISTED)
+    if (unlisted) await db.query(`insert into schedule_fires (tenant_id, id, schedule_id, scheduled_for, status, note) values ($1,$2,$3,$4,'skipped',$5)`, [tenantId, newId('fire'), s.id, first.toISOString(), `${unlisted} earlier missed times are not listed`])
+    for (const at of skip.slice(-SKIPPED_LISTED)) {
       await db.query(`insert into schedule_fires (tenant_id, id, schedule_id, scheduled_for, status, note) values ($1,$2,$3,$4,'skipped',$5)`, [tenantId, newId('fire'), s.id, at.toISOString(), `missed, policy ${policy}`])
     }
     // move on only if nobody else did (compare and set on the old next time)
     await db.query('update schedules set next_run_at = $3, last_run_at = coalesce($4::timestamptz, last_run_at) where id = $1 and next_run_at = $2', [s.id, first.toISOString(), t.toISOString(), fire.at(-1)?.toISOString() ?? null])
-    return { fired, skipped: skip.length, deduped }
+    return { fired, skipped: dropped + skip.length, deduped, errors }
   }
 
   /** Poll until `stop()` is called, like the worker loop. */
-  loop(pollMs = 15_000, onError?: (e: unknown) => void): { stop: () => Promise<void> } {
+  loop(pollMs = 15_000, onError?: (e: unknown) => void, onPass?: () => unknown): { stop: () => Promise<void> } {
     let stopped = false
     const done = (async () => {
       while (!stopped) {
-        await this.tick().catch((e) => onError?.(e))
+        await this.tick({ onError }).then(() => onPass?.()).catch((e) => onError?.(e))
         for (let waited = 0; waited < pollMs && !stopped; waited += 250) await new Promise((r) => setTimeout(r, Math.min(250, pollMs)))
       }
     })()
     return { stop: async () => { stopped = true; await done } }
   }
 }
+
+/** Missed times written down one by one after an outage; older ones are one line with their count. */
+const SKIPPED_LISTED = 100
 
 function missedNote(at: Date, now: Date, grace: number): string | null {
   return now.getTime() - at.getTime() > grace ? `late by ${Math.round((now.getTime() - at.getTime()) / 1000)} s (missed run)` : null

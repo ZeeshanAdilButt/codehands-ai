@@ -1,4 +1,5 @@
 export * from './types.ts'
+export * from './key-state.ts'
 export * from './usage.ts'
 export * from './process.ts'
 export * from './settings.ts'

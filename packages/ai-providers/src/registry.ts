@@ -1,3 +1,4 @@
+import { childEnv } from '@ap/ports'
 import { AnthropicApiProvider } from './anthropic.ts'
 import { ClaudeCliProvider } from './claude-cli.ts'
 import { CodexCliProvider } from './codex-cli.ts'
@@ -11,8 +12,11 @@ export interface RegistryOptions {
   extra?: AiProvider[]
   overrides?: Partial<Record<ProviderId, AiProvider>>
   anthropicBaseUrl?: string
-  claude?: { command?: string; prefixArgs?: string[] }
-  codex?: { command?: string; prefixArgs?: string[] }
+  anthropicFetch?: typeof fetch
+  /** The Anthropic key saved by the owner, from wherever it is kept encrypted. */
+  savedAnthropicKey?: () => Promise<string | undefined>
+  claude?: { command?: string; prefixArgs?: string[]; passEnv?: RegExp[] }
+  codex?: { command?: string; prefixArgs?: string[]; passEnv?: RegExp[] }
 }
 
 /** The "Ask with" choices behind one interface. Remembers the last pick. */
@@ -22,25 +26,38 @@ export class ProviderRegistry {
     const env = o.env ?? process.env
     const s = o.settings
     const real: Record<string, AiProvider> = {
-      anthropic: new AnthropicApiProvider({ apiKey: () => env.ANTHROPIC_API_KEY || s.read().anthropicApiKey, model: () => s.read().anthropicModel, baseUrl: o.anthropicBaseUrl }),
+      anthropic: new AnthropicApiProvider({ apiKey: async () => env.ANTHROPIC_API_KEY || (await o.savedAnthropicKey?.()) || s.read().anthropicApiKey, model: () => s.read().anthropicModel, baseUrl: o.anthropicBaseUrl, fetch: o.anthropicFetch }),
       'claude-cli': new ClaudeCliProvider({
         ...o.claude,
         model: () => s.read().claudeModel,
+        allowKey: () => !!s.read().claudeUseEnvKey,
         // by default the CLI must not see the API key, so it bills the owner's Claude subscription instead
+        // the program gets its own login and settings names, never the rest of the server's environment
         env: () => {
-          const e = { ...env }
+          const e: NodeJS.ProcessEnv = childEnv(env, [/^ANTHROPIC_/i, /^CLAUDE_/i, ...(o.claude?.passEnv ?? [])])
+          // a cloud account's own names, only when the CLI is told to use that account
+          if (s.read().claudeUseEnvKey) {
+            if (env.CLAUDE_CODE_USE_BEDROCK) Object.assign(e, childEnv(env, [/^AWS_/i]))
+            if (env.CLAUDE_CODE_USE_VERTEX) Object.assign(e, childEnv(env, [/^(GOOGLE|GCLOUD|CLOUD_ML|VERTEX)_/i]))
+            if (env.CLAUDE_CODE_USE_FOUNDRY) Object.assign(e, childEnv(env, [/^AZURE_/i]))
+          }
           if (!s.read().claudeUseEnvKey) {
             delete e.ANTHROPIC_API_KEY
             delete e.ANTHROPIC_AUTH_TOKEN
+            // these send the calls to a cloud account and bill that instead of the subscription
+            delete e.CLAUDE_CODE_USE_BEDROCK
+            delete e.CLAUDE_CODE_USE_VERTEX
+            delete e.CLAUDE_CODE_USE_FOUNDRY
           }
           return e
         },
       }),
-      'codex-cli': new CodexCliProvider({ ...o.codex, model: () => s.read().codexModel, env }),
+      'codex-cli': new CodexCliProvider({ ...o.codex, model: () => s.read().codexModel, env: childEnv(env, [/^OPENAI_/i, /^CODEX_/i, ...(o.codex?.passEnv ?? [])]) }),
     }
     for (const provider of o.extra ?? []) real[provider.id] = provider
     for (const [k, v] of Object.entries(o.overrides ?? {})) if (v) real[k] = v
     this.providers = Object.values(real)
+    for (const p of this.providers) if (p.keyState) p.keyState.onChange = () => (this.cache = undefined)
   }
 
   get(id: ProviderId): AiProvider {

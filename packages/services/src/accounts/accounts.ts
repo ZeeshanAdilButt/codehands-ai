@@ -1,9 +1,11 @@
-import type { Clock, Database, DatabaseRoot, Logger, Mailer } from '@ap/ports'
+import { GUEST_ACTOR, GUEST_EMAIL, GUEST_VISIT_MS, GUEST_WORKSPACE, visitorNetwork } from './guest.ts'
+import type { Clock, Database, DatabaseRoot, Logger, Mailer, Sealer } from '@ap/ports'
 import { AuthError } from './errors.ts'
 import { checkPasswordPolicy, DEFAULT_COST, hashPassword, needsRehash, verifyPassword, type ScryptCost } from './password.ts'
 import { RateLimiter } from './ratelimit.ts'
 import { hashToken, newAccountId, newToken } from './tokens.ts'
 import { isAgencyRole, isRole, type Role } from './roles.ts'
+import { TwoFactor, type TwoFactorRule } from './two-factor.ts'
 
 const MIN = 60_000
 const HOUR = 60 * MIN
@@ -25,6 +27,10 @@ export interface AccountOptions {
   /** How long a password reset request takes to answer, for a real email and an unknown one alike. */
   resetAnswerMs?: number
   log?: Logger
+  /** Seals two-step secrets. Without one, nobody new can turn two-step sign-in on. */
+  sealer?: Sealer
+  /** Lets people look around the sample workspace without an account. Off unless asked for. */
+  guest?: boolean
 }
 
 export interface Workspace {
@@ -50,6 +56,8 @@ export interface Principal {
   /** The public id of the session, safe to show and to revoke by. */
   sessionId: string
   memberships: Membership[]
+  /** Someone who looks around without an account. They may read the sample workspace and nothing else. */
+  guest?: true
 }
 
 export interface SessionStart {
@@ -83,10 +91,18 @@ export interface InvitationRow {
 
 const iso = (d: unknown) => (d ? new Date(d as any).toISOString() : null)
 export const normalizeEmail = (e: string) => e.trim().toLowerCase()
+
+/** The shared guest account is made by a guest visit only: nobody can own it, invite it or give it a password. */
+function notTheGuest(email: string) {
+  if (normalizeEmail(email) === GUEST_EMAIL) throw new AuthError(400, 'this address belongs to the guest visits and cannot be used for a person')
+}
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 const WORKSPACE_ID = /^[a-z0-9][a-z0-9-]{1,38}$/
 
-type Ctx = { ip?: string; userAgent?: string }
+type Ctx = { ip?: string; userAgent?: string; redirect?: string }
+
+/** A session made after the second step, and where the person was going. */
+export type SecondStepSession = SessionStart & { redirect: string }
 
 /**
  * Users, passwords, sessions, invitations, resets, members and workspaces.
@@ -106,6 +122,10 @@ export class AccountService {
   private resets: RateLimiter
   private resetAnswerMs: number
   private log?: Logger
+  private guestByIp: RateLimiter
+  /** Whether this installation was told to let guests in (`AP_GUEST_LOGIN=1`). */
+  readonly guestOn: boolean
+  readonly twoFactor: TwoFactor
   /** A hash to verify against when the email is unknown, so unknown and wrong cost the same time. */
   private dummyHash?: Promise<string>
 
@@ -124,6 +144,20 @@ export class AccountService {
     this.resets = new RateLimiter(5, HOUR, this.clock)
     this.resetAnswerMs = o.resetAnswerMs ?? 300
     this.log = o.log
+    this.guestOn = o.guest === true
+    this.guestByIp = new RateLimiter(30, HOUR, this.clock)
+    this.twoFactor = new TwoFactor(root, this.clock, o.sealer, {
+      event: (actor, action, target, detail, ip, db) => this.event(actor, action, target, detail, ip, db),
+      emailOf: (userId) => this.emailOf(userId),
+      checkPassword: async (userId, password, ctx) => {
+        const u = (await root.query('select email, password_hash from users where id = $1', [userId]))[0]
+        if (!u) throw new AuthError(404, 'user not found')
+        if (!u.password_hash) return
+        const passed = this.passwordTry(u.email, ctx.ip)
+        if (!(await verifyPassword(password ?? '', u.password_hash))) throw new AuthError(401, 'the current password is wrong', 'bad_credentials')
+        passed()
+      },
+    })
   }
 
   get mailConfigured(): boolean {
@@ -164,6 +198,7 @@ export class AccountService {
   /** First-run setup and the CLI: a user with a role. Setup refuses when any user exists. */
   async createUser(o: { email: string; name?: string; password?: string; role: Role; tenantId?: string | null }, opts: { onlyIfEmpty?: boolean; actor?: string } = {}): Promise<string> {
     const tenantId = isAgencyRole(o.role) ? null : (o.tenantId ?? null)
+    notTheGuest(o.email)
     return this.root.transaction(async (tx) => {
       if (opts.onlyIfEmpty) {
         await tx.query('select pg_advisory_xact_lock(7001)')
@@ -183,8 +218,18 @@ export class AccountService {
   }
 
   async users() {
-    const rows = await this.root.query('select id, email, name, status, created_at, last_login_at from users order by email')
-    return rows.map((u) => ({ id: u.id as string, email: u.email as string, name: u.name as string, status: u.status as string, createdAt: iso(u.created_at)!, lastLoginAt: iso(u.last_login_at) }))
+    const rows = await this.root.query('select u.id, u.email, u.name, u.status, u.created_at, u.last_login_at, f.secret_sealed is not null as two_factor from users u left join user_two_factor f on f.user_id = u.id order by u.email')
+    return rows.map((u) => ({ id: u.id as string, email: u.email as string, name: u.name as string, status: u.status as string, createdAt: iso(u.created_at)!, lastLoginAt: iso(u.last_login_at), twoFactor: u.two_factor === true }))
+  }
+
+  /** The way back in for a lost phone and lost recovery codes: forgets both and signs the person out. */
+  async resetTwoFactor(userId: string, actor: string, ctx: Ctx = {}) {
+    await this.root.transaction(async (tx) => {
+      if (!(await tx.query('select 1 from users where id = $1', [userId])).length) throw new AuthError(404, 'user not found')
+      await this.twoFactor.remove(userId, tx)
+      await tx.query('delete from sessions where user_id = $1', [userId])
+      await this.event(actor, 'two_factor.reset', userId, {}, ctx.ip, tx)
+    })
   }
 
   private async activeOwners(db: Database = this.root): Promise<number> {
@@ -199,10 +244,40 @@ export class AccountService {
         const owner = (await tx.query(`select 1 from memberships where user_id = $1 and role = 'agency-owner'`, [userId])).length > 0
         if (owner && (await this.activeOwners(tx)) <= 1) throw new AuthError(409, 'this is the last active agency owner', 'last_owner')
         await tx.query('delete from sessions where user_id = $1', [userId])
+        await this.twoFactor.dropChallenges(userId, tx)
       }
       await tx.query('update users set status = $2 where id = $1', [userId, status])
       await this.event(actor, status === 'disabled' ? 'user.disabled' : 'user.enabled', userId, {}, undefined, tx)
     })
+  }
+
+  // ---- the two-step rule for the installation ----
+
+  async twoFactorRule() {
+    return { required: await this.twoFactor.rule(), available: this.twoFactor.available }
+  }
+
+  /**
+   * Requiring it needs a key and an owner who already has it, so nobody is locked out by the change. Everyone it
+   * covers who has not set it up is signed out, and sets it up at the next sign-in. `off` needs neither.
+   */
+  async setTwoFactorRule(required: TwoFactorRule, actor: string, actingUserId?: string, ctx: Ctx = {}) {
+    if (required !== 'off') {
+      if (!this.twoFactor.available) throw new AuthError(409, 'two-step sign-in is not set up on this server (AP_ACCOUNT_KEY)', 'two_factor_unavailable')
+      if (!actingUserId || !(await this.twoFactor.enrolled(actingUserId))) throw new AuthError(409, 'turn on two-step sign-in for your own account first', 'enrol_first')
+    }
+    const sessionsEnded = await this.root.transaction(async (tx) => {
+      const from = await this.twoFactor.rule(tx)
+      await tx.query(`insert into account_settings (key, value) values ('two_factor_required', $1) on conflict (key) do update set value = excluded.value`, [required])
+      const ended = required === 'off' ? [] : await tx.query(
+        `delete from sessions s where not exists (select 1 from user_two_factor f where f.user_id = s.user_id and f.secret_sealed is not null)
+           and ($1::boolean or exists (select 1 from memberships m where m.user_id = s.user_id and m.role like 'agency-%')) returning s.id`,
+        [required === 'everyone'],
+      )
+      await this.event(actor, 'two_factor.rule_changed', undefined, { from, to: required, sessionsEnded: ended.length }, ctx.ip, tx)
+      return ended.length
+    })
+    return { required, available: this.twoFactor.available, sessionsEnded }
   }
 
   // ---- sessions ----
@@ -219,17 +294,22 @@ export class AccountService {
       id: r.id, role: r.role as Role, tenantId: r.tenant_id ?? null,
       workspace: r.tenant_id ? { id: r.tenant_id, name: r.tname, status: r.tstatus, allowPrompts: r.allow_prompts === true } : undefined,
     }))
+    if (u.email === GUEST_EMAIL) {
+      // switched off means off at once, also for a visit that is going on
+      if (!this.guestOn) return undefined
+      return { userId: u.id, email: u.email, name: u.name, sessionId, guest: true, memberships: memberships.filter((m) => m.tenantId === GUEST_WORKSPACE).map((m) => ({ ...m, role: 'client-staff' as const })) }
+    }
     return { userId: u.id, email: u.email, name: u.name, sessionId, memberships }
   }
 
-  private async startSession(userId: string, ctx: Ctx): Promise<SessionStart> {
+  private async startSession(userId: string, ctx: Ctx, absoluteMs = this.absoluteMs): Promise<SessionStart> {
     const token = newToken('jfs_')
     const id = newAccountId('ses')
-    const expires = this.at(this.idleMs)
+    const expires = this.at(Math.min(this.idleMs, absoluteMs))
     await this.root.query(
       `insert into sessions (id, token_hash, user_id, created_at, last_used_at, expires_at, absolute_expires_at, ip, user_agent)
        values ($1,$2,$3,$4::timestamptz,$4::timestamptz,$5::timestamptz,$6::timestamptz,$7,$8)`,
-      [id, hashToken(token), userId, this.at(), expires, this.at(this.absoluteMs), ctx.ip ?? null, (ctx.userAgent ?? '').slice(0, 300) || null],
+      [id, hashToken(token), userId, this.at(), expires, this.at(absoluteMs), ctx.ip ?? null, (ctx.userAgent ?? '').slice(0, 300) || null],
     )
     await this.root.query('update users set last_login_at = $2::timestamptz where id = $1', [userId, this.at()])
     return { token, expiresAt: expires, principal: (await this.principalFor(userId, id))! }
@@ -254,21 +334,124 @@ export class AccountService {
     return this.principalFor(r.user_id, r.id)
   }
 
-  async logout(token: string) {
-    await this.root.query('delete from sessions where token_hash = $1', [hashToken(token)])
+  private async emailOf(userId: string): Promise<string> {
+    return (await this.root.query('select email from users where id = $1', [userId]))[0]?.email ?? userId
+  }
+
+  async logout(token: string, ctx: Ctx = {}) {
+    const r = (await this.root.query('delete from sessions where token_hash = $1 returning user_id', [hashToken(token)]))[0]
+    const email = r && (await this.emailOf(r.user_id))
+    if (r && email !== GUEST_EMAIL) await this.event(email!, 'logout', r.user_id, {}, ctx.ip)
   }
 
   async sessions(userId: string) {
-    const rows = await this.root.query('select id, created_at, last_used_at, expires_at, ip, user_agent from sessions where user_id = $1 order by created_at desc', [userId])
+    const rows = await this.root.query('select id, created_at, last_used_at, expires_at, ip, user_agent from sessions where user_id = $1 and expires_at > $2::timestamptz and absolute_expires_at > $2::timestamptz order by created_at desc', [userId, this.at()])
     return rows.map((s) => ({ id: s.id as string, createdAt: iso(s.created_at)!, lastUsedAt: iso(s.last_used_at)!, expiresAt: iso(s.expires_at)!, ip: (s.ip ?? null) as string | null, userAgent: (s.user_agent ?? null) as string | null }))
   }
 
-  async revokeSession(userId: string, sessionId: string) {
+  async revokeSession(userId: string, sessionId: string, ctx: Ctx = {}) {
     const r = await this.root.query('delete from sessions where id = $1 and user_id = $2 returning id', [sessionId, userId])
     if (!r.length) throw new AuthError(404, 'session not found')
+    await this.event(await this.emailOf(userId), 'session.revoked', userId, { sessionId }, ctx.ip)
+  }
+
+  /** Signs the person out everywhere but here. Returns how many sessions ended. */
+  async endOtherSessions(userId: string, keepSessionId: string, ctx: Ctx = {}): Promise<number> {
+    const r = await this.root.query('delete from sessions where user_id = $1 and id <> $2 returning id', [userId, keepSessionId])
+    await this.event(await this.emailOf(userId), 'sessions.ended_others', userId, { count: r.length }, ctx.ip)
+    return r.length
   }
 
   // ---- sign in ----
+
+  /**
+   * Every way in ends here. A session is made only when no second step is due; otherwise a challenge is stored and
+   * thrown. The desktop app has no sign-in screen and proves itself with a secret of its own launch.
+   */
+  private async signIn(userId: string, ctx: Ctx, method: string): Promise<SessionStart> {
+    if (method !== 'desktop') {
+      const mode = (await this.twoFactor.enrolled(userId)) ? 'verify' : (await this.twoFactor.covers(userId)) ? 'setup' : undefined
+      if (mode) throw await this.twoFactor.challenge(userId, mode, method, ctx)
+    }
+    return this.startSession(userId, ctx)
+  }
+
+  /** Whether a guest can come in now: switched on, set up by an owner, and with the sample workspace in place. */
+  async guestAvailable(): Promise<boolean> {
+    if (!this.guestOn || !(await this.hasUsers()) || !(await this.guestWorkspaceIsOurs())) return false
+    if ((await this.workspace(GUEST_WORKSPACE))?.status !== 'active') return false
+    return !(await this.root.query(`select 1 from users where email = $1 and status <> 'active'`, [GUEST_EMAIL])).length
+  }
+
+  /** The sample workspace is there and was made for guests, not by a person who happened to pick its name. */
+  async guestWorkspaceIsOurs(): Promise<boolean> {
+    return (await this.root.query(
+      `select 1 from tenants t where t.id = $1 and exists (select 1 from account_events e where e.action = 'workspace.created' and e.target = t.id and e.actor = $2)`,
+      [GUEST_WORKSPACE, GUEST_ACTOR],
+    )).length > 0
+  }
+
+  /**
+   * A short visit for someone without an account. The shared user is made on the first visit, never before the first
+   * owner: until then the installation still shows its set-up page. Two-step sign-in is not asked, there is nothing to protect.
+   */
+  async startGuestSession(ctx: Ctx = {}): Promise<SessionStart> {
+    if (!(await this.guestAvailable())) throw new AuthError(403, 'this installation does not let guests in', 'guest_off')
+    const from = visitorNetwork(ctx.ip ?? '')
+    if (this.guestByIp.blocked(from)) throw new AuthError(429, 'too many guest visits from this address, try again later', 'throttled')
+    this.guestByIp.hit(from)
+    const id = await this.root.transaction(async (tx) => {
+      await tx.query('select pg_advisory_xact_lock(7002)') // two first visits at once make one user
+      const known = (await tx.query('select id from users where email = $1', [GUEST_EMAIL]))[0]
+      const user = (known?.id as string | undefined) ?? (await this.insertUser(tx, { email: GUEST_EMAIL, name: 'Guest' }))
+      if (!(await tx.query('select 1 from memberships where user_id = $1 and tenant_id = $2', [user, GUEST_WORKSPACE])).length)
+        await tx.query('insert into memberships (id, user_id, role, tenant_id) values ($1,$2,$3,$4)', [newAccountId('mem'), user, 'client-staff', GUEST_WORKSPACE])
+      await tx.query('delete from sessions where user_id = $1 and absolute_expires_at <= $2::timestamptz', [user, this.at()])
+      return user
+    })
+    // not written to the account events: visits would push what people did off the security screen
+    this.log?.info('guest visit started')
+    return this.startSession(id, ctx, GUEST_VISIT_MS)
+  }
+
+  /** The person of a challenge, refused when the account was disabled meanwhile. */
+  private async stillActive(userId: string): Promise<string> {
+    const u = (await this.root.query(`select email from users where id = $1 and status = 'active'`, [userId]))[0]
+    if (!u) throw new AuthError(401, 'sign in again', 'challenge_expired')
+    return u.email
+  }
+
+  private async afterSecondStep(userId: string, redirect: string | null, method: string, secondStep: 'totp' | 'recovery', ctx: Ctx): Promise<SecondStepSession> {
+    const s = await this.startSession(userId, ctx)
+    await this.event(s.principal.email, 'login', userId, { method, secondStep }, ctx.ip)
+    return { ...s, redirect: redirect ?? '/' }
+  }
+
+  async verifySecondStep(challenge: string, code: string, ctx: Ctx = {}): Promise<SecondStepSession> {
+    const c = await this.twoFactor.attempt(challenge)
+    if (c.mode !== 'verify') throw new AuthError(409, 'set two-step sign-in up first', 'not_enabled')
+    await this.stillActive(c.userId)
+    const used = await this.twoFactor.check(c.userId, code, 'verify', ctx)
+    await this.twoFactor.spend(challenge)
+    return this.afterSecondStep(c.userId, c.redirect, c.method, used, ctx)
+  }
+
+  /** Set-up during sign-in, for a person the rule covers who has no phone bound yet. */
+  async enrolDuringSignIn(challenge: string) {
+    const c = await this.twoFactor.peek(challenge)
+    if (c.mode !== 'setup') throw new AuthError(409, 'two-step sign-in is already on for this account', 'already_enabled')
+    await this.stillActive(c.userId)
+    return this.twoFactor.enrolStart(c.userId)
+  }
+
+  async confirmDuringSignIn(challenge: string, code: string, ctx: Ctx = {}): Promise<SecondStepSession & { recoveryCodes: string[] }> {
+    const c = await this.twoFactor.attempt(challenge)
+    if (c.mode !== 'setup') throw new AuthError(409, 'two-step sign-in is already on for this account', 'already_enabled')
+    await this.stillActive(c.userId)
+    const recoveryCodes = await this.twoFactor.enrolConfirm(c.userId, code, 'setup', ctx, challenge)
+    await this.twoFactor.spend(challenge)
+    return { ...(await this.afterSecondStep(c.userId, c.redirect, c.method, 'totp', ctx)), recoveryCodes }
+  }
 
   /**
    * One try at a password, counted against the account and the address before the (slow) check, so tries sent at the
@@ -297,7 +480,7 @@ export class AccountService {
     }
     passed()
     if (needsRehash(u.passwordHash!, this.cost)) await this.root.query('update users set password_hash = $2 where id = $1', [u.id, await hashPassword(password, this.cost)])
-    const s = await this.startSession(u.id, ctx)
+    const s = await this.signIn(u.id, ctx, 'password')
     await this.event(u.email, 'login', u.id, { method: 'password' }, ctx.ip)
     return s
   }
@@ -306,7 +489,7 @@ export class AccountService {
   async startSessionFor(userId: string, method: string, ctx: Ctx = {}): Promise<SessionStart> {
     const u = (await this.root.query(`select id, email, status from users where id = $1`, [userId]))[0]
     if (!u || u.status !== 'active') throw new AuthError(403, 'this account is disabled', 'disabled')
-    const s = await this.startSession(userId, ctx)
+    const s = await this.signIn(userId, ctx, method)
     await this.event(u.email, 'login', userId, { method }, ctx.ip)
     return s
   }
@@ -329,7 +512,11 @@ export class AccountService {
     if (why) throw new AuthError(400, why, 'weak_password')
     await this.root.query('update users set password_hash = $2 where id = $1', [userId, await hashPassword(next, this.cost)])
     await this.root.query('delete from sessions where user_id = $1 and id <> $2', [userId, keepSessionId ?? ''])
-    await this.event(u.email, 'password.changed', userId)
+    // a reset link asked for before the change must not be able to undo it
+    await this.root.query('update password_resets set used_at = $2::timestamptz where user_id = $1 and used_at is null', [userId, this.at()])
+    await this.dropDeadLinks()
+    await this.twoFactor.dropChallenges(userId)
+    await this.event(u.email, 'password.changed', userId, {}, ctx.ip)
   }
 
   // ---- delivery of links ----
@@ -348,15 +535,30 @@ export class AccountService {
         error = String((e as Error).message ?? e).slice(0, 300)
       }
     }
-    // a sent message keeps no link: the link is a secret and the recipient has it
-    await this.root.query('insert into mail_outbox (id, to_email, subject, body, link, kind, status, error, created_at) values ($1,$2,$3,$4,$5,$6,$7,$8,$9::timestamptz)', [
-      id, to, subject, status === 'sent' ? null : text, status === 'sent' ? null : link, kind, status, error, this.at(),
+    // a sent message keeps no link: the link is a secret and the recipient has it. The text is never kept: it holds the link.
+    await this.dropDeadLinks()
+    await this.root.query('insert into mail_outbox (id, to_email, subject, body, link, kind, status, error, created_at) values ($1,$2,$3,null,$4,$5,$6,$7,$8::timestamptz)', [
+      id, to, subject, status === 'sent' ? null : link, kind, status, error, this.at(),
     ])
     return status === 'sent'
   }
 
+  /** A held link signs somebody up or changes a password, so it goes as soon as it no longer works. */
+  private async dropDeadLinks() {
+    // earlier versions kept the text of a message that was not sent
+    await this.root.query('update mail_outbox set body = null where body is not null')
+    for (const row of await this.root.query<{ id: string; kind: string; link: string }>('select id, kind, link from mail_outbox where link is not null')) {
+      const works = row.kind === 'reset'
+        ? 'select 1 from password_resets where token_hash = $1 and used_at is null and expires_at > $2::timestamptz'
+        : 'select 1 from invitations where token_hash = $1 and accepted_at is null and revoked_at is null and expires_at > $2::timestamptz'
+      const token = /[?&]token=([^&]+)/.exec(row.link)?.[1] ?? ''
+      if (!(await this.root.query(works, [hashToken(token), this.at()])).length) await this.root.query('delete from mail_outbox where id = $1', [row.id])
+    }
+  }
+
   /** Messages that were not emailed, with their links, for the agency owner. */
   async outbox(limit = 50) {
+    await this.dropDeadLinks()
     const rows = await this.root.query(`select id, to_email, subject, link, kind, status, error, created_at from mail_outbox where status <> 'sent' order by created_at desc limit $1`, [limit])
     return rows.map((r) => ({ id: r.id as string, to: r.to_email as string, subject: r.subject as string, link: r.link as string | null, kind: r.kind as string, status: r.status as string, error: (r.error ?? null) as string | null, createdAt: iso(r.created_at)! }))
   }
@@ -387,7 +589,7 @@ export class AccountService {
     this.resets.hit(key)
     if (ipKey) this.resets.hit(ipKey)
     const u = await this.userByEmail(key)
-    if (!u || u.status !== 'active') return floor
+    if (!u || u.status !== 'active' || key === GUEST_EMAIL) return floor
     const link = this.resetLink(await this.makeReset(u.id))
     const sending = this.deliver('reset', u.email, 'Reset your Code Hands AI password', `Someone asked to reset the password for ${u.email}.\n\nOpen this link within ${Math.round(this.resetTtl / MIN)} minutes to choose a new one:\n${link}\n\nIf this was not you, ignore this message.`, link)
       .then(() => this.event(u.email, 'password.reset_requested', u.id, {}, ctx.ip))
@@ -400,8 +602,9 @@ export class AccountService {
 
   /** The owner makes a link by hand (works without mail). */
   async resetLinkFor(userId: string, actor: string): Promise<{ link: string; expiresAt: string }> {
-    const u = (await this.root.query(`select id from users where id = $1 and status = 'active'`, [userId]))[0]
+    const u = (await this.root.query(`select id, email from users where id = $1 and status = 'active'`, [userId]))[0]
     if (!u) throw new AuthError(404, 'user not found')
+    notTheGuest(u.email)
     const link = this.resetLink(await this.makeReset(userId))
     await this.event(actor, 'password.reset_link_made', userId)
     return { link, expiresAt: this.at(this.resetTtl) }
@@ -420,8 +623,10 @@ export class AccountService {
       await tx.query('update users set password_hash = $2 where id = $1', [r.user_id, await hashPassword(password, this.cost)])
       await tx.query('update password_resets set used_at = $2::timestamptz where id = $1', [r.id, this.at()])
       await tx.query('delete from sessions where user_id = $1', [r.user_id])
+      await this.twoFactor.dropChallenges(r.user_id, tx)
       await this.event(r.email, 'password.reset', r.user_id, {}, ctx.ip, tx)
     })
+    await this.dropDeadLinks()
     // whoever can use a reset link owns the account: a lock left by guessing does not keep them out
     this.loginFails.reset(r.email)
     this.loginFails.reset(normalizeEmail(r.email))
@@ -451,8 +656,11 @@ export class AccountService {
     if (!WORKSPACE_ID.test(o.id)) throw new AuthError(400, 'the workspace id must be 2 to 39 characters: lowercase letters, digits and dashes, not starting with a dash')
     if (!o.name.trim()) throw new AuthError(400, 'the workspace needs a name')
     if (await this.workspace(o.id)) throw new AuthError(409, 'a workspace with this id already exists')
-    await this.root.query('insert into tenants (id, name, contact_email) values ($1,$2,$3)', [o.id, o.name.trim(), o.contactEmail ?? null])
-    await this.event(actor, 'workspace.created', o.id, { name: o.name })
+    // together, because the event says who made it
+    await this.root.transaction(async (tx) => {
+      await tx.query('insert into tenants (id, name, contact_email) values ($1,$2,$3)', [o.id, o.name.trim(), o.contactEmail ?? null])
+      await this.event(actor, 'workspace.created', o.id, { name: o.name }, undefined, tx)
+    })
     return (await this.workspace(o.id))!
   }
 
@@ -513,6 +721,7 @@ export class AccountService {
   async invite(o: { email: string; role: Role; tenantId?: string | null; by: string }): Promise<{ id: string; link: string; emailed: boolean; expiresAt: string }> {
     const email = normalizeEmail(o.email)
     if (!EMAIL.test(email)) throw new AuthError(400, 'that is not an email address')
+    notTheGuest(email)
     if (!isRole(o.role)) throw new AuthError(400, 'unknown role')
     const tenantId = isAgencyRole(o.role) ? null : (o.tenantId ?? null)
     if (!isAgencyRole(o.role) && !tenantId) throw new AuthError(400, 'a client role needs a workspace')
@@ -547,6 +756,7 @@ export class AccountService {
   async revokeInvitation(id: string, actor: string) {
     const r = await this.root.query('update invitations set revoked_at = $2::timestamptz where id = $1 and accepted_at is null and revoked_at is null returning id', [id, this.at()])
     if (!r.length) throw new AuthError(404, 'invitation not found')
+    await this.dropDeadLinks()
     await this.event(actor, 'invitation.revoked', id)
   }
 
@@ -583,9 +793,10 @@ export class AccountService {
         return id
       })
     }
-    const s = await this.startSession(userId, ctx)
+    await this.dropDeadLinks()
+    // recorded first: the gate below may stop here and ask for a code, and the seat is already given
     await this.event(inv.email, 'invitation.accepted', inv.id, { role: inv.role, tenantId: inv.tenantId, method: 'password' }, ctx.ip)
-    return s
+    return this.signIn(userId, ctx, 'password')
   }
 
   /** Accept for a person a provider has verified (OAuth). The invitation email must equal the verified email. Returns the user id. */
@@ -597,6 +808,7 @@ export class AccountService {
       await this.grantIn(tx, id, inv.id, inv.role, inv.tenant_id)
       return id
     })
+    await this.dropDeadLinks()
     await this.event(inv.email, 'invitation.accepted', inv.id, { role: inv.role, tenantId: inv.tenant_id, method: 'oauth' })
     return userId
   }
@@ -609,6 +821,8 @@ export class AccountService {
     const used = await tx.query('update invitations set accepted_at = $2::timestamptz where id = $1 and accepted_at is null and revoked_at is null returning id', [invitationId, this.at()])
     if (!used.length) throw new AuthError(404, 'this invitation is not valid any more', 'bad_token')
     await tx.query('insert into memberships (id, user_id, role, tenant_id) values ($1,$2,$3,$4) on conflict do nothing', [newAccountId('mem'), userId, role, tenantId])
+    // a seat can bring a person under the two-step rule: the sessions they already have were made without it
+    if (!(await this.twoFactor.enrolled(userId, tx)) && (await this.twoFactor.covers(userId, tx))) await tx.query('delete from sessions where user_id = $1', [userId])
   }
 
   // ---- OAuth identities (used by OAuthService) ----

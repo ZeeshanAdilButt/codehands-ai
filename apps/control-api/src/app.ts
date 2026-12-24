@@ -1,14 +1,14 @@
-import { categories, recordingPolicy } from '@ap/ports'
+import { categories, recordingPolicy, scopedDocuments } from '@ap/ports'
 import { Hono, type Context } from 'hono'
 import { streamSSE } from 'hono/streaming'
 import { routePath } from 'hono/route'
 import { z, ZodError } from 'zod'
-import { PlatformError, type ComponentDef, modelCapabilitySchema, parseWorkflow, parseWorkflowYaml, portsOf } from '@ap/core'
+import { newId, PlatformError, type ComponentDef, modelCapabilitySchema, parseWorkflow, parseWorkflowYaml, portsOf, irToGraph } from '@ap/core'
 import { CompileError, analyzeWorkflow, toJson } from '@ap/runtime'
 import { cors } from 'hono/cors'
-import { AuthError, BUNDLE_LABELS, can } from '@ap/services'
+import { bodyLimit } from 'hono/body-limit'
+import { AuthError, BUNDLE_LABELS, can, runDocument, safeEqual } from '@ap/services'
 import { QualityError } from '@ap/quality'
-import { allMigrations } from '@ap/adapters'
 import { verifySlackSignature } from '@ap/connectors'
 import type { Platform } from './platform.ts'
 import type { BlueprintRegistry } from '@ap/blueprints'
@@ -16,11 +16,16 @@ import { prepareBuildJobs } from './builder.ts'
 import { CONNECTOR_LIBRARY, DOCUMENT_INPUTS, kindOf } from './connector-library.ts'
 import { mountQuality } from './quality-routes.ts'
 import { mountReviewNotices } from './notice-routes.ts'
+import { mountConnectionSetup } from './connections-routes.ts'
+import { ImportBody, importYaml } from './workflow-import.ts'
 import { HttpError, type Env } from './context.ts'
 import { installAuth } from './auth.ts'
-import { registerAccountRoutes } from './account-routes.ts'
+import { metricsReader } from './metrics.ts'
+import { refreshGuestSamples } from './demo.ts'
+import { bindOAuthState, registerAccountRoutes, requireSameBrowser } from './account-routes.ts'
 import { registerClientRoutes } from './client-routes.ts'
-import { mountHumanRoutes, type HumanRoutes } from './human-routes.ts'
+import { mountHumanRoutes } from './human-routes.ts'
+import { schemaState } from './schema.ts'
 
 export { HttpError } from './context.ts'
 
@@ -70,23 +75,42 @@ export interface AppOptions {
   /** When set, first-run setup needs this value. Defaults to AP_SETUP_TOKEN. */
   setupToken?: string
   cookieSecure?: boolean
-  /** Reviews answered in Slack, by email link and in WhatsApp: public paths, each checked by its own signature. */
-  humans?: HumanRoutes
+  /** What a scrape of /metrics must send. Defaults to AP_METRICS_TOKEN; without one there is no /metrics. */
+  metricsToken?: string
+  metricsTimeoutMs?: number
+  /**
+   * The desktop app: Google sends the person back in their own browser, not in the app window that started. So the
+   * Gmail callback answers with a page of its own, and does not ask for the cookie that window holds.
+   */
+  oauthDonePage?: boolean
   /** Adds routes to the app (the console's /api). Their gates go in with `registerRoutes` before the app is created. */
   mount?: (app: Hono<Env>) => void
   /** The blueprint library (ready-made workflows); the builder's interview starts from the closest one. */
   blueprints?: BlueprintRegistry
 }
 
+/** Documents a browser may show in place. No HTML and no SVG: they can carry script. */
+const SHOWN_DOCUMENTS = new Set(['application/pdf', 'image/png', 'image/jpeg', 'image/gif', 'image/webp', 'text/plain'])
+const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`)
+/** A page with one sentence and nothing to run: the end of a sign-in that happened outside the app window. */
+function donePage(c: Context<any>, text: string) {
+  c.header('content-security-policy', "default-src 'none'")
+  c.header('cache-control', 'no-store')
+  return c.html(`<!doctype html><meta charset="utf-8"><title>Code Hands AI</title><p>${escapeHtml(text)}</p>`)
+}
+
 /**
  * What a log line says about a request. The route as it is registered, never the address that was called: tokens
  * travel in paths and queries (invitations, OAuth). Nothing from the body or the headers but the workspace.
  */
-export function requestFields(c: Context<any>, error: unknown, status: number) {
-  const route = routePath(c)
+export function requestFields(c: Context<any>, error: unknown, status: number, route = routePath(c)) {
   const tenant = c.get('tenant') as string | undefined
-  return { workspace: tenant || undefined, run: /\/runs\/:id/.test(route) ? c.req.param('id') : undefined, route: `${c.req.method} ${route}`, status, error }
+  const run = (c.get('runId') as string | undefined) ?? (/\/runs\/:id/.test(route) ? c.req.param('id') : undefined)
+  return { requestId: c.get('requestId') as string | undefined, workspace: tenant || undefined, run, route: `${c.req.method} ${route}`, status, error }
 }
+
+/** Calls that only ask whether the process is up, or read its numbers, many times a minute. */
+const UNLOGGED = new Set(['/healthz', '/readyz', '/metrics'])
 
 export function createApp(p: Platform, o: AppOptions = {}) {
   const app = new Hono<Env>()
@@ -97,7 +121,10 @@ export function createApp(p: Platform, o: AppOptions = {}) {
   app.onError((e, c) => {
     if (e instanceof HttpError) return c.json({ error: e.message }, e.status)
     if (e instanceof AuthError) {
-      if (e.status === 429) p.log.warn('sign-in refused', requestFields(c, e, 429))
+      if (e.status === 429) {
+        c.set('logged', true)
+        p.log.warn('sign-in refused', requestFields(c, e, 429))
+      }
       return c.json({ error: e.message, code: e.code }, e.status)
     }
     if (e instanceof QualityError) return c.json({ error: e.message }, e.status)
@@ -106,41 +133,86 @@ export function createApp(p: Platform, o: AppOptions = {}) {
     if (e instanceof CompileError) return c.json({ error: 'workflow does not compile', errors: e.errors, warnings: e.warnings }, 400)
     if (e instanceof PlatformError) return c.json({ error: e.message, ...(e.details ? { errors: e.details } : {}) }, STATUS[e.kind])
     const msg = String((e as Error).message ?? e)
+    c.set('logged', true)
     p.log.error('request failed', requestFields(c, e, 500))
-    return c.json({ error: msg }, 500)
+    return c.json({ error: msg, requestId: c.get('requestId') }, 500)
+  })
+
+  // An id of our own on every call, given back in X-Request-Id, so a person's report can be found in the log. The header
+  // of an incoming request is left alone: a webhook sender's X-Request-Id is what stops its retry becoming a second run.
+  app.use('*', async (c, next) => {
+    c.set('requestId', newId('req'))
+    const started = Date.now()
+    await next()
+    c.res.headers.set('x-request-id', c.get('requestId'))
+    const ms = Date.now() - started
+    const changes = !['GET', 'HEAD', 'OPTIONS'].includes(c.req.method)
+    if (c.get('logged') || UNLOGGED.has(c.req.path) || !(changes || c.res.status >= 400 || ms > 2000)) return
+    // the route as registered, never the address that was called (see requestFields)
+    const route = c.req.matchedRoutes.find((r) => r.method !== 'ALL' && !r.path.includes('*'))?.path ?? '(no route)'
+    p.log.info('request', { ...requestFields(c, undefined, c.res.status, route), ms })
   })
 
   // CORS first, so a preflight never reaches the guard
   if (origins.length) app.use('/v1/*', cors({ origin: origins, credentials: true, allowHeaders: ['content-type', 'authorization', 'x-tenant-id', 'x-role', 'x-actor', 'idempotency-key'], allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] }))
 
+  // A body is read into memory, so it has a limit: small where anyone may post, larger behind a sign-in.
+  const limit = (mb: number) => bodyLimit({ maxSize: mb * 1024 * 1024, onError: (c) => c.json({ error: `the request body is larger than ${mb} MB` }, 413) })
+  const anyones = limit(1)
+  const signedIn = limit(25)
+  app.use('/hr/*', anyones)
+  app.use('/hooks/*', anyones)
+
   /** Liveness: the process answers. */
   app.get('/healthz', (c) => c.json({ ok: true }))
-  // reviews answered in Slack, email links and WhatsApp (public paths, each checked by its own signature)
-  if (o.humans) mountHumanRoutes(app, p.root, o.humans)
+  // reviews answered from an email link: public paths, checked by their own signature, off until an owner turns them on
+  mountHumanRoutes(app, p)
   /** Readiness: the database answers and every migration is applied. Load balancers and `docker compose` use this. */
   app.get('/readyz', async (c) => {
     try {
       await p.root.query('select 1')
-      const applied = new Set((await p.root.query<{ id: number }>('select id from schema_migrations')).map((r) => r.id))
-      const missing = allMigrations().map((m) => m.id).filter((id) => !applied.has(id))
-      if (missing.length) return c.json({ ok: false, database: 'up', missingMigrations: missing }, 503)
-      return c.json({ ok: true, database: 'up', migrations: applied.size })
+      const s = await schemaState(p.root)
+      const newer = s.unknown.map((m) => m.id)
+      if (s.missing.length || s.missingQuality.length || s.breaking.length) {
+        return c.json({ ok: false, database: 'up', missingMigrations: s.missing, ...(s.missingQuality.length ? { missingQualityMigrations: s.missingQuality } : {}), ...(newer.length ? { newerDatabase: newer } : {}) }, 503)
+      }
+      return c.json({ ok: true, database: 'up', migrations: s.applied, ...(newer.length ? { newerDatabase: newer } : {}) })
     } catch {
       return c.json({ ok: false, database: 'down' }, 503)
     }
   })
 
-  installAuth(app, p.accounts, { apiKey, trustedOrigins: origins })
-  registerAccountRoutes(app, { accounts: p.accounts, oauth: p.oauth, consoleUrl: p.consoleUrl, setupToken: o.setupToken ?? process.env.AP_SETUP_TOKEN, cookieSecure: o.cookieSecure })
+  // numbers for monitoring, outside /v1: its own token, and without one it is not there (the console's page included)
+  const metricsToken = o.metricsToken ?? process.env.AP_METRICS_TOKEN
+  const metrics = metricsReader(p.root, { timeoutMs: o.metricsTimeoutMs })
+  app.get('/metrics', async (c) => {
+    if (!metricsToken) return c.json({ error: 'not found' }, 404)
+    const given = c.req.header('authorization')?.replace(/^Bearer /, '') ?? ''
+    if (!safeEqual(given, metricsToken)) return c.json({ error: 'send the metrics token' }, 401)
+    return c.body(await metrics(), 200, { 'content-type': 'text/plain; version=0.0.4; charset=utf-8' })
+  })
+
+  installAuth(app, p.accounts, { apiKey, trustedOrigins: origins, sourceToken: (tenant, source, token) => s.ingress.sourceTokenMatches(tenant, source, token) })
+  // after the guard, so an unknown caller is turned away from a protected route without its body being read
+  app.use('/v1/*', (c, next) => (/^\/v1\/(auth|ingress\/slack)\//.test(c.req.path) ? anyones : signedIn)(c, next))
+  registerAccountRoutes(app, { accounts: p.accounts, oauth: p.oauth, consoleUrl: p.consoleUrl, setupToken: o.setupToken ?? process.env.AP_SETUP_TOKEN, cookieSecure: o.cookieSecure, trustedOrigins: origins, onGuest: () => refreshGuestSamples(p).catch((error) => p.log.warn('the sample data for guests was not renewed', { error })) })
   registerClientRoutes(app, p)
 
   const t = (c: Context<Env>) => c.get('tenant')
+  /** Says which run a call started (or was deduped to). */
+  const accepted = <T extends { runId?: string; deduped?: boolean }>(c: Context<Env>, workspace: string, result: T): T => {
+    if (result.runId) {
+      c.set('runId', result.runId)
+      p.log.info('run accepted', { requestId: c.get('requestId'), workspace, run: result.runId, deduped: result.deduped })
+    }
+    return result
+  }
   const json = async <T>(c: Context<Env>, schema: z.ZodType<T>): Promise<T> => schema.parse(await c.req.json().catch(() => ({})))
 
   // ---- Components and workflows (Workflows and Builder screens) ----
   app.get('/v1/components', (c) =>
     c.json(
-      p.registry.list().map((d) => ({
+      p.registry.scoped(t(c)).list().map((d) => ({
         name: d.name, kind: d.kind, description: d.description ?? '',
         ports: staticPorts(d),
         portsFromConfig: typeof d.ports === 'function', prompts: d.prompts ?? [], tools: d.tools ?? [], connections: d.connections ?? [],
@@ -182,16 +254,28 @@ export function createApp(p: Platform, o: AppOptions = {}) {
     const pick = labels[c.req.query('label') ?? 'live'] ?? labels.draft ?? Object.values(labels)[0]
     if (!pick) throw new HttpError(404, `workflow ${name} not found`)
     const b = (await s.deployments.get(t(c), pick.bundleId))!
-    const a = analyzeWorkflow(b.ir, p.registry)
+    const a = analyzeWorkflow(b.ir, await p.componentsOf(t(c), b))
     return c.json({ name, bundle: { id: b.id, createdAt: b.createdAt, testScore: b.testScore, codeRef: b.codeRef }, labels, ir: b.ir, tuning: b.tuning, diagnostics: { errors: a.errors, warnings: a.warnings, needsCode: a.missing } })
+  })
+
+  /** The canvas picture of one deployment: `?bundle=` by id, else the deployment on `?label=`. */
+  app.get('/v1/workflows/:name/graph', async (c) => {
+    const name = c.req.param('name')
+    const labels = await s.deployments.labels(t(c), name)
+    const id = c.req.query('bundle') ?? (labels[c.req.query('label') ?? 'live'] ?? labels.draft ?? Object.values(labels)[0])?.bundleId
+    const b = id ? await s.deployments.get(t(c), id) : undefined
+    if (!b) throw new HttpError(404, 'That deployment was not found.')
+    const boxes = await p.componentsOf(t(c), b)
+    return c.json({ name, bundleId: b.id, graph: irToGraph(b.ir, boxes), ir: b.ir, check: { errors: analyzeWorkflow(b.ir, boxes).errors.map((text) => ({ text })) } })
   })
 
   /** Check a draft workflow without saving it: every mapping type error, missing component and unreachable box. */
   app.post('/v1/workflows/validate', async (c) => {
     const b = await json(c, z.object({ yaml: z.string().optional(), ir: z.unknown().optional() }))
     const ir = b.yaml ? parseWorkflowYaml(b.yaml) : parseWorkflow(b.ir)
-    const a = analyzeWorkflow(ir, p.registry)
-    return c.json({ ok: a.errors.length === 0, errors: a.errors, warnings: a.warnings, needsCode: a.missing, buildJobs: prepareBuildJobs(ir, p.registry) })
+    const boxes = p.registry.scoped(t(c))
+    const a = analyzeWorkflow(ir, boxes)
+    return c.json({ ok: a.errors.length === 0, errors: a.errors, warnings: a.warnings, needsCode: a.missing, buildJobs: prepareBuildJobs(ir, boxes) })
   })
 
   /** Builder stub: boxes with no component yet, each with its contract. Prepares only; nothing is built. */
@@ -200,7 +284,7 @@ export function createApp(p: Platform, o: AppOptions = {}) {
     const pick = labels[c.req.query('label') ?? 'draft'] ?? Object.values(labels)[0]
     if (!pick) throw new HttpError(404, 'workflow not found')
     const b = (await s.deployments.get(t(c), pick.bundleId))!
-    return c.json(prepareBuildJobs(b.ir, p.registry))
+    return c.json(prepareBuildJobs(b.ir, await p.componentsOf(t(c), b)))
   })
 
   // ---- Deployments ----
@@ -224,11 +308,22 @@ export function createApp(p: Platform, o: AppOptions = {}) {
     const b = await json(c, z.object({
       yaml: z.string().optional(), baseBundleId: z.string().optional(),
       prompts: z.record(z.string(), z.string()).optional(), nodeConfig: z.record(z.string(), z.record(z.string(), z.unknown())).optional(), codeRef: z.string().optional(),
+      // a workflow exported from another computer comes with its prompt texts (see workflow-import.ts)
+      promptTexts: z.unknown().optional(), replacePrompts: z.unknown().optional(), models: z.unknown().optional(),
     }))
+    if (b.yaml && b.promptTexts !== undefined) {
+      const r = await importYaml(p, t(c), name, ImportBody.parse(b), { by: c.get('actor'), canWriteModels: can(c.get('role'), 'models.write') })
+      if (r.promptConflicts) return c.json({ error: `These prompts were changed here and differ from the file: ${r.promptConflicts.join(', ')}. Import again with replacePrompts to take the file's text.`, promptConflicts: r.promptConflicts }, 409)
+      return c.json(r, 201)
+    }
     if (b.yaml) {
       const ir = parseWorkflowYaml(b.yaml)
       if (ir.workflow !== name) throw new HttpError(400, `the file is for workflow "${ir.workflow}", not "${name}"`)
-      const nb = await s.deployments.createBundle(t(c), { workflow: name, ir, codeRef: b.codeRef, by: c.get('actor') })
+      // new wiring brings no code: its custom boxes keep the code of the version it changes
+      const labels = await s.deployments.labels(t(c), name)
+      const before = labels.draft ?? labels.live
+      const code = before && (await s.deployments.get(t(c), before.bundleId))?.code
+      const nb = await s.deployments.createBundle(t(c), { workflow: name, ir, codeRef: b.codeRef, code, by: c.get('actor') })
       await s.deployments.setLabel(t(c), name, 'draft', nb.id, { by: c.get('actor') })
       return c.json({ id: nb.id }, 201)
     }
@@ -242,8 +337,8 @@ export function createApp(p: Platform, o: AppOptions = {}) {
 
   app.post('/v1/workflows/:name/labels', async (c) => {
     const b = await json(c, z.object({ label: Label, bundleId: z.string(), minScore: z.number().optional(), splitPercent: z.number().int().min(1).max(100).optional() }))
-    // builders may use draft, staging and canary; only an owner puts a bundle live
-    if (b.label === 'live' && !can(c.get('role'), 'live.promote')) throw new HttpError(403, 'only an agency owner can put a bundle live')
+    // builders may use draft and staging; a canary takes a share of live runs, so it needs an owner like live does
+    if ((b.label === 'live' || b.label === 'canary') && !can(c.get('role'), 'live.promote')) throw new HttpError(403, 'only an agency owner can put a bundle on live traffic (live or canary)')
     await s.deployments.promote(t(c), c.req.param('name'), b.bundleId, b.label, { by: c.get('actor'), minScore: b.minScore, splitPercent: b.splitPercent })
     return c.json({ ok: true })
   })
@@ -264,14 +359,51 @@ export function createApp(p: Platform, o: AppOptions = {}) {
     return c.json(await s.runs.search(t(c), { status: q.status, workflow: q.workflow, trigger: q.trigger, customer: q.customer, mode: q.mode, from: q.from, to: q.to, q: q.q, sort: q.sort as (typeof sorts)[number] | undefined, limit: num(q.limit), offset: num(q.offset) }))
   })
   app.get('/v1/runs/:id', async (c) => {
-    const r = await s.runs.get(t(c), c.req.param('id'))
+    const r = await s.runs.get(t(c), c.req.param('id'), c.req.query('view') === 'summary' ? { summary: true } : { latestEvents: 2000 })
     if (!r) throw new HttpError(404, 'run not found')
     return c.json(r)
+  })
+  /** Where the time and the money of a run went, as a tree. `span` gives what is inside one span, a page at a time. */
+  app.get('/v1/runs/:id/trace', async (c) => {
+    const span = c.req.query('span')
+    const count = z.coerce.number().int().min(1).optional()
+    const r = span
+      ? await s.runs.traceSpan(t(c), c.req.param('id'), span, { offset: Query.after.parse(c.req.query('offset')), limit: count.parse(c.req.query('limit')) })
+      : await s.runs.trace(t(c), c.req.param('id'), { limit: count.parse(c.req.query('limit')) })
+    if (!r) throw new HttpError(404, span && (await s.runs.get(t(c), c.req.param('id'), { summary: true })) ? 'this run has no such span' : 'run not found')
+    return c.json(r)
+  })
+  /** One visit of a box: its data, calls, tries, the person's answer and the texts its prompts were made of. */
+  app.get('/v1/runs/:id/steps/:node', async (c) => {
+    const visit = z.coerce.number().int().min(1).max(1_000_000).default(1).parse(c.req.query('visit'))
+    const r = await s.runs.step(t(c), c.req.param('id'), c.req.param('node'), visit, { after: Query.after.parse(c.req.query('after')) })
+    if (!r) throw new HttpError(404, 'this run has no such box visit')
+    return c.json(r)
+  })
+  /**
+   * The original of a document a run was given. It is the file itself, with the values the run page hides, so each opening is
+   * written to the audit log. Only kinds a browser shows without running anything keep their type; the rest is a download.
+   */
+  app.get('/v1/runs/:id/document', async (c) => {
+    const ref = z.string().min(1).max(1000).parse(c.req.query('ref'))
+    const doc = await runDocument(p.root.forTenant(t(c)), c.req.param('id'), ref)
+    const file = doc && (await scopedDocuments(p.documents, t(c)).get(ref))
+    if (!doc || !file) throw new HttpError(404, 'this run has no such document, or it is not stored any more')
+    await s.admin.writeAudit(t(c), c.get('actor'), 'document.opened', c.req.param('id'), { ref })
+    const type = doc.contentType.split(';')[0]!.trim().toLowerCase()
+    const shown = SHOWN_DOCUMENTS.has(type)
+    return c.body(typeof file.data === 'string' ? file.data : new Uint8Array(file.data), 200, {
+      'content-type': type === 'text/plain' ? 'text/plain; charset=utf-8' : shown ? type : 'application/octet-stream',
+      'content-disposition': `${shown ? 'inline' : 'attachment'}; filename="${doc.filename.replace(/[^\w.-]/g, '_')}"; filename*=UTF-8''${encodeURIComponent(doc.filename)}`,
+      'x-content-type-options': 'nosniff',
+      'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'",
+      'cache-control': 'no-store',
+    })
   })
   app.get('/v1/runs/:id/events', async (c) => c.json(await s.runs.eventsAfter(t(c), c.req.param('id'), Query.after.parse(c.req.query('after')))))
   /** Live view: server-sent events until the run finishes, fails, or waits. */
   app.get('/v1/runs/:id/stream', async (c) => {
-    if (!(await s.runs.get(t(c), c.req.param('id')))) throw new HttpError(404, 'run not found')
+    if (!(await s.runs.get(t(c), c.req.param('id'), { summary: true }))) throw new HttpError(404, 'run not found')
     return streamSSE(c, async (stream) => {
       let after = Query.after.parse(c.req.query('after'))
       for (let i = 0; i < 600 && !stream.aborted; i++) {
@@ -287,12 +419,24 @@ export function createApp(p: Platform, o: AppOptions = {}) {
   })
   app.post('/v1/workflows/:name/runs', async (c) => {
     const b = await json(c, z.object({ input: z.unknown(), requestId: z.string().optional(), customer: z.string().optional(), label: z.string().optional() }))
+    // anything but the live version is for those who build: it is work not yet approved
+    if (b.label && b.label !== 'live' && !can(c.get('role'), 'build.write')) throw new HttpError(403, 'only the agency can run a version that is not live')
     const labels = await s.deployments.labels(t(c), c.req.param('name'))
     if (!labels[b.label ?? 'live']) throw new HttpError(404, `workflow ${c.req.param('name')} has no deployment on label "${b.label ?? 'live'}"`)
-    return c.json(await s.ingress.api(t(c), c.req.param('name'), b.input, { requestId: b.requestId ?? c.req.header('idempotency-key'), customer: b.customer, label: b.label }), 202)
+    return c.json(accepted(c, t(c), await s.ingress.api(t(c), c.req.param('name'), b.input, { requestId: b.requestId ?? c.req.header('idempotency-key'), customer: b.customer, label: b.label })), 202)
   })
   // ---- Sources: what starts runs (email boxes, webhooks, queues) ----
   app.get('/v1/sources', async (c) => c.json(await s.ingress.sources(t(c))))
+  app.post('/v1/sources/:name/token', async (c) => c.json({ token: await s.ingress.newSourceToken(t(c), c.req.param('name')) }, 201))
+  app.delete('/v1/sources/:name/token', async (c) => {
+    await s.ingress.setSourceToken(t(c), c.req.param('name'), null)
+    return c.json({ ok: true })
+  })
+  app.patch('/v1/sources/:name', async (c) => {
+    const b = await json(c, z.object({ enabled: z.boolean() }))
+    await s.ingress.setEnabled(t(c), c.req.param('name'), b.enabled, c.get('actor'))
+    return c.json({ ok: true })
+  })
   app.put('/v1/sources/:name', async (c) => {
     const b = await json(
       c,
@@ -303,6 +447,8 @@ export function createApp(p: Platform, o: AppOptions = {}) {
         signingSecret: z.string().min(1).optional(),
       }),
     )
+    // nothing consumes a queue, so a source of one would never start a run
+    if (b.kind === 'rabbitmq' || b.kind === 'queue') throw new HttpError(400, 'Message queue triggers are not available. Use a webhook.')
     const tenantId = t(c)
     const name = c.req.param('name')
     if (b.signingSecret) {
@@ -316,7 +462,7 @@ export function createApp(p: Platform, o: AppOptions = {}) {
   app.post('/v1/ingress/poll', async (c) => c.json(await p.pollMailboxes()))
   app.post('/v1/ingress/:source', async (c) => {
     const body = await c.req.json().catch(() => ({}))
-    return c.json(await s.ingress.webhook(t(c), c.req.param('source'), body, Object.fromEntries(c.req.raw.headers)), 202)
+    return c.json(accepted(c, t(c), await s.ingress.webhook(t(c), c.req.param('source'), body, Object.fromEntries(c.req.raw.headers))), 202)
   })
   app.post('/v1/ingress/slack/:tenantId/:source', async (c) => {
     const tenantId = c.req.param('tenantId')
@@ -338,10 +484,12 @@ export function createApp(p: Platform, o: AppOptions = {}) {
     if (body?.type === 'url_verification' && typeof body.challenge === 'string') {
       return c.json({ challenge: body.challenge })
     }
-    return c.json(await s.ingress.slackEvent(tenantId, source, body), 202)
+    return c.json(accepted(c, tenantId, await s.ingress.slackEvent(tenantId, source, body)), 202)
   })
   app.post('/v1/runs/:id/replay', async (c) => {
     const b = await json(c, z.object({ promptTexts: z.record(z.string(), z.string()).optional(), bundleId: z.string().optional(), useBundlePrompts: z.boolean().optional() }))
+    // own prompt text in a replay is a prompt edit: it needs the same right
+    if (Object.keys(b.promptTexts ?? {}).length && !can(c.get('role'), 'prompts.write', { allowPrompts: c.get('allowPrompts') })) throw new HttpError(403, 'replaying with your own prompt text needs the right to edit prompts')
     return c.json(await p.engine.replay({ tenantId: t(c), sourceRunId: c.req.param('id'), ...b }))
   })
   app.post('/v1/runs/:id/cancel', async (c) => {
@@ -349,14 +497,23 @@ export function createApp(p: Platform, o: AppOptions = {}) {
   })
 
   // ---- Review ----
-  app.get('/v1/reviews', async (c) => c.json(await s.runs.openReviews(t(c))))
+  app.get('/v1/reviews', async (c) => c.json(await s.runs.openReviews(t(c), { liveOnly: !can(c.get('role'), 'build.write') })))
   /** Reviews people have answered: what they decided, changed, how long it waited, and whether the correction was reused. */
-  app.get('/v1/reviews/history', async (c) => c.json(await s.runs.reviewHistory(t(c), { limit: Number(c.req.query('limit')) || undefined, offset: Number(c.req.query('offset')) || undefined, workflow: c.req.query('workflow') })))
-  app.get('/v1/reviews/:id', async (c) => c.json(await s.runs.review(t(c), c.req.param('id'))))
-  app.get('/v1/feedback', async (c) => c.json(await s.runs.feedback(t(c), Query.limit.parse(c.req.query('limit')))))
+  app.get('/v1/reviews/history', async (c) => c.json(await s.runs.reviewHistory(t(c), { limit: Number(c.req.query('limit')) || undefined, offset: Number(c.req.query('offset')) || undefined, workflow: c.req.query('workflow'), show: z.enum(['corrected', 'rejected']).optional().parse(c.req.query('show')), liveOnly: !can(c.get('role'), 'build.write') })))
+  app.get('/v1/reviews/:id', async (c) => {
+    const r = await s.runs.review(t(c), c.req.param('id'), { liveOnly: !can(c.get('role'), 'build.write') })
+    // a guest is a stranger: who answered and what they wrote is not theirs to read
+    return c.json(c.get('caller').user?.guest ? { id: r.id, runId: r.runId, status: r.status, question: r.question, data: r.data } : r)
+  })
+  app.get('/v1/feedback', async (c) => c.json(await s.runs.feedback(t(c), Query.limit.parse(c.req.query('limit')), Number(c.req.query('offset')) || 0)))
   app.post('/v1/reviews/:id/answer', async (c) => {
     const b = await json(c, z.object({ decision: z.string(), changes: z.record(z.string(), z.unknown()).optional(), comment: z.string().optional() }))
-    return c.json(await s.runs.answerReview(t(c), c.req.param('id'), { ...b, by: c.get('actor') }))
+    // the same people as for reading: a review they are not shown is not theirs to answer
+    if (!can(c.get('role'), 'build.write')) await s.runs.review(t(c), c.req.param('id'), { liveOnly: true })
+    const answered = await s.runs.answerReview(t(c), c.req.param('id'), { ...b, by: c.get('actor') }, { via: 'console' })
+    c.set('runId', answered.runId)
+    p.log.info('review answered', { requestId: c.get('requestId'), workspace: t(c), run: answered.runId })
+    return c.json(answered)
   })
 
   // ---- Tests ----
@@ -378,7 +535,7 @@ export function createApp(p: Platform, o: AppOptions = {}) {
     return c.json({ caseId: await s.tests.addCase(t(c), c.req.param('name'), b, c.get('actor')) }, 201)
   })
   app.post('/v1/workflows/:name/tests/import', async (c) => {
-    const b = await json(c, z.object({ format: CaseFormatName, text: z.string().max(5_000_000) }))
+    const b = await json(c, z.object({ format: CaseFormatName, text: z.string().max(10_000_000, 'the file is larger than 10,000,000 characters: split it into smaller files') }))
     return c.json(await s.tests.importCases(t(c), c.req.param('name'), b.text, b.format, c.get('actor')), 201)
   })
   app.get('/v1/workflows/:name/tests/export', async (c) => {
@@ -486,6 +643,7 @@ export function createApp(p: Platform, o: AppOptions = {}) {
     const name = c.req.param('name')
     const row = (await s.connections.list(t(c))).find((x) => x.name === name && x.env === b.env)
     if (!row) throw new HttpError(404, `connection ${name} (${b.env}) not found`)
+    if (row.secretRefused) return c.json({ ok: false, detail: row.secretRefused })
     if (row.secretRef && !row.secretSet) return c.json({ ok: false, detail: `The secret is not set. Type it into this connection on the Connectors screen, or set the environment variable ${row.secretRef} on the machine that runs the API.` })
     const started = Date.now()
     try {
@@ -527,11 +685,14 @@ export function createApp(p: Platform, o: AppOptions = {}) {
       throw new HttpError(400, 'unsupported Google email scope requested')
     }
     const { url } = await p.oauth.startEmailConnect(t(c), { redirect: c.req.query('redirect'), ...(scopes?.length ? { scopes } : {}) })
+    bindOAuthState(c, url, o.cookieSecure ?? p.consoleUrl.startsWith('https:'))
     if (c.req.query('format') === 'json') return c.json({ url })
     return c.redirect(url, 302)
   })
   app.get('/v1/oauth/google/email/callback', async (c) => {
     try {
+      // the one-time state still has to be one this installation issued
+      if (!o.oauthDonePage) requireSameBrowser(c)
       const res = await p.oauth.callbackEmailConnect({ code: c.req.query('code'), state: c.req.query('state'), error: c.req.query('error') })
       const env = process.env
       const transportType = env.EMAIL_MCP_COMMAND ? 'stdio' : 'http'
@@ -552,10 +713,13 @@ export function createApp(p: Platform, o: AppOptions = {}) {
         }),
         enabled: true,
       })
+      if (o.oauthDonePage) return donePage(c, 'Gmail is connected. Go back to Code Hands AI.')
       return c.redirect(`${p.consoleUrl}${res.redirect}`, 302)
     } catch (e) {
-      if (e instanceof AuthError) return c.redirect(`${p.consoleUrl}/connections?oauth_error=${encodeURIComponent(e.message)}`, 302)
-      throw e
+      if (!(e instanceof AuthError)) throw e
+      if (o.oauthDonePage) return donePage(c, `Gmail was not connected: ${e.message}. Go back to Code Hands AI and try again.`)
+      // the console routes by hash, and reads the reason from the query
+      return c.redirect(`${p.consoleUrl}/?oauth_error=${encodeURIComponent(e.message)}#/connections`, 302)
     }
   })
   app.put('/v1/models/:name', async (c) => {
@@ -611,11 +775,12 @@ export function createApp(p: Platform, o: AppOptions = {}) {
     await s.retention.save(t(c), b, c.get('actor'))
     return c.json(await retentionView(t(c)))
   })
-  app.get('/v1/audit', async (c) => c.json(await s.admin.audit(t(c))))
+  app.get('/v1/audit', async (c) => c.json(await s.admin.audit(t(c), Number(c.req.query('limit')) || undefined, Number(c.req.query('offset')) || undefined)))
   app.get('/v1/queue', async (c) => c.json(await p.queue.stats('runs')))
 
   mountQuality(app, p, { t, json, HttpError })
   mountReviewNotices(app, p, { t, json })
+  mountConnectionSetup(app, p, { t, builder: !!o.mount })
 
   o.mount?.(app)
   return app

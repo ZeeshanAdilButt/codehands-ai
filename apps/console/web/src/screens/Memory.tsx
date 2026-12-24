@@ -45,7 +45,8 @@ export function Memory() {
   const act2 = async () => {
     if (!deciding) return
     const done = { approve: 'Approved. It goes into prompts from now on.', reject: 'Rejected.', retire: 'Forgotten. It no longer goes into prompts.' }[deciding.how]
-    if (await act(deciding.m.id, () => POST(`/v1/memories/${deciding.m.id}/${deciding.how}`), done)) setDeciding(undefined)
+    if (!(await act(deciding.m.id, () => POST(`/v1/memories/${deciding.m.id}/${deciding.how}`), done))) { m.reload(); counts.reload() } // someone else may have decided it
+    setDeciding(undefined)
   }
   const widen = async () => {
     if (!widening) return

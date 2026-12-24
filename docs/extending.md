@@ -36,7 +36,8 @@ A component is one file with a contract (config, input, output) and one function
    using `defineComponent` from `../define.ts`. The name must start with the folder; a test checks it.
 2. **Declare what it uses**: `tools: [...]` (tool names), `connections: [...]` (connection names, or `config.<key>` for a
    name the box's config holds), `prompts: [...]` (prompt keys, for the palette). A box can only use what it declares.
-3. **Exits**: for a route, decision or review add `ports: ['a', 'b']` (or a function of the config) and return
+3. **Exits**: for a route, decision or review add `ports: ['a', 'b']` (or a function of the config; a client folder's own box
+   may only take the list from its config, see "How a client folder's own box is run") and return
    `exit('a', output)` from `run`.
 4. **Register**: in `packages/components/src/index.ts` add one `import` and add the component to the `library` array.
    A client repo does not edit this file: it passes `createPlatform({ components: [...] })`.
@@ -147,6 +148,34 @@ A workflow is a file: boxes, arrows, and where each box's input comes from.
 4. Tell it what to run on: prompts (`prompts.addVersion`), models (`PUT /v1/models/:name`), connections, a source.
    `apps/control-api/src/demo.ts` shows one tenant set up for order intake; copy that, not the workflow.
 5. Test it with `createPlatform()` plus `deployWorkflow` and `ingress.api` or `runOnce`, as in `tests/extending.test.ts`.
+
+## How a client folder's own box is run
+
+A box in a client folder (`clients/<workspace>/<name>/components/<folder>/<box>/component.ts`) is code that a model or a person wrote for one client. It runs in a process of its own, one per try. The library and the blueprints' boxes ship with the product and run in the server.
+
+`AP_BOX_ISOLATION` is `on` or `off`. Left unset, it is on: for `pnpm start`, `pnpm console` and the desktop app. Off means the box runs inside the server, with its secrets and files, and the log and the account menu of the console say so. A box that cannot be run apart is not run in the server instead: it does not load, and the log says why. A deployment carries the code of its boxes, and that code is what runs, in the same way, on the console and on a server. A server loads the client folders only for deployments made before that: see [client boxes](deploy.md#client-boxes).
+
+What the box gets is `ctx` (the same members as above, checked by the same allow lists and recorded the same way) and the network. What it cannot do:
+
+- read the server's environment variables, or read or write any file;
+- start a program, a thread or a native addon, or read the server's memory;
+- take the server down with an endless loop or by using up memory;
+- keep anything in a module variable for the next run;
+- import a file outside its own client folder, or a package other than `zod`, the platform's own and Node's. A box of a deployment may not import Node's either (`node:crypto` and the like): its code is what was stored and the platform, nothing else. All of it together, with the files the boxes import, may be 10 MB; keep data in a data table or a document.
+
+So a box written by hand that used `process.env`, files, `child_process` or a cache in a variable has to get what it needs through `ctx` instead.
+
+Differences from a box in the server: `ports` must be a fixed list or a list taken from the box's config (`ports: (c) => c.classes`), and any other function of the config, which a library box may use, keeps a client box from loading; a refinement in its contract, and a setting it converts first (`z.coerce`, `z.preprocess`), is checked when the box runs, not when the workflow is compiled; `db.transaction` is not available. Running the box inside the server again (`AP_BOX_ISOLATION=off`, not on a server stack) lifts these.
+
+A client box may not have the name of a box of the library. One that does, or that cannot be loaded for any other reason, is not replaced by the library box of that name: a workflow that names it does not compile, and says why.
+
+| Limit | Setting | Default |
+| --- | --- | --- |
+| Time for one try | the box's `timeout` | then the process is killed |
+| JavaScript memory of one box, MB | `AP_BOX_MEMORY_MB` | 256; the whole process may hold 256 MB more |
+| Boxes running at once | `AP_BOX_PROCESSES` | 8 |
+
+**What this is not.** A box can reach the network: the internet, services on the same machine and on the server's own network, and it can send out any data it was given. Node's permission model, which this uses, is not a defence against hostile code. So the rule stays: read the diff before Accept, and do not run a box from someone you do not trust.
 
 ## The proof
 

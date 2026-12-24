@@ -526,6 +526,15 @@ edges:
       const putJson = (await putRes.json()) as any
       expect(putJson.secretRef).toBe('mcp:acme:slack')
 
+      // the saved token belongs to that address: it does not go along to another one
+      const save = (body: object) => app.request('/v1/mcp-sources/slack', { method: 'PUT', headers: hdrs, body: JSON.stringify({ transportType: 'http', url: 'https://slack.example/mcp', allowTools: ['slack_list_channels'], ...body }) })
+      const moved = await save({ url: 'https://elsewhere.example/mcp' })
+      expect(moved.status).toBe(400)
+      expect(JSON.stringify(await moved.json())).toContain('give the token again')
+      expect((await p.services.mcp.getSource('acme', 'slack'))!.url).toBe('https://slack.example/mcp')
+      expect((await save({ allowTools: [] })).status).toBe(200)
+      expect((await save({ url: 'https://elsewhere.example/mcp', token: 'xoxb-456' })).status).toBe(200)
+
       const listRes = await app.request('/v1/mcp-sources', { headers: hdrs })
       expect(listRes.status).toBe(200)
       const listed = (await listRes.json()) as any[]

@@ -10,11 +10,12 @@ Code Hands AI control API (Hono, JSON over HTTP). Code: `apps/control-api/src/ap
 | Role | Sign in with a session (cookie or `Authorization: Bearer jfs_...`), see "Accounts, workspaces and the client view". A machine using the shared key sends `x-role`: `agency-owner`, `agency-builder`, `client-admin`, `client-staff` (`owner` is accepted as `agency-owner`). **No `x-role` means `client-staff`.** A person's role comes from their seat in the workspace. |
 | Actor | `x-actor` (a name) is written to the audit log and to prompt, memory and label changes. |
 | Key | A machine sends `authorization: Bearer <AP_API_KEY>`. The server only listens on 127.0.0.1 unless `AP_API_KEY` is set. |
-| Errors | `{ "error": "text" }` and, when there are several problems, `"errors": ["..."]`. 400 bad input or a workflow that does not pass its checks, 401 key, 403 role, 404 not found, 409 the state does not allow it (score gate, nothing to roll back, wrong workflow), 500 a bug. |
+| Errors | `{ "error": "text" }` and, when there are several problems, `"errors": ["..."]`. 400 bad input or a workflow that does not pass its checks, 401 key, 403 role, 404 not found, 409 the state does not allow it (score gate, nothing to roll back, wrong workflow), 413 a body over 1 MB (sign-in and Slack routes) or 25 MB (the rest), 500 a bug. |
 | Lists | `?limit=` is 1 to 500 (default 50). Anything that is not a number is a 400. |
 | Live | `GET /v1/runs/:id/stream` is server-sent events; each event has the event type as its name and the event row as data. |
 
 Who may write: in the tables below `owner` means the agency (`agency-owner`; most calls also `agency-builder`; going live is `agency-owner` only). `client-admin` = prompts (when the workspace allows them), memories, replay, scoring. `client-staff` = start runs, answer reviews, mark a run correct, cancel, propose a memory. The exact role list for every route is in "Who may call what" below; the guard in `auth.ts` enforces it before any handler runs.
+- Every answer has `X-Request-Id`. A call that changes something, is refused, fails or takes over 2 seconds is logged with that id, and a run it starts is logged with the run id, so one call can be followed to the job (docs/runbook.md). A 500 body is `{ error, requestId }`. An `X-Request-Id` you send is not this id: on a webhook it is the key that stops a retry becoming a second run.
 
 ## Screens and their endpoints
 
@@ -25,8 +26,9 @@ Who may write: in the tables below `owner` means the agency (`agency-owner`; mos
 | `GET /healthz` | none | liveness |
 | `GET /v1/workflows` | any | one row per workflow: labels, bundle count, run summary |
 | `GET /v1/workflows/:name?label=` | any | the workflow as stored (`ir`), its tuning, labels, and diagnostics (errors, warnings, boxes that need code) |
+| `GET /v1/workflows/:name/graph?bundle=&label=` | any | the canvas picture of one deployment (`graph`, `ir`, `check.errors`); by bundle id, else by label (live when not said) |
 | `POST /v1/workflows/validate` | any | `{ yaml }` or `{ ir }`: check a draft without saving; every mapping error, missing box and build job |
-| `POST /v1/workflows/:name/bundles` | owner | `{ yaml, codeRef? }` saves new wiring as a draft; `{ baseBundleId, prompts?, nodeConfig? }` saves a prompt or setting change as a new bundle. A draft may have boxes with no component; per-box settings are checked |
+| `POST /v1/workflows/:name/bundles` | owner | `{ yaml, codeRef? }` saves new wiring as a draft, with the custom code of the draft (or else live) version it follows; `{ baseBundleId, prompts?, nodeConfig? }` saves a prompt or setting change as a new bundle. A draft may have boxes with no component; per-box settings are checked |
 | `GET /v1/workflows/:name/needs-code?label=` | any | boxes whose component does not exist, each with the contract worked out from the wiring (the Builder) |
 
 ### Blueprints (the Ask AI interview and the library)
@@ -40,7 +42,7 @@ Who may write: in the tables below `owner` means the agency (`agency-owner`; mos
 
 | Call | Role | What it gives the screen |
 | --- | --- | --- |
-| `GET /v1/connector-library` | owner, builder | every connection kind in plain words (Gmail, IMAP and SMTP, REST, SQL, HubSpot, Odoo, Business Central) with its settings and what the secret holds, and the document types a workflow can take in |
+| `GET /v1/connector-library` | owner, builder | every connection kind in plain words (Gmail, SMTP for sending, REST, SQL, HubSpot, Odoo, Business Central) with its settings and what the secret holds, and the document types a workflow can take in |
 | `POST /v1/connections/:name/test` | owner, builder | `{ env? }`: opens the connection and makes one harmless call (`select 1`, or one read-only request). Answers `{ ok, detail, ms }`. It talks to the real system |
 
 ### Box drawer (Config, Prompt, Tests, Runs, Code)
@@ -53,7 +55,7 @@ Who may write: in the tables below `owner` means the agency (`agency-owner`; mos
 | `POST /v1/prompts/:key/versions` | client-admin | a new version (becomes `draft`, or `live` for the first) |
 | `PUT /v1/prompts/:key/labels/:label` | client-admin | `{ version }` moves a label (going live is this) |
 | `PUT /v1/prompts/:key/layers/:customer` | client-admin | extra instructions for one customer |
-| `GET /v1/prompts/:key/metrics?workflow=` | any | per version of one prompt, newest first: live runs that used it, pass rate (the box finished, did not hand off to a person, and no review changed a field it produced), retries per run, review-correction rate, handed off, failed, average tokens and cost per run, and the test score of each deployment that pins it (`testScore` is the first such deployment's) |
+| `GET /v1/prompts/:key/metrics?workflow=` | any | per version of one prompt, newest first: live runs of the last 90 days that used it, pass rate (the box finished, did not hand off to a person, and no review changed a field it produced), retries per run, review-correction rate, handed off, failed, average tokens and cost per run, and the test score of each deployment that pins it (`testScore` is the first such deployment's) |
 | `GET /v1/prompt-metrics?workflow=` | any | the same for every prompt key (the Quality > Prompts screen) |
 | `GET /v1/workflows/:name/tests` | any | the test cases of the workflow with the last score |
 | `GET /v1/workflows/:name/boxes/:nodeId/runs` | any | recent visits of one box: status, exit, ms, cost, model, error |
@@ -63,26 +65,32 @@ Who may write: in the tables below `owner` means the agency (`agency-owner`; mos
 
 | Call | Role | What it gives the screen |
 | --- | --- | --- |
-| `GET /v1/runs?workflow=&status=&mode=&limit=` | any | the list |
-| `GET /v1/run-list?status=&workflow=&trigger=&customer=&mode=&from=&to=&q=&sort=&limit=&offset=` | agency | the Runs screen: `{ items, total, totalCostUsd, counts, workflows, triggers, customers, causes }`. `status` may list several (`failed,waiting`); `sort` is `newest`, `oldest`, `cost` or `duration`; `items` carry duration, box count and the box a run stopped at; `causes` group failed runs by reason |
-| `GET /v1/runs/:id` | any | the run, a row per box visit (input, output, exit, cost, tokens, model, prompt versions), its reviews and its events |
+| `GET /v1/runs?workflow=&status=&mode=&limit=` | any | the list; the filter choices it offers (workflows, triggers, customers) are those of the last 90 days |
+| `GET /v1/run-list?status=&workflow=&trigger=&customer=&mode=&from=&to=&q=&sort=&limit=&offset=` | agency | the Runs screen: `{ items, total, totalCostUsd, counts, workflows, triggers, customers, causes }`. `status` and `mode` (`live`, `test`, `replay`) may list several (`failed,waiting`); `sort` is `newest`, `oldest`, `cost` or `duration`; `items` carry duration, box count and the box a run stopped at; `causes` group failed runs by reason |
+| `GET /v1/runs/:id?view=` | agency | the run, a row per box visit (input, output, exit, cost, tokens, model, prompt versions), its reviews and its newest 2,000 events, in order, with `eventsTotal` (all of them through `/events`), and the texts the boxes ran with: `prompts` (by version), `customerTexts` (`{ id, key, customer, version, text }`; `version` is null while customer texts have no numbers) and `memories`. `view=summary` leaves the boxes, events and texts out, for a page that asks again and again |
+| `GET /v1/runs/:id/trace?limit=` | agency | where the time and the money went, as a tree: `{ root, totals, shown, now, callsLeftOut, purged }`. A span has `id`, `kind` (`run`, `box`, `loop`, `item`, `try`, `model`, `tool`, `database`, `http`, `person`, `pause`, `queue`), `name`, `start`, `end` (null while it goes on), `ms`, `waitMs` (waiting for a person, the next try or a worker), `workMs`, `state` (`ok`, `failed`, `running`, `waiting`, `cancelled`), cost, tokens, model and `children`. No prompt, input or output is in it. At most `limit` spans (1,500; 5,000 at most): what failed, what is open and the slowest path stay, and a span says how many of its children are left out (`hidden`). `totals` always count the whole run. Of a run with more than 20,000 calls the newest 20,000 are read |
+| `GET /v1/runs/:id/trace?span=&offset=&limit=` | agency | what is inside one span, a page at a time (200, at most 500): `{ span, offset, total, children }`; 404 when the run has no such span |
+| `GET /v1/runs/:id/steps/:node?visit=&after=` | agency | one visit of a box (the first when `visit` is left out): `{ box, events, eventsTotal, reviews, prompts, customerTexts, memories, typedPrompt }`. `events` are the first 100 of that visit with their calls in full; `after` (a sequence number) gives the next ones. Hidden values are markers. 404 when the box did not run |
+| `GET /v1/runs/:id/document?ref=` | agency | the original of a document this run was given, by the `ref` its data names. It is the file itself, with the values the run page hides, so each opening is written to the audit log (`document.opened`). PDF, pictures and plain text are shown, anything else is a download. 404 for a `ref` that is not this run's |
 | `GET /v1/runs/:id/events?after=` | any | new events after a sequence number (polling) |
 | `GET /v1/runs/:id/stream?after=` | any | the same as server-sent events, until the run finishes, fails, waits or is cancelled |
-| `POST /v1/workflows/:name/runs` | any | `{ input, requestId?, customer?, label? }`. Same `requestId` returns the same run. 404 when the workflow has no deployment on that label |
-| `POST /v1/runs/:id/replay` | client-admin | `{ promptTexts?, bundleId?, useBundlePrompts? }` replays with outside calls answered from the record. "Rerun with another model" is: save a bundle with new `nodeConfig`, then replay with its `bundleId` |
-| `POST /v1/runs/:id/cancel` | any | `{ cancelled: boolean }`; only queued and waiting runs; closes their reviews |
-| `POST /v1/runs/:id/mark-correct` | any | `{ name, expected?, tags? }` makes a finished live run a test case; a replay is refused with 409 |
-| `POST /v1/ingress/:source` | any | a webhook into a configured source |
+| `POST /v1/workflows/:name/runs` | any | `{ input, requestId?, customer?, label? }`. Same `requestId` returns the same run. A `label` other than `live` needs `build.write` (403 otherwise). 404 when the workflow has no deployment on that label. A run on `draft` or `staging`, like a test run from the console, has `mode: test`: it runs for real but is left out of client views, costs, success rates and alerts |
+| `POST /v1/runs/:id/replay` | client-admin | `{ promptTexts?, bundleId?, useBundlePrompts? }` replays with outside calls answered from the record. A non-empty `promptTexts` also needs `prompts.write` (403 for a client admin whose workspace does not allow prompts). "Rerun with another model" is: save a bundle with new `nodeConfig`, then replay with its `bundleId` |
+| `POST /v1/runs/:id/cancel` | any | `{ cancelled: boolean }`; a queued, running or waiting run; a working box gets the stop signal and nothing it returns afterwards is recorded; closes its reviews |
+| `POST /v1/runs/:id/mark-correct` | any | `{ name, expected?, tags? }` makes a finished live or test run a test case; a replay is refused with 409 |
+| `POST /v1/ingress/:source` | any | a webhook into a configured source; 403 while the workspace is suspended |
 
 ### Review queue
 
 | Call | Role | What it gives the screen |
 | --- | --- | --- |
-| `GET /v1/reviews` | any | open reviews with their data, options, the run's own input (`source`), who it is for and how many corrections the box had before |
-| `GET /v1/reviews/history?limit=&offset=&workflow=` | any | answered reviews: decision, changes, comment, how long it waited, and whether the correction was reused (`reuse`) |
-| `GET /v1/reviews/:id` | any | one review with its run status, answer and who answered |
+| `GET /v1/reviews` | any | open reviews with their data, options, the run's own input (`source`), who it is for and how many corrections the box had before. Client roles see only the reviews of live runs |
+| `GET /v1/reviews/history?limit=&offset=&workflow=&show=` | any | answered reviews: decision, changes, comment, how long it waited, and whether the correction was reused (`reuse`). `show=corrected` or `rejected` filters on the server. Client roles see only live runs |
+| `GET /v1/reviews/:id` | any | one review with its run status, answer and who answered. For client people a review of a test or draft run is 404, here and when answering |
 | `POST /v1/reviews/:id/answer` | any | `{ decision, changes?, comment? }`; `decision` must be one of the options; the first answer wins; repeating the same decision is harmless; another decision, or different changes, after it gets `409` with who answered; resumes the run |
-| `GET /v1/feedback` | any | what people changed in reviews (for memory proposals) |
+| `GET /v1/feedback?limit=&offset=` | any | what people changed in reviews (for memory proposals), newest first |
+
+The answer that counts is written to the audit log as `review.answered` with the decision, where it came from (`console`, `email-link`, `slack` or `mcp`), the run and the names of corrected fields. No values and no comment text.
 
 ### Tests
 
@@ -94,11 +102,11 @@ Who may write: in the tables below `owner` means the agency (`agency-owner`; mos
 | `POST /v1/workflows/:name/tests` | client-admin | `{ name, input, expected, tags? }` adds a case by hand (no recorded run). `expected` is a run result: `{"nodes": {"<box>": {...}}}`. 400 with `errors` listing each problem, 404 when the workflow has no deployment |
 | `PATCH /v1/tests/:id` | client-admin | `{ name?, expected?, tags? }` (the input cannot change). A new `expected` removes that case's results and clears the score of every bundle that was scored with it |
 | `DELETE /v1/tests/:id` | client-admin | removes the case and its results; a bundle's score becomes the mean of the cases that are left |
-| `POST /v1/workflows/:name/tests/import` | client-admin | `{ format: "json" \| "csv", text }` adds up to 1000 cases, or none: 400 with `errors`, one line per bad row. JSON is a list of `{ name, input, expected, tags? }`. CSV has the columns `name,input,expected,tags`, with JSON in `input` and `expected` and tags separated by `;` |
+| `POST /v1/workflows/:name/tests/import` | client-admin | `{ format: "json" \| "csv", text }` adds up to 10,000 cases (10,000,000 characters; the whole request may be 25 MB), or none: 400 with `errors`, one line per bad row. JSON is a list of `{ name, input, expected, tags? }`. CSV has the columns `name,input,expected,tags`, with JSON in `input` and `expected` and tags separated by `;` |
 | `GET /v1/workflows/:name/tests/export?format=json\|csv` | client-admin | every case as a file that import reads back. In CSV a name or tag that a spreadsheet would run as a formula is written with a leading `'`, which import removes |
 | `GET /v1/workflows/:name/test-rules` | client-admin | `{ rules }`: how this workflow's test cases are compared, field by field. See "Scoring rules" below |
 | `PUT /v1/workflows/:name/test-rules` | client-admin | `{ rules }` replaces them and returns `{ rules, changed }`. A change removes the workflow's results and clears the score of its bundles. 400 with `errors`, 404 when the workflow has no deployment |
-| `POST /v1/workflows/:name/bundles/:bundleId/score` | client-admin | replays every case on a bundle; stores and returns the scores. See "Cases with no recording" below |
+| `POST /v1/workflows/:name/bundles/:bundleId/score` | client-admin | replays every case on a bundle; stores and returns the scores. A case whose run was removed by retention has status `purged` and is left out of the score (`score` is `null` when no case can be checked). See "Cases with no recording" below |
 | `GET /v1/bundles/:id/test-results` | any | results per case for one bundle |
 
 **Scoring rules.** With no rules every expected field must be exactly equal. A rule is `{ path, type }` for one field of `expected`, such as `nodes.read.total`; `[*]` means that field in every item of a list (`nodes.read.lines[*].sku`).
@@ -121,8 +129,8 @@ A rule whose type does not fit the expected value (a tolerance on a text) is com
 | Call | Role | What it gives the screen |
 | --- | --- | --- |
 | `GET /v1/workflows/:name/deployments` | any | labels, bundles (with prompt versions and score) and the label history |
-| `GET /v1/workflows/:name/compare?from=&to=` | any | boxes added, removed or changed, arrows, per-box settings and prompt texts between two bundles |
-| `POST /v1/workflows/:name/labels` | owner | `{ label, bundleId, minScore?, splitPercent? }`. A canary needs `splitPercent`. Staging, live and canary must compile with no missing component |
+| `GET /v1/workflows/:name/compare?from=&to=` | any | boxes added, removed or changed, arrows, per-box settings, prompt texts and custom code files between two bundles |
+| `POST /v1/workflows/:name/labels` | builder | `{ label, bundleId, minScore?, splitPercent? }`. `live` and `canary` need the owner, because both take live runs. A canary needs `splitPercent`. Staging, live and canary must compile with no missing component |
 | `POST /v1/workflows/:name/rollback` | owner | `{ label? }` goes one step back; 409 when there is nothing earlier |
 
 ### Memory
@@ -133,17 +141,25 @@ A rule whose type does not fit the expected value (a tolerance on a text) is com
 | `GET /v1/memory-suggestions` | any | `{ boxes, unplaced }`: review corrections and runs marked wrong that no memory was made from yet, per box. No model is called. See [quality.md](quality.md) |
 | `POST /v1/memory-suggestions` | client-admin | `{ workflow, nodeId, model }`: the model writes one rule from that box's evidence, stored as a `proposed` memory of the box. `201 { id, text, corrections, fails }`; 400 when there is nothing to learn or the model cannot be used; 409 when it repeats a rule or one is already being written |
 | `POST /v1/memories` | any | propose (`global`, `workflow`, `node`, `customer`) |
-| `POST /v1/memories/:id/approve`, `POST /v1/memories/:id/reject`, `POST /v1/memories/:id/retire` | client-admin | change status |
+| `POST /v1/memories/:id/approve`, `POST /v1/memories/:id/reject`, `POST /v1/memories/:id/retire` | client-admin | change status. Approve and reject apply only to a `proposed` memory, retire only to an `approved` one; anything else is a 409 that says how it stands |
 | `POST /v1/memories/:id/widen` | client-admin | `{ to }` is `workflow` or `global`: shares a box or workflow memory wider. An approved memory goes back to `proposed` and needs approval again. 400 when that move is not possible |
 
 ### Connections, Models, Sources
 
 | Call | Role | What it gives the screen |
 | --- | --- | --- |
-| `GET /v1/connections`, `PUT /v1/connections/:name` | any / owner | names, kinds and settings, whether a secret is set; never the secret |
-| `GET /v1/mcp-sources`, `PUT /v1/mcp-sources/:name`, `DELETE /v1/mcp-sources/:name` | any / client-admin | per-tenant HTTP MCP servers (`transportType: "http"` only via API), allow-lists, and server-scoped Vault tokens (`mcp:<tenantId>:<name>`) |
+| `GET /v1/connections`, `PUT /v1/connections/:name` | any / owner | names, kinds and settings, whether a secret is set; never the secret. `secretRef` may only be the secret typed for that connection (`ws/<workspace>/<name>/<env>`) or an environment name that starts with `AP_CONNECTION_`; anything else answers 400 (see [deploy.md](deploy.md#secrets-of-connections)) |
+| `POST /v1/workflows/:name/bundles` with `promptTexts` | owner, builder | takes in a workflow downloaded from another computer: `{ yaml, promptTexts, models?, replacePrompts? }` adds the prompts and a new bundle labelled draft. 409 names boxes this server lacks, or `promptConflicts` for texts changed here (send `replacePrompts: true` to take the file's). Model entries that are missing are added by an owner; for others they are listed in `modelsMissing` |
+| `PUT /v1/connections/:name/setup`, `PUT` and `DELETE /v1/connections/:name/secret` | owner, builder | the Connections form: `{ env, kind, values, secret, readOnly, envRef }` saves a connection with its typed secret; `/secret` takes `{ env, secret }`, and `DELETE ?env=` removes a stored secret. No answer holds a secret. A server needs `JIFFY_VAULT_KEY` to store one ([deploy.md](deploy.md#secrets-typed-on-screen)), else 400 |
+| `GET /v1/vault`, `GET /v1/features` | owner, builder | whether secrets can be stored (`writable`, `ok`, `error`, how many this workspace has); what this installation can do (`storeSecrets`, `gmail` and `slackEvents` with `available` and the `reason` when not; `builder`, false on a server, where the console's own `/api` routes are not there) |
+| `DELETE /v1/connections/:name?env=` | owner, builder | removes a connection and the secret typed for it. 409 with the workflow's name while a live or canary workflow uses the live one. Recorded in the audit log |
+| `GET /v1/mcp-sources`, `PUT /v1/mcp-sources/:name`, `DELETE /v1/mcp-sources/:name` | any / client-admin | per-tenant HTTP MCP servers (`transportType: "http"` only via API), allow-lists, and server-scoped Vault tokens (`mcp:<tenantId>:<name>`). A changed `url` needs the `token` again: a saved token is not sent to another address |
 | `GET /v1/models`, `PUT /v1/models/:name` | any / owner | price list, switched-off models, fallback, `contextWindow` (largest input in tokens; absent means the published figure) |
-| `GET /v1/sources`, `PUT /v1/sources/:name` | any / owner | what starts runs: email boxes, webhooks, queues (`PUT` also accepts optional `signingSecret` stored in Vault as `slack-signing:<tenantId>:<name>`) |
+| `GET /v1/sources`, `PUT /v1/sources/:name` | any / owner | what starts runs: email boxes, webhooks, Slack (message queues are not available: kind `rabbitmq` or `queue` answers 400; `PUT` also accepts optional `signingSecret` stored in Vault as `slack-signing:<tenantId>:<name>`) |
+| `DELETE /v1/sources/:name` | owner, builder | removes a trigger with its token and signing secret. With the last email trigger the stored Gmail sign-in goes too, unless a live workflow uses its `mcp.email` tools. 409 while it is on and starts a live workflow: pause it first. Recorded in the audit log |
+| `PATCH /v1/sources/:name` | owner, builder | `{ enabled }`: pause or resume a trigger. Paused, it starts nothing: webhook calls and Slack events are refused and its mailbox is not polled (mail that arrived meanwhile is read after resume). Saving the trigger again does not switch it on. Runs already going carry on. Recorded in the audit log. 404 for an unknown name |
+
+**A token for a webhook sender.** Do not give an outside system `AP_API_KEY`: whoever holds it can act in any role. `POST /v1/sources/:name/token` answers `201 { token }` (`jfw_...`, shown once; only its hash is stored). The sender calls `POST /v1/ingress/:name` with `authorization: Bearer jfw_...` and `x-tenant-id`. The token starts that source and opens nothing else; `x-role` is ignored. A new token replaces the earlier one, `DELETE /v1/sources/:name/token` removes it.
 
 ### Model calls
 
@@ -166,7 +182,7 @@ Request shapes and figures come from these public pages, read in December 2026: 
 | `GET /v1/retention` | owner | `{ enabled, fullDays, keptDays, updatedBy, updatedAt, lastRunAt, purges }`: how long this workspace keeps run data and the latest removals |
 | `PUT /v1/retention` | owner | `{ enabled, fullDays, keptDays }`: days from 1 to 3650, `keptDays` (reviewed runs and test cases) not under `fullDays`. While enabled, the server removes what is past its age every 10 minutes |
 | `POST /v1/retention/purge` | owner | removes payloads, run state and stored files past their age now; `{ fullDays?, keptDays? }`, else the saved days, else 30 and 90 |
-| `GET /v1/audit` | any | who changed what |
+| `GET /v1/audit?limit=&offset=` | any | who changed what, newest first. 100 rows unless said, at most 500 |
 | `GET /v1/queue` | any | queue counts by status |
 
 
@@ -194,16 +210,34 @@ Every route is refused with `503` if it has no entry in `apps/control-api/src/pe
 
 | Call | Body | Answer |
 | --- | --- | --- |
-| `GET /v1/auth/status` | | `{ needsSetup, setupTokenRequired, oauth: ["github","google"], mailConfigured }`. The login page reads this to decide what to show |
+| `GET /v1/auth/status` | | `{ needsSetup, setupTokenRequired, oauth: ["github","google"], mailConfigured, signedIn, guest }`. `guest` says whether the page may offer a guest visit. The login page reads this to decide what to show |
 | `POST /v1/auth/setup` | `{ email, name?, password, setupToken? }` | `201` session. Works once, when there are no users. The first person becomes agency owner. `403` without the right `setupToken` when `AP_SETUP_TOKEN` is set |
 | `POST /v1/auth/login` | `{ email, password }` | `{ token, expiresAt, user, memberships }` and the cookie. `401 bad_credentials` for a wrong password or unknown email (same answer), `429 throttled` after 8 failures per email, or 64 per address, in 15 minutes (the same for an unknown email) |
 | `POST /v1/auth/logout` | | `{ ok }`; ends this session, clears the cookie |
 | `GET /v1/auth/me` | | `{ user: { id, email, name }, memberships: [{ id, role, tenantId, workspace? }] }`. With the machine key: `{ service: true, role }` |
-| `POST /v1/auth/password` | `{ current, next }` | `{ ok }`; ends every other session |
+| `POST /v1/auth/password` | `{ current, next }` | `{ ok }`; ends every other session and cancels an unused reset link |
 | `GET /v1/auth/sessions` | | `[{ id, createdAt, lastUsedAt, expiresAt, ip, userAgent, current }]` |
 | `DELETE /v1/auth/sessions/:id` | | `{ ok }` |
+| `POST /v1/auth/sessions/end-others` | | `{ ok, ended }`; signs you out everywhere but here |
 
 A membership is a seat: `role` is `agency-owner`, `agency-builder`, `client-admin` or `client-staff`; `tenantId` is null for agency seats; `workspace` is `{ id, name, status, allowPrompts }` for client seats. The console decides what to show from the seats (client seats: the client view only).
+
+**Two-step sign-in.** When the person has it on, or the installation requires it, `setup`, `login` and accepting an invitation answer `{ twoFactor: { challenge, mode: "verify" | "setup", expiresAt } }` with the same status, no session, and the cookie `jiffy_2fa`. A GitHub or Google sign-in sets the cookie and goes to `{AP_CONSOLE_URL}/#/two-step`. The challenge lasts 10 minutes and takes 5 tries. The routes below read it from the body, else from the cookie. A `code` is six digits from the authenticator app, or a recovery code; each works once. After 10 wrong codes in an hour the account answers `429 throttled`.
+
+| Call | Body | Answer |
+| --- | --- | --- |
+| `POST /v1/auth/guest` | | a session of 2 hours for someone without an account, with `guest: true`: the sample workspace, for reading only. `403 guest_off` unless `AP_GUEST_LOGIN=1` and an owner exists, `429 throttled` after 30 an hour per address ([accounts.md](accounts.md#guests)) |
+| `GET /v1/auth/two-factor/challenge` | | `{ mode }`, or `401 challenge_expired` |
+| `POST /v1/auth/two-factor/verify` | `{ challenge?, code }` | the session as for `login`, plus `redirect` |
+| `POST /v1/auth/two-factor/enroll/start` | `{ challenge? }` | `{ secret, otpauthUri }`; only for mode `setup` |
+| `POST /v1/auth/two-factor/enroll/confirm` | `{ challenge?, code }` | the session, `redirect` and `recoveryCodes` |
+| `GET /v1/auth/two-factor` | | `{ available, enabled, required, recoveryLeft }` |
+| `POST /v1/auth/two-factor/start` | `{ password? }` | `{ secret, otpauthUri }`; the password is needed when the account has one |
+| `POST /v1/auth/two-factor/confirm` | `{ code }` | `{ recoveryCodes }`; ends the other sessions |
+| `POST /v1/auth/two-factor/disable` | `{ code }` | `{ ok }`; `409 two_factor_required` when the installation requires it of this person |
+| `POST /v1/auth/two-factor/recovery-codes` | `{ code }` | `{ recoveryCodes }`; the old ones stop working |
+
+Error codes: `bad_code` 401, `challenge_expired` 401, `throttled` 429, `two_factor_unavailable` 409 (no `AP_ACCOUNT_KEY`), `secret_unreadable` 409 (a different key from the one that sealed it), `already_enabled` 409, `not_enabled` 409, `two_factor_required` 409. The signed-in routes answer `400` to the machine key.
 
 A session ends after 7 days without use and 30 days after sign-in at the latest.
 
@@ -229,7 +263,7 @@ The invitation link is `{AP_CONSOLE_URL}/accept-invite?token=...`. For OAuth, se
 
 `GET /v1/auth/oauth/:provider/start?redirect=/path&invitation=TOKEN` answers `302` to the provider (authorization code flow with PKCE S256 and a single-use state). The provider sends the browser to `GET /v1/auth/oauth/:provider/callback`, which sets the cookie and answers `302` to `{AP_CONSOLE_URL}{redirect}`. On failure the redirect is `{AP_CONSOLE_URL}/login?oauth_error=<message>`. Register `{AP_PUBLIC_URL}/v1/auth/oauth/github/callback` (and `.../google/callback`) with the provider. A provider never creates an account by itself: the verified email must already have an account, or come with an invitation sent to it.
 
-For connecting a workspace's Gmail account to its `email` MCP source, `GET /v1/oauth/google/email/start?redirect=/connections` (`connections.write`) starts a Google OAuth flow with `https://www.googleapis.com/auth/gmail.readonly` and `access_type=offline`, and `GET /v1/oauth/google/email/callback` stores the tokens in Vault under `mcp:<tenantId>:email` and enables the workspace's `email` MCP source. Note: Gmail message subjects and body text returned by `mcp.email.*` are recorded in run events (`call.tool`), like all call outputs.
+For connecting a workspace's Gmail account to its `email` MCP source, `GET /v1/oauth/google/email/start?format=json&redirect=/%23/connections` (`connections.write`, answers `{ url }` to send the browser to; a screen asks this way so that its `x-tenant-id` goes along) starts a Google OAuth flow with `https://www.googleapis.com/auth/gmail.readonly` and `access_type=offline`, and `GET /v1/oauth/google/email/callback` stores the tokens in Vault under `mcp:<tenantId>:email` and enables the workspace's `email` MCP source. It ends on the `redirect` path, or on `/?oauth_error=...#/connections`; in the desktop app it answers a small page instead, because Google returns in the person's own browser. Note: Gmail message subjects and body text returned by `mcp.email.*` are recorded in run events (`call.tool`), like all call outputs.
 
 ### Workspaces, members, invitations (people who run a workspace)
 
@@ -249,23 +283,26 @@ For connecting a workspace's Gmail account to its `email` MCP source, `GET /v1/o
 
 | Call | Answer |
 | --- | --- |
-| `GET /v1/users` | every user: `{ id, email, name, status, createdAt, lastLoginAt }` |
+| `GET /v1/users` | every user: `{ id, email, name, status, createdAt, lastLoginAt, twoFactor }` |
+| `POST /v1/users/:id/two-factor/reset` | `{ ok }`: forgets their authenticator and recovery codes and ends their sessions. A signed-in owner only (`400` for the machine key), not yourself |
 | `POST /v1/users/:id/disable`, `.../enable` | `{ ok }`. Disabling ends their sessions. Not yourself, not the last owner |
 | `POST /v1/users/:id/reset-link` | `{ link, expiresAt }`: a reset link made by hand, for when there is no mail |
 | `GET /v1/outbox` | messages that were not emailed, with their links |
-| `GET /v1/account-events?limit=` | sign-ins (and failures), password changes, invitations, role changes |
+| `GET /v1/security/two-factor` | `{ required: "off" \| "agency" \| "everyone", available }`: who must use two-step sign-in, and whether this server has a key for it |
+| `PUT /v1/security/two-factor` | `{ required }` to `{ required, available, sessionsEnded }`. A signed-in owner only (`400` for the machine key). Requiring it needs your own two-step sign-in (`409 enrol_first`) and a key (`409 two_factor_unavailable`) |
+| `GET /v1/account-events?limit=` | sign-ins (and failures), sign-outs, ended sessions, password changes, invitations, role changes. `limit` is 1 to 500, 100 by default |
 
 ### The client view
 
-For `client-admin` and `client-staff` (and the agency, to see what the client sees). Nothing here can carry code, prompts, model names, recorded calls, raw errors or wiring. Only live runs.
+For `client-admin` and `client-staff` (and the agency, to see what the client sees). Nothing here can carry code, prompts, model names, recorded calls, raw errors or wiring. Only live runs: the costs of draft, staging, test and replay runs are not shown here, though their model spend still counts against the daily limit.
 
 States are `working`, `needs-you`, `done`, `problem`, `stopped`.
 
 | Call | Answer |
 | --- | --- |
 | `GET /v1/client/overview` | `{ workflows: [{ name, live, last7Days: { runs, done, problems, waitingForYou, working, successRate, costUsd, lastRunAt }, openReviews }], openReviews }` |
-| `GET /v1/client/runs?workflow=&state=&limit=` | `[{ id, workflow, state, customer, costUsd, startedAt, finishedAt }]` |
-| `GET /v1/client/runs/:id` | `{ id, workflow, state, customer, costUsd, startedAt, finishedAt, note, steps: [{ name, state, startedAt, finishedAt }], result, reviews: [{ id, step, state, question, data, answer, answeredBy, askedAt, answeredAt }] }`. Step names are the box labels from the workflow. Review `state` is `open` or `answered`. `result` only for a finished run |
+| `GET /v1/client/runs?workflow=&state=&limit=&offset=` | `[{ id, workflow, state, customer, costUsd, startedAt, finishedAt }]` |
+| `GET /v1/client/runs/:id` | `{ id, workflow, state, customer, costUsd, startedAt, finishedAt, note, steps: [{ name, state, startedAt, finishedAt }], result, reviews: [{ id, step, state, question, data, answer, answeredBy, askedAt, answeredAt }] }`. Step names are the box labels from the workflow. Review `state` is `open` or `answered`. The `data` of an open review carries the real values, as `GET /v1/reviews` does; an answered one and `result` show markers for hidden values. `result` only for a finished run |
 | `GET /v1/client/costs?days=30` | `{ days, today: { costUsd, runs, dailyLimitUsd }, daily: [{ day, costUsd, runs }], byWorkflow: [{ workflow, runs, costUsd }], totalUsd }` |
 | `GET /v1/reviews` | the open review queue (all roles) |
 | `POST /v1/reviews/:id/answer` | `{ decision, changes?, comment? }` (all roles). The answer is recorded under the signed-in person's email |
@@ -273,19 +310,22 @@ States are `working`, `needs-you`, `done`, `problem`, `stopped`.
 
 ### Health
 
-`GET /healthz` is liveness: the process answers. `GET /readyz` is readiness: `200 { ok, database: "up", migrations }` when the database answers and every migration is applied, else `503 { ok: false, ... }`. Neither needs sign-in. The worker serves the same two paths on `HEALTH_PORT` (8788).
+`GET /healthz` is liveness: the process answers. `GET /readyz` is readiness: `200 { ok, database: "up", migrations }` when the database answers and every migration is applied, else `503 { ok: false, ... }`. Neither needs sign-in. The worker serves the same two paths on `HEALTH_PORT` (8788); its `/readyz` also gives `currentJobSeconds`, how long the job in hand has been going (`null` between jobs). A long job does not make the worker unready and nothing stops it, so watch that number if a hung job would matter to you.
+
+`GET /metrics` gives numbers for monitoring in the Prometheus text format (queue, workers, timers, runs, boxes, model calls, cost, pool, disk). It needs `authorization: Bearer <AP_METRICS_TOKEN>`; without that variable it answers 404 (docs/deploy.md).
 
 ### Who may call what
 
 Roles: owner is `agency-owner`, builder is `agency-builder`. A route needs a permission; the roles holding it are listed. The table comes from `apps/control-api/src/permissions.ts` and `packages/services/src/accounts/roles.ts`; the tests check every route against every role.
 
-Two rules sit on top: only an owner may put a bundle on the `live` label (builders may use `draft`, `staging`, `canary`), and a client admin holds the prompt permissions only while the workspace allows prompts.
+Three rules sit on top: only an owner may put a bundle on the `live` or `canary` label (builders may use `draft` and `staging`), a replay with its own prompt text needs `prompts.write`, and a client admin holds the prompt permissions only while the workspace allows prompts.
 
 | Route | Permission | Roles |
 | --- | --- | --- |
 | `GET /v1/auth/status` | none | anyone |
 | `POST /v1/auth/setup` | none | anyone |
 | `POST /v1/auth/login` | none | anyone |
+| `POST /v1/auth/guest` | none | anyone, when the installation lets guests in |
 | `POST /v1/auth/password-reset/request` | none | anyone |
 | `POST /v1/auth/password-reset/confirm` | none | anyone |
 | `GET /v1/auth/invitations/:token` | none | anyone |
@@ -294,11 +334,21 @@ Two rules sit on top: only an owner may put a bundle on the `live` label (builde
 | `GET /v1/auth/oauth/:provider/callback` | none | anyone |
 | `GET /v1/oauth/google/email/start` | `connections.write` | owner, builder, client admin |
 | `GET /v1/oauth/google/email/callback` | none | anyone (PKCE single-use state) |
+| `GET /v1/auth/two-factor/challenge` | none | anyone (needs the challenge) |
+| `POST /v1/auth/two-factor/verify` | none | anyone (needs the challenge and a code) |
+| `POST /v1/auth/two-factor/enroll/start` | none | anyone (needs a set-up challenge) |
+| `POST /v1/auth/two-factor/enroll/confirm` | none | anyone (needs a set-up challenge and a code) |
+| `GET /v1/auth/two-factor` | signed in | any signed-in person |
+| `POST /v1/auth/two-factor/start` | signed in | any signed-in person |
+| `POST /v1/auth/two-factor/confirm` | signed in | any signed-in person |
+| `POST /v1/auth/two-factor/disable` | signed in | any signed-in person |
+| `POST /v1/auth/two-factor/recovery-codes` | signed in | any signed-in person |
 | `POST /v1/auth/logout` | signed in | any signed-in person |
 | `GET /v1/auth/me` | signed in | any signed-in person |
 | `POST /v1/auth/password` | signed in | any signed-in person |
 | `GET /v1/auth/sessions` | signed in | any signed-in person |
 | `DELETE /v1/auth/sessions/:id` | signed in | any signed-in person |
+| `POST /v1/auth/sessions/end-others` | signed in | any signed-in person |
 | `GET /v1/workspaces` | `workspace.read` | owner, builder, client admin, client staff |
 | `POST /v1/workspaces` | `workspace.admin` | owner |
 | `PATCH /v1/workspaces/:id` | `workspace.admin` | owner |
@@ -312,8 +362,11 @@ Two rules sit on top: only an owner may put a bundle on the `live` label (builde
 | `POST /v1/users/:id/disable` | `users.admin` | owner |
 | `POST /v1/users/:id/enable` | `users.admin` | owner |
 | `POST /v1/users/:id/reset-link` | `users.admin` | owner |
+| `POST /v1/users/:id/two-factor/reset` | `users.admin` | owner |
 | `GET /v1/outbox` | `users.admin` | owner |
 | `GET /v1/account-events` | `users.admin` | owner |
+| `GET /v1/security/two-factor` | `users.admin` | owner |
+| `PUT /v1/security/two-factor` | `users.admin` | owner |
 | `GET /v1/client/overview` | `status.read` | owner, builder, client admin, client staff |
 | `GET /v1/client/runs` | `status.read` | owner, builder, client admin, client staff |
 | `GET /v1/client/runs/:id` | `status.read` | owner, builder, client admin, client staff |
@@ -364,6 +417,9 @@ Two rules sit on top: only an owner may put a bundle on the `live` label (builde
 | `GET /v1/connector-library` | `platform.read` | owner, builder |
 | `POST /v1/connections/:name/test` | `connections.write` | owner, builder |
 | `PUT /v1/sources/:name` | `connections.write` | owner, builder |
+| `PATCH /v1/sources/:name` | `connections.write` | owner, builder |
+| `POST /v1/sources/:name/token` | `connections.write` | owner, builder |
+| `DELETE /v1/sources/:name/token` | `connections.write` | owner, builder |
 | `GET /v1/reviews/:id` | `review.read` | owner, builder, client admin, client staff |
 | `GET /v1/feedback` | `memory.read` | owner, builder, client admin |
 | `GET /v1/workflows/:name/deployments` | `platform.read` | owner, builder |
@@ -372,6 +428,9 @@ Two rules sit on top: only an owner may put a bundle on the `live` label (builde
 | `GET /v1/runs/:id` | `platform.read` | owner, builder |
 | `GET /v1/runs/:id/events` | `platform.read` | owner, builder |
 | `GET /v1/runs/:id/stream` | `platform.read` | owner, builder |
+| `GET /v1/runs/:id/trace` | `platform.read` | owner, builder |
+| `GET /v1/runs/:id/steps/:node` | `platform.read` | owner, builder |
+| `GET /v1/runs/:id/document` | `platform.read` | owner, builder |
 | `GET /v1/connections` | `platform.read` | owner, builder |
 | `GET /v1/mcp-sources` | `platform.read` | owner, builder |
 | `PUT /v1/mcp-sources/:name` | `connections.write` | owner, builder |
@@ -386,6 +445,13 @@ Two rules sit on top: only an owner may put a bundle on the `live` label (builde
 | `POST /v1/workflows/:name/bundles` | `build.write` | owner, builder |
 | `POST /v1/workflows/:name/labels` | `build.write` | owner, builder |
 | `PUT /v1/connections/:name` | `connections.write` | owner, builder |
+| `PUT /v1/connections/:name/setup` | `connections.write` | owner, builder |
+| `PUT /v1/connections/:name/secret` | `connections.write` | owner, builder |
+| `DELETE /v1/connections/:name/secret` | `connections.write` | owner, builder |
+| `DELETE /v1/connections/:name` | `connections.write` | owner, builder |
+| `DELETE /v1/sources/:name` | `connections.write` | owner, builder |
+| `GET /v1/vault` | `connections.write` | owner, builder |
+| `GET /v1/features` | `platform.read` | owner, builder |
 | `POST /v1/ingress/:source` | `ingress.webhook` | owner, builder |
 | `POST /v1/ingress/poll` | `connections.write` | owner, builder |
 | `POST /v1/ingress/slack/:tenantId/:source` | none (Slack HMAC signature) | Slack Events API |
@@ -442,14 +508,14 @@ What these routes do is explained in [quality.md](quality.md). Who may call them
 
 ### Failure clusters
 
-`GET /v1/workflows/:name/failure-clusters?days=14&examples=3&limit=50` (any) returns `{window, runs, problemRuns, clusters[]}`. A cluster has `kind` (`failed` or `corrected`), `cause`, `nodeId`, `count`, `share`, `firstSeen`, `lastSeen`, `features`, `exampleRuns`.
+`GET /v1/workflows/:name/failure-clusters?days=14&examples=3&limit=50` (any) returns `{window, runs, problemRuns, clusters[]}`. A cluster has `kind` (`failed` or `corrected`), `cause`, `nodeId`, `count`, `share`, `firstSeen`, `lastSeen`, `features`, `exampleRuns`. `days` is taken between 1 and 90, and the newest 2,000 failed runs and the newest 2,000 answered reviews are looked at.
 
 ### Alerts
 
 | Route | Role | Body or query | Result |
 | --- | --- | --- | --- |
 | `GET /v1/alert-rules` | any | | rules (Slack URLs masked) |
-| `POST /v1/alert-rules` | owner | `type, workflow?, params?, channels?, autoRollback?, cooldownMinutes?, enabled?` | `201 {id}`. Types: `success_drop, time_doubling, review_waiting, connection_failures, budget`. Channels: `{kind:"console"}`, `{kind:"email", to:[...]}`, `{kind:"slack", url?:"https://..."}` (without `url` it posts to the webhook saved for review notices). `autoRollback` (default false) needs a named workflow and a `success_drop` or `time_doubling` rule |
+| `POST /v1/alert-rules` | owner | `type, workflow?, params?, channels?, autoRollback?, cooldownMinutes?, enabled?` | `201 {id}`. Types: `success_drop, time_doubling, review_waiting, connection_failures, budget`. Channels: `{kind:"console"}`, `{kind:"email", to:[...]}`, `{kind:"slack", url?:"https://..."}` (without `url` it posts to the webhook saved for review notices; a `url` is kept in the vault and only its host is ever shown again, and a server that cannot store secrets refuses it). `autoRollback` (default false) needs a named workflow and a `success_drop` or `time_doubling` rule |
 | `PUT /v1/alert-rules/:id` | owner | any of `workflow, params, channels, autoRollback, cooldownMinutes, enabled` | `{ok}` |
 | `DELETE /v1/alert-rules/:id` | owner | | `{ok}` |
 | `POST /v1/alerts/evaluate` | admin | | the alerts fired by this call, with delivery results and `rolledBackTo` |
@@ -467,6 +533,14 @@ Who is told, per workspace, when a run waits for a person. Test runs are not ann
 | `GET /v1/review-notices` | owner | | `{enabled, emails, slack: {configured, from, envName?}, canStoreSecret, mailConfigured, linkBase, linkLocalOnly, failures, people}`. The webhook address is never returned |
 | `PUT /v1/review-notices` | owner | `enabled?, emails?, webhookUrl?, webhookEnv?` | the same view. `webhookUrl` (a `https://hooks.slack.com/` address) is stored as a secret; where the secret store is read only, give `webhookEnv`, the name of an `AP_NOTIFY_...` environment variable that holds it. `null` removes the webhook |
 | `POST /v1/review-notices/test` | owner | | `{results: [{channel, to, ok, error?}]}`, a test message to everyone listed |
+
+`PUT` also takes `answerLinks?` and `linkHours?` (1 to 168); the view has both and, where links cannot work, `answerLinksUnavailable` with the reason.
+
+`PUT` also takes `slackButtons` (`{botEnv, signingEnv, channel, users: [{id, email}]}`, or `null` to turn them off); the two names are `AP_NOTIFY_...` variables on the server.
+
+`POST /hooks/slack/:tenantId` is Slack's interactivity address for one workspace: 401 without a valid signature of that workspace's signing secret or while the buttons are off; only listed, active members can answer, once.
+
+`GET /hr/:token` and `POST /hr/:token` are the public pages behind the link in a reviewer's email: the signature, expiry, workspace, switch, address list and membership are checked each time; `GET` changes nothing; `POST` (form fields `decision` = `approve`, `change` or `reject`, `comment`, `changes`) answers the review once. Pressing Enter in a field sends nothing. A form that cannot be taken (corrections typed with `approve`, or none with `change`) answers 400 with the page again and what was typed; with `reject` the typed corrections are kept in the comment. A correction has to name a field of the data, by its name or the label shown; yes and no are read as true and false for a field that is one of them. For client people a link never opens a review of a test or draft run.
 
 ### Schedules
 
@@ -494,7 +568,6 @@ Who is told, per workspace, when a run waits for a person. Test runs are not ann
 
 ## Gaps (not built, on purpose)
 
-- Two-factor sign-in and SSO with a client's own identity provider.
+- SSO with a client's own identity provider.
 - The Code tab (component source at a commit) and "save wiring as a commit" (phase 2); the API stores bundles only.
 - A memory limit setting (the limit is a constructor option).
-- Redaction rules per client.

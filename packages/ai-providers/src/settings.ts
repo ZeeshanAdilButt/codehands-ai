@@ -3,7 +3,7 @@ import { dirname } from 'node:path'
 import type { ProviderId } from './types.ts'
 
 export interface AiSettings {
-  /** Stored outside git, in the data folder. The environment variable ANTHROPIC_API_KEY wins when set. */
+  /** Only ever read: where older versions kept the key. It is moved to the encrypted vault at start. */
   anthropicApiKey?: string
   anthropicModel?: string
   deepseekModel?: string
@@ -26,7 +26,8 @@ export class SettingsStore {
       return {}
     }
   }
-  update(patch: Partial<AiSettings>): AiSettings {
+  /** A key cannot be written here, only removed: it belongs in the encrypted vault. */
+  update(patch: Partial<Omit<AiSettings, 'anthropicApiKey'>> & { anthropicApiKey?: undefined }): AiSettings {
     const next: AiSettings = { ...this.read() }
     for (const [k, v] of Object.entries(patch)) {
       if (v === undefined || v === '' || v === null) delete (next as any)[k]
@@ -39,10 +40,10 @@ export class SettingsStore {
     return next
   }
   /** What the browser may see: never the key itself. */
-  publicView(env: NodeJS.ProcessEnv = process.env) {
+  publicView(env: NodeJS.ProcessEnv = process.env, savedKey?: string) {
     const s = this.read()
     const fromEnv = !!env.ANTHROPIC_API_KEY
-    const key = env.ANTHROPIC_API_KEY ?? s.anthropicApiKey
+    const key = env.ANTHROPIC_API_KEY || savedKey || s.anthropicApiKey
     return {
       anthropicKey: key ? { source: fromEnv ? 'environment' : 'settings', hint: '...' + key.slice(-4) } : null,
       anthropicModel: s.anthropicModel ?? '',
