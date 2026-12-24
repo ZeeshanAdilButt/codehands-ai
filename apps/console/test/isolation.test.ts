@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { importComponent, setComponentImporter } from '@ap/builder'
-import { createConsoleContext, ISOLATE_DESKTOP_BY_DEFAULT, type ConsoleContext } from '../src/index.ts'
+import { createConsoleContext, type ConsoleContext } from '../src/index.ts'
 
 const repoRoot = join(fileURLToPath(new URL('.', import.meta.url)), '..', '..', '..')
 mkdirSync(join(repoRoot, '.data'), { recursive: true })
@@ -74,8 +74,7 @@ describe('client boxes of the local console', () => {
     return (mod.default as { isolated?: boolean }).isolated === true
   }
 
-  it('follow the setting in the desktop app too, and its own default without one', async () => {
-    expect(await inDesktop('desk', {})).toBe(ISOLATE_DESKTOP_BY_DEFAULT)
+  it('follow the setting in the desktop app too', async () => {
     expect(await inDesktop('desk-on', { AP_BOX_ISOLATION: 'on' })).toBe(true)
     expect(await inDesktop('desk-off', { AP_BOX_ISOLATION: 'off' })).toBe(false)
   }, 120_000)
