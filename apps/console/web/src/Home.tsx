@@ -1,12 +1,40 @@
 import { useContext } from 'react'
-import { Hosted, useGet, when } from './api'
-import { aiReady, checklist, homeState, nextStep, stepNumber, type HomeFacts } from './checklist'
+import { Hosted, getTenant, useGet, when } from './api'
+import { aiReady, checklist, homeState, nextStep, serverChecklist, stepNumber, wantedConnections, type HomeFacts, type Step } from './checklist'
 import type { ProjectsInfo } from './screens/Projects'
 import { Button, Card, Chip, DataTable, EmptyState, Icon, LinkButton, Notice, PageHeader, ProgressBar, Skeleton, SkeletonLines, Stat, type Column, type IconName } from './ui'
 
 const usd = (n: number) => `$${(n ?? 0).toFixed(n < 1 ? 4 : 2)}`
 
 interface Need { key: string; icon: IconName; tone?: 'w' | 'b' | 'a'; title: string; note: string; href: string }
+
+/** The server owner's steps for the current workspace, from the /v1 routes. Undefined until everything has answered. */
+function useServerSteps(on: boolean, workflows: any[] | undefined): Step[] | undefined {
+  const target = (workflows?.find((w) => w.labels.live) ?? workflows?.[0])?.name
+  const spaces = useGet<any[]>(on ? '/v1/workspaces' : null)
+  const flow = useGet<any>(on && target ? `/v1/workflows/${encodeURIComponent(target)}` : null, { every: 15000 })
+  const components = useGet<any[]>(on ? '/v1/components' : null)
+  const connections = useGet<any[]>(on ? '/v1/connections' : null, { every: 15000 })
+  const members = useGet<any[]>(on ? '/v1/members' : null)
+  const invites = useGet<any[]>(on ? '/v1/invitations' : null)
+  if (!on || !workflows || !spaces.data || !components.data || !connections.data || !members.data || !invites.data || (target && !flow.data)) return undefined
+  const tenant = getTenant()
+  return serverChecklist({
+    hasWorkspace: spaces.data.length > 0,
+    imported: !!target,
+    wanted: wantedConnections(flow.data?.ir, components.data),
+    connected: connections.data.filter((x) => x.env === 'live').map((x) => x.name),
+    live: workflows.some((w) => w.labels.live),
+    invited: [...members.data, ...invites.data].some((x) => x.tenantId === tenant && String(x.role).startsWith('client-')),
+  })
+}
+
+/** A step is done by going somewhere, or by an action of the frame around the screen. */
+const doStep = (s: Step) => (e: React.MouseEvent) => {
+  if (!s.event) return
+  e.preventDefault()
+  dispatchEvent(new CustomEvent(s.event))
+}
 
 /**
  * The first screen. It answers three questions: what do I do next (one primary action and a checklist that follows real state),
@@ -32,14 +60,19 @@ export function Home({ projects, owner }: { projects?: ProjectsInfo; owner: bool
   const facts: HomeFacts = {
     aiReady: aiReady(ai.data?.providers),
     desktop,
-    hasProject: desktop ? !!projects?.current : true,
+    hasProject: desktop ? !!projects?.current : !!about.data && !about.data.demo,
+    live: !about.data?.demo && (workflows.data ?? []).some((w) => w.labels.live),
     interviews: interviews.data?.length ?? 0,
     generated: Math.max((interviews.data ?? []).filter((i) => i.phase === 'generated').length, clients.data?.length ?? 0),
     builtBox: (clients.data ?? []).some((c) => c.built > 0 || (c.needsCode === 0 && c.boxes > 0)),
     ranSample: (clients.data ?? []).some((c) => deployed.has(c.workflow)) && (runs.data?.length ?? 0) > 0,
     runTarget: clients.data?.[0]?.workflow ?? workflows.data?.[0]?.name,
   }
-  const steps = checklist(facts)
+  const serverSteps = useServerSteps(hosted && owner, workflows.data)
+  // only the owner makes workspaces: anybody else picks one in the sidebar
+  const steps = builder ? checklist(facts).map((s) => (s.event && !owner ? { ...s, event: undefined, cta: 'Choose a workspace' } : s)) : serverSteps ?? []
+  const listed = builder || (hosted && owner)
+  const stepsLoaded = builder ? loaded && !!about.data : !!serverSteps
   const next = nextStep(steps)
   const doneCount = steps.filter((s) => s.done).length
 
@@ -72,25 +105,24 @@ export function Home({ projects, owner }: { projects?: ProjectsInfo; owner: bool
     <>
       <PageHeader title="Home" description={`What to do next, what needs you, and how ${name ?? 'everything'} is doing.${about.data?.demo ? ' This is the Demo workspace: its data is sample data, and the model and ERP are stand-ins that run in this server.' : ''}`} />
 
-      {!builder ? (
-        <Notice>Building is done in the console on your own machine. This server runs the workflows and takes the reviews.</Notice>
-      ) : !loaded ? <Skeleton h={96} /> : next ? (
+      {!builder && <Notice>Building is done in the console on your own machine. This server runs the workflows and takes the reviews.</Notice>}
+      {!listed ? null : !stepsLoaded ? <Skeleton h={96} /> : next ? (
         <div className="hero">
           <div className="col" style={{ gap: 4 }}>
             <span className="small" style={{ opacity: 0.75 }}>Next step, {stepNumber(steps, next)} of {steps.length}</span>
             <h2>{next.title}</h2>
             <p>{next.why}</p>
           </div>
-          <LinkButton href={next.href} iconRight="arrowRight">{next.cta}</LinkButton>
+          <LinkButton href={next.href} iconRight="arrowRight" onClick={doStep(next)}>{next.cta}</LinkButton>
         </div>
       ) : (
         <div className="hero">
-          <div className="col" style={{ gap: 4 }}><h2>Everything is set up</h2><p>Describe the next process and Ask AI builds it with you.</p></div>
-          <LinkButton href="#/ask" iconRight="arrowRight">Ask AI to build another</LinkButton>
+          <div className="col" style={{ gap: 4 }}><h2>Setup is done</h2><p>{builder ? 'Describe the next process and Ask AI builds it with you.' : 'Your client can sign in and see their runs.'}</p></div>
+          {builder && <LinkButton href="#/ask" iconRight="arrowRight">Ask AI to build another</LinkButton>}
         </div>
       )}
 
-      <div className={builder ? 'home-grid' : undefined}>
+      <div className={listed ? 'home-grid' : undefined}>
         <Card title="Needs you" description="Things that wait for a person." flush>
           {!needsLoaded ? <div className="loading"><SkeletonLines n={3} /></div> : needs.length === 0 ? (
             <EmptyState icon="checkCircle" title="Nothing needs you">Reviews, failed runs, alerts and prompt proposals show up here when there is something to decide.</EmptyState>
@@ -103,9 +135,9 @@ export function Home({ projects, owner }: { projects?: ProjectsInfo; owner: bool
           ))}
         </Card>
 
-        {builder && (
-          <Card title="Getting started" description={loaded ? `${doneCount} of ${steps.length} done. This follows what really exists, not what you clicked.` : undefined} flush>
-            {!loaded ? <div className="loading"><SkeletonLines n={4} /></div> : (
+        {listed && (
+          <Card title="Getting started" description={stepsLoaded ? `${doneCount} of ${steps.length} done. This follows what really exists, not what you clicked.` : undefined} flush>
+            {!stepsLoaded ? <div className="loading"><SkeletonLines n={4} /></div> : (
               <>
                 <div style={{ padding: '0 var(--s4) var(--s3)' }}><ProgressBar value={doneCount} max={steps.length} label="Setup steps done" /></div>
                 <ol className="steps">
@@ -115,7 +147,7 @@ export function Home({ projects, owner }: { projects?: ProjectsInfo; owner: bool
                       <span className="step-body">
                         <span className="step-title">{s.title}{s.done && <span className="sr"> (done)</span>}</span>
                         {!s.done && <span className="step-note">{s.why}</span>}
-                        {s === next && <span><a href={s.href} className="small"><b>{s.cta}</b></a></span>}
+                        {s === next && <span><a href={s.href} className="small" onClick={doStep(s)}><b>{s.cta}</b></a></span>}
                       </span>
                     </li>
                   ))}

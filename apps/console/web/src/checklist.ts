@@ -15,21 +15,64 @@ export interface HomeFacts {
   builtBox: boolean
   /** A client folder's workflow is deployed and has at least one run. */
   ranSample: boolean
+  /** A workflow of a client workspace (not the Demo one) has a live label. */
+  live: boolean
   /** The workflow the "run a test" step goes to: the first client folder's, else the first deployed one. Its page has the Run a test card. */
   runTarget?: string
 }
 
-export interface Step { id: string; title: string; why: string; done: boolean; href: string; cta: string }
+export interface Step { id: string; title: string; why: string; done: boolean; href: string; cta: string; /** A window event that does the step, in place of going to `href`. */ event?: string }
 
 export function checklist(f: HomeFacts): Step[] {
   return [
     { id: 'ai', title: 'Connect an AI provider', why: 'Ask AI needs one to talk to. You also see which login is billed: your API key or your Claude or Codex subscription.', done: f.aiReady, href: '#/settings', cta: 'Open AI settings' },
-    { id: 'project', title: f.desktop ? 'Create or open a project' : 'Pick a client workspace', why: f.desktop ? 'A project is a folder with its own git history. Everything you build is saved in it.' : 'One workspace per client keeps their data, runs and costs apart.', done: f.hasProject, href: f.desktop ? '#/projects' : '#/', cta: f.desktop ? 'Open projects' : 'Choose a workspace' },
+    f.desktop
+      ? { id: 'project', title: 'Create or open a project', why: 'A project is a folder with its own git history. Everything you build is saved in it.', done: f.hasProject, href: '#/projects', cta: 'Open projects' }
+      : { id: 'project', title: 'Pick a client workspace', why: 'One workspace per client keeps their data, runs and costs apart. The Demo workspace is sample data: make one for your client, or choose it in the sidebar.', done: f.hasProject, href: '#/', cta: 'New client workspace', event: 'jiffy:new-workspace' },
     { id: 'interview', title: 'Start an interview', why: 'Describe the process in your own words. Ask AI asks only what you alone can answer.', done: f.interviews > 0, href: '#/ask', cta: 'Start an interview' },
     { id: 'generate', title: 'Generate the files', why: 'When enough is known, Ask AI writes the workflow, the data shapes, the prompts and the tests into a client folder.', done: f.generated > 0, href: '#/ask', cta: 'Go to your interviews' },
     { id: 'build', title: 'Build a box', why: 'A box the library does not have is written by AI in a sandboxed copy. You read the diff before anything is accepted.', done: f.builtBox, href: '#/workflows', cta: 'Open a client folder' },
     { id: 'run', title: 'Run a test of a workflow', why: 'Press Run a test on a workflow. It deploys a draft if needed and runs one sample. A real model may incur charges.', done: f.ranSample, href: f.runTarget ? `#/workflow/${encodeURIComponent(f.runTarget)}?test=1` : '#/workflows', cta: f.runTarget ? 'Run a test' : 'Open workflows' },
+    { id: 'live', title: 'Make it live', why: 'Put the version you tested on live, on the Deployments screen. For a client who signs in, use Download for the server on the client folder page.', done: f.live, href: '#/deployments', cta: 'Open Deployments' },
   ]
+}
+
+/** What a server owner has to do before a client can use it. All of it is read from the /v1 routes. */
+export interface ServerFacts {
+  hasWorkspace: boolean
+  imported: boolean
+  /** The systems the workflow asks for, and the live connections the workspace has. */
+  wanted: string[]
+  connected: string[]
+  live: boolean
+  /** A client has a seat or an invitation in this workspace. */
+  invited: boolean
+}
+
+export function serverChecklist(f: ServerFacts): Step[] {
+  const missing = f.wanted.filter((n) => !f.connected.includes(n))
+  const connect: Step = { id: 'connect', title: 'Connect its systems', why: missing.length ? `The workflow asks for: ${missing.join(', ')}.` : 'Set up the systems the workflow asks for.', done: f.imported && !missing.length, href: '#/connections', cta: 'Open Connections' }
+  return [
+    { id: 'workspace', title: 'Make a client workspace', why: 'One workspace per client keeps their data, runs and costs apart.', done: f.hasWorkspace, href: '#/', cta: 'New client workspace', event: 'jiffy:new-workspace' },
+    { id: 'import', title: 'Import a workflow', why: 'On your own computer, press Download for the server on the client folder page. Then import that file here.', done: f.imported, href: '#/deployments', cta: 'Open Deployments' },
+    ...(f.imported && !f.wanted.length ? [] : [connect]),
+    { id: 'live', title: 'Make it live', why: 'Live runs start from the version labelled live.', done: f.live, href: '#/deployments', cta: 'Open Deployments' },
+    { id: 'invite', title: 'Invite your client', why: 'They sign in, see their own runs and answer what waits for them.', done: f.invited, href: '#/people', cta: 'Open People' },
+  ]
+}
+
+/** The connection names the boxes of a deployed workflow open, from what each component declares (`*` and `config.x` mean the box's setting). */
+export function wantedConnections(ir: { nodes?: Record<string, { use?: string; config?: Record<string, unknown> }> } | undefined, components: { name: string; connections?: string[]; config?: any }[]): string[] {
+  const found = new Set<string>()
+  for (const node of Object.values(ir?.nodes ?? {})) {
+    const def = components.find((c) => c.name === node.use)
+    for (const declared of def?.connections ?? []) {
+      const key = declared === '*' ? 'connection' : declared.startsWith('config.') ? declared.slice(7) : undefined
+      const name = key ? (node.config?.[key] ?? def!.config?.properties?.[key]?.default) : declared
+      if (typeof name === 'string' && name) found.add(name)
+    }
+  }
+  return [...found]
 }
 
 /** A provider Ask AI could use now. The scripted one is for tests. */

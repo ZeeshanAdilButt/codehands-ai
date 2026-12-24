@@ -156,6 +156,13 @@ export function Shell({ me, reloadMe }: { me: Me; reloadMe: () => Promise<void> 
   useEffect(() => { if (adding || changing || help || security) setMenu(false) }, [adding, changing, help, security])
   useEffect(() => { if (menu && phone) document.documentElement.classList.add('dialog-open'); return () => document.documentElement.classList.remove('dialog-open') }, [menu, phone])
 
+  // the Home checklist asks for a new workspace; only the owner makes one
+  useEffect(() => {
+    const open = () => { if (isOwner) setAdding(true) }
+    addEventListener('jiffy:new-workspace', open)
+    return () => removeEventListener('jiffy:new-workspace', open)
+  }, [isOwner])
+
   const signOut = async () => {
     await POST('/v1/auth/logout').catch(() => undefined)
     await reloadMe()
