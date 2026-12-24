@@ -68,7 +68,7 @@ function Detail({ j, cal }: { j: Judge; cal: Cal }) {
     ['fail_fail', 'You said fail, the judge said fail', 'Agreement.', true],
   ]
   return (
-    <div className="col" role="region" aria-label={`Where ${j.name} disagrees`}>
+    <div className="ql-more" role="region" aria-label={`Where ${j.name} disagrees`}>
       <p className="op-note">Every run you marked is counted once: what you decided at the left, what the judge decided at the top.</p>
       <div className="jg-table" role="table" aria-label="What you said against what the judge said">
         <div role="row" className="jg-head"><span role="columnheader" /><span role="columnheader">Judge said pass</span><span role="columnheader">Judge said fail</span></div>

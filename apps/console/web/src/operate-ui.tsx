@@ -587,5 +587,5 @@ export function everyWords(seconds: number): string {
 export function whenRel(iso: string | null | undefined, now = Date.now()): string {
   if (!iso) return ''
   const ms = new Date(iso).getTime() - now
-  return ms >= 0 ? (ms < 45_000 ? 'in a moment' : `in ${dur(ms)}`) : ago(iso, now)
+  return ms >= 0 ? (ms < 45_000 ? 'in a moment' : `in ${dur(Math.max(1, Math.round(ms / 60_000)) * 60_000)}`) : ago(iso, now)
 }
