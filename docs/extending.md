@@ -164,7 +164,9 @@ What the box gets is `ctx` (the same members as above, checked by the same allow
 
 So a box written by hand that used `process.env`, files, `child_process` or a cache in a variable has to get what it needs through `ctx` instead.
 
-Differences from a box in the server: `ports` must be a fixed list or a list taken from the box's config; a refinement in its contract is checked when the box runs, not when the workflow is compiled; `db.transaction` is not available.
+Differences from a box in the server: `ports` must be a fixed list or a list taken from the box's config (`ports: (c) => c.classes`), and any other function of the config, which a library box may use, keeps a client box from loading; a refinement in its contract, and a setting it converts first (`z.coerce`, `z.preprocess`), is checked when the box runs, not when the workflow is compiled; `db.transaction` is not available. Running the box inside the server again (`AP_BOX_ISOLATION=off`, not on a server stack) lifts these.
+
+A client box may not have the name of a box of the library. One that does, or that cannot be loaded for any other reason, is not replaced by the library box of that name: a workflow that names it does not compile, and says why.
 
 | Limit | Setting | Default |
 | --- | --- | --- |

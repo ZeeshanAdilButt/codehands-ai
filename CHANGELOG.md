@@ -18,5 +18,15 @@ The first numbered release.
 
 - A version refuses a database that a newer version changed in a way it cannot use, and says which.
 - `deploy/restore.sh` keeps the database it replaces.
+- With `pnpm start` and `pnpm console`, a client's own box now runs in a process of its own (`docs/extending.md`). It can
+  no longer read server settings or files, and its `ports` must be a fixed list or a list taken from its settings.
+  `AP_BOX_ISOLATION=off` runs it inside the server as before.
+- A client box with the name of a library box is refused. A workflow that names it does not compile and says why:
+  give the box another name.
+
+### Removed
+
+- The `code-change` blueprint and its five boxes: `triggers/code-task`, `agents/plan-change`, `code/run-coding-job`,
+  `agents/review-diff` and `actions/open-pull-request`. A workflow made from it stops with "not in the library".
 
 Rollback: there is no earlier release to go back to. Later releases can go back to this one unless they say otherwise.
