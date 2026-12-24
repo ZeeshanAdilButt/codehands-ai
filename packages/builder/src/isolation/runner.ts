@@ -1,6 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { HOST_SOURCE } from './host-source.ts'
+import { samplerReady, stopSampler, watchMemory } from './memory.ts'
 import { PERMISSION_FLAG } from './preflight.ts'
 import { MAX_CALLS, MAX_FRAME, decode, encode } from './protocol.ts'
 
@@ -176,9 +177,11 @@ export function closeBoxes(): void {
   spare?.kill()
   spare = undefined
   for (const b of running) b.kill(new BoxFault('the server is stopping'))
+  stopSampler()
 }
 process.on('exit', () => {
   for (const b of running) b.kill()
+  stopSampler()
 })
 
 export interface Job {
@@ -207,11 +210,15 @@ export async function inBox(job: Job, o: JobOptions): Promise<BoxAnswer> {
   o.signal.throwIfAborted()
   await slot(o.limits.processes, o.signal)
   let box: BoxProcess | undefined
+  let unwatch = () => {}
   const abort = () => box?.kill(o.signal.reason)
   try {
+    await samplerReady()
+    o.signal.throwIfAborted()
     box = take(o.limits.memoryMb)
     const own = box
     o.signal.addEventListener('abort', abort, { once: true })
+    if (own.pid) unwatch = watchMemory(own.pid, (o.limits.memoryMb + 256) * 1024 * 1024, () => own.kill(tooMuchMemory(o.limits.memoryMb)))
     own.send({ t: 'job', ...job })
     const thrown = new Map<number, unknown>()
     let open = 0
@@ -244,6 +251,7 @@ export async function inBox(job: Job, o: JobOptions): Promise<BoxAnswer> {
     }
   } finally {
     o.signal.removeEventListener('abort', abort)
+    unwatch()
     box?.kill()
     free()
     if (job.op === 'run' && !o.signal.aborted) warmUp(o.limits.memoryMb)

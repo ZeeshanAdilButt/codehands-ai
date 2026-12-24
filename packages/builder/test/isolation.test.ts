@@ -84,6 +84,20 @@ describe('a box in its own process', () => {
     await expect(run(def)).rejects.toThrow('more than 64 MB')
   })
 
+  // bounded on purpose: with no limit these would still end, so a broken watch cannot take the machine down
+  it('is stopped when it fills the heap', async () => {
+    const def = await f.box('heap', boxSource('heap', 'const a = []; for (let i = 0; i < 100; i++) a.push(new Array(1e6).fill(i)); for (;;) {}'), { limits })
+    await expect(run(def)).rejects.toThrow('more memory than it may (64 MB)')
+  })
+
+  it('is stopped when it fills buffers, which the heap limit does not count', async () => {
+    const def = await f.box('buffers', boxSource('buffers', 'const a = []; for (let i = 0; i < 60; i++) { a.push(Buffer.alloc(16e6, 1)); await new Promise((r) => setTimeout(r, 20)) } for (;;) {}'), { limits })
+    const stop = new AbortController()
+    const t = setTimeout(() => stop.abort(new Error('the time limit came first')), 30_000)
+    await expect(run(def, {}, { signal: stop.signal })).rejects.toThrow('more memory than it may (64 MB)')
+    clearTimeout(t)
+  })
+
   it('takes only the messages the server knows', async () => {
     const bundle = await bundleBox(f.write('components/code/raw/component.ts', boxSource('raw', "(await import('node:fs')).writeSync(1, '{\"t\":\"call\",\"id\":\"x\"}\\n'); await new Promise((r) => setTimeout(r, 5000)); return { got: 1 }")), { repoRoot, zodDir: join(repoRoot, 'node_modules', 'zod') })
     await expect(inBox({ op: 'run', bundle, input: {}, config: {}, plain: {}, missing: [] }, { signal: never(), limits, call: async () => null })).rejects.toThrow('does not take')
