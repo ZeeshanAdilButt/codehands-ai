@@ -38,7 +38,7 @@ function Overview() {
         <div className="cards">
           {o.data.workflows.map((w: any) => (
             <section key={w.name} className="card">
-              <div className="card-head"><h2>{w.name}</h2>{w.last7Days.runs === 0 ? <Chip>no runs yet</Chip> : <Chip tone={w.last7Days.problems ? 'w' : 'g'}>{Math.round((w.last7Days.successRate ?? 1) * 100)}% done</Chip>}</div>
+              <div className="card-head"><h2>{w.name}</h2>{!w.live && <Chip>not live</Chip>}{w.last7Days.runs === 0 ? <Chip>no runs yet</Chip> : <Chip tone={w.last7Days.problems ? 'w' : 'g'}>{Math.round((w.last7Days.successRate ?? 1) * 100)}% done</Chip>}</div>
               <dl className="stats">
                 <div><dt>Runs</dt><dd>{w.last7Days.runs}</dd></div>
                 <div><dt>Done</dt><dd>{w.last7Days.done}</dd></div>

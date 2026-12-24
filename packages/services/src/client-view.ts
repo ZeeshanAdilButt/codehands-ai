@@ -25,8 +25,10 @@ export class ClientViewService {
     const db = this.root.forTenant(tenantId)
     const since = new Date(this.clock.now().getTime() - 7 * DAY).toISOString()
     const live = await db.query(`select workflow, bundle_id from bundle_labels where label = 'live'`)
-    const known = await db.query('select distinct workflow from bundles')
-    const names = [...new Set([...known.map((r) => r.workflow as string), ...live.map((r) => r.workflow as string)])].sort()
+    // a workflow the agency is still trying (draft or staging only) is not the client's: it has to be live, or to have
+    // really run for them. Test and replay runs are not mode 'live'.
+    const ran = await db.query(`select distinct workflow from runs where mode = 'live'`)
+    const names = [...new Set([...ran.map((r) => r.workflow as string), ...live.map((r) => r.workflow as string)])].sort()
     const stats = await db.query(
       `select workflow,
          count(*)::int as runs,

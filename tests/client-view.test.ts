@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { FakeMailbox, MemoryMailer } from '@ap/adapters'
+import { parseWorkflowYaml } from '@ap/core'
 import { createApp, createPlatform, loadEmails, seedOrderIntake, type Platform } from '@ap/control-api'
 
 const T = 'demo-shop'
@@ -40,6 +41,16 @@ describe('client view', () => {
     expect(wf.openReviews).toBe(wf.last7Days.waitingForYou)
     expect(wf.last7Days.costUsd).toBeGreaterThan(0)
     expect(r.body.openReviews).toBe(wf.openReviews)
+  })
+
+  it('lists what is live or has really run for the client, never a workflow still being tried', async () => {
+    const tried = await p.services.deployments.createBundle(T, { workflow: 'just-trying', ir: parseWorkflowYaml('workflow: just-trying\nnodes:\n  start: { use: triggers/manual }\nedges: []\n') })
+    await p.services.deployments.setLabel(T, 'just-trying', 'draft', tried.id)
+    await p.services.ingress.accept({ tenantId: T, workflow: 'just-trying', kind: 'api', payload: {}, dedupeKey: 'tried-once', label: 'draft' })
+    await p.worker.drain()
+    const names = (await get(staff, '/v1/client/overview')).body.workflows.map((w: any) => w.name)
+    expect(names).toContain('order-intake')
+    expect(names).not.toContain('just-trying')
   })
 
   it('lists runs in the client words and filters by state', async () => {
