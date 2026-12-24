@@ -152,7 +152,7 @@ export function People({ workspace, mine }: { workspace: string; mine: 'agency-o
           </div>
           <span className="small muted">
             {role === 'client-admin' && 'Sees the client view, answers reviews, replays runs, and invites their own colleagues.'}
-            {role === 'client-staff' && 'Sees the client view, answers the review queue and starts runs.'}
+            {role === 'client-staff' && 'Sees the client view, answers reviews and starts runs.'}
             {role === 'agency-builder' && 'Builds and runs everything in every workspace. Cannot put anything live or manage people.'}
             {role === 'agency-owner' && 'Everything, in every workspace, including people and going live.'}
             {!agencyRole ? ` Access is to ${workspace} only.` : ''}

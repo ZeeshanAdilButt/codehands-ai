@@ -80,7 +80,11 @@ export function AskWith({ value, onChange, compact }: { value: string | null; on
           {chips}
           {!cur && providers.length > 0 && <div className="small row" style={{ color: 'var(--warn)', gap: 'var(--s1)' }}><Icon name="alertTriangle" size={14} />Nothing is ready yet. Set one up in <a href="#/settings">AI settings</a>.</div>}
           {cur?.login?.howToSwitch && <span className="small muted">{cur.login.howToSwitch}</span>}
-          <a className="small" href="#/settings">AI settings</a>
+          <div className="row">
+            {cur && cur.id !== 'scripted' && <Button size="sm" onClick={() => runTest(cur.id)} loading={res === 'busy'}>Test with one small real call</Button>}
+            {res && res !== 'busy' && <span className="small" style={{ color: res.ok ? 'var(--good)' : 'var(--bad)' }}>{res.message}{res.ms ? ` (${res.ms} ms)` : ''}</span>}
+            <a className="small" href="#/settings">AI settings</a>
+          </div>
         </div>
       </details>
     )

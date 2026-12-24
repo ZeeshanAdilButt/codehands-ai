@@ -58,7 +58,7 @@ When an account has two-step sign-in on, or the installation requires it, the si
 | Prompts | Every prompt with its live and draft version, the boxes that use it, and the text a customer has of their own. The editor stands beside what the model sees; every save is a new version, and an earlier one can be made live again. See [operate-screens.md](operate-screens.md#prompts) | `/v1/prompts`, `/v1/prompt-use`, `/v1/customer-texts` |
 | Customers | Who writes to the client, how a message is recognised as theirs, their values, prompts, own workflows and runs. See [operate-screens.md](operate-screens.md#customers) | `/v1/customers` |
 | Connections | Connections of the workspace with their secrets; connect Gmail (on the desktop the sign-in finishes in your browser), MCP servers and the systems in the connector library; Test. Triggers (Gmail, Slack, webhook with its own token) can be added, paused and resumed, and warn when they cannot work yet. Works on a server too | `/v1/features`, `/v1/connector-library`, `/v1/connections...`, `/v1/vault`, `/v1/sources...`, `/v1/mcp-sources...` |
-| Runs, Review queue, Tests, Deployments | Deployments also lists what starts each workflow (triggers and schedules) with Pause and Resume, and names them when a version is made live. A run page is a list of its steps with their times beside the readable detail of the chosen one, see [operate-screens.md](operate-screens.md#run-detail) | `/v1/runs`, `/v1/reviews`, `/v1/workflows/*` |
+| Runs, Review, Tests, Deployments | Deployments also lists what starts each workflow (triggers and schedules) with Pause and Resume, and names them when a version is made live. A run page is a list of its steps with their times beside the readable detail of the chosen one, see [operate-screens.md](operate-screens.md#run-detail) | `/v1/runs`, `/v1/reviews`, `/v1/workflows/*` |
 | Schedules | Cron or interval, preview of the next runs, pause, resume, remove | `/v1/schedules` |
 | Alerts | What fired, rules (the owner edits), check now, and who is told when a run waits for a person (email, Slack, a test message) | `/v1/alerts`, `/v1/alert-rules`, `/v1/review-notices` |
 | Cost | Totals, per day, box and model, top runs, budgets that warn, and a daily limit that stops runs (the owner edits both) | `/v1/cost/*`, `/v1/budgets` |
@@ -153,13 +153,13 @@ State never depends on colour alone (a coloured badge carries an icon, a failed 
 
 ## Navigation and keyboard
 
-The sidebar is grouped by task: Home, Build (Projects in the desktop app, Ask AI, Blueprints, Workflows, Prompts, Customers), Operate (Runs, Review queue, Tests, Deployments, Schedules, Alerts, Cost, Quality) and Setup (Connections, Models, Memory, People, AI settings, Database). Groups collapse and the choice is remembered; the rail button collapses the whole sidebar to icons. Reviews waiting and alerts nobody has seen show as counts. The client workspace (and in the desktop app the project) is switched from the top of the sidebar. On a phone the groups sit in a drawer behind a bottom bar (Home, Ask AI, Runs, Review, More).
+The sidebar is grouped by task: Home, Runs and Review first, then Build (Projects in the desktop app, Ask AI, Blueprints, Workflows, Prompts, Customers), Operate (Deployments, Tests, Quality, Schedules, Alerts, Cost) and one Settings entry with its own list beside the page (Connections, Models, Memory, People, Security, Data retention, AI settings, Database). Feedback is a tab of Quality. Build and Operate collapse and the choice is remembered; the rail button collapses the whole sidebar to icons. Reviews waiting and alerts nobody has seen show as counts. The client workspace (and in the desktop app the project) is switched from the top of the sidebar. On a phone the groups sit in a drawer behind a bottom bar (Home, Ask AI, Runs, Review, More).
 
 | Keys | What they do |
 | --- | --- |
 | Ctrl+K or / | Command palette: jump to a screen, project, workflow, client folder, run or interview, or run an action (new project, new interview, new client workspace, open the canvas full screen, change theme) |
 | ? | List of shortcuts |
-| g then h, a, w, r, q, c, p, b, t, d, s | Go to Home, Ask AI, Workflows, Runs, Review queue, Cost, Projects, Blueprints, Tests, Deployments, Schedules |
+| g then h, a, w, r, q, c, p, b, t, d, s | Go to Home, Ask AI, Workflows, Runs, Review, Cost, Projects, Blueprints, Tests, Deployments, Schedules |
 | F, Esc | Full screen canvas, leave it |
 | Ctrl+Z, Ctrl+Shift+Z | Undo and redo on a canvas (moves, tidy, align, and on a client folder arrows and added boxes) |
 | Delete | Delete the selected arrow (undoable) or box (asks first) on a client folder canvas |

@@ -33,5 +33,5 @@ export function scoreGate(mine: Score | null, total: number, bars: (Score & { na
   const v = best.ok / best.scored
   return a >= v - 1e-9
     ? { ok: true, text: `Passes ${pct(a)} of cases; ${bars.map((x) => `${x.name} passes ${pct(x.ok / x.scored)}`).join(', ')}.`, tone: 'g' }
-    : { ok: false, text: `Passes ${pct(a)} of cases, below the ${best.name} deployment's ${pct(v)}.`, tone: 'b' }
+    : { ok: false, text: `Passes ${pct(a)} of cases, below the ${best.name} version's ${pct(v)}.`, tone: 'b' }
 }

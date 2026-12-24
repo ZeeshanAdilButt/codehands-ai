@@ -4,9 +4,10 @@ import { CLIENT_NAV, GROUPS, NAV, activeItem, navFor, needsBuilder, rankCommands
 describe('navigation', () => {
   it('groups every item under one of the four task groups', () => {
     for (const n of NAV) expect(GROUPS).toContain(n.group)
+    expect(NAV.filter((n) => n.group === 'Home').map((n) => n.label)).toEqual(['Home', 'Runs', 'Review'])
     expect(NAV.filter((n) => n.group === 'Build').map((n) => n.label)).toEqual(['Projects', 'Ask AI', 'Blueprints', 'Workflows', 'Prompts', 'Customers'])
-    expect(NAV.filter((n) => n.group === 'Operate').map((n) => n.label)).toEqual(['Runs', 'Review queue', 'Feedback', 'Tests', 'Deployments', 'Schedules', 'Alerts', 'Cost', 'Quality'])
-    expect(NAV.filter((n) => n.group === 'Setup').map((n) => n.label)).toEqual(['Connections', 'Models', 'Memory', 'People', 'Security', 'Data retention', 'AI settings', 'Database'])
+    expect(NAV.filter((n) => n.group === 'Operate').map((n) => n.label)).toEqual(['Deployments', 'Tests', 'Quality', 'Schedules', 'Alerts', 'Cost'])
+    expect(NAV.filter((n) => n.group === 'Settings').map((n) => n.label)).toEqual(['Setup', 'Connections', 'Models', 'Memory', 'People', 'Security', 'Data retention', 'AI settings', 'Database'])
   })
   it('hides owner and desktop items from people who cannot use them', () => {
     const labels = (o: { owner: boolean; desktop: boolean }) => navFor(o).map((n) => n.label)
@@ -25,7 +26,7 @@ describe('navigation', () => {
   it('hides what cannot work on a hosted server, which has no builder', () => {
     const labels = navFor({ owner: true, desktop: false, hosted: true }).map((n) => n.label)
     for (const gone of ['Ask AI', 'Blueprints', 'AI settings', 'Database']) expect(labels).not.toContain(gone)
-    for (const kept of ['Home', 'Workflows', 'Runs', 'Review queue', 'Deployments', 'Connections', 'People']) expect(labels).toContain(kept)
+    for (const kept of ['Home', 'Workflows', 'Runs', 'Review', 'Deployments', 'Connections', 'People']) expect(labels).toContain(kept)
     for (const path of ['/ask', '/ask/iv-1', '/clients/acme', '/settings', '/database', '/projects', '/blueprints']) expect(needsBuilder(path), path).toBe(true)
     for (const path of ['/', '/workflows', '/workflow/x', '/runs/r1', '/review?x=1']) expect(needsBuilder(path), path).toBe(false)
   })
@@ -37,6 +38,7 @@ describe('navigation', () => {
     expect(activeItem(items, '/proposals')?.label).toBe('Quality')
     expect(activeItem(items, '/prompts/reply.draft?for=contoso')?.label).toBe('Prompts')
     expect(activeItem(items, '/customers/contoso')?.label).toBe('Customers')
+    expect(activeItem(items, '/feedback')?.label).toBe('Quality')
     expect(activeItem(items, '/runs/abc')?.label).toBe('Runs')
     expect(activeItem(items, '/nowhere')).toBeUndefined()
   })
