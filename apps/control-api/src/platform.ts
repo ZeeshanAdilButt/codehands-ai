@@ -13,7 +13,7 @@ import {
 import { RunEngine, analyzeWorkflow, validateTuning, type EngineDeps } from '@ap/runtime'
 import {
   AdminService, BudgetService, ConnectionService, DeploymentService, IngressService, McpService, MemoryService, MonitoringService, PolicyService,
-  PromptService, RetentionService, RunsService, RecoveryService, positiveInt, TestService, Worker, type BundleLabel, type BundleValidator, type Drivers,
+  PromptService, RetentionService, RunsService, RecoveryService, HousekeepingService, positiveInt, TestService, Worker, type BundleLabel, type BundleValidator, type Drivers,
   AccountService, ClientTableService, ClientViewService, OAuthService, ReviewNoticeService, type FetchLike, type McpConnector, type ScryptCost,
 } from '@ap/services'
 import { createQuality, migrateQuality, type Mailer as AlertMailer } from '@ap/quality'
@@ -251,6 +251,7 @@ export async function createPlatform(o: PlatformOptions = {}) {
   })
   const runs = new RunsService(root, queue)
   const recovery = new RecoveryService(root, queue, engine)
+  const housekeeping = new HousekeepingService(root)
   // the judges are part of `quality`, made further down; they are only reached while a set with a judge rule is used
   const tests = new TestService(root, engine, {
     list: (tenantId, workflow) => quality.judges.list(tenantId, workflow),
@@ -332,7 +333,7 @@ export async function createPlatform(o: PlatformOptions = {}) {
       new ReviewDispatcher({ root, answer: (t, r, a) => runs.answerReview(t, r, a), ...d }),
     registerDatabase: (name: string, db: Database) => void dbInstances.set(name, db),
     registerHttp: (name: string, h: Http) => void httpInstances.set(name, h),
-    services: { clientTables, clientView, admin, retention,memory, prompts, budgets, policy, monitoring, deployments, connections, runs, recovery, tests, ingress, mcp: mcpService },
+    services: { clientTables, clientView, admin, retention,memory, prompts, budgets, policy, monitoring, deployments, connections, runs, recovery, housekeeping, tests, ingress, mcp: mcpService },
     close: async () => {
       await mcpService.close()
       await mcp?.close()

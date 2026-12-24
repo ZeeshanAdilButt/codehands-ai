@@ -7,6 +7,7 @@ export interface TimerOptions {
   mailMs?: number
   retentionMs?: number
   recoveryMs?: number
+  housekeepingMs?: number
 }
 
 /**
@@ -44,16 +45,21 @@ export function startTimers(p: Platform, o: TimerOptions = {}): { stop: () => Pr
   const retention = every(o.retentionMs ?? 10 * 60_000, 'retention purge', (t) => p.services.retention.runDue(t), () => p.services.admin.tenants())
   // once soon after the start too: a desktop app may not stay open until the first interval is over
   const firstPurge = setTimeout(retention.tick, Math.min(o.retentionMs ?? 30_000, 30_000))
+  // one pass for the whole installation, once a day and once soon after the start
+  const housekeeping = every(o.housekeepingMs ?? 24 * 3_600_000, 'housekeeping', () => p.services.housekeeping.run(), async () => [{ id: '*' }])
+  const firstHousekeeping = setTimeout(housekeeping.tick, Math.min(o.housekeepingMs ?? 60_000, 60_000))
   const timers = [
     every(o.alertMs ?? 60_000, 'alert check', (t) => p.quality.alerts.evaluate(t)),
     every(o.noticeMs ?? 15_000, 'review notices', (t) => p.reviewNotices.send(t)),
     every(o.recoveryMs ?? 60_000, 'lost run recovery', (t) => p.services.recovery.sweep(t)),
     retention,
+    housekeeping,
   ]
   return {
     stop: async () => {
       stopped = true
       clearTimeout(firstPurge)
+      clearTimeout(firstHousekeeping)
       for (const t of timers) clearInterval(t.timer)
       mail.stop()
       await schedules.stop()
