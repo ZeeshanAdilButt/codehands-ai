@@ -240,6 +240,8 @@ export async function createPlatform(o: PlatformOptions = {}) {
   const engine = new RunEngine(engineDeps)
 
   const queue = new PgQueue(root, {
+    // with the worker's waits between tries, about ten minutes of trouble are sat out
+    maxAttempts: 5,
     onGiveUp: async (m) => {
       const runId = (m.payload as { runId?: string }).runId
       if (runId) await engine.markFailed(m.tenantId, runId, 'worker lost: the attempts for this run are used up')
@@ -282,7 +284,7 @@ export async function createPlatform(o: PlatformOptions = {}) {
   for (const { id } of await root.query<{ id: string }>(`select distinct tenant_id as id from alert_rules where channels::text like '%"url"%'`).catch(() => [])) {
     await quality.alerts.hideStoredWebhooks(id).catch((error) => log.error('a Slack address on an alert rule is still stored in plain text', { workspace: id, error }))
   }
-  const worker = new Worker(queue, engine, { retryInMs: o.worker?.retryInMs ?? 200, log })
+  const worker = new Worker(queue, engine, { retryInMs: o.worker?.retryInMs, log })
   const defaultMailboxFactory = async (tenantId: string, src: { name: string; settings: Record<string, any> }): Promise<Mailbox | undefined> => {
     const secretRef = `mcp:${tenantId}:email`
     const secret = await vault.get(secretRef)
