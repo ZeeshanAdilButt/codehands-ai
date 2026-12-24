@@ -4,6 +4,7 @@ import { DataTable, PageHead, type Column } from '../ui'
 import { RunTest } from '../RunTest'
 import { ImportWorkflow } from '../ServerMove'
 import { PracticeNotice } from '../PracticeNotice'
+import { answerName } from '../RunWith'
 import { StarterList, toggleStarter, useStarters } from '../StarterList'
 import { scoreGate, tally } from '../score-gate'
 import { Async, Confirm, EmptyState, ErrorState, Meter, ScrollTable, RunStrip, Section, Skeleton, Tag, TextDiff, ago, dur, exact, num, pct, plural, short, statusLabel, usd, useAct, useQuery, verOf } from '../operate-ui'
@@ -17,6 +18,8 @@ interface Compare {
   prompts: { key: string; from: { version: number; text: string } | null; to: { version: number; text: string } | null }[]
   nodeConfig: { nodeId: string; from: Record<string, unknown>; to: Record<string, unknown> }[]
   code: { file: string; from: string | null; to: string | null }[]
+  /** Who answers for the steps that name no model of their own; null in from or to is practice answers. */
+  runWith: { from: string | null; to: string | null } | null
 }
 type Move = { kind: 'label'; label: 'staging' | 'live'; bundle: Bundle } | { kind: 'rollback'; from: Bundle; to: Bundle }
 
@@ -206,13 +209,14 @@ function ComparePanel({ wf, from, to, bundles, onClose, onPick }: { wf: string; 
             <div key={p.key} className="col" style={{ gap: 'var(--s1)' }}><b>Prompt {p.key}</b><span className="small muted">Version {p.from?.version ?? 'none'} to version {p.to?.version ?? 'none'}</span><TextDiff a={p.from?.text ?? ''} b={p.to?.text ?? ''} /></div>
           ))}
           {c.data!.nodeConfig.length > 0 && <div className="col" style={{ gap: 'var(--s1)' }}><b>Settings and models</b><ul className="small" style={{ margin: 0, paddingLeft: 'var(--s4)' }}>{c.data!.nodeConfig.map((x) => <li key={x.nodeId}>Step <b>{x.nodeId}</b>: {Object.keys({ ...x.from, ...x.to }).filter((k) => JSON.stringify(x.from[k]) !== JSON.stringify(x.to[k])).map((k) => `${k} ${x.from[k] === undefined ? 'was not set' : `was ${JSON.stringify(x.from[k])}`}, now ${x.to[k] === undefined ? 'unset' : JSON.stringify(x.to[k])}`).join('; ')}</li>)}</ul></div>}
+          {c.data!.runWith && <p className="small" style={{ margin: 0 }}><b>Runs with</b> {c.data!.runWith.to ? answerName(c.data!.runWith.to) : 'practice answers'}, was {c.data!.runWith.from ? answerName(c.data!.runWith.from) : 'practice answers'}</p>}
           {(c.data!.nodes.added.length > 0 || c.data!.nodes.removed.length > 0 || c.data!.nodes.changed.length > 0) && <div className="col" style={{ gap: 'var(--s1)' }}><b>Steps</b><ul className="small" style={{ margin: 0, paddingLeft: 'var(--s4)' }}>{c.data!.nodes.added.map((x) => <li key={x}>Added <b>{x}</b></li>)}{c.data!.nodes.removed.map((x) => <li key={x}>Removed <b>{x}</b></li>)}{c.data!.nodes.changed.map((x) => <li key={x.id}>Changed <b>{x.id}</b></li>)}</ul></div>}
           {(c.data!.edges.added.length > 0 || c.data!.edges.removed.length > 0) && <div className="col" style={{ gap: 'var(--s1)' }}><b>Arrows</b><ul className="small op-mono" style={{ margin: 0, paddingLeft: 'var(--s4)' }}>{c.data!.edges.added.map((x) => <li key={x}>+ {x}</li>)}{c.data!.edges.removed.map((x) => <li key={x}>- {x}</li>)}</ul></div>}
           {c.data!.code.map((f) => (
             <div key={f.file} className="col" style={{ gap: 'var(--s1)' }}><b>{f.from === null ? 'Added' : f.to === null ? 'Removed' : 'Changed'} <span className="op-mono">{f.file}</span></b><TextDiff a={f.from ?? ''} b={f.to ?? ''} /></div>
           ))}
           {ref && <p className="small">Code reference: <span className="op-mono">{a?.codeRef ?? 'none'}</span> to <span className="op-mono">{b?.codeRef ?? 'none'}</span></p>}
-          {n && !n.prompts && !n.models && !n.boxes && !n.arrows && !code && <p className="muted small">These two versions are the same in every way that affects a run.</p>}
+          {n && !n.prompts && !n.models && !n.boxes && !n.arrows && !code && !c.data!.runWith && <p className="muted small">These two versions are the same in every way that affects a run.</p>}
         </div>
       )}</Async>
     </Section>

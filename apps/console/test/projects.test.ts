@@ -22,8 +22,10 @@ let projectRoot = ''
 const launched: string[] = []
 const launcher: Launcher = {
   openFolder: (r) => void launched.push('folder:' + r),
+  openEditor: (r, f) => void launched.push('editor:' + (f ?? r)),
   openClaude: (r) => void launched.push('claude:' + r),
   openCodex: async (r) => void launched.push('codex:' + r),
+  installed: () => ({ editor: true, claude: true, codex: false }),
 }
 
 const call = async (method: string, path: string, body?: unknown, a = app, tenant = 'demo-shop') => {

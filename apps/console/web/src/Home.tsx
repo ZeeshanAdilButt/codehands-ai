@@ -1,6 +1,7 @@
 import { useGet, when } from './api'
 import type { Step } from './checklist'
 import { doStep, useSetup } from './Setup'
+import { RunWithOffer } from './RunWith'
 import type { ProjectsInfo } from './screens/Projects'
 import { Card, Chip, DataTable, EmptyState, Icon, LinkButton, PageHeader, Skeleton, SkeletonLines, type Column } from './ui'
 import { RunLine, ago, causeWords, dur, plural, short, usd, useStepNames } from './operate-ui'
@@ -90,6 +91,7 @@ export function Home({ projects, owner }: { projects?: ProjectsInfo; owner: bool
       <PageHeader title={about.data?.demo ? <>Home <Chip>Demo data</Chip></> : 'Home'} description={line}
         actions={!fresh && (waiting ? <LinkButton variant="primary" href="#/review">Start reviewing</LinkButton> : builder ? <LinkButton variant="primary" href="#/ask">Build a workflow</LinkButton> : undefined)} />
 
+      {builder && owner && <RunWithOffer />}
       {setup}
 
       {!(fresh && !needs.length) && (

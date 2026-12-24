@@ -1,4 +1,4 @@
-import { InputTooLarge, estimateTokens, modelFacts, stableHash, untilAborted, type ModelCapability, type ModelPolicy, type ModelRouteRule } from '@ap/core'
+import { InputTooLarge, estimateTokens, isLocalModel, isPlanLimit, isStandInModel, modelFacts, stableHash, untilAborted, type ModelCapability, type ModelPolicy, type ModelRouteRule } from '@ap/core'
 import type { Model, ModelProvider, ModelRequest, ModelResponse } from '@ap/ports'
 
 export interface ModelInfo {
@@ -68,7 +68,7 @@ export class ModelGateway implements Model {
     // In single-model mode, we can still follow global catalog `info.fallback` dynamically.
     const queue = [...candidates]
     while (queue.length > 0) {
-      const model = queue.shift()!
+      const model = answering(queue.shift()!, req)
       if (!model || tried.includes(model)) continue
       tried.push(model)
 
@@ -84,9 +84,9 @@ export class ModelGateway implements Model {
 
       const provider = this.providerFor(model, info)
       if (!provider) {
-        const msg = `no provider for model "${model}"`
-        reasons.push(msg)
-        lastError = failure = new Error(msg)
+        const missing = noProvider(model)
+        reasons.push(missing.message)
+        lastError = failure = missing
         if (!req.policy && info?.fallback) queue.push(info.fallback)
         continue
       }
@@ -171,6 +171,7 @@ export class ModelGateway implements Model {
         meta: req.meta,
         timeoutMs: req.timeoutMs,
         signal: req.signal,
+        onWait: req.onWait,
       })
       paid.push(judgeRes)
       const idx = Number((judgeRes.json as any)?.winner)
@@ -219,13 +220,14 @@ export class ModelGateway implements Model {
     return this.providers.find((p) => info?.provider ? p.name === info.provider : p.supports(model))
   }
 
-  private async callSingle(model: string, req: ModelRequest): Promise<ModelResponse> {
+  private async callSingle(named: string, req: ModelRequest): Promise<ModelResponse> {
+    const model = answering(named, req)
     const info = await this.catalog(model, req.meta?.tenantId)
     // the request is the box's own, but each model is checked under its own name
     const skip = this.checkAvailability(model, info, req)
     if (skip) throw skip
     const provider = this.providerFor(model, info)
-    if (!provider) throw new Error(`no provider for model "${model}"`)
+    if (!provider) throw noProvider(model)
     try {
       const timeoutMs = req.timeoutMs ?? this.opts.timeoutMs ?? 120_000
       const res = await ask(provider, { ...req, model }, timeoutMs)
@@ -281,6 +283,17 @@ export class ModelGateway implements Model {
   }
 }
 
+/** The model that really answers: a stand-in is replaced by the deployment's own choice, never the other way round. */
+function answering(model: string, req: ModelRequest): string {
+  return req.meta?.runWith && isStandInModel(model) ? req.meta.runWith : model
+}
+
+function noProvider(model: string): Error {
+  return new Error(isLocalModel(model)
+    ? 'This workflow is set to run with Claude Code or Codex on the computer it was made on, and this server cannot use them. Choose another way to run workflows in AI settings and deploy it again.'
+    : `no provider for model "${model}"`)
+}
+
 function resolveCandidates(policy: Exclude<ModelPolicy, { strategy: 'consensus' }>, req: ModelRequest): string[] {
   if (policy.strategy === 'fallback') return policy.models
   if (policy.strategy === 'route') {
@@ -320,12 +333,15 @@ function matchesRule(rule: ModelRouteRule, req: ModelRequest): boolean {
 function isBusy(e: unknown): boolean {
   // a size is not an error code, though "1,500,000 tokens" has one in it
   if (e instanceof InputTooLarge) return false
+  // busy until a set time: waiting half a second changes nothing, so its fallback is next, and the provider remembers it
+  if (isPlanLimit(e)) return false
   const msg = e instanceof Error ? e.message : String(e)
   return /\b(429|500|502|503|529)\b|rate[- ]?limit|overloaded|timed out|timeout|temporarily unavailable/i.test(msg)
 }
 
 /** The provider's own figure when it gives one; otherwise from the catalog price, with cached input at its price. */
 function costOf(res: ModelResponse, info: ModelInfo | undefined): number {
+  if (res.billing === 'plan') return 0
   if (res.costUsd || !info) return res.costUsd
   const facts = modelFacts(res.model)
   const read = res.cachedTokens ?? 0
@@ -334,10 +350,26 @@ function costOf(res: ModelResponse, info: ModelInfo | undefined): number {
   return (input * info.inputPerMTok + res.tokensOut * info.outputPerMTok) / 1_000_000
 }
 
-/** One provider call. Its signal fires when the caller gives up or the time is over, so the request itself ends. */
-function ask(provider: ModelProvider, req: ModelRequest, ms: number): Promise<ModelResponse> {
+/**
+ * One provider call. Its signal fires when the caller gives up or the time is over, so the request itself ends. A turn is
+ * waited for first and is not part of the time; it is given back when the provider is really done, not when we stop waiting.
+ */
+async function ask(provider: ModelProvider, req: ModelRequest, ms: number): Promise<ModelResponse> {
+  const done = provider.turn && (await waitForTurn(provider.turn.bind(provider), req))
   const own = new AbortController()
   const signal = req.signal ? AbortSignal.any([req.signal, own.signal]) : own.signal
   const t = setTimeout(() => own.abort(new Error(`model ${req.model} timed out after ${ms} ms`)), ms)
-  return untilAborted(provider.generate({ ...req, signal }), signal).finally(() => clearTimeout(t))
+  const { onWait: _, ...rest } = req
+  const answer = provider.generate({ ...rest, signal })
+  if (done) answer.then(done, done)
+  return untilAborted(answer, signal).finally(() => clearTimeout(t))
+}
+
+async function waitForTurn(turn: NonNullable<ModelProvider['turn']>, req: ModelRequest) {
+  req.onWait?.(true)
+  try {
+    return await turn(req.signal)
+  } finally {
+    req.onWait?.(false)
+  }
 }

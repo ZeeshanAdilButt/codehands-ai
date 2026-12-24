@@ -275,7 +275,7 @@ export function AskInterview({ id }: { id: string }) {
     <>
       <PageHeader title={iv.title} breadcrumbs={[{ label: 'Ask AI', href: '#/ask' }, { label: iv.client }]}
         description={`${PHASE[iv.phase]}${iv.blueprint ? ` Started from the ${iv.blueprint.title} blueprint.` : ''}`}
-        actions={iv.generatedAt && <LinkButton href={`#/clients/${iv.client}`}>Open the workflow</LinkButton>} />
+        actions={iv.generatedAt && <LinkButton href={`#/clients/${iv.client}?tab=code`}>See the code</LinkButton>} />
       <div className="workbench">
         <section className="wb-chat" aria-label="Conversation">
           <div className="msgs" ref={msgsRef} tabIndex={0} aria-live="polite" aria-label="Conversation so far">
@@ -394,7 +394,7 @@ export function AskInterview({ id }: { id: string }) {
             )}
             {check && (
               check.ok ? (
-                <Notice tone="good" action={<LinkButton size="sm" variant="primary" href={`#/clients/${iv.client}`}>{check.needsCode.length ? `Build the ${check.needsCode.length > 1 ? 'steps' : 'step'}` : 'Open the workflow'}</LinkButton>}>The workflow is checked and fits together.{check.needsCode.length ? ` ${plural(check.needsCode.length, 'step needs', 'steps need')} code: ${check.needsCode.map((n: any) => n.label ?? n.nodeId).join(', ')}.` : ''}</Notice>
+                <Notice tone="good" action={<LinkButton size="sm" variant="primary" href={`#/clients/${iv.client}?tab=code`}>{check.needsCode.length ? `Build the ${check.needsCode.length > 1 ? 'steps' : 'step'}` : 'See the code'}</LinkButton>}>The workflow is checked and fits together.{check.needsCode.length ? ` ${plural(check.needsCode.length, 'step needs', 'steps need')} code: ${check.needsCode.map((n: any) => n.label ?? n.nodeId).join(', ')}.` : ''}</Notice>
               ) : (
                 <div className="col">
                   <Notice tone="bad">The check found {plural(check.errors.length, 'problem')}.</Notice>

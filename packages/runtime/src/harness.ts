@@ -1,5 +1,5 @@
 import { interrupt } from '@langchain/langgraph'
-import { getPath, isPath, isPortResult, modelRequestTarget, portsOf, stableHash, type ComponentDef, type ComponentRegistry, type ModelPolicy, type NodeIR } from '@ap/core'
+import { getPath, isPath, isPortResult, isStandInModel, modelRequestTarget, modelsInSpec, portsOf, stableHash, type ComponentDef, type ComponentRegistry, type ModelPolicy, type NodeIR } from '@ap/core'
 import type {
   BudgetGuard, ComponentContext, ConnectionFactory, Database, Documents, EventSink, Http, HumanAnswer, Model, PolicyEngine,
   CustomerPin, PromptStore, ResolvedPrompt, TenantToolResolver, Tool, ToolServiceFactories, ToolServices, TuningSnapshot,
@@ -35,7 +35,7 @@ export interface RunEnv {
   customer?: string
   /** The versions of the customer's texts and the values this run started with. */
   customerPin?: CustomerPin
-  /** Not a live run: a prompt that needs a value the customer does not have stops the box. */
+  /** Not a live run: a missing customer value stops the box in old prompt texts too (see `PromptStore.resolve`). */
   strict?: boolean
   /** `live` or `staging`: picks the column of the Connections screen. */
   environment: string
@@ -67,21 +67,49 @@ export const defaultRetryEvery = (forMs: number) => Math.min(300_000, Math.max(5
 const words = (ms: number) => (ms % 86_400_000 === 0 ? `${ms / 86_400_000}d` : ms % 3600_000 === 0 ? `${ms / 3600_000}h` : ms % 60_000 === 0 ? `${ms / 60_000}m` : `${Math.round(ms / 1000)}s`)
 
 /**
- * One try of a box, for at most `seconds`. Over that, the try's signal fires and its answer is left behind. A box that
+ * The time one try of a box may take. It stands still while the box waits in line for a model, so a box is not failed for
+ * work that had not begun.
+ */
+export class BoxClock {
+  private timer?: ReturnType<typeof setTimeout>
+  private since = 0
+  private waits = 0
+  private state: 'new' | 'going' | 'over' = 'new'
+  constructor(private leftMs: number, private onOver: () => void) {}
+  start() {
+    if (this.state !== 'new') return
+    this.state = 'going'
+    this.go()
+  }
+  /** Several calls of one box may wait at once: the clock goes on when none does. */
+  readonly waiting = (on: boolean) => {
+    if (on) {
+      if (this.waits++ === 0 && this.timer) {
+        clearTimeout(this.timer)
+        this.timer = undefined
+        this.leftMs -= Date.now() - this.since
+      }
+    } else if (--this.waits === 0) this.go()
+  }
+  end() {
+    this.state = 'over'
+    clearTimeout(this.timer)
+  }
+  private go() {
+    if (this.state !== 'going' || this.waits > 0 || this.timer) return
+    this.since = Date.now()
+    this.timer = setTimeout(this.onOver, Math.max(0, this.leftMs))
+  }
+}
+
+/**
+ * One try of a box within its time. Over that, the try's signal fires and its answer is left behind. A box that
  * may have to wait for a process (`queues`) starts the time itself, so the wait in line is not counted against it.
  */
-function withTimeout<T>(run: (started: () => void) => Promise<T>, queues: boolean, seconds: number, label: string, own: AbortController, signal: AbortSignal): Promise<T> {
-  let t: ReturnType<typeof setTimeout> | undefined
-  let over = false
-  const started = () => {
-    if (!over) t ??= setTimeout(() => own.abort(new Error(`${label} took longer than ${seconds}s`)), seconds * 1000)
-  }
-  const p = run(started)
-  if (!queues) started()
-  return untilAborted(p, signal).finally(() => {
-    over = true
-    clearTimeout(t)
-  })
+function withTimeout<T>(run: (started: () => void) => Promise<T>, queues: boolean, clock: BoxClock, signal: AbortSignal): Promise<T> {
+  const p = run(() => clock.start())
+  if (!queues) clock.start()
+  return untilAborted(p, signal).finally(() => clock.end())
 }
 
 /** The box's view of the file store: nothing is read or written once its try is over. */
@@ -227,8 +255,9 @@ export class Harness {
         const own = new AbortController()
         const signal = env.signal ? AbortSignal.any([env.signal, own.signal]) : own.signal
         try {
-          const ctx = this.buildContext(env, nodeId, visit, attempt, feedback, used, comp, config, signal)
-          const result = recorded?.nodeId === nodeId ? recorded.output : await withTimeout((started) => comp.run({ input, config, ctx, ...(comp.isolated ? { checked: true, started } : {}) }), !!comp.isolated, timeoutSec, `box "${nodeId}"`, own, signal)
+          const clock = new BoxClock(timeoutSec * 1000, () => own.abort(new Error(`box "${nodeId}" took longer than ${timeoutSec}s`)))
+          const ctx = this.buildContext(env, nodeId, visit, attempt, feedback, used, comp, config, signal, clock.waiting)
+          const result = recorded?.nodeId === nodeId ? recorded.output : await withTimeout((started) => comp.run({ input, config, ctx, ...(comp.isolated ? { checked: true, started } : {}) }), !!comp.isolated, clock, signal)
           const exits = portsOf(comp, config)
           let port = 'default'
           let rawOut: unknown = result
@@ -346,7 +375,7 @@ export class Harness {
                 coalesce(sum((data->>'costUsd')::float),0)::float as cost,
                 coalesce(sum((data->'output'->>'cachedTokens')::int) filter (where type = 'call.model'),0)::int as tread,
                 coalesce(sum((data->'output'->>'cacheWriteTokens')::int) filter (where type = 'call.model'),0)::int as twritten,
-                max(coalesce(data->'output'->>'model', data->>'name')) filter (where type = 'call.model') as model
+                max(coalesce(data->'output'->>'model', data->'input'->>'runWith', data->>'name')) filter (where type = 'call.model') as model
          from events where run_id = $1 and node_id = $2 and type like 'call.%' and (data->>'visit')::int = $3`,
         [env.runId, nodeId, visit],
       )
@@ -379,7 +408,7 @@ export class Harness {
     return rows.length > 0
   }
 
-  private buildContext(env: RunEnv, nodeId: string, visit: number, attempt: number, feedback: string[], used: ResolvedPrompt[], comp: ComponentDef, config: unknown, signal: AbortSignal): ComponentContext {
+  private buildContext(env: RunEnv, nodeId: string, visit: number, attempt: number, feedback: string[], used: ResolvedPrompt[], comp: ComponentDef, config: unknown, signal: AbortSignal, onWait?: (waiting: boolean) => void): ComponentContext {
     const d = this.deps
     const ids = { tenantId: env.tenantId, runId: env.runId }
     const broker = env.broker
@@ -400,12 +429,16 @@ export class Harness {
         const policy = req.policy ?? (own && req.model === modelRequestTarget(own).model ? own : undefined)
         // not part of what a replay matches on: it changes the price of a call, never its answer
         const cachePrefixChars = fixedOpening(req.prompt, used)
+        // a stand-in is answered by what the deployment was set to run with, if anything
+        const names = [req.model, ...(policy ? modelsInSpec(policy) : [])]
+        const runWith = names.some(isStandInModel) ? env.tuning.runWith : undefined
         const withMeta = {
           ...req,
           ...(cachePrefixChars ? { cachePrefixChars } : {}),
           ...(policy ? { policy } : {}),
-          meta: { ...req.meta, nodeId, tenantId: env.tenantId, customer: env.customer, attempt },
+          meta: { ...req.meta, nodeId, tenantId: env.tenantId, customer: env.customer, attempt, runWith },
           signal,
+          onWait,
         }
         const callName = policy ? `${policy.strategy}:${req.model}` : req.model
         const brokerInput = {
@@ -416,6 +449,8 @@ export class Harness {
           schema: req.schema,
           temperature: req.temperature,
           ...(policy?.strategy === 'cascade' ? { attempt } : {}),
+          // another model answers, so a recorded practice answer is not this call's answer
+          ...(runWith ? { runWith } : {}),
         }
         return broker.call(nodeId, 'model', callName, brokerInput, async () => {
           const r = await d.model.generate(withMeta)

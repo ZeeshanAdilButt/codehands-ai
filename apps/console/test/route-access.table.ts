@@ -317,6 +317,8 @@ export const TABLE: Record<string, Entry> = {
   // ---- the console: this machine ----
   'GET /api/ai': local('which builder this machine uses'),
   'PUT /api/ai/settings': local('the AI key of this machine'),
+  'GET /api/ai/run-with': w({ same: 'both workspaces have the same workflow live under the same name' }),
+  'PUT /api/ai/run-with': w({ body: () => ({ model: null }) }),
   'PUT /api/ai/last': local('the builder last used on this machine'),
   'POST /api/ai/test': local('tries the builder of this machine'),
   'GET /api/database': local('the database of this machine'),
@@ -356,7 +358,12 @@ export const TABLE: Record<string, Entry> = {
   'GET /api/clients': w({ same: 'both folders have the same name and workflow; their files are checked by the /api/clients/:name routes' }),
   'GET /api/clients/:name': w({ params: client }),
   'GET /api/clients/:name/export': w({ params: client, control: [200, 409] }),
+  'GET /api/clients/:name/files': w({ params: client }),
+  'GET /api/workflows/:name/folder': w({ params: wf }),
+  'POST /api/workflows/:name/folder': w({ params: { name: () => 'no-such-workflow' }, control: [404], reads: true }),
   'GET /api/clients/:name/file': w({ params: client, query: () => 'path=notes.md' }),
+  // refused without a connection from this computer, which a test call has not got, so nothing is opened
+  'POST /api/clients/:name/open': w({ params: client, body: () => ({ program: 'folder' }), control: [403], reads: true }),
   'POST /api/clients/:name/check': w({ params: client, reads: true }),
   'GET /api/clients/:name/tables': w({ params: client }),
   'PUT /api/clients/:name/tables': w({ params: client, body: () => ({ content: 'tables: {}\n' }) }),
