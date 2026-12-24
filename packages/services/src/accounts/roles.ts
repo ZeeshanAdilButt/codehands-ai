@@ -54,6 +54,8 @@ export const PERMISSIONS = {
   'database.configure': OWNER,
   // running the SQL that makes or widens a workspace's own data tables
   'tables.apply': OWNER,
+  // starting a program (Explorer, an editor, a coding assistant) on the computer the console runs on
+  'programs.open': OWNER,
   'schedules.tick': OWNER,
   'workspace.admin': OWNER,
   'users.admin': OWNER,

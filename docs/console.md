@@ -84,6 +84,8 @@ They sit behind the same guard as `/v1`, one entry each in `apps/console/src/gat
 | `POST /api/builds/:id/accept`, `POST /api/clients/:name/deploy`, `POST /api/clients/:name/run` | `build.write` (agency) |
 | `GET /api/workflows/:name/graph`, `GET /api/components/source` | `platform.read` (agency) |
 | `GET /api/clients/:name/export` (the workflow as one file for a server: YAML, prompt texts, model entries; 409 when it cannot move) | `builder.use` |
+| `GET /api/clients/:name/files` (the folder, its files, what each is for and which step it belongs to), `GET /api/clients/:name/file?path=` (one file of that list) | `builder.use` |
+| `POST /api/clients/:name/open` (`{ program: folder, editor, claude or codex, path? }`; only for a call from the computer the console runs on) | `programs.open` (agency owner) |
 | `GET /api/clients/:name/tables` | `builder.use` |
 | `PUT /api/clients/:name/tables` | `build.write` (agency) |
 | `POST /api/clients/:name/tables/apply` | `tables.apply` (agency owner) |
