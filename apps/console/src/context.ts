@@ -32,6 +32,8 @@ export interface ConsoleContext {
   tenant: string
   repoRoot: string
   dataDir: string
+  /** Where the stand-in systems of the samples keep what was written to them. Not set when nothing is kept (tests). */
+  standInsDir?: string
   /** Which database this run is on, and where the choice for the next start is kept. */
   database: DatabaseUse
   /** The folder the workspaces live in: `<project>/clients` in the desktop app, the repository's `clients` otherwise. Throws NoProjectError when no project is open. */
@@ -240,7 +242,7 @@ export async function createConsoleContext(o: ConsoleOptions = {}): Promise<Cons
   void providers.readiness().catch(() => {}) // warm the readiness check so the first screen is quick
 
   return {
-    p, env, boxIsolation: isolate, vault, aiVault, tenant: DEMO_TENANT, repoRoot, dataDir, librarySrc: o.tools?.librarySrc ?? join(repoRoot, 'packages', 'components', 'src'), launcher: o.launcher ?? systemLauncher, settings, providers, projects, buildsFor, blueprints: createBlueprintRegistry(), catalog, baseCatalog, database: chosen.use, close: async () => { await p.close(); closeBoxes(); await chosen.close() },
+    p, env, boxIsolation: isolate, vault, aiVault, tenant: DEMO_TENANT, repoRoot, dataDir, standInsDir: standIns, librarySrc: o.tools?.librarySrc ?? join(repoRoot, 'packages', 'components', 'src'), launcher: o.launcher ?? systemLauncher, settings, providers, projects, buildsFor, blueprints: createBlueprintRegistry(), catalog, baseCatalog, database: chosen.use, close: async () => { await p.close(); closeBoxes(); await chosen.close() },
     get clientsDir() { return projects.clientsDir() },
     get projectData() { return projects.dataDir() },
     get interviews() { return interviewsNow() },

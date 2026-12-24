@@ -9,7 +9,7 @@ import { parse as parseYaml } from 'yaml'
 import { insideRoot, type ProviderId } from '@ap/ai-providers'
 import {
   EditError, editWorkflowYaml, canGenerate, checkClient, checkWorkflow, clientSlug, generateFolder, rebuildCheck, writeRebuildRecord, diffSpecs, frozenWrites, frozenDrift, markStale, readFrozen, lockedBoxes, setLock, planWrite, emptySpec, ProcessSpecSchema, irToGraph, listClientFiles, newInterview, packCode, readClientIr, specToIr,
-  takeTurn, writeClientFiles, addRecordedCase, readRecordedCases, runComponentCases, type RecordedCall, specFromBlueprint, refOf, TOPICS, readBlueprintSamples, blueprintSampleFiles, readCases, sampleCases, hasUsableCases, upsertCaseYaml, type InterviewState, type OwnerInput, MAX_REPAIRS,
+  takeTurn, writeClientFiles, addRecordedCase, readRecordedCases, runComponentCases, type RecordedCall, specFromBlueprint, refOf, TOPICS, readBlueprintSamples, blueprintSampleFiles, writeFileText, readCases, sampleCases, hasUsableCases, upsertCaseYaml, type InterviewState, type OwnerInput, MAX_REPAIRS,
 } from '@ap/builder'
 import { describeOutcome } from './outcome.ts'
 import { fileText, planPrompt, type PromptPlan, type SyncVersion } from './prompt-sync.ts'
@@ -623,7 +623,7 @@ export function builderRoutes(c: ConsoleContext) {
     const bpName = blueprintOf(name)
     const bp = bpName ? c.blueprints.get(bpName) : undefined
     // the blueprint's stand-in systems (fake databases and web services) so a sample run can work; real connections replace them later
-    const samples = bp ? await prepareWorkspaceForBlueprint(c.p, bp, TT()) : undefined
+    const samples = bp ? await prepareWorkspaceForBlueprint(c.p, bp, TT(), { dataDir: c.standInsDir }) : undefined
     // a draft runs against staging connections. The stand-in systems are safe to share, so they get a staging copy;
     // a real system never does: its staging connection is the owner's to set up.
     const conns = await c.p.services.connections.list(TT())
@@ -794,7 +794,7 @@ export function builderRoutes(c: ConsoleContext) {
         added = readCases(dir).map((x) => String(x?.name)).filter((n) => !before.has(n))
       } else if (!existsSync(full)) {
         mkdirSync(join(full, '..'), { recursive: true })
-        writeFileSync(full, f.content)
+        writeFileText(full, f.content)
         fixtures.push(f.path)
       }
     }
@@ -804,7 +804,7 @@ export function builderRoutes(c: ConsoleContext) {
   /** Deploys the blueprint's own workflow as the draft of this workspace (the demo workspace already has it live). */
   const deployBlueprintDraft = async (bp: Blueprint) => {
     const s = c.p.services
-    await prepareWorkspaceForBlueprint(c.p, bp, TT())
+    await prepareWorkspaceForBlueprint(c.p, bp, TT(), { dataDir: c.standInsDir })
     const seeded: string[] = []
     for (const [key, text] of Object.entries(bp.prompts)) {
       const have = await s.prompts.versions(TT(), key)
@@ -869,7 +869,7 @@ export function builderRoutes(c: ConsoleContext) {
       } else if (src.kind === 'blueprint') deployed = await deployBlueprintDraft(src.bp)
       else throw new HttpError(409, 'This workflow has no draft and Code Hands AI has no files to deploy one from.', { refusal: 'cannot-deploy' })
     }
-    if (src.kind === 'blueprint') await prepareWorkspaceForBlueprint(c.p, src.bp, TT())
+    if (src.kind === 'blueprint') await prepareWorkspaceForBlueprint(c.p, src.bp, TT(), { dataDir: c.standInsDir })
     if (label !== 'live') await stagingCopies()
     const bundleId = deployed?.bundleId ?? (await c.p.services.deployments.labels(TT(), name))[label]?.bundleId
     const bundle = bundleId ? await c.p.services.deployments.get(TT(), bundleId) : undefined
