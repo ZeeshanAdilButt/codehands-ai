@@ -148,6 +148,7 @@ export const ROUTES: Record<string, Gate> = {
   'GET /v1/features': P('platform.read'),
   'GET /v1/connector-library': P('platform.read'),
   'PUT /v1/sources/:name': P('connections.write'),
+  'PATCH /v1/sources/:name': P('connections.write'),
   'POST /v1/sources/:name/token': P('connections.write'),
   'DELETE /v1/sources/:name/token': P('connections.write'),
   'POST /v1/ingress/:source': P('ingress.webhook'),

@@ -341,6 +341,11 @@ export function createApp(p: Platform, o: AppOptions = {}) {
     await s.ingress.setSourceToken(t(c), c.req.param('name'), null)
     return c.json({ ok: true })
   })
+  app.patch('/v1/sources/:name', async (c) => {
+    const b = await json(c, z.object({ enabled: z.boolean() }))
+    await s.ingress.setEnabled(t(c), c.req.param('name'), b.enabled, c.get('actor'))
+    return c.json({ ok: true })
+  })
   app.put('/v1/sources/:name', async (c) => {
     const b = await json(
       c,
