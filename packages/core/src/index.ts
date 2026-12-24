@@ -1,6 +1,7 @@
 export * from './ids.ts'
 export * from './events.ts'
 export * from './paths.ts'
+export * from './customer.ts'
 export * from './component.ts'
 export * from './ir.ts'
 export * from './errors.ts'
