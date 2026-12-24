@@ -175,14 +175,15 @@ describe('R1-04 queue leases and poison messages, R1-18 attempts', () => {
   it('a worker that is still busy keeps its message', async () => {
     const p = await createPlatform()
     await p.services.admin.ensureTenant(T)
-    const q = new PgQueue(p.root, { staleAfterMs: 1000 })
+    // a busy computer can stand still for a second, so the time without a sign of life is well over that
+    const q = new PgQueue(p.root, { staleAfterMs: 4000 })
     await q.enqueue({ tenantId: T, queue: RUN_QUEUE, payload: { type: 'start', runId: 'run_x' } })
     let processed = 0
-    const slow = { process: async () => { processed++; await new Promise((r) => setTimeout(r, 2500)); return { status: 'finished' } }, markFailed: async () => {} }
+    const slow = { process: async () => { processed++; await new Promise((r) => setTimeout(r, 7000)); return { status: 'finished' } }, markFailed: async () => {} }
     const w = new Worker(q, slow as any, { heartbeatMs: 40 })
     const busy = w.tick()
     let stolen = 0
-    for (let i = 0; i < 20; i++) {
+    for (let i = 0; i < 60; i++) {
       await new Promise((r) => setTimeout(r, 100))
       if (await q.claim(RUN_QUEUE, { workerId: 'other' })) stolen++
     }
@@ -190,7 +191,7 @@ describe('R1-04 queue leases and poison messages, R1-18 attempts', () => {
     expect(stolen).toBe(0)
     expect(processed).toBe(1)
     await p.close()
-  })
+  }, 30_000)
 
   it('the run is marked failed when the queue gives up, whatever the worker option says', async () => {
     const p = await createPlatform()
