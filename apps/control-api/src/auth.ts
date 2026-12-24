@@ -37,8 +37,8 @@ export const servicePrincipalMembership = (role: Role): Membership => ({ id: 'se
 export function installAuth(app: Hono<Env>, accounts: AccountService, o: AuthOptions = {}) {
   const guard = async (c: Context<Env>, next: () => Promise<void>) => {
     if (c.req.method === 'OPTIONS') return next()
-    // the handler's own route: not the guards (method ALL) and not a catch-all such as the console's static files
-    const route = [...c.req.matchedRoutes].reverse().find((r) => r.method !== 'ALL' && !r.path.includes('*'))
+    // the route whose handler runs, the first one registered: not the guards (method ALL) and not a catch-all such as the console's static files
+    const route = c.req.matchedRoutes.find((r) => r.method !== 'ALL' && !r.path.includes('*'))
     if (!route) return next() // nothing matches: the router answers 404
     const gate = ROUTES[`${c.req.method} ${route.path}`]
     if (!gate) throw new HttpError(503, `route ${c.req.method} ${route.path} has no permission entry; refusing to serve it`)

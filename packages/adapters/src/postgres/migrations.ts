@@ -304,6 +304,31 @@ const m26 = `
 update runs set mode = 'test' where mode = 'live' and (meta->>'label' in ('draft', 'staging') or dedupe_key like 'api:console-test-%');
 `
 
+/** Signs of life of the timers, workers and backups, and the problems the operator has been told about. Not workspace data. */
+const m38 = `
+create table if not exists heartbeats (
+  name text not null, instance text not null, at timestamptz not null default now(),
+  detail jsonb not null default '{}', primary key (name, instance)
+);
+create table if not exists operator_alerts (
+  key text primary key, message text not null,
+  since timestamptz not null default now(), last_sent_at timestamptz not null default now()
+);
+`
+
+/** The operator checks and the metrics read recent model calls and finished runs by time, across workspaces. */
+const m39 = `
+create index if not exists events_model_calls on events (ts) where type = 'call.model';
+create index if not exists runs_finished on runs (finished_at) where finished_at is not null;
+`
+
+/** Answering a review without signing in: by an email link, or by Slack buttons. Both are off until an owner turns them on. */
+const m40 = `
+alter table review_notice_settings add column if not exists answer_links boolean not null default false;
+alter table review_notice_settings add column if not exists link_hours int not null default 72;
+alter table review_notice_settings add column if not exists slack_buttons jsonb;
+`
+
 /** Indexes for the lists, the costs and the queue, so none of them reads all of history. Reviews and feedback by run are in 25. */
 const m42 = `
 create index if not exists runs_recent on runs (tenant_id, created_at desc);
@@ -354,6 +379,9 @@ alter table node_runs add column if not exists private_input text, add column if
   { id: 20, name: 'per-source webhook tokens', sql: () => m20 },
   { id: 25, name: 'corrections and reviews by run', sql: () => m25 },
   { id: 26, name: 'test runs are not live runs', sql: () => m26 },
+  { id: 38, name: 'heartbeats and operator alerts', sql: () => m38 },
+  { id: 39, name: 'indexes for operator checks and metrics', sql: () => m39 },
+  { id: 40, name: 'answering reviews from email and Slack', sql: () => m40 },
   { id: 42, name: 'indexes for lists, costs and the queue', sql: () => m42 },
 ]
 

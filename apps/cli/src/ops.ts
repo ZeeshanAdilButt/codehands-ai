@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path'
 import { serve } from '@hono/node-server'
 import { allMigrations, createLogger, createPgDatabase, createPgliteDatabase, dumpLogical, exitOnCrash, maskSecrets, migrate, restoreLogical } from '@ap/adapters'
 import { AuthError, AccountService, workerConcurrency } from '@ap/services'
-import { createPlatform, migrateAll, registerDemoSystems, seedOrderIntake, startTimers, type Platform } from '@ap/control-api'
+import { createPlatform, instanceName, migrateAll, registerDemoSystems, seedOrderIntake, startOperatorWatch, startTimers, startWorkerHeartbeat, statusReport, type Platform } from '@ap/control-api'
 import { fileURLToPath } from 'node:url'
 import { addressProblem, createHostedApp } from './web.ts'
 import { workerHealth } from './health.ts'
@@ -18,6 +18,9 @@ import type { DatabaseRoot } from '@ap/ports'
  *   worker                        the run worker, with its own health port
  *   create-owner --email E [--name N]   first agency owner; password from AP_OWNER_PASSWORD or --password-stdin
  *   reset-link --email E          print a password reset link (works without mail)
+ *   two-factor-reset --email E    forget a person's authenticator and recovery codes, and sign them out
+ *   two-factor-off                stop requiring two-step sign-in (when the account key is lost)
+ *   status                        queue, heartbeats and open problems; exit 1 when one is critical
  *   outbox                        invitation and reset links that were not emailed
  *   backup --out FILE             logical backup as JSON (small installations; use pg_dump for big ones)
  *   restore --in FILE             load a logical backup into a fresh, migrated database
@@ -60,7 +63,7 @@ async function openPlatform(): Promise<Platform> {
   if (wrong) die(wrong)
   const dir = dataDir()
   // the migrate service has already run; the API and the worker only check (see docs/deploy.md)
-  return createPlatform({ autoMigrate: false, dataDir: dir && !process.env.DATABASE_URL ? join(dir, 'db') : undefined, documentsDir: process.env.AP_FILES_DIR ?? (dir ? join(dir, 'files') : undefined),
+  return createPlatform({ autoMigrate: false, worker: { workerId: instanceName() }, dataDir: dir && !process.env.DATABASE_URL ? join(dir, 'db') : undefined, documentsDir: process.env.AP_FILES_DIR ?? (dir ? join(dir, 'files') : undefined),
     // a busy model provider is waited out twice before its fallback, as on the console
     modelRetries: { retries: 2, backoffMs: 500 } })
 }
@@ -132,9 +135,11 @@ async function main() {
     const server = serve({ fetch: createHostedApp(p, fileURLToPath(new URL('../../console/dist', import.meta.url))).fetch, port, hostname: '0.0.0.0' })
     // schedules, mail polling, alert rules and review notices: here because there is one of this process, and many workers
     const timers = startTimers(p)
+    const watch = startOperatorWatch(p, { ping: true })
     p.log.info('control API listening', { port })
     const close = async () => {
       server.close()
+      await watch.stop()
       await timers.stop()
       await p.close()
     }
@@ -160,10 +165,14 @@ async function main() {
       }
       send(404, { error: 'not found' })
     }).listen(port, '0.0.0.0')
+    const beat = startWorkerHeartbeat(p, instanceName(), () => state.alive(), 15_000, () => ({ pool: p.root.stats?.() }))
+    const watch = startOperatorWatch(p)
     p.log.info('worker running', { healthPort: port })
     shutdown(async () => {
       p.log.info('worker stopping, after the jobs in hand')
+      await watch.stop()
       await loop.stop()
+      await beat.stop()
       health.close()
       await p.close()
       p.log.info('worker stopped')
@@ -196,6 +205,27 @@ async function main() {
     const r = await acc.resetLinkFor(u!.id, 'cli')
     log(`${r.link}\n(valid until ${r.expiresAt}; works once)`)
     await root.close()
+  } else if (cmd === 'two-factor-reset') {
+    const email = opt('email') ?? die('--email is required')
+    const root = await openRoot()
+    const acc = new AccountService(root)
+    const u = await acc.userByEmail(email)
+    if (!u) die('no such user')
+    await acc.resetTwoFactor(u!.id, 'cli')
+    log(`two-step sign-in is off for ${u!.email}; they sign in with the password and can set it up again`)
+    await root.close()
+  } else if (cmd === 'two-factor-off') {
+    const root = await openRoot()
+    await new AccountService(root).setTwoFactorRule('off', 'cli')
+    log('two-step sign-in is no longer required of anyone; people who have it on still use it')
+    await root.close()
+  } else if (cmd === 'status') {
+    const root = await openRoot()
+    const report = await statusReport(root)
+    log(report.text)
+    await root.close()
+    // a script or a cron job can act on the exit code
+    if (report.critical) process.exitCode = 1
   } else if (cmd === 'outbox') {
     const root = await openRoot()
     const rows = await new AccountService(root).outbox()
@@ -223,7 +253,7 @@ async function main() {
     log(`restored ${r.rows} rows in ${r.tables} tables`)
     await root.close()
   } else {
-    die('usage: ops migrate [--status] | api | worker | create-owner --email E | reset-link --email E | outbox | backup --out FILE | restore --in FILE')
+    die('usage: ops migrate [--status] | api | worker | status | create-owner --email E | reset-link --email E | two-factor-reset --email E | two-factor-off | outbox | backup --out FILE | restore --in FILE')
   }
 }
 

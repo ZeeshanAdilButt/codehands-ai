@@ -27,6 +27,15 @@ export interface DatabaseRoot extends Database {
   /** A handle where Postgres row-level security only lets this tenant's rows through. */
   forTenant(tenantId: string): Database
   close(): Promise<void>
+  /** The connection pool right now, where there is one. */
+  stats?(): PoolStats
+}
+
+export interface PoolStats {
+  total: number
+  idle: number
+  waiting: number
+  max: number
 }
 
 export interface HttpRequest {
@@ -122,6 +131,14 @@ export interface WritableVault extends Vault {
 
 export interface Vault {
   get(ref: string): Promise<string | undefined>
+}
+
+/** Encrypts a value that is kept in the database. `aad` names its owner: a sealed value opens only with the same one. */
+export interface Sealer {
+  /** Whether there is a key to seal with. */
+  available(): boolean
+  seal(plain: string, aad: string): string
+  open(sealed: string, aad: string): string
 }
 
 export interface QueueMessage<T = unknown> {

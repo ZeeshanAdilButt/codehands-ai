@@ -46,6 +46,7 @@ export function createPgDatabase(connectionString: string, o: { connectTimeoutMs
       }
     },
     close: () => pool.end(),
+    stats: () => ({ total: pool.totalCount, idle: pool.idleCount, waiting: pool.waitingCount, max: 10 }),
   }
   return createRoot(driver)
 }

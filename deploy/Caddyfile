@@ -10,15 +10,21 @@
 
 	header {
 		X-Content-Type-Options nosniff
-		Referrer-Policy strict-origin-when-cross-origin
+		# "?" keeps what the API set: the pages that answer a review ask for stricter values
+		?Referrer-Policy strict-origin-when-cross-origin
 		# no other site may show these pages inside a frame
-		Content-Security-Policy "frame-ancestors 'none'"
+		?Content-Security-Policy "frame-ancestors 'none'"
 		-Server
 	}
 
 	# once a browser has come over TLS, it is to keep doing so
 	@tls protocol https
 	header @tls Strict-Transport-Security "max-age=31536000"
+
+	# numbers for monitoring are for inside the network (docs/deploy.md)
+	handle /metrics {
+		respond 404
+	}
 
 	# the control API: sign-in, workspaces, runs, reviews, the client view
 	handle /v1/* {
@@ -28,6 +34,11 @@
 		reverse_proxy api:8787
 	}
 	handle /readyz {
+		reverse_proxy api:8787
+	}
+
+	# answering a review from an email link (the address holds the token)
+	handle /hr/* {
 		reverse_proxy api:8787
 	}
 

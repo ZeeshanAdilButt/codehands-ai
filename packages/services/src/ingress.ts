@@ -218,6 +218,7 @@ export class IngressService {
     intervalMs = 60_000,
     onError?: (tenantId: string, sourceName: string, err: unknown) => void,
     onStuck?: OnStuck,
+    onPass?: () => unknown,
   ): { stop(): void } {
     let busy = false
     let stopped = false
@@ -226,6 +227,7 @@ export class IngressService {
       busy = true
       try {
         await this.pollEnabledEmails(buildMailbox, onError, onStuck)
+        await onPass?.()
       } catch (e) {
         onError?.('*', '*', e)
       } finally {

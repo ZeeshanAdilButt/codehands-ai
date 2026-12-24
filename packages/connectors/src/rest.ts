@@ -1,4 +1,4 @@
-import { untilAborted } from '@ap/core'
+import { guardedFetch, untilAborted } from '@ap/core'
 import type { Http, HttpRequest, HttpResponse } from '@ap/ports'
 import { createAuthenticator, authFromConnection, type AuthConfig, type Authenticator } from './auth.ts'
 import { parseSecret, realFetch, realSleep, type Deps, type DriverContext } from './fetch.ts'
@@ -51,7 +51,8 @@ function encodeBody(body: unknown, headers: Record<string, string>): string | Ui
  * and one token refresh on 401. It is the base for every named connector (HubSpot, Odoo, Business Central, Gmail).
  */
 export function createRestHttp(o: RestOptions): Http {
-  const fetchFn = o.fetch ?? realFetch
+  // a stand-in never leaves the process, so its host names are not looked up
+  const fetchFn = o.fetch ? guardedFetch(o.fetch, { resolve: false }) : realFetch
   const sleep = o.sleep ?? realSleep
   const now = o.now ?? Date.now
   const auth: Authenticator = o.auth && 'apply' in o.auth ? o.auth : createAuthenticator(o.auth ?? { type: 'none' }, o)

@@ -15,6 +15,7 @@ Code Hands AI control API (Hono, JSON over HTTP). Code: `apps/control-api/src/ap
 | Live | `GET /v1/runs/:id/stream` is server-sent events; each event has the event type as its name and the event row as data. |
 
 Who may write: in the tables below `owner` means the agency (`agency-owner`; most calls also `agency-builder`; going live is `agency-owner` only). `client-admin` = prompts (when the workspace allows them), memories, replay, scoring. `client-staff` = start runs, answer reviews, mark a run correct, cancel, propose a memory. The exact role list for every route is in "Who may call what" below; the guard in `auth.ts` enforces it before any handler runs.
+- Every answer has `X-Request-Id`. A call that changes something, is refused, fails or takes over 2 seconds is logged with that id, and a run it starts is logged with the run id, so one call can be followed to the job (docs/runbook.md). A 500 body is `{ error, requestId }`. An `X-Request-Id` you send is not this id: on a webhook it is the key that stops a retry becoming a second run.
 
 ## Screens and their endpoints
 
@@ -70,7 +71,7 @@ Who may write: in the tables below `owner` means the agency (`agency-owner`; mos
 | `GET /v1/runs/:id/events?after=` | any | new events after a sequence number (polling) |
 | `GET /v1/runs/:id/stream?after=` | any | the same as server-sent events, until the run finishes, fails, waits or is cancelled |
 | `POST /v1/workflows/:name/runs` | any | `{ input, requestId?, customer?, label? }`. Same `requestId` returns the same run. A `label` other than `live` needs `build.write` (403 otherwise). 404 when the workflow has no deployment on that label. A run on `draft` or `staging`, like a test run from the console, has `mode: test`: it runs for real but is left out of client views, costs, success rates and alerts |
-| `POST /v1/runs/:id/replay` | client-admin | `{ promptTexts?, bundleId?, useBundlePrompts? }` replays with outside calls answered from the record. "Rerun with another model" is: save a bundle with new `nodeConfig`, then replay with its `bundleId` |
+| `POST /v1/runs/:id/replay` | client-admin | `{ promptTexts?, bundleId?, useBundlePrompts? }` replays with outside calls answered from the record. A non-empty `promptTexts` also needs `prompts.write` (403 for a client admin whose workspace does not allow prompts). "Rerun with another model" is: save a bundle with new `nodeConfig`, then replay with its `bundleId` |
 | `POST /v1/runs/:id/cancel` | any | `{ cancelled: boolean }`; a queued, running or waiting run; a working box gets the stop signal and nothing it returns afterwards is recorded; closes its reviews |
 | `POST /v1/runs/:id/mark-correct` | any | `{ name, expected?, tags? }` makes a finished live or test run a test case; a replay is refused with 409 |
 | `POST /v1/ingress/:source` | any | a webhook into a configured source; 403 while the workspace is suspended |
@@ -84,6 +85,8 @@ Who may write: in the tables below `owner` means the agency (`agency-owner`; mos
 | `GET /v1/reviews/:id` | any | one review with its run status, answer and who answered |
 | `POST /v1/reviews/:id/answer` | any | `{ decision, changes?, comment? }`; `decision` must be one of the options; the first answer wins; repeating the same decision is harmless; another decision, or different changes, after it gets `409` with who answered; resumes the run |
 | `GET /v1/feedback?limit=&offset=` | any | what people changed in reviews (for memory proposals), newest first |
+
+The answer that counts is written to the audit log as `review.answered` with the decision, where it came from (`console`, `email-link`, `slack` or `mcp`), the run and the names of corrected fields. No values and no comment text.
 
 ### Tests
 
@@ -123,7 +126,7 @@ A rule whose type does not fit the expected value (a tolerance on a text) is com
 | --- | --- | --- |
 | `GET /v1/workflows/:name/deployments` | any | labels, bundles (with prompt versions and score) and the label history |
 | `GET /v1/workflows/:name/compare?from=&to=` | any | boxes added, removed or changed, arrows, per-box settings and prompt texts between two bundles |
-| `POST /v1/workflows/:name/labels` | owner | `{ label, bundleId, minScore?, splitPercent? }`. A canary needs `splitPercent`. Staging, live and canary must compile with no missing component |
+| `POST /v1/workflows/:name/labels` | builder | `{ label, bundleId, minScore?, splitPercent? }`. `live` and `canary` need the owner, because both take live runs. A canary needs `splitPercent`. Staging, live and canary must compile with no missing component |
 | `POST /v1/workflows/:name/rollback` | owner | `{ label? }` goes one step back; 409 when there is nothing earlier |
 
 ### Memory
@@ -202,11 +205,28 @@ Every route is refused with `503` if it has no entry in `apps/control-api/src/pe
 | `POST /v1/auth/login` | `{ email, password }` | `{ token, expiresAt, user, memberships }` and the cookie. `401 bad_credentials` for a wrong password or unknown email (same answer), `429 throttled` after 8 failures per email, or 64 per address, in 15 minutes (the same for an unknown email) |
 | `POST /v1/auth/logout` | | `{ ok }`; ends this session, clears the cookie |
 | `GET /v1/auth/me` | | `{ user: { id, email, name }, memberships: [{ id, role, tenantId, workspace? }] }`. With the machine key: `{ service: true, role }` |
-| `POST /v1/auth/password` | `{ current, next }` | `{ ok }`; ends every other session |
+| `POST /v1/auth/password` | `{ current, next }` | `{ ok }`; ends every other session and cancels an unused reset link |
 | `GET /v1/auth/sessions` | | `[{ id, createdAt, lastUsedAt, expiresAt, ip, userAgent, current }]` |
 | `DELETE /v1/auth/sessions/:id` | | `{ ok }` |
+| `POST /v1/auth/sessions/end-others` | | `{ ok, ended }`; signs you out everywhere but here |
 
 A membership is a seat: `role` is `agency-owner`, `agency-builder`, `client-admin` or `client-staff`; `tenantId` is null for agency seats; `workspace` is `{ id, name, status, allowPrompts }` for client seats. The console decides what to show from the seats (client seats: the client view only).
+
+**Two-step sign-in.** When the person has it on, or the installation requires it, `setup`, `login` and accepting an invitation answer `{ twoFactor: { challenge, mode: "verify" | "setup", expiresAt } }` with the same status, no session, and the cookie `jiffy_2fa`. A GitHub or Google sign-in sets the cookie and goes to `{AP_CONSOLE_URL}/#/two-step`. The challenge lasts 10 minutes and takes 5 tries. The routes below read it from the body, else from the cookie. A `code` is six digits from the authenticator app, or a recovery code; each works once. After 10 wrong codes in an hour the account answers `429 throttled`.
+
+| Call | Body | Answer |
+| --- | --- | --- |
+| `GET /v1/auth/two-factor/challenge` | | `{ mode }`, or `401 challenge_expired` |
+| `POST /v1/auth/two-factor/verify` | `{ challenge?, code }` | the session as for `login`, plus `redirect` |
+| `POST /v1/auth/two-factor/enroll/start` | `{ challenge? }` | `{ secret, otpauthUri }`; only for mode `setup` |
+| `POST /v1/auth/two-factor/enroll/confirm` | `{ challenge?, code }` | the session, `redirect` and `recoveryCodes` |
+| `GET /v1/auth/two-factor` | | `{ available, enabled, required, recoveryLeft }` |
+| `POST /v1/auth/two-factor/start` | `{ password? }` | `{ secret, otpauthUri }`; the password is needed when the account has one |
+| `POST /v1/auth/two-factor/confirm` | `{ code }` | `{ recoveryCodes }`; ends the other sessions |
+| `POST /v1/auth/two-factor/disable` | `{ code }` | `{ ok }`; `409 two_factor_required` when the installation requires it of this person |
+| `POST /v1/auth/two-factor/recovery-codes` | `{ code }` | `{ recoveryCodes }`; the old ones stop working |
+
+Error codes: `bad_code` 401, `challenge_expired` 401, `throttled` 429, `two_factor_unavailable` 409 (no `AP_ACCOUNT_KEY`), `secret_unreadable` 409 (a different key from the one that sealed it), `already_enabled` 409, `not_enabled` 409, `two_factor_required` 409. The signed-in routes answer `400` to the machine key.
 
 A session ends after 7 days without use and 30 days after sign-in at the latest.
 
@@ -252,11 +272,14 @@ For connecting a workspace's Gmail account to its `email` MCP source, `GET /v1/o
 
 | Call | Answer |
 | --- | --- |
-| `GET /v1/users` | every user: `{ id, email, name, status, createdAt, lastLoginAt }` |
+| `GET /v1/users` | every user: `{ id, email, name, status, createdAt, lastLoginAt, twoFactor }` |
+| `POST /v1/users/:id/two-factor/reset` | `{ ok }`: forgets their authenticator and recovery codes and ends their sessions. A signed-in owner only (`400` for the machine key), not yourself |
 | `POST /v1/users/:id/disable`, `.../enable` | `{ ok }`. Disabling ends their sessions. Not yourself, not the last owner |
 | `POST /v1/users/:id/reset-link` | `{ link, expiresAt }`: a reset link made by hand, for when there is no mail |
 | `GET /v1/outbox` | messages that were not emailed, with their links |
-| `GET /v1/account-events?limit=` | sign-ins (and failures), password changes, invitations, role changes |
+| `GET /v1/security/two-factor` | `{ required: "off" \| "agency" \| "everyone", available }`: who must use two-step sign-in, and whether this server has a key for it |
+| `PUT /v1/security/two-factor` | `{ required }` to `{ required, available, sessionsEnded }`. A signed-in owner only (`400` for the machine key). Requiring it needs your own two-step sign-in (`409 enrol_first`) and a key (`409 two_factor_unavailable`) |
+| `GET /v1/account-events?limit=` | sign-ins (and failures), sign-outs, ended sessions, password changes, invitations, role changes. `limit` is 1 to 500, 100 by default |
 
 ### The client view
 
@@ -278,11 +301,13 @@ States are `working`, `needs-you`, `done`, `problem`, `stopped`.
 
 `GET /healthz` is liveness: the process answers. `GET /readyz` is readiness: `200 { ok, database: "up", migrations }` when the database answers and every migration is applied, else `503 { ok: false, ... }`. Neither needs sign-in. The worker serves the same two paths on `HEALTH_PORT` (8788); its `/readyz` also gives `currentJobSeconds`, how long the job in hand has been going (`null` between jobs). A long job does not make the worker unready and nothing stops it, so watch that number if a hung job would matter to you.
 
+`GET /metrics` gives numbers for monitoring in the Prometheus text format (queue, workers, timers, runs, boxes, model calls, cost, pool, disk). It needs `authorization: Bearer <AP_METRICS_TOKEN>`; without that variable it answers 404 (docs/deploy.md).
+
 ### Who may call what
 
 Roles: owner is `agency-owner`, builder is `agency-builder`. A route needs a permission; the roles holding it are listed. The table comes from `apps/control-api/src/permissions.ts` and `packages/services/src/accounts/roles.ts`; the tests check every route against every role.
 
-Two rules sit on top: only an owner may put a bundle on the `live` label (builders may use `draft`, `staging`, `canary`), and a client admin holds the prompt permissions only while the workspace allows prompts.
+Three rules sit on top: only an owner may put a bundle on the `live` or `canary` label (builders may use `draft` and `staging`), a replay with its own prompt text needs `prompts.write`, and a client admin holds the prompt permissions only while the workspace allows prompts.
 
 | Route | Permission | Roles |
 | --- | --- | --- |
@@ -297,11 +322,21 @@ Two rules sit on top: only an owner may put a bundle on the `live` label (builde
 | `GET /v1/auth/oauth/:provider/callback` | none | anyone |
 | `GET /v1/oauth/google/email/start` | `connections.write` | owner, builder, client admin |
 | `GET /v1/oauth/google/email/callback` | none | anyone (PKCE single-use state) |
+| `GET /v1/auth/two-factor/challenge` | none | anyone (needs the challenge) |
+| `POST /v1/auth/two-factor/verify` | none | anyone (needs the challenge and a code) |
+| `POST /v1/auth/two-factor/enroll/start` | none | anyone (needs a set-up challenge) |
+| `POST /v1/auth/two-factor/enroll/confirm` | none | anyone (needs a set-up challenge and a code) |
+| `GET /v1/auth/two-factor` | signed in | any signed-in person |
+| `POST /v1/auth/two-factor/start` | signed in | any signed-in person |
+| `POST /v1/auth/two-factor/confirm` | signed in | any signed-in person |
+| `POST /v1/auth/two-factor/disable` | signed in | any signed-in person |
+| `POST /v1/auth/two-factor/recovery-codes` | signed in | any signed-in person |
 | `POST /v1/auth/logout` | signed in | any signed-in person |
 | `GET /v1/auth/me` | signed in | any signed-in person |
 | `POST /v1/auth/password` | signed in | any signed-in person |
 | `GET /v1/auth/sessions` | signed in | any signed-in person |
 | `DELETE /v1/auth/sessions/:id` | signed in | any signed-in person |
+| `POST /v1/auth/sessions/end-others` | signed in | any signed-in person |
 | `GET /v1/workspaces` | `workspace.read` | owner, builder, client admin, client staff |
 | `POST /v1/workspaces` | `workspace.admin` | owner |
 | `PATCH /v1/workspaces/:id` | `workspace.admin` | owner |
@@ -315,8 +350,11 @@ Two rules sit on top: only an owner may put a bundle on the `live` label (builde
 | `POST /v1/users/:id/disable` | `users.admin` | owner |
 | `POST /v1/users/:id/enable` | `users.admin` | owner |
 | `POST /v1/users/:id/reset-link` | `users.admin` | owner |
+| `POST /v1/users/:id/two-factor/reset` | `users.admin` | owner |
 | `GET /v1/outbox` | `users.admin` | owner |
 | `GET /v1/account-events` | `users.admin` | owner |
+| `GET /v1/security/two-factor` | `users.admin` | owner |
+| `PUT /v1/security/two-factor` | `users.admin` | owner |
 | `GET /v1/client/overview` | `status.read` | owner, builder, client admin, client staff |
 | `GET /v1/client/runs` | `status.read` | owner, builder, client admin, client staff |
 | `GET /v1/client/runs/:id` | `status.read` | owner, builder, client admin, client staff |
@@ -472,6 +510,14 @@ Who is told, per workspace, when a run waits for a person. Test runs are not ann
 | `GET /v1/review-notices` | owner | | `{enabled, emails, slack: {configured, from, envName?}, canStoreSecret, mailConfigured, linkBase, linkLocalOnly, failures, people}`. The webhook address is never returned |
 | `PUT /v1/review-notices` | owner | `enabled?, emails?, webhookUrl?, webhookEnv?` | the same view. `webhookUrl` (a `https://hooks.slack.com/` address) is stored as a secret; where the secret store is read only, give `webhookEnv`, the name of an `AP_NOTIFY_...` environment variable that holds it. `null` removes the webhook |
 | `POST /v1/review-notices/test` | owner | | `{results: [{channel, to, ok, error?}]}`, a test message to everyone listed |
+
+`PUT` also takes `answerLinks?` and `linkHours?` (1 to 168); the view has both and, where links cannot work, `answerLinksUnavailable` with the reason.
+
+`PUT` also takes `slackButtons` (`{botEnv, signingEnv, channel, users: [{id, email}]}`, or `null` to turn them off); the two names are `AP_NOTIFY_...` variables on the server.
+
+`POST /hooks/slack/:tenantId` is Slack's interactivity address for one workspace: 401 without a valid signature of that workspace's signing secret or while the buttons are off; only listed, active members can answer, once.
+
+`GET /hr/:token` and `POST /hr/:token` are the public pages behind the link in a reviewer's email: the signature, expiry, workspace, switch, address list and membership are checked each time; `GET` changes nothing; `POST` (form fields `decision` = `approve`, `change` or `reject`, `comment`, `changes`) answers the review once.
 
 ### Schedules
 

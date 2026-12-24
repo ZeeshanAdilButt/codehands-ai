@@ -101,7 +101,7 @@ Everything else is refused, so that a connection cannot send the platform's own 
 
 ## Telling reviewers that a run waits
 
-When a run stops to wait for a person, the server can email your reviewers and post to a Slack channel, with a link to the review. The link signs nobody in: the reviewer signs in with their own account, then answers. Each review is announced once per recipient (a failed send is tried again up to five times, five minutes apart). The message holds the workspace, workflow, step and link, and nothing from the run. Reviews that were already waiting when you turn this on are not announced, and neither are test runs (a run on the draft, or one started with Run a test in the console). An address or a mail server added later is told about every review that started waiting since then and still waits.
+When a run stops to wait for a person, the server can email your reviewers and post to a Slack channel, with a link to the review. The link signs nobody in: the reviewer signs in with their own account, then answers, unless you allow answering from the email or from Slack (see the end of this section). Each review is announced once per recipient (a failed send is tried again up to five times, five minutes apart). The message holds the workspace, workflow, step and link, and nothing from the run (Slack buttons, if set up, also show the question and the data). Reviews that were already waiting when you turn this on are not announced, and neither are test runs (a run on the draft, or one started with Run a test in the console). An address or a mail server added later is told about every review that started waiting since then and still waits.
 
 1. Set these lines in `.env`. Email and Slack are each optional.
    ```
@@ -127,6 +127,10 @@ rm jar
 ```
 
 On your own machine (`pnpm start`, no Docker) the same screen takes the webhook address itself and keeps it in the local secret store. Set `SMTP_URL` for email. Links then start with `http://127.0.0.1:8788` and open only on that machine.
+
+**Answering from the email.** Off per workspace until the agency owner turns it on under Alerts, Tell reviewers. It needs `AP_LINK_SECRET` (at least 32 random characters), a mail server and a public `https` `AP_PUBLIC_URL`. Each address that is an active member gets a link of its own, for 72 hours unless changed (1 to 168). The page shows the workspace, workflow, step, question and the data to check, and nothing else; opening it changes nothing; the answer counts once and is in the audit log. The person, the switch, the address list and the workspace are checked again on every use. Whoever holds the link can answer as that person, and no password or second sign-in step is asked, so leave it off where a workspace needs both. Turn it off, remove the address, disable the person or change `AP_LINK_SECRET` to stop links already sent. Email links can answer every review of the workspace sent to that address.
+
+**Answering from Slack.** Also off per workspace. In the Slack app give the bot `chat:write`, invite it to the channel, and turn on Interactivity with the request URL `https://SITE/hooks/slack/WORKSPACE_ID` (the screen shows it). Put the bot token and the signing secret in `.env` in two variables whose names start with `AP_NOTIFY_`, and run `docker compose up -d`. Then give their names, the channel and, for each person who may answer, the Slack member id and the address that person has here. The channel sees the question and the data to check. A press counts only for a listed person who is still an active member; anyone else is told privately and the message stays. Every answer and refusal is in the audit log.
 
 ## Migrations as a command
 
@@ -164,6 +168,21 @@ The API, the worker, the console and the desktop server write one JSON object pe
 `level` is `info`, `warn` or `error`. `workspace` and `run` are there when the line is about one. The events worth an alert are `run failed`, `run job failed`, `request failed` (an API answer of 500), `worker could not take a job` and the `... failed` lines of the timers; `sign-in refused` is a lock after too many wrong passwords. A request is named by its route as registered (`GET /v1/runs/:id`), never by the address that was called, and no header or body is written. Of an error only the message is kept, on one line, cut at 500 characters, with passwords in addresses, values named as a password, token, secret or key, bearer tokens, session, invitation and reset tokens, common provider keys and Slack webhook addresses masked. What another system answered or a model said (after `failed with 422:`, `answered 400:` and the like) is left out too, because it can repeat what was sent; the run record has the whole message, and the log line has the run id. The mask works on shapes: any other message, such as one a component of your own writes, can still quote data from a run, so do not put secrets or customer text in the errors you throw.
 
 `docker compose logs api worker` shows them.
+
+## Who is told when something stops
+
+The API and every worker check once a minute: the database, the workers, each timer, jobs that stay queued, failing runs and model calls, a full disk and an old backup. Set at least one of these in `.env`, or only the log says it:
+
+- `AP_OPERATOR_SLACK_WEBHOOK`: a Slack incoming webhook. `AP_OPERATOR_EMAIL`: addresses, comma separated (needs `SMTP_URL`). One message when a problem starts, again after 6 hours if it goes on, and one when it is over. A message names no workspace, run or person.
+- `AP_HEARTBEAT_URL`: an outside check that expects a ping (healthchecks.io or similar). The API calls it every minute only while nothing critical is open, so the outside service notices a dead host, a dead API or a lost network, which the server itself cannot say. Treat the address as a secret.
+
+`pnpm ops status` prints the same checks on demand and exits 1 when one is critical. What to do about each problem is in the [runbook](runbook.md).
+
+Also point an uptime monitor at `https://<site>/readyz`. `AP_BACKUP_MAX_AGE_HOURS` (26 under compose) is how old the last good backup may be.
+
+## Metrics
+
+With `AP_METRICS_TOKEN` set, the API answers `GET /metrics` in the Prometheus text format to `authorization: Bearer <that token>` (not `AP_API_KEY`). The front door answers 404 for it, so scrape from inside the compose network, at `http://api:8787/metrics`. Taking the block out of `deploy/Caddyfile` makes it public with the token as the only guard. One target is enough: the numbers cover every worker.
 
 ## Backups
 
@@ -263,4 +282,4 @@ On Windows with Docker Desktop use WSL or Git Bash for the `sed` and `curl` line
 - Object storage for files, a cloud secret manager adapter, a shared (not per process) login throttle.
 - pg-boss as the queue; today the Postgres queue in `packages/adapters/src/queue.ts` runs.
 - Zero-downtime deploys: `docker compose up -d --build` replaces the API and workers one service at a time with a short gap. Runs in flight resume from their checkpoints.
-- Alerting on a failed backup beyond the container log. Point the client's monitoring at the `backup` container's log, or at the age of the newest file in the volume.
+- Alerting on a failed backup where no compose `backup` service runs: the operator check watches the age of the backup heartbeat, which only `deploy/backup-loop.sh` writes. With another backup tool, watch it there.

@@ -3,6 +3,11 @@ import { hasRedaction, openState, recording, redactor, sealState, workingValue }
 import type { HumanAnswer, DatabaseRoot, Logger, Queue, RunProcessor } from '@ap/ports'
 
 export const RUN_QUEUE = 'runs'
+/** Where an answer to a review came from, for the audit log. */
+export interface AnswerOrigin {
+  via?: 'console' | 'email-link' | 'slack' | 'mcp'
+  slackUser?: string
+}
 /** `reviewId` says which review the answer is for, so a message delivered twice can never answer a later one. */
 export type RunJob = { type: 'start'; runId: string } | { type: 'resume'; runId: string; answer: HumanAnswer; reviewId?: string } | { type: 'sealedResume'; runId: string; state: string; reviewId?: string }
 
@@ -287,7 +292,7 @@ export class RunsService {
    * message is added on every call (its dedupe key makes that harmless), so a call that died between the two
    * steps is repaired by the next one.
    */
-  async answerReview(tenantId: string, reviewId: string, answer: HumanAnswer): Promise<{ runId: string }> {
+  async answerReview(tenantId: string, reviewId: string, answer: HumanAnswer, o: AnswerOrigin = {}): Promise<{ runId: string }> {
     const db = this.root.forTenant(tenantId)
     const r = (await db.query('select id, run_id, status, options from reviews where id = $1', [reviewId]))[0]
     if (!r) throw new NotFoundError(`review ${reviewId} not found`)
@@ -298,10 +303,19 @@ export class RunsService {
     const safe = await recording(db, tenantId)
     const recorded = safe.json(answer)
     const pending = recorded === JSON.stringify(answer) ? null : sealState([tenantId, r.run_id, 'resume'], JSON.stringify(answer), this.executionKey)
-    const won = await db.query(
-      `update reviews set status = 'answered', answer = $2::jsonb, answered_by = $3, pending_answer = $4, answered_at = now() where id = $1 and status = 'asked' returning id`,
-      [reviewId, recorded, answer.by ?? null, pending],
-    )
+    // the answer that counts and its audit row are written together, or neither is
+    const won = await db.transaction(async (tx) => {
+      const rows = await tx.query(
+        `update reviews set status = 'answered', answer = $2::jsonb, answered_by = $3, pending_answer = $4, answered_at = now() where id = $1 and status = 'asked' returning id`,
+        [reviewId, recorded, answer.by ?? null, pending],
+      )
+      if (rows.length) {
+        // names of the corrected fields only: no values and no comment
+        const detail = { decision: answer.decision, via: o.via, runId: r.run_id, changed: Object.keys(answer.changes ?? {}), slackUser: o.slackUser }
+        await tx.query(`insert into audit_log (tenant_id, actor, action, target, detail) values ($1,$2,'review.answered',$3,$4::jsonb)`, [tenantId, answer.by ?? 'system', reviewId, JSON.stringify(detail)])
+      }
+      return rows
+    })
     let stored: HumanAnswer | null = answer
     let sealed: string | null = pending
     let by: string | null = null
@@ -373,6 +387,9 @@ export class Worker {
     // another worker may have taken the message (this one looked dead for too long): then this pass must stop
     const lost = new AbortController()
     this.jobs.add(lost)
+    const what = { workspace: msg.tenantId, run: job.runId, job: msg.id, type: job.type, attempt: msg.attempts }
+    const started = Date.now()
+    this.o.log?.info('run job started', what)
     const beat = setInterval(() => void this.queue.touch(msg.id, msg.attempts).then((mine) => { if (mine === false) lost.abort(new Error('another worker took this run over')) }).catch(() => {}), this.o.heartbeatMs ?? 30_000)
     try {
       const resume = job.type === 'sealedResume'
@@ -383,6 +400,7 @@ export class Worker {
       // a box with retry_for waits for its next round: the run starts again then, from its checkpoint
       if (r.retryAt) await this.queue.enqueue({ tenantId: msg.tenantId, queue: RUN_QUEUE, payload: { type: 'start', runId: job.runId } satisfies RunJob, runAt: r.retryAt, dedupeKey: `retry:${job.runId}:${r.retryAt.toISOString()}` })
       await this.queue.complete(msg.id, msg.attempts)
+      this.o.log?.info('run job finished', { ...what, status: r.status, ms: Date.now() - started })
     } catch (e) {
       // stopped by us, and the pass is over: the message goes back as it was, and the next worker goes on from the checkpoint
       if (lost.signal.reason instanceof Shutdown) {

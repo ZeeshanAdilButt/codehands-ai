@@ -210,3 +210,28 @@ describe('CI workflow', () => {
     expect(text).not.toContain('secrets.')
   })
 })
+
+describe('the runbook', () => {
+  const book = () => read('docs/runbook.md')
+  it('has ten numbered sections and names only commands and services that exist', () => {
+    const t = book()
+    expect([...t.matchAll(/^## (\d+)\. /gm)].map((m) => Number(m[1]))).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
+    const ops = read('apps/cli/src/ops.ts')
+    const commands = [...t.matchAll(/pnpm ops ([a-z-]+)/g)].map((m) => m[1])
+    expect(commands).toContain('status')
+    for (const c of commands) expect(ops, c).toContain(`cmd === '${c}'`)
+    const named = [...t.matchAll(/docker compose (?:logs|ps|up|restart|exec|run|stop)((?: +(?:--?[a-z-]+(?:[ =](?:\d+[mhs]|[a-z]+=\d+|\/bin\/sh))?|[a-z]+))+)/g)]
+    for (const m of named) {
+      // the words before the first one that is not a flag or a service
+      for (const w of m[1].trim().split(/\s+/)) {
+        if (w.startsWith('-') || /^\d|=|^\//.test(w)) continue
+        expect(Object.keys(services), m[0]).toContain(w)
+        if (/docker compose (run|exec)/.test(m[0])) break
+      }
+    }
+  })
+  it('is where the deployment guide sends a person', () => {
+    expect(read('docs/deploy.md')).toContain('(runbook.md)')
+    expect(read('docs/README.md')).toContain('(runbook.md)')
+  })
+})

@@ -154,7 +154,7 @@ Step retries are only safe because of **idempotency**: doing the same thing twic
 
 Add rules that are not up to the model at all. For example: "an order over 10,000 always needs a person".
 
-**In Code Hands AI.** A `reviews/person` box calls `ctx.askHuman`. The engine saves a checkpoint, marks the run `waiting`, and lets the worker go. When someone answers (in the console, or by a signed Slack, WhatsApp or email link), a `resume` job continues the run exactly where it stopped. If two people answer at once, one wins. If the person corrects the data, the correction is stored as feedback, which later feeds the quality loop ([7](#7-tests-and-judges-know-if-a-change-made-things-better)).
+**In Code Hands AI.** A `reviews/person` box calls `ctx.askHuman`. The engine saves a checkpoint, marks the run `waiting`, and lets the worker go. When someone answers (in the console, or, where the owner allowed it, from a signed email link or a Slack button), a `resume` job continues the run exactly where it stopped. If two people answer at once, one wins. If the person corrects the data, the correction is stored as feedback, which later feeds the quality loop ([7](#7-tests-and-judges-know-if-a-change-made-things-better)).
 
 Policy rules (`packages/services/src/policy.ts`) are simple on purpose: compare a number in an action's input (`gt`, `lt`, `equals`), then `block` the action or require review. The demo has one rule: orders over 10,000 need a person.
 
@@ -162,7 +162,7 @@ There is no auto-approve anywhere. A review can be answered only by a person wit
 
 **See it.** Run `pnpm demo`: two orders pause for a person (an unknown product, and a total above the limit) and finish after the order desk answers. In the console, open Review, answer, and watch the run resume.
 
-**Limits.** Slack, WhatsApp and email-link answers are open to whoever holds the link, unless the route lists `allowedUsers`. Both channels were only tested against stand-ins.
+**Limits.** Answering outside the console is off until the owner turns it on. An email link lets whoever holds it answer as that person, without a password or second step, until it expires. WhatsApp is not available. Both channels were only tested against stand-ins.
 
 ---
 

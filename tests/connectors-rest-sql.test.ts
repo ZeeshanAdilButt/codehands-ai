@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest'
-import { createPgliteDatabase } from '@ap/adapters'
+import { createPgliteDatabase, FetchHttp } from '@ap/adapters'
+import { guardedFetch } from '@ap/core'
 import {
-  authFromConnection, bindParams, checkReadOnlySql, createRestHttp, createSqlDatabase, mssqlDriverFromPool, mysqlDriverFromPool, parseSecret, pgDriverFromPool, restDriver, SqlRefused,
+  authFromConnection, bindParams, checkReadOnlySql, connectMcp, createRestHttp, createSqlDatabase, mssqlDriverFromPool, mysqlDriverFromPool, parseSecret, pgDriverFromPool, restDriver, SqlRefused,
   type SqlDriver,
 } from '@ap/connectors'
 import { fakeFetch, noSleep } from './connectors-helpers.ts'
@@ -210,5 +211,59 @@ describe('SQL connector', () => {
     expect(queries).toEqual(['select count(*) as n from orders where id = @p1'])
     expect(inputs).toEqual([['p1', 9]])
     await expect(db.query("exec xp_cmdshell 'dir'")).rejects.toBeInstanceOf(SqlRefused)
+  })
+})
+
+describe('addresses that are never called', () => {
+  const metadata = [
+    'http://169.254.169.254/latest/meta-data/', 'http://2852039166/x', 'http://[fe80::1]/x', 'http://[fd00:ec2::254]/x',
+    'http://[::ffff:169.254.169.254]/x', 'http://metadata.google.internal./computeMetadata/v1/', 'http://100.100.100.200/x',
+  ]
+
+  it('refuses metadata and link-local addresses before anything is sent', async () => {
+    const f = fakeFetch(() => ({ json: { leaked: true } }))
+    for (const url of metadata) {
+      const rest = createRestHttp({ baseUrl: new URL(url).origin, fetch: f.fetch, maxRetries: 0, auth: { type: 'bearer', token: 'T' } })
+      await expect(rest.request({ method: 'GET', url: '/x' }), url).rejects.toThrow(/metadata/)
+      await expect(new FetchHttp({ fetch: f.fetch as any }).request({ method: 'GET', url }), url).rejects.toThrow(/metadata/)
+    }
+    expect(f.seen).toEqual([])
+    await expect(new FetchHttp({ fetch: f.fetch as any }).request({ method: 'GET', url: 'file:///etc/passwd' })).rejects.toThrow(/http/)
+  })
+
+  it('refuses a redirect to one, and a name that resolves to one', async () => {
+    const f = fakeFetch((r) => (r.url.startsWith('https://api.example.test') ? { status: 302, headers: { location: 'http://169.254.169.254/x' } } : { json: {} }))
+    const rest = createRestHttp({ baseUrl: 'https://api.example.test', fetch: f.fetch, maxRetries: 0 })
+    await expect(rest.request({ method: 'GET', url: '/a' })).rejects.toThrow(/metadata/)
+    expect(f.seen.map((s) => s.url)).toEqual(['https://api.example.test/a'])
+    await expect(guardedFetch(f.fetch, { resolve: async () => ['10.0.0.1', '169.254.170.2'] })('http://looks-fine.example.test/')).rejects.toThrow(/metadata/)
+  })
+
+  it('still calls private networks and follows a redirect, without credentials once the host changes', async () => {
+    const f = fakeFetch((r) => {
+      if (r.url === 'http://192.168.1.20/a') return { status: 307, headers: { location: '/b' } }
+      if (r.url === 'http://192.168.1.20/b') return { status: 303, headers: { location: 'http://files.example.test/c' } }
+      if (r.url === 'http://files.example.test/c') return { json: { ok: true } }
+      if (r.url === 'http://localhost:9/loop') return { status: 302, headers: { location: '/loop' } }
+    })
+    const call = guardedFetch(f.fetch, { resolve: false })
+    const res = await call('http://192.168.1.20/a', { method: 'POST', body: 'x', headers: { authorization: 'Bearer T', 'x-api-key': 'K', accept: 'application/json', 'content-type': 'text/plain' } })
+    expect(await res.json()).toEqual({ ok: true })
+    expect(f.seen.map((s) => [s.method, s.headers.authorization, s.body])).toEqual([['POST', 'Bearer T', 'x'], ['POST', 'Bearer T', 'x'], ['GET', undefined, undefined]])
+    expect(f.seen[2].headers).toEqual({ accept: 'application/json' })
+    await expect(call('http://localhost:9/loop')).rejects.toThrow(/redirects/)
+  })
+
+  it('sends a connection secret to the host of its base address only', async () => {
+    const f = fakeFetch(() => ({ json: {} }))
+    const http = new FetchHttp({ baseUrl: 'https://api.example.test', headers: { authorization: 'Bearer SECRET' }, fetch: f.fetch as any })
+    await http.request({ method: 'GET', url: '/a' })
+    await http.request({ method: 'GET', url: 'https://elsewhere.example.test/a' })
+    await http.request({ method: 'GET', url: '@elsewhere.example.test/a' })
+    expect(f.seen.map((s) => s.headers.authorization)).toEqual(['Bearer SECRET', undefined, undefined])
+  })
+
+  it('checks the address of an MCP server too', async () => {
+    await expect(connectMcp({ name: 'x', server: { type: 'http', url: 'http://169.254.169.254/mcp' } })).rejects.toThrow(/metadata/)
   })
 })

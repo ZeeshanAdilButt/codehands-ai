@@ -25,6 +25,13 @@ export function registerRoutes(extra: Record<string, Gate>): void {
 }
 
 export const ROUTES: Record<string, Gate> = {
+  // checked by its own token (AP_METRICS_TOKEN), and absent without one
+  'GET /metrics': 'public',
+  // answering a review from a signed email link: the handler checks the signature and the person
+  // Slack buttons: the handler checks the workspace's signing secret and the person
+  'POST /hooks/slack/:tenantId': 'public',
+  'GET /hr/:token': 'public',
+  'POST /hr/:token': 'public',
   // ---- sign-in and accounts ----
   'GET /v1/auth/status': 'public',
   'POST /v1/auth/setup': 'public',
@@ -38,11 +45,21 @@ export const ROUTES: Record<string, Gate> = {
   'GET /v1/oauth/google/email/start': P('connections.write'),
   'GET /v1/oauth/google/email/callback': 'public',
   'POST /v1/ingress/slack/:tenantId/:source': 'public',
+  'GET /v1/auth/two-factor/challenge': 'public',
+  'POST /v1/auth/two-factor/verify': 'public',
+  'POST /v1/auth/two-factor/enroll/start': 'public',
+  'POST /v1/auth/two-factor/enroll/confirm': 'public',
+  'GET /v1/auth/two-factor': 'session',
+  'POST /v1/auth/two-factor/start': 'session',
+  'POST /v1/auth/two-factor/confirm': 'session',
+  'POST /v1/auth/two-factor/disable': 'session',
+  'POST /v1/auth/two-factor/recovery-codes': 'session',
   'POST /v1/auth/logout': 'session',
   'GET /v1/auth/me': 'session',
   'POST /v1/auth/password': 'session',
   'GET /v1/auth/sessions': 'session',
   'DELETE /v1/auth/sessions/:id': 'session',
+  'POST /v1/auth/sessions/end-others': 'session',
 
   // ---- workspaces, members, invitations ----
   'GET /v1/workspaces': P('workspace.read', true),
@@ -58,8 +75,11 @@ export const ROUTES: Record<string, Gate> = {
   'POST /v1/users/:id/disable': P('users.admin', true),
   'POST /v1/users/:id/enable': P('users.admin', true),
   'POST /v1/users/:id/reset-link': P('users.admin', true),
+  'POST /v1/users/:id/two-factor/reset': P('users.admin', true),
   'GET /v1/outbox': P('users.admin', true),
   'GET /v1/account-events': P('users.admin', true),
+  'GET /v1/security/two-factor': P('users.admin', true),
+  'PUT /v1/security/two-factor': P('users.admin', true),
 
   // ---- the client's own view ----
   'GET /v1/client/overview': P('status.read'),

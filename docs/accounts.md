@@ -11,7 +11,7 @@ How people get into Code Hands AI and what each of them can touch. This replaces
 | Role | Scope | In short |
 | --- | --- | --- |
 | `agency-owner` | all workspaces | everything, including people, workspaces, models, budgets, going live |
-| `agency-builder` | all workspaces | builds: workflows, bundles, connections, tests, runs. Cannot put a bundle on `live`, manage people or workspaces, change models or budgets, purge data |
+| `agency-builder` | all workspaces | builds: workflows, bundles, connections, tests, runs. Cannot put a bundle on `live` or `canary`, manage people or workspaces, change models or budgets, purge data |
 | `client-admin` | their workspace | the client view, review answers, runs, replays and cancels, tests, memories, their own people. Prompts only if the workspace allows |
 | `client-staff` | their workspace | the client view, answers the review queue, starts runs, proposes memories |
 
@@ -22,7 +22,7 @@ The agency sees all its clients. A client user sees only their workspace: asking
 1. `apps/control-api/src/permissions.ts` gives every route one gate: `public`, `session`, or a permission.
 2. `apps/control-api/src/auth.ts` runs before every `/v1` handler: it finds the route's gate, authenticates, picks the workspace, and checks the role holds the permission. A route with no entry is refused (`503`), so a forgotten route is never open.
 3. `packages/services/src/accounts/roles.ts` holds the matrix (permission to roles) and the rules for who may grant which role.
-4. Handlers do not test roles. The few that narrow lists (members, invitations) use the caller's seats. The one extra rule, only an owner puts a bundle on `live`, is in the labels handler.
+4. Handlers do not test roles. The few that narrow lists (members, invitations) use the caller's seats. The extra rules are in their handlers: only an owner puts a bundle on `live` or `canary`, only those who build start a version that is not live, and a replay with its own prompt text needs `prompts.write`.
 5. RLS in Postgres is the backstop: services use a handle bound to the tenant from step 2, and the database enforces it even if a handler had a bug.
 
 Tests: `tests/accounts.test.ts` (accounts, matrix, grants), `tests/auth-api.test.ts` (sign-in over HTTP, and every route against every role and the machine key, 300 pairs, plus a check that no route lacks a gate), `tests/client-view.test.ts` (what clients see and cannot see), `tests/oauth.test.ts`, `tests/smtp.test.ts`.
@@ -38,6 +38,19 @@ Tests: `tests/accounts.test.ts` (accounts, matrix, grants), `tests/auth-api.test
 - A session is a random token (`jfs_...`). Only its SHA-256 hash is stored. It lives 7 days idle and 30 days at most. A password change or reset ends the other sessions; disabling a user ends all of theirs.
 - The token travels as an HttpOnly, SameSite=Lax cookie (Secure when the console address is https) or as a bearer token. A cookie used for a write from a foreign `Origin` is refused.
 - Every sign-in, failed sign-in, password change, invitation, role change and so on writes a row to `account_events` (the owner reads it at `GET /v1/account-events`).
+
+## Two-step sign-in
+
+A person can add a second step: a six digit code from any authenticator app (TOTP, RFC 6238: SHA-1, 6 digits, 30 seconds). **The server's clock must be right**, or every code is refused.
+
+- Every way of signing in ends at one gate: password, first-run setup, accepting an invitation, GitHub and Google. They give no session until the code is given. The desktop app is the one exception: it has no sign-in screen and proves itself with a secret of its own launch.
+- Turning it on asks for the current password, shows a key, and takes effect only once a code from that key is right. The other sessions end then.
+- Ten **recovery codes** are shown once. Each works once, in the same field as the app's code. Only their hashes are kept.
+- A code works once. A sign-in step lasts 10 minutes and takes 5 tries; an account takes 10 wrong codes an hour, counted in the database.
+- The key is sealed (AES-256-GCM) before it is stored. A server needs `AP_ACCOUNT_KEY` (at least 24 random characters; keep a copy outside the server; every process on the same database needs the same value). The local console makes `account.key` in its data folder; pointed at a server's database it needs the server's `AP_ACCOUNT_KEY`. Without a key nobody can turn two-step sign-in on. With a different key the app codes stop working (`secret_unreadable`), recovery codes still do, and the owner can reset the person.
+- **Requiring it.** An owner sets one rule for the installation: `off` (the default), `agency` (everyone with an agency seat) or `everyone` (`PUT /v1/security/two-factor`). The owner must have it on first. Turning it on signs out everyone it covers who has not set it up; they set it up at their next sign-in (whoever knows the password at that moment binds their own phone, which the sign-in log shows and an owner can reset). A covered person cannot turn it off. `pnpm ops two-factor-off` sets the rule back to `off` from the server.
+- **A lost phone and lost recovery codes:** another owner resets the person (`POST /v1/users/:id/two-factor/reset`). For the only owner, run this on the server: `pnpm ops two-factor-reset --email you@agency.example` (in compose: `docker compose run --rm api pnpm ops two-factor-reset --email ...`). It needs no `AP_ACCOUNT_KEY`. The person then signs in with the password and sets it up again. With the embedded database, stop the app first.
+- The machine key and the MCP token are keys, not people: they have no second step. Leave `AP_API_KEY` empty when it is not used.
 
 ## Becoming the first owner
 
@@ -102,4 +115,4 @@ Client users get the client view (`/v1/client/...`), the review queue and run st
 - **The login throttle is in memory.** The counts of wrong passwords (8 per email, 64 per address, in 15 minutes) and of reset requests (5 per email per hour) live in the API process. A restart sets them to zero, and with several API replicas each counts alone, so the real limit is the number times the replicas. Run one API instance (docs/deploy.md), or put a rate limit on `/v1/auth/*` in front of it. A counter shared through Postgres is a later step.
 - **Accounts tables carry no tenant id** and no RLS: they belong to the installation and are reached only by the account service. The `tenants` table became the workspace table (status, contact email, `allow_prompts`).
 - **No self-service sign-up.** Every account comes from setup, the CLI or an invitation.
-- **No two-factor sign-in, no SSO (SAML/OIDC for a client's own identity provider), no account lockout beyond the throttle.** All are reasonable next steps for a client who asks.
+- **No passkeys or SMS codes, no SSO (SAML/OIDC for a client's own identity provider), no account lockout beyond the throttle.** All are reasonable next steps for a client who asks.
