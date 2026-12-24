@@ -17,6 +17,8 @@ before runs has no number after the next upgrade: it is used, but the screen say
 
 ### Added
 
+- Two samples of real work, both with a made-up wholesaler: `nordline-intake` (a mixed mailbox with orders in many forms) and
+  `wrong-delivery` (a complaint that waits for the customer's reply and may need two approvals).
 - `flow/wait`: a run waits for a while or until a date, without holding a worker, and goes on by itself.
 - `flow/wait` can wait for the reply to an email the run sent, at most as long as you say. Automatic replies do not count,
   and a late reply or one from somebody else starts a run of its own, linked to the first. Not yet tried with a real mailbox.

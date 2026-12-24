@@ -3,7 +3,7 @@ title: Wrong or missing goods, from complaint to credit note
 summary: A sample to try and to learn from. A customer writes that a delivery to them was wrong. When something is missing in the story the workflow asks once and waits days for the answer. Then it compares the claim with the ERP, works out the credit in code, and gets the yes of one person, or of two above 500.
 problem: A complaint takes five emails, somebody gives a credit from memory, and nobody notices that the same one was paid last month.
 business_types: [wholesale, distribution]
-tags: [sample, course, complaints, credit notes, waiting for a reply, two approvals]
+tags: [sample, complaints, credit notes, waiting for a reply, two approvals]
 systems:
   - { name: nordline-erp, kind: database (read only), why: "what was ordered, what was delivered, and which credits exist" }
   - { name: nordline-erp-write, kind: http, why: "to write the credit note, with a key so a step that is tried again writes one" }
