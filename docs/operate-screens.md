@@ -61,9 +61,17 @@ Anything that needs the time, cost or shape of a run reads the same tree the run
 
 Question: what does a person need to decide? `GET /v1/reviews` carries the question, the data to check, the run's own input (the email or document), who it is for and what started it.
 
-Queue on the left (oldest first or by workflow, overdue marked), the original and what the system understood side by side, then Approve (`A`), Change it (`E`, fields become editable, only changed fields are sent), Reject (`R`, a reason is required, quick reasons offered). `J` and `K` move. Field level confidence is shown when the box reports it (a `confidence` number for the whole item, or a map per field; a `missing` list marks absent fields). The target answer time is the "review waits too long" alert rule (24 hours by default) with a bar for the time already waited. There is no approve all: each answer is for the item on screen, and a half second pause after an item opens stops a key meant for the last one answering this one.
+Queue on the left (oldest first or by workflow, overdue marked), each row with the subject or file name and the sender. On the right, from top to bottom:
 
-The Answered tab (`GET /v1/reviews/history`) shows decision, who, how long it waited, the reason, what was changed and whether the correction was reused: a correction can be made a memory, and once that memory is approved its uses are counted.
+1. **Where it stands.** The pipeline on one line (`PipelineStrip.tsx`): the steps that ran and which way they went, the step that asks, and what each answer leads to. A step that ran opens what it got and gave. `GET /v1/reviews/:id` gives it as `path`, with names and states only, because the people who answer may not be allowed to open the run. A workflow branches, so there is no "step 4 of 6".
+2. **The original**, with every value of the result marked where it is written. Pointing at a field lights up its place and the other way round. The rules are in `review-fields.ts`: words as they are written, numbers however they are written (2210.4 is found in "2,210.40"), and nothing is guessed. A number or code that is nowhere in the original is said to be so; one that a step without a prompt looked up or worked out is called that instead.
+3. **The result**, every field open for change, a list of like things as a table. Confidence is shown when the step reports it (a `confidence` number for the whole item, or a map per field; a `missing` list marks absent fields). Fields that are the same in the original are folded as passed on. Where more than one person approves, nobody can change the values.
+
+Approve (`A`), first field (`E`), Reject (`R`, a reason is required, quick reasons offered); `J` and `K` move and `Esc` in a field undoes it. **A correction is negative feedback**: the step that gave the value (`madeBy`) is named and outlined, and the corrected output is kept in `feedback` as what it should have given. A rejection by itself is not, since a duplicate is read well and still rejected: a tick box says that the reading was wrong, and marks that step of the run as failed (`PUT /v1/runs/:id/human-label`). Both are what "Learn from these" under Quality works with.
+
+The target answer time is the "review waits too long" alert rule (24 hours by default). There is no approve all: each answer is for the item on screen, and a half second pause after an item opens stops a key meant for the last one answering this one.
+
+The Answered tab (`GET /v1/reviews/history`) shows decision, who, how long it waited, the reason, each corrected value beside what the workflow said, and whether the correction was reused. A corrected run opens in the Playground to try a better prompt; a correction can be made a memory, and once that memory is approved its uses are counted.
 
 ## Tests
 

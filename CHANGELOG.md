@@ -20,6 +20,9 @@ before runs has no number after the next upgrade: it is used, but the screen say
 - The Playground: one screen to run a workflow with a sample or an earlier run, change the input, a prompt or a model, see
   both results side by side, save what is better as a version and make it live. A test run can carry prompt texts and models
   to try, so trying makes no versions. It takes the place of Rerun on the run page.
+- A new Review screen: the pipeline with the step that asks, the email with every value marked where it was read, and the
+  result open for change beside it. A correction is negative feedback for the step that gave the value, with the corrected
+  output. `GET /v1/reviews/:id` also returns `path` and `madeBy`.
 - The stand-in systems of a blueprint are made again when a run asks for them after a restart. Before, its samples and its
   waiting runs failed until the blueprint was set up anew.
 - A Run button on Runs, on each workflow and on its page, and Try a change on a run and on a prompt.
