@@ -44,7 +44,9 @@ const FACTS = `
   insert into order_lines values
     ('LH-0931', 'C-300', 'NW-FIX-M8', 10, 12.40),
     ('LH-0931', 'C-300', 'NW-TOOL-SPN', 2, 38.00),
+    ('LH-0958', 'C-300', 'NW-FIX-M8', 10, 12.40),
     ('HH-8850', 'C-200', 'NW-CAB-3C15', 1200, 1.85),
+    ('HH-8858', 'C-200', 'NW-CAB-3C15', 1200, 1.85),
     ('HH-8861', 'C-200', 'NW-FIX-M8', 20, 12.40),
     ('BE-2244', 'C-100', 'NW-CAB-3C15', 100, 1.85),
     ('BE-2244', 'C-100', 'NW-FIX-M10', 20, 15.90);
@@ -52,7 +54,9 @@ const FACTS = `
   insert into delivery_lines values
     ('LH-0931', 'NW-FIX-M10', 10),
     ('LH-0931', 'NW-TOOL-SPN', 2),
+    ('LH-0958', 'NW-FIX-M10', 10),
     ('HH-8850', 'NW-CAB-3C15', 600),
+    ('HH-8858', 'NW-CAB-3C15', 600),
     ('HH-8861', 'NW-FIX-M8', 20),
     ('BE-2244', 'NW-CAB-3C15', 100);
 

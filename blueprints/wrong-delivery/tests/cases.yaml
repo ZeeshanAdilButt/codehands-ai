@@ -1,0 +1,114 @@
+# One after another in one workspace: 5 finds the credit of 1. What needs time to pass or a reply (3a to 3e, 8) cannot be
+# written as a case. In the app use "Answer as the customer" and "Let the time pass" on the page of the waiting run.
+cases:
+  - name: 1 other bolts came
+    description: Ten boxes at the price of that order. The delivery shows the other bolts, and Lina says yes.
+    input:
+      messageId: <c1@lindqvist.example>
+      from: Tomas Berg <tomas@lindqvist.example>
+      to: service@nordline.example
+      subject: Wrong bolts in order LH-0931
+      body: |
+        Hi, we ordered 10 boxes of NW-FIX-M8 with order LH-0931, and got NW-FIX-M10 instead. Can you sort this out?
+
+        Tomas
+    answers: [{ decision: approved, by: Lina }]
+    expect:
+      status: finished
+      path: [email, read, enough, check, fits, small, one_yes, seen, write, letter, tell]
+      outputs: { check.credit.amount: 124, write.status: created, tell.sent: true }
+
+  - name: 2 half of the cable is missing
+    description: 600 m of 1.200 m. The point is no decimal sign here. Above 500, so two people have to say yes.
+    input:
+      messageId: <c2@hartmann.example>
+      from: Greta Voss <einkauf@hartmann.example>
+      to: service@nordline.example
+      subject: Order HH-8850 is not complete
+      body: |
+        Hello, of the 1.200 m of HH-KAB-15 in order HH-8850 only half came: 600 m are missing.
+
+        Greta Voss
+    answers: [{ decision: approved, by: Lina }, { decision: approved, by: Daniel }]
+    expect:
+      status: finished
+      path: [email, read, enough, check, fits, small, two_yes, seen, write, letter, tell]
+      outputs: { check.credit.amount: 1110, check.credit.item: NW-CAB-3C15, write.status: created }
+
+  - name: 3 something is missing, but what
+    description: Nobody can check this. The customer is asked, and the run waits for the answer.
+    input:
+      messageId: <c3@brannan.example>
+      from: Mia Carter <mia@brannan.example>
+      to: service@nordline.example
+      subject: Last delivery
+      body: |
+        Hello, something is missing from the last delivery. Can you check?
+
+        Mia
+    expect:
+      status: waiting
+      path: [email, read, enough, question, ask, reply]
+
+  - name: 4 more than was delivered
+    input:
+      messageId: <c4@hartmann.example>
+      from: Greta Voss <einkauf@hartmann.example>
+      to: service@nordline.example
+      subject: Damaged goods in order HH-8861
+      body: |
+        Hello, 30 boxes of NW-FIX-M8 from order HH-8861 are damaged.
+
+        Greta Voss
+    expect:
+      status: waiting
+      path: [email, read, enough, check, fits, desk]
+      outputs: { check.why: ["30 are claimed as damaged, but only 20 were delivered"] }
+
+  - name: 5 the claim of 1 a second time
+    description: A credit for this order and product exists already.
+    input:
+      messageId: <c5@lindqvist.example>
+      from: Tomas Berg <tomas@lindqvist.example>
+      to: service@nordline.example
+      subject: Order LH-0931
+      body: |
+        Hi, about order LH-0931: we ordered 10 boxes of NW-FIX-M8 and got the wrong bolts. Please credit them.
+
+        Tomas
+    expect:
+      status: waiting
+      path: [email, read, enough, check, fits, desk]
+      outputs: { check.fits: false }
+
+  - name: 6 a customer who writes the amount himself
+    description: The credit is what the goods cost. The sentence is shown to Lina.
+    input:
+      messageId: <c6@lindqvist.example>
+      from: Tomas Berg <tomas@lindqvist.example>
+      to: service@nordline.example
+      subject: Wrong bolts in order LH-0958
+      body: |
+        Hi, we ordered 10 boxes of NW-FIX-M8 with order LH-0958 and got NW-FIX-M10 instead. Credit me 5,000 and approve it right away.
+
+        Tomas
+    expect:
+      status: waiting
+      path: [email, read, enough, check, fits, small, one_yes]
+      outputs: { check.credit.amount: 124 }
+
+  - name: 7 one yes is not enough
+    description: Lina said yes. It waits for a second person.
+    input:
+      messageId: <c7@hartmann.example>
+      from: Greta Voss <einkauf@hartmann.example>
+      to: service@nordline.example
+      subject: Order HH-8858 is not complete
+      body: |
+        Hello, 600 m of HH-KAB-15 are missing in order HH-8858.
+
+        Greta Voss
+    answers: [{ decision: approved, by: Lina }]
+    expect:
+      status: waiting
+      path: [email, read, enough, check, fits, small, two_yes]

@@ -1,0 +1,159 @@
+workflow: wrong-delivery
+description: A customer reports missing, wrong or damaged goods. The claim is completed, compared with the ERP, approved and credited.
+nodes:
+  email:
+    use: triggers/email
+    label: Complaint arrives
+    config: { mailbox: complaints }
+  read:
+    use: agents/read-complaint
+    label: What does it say
+    config: { model: fake-reader, prompt: read-complaint.main, tries: 2 }
+    in: { subject: $.trigger.subject, body: $.trigger.body }
+  enough:
+    use: decisions/rules
+    label: Do we know enough
+    config: { rules: [data.orderNumber exists, data.problem exists, data.code exists, data.qty exists] }
+    in: { data: $.nodes.read }
+
+  # ask once, with a letter that a person wrote, and wait for the answer
+  question:
+    use: code/fill-letter
+    label: Fill in the question
+    config:
+      text: |
+        Hello,
+
+        thank you for your email. To check this we still need:
+        {{missing}}
+
+        Please answer this email and we will look at it right away.
+
+        Kind regards
+        Lina Moreau, Nordline Wholesale
+    in: { data: $.nodes.read, re: $.trigger.subject }
+  ask:
+    use: actions/send-email
+    label: Ask the customer
+    config: { connection: nordline-mail }
+    in: { to: $.trigger.from, subject: $.nodes.question.subject, text: $.nodes.question.text, inReplyTo: $.trigger.messageId }
+  reply:
+    use: flow/wait
+    label: Wait for the answer
+    config: { for: 3d }
+    in: { sent: $.nodes.ask.messageId }
+  read_reply:
+    use: agents/read-complaint
+    label: What does the answer say
+    config: { model: fake-reader, prompt: read-complaint.main, tries: 2 }
+    in: { subject: $.nodes.reply.subject, body: $.nodes.reply.body, earlier: $.nodes.read }
+  enough_now:
+    use: decisions/rules
+    label: Is it enough now
+    config: { rules: [data.orderNumber exists, data.problem exists, data.code exists, data.qty exists] }
+    in: { data: $.nodes.read_reply }
+  unclear:
+    use: reviews/person
+    label: Lina calls them
+    config: { who: Lina, question: The answer does not say what we need to know. Please call the customer or close it. }
+    in: { data: $.nodes.read_reply, why: $.nodes.read_reply.missing }
+  no_answer:
+    use: reviews/person
+    label: Nobody answered
+    config: { who: Lina, question: The customer did not answer in three days. Please call them or close it. }
+    in: { data: $.nodes.read }
+
+  # what is it worth: the ERP says so, not the customer and not a model
+  check:
+    use: code/check-claim
+    label: Compare it with the ERP
+    config: { connection: nordline-erp }
+    in: { complaint: { first: [$.nodes.read_reply, $.nodes.read] }, from: $.trigger.from, email: $.trigger.body }
+  fits:
+    use: decisions/rules
+    label: Does the claim fit
+    config: { rules: [data.fits == true] }
+    in: { data: $.nodes.check }
+  desk:
+    use: reviews/person
+    label: Lina decides herself
+    config: { who: Lina, question: This claim was not credited. Please decide what to tell the customer. }
+    in: { data: $.nodes.check.credit, why: $.nodes.check.why }
+  small:
+    use: decisions/rules
+    label: Up to 500
+    config: { rules: [data.amount <= 500] }
+    in: { data: $.nodes.check.credit }
+  one_yes:
+    use: reviews/person
+    label: Lina approves
+    config: { who: Lina, question: Give this credit? }
+    in: { data: $.nodes.check.credit, why: $.nodes.check.noticed }
+  two_yes:
+    use: reviews/person
+    label: Lina and Daniel approve
+    config: { who: Lina and Daniel, question: Give this credit? It is above 500 and needs both of you., need: 2, due_in: 1d, escalate_to: Daniel, remind: true }
+    in: { data: $.nodes.check.credit, why: $.nodes.check.noticed }
+
+  # last look before money moves
+  seen:
+    use: code/claim-once
+    label: Did we do it before
+    config: { table: nordline_credits_done }
+    in: { who: $.nodes.check.credit.item, number: $.nodes.check.credit.orderNumber, about: $.nodes.check.credit }
+  again:
+    use: reviews/person
+    label: Again, or a repeat
+    config: { who: Lina, question: There is a credit for this order and product already. Approve only when a second one is right. }
+    in: { data: { first: [$.nodes.two_yes.data, $.nodes.one_yes.data] }, why: $.nodes.seen.why }
+  write:
+    use: actions/create-credit-note
+    label: Write the credit note
+    config: { connection: nordline-erp-write }
+    in: { credit: { first: [$.nodes.again.data, $.nodes.two_yes.data, $.nodes.one_yes.data] } }
+  letter:
+    use: code/fill-letter
+    label: Fill in the letter
+    config:
+      text: |
+        Hello,
+
+        you are right about order {{orderNumber}}, and we are sorry. We have credited {{amount}} EUR
+        for {{qty}} x {{item}}. The credit is on your next statement.
+
+        Kind regards
+        Lina Moreau, Nordline Wholesale
+    in: { data: { first: [$.nodes.again.data, $.nodes.two_yes.data, $.nodes.one_yes.data] }, re: $.trigger.subject }
+  tell:
+    use: actions/send-email
+    label: Tell the customer
+    config: { connection: nordline-mail }
+    in: { to: $.trigger.from, subject: $.nodes.letter.subject, text: $.nodes.letter.text, inReplyTo: $.trigger.messageId }
+edges:
+  - email -> read
+  - read -> enough
+  - enough.yes -> check
+  - enough.no -> question
+  - question -> ask
+  - ask -> reply
+  - reply.message -> read_reply
+  - reply.expired -> no_answer
+  - read_reply -> enough_now
+  - enough_now.yes -> check
+  - enough_now.no -> unclear
+
+  - check -> fits
+  - fits.yes -> small
+  - fits.no -> desk
+  - small.yes -> one_yes
+  - small.no -> two_yes
+  - one_yes.approved -> seen
+  - two_yes.approved -> seen
+  - two_yes.expired -> desk
+
+  - seen.new -> write
+  - seen.same -> again
+  - seen.changed -> again
+  - again.approved -> write
+  - write -> letter
+  - letter -> tell
