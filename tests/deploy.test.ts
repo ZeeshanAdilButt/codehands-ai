@@ -227,6 +227,11 @@ describe('CI workflow', () => {
     expect(steps('real-postgres')).toContain('pnpm ops migrate')
     expect(wf.jobs['real-postgres'].services.postgres.image).toMatch(/^postgres:\d/)
   })
+  it('scans the whole history for committed secrets', () => {
+    expect(steps('secret-scan')).toMatch(/gitleaks:v\d+\.\d+\.\d+@sha256:[0-9a-f]{64} git --redact/)
+    expect((wf.jobs['secret-scan'].steps as any[])[0].with['fetch-depth']).toBe(0)
+    expect(read('.gitleaks.toml')).toContain('useDefault = true')
+  })
   it('pins every action to a major version and reads no secrets', () => {
     const text = read('.github/workflows/ci.yml')
     for (const m of text.matchAll(/uses: ([^\s]+)/g)) expect(m[1]).toMatch(/@v\d+$/)
