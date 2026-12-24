@@ -102,6 +102,8 @@ export class RunEngine {
     if (!c) {
       c = compileWorkflow(bundle.ir, registry)
       this.compiled.set(bundle.id, c)
+      // bounded: a server that runs for months sees many bundles. The one compiled longest ago goes.
+      if (this.compiled.size > 200) this.compiled.delete(this.compiled.keys().next().value!)
     }
     return c
   }
