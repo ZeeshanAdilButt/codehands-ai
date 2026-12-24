@@ -72,8 +72,8 @@ export function chooseCols(ranks: number, width: number, minZoom = 0.7, padding 
   return Math.max(1, Math.ceil(ranks / rows))
 }
 
-/** Positions for every box (top left corner). `cols` is the number of ranks per row. */
-export function layoutGraph(nodes: LNode[], edges: LEdge[], cols: number): Map<string, Pos> {
+/** Positions for every box (top left corner). `cols` is the number of ranks per row, `boxH` the height one box needs. */
+export function layoutGraph(nodes: LNode[], edges: LEdge[], cols: number, boxH = BOX_H): Map<string, Pos> {
   const pos = new Map<string, Pos>()
   if (!nodes.length) return pos
   const rank = assignRanks(nodes, edges)
@@ -98,7 +98,7 @@ export function layoutGraph(nodes: LNode[], edges: LEdge[], cols: number): Map<s
 
   const c = Math.max(1, Math.floor(cols))
   const rows = Math.ceil(lanes.length / c)
-  const step = BOX_H + LANE_GAP
+  const step = boxH + LANE_GAP
   let top = 0
   for (let row = 0; row < rows; row++) {
     const band = lanes.slice(row * c, row * c + c)
@@ -120,17 +120,17 @@ export function boundsOf(pos: Iterable<Pos>, w = BOX_W, h = BOX_H): Bounds | nul
   return Number.isFinite(x0) ? { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } : null
 }
 
-export interface FitOptions { padding?: number; /** extra room above the boxes, for the toolbar */ top?: number; /** extra room below the boxes, for the zoom buttons */ bottom?: number; minZoom?: number; maxZoom?: number }
+export interface FitOptions { padding?: number; /** extra room above the boxes, for the toolbar */ top?: number; minZoom?: number; maxZoom?: number }
 
 /**
  * The viewport that shows the whole flow. If the flow is too big to fit at the minimum zoom, the zoom stays readable and the view
  * starts at the top left (the beginning of the flow) instead of shrinking everything or centring on the middle.
  */
-export function computeFit(b: Bounds, size: { w: number; h: number }, { padding = 24, top = 0, bottom = 0, minZoom = 0.7, maxZoom = 1 }: FitOptions = {}): Viewport {
+export function computeFit(b: Bounds, size: { w: number; h: number }, { padding = 24, top = 0, minZoom = 0.7, maxZoom = 1 }: FitOptions = {}): Viewport {
   const availW = Math.max(1, size.w - 2 * padding)
-  const availH = Math.max(1, size.h - 2 * padding - top - bottom)
+  const availH = Math.max(1, size.h - 2 * padding - top)
   const wanted = Math.min(availW / b.w, availH / b.h)
   const zoom = Math.min(maxZoom, Math.max(minZoom, wanted))
   if (wanted < minZoom) return { zoom, x: padding - b.x * zoom, y: padding + top - b.y * zoom }
-  return { zoom, x: (size.w - b.w * zoom) / 2 - b.x * zoom, y: top + (size.h - top - bottom - b.h * zoom) / 2 - b.y * zoom }
+  return { zoom, x: (size.w - b.w * zoom) / 2 - b.x * zoom, y: top + (size.h - top - b.h * zoom) / 2 - b.y * zoom }
 }

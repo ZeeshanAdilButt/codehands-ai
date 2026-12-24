@@ -74,8 +74,8 @@ const MIN_ZOOM = 0.7
 const PAD = 24
 /** Room kept free above the boxes for the toolbar. */
 const TOOLBAR = 52
-/** The zoom buttons at the bottom left. */
-const ZOOM = 40
+/** Height of a box that shows no numbers and no note under its name. */
+const BARE_H = 104
 const GRID = 12
 
 interface Props {
@@ -128,7 +128,8 @@ function Inner({ graph, selected, onSelect, statuses, notes, stats, editing, siz
   // where the boxes go: a layered layout sized to the canvas. A box the owner dragged keeps its place until Tidy.
   const ranks = useMemo(() => Math.max(-1, ...assignRanks(graph.nodes, graph.edges).values()) + 1, [shape])
   const cols = chooseCols(ranks, size.w || 1000, MIN_ZOOM, PAD)
-  const base = useMemo(() => layoutGraph(graph.nodes, graph.edges, cols), [shape, cols, layoutTick])
+  const bare = !stats && !notes
+  const base = useMemo(() => layoutGraph(graph.nodes, graph.edges, cols, bare ? BARE_H : BOX_H), [shape, cols, layoutTick, bare])
   useEffect(() => {
     const keep = new Set(graph.nodes.map((n) => n.id))
     moved.current = Object.fromEntries(Object.entries(moved.current).filter(([id]) => keep.has(id)))
@@ -176,7 +177,7 @@ function Inner({ graph, selected, onSelect, statuses, notes, stats, editing, siz
     if (!live.length || !size.w || !size.h) return
     const x0 = Math.min(...live.map((n) => n.position.x)), y0 = Math.min(...live.map((n) => n.position.y))
     const b: Bounds = { x: x0, y: y0, w: Math.max(...live.map((n) => n.position.x + (n.measured?.width ?? BOX_W))) - x0, h: Math.max(...live.map((n) => n.position.y + (n.measured?.height ?? BOX_H))) - y0 }
-    void rf.setViewport(computeFit(b, size, { padding: PAD, top: TOOLBAR, bottom: ZOOM, minZoom: MIN_ZOOM, maxZoom: 1 }), { duration: 0 })
+    void rf.setViewport(computeFit(b, size, { padding: PAD, top: TOOLBAR, minZoom: MIN_ZOOM, maxZoom: 1 }), { duration: 0 })
   }, [rf, size.w, size.h])
 
   // fit on mount, when the container changes size, when boxes are added or removed, after Tidy and on the Fit button
@@ -269,7 +270,7 @@ function Inner({ graph, selected, onSelect, statuses, notes, stats, editing, siz
       onKeyDown={(e) => { const el = (e.target as HTMLElement).closest?.('.react-flow__node'); if ((e.key === 'Enter' || e.key === ' ') && el && e.target === el) { e.preventDefault(); onSelect?.(el.getAttribute('data-id')!) } }}
     >
       <Background gap={18} size={1} />
-      <Controls showInteractive={false} showFitView={false} position="bottom-left" orientation="horizontal" />
+      <Controls showInteractive={false} showFitView={false} position="top-right" orientation="horizontal" />
       <MiniMap style={{ width: 160, height: 100 }} pannable zoomable ariaLabel="Overview of the whole workflow" nodeColor="var(--muted)" nodeStrokeWidth={0} />
       <Panel position="top-left" className="canvas-tools">
         <div role="toolbar" aria-label="Canvas tools" className="toolbar" style={{ gap: 2 }}>

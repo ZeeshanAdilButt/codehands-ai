@@ -476,6 +476,8 @@ h1 .chip { vertical-align: 4px; margin-left: var(--s1); }
 
 /* ================= home ================= */
 .home-grid { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: var(--s4); align-items: start; }
+/* two heads side by side: one with a button and one without start on the same line */
+.home-grid > .card > .card-head { box-sizing: content-box; }
 @media (max-width: 1000px) { .home-grid { grid-template-columns: minmax(0, 1fr); } }
 /* what needs you: a count in blue when it waits for you, then what it is */
 .need { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; align-items: baseline; gap: 0 var(--s2); padding: 9px var(--s3); margin: 0 calc(var(--s3) * -1); border-top: 1px solid var(--line-soft); text-decoration: none; color: inherit; }
@@ -529,7 +531,7 @@ a.need:hover { background: var(--hover); border-radius: var(--r1); }
 .react-flow__arrowhead polyline, .react-flow__arrowhead path { stroke: var(--muted); fill: var(--muted); }
 .react-flow__edge-textbg { fill: var(--surface); stroke: var(--line); stroke-width: 1; }
 .react-flow__edge-text { fill: var(--ink); font-size: var(--t-xs); font-weight: 600; }
-.react-flow__controls { box-shadow: var(--shadow-sm); border: 1px solid var(--line); border-radius: var(--r1); overflow: hidden; }
+.react-flow__controls { margin: var(--s2) !important; box-shadow: var(--shadow-sm); border: 1px solid var(--line); border-radius: var(--r1); overflow: hidden; }
 .react-flow__controls-button { background: var(--surface); color: var(--ink); border-bottom: 1px solid var(--line); width: 28px; height: 28px; }
 .react-flow__controls-button:hover { background: var(--hover); }
 .react-flow__controls-button svg { fill: currentColor; max-width: 14px; max-height: 14px; }
@@ -543,7 +545,9 @@ a.need:hover { background: var(--hover); border-radius: var(--r1); }
 .stage.editing .react-flow__handle-bottom { bottom: -8px; }
 .stage.editing .react-flow__handle-top { top: -8px; }
 .stage { container-type: inline-size; }
-@container (max-width: 680px) { .canvas-tools .tb-text { display: none; } .react-flow__minimap { display: none; } }
+@container (max-width: 680px) { .canvas-tools .tb-text { display: none; } }
+/* the small map earns its place only where it does not lie on the steps */
+@container (max-width: 900px) { .react-flow__minimap { display: none; } }
 @media (max-width: 600px) { .react-flow__minimap { display: none; } .stage { height: clamp(360px, calc(100dvh - 200px), 880px); } }
 
 .box { width: 232px; padding: var(--s3); border-radius: var(--r2); border: 1px solid var(--line); background: var(--surface); display: flex; flex-direction: column; gap: 6px; cursor: pointer; box-shadow: var(--shadow-sm); transition: border-color var(--dur) var(--ease), box-shadow var(--dur) var(--ease); }
