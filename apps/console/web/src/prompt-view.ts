@@ -53,7 +53,7 @@ export function gapLines(gaps: Gaps): string[] {
 
 /** What happens to a live run when a value is missing. */
 export const gapEffect = (stops: boolean): string =>
-  stops ? 'Their live runs stop at this box.' : 'This text is from before runs stopped for that: a live run sends the place as it is written. A new version stops the run.'
+  stops ? 'Their live runs stop at this step.' : 'This text is from before runs stopped for that: a live run sends the place as it is written. A new version stops the run.'
 
 /** A part's pieces with the places the box fills in on their own, and without the empty lines that only join the parts. */
 export function shownPieces(pieces: PreviewPiece[]): Shown[] {

@@ -24,13 +24,13 @@ export function Workflows() {
   const clientCols: Column<any>[] = [
     { key: 'name', header: 'Folder', primary: true, sort: (c) => c.name, cell: (c) => c.name },
     { key: 'wf', header: 'Workflow', secondary: true, sort: (c) => c.workflow, cell: (c) => c.workflow },
-    { key: 'boxes', header: 'Boxes', align: 'right', sort: (c) => c.boxes, cell: (c) => c.boxes },
+    { key: 'boxes', header: 'Steps', align: 'right', sort: (c) => c.boxes, cell: (c) => c.boxes },
     { key: 'state', header: 'State', cell: (c) => <span className="row">{c.ok ? <Chip status="success">Compiles</Chip> : <Chip status="danger">{c.errors} problem{c.errors > 1 ? 's' : ''}</Chip>}{c.needsCode > 0 && <Chip status="warning">{c.needsCode} need code</Chip>}</span> },
   ]
   return (
     <>
       <PageHeader title="Workflows" description={hosted ? 'Everything this workspace runs. Building is done in the console on your own machine.' : 'Everything this workspace runs, and the client folders Ask AI has written.'} actions={hosted ? undefined : <LinkButton variant="primary" href="#/ask" icon="sparkles">Ask AI to build one</LinkButton>} />
-      <Card title="Deployed workflows" description="Open one to see its boxes, prompts and recent results." flush>
+      <Card title="Deployed workflows" description="Open one to see its steps, prompts and recent results." flush>
         {!wf.data ? <Loading what="workflows" /> : (
           <DataTable caption="Deployed workflows" columns={wfCols} rows={wf.data} rowKey={(w) => w.name} rowHref={(w) => `#/workflow/${w.name}`}
             empty={hosted ? <EmptyState icon="workflow" title="No workflow is deployed">A workflow appears here once it has been deployed to this server.</EmptyState> : <EmptyState icon="workflow" title="No workflow is deployed" action={<LinkButton variant="primary" size="sm" href="#/ask">Ask AI to build one</LinkButton>}>A deployed workflow is a client folder that was deployed as a draft. Finish an interview, generate the files, then deploy from the client folder.</EmptyState>} />
@@ -95,7 +95,7 @@ export function BoxDrawer({ id, ir, onClose, extra, extraLabel = 'This run', ext
   }, [onClose])
   const choose = (t: DTab) => { setTouched(true); setTab(t) }
   return (
-    <aside ref={dialog} className="drawer" role="dialog" aria-label={`Box: ${node.label ?? id}`}>
+    <aside ref={dialog} className="drawer" role="dialog" aria-label={`Step: ${node.label ?? id}`}>
       <div className="dhead">
         <div className="row" style={{ flexWrap: 'nowrap', minWidth: 0 }}>
           <span className="box-tile" style={{ width: 32, height: 32 }}><KindIcon kind={comp?.kind ?? 'code'} size={17} /></span>
@@ -107,9 +107,9 @@ export function BoxDrawer({ id, ir, onClose, extra, extraLabel = 'This run', ext
         <span className="row" style={{ flexWrap: 'nowrap' }}>{onCode && <Button size="sm" icon="code" onClick={onCode}>Code</Button>}<IconButton icon="x" label="Close" onClick={onClose} autoFocus /></span>
       </div>
       <div className="dbody">
-        <Tabs tabs={tabs} value={tab} onChange={choose} label="Box details" />
+        <Tabs tabs={tabs} value={tab} onChange={choose} label="Step details" />
         {tab === 'extra' && extra}
-        {!comp && comps.data && <Notice tone="warn">This box points at <code>{node.use}</code>, which has no code yet.</Notice>}
+        {!comp && comps.data && <Notice tone="warn">This step points at <code>{node.use}</code>, which has no code yet.</Notice>}
         {tab === 'behaviour' && (
           <div className="col">
             <h3>Kind</h3><span>{comp ? KIND_LABEL[comp.kind] ?? comp.kind : 'Not built yet'}{comp?.description ? `. ${comp.description}` : ''}</span>
@@ -128,10 +128,10 @@ export function BoxDrawer({ id, ir, onClose, extra, extraLabel = 'This run', ext
             {comp ? <FieldTable schema={comp.output} /> : <span className="muted small">Known once the component is built.</span>}
           </div>
         )}
-        {tab === 'prompt' && (promptKeys.length ? promptKeys.map((k) => <PromptEditor key={k} k={k} />) : <p className="muted">This box does not use a prompt.</p>)}
+        {tab === 'prompt' && (promptKeys.length ? promptKeys.map((k) => <PromptEditor key={k} k={k} />) : <p className="muted">This step does not use a prompt.</p>)}
         {tab === 'tools' && (
           <div className="col">
-            {(comp?.tools ?? []).length ? <><h3>Tools</h3><div className="row">{comp.tools.map((t: string) => <Chip key={t}>{t}</Chip>)}</div></> : <p className="muted">This box uses no tools.</p>}
+            {(comp?.tools ?? []).length ? <><h3>Tools</h3><div className="row">{comp.tools.map((t: string) => <Chip key={t}>{t}</Chip>)}</div></> : <p className="muted">This step uses no tools.</p>}
             {(comp?.connections ?? []).length > 0 && <><h3>Connections it may use</h3><div className="row">{comp.connections.map((t: string) => <Chip key={t}>{t}</Chip>)}</div></>}
             {node.config?.connection && <><h3>Connection in this workflow</h3><Chip>{node.config.connection}</Chip></>}
           </div>
@@ -150,9 +150,9 @@ function HistoryTab({ workflow, nodeId, promptKeys }: { workflow?: string; nodeI
     <div className="col" style={{ gap: 'var(--s4)' }}>
       {promptKeys.map((k) => <PromptVersions key={k} k={k} workflow={workflow} />)}
       <div className="col">
-        <h3>Recent runs of this box</h3>
+        <h3>Recent runs of this step</h3>
         {!workflow ? <p className="muted small">This workflow has no name yet, so there is no history.</p> : visits.error ? <Notice tone="warn">{visits.error}</Notice> : !visits.data ? <Skeleton h={48} /> : visits.data.length === 0 ? (
-          <EmptyState icon="play" title="This box has not run yet">When a run reaches it, its result, time and cost are listed here.</EmptyState>
+          <EmptyState icon="play" title="This step has not run yet">When a run reaches it, its result, time and cost are listed here.</EmptyState>
         ) : (
           <div className="list" style={{ border: '1px solid var(--line)', borderRadius: 'var(--r1)' }}>
             {visits.data.map((v, i) => (
@@ -177,7 +177,7 @@ function PromptVersions({ k, workflow }: { k: string; workflow?: string }) {
     <div className="col">
       <h3>Versions of <code>{k}</code></h3>
       <VersionMetricsTable k={k} versions={m.data.versions} compact />
-      <span className="small muted">Pass rate: the box finished, did not hand the work to a person, and no review changed a field it produced. Live runs of this workflow in the last 90 days only. Test score: the golden set on the first deployment that used the version. <a href={`#/prompts${workflow ? `?workflow=${encodeURIComponent(workflow)}` : ''}`}>All prompts</a></span>
+      <span className="small muted">Pass rate: the step finished, did not hand the work to a person, and no review changed a field it produced. Live runs of this workflow in the last 90 days only. Test score: the golden set on the first deployment that used the version. <a href={`#/prompts${workflow ? `?workflow=${encodeURIComponent(workflow)}` : ''}`}>All prompts</a></span>
     </div>
   )
 }

@@ -140,7 +140,7 @@ function Inner({ graph, selected, onSelect, statuses, notes, stats, editing, siz
       const old = prev.find((p) => p.id === n.id)
       const position = moved.current[n.id] ?? base.get(n.id) ?? { x: n.x, y: n.y }
       return {
-        id: n.id, type: 'box', position, measured: old?.measured, selected: old?.selected, ariaLabel: `${KIND_LABEL[n.kind] ?? n.kind} box: ${n.label}. Press Enter to open it.`,
+        id: n.id, type: 'box', position, measured: old?.measured, selected: old?.selected, ariaLabel: `${KIND_LABEL[n.kind] ?? n.kind} step: ${n.label}. Press Enter to open it.`,
         data: { n, selected: selected === n.id, status: statuses?.[n.id], note: notes?.[n.id], stat: stats?.[n.id], editable: !!editing, vertical: cols === 1 && graph.nodes.length > 1 }, draggable: true,
       }
     }))
@@ -259,7 +259,7 @@ function Inner({ graph, selected, onSelect, statuses, notes, stats, editing, siz
         const from = dragFrom.current
         moved.current = { ...moved.current, ...to }
         writeLayout(layoutKey, moved.current)
-        if (Object.keys(to).some((id) => from[id] && (from[id].x !== to[id].x || from[id].y !== to[id].y))) record(Object.keys(to).length > 1 ? 'Move boxes' : 'Move box', from, to)
+        if (Object.keys(to).some((id) => from[id] && (from[id].x !== to[id].x || from[id].y !== to[id].y))) record(Object.keys(to).length > 1 ? 'Move steps' : 'Move step', from, to)
       }}
       snapToGrid={snapOn} snapGrid={[GRID, GRID]} onSelectionChange={({ nodes: s }) => setSelIds((old) => (old.join() === s.map((n) => n.id).join() ? old : s.map((n) => n.id)))}
       nodesDraggable nodesConnectable={!!editing} elementsSelectable deleteKeyCode={null} minZoom={0.2} maxZoom={1.5}
@@ -273,21 +273,21 @@ function Inner({ graph, selected, onSelect, statuses, notes, stats, editing, siz
       <MiniMap style={{ width: 160, height: 100 }} pannable zoomable ariaLabel="Overview of the whole workflow" nodeColor="var(--muted)" nodeStrokeWidth={0} />
       <Panel position="top-left" className="canvas-tools">
         <div role="toolbar" aria-label="Canvas tools" className="toolbar" style={{ gap: 2 }}>
-          {editing?.onAddBox && tb('plus', 'Add box', editing.onAddBox)}
-          {tb('tidy', 'Tidy', tidy, { tip: 'Lay the boxes out again' })}
+          {editing?.onAddBox && tb('plus', 'Add step', editing.onAddBox)}
+          {tb('tidy', 'Tidy', tidy, { tip: 'Lay the steps out again' })}
           {tb('fit', 'Fit', () => setFitTick((t) => t + 1), { tip: 'Fit the whole flow in view' })}
           <ToolbarDivider />
           {tb('undo', 'Undo', () => void hist.undo(), { disabled: !hist.canUndo, text: 'Undo', tip: hist.nextUndo ? `Undo: ${hist.nextUndo} (Ctrl+Z)` : 'Nothing to undo' })}
           {tb('redo', 'Redo', () => void hist.redo(), { disabled: !hist.canRedo, text: 'Redo', tip: hist.nextRedo ? `Redo: ${hist.nextRedo} (Ctrl+Shift+Z)` : 'Nothing to redo' })}
           <ToolbarDivider />
-          {tb('magnet', snapOn ? 'Snap on' : 'Snap off', () => { setSnapOn(!snapOn); try { localStorage.setItem('jiffy-snap', snapOn ? 'off' : 'on') } catch { /* fine */ } }, { pressed: snapOn, tip: 'Snap boxes to a grid when you move them' })}
-          <Menu label="Align the selected boxes" align="start" width={230}
+          {tb('magnet', snapOn ? 'Snap on' : 'Snap off', () => { setSnapOn(!snapOn); try { localStorage.setItem('jiffy-snap', snapOn ? 'off' : 'on') } catch { /* fine */ } }, { pressed: snapOn, tip: 'Snap steps to a grid when you move them' })}
+          <Menu label="Align the selected steps" align="start" width={230}
             triggerClass={many ? 'tb-trigger' : 'tb-trigger dim'} trigger={<><Icon name="alignLeft" size={15} /><span className="tb-text">Align</span></>}
             items={many ? [
               { label: 'Left edges', icon: 'alignLeft', onSelect: () => align('left') }, { label: 'Top edges', icon: 'alignTop', onSelect: () => align('top') },
               { label: 'Centre across', icon: 'alignCenter', onSelect: () => align('centerX') }, { label: 'Centre down', icon: 'alignCenter', onSelect: () => align('centerY') },
               ...(selIds.length > 2 ? [{ label: 'Space evenly across', icon: 'alignLeft' as const, onSelect: () => align('spreadX') }, { label: 'Space evenly down', icon: 'alignTop' as const, onSelect: () => align('spreadY') }] : []),
-            ] : [{ label: 'Select two or more boxes first (Shift and drag, or Ctrl and click)', heading: true }]} />
+            ] : [{ label: 'Select two or more steps first (Shift and drag, or Ctrl and click)', heading: true }]} />
           <ToolbarDivider />
           {tb(full ? 'shrink' : 'expand', full ? 'Exit full screen' : 'Full screen', onFull, { pressed: full, text: full ? 'Exit full screen' : 'Full screen', tip: full ? 'Leave full screen (Esc)' : 'Full screen (F)' })}
         </div>

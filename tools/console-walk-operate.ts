@@ -85,7 +85,7 @@ export async function walkOperate(browser: Browser, combo: Combo, creds: { owner
     if (!(await page.evaluate(() => document.activeElement?.classList.contains('wf-row') && document.activeElement !== document.querySelector('.wf-row')))) throw new Error('the arrow key does not move in the list')
   })
   await step('run: rerun estimate and confirmation', async () => {
-    await page.click('button:has-text("Rerun from a box")')
+    await page.click('button:has-text("Rerun from a step")')
     await page.selectOption('.rp-detail select >> nth=0', { index: 1 })
     await page.waitForSelector('.op-estimate:has-text("Estimated cost")')
     await page.locator('.rp-detail button.pri').last().click()

@@ -39,7 +39,7 @@ export interface Ctx {
 }
 
 const EVENT_WORDS: Record<string, string> = {
-  'node.started': 'Box started', 'node.finished': 'Box finished', 'node.failed': 'Box failed', 'node.retried': 'A try failed, the box tried again', 'node.retry_scheduled': 'A try failed, the next one is planned', 'call.model': 'Model call', 'call.tool': 'Tool call', 'call.connection': 'Database query', 'call.http': 'Web request',
+  'node.started': 'Step started', 'node.finished': 'Step finished', 'node.failed': 'Step failed', 'node.retried': 'A try failed, the step tried again', 'node.retry_scheduled': 'A try failed, the next one is planned', 'call.model': 'Model call', 'call.tool': 'Tool call', 'call.connection': 'Database query', 'call.http': 'Web request',
   'review.asked': 'Asked a person', 'review.answered': 'A person answered', 'review.changed': 'A person changed the data', 'memory.used': 'Memories added to a prompt', 'budget.exceeded': 'Budget passed', 'policy.blocked': 'A rule blocked an action', 'runner.event': 'Progress from a local runner', 'replay.unanswered': 'The record had no answer',
 }
 export const stepUrl = (run: string, node: string, visit: number, after?: number) => `/v1/runs/${run}/steps/${encodeURIComponent(node)}?visit=${visit}${after ? `&after=${after}` : ''}`
@@ -154,8 +154,8 @@ export function BoxPane({ ctx, node, visit, span, attempt, initialTab, onTab }: 
   const changes = useMemo(() => (b ? diffJson(b.input, b.output) : []), [b])
   const meta = ctx.meta[node]
   const title = <>{ctx.label(node)}{visit > 1 ? <span className="muted"> visit {visit}</span> : null}{attempt ? <span className="muted"> try {attempt}</span> : null}</>
-  if (never || (st.error && !st.data)) return <div className="rp"><Head title={title} id={ctx.idOf(node)} />{never || st.status === 404 ? <p className="muted">This box did not run in this run.</p> : <ErrorState what="this box" error={st.error!} retry={st.reload} />}</div>
-  if (!st.data || !b) return <div className="rp"><Head icon={meta && <KindIcon kind={meta.kind} />} title={title} id={ctx.idOf(node)} status={span && statusOf(span)} /><Skeleton rows={6} label="Loading the box" /></div>
+  if (never || (st.error && !st.data)) return <div className="rp"><Head title={title} id={ctx.idOf(node)} />{never || st.status === 404 ? <p className="muted">This step did not run in this run.</p> : <ErrorState what="this step" error={st.error!} retry={st.reload} />}</div>
+  if (!st.data || !b) return <div className="rp"><Head icon={meta && <KindIcon kind={meta.kind} />} title={title} id={ctx.idOf(node)} status={span && statusOf(span)} /><Skeleton rows={6} label="Loading the step" /></div>
   const attempts = Math.max(b.attempt, span?.attempt ?? 1)
   const asked = st.data.reviews.find((r) => r.status === 'asked')
   const events = attempt ? more.events.filter((e) => (e.data.attempt ?? attempt) === attempt) : more.events
@@ -186,13 +186,13 @@ export function BoxPane({ ctx, node, visit, span, attempt, initialTab, onTab }: 
       {next && <Notice tone="warn">Tries again {exact(next.data.at)}, until {exact(next.data.until)}.</Notice>}
       {others.length > 0 && <ul className="rp-tries" aria-label="Tries that failed">{others.map(([error, all]) => <li key={error} className="op-wrap">{all.length > 1 ? `${all.length} tries` : `Try ${all[0]!.n ?? ''}`} failed: {error}</li>)}</ul>}
       {st.data.reviews.map((r) => <Decision key={r.id} r={r} />)}
-      <Tabs label="Details of this box" value={at} onChange={(t) => { setTab(t); onTab(t === 'data' ? undefined : t) }} tabs={tabs} />
+      <Tabs label="Details of this step" value={at} onChange={(t) => { setTab(t); onTab(t === 'data' ? undefined : t) }} tabs={tabs} />
       {at === 'data' && <>
         {run.purged && <p className="small muted">The data was deleted by the retention rule.</p>}
-        <InOut ctx={ctx} input={b.input ?? asked?.data} inOf={ctx.boxes[node]?.in} noInput={b.status === 'running' ? 'Recorded when the box is done.' : undefined} output={b.output} outOf={ctx.boxes[node]?.out} none={b.status === 'failed' ? 'None, the box failed.' : b.status === 'ok' ? 'None.' : 'None yet.'} />
+        <InOut ctx={ctx} input={b.input ?? asked?.data} inOf={ctx.boxes[node]?.in} noInput={b.status === 'running' ? 'Recorded when the step is done.' : undefined} output={b.output} outOf={ctx.boxes[node]?.out} none={b.status === 'failed' ? 'None, the step failed.' : b.status === 'ok' ? 'None.' : 'None yet.'} />
         {b.status === 'ok' && caseBoxes.data?.boxes.includes(node) && <KeepBoxCase runId={run.id} n={{ nodeId: node, visit }} />}
       </>}
-      {at === 'changed' && <ChangeList changes={changes} before="Input" after="Output" removed="not passed on" empty={b.status === 'failed' ? 'The box failed, so there is nothing to compare.' : 'The box changed nothing.'} />}
+      {at === 'changed' && <ChangeList changes={changes} before="Input" after="Output" removed="not passed on" empty={b.status === 'failed' ? 'The step failed, so there is nothing to compare.' : 'The step changed nothing.'} />}
       {at === 'model' && <Conversation step={st.data} calls={models} order={ctx.boxes[node]?.out} />}
       {at === 'calls' && <CallList ctx={ctx} calls={calls} />}
       {at === 'log' && <Log events={events} start={run.startedAt ?? run.createdAt} />}
@@ -227,7 +227,7 @@ function Conversation({ step, calls, order }: { step: Step; calls: EventRow[]; o
   ]
   return (
     <div className="rp-talks">
-      {calls.length === 0 && <p className="muted">No model call is recorded for this box.</p>}
+      {calls.length === 0 && <p className="muted">No model call is recorded for this step.</p>}
       {calls.map((c, i) => <Talk key={c.seq} call={c} step={step} order={order} title={calls.length > 1 ? `Call ${i + 1} of ${calls.length}` : undefined} />)}
       {(parts.length > 0 || step.typedPrompt) && (
         <ul className="rp-parts">{step.typedPrompt && <li>The prompt was typed for this rerun.</li>}{parts.map((p) => <li key={p.id}><details><summary>{p.name}</summary><pre className="rd-json" tabIndex={0}>{p.text}</pre></details></li>)}</ul>
@@ -267,7 +267,7 @@ function CallBody({ ctx, c, step, order }: { ctx: Ctx; c: EventRow; step?: Step;
   return <><CallFacts c={c} />{error && <Why>{String(error)}</Why>}<InOut ctx={ctx} input={input} output={typeof output === 'string' ? parsedJson(output) ?? output : output} inTitle="Sent" outTitle="Received" none={error ? 'None, the call failed.' : 'Nothing.'} /></>
 }
 const CallList = ({ ctx, calls }: { ctx: Ctx; calls: EventRow[] }) => (
-  <ul className="rp-calls" aria-label="Outside calls of this box">
+  <ul className="rp-calls" aria-label="Outside calls of this step">
     {calls.map((c) => (
       <li key={c.seq}><details><summary><b>{EVENT_WORDS[c.type] ?? c.type}</b> <span className="op-wrap">{String(c.data.name ?? '')}</span><span className="muted op-num">{c.data.error ? 'failed · ' : ''}{dur(c.data.replayed ? 0 : c.data.ms)}{c.data.costUsd ? ` · ${usd(c.data.costUsd)}` : ''}</span></summary><div className="col"><CallBody ctx={ctx} c={c} /></div></details></li>
     ))}
@@ -341,7 +341,7 @@ export function ItemPane({ ctx, span, loop }: { ctx: Ctx; span: Span; loop?: Spa
       <Head icon={<Icon name="list" />} title={<>{nameOf(span, ctx.label)}{total ? <span className="muted"> of {num(total)}</span> : null}</>} status={statusOf(span)} />
       <Facts items={[`in ${ctx.label(span.name)}`, times(span), span.costUsd > 0 && usd(span.costUsd)]} />
       {broke ? <><Why>{boxes.length > 1 && <b>{ctx.label(broke.name)}: </b>}{broke.error ?? span.error ?? 'No reason was recorded.'}</Why><WentOn ctx={ctx} node={broke.name} item /></> : span.error && <Why>{span.error}</Why>}
-      {boxes.length > 1 && <ol className="rp-path" aria-label="Boxes this item went through">{boxes.map((b) => <li key={b.id}><button type="button" className="sm" onClick={() => ctx.select(b)}>{b.state === 'failed' && <Icon name="xCircle" size={14} />}{ctx.label(b.name)}{b.exit ? <span className="muted">: {b.exit}</span> : null}</button></li>)}</ol>}
+      {boxes.length > 1 && <ol className="rp-path" aria-label="Steps this item went through">{boxes.map((b) => <li key={b.id}><button type="button" className="sm" onClick={() => ctx.select(b)}>{b.state === 'failed' && <Icon name="xCircle" size={14} />}{ctx.label(b.name)}{b.exit ? <span className="muted">: {b.exit}</span> : null}</button></li>)}</ol>}
       {(a.error && !a.data) || (z.error && !z.data) ? <ErrorState what="this item" error={(a.error ?? z.error)!} retry={() => { a.reload(); z.reload() }} /> : !a.data || !z.data ? <Skeleton rows={5} label="Loading the item" />
         : <InOut ctx={ctx} input={a.data.box.input} inOf={ctx.boxes[first!.node!]?.in} output={z.data.box.output} outOf={ctx.boxes[last!.node!]?.out} none={span.state === 'failed' ? 'None, the item failed.' : 'None.'} />}
     </div>
@@ -350,6 +350,6 @@ export function ItemPane({ ctx, span, loop }: { ctx: Ctx; span: Span; loop?: Spa
 
 /** A wait that no box did anything in. */
 export function PausePane({ ctx, span }: { ctx: Ctx; span: Span }) {
-  const words = span.kind === 'pause' ? `A try of ${ctx.label(span.name)} failed, and the box is set to try again later.` : 'No worker was free yet. When this is long or often, more workers help.'
+  const words = span.kind === 'pause' ? `A try of ${ctx.label(span.name)} failed, and the step is set to try again later.` : 'No worker was free yet. When this is long or often, more workers help.'
   return <div className="rp"><Head icon={<Icon name="clock" />} title={nameOf(span, ctx.label)} status={span.end === null ? 'waiting' : undefined} /><Facts items={[dur(span.ms), <span className="muted">from {exact(span.start)}{span.end ? ` to ${exact(span.end)}` : ''}</span>]} /><p>{words}</p></div>
 }

@@ -124,7 +124,7 @@ export function RunDetail({ id }: { id: string }) {
         <StatusPill status={r.status} />
         {(live || r.status === 'waiting') && <button className="sm" onClick={() => setCancelling(true)}>Cancel the run</button>}
         {r.status === 'finished' && r.mode !== 'replay' && <button className="sm" onClick={() => setNaming(true)}>Save as a test case</button>}
-        {!hosted && !live && (failedBox ?? rerunBox) && <button className={waiting ? 'sm' : 'sm pri'} onClick={() => select((failedBox ?? rerunBox)!, 'rerun')}>Rerun from a box</button>}
+        {!hosted && !live && (failedBox ?? rerunBox) && <button className={waiting ? 'sm' : 'sm pri'} onClick={() => select((failedBox ?? rerunBox)!, 'rerun')}>Rerun from a step</button>}
         {waiting && <a className="btn sm pri" href={`#/review/${waiting.id}`}>Answer</a>}
       </PageHead>
 
@@ -140,7 +140,7 @@ export function RunDetail({ id }: { id: string }) {
 
       {view === 'steps' && (!trace || !ctx || !root ? (loaded.error ? <ErrorState what="the steps of this run" error={loaded.error} retry={loaded.reload} /> : <Skeleton rows={8} label="Loading the steps" />) : (
         <>
-          {(trace.shown < trace.totals.spans || trace.callsLeftOut > 0) && <p className="small muted">{num(trace.shown)} of {num(trace.totals.spans)} steps are loaded. Open a step to load the rest of it.{trace.callsLeftOut > 0 ? ` The oldest ${num(trace.callsLeftOut)} calls are only in their boxes.` : ''}</p>}
+          {(trace.shown < trace.totals.spans || trace.callsLeftOut > 0) && <p className="small muted">{num(trace.shown)} of {num(trace.totals.spans)} steps are loaded. Open a step to load the rest of it.{trace.callsLeftOut > 0 ? ` The oldest ${num(trace.callsLeftOut)} calls are only in their steps.` : ''}</p>}
           <div className="card flush rp-split">
             <div className="rp-side">
               <Waterfall trace={trace} selected={span?.id ?? ''} onSelect={(s) => select(s)} onNear={near} label={label} idOf={idOf} kindOf={(n) => meta[n]?.kind} open={open} setOpen={setOpen} onMore={more} />
@@ -161,7 +161,7 @@ export function RunDetail({ id }: { id: string }) {
       {naming && <NameCaseDialog id={id} suggested={`${r.workflow} ${short(id)}`} onClose={() => setNaming(false)} />}
       {cancelling && (
         <Confirm title="Cancel this run?" confirm="Cancel the run" danger busy={busy} onConfirm={cancel} onCancel={() => setCancelling(false)}>
-          <p>The run stops where it is and any question waiting for a person is closed. Boxes that already ran are kept in the record. A cancelled run cannot be resumed.</p>
+          <p>The run stops where it is and any question waiting for a person is closed. Steps that already ran are kept in the record. A cancelled run cannot be resumed.</p>
         </Confirm>
       )}
     </>
@@ -201,7 +201,7 @@ function Flow({ graph: g, root, selected, onSelect }: { graph: { data?: { graph:
     return { statuses, notes }
   }, [root])
   return (
-    <div className="op-flow" aria-label="The workflow with the status of each box">
+    <div className="op-flow" aria-label="The workflow with the status of each step">
       {g.data ? <Canvas graph={g.data.graph} statuses={statuses} notes={notes} selected={selected} onSelect={onSelect} /> : g.error ? <ErrorState what="the workflow picture" error={g.error} retry={g.reload} /> : <Skeleton rows={6} label="Loading the workflow" />}
     </div>
   )
@@ -210,7 +210,7 @@ function Flow({ graph: g, root, selected, onSelect }: { graph: { data?: { graph:
 function ReplaysTab({ run }: { run: RunSummary }) {
   return (
     <section className="card flush">
-      {run.replays.length === 0 ? <EmptyState title="Nothing has been made from this run">Use Rerun from a box to try another model or prompt on this run. Each attempt shows up here with its cost, and you can compare its result with this one.</EmptyState> : (
+      {run.replays.length === 0 ? <EmptyState title="Nothing has been made from this run">Use Rerun from a step to try another model or prompt on this run. Each attempt shows up here with its cost, and you can compare its result with this one.</EmptyState> : (
         <ul className="op-cards" style={{ margin: 0, padding: 0, listStyle: 'none' }}>
           {run.replays.map((x) => (
             <li key={x.id}><a className="op-rowcard" href={`#/runs/${x.id}?span=run`}><span className="top"><span className="row"><StatusPill status={x.status} /><b className="op-mono">{short(x.id)}</b></span><span className="small muted">{ago(x.createdAt)}</span></span><span className="meta"><span>{usd(x.costUsd)}</span><span>{x.mode}</span><span>Open it to compare its result with this run</span></span></a></li>

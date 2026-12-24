@@ -257,7 +257,7 @@ export function Shell({ me, reloadMe }: { me: Me; reloadMe: () => Promise<void> 
     { label: 'Keyboard shortcuts', icon: 'keyboard', hint: '?', onSelect: () => setHelp(true) },
     ...(me.guest ? [{ label: 'Leave the guest visit', icon: 'logout' as const, onSelect: () => void signOut() }] : !desktop ? [{ label: 'Sign-in and security', icon: 'lock' as const, onSelect: () => setSecurity(true) }, { label: 'Change password', icon: 'key' as const, onSelect: () => setChanging(true) }, { label: 'Sign out', icon: 'logout' as const, danger: true, onSelect: () => void signOut() }] : []),
     ...(me.version ? [{ label: `Version ${me.version}`, heading: true } as MenuItem] : []),
-    ...(about.data?.boxIsolation === false ? [{ label: 'Box isolation is off', heading: true } as MenuItem] : []),
+    ...(about.data?.boxIsolation === false ? [{ label: 'Step isolation is off', heading: true } as MenuItem] : []),
   ]
 
   const navLink = (n: NavItem) => {

@@ -62,7 +62,7 @@ function Showcase({ theme }: { theme: 'light' | 'dark' }) {
       <div className="col" style={{ gap: 'var(--s2)' }}>
         <h3>Messages</h3>
         <Notice>Plain information.</Notice><Notice tone="good">It worked, and here is what changed.</Notice><Notice tone="warn">Be careful: this talks to a real system.</Notice><Notice tone="bad">That failed. Check the address and try again.</Notice>
-        <div className="row"><Button size="sm" onClick={() => toast('Saved to the client folder.')}>Show a toast</Button><Button size="sm" onClick={() => toast('Could not reach the server.', true)}>Show an error toast</Button><Button size="sm" onClick={() => toast('Box deleted.', { action: { label: 'Undo', onClick: () => toast('Restored.') } })}>Toast with Undo</Button></div>
+        <div className="row"><Button size="sm" onClick={() => toast('Saved to the client folder.')}>Show a toast</Button><Button size="sm" onClick={() => toast('Could not reach the server.', true)}>Show an error toast</Button><Button size="sm" onClick={() => toast('Step deleted.', { action: { label: 'Undo', onClick: () => toast('Restored.') } })}>Toast with Undo</Button></div>
       </div>
 
       <div className="col" style={{ gap: 'var(--s2)' }}>
