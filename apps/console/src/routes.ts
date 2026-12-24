@@ -14,7 +14,7 @@ import {
 import { describeOutcome } from './outcome.ts'
 import { fileText, planPrompt, type PromptPlan, type SyncVersion } from './prompt-sync.ts'
 import { repeatScore } from './repeat.ts'
-import { HARNESS_SETTINGS, modelsInSpec, modelSpecSchema, parseClientTables, parseWorkflow, parseWorkflowYaml, PlatformError, stableStringify, TABLES_FILE, type ModelSpec } from '@ap/core'
+import { HARNESS_SETTINGS, isStandInModel, modelsInSpec, modelSpecSchema, parseClientTables, parseWorkflow, parseWorkflowYaml, PlatformError, stableStringify, TABLES_FILE, type ModelSpec } from '@ap/core'
 import { safeFileName } from '@ap/services'
 import { scopedDocuments, workingValue } from '@ap/ports'
 import { readEvents } from '@ap/runtime'
@@ -24,6 +24,7 @@ import { HttpError } from './errors.ts'
 import { NoProjectError } from './projects.ts'
 import { projectRoutes } from './project-routes.ts'
 import { databaseRoutes } from './database-routes.ts'
+import { chooseRunWith, runWithView } from './run-with.ts'
 
 
 const NL = String.fromCharCode(10)
@@ -89,7 +90,7 @@ export function builderRoutes(c: ConsoleContext) {
   api.put('/ai/settings', async (ctx) => {
     const { chatApi, anthropicApiKey, ...settings } = await body(ctx, z.object({
       anthropicApiKey: z.string().nullable().optional(), anthropicModel: z.string().optional(),
-      claudeModel: z.string().optional(), codexModel: z.string().optional(), claudeUseEnvKey: z.boolean().optional(),
+      claudeModel: z.string().optional(), codexModel: z.string().optional(), claudeUseEnvKey: z.boolean().optional(), localAtOnce: z.number().int().min(1).max(8).optional(),
       chatApi: z.object({
         id: z.enum(CHAT_APIS), model: z.string().trim().max(256).optional(),
         apiKey: z.string().trim().min(1).max(8192).regex(/^[!-~]+$/).nullable().optional(),
@@ -116,6 +117,12 @@ export function builderRoutes(c: ConsoleContext) {
     }
     if (Object.keys(settings).length) c.settings.update(settings)
     return ctx.json(await aiView(true))
+  })
+  /** "Run workflows with": who answers for the steps that name no real model. */
+  api.get('/ai/run-with', async (ctx) => ctx.json(await runWithView(c, TT(), ctx.req.query('fresh') === '1')))
+  api.put('/ai/run-with', async (ctx) => {
+    const b = await body(ctx, z.object({ model: z.string().min(1).max(256).nullable(), live: z.boolean().optional() }))
+    return ctx.json(await chooseRunWith(c, TT(), b, ctx.get('actor')))
   })
   api.put('/ai/last', async (ctx) => {
     const b = await body(ctx, z.object({ provider: Provider }))
@@ -1081,8 +1088,9 @@ export function builderRoutes(c: ConsoleContext) {
   api.post('/runs/:id/rerun-box/estimate', async (ctx) => {
     const b = await body(ctx, z.object({ nodeId: z.string(), model: modelSpecSchema.optional() }))
     const db = c.p.root.forTenant(TT())
-    const run = (await db.query('select id from runs where id = $1', [ctx.req.param('id')]))[0]
+    const run = (await db.query('select id, bundle_id from runs where id = $1', [ctx.req.param('id')]))[0]
     if (!run) throw new HttpError(404, 'That run was not found.')
+    const runWith = run.bundle_id ? (await c.p.services.deployments.get(TT(), run.bundle_id))?.tuning.runWith : undefined
     const nodes = await db.query('select node_id, visit, model, tokens_in, tokens_out, cost_usd from node_runs where run_id = $1 order by started_at nulls last, visit', [ctx.req.param('id')])
     const from = nodes.findIndex((n: any) => n.node_id === b.nodeId)
     if (from < 0) throw new HttpError(404, 'This box did not run in that run, so there is nothing to rerun from it.')
@@ -1095,12 +1103,14 @@ export function builderRoutes(c: ConsoleContext) {
       }
     }
     const rows = nodes.slice(from).map((n: any) => {
-      const model: string | null = n.node_id === b.nodeId && primaryModel ? primaryModel : n.model
+      const named: string | null = n.node_id === b.nodeId && primaryModel ? primaryModel : n.model
+      const model = named && runWith && isStandInModel(named) ? runWith : named
       const p = price(model)
       const usd = p ? (n.tokens_in * p.inputPerMTok + n.tokens_out * p.outputPerMTok) / 1_000_000 : 0
       return { nodeId: n.node_id as string, model, tokensIn: n.tokens_in as number, tokensOut: n.tokens_out as number, usd, beforeUsd: n.cost_usd as number }
     })
-    const real = !!b.model && modelsInSpec(b.model).some((m) => !m.startsWith('fake') && price(m)?.provider !== 'fake')
+    // a stand-in is answered by what the deployment runs with: a plan costs nothing, but it is a real answer
+    const real = !!b.model && modelsInSpec(b.model).some((m) => !!runWith || (!m.startsWith('fake') && price(m)?.provider !== 'fake'))
     const label = b.model ? (typeof b.model === 'string' ? b.model : `${b.model.strategy} (${modelsInSpec(b.model).join(', ')})`) : (nodes[from].model ?? null)
     return ctx.json({
       from: b.nodeId, model: label, boxes: rows, skipped: from,
