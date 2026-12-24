@@ -41,3 +41,29 @@ export function hasField(value: unknown, key: string): boolean {
   if (!Array.isArray(value) && Object.hasOwn(value, key)) return true
   return Object.values(value).some((v) => hasField(v, key))
 }
+
+/** The first value under `key` anywhere inside `value`. */
+function fieldIn(value: unknown, key: string): unknown {
+  if (!value || typeof value !== 'object') return undefined
+  if (!Array.isArray(value) && Object.hasOwn(value, key)) return (value as Record<string, unknown>)[key]
+  for (const v of Object.values(value)) if (hasField(v, key)) return fieldIn(v, key)
+  return undefined
+}
+
+/**
+ * The step that gave a field its value, out of the steps that ran, newest first. That is the last one with the field, unless it
+ * only handed on what a step before it had given already: a draft that repeats the category did not choose the category.
+ */
+export function makerOf<S extends { node_id: string; output: unknown }>(newestFirst: S[], field: string): S | undefined {
+  let maker: S | undefined
+  for (const step of newestFirst) {
+    if (!hasField(step.output, field)) continue
+    if (!maker) maker = step
+    // another visit of the same step is another item, even where the value is the same
+    else if (step.node_id !== maker.node_id) {
+      if (JSON.stringify(fieldIn(step.output, field)) !== JSON.stringify(fieldIn(maker.output, field))) break
+      maker = step
+    }
+  }
+  return maker
+}

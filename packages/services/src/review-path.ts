@@ -1,4 +1,4 @@
-import { hasField, kindOfUse } from '@ap/core'
+import { kindOfUse, makerOf } from '@ap/core'
 import type { Database } from '@ap/ports'
 
 /** One step of the way to a review: what ran before it, the review itself, and where each answer leads. */
@@ -28,7 +28,7 @@ const named = (port: unknown) => (typeof port === 'string' && port !== 'default'
  * The review's own box is `now` because the review says so: not every run has a row for it. A workflow branches, so there is
  * no "step 4 of 6": what is known is what ran and what comes after each answer.
  *
- * `madeBy` names, for each field of the reviewed data, the last step with a prompt that gave that field. A correction of the
+ * `madeBy` names, for each field of the reviewed data, the step with a prompt that gave it its value. A correction of the
  * field is feedback for that step (the learning loop places corrections by the same rule).
  */
 export async function reviewPath(db: Database, r: { runId: string; nodeId: string; until: unknown; data: unknown }): Promise<{ path: PathStep[]; madeBy: Record<string, string> }> {
@@ -52,10 +52,10 @@ export async function reviewPath(db: Database, r: { runId: string; nodeId: strin
   for (const e of ir?.edges ?? []) if (e.from === r.nodeId) path.push({ ...step(e.to), state: 'next', ...named(e.port) })
 
   const madeBy: Record<string, string> = {}
-  const prompted = rows.filter((n) => n.prompted && n.status === 'ok' && n.node_id !== r.nodeId).reverse()
+  const prompted = rows.filter((n) => n.prompted && n.status === 'ok' && n.node_id !== r.nodeId).reverse() as { node_id: string; output: unknown }[]
   if (r.data && typeof r.data === 'object' && !Array.isArray(r.data)) {
     for (const field of Object.keys(r.data)) {
-      const maker = prompted.find((n) => hasField(n.output, field))
+      const maker = makerOf(prompted, field)
       if (maker) madeBy[field] = maker.node_id
     }
   }

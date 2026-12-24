@@ -1,4 +1,4 @@
-import { hasField } from '@ap/core'
+import { makerOf } from '@ap/core'
 import type { DatabaseRoot, Model } from '@ap/ports'
 import type { MemoryEvidence, MemoryService } from '@ap/services'
 import { QualityError, iso, parseModelJson } from './util.ts'
@@ -138,7 +138,7 @@ export class LearningService {
       const earlier = learners(f.run_id).filter((n) => !askedAt || new Date(n.started_at) <= new Date(askedAt))
       const placed = new Map<any, string[]>()
       for (const field of Object.keys(f.after)) {
-        const box = earlier.find((n) => hasField(n.output, field))
+        const box = makerOf(earlier, field)
         if (box) placed.set(box, [...(placed.get(box) ?? []), field])
       }
       if (!placed.size) unplaced++
