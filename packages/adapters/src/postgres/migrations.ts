@@ -316,6 +316,12 @@ create table if not exists operator_alerts (
 );
 `
 
+/** The operator checks and the metrics read recent model calls and finished runs by time, across workspaces. */
+const m39 = `
+create index if not exists events_model_calls on events (ts) where type = 'call.model';
+create index if not exists runs_finished on runs (finished_at) where finished_at is not null;
+`
+
 export const MIGRATIONS: { id: number; name: string; sql: () => string }[] = [
   { id: 1, name: 'core tables', sql: () => m1 },
   { id: 2, name: 'row level security', sql: rlsSql },
@@ -333,6 +339,7 @@ export const MIGRATIONS: { id: number; name: string; sql: () => string }[] = [
   { id: 25, name: 'corrections and reviews by run', sql: () => m25 },
   { id: 26, name: 'test runs are not live runs', sql: () => m26 },
   { id: 38, name: 'heartbeats and operator alerts', sql: () => m38 },
+  { id: 39, name: 'indexes for operator checks and metrics', sql: () => m39 },
 ]
 
 /** Core migrations and account migrations, in id order. */
