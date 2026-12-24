@@ -244,6 +244,17 @@ describe('http, storage, vault', () => {
     expect(r).toMatchObject({ status: 201, body: { id: 'SO-1' } })
   })
 
+  it('FetchHttp keeps the connection headers to the origin of the base address, protocol and port included', async () => {
+    const seen: any = {}
+    const http = new FetchHttp({ baseUrl: 'https://erp.example', headers: { authorization: 'Bearer t' }, fetch: stubFetch(200, {}, seen) as any })
+    for (const url of ['http://erp.example/next', 'https://erp.example:8443/next']) {
+      await http.request({ method: 'GET', url })
+      expect(seen.init.headers.authorization, url).toBeUndefined()
+    }
+    await http.request({ method: 'GET', url: 'https://ERP.example:443/next' })
+    expect(seen.init.headers.authorization).toBe('Bearer t')
+  })
+
   it('FakeHttp matches routes and records requests', async () => {
     const h = new FakeHttp().on('GET', '/a/b', () => ({ status: 200, headers: {}, body: 'ok' }))
     expect((await h.request({ method: 'GET', url: 'https://x.test/a/b' })).body).toBe('ok')
