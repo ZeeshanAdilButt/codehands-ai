@@ -215,10 +215,13 @@ export const TABLE: Record<string, Entry> = {
   'GET /v1/memory-suggestions': w({ same: 'empty in both: not seeded' }),
   'POST /v1/memory-suggestions': w({ body: (f) => ({ workflow: f.wf, nodeId: f.box, model: 'fake-fast' }), reads: true, control: [201, 400, 404, 409] }),
 
+  'GET /v1/recording-policy': w(),
+  'PUT /v1/recording-policy': w({ body: () => ({ fields: ['changed'] }) }),
+
   // ---- connections, sources, models ----
   'GET /v1/connections': w(),
   'PUT /v1/connections/:name': w({ params: conn, body: () => ({ kind: 'rest', settings: { baseUrl: 'http://127.0.0.1:9/changed' } }) }),
-  'PUT /v1/connections/:name/setup': w({ params: conn, body: () => ({ kind: 'rest', values: { baseUrl: 'http://127.0.0.1:9/typed', authType: 'none' } }) }),
+  'PUT /v1/connections/:name/setup': w({ params: conn, body: () => ({ kind: 'rest', values: { baseUrl: 'http://127.0.0.1:9/set-up', authType: 'none' } }) }),
   'PUT /v1/connections/:name/secret': w({ params: conn, body: () => ({ secret: { token: 'x' } }), control: [200, 400], reads: true }),
   'DELETE /v1/connections/:name/secret': w({ params: conn, reads: true }),
   'GET /v1/features': global('what this installation can do, the same for every workspace; no names and no values'),
@@ -229,10 +232,11 @@ export const TABLE: Record<string, Entry> = {
   'DELETE /v1/mcp-sources/:name': w({ params: { name: () => 'shared-mcp' } }),
   'GET /v1/sources': w(),
   'PUT /v1/sources/:name': w({ params: { name: () => 'shared-source' }, body: (f) => ({ kind: 'webhook', workflow: f.wf, settings: { note: 'changed' } }) }),
-  'PATCH /v1/sources/:name': w({ params: { name: () => 'shared-source' }, body: () => ({ enabled: false }) }),
   'POST /v1/sources/:name/token': w({ params: { name: () => 'shared-source' } }),
   'DELETE /v1/sources/:name/token': w({ params: { name: () => 'shared-source' } }),
   'POST /v1/ingress/:source': w({ params: { source: () => 'shared-source' }, body: () => ({}) }),
+  // after the call above, which a paused trigger refuses
+  'PATCH /v1/sources/:name': w({ params: { name: () => 'shared-source' }, body: () => ({ enabled: false }) }),
   'GET /v1/models': w({ same: 'both workspaces have the same stand-in models' }),
   'PUT /v1/models/:name': w({ params: { name: () => 'fake-fast' }, body: () => ({ provider: 'fake', inputPerMTok: 9 }) }),
 

@@ -84,6 +84,7 @@ async function seed(tenant: string, said: string) {
   await must(tenant, 'PUT', '/v1/mcp-sources/shared-mcp', { transportType: 'http', url: `http://127.0.0.1:9/${said}` })
   await must(tenant, 'PUT', '/v1/sources/shared-source', { kind: 'webhook', workflow: wf, settings: { note: said } })
   await must(tenant, 'PUT', '/v1/review-notices', { emails: [`${said}@x.test`] })
+  await must(tenant, 'PUT', '/v1/recording-policy', { fields: [said] })
 
   // a review to answer: take one that is waiting, else there is none and the id is a made-up one
   const open = await must(tenant, 'GET', '/v1/reviews')
