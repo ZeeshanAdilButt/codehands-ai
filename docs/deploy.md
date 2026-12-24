@@ -127,7 +127,7 @@ When a run stops to wait for a person, the server can email your reviewers and p
    `AP_CONSOLE_URL` is what every link starts with. `SMTP_URL` may also be `smtp://USER:PASSWORD@host:587`; percent-encode `@` and `:` inside the user name or password. The webhook address comes from Slack (an app with "Incoming Webhooks" turned on, one address per channel).
 2. Apply them:
    ```bash
-   docker compose up -d --build
+   docker compose up -d
    ```
 3. Turn it on. Sign in as the agency owner, open **Alerts**, then **Tell reviewers**: tick the box, list the addresses, and for Slack type the variable's name, `AP_NOTIFY_SLACK_WEBHOOK` (a server without `JIFFY_VAULT_KEY` reads secrets from its environment, so give the name, not the address; the name must start with `AP_NOTIFY_`). Save, then **Send a test message**. It says per address whether it went out. Do this per workspace.
 

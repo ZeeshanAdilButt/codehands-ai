@@ -14,6 +14,10 @@ echo "[\${APP_IMAGE:-}] $*" >> "$STUB_LOG"
 if [ -n "\${STUB_FAIL:-}" ] && [ "\${APP_IMAGE:-}" != jiffy-ai:rollback ]; then
   case "$*" in *"$STUB_FAIL"*) exit 1 ;; esac
 fi
+# as a Ctrl-C while this call runs: the script that made it gets the signal
+if [ -n "\${STUB_INTERRUPT:-}" ]; then
+  case "$*" in *"$STUB_INTERRUPT"*) kill -INT $PPID; exit 130 ;; esac
+fi
 case "$*" in
   "compose ps -q --status running api") echo api1 ;;
   "compose ps -q "*worker) i=0; while [ $i -lt "\${STUB_WORKERS:-1}" ]; do echo "w$i"; i=$((i+1)); done ;;
@@ -108,6 +112,17 @@ describe.skipIf(!hasSh)('deploy/upgrade.sh', { timeout: 90_000 }, () => {
   it('changes nothing when the image does not build', async () => {
     const r = await checkout()({ STUB_FAIL: 'compose build' })
     expect(r.code).toBe(1)
+    expect(r.at('compose stop')).toBe(-1)
+    // the image kept from the upgrade before is not replaced
+    expect(r.at('tag sha256:old')).toBe(-1)
+    expect([r.release, r.ref]).toEqual(['0.1.0', 'main'])
+    expect(r.env).toContain('APP_IMAGE=jiffy-ai:local')
+  })
+
+  it('puts the files back when interrupted while the image is built', async () => {
+    const r = await checkout()({ STUB_INTERRUPT: 'compose build' })
+    expect(r.code, r.out).toBe(1)
+    expect(r.out).toContain('interrupted')
     expect(r.at('compose stop')).toBe(-1)
     expect([r.release, r.ref]).toEqual(['0.1.0', 'main'])
     expect(r.env).toContain('APP_IMAGE=jiffy-ai:local')

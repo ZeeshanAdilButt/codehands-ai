@@ -10,7 +10,7 @@ regexes = [
   '''sk-ant-old-plain-wxyz''',
   '''sk-proj-abcdefghijklmnop''',
   '''sk-live-very-secret-123''',
-  '''xoxb-secret-tenant-[ab]''',
+  '''xoxb-secret-tenant-[ab]?''',
   '''xoxb-1111-2222-abcd''',
   '''hooks\.slack\.com/services/T0/B0/secretpart[12]''',
   '''hooks\.slack\.com/services/T000/B000/(XXXXXXXX|not)''',

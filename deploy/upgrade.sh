@@ -41,6 +41,13 @@ checkout_previous() {
   fi
 }
 
+# Before anything stopped: put the files back and leave.
+leave_early() {
+  trap '' INT TERM HUP
+  checkout_previous || say "could not check out $PREV_REF: do that before the next upgrade"
+  die "$1. Nothing was stopped or changed."
+}
+
 backup_shell() { docker compose run --rm --no-deps -T --entrypoint /bin/sh backup "$@" </dev/null; }
 
 api_ready() {
@@ -141,7 +148,6 @@ main() {
   PREV_REF="$(git rev-parse HEAD)" || die "this is not a git checkout"
   PREV_BRANCH="$(git symbolic-ref -q --short HEAD || true)"
   running="$(docker inspect --format '{{.Image}}' "$api" </dev/null)" || die "cannot read the image of the running API"
-  docker tag "$running" jiffy-ai:rollback </dev/null || die "cannot keep the running image as jiffy-ai:rollback"
   WORKERS="$(docker compose ps -q --status running worker </dev/null | grep -c .)"
   [ "$WORKERS" -ge 1 ] || WORKERS=1
   BEFORE_CORE="$(sql 'select id from schema_migrations')" || die "cannot read the database"
@@ -149,20 +155,24 @@ main() {
 
   git fetch --tags --quiet </dev/null || say "could not fetch; using the tags that are here"
   git rev-parse -q --verify "refs/tags/$TAG^{commit}" >/dev/null || die "there is no tag $TAG"
+  # interrupted while the image is pulled or built, which takes minutes: nothing is stopped yet, only the files moved
+  trap 'leave_early "interrupted"' INT TERM HUP
   git checkout --quiet "$TAG" || die "cannot check out $TAG"
 
   repo="${APP_IMAGE_REPO:-$(env_value APP_IMAGE_REPO)}"
   if [ -n "$repo" ]; then
     image="$repo:$VERSION"
-    docker pull "$image" </dev/null || { checkout_previous; die "cannot pull $image. Nothing was changed."; }
+    docker pull "$image" </dev/null || leave_early "cannot pull $image"
   else
     image="jiffy-ai:$VERSION"
-    APP_IMAGE="$image" docker compose build api </dev/null || { checkout_previous; die "the image did not build. Nothing was changed."; }
+    APP_IMAGE="$image" docker compose build api </dev/null || leave_early "the image did not build"
   fi
   # a variable of the shell wins over .env, so every compose call from here on uses the new image
   APP_IMAGE="$image"
   export APP_IMAGE
-  docker compose config --quiet </dev/null || { checkout_previous; die "the new compose file does not accept this .env (a new required setting?). Nothing was changed."; }
+  docker compose config --quiet </dev/null || leave_early "the new compose file does not accept this .env (a new required setting?)"
+  # only now, so a try that got no further leaves the image of the last upgrade to go back to
+  docker tag "$running" jiffy-ai:rollback </dev/null || leave_early "cannot keep the running image as jiffy-ai:rollback"
 
   # ---- from here on a failure goes back ----
   MIGRATING=0
