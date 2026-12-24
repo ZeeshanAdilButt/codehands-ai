@@ -92,7 +92,7 @@ const REFUSAL_HEAD: Record<Refusal, string> = {
 }
 const REFUSAL_NEXT: Record<Refusal, string> = {
   budget: 'Raise the run budget on the Cost screen, or pick a smaller sample.',
-  validation: 'Pick another sample, or fix the input so it has the fields the first box needs.',
+  validation: 'Pick another sample, or fix the input so it has the fields the first step needs.',
   policy: 'Read the rule on the Policies screen. A rule that needs a person normally sends the run to Review instead.',
   connection: 'Open Connectors, connect it (a stand-in is enough for a test), and run the test again.',
   deployment: 'Deploy the workflow as a draft first.',
@@ -126,7 +126,7 @@ export function describeOutcome(view: ViewLike, ir?: IrLike): Outcome {
   }
   if (run.status === 'cancelled') return { ...base, outputs: lastOut, kind: 'cancelled', headline: 'Cancelled', detail: 'The run was stopped before it finished.' }
   if (run.status === 'finished') {
-    return { ...base, outputs: lastOut, kind: 'finished', headline: 'Finished', detail: `It went through ${path.length} box${path.length === 1 ? '' : 'es'} and finished without a person.` }
+    return { ...base, outputs: lastOut, kind: 'finished', headline: 'Finished', detail: `It went through ${path.length} step${path.length === 1 ? '' : 's'} and finished without a person.` }
   }
   // failed
   const failedNode = [...nodes].reverse().find((n) => n.status === 'failed')
@@ -138,8 +138,8 @@ export function describeOutcome(view: ViewLike, ir?: IrLike): Outcome {
   }
   return {
     ...base, outputs: lastOut, kind: 'failed', cause,
-    headline: failedNode ? `Failed at the box "${labelOf(ir, failedNode.nodeId)}"` : 'Failed',
-    detail: `${cause} Open the run to see what the box received and why it stopped.`,
+    headline: failedNode ? `Failed at the step "${labelOf(ir, failedNode.nodeId)}"` : 'Failed',
+    detail: `${cause} Open the run to see what the step received and why it stopped.`,
     ...(failedNode ? { failedBox: { id: failedNode.nodeId, label: labelOf(ir, failedNode.nodeId) } } : {}),
   }
 }
