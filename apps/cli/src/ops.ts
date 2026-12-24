@@ -168,7 +168,7 @@ async function main() {
       }
       send(404, { error: 'not found' })
     }).listen(port, '0.0.0.0')
-    const beat = startWorkerHeartbeat(p, instanceName(), () => state.alive())
+    const beat = startWorkerHeartbeat(p, instanceName(), () => state.alive(), 15_000, () => ({ pool: p.root.stats?.() }))
     const watch = startOperatorWatch(p)
     p.log.info('worker running', { healthPort: port })
     shutdown(async () => {
