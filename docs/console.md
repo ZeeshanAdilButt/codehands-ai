@@ -59,7 +59,7 @@ When an account has two-step sign-in on, or the installation requires it, the si
 | Runs, Review queue, Tests, Deployments | Deployments also lists what starts each workflow (triggers and schedules) with Pause and Resume, and names them when a version is made live. A run page shows the newest 2,000 events | `/v1/runs`, `/v1/reviews`, `/v1/workflows/*` |
 | Schedules | Cron or interval, preview of the next runs, pause, resume, remove | `/v1/schedules` |
 | Alerts | What fired, rules (the owner edits), check now, and who is told when a run waits for a person (email, Slack, a test message) | `/v1/alerts`, `/v1/alert-rules`, `/v1/review-notices` |
-| Cost | Totals, per day, box and model, top runs, budgets (the owner edits) | `/v1/cost/*` |
+| Cost | Totals, per day, box and model, top runs, budgets that warn, and a daily limit that stops runs (the owner edits both) | `/v1/cost/*`, `/v1/budgets` |
 | Quality (Judges, Prompt proposals) | One navigation item, two tabs. Create a judge and check it against your pass and fail marks; compare, approve or reject a proposed prompt | `/v1/judges` |
 | Prompt proposals | Compare, approve (saved under the label `proposed`) or reject | `/v1/prompt-proposals` |
 | Models, Memory | As before | `/v1/models`, `/v1/memories` |
