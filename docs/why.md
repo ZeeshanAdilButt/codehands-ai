@@ -194,7 +194,7 @@ It is like re-watching a recorded football match and asking "what if the referee
 
 **In Code Hands AI.** `RunEngine.replay` creates a new run in `replay` mode, linked to the original (`parent_run_id`). Boxes before the change answer from the record. A box whose prompt or model changed calls its model for real, and later boxes whose input changed do too. Actions never write outside in replay. Replay needs only the old run's events, so it works after old checkpoints are pruned. Replays are excluded from monitoring rollups so they never distort success rates.
 
-In the console it is **Rerun from here** on any box of a finished run. The dialog estimates the cost first and warns when the model is real. The page then shows the two results side by side.
+In the console it is **Try a change** on a run. The Playground shows the two results side by side, says who answers and whether it costs anything, and saves what is better as a version.
 
 **See it.** `pnpm demo` has a replay step: one prompt changed, exactly one model call was made (the `read` box, about 0.0012 USD with the stand-in price list), and the route, tool and ERP calls were answered from the record at zero.
 
@@ -280,7 +280,7 @@ Use the right model for each job. A cheap, fast model can sort emails into three
 - The Models screen holds each model's price per million tokens, an enabled switch and a `fallback`. If a model is off, errors or times out, the next in the chain is tried.
 - The gateway turns tokens into dollars with that price list and writes it on each `call.model` event, so cost is known per call, per box, per run, per customer and per day. Set the prices before you trust a dollar figure: a model with no price costs 0.
 - Budgets: per run (cost, tokens, steps, seconds) and per workspace per day. The run budget is checked after every call, the daily budget before every model call. A breach fails the run with `budget.exceeded`. Cost budgets with warnings feed an alert.
-- Compare models safely: Rerun from here with another model, score bundles that differ by model on your test set, or send a share of live traffic to a canary.
+- Compare models safely: try a run in the Playground with another model, score bundles that differ by model on your test set, or send a share of live traffic to a canary.
 
 A worked example from `pnpm demo`: one clean order cost 0.00114 USD with the stand-in model and prices, and the one box that retried cost about twice the others. The point is not the dollar figure, it is that you can see which box costs what and what a retry costs. The scaling example in [architecture.md](../architecture.md#11-cost-analysis) shows how to turn it into a daily figure.
 

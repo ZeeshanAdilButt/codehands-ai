@@ -17,6 +17,12 @@ before runs has no number after the next upgrade: it is used, but the screen say
 
 ### Added
 
+- The Playground: one screen to run a workflow with a sample or an earlier run, change the input, a prompt or a model, see
+  both results side by side, save what is better as a version and make it live. A test run can carry prompt texts and models
+  to try, so trying makes no versions. It takes the place of Rerun on the run page.
+- The stand-in systems of a blueprint are made again when a run asks for them after a restart. Before, its samples and its
+  waiting runs failed until the blueprint was set up anew.
+- A Run button on Runs, on each workflow and on its page, and Try a change on a run and on a prompt.
 - Two samples of real work, both with a made-up wholesaler: `nordline-intake` (a mixed mailbox with orders in many forms) and
   `wrong-delivery` (a complaint that waits for the customer's reply and may need two approvals).
 - `flow/wait`: a run waits for a while or until a date, without holding a worker, and goes on by itself.

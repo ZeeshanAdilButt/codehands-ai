@@ -22,12 +22,13 @@ Two questions, one view: a shop owner asks what came in, what came out and why i
 - **Steps, on the left:** every step in order under its name, with the id of the box beside it when the name says something else, its time and cost, and a thin line that shows when it ran (`GET /v1/runs/:id/trace`). A box opens into its tries and calls. A for-each is one row that opens into its items ("1 of 4 failed"). The slowest path is the dark line, waiting is striped, and a wait much longer than the work is drawn short (the line of the whole run says how long it was). Show only problems, models or waits; open or fold all; zoom. Arrow keys move, right opens, left folds, Home and End jump. A very long run loads 1,500 steps (everything that failed and the slowest path are among them) and says so; opening a step loads what is inside it, and a row says when a list has more.
 - **The chosen step, on the right (under the list on a phone).** The address keeps it: `?box=read&visit=2&tab=model`, or `?span=` for any other row. A step the pointer rests on is fetched before it is chosen.
   - The whole run: its input and output, what failed without stopping it, who decided what, the comparison with the original when it is a replay, and the verdict of a person.
-  - A box: Data (input and output), Changes, Model, Calls, Log (everything written down about it) and Rerun. Input and output stand side by side, and under each other when one of them holds a table or a long text. The reason of a failure is said once: tries that failed in the same way are counted ("3 tries, same error"), others are listed.
+  - A box: Data (input and output), Changes, Model, Calls and Log (everything written down about it). Input and output stand side by side, and under each other when one of them holds a table or a long text. The reason of a failure is said once: tries that failed in the same way are counted ("3 tries, same error"), others are listed.
   - An item that failed in a run that finished says why the run went on: the box is set to be skipped when it fails (`on_fail: skip`), and the steps after it got no result for this item.
   - Model reads as a conversation: system, prompt, customer text, memories, answer. Data inside a prompt is shown as fields or a table; Exact text shows every character that was sent. The customer text is the one this run used, also after it was changed. Its version is named.
   - A person's answer: who, when, after how long, the comment and each correction as was and is. Only here is a removed text red. Changes is neutral: an input that a box did not pass on is not an error.
-- **Rerun:** another model, another prompt text, or both. The cost is estimated before anything runs (`POST /api/runs/:id/rerun-box/estimate`: this box and the ones after it, at the tokens they used, on the model each would use), a real model gets a warning, and a confirmation says exactly what happens: a new run is made, the earlier boxes answer from the record, nothing outside is called or written, the original is unchanged.
-- **Flow** is the workflow picture with the status of each box, **Replays** (when there are any) the runs made from this one.
+- **Try a change** opens the run in the Playground, on the step that is open.
+- **Made from it** (when there are any) lists the runs made from this one.
+- **Flow** is the workflow picture with the status of each box.
 
 Readable values (`Readable.tsx`, the rules in `readable-value.ts`): fields with a label and a value, a table for a list of like things, text with its line breaks, dates, money and links as such, long text folded, a hidden value named ("email address hidden"). JSON and Copy are one click away, and larger data has a search. A date like 01/02/2026 stays as it is written, because it means two different days. The review queue uses the same component. A document opens in place (PDF, pictures, plain text) or is saved. It is the original, with the values the page hides, so each opening is in the audit log.
 
@@ -125,6 +126,18 @@ The Corrections tab of Quality. Question: what can the system learn from what pe
 ## Memory
 
 Notes that go into prompts. The head says how many are in use and how many wait for approval. One line per note: where it applies (everywhere, a workflow, a step, a customer), its source (what it was learned from, a correction on a run, or by hand, and who), who approved it and how often it was used. Status, search, where it applies, and grouping by workflow. Approve, Reject and Forget (the note stays in the audit log) all confirm; the menu of a line uses the note in more places. "Add a note" opens the form. `GET /v1/memories` accepts `status`, `scope` and `q`.
+
+## Playground
+
+One screen to try a workflow, change it and put the better version to work (`#/playground?workflow=&run=&step=`). Runs, a run, a workflow and a prompt each have a button that opens it.
+
+- **Input from:** a sample or an earlier run. Each field can be changed. Values the run page hides stay hidden here; the server puts the real ones back where they were left alone, and refuses a value that was never kept.
+- **Prompt and model:** per step, with the saved versions of the prompt to pick from and the difference with the one in use. Changes to several steps go into one run.
+- **Run** (Ctrl+Enter) makes a test run on the test systems. The line under the input says who answers and whether it costs anything. A real test system is only called after a yes. A run can also be tried with the outside systems answered from its record; a step that then asks for something new stops there.
+- **Result:** every step with its answer, beside the run before it. The steps that gave another answer are open. Earlier tries can be compared, or taken as the next start.
+- **Save as draft** makes a version of each changed prompt and puts a new version of the workflow on draft. **Make live** is for the owner, says how many test cases pass, and is undone on Deployments.
+
+What is tried is kept in the run (`meta.try`), so trying leaves no version behind. A live run never uses it. A model that was saved here is not written into the files of a workflow: the next deploy from the files takes the old one again, and the screen says so.
 
 ## Blueprints
 
