@@ -18,4 +18,6 @@ regexes = [
   '''a-test-link-secret-of-enough-length-000''',
   '''sk-ant-abcdefgh1234''',
   '''correct-horse-battery-staple''',
+  '''ci-owner-passphrase-1''',
+  '''ws/acme/records/live''',
 ]
