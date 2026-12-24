@@ -222,6 +222,12 @@ When the release you leave had a breaking migration, restore the backup from bef
   For each one, add the same value to `.env` as `AP_CONNECTION_<NAME>` and save the connection again (`PUT /v1/connections/:name`) with that name as `secretRef`. One you missed says so on the Connections screen and in the run that needs it; nothing else stops. Names such as `CRM_TOKEN` keep working.
 - **Slack addresses on alert rules.** An older version kept them readable in the database. A console, a desktop app, or a server with `JIFFY_VAULT_KEY` moves them into its secret store at the first start. A server without the key cannot store secrets, so they stay as they are, still work, and the API log says `a Slack address on an alert rule is still stored in plain text`. To get them out, set `AP_NOTIFY_SLACK_WEBHOOK` (see "Telling reviewers that a run waits"), then save each such rule with the channel `{ "kind": "slack" }` and no `url`. Dumps taken before still hold the old address, so make a new one in Slack.
 
+## Client boxes
+
+A client folder's own boxes run on the server too. Put the folders in `clients/` beside `docker-compose.yml`, as `clients/<workspace>/<name>/components/<folder>/<box>/component.ts`, and restart the API and the workers (`docker compose up -d --force-recreate api worker`). The compose file mounts `./clients` read only and sets `AP_CLIENTS_DIR`; without compose, set that variable for `pnpm ops api` and `pnpm ops worker`.
+
+Each box runs in a process of its own and is known only to the workspace its folder is named after, so two clients may use the same box name. There is no setting that runs them inside the server: a box that cannot be run apart does not load, and the log says why. This keeps secrets, files and memory away from a faulty box. It does not block the network and is not a defence against code written to attack, so put only code you have read in `clients/`. [Extending](extending.md) lists the limits and their settings.
+
 ## Cutting a release
 
 Once, in the repository settings (the workflow cannot do these):
