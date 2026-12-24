@@ -23,7 +23,7 @@ export const DEMO_TENANT = 'demo-shop'
  * A client folder's boxes run in their own processes (packages/builder/src/isolation). `AP_BOX_ISOLATION=on` or `off`
  * says otherwise. The desktop app stays off until the packaged build has been shown to work with it.
  */
-const ISOLATE_DESKTOP_BY_DEFAULT = false
+export const ISOLATE_DESKTOP_BY_DEFAULT = false
 
 /** Where blueprint stand-in systems (fake ERPs) keep their data, beside the platform database. */
 export const standInsDir = (dataDir: string) => join(dataDir, 'platform', 'stand-ins')
