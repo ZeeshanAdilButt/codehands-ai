@@ -1,6 +1,7 @@
 import { createHmac } from 'node:crypto'
 import { BadRequestError, ConflictError, NotFoundError, stableHash } from '@ap/core'
 import { executionKey, hasRedaction, openState, recording, redactor, sealState, workingValue } from '@ap/ports'
+import type { Recognised } from './customers.ts'
 import { runStep, runTrace, spanChildren, usedTexts } from './run-trace.ts'
 import type { HumanAnswer, DatabaseRoot, Logger, Queue, RunProcessor } from '@ap/ports'
 
@@ -184,9 +185,10 @@ export class RunsService {
     const events = o.summary ? [] : await db.query('select * from (select seq, type, node_id, ts, data from events where run_id = $1 order by seq desc limit $2) e order by seq', [runId, o.latestEvents ?? null])
     const eventsTotal = o.latestEvents || o.summary ? Number((await db.query('select count(*)::int as n from events where run_id = $1', [runId]))[0]!.n) : events.length
     const texts = await usedTexts(db, nodes.flatMap((n) => (Array.isArray(n.prompt_versions) ? (n.prompt_versions as string[]) : [])))
+    const [who] = run.customer ? await db.query('select name from client_customers where id = $1', [run.customer]) : []
     const replays = await db.query('select id, status, mode, cost_usd, created_at from runs where parent_run_id = $1 order by created_at desc limit 20', [runId])
     return {
-      run: { startedAt: iso(run.started_at), id: run.id, workflow: run.workflow, bundleId: run.bundle_id, status: run.status, mode: run.mode, label: (run.meta?.label ?? 'live') as string, parentRunId: run.parent_run_id, trigger: run.trigger_kind, customer: run.customer, input: run.input, output: run.output, error: run.error, costUsd: run.cost_usd, tokens: run.tokens, steps: run.steps, createdAt: iso(run.created_at), finishedAt: iso(run.finished_at), purged: !!run.meta?.purged },
+      run: { startedAt: iso(run.started_at), id: run.id, workflow: run.workflow, bundleId: run.bundle_id, status: run.status, mode: run.mode, label: (run.meta?.label ?? 'live') as string, parentRunId: run.parent_run_id, trigger: run.trigger_kind, customer: run.customer, customerName: (who?.name ?? null) as string | null, recognised: (run.meta?.recognised ?? null) as Recognised | null, askedWorkflow: (run.source_workflow && run.source_workflow !== run.workflow ? run.source_workflow : null) as string | null, input: run.input, output: run.output, error: run.error, costUsd: run.cost_usd, tokens: run.tokens, steps: run.steps, createdAt: iso(run.created_at), finishedAt: iso(run.finished_at), purged: !!run.meta?.purged },
       nodes: nodes.map((n) => ({ nodeId: n.node_id, visit: n.visit, attempt: n.attempt, status: n.status, input: n.input, output: n.output, error: n.error, port: n.port, startedAt: iso(n.started_at), finishedAt: iso(n.finished_at), ms: n.ms, model: n.model, promptVersions: n.prompt_versions, tokensIn: n.tokens_in, tokensOut: n.tokens_out, cachedTokens: n.tokens_cached, cacheWriteTokens: n.tokens_cache_write, costUsd: n.cost_usd })),
       reviews: reviews.map((r) => ({ id: r.id, nodeId: r.node_id, status: r.status, question: r.question, data: r.data, answer: r.answer, answeredBy: r.answered_by, askedAt: iso(r.asked_at), answeredAt: iso(r.answered_at) })),
       events: events.map((e) => ({ seq: e.seq, type: e.type, nodeId: e.node_id, ts: iso(e.ts), data: e.data })),
