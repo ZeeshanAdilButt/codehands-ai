@@ -1,5 +1,5 @@
 import { BadRequestError } from '@ap/core'
-import type { DatabaseRoot, Documents } from '@ap/ports'
+import type { Database, DatabaseRoot, Documents } from '@ap/ports'
 
 export interface RetentionSettings {
   /** Whether old data is removed on a schedule. */
@@ -28,6 +28,9 @@ export const RETENTION_DEFAULTS = { fullDays: 30, keptDays: 90 }
 const MAX_DAYS = 3650
 /** Run ids named in one audit entry. The counts are always of everything. */
 const NAMED = 200
+/** Runs purged in one transaction, and how many transactions one pass may take. The rest is for the next pass. */
+const BATCH = 200
+const BATCHES = 50
 
 const iso = (v: unknown): string | null => (v ? new Date(v as string).toISOString() : null)
 
@@ -37,7 +40,7 @@ const iso = (v: unknown): string | null => (v ? new Date(v as string).toISOStrin
  * recorded calls are removed and only the summary stays (status, cost, tokens, timings, event types).
  * Every copy goes: run rows, node rows, event payloads, saved run state (checkpoints), edited-data feedback,
  * review answers waiting in the queue, and the stored attachments. A purged run can no longer be replayed.
- * It is safe to run twice. The timers run it for every workspace whose owner turned it on.
+ * It works in batches, so a first pass over a year is not one huge transaction. It is safe to run twice. The timers run it for every workspace whose owner turned it on.
  */
 export class RetentionService {
   constructor(private root: DatabaseRoot, private docs?: Documents) {}
@@ -82,32 +85,59 @@ export class RetentionService {
     const saved = await this.settings(tenantId)
     const fullDays = o.fullDays ?? saved.fullDays
     const keptDays = o.keptDays ?? Math.max(saved.keptDays, fullDays)
-    return db.transaction(async (tx) => {
-      const rows = await tx.query(
-        `select r.id from runs r
-         where r.status in ('finished','failed','cancelled') and coalesce(r.meta->>'purged', 'false') <> 'true'
-           and r.finished_at < now() - (case when exists (select 1 from test_cases c where c.source_run_id = r.id)
-                                              or exists (select 1 from reviews v where v.run_id = r.id)
-                                         then $2 else $1 end || ' days')::interval`,
-        [String(fullDays), String(keptDays)],
-      )
-      const ids = rows.map((r) => r.id as string)
-      if (!ids.length) return { runs: 0 }
-      await tx.query(`update runs set input = null, output = null, meta = meta || '{"purged": true}'::jsonb where id = any($1::text[])`, [ids])
-      await tx.query('update node_runs set input = null, output = null where run_id = any($1::text[])', [ids])
-      await tx.query(`update events set data = jsonb_build_object('purged', true) where run_id = any($1::text[]) and (type like 'call.%' or type like 'node.%' or type like 'review.%')`, [ids])
-      await tx.query(`update reviews set data = null, answer = null where run_id = any($1::text[])`, [ids])
-      await tx.query(`update feedback set before = null, after = null where run_id = any($1::text[])`, [ids])
-      await tx.query('delete from checkpoint_writes where thread_id = any($1::text[])', [ids])
-      await tx.query('delete from checkpoints where thread_id = any($1::text[])', [ids])
-      await tx.query(`update queue_messages set payload = payload - 'answer' where status in ('done','failed') and payload->>'runId' = any($1::text[])`, [ids])
-      const files = await tx.query('select key from documents where run_id = any($1::text[])', [ids])
-      // files first: if one cannot be removed the purge fails and the rows stay, so the next run tries again
-      for (const f of files) await this.docs?.delete(f.key as string)
-      await tx.query('delete from documents where run_id = any($1::text[])', [ids])
-      const removed = { runs: ids.length, files: files.length, fullDays, keptDays, trigger: o.trigger ?? 'manual', runIds: ids.slice(0, NAMED) }
-      await tx.query(`insert into audit_log (tenant_id, actor, action, detail) values ($1,$2,'retention.purge',$3::jsonb)`, [tenantId, o.actor ?? 'system', JSON.stringify(removed)])
-      return { runs: ids.length }
-    })
+    const settings = { fullDays, keptDays, trigger: o.trigger ?? ('manual' as const) }
+    let total = 0
+    // a batch that cannot be removed is passed over, so it does not stand in front of every later run
+    const stuck: string[] = []
+    let trouble: unknown
+    for (let batch = 0; batch < BATCHES; batch++) {
+      let ids: string[] = []
+      try {
+        await db.transaction(async (tx) => {
+          const rows = await tx.query(
+            `select r.id from runs r
+             where r.status in ('finished','failed','cancelled') and coalesce(r.meta->>'purged', 'false') <> 'true'
+               and r.finished_at < now() - (case when exists (select 1 from test_cases c where c.source_run_id = r.id)
+                                                  or exists (select 1 from reviews v where v.run_id = r.id)
+                                             then $2 else $1 end || ' days')::interval
+               and r.id <> all($3::text[])
+             order by r.finished_at limit ${BATCH}`,
+            [String(fullDays), String(keptDays), stuck],
+          )
+          ids = rows.map((r) => r.id as string)
+          if (ids.length) await this.remove(tx, tenantId, ids, o.actor ?? 'system', settings)
+        })
+        total += ids.length
+      } catch (e) {
+        if (!ids.length) throw e
+        trouble ??= e
+        stuck.push(...ids)
+      }
+      if (ids.length < BATCH) break
+    }
+    if (trouble) throw trouble
+    return { runs: total }
+  }
+
+  private async remove(tx: Database, tenantId: string, ids: string[], actor: string, settings: Pick<PurgeRecord, 'fullDays' | 'keptDays' | 'trigger'>): Promise<void> {
+    await tx.query(`update runs set input = null, output = null, meta = meta || '{"purged": true}'::jsonb where id = any($1::text[])`, [ids])
+    await tx.query('update node_runs set input = null, output = null where run_id = any($1::text[])', [ids])
+    await tx.query(`update events set data = jsonb_build_object('purged', true) where run_id = any($1::text[]) and (type like 'call.%' or type like 'node.%' or type like 'review.%' or type like 'runner.%')`, [ids])
+    await tx.query(`update reviews set data = null, answer = null where run_id = any($1::text[])`, [ids])
+    await tx.query(`update feedback set before = null, after = null where run_id = any($1::text[])`, [ids])
+    await tx.query('delete from checkpoint_writes where thread_id = any($1::text[])', [ids])
+    await tx.query('delete from checkpoints where thread_id = any($1::text[])', [ids])
+    await tx.query(`update queue_messages set payload = payload - 'answer' where status in ('done','failed') and payload->>'runId' = any($1::text[])`, [ids])
+    const files = await tx.query('select key from documents where run_id = any($1::text[])', [ids])
+    // files first: if one cannot be removed the purge fails and the rows stay, so the next run tries again
+    for (const f of files) await this.docs?.delete(f.key as string)
+    // what was read out of the files: the text of every page and the values found in it
+    const reads = 'select id from document_reads where key in (select key from documents where run_id = any($1::text[]))'
+    await tx.query(`delete from document_fields where run_id = any($1::text[]) or document_id in (${reads})`, [ids])
+    await tx.query(`delete from document_pages where document_id in (${reads})`, [ids])
+    await tx.query('delete from document_reads where key in (select key from documents where run_id = any($1::text[]))', [ids])
+    await tx.query('delete from documents where run_id = any($1::text[])', [ids])
+    const removed = { runs: ids.length, files: files.length, ...settings, runIds: ids.slice(0, NAMED) }
+    await tx.query(`insert into audit_log (tenant_id, actor, action, detail) values ($1,$2,'retention.purge',$3::jsonb)`, [tenantId, actor, JSON.stringify(removed)])
   }
 }
