@@ -48,6 +48,7 @@ A person can add a second step: a six digit code from any authenticator app (TOT
 - Ten **recovery codes** are shown once. Each works once, in the same field as the app's code. Only their hashes are kept.
 - A code works once. A sign-in step lasts 10 minutes and takes 5 tries; an account takes 10 wrong codes an hour, counted in the database.
 - The key is sealed (AES-256-GCM) before it is stored. A server needs `AP_ACCOUNT_KEY` (at least 24 random characters; keep a copy outside the server; every process on the same database needs the same value). The local console makes `account.key` in its data folder; pointed at a server's database it needs the server's `AP_ACCOUNT_KEY`. Without a key nobody can turn two-step sign-in on. With a different key the app codes stop working (`secret_unreadable`), recovery codes still do, and the owner can reset the person.
+- **A lost phone and lost recovery codes:** another owner resets the person (`POST /v1/users/:id/two-factor/reset`). For the only owner, run this on the server: `pnpm ops two-factor-reset --email you@agency.example` (in compose: `docker compose run --rm api pnpm ops two-factor-reset --email ...`). It needs no `AP_ACCOUNT_KEY`. The person then signs in with the password and sets it up again. With the embedded database, stop the app first.
 - The machine key and the MCP token are keys, not people: they have no second step. Leave `AP_API_KEY` empty when it is not used.
 
 ## Becoming the first owner

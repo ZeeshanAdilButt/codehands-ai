@@ -202,8 +202,18 @@ export class AccountService {
   }
 
   async users() {
-    const rows = await this.root.query('select id, email, name, status, created_at, last_login_at from users order by email')
-    return rows.map((u) => ({ id: u.id as string, email: u.email as string, name: u.name as string, status: u.status as string, createdAt: iso(u.created_at)!, lastLoginAt: iso(u.last_login_at) }))
+    const rows = await this.root.query('select u.id, u.email, u.name, u.status, u.created_at, u.last_login_at, f.secret_sealed is not null as two_factor from users u left join user_two_factor f on f.user_id = u.id order by u.email')
+    return rows.map((u) => ({ id: u.id as string, email: u.email as string, name: u.name as string, status: u.status as string, createdAt: iso(u.created_at)!, lastLoginAt: iso(u.last_login_at), twoFactor: u.two_factor === true }))
+  }
+
+  /** The way back in for a lost phone and lost recovery codes: forgets both and signs the person out. */
+  async resetTwoFactor(userId: string, actor: string, ctx: Ctx = {}) {
+    await this.root.transaction(async (tx) => {
+      if (!(await tx.query('select 1 from users where id = $1', [userId])).length) throw new AuthError(404, 'user not found')
+      await this.twoFactor.remove(userId, tx)
+      await tx.query('delete from sessions where user_id = $1', [userId])
+      await this.event(actor, 'two_factor.reset', userId, {}, ctx.ip, tx)
+    })
   }
 
   private async activeOwners(db: Database = this.root): Promise<number> {

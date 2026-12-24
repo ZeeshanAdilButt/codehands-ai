@@ -1,11 +1,17 @@
 import { describe, it, expect, afterEach } from 'vitest'
-import { FixedClock, MemoryMailer, createPgliteDatabase, createSealer, migrate } from '@ap/adapters'
+import { spawnSync } from 'node:child_process'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { FixedClock, MemoryMailer, createPgliteDatabase, createSealer, dumpLogical, migrate, restoreLogical } from '@ap/adapters'
 import { createApp } from '@ap/control-api'
 import { AccountService, AuthError, OAuthService, SecondStepNeeded, base32Decode, totp, type FetchLike } from '@ap/services'
 import type { DatabaseRoot } from '@ap/ports'
 import { basicLib, miniPlatform } from './helpers.ts'
 
 const COST = { N: 16, r: 8, p: 1 }
+const repo = fileURLToPath(new URL('..', import.meta.url))
 const PW = 'correct horse battery'
 const KEY = 'a long enough passphrase for tests'
 let root: DatabaseRoot | undefined
@@ -274,6 +280,93 @@ describe('turning it on and off', () => {
     const bare = new AccountService(root!, { clock, cost: COST })
     expect(await code(bare.twoFactor.start(ownerId, PW))).toBe('409:two_factor_unavailable')
     expect((await bare.login('o@a.test', PW)).token).toMatch(/^jfs_/)
+  })
+})
+
+describe('the way back in', () => {
+  it('lets an owner reset another person, who then signs in with the password alone', async () => {
+    const p = await miniPlatform(basicLib, { accountCost: COST, mailer: new MemoryMailer(), env: { AP_ACCOUNT_KEY: KEY } })
+    try {
+      const app = createApp(p, { apiKey: 'svc-key' })
+      const a = p.accounts
+      await a.createWorkspace({ id: 'acme', name: 'Acme' }, 'o')
+      const owner = await a.createUser({ email: 'o@a.test', password: PW, role: 'agency-owner' })
+      const staff = await a.createUser({ email: 's@acme.test', password: PW, role: 'client-staff', tenantId: 'acme' })
+      await a.createUser({ email: 'c@acme.test', password: PW, role: 'client-admin', tenantId: 'acme' })
+      const ownerToken = (await a.login('o@a.test', PW)).token
+      const adminToken = (await a.login('c@acme.test', PW)).token
+      const staffSession = await a.login('s@acme.test', PW)
+      const { secret } = await a.twoFactor.start(staff, PW)
+      await a.twoFactor.confirm(staff, totp(base32Decode(secret), Math.floor(Date.now() / 30_000)), staffSession.principal.sessionId)
+      const open = await needed(a.login('s@acme.test', PW))
+
+      const reset = (token: string, id: string) => app.request(`/v1/users/${id}/two-factor/reset`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'x-role': 'agency-owner' } })
+      const listed = async () => ((await (await app.request('/v1/users', { headers: { authorization: `Bearer ${ownerToken}` } })).json()) as any[]).map((u) => [u.email, u.twoFactor])
+      expect(await listed()).toEqual([['c@acme.test', false], ['o@a.test', false], ['s@acme.test', true]])
+      expect((await reset(adminToken, staff)).status).toBe(403)
+      expect((await reset('svc-key', staff)).status).toBe(400)
+      expect((await reset(ownerToken, owner)).status).toBe(409)
+      expect((await reset(ownerToken, 'usr_nobody')).status).toBe(404)
+      expect((await reset(ownerToken, staff)).status).toBe(200)
+
+      expect(await a.authenticate(staffSession.token)).toBeUndefined()
+      expect(await code(a.verifySecondStep(open.challenge, '000000'))).toBe('401:challenge_expired')
+      expect((await a.login('s@acme.test', PW)).token).toMatch(/^jfs_/)
+      expect((await listed())[2]).toEqual(['s@acme.test', false])
+      expect((await a.audit()).find((e) => e.action === 'two_factor.reset')).toMatchObject({ actor: 'o@a.test', target: staff })
+    } finally {
+      await p.close()
+    }
+  })
+
+  it('lets the server operator reset a locked out owner without the account key', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ap-2fa-ops-'))
+    try {
+      const open = async () => {
+        const db = await createPgliteDatabase({ dataDir: join(dir, 'db') })
+        await migrate(db)
+        return db
+      }
+      let db = await open()
+      let svc = new AccountService(db, { cost: COST, sealer: createSealer({ passphrase: KEY }) })
+      const id = await svc.createUser({ email: 'o@a.test', password: PW, role: 'agency-owner' })
+      const { secret } = await svc.twoFactor.start(id, PW)
+      await svc.twoFactor.confirm(id, totp(base32Decode(secret), Math.floor(Date.now() / 30_000)))
+      await db.close()
+
+      const env: NodeJS.ProcessEnv = { ...process.env, AP_DATA_DIR: dir }
+      delete env.DATABASE_URL
+      delete env.AP_ACCOUNT_KEY
+      delete env.ANTHROPIC_API_KEY
+      const r = spawnSync(process.execPath, ['--import', 'tsx', 'apps/cli/src/ops.ts', 'two-factor-reset', '--email', 'o@a.test'], { cwd: repo, env, encoding: 'utf8', timeout: 120_000 })
+      expect(r.stderr).toBe('')
+      expect(r.status).toBe(0)
+
+      db = await open()
+      svc = new AccountService(db, { cost: COST })
+      expect((await svc.login('o@a.test', PW)).token).toMatch(/^jfs_/)
+      await db.close()
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }, 180_000)
+
+  it('keeps enrolment through a backup and restore, and carries no half-done sign-in', async () => {
+    await setup()
+    const { secret, recoveryCodes } = await enrol(ownerId)
+    await needed(acc.login('o@a.test', PW))
+    const dump = JSON.parse(JSON.stringify(await dumpLogical(root!)))
+    expect(dump.tables.sign_in_challenges).toBeUndefined()
+    const other = await createPgliteDatabase()
+    try {
+      await migrate(other)
+      await restoreLogical(other, dump)
+      const there = new AccountService(other, { clock, cost: COST, sealer: createSealer({ passphrase: KEY }) })
+      expect(await code(there.verifySecondStep((await needed(there.login('o@a.test', PW))).challenge, codeFor(secret)))).toBe('ok')
+      expect(await code(there.verifySecondStep((await needed(there.login('o@a.test', PW))).challenge, recoveryCodes[0]))).toBe('ok')
+    } finally {
+      await other.close()
+    }
   })
 })
 

@@ -18,6 +18,7 @@ import type { DatabaseRoot } from '@ap/ports'
  *   worker                        the run worker, with its own health port
  *   create-owner --email E [--name N]   first agency owner; password from AP_OWNER_PASSWORD or --password-stdin
  *   reset-link --email E          print a password reset link (works without mail)
+ *   two-factor-reset --email E    forget a person's authenticator and recovery codes, and sign them out
  *   outbox                        invitation and reset links that were not emailed
  *   backup --out FILE             logical backup as JSON (small installations; use pg_dump for big ones)
  *   restore --in FILE             load a logical backup into a fresh, migrated database
@@ -201,6 +202,15 @@ async function main() {
     const r = await acc.resetLinkFor(u!.id, 'cli')
     log(`${r.link}\n(valid until ${r.expiresAt}; works once)`)
     await root.close()
+  } else if (cmd === 'two-factor-reset') {
+    const email = opt('email') ?? die('--email is required')
+    const root = await openRoot()
+    const acc = new AccountService(root)
+    const u = await acc.userByEmail(email)
+    if (!u) die('no such user')
+    await acc.resetTwoFactor(u!.id, 'cli')
+    log(`two-step sign-in is off for ${u!.email}; they sign in with the password and can set it up again`)
+    await root.close()
   } else if (cmd === 'outbox') {
     const root = await openRoot()
     const rows = await new AccountService(root).outbox()
@@ -228,7 +238,7 @@ async function main() {
     log(`restored ${r.rows} rows in ${r.tables} tables`)
     await root.close()
   } else {
-    die('usage: ops migrate [--status] | api | worker | create-owner --email E | reset-link --email E | outbox | backup --out FILE | restore --in FILE')
+    die('usage: ops migrate [--status] | api | worker | create-owner --email E | reset-link --email E | two-factor-reset --email E | outbox | backup --out FILE | restore --in FILE')
   }
 }
 

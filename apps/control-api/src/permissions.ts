@@ -68,6 +68,7 @@ export const ROUTES: Record<string, Gate> = {
   'POST /v1/users/:id/disable': P('users.admin', true),
   'POST /v1/users/:id/enable': P('users.admin', true),
   'POST /v1/users/:id/reset-link': P('users.admin', true),
+  'POST /v1/users/:id/two-factor/reset': P('users.admin', true),
   'GET /v1/outbox': P('users.admin', true),
   'GET /v1/account-events': P('users.admin', true),
 

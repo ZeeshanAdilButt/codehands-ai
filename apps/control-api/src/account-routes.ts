@@ -325,6 +325,14 @@ export function registerAccountRoutes(app: Hono<Env>, o: AccountRouteOptions) {
     await a.setUserStatus(c.req.param('id'), 'active', c.get('actor'))
     return c.json({ ok: true })
   })
+  /** For a signed-in owner only: with the machine key, which makes reset links too, anybody's account could be taken over. */
+  app.post('/v1/users/:id/two-factor/reset', async (c) => {
+    const k = c.get('caller')
+    if (!k.user) throw new HttpError(400, 'a signed-in owner resets two-step sign-in; on the server use: pnpm ops two-factor-reset')
+    if (k.user.userId === c.req.param('id')) throw new HttpError(409, 'turn your own two-step sign-in off with a code instead')
+    await a.resetTwoFactor(c.req.param('id'), c.get('actor'), ctxOf(c))
+    return c.json({ ok: true })
+  })
   /** Makes a reset link by hand and shows it. The way out when no mail server exists. */
   app.post('/v1/users/:id/reset-link', async (c) => c.json(await a.resetLinkFor(c.req.param('id'), c.get('actor'))))
   /** Invitation and reset links that were not emailed (no SMTP, or it failed). */

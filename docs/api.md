@@ -269,7 +269,8 @@ For connecting a workspace's Gmail account to its `email` MCP source, `GET /v1/o
 
 | Call | Answer |
 | --- | --- |
-| `GET /v1/users` | every user: `{ id, email, name, status, createdAt, lastLoginAt }` |
+| `GET /v1/users` | every user: `{ id, email, name, status, createdAt, lastLoginAt, twoFactor }` |
+| `POST /v1/users/:id/two-factor/reset` | `{ ok }`: forgets their authenticator and recovery codes and ends their sessions. A signed-in owner only (`400` for the machine key), not yourself |
 | `POST /v1/users/:id/disable`, `.../enable` | `{ ok }`. Disabling ends their sessions. Not yourself, not the last owner |
 | `POST /v1/users/:id/reset-link` | `{ link, expiresAt }`: a reset link made by hand, for when there is no mail |
 | `GET /v1/outbox` | messages that were not emailed, with their links |
@@ -342,6 +343,7 @@ Two rules sit on top: only an owner may put a bundle on the `live` label (builde
 | `POST /v1/users/:id/disable` | `users.admin` | owner |
 | `POST /v1/users/:id/enable` | `users.admin` | owner |
 | `POST /v1/users/:id/reset-link` | `users.admin` | owner |
+| `POST /v1/users/:id/two-factor/reset` | `users.admin` | owner |
 | `GET /v1/outbox` | `users.admin` | owner |
 | `GET /v1/account-events` | `users.admin` | owner |
 | `GET /v1/client/overview` | `status.read` | owner, builder, client admin, client staff |
