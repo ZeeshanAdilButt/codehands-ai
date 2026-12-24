@@ -2,9 +2,9 @@ import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { dirname, join } from 'node:path'
 import { serve } from '@hono/node-server'
-import { allMigrations, createLogger, createPgDatabase, createPgliteDatabase, dumpLogical, exitOnCrash, maskSecrets, migrate, restoreLogical } from '@ap/adapters'
+import { createLogger, createPgDatabase, createPgliteDatabase, dumpLogical, exitOnCrash, maskSecrets, migrate, restoreLogical } from '@ap/adapters'
 import { AuthError, AccountService } from '@ap/services'
-import { APP_VERSION, createPlatform, migrateAll, registerDemoSystems, seedOrderIntake, startTimers, type Platform } from '@ap/control-api'
+import { APP_VERSION, NewerDatabaseError, schemaState, knownMigrations, createPlatform, migrateAll, registerDemoSystems, seedOrderIntake, startTimers, type Platform } from '@ap/control-api'
 import { fileURLToPath } from 'node:url'
 import { addressProblem, createHostedApp } from './web.ts'
 import { workerHealth } from './health.ts'
@@ -65,24 +65,17 @@ async function openPlatform(): Promise<Platform> {
   return createPlatform({ ...serverOptions(process.env), autoMigrate: false, dataDir: dir && !process.env.DATABASE_URL ? join(dir, 'db') : undefined, documentsDir: process.env.AP_FILES_DIR ?? (dir ? join(dir, 'files') : undefined) })
 }
 
-/** The ids recorded in the database. A database that was never migrated has none; any other failure is thrown. */
-async function appliedMigrations(root: DatabaseRoot): Promise<Set<number>> {
-  try {
-    return new Set((await root.query<{ id: number }>('select id from schema_migrations')).map((r) => r.id))
-  } catch (e) {
-    if ((e as { code?: string }).code === '42P01') return new Set()
-    throw e
-  }
-}
-
 async function waitForMigrations(root: DatabaseRoot, seconds = 120) {
-  const want = allMigrations().map((m) => m.id)
   const until = Date.now() + seconds * 1000
   let trouble = ''
   for (let i = 0; Date.now() < until; i++) {
     try {
-      const have = await appliedMigrations(root)
-      if (want.every((id) => have.has(id))) return
+      const s = await schemaState(root)
+      if (s.breaking.length) die(new NewerDatabaseError(s.breaking[0]!).message)
+      if (!s.missing.length && !s.missingQuality.length) {
+        if (s.unknown.length) createLogger().warn('this database was upgraded by a newer version; its changes only add, so this one carries on', { migrations: s.unknown.map((m) => m.id).join(', ') })
+        return
+      }
       trouble = 'the database is still missing migrations; run: ops migrate'
     } catch (e) {
       trouble = (e as Error).message
@@ -118,8 +111,11 @@ async function main() {
     refuseTemplateValues()
     const root = await openRoot()
     if (flag('status')) {
-      const have = await appliedMigrations(root)
-      for (const m of allMigrations()) log(`${have.has(m.id) ? 'applied' : 'PENDING'}  ${String(m.id).padStart(3)}  ${m.name}`)
+      const s = await schemaState(root)
+      const missing = new Set(s.missing)
+      for (const m of knownMigrations().core) log(`${missing.has(m.id) ? 'PENDING' : 'applied'}  ${String(m.id).padStart(3)}  ${m.name}`)
+      for (const m of knownMigrations().quality) log(`${s.missingQuality.includes(m.id) ? 'PENDING' : 'applied'}  quality ${m.id}  ${m.name}`)
+      for (const m of s.unknown) log(`NEWER    ${String(m.id).padStart(3)}  ${m.name}`)
     } else {
       const done = await migrateAll(root)
       log(done.length ? `applied migrations: ${done.join(', ')}` : 'database is up to date')

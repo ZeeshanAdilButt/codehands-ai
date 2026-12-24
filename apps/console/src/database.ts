@@ -2,7 +2,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeF
 import { dirname, join } from 'node:path'
 import { allMigrations } from '@ap/adapters'
 import { QUALITY_MIGRATIONS } from '@ap/quality'
-import { FileVault, maskConnectionString, reachPostgres, type ProbeConnect } from '@ap/control-api'
+import { FileVault, maskConnectionString, NewerDatabaseError, reachPostgres, type ProbeConnect } from '@ap/control-api'
 import type { DatabaseRoot } from '@ap/ports'
 
 /**
@@ -82,10 +82,19 @@ const SCHEMA_FILE = 'codehands-schema'
 export const upgradeCopyDir = (dataDir: string) => join(dataDir, 'platform', 'db-before-upgrade')
 const read = (file: string) => (existsSync(file) ? readFileSync(file, 'utf8').trim() : '')
 
+/** Whether the recorded lists hold a change this version does not have. */
+const madeByNewer = (last: string, want: string) => last.split(';').some((list, i) => {
+  const known = (want.split(';')[i] ?? '').split(',')
+  return !!list && list.split(',').some((id) => !known.includes(id))
+})
+
 /** Copies the built-in database aside before this version changes it. A second try keeps the first copy: the database may be half upgraded by then. */
 function copyBeforeUpgrade(dataDir: string, folder: string) {
   const want = schemaOfThisVersion()
-  if (!existsSync(join(folder, 'PG_VERSION')) || read(join(folder, SCHEMA_FILE)) === want) return
+  const last = read(join(folder, SCHEMA_FILE))
+  if (!existsSync(join(folder, 'PG_VERSION')) || last === want) return
+  // going back to an older version is not an upgrade: copying now would replace the copy made before the newer one
+  if (madeByNewer(last, want)) return
   const copy = upgradeCopyDir(dataDir)
   if (existsSync(copy) && read(copy + '.for') === want) return
   try {
@@ -123,6 +132,7 @@ export async function openOnChosenDatabase<P>(o: { dataDir: string; env: NodeJS.
   } catch (e) {
     if (saved) throw startError(setting, saved, e)
     if (fromEnv) throw envError(fromEnv, e)
+    if (e instanceof NewerDatabaseError) throw Object.assign(new DatabaseStartError(e.message), { builtin: true })
     if (keep && existsSync(upgradeCopyDir(o.dataDir))) throw Object.assign(new DatabaseStartError(`The database could not be opened: ${reason(e)} A copy from before the last upgrade is in ${upgradeCopyDir(o.dataDir)}.`), { builtin: true })
     throw e
   }
