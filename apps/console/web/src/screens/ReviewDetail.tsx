@@ -3,10 +3,11 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNod
 import { POST, PUT, useGet } from '../api'
 import { Icon, Spinner, toast } from '../ui'
 import { PipelineStrip, type PathStep } from '../PipelineStrip'
+import { Original } from '../Original'
 import { Readable } from '../Readable'
-import { asDate, labelOf } from '../readable-value'
+import { labelOf } from '../readable-value'
 import { RunDocuments } from '../DocumentView'
-import { asText, correctionsOf, groupsOf, hasFiles, isChoice, isQuote, keyOf, originalOf, piecesOf, spotsIn, wordsOf, type Group, type Leaf, type Original } from '../review-fields'
+import { asText, correctionsOf, groupsOf, hasFiles, isChoice, isQuote, keyOf, originalOf, piecesOf, spotsIn, wordsOf, type Group, type Leaf } from '../review-fields'
 import { Meter, Tag, dur, exact, plural, useShortcuts, useStepNames } from '../operate-ui'
 
 export interface Item {
@@ -176,7 +177,7 @@ export function ReviewDetail({ item, index, count, slaHours, slaIsDefault, now, 
       <PipelineStrip steps={way.data?.path ?? [{ id: item.nodeId, label: names(item.workflow, item.nodeId), kind: 'review', state: 'now' }]} runId={item.runId} lit={corrected || wrong ? makers : undefined} />
 
       <div className="rv-panes">
-        <div className="rv-pane rv-paper"><h3>{original?.from ? 'The email' : 'The original'}</h3><RunDocuments runId={item.runId}><Source value={item.source} original={original} paint={paint} /></RunDocuments></div>
+        <div className="rv-pane rv-paper"><h3>{original?.from ? 'The email' : 'The original'}</h3><RunDocuments runId={item.runId}><Original value={item.source} paint={paint} /></RunDocuments></div>
         <div className="rv-pane" ref={fields}>
           <div className="row" style={{ justifyContent: 'space-between' }}><h3>The result. Change anything that is wrong.</h3>{overall !== undefined && <span className="row small"><Meter value={overall} label={`Overall ${Math.round(overall * 100)} percent sure`} tone={overall >= 0.8 ? 'g' : overall >= 0.5 ? 'w' : 'b'} />{Math.round(overall * 100)}% sure</span>}</div>
           {groups.length === 0 ? <Readable value={item.data} title="Result" /> : read.length === 0
@@ -232,24 +233,4 @@ function isPassedOn(g: Group, source: any) {
 
 function FeedbackLine({ to, n }: { to: string; n: number }) {
   return <span className="rv-feedback"><Tag tone="b">Negative feedback</Tag><span>{n === 1 ? 'Your correction goes' : `Your ${n} corrections go`} {to ? <>to <b>{to}</b></> : 'to the step that read it'} as the output it should have given.</span></span>
-}
-
-/** The email or document as it came in. Values that were read from it are marked where they stand. */
-function Source({ value, original, paint }: { value: any; original: Original | undefined; paint: (text: string) => ReactNode }) {
-  if (value === null || value === undefined) return <p className="muted small">The run recorded no input, so there is no original to show.</p>
-  if (!original || (!original.body && !original.subject)) return <Readable value={value} title="What came in" />
-  const { from, to, subject, date, body, rest } = original
-  const files = Object.fromEntries(Object.entries(rest).filter(([, v]) => hasFiles(v)))
-  const others = Object.fromEntries(Object.entries(rest).filter(([k]) => !(k in files)))
-  return (
-    <div className="col" style={{ gap: 'var(--s3)' }}>
-      <div className="rv-mail">
-        {subject && <b className="rv-subject op-wrap">{paint(subject)}</b>}
-        {(from || to || date) && <span className="small muted op-wrap">{from && <>From {paint(from)}</>}{to && <>{from ? ', to ' : 'To '}{paint(to)}</>}{date && `, ${asDate(date)?.text ?? date}`}</span>}
-      </div>
-      {Object.keys(files).length > 0 && <Readable plain value={files} />}
-      {body && <div className="rv-body" tabIndex={0} role="region" aria-label="Original text">{paint(body)}</div>}
-      {Object.keys(others).length > 0 && <details><summary className="small">Other details ({Object.keys(others).length})</summary><Readable plain value={others} /></details>}
-    </div>
-  )
 }

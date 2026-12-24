@@ -60,16 +60,24 @@ export async function walkOperate(browser: Browser, combo: Combo, creds: { owner
   await step('runs: clear the filters', async () => { await page.click('button:has-text("Clear filters")') })
   await step('runs: a saved view', async () => { await page.click('button:has-text("More filters")'); await page.click('.op-view button:has-text("Needs attention")'); await page.waitForTimeout(500) })
   await step('runs: next page', async () => { await go('/runs'); await page.click('button:has-text("Next")'); await page.waitForTimeout(500) })
-  await step('runs: open a run from the list', async () => { await go('/runs'); await page.locator('.dt tbody tr a').first().click(); await page.waitForSelector('.wf-row') })
+  await step('runs: open a run from the list', async () => { await go('/runs'); await page.locator('.dt tbody tr a').first().click(); await page.waitForSelector('.rp-detail') })
 
   const failed = await first('status=failed&workflow=order-intake&mode=live')
   const finished = await first('status=finished&workflow=order-intake&mode=live')
   await step('run: tabs', async () => {
     await go(`/runs/${finished}`)
-    await page.waitForSelector('.wf-row')
-    for (const t of ['Flow', 'Replays', 'Steps']) { const tab = page.locator(`[role=tab]:has-text("${t}")`); if (!(await tab.count())) continue; await tab.first().click(); await page.waitForTimeout(400); await h.inspect(page, `${where} ${t}`) }
+    await page.waitForSelector('.pl button')
+    for (const t of ['Flow', 'Made from it', 'Time and cost', 'Steps']) { const tab = page.locator(`[role=tab]:has-text("${t}")`); if (!(await tab.count())) continue; await tab.first().click(); await page.waitForTimeout(400); await h.inspect(page, `${where} ${t}`) }
+  })
+  await step('run: a step of the pipeline and back', async () => {
+    await page.locator('.pl button').first().click()
+    await page.waitForSelector('.pl button[aria-pressed=true]')
+    await page.click('.rp-crumbs button:has-text("The whole run")')
+    await page.waitForSelector('.rp-detail .rv-paper')
   })
   await step('run: a box and its tabs', async () => {
+    await page.click('[role=tab]:has-text("Time and cost")')
+    await page.waitForSelector('.wf-row')
     // a box that called a model has every tab
     await page.click('.wf-bar button:has-text("Models")')
     await page.locator('.wf-row[data-kind=box]').first().click()

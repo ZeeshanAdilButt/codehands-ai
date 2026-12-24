@@ -4,7 +4,10 @@ import { GET, Hosted, useGet } from '../api'
 import { KIND_LABEL, KindIcon, Notice, Tabs } from '../ui'
 import { ChangeList, Code, ErrorState, Skeleton, StatusPill, ago, diffJson, dur, exact, num, plural, short, usd } from '../operate-ui'
 import { Icon } from '../icons'
+import { Original } from '../Original'
 import { Readable, Said } from '../Readable'
+import { originalOf } from '../review-fields'
+import { gaveOf } from '../run-path'
 import { answerName } from '../RunWith'
 import { arranged, inOrder, isEmpty, isObj, isWide, labelOf, parsedJson, promptParts, type BoxFields, type FieldOrder } from '../readable-value'
 import type { GNode } from '../Canvas'
@@ -55,7 +58,7 @@ export const stepUrl = (run: string, node: string, visit: number, after?: number
 const Facts = ({ items }: { items: (ReactNode | false | null | undefined)[] }) => <p className="rp-facts">{items.filter(Boolean).map((x, i) => <span key={i}>{x}</span>)}</p>
 /** The name of what is shown. That it went well needs no badge. */
 function Head({ icon, title, id, status }: { icon?: ReactNode; title: ReactNode; id?: string; status?: string }) {
-  return <header className="rp-head"><h2>{icon}<span className="op-wrap">{title}{id && <span className="rp-id">{id}</span>}</span></h2>{status && !['ok', 'finished'].includes(status) && <StatusPill status={status} label={status === 'waiting' ? 'Waiting' : undefined} />}</header>
+  return <header className="rp-head"><h2>{icon}<span className="op-wrap"><span title={id && `Its id is ${id}`}>{title}</span></span></h2>{status && !['ok', 'finished'].includes(status) && <StatusPill status={status} label={status === 'waiting' ? 'Waiting' : undefined} />}</header>
 }
 const statusOf = (s: Span) => s.state
 const Why = ({ children }: { children: ReactNode }) => <p className="rp-why op-wrap">{children}</p>
@@ -94,7 +97,7 @@ function Decision({ r, onOpen }: { r: ReviewRow; onOpen?: () => void }) {
   )
 }
 
-function InOut({ ctx, input, output, inTitle = 'Input', outTitle = 'Output', none, noInput, inOf, outOf }: { ctx: Ctx; input: unknown; output: unknown; inTitle?: string; outTitle?: string; none?: ReactNode; noInput?: ReactNode; inOf?: FieldOrder; outOf?: FieldOrder }) {
+function InOut({ ctx, input, output, inTitle = 'What it got', outTitle = 'What it gave', none, noInput, inOf, outOf }: { ctx: Ctx; input: unknown; output: unknown; inTitle?: string; outTitle?: string; none?: ReactNode; noInput?: ReactNode; inOf?: FieldOrder; outOf?: FieldOrder }) {
   const wide = useMemo(() => [input, output].some((v) => isWide(arranged(v, ctx.boxes))), [input, output, ctx.boxes])
   return <div className="rp-two" data-wide={wide || undefined}><Readable title={inTitle} value={input} none={noInput} order={inOf} /><Readable title={outTitle} value={output} none={none} order={outOf} /></div>
 }
@@ -108,30 +111,38 @@ export function RunPane({ ctx, children }: { ctx: Ctx; children?: ReactNode }) {
   const versus = useMemo(() => (parent.data ? diffJson(parent.data.run.output, r.output) : []), [parent.data, r.output])
   const live = ['queued', 'running'].includes(r.status)
   const stopped = trace.root.notes?.filter((n) => n.type === 'budget.exceeded')
-  // a run's result holds the result of every box. What came out of the run is what its last box gave; the others are below.
+  // a run's result holds the result of every step: `gaveOf` picks what to show of it
   const nodes = isObj(r.output) && isObj(r.output.nodes) ? r.output.nodes : undefined
-  const last = nodes && [...trace.root.children].reverse().find((s) => s.node && s.state === 'ok' && !isEmpty(nodes[s.node]))
-  const output = last ? nodes[last.node!] : r.output
+  const gave = nodes ? gaveOf(trace.root, nodes) : []
   const decision = (x: ReviewRow) => {
     const at = x.nodeId ? findSpan(trace.root, (s) => s.kind === 'box' && s.node === x.nodeId)?.span : undefined
     return <Decision key={x.id} r={x} onOpen={at && (() => ctx.select(at))} />
   }
-  const turn = Object.keys(ctx.boxes)
-  const boxes = nodes ? Object.entries(nodes).filter(([k, v]) => k !== last?.node && !isEmpty(v)).sort((a, b) => turn.indexOf(a[0]) - turn.indexOf(b[0])) : []
+  const asks = d.reviews.find((x) => x.status === 'asked')
   const starts = trace.root.children.find((s) => ctx.meta[s.node ?? '']?.kind === 'trigger')?.node ?? Object.keys(ctx.meta).find((k) => ctx.meta[k]!.kind === 'trigger')
   // what failed without stopping the run is easy to miss behind a green "finished"
   const skipped = useMemo(() => { const out: { box: Span; item?: Span }[] = []; if (r.status !== 'failed') walk(trace.root, (s, parents) => { if (s.kind === 'box' && s.state === 'failed') out.push({ box: s, item: parents.find((p) => p.kind === 'item') }) }); return out }, [trace.root, r.status])
   return (
     <div className="rp">
-      <Head title="The whole run" status={r.status} />
       {r.purged && <p className="muted">The data of this run was deleted by the retention rule.</p>}
       {stopped?.map((n) => <Why key={n.seq}><b>Stopped at a limit.</b> {n.text}</Why>)}
       {d.reviews.filter((x) => x.status === 'asked').map(decision)}
       {skipped.length > 0 && <ul className="rp-skipped" aria-label="What failed on the way">{skipped.slice(0, 5).map(({ box, item }) => <li key={box.id}><Icon name="xCircle" size={14} /><span className="op-wrap"><button type="button" className="linklike" onClick={() => ctx.select(item ?? box)}>{item ? `${nameOf(item, ctx.label)} of ${ctx.label(item.name)}` : ctx.label(box.name)}</button> failed: {box.error ?? 'no reason was recorded'}{ctx.skips(box.name) && '. The run went on without it.'}</span></li>)}{skipped.length > 5 && <li className="muted">and {num(skipped.length - 5)} more</li>}</ul>}
       <RunCalls ctx={ctx} />
       <RunMail ctx={ctx} />
-      <InOut ctx={ctx} input={r.input} inOf={starts ? ctx.boxes[starts]?.out : undefined} output={output} outOf={last && ctx.boxes[last.node!]?.out} none={live ? 'The run is still going.' : r.status === 'waiting' ? 'None yet.' : r.status === 'finished' ? 'The run gave no result.' : 'The run stopped before it had a result.'} />
-      {boxes.length > 0 && last && <details><summary>Output of the steps before ({boxes.length})</summary><div className="col rp-boxes">{boxes.map(([k, v]) => <Readable key={k} title={ctx.label(k)} value={v} order={ctx.boxes[k]?.out} />)}</div></details>}
+      <div className="rv-panes">
+        <div className="rv-pane rv-paper"><h3>{originalOf(r.input)?.from ? 'The email' : 'What came in'}</h3><Original value={r.input} order={starts ? ctx.boxes[starts]?.out : undefined} /></div>
+        <div className="rv-pane rp-results">
+          {asks ? <Readable title="The result so far" value={asks.data} order={asks.nodeId ? ctx.boxes[asks.nodeId]?.in : undefined} />
+            : gave.length ? (
+              <>
+                {gave.slice(0, 12).map((x) => <Readable key={`${x.item}:${x.node}`} title={gave.length > 1 ? `${ctx.label(x.node)}${x.item === undefined ? '' : `, item ${x.item + 1}`}` : 'The result'} value={x.value} order={ctx.boxes[x.node]?.out} />)}
+                {gave.length > 12 && <p className="small muted">12 of {num(gave.length)} results. Open a step above to see the others.</p>}
+              </>
+            )
+              : <Readable title="The result" value={r.output} none={live ? 'The run is still going.' : r.status === 'waiting' ? 'None yet.' : r.status === 'finished' ? 'The run gave no result.' : 'The run stopped before it had a result.'} />}
+        </div>
+      </div>
       {d.reviews.filter((x) => x.status !== 'asked').map(decision)}
       {parent.data && (
         <section className="col">
