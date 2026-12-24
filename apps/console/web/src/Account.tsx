@@ -43,8 +43,6 @@ export function ChangePassword({ onClose, onDone, first }: { onClose: () => void
 /** The reminder at the top of the page while the generated first password is still in use. */
 export function FirstPasswordBanner({ onChange }: { onChange: () => void }) {
   return (
-    <Notice tone="warn" action={<Button size="sm" variant="primary" onClick={onChange}>Change the password</Button>}>
-      You are signed in with the password that was generated at the first start. Change it now.
-    </Notice>
+    <div className="first-pass" role="status">You still use the password made at the first start. <Button size="sm" variant="quiet" onClick={onChange}>Change the password</Button></div>
   )
 }

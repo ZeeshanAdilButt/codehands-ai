@@ -211,6 +211,9 @@ kbd { display: inline-flex; align-items: center; justify-content: center; min-wi
 :is(.main, .page-in) > .card.flush > :is(.card-head.pad, .op-section-head), :is(.main, .page-in) > :is(.split, .home-grid, .op-two) > .card.flush > :is(.card-head.pad, .op-section-head) { padding: 0 0 var(--s2); }
 :is(.main, .page-in) > .card.flush :is(.empty, .loading, .op-skel), :is(.main, .page-in) > :is(.split, .home-grid, .op-two) > .card.flush :is(.empty, .loading, .op-skel) { padding: var(--s3) 0; }
 :is(.main, .page-in) > .dt-wrap { margin-inline: calc(var(--s3) * -1); width: calc(100% + 2 * var(--s3)); }
+:is(.main, .page-in) > .empty { padding-inline: 0; }
+/* one line above the page while the first password is still in use */
+.first-pass { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--s2); margin-bottom: var(--s4); padding-bottom: var(--s2); border-bottom: 1px solid var(--line); font-size: var(--t-sm); color: var(--warn); }
 /* rows run past the text edge, so names line up with the heading and the hover still has room */
 :is(.main, .page-in) > .card.flush > :is(.dt-wrap, .list, .op-cards, .scroll-x, .op-scroll-wrap), :is(.main, .page-in) > :is(.split, .home-grid, .op-two) > .card.flush > :is(.dt-wrap, .list, .op-cards, .scroll-x, .op-scroll-wrap) { margin-inline: calc(var(--s3) * -1) !important; width: calc(100% + 2 * var(--s3)); }
 :is(.main, .page-in) > .card.flush :is(.list-item, .op-rowcard), :is(.main, .page-in) > :is(.split, .home-grid, .op-two) > .card.flush :is(.list-item, .op-rowcard) { padding-inline: var(--s3); }
