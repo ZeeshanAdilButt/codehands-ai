@@ -4,6 +4,7 @@ import {
 } from 'react'
 import { createPortal } from 'react-dom'
 import { loadFailures } from './api'
+import { takeFocusBack } from './focus'
 import { Icon, type IconName } from './icons'
 
 export { Icon, type IconName }
@@ -225,12 +226,16 @@ export function useDialog<T extends HTMLElement>({ modal = true }: { modal?: boo
       else if (!e.shiftKey && (document.activeElement === last || !el.contains(document.activeElement))) { e.preventDefault(); first.focus() }
     }
     document.addEventListener('keydown', onKey)
+    // a step that replaces the one with the focused button leaves focus on the body, where Escape is not heard
+    const lost = modal && el ? new MutationObserver(() => takeFocusBack(el, document.activeElement, document.body)) : null
+    lost?.observe(el!, { childList: true, subtree: true })
     if (modal) {
       openDialogs++
       document.documentElement.classList.add('dialog-open')
     }
     return () => {
       document.removeEventListener('keydown', onKey)
+      lost?.disconnect()
       if (modal && --openDialogs === 0) document.documentElement.classList.remove('dialog-open')
       if (before && document.contains(before)) before.focus()
     }

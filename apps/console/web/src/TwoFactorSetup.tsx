@@ -1,5 +1,5 @@
 /** Binding an authenticator app and keeping the recovery codes. Used during sign-in and from the Sign-in and security dialog. */
-import { useMemo, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { qrPath } from './qr'
 import { codesText, groupKey, type Secret } from './two-factor'
 import { Button, ErrorBox, Field, Notice, toast } from './ui'
@@ -45,7 +45,7 @@ export function SetupForm({ secret, confirm, action = 'Turn it on' }: { secret: 
       <p className="small">No camera? Type this key into the app instead:</p>
       <code className="mono" data-testid="totp-key" style={{ overflowWrap: 'anywhere', textAlign: 'center' }}>{groupKey(secret.secret)}</code>
       <p className="small">2. Type the 6-digit code the app now shows.</p>
-      <Field label="Code from the app"><input type="text" inputMode="numeric" autoComplete="one-time-code" value={code} onChange={(e) => setCode(e.target.value)} /></Field>
+      <Field label="Code from the app"><input type="text" autoFocus inputMode="numeric" autoComplete="one-time-code" value={code} onChange={(e) => setCode(e.target.value)} /></Field>
       <ErrorBox error={f.error} />
       <Button type="submit" variant="primary" block loading={f.busy} disabled={!code.trim()}>{action}</Button>
     </form>
@@ -65,8 +65,11 @@ export function RecoveryCodes({ codes, onSaved }: { codes: string[]; onSaved: ()
     a.remove()
     setTimeout(() => URL.revokeObjectURL(url), 10_000)
   }
+  // shown once and in place of a form, so focus goes here: a screen reader says that they appeared, and Escape and Tab keep working
+  const here = useRef<HTMLDivElement>(null)
+  useEffect(() => here.current?.focus(), [])
   return (
-    <div className="col">
+    <div className="col" ref={here} role="group" aria-label="Your recovery codes" tabIndex={-1}>
       <Notice tone="warn">Save these now. They are not shown again. Without your phone, one of them signs you in once.</Notice>
       <ul className="mono" data-testid="recovery-codes" style={{ listStyle: 'none', margin: 0, padding: 0, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 'var(--s2)' }}>
         {codes.map((c) => <li key={c}>{c}</li>)}
