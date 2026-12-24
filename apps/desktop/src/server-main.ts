@@ -4,7 +4,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { serve } from '@hono/node-server'
 import { createConsoleApp, createConsoleContext, DatabaseStartError, ensureFirstOwner, startTimers } from '@ap/console'
-import { RUN_QUEUE } from '@ap/services'
+import { RUN_QUEUE, workerConcurrency } from '@ap/services'
 import { BUSY_MARK, lockFolder, READY_MARK, STEP_MARK } from './shell-lib.ts'
 
 /**
@@ -70,7 +70,7 @@ const owner = await ensureFirstOwner(c, { desktop: true })
 
 // the built-in database is ours alone, so work still marked as running was cut off when the app last ended
 if (c.database.source === 'builtin') await c.p.queue.releaseActive(RUN_QUEUE)
-const workers = c.p.worker.loop(300)
+const workers = c.p.worker.loop(300, workerConcurrency(env))
 const timers = startTimers(c.p)
 
 const server = serve({ fetch: createConsoleApp(c, { staticDir, desktop: { secret, port, ownerEmail: owner.email } }).fetch, port, hostname: '127.0.0.1' })

@@ -7,7 +7,9 @@ import { createRoot, type SqlDriver } from './database.ts'
 export function createPgDatabase(connectionString: string, o: { connectTimeoutMs?: number } = {}): DatabaseRoot {
   // without a limit, a server that accepts the connection and then says nothing hangs the caller for ever
   const timeout = o.connectTimeoutMs ?? 10_000
-  const pool = new pg.Pool({ connectionString, max: 10, connectionTimeoutMillis: timeout, keepAlive: true })
+  // a worker's jobs each need a connection or two, and the rest of the process needs some
+  const jobs = Number(process.env.AP_WORKER_CONCURRENCY) || 4
+  const pool = new pg.Pool({ connectionString, max: Math.max(10, jobs * 2 + 4), connectionTimeoutMillis: timeout, keepAlive: true })
   const explain = (e: unknown): never => {
     if (!/timeout exceeded when trying to connect|due to connection timeout|timeout expired/i.test((e as Error)?.message ?? '')) throw e
     throw new Error(`the database did not answer within ${timeout / 1000} s: check DATABASE_URL, that the server is running and reachable, and that it has a free connection`)

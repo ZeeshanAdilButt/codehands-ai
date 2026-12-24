@@ -13,7 +13,7 @@ import {
 import { RunEngine, analyzeWorkflow, validateTuning, type EngineDeps } from '@ap/runtime'
 import {
   AdminService, BudgetService, ConnectionService, DeploymentService, IngressService, McpService, MemoryService, MonitoringService, PolicyService,
-  PromptService, RetentionService, RunsService, RecoveryService, TestService, Worker, type BundleLabel, type BundleValidator, type Drivers,
+  PromptService, RetentionService, RunsService, RecoveryService, positiveInt, TestService, Worker, type BundleLabel, type BundleValidator, type Drivers,
   AccountService, ClientTableService, ClientViewService, OAuthService, ReviewNoticeService, type FetchLike, type McpConnector, type ScryptCost,
 } from '@ap/services'
 import { createQuality, migrateQuality, type Mailer as AlertMailer } from '@ap/quality'
@@ -242,6 +242,7 @@ export async function createPlatform(o: PlatformOptions = {}) {
   const queue = new PgQueue(root, {
     // with the worker's waits between tries, about ten minutes of trouble are sat out
     maxAttempts: 5,
+    maxPerTenant: positiveInt(env.AP_WORKER_MAX_PER_WORKSPACE, 4),
     onGiveUp: async (m) => {
       const runId = (m.payload as { runId?: string }).runId
       if (runId) await engine.markFailed(m.tenantId, runId, 'worker lost: the attempts for this run are used up')
