@@ -70,7 +70,7 @@ The Answered tab (`GET /v1/reviews/history`) shows decision, who, how long it wa
 
 Scoring rules (a button above the cases) sets, per field and for the whole workflow: ignore it, a number within a tolerance, the same text ignoring case and spaces, text that contains the expected words, a list in any order, or ask an existing judge about a free-text field. Saving a change removes the earlier results, so the deployments are scored again. Why it failed shows the reason for each missed field. The rules and the routes are described in [api.md](api.md).
 
-Before and after (live against the newest scored draft or staging deployment), pass rate per deployment and what it fixed or broke against the one before, cases with their result on the chosen deployment, and Why it failed (the fields that differ, expected against produced). Run now scores a deployment (confirmation with an estimate; a real model costs what it costs). Add a case from a real run in one click lists recent finished runs.
+The screen is one grid: a row per case, a column per version with its pass rate, live first. A failed cell opens why it failed (the fields that differ, expected against produced) under its row. Run now scores a version (confirmation with an estimate; a real model costs what it costs). Add a case from a real run in one click lists recent finished runs.
 
 Cases can also be written by hand (Add a case), imported from a CSV or JSON file (all rows or none, with the reason for each bad row) and exported. Edit changes the name, the expected output and the tags; Delete asks first. A case with no recorded run is labelled No recording, and shows Cannot be checked when the version needs an outside answer or a person to run it (see api.md).
 
@@ -80,7 +80,7 @@ The labels as a flow: Draft, Staging, Live, and the previous live (the target of
 
 ## Schedules
 
-Question: what starts on a timer? Plain timing ("Every weekday at 08:00") for cron and intervals, next and last run, active or paused, the rule for times missed while the server was off (run once, skip, catch up), customer. Presets for new schedules (every 15 minutes, hourly, daily, weekdays, a cron line, every N seconds), a preview of the next five runs and removal behind a confirmation. Runs a schedule starts have the trigger `schedule`, so Runs can filter them.
+Question: what starts on a timer? The head says which one runs next. A table with plain timing ("Every weekday at 08:00") for cron and intervals, next and last run, the rule for times missed while the server was off (run once, skip, catch up) and the customer; Pause, Resume and Remove (behind a confirmation) on each row. "Add a schedule" opens the form: presets (every 15 minutes, hourly, daily, weekdays, a cron line, every N seconds) and a look at the next five runs. Runs a schedule starts have the trigger `schedule`, so Runs can filter them.
 
 ## Customers
 
@@ -98,17 +98,17 @@ A text for a customer is added to the prompt or used instead of it. Saving makes
 
 ## Alerts
 
-What fired (open or all, with a count, mark as seen, links to the runs and deployments) and the rules in words, with their numbers ("hours a review may wait: 24") that the owner can change, turn off or remove. New rules have a number field per type, an email, a Slack tick (once a webhook is saved), and for success and time rules an opt in to roll live back. A delivery that failed is shown under the alert.
+Three parts. "What happened": what fired (new or all, mark as seen, links to the runs and versions); a delivery that failed is shown under the alert. "What is being watched": the rules in words, with Change limits, Turn off and remove for the owner. "Add a rule" opens a form with a number field per type, an email, a Slack tick (once a webhook is saved), and for success and time rules an opt in to roll live back.
 
-Tell reviewers (owner only, same screen): email addresses and a Slack webhook that are told when a run starts waiting for a person, a test button with the result per recipient, and the notices that did not arrive. The link in a message (`#/review/<id>?workspace=<id>`) opens that review after sign-in; an answered one says it is not waiting any more.
+"When a run waits for a person" says in one line who is told, and opens its form on request (owner only): email addresses and a Slack webhook, a test button with the result per recipient, and the notices that did not arrive. The link in a message (`#/review/<id>?workspace=<id>`) opens that review after sign-in; an answered one says it is not waiting any more.
 
 ## Cost
 
-Spend per day as a bar chart with labelled axis and a text table for screen readers, by workflow, customer, box and model, most expensive runs, filters for period, workflow and customer. Budgets show a meter with the amount used, the warning percent and state (within, close to the limit, over); the owner sets them for the workspace, a workflow or a customer.
+The head says what was spent, for how many runs. Below: spend per day (a text table for screen readers), by workflow and customer, "Limits and budgets", then by step, by model and the runs that cost most. Filters for period, workflow and customer. The daily limit stops runs; a budget only warns. Each shows the amount used against its maximum (within, close, over); the owner sets both, for the workspace, a workflow or a customer, in a dialog.
 
 ## Judges
 
-A judge, how much it agrees with the person's marks (meter against the needed share), and Show where it disagrees: the confusion table in words (you said pass, the judge said fail: too strict; you said fail, the judge said pass: too lenient and risky), what agreement and kappa mean, and the runs where it disagreed with the judge's reason.
+One line per judge under Quality: what it grades, how much it agrees with the person's marks against the share it needs, Check again, and "Show where it disagrees", which opens the table in words (you said pass, the judge said fail: too strict; you said fail, the judge said pass: too lenient and risky), what agreement and kappa mean, and the runs where it disagreed with the judge's reason. "Add a judge" opens the form.
 
 ## Prompt proposals
 
@@ -120,11 +120,11 @@ Model, kind (stand-in or real and billed), prices per million tokens, fallback, 
 
 ## Feedback
 
-Question: what can the system learn from what people found? "Learn from these" lists, per box, the review corrections and runs marked wrong that no memory was made from yet (`GET /v1/memory-suggestions`), each with a link to its run. Suggest a memory asks which model writes the rule, says what it is sent and warns about a real model; the rule then waits on the Memory screen for approval. The table below lists every correction and whether it was used later. See [quality.md](quality.md).
+The Corrections tab of Quality. Question: what can the system learn from what people found? "Learn from these" lists, per step, the review corrections and runs marked wrong that no note was made from yet (`GET /v1/memory-suggestions`), each with a link to its run. "Suggest a note" asks which model writes it, says what it is sent and warns about a real model; the note then waits under Memory for approval. "What people changed" lists every correction and whether it was used later. See [quality.md](quality.md).
 
 ## Memory
 
-Status tabs, scope filter and search; each memory shows where it applies (everywhere, a workflow, a box, a customer), its source (what it was suggested from, a correction on a run, or by hand, and who), its approval and use count. Approve, Reject and Forget (the note stays in the audit log) all confirm. `GET /v1/memories` accepts `status`, `scope` and `q`.
+Notes that go into prompts. The head says how many are in use and how many wait for approval. One line per note: where it applies (everywhere, a workflow, a step, a customer), its source (what it was learned from, a correction on a run, or by hand, and who), who approved it and how often it was used. Status, search, where it applies, and grouping by workflow. Approve, Reject and Forget (the note stays in the audit log) all confirm; the menu of a line uses the note in more places. "Add a note" opens the form. `GET /v1/memories` accepts `status`, `scope` and `q`.
 
 ## Blueprints
 
