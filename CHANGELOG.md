@@ -17,6 +17,9 @@ are asked for, so answer those reviews first. The database change only adds, so 
   and a late reply or one from somebody else starts a run of its own, linked to the first. Not yet tried with a real mailbox.
 - `flow/run-workflow`: a workflow hands a part of its work to another one and goes on with its result, or by its other
   exit when that failed. Each has its own run, and the run pages link them. At most three levels, never in a circle.
+- `code/pick-documents`: the attachments of an email, or the email itself when the order is typed into it.
+- `code/attachment-text` says with `readable` when there is no text in a file, and `decisions/checks` gives the failed
+  checks as sentences (`failed`) for the person who looks at the order.
 - On a run whose systems are all stand-ins you can answer as the customer or let the time pass, from its page.
 - A review can have a deadline (`due_in`), a reminder at half of it, a second round with somebody else named, and an exit
   for when nobody answers. It can ask for two different people (`need: 2`).
@@ -31,6 +34,10 @@ are asked for, so answer those reviews first. The database change only adds, so 
   before the review, is stopped where it was let through before: see "Give an Action what the person approved" in
   `docs/extending.md`. Reviews answered before the upgrade count as before.
 - A replay is no longer stopped by such a rule: it changes nothing outside. It says in the record that it went on.
+- The Excel reader keeps an empty cell as an empty place, so a value stays under its heading, and names hidden rows,
+  columns and sheets and formulas without a value in the warnings. The text of a sheet with empty cells changes by that.
+- The order intake sample also asks a person when a price is more than 5 percent off, as its README always said. Until now
+  such an order was created without a person.
 - The invoice sample posts the numbers as the person corrected them, not as they were read.
 - A run that fails closes the question it had open for a person.
 
