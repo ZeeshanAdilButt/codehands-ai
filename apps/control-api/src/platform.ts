@@ -294,7 +294,7 @@ export async function createPlatform(o: PlatformOptions = {}) {
   const publicUrl = o.publicUrl ?? env.AP_PUBLIC_URL ?? 'http://localhost:8787'
   // `AP_CONSOLE_URL=` left blank in .env means "not set"
   const consoleUrl = o.consoleUrl ?? (env.AP_CONSOLE_URL || publicUrl)
-  const accounts = new AccountService(root, { mailer, consoleUrl, cost: o.accountCost, clock: o.clock, log, sealer: o.sealer ?? createSealer({ passphrase: env.AP_ACCOUNT_KEY }) })
+  const accounts = new AccountService(root, { mailer, consoleUrl, cost: o.accountCost, clock: o.clock, log, sealer: o.sealer ?? createSealer({ passphrase: env.AP_ACCOUNT_KEY }), guest: env.AP_GUEST_LOGIN === '1' })
   const oauth = new OAuthService(root, accounts, {
     publicUrl, clock: o.clock, fetch: o.oauthFetch,
     providers: {

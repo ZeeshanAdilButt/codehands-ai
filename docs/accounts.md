@@ -108,6 +108,19 @@ The way back from the provider is accepted only in the browser that started: the
 
 Client users get the client view (`/v1/client/...`), the review queue and run starts. They do not get workflows, wiring, components, prompts, connections, models, budgets, monitoring, raw runs (which hold every recorded call), the queue, or other workspaces. A client admin gets prompts only when the owner switches `allowPrompts` on for that workspace.
 
+## Guests
+
+With `AP_GUEST_LOGIN=1` the sign-in page also offers **Continue as guest**, for someone who wants to see the product without an account. It is off by default. Restart the server after changing it (with Docker: the `api` and the `worker`).
+
+- A guest sees the client view of one workspace, `guest-sample`, that is made for this and holds sample orders only. Its models and its ERP are stand-ins, so a visit costs nothing and reaches no other system. The sample orders come in again when they are 5 days old.
+- A guest can only read. Answering a review, starting a run, the password, two-step sign-in and the list of sessions are all refused by the guard, because every guest shares one account.
+- A visit ends after 2 hours. An address can start 30 visits an hour.
+- Giving the guest account another role or workspace has no effect: a guest always gets this workspace with the lowest role.
+- To stop it, turn the setting off: visits that are going on end with the restart. Suspending the workspace or disabling the Guest account on the People screen stops new visits at once.
+- Until the first owner exists there is no guest visit, so the set-up page stays in place.
+
+Do not put real data in `guest-sample`. The desktop app signs its owner in by itself, so it never shows this page.
+
 ## Choices to know about
 
 - **The machine key** (`AP_API_KEY`) is the old shared key, kept for scripts, webhooks and the existing tests. With no `x-role` it acts as `client-staff`, the least powerful role (a review finding: no header never means the most powerful one); a caller that needs more sends `x-role: agency-owner` or another role. It can claim any role: treat it as an owner credential and keep it out of browsers. Leave it empty to switch it off.

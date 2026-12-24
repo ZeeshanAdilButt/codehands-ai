@@ -88,6 +88,7 @@ export const TABLE: Record<string, Entry> = {
   'GET /v1/auth/status': pub('says whether set-up is needed'),
   'POST /v1/auth/setup': pub(signIn),
   'POST /v1/auth/login': pub(signIn),
+  'POST /v1/auth/guest': pub('refused unless the installation lets guests in; then it opens the sample workspace, for reading only'),
   'POST /v1/auth/password-reset/request': pub(signIn),
   'POST /v1/auth/password-reset/confirm': pub(signIn),
   'GET /v1/auth/invitations/:token': pub(signIn),

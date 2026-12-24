@@ -8,7 +8,7 @@ import * as coreNs from '@ap/core'
 import * as portsNs from '@ap/ports'
 import * as componentsNs from '@ap/components'
 import { BuildManager, InterviewStore, ProjectRegistry, catalogOf, closeBoxes, esbuildImporter, isolatedImporter, limitsFrom, loadClientComponents, preflight, registerHostModules, setComponentImporter, type LoadReport, type SdkSources } from '@ap/builder'
-import { combinedFakeModel, createPlatform, createSealer, EnvVault, FileVault, LayeredVault, registerDemoSystems, seedOrderIntake, type Platform } from '@ap/control-api'
+import { combinedFakeModel, createPlatform, createSealer, EnvVault, FileVault, LayeredVault, prepareGuest, registerDemoSystems, seedOrderIntake, type Platform } from '@ap/control-api'
 import type { FetchFn } from '@ap/connectors'
 import type { BlueprintRegistry } from '@ap/blueprints'
 import type { ComponentDef } from '@ap/core'
@@ -153,6 +153,7 @@ export async function createConsoleContext(o: ConsoleOptions = {}): Promise<Cons
   const seeded = (await p.services.admin.tenants()).some((t: any) => t.id === DEMO_TENANT)
   if (!seeded) await seedOrderIntake(p, DEMO_TENANT)
   else await registerDemoSystems(p) // the stand-in ERP lives in this process, so a restart registers it again
+  await prepareGuest(p)
   // blueprints whose stand-in systems keep their data on disk register them again for every workspace they were set up in
   const standIns = o.memory ? undefined : standInsDir(dataDir)
   for (const t of await p.services.admin.tenants()) for (const b of allBlueprints) if (b.restore) await b.restore(p, t.id, { dataDir: standIns })

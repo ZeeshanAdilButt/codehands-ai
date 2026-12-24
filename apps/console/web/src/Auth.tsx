@@ -140,7 +140,7 @@ export function TwoStepLink({ onDone }: { onDone: () => void }) {
   )
 }
 
-export function SignIn({ onDone, needsSetup, setupTokenRequired, providers }: { onDone: () => void; needsSetup: boolean; setupTokenRequired: boolean; providers: string[] }) {
+export function SignIn({ onDone, needsSetup, setupTokenRequired, providers, guest }: { onDone: () => void; needsSetup: boolean; setupTokenRequired: boolean; providers: string[]; guest: boolean }) {
   // why a GitHub or Google sign-in failed, read once and then taken out of the address
   const [refused] = useState(() => oauthError(location.search))
   useEffect(() => {
@@ -159,6 +159,10 @@ export function SignIn({ onDone, needsSetup, setupTokenRequired, providers }: { 
     if (next) setStep(next)
     else onDone()
   })
+  const visit = useForm(async () => {
+    await POST('/v1/auth/guest', {})
+    onDone()
+  })
   if (step) return <TwoStep step={step} onDone={onDone} onRestart={() => { setStep(undefined); setPassword('') }} />
   return (
     <Frame title={needsSetup ? 'Set up Code Hands AI' : 'Sign in'} sub={needsSetup ? 'Make the first account. It becomes the agency owner.' : 'Use the account you were given.'}>
@@ -173,6 +177,13 @@ export function SignIn({ onDone, needsSetup, setupTokenRequired, providers }: { 
         {!needsSetup && <a className="small" href="#/forgot">Forgot your password?</a>}
       </form>
       {!needsSetup && <Providers names={providers} />}
+      {!needsSetup && guest && (
+        <form className="col" onSubmit={visit.submit}>
+          <Button type="submit" block loading={visit.busy}>Continue as guest</Button>
+          <span className="small muted">Look around with sample data. No account needed, and nothing you see is real.</span>
+          <ErrorBox error={visit.error} />
+        </form>
+      )}
     </Frame>
   )
 }

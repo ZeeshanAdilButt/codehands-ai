@@ -36,6 +36,7 @@ export const ROUTES: Record<string, Gate> = {
   'GET /v1/auth/status': 'public',
   'POST /v1/auth/setup': 'public',
   'POST /v1/auth/login': 'public',
+  'POST /v1/auth/guest': 'public',
   'POST /v1/auth/password-reset/request': 'public',
   'POST /v1/auth/password-reset/confirm': 'public',
   'GET /v1/auth/invitations/:token': 'public',

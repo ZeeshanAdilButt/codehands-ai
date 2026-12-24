@@ -1,3 +1,4 @@
+import { GUEST_ACTOR, GUEST_EMAIL, GUEST_VISIT_MS, GUEST_WORKSPACE } from './guest.ts'
 import type { Clock, Database, DatabaseRoot, Logger, Mailer, Sealer } from '@ap/ports'
 import { AuthError } from './errors.ts'
 import { checkPasswordPolicy, DEFAULT_COST, hashPassword, needsRehash, verifyPassword, type ScryptCost } from './password.ts'
@@ -28,6 +29,8 @@ export interface AccountOptions {
   log?: Logger
   /** Seals two-step secrets. Without one, nobody new can turn two-step sign-in on. */
   sealer?: Sealer
+  /** Lets people look around the sample workspace without an account. Off unless asked for. */
+  guest?: boolean
 }
 
 export interface Workspace {
@@ -53,6 +56,8 @@ export interface Principal {
   /** The public id of the session, safe to show and to revoke by. */
   sessionId: string
   memberships: Membership[]
+  /** Someone who looks around without an account. They may read the sample workspace and nothing else. */
+  guest?: true
 }
 
 export interface SessionStart {
@@ -112,6 +117,9 @@ export class AccountService {
   private resets: RateLimiter
   private resetAnswerMs: number
   private log?: Logger
+  private guestByIp: RateLimiter
+  /** Whether this installation was told to let guests in (`AP_GUEST_LOGIN=1`). */
+  readonly guestOn: boolean
   readonly twoFactor: TwoFactor
   /** A hash to verify against when the email is unknown, so unknown and wrong cost the same time. */
   private dummyHash?: Promise<string>
@@ -131,6 +139,8 @@ export class AccountService {
     this.resets = new RateLimiter(5, HOUR, this.clock)
     this.resetAnswerMs = o.resetAnswerMs ?? 300
     this.log = o.log
+    this.guestOn = o.guest === true
+    this.guestByIp = new RateLimiter(30, HOUR, this.clock)
     this.twoFactor = new TwoFactor(root, this.clock, o.sealer, {
       event: (actor, action, target, detail, ip, db) => this.event(actor, action, target, detail, ip, db),
       emailOf: (userId) => this.emailOf(userId),
@@ -278,17 +288,22 @@ export class AccountService {
       id: r.id, role: r.role as Role, tenantId: r.tenant_id ?? null,
       workspace: r.tenant_id ? { id: r.tenant_id, name: r.tname, status: r.tstatus, allowPrompts: r.allow_prompts === true } : undefined,
     }))
+    if (u.email === GUEST_EMAIL) {
+      // switched off means off at once, also for a visit that is going on
+      if (!this.guestOn) return undefined
+      return { userId: u.id, email: u.email, name: u.name, sessionId, guest: true, memberships: memberships.filter((m) => m.tenantId === GUEST_WORKSPACE).map((m) => ({ ...m, role: 'client-staff' as const })) }
+    }
     return { userId: u.id, email: u.email, name: u.name, sessionId, memberships }
   }
 
-  private async startSession(userId: string, ctx: Ctx): Promise<SessionStart> {
+  private async startSession(userId: string, ctx: Ctx, absoluteMs = this.absoluteMs): Promise<SessionStart> {
     const token = newToken('jfs_')
     const id = newAccountId('ses')
-    const expires = this.at(this.idleMs)
+    const expires = this.at(Math.min(this.idleMs, absoluteMs))
     await this.root.query(
       `insert into sessions (id, token_hash, user_id, created_at, last_used_at, expires_at, absolute_expires_at, ip, user_agent)
        values ($1,$2,$3,$4::timestamptz,$4::timestamptz,$5::timestamptz,$6::timestamptz,$7,$8)`,
-      [id, hashToken(token), userId, this.at(), expires, this.at(this.absoluteMs), ctx.ip ?? null, (ctx.userAgent ?? '').slice(0, 300) || null],
+      [id, hashToken(token), userId, this.at(), expires, this.at(absoluteMs), ctx.ip ?? null, (ctx.userAgent ?? '').slice(0, 300) || null],
     )
     await this.root.query('update users set last_login_at = $2::timestamptz where id = $1', [userId, this.at()])
     return { token, expiresAt: expires, principal: (await this.principalFor(userId, id))! }
@@ -352,6 +367,44 @@ export class AccountService {
       if (mode) throw await this.twoFactor.challenge(userId, mode, method, ctx)
     }
     return this.startSession(userId, ctx)
+  }
+
+  /** Whether a guest can come in now: switched on, set up by an owner, and with the sample workspace in place. */
+  async guestAvailable(): Promise<boolean> {
+    if (!this.guestOn || !(await this.hasUsers()) || !(await this.guestWorkspaceIsOurs())) return false
+    if ((await this.workspace(GUEST_WORKSPACE))?.status !== 'active') return false
+    return !(await this.root.query(`select 1 from users where email = $1 and status <> 'active'`, [GUEST_EMAIL])).length
+  }
+
+  /** The sample workspace is there and was made for guests, not by a person who happened to pick its name. */
+  async guestWorkspaceIsOurs(): Promise<boolean> {
+    return (await this.root.query(
+      `select 1 from tenants t where t.id = $1 and exists (select 1 from account_events e where e.action = 'workspace.created' and e.target = t.id and e.actor = $2)`,
+      [GUEST_WORKSPACE, GUEST_ACTOR],
+    )).length > 0
+  }
+
+  /**
+   * A short visit for someone without an account. The shared user is made on the first visit, never before the first
+   * owner: until then the installation still shows its set-up page. Two-step sign-in is not asked, there is nothing to protect.
+   */
+  async startGuestSession(ctx: Ctx = {}): Promise<SessionStart> {
+    if (!(await this.guestAvailable())) throw new AuthError(403, 'this installation does not let guests in', 'guest_off')
+    const from = ctx.ip ?? ''
+    if (this.guestByIp.blocked(from)) throw new AuthError(429, 'too many guest visits from this address, try again later', 'throttled')
+    this.guestByIp.hit(from)
+    const id = await this.root.transaction(async (tx) => {
+      await tx.query('select pg_advisory_xact_lock(7002)') // two first visits at once make one user
+      const known = (await tx.query('select id from users where email = $1', [GUEST_EMAIL]))[0]
+      const user = (known?.id as string | undefined) ?? (await this.insertUser(tx, { email: GUEST_EMAIL, name: 'Guest' }))
+      if (!(await tx.query('select 1 from memberships where user_id = $1 and tenant_id = $2', [user, GUEST_WORKSPACE])).length)
+        await tx.query('insert into memberships (id, user_id, role, tenant_id) values ($1,$2,$3,$4)', [newAccountId('mem'), user, 'client-staff', GUEST_WORKSPACE])
+      await tx.query('delete from sessions where user_id = $1 and absolute_expires_at <= $2::timestamptz', [user, this.at()])
+      return user
+    })
+    const s = await this.startSession(id, ctx, GUEST_VISIT_MS)
+    await this.event(GUEST_EMAIL, 'login', id, { method: 'guest' }, ctx.ip)
+    return s
   }
 
   /** The person of a challenge, refused when the account was disabled meanwhile. */

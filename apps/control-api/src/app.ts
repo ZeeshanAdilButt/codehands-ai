@@ -21,6 +21,7 @@ import { ImportBody, importWorkflow } from './workflow-import.ts'
 import { HttpError, type Env } from './context.ts'
 import { installAuth } from './auth.ts'
 import { metricsReader } from './metrics.ts'
+import { refreshGuestSamples } from './demo.ts'
 import { bindOAuthState, registerAccountRoutes, requireSameBrowser } from './account-routes.ts'
 import { registerClientRoutes } from './client-routes.ts'
 import { mountHumanRoutes } from './human-routes.ts'
@@ -192,7 +193,7 @@ export function createApp(p: Platform, o: AppOptions = {}) {
   installAuth(app, p.accounts, { apiKey, trustedOrigins: origins, sourceToken: (tenant, source, token) => s.ingress.sourceTokenMatches(tenant, source, token) })
   // after the guard, so an unknown caller is turned away from a protected route without its body being read
   app.use('/v1/*', (c, next) => (/^\/v1\/(auth|ingress\/slack)\//.test(c.req.path) ? anyones : signedIn)(c, next))
-  registerAccountRoutes(app, { accounts: p.accounts, oauth: p.oauth, consoleUrl: p.consoleUrl, setupToken: o.setupToken ?? process.env.AP_SETUP_TOKEN, cookieSecure: o.cookieSecure })
+  registerAccountRoutes(app, { accounts: p.accounts, oauth: p.oauth, consoleUrl: p.consoleUrl, setupToken: o.setupToken ?? process.env.AP_SETUP_TOKEN, cookieSecure: o.cookieSecure, onGuest: () => refreshGuestSamples(p).catch((error) => p.log.warn('the sample data for guests was not renewed', { error })) })
   registerClientRoutes(app, p)
 
   const t = (c: Context<Env>) => c.get('tenant')

@@ -24,6 +24,8 @@ export const whenSignedOut = (f: () => void) => {
 
 /** True on a hosted server (`ops api`), which runs workflows but has no builder routes. */
 export const Hosted = createContext(false)
+/** Someone who looks around without an account: screens leave out what only a signed-in person may do. */
+export const Guest = createContext(false)
 
 export class ApiError extends Error {
   constructor(message: string, readonly status: number, readonly body: any) {

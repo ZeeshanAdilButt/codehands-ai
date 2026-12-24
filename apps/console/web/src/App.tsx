@@ -7,6 +7,7 @@ import type { Shell } from './Shell'
 import { Button, ConfirmHost, EmptyState, Skeleton, Toaster } from './ui'
 
 interface Me {
+  guest?: boolean
   user: { id: string; email: string; name: string }
   memberships: { id: string; role: string; tenantId: string | null; workspace?: { id: string; name: string } }[]
   version?: string
@@ -23,7 +24,7 @@ const fetchShell = () =>
 /** Decides what to show: a sign-in page, an invitation or reset page, the agency console, or a client's own view. */
 export function App() {
   const [me, setMe] = useState<Me | null | undefined>(undefined)
-  const [auth, setAuth] = useState<{ needsSetup: boolean; setupTokenRequired: boolean; providers: string[] }>({ needsSetup: false, setupTokenRequired: false, providers: [] })
+  const [auth, setAuth] = useState<{ needsSetup: boolean; setupTokenRequired: boolean; providers: string[]; guest: boolean }>({ needsSetup: false, setupTokenRequired: false, providers: [], guest: false })
   const [Console, setConsole] = useState<typeof Shell>()
   const [missing, setMissing] = useState(false)
   const hash = useHash()
@@ -34,7 +35,7 @@ export function App() {
   const load = useCallback(async () => {
     try {
       const status = await GET('/v1/auth/status')
-      setAuth({ needsSetup: status.needsSetup, setupTokenRequired: status.setupTokenRequired, providers: status.oauth ?? [] })
+      setAuth({ needsSetup: status.needsSetup, setupTokenRequired: status.setupTokenRequired, providers: status.oauth ?? [], guest: status.guest === true })
       if (status.signedIn) void fetchShell().catch(() => undefined) // at the same time as the next call
       setMe(status.signedIn ? await GET<Me>('/v1/auth/me') : null)
       setDown(false)

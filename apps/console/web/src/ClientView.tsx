@@ -1,5 +1,5 @@
-import { Fragment, useState } from 'react'
-import { POST, go, useGet, when } from './api'
+import { Fragment, useContext, useState } from 'react'
+import { Guest, POST, go, useGet, when } from './api'
 import { Button, Card, Chip, DataTable, Empty, EmptyState, ErrorBox, Field, Input, Loading, Notice, PageHeader, confirmDialog, toast, type Column } from './ui'
 import { People } from './People'
 import { LoadMore, usePaged } from './paged'
@@ -128,6 +128,7 @@ function ClientRun({ id, admin }: { id: string; admin?: boolean }) {
 function ReviewCard({ review, onDone }: { review: any; onDone: () => void }) {
   const [comment, setComment] = useState('')
   const [busy, setBusy] = useState(false)
+  const guest = useContext(Guest)
   const answer = async (decision: 'approved' | 'rejected') => {
     if (decision === 'rejected' && !(await confirmDialog({ title: 'Reject this?', body: <p>The automation will treat it as rejected. This cannot be undone.</p>, confirmLabel: 'Reject', tone: 'danger' }))) return
     setBusy(true)
@@ -146,7 +147,7 @@ function ReviewCard({ review, onDone }: { review: any; onDone: () => void }) {
       <div className="card-head"><h2>{review.step}</h2><Chip tone={review.state === 'open' ? 'w' : review.answeredAt ? 'g' : undefined}>{review.state === 'open' ? 'waiting for you' : review.answeredAt ? 'answered' : 'not needed any more'}</Chip></div>
       <p>{review.question}</p>
       {review.data !== undefined && review.data !== null && <Data value={review.data} />}
-      {review.state === 'open' ? (
+      {review.state === 'open' && guest ? <Notice>Here a person approves or rejects, and the automation carries on. A guest can look, but not answer.</Notice> : review.state === 'open' ? (
         <>
           <label className="field">A note (optional)<input type="text" value={comment} onChange={(e) => setComment(e.target.value)} /></label>
           <div className="row"><button className="pri" disabled={busy} onClick={() => answer('approved')}>Approve</button><button disabled={busy} onClick={() => answer('rejected')}>Reject</button></div>
@@ -167,6 +168,7 @@ function LinkedReview({ id, admin }: { id: string; admin?: boolean }) {
 function ClientReviews() {
   const q = useGet<any[]>('/v1/reviews', { every: 5000 })
   const [open, setOpen] = useState<string>()
+  const guest = useContext(Guest)
   return (
     <>
       <PageHeader title="Waiting for you" description="Questions the automation could not settle alone." />
@@ -175,7 +177,7 @@ function ClientReviews() {
           <h2>{rv.question}</h2>
           <button className="sm" onClick={() => setOpen(open === rv.id ? undefined : rv.id)}>{open === rv.id ? 'Hide the details' : 'Show the details'}</button>
           {open === rv.id && <Data value={rv.data} />}
-          <a className="small" href={`#/runs/${rv.runId}`}>Open the run to answer</a>
+          <a className="small" href={`#/runs/${rv.runId}`}>{guest ? 'Open the run' : 'Open the run to answer'}</a>
         </section>
       ))}
     </>

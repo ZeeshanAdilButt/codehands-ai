@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Hosted, POST, getTenant, setTenant, useGet, useHash } from './api'
+import { Guest, Hosted, POST, getTenant, setTenant, useGet, useHash } from './api'
 import { useAttention } from './attention'
 import { ChangePassword, FirstPasswordBanner } from './Account'
 import { ClientHome } from './ClientView'
@@ -11,6 +11,7 @@ import { Projects, ProjectHeader, type ProjectsInfo } from './screens/Projects'
 import { Avatar, Button, ConfirmHost, Dialog, EmptyState, Card, ErrorBox, Field, Icon, IconButton, Loading, Input, KeyHint, Menu, Toaster, Tooltip, toast, useMedia, usePersisted, useScrollHints, type IconName, type MenuItem } from './ui'
 
 interface Me {
+  guest?: boolean
   user: { id: string; email: string; name: string }
   memberships: { id: string; role: string; tenantId: string | null; workspace?: { id: string; name: string } }[]
   version?: string
@@ -253,7 +254,7 @@ export function Shell({ me, reloadMe }: { me: Me; reloadMe: () => Promise<void> 
     ...(['auto', 'light', 'dark'] as Theme[]).map((t) => ({ id: t, label: t === 'auto' ? 'Match my system' : t === 'light' ? 'Light' : 'Dark', icon: (t === 'auto' ? 'monitor' : t === 'light' ? 'sun' : 'moon') as 'monitor', checked: theme === t, onSelect: () => setTheme(t) })),
     { label: '', separator: true },
     { label: 'Keyboard shortcuts', icon: 'keyboard', hint: '?', onSelect: () => setHelp(true) },
-    ...(!desktop ? [{ label: 'Sign-in and security', icon: 'lock' as const, onSelect: () => setSecurity(true) }, { label: 'Change password', icon: 'key' as const, onSelect: () => setChanging(true) }, { label: 'Sign out', icon: 'logout' as const, danger: true, onSelect: () => void signOut() }] : []),
+    ...(me.guest ? [{ label: 'Leave the guest visit', icon: 'logout' as const, onSelect: () => void signOut() }] : !desktop ? [{ label: 'Sign-in and security', icon: 'lock' as const, onSelect: () => setSecurity(true) }, { label: 'Change password', icon: 'key' as const, onSelect: () => setChanging(true) }, { label: 'Sign out', icon: 'logout' as const, danger: true, onSelect: () => void signOut() }] : []),
     ...(me.version ? [{ label: `Version ${me.version}`, heading: true } as MenuItem] : []),
   ]
 
@@ -326,7 +327,7 @@ export function Shell({ me, reloadMe }: { me: Me; reloadMe: () => Promise<void> 
         </div>
         <div className="side-foot">
           <Menu label="Account and theme" items={themeItems} triggerClass="userbtn" align="start" width={248}
-            trigger={<><Avatar name={me.user.name || me.user.email} /><span className="who"><b>{me.user.name || me.user.email}</b><span>{desktop ? 'This computer' : me.user.email}</span></span><Icon name="more" size={16} /></>} />
+            trigger={<><Avatar name={me.user.name || me.user.email} /><span className="who"><b>{me.user.name || me.user.email}</b><span>{desktop ? 'This computer' : me.guest ? 'Sample data' : me.user.email}</span></span><Icon name="more" size={16} /></>} />
         </div>
       </aside>
 
@@ -334,7 +335,7 @@ export function Shell({ me, reloadMe }: { me: Me; reloadMe: () => Promise<void> 
         <main id="main" ref={mainRef} tabIndex={-1} className={`main ${wide ? 'wide' : ''}`} key={`${tenant}:${projectsGet.data?.current?.key ?? ''}:${currentKey}:${wide ? first + second : ''}`}>
           {desktop && !needProject && <ProjectHeader info={projectsGet.data!} />}
           {!desktop && about.data?.firstLoginPending && <FirstPasswordBanner onChange={() => setChanging(true)} />}
-          <Hosted.Provider value={hosted}>{view}</Hosted.Provider>
+          <Hosted.Provider value={hosted}><Guest.Provider value={me.guest === true}>{view}</Guest.Provider></Hosted.Provider>
         </main>
       </div>
 

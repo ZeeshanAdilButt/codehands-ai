@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path'
 import { serve } from '@hono/node-server'
 import { createLogger, createPgDatabase, createPgliteDatabase, dumpLogical, exitOnCrash, maskSecrets, migrate, restoreLogical } from '@ap/adapters'
 import { AuthError, AccountService, workerConcurrency } from '@ap/services'
-import { APP_VERSION, NewerDatabaseError, schemaState, knownMigrations, createPlatform, instanceName, migrateAll, registerDemoSystems, seedOrderIntake, startOperatorWatch, startTimers, startWorkerHeartbeat, statusReport, type Platform } from '@ap/control-api'
+import { APP_VERSION, NewerDatabaseError, schemaState, knownMigrations, createPlatform, instanceName, migrateAll, prepareGuest, registerDemoSystems, seedOrderIntake, startOperatorWatch, startTimers, startWorkerHeartbeat, statusReport, type Platform } from '@ap/control-api'
 import { fileURLToPath } from 'node:url'
 import { addressProblem, createHostedApp } from './web.ts'
 import { workerHealth } from './health.ts'
@@ -131,6 +131,7 @@ async function main() {
     await waitForMigrations(p.root)
     if (process.env.AP_DEMO === '1' && !(await p.services.admin.tenants()).length) await seedOrderIntake(p, 'demo')
     else if (process.env.AP_DEMO === '1') await registerDemoSystems(p)
+    await prepareGuest(p)
     const port = Number(process.env.PORT ?? 8787)
     const server = serve({ fetch: createHostedApp(p, fileURLToPath(new URL('../../console/dist', import.meta.url))).fetch, port, hostname: '0.0.0.0' })
     // schedules, mail polling, alert rules and review notices: here because there is one of this process, and many workers
@@ -148,7 +149,7 @@ async function main() {
   } else if (cmd === 'worker') {
     const p = await openPlatform()
     await waitForMigrations(p.root)
-    if (process.env.AP_DEMO === '1') await registerDemoSystems(p)
+    if (process.env.AP_DEMO === '1' || p.accounts.guestOn) await registerDemoSystems(p)
     const state = workerHealth()
     const loop = p.worker.loop(500, workerConcurrency(), (pass) => state.tick(pass))
     const port = Number(process.env.HEALTH_PORT ?? 8788)

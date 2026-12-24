@@ -204,7 +204,7 @@ Every route is refused with `503` if it has no entry in `apps/control-api/src/pe
 
 | Call | Body | Answer |
 | --- | --- | --- |
-| `GET /v1/auth/status` | | `{ needsSetup, setupTokenRequired, oauth: ["github","google"], mailConfigured }`. The login page reads this to decide what to show |
+| `GET /v1/auth/status` | | `{ needsSetup, setupTokenRequired, oauth: ["github","google"], mailConfigured, signedIn, guest }`. `guest` says whether the page may offer a guest visit. The login page reads this to decide what to show |
 | `POST /v1/auth/setup` | `{ email, name?, password, setupToken? }` | `201` session. Works once, when there are no users. The first person becomes agency owner. `403` without the right `setupToken` when `AP_SETUP_TOKEN` is set |
 | `POST /v1/auth/login` | `{ email, password }` | `{ token, expiresAt, user, memberships }` and the cookie. `401 bad_credentials` for a wrong password or unknown email (same answer), `429 throttled` after 8 failures per email, or 64 per address, in 15 minutes (the same for an unknown email) |
 | `POST /v1/auth/logout` | | `{ ok }`; ends this session, clears the cookie |
@@ -220,6 +220,7 @@ A membership is a seat: `role` is `agency-owner`, `agency-builder`, `client-admi
 
 | Call | Body | Answer |
 | --- | --- | --- |
+| `POST /v1/auth/guest` | | a session of 2 hours for someone without an account, with `guest: true`: the sample workspace, for reading only. `403 guest_off` unless `AP_GUEST_LOGIN=1` and an owner exists, `429 throttled` after 30 an hour per address ([accounts.md](accounts.md#guests)) |
 | `GET /v1/auth/two-factor/challenge` | | `{ mode }`, or `401 challenge_expired` |
 | `POST /v1/auth/two-factor/verify` | `{ challenge?, code }` | the session as for `login`, plus `redirect` |
 | `POST /v1/auth/two-factor/enroll/start` | `{ challenge? }` | `{ secret, otpauthUri }`; only for mode `setup` |
@@ -318,6 +319,7 @@ Three rules sit on top: only an owner may put a bundle on the `live` or `canary`
 | `GET /v1/auth/status` | none | anyone |
 | `POST /v1/auth/setup` | none | anyone |
 | `POST /v1/auth/login` | none | anyone |
+| `POST /v1/auth/guest` | none | anyone, when the installation lets guests in |
 | `POST /v1/auth/password-reset/request` | none | anyone |
 | `POST /v1/auth/password-reset/confirm` | none | anyone |
 | `GET /v1/auth/invitations/:token` | none | anyone |

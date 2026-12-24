@@ -14,6 +14,8 @@ export interface AccountRouteOptions {
   /** When set, first-run setup needs this value (so nobody else can claim a new installation). */
   setupToken?: string
   cookieSecure?: boolean
+  /** Runs after a guest came in, without making them wait: keeps the sample data recent. */
+  onGuest?: () => Promise<void>
 }
 
 const Email = z.string().min(3).max(254)
@@ -70,7 +72,7 @@ export function registerAccountRoutes(app: Hono<Env>, o: AccountRouteOptions) {
     setCookie(c, SESSION_COOKIE, s.token, { httpOnly: true, sameSite: 'Lax', secure, path: '/', expires: new Date(s.expiresAt), maxAge: 30 * 24 * 3600 })
     return { token: s.token, expiresAt: s.expiresAt, ...who(s.principal) }
   }
-  const who = (p: SessionStart['principal']) => ({ user: { id: p.userId, email: p.email, name: p.name }, memberships: p.memberships })
+  const who = (p: SessionStart['principal']) => ({ user: { id: p.userId, email: p.email, name: p.name }, memberships: p.memberships, ...(p.guest ? { guest: true } : {}) })
 
   const holdChallenge = (c: Context<Env>, e: SecondStepNeeded) => setCookie(c, CHALLENGE_COOKIE, e.challenge, { httpOnly: true, sameSite: 'Lax', secure, path: '/v1/auth', maxAge: 10 * 60 })
   /** A session, or the news that a second step is due: then no session cookie is set. */
@@ -89,7 +91,7 @@ export function registerAccountRoutes(app: Hono<Env>, o: AccountRouteOptions) {
   app.get('/v1/auth/status', async (c) => {
     const cookie = getCookie(c, SESSION_COOKIE)
     const signedIn = !!cookie && !!(await a.authenticate(cookie).catch(() => undefined))
-    return c.json({ needsSetup: !(await a.hasUsers()), setupTokenRequired: !!o.setupToken, oauth: o.oauth?.enabled() ?? [], mailConfigured: a.mailConfigured, signedIn })
+    return c.json({ needsSetup: !(await a.hasUsers()), setupTokenRequired: !!o.setupToken, oauth: o.oauth?.enabled() ?? [], mailConfigured: a.mailConfigured, signedIn, guest: await a.guestAvailable() })
   })
 
   app.post('/v1/auth/setup', async (c) => {
@@ -102,6 +104,15 @@ export function registerAccountRoutes(app: Hono<Env>, o: AccountRouteOptions) {
   app.post('/v1/auth/login', async (c) => {
     const b = await body(c, z.object({ email: Email, password: z.string().max(500) }))
     return signIn(c, () => a.login(b.email, b.password, ctxOf(c)))
+  })
+
+  app.post('/v1/auth/guest', async (c) => {
+    // this call needs no password, so another site could use it to put a guest session in the place of somebody's own
+    const origin = c.req.header('origin')
+    if (origin && ![new URL(c.req.url).origin, new URL(o.consoleUrl).origin].includes(origin)) throw new HttpError(403, 'start a guest visit from the sign-in page')
+    const s = await a.startGuestSession(ctxOf(c))
+    void o.onGuest?.()
+    return c.json(startSession(c, s))
   })
 
   app.post('/v1/auth/logout', async (c) => {

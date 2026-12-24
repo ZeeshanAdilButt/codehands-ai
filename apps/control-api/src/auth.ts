@@ -29,6 +29,9 @@ function tokenOf(c: Context<Env>): { bearer?: string; cookie?: string } {
 
 export const servicePrincipalMembership = (role: Role): Membership => ({ id: 'service', role, tenantId: null })
 
+/** What a guest may call besides reading the sample workspace: who am I, and leaving. */
+const GUEST_MAY = new Set(['GET /v1/auth/me', 'POST /v1/auth/logout'])
+
 /**
  * The guard in front of every /v1 route: who is calling, which workspace, and may they do this.
  * Order: find the route's gate, authenticate, choose the workspace, check the permission. The handlers behind it
@@ -78,6 +81,9 @@ export function installAuth(app: Hono<Env>, accounts: AccountService, o: AuthOpt
       }
       caller = { kind: 'user', role: user.memberships.map((m) => m.role).reduce((a, b) => higherRole(a, b), 'client-staff' as Role), memberships: user.memberships, user, token }
     }
+
+    // the guest account is shared by everyone who looks around: no writes, and nothing about the account itself
+    if (caller.user?.guest && !GUEST_MAY.has(`${c.req.method} ${route.path}`) && (c.req.method !== 'GET' || gate === 'session')) throw new HttpError(403, 'a guest can look around but not change anything: sign in with your own account for this')
 
     if (gate === 'session') {
       c.set('caller', caller)
