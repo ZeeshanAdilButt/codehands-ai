@@ -18,7 +18,7 @@ import {
 } from '@ap/services'
 import { createQuality, migrateQuality, type Mailer as AlertMailer } from '@ap/quality'
 import { createRegistry, tools as libraryTools, orderIntakeModel } from '@ap/components'
-import { answerLinks } from './human-routes.ts'
+import { answerLinks, slackSender } from './human-routes.ts'
 import { chatApis, type ChatApiId, type SavedChatKey } from './chat-apis.ts'
 
 export interface PlatformOptions {
@@ -280,7 +280,7 @@ export async function createPlatform(o: PlatformOptions = {}) {
   const now = o.clock ? () => o.clock!.now() : undefined
   const answers = new ReviewAnswers(root, runs, accounts)
   const links = answerLinks({ secret: env.AP_LINK_SECRET, publicUrl, mailConfigured: mailer.configured, answers, now })
-  const reviewNotices = new ReviewNoticeService(root, { mailer, vault, http: outHttp, consoleUrl, now, links })
+  const reviewNotices = new ReviewNoticeService(root, { mailer, vault, http: outHttp, consoleUrl, now, links, slack: slackSender({ publicUrl, fetch: o.connectorFetch }) })
   const quality = createQuality({ root, model, replayer: engine, prompts, deployments, memory, starter: ingress, http: outHttp, mailer: alertMailer, clock: o.qualityClock, slackWebhook: (tenantId) => reviewNotices.slackUrl(tenantId), vault })
   // addresses an earlier version kept in plain text on alert rules go to the vault (nothing to do before `migrate` made the table)
   for (const { id } of await root.query<{ id: string }>(`select distinct tenant_id as id from alert_rules where channels::text like '%"url"%'`).catch(() => [])) {
@@ -318,7 +318,7 @@ export async function createPlatform(o: PlatformOptions = {}) {
 
   return {
     root, registry, engine, engineDeps, queue, worker, documents, vault, fake, chatProviders, accounts, oauth, mailer, consoleUrl, publicUrl, quality, documentStore, tools: toolMap,
-    pollMailboxes, startMailboxPolling, reviewNotices, answers, links, heartbeats, outHttp, log,
+    pollMailboxes, startMailboxPolling, reviewNotices, answers, links, connectorFetch: o.connectorFetch, now, heartbeats, outHttp, log,
     /**
      * Parses a workflow file, stores it as a bundle (checked against the library) and points a label at it.
      * The one call every seed, CLI and test uses to put a workflow in place.

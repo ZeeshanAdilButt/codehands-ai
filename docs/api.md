@@ -512,6 +512,10 @@ Who is told, per workspace, when a run waits for a person. Test runs are not ann
 
 `PUT` also takes `answerLinks?` and `linkHours?` (1 to 168); the view has both and, where links cannot work, `answerLinksUnavailable` with the reason.
 
+`PUT` also takes `slackButtons` (`{botEnv, signingEnv, channel, users: [{id, email}]}`, or `null` to turn them off); the two names are `AP_NOTIFY_...` variables on the server.
+
+`POST /hooks/slack/:tenantId` is Slack's interactivity address for one workspace: 401 without a valid signature of that workspace's signing secret or while the buttons are off; only listed, active members can answer, once.
+
 `GET /hr/:token` and `POST /hr/:token` are the public pages behind the link in a reviewer's email: the signature, expiry, workspace, switch, address list and membership are checked each time; `GET` changes nothing; `POST` (form fields `decision` = `approve`, `change` or `reject`, `comment`, `changes`) answers the review once.
 
 ### Schedules

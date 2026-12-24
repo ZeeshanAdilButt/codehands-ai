@@ -121,6 +121,7 @@ A run that waits for a person writes a row in `reviews`. By default the person a
 
 | Channel | How it reaches the person | How the answer comes back |
 | --- | --- | --- |
+| Slack | A message with Approve, Change and Reject in one channel (`chat.postMessage`); the channel sees the data | `POST /hooks/slack/<workspace>`, checked with the signing secret of that workspace; only listed, active members, others are told privately |
 | Email | The review notice, with a signed link of its own for each listed address that is an active member | `GET /hr/<token>` shows the question and changes nothing (mail scanners open links); the form `POST`s the answer. Links are HMAC signed and expire (72 hours unless changed) |
 
 WhatsApp is not available as a review channel. `whatsapp` stays as an ordinary connection a workflow can send messages with. Reading mail over IMAP, RabbitMQ and running code are not available on the server either, and no screen shows the page positions that `code/link-fields` stores. MCP HTTP tool sources are set up on the Connections screen.
@@ -180,7 +181,7 @@ Real accounts, keys and one-time consents. None of these were used or needed to 
 | Odoo | An Odoo 19 database, a dedicated integration user and its API key |
 | Business Central | An Entra app registration, a client secret, the app added on the "Microsoft Entra Applications" page with permission sets |
 | SQL | A read-only login per database (required on SQL Server) and connection strings in the vault |
-| Slack | For review notices: an incoming webhook address |
+| Slack | For review notices: an incoming webhook address. For buttons: a Slack app with `chat:write` and Interactivity, its bot token and signing secret |
 | Public URL | The control API must be reachable by email recipients for the answer links |
 | MCP clients | A token for the HTTP endpoint, and a real client to try it with |
 | Docling | The disk space and the first-run model download, then `DOCLING_PYTHON` |

@@ -28,6 +28,8 @@ export const ROUTES: Record<string, Gate> = {
   // checked by its own token (AP_METRICS_TOKEN), and absent without one
   'GET /metrics': 'public',
   // answering a review from a signed email link: the handler checks the signature and the person
+  // Slack buttons: the handler checks the workspace's signing secret and the person
+  'POST /hooks/slack/:tenantId': 'public',
   'GET /hr/:token': 'public',
   'POST /hr/:token': 'public',
   // ---- sign-in and accounts ----

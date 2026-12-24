@@ -23,6 +23,11 @@ export interface ReviewToAnswer {
   choices: Choice[]
 }
 
+/** The decisions a review takes from outside: those of its options that a button can give. */
+export function choicesFor(options: string[]): Choice[] {
+  return (Object.keys(DECISIONS) as Choice[]).filter((c) => !options.length || options.includes(DECISIONS[c]))
+}
+
 export type Refusal = 'not-member' | 'suspended' | 'answered' | 'closed' | 'gone'
 
 export class ReviewAnswers {
@@ -44,8 +49,7 @@ export class ReviewAnswers {
     const r = (await this.root.forTenant(tenantId).query('select workflow, node_id, status, question, data, options from reviews where id = $1', [reviewId]))[0]
     if (!r) return { refused: 'gone' }
     if (r.status !== 'asked') return { refused: r.status === 'answered' ? 'answered' : 'closed' }
-    const options = (r.options ?? []) as string[]
-    const choices = (Object.keys(DECISIONS) as Choice[]).filter((c) => !options.length || options.includes(DECISIONS[c]))
+    const choices = choicesFor((r.options ?? []) as string[])
     const workspace = (await this.accounts.workspace(tenantId))!.name
     return { review: { workspace, workflow: r.workflow, step: r.node_id, question: r.question ?? 'Review', data: r.data, choices } }
   }

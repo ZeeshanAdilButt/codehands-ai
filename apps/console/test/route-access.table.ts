@@ -78,6 +78,7 @@ export const TABLE: Record<string, Entry> = {
   // ---- outside /v1 and /api ----
   'GET /healthz': pub('says only that the process is up'),
   'GET /readyz': pub('database up and missing migration numbers'),
+  'POST /hooks/slack/:tenantId': pub('the Slack signature of that workspace; 401 while Slack buttons are off'),
   'GET /hr/:token': pub('the signed link of one member for one review; without it only says the link is not valid'),
   'POST /hr/:token': pub('the same link; the member is checked again before the answer counts'),
   'GET /metrics': pub('numbers only, for whoever holds AP_METRICS_TOKEN; 404 without one'),

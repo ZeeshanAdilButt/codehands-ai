@@ -122,6 +122,8 @@ On your own machine (`pnpm start`, no Docker) the same screen takes the webhook 
 
 **Answering from the email.** Off per workspace until the agency owner turns it on under Alerts, Tell reviewers. It needs `AP_LINK_SECRET` (at least 32 random characters), a mail server and a public `https` `AP_PUBLIC_URL`. Each address that is an active member gets a link of its own, for 72 hours unless changed (1 to 168). The page shows the workspace, workflow, step, question and the data to check, and nothing else; opening it changes nothing; the answer counts once and is in the audit log. The person, the switch, the address list and the workspace are checked again on every use. Whoever holds the link can answer as that person, and no password or second sign-in step is asked, so leave it off where a workspace needs both. Turn it off, remove the address, disable the person or change `AP_LINK_SECRET` to stop links already sent. Email links can answer every review of the workspace sent to that address.
 
+**Answering from Slack.** Also off per workspace. In the Slack app give the bot `chat:write`, invite it to the channel, and turn on Interactivity with the request URL `https://SITE/hooks/slack/WORKSPACE_ID` (the screen shows it). Put the bot token and the signing secret in `.env` in two variables whose names start with `AP_NOTIFY_`, and run `docker compose up -d`. Then give their names, the channel and, for each person who may answer, the Slack member id and the address that person has here. The channel sees the question and the data to check. A press counts only for a listed person who is still an active member; anyone else is told privately and the message stays. Every answer and refusal is in the audit log.
+
 ## Migrations as a command
 
 ```bash

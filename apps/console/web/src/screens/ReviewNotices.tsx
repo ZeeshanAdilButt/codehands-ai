@@ -11,6 +11,9 @@ export interface NoticeView {
   answerLinks: boolean
   linkHours: number
   answerLinksUnavailable?: string
+  slackButtons: { botEnv: string; signingEnv: string; channel: string; users: { id: string; email: string }[]; ready: boolean } | null
+  slackRequestUrl: string
+  slackButtonsUnavailable?: string
   mailConfigured: boolean
   linkBase: string
   linkLocalOnly: boolean
@@ -39,21 +42,29 @@ function Form({ view, reload }: { view: NoticeView; reload: () => void }) {
   const [hours, setHours] = useState(view.linkHours)
   const [results, setResults] = useState<Result[]>()
   const { busy, act } = useAct(reload)
-  const dirty = on !== view.enabled || lines(emails).join() !== view.emails.join() || hook.trim() !== '' || links !== view.answerLinks || hours !== view.linkHours
+  const saved = view.slackButtons
+  const [buttons, setButtons] = useState(!!saved)
+  const [botEnv, setBotEnv] = useState(saved?.botEnv ?? 'AP_NOTIFY_SLACK_BOT')
+  const [signingEnv, setSigningEnv] = useState(saved?.signingEnv ?? 'AP_NOTIFY_SLACK_SIGNING')
+  const [channel, setChannel] = useState(saved?.channel ?? '')
+  const [who, setWho] = useState(saved?.users.map((u) => `${u.id} ${u.email}`).join('\n') ?? '')
+  const slackButtons = buttons ? { botEnv: botEnv.trim(), signingEnv: signingEnv.trim(), channel: channel.trim(), users: who.split('\n').map((l) => l.trim().split(/[\s,;]+/)).filter((x) => x[0]).map(([id, email]) => ({ id, email: (email ?? '').toLowerCase() })) } : null
+  const buttonsChanged = JSON.stringify(slackButtons) !== JSON.stringify(saved ? { botEnv: saved.botEnv, signingEnv: saved.signingEnv, channel: saved.channel, users: saved.users } : null)
+  const dirty = on !== view.enabled || lines(emails).join() !== view.emails.join() || hook.trim() !== '' || links !== view.answerLinks || hours !== view.linkHours || buttonsChanged
   const webhook = () => (!hook.trim() ? {} : view.canStoreSecret ? { webhookUrl: hook.trim() } : { webhookEnv: hook.trim() })
   const save = async () => {
     setResults(undefined)
-    if (await act('save', () => PUT('/v1/review-notices', { enabled: on, emails: lines(emails), answerLinks: links, linkHours: hours, ...webhook() }), on ? 'Saved. Runs that start waiting from now on are announced.' : 'Saved. Nothing is sent while this is off.')) setHook('')
+    if (await act('save', () => PUT('/v1/review-notices', { enabled: on, emails: lines(emails), answerLinks: links, linkHours: hours, ...(buttonsChanged ? { slackButtons } : {}), ...webhook() }), on ? 'Saved. Runs that start waiting from now on are announced.' : 'Saved. Nothing is sent while this is off.')) setHook('')
   }
   const removeHook = () => {
     setResults(undefined)
-    const off = lines(emails).length === 0
+    const off = lines(emails).length === 0 && !view.slackButtons
     if (off) setOn(false)
     void act('remove', () => PUT('/v1/review-notices', { webhookUrl: null, emails: lines(emails), ...(off ? { enabled: false } : {}) }), 'Slack webhook removed.')
   }
   const noLink = lines(emails).filter((e) => !view.people.some((p) => p.email.toLowerCase() === e))
   const addPeople = () => setEmails(lines([emails, ...view.people.map((p) => p.email)].join('\n')).join('\n'))
-  const nothing = !view.emails.length && !view.slack.from
+  const nothing = !view.emails.length && !view.slack.from && !view.slackButtons
 
   return (
     <div className="col" style={{ gap: 'var(--s3)' }}>
@@ -86,6 +97,22 @@ function Form({ view, reload }: { view: NoticeView; reload: () => void }) {
           <span className="muted">{view.slack.from === 'env' ? `Read from ${view.slack.envName}.` : 'Kept in the secret store and never shown again.'}</span>
           <button className="sm quiet" disabled={busy === 'remove'} onClick={removeHook}>Remove the webhook</button>
         </div>
+      )}
+
+      <label className="row"><input type="checkbox" checked={buttons} disabled={!buttons && !!view.slackButtonsUnavailable} onChange={(e) => setButtons(e.target.checked)} /> <span>Let reviewers answer from buttons in a Slack channel</span></label>
+      <span className="small muted">Everyone in the channel sees the question and the data to check. Only the people listed here can answer, and no password or second step is asked.</span>
+      {view.slackButtonsUnavailable && <span className="small muted">Not available: {view.slackButtonsUnavailable}.</span>}
+      {buttons && (
+        <>
+          <span className="small muted op-wrap">In the Slack app, turn on Interactivity with this request URL: {view.slackRequestUrl}</span>
+          <label className="field">Server variable that holds the bot token<input value={botEnv} onChange={(e) => setBotEnv(e.target.value)} autoComplete="off" /></label>
+          <label className="field">Server variable that holds the signing secret<input value={signingEnv} onChange={(e) => setSigningEnv(e.target.value)} autoComplete="off" /></label>
+          <label className="field">Channel id or #name<input value={channel} onChange={(e) => setChannel(e.target.value)} autoComplete="off" /></label>
+          <label className="field">Who may answer, one per line: Slack member id, then their email address here
+            <textarea rows={3} value={who} onChange={(e) => setWho(e.target.value)} placeholder="U012ABC reviewer@example.com" autoComplete="off" />
+          </label>
+          {saved && !saved.ready && <span className="notice warn">The bot token or the signing secret is not set on this server.</span>}
+        </>
       )}
 
       <div className="row">

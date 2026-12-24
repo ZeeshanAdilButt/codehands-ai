@@ -30,6 +30,11 @@ export interface ReviewNoticeSettings {
   linkHours: number
   /** Why such a link cannot be sent on this server, or nothing. */
   answerLinksUnavailable?: string
+  slackButtons: (SlackButtons & { ready: boolean }) | null
+  /** The address to give the Slack app for this workspace. */
+  slackRequestUrl: string
+  /** Why Slack cannot reach this server, or nothing. */
+  slackButtonsUnavailable?: string
 }
 
 export interface ReviewNoticePatch {
@@ -41,10 +46,11 @@ export interface ReviewNoticePatch {
   webhookEnv?: string | null
   answerLinks?: boolean
   linkHours?: number
+  slackButtons?: SlackButtons | null
 }
 
 export interface TestResult {
-  channel: 'email' | 'slack'
+  channel: 'email' | 'slack' | 'slack-buttons'
   to: string
   ok: boolean
   error?: string
@@ -56,6 +62,16 @@ interface Row {
   slack_ref: string | null
   answer_links: boolean
   link_hours: number
+  slack_buttons: SlackButtons | null
+}
+
+/** Buttons in a Slack channel. The two secrets are named, never stored here: AP_NOTIFY_ variables on the server. */
+export interface SlackButtons {
+  botEnv: string
+  signingEnv: string
+  channel: string
+  /** Who may press them: the Slack member id and the address that person has here. */
+  users: { id: string; email: string }[]
 }
 
 /** Signed links, made where the secret is (the control API). */
@@ -68,16 +84,42 @@ export interface AnswerLinks {
 
 const writable = (v: Vault): v is WritableVault => typeof (v as WritableVault).set === 'function'
 
+/** Posting to Slack, and the address Slack calls back, supplied by the control API. */
+export interface SlackSender {
+  url(tenantId: string): string
+  unavailable(): string | undefined
+  post(token: string, channel: string, m: { tenantId: string; reviewId?: string; title: string; data?: unknown; options?: string[] }): Promise<void>
+}
+
 export class ReviewNoticeService {
-  constructor(private root: DatabaseRoot, private deps: { mailer: Mailer; vault: Vault; http: Http; consoleUrl: string; now?: () => Date; links?: AnswerLinks }) {}
+  constructor(private root: DatabaseRoot, private deps: { mailer: Mailer; vault: Vault; http: Http; consoleUrl: string; now?: () => Date; links?: AnswerLinks; slack?: SlackSender }) {}
+
+  /** The buttons of this workspace with their secrets, or nothing when they are off or a secret is missing. */
+  async slackSecrets(tenantId: string): Promise<(SlackButtons & { token: string; signing: string }) | undefined> {
+    const b = (await this.row(tenantId)).slack_buttons
+    if (!b) return undefined
+    const token = (await this.deps.vault.get(b.botEnv))?.trim()
+    const signing = (await this.deps.vault.get(b.signingEnv))?.trim()
+    return token && signing ? { ...b, token, signing } : undefined
+  }
+
+  private checkButtons(b: SlackButtons): SlackButtons {
+    for (const name of [b.botEnv, b.signingEnv]) if (!ENV_NAME.test(name)) throw new BadRequestError('the variable names must start with AP_NOTIFY_ and use capitals, digits and _')
+    const channel = b.channel.trim()
+    if (!/^[CGD#][A-Za-z0-9_-]{1,79}$/.test(channel)) throw new BadRequestError('give the channel id (it starts with C) or its #name')
+    const users = b.users.map((u) => ({ id: u.id.trim(), email: u.email.trim().toLowerCase() }))
+    if (!users.length || users.length > 50) throw new BadRequestError('list 1 to 50 people who may answer')
+    if (users.some((u) => !/^[UW][A-Z0-9]{2,20}$/.test(u.id) || !EMAIL.test(u.email))) throw new BadRequestError('each person needs a Slack member id (it starts with U) and an email address')
+    return { botEnv: b.botEnv, signingEnv: b.signingEnv, channel, users }
+  }
 
   private now() {
     return this.deps.now ? this.deps.now() : new Date()
   }
 
   private async row(tenantId: string): Promise<Row> {
-    const r = (await this.root.forTenant(tenantId).query<Row>('select enabled, emails, slack_ref, answer_links, link_hours from review_notice_settings where tenant_id = $1', [tenantId]))[0]
-    return r ?? { enabled: false, emails: [], slack_ref: null, answer_links: false, link_hours: 72 }
+    const r = (await this.root.forTenant(tenantId).query<Row>('select enabled, emails, slack_ref, answer_links, link_hours, slack_buttons from review_notice_settings where tenant_id = $1', [tenantId]))[0]
+    return r ?? { enabled: false, emails: [], slack_ref: null, answer_links: false, link_hours: 72, slack_buttons: null }
   }
 
   private savedRef(tenantId: string) {
@@ -102,6 +144,9 @@ export class ReviewNoticeService {
       answerLinks: r.answer_links,
       linkHours: r.link_hours,
       answerLinksUnavailable: this.deps.links ? this.deps.links.unavailable() : 'this server cannot send answer links',
+      slackButtons: r.slack_buttons ? { ...r.slack_buttons, ready: !!(await this.slackSecrets(tenantId)) } : null,
+      slackRequestUrl: this.deps.slack?.url(tenantId) ?? '',
+      slackButtonsUnavailable: this.deps.slack ? this.deps.slack.unavailable() : 'this server cannot take Slack answers',
     }
   }
 
@@ -138,7 +183,8 @@ export class ReviewNoticeService {
     }
 
     const enabled = patch.enabled ?? cur.enabled
-    if (enabled && !emails.length && !ref) throw new BadRequestError('there is nobody to tell: add an email address or a Slack webhook first')
+    const buttons = patch.slackButtons === undefined ? cur.slack_buttons : patch.slackButtons && this.checkButtons(patch.slackButtons)
+    if (enabled && !emails.length && !ref && !buttons) throw new BadRequestError('there is nobody to tell: add an email address or a Slack webhook first')
 
     if (store) await (this.deps.vault as WritableVault).set(saved, store)
     const answerLinks = patch.answerLinks ?? cur.answer_links
@@ -147,12 +193,12 @@ export class ReviewNoticeService {
 
     // `enabled_at` moves only when it goes from off to on, so what already waited then is not sent all at once
     await this.root.forTenant(tenantId).query(
-      `insert into review_notice_settings as s (tenant_id, enabled, enabled_at, emails, slack_ref, answer_links, link_hours, updated_at)
-       values ($1, $2, case when $2::boolean then now() end, $3::jsonb, $4, $5, $6, now())
+      `insert into review_notice_settings as s (tenant_id, enabled, enabled_at, emails, slack_ref, answer_links, link_hours, slack_buttons, updated_at)
+       values ($1, $2, case when $2::boolean then now() end, $3::jsonb, $4, $5, $6, $7::jsonb, now())
        on conflict (tenant_id) do update set enabled = excluded.enabled,
          enabled_at = case when excluded.enabled and not s.enabled then now() else s.enabled_at end,
-         emails = excluded.emails, slack_ref = excluded.slack_ref, answer_links = excluded.answer_links, link_hours = excluded.link_hours, updated_at = now()`,
-      [tenantId, enabled, JSON.stringify(emails), ref, answerLinks, linkHours],
+         emails = excluded.emails, slack_ref = excluded.slack_ref, answer_links = excluded.answer_links, link_hours = excluded.link_hours, slack_buttons = excluded.slack_buttons, updated_at = now()`,
+      [tenantId, enabled, JSON.stringify(emails), ref, answerLinks, linkHours, buttons ? JSON.stringify(buttons) : null],
     )
     if (cur.slack_ref === saved && ref !== saved && writable(this.deps.vault)) await this.deps.vault.delete(saved)
     return this.settings(tenantId)
@@ -161,9 +207,12 @@ export class ReviewNoticeService {
   /** Who would be told now. A channel that cannot send at all (no mail server, no webhook value) is left out. */
   private async targets(tenantId: string, r: Row) {
     const slack = await this.slackUrl(tenantId)
+    const buttons = this.deps.slack ? await this.slackSecrets(tenantId) : undefined
     return {
       slack,
+      buttons,
       list: [
+        ...(buttons ? [{ channel: 'slack-buttons' as const, to: buttons.channel }] : []),
         ...(this.deps.mailer.configured ? r.emails.map((to) => ({ channel: 'email' as const, to })) : []),
         ...(slack ? [{ channel: 'slack' as const, to: 'slack' }] : []),
       ],
@@ -207,8 +256,8 @@ export class ReviewNoticeService {
     const out = { sent: 0, failed: 0 }
     if (!r.enabled) return out
     const db = this.root.forTenant(tenantId)
-    const waiting = await db.query<{ id: string; workflow: string | null; node_id: string }>(
-      `select v.id, v.workflow, v.node_id from reviews v
+    const waiting = await db.query<{ id: string; workflow: string | null; node_id: string; question: string | null; data: unknown; options: string[] | null }>(
+      `select v.id, v.workflow, v.node_id, v.question, v.data, v.options from reviews v
          join runs u on u.id = v.run_id
          join review_notice_settings s on s.tenant_id = v.tenant_id
         where s.tenant_id = $1 and v.status = 'asked' and u.mode <> 'replay' and v.asked_at >= s.enabled_at
@@ -217,7 +266,7 @@ export class ReviewNoticeService {
       [tenantId],
     )
     if (!waiting.length) return out
-    const { list, slack } = await this.targets(tenantId, r)
+    const { list, slack, buttons } = await this.targets(tenantId, r)
     const workspace = await this.workspaceName(tenantId)
     for (const v of waiting) {
       for (const t of list) {
@@ -239,7 +288,15 @@ export class ReviewNoticeService {
             const url = await this.deps.links.url(tenantId, v.id, t.to, expires)
             if (url) extra.push('', `Or answer without signing in. This link is only for you, do not forward it. It works once, until ${expires.toISOString().slice(0, 16).replace('T', ' ')} UTC:`, url)
           }
-          await this.deliver(t.channel, t.to, slack, {
+          if (t.channel === 'slack-buttons') {
+            await this.deps.slack!.post(buttons!.token, t.to, {
+              tenantId,
+              reviewId: v.id,
+              title: `${v.question ?? 'Review'} (${workspace}, ${v.workflow ?? 'a workflow'}, step ${v.node_id})`,
+              data: v.data,
+              options: v.options ?? [],
+            })
+          } else await this.deliver(t.channel, t.to, slack, {
             subject: `Waiting for your review: ${v.workflow ?? 'a workflow'}`,
             lines: [
               'A run is waiting for a person to review it.',
@@ -267,7 +324,7 @@ export class ReviewNoticeService {
   async test(tenantId: string): Promise<TestResult[]> {
     const r = await this.row(tenantId)
     const slack = await this.slackUrl(tenantId)
-    if (!r.emails.length && !r.slack_ref) throw new BadRequestError('there is nobody to tell: save an email address or a Slack webhook first')
+    if (!r.emails.length && !r.slack_ref && !r.slack_buttons) throw new BadRequestError('there is nobody to tell: save an email address or a Slack webhook first')
     const workspace = await this.workspaceName(tenantId)
     const message = {
       subject: `Test: review notices for ${workspace}`,
@@ -286,6 +343,17 @@ export class ReviewNoticeService {
     const results: TestResult[] = []
     for (const to of r.emails) results.push(await one('email', to, to))
     if (r.slack_ref) results.push(await one('slack', 'slack', 'the Slack webhook'))
+    if (r.slack_buttons) {
+      const to = r.slack_buttons.channel
+      try {
+        const buttons = await this.slackSecrets(tenantId)
+        if (!buttons || !this.deps.slack) throw new Error('the bot token or the signing secret is missing on this server')
+        await this.deps.slack.post(buttons.token, to, { tenantId, title: `This is a test from Code Hands AI for ${workspace}. No run is waiting.` })
+        results.push({ channel: 'slack-buttons', to, ok: true })
+      } catch (e) {
+        results.push({ channel: 'slack-buttons', to, ok: false, error: this.why(e, undefined) })
+      }
+    }
     return results
   }
 

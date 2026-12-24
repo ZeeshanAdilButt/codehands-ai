@@ -1,6 +1,7 @@
 import type { Context, Hono } from 'hono'
-import { escapeHtml, page, parseChanges, signLink, summarize, verifyLink, type LinkPayload } from '@ap/connectors'
-import { DECISIONS, type AnswerLinks, type Choice, type ReviewAnswers, type ReviewNoticeService } from '@ap/services'
+import { changeDialog, escapeHtml, page, parseChanges, reviewBlocks, signLink, slackApi, slackHttp, slackLine, summarize, verifyLink, verifySlackSignature, type LinkPayload } from '@ap/connectors'
+import type { FetchFn } from '@ap/connectors'
+import { choicesFor, DECISIONS, type AnswerLinks, type Choice, type ReviewAnswers, type ReviewNoticeService, type SlackSender } from '@ap/services'
 
 /**
  * Public endpoints for people answering outside the console. None of them uses the console's API key: each one proves
@@ -36,6 +37,18 @@ export function answerLinks(o: { secret?: string; publicUrl: string; mailConfigu
   }
 }
 
+/** Posting review messages. Slack calls back on the workspace's own address. */
+export function slackSender(o: { publicUrl: string; fetch?: FetchFn }): SlackSender {
+  return {
+    url: (t) => `${o.publicUrl.replace(/\/+$/, '')}/hooks/slack/${encodeURIComponent(t)}`,
+    unavailable: () => outsideProblem(o.publicUrl),
+    post: async (token, channel, m) => {
+      const blocks = m.reviewId ? reviewBlocks({ tenantId: m.tenantId, reviewId: m.reviewId, title: m.title, data: summarize(m.data, 2500), choices: choicesFor(m.options ?? []) }) : slackLine(m.title)
+      await slackApi(slackHttp(token, { fetch: o.fetch }), 'chat.postMessage', { channel, text: m.title, blocks })
+    },
+  }
+}
+
 const HEADERS = {
   'cache-control': 'no-store',
   'referrer-policy': 'no-referrer',
@@ -44,7 +57,8 @@ const HEADERS = {
 
 const LABELS: Record<Choice, string> = { approve: 'Approve', change: 'Approve with corrections', reject: 'Reject' }
 
-export function mountHumanRoutes(app: Hono<any>, p: { links: ReturnType<typeof answerLinks>; answers: ReviewAnswers; reviewNotices: ReviewNoticeService; consoleUrl: string }) {
+export function mountHumanRoutes(app: Hono<any>, p: { links: ReturnType<typeof answerLinks>; answers: ReviewAnswers; reviewNotices: ReviewNoticeService; consoleUrl: string; connectorFetch?: FetchFn; now?: () => Date }) {
+  mountSlack(app, p)
   const show = (c: Context, status: 200 | 400 | 403, title: string, body: string) => c.html(page(escapeHtml(title), body), status, HEADERS)
   /** One line and the way to the console: no data and no name. */
   const closed = (c: Context, status: 200 | 403, title: string, line: string) => show(c, status, title, `<p>${line}</p><p><a href="${escapeHtml(p.consoleUrl)}">Open the console</a></p>`)
@@ -101,5 +115,75 @@ ${form}`)
       throw e
     }
     return closed(c, 200, 'Thank you', choice === 'reject' ? 'Rejected. The run continues on the rejected path.' : 'Approved. The run continues.')
+  })
+}
+
+/**
+ * Slack's interactivity request, one address per workspace, checked with that workspace's signing secret. The person who
+ * pressed is mapped to a member listed for the workspace and checked like every other outside answer. A refusal is shown
+ * to that person only and leaves the message as it was.
+ */
+function mountSlack(app: Hono<any>, p: Parameters<typeof mountHumanRoutes>[1]) {
+  app.post('/hooks/slack/:tenantId', async (c) => {
+    const tenantId = c.req.param('tenantId')
+    const config = await p.reviewNotices.slackSecrets(tenantId)
+    const raw = await c.req.text()
+    const nowSec = p.now ? Math.floor(p.now().getTime() / 1000) : undefined
+    if (!config || !verifySlackSignature(config.signing, Object.fromEntries(c.req.raw.headers), raw, nowSec)) return c.json({ error: 'invalid or missing Slack signature' }, 401)
+    let payload: any
+    try {
+      payload = JSON.parse(new URLSearchParams(raw).get('payload') ?? '{}')
+    } catch {
+      return c.json({ error: 'invalid Slack payload' }, 400)
+    }
+    const slack = slackHttp(config.token, { fetch: p.connectorFetch })
+    // what Slack shows is a courtesy: the answer is recorded or refused whether or not it can be shown
+    const say = (method: string, body: unknown) => slackApi(slack, method, body).catch(() => undefined)
+    const user = String(payload.user?.id ?? '')
+    const press = payload.type === 'block_actions' ? payload.actions?.[0] : undefined
+    const submit = payload.type === 'view_submission' && payload.view?.callback_id === 'review_change' ? payload.view : undefined
+    let at: { t: string; r: string; c?: string; ts?: string }
+    if (press) at = { t: String(press.block_id ?? '').replace(/^review:/, ''), r: String(press.value ?? ''), c: payload.channel?.id, ts: payload.message?.ts }
+    else if (submit) at = JSON.parse(submit.private_metadata)
+    else return c.body(null, 200)
+    // the signature is this workspace's: a message naming another one is ignored
+    if (at.t !== tenantId || !at.r) return c.body(null, 200)
+
+    const close = (text: string) => (at.c && at.ts ? say('chat.update', { channel: at.c, ts: at.ts, text, blocks: slackLine(text) }) : undefined)
+    const tell = async (text: string) => {
+      if (submit) return c.json({ response_action: 'errors', errors: { changes: text } })
+      if (at.c) await say('chat.postEphemeral', { channel: at.c, user, text })
+      return c.body(null, 200)
+    }
+    const email = config.users.find((u) => u.id === user)?.email
+    const refuse = async (reason: string) => {
+      await p.answers.refused(tenantId, at.r, email ?? `slack:${user}`, { via: 'slack', reason, slackUser: user })
+      return tell('You cannot answer this review from Slack. Open the console instead.')
+    }
+    if (!email) return refuse('not-listed')
+    const found = await p.answers.open(tenantId, at.r, email)
+    if (!('review' in found)) {
+      if (found.refused !== 'answered' && found.refused !== 'closed') return refuse(found.refused)
+      await close(found.refused === 'answered' ? 'Already answered.' : 'This review is closed.')
+      return submit ? c.json({ response_action: 'clear' }) : c.body(null, 200)
+    }
+    const choice: Choice | undefined = submit ? 'change' : found.review.choices.find((k) => press.action_id === `review_${k}`)
+    if (!choice || !found.review.choices.includes(choice)) return tell('This review can only be answered in the console.')
+    if (press && choice === 'change') {
+      await say('views.open', { trigger_id: payload.trigger_id, view: changeDialog(JSON.stringify(at)) })
+      return c.body(null, 200)
+    }
+    const values = submit?.state?.values ?? {}
+    const parsed = parseChanges(values.changes?.v?.value ?? '')
+    if (submit && !Object.keys(parsed.changes).length) return c.json({ response_action: 'errors', errors: { changes: 'Write at least one correction, for example qty = 20' } })
+    try {
+      await p.answers.answer(tenantId, at.r, { decision: DECISIONS[choice], by: email, comment: [values.comment?.v?.value, parsed.comment].filter(Boolean).join(' ') || undefined, changes: submit ? parsed.changes : undefined }, { via: 'slack', slackUser: user })
+    } catch (e) {
+      if ((e as { kind?: string }).kind !== 'conflict') throw e
+      await close('Already answered.')
+      return c.body(null, 200)
+    }
+    await close(`${choice === 'reject' ? 'Rejected' : choice === 'change' ? 'Approved with changes' : 'Approved'} by <@${user}>`)
+    return c.body(null, 200)
   })
 }
