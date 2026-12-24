@@ -65,6 +65,9 @@ export interface ReplayOptions {
  */
 const RECURSION_LIMIT = 100_000
 
+/** A run that is over is never gone on with, so its saved state goes. */
+const forget = (db: Database, runId: string) => new DbCheckpointSaver(db, '').deleteThread(runId)
+
 export class RunEngine {
   private compiled = new Map<string, CompiledWorkflow>()
   constructor(private d: EngineDeps) {}
@@ -213,11 +216,16 @@ export class RunEngine {
       // only the pass that holds the run ends it: never over a cancel or a failure that was recorded meanwhile
       const [ended] = await db.query(`update runs set status = 'finished', output = $1::jsonb, finished_at = now() where id = $2 and status = 'running' returning id`, [JSON.stringify(output), runId])
       if (!ended) return { status: (await db.query('select status from runs where id = $1', [runId]))[0].status }
+      await forget(db, runId)
       await recorder.write({ ...ids, type: 'run.finished', data: { costUsd: tracker.costUsd, tokens: tracker.tokens, steps: tracker.steps, ms: Date.now() - new Date(run.created_at).getTime() } })
       await this.d.budgets.record(tenantId, { costUsd: 0, tokens: 0, runs: run.mode === 'live' ? 1 : 0 })
       return { status: 'finished' }
     } catch (e) {
-      if (cancel.signal.aborted && !opts.signal?.aborted) return { status: 'cancelled' }
+      if (cancel.signal.aborted && !opts.signal?.aborted) {
+        // a step that was being saved as the cancel came may have written after the cancel removed the rest
+        await forget(db, runId)
+        return { status: 'cancelled' }
+      }
       // the run is someone else's now: write nothing more about it
       if (opts.signal?.aborted) throw opts.signal.reason
       if (isFatal(e)) {
@@ -238,7 +246,9 @@ export class RunEngine {
 
   async failRun(db: Database, recorder: Recorder, ids: { tenantId: string; runId: string }, error: string, code?: string) {
     const [failed] = await db.query(`update runs set status = 'failed', error = $1, finished_at = now() where id = $2 and status not in ('finished','failed','cancelled') returning id`, [error, ids.runId])
-    if (failed) await recorder.write({ ...ids, type: 'run.failed', data: { error, code } })
+    if (!failed) return
+    await forget(db, ids.runId)
+    await recorder.write({ ...ids, type: 'run.failed', data: { error, code } })
   }
 
   /** Called by the queue worker when a run exhausted its step retries. */

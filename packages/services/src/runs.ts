@@ -310,6 +310,8 @@ export class RunsService {
     return this.root.forTenant(tenantId).transaction(async (tx) => {
       const rows = await tx.query(`update runs set status = 'cancelled', finished_at = now() where id = $1 and status in ('queued','running','waiting') returning id`, [runId])
       if (!rows.length) return false
+      await tx.query('delete from checkpoint_writes where thread_id = $1', [runId])
+      await tx.query('delete from checkpoints where thread_id = $1', [runId])
       // a box that was working is over too; the pass that runs it sees the cancel and stops
       await tx.query(`update node_runs set status = 'cancelled', finished_at = now() where run_id = $1 and status in ('running','retrying')`, [runId])
       await tx.query(`update reviews set status = 'cancelled' where run_id = $1 and status = 'asked'`, [runId])
