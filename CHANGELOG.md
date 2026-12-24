@@ -4,6 +4,18 @@ What changes in each release. The form is [Keep a Changelog](https://keepachange
 [semantic versioning](https://semver.org/). Every release has a `Rollback:` line. A release that removes a component
 from the library, or makes bundles that an older version cannot run, says so.
 
+## [Unreleased]
+
+### Added
+
+- Workflows can run with the Claude Code or Codex on your own computer, without an API key: **Run workflows with** in AI
+  settings, or one click on Home. A run says who answered. Existing deployments keep practice answers until you change them.
+
+### Changed
+
+- A key in Claude's own settings file no longer keeps Ask AI from using the Claude account that is signed in too.
+- A program that is stopped takes everything it started with it.
+
 ## [0.1.0]
 
 The first numbered release.
