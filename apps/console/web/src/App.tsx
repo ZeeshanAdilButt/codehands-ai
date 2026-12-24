@@ -14,7 +14,7 @@ interface Me {
 /** Decides what to show: a sign-in page, an invitation or reset page, the agency console, or a client's own view. */
 export function App() {
   const [me, setMe] = useState<Me | null | undefined>(undefined)
-  const [auth, setAuth] = useState<{ needsSetup: boolean; setupTokenRequired: boolean }>({ needsSetup: false, setupTokenRequired: false })
+  const [auth, setAuth] = useState<{ needsSetup: boolean; setupTokenRequired: boolean; providers: string[] }>({ needsSetup: false, setupTokenRequired: false, providers: [] })
   const hash = useHash()
   const [down, setDown] = useState(false)
   const path = typeof location !== 'undefined' ? location.pathname : '/'
@@ -23,7 +23,7 @@ export function App() {
   const load = useCallback(async () => {
     try {
       const status = await GET('/v1/auth/status')
-      setAuth({ needsSetup: status.needsSetup, setupTokenRequired: status.setupTokenRequired })
+      setAuth({ needsSetup: status.needsSetup, setupTokenRequired: status.setupTokenRequired, providers: status.oauth ?? [] })
       setMe(status.signedIn ? await GET<Me>('/v1/auth/me') : null)
       setDown(false)
     } catch (e) {
@@ -53,7 +53,7 @@ export function App() {
     void load()
   }
   const overlays = <><Toaster /><ConfirmHost /></>
-  if (path === '/accept-invite' && token) return <><AcceptInvite token={token} onDone={leaveLink} />{overlays}</>
+  if (path === '/accept-invite' && token) return <><AcceptInvite token={token} onDone={leaveLink} providers={auth.providers} />{overlays}</>
   if (path === '/reset-password' && token) return <><ResetPassword token={token} onDone={leaveLink} />{overlays}</>
   // only while nothing is shown yet: a signed-in screen stays up and its own loads say what failed
   if (down && !me) return <div className="auth"><EmptyState icon="alertTriangle" title="Code Hands AI is not answering" action={<Button variant="primary" onClick={() => { setDown(false); void load() }}>Try again</Button>}>Check that the server is running, then try again.</EmptyState></div>

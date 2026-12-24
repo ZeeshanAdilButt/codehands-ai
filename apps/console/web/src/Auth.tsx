@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { GET, POST } from './api'
+import { PROVIDER_NAMES, oauthError, providerUrl, withoutOauthError } from './oauth-links'
 import { confirmEnrol, errorCode, landing, linkStep, needsNewSignIn, secondStepOf, startEnrol, verifyStep, type SecondStep, type Secret } from './two-factor'
 import { RecoveryCodes, SetupForm, useForm } from './TwoFactorSetup'
-import { Button, ErrorBox, Field as FormField, Input, Notice, Skeleton } from './ui'
+import { Button, ErrorBox, LinkButton, Field as FormField, Input, Notice, Skeleton } from './ui'
 
 const Logo = () => (
   <svg viewBox="0 0 32 32" aria-hidden="true" width="32" height="32"><rect width="32" height="32" rx="8" fill="var(--accent)" /><path d="M18 5L8 18h7l-1 9 10-13h-7z" fill="var(--accent-ink)" /></svg>
@@ -24,6 +25,12 @@ function Frame({ title, sub, children }: { title: string; sub?: string; children
 }
 
 const Field = ({ label, help, children }: { label: string; help?: string; children: React.ReactElement<any> }) => <FormField label={label} help={help}>{children}</FormField>
+
+/** One button for each provider the server has set up. Nothing when it has none. */
+function Providers({ names, invitation }: { names: string[]; invitation?: string }) {
+  if (!names.length) return null
+  return <div className="col" style={{ gap: 'var(--s2)' }}>{names.map((n) => <LinkButton key={n} block href={providerUrl(n, invitation)}>Continue with {PROVIDER_NAMES[n] ?? n}</LinkButton>)}</div>
+}
 
 const toSignIn = () => {
   history.replaceState(null, '', '/')
@@ -133,7 +140,12 @@ export function TwoStepLink({ onDone }: { onDone: () => void }) {
   )
 }
 
-export function SignIn({ onDone, needsSetup, setupTokenRequired }: { onDone: () => void; needsSetup: boolean; setupTokenRequired: boolean }) {
+export function SignIn({ onDone, needsSetup, setupTokenRequired, providers }: { onDone: () => void; needsSetup: boolean; setupTokenRequired: boolean; providers: string[] }) {
+  // why a GitHub or Google sign-in failed, read once and then taken out of the address
+  const [refused] = useState(() => oauthError(location.search))
+  useEffect(() => {
+    if (refused) history.replaceState(null, '', withoutOauthError(location.pathname, location.search, location.hash))
+  }, [])
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [name, setName] = useState('')
@@ -150,6 +162,7 @@ export function SignIn({ onDone, needsSetup, setupTokenRequired }: { onDone: () 
   if (step) return <TwoStep step={step} onDone={onDone} onRestart={() => { setStep(undefined); setPassword('') }} />
   return (
     <Frame title={needsSetup ? 'Set up Code Hands AI' : 'Sign in'} sub={needsSetup ? 'Make the first account. It becomes the agency owner.' : 'Use the account you were given.'}>
+      {refused && <Notice tone="bad">You were not signed in: {refused}.</Notice>}
       <form className="col" onSubmit={f.submit}>
         {needsSetup && <Field label="Your name"><input type="text" autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} /></Field>}
         <Field label="Email"><input type="text" inputMode="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} /></Field>
@@ -159,6 +172,7 @@ export function SignIn({ onDone, needsSetup, setupTokenRequired }: { onDone: () 
         <Button type="submit" variant="primary" block loading={f.busy} disabled={!email || !password}>{needsSetup ? 'Create the account' : 'Sign in'}</Button>
         {!needsSetup && <a className="small" href="#/forgot">Forgot your password?</a>}
       </form>
+      {!needsSetup && <Providers names={providers} />}
     </Frame>
   )
 }
@@ -215,7 +229,7 @@ export function ResetPassword({ token, onDone }: { token: string; onDone: () => 
 }
 
 /** The page behind the link in an invitation: /accept-invite?token=... */
-export function AcceptInvite({ token, onDone }: { token: string; onDone: () => void }) {
+export function AcceptInvite({ token, onDone, providers }: { token: string; onDone: () => void; providers: string[] }) {
   const [info, setInfo] = useState<any>()
   const [loadError, setLoadError] = useState<string>()
   const [name, setName] = useState('')
@@ -242,6 +256,7 @@ export function AcceptInvite({ token, onDone }: { token: string; onDone: () => v
         <ErrorBox error={f.error} />
         <Button type="submit" variant="primary" block loading={f.busy} disabled={!password}>{'Accept the invitation'}</Button>
       </form>
+      <Providers names={providers} invitation={token} />
     </Frame>
   )
 }
