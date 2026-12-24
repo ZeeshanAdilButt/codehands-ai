@@ -2,7 +2,7 @@ import { interrupt } from '@langchain/langgraph'
 import { getPath, isPath, isPortResult, modelRequestTarget, portsOf, stableHash, type ComponentDef, type ComponentRegistry, type ModelPolicy, type NodeIR } from '@ap/core'
 import type {
   BudgetGuard, ComponentContext, ConnectionFactory, Database, Documents, EventSink, Http, HumanAnswer, Model, PolicyEngine,
-  PromptStore, ResolvedPrompt, TenantToolResolver, Tool, ToolServiceFactories, ToolServices, TuningSnapshot,
+  CustomerPin, PromptStore, ResolvedPrompt, TenantToolResolver, Tool, ToolServiceFactories, ToolServices, TuningSnapshot,
 } from '@ap/ports'
 import { renderTemplate, newId, HARNESS_SETTINGS, kindInfo, parseDuration, untilAborted } from '@ap/core'
 import { hasRedaction, privateValues, recording, scopedDocuments } from '@ap/ports'
@@ -33,6 +33,10 @@ export interface RunEnv {
   workflow: string
   db: Database
   customer?: string
+  /** The versions of the customer's texts and the values this run started with. */
+  customerPin?: CustomerPin
+  /** Not a live run: a prompt that needs a value the customer does not have stops the box. */
+  strict?: boolean
   /** `live` or `staging`: picks the column of the Connections screen. */
   environment: string
   tuning: TuningSnapshot
@@ -465,7 +469,7 @@ export class Harness {
         if (rec) rp = { ...rec, text: renderTemplate(rec.template, vars) }
         else {
           rp = await d.prompts.resolve({
-            tenantId: env.tenantId, key, vars, customer: env.customer, workflow: env.workflow, nodeId,
+            tenantId: env.tenantId, key, vars, customer: env.customer, customerPin: env.customerPin, strict: env.strict, workflow: env.workflow, nodeId,
             pinnedVersionId: env.tuning.prompts[key], overrideText: replay?.promptTexts?.[key],
           })
         }
