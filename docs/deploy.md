@@ -14,7 +14,7 @@ What is in the repo for this:
 | `.github/workflows/ci.yml` | install, type check, layer lint, tests, compose check, image build, real Postgres smoke |
 | `apps/cli/src/ops.ts` (`pnpm ops ...`) | migrate, api, worker, create-owner, reset-link, outbox, backup, restore, export-workflow, import-workflow |
 
-Docker was not running on the machine where this was written. The compose file is checked statically (`tests/deploy.test.ts`: services, dependencies, health checks, published ports, volumes, every variable it reads exists in the env template) and everything else is tested on embedded Postgres (PGlite). **Nothing here has been started with Docker or run against a real Postgres yet.** The first-run checklist near the end is what to run once Docker is up.
+Tried once with Docker Desktop on Windows and a made-up client (December 2026): the first-run checklist, a workflow import, runs with reviews, an update, a rollback and a restore. Not tried yet: a Linux server, a real domain with its certificate, a client's own managed Postgres, review notices by email or Slack, a real model key, and the console's screens in a browser on a server. `tests/deploy.test.ts` checks the compose file and the scripts as text on every test run.
 
 ## The pieces
 
@@ -59,7 +59,7 @@ One VM (or one small instance) per client keeps clients apart without extra work
 3. Run `pnpm ops migrate` before restarting the API and workers. Compose runs this job automatically. Check `pnpm ops migrate --status` for core migration 7 and verify readiness on each process before reopening traffic.
 4. Retain the key for as long as any encrypted recording, test case or backup is needed. Changing it without re-encrypting those records makes them unreadable. See [recording privacy](recording-privacy.md).
 
-Update: `git pull`, `docker compose up -d --build`. The migration job runs first. Roll back code by checking out the earlier commit; migrations only add, so the older code still runs on a newer schema (a migration that removes something would say so in its commit).
+Update: `git pull`, `docker compose up -d --build`. The migration job runs first. Roll back code by checking out the earlier commit; migrations only add, so the older code still runs on a newer schema (a migration that removes something would say so in its commit). Then run `docker compose up -d --build` again. A workflow that uses boxes the older code does not have fails with `component "..." does not exist` until you go forward again; stop it first if that matters.
 
 ## The client's cloud
 
@@ -174,7 +174,7 @@ docker compose run --rm --no-deps --entrypoint /bin/sh backup -c 'ls -1t /backup
 docker compose run --rm --no-deps -v jiffy_files:/restore --entrypoint /bin/sh backup /deploy/restore.sh /backups/jiffy-20261115T020000Z.dump
 docker compose up -d
 ```
-The files are added to what is there; nothing is deleted. On a new machine, put `.env` and the backups in place first, start only the database with `docker compose up -d postgres`, then run the last two commands.
+The files are added to what is there; nothing is deleted. A dump without a files copy (from before files were backed up, or from a night when the copy failed) is refused; add `--no-files` after its name to restore the database alone. On a new machine, put `.env` and the backups in place first, start only the database with `docker compose up -d postgres`, then run the last two commands.
 
 **Restore test.** A backup nobody has restored is a hope. `deploy/restore-test.sh` restores the newest dump into a scratch database (`jiffy_restore_test`), compares the restored data with the data inside the dump by checksum, checks every migration and every row-level security policy came back. It then unpacks the files copy of the same backup and checks that every uploaded file the database knows is in it. At the end it removes the scratch database and the unpacked files. It never touches the live ones.
 
@@ -186,7 +186,7 @@ Run it after the first backup, then monthly, and after any Postgres upgrade. The
 
 ## When Docker is up: the first-run checklist
 
-Run these in order on a machine with Docker. Each says what to expect. Tell us about anything that differs: it is the first time they run.
+Run these in order on a machine with Docker. Each says what to expect. Tell us about anything that differs.
 
 ```bash
 # 0. static check of the compose file with the example settings
@@ -195,13 +195,15 @@ sed -i 's/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD='"$(openssl rand -hex 24)"'/' 
 docker compose config --quiet                 # silent = valid
 # 1. build the image
 docker compose build                          # ends with the image jiffy-ai:local
-# 2. fill in the CHANGE lines (AP_SETUP_TOKEN, AP_API_KEY), then start
+# 2. fill in the CHANGE lines: AP_SETUP_TOKEN and AP_API_KEY (openssl rand -hex 24), AP_EXECUTION_KEY (openssl rand -hex 32)
+#    to try it on your own machine without a domain, also set SITE_ADDRESS=:80 and both
+#    AP_PUBLIC_URL and AP_CONSOLE_URL to http://localhost; then start
 docker compose up -d
 docker compose ps                             # postgres, api, worker, ingress, backup "healthy"/"running"; migrate "exited (0)"
-docker compose logs migrate                   # "applied migrations: 1, 2, 100"
+docker compose logs migrate                   # "applied migrations: 1, 2, ..." with every number
 # 3. health
 curl -fsS http://localhost/healthz            # {"ok":true}
-curl -fsS http://localhost/readyz             # {"ok":true,"database":"up","migrations":3}
+curl -fsS http://localhost/readyz             # {"ok":true,"database":"up","migrations":18} (the number grows)
 docker compose exec worker node -e "fetch('http://127.0.0.1:8788/readyz').then(r=>r.text()).then(console.log)"
 # 4. first owner and sign in
 docker compose run --rm -e AP_OWNER_PASSWORD='a long passphrase' api pnpm ops create-owner --email you@example.test

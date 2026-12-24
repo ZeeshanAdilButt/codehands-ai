@@ -144,7 +144,7 @@ describe('backup scripts', () => {
     expect(services.backup.volumes).toContain('files:/data/files:ro')
     expect(services.backup.environment.FILES_DIR).toBe('/data/files')
     for (const s of ['api', 'worker']) expect(services[s].volumes, s).toContain('files:/data/files')
-    expect(read('deploy/Dockerfile')).toMatch(/mkdir -p \/data\/files && chown -R node:node \/data/)
+    expect(read('deploy/Dockerfile')).toMatch(/mkdir -p \/data\/files && chown node:node \/data \/data\/files/)
     const b = read('deploy/backup.sh')
     expect(b.indexOf('pg_dump --format')).toBeLessThan(b.indexOf('tar -cf')) // a file can be extra, never missing
     expect(b.indexOf('FILES BACKUP FAILED')).toBeLessThan(b.indexOf('-mtime')) // a failed copy deletes nothing
@@ -165,6 +165,14 @@ describe('backup scripts', () => {
     expect(order).not.toContain(-1)
     expect(order).toEqual([...order].sort((a, b) => a - b))
     expect(r).toContain('--single-transaction')
+  })
+  it('a dump without its files copy is refused unless --no-files is asked for', () => {
+    const r = read('deploy/restore.sh')
+    expect(r).toContain('[ -n "$NO_FILES" ] || set -- "$@" "$(basename "$FILES")"')
+    expect(read('docs/deploy.md')).toContain('--no-files')
+  })
+  it('asks for the key that the server refuses to start without', () => {
+    for (const f of ['agency', 'client']) expect(read(`deploy/env/${f}-cloud.env.example`), f).toMatch(/^AP_EXECUTION_KEY=CHANGE$/m)
   })
   it('the loop runs the backup script that the compose file mounts', () => {
     expect(read('deploy/backup-loop.sh')).toContain('/deploy/backup.sh')

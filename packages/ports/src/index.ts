@@ -21,6 +21,8 @@ export interface Database {
   query<T = Record<string, any>>(sql: string, params?: unknown[]): Promise<T[]>
   exec(sql: string): Promise<void>
   transaction<T>(fn: (tx: Database) => Promise<T>): Promise<T>
+  /** Set when it refuses writes by itself, in the way its kind of database allows, so nobody has to open a read-only transaction around it. */
+  readonly readOnly?: boolean
 }
 
 export interface DatabaseRoot extends Database {

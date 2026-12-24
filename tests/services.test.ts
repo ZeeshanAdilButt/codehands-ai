@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { FakeBroker, FakeMailbox, FixedClock, createPgliteDatabase } from '@ap/adapters'
+import { createSqlDatabase, type SqlDriver } from '@ap/connectors'
 import { BudgetService, ConnectionService, MonitoringService, isReadOnlySql, readOnlyDatabase, scoreOutput, Worker } from '@ap/services'
 import { MemoryVault } from '@ap/adapters'
 import { createPlatform, seedOrderIntake, loadEmails, type Platform } from '@ap/control-api'
@@ -35,6 +36,22 @@ describe('read-only connections', () => {
     await db.close()
   })
 
+  it.each(['postgres', 'mysql', 'mssql'] as const)('a read-only %s connection answers reads and refuses writes, as a box uses it', async (dialect) => {
+    const sent: { sql: string; readOnly: boolean }[] = []
+    const driver: SqlDriver = {
+      dialect,
+      withTransaction: (o, fn) => fn({ run: async (sql) => (sent.push({ sql, readOnly: o.readOnly }), [{ ok: 1 }]) }),
+      close: async () => {},
+    }
+    const cs = new ConnectionService(p.root, new MemoryVault(), { database: { sql: async () => createSqlDatabase(driver) }, http: {} })
+    await cs.upsert(T, { name: dialect, env: 'live', kind: 'sql', settings: {}, readOnly: true })
+    const db = await cs.database(T, dialect, 'live')
+    expect(await db.query('select 1 as ok')).toEqual([{ ok: 1 }])
+    await expect(db.query('delete from orders')).rejects.toThrow(/read-only/)
+    await expect(db.exec('drop table orders')).rejects.toThrow(/read-only/)
+    expect(() => db.transaction(async () => {})).toThrow(/read-only/)
+    expect(sent).toEqual([{ sql: 'select 1 as ok', readOnly: true }])
+  })
   it('keeps secrets out of rows, fetches them from the vault, rate limits, and dry-runs staging writes', async () => {
     const clock = new FixedClock(new Date('2026-01-01T00:00:00Z'))
     const target = await createPgliteDatabase()

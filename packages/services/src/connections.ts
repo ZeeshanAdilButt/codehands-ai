@@ -63,6 +63,8 @@ export function readOnlyDatabase(name: string, inner: Database, o: { dryRunWrite
         if (o.dryRunWrites) return []
         throw new ReadOnlyViolation(name, sql)
       }
+      // the SQL connectors do the next step themselves, in the way of their own database, and refuse any other transaction
+      if (inner.readOnly) return inner.query(sql, params)
       // defence in depth: the database itself also refuses writes inside this transaction
       return inner.transaction(async (tx) => {
         await tx.exec('set transaction read only')

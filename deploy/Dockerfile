@@ -43,7 +43,7 @@ COPY fixtures fixtures
 RUN pnpm console:build
 
 # /data/files must be in the image: a new volume takes its owner from here, and without it belongs to root and refuses uploads
-RUN mkdir -p /data/files && chown -R node:node /data /app
+RUN mkdir -p /data/files && chown node:node /data /data/files
 USER node
 EXPOSE 8787 8788
 # the compose file sets the command: `pnpm ops api` or `pnpm ops worker`
