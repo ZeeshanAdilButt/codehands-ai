@@ -4,7 +4,7 @@ import { readDraft, writeDraft } from '../session-draft'
 import { AskWith } from '../AskWith'
 import { PhaseModels, usePhaseModels, type InterviewPhase } from '../PhaseModels'
 import { Canvas, type Graph } from '../Canvas'
-import { Button, Card, Chip, confirmDialog, EmptyState, Field, Icon, Input, LinkButton, InlineError, Loading, Notice, PageHeader, ProgressBar, Select, Skeleton, Textarea, Tooltip, toast, usePersisted, type IconName } from '../ui'
+import { Button, Card, Chip, confirmDialog, EmptyState, Field, Icon, Input, LinkButton, InlineError, Loading, Notice, PageHeader, ProgressBar, Select, Skeleton, Textarea, toast, usePersisted, type IconName } from '../ui'
 import { TurnProgress, clock } from '../TurnProgress'
 
 interface Topic { id: string; label: string; required: boolean }
@@ -20,7 +20,7 @@ interface Interview {
 }
 interface View { interview: Interview; graph: Graph | null; graphError?: string; topics: Topic[]; can: { ok: boolean; blockers: string[]; gaps: string[]; partial: string[] }; built?: string[]; locked?: string[]; stale?: string[] }
 
-const PHASE: Record<string, string> = { describe: 'Describing', asking: 'Asking questions', review: 'Ready to generate', generated: 'Files generated' }
+const PHASE: Record<string, string> = { describe: 'Tell it about the work.', asking: 'It still has questions.', review: 'Enough is known to write the workflow.', generated: 'The workflow is written.' }
 const TOPIC_ICON: Record<string, IconName> = { known: 'checkCircle', partial: 'clock', skipped: 'skip', missing: 'plus' }
 const TOPIC_WORD: Record<string, string> = { known: 'Known', partial: 'Partly known', skipped: 'Skipped, an assumption is noted', missing: 'Not discussed yet' }
 const providerNames: Record<string, string> = { 'claude-cli': 'Claude Code', 'codex-cli': 'Codex', anthropic: 'Anthropic', deepseek: 'DeepSeek', openai: 'OpenAI', compatible: 'the compatible API', scripted: 'the script' }
@@ -77,21 +77,28 @@ export function AskList() {
       setBusy(false)
     }
   }
-  const why = !text.trim() ? 'Describe the process first.' : !provider ? 'Pick an option under Ask with that is ready.' : ''
+  const why = !text.trim() ? 'Describe the work first.' : !provider ? 'Pick who answers first.' : ''
+  const saved = list.data ?? []
 
   return (
     <>
-      <PageHeader title="Ask AI" description="Describe a business process. Code Hands AI asks questions, builds the workflow as you answer, and writes the files. You can stop and come back any time." />
-      <div className="split">
-        <Card title="New interview" description="Start with what happens today, in your own words. You do not need the right terms.">
-          <form className="col" onSubmit={(e) => { e.preventDefault(); if (!why && !busy) void start() }}>
-            <Field label="Client or project name" optional help="Names the client folder the files are written to."><Input type="text" value={client} onChange={(e) => setClient(e.target.value)} placeholder={about.data?.workspace ?? 'For example Demo'} /></Field>
-            <Field label="What does the process do today?" help="Who starts it, what arrives, which systems are touched, who decides."><Textarea rows={6} value={text} onChange={(e) => setText(e.target.value)} placeholder="For example: orders arrive by email with spreadsheets attached. Someone types them into our ERP." /></Field>
-            <Field label="Start from" help="A blueprint is a ready-made workflow. Ask AI changes it to fit what you describe."><Select value={blueprint} onChange={(e) => setBlueprint(e.target.value)}>
-              <option value="auto">The closest blueprint{closest ? ` (${closest.title})` : ' (found from what you wrote)'}</option>
-              <option value="none">Nothing: describe it from scratch</option>
+      <PageHeader title="Ask AI" description="Describe the work, answer a few questions, and get a workflow you can try." />
+      <div className="ask">
+        <form className="ask-new" aria-label="Describe your work" onSubmit={(e) => { e.preventDefault(); if (!why && !busy) void start() }}>
+          <label className="ask-what">What work should run by itself?
+            <Textarea rows={6} value={text} onChange={(e) => setText(e.target.value)} placeholder="Say what comes in, what happens to it today, which systems are used and who decides." />
+          </label>
+          {!text.trim() && (
+            <div className="ask-try"><span className="small muted">For example</span>{EXAMPLES.map(([name, says]) => <button key={name} type="button" className="sm" onClick={() => setText(says)}>{name}</button>)}</div>
+          )}
+          <div className="ask-facts">
+            <Field label="Client or project" optional><Input type="text" value={client} onChange={(e) => setClient(e.target.value)} placeholder={about.data?.workspace ?? 'For example Demo'} /></Field>
+            <Field label="Start from"><Select value={blueprint} onChange={(e) => setBlueprint(e.target.value)}>
+              <option value="auto">The closest blueprint{closest ? ` (${closest.title})` : ''}</option>
+              <option value="none">Nothing, from scratch</option>
               {(bps.data ?? []).map((b) => <option key={b.name} value={b.name}>{b.title}</option>)}
             </Select></Field>
+<<<<<<< HEAD
             <PhaseModels choices={choices} phase="understand" />
             {!choices.routes.understand?.provider && <AskWith value={fallback} onChange={setProvider} />}
             {error && <Notice tone="bad" action={<Button size="sm" onClick={() => void start()}>Try again</Button>}>{error}</Notice>}
@@ -105,23 +112,44 @@ export function AskList() {
         </Card>
         <Card title="Your interviews" description="Saved here, so you can pick one up later." flush>
           {!list.data ? <Loading what="interviews" /> : list.data.length === 0 ? <EmptyState icon="sparkles" title="No interview yet">The first one you start shows up here with how much Ask AI already knows.</EmptyState> : (
+=======
+          </div>
+          <AskWith value={provider} onChange={setProvider} compact />
+          {error && <Notice tone="bad" action={<Button size="sm" onClick={() => void start()}>Try again</Button>}>{error}</Notice>}
+          <div className="row">
+            <Button variant="primary" size="lg" type="submit" loading={busy} disabled={!!why}>{busy ? 'Starting' : 'Start'}</Button>
+            {!busy && why && <span className="small muted">{why}</span>}
+          </div>
+          {busy && <TurnProgress id={id} provider={provider} continued={false} what="Reading your description" />}
+          <p className="small muted">It can work with Gmail and other mail, web APIs, SQL databases, HubSpot, Odoo and Business Central, and read PDF, Word and Excel files.</p>
+        </form>
+        <section className="ask-list" aria-labelledby="ask-list-t">
+          <h2 id="ask-list-t">Pick up where you left off</h2>
+          {!list.data ? <Loading what="conversations" /> : saved.length === 0 ? <p className="small muted">Each conversation is saved here, so you can stop and come back.</p> : (
+>>>>>>> origin/main
             <div className="list">
-              {list.data.map((i) => (
+              {saved.map((i) => (
                 <a key={i.id} className="list-item" href={`#/ask/${i.id}`}>
-                  <span className="col" style={{ gap: 2, minWidth: 0 }}>
+                  <span className="col" style={{ gap: 0, minWidth: 0 }}>
                     <b>{i.title}</b>
-                    <span className="small muted">{when(i.updatedAt)} · {i.steps} boxes · {i.known} of {i.topics} topics known</span>
+                    <span className="small muted">{i.phase === 'generated' ? `${plural(i.steps, 'step')}, files written` : `${i.known} of ${i.topics} topics known`}, {when(i.updatedAt)}</span>
                   </span>
-                  <Chip status={i.phase === 'generated' ? 'success' : 'accent'}>{PHASE[i.phase]}</Chip>
                 </a>
               ))}
             </div>
           )}
-        </Card>
+        </section>
       </div>
     </>
   )
 }
+
+/** Three descriptions to start from, so an empty page is not the first thing a person has to beat. */
+const EXAMPLES: [string, string][] = [
+  ['Orders by email', 'Orders arrive by email, often with a spreadsheet or PDF attached. Someone reads them, checks that we stock the items, and types the order into our ERP. Orders over 10,000 are checked by the order desk first.'],
+  ['Support questions', 'Customers write to our support address. Someone decides what the message is about and how urgent it is, answers the common questions, and passes the rest to the right person.'],
+  ['Supplier invoices', 'Supplier invoices arrive as PDF files. Finance checks the supplier, the amounts and the purchase order, then books the invoice. Anything that does not match is looked at by a person.'],
+]
 
 /** A long answer is shown short with a Show more button, and scrolls inside its own box when opened, so it never pushes the layout. */
 function Said({ text, role }: { text: string; role: string }) {
@@ -179,7 +207,7 @@ export function AskInterview({ id }: { id: string }) {
     if (view?.interview.phase === 'generated' && !gen) POST(`/api/clients/${view.interview.client}/check`).then((check) => setGen({ check, report: null })).catch(() => {})
   }, [view?.interview.phase])
 
-  if (loadErr) return <><PageHeader title="Ask AI" breadcrumbs={[{ label: 'Ask AI', href: '#/ask' }]} /><InlineError title="Could not open this interview" message={loadErr} onRetry={load} /></>
+  if (loadErr) return <><PageHeader title="Ask AI" breadcrumbs={[{ label: 'Ask AI', href: '#/ask' }]} /><InlineError title="Could not open this conversation" message={loadErr} onRetry={load} /></>
   if (!view) return <><PageHeader title="Ask AI" breadcrumbs={[{ label: 'Ask AI', href: '#/ask' }]} /><Skeleton h={480} /></>
   const iv = view.interview
   const open = iv.questions.filter((q) => q.status === 'open')
@@ -210,7 +238,7 @@ export function AskInterview({ id }: { id: string }) {
       else {
         apply(await POST<View>(`/api/interviews/${id}/fix`, choices.pick('analyze', fallback ?? provider)))
         setGen(undefined)
-        toast('The builder revised the workflow. Generate again to write the files.')
+        toast('Ask AI changed the workflow. Write it again to save the files.')
       }
     } catch (e) {
       fail(e, t)
@@ -227,13 +255,13 @@ export function AskInterview({ id }: { id: string }) {
   ].filter(Boolean).join(' ')
 
   const generate = async () => {
-    if (unsettled && !(await confirmDialog({ title: 'Generate with open topics?', body: `${unsettled} These are listed in the README.`, confirmLabel: 'Generate anyway', cancelLabel: 'Keep answering' }))) return
+    if (unsettled && !(await confirmDialog({ title: 'Write it with open topics?', body: `${unsettled} They are listed in the README.`, confirmLabel: 'Write it anyway', cancelLabel: 'Keep answering' }))) return
     // accepted code is frozen: changing the contract of a built box needs the owner's yes, and the box is built again after
     const hit = pending?.rebuild ?? []
     if (hit.length && !(await confirmDialog({
-      title: 'Change the contract of built code?',
-      body: `The accepted code of ${hit.map((b) => b.label).join(', ')} was written and checked for the current contract. Generate will change ${hit.flatMap((b) => b.files).join(', ')}, and ${hit.length > 1 ? 'these boxes need' : 'this box needs'} a new build before the workflow can be trusted again.`,
-      confirmLabel: 'Change it, I will build again', cancelLabel: 'Keep the contract',
+      title: 'Change a step that is already built?',
+      body: `The code of ${hit.map((b) => b.label).join(', ')} was written and checked for what goes in and out of it now. This changes ${hit.flatMap((b) => b.files).join(', ')}, so ${hit.length > 1 ? 'these steps have' : 'this step has'} to be built again before you use the workflow.`,
+      confirmLabel: 'Change it, I will build again', cancelLabel: 'Keep it as it is',
     }))) return
     setBusy('generate')
     setGenError(undefined)
@@ -273,10 +301,10 @@ export function AskInterview({ id }: { id: string }) {
   return (
     <>
       <PageHeader title={iv.title} breadcrumbs={[{ label: 'Ask AI', href: '#/ask' }, { label: iv.client }]}
-        description={iv.blueprint ? `Started from the ${iv.blueprint.title} blueprint.` : undefined}
-        actions={<><Chip status={iv.phase === 'generated' ? 'success' : 'accent'}>{PHASE[iv.phase]}</Chip>{iv.generatedAt && <a href={`#/clients/${iv.client}`}><Button size="sm" iconRight="arrowRight">Open client folder</Button></a>}</>} />
+        description={`${PHASE[iv.phase]}${iv.blueprint ? ` Started from the ${iv.blueprint.title} blueprint.` : ''}`}
+        actions={iv.generatedAt && <LinkButton href={`#/clients/${iv.client}?tab=code`}>See the code</LinkButton>} />
       <div className="workbench">
-        <section className="card wb-chat" aria-label="Conversation">
+        <section className="wb-chat" aria-label="Conversation">
           <div className="msgs" ref={msgsRef} tabIndex={0} aria-live="polite" aria-label="Conversation so far">
             {iv.handoffRevision && !iv.messages.length && <div className="turn builder">
               <b>Continuing from the saved workflow</b>
@@ -288,7 +316,7 @@ export function AskInterview({ id }: { id: string }) {
               <div key={m.id} className={`turn ${m.role}`}>
                 <span className="turn-who">{m.role === 'owner' ? 'You' : 'Code Hands AI'}</span>
                 <Said text={m.text} role={m.role} />
-                {m.held?.length ? <span className="small muted held"><Icon name="lock" size={12} /> Not changed because {m.held.length > 1 ? 'they are' : 'it is'} locked: {m.held.map(labelOf).join(', ')}. Unlock it under Locked boxes to let the builder change it.</span> : null}
+                {m.held?.length ? <span className="small muted held"><Icon name="lock" size={12} /> Not changed because {m.held.length > 1 ? 'they are' : 'it is'} locked: {m.held.map(labelOf).join(', ')}. Unlock it under Locked steps to let Ask AI change it.</span> : null}
                 {m.changes && <ChangeList changes={m.changes} summary={`Changed ${plural(m.changes.length, 'thing')} in the workflow`} />}
                 {m.questionIds?.map((qid) => {
                   const q = iv.questions.find((x) => x.id === qid)
@@ -299,19 +327,18 @@ export function AskInterview({ id }: { id: string }) {
                     <div key={q.id} className={`qcard ${isOpen ? '' : 'done'} ${skip ? 'skipped' : ''}`} style={{ width: '100%' }}>
                       <div className="qcard-head">
                         <b>{q.text}</b>
-                        <Chip status={isOpen ? 'accent' : q.status === 'answered' ? 'success' : undefined}>{view.topics.find((t) => t.id === q.topic)?.label ?? q.topic}</Chip>
                       </div>
                       {q.why && <span className="small muted">{q.why}</span>}
                       {isOpen ? (
                         <>
                           {!skip && <Textarea rows={2} aria-label={`Answer: ${q.text}`} value={answers[q.id] ?? ''} onChange={(e) => setAnswer(q.id, e.target.value)} placeholder="Your answer, in your own words" />}
                           <div className="qcard-foot">
-                            {skip ? <span className="small muted">Skipped. The builder will note an assumption.</span> : <span className="small muted">{(answers[q.id] ?? '').trim() ? 'Ready to send.' : 'Not sure yet? You can skip it.'}</span>}
-                            <Button size="sm" variant="quiet" icon={skip ? 'undo' : 'skip'} onClick={() => setSkip(q.id, !skip)} aria-pressed={skip}>{skip ? 'Undo skip' : 'Skip'}</Button>
+                            {skip ? <span className="small muted">Skipped. It will note what it assumed.</span> : <span className="small muted">{(answers[q.id] ?? '').trim() ? 'Ready to send' : ''}</span>}
+                            <Button size="sm" variant="quiet" onClick={() => setSkip(q.id, !skip)} aria-pressed={skip}>{skip ? 'Undo skip' : 'Skip'}</Button>
                           </div>
                         </>
                       ) : (
-                        <span className="small">{q.status === 'skipped' ? 'Skipped. The builder noted an assumption.' : q.answer}</span>
+                        <span className="small">{q.status === 'skipped' ? 'Skipped. What it assumed is noted.' : q.answer}</span>
                       )}
                     </div>
                   )
@@ -343,91 +370,84 @@ export function AskInterview({ id }: { id: string }) {
             {provider && iv.provider && provider !== iv.provider && <span className="small muted">The new provider receives the plan, checklist, question history and recent messages. The previous provider’s session stays separate.</span>}
             {iv.lastTurn && !busy && <span className="small muted" data-testid="last-turn" title={iv.lastTurn.mode === 'continued' ? 'It continued the conversation and sent only what changed.' : iv.lastTurn.mode === 'new session' ? 'It started a conversation, so later turns send only what changed.' : 'This provider gets the whole context every turn.'}>Last answer took {clock(iv.lastTurn.ms)} with {providerName(iv.lastTurn.provider)}.</span>}
             <div className="composer-row">
-              <span className="saved-note">{hasDraft ? <><Icon name="check" size={12} />Draft saved on this computer</> : !provider ? 'Pick an option under Ask with that is ready.' : !hasInput ? 'Answer a question or write something to send it.' : 'Ctrl+Enter sends.'}</span>
-              <Button variant="primary" icon="send" loading={busy === 'turn'} disabled={!!busy || !hasInput || !provider} onClick={send}>{sendLabel}</Button>
+              <span className="saved-note">{hasDraft ? <><Icon name="check" size={12} />Draft saved on this computer</> : !provider ? 'Pick who answers first.' : !hasInput ? 'Answer a question or write something.' : 'Ctrl+Enter sends.'}</span>
+              <Button variant="primary" loading={busy === 'turn'} disabled={!!busy || !hasInput || !provider} onClick={send}>{sendLabel}</Button>
             </div>
           </div>
         </section>
 
         <div className="wb-side">
-          <Card title="What is known" actions={<><span className="row" style={{ gap: 'var(--s2)' }}><span style={{ width: 80 }}><ProgressBar value={known} max={view.topics.length} label="Topics known" /></span><Chip status={known === view.topics.length ? 'success' : 'accent'}>{known} of {view.topics.length}</Chip></span></>}>
-            <ul className="topic-rail" aria-label="Topics">
-              {view.topics.map((t) => {
-                const s = iv.topics[t.id]
-                return (
-                  <li key={t.id} style={{ listStyle: 'none' }}>
-                    <Tooltip text={`${TOPIC_WORD[s.status] ?? s.status}${s.note ? `. ${s.note}` : ''}`}>
-                      <span className={`rail-item ${s.status}`} tabIndex={0} aria-label={`${t.label}: ${TOPIC_WORD[s.status] ?? s.status}${s.note ? `. ${s.note}` : ''}`}>
-                        <Icon name={TOPIC_ICON[s.status] ?? 'plus'} size={12} />{t.label}{!t.required && <span className="muted"> (optional)</span>}
-                      </span>
-                    </Tooltip>
-                  </li>
-                )
-              })}
-            </ul>
-          </Card>
-
-          {iv.spec.steps.length > 0 && (
-            <details className="card locks">
-              <summary className="small"><Icon name="lock" size={12} /> Locked boxes: {locked.size ? [...locked].map(labelOf).join(', ') : 'none'}</summary>
-              <p className="small muted">The builder cannot change, remove or rewire a locked box. A box whose code is built is locked until you unlock it.</p>
-              <ul className="lock-list">
-                {iv.spec.steps.map((s: any) => (
-                  <li key={s.id}>
-                    <span>{s.label} <span className="muted">({s.id})</span>{built.has(s.id) && (stale.has(s.id) ? <Chip status="warning">needs a new build</Chip> : <Chip status="success">built</Chip>)}</span>
-                    <Button size="sm" variant="quiet" icon={locked.has(s.id) ? 'lock' : 'unlock'} aria-pressed={locked.has(s.id)} onClick={() => void toggleLock(s.id)}>{locked.has(s.id) ? 'Locked' : 'Lock'}</Button>
-                  </li>
-                ))}
+          <div className="wb-known">
+            <details>
+              <summary><b>{known} of {view.topics.length} topics known</b><ProgressBar value={known} max={view.topics.length} label="Topics known" /></summary>
+              <ul className="topic-list" aria-label="Topics">
+                {view.topics.map((t) => {
+                  const s = iv.topics[t.id]
+                  return <li key={t.id} data-s={s.status}><Icon name={TOPIC_ICON[s.status] ?? 'plus'} size={14} /><span><b>{t.label}</b><span className="muted"> {s.note || `${TOPIC_WORD[s.status] ?? s.status}${t.required ? '' : ', optional'}`}</span></span></li>
+                })}
               </ul>
             </details>
-          )}
+            {iv.spec.steps.length > 0 && (
+              <details className="locks">
+                <summary>Locked steps: {locked.size ? [...locked].map(labelOf).join(', ') : 'none'}</summary>
+                <p className="small muted">Ask AI cannot change, remove or reconnect a locked step. A step whose code is built is locked until you unlock it.</p>
+                <ul className="lock-list">
+                  {iv.spec.steps.map((s: any) => (
+                    <li key={s.id}>
+                      <span>{s.label}{built.has(s.id) && (stale.has(s.id) ? <Chip status="warning">Build it again</Chip> : <span className="small muted">built</span>)}</span>
+                      <Button size="sm" variant="quiet" icon={locked.has(s.id) ? 'lock' : 'unlock'} aria-pressed={locked.has(s.id)} onClick={() => void toggleLock(s.id)}>{locked.has(s.id) ? 'Locked' : 'Lock'}</Button>
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
+          </div>
 
-          <div className="col" style={{ gap: 'var(--s1)', flex: '1 1 0', minHeight: 0 }}>
-            <span className="small muted">The workflow so far, {boxes} box{boxes === 1 ? '' : 'es'}. Drag boxes to move them, or use Full screen.</span>
-            {view.graph && view.graph.nodes.length ? <Canvas graph={view.graph} fill layoutKey={`iv:${id}`} /> : <Card flush><EmptyState icon="workflow" title="Nothing to draw yet">Boxes appear here as you answer.</EmptyState></Card>}
+          <div className="col" style={{ gap: 'var(--s1)', flex: '1 1 0', minHeight: 0 }} aria-label={`The workflow so far, ${plural(boxes, 'step')}`} role="group">
+            {view.graph && view.graph.nodes.length ? <Canvas graph={view.graph} fill layoutKey={`iv:${id}`} /> : <Card flush><EmptyState title="The workflow is drawn here">Steps appear as you answer.</EmptyState></Card>}
             {view.graphError && <span className="small muted">The picture is paused: {view.graphError}</span>}
           </div>
 
-          <Card title="Generate the files" style={{ maxHeight: '36%' }}>
-            <div className="row" style={{ justifyContent: 'space-between', flexWrap: 'nowrap', gap: 'var(--s3)' }}>
+          <section className="wb-write" aria-label="Write the workflow">
+            <div className="row" style={{ justifyContent: 'space-between', flexWrap: 'nowrap', gap: 'var(--s4)' }}>
               {!view.can.ok ? <p className="muted small">{view.can.blockers.join(' ')}</p> : (
-                <p className="muted small">{unsettled ? `${unsettled} You can generate now and these are listed in the README.` : 'Everything required is known.'}</p>
+                <p className="muted small">{unsettled ? `${unsettled} You can write it now, the open points are listed in the README.` : 'Everything that is needed is known.'}</p>
               )}
               <span className="row" style={{ flexWrap: 'nowrap' }}>
                 {genError && <Button size="sm" onClick={generate}>Try again</Button>}
-                <Button variant={check?.ok && !pending?.changes.length ? undefined : 'primary'} icon="file" loading={busy === 'generate'} disabled={!view.can.ok || !!busy} onClick={generate}>{busy === 'generate' ? 'Writing' : iv.generatedAt ? 'Generate again' : 'Generate files'}</Button>
+                <Button variant={check?.ok && !pending?.changes.length ? undefined : 'primary'} loading={busy === 'generate'} disabled={!view.can.ok || !!busy} onClick={generate}>{busy === 'generate' ? 'Writing' : iv.generatedAt ? 'Write it again' : 'Write the workflow'}</Button>
               </span>
             </div>
             {genError && <Notice tone="bad">{genError}</Notice>}
             {pending?.generatedBefore && (
               pending.changes.length || pending.files.length ? (
                 <div className="col" style={{ gap: 'var(--s1)' }}>
-                  <ChangeList changes={pending.changes} summary={`Since the last Generate: ${plural(pending.changes.length, 'change')}`} />
-                  {pending.files.length > 0 && <p className="small muted">Generate would write {pending.files.filter((f) => f.status !== 'kept').map((f) => f.path).join(', ') || 'nothing'}{pending.files.some((f) => f.status === 'kept') ? `, and keep your edits in ${pending.files.filter((f) => f.status === 'kept').map((f) => f.path).join(', ')}` : ''}. Every other file stays as it is.</p>}
+                  <ChangeList changes={pending.changes} summary={`${plural(pending.changes.length, 'change')} since it was written`} />
+                  {pending.files.length > 0 && <p className="small muted">This would write {pending.files.filter((f) => f.status !== 'kept').map((f) => f.path).join(', ') || 'nothing'}{pending.files.some((f) => f.status === 'kept') ? `, and keep your edits in ${pending.files.filter((f) => f.status === 'kept').map((f) => f.path).join(', ')}` : ''}. No other file changes.</p>}
                 </div>
-              ) : <p className="small muted">Nothing changed since the last Generate.</p>
+              ) : <p className="small muted">Nothing changed since it was written.</p>
             )}
-            {pending?.rebuild.length ? <Notice tone="warn">The accepted code of {pending.rebuild.map((b) => b.label).join(', ')} is frozen, and these changes would rewrite its contract. Generate asks first; if you agree, build {pending.rebuild.length > 1 ? 'them' : 'it'} again after Generate.</Notice> : null}
-            {view.stale?.length ? <Notice tone="warn">Build again: the contract of {view.stale.map(labelOf).join(', ')} changed after its code was accepted.</Notice> : null}
+            {pending?.rebuild.length ? <Notice tone="warn">{pending.rebuild.map((b) => b.label).join(', ')} {pending.rebuild.length > 1 ? 'are' : 'is'} already built, and these changes alter what goes in or out. You are asked first, and build {pending.rebuild.length > 1 ? 'them' : 'it'} again after.</Notice> : null}
+            {view.stale?.length ? <Notice tone="warn">Build {view.stale.map(labelOf).join(', ')} again: what goes in or out changed after the code was accepted.</Notice> : null}
             {gen?.report && (
               <p className="small muted">Wrote {gen.report.written.length} files to <code>{gen.report.dir}</code>{gen.report.kept.length ? `. Kept your edits in: ${gen.report.kept.join(', ')}` : ''}.</p>
             )}
             {check && (
               check.ok ? (
-                <Notice tone="good" action={<LinkButton size="sm" variant="primary" href={`#/clients/${iv.client}`} iconRight="arrowRight">{check.needsCode.length ? `Open the client folder and build the box${check.needsCode.length > 1 ? 'es' : ''}` : 'Open the client folder'}</LinkButton>}>The compiler accepts the workflow.{check.needsCode.length ? ` ${check.needsCode.length} box${check.needsCode.length > 1 ? 'es need' : ' needs'} code: ${check.needsCode.map((n: any) => n.label ?? n.nodeId).join(', ')}.` : ''}</Notice>
+                <Notice tone="good" action={<LinkButton size="sm" variant="primary" href={`#/clients/${iv.client}?tab=code`}>{check.needsCode.length ? `Build the ${check.needsCode.length > 1 ? 'steps' : 'step'}` : 'See the code'}</LinkButton>}>The workflow is checked and fits together.{check.needsCode.length ? ` ${plural(check.needsCode.length, 'step needs', 'steps need')} code: ${check.needsCode.map((n: any) => n.label ?? n.nodeId).join(', ')}.` : ''}</Notice>
               ) : (
                 <div className="col">
-                  <Notice tone="bad">The compiler found {check.errors.length} problem{check.errors.length > 1 ? 's' : ''}.</Notice>
+                  <Notice tone="bad">The check found {plural(check.errors.length, 'problem')}.</Notice>
                   <ul style={{ margin: 0, paddingLeft: 'var(--s4)' }}>
                     {check.errors.map((e: any, i: number) => (
                       <li key={i}>{e.text}{e.hint && <span className="muted"> {e.hint}</span>}</li>
                     ))}
                   </ul>
-                  <div className="row"><Button loading={busy === 'fix'} disabled={!!busy || !provider} onClick={fix}>{busy === 'fix' ? 'Asking' : 'Ask the builder to fix this'}</Button></div>
+                  <div className="row"><Button loading={busy === 'fix'} disabled={!!busy || !provider} onClick={fix}>{busy === 'fix' ? 'Asking' : 'Ask AI to fix this'}</Button></div>
                 </div>
               )
             )}
-          </Card>
+          </section>
         </div>
       </div>
     </>

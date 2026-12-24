@@ -17,7 +17,7 @@ export function LearnFromCorrections() {
     <Section flush id="learn" title="Learn from these" hint="A model writes one short rule for the box that made the mistake. It is used only after you approve it.">
       {made && <div className="notice" role="status" style={{ margin: 'var(--s3) var(--s4) 0' }}>Suggested: "{made}" No prompt uses it yet. <a href="#/memory">Approve or reject it on the Memory screen</a>.</div>}
       <Async state={s} what="suggestions" rows={2}>{() => s.data!.boxes.length === 0 ? (
-        <EmptyState title="Nothing new to learn from">Corrections made in the Review queue and runs marked wrong show here, under the box that produced them.</EmptyState>
+        <EmptyState title="Nothing new to learn from">Corrections made in Review and runs marked wrong show here, under the step that produced them.</EmptyState>
       ) : (
         <ul className="op-cards" style={{ margin: 0, padding: 0, listStyle: 'none' }}>
           {s.data!.boxes.map((b) => (

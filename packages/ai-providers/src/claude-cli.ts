@@ -39,14 +39,20 @@ export function claudeLogin(j: { authMethod?: string; apiKeySource?: string; sub
   const file = `${j.configDirectory ?? '~/.claude'}/settings.json`
   const howToSwitch =
     source === 'ANTHROPIC_API_KEY' && !keyInEnv
-      ? `Code Hands AI already hides ANTHROPIC_API_KEY from this program, yet Claude Code still reports it, so the key is set in Claude's own settings (the "env" block of ${file}) or in a shell profile that Claude reads. Remove it there, run "claude auth login" and choose your Claude account.`
+      ? `The key is in Claude's own settings (the "env" block of ${file}). It can stay there: run "claude auth login" in a terminal, choose your Claude account, and Code Hands AI uses that sign-in and leaves the key alone.`
       : source === 'apiKeyHelper'
-        ? `Claude's own settings have an "apiKeyHelper". Remove it from ${file}, run "claude auth login" and choose your Claude account.`
+        ? `Claude's own settings (${file}) have an "apiKeyHelper". It can stay there: run "claude auth login" in a terminal, choose your Claude account, and Code Hands AI uses that sign-in.`
         : source === 'ANTHROPIC_API_KEY'
         ? 'Untick "Let Claude Code use ANTHROPIC_API_KEY" in AI settings. If it still says API key, run "claude auth login" and choose your Claude account.'
         : 'Run "claude auth logout", then "claude auth login" and choose your Claude account.'
   return { billing: 'api-key', source, summary: 'Billed to your API key, not your subscription.', howToSwitch }
 }
+
+/**
+ * Makes Claude Code leave out its settings files, and with them a key in their "env" block, so that the Claude account
+ * the owner signed in with is used. Checked with `claude auth status` on 2.1.330; the files themselves are not touched.
+ */
+export const WITHOUT_SETTINGS = ['--setting-sources', '']
 
 type StreamEvent = { init?: string; chars?: number; result?: { text: string; isError: boolean; sessionId?: string } }
 
@@ -92,9 +98,20 @@ export class ClaudeCliProvider implements AiProvider {
     return this.o.prefixArgs ?? []
   }
 
-  /** What `claude auth status` says now: whether someone is signed in, and who pays. */
+  /**
+   * Who is signed in, and what to put before a call to use that sign-in. A key in Claude's settings file hides a
+   * subscription behind it, so when the key may not be used the program is asked again without its settings.
+   */
   private async auth(exe: string) {
-    const a = await runProcess(exe, [...this.args(), 'auth', 'status'], { timeoutMs: 20_000, env: envOf(this.o.env) })
+    const plain = await this.status(exe)
+    if (plain.login?.billing !== 'api-key' || this.o.allowKey?.()) return { ...plain, flags: [] as string[] }
+    const own = await this.status(exe, WITHOUT_SETTINGS)
+    return own.login?.billing === 'subscription' ? { ...own, flags: WITHOUT_SETTINGS } : { ...plain, flags: [] as string[] }
+  }
+
+  /** What `claude auth status` says now: whether someone is signed in, and who pays. */
+  private async status(exe: string, flags: string[] = []) {
+    const a = await runProcess(exe, [...this.args(), ...flags, 'auth', 'status'], { timeoutMs: 20_000, env: envOf(this.o.env) })
     const env = envOf(this.o.env)
     const mark = KeyState.mark(a.stdout, env?.ANTHROPIC_API_KEY, env?.ANTHROPIC_AUTH_TOKEN, this.o.model())
     try {
@@ -114,11 +131,11 @@ export class ClaudeCliProvider implements AiProvider {
   }
 
   /** Every call asks first, so a key added since the last check is never billed without the owner knowing. */
-  private async beforeCall(exe: string): Promise<string> {
+  private async beforeCall(exe: string): Promise<{ mark: string; flags: string[] }> {
     const a = await this.auth(exe)
     const blocked = this.keyBlocked(a.login)
     if (blocked) throw new ProviderError(this.id, blocked)
-    return a.mark
+    return { mark: a.mark, flags: a.flags }
   }
 
   async check(): Promise<Readiness> {
@@ -140,10 +157,10 @@ export class ClaudeCliProvider implements AiProvider {
   private async run(args: string[], prompt: string, cwd: string, timeoutMs: number, signal?: AbortSignal) {
     const exe = this.exe()
     if (!exe) throw new ProviderError(this.id, 'The claude program was not found. Install Claude Code and sign in.')
-    const mark = await this.beforeCall(exe)
+    const { mark, flags } = await this.beforeCall(exe)
     const model = this.o.model()
     const started = Date.now()
-    const r = await runProcess(exe, [...this.args(), '-p', '--output-format', 'json', '--no-session-persistence', ...(model ? ['--model', model] : []), ...args], { cwd, stdin: prompt, timeoutMs, env: envOf(this.o.env), signal })
+    const r = await runProcess(exe, [...this.args(), ...flags, '-p', '--output-format', 'json', '--no-session-persistence', ...(model ? ['--model', model] : []), ...args], { cwd, stdin: prompt, timeoutMs, env: envOf(this.o.env), signal })
     if (r.timedOut) throw new ProviderError(this.id, 'Claude Code did not finish in time.')
     let text = ''
     let isError = r.code !== 0
@@ -173,7 +190,7 @@ export class ClaudeCliProvider implements AiProvider {
     const exe = this.exe()
     if (!exe) throw new ProviderError(this.id, 'The claude program was not found. Install Claude Code and sign in.')
     const s = req.session!
-    const mark = await this.beforeCall(exe)
+    const { mark, flags } = await this.beforeCall(exe)
     mkdirSync(s.dir, { recursive: true })
     const id = s.id ?? randomUUID()
     const model = this.o.model()
@@ -196,7 +213,7 @@ export class ClaudeCliProvider implements AiProvider {
       if (r.result) result = r.result
     }
     req.onProgress?.('Sending the question to Claude Code')
-    const args = [...this.args(), '-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', ...(s.id ? ['--resume', id] : ['--session-id', id]), ...(model ? ['--model', model] : []), '--tools', '', '--permission-mode', 'dontAsk']
+    const args = [...this.args(), ...flags, '-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', ...(s.id ? ['--resume', id] : ['--session-id', id]), ...(model ? ['--model', model] : []), '--tools', '', '--permission-mode', 'dontAsk']
     const r = await runProcess(exe, args, {
       cwd: s.dir,
       stdin: req.system ? `${req.system}\n\n${req.prompt}` : req.prompt,

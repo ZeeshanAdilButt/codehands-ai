@@ -79,7 +79,9 @@ export interface ModelRequest {
   /** Fires when whoever asked has stopped waiting: a provider ends its request. */
   signal?: AbortSignal
   /** Metadata for the recorder, router, and gateway. */
-  meta?: { promptKey?: string; nodeId?: string; tenantId?: string; customer?: string; attempt?: number; /** Which try of this one call the gateway is on (1 = first), when it retries a busy provider. */ providerTry?: number }
+  meta?: { promptKey?: string; nodeId?: string; tenantId?: string; customer?: string; attempt?: number; /** Which try of this one call the gateway is on (1 = first), when it retries a busy provider. */ providerTry?: number; /** The model that answers for a stand-in (see `TuningSnapshot.runWith`). */ runWith?: string }
+  /** Told when the call starts and stops waiting in line for its provider, so that the wait is not counted as work. */
+  onWait?: (waiting: boolean) => void
 }
 export interface ModelResponse {
   text: string
@@ -98,6 +100,8 @@ export interface ModelResponse {
   triedModels?: string[]
   fallbackReason?: string
   latencyMs?: number
+  /** `plan`: a subscription answered, so the call has no price of its own and `costUsd` is 0 whatever the catalog says. */
+  billing?: 'plan'
   /** Busy-provider errors the gateway waited out and retried before this answer (one line per failed try). */
   providerRetries?: string[]
 }
@@ -108,6 +112,8 @@ export interface ModelProvider {
   name: string
   supports(model: string): boolean
   generate(req: ModelRequest): Promise<ModelResponse>
+  /** For a provider that takes a few calls at once: waits for a turn and returns what gives it back. The time limit of a call starts after it. */
+  turn?(signal?: AbortSignal): Promise<() => void>
 }
 
 /** Object storage for files (attachments, originals). */
@@ -184,7 +190,7 @@ export interface ResolvedPrompt {
   key: string
   /** Final text with the values filled in. */
   text: string
-  /** Text before values are filled in (base, customer layer, memories). Replay re-renders this. */
+  /** Text before the box's values are filled in (base, the customer's text and values, memories). Replay re-renders this. */
   template: string
   /** Version ids that went into the text: base, customer layer, memories. */
   versions: string[]
@@ -293,14 +299,38 @@ export interface TuningSnapshot {
   prompts: Record<string, string>
   /** box id -> config values that override the workflow file (model, tries, thresholds) */
   nodeConfig: Record<string, Record<string, unknown>>
+  /**
+   * The model that answers for the steps that name only a stand-in: a program on the owner's computer (`local/codex`) or
+   * a real model. Set when the deployment is made and never changed in it. Absent: the stand-ins give practice answers.
+   */
+  runWith?: string
+}
+
+/**
+ * What a run holds of its customer from its first start until it ends, also over a pause of days: the name, the values for
+ * `{{customer.x}}`, and the version ids of the customer's own texts, one per prompt at most.
+ */
+export interface CustomerPin {
+  name: string | null
+  values: Record<string, string>
+  texts: string[]
 }
 
 export interface PromptStore {
+  /** What a run of this customer starts with. `draft`: the drafts of the texts where there are any, else the live ones. */
+  pinCustomer?(tenantId: string, customer: string, draft: boolean): Promise<CustomerPin>
   resolve(args: {
     tenantId: string
     key: string
     vars?: Record<string, unknown>
     customer?: string
+    /** Without one, the customer's live texts and values of now are used. */
+    customerPin?: CustomerPin
+    /**
+     * Not a live run: a `{{customer.x}}` with no value and no default is always an error. In a live run it is one too, except in
+     * a text saved before that was so, where the place stays as it was written.
+     */
+    strict?: boolean
     workflow?: string
     nodeId?: string
     /** Version id frozen in the run's bundle. */
@@ -378,7 +408,13 @@ export interface RunCreator {
     label?: string
     test?: boolean
     bundleId?: string
+    /** The workflow the caller asked for, when the customer has another one. A repeat is told by this one. */
+    askedWorkflow?: string
+    /** How the customer was recognised: the kind of rule and the header or field it looks at, never what stood there. */
+    recognised?: { by: string; place?: string }
   }): Promise<{ runId: string; deduped: boolean }>
+  /** The run a message already started, whatever workflow it went to. */
+  findRun(tenantId: string, askedWorkflow: string, dedupeKey: string): Promise<string | undefined>
 }
 
 export interface RunProcessor {

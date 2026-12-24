@@ -14,6 +14,13 @@ export interface AiSettings {
   /** Let Claude Code see ANTHROPIC_API_KEY. Off by default, so it uses the owner's Claude subscription sign-in. */
   claudeUseEnvKey?: boolean
   lastProvider?: ProviderId
+  /**
+   * Per workspace: the model that answers for steps that name only a stand-in, or `practice`. Under `*` the last program or
+   * practice that was chosen, for a workspace where nobody chose yet (see apps/console/src/run-with.ts).
+   */
+  runWith?: Record<string, string>
+  /** How many workflow steps may use Claude Code or Codex at once; the others wait in line. Default 2. */
+  localAtOnce?: number
 }
 
 /** Console settings in one JSON file under .data (ignored by git). */
@@ -50,6 +57,7 @@ export class SettingsStore {
       claudeModel: s.claudeModel ?? '',
       codexModel: s.codexModel ?? '',
       claudeUseEnvKey: !!s.claudeUseEnvKey,
+      localAtOnce: s.localAtOnce ?? 2,
       lastProvider: s.lastProvider ?? null,
     }
   }

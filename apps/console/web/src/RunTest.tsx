@@ -224,7 +224,7 @@ function Result({ phase, deployedNow, sample, again, keepWaiting, onTestSystem }
       )}
       <div className="row">
         <LinkButton href={`#/runs/${o.runId}`} variant={o.kind === 'finished' ? 'primary' : undefined}>Open the run</LinkButton>
-        {o.kind === 'waiting' && <LinkButton variant="primary" href="#/review">Open the Review queue</LinkButton>}
+        {o.kind === 'waiting' && <LinkButton variant="primary" href="#/review">Open Review</LinkButton>}
         {(o.kind === 'failed' || o.kind === 'refused') && <Button onClick={again}>Try again</Button>}
         {(o.kind === 'finished' || o.kind === 'waiting') && <><Button onClick={again}>Run it again</Button><span className="small muted">One more run may incur model charges.</span></>}
       </div>

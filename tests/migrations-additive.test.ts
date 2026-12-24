@@ -11,7 +11,10 @@ import { QUALITY_MIGRATIONS } from '@ap/quality'
  * table that already exists also breaks old code, and must be marked by hand.
  */
 // data fixes that old code is fine with; a breaking mark would take away the easy way back for nothing
-const ALLOWED: Record<string, string> = { 'core:26': 'backfill of the mode of old test runs' }
+const ALLOWED: Record<string, string> = {
+  'core:26': 'backfill of the mode of old test runs',
+  'core:52': 'numbers the customer texts that are there, and leaves only the newest live, which is the one old code reads too',
+}
 
 const lists = {
   core: allMigrations().map((m) => ({ id: m.id, name: m.name, sql: m.sql() })),

@@ -66,6 +66,7 @@ const wf = { name: (f: Fixtures) => f.wf }
 const client = { name: () => 'acme' }
 const conn = { name: () => 'shared-conn' }
 const key = { key: () => 'shared-prompt' }
+const customer = { id: () => 'shared-customer' }
 const judge = { id: (f: Fixtures) => f.judge }
 const memory = { id: (f: Fixtures) => f.memory }
 const rule = { id: (f: Fixtures) => f.rule }
@@ -213,6 +214,22 @@ export const TABLE: Record<string, Entry> = {
   'POST /v1/prompts/:key/versions': w({ params: key, body: () => ({ text: 'another version' }) }),
   'PUT /v1/prompts/:key/labels/:label': w({ params: { ...key, label: () => 'staging' }, body: () => ({ version: 1 }) }),
   'PUT /v1/prompts/:key/layers/:customer': w({ params: { ...key, customer: () => 'shared-customer' }, body: () => ({ text: 'another layer' }) }),
+  'GET /v1/customer-texts': w(),
+  'GET /v1/prompt-use': w({ same: 'names, labels and version numbers, which are the same in both' }),
+  'GET /v1/prompts/:key/customers': w({ params: key }),
+  'GET /v1/prompts/:key/customer-metrics': w({ params: key, same: 'no seeded run uses this prompt' }),
+  'POST /v1/prompts/:key/customers/:customer/versions': w({ params: { ...key, customer: () => 'shared-customer' }, body: () => ({ text: 'a draft' }) }),
+  'PUT /v1/prompts/:key/customers/:customer/labels/:label': w({ params: { ...key, customer: () => 'shared-customer', label: () => 'live' }, body: () => ({ version: 1 }) }),
+  'POST /v1/prompts/:key/preview': w({ params: key, body: () => ({ customer: 'shared-customer' }), reads: true }),
+
+  // ---- customers of a client ----
+  'GET /v1/customers': w(),
+  'GET /v1/customers/:id': w({ params: customer }),
+  'POST /v1/customers': w({ body: () => ({ name: 'Another customer' }) }),
+  'PATCH /v1/customers/:id': w({ params: customer, body: () => ({ note: 'changed' }) }),
+  'POST /v1/customers/:id/match-test': w({ params: customer, body: () => ({ sample: 'someone@shared.example' }), reads: true }),
+  'POST /v1/customers/:id/archive': w({ params: customer }),
+  'POST /v1/customers/:id/restore': w({ params: customer }),
   'GET /v1/memories': w(),
   'POST /v1/memories': w({ body: () => ({ scope: 'global', text: 'another memory' }) }),
   'POST /v1/memories/:id/approve': w({ params: memory }),
@@ -300,6 +317,8 @@ export const TABLE: Record<string, Entry> = {
   // ---- the console: this machine ----
   'GET /api/ai': local('which builder this machine uses'),
   'PUT /api/ai/settings': local('the AI key of this machine'),
+  'GET /api/ai/run-with': w({ same: 'both workspaces have the same workflow live under the same name' }),
+  'PUT /api/ai/run-with': w({ body: () => ({ model: null }) }),
   'PUT /api/ai/last': local('the builder last used on this machine'),
   'POST /api/ai/test': local('tries the builder of this machine'),
   'GET /api/database': local('the database of this machine'),
@@ -341,7 +360,12 @@ export const TABLE: Record<string, Entry> = {
   'GET /api/clients': w({ same: 'both folders have the same name and workflow; their files are checked by the /api/clients/:name routes' }),
   'GET /api/clients/:name': w({ params: client }),
   'GET /api/clients/:name/export': w({ params: client, control: [200, 409] }),
+  'GET /api/clients/:name/files': w({ params: client }),
+  'GET /api/workflows/:name/folder': w({ params: wf }),
+  'POST /api/workflows/:name/folder': w({ params: { name: () => 'no-such-workflow' }, control: [404], reads: true }),
   'GET /api/clients/:name/file': w({ params: client, query: () => 'path=notes.md' }),
+  // refused without a connection from this computer, which a test call has not got, so nothing is opened
+  'POST /api/clients/:name/open': w({ params: client, body: () => ({ program: 'folder' }), control: [403], reads: true }),
   'POST /api/clients/:name/check': w({ params: client, reads: true }),
   'GET /api/clients/:name/tables': w({ params: client }),
   'PUT /api/clients/:name/tables': w({ params: client, body: () => ({ content: 'tables: {}\n' }) }),

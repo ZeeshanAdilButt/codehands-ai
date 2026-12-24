@@ -255,10 +255,10 @@ async function walkInteractions(browser: Browser, combo: Combo, creds: { owner: 
   } else {
     await step('rail collapses', async () => { await go('/'); await page.click('button[aria-label="Collapse the sidebar"]'); await page.waitForTimeout(300) })
     await step('rail expands again', async () => { await page.click('button[aria-label="Expand the sidebar"]'); await page.waitForTimeout(300) })
-    await step('nav group collapses', async () => { await page.click('.nav-group-head:has-text("Setup")'); await page.waitForTimeout(150); await page.click('.nav-group-head:has-text("Setup")') })
+    await step('nav group collapses', async () => { await page.click('.nav-group-head:has-text("Operate")'); await page.waitForTimeout(150); await page.click('.nav-group-head:has-text("Operate")') })
   }
   await step('command palette opens with Ctrl+K', async () => { await go('/'); await page.keyboard.press('Control+k'); await page.waitForSelector('.palette-box') })
-  await step('command palette finds a screen', async () => { await page.keyboard.type('review'); await page.waitForTimeout(250); if (!(await page.locator('.palette-item:has-text("Review queue")').count())) throw new Error('Review queue not offered') })
+  await step('command palette finds a screen', async () => { await page.keyboard.type('review'); await page.waitForTimeout(250); if (!(await page.locator('.palette-item:has-text("Review")').count())) throw new Error('Review not offered') })
   await step('command palette runs it with Enter', async () => { await page.keyboard.press('Enter'); await page.waitForFunction(() => location.hash.startsWith('#/review'), undefined, { timeout: 3000 }) })
   await step('palette opens with slash and closes with Esc', async () => { await go('/'); await page.keyboard.press('/'); await page.waitForSelector('.palette-box'); await page.keyboard.press('Escape'); await needClosed('the palette', '.palette-box') })
   await step('shortcut help opens with ? and closes with Esc', async () => { await go('/'); await page.keyboard.press('?'); await page.waitForSelector('.modal'); await page.keyboard.press('Escape'); await needClosed('the dialog', '.modal') })
@@ -299,7 +299,7 @@ async function walkInteractions(browser: Browser, combo: Combo, creds: { owner: 
     return text
   }
   await step('workflow page: Run a test finishes a clean order', async () => { await go('/workflow/order-intake'); const t = await pressRunTest('order-intake', /clean order/); if (!/Finished/.test(t)) throw new Error(`the clean order did not finish: ${t.slice(0, 200)}`) })
-  await step('workflow page: the unknown product waits for a person', async () => { await go('/workflow/order-intake'); const t = await pressRunTest('order-intake unknown product', /unknown product goes/); if (!/Waiting for a person/.test(t) || !(await page.locator('#run-test a:has-text("Review queue")').count())) throw new Error(`expected a wait with a Review queue link: ${t.slice(0, 200)}`) })
+  await step('workflow page: the unknown product waits for a person', async () => { await go('/workflow/order-intake'); const t = await pressRunTest('order-intake unknown product', /unknown product goes/); if (!/Waiting for a person/.test(t) || !(await page.locator('#run-test a:has-text("Open Review")').count())) throw new Error(`expected a wait with a link to Review: ${t.slice(0, 200)}`) })
   await step('client folder: Run a test shows a result', async () => { await go('/clients/demo-orders'); await pressRunTest('demo-orders') })
   await step('client file view', async () => { await page.click('.list button.list-item >> nth=0'); await page.waitForSelector('.drawer'); await page.waitForTimeout(400); await page.keyboard.press('Escape') })
   // forms

@@ -80,6 +80,7 @@ async function seed(tenant: string, said: string) {
 
   await must(tenant, 'POST', '/v1/prompts/shared-prompt/versions', { text: said })
   await must(tenant, 'PUT', '/v1/prompts/shared-prompt/layers/shared-customer', { text: said })
+  await must(tenant, 'POST', '/v1/customers', { id: 'shared-customer', name: 'Shared customer', note: said, values: { tone: said }, match: [{ kind: 'domain', value: 'shared.example' }] })
   const memory = (await must(tenant, 'POST', '/v1/memories', { scope: 'workflow', scopeRef: wf, text: said })).id
   const testCase = (await must(tenant, 'POST', `/v1/workflows/${wf}/tests`, { name: 'shared-case', input: { subject: said }, expected: { nodes: { [box]: { note: said } } } })).caseId
   const judge = (await must(tenant, 'POST', '/v1/judges', { workflow: wf, nodeId: box, name: 'shared-judge', model: 'fake-fast', prompt: `${said} {{input}} {{output}}` })).id
