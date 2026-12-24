@@ -165,7 +165,7 @@ export function createApp(p: Platform, o: AppOptions = {}) {
 
   // numbers for monitoring, outside /v1: its own token, and without one it is not there (the console's page included)
   const metricsToken = o.metricsToken ?? process.env.AP_METRICS_TOKEN
-  const metrics = metricsReader(p.root, { timeoutMs: o.metricsTimeoutMs, filesDir: process.env.AP_FILES_DIR })
+  const metrics = metricsReader(p.root, { timeoutMs: o.metricsTimeoutMs })
   app.get('/metrics', async (c) => {
     if (!metricsToken) return c.json({ error: 'not found' }, 404)
     const given = c.req.header('authorization')?.replace(/^Bearer /, '') ?? ''

@@ -111,8 +111,9 @@ export function metricsReader(root: DatabaseRoot, o: { timeoutMs?: number; files
     const own = root.stats?.()
     const pools = [...(own ? poolSamples('api', instanceName(), own) : []), ...(db?.pools ?? [])]
     metrics.push({ ...POOL, samples: pools })
-    if (o.filesDir) {
-      const s = await statfs(o.filesDir).catch(() => undefined)
+    const filesDir = o.filesDir ?? process.env.AP_FILES_DIR
+    if (filesDir) {
+      const s = await statfs(filesDir).catch(() => undefined)
       if (s) metrics.push(one('ap_disk_free_bytes', 'Free space where files are kept.', s.bavail * s.bsize), one('ap_disk_total_bytes', 'Size of that disk.', s.blocks * s.bsize))
     }
     return renderMetrics(metrics)
