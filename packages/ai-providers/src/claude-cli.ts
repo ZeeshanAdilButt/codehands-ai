@@ -17,6 +17,8 @@ export interface CliOptions {
   env?: NodeJS.ProcessEnv | (() => NodeJS.ProcessEnv)
   /** Claude Code only: the owner said it may be billed to an API key. */
   allowKey?: () => boolean
+  /** Names of environment variables the program sees besides its own and the ones any program needs (the registry builds the environment). */
+  passEnv?: RegExp[]
 }
 
 export const envOf = (e: CliOptions['env']): NodeJS.ProcessEnv | undefined => (typeof e === 'function' ? e() : e)

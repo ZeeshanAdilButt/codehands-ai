@@ -402,4 +402,5 @@ export interface Replayer {
 }
 export * from './mail.ts'
 export * from './recording.ts'
+export * from './child-env.ts'
 export * from './state.ts'

@@ -182,7 +182,7 @@ describe('registry and settings', () => {
     const rec = join(dir, 'env.jsonl')
     const settings = new SettingsStore(join(dir, 's3.json'))
     const env = { ...process.env, FAKE_MODE: 'claude', FAKE_RECORD: rec, ANTHROPIC_API_KEY: 'sk-from-env' }
-    const reg = new ProviderRegistry({ settings, env, claude: { command: process.execPath, prefixArgs: [fake] } })
+    const reg = new ProviderRegistry({ settings, env, claude: { command: process.execPath, prefixArgs: [fake], passEnv: [/^FAKE_/] } })
     await reg.get('claude-cli').chat({ system: '', prompt: 'x' })
     settings.update({ claudeUseEnvKey: true })
     await reg.get('claude-cli').chat({ system: '', prompt: 'x' })
