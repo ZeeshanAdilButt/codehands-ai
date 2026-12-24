@@ -221,7 +221,7 @@ export function Client({ name, owner }: { name: string; owner: boolean }) {
 
       <div className="split">
         <Card title="Files" flush>
-          <div className="list">{d.files.map((f: string) => <button key={f} className="list-item" onClick={() => setFile(f)} style={{ minHeight: 44 }}><code>{f}</code></button>)}</div>
+          <div className="list" role="region" aria-label="Files" tabIndex={0} style={{ maxHeight: 480, overflowY: 'auto' }}>{d.files.map((f: string) => <button key={f} className="list-item" onClick={() => setFile(f)} style={{ minHeight: 44 }}><code>{f}</code></button>)}</div>
         </Card>
         <Card title="Connections it asks for">
           {d.connections.length === 0 ? <p className="muted">None.</p> : <div className="row">{d.connections.map((x: any) => <Chip key={x.name} status={x.connected ? 'success' : 'warning'}>{x.name}: {x.connected ? 'connected' : 'placeholder'}</Chip>)}</div>}
@@ -229,13 +229,30 @@ export function Client({ name, owner }: { name: string; owner: boolean }) {
             <h2 style={{ margin: 0 }}>Test cases</h2>
             <Button size="sm" icon="plus" onClick={() => setAddingCase(true)}>Add test case</Button>
           </div>
-          {d.cases.length === 0 ? <p className="muted">None yet. Use Run a test above to add the blueprint's samples, or add one here.</p> : d.cases.map((t: any, i: number) => <div key={i}><b>{t.name}</b><div className="small muted">{typeof t.expect === 'string' ? t.expect : JSON.stringify(t.expect)}</div></div>)}
+          {d.cases.length === 0 ? <p className="muted">None yet. Use Run a test above to add the blueprint's samples, or add one here.</p> : <div className="col" role="region" aria-label="Test cases" tabIndex={0} style={{ maxHeight: 400, overflowY: 'auto' }}>{d.cases.map((t: any, i: number) => <div key={i} style={{ overflowWrap: 'anywhere', flexShrink: 0 }}><b>{t.name}</b><Expected expect={t.expect} /></div>)}</div>}
         </Card>
       </div>
       {conflicts.length > 0 && <PromptConflicts conflicts={conflicts} busy={busy === 'deploy'} onClose={() => { setConflicts([]); setAnswers({}) }} onChoose={(picked) => void deploy({ ...answers, ...picked })} />}
       {addingCase && <AddCaseDialog name={name} onClose={() => setAddingCase(false)} onSaved={() => { setAddingCase(false); c.reload() }} />}
       {file && <FileView name={name} path={file} onClose={() => setFile(null)} />}
     </>
+  )
+}
+
+/** What a test case expects, in words: the plain sentence, the status, the boxes in order and the checked outputs. */
+function Expected({ expect: e }: { expect: any }) {
+  if (e === undefined || e === null) return null
+  if (typeof e !== 'object' || Array.isArray(e)) return <div className="small muted">{typeof e === 'string' ? e : JSON.stringify(e)}</div>
+  const { status, text, path, outputs, ...rest } = e
+  const show = (v: unknown) => (typeof v === 'string' ? v : JSON.stringify(v))
+  const checks = Object.entries({ ...(outputs && typeof outputs === 'object' ? outputs : {}), ...rest })
+  return (
+    <div className="small muted">
+      {text && <div>{show(text)}</div>}
+      {status && <div>Ends: {show(status)}</div>}
+      {path && <div>Path: {Array.isArray(path) ? path.join(' → ') : show(path)}</div>}
+      {checks.length > 0 && <div>Checks: {checks.map(([k, v]) => `${k} = ${show(v)}`).join(', ')}</div>}
+    </div>
   )
 }
 
