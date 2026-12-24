@@ -32,6 +32,8 @@ export function Client({ name, owner }: { name: string; owner: boolean }) {
   const proj = useGet<ProjectsInfo>('/api/projects')
   const [committing, setCommitting] = useState(false)
   const [deploys, setDeploys] = useState(0)
+  // what the last Deploy as draft still needs, shown until the page is left
+  const [needsStaging, setNeedsStaging] = useState<string[]>()
   const [addingCase, setAddingCase] = useState(false)
   const [reason, setReason] = useState('')
   const [repairs, setRepairs] = useState(2)
@@ -96,6 +98,7 @@ export function Client({ name, owner }: { name: string; owner: boolean }) {
       toast(`Deployed as draft${r.promptsSeeded.length ? `, ${r.promptsSeeded.length} prompt(s) added from files` : ''}${r.promptsKept.length ? `. Kept the screen text of ${r.promptsKept.join(', ')}` : ''}.`)
       c.reload()
       setDeploys((n) => n + 1)
+      setNeedsStaging(r.needsStaging)
     } catch (e) {
       const found: PromptConflict[] | undefined = e instanceof ApiError ? e.body?.promptConflicts : undefined
       if (found) {
@@ -140,6 +143,13 @@ export function Client({ name, owner }: { name: string; owner: boolean }) {
       {check.needsCode.length > 0 ? (
         <Notice tone="warn" action={<Button size="sm" iconRight="arrowRight" onClick={() => document.getElementById('build-it')?.scrollIntoView({ block: 'start' })}>Go to Build it</Button>}>Build the boxes that need code first. Then Deploy as draft works.</Notice>
       ) : !check.ok && <Notice tone="warn">Fix the compiler problems below first. Then Deploy as draft works.</Notice>}
+
+      {needsStaging && (
+        <Notice tone={needsStaging.length ? 'warn' : 'good'}>
+          <b>Deployed as draft.</b>{needsStaging.length > 0 && <> Drafts use staging connections. Set these up on <a href="#/connections">Connections</a> with "Used for: drafts and tests": {needsStaging.join(', ')}.</>}{' '}
+          Next, <button type="button" className="linklike" onClick={() => document.getElementById('run-test')?.scrollIntoView({ block: 'start' })}>run a test</button> on this page, then make it live on <a href="#/deployments">Deployments</a>.
+        </Notice>
+      )}
 
       <Card title="Compiler check" actions={<Chip status={check.ok ? 'success' : 'danger'}>{check.ok ? 'Compiles' : `${check.errors.length} problem${check.errors.length > 1 ? 's' : ''}`}</Chip>}>
         {check.errors.length > 0 && <ul style={{ margin: 0, paddingLeft: 'var(--s4)' }}>{check.errors.map((e: any, i: number) => <li key={i}>{e.text}{e.hint && <span className="muted"> {e.hint}</span>}</li>)}</ul>}
@@ -226,7 +236,7 @@ export function Client({ name, owner }: { name: string; owner: boolean }) {
           <div className="list" role="region" aria-label="Files" tabIndex={0} style={{ maxHeight: 480, overflowY: 'auto' }}>{d.files.map((f: string) => <button key={f} className="list-item" onClick={() => setFile(f)} style={{ minHeight: 44 }}><code>{f}</code></button>)}</div>
         </Card>
         <Card title="Connections it asks for">
-          {d.connections.length === 0 ? <p className="muted">None.</p> : <div className="row">{d.connections.map((x: any) => <Chip key={x.name} status={x.connected ? 'success' : 'warning'}>{x.name}: {x.connected ? 'connected' : 'placeholder'}</Chip>)}</div>}
+          {d.connections.length === 0 ? <p className="muted">None.</p> : <div className="row">{d.connections.map((x: any) => (x.connected ? <Chip key={x.name} status="success">{x.name}: connected</Chip> : <a key={x.name} href="#/connections" title="Set it up on Connections"><Chip status="warning">{x.name}: placeholder</Chip></a>))}</div>}
           <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
             <h2 style={{ margin: 0 }}>Test cases</h2>
             <Button size="sm" icon="plus" onClick={() => setAddingCase(true)}>Add test case</Button>

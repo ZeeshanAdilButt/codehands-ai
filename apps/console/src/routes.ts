@@ -806,7 +806,7 @@ export function builderRoutes(c: ConsoleContext) {
     const have = new Set(conns.filter((x: any) => x.env === 'staging').map((x: any) => x.name))
     for (const x of conns.filter((y: any) => y.env === 'live' && !have.has(y.name) && ['pglite', 'fake'].includes(y.kind))) await c.p.services.connections.upsert(TT(), { ...x, env: 'staging' })
   }
-  /** Real systems (anything but the stand-ins) that a test run would call: a test never does that. */
+  /** Real systems (anything but the stand-ins) that a test run would call: it does so only when the owner says so, and never on live. */
   const realSystemsUsed = async (ir: unknown, label: string) => {
     const env = ['draft', 'staging'].includes(label) ? 'staging' : 'live'
     const text = JSON.stringify(ir)
@@ -830,7 +830,7 @@ export function builderRoutes(c: ConsoleContext) {
 
   api.post('/workflows/:name/test-run', async (ctx) => {
     const name = ctx.req.param('name')
-    const b = await body(ctx, z.object({ sample: z.string().optional(), input: z.record(z.string(), z.unknown()).optional(), label: z.enum(['draft', 'staging', 'live']).optional() }))
+    const b = await body(ctx, z.object({ sample: z.string().optional(), input: z.record(z.string(), z.unknown()).optional(), label: z.enum(['draft', 'staging', 'live']).optional(), allowStaging: z.boolean().optional() }))
     const src = sourceOf(name)
     const samples = await samplesOf(src)
     const picked = b.sample ? samples.find((x) => x.id === b.sample) : samples[0]
@@ -857,7 +857,11 @@ export function builderRoutes(c: ConsoleContext) {
     const bundleId = deployed?.bundleId ?? (await c.p.services.deployments.labels(TT(), name))[label]?.bundleId
     const bundle = bundleId ? await c.p.services.deployments.get(TT(), bundleId) : undefined
     const real = bundle ? await realSystemsUsed(bundle.ir, label) : []
-    if (real.length) throw new HttpError(409, `A test run never calls a real system, and this workflow is connected to ${real.join(', ')}. Connect a stand-in for the test, or switch that connection to a stand-in.`, { refusal: 'real-system' })
+    // on draft and staging the connections are the test ones, which the owner may choose to use; live ones are never used by a test
+    if (real.length && !(b.allowStaging && label !== 'live'))
+      throw new HttpError(409, label === 'live'
+        ? `A test run never calls a real system, and this workflow is connected to ${real.join(', ')}. Run the test on the draft instead.`
+        : `A test run does not call a real system unless you say so. This workflow's test connections are real: ${real.join(', ')}.`, { refusal: 'real-system', systems: real })
     const r = await startRun(name, input, label, src.kind === 'folder' ? src.name : undefined, true)
     return ctx.json({ runId: r.runId, label, deployedNow: !!deployed, promptsSeeded: deployed?.promptsSeeded ?? [], sample: picked ? { id: picked.id, label: picked.label, expectedStatus: picked.expectedStatus ?? null, expected: picked.expected, madeUp: picked.madeUp } : null }, 202)
   })

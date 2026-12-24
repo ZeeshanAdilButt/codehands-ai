@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { ApiError, GET, POST, useGet } from './api'
-import { Button, Card, Chip, EmptyState, Field, LinkButton, Loading, Notice, Select, Spinner, toast } from './ui'
+import { Button, Card, Chip, EmptyState, Field, LinkButton, Loading, Notice, Select, Spinner, confirmDialog, toast } from './ui'
 import { RepeatScore } from './RepeatScore'
 import { PracticeNotice } from './PracticeNotice'
 import { envOfLabel } from './practice'
@@ -28,7 +28,7 @@ type Phase =
   | { at: 'starting' }
   | { at: 'running'; runId: string; since: number }
   | { at: 'done'; outcome: Outcome }
-  | { at: 'refused'; message: string; refusal?: string }
+  | { at: 'refused'; message: string; refusal?: string; systems?: string[] }
   | { at: 'timeout'; runId: string }
   | { at: 'broken'; message: string; runId?: string }
 
@@ -89,20 +89,25 @@ export function RunTest({ workflow, label: fixed, title = 'Run a test', onRan, c
     void tick()
   }
 
-  const run = async () => {
+  const run = async (allowStaging = false) => {
     const s = info.data?.samples.find((x) => x.id === (pick || info.data?.samples[0]?.id))
     stop()
     setPhase({ at: 'starting' })
     setSample(s)
     try {
-      const r = await POST<{ runId: string; deployedNow: boolean }>(`/api/workflows/${encodeURIComponent(workflow)}/test-run`, { ...(s ? { sample: s.id } : {}), ...(label ? { label } : {}) })
+      const r = await POST<{ runId: string; deployedNow: boolean }>(`/api/workflows/${encodeURIComponent(workflow)}/test-run`, { ...(s ? { sample: s.id } : {}), ...(label ? { label } : {}), ...(allowStaging ? { allowStaging } : {}) })
       setDeployedNow(r.deployedNow)
       info.reload()
       follow(r.runId, Date.now())
     } catch (e) {
-      if (e instanceof ApiError && e.status < 500) setPhase({ at: 'refused', message: e.message, refusal: e.body?.refusal })
+      if (e instanceof ApiError && e.status < 500) setPhase({ at: 'refused', message: e.message, refusal: e.body?.refusal, systems: e.body?.systems })
       else setPhase({ at: 'broken', message: (e as Error).message })
     }
+  }
+
+  // asked every time: the run can write to the systems it names
+  const runOnTestSystem = async (systems: string[]) => {
+    if (await confirmDialog({ title: 'Run against your test system?', body: `This run calls the test connections of ${systems.join(', ')}, and can write there. Live connections are not used.`, confirmLabel: 'Run it once', tone: 'danger' })) await run(true)
   }
 
   const addSamples = async () => {
@@ -145,7 +150,7 @@ export function RunTest({ workflow, label: fixed, title = 'Run a test', onRan, c
               {choose && !fixed && info.data.labels.some((l) => l !== 'draft') && (
                 <div style={{ minWidth: 160 }}><Field label="Run on"><Select value={runOn} disabled={busy} onChange={(e) => setRunOn(e.target.value)}>{['draft', ...info.data.labels.filter((l) => l !== 'draft')].map((l) => <option key={l} value={l}>{l}{l === 'draft' && !info.data!.labels.includes('draft') ? ' (made for you)' : ''}</option>)}</Select></Field></div>
               )}
-              <Button variant="primary" icon="play" loading={busy} disabled={busy} onClick={action === 'wait' ? keepWaiting : run} style={{ alignSelf: 'flex-end' }} data-testid="run-a-test">{action === 'wait' ? 'Keep waiting' : 'Run a test'}</Button>
+              <Button variant="primary" icon="play" loading={busy} disabled={busy} onClick={action === 'wait' ? keepWaiting : () => void run()} style={{ alignSelf: 'flex-end' }} data-testid="run-a-test">{action === 'wait' ? 'Keep waiting' : 'Run a test'}</Button>
             </div>
             {(() => {
               const s = info.data.samples.find((x) => x.id === (pick || info.data!.samples[0].id))
@@ -153,14 +158,14 @@ export function RunTest({ workflow, label: fixed, title = 'Run a test', onRan, c
             })()}
             {!info.data.labels.includes(label ?? 'draft') && (label ?? 'draft') === 'draft' && <p className="small muted">There is no draft yet. Running a test deploys one first.</p>}
             {phase.at === 'done' && <PracticeNotice workflow={workflow} label={label ?? 'draft'} env={envOfLabel(label ?? 'draft')} />}
-            <Result phase={phase} deployedNow={deployedNow} sample={sample} again={run} keepWaiting={keepWaiting} />
+            <Result phase={phase} deployedNow={deployedNow} sample={sample} again={() => void run()} keepWaiting={keepWaiting} onTestSystem={(label ?? 'draft') !== 'live' ? runOnTestSystem : undefined} />
           </div>
         )}
     </Card>
   )
 }
 
-function Result({ phase, deployedNow, sample, again, keepWaiting }: { phase: Phase; deployedNow: boolean; sample?: Sample; again: () => void; keepWaiting: () => void }) {
+function Result({ phase, deployedNow, sample, again, keepWaiting, onTestSystem }: { phase: Phase; deployedNow: boolean; sample?: Sample; again: () => void; keepWaiting: () => void; onTestSystem?: (systems: string[]) => Promise<void> }) {
   const [now, setNow] = useState(Date.now())
   useEffect(() => {
     if (phase.at !== 'running') return
@@ -171,7 +176,10 @@ function Result({ phase, deployedNow, sample, again, keepWaiting }: { phase: Pha
   const deployNote = deployedNow ? <Notice tone="good">There was no draft, so Code Hands AI deployed one from the client files first.</Notice> : null
   if (phase.at === 'starting') return <div className="row muted" aria-live="polite"><Spinner /> Starting the test (deploying a draft first if there is none).</div>
   if (phase.at === 'running') return <div className="col" aria-live="polite">{deployNote}<div className="row muted"><Spinner /> Running the sample... {Math.max(0, Math.round((now - phase.since) / 1000))} s</div></div>
-  if (phase.at === 'refused') return <Notice tone="warn" action={<Button size="sm" onClick={again}>Try again</Button>}><b>The test did not start.</b> {phase.message}</Notice>
+  if (phase.at === 'refused') return <Notice tone="warn" action={<>
+    {phase.refusal === 'real-system' && onTestSystem && phase.systems && <Button size="sm" onClick={() => void onTestSystem(phase.systems!)}>Run once against your test system</Button>}
+    <Button size="sm" onClick={again}>Try again</Button>
+  </>}><b>The test did not start.</b> {phase.message}</Notice>
   // a run that started is followed again, never started again: that would pay for the same test twice
   const follow = (runId: string) => <><LinkButton size="sm" href={`#/runs/${runId}`}>Open the run</LinkButton><Button size="sm" onClick={keepWaiting}>Keep waiting</Button></>
   if (phase.at === 'broken') return <Notice tone="bad" action={phase.runId ? follow(phase.runId) : <Button size="sm" onClick={again}>Try again</Button>}><b>Something went wrong.</b> {phase.message}</Notice>
