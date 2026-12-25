@@ -25,6 +25,8 @@ export default defineComponent({
       prompt: p.text + hint,
       meta: { promptKey: config.prompt },
       schema: { type: 'object', properties: { label: { type: 'string', enum: config.classes }, reason: { type: 'string' } }, required: ['label'] },
+      // models that agree on the kind word their reason differently
+      voteOn: ['label'],
     })
     const j = (res.json ?? {}) as { label?: string; reason?: string }
     if (!j.label || !config.classes.includes(j.label)) throw new Error(`label must be one of ${config.classes.join(', ')}, got ${JSON.stringify(j.label)}`)

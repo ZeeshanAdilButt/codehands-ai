@@ -179,7 +179,7 @@ export class ModelGateway implements Model {
     } else {
       const groups = new Map<string, { count: number; res: ModelResponse }>()
       for (const r of successes) {
-        const key = stableHash(r.json !== undefined ? r.json : r.text.trim())
+        const key = stableHash(votedOn(r, req.voteOn))
         const g = groups.get(key)
         if (g) g.count++
         else groups.set(key, { count: 1, res: r })
@@ -281,6 +281,13 @@ export class ModelGateway implements Model {
       openUntil: failures >= threshold ? this.now() + cooldownMs : 0,
     })
   }
+}
+
+/** What two answers are compared by in a vote: the fields the step names, or the whole answer. */
+function votedOn(r: ModelResponse, fields: string[] | undefined): unknown {
+  if (r.json === undefined) return r.text.trim()
+  if (!fields?.length || !r.json || typeof r.json !== 'object') return r.json
+  return fields.map((f) => (r.json as Record<string, unknown>)[f] ?? null)
 }
 
 /** The model that really answers: a stand-in is replaced by the deployment's own choice, never the other way round. */
