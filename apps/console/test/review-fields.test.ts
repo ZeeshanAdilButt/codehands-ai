@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { correctionsOf, groupsOf, isChoice, isQuote, keyOf, originalOf, piecesOf, readings, spotsIn, titleOf } from '../web/src/review-fields.ts'
+import { correctionsOf, groupsOf, isChoice, isQuote, keyOf, originalOf, piecesOf, readings, rowKey, spotsIn, titleOf } from '../web/src/review-fields.ts'
 
 const found = (text: string, value: unknown) => spotsIn(text, value).map(([a, b]) => text.slice(a, b))
 
@@ -47,6 +47,19 @@ describe('the fields of a result and their corrections', () => {
     expect(c.changes).toEqual({ lines: [{ sku: 'BX-100', qty: 10 }, { sku: 'BX-200', qty: 6 }], fields: { supplier: 'Northwind Traders' } })
     expect(c.changed).toHaveLength(3)
     expect(data.lines[1]).toEqual({ sku: 'BX-1OO', qty: 5 })
+  })
+  it('shows the lines of an order as a table too, what names a line first', () => {
+    const line = { qty: 4, sku: 'PLATE-200', found: true, priceOk: true, erpPrice: 45, productId: 'P-4', unitPrice: 45, description: 'Steel plate' }
+    const g = groupsOf({ lines: [line] }).groups[0]!
+    expect(g.shape).toBe('table')
+    expect([...g.columns].sort()).toEqual(Object.keys(line).sort())
+    expect(g.columns.indexOf('sku')).toBeLessThan(g.columns.indexOf('unitPrice'))
+  })
+  it('takes out a row after the other corrections of the list are in', () => {
+    const c = correctionsOf(groups, { [rowKey('lines', 0)]: '', [keyOf(['lines', 0, 'qty'])]: '99', [keyOf(['lines', 1, 'qty'])]: '6' })
+    expect(c.changes).toEqual({ lines: [{ sku: 'BX-1OO', qty: 6 }] })
+    expect(c.changed).toHaveLength(2)
+    expect(data.lines).toHaveLength(2)
   })
   it('does not call it a correction when the same value is typed again, and says what cannot be a number', () => {
     expect(correctionsOf(groups, { [keyOf(['total'])]: '1840.50', [keyOf(['due'])]: '' })).toEqual({ changes: {}, changed: [], bad: [] })

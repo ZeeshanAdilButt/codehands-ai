@@ -426,6 +426,7 @@ button.sm.quiet.rd-more { min-height: 26px; padding: 0; text-decoration: underli
 .rv-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--s1) var(--s4); align-items: baseline; }
 .rv-head h2 { font-size: var(--t-xl); }
 .rv-panes { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--s5); align-items: start; }
+.rv-wide { grid-column: 1 / -1; }
 @media (max-width: 1100px) { .rv-panes { grid-template-columns: minmax(0, 1fr); } }
 .rv-pane { display: flex; flex-direction: column; gap: var(--s3); min-width: 0; padding: var(--s4) 0; }
 .rv-pane h3 { font-size: 13px; color: var(--muted); font-weight: 500; }
@@ -455,11 +456,12 @@ button.sm.quiet.rd-more { min-height: 26px; padding: 0; text-decoration: underli
 .rv-conf .op-meter { flex: 1 1 0; width: auto; min-width: 0; }
 .rv-fields > li:not(:has(> .rv-conf)):not(.rv-group) { grid-template-columns: minmax(80px, 116px) minmax(0, 1fr); }
 .rv-flow { font-size: var(--t-md); font-weight: 600; }
-.rv-table { overflow-x: auto; }
+.rv-table { overflow-x: auto; position: relative; }
 .rv-table table { width: 100%; border-collapse: collapse; }
 .rv-table th { text-align: left; font-size: 12px; font-weight: 500; color: var(--muted); padding: 0 var(--s1) 2px; white-space: nowrap; }
 .rv-table td { padding: 2px; }
-.rv-table input, .rv-table select { width: 100%; min-width: 74px; min-height: 32px; padding-inline: var(--s2); }
+.rv-table [data-gone] td { padding: var(--s1) var(--s2); color: var(--muted); }
+.rv-table input, .rv-table select { width: 100%; min-width: 56px; min-height: 32px; padding-inline: var(--s2); }
 .rv-table [data-nowhere] { border-bottom: 2px dashed var(--warn); }
 .rv-passed summary { cursor: pointer; color: var(--muted); }
 .rv-check { display: flex; align-items: flex-start; gap: var(--s2); font-size: var(--t-sm); }
