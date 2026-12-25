@@ -787,7 +787,9 @@ export function builderRoutes(c: ConsoleContext) {
     const draft = at && (await c.p.services.deployments.get(TT(), at.bundleId))
     if (!draft) return null
     const files = await filesAheadOf(draft, src.name, src.dir, (key) => c.p.services.prompts.versions(TT(), key))
-    return files.length ? { folder: src.name, bundleId: draft.id, files } : null
+    // a model chosen on screen lives in the draft only, so a deploy from the files takes the one of the files again
+    const models = Object.entries(draft.tuning.nodeConfig).filter(([id, x]) => x.model !== undefined && draft.ir.nodes[id]).map(([id]) => draft.ir.nodes[id].label ?? id)
+    return files.length ? { folder: src.name, bundleId: draft.id, files, models } : null
   }
   const expectedOf = (e: unknown): { status?: 'finished' | 'waiting' | 'failed'; text: string } => {
     if (typeof e === 'string') return { text: e }

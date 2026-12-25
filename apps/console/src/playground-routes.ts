@@ -21,7 +21,7 @@ export interface PlaygroundDeps {
   /** Its files are on this computer, so the next deploy takes them. */
   fromFolder: (workflow: string) => boolean
   /** The files that hold changes the draft does not have. */
-  draftBehind: (workflow: string) => Promise<{ folder: string; bundleId: string; files: string[] } | null>
+  draftBehind: (workflow: string) => Promise<{ folder: string; bundleId: string; files: string[]; models: string[] } | null>
 }
 
 const Texts = z.record(z.string(), z.string().min(1, 'A prompt cannot be empty.').max(60000))

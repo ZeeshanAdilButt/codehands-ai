@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { parseWorkflowYaml } from '@ap/core'
 import { filesAheadOf } from '../src/draft-behind.ts'
 import type { SyncVersion } from '../src/prompt-sync.ts'
-import { behindWords } from '../web/src/draft-behind.ts'
+import { behindWords, modelWords } from '../web/src/draft-behind.ts'
 
 const yaml = (model: string) => `workflow: tickets\nnodes:\n  start: { use: triggers/webhook }\n  sort: { use: agents/sort, config: { model: ${model}, prompt: sort.main } }\nedges: [start -> sort]\n`
 const NOTE = 'from clients/tickets'
@@ -41,5 +41,7 @@ describe('the files a draft does not have yet', () => {
     expect(behindWords(['workflow.yaml'])).toBe('A test runs the draft, without your changes to the workflow.')
     expect(behindWords(['prompts/sort.main.md', 'workflow.yaml'])).toBe('A test runs the draft, without your changes to the prompt sort.main and the workflow.')
     expect(behindWords(['a.ts', 'b.ts', 'c.ts', 'd.ts'])).toBe('A test runs the draft, without your changes to a.ts, b.ts and 2 more files.')
+    expect(modelWords([])).toBe('')
+    expect(modelWords(['Sort', 'Draft'])).toBe(' Deploying puts the model you chose on screen for Sort and Draft back to the one in the files.')
   })
 })
