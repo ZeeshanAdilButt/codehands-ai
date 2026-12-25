@@ -79,6 +79,8 @@ State lives in `.data/console/interviews/ID.json`, so an interview can be stoppe
 
 **Each turn.** The prompt carries the library catalog, the current spec, the checklist, the whole question log and the last messages. The model answers one JSON object: `say`, `spec_patch`, `checklist`, `questions`, `ready`. If the reply is not usable the builder tells the model why and asks once more; if that fails the owner's message is kept and the error is shown in plain words.
 
+**Speak** under a text box of Ask AI turns speech into text in that box, to read and change before it is sent. It uses the speech recognition of the browser (Chrome and Edge), which may send the sound to the maker of the browser; Code Hands AI never gets or keeps the sound. The desktop window has no such service, so there Speak puts the cursor in the box and turns on the voice typing of Windows (the same as Windows + H), which types what is said; Speak again turns it off. When Windows does not start it, the page names the keys.
+
 **The canvas** is drawn from the spec after every turn, so the workflow forms while the owner answers.
 
 ## The process spec

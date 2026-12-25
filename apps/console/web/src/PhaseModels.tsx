@@ -37,13 +37,13 @@ export function usePhaseModels() {
 }
 type Choices = ReturnType<typeof usePhaseModels>
 
-export function PhaseModels({ choices, phase, client }: { choices: Choices; phase: Phase; client?: string }) {
+export function PhaseModels({ choices, phase, client, short }: { choices: Choices; phase: Phase; client?: string; /** Only the button, unless this phase has a model of its own. */ short?: boolean }) {
   const [open, setOpen] = useState(false)
   const route = choices.routes[phase]
   return <>
     <div className="row">
       <Button size="sm" icon="settings" onClick={() => setOpen(true)}>Phase models &amp; cost</Button>
-      <span className="small muted">{names[phase]} · {route?.provider ? `${route.provider} / ${route.model || 'configured model'}` : 'Ask with'}</span>
+      {(!short || route?.provider) && <span className="small muted">{names[phase]} · {route?.provider ? `${route.provider} / ${route.model || 'configured model'}` : 'Ask with'}</span>}
     </div>
     {open && <PhaseDialog choices={choices} client={client} close={() => setOpen(false)} />}
   </>

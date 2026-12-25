@@ -4,7 +4,9 @@ import { readDraft, writeDraft } from '../session-draft'
 import { AskWith } from '../AskWith'
 import { PhaseModels, usePhaseModels, type InterviewPhase } from '../PhaseModels'
 import { Canvas, type Graph } from '../Canvas'
-import { Button, Card, Chip, confirmDialog, EmptyState, Field, Icon, Input, LinkButton, InlineError, Loading, Notice, PageHeader, ProgressBar, Select, Skeleton, Textarea, toast, usePersisted, type IconName } from '../ui'
+import { Button, Card, Chip, confirmDialog, EmptyState, Field, Icon, Input, LinkButton, InlineError, Loading, Notice, PageHeader, ProgressBar, Select, Skeleton, toast, usePersisted, type IconName } from '../ui'
+import { resumeOf, stateOf, type SavedInterview } from '../resume'
+import { SpokenTextarea } from '../SpokenTextarea'
 import { TurnProgress, clock } from '../TurnProgress'
 
 interface Topic { id: string; label: string; required: boolean }
@@ -42,7 +44,7 @@ function ChangeList({ changes, summary }: { changes: SpecChange[]; summary: stri
 }
 
 export function AskList() {
-  const list = useGet<any[]>('/api/interviews')
+  const list = useGet<SavedInterview[]>('/api/interviews')
   const about = useGet<any>('/api/about')
   // kept for this browser tab until the interview starts, so a reload, Back or a failed start loses nothing
   const draftKey = `jiffy-new-interview:${getTenant()}`
@@ -85,9 +87,9 @@ export function AskList() {
       <PageHeader title="Ask AI" description="Describe the work, answer a few questions, and get a workflow you can try." />
       <div className="ask">
         <form className="ask-new" aria-label="Describe your work" onSubmit={(e) => { e.preventDefault(); if (!why && !busy) void start() }}>
-          <label className="ask-what">What work should run by itself?
-            <Textarea rows={6} value={text} onChange={(e) => setText(e.target.value)} placeholder="Say what comes in, what happens to it today, which systems are used and who decides." />
-          </label>
+          <div className="ask-what"><label htmlFor="ask-what">What work should run by itself?</label>
+            <SpokenTextarea id="ask-what" rows={6} value={text} onText={setText} busy={busy} placeholder="Say what comes in, what happens to it today, which systems are used and who decides." />
+          </div>
           {!text.trim() && (
             <div className="ask-try"><span className="small muted">For example</span>{EXAMPLES.map(([name, says]) => <button key={name} type="button" className="sm" onClick={() => setText(says)}>{name}</button>)}</div>
           )}
@@ -99,7 +101,7 @@ export function AskList() {
               {(bps.data ?? []).map((b) => <option key={b.name} value={b.name}>{b.title}</option>)}
             </Select></Field>
           </div>
-          <PhaseModels choices={choices} phase="understand" />
+          <PhaseModels choices={choices} phase="understand" short />
           {!choices.routes.understand?.provider && <AskWith value={fallback} onChange={setProvider} compact />}
           {error && <Notice tone="bad" action={<Button size="sm" onClick={() => void start()}>Try again</Button>}>{error}</Notice>}
           <div className="row">
@@ -113,14 +115,15 @@ export function AskList() {
           <h2 id="ask-list-t">Pick up where you left off</h2>
           {!list.data ? <Loading what="conversations" /> : saved.length === 0 ? <p className="small muted">Each conversation is saved here, so you can stop and come back.</p> : (
             <div className="list">
-              {saved.map((i) => (
-                <a key={i.id} className="list-item" href={`#/ask/${i.id}`}>
-                  <span className="col" style={{ gap: 0, minWidth: 0 }}>
-                    <b>{i.title}</b>
-                    <span className="small muted">{i.phase === 'generated' ? `${plural(i.steps, 'step')}, files written` : `${i.known} of ${i.topics} topics known`}, {when(i.updatedAt)}</span>
-                  </span>
-                </a>
-              ))}
+              {saved.map((i) => {
+                const to = resumeOf(i)
+                return (
+                  <div key={i.id} className="list-item ask-saved">
+                    <a href={`#/ask/${i.id}`}><b>{i.title}</b><span className="small muted">{stateOf(i)}, {when(i.updatedAt)}</span></a>
+                    {to.ask && <LinkButton size="sm" href={to.href}>{to.label}</LinkButton>}
+                  </div>
+                )
+              })}
             </div>
           )}
         </section>
@@ -181,7 +184,11 @@ export function AskInterview({ id }: { id: string }) {
   }
   useEffect(load, [id])
   useEffect(() => {
-    msgsRef.current?.scrollTo({ top: msgsRef.current.scrollHeight })
+    const box = msgsRef.current
+    if (!box) return
+    // the first question that waits for an answer comes into view, and otherwise the newest message
+    const first = busy || error ? null : box.querySelector('.qcard:not(.done)')
+    box.scrollTo({ top: first ? box.scrollTop + first.getBoundingClientRect().top - box.getBoundingClientRect().top : box.scrollHeight })
   }, [view?.interview.messages.length, busy, error])
   // what Generate would change now: refreshed after every turn, lock and Generate
   useEffect(() => {
@@ -268,6 +275,8 @@ export function AskInterview({ id }: { id: string }) {
   const boxes = iv.spec.steps.length + (iv.spec.trigger ? 1 : 0)
   const sendLabel = answered + skipped > 0 ? `Send ${[answered ? `${answered} answer${answered > 1 ? 's' : ''}` : '', skipped ? `${skipped} skip${skipped > 1 ? 's' : ''}` : '', text.trim() ? 'a note' : ''].filter(Boolean).join(', ')}` : 'Send'
 
+  const sendButton = <Button variant="primary" loading={busy === 'turn'} disabled={!!busy || !hasInput || !provider} onClick={send}>{sendLabel}</Button>
+
   const locked = new Set(view.locked ?? [])
   const built = new Set(view.built ?? [])
   const stale = new Set(view.stale ?? [])
@@ -287,7 +296,7 @@ export function AskInterview({ id }: { id: string }) {
     <>
       <PageHeader title={iv.title} breadcrumbs={[{ label: 'Ask AI', href: '#/ask' }, { label: iv.client }]}
         description={`${PHASE[iv.phase]}${iv.blueprint ? ` Started from the ${iv.blueprint.title} blueprint.` : ''}`}
-        actions={iv.generatedAt && <LinkButton href={`#/clients/${iv.client}?tab=code`}>See the code</LinkButton>} />
+        actions={iv.generatedAt && <><LinkButton href={`#/clients/${iv.client}?tab=code`}>See the code</LinkButton><LinkButton variant="primary" href={`#/clients/${iv.client}`}>Open the workflow</LinkButton></>} />
       <div className="workbench">
         <section className="wb-chat" aria-label="Conversation">
           <div className="msgs" ref={msgsRef} tabIndex={0} aria-live="polite" aria-label="Conversation so far">
@@ -308,6 +317,7 @@ export function AskInterview({ id }: { id: string }) {
                   if (!q) return null
                   const isOpen = q.status === 'open'
                   const skip = !!skips[q.id]
+                  const skipButton = <Button size="sm" variant="quiet" onClick={() => setSkip(q.id, !skip)} aria-pressed={skip}>{skip ? 'Undo skip' : 'Skip'}</Button>
                   return (
                     <div key={q.id} className={`qcard ${isOpen ? '' : 'done'} ${skip ? 'skipped' : ''}`} style={{ width: '100%' }}>
                       <div className="qcard-head">
@@ -316,11 +326,8 @@ export function AskInterview({ id }: { id: string }) {
                       {q.why && <span className="small muted">{q.why}</span>}
                       {isOpen ? (
                         <>
-                          {!skip && <Textarea rows={2} aria-label={`Answer: ${q.text}`} value={answers[q.id] ?? ''} onChange={(e) => setAnswer(q.id, e.target.value)} placeholder="Your answer, in your own words" />}
-                          <div className="qcard-foot">
-                            {skip ? <span className="small muted">Skipped. It will note what it assumed.</span> : <span className="small muted">{(answers[q.id] ?? '').trim() ? 'Ready to send' : ''}</span>}
-                            <Button size="sm" variant="quiet" onClick={() => setSkip(q.id, !skip)} aria-pressed={skip}>{skip ? 'Undo skip' : 'Skip'}</Button>
-                          </div>
+                          {!skip && <SpokenTextarea rows={2} end={skipButton} aria-label={`Answer: ${q.text}`} value={answers[q.id] ?? ''} onText={(v) => setAnswer(q.id, v)} busy={!!busy} placeholder="Your answer, in your own words" />}
+                          {skip && <div className="qcard-foot"><span className="small muted">Skipped. It will note what it assumed.</span>{skipButton}</div>}
                         </>
                       ) : (
                         <span className="small">{q.status === 'skipped' ? 'Skipped. What it assumed is noted.' : q.answer}</span>
@@ -342,21 +349,18 @@ export function AskInterview({ id }: { id: string }) {
           </div>
 
           <div className="composer">
-            <Field label={open.length ? "Anything else to add? (optional)" : "Add something, correct something, or answer in your own words"}>
-              <Textarea rows={2} value={text} onChange={(e) => setDraft({ ...draft, text: e.target.value })} placeholder="Write here" onKeyDown={(e) => e.key === 'Enter' && (e.ctrlKey || e.metaKey) && hasInput && !busy && provider && send()} />
-            </Field>
-            <div className="row">
+            <SpokenTextarea rows={2} aria-label={open.length ? 'Anything else to add? (optional)' : 'Add something or correct something'} end={sendButton} value={text} onText={(v) => setDraft({ ...draft, text: v })} busy={!!busy} placeholder={open.length ? 'Anything else to add? (optional)' : 'Add something or correct something'} onKeyDown={(e) => e.key === 'Enter' && (e.ctrlKey || e.metaKey) && hasInput && !busy && provider && send()} />
+            <div className="row composer-with">
               <Select aria-label="Current phase" disabled={!!busy} value={chosen} onChange={e => setChosen(e.target.value as InterviewPhase | '')}>
                 <option value="">Normal reply</option><option value="understand">Understand</option><option value="plan">Plan</option><option value="analyze">Analyze</option>
               </Select>
-              <PhaseModels choices={choices} phase={phase} client={iv.client} />
+              <PhaseModels choices={choices} phase={phase} client={iv.client} short />
             </div>
             {!choices.routes[phase]?.provider && <AskWith value={fallback} onChange={setProvider} compact />}
             {provider && iv.provider && provider !== iv.provider && <span className="small muted">The new provider receives the plan, checklist, question history and recent messages. The previous provider’s session stays separate.</span>}
-            {iv.lastTurn && !busy && <span className="small muted" data-testid="last-turn" title={iv.lastTurn.mode === 'continued' ? 'It continued the conversation and sent only what changed.' : iv.lastTurn.mode === 'new session' ? 'It started a conversation, so later turns send only what changed.' : 'This provider gets the whole context every turn.'}>Last answer took {clock(iv.lastTurn.ms)} with {providerName(iv.lastTurn.provider)}.</span>}
             <div className="composer-row">
-              <span className="saved-note">{hasDraft ? <><Icon name="check" size={12} />Draft saved on this computer</> : !provider ? 'Pick who answers first.' : !hasInput ? 'Answer a question or write something.' : 'Ctrl+Enter sends.'}</span>
-              <Button variant="primary" loading={busy === 'turn'} disabled={!!busy || !hasInput || !provider} onClick={send}>{sendLabel}</Button>
+            {iv.lastTurn && !busy && <span className="saved-note" data-testid="last-turn" title={iv.lastTurn.mode === 'continued' ? 'It continued the conversation and sent only what changed.' : iv.lastTurn.mode === 'new session' ? 'It started a conversation, so later turns send only what changed.' : 'This provider gets the whole context every turn.'}>Last answer took {clock(iv.lastTurn.ms)} with {providerName(iv.lastTurn.provider)}.</span>}
+            <span className="saved-note">{hasDraft ? <><Icon name="check" size={12} />Draft saved on this computer</> : !provider ? 'Pick who answers first.' : !hasInput ? 'Answer a question or write something.' : 'Ctrl+Enter sends.'}</span>
             </div>
           </div>
         </section>

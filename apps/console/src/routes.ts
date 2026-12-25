@@ -187,7 +187,7 @@ export function builderRoutes(c: ConsoleContext) {
     return (await c.p.services.admin.models(TT())).map((m: any) => m.name as string)
   }
 
-  api.get('/interviews', (ctx) => ctx.json(c.interviews.list().filter((s) => (s.tenant ?? c.tenant) === TT()).map((s) => ({ id: s.id, client: s.client, title: s.title, phase: s.phase, updatedAt: s.updatedAt, steps: s.spec.steps.length, known: Object.values(s.topics).filter((t) => t.status === 'known').length, topics: Object.keys(s.topics).length, blueprint: s.blueprint?.title ?? null }))))
+  api.get('/interviews', (ctx) => ctx.json(c.interviews.list().filter((s) => (s.tenant ?? c.tenant) === TT()).map((s) => ({ id: s.id, client: s.client, title: s.title, phase: s.phase, updatedAt: s.updatedAt, steps: s.spec.steps.length, known: Object.values(s.topics).filter((t) => t.status === 'known').length, topics: Object.keys(s.topics).length, blueprint: s.blueprint?.title ?? null, blueprintName: s.blueprint?.name ?? null }))))
 
   api.post('/interviews', async (ctx) => {
     const b = await body(ctx, ModelChoice.extend({ id: z.string().regex(/^iv-[a-z0-9]{6,16}$/).optional(), client: z.string().min(1), title: z.string().optional(), provider: Provider, text: z.string().min(1), blueprint: z.string().optional() }))

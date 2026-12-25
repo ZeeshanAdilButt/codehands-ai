@@ -394,3 +394,33 @@ describe('data tables belong to the project, not to the path it sits at', () => 
     await call('POST', '/api/projects/close')
   }, 60000)
 })
+
+describe('a project to start with', () => {
+  it('makes "My workspace" once, comes back to the last one used, and makes nothing while git has no name', async () => {
+    const { ProjectManager } = await import('../src/projects.ts')
+    const { ProjectRegistry } = await import('@ap/builder')
+    const { ComponentRegistry } = await import('@ap/core')
+    const place = join(scratch, 'first')
+    const start = async (data: string, gitEnv: NodeJS.ProcessEnv) => {
+      const m = new ProjectManager({ enabled: true, fixedClientsDir: '', dataDir: join(scratch, data), registry: new ProjectRegistry(join(scratch, data, 'projects.json')), sdk: c.projects.sdk, components: new ComponentRegistry(), gitEnv })
+      await m.restore()
+      await m.openAny(place)
+      return m
+    }
+    expect((await start('first-a', env)).current).toBeUndefined()
+    expect(existsSync(place)).toBe(false)
+
+    const cfg = join(scratch, 'gitconfig-named')
+    writeFileSync(cfg, `[user]\n\tname = ${OWNER.name}\n\temail = ${OWNER.email}\n`)
+    const named = { ...env, GIT_CONFIG_GLOBAL: cfg }
+    const m = await start('first-a', named)
+    expect([m.current?.name, m.current?.root]).toEqual(['My workspace', join(place, 'my-workspace')])
+    expect((await git(m.current!.root, 'log', '--format=%an')).split('\n')).toEqual([OWNER.name])
+
+    const mine = await m.create({ name: 'Mine', location: place })
+    m.close()
+    expect((await start('first-a', named)).current?.root).toBe(mine.root)
+    // new app data beside an old project folder: it is opened, never written over
+    expect((await start('first-b', named)).current?.root).toBe(join(place, 'my-workspace'))
+  }, 60000)
+})
