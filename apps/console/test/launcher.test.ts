@@ -10,21 +10,19 @@ vi.mock('node:child_process', async (original) => ({
   ...(await original<typeof import('node:child_process')>()),
   spawn: (file: string, a: unknown, b?: { env?: Record<string, string> }) => {
     started.push({ file, env: (Array.isArray(a) ? b : (a as typeof b))?.env })
-    // const child = Object.assign(new EventEmitter(), { unref() {}, kill() {}, stdout: new EventEmitter(), stderr: new EventEmitter(), stdin: Object.assign(new EventEmitter(), { end() {}, write() {} }) })
     const output = () => Object.assign(new EventEmitter(), {
-  setEncoding() {},
-})
-
-const child = Object.assign(new EventEmitter(), {
-  unref() {},
-  kill() {},
-  stdout: output(),
-  stderr: output(),
-  stdin: Object.assign(new EventEmitter(), {
-    end() {},
-    write() {},
-  }),
-})
+      setEncoding() {},
+    })
+    const child = Object.assign(new EventEmitter(), {
+      unref() {},
+      kill() {},
+      stdout: output(),
+      stderr: output(),
+      stdin: Object.assign(new EventEmitter(), {
+        end() {},
+        write() {},
+      }),
+    })
     setImmediate(() => child.emit('close', 0))
     return child
   },

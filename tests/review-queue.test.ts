@@ -5,7 +5,8 @@ import { miniPlatform, T } from './helpers.ts'
 /** The review queue stays quick on the embedded database. */
 
 describe('embedded database statistics', () => {
-  it('analyzes the tables by itself, again and again', async () => {
+  // tests/outside-db.ts replaces createPgliteDatabase with real Postgres and ignores analyzeMs
+  it.skipIf(!!process.env.AP_TEST_ON_POSTGRES)('analyzes the tables by itself, again and again', async () => {
     const db = await createPgliteDatabase({ analyzeMs: 50 })
     try {
       await db.exec('create table things (n int); insert into things select generate_series(1,500)')

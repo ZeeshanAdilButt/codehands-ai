@@ -401,7 +401,8 @@ describe('the way back in', () => {
     }
   })
 
-  it('lets the server operator reset a locked out owner without the account key', async () => {
+  // Test seeds via createPgliteDatabase (real Postgres in CI) while the spawned ops CLI opens a fresh embedded DB
+  it.skipIf(!!process.env.AP_TEST_ON_POSTGRES)('lets the server operator reset a locked out owner without the account key', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'ap-2fa-ops-'))
     try {
       const open = async () => {
