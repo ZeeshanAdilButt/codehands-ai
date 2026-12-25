@@ -396,6 +396,8 @@ export const TABLE: Record<string, Entry> = {
   'GET /api/workflows/:name/samples': w({ params: wf }),
   'POST /api/workflows/:name/test-run': w({ params: wf, body: () => ({}) }),
   'GET /api/workflows/:name/playground': w({ params: wf }),
+  // a workflow with a version is left as it is
+  'POST /api/workflows/:name/playground/draft': w({ params: wf, reads: true }),
   'GET /api/workflows/:name/playground/tries': w({ params: wf, same: 'nothing has been tried yet when it is read' }),
   'POST /api/workflows/:name/playground/run': w({ params: wf, body: (f) => ({ run: f.run }) }),
   'POST /api/workflows/:name/playground/keep': w({ params: wf, body: (f) => ({ bundleId: f.bundle, models: { [f.box]: 'fake-fast' } }) }),

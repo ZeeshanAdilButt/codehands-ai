@@ -48,6 +48,13 @@ describe('the Playground', () => {
 
   it('runs a sample of a workflow that was never deployed, on a draft it makes', async () => {
     expect((await call('GET', WF)).body).toMatchObject({ version: null, run: null })
+    // opening it makes the first draft, once, so its prompts are there before anything ran
+    const made = await call('POST', `${WF}/draft`)
+    expect(made.status).toBe(201)
+    expect(await call('POST', `${WF}/draft`)).toEqual({ status: 200, body: { bundleId: made.body.bundleId } })
+    const opened = (await call('GET', WF)).body
+    expect(opened).toMatchObject({ version: made.body.bundleId, run: null })
+    expect(opened.flow.map((s: any) => s.id)).toEqual(expect.arrayContaining(['ticket', 'triage', 'draft']))
     const v = await tried({})
     expect(v.run).toMatchObject({ status: 'finished', mode: 'test' })
     first = v.run.id

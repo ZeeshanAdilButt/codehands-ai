@@ -202,6 +202,21 @@ export function builderRoutes(c: ConsoleContext) {
 
   api.get('/interviews', (ctx) => ctx.json(c.interviews.list().filter((s) => (s.tenant ?? c.tenant) === TT()).map((s) => ({ id: s.id, client: s.client, title: s.title, phase: s.phase, updatedAt: s.updatedAt, steps: s.spec.steps.length, known: Object.values(s.topics).filter((t) => t.status === 'known').length, topics: Object.keys(s.topics).length, blueprint: s.blueprint?.title ?? null, blueprintName: s.blueprint?.name ?? null }))))
 
+  /**
+   * The name a new workflow runs under. Two workflows from one blueprint would else share it, and with it their draft,
+   * their runs and what is live: the second one takes the name the person gave it.
+   */
+  const freeName = async (name: string, own: string) => {
+    const taken = async (n: string) => {
+      const src = sourceOf(n)
+      return (src.kind === 'folder' && src.name !== own) || Object.keys(await c.p.services.deployments.labels(TT(), n)).length > 0
+    }
+    if (!(await taken(name))) return name
+    let free = own
+    for (let i = 2; await taken(free); i++) free = `${own}-${i}`
+    return free
+  }
+
   api.post('/interviews', async (ctx) => {
     const b = await body(ctx, ModelChoice.extend({ id: z.string().regex(/^iv-[a-z0-9]{6,16}$/).optional(), client: z.string().min(1), title: z.string().optional(), provider: Provider, text: z.string().min(1), blueprint: z.string().optional() }))
     const slug = clientSlug(b.client)
@@ -217,6 +232,7 @@ export function builderRoutes(c: ConsoleContext) {
     } catch {
       spec = undefined
     }
+    if (spec?.name) spec = { ...spec, name: await freeName(spec.name, slug) }
     const s = newInterview({ id, client: slug, title: b.title ?? b.client, provider: b.provider, tenant: TT(), ...(hit && spec ? { blueprint: refOf(hit), spec } : {}) })
     c.providers.remember(b.provider)
     // saved only once the first turn succeeds: a failed start would otherwise leave an empty interview behind on every try
@@ -806,7 +822,8 @@ export function builderRoutes(c: ConsoleContext) {
     if (src.kind === 'deployed') return []
     const bpName = src.kind === 'blueprint' ? src.bp.meta.name : src.blueprint
     const holder = { dir: src.dir, meta: { name: src.kind === 'blueprint' ? src.bp.meta.name : `client-${src.name}` } }
-    const trig = Object.entries((src.kind === 'blueprint' ? src.bp.ir : readClientIr(cdir(), src.name)).nodes).find(([, n]) => n.use.startsWith('triggers/'))?.[1]
+    const nodes = Object.values((src.kind === 'blueprint' ? src.bp.ir : readClientIr(cdir(), src.name)).nodes)
+    const trig = nodes.find((n) => n.use.startsWith('triggers/'))
     const schema = trig ? (src.kind === 'folder' ? componentsOf(src.name) : c.p.registry).get(trig.use)?.input : undefined
     // does the input have the shape the trigger takes? (attachments are checked as the references they become)
     const fits = (input: Record<string, unknown>) => {
@@ -829,8 +846,9 @@ export function builderRoutes(c: ConsoleContext) {
       ;(ok ? good : odd).push({ id: `case:${x.index}`, label: `${x.madeUp ? x.name : `${bpName ? 'Blueprint sample' : 'Test case'}: ${x.name}`}${ok ? '' : ' (may not fit what the trigger takes)'}`, input, expectedStatus: e.status, expected: e.text, madeUp: x.madeUp })
     }
     const mails: Sample[] = []
-    // an older folder with no usable case and an email trigger: the synthetic emails of the demo
-    if (!good.length && !bpName && trig?.use === 'triggers/email') loadEmails().forEach((m, i) => mails.push({ id: `email:${i}`, label: `Synthetic email: ${m.subject}`, input: m as any, expected: '', madeUp: false }))
+    // a folder that reads orders from email and has no usable case: the synthetic order emails of the demo. Another
+    // workflow gets none, because an order would say nothing about it.
+    if (!good.length && !bpName && trig?.use === 'triggers/email' && nodes.some((n) => n.use === 'agents/read-order')) loadEmails().forEach((m, i) => mails.push({ id: `email:${i}`, label: `Synthetic email: ${m.subject}`, input: m as any, expected: '', madeUp: false }))
     const out = [...good, ...mails, ...odd]
     return out
   }

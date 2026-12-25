@@ -52,6 +52,10 @@ export function playgroundRoutes(api: Hono<Env>, c: ConsoleContext, d: Playgroun
   }
   type Version = NonNullable<Awaited<ReturnType<typeof versionOf>>>
 
+  /** Every step in the order of the workflow, so the screen can show where the ones to change stand. */
+  const flowOf = async (bundle: Version) =>
+    irToGraph(bundle.ir, await c.p.componentsOf(d.TT(), bundle)).nodes.sort((a, b) => a.x - b.x || a.y - b.y).map((n) => ({ id: n.id, label: n.label, kind: n.kind as string }))
+
   /** The steps of a version that have something to try: the prompts with the text they run with, and the model. */
   const stepsOf = async (bundle: Version) => {
     const registry = await c.p.componentsOf(d.TT(), bundle)
@@ -63,7 +67,11 @@ export function playgroundRoutes(api: Hono<Env>, c: ConsoleContext, d: Playgroun
       const config = { ...(node.config ?? {}), ...(bundle.tuning.nodeConfig[id] ?? {}) }
       const parsed = comp?.config?.safeParse(config)
       const set = (parsed?.success ? parsed.data : config) as { prompt?: unknown; model?: ModelSpec }
-      const keys = [...new Set([...(typeof set.prompt === 'string' ? [set.prompt] : []), ...(comp?.prompts ?? [])])]
+      // a step that names its own prompt does not use the one its component starts with
+      const { prompt: own, ...rest } = config as { prompt?: unknown }
+      const plain = own === undefined ? undefined : comp?.config?.safeParse(rest)
+      const unused = plain?.success ? (plain.data as { prompt?: unknown }).prompt : undefined
+      const keys = [...new Set([...(typeof set.prompt === 'string' ? [set.prompt] : []), ...(comp?.prompts ?? []).filter((k) => k === set.prompt || k !== unused)])]
       return keys.length || set.model ? [{ id, label: node.label ?? id, model: set.model ?? null, keys }] : []
     })
     const texts = new Map<string, { version: number; text: string }>()
@@ -73,6 +81,35 @@ export function playgroundRoutes(api: Hono<Env>, c: ConsoleContext, d: Playgroun
       if (v) texts.set(key, { version: v.version, text: v.text })
     }
     return steps.map(({ keys, ...s }) => ({ ...s, prompts: keys.flatMap((key) => (texts.has(key) ? [{ key, ...texts.get(key)! }] : [])) }))
+  }
+
+  /** The other workflows whose draft or live version uses one of these prompts: they share its versions. */
+  const sharedWith = async (workflow: string, keys: string[]) => {
+    const out: Record<string, string[]> = {}
+    if (!keys.length) return out
+    const rows = await db().query('select distinct workflow, bundle_id from bundle_labels where workflow <> $1', [workflow])
+    for (const r of rows) {
+      const other = await deployments.get(d.TT(), r.bundle_id as string)
+      for (const key of keys) if (other?.tuning.prompts[key] && !out[key]?.includes(other.workflow)) (out[key] ??= []).push(other.workflow)
+    }
+    return out
+  }
+
+  /** An empty input with the fields the trigger takes, for a workflow that has no sample yet. */
+  const blankOf = async (bundle: Version): Promise<Record<string, unknown>> => {
+    const trigger = Object.values(bundle.ir.nodes).find((n) => n.use.startsWith('triggers/'))
+    const shape = trigger && (await c.p.componentsOf(d.TT(), bundle)).get(trigger.use)?.input
+    if (!shape) return {}
+    try {
+      const schema = z.toJSONSchema(shape, { unrepresentable: 'any', io: 'input' }) as { properties?: Record<string, { type?: string; default?: unknown; enum?: unknown[] }> }
+      const empty: Record<string, unknown> = { string: '', number: 0, integer: 0, boolean: false, array: [], object: {} }
+      return Object.fromEntries(Object.entries(schema.properties ?? {}).flatMap(([k, s]) => {
+        const v = s.default ?? s.enum?.[0] ?? (s.type ? empty[s.type] : undefined)
+        return v === undefined ? [] : [[k, v]]
+      }))
+    } catch {
+      return {}
+    }
   }
 
   const known = async (changes: Record<string, ModelSpec>, bundle: Version) => {
@@ -101,11 +138,15 @@ export function playgroundRoutes(api: Hono<Env>, c: ConsoleContext, d: Playgroun
     const behind = await d.draftBehind(name)
     const tried = run?.meta?.try as Tried | undefined
     const picked = samples.find((s) => s.id === ctx.req.query('sample')) ?? samples[0]
+    const steps = bundle ? await stepsOf(bundle) : []
     return ctx.json({
       workflow: name,
       version: bundle?.id ?? null,
       runWith: bundle?.tuning.runWith ?? null,
-      steps: bundle ? await stepsOf(bundle) : [],
+      steps,
+      flow: bundle ? await flowOf(bundle) : [],
+      shared: await sharedWith(name, steps.flatMap((s) => s.prompts.map((p) => p.key))),
+      blank: bundle && !run && !picked ? await blankOf(bundle) : {},
       models: await d.models(),
       fromFolder: d.fromFolder(name),
       behind: behind && behind.bundleId === bundle?.id ? behind : null,
@@ -118,6 +159,13 @@ export function playgroundRoutes(api: Hono<Env>, c: ConsoleContext, d: Playgroun
         models: Object.fromEntries(Object.entries(tried?.nodeConfig ?? {}).flatMap(([id, x]) => (x.model ? [[id, x.model]] : []))),
       } : null,
     })
+  })
+
+  /** The first draft of a workflow that has none yet. One that has a version is left as it is. */
+  api.post('/workflows/:name/playground/draft', async (ctx) => {
+    const name = ctx.req.param('name')
+    const bundle = await versionOf(name)
+    return bundle ? ctx.json({ bundleId: bundle.id }) : ctx.json({ bundleId: (await d.makeDraft(name)).bundleId }, 201)
   })
 
   /** The latest tries of a workflow, with what each of them changed. */
