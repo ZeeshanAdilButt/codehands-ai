@@ -106,6 +106,16 @@ On the left are the workflows, each with its steps that ask a model, in the orde
 
 A text for a customer is added to the prompt or used instead of it. Saving makes a draft; a live one is in use from the next run on, without a deploy. A run keeps the version it started with, over a pause and in a replay. A new version of the text for everyone is used once the workflow is deployed again. Versions compares an earlier version with the live one and makes it live again; Numbers shows what each version did in live runs, and the same by customer.
 
+## Data
+
+On the left are the systems the workspace is connected to, each with its tables; on the right the rows of one table, with the steps that write and read it. What the rows are depends on the system, and the screen says which it is:
+
+- **Practice database** (a stand-in inside this app): the table itself, read only.
+- **Your own tables** (`tables.yaml`): the table itself, live and staging.
+- **Every other system**, a practice web service or a real one: what the runs of this workspace wrote there, from their own record, each row with its run. A real system is never asked, and rows it already had are not shown.
+
+Which step used which table is read from the recorded calls of the latest runs: the tables a SQL statement names, or the last part of a web address (`POST /orders` is a write to `orders`). It reads the common forms of SQL; a second table after a comma is left out. The numbers of the practice order system start again at SO-1001 when the app restarts, so an order is known by its number and its run.
+
 ## Alerts
 
 Three parts. "What happened": what fired (new or all, mark as seen, links to the runs and versions); a delivery that failed is shown under the alert. "What is being watched": the rules in words, with Change limits, Turn off and remove for the owner. "Add a rule" opens a form with a number field per type, an email, a Slack tick (once a webhook is saved), and for success and time rules an opt in to roll live back.
