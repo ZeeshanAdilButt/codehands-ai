@@ -62,6 +62,7 @@
     "packages/*/test",
     "apps/*/src",
     "apps/*/test",
+    "apps/*/scripts",
     "tools",
     "tests",
     "blueprints"

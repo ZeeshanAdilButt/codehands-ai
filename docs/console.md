@@ -80,11 +80,14 @@ They sit behind the same guard as `/v1`, one entry each in `apps/console/src/gat
 | --- | --- |
 | `GET /api/about` | any seat |
 | `GET /api/ai`, `PUT /api/ai/last`, `POST /api/ai/test` | `builder.use` (agency) |
+| `GET /api/ai/phase-usage/:client` (the recorded calls, tokens and costs of one workflow, per phase, provider and model; makes no model call) | `builder.use` |
 | `PUT /api/ai/settings` | `ai.configure` (agency owner) |
 | `GET /api/ai/run-with` (who answers the steps that name no real model, whether Claude Code and Codex are ready, and what each live workflow runs with; `?offer=1` for Home, `?fresh=1` to check again) | `builder.use` |
 | `PUT /api/ai/run-with` (`{ model, live? }`; `model: null` is practice answers; `live: true` also moves live and canary; 409 when that choice is not ready) | `ai.configure` (agency owner) |
 | `GET /api/database`, `POST /api/database/test`, `PUT /api/database`, `DELETE /api/database` | `database.configure` (agency owner, no workspace) |
 | interviews, `GET /api/clients...`, `POST /api/clients/:name/check`, `GET /api/clients/:name/rebuild-check`, `GET /api/interviews/:id/changes`, `PUT /api/interviews/:id/lock`, `POST /api/clients/:name/builds`, `GET /api/builds/:id`, `POST /api/builds/:id/reject`, `GET /api/clients/:name/samples` | `builder.use` |
+| `POST /api/clients/:name/continue` (`{ projectKey? }`; "Continue from files": starts a new interview from the saved plan and makes no model call; 409 when another project is open now, when the workflow was edited after it was generated, or when the files or the blueprint cannot be used) | `builder.use` |
+| `POST /api/builds/:id/review` (`{ provider, model?, rates? }`; sends the proposed diff and the check results to that model and answers its remarks; accepts and rejects nothing; 409 when the build is not waiting for review or is being reviewed already) | `builder.use` |
 | `POST /api/builds/:id/accept`, `POST /api/clients/:name/deploy`, `POST /api/clients/:name/run` | `build.write` (agency) |
 | `GET /api/workflows/:name/graph`, `GET /api/components/source` | `platform.read` (agency) |
 | `GET /api/clients/:name/export` (the workflow as one file for a server: YAML, prompt texts, model entries; 409 when it cannot move) | `builder.use` |

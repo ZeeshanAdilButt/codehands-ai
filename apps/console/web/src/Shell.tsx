@@ -4,7 +4,7 @@ import { useAttention } from './attention'
 import { ChangePassword, FirstPasswordBanner } from './Account'
 import { ClientHome } from './ClientView'
 import { SecurityDialog } from './Security'
-import { CLIENT_NAV, GROUPS, TABS, activeItem, navFor, needsBuilder, type NavGroup, type NavItem } from './nav'
+import { CLIENT_NAV, GROUPS, TABS, activeItem, navFor, needsBuilder, worksWithoutProject, type NavGroup, type NavItem } from './nav'
 import { Palette, navCommands, type Command } from './Palette'
 import { agencyRoute } from './Routes'
 import { Projects, ProjectHeader, type ProjectsInfo } from './screens/Projects'
@@ -176,13 +176,13 @@ export function Shell({ me, reloadMe }: { me: Me; reloadMe: () => Promise<void> 
 
   const items = useMemo(() => (isAgency ? navFor({ owner: isOwner, desktop, hosted }) : CLIENT_NAV.filter((n) => n.who === 'agency' || me.memberships.some((m) => m.role === 'client-admin' && m.tenantId === tenant))), [isAgency, isOwner, desktop, hosted, me.memberships, tenant])
   const [first, second] = hash.split('?')[0].split('/').filter(Boolean)
-  const needProject = desktop && !projectsGet.data!.current
+  const needProject = desktop && !projectsGet.data!.current && !worksWithoutProject(hash)
   const routed = isAgency && !needProject ? agencyRoute(hash, { owner: isOwner, tenant, projects }) : undefined
   const currentKey = needProject ? '/projects' : isAgency ? routed!.key : first ? `/${first}` : '/'
   const current = isAgency ? activeItem(items, currentKey) : items.find((n) => n.path === currentKey || n.also?.includes(currentKey)) ?? items[0]
   // until the workspace of a link is the current one, its screen is not shown: it would ask the wrong workspace
   const view = isAgency && !features.data ? (features.error ? <ErrorBox error={features.error} onRetry={features.reload} /> : <Loading what="the console" />)
-    : needProject ? <Projects info={projectsGet.data!} reload={projects!.reload} /> : wanted && wanted !== tenant && options.length ? (
+    : needProject ? <Projects info={projectsGet.data!} reload={projects!.reload} wanted={activeItem(items.filter((n) => n.path !== '/' && n.path !== '/projects'), hash)?.label} /> : wanted && wanted !== tenant && options.length ? (
     <Card flush><EmptyState icon="users" title="Another workspace">{options.some((o) => o.id === wanted) ? 'Opening it...' : 'This link is for a workspace your account has no seat in.'}</EmptyState></Card>
   ) : !tenant ? (
     <Card flush><EmptyState icon="users" title="No workspace yet">{isAgency ? 'Create the first client workspace with the New client workspace button in the sidebar.' : 'Your account has no workspace yet. Ask your agency.'}</EmptyState></Card>
@@ -240,6 +240,13 @@ export function Shell({ me, reloadMe }: { me: Me; reloadMe: () => Promise<void> 
   }, [items])
   useEffect(() => { if (menu) { const k = (e: KeyboardEvent) => e.key === 'Escape' && setMenu(false); addEventListener('keydown', k); return () => removeEventListener('keydown', k) } }, [menu])
 
+  // going to a screen opens its group once; after that the heading can close it, also while that screen is shown
+  const shown = useRef(first)
+  useEffect(() => {
+    if (shown.current === first) return
+    shown.current = first
+    if (current && closed.includes(current.group)) setClosed(closed.filter((g) => g !== current.group))
+  }, [first])
   const toggleGroup = (g: string) => setClosed(closed.includes(g) ? closed.filter((x) => x !== g) : [...closed, g])
   const badgeOf = (n: NavItem) => (n.badge === 'reviews' ? attention.reviews : n.badge === 'alerts' ? attention.alerts : 0)
 
@@ -322,7 +329,7 @@ export function Shell({ me, reloadMe }: { me: Me; reloadMe: () => Promise<void> 
           <nav className="nav" aria-label="Screens">
             {grouped.map(([g, list]) => {
               const plain = g === 'Home' || !isAgency
-              const open = plain || rail || !closed.includes(g) || list.some((n) => n.path === current?.path)
+              const open = plain || rail || !closed.includes(g)
               return (
                 <div key={g} className="nav-group">
                   {!plain && (rail ? <div className="nav-rule" role="separator" /> : (
@@ -345,7 +352,7 @@ export function Shell({ me, reloadMe }: { me: Me; reloadMe: () => Promise<void> 
 
       <div className="content">
         <main id="main" ref={mainRef} tabIndex={-1} className={`main ${wide ? 'wide' : ''}`} key={`${tenant}:${projectsGet.data?.current?.key ?? ''}:${currentKey}:${wide ? first + second : ''}`}>
-          {desktop && !needProject && <ProjectHeader info={projectsGet.data!} />}
+          {desktop && !!projectsGet.data!.current && <ProjectHeader info={projectsGet.data!} />}
           {!desktop && about.data?.firstLoginPending && <FirstPasswordBanner onChange={() => setChanging(true)} />}
           <Hosted.Provider value={hosted}><Guest.Provider value={me.guest === true}>{inSettings ? (
             <div className="settings">
