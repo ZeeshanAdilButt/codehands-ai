@@ -15,7 +15,7 @@ export interface ProjectsInfo {
 
 interface FileStatus { path: string; code: string; state: string }
 interface Status { isRepo: boolean; branch: string | null; hasCommits: boolean; clean: boolean; files: FileStatus[]; remote: string | null; ahead: number | null }
-interface Current {
+export interface Current {
   project: { name: string; root: string; key: string; blueprint: string | null }
   status: Status
   log: { sha: string; subject: string; author: string; date: string }[]
@@ -57,10 +57,11 @@ function IdentityFields({ id, setId }: { id: { name: string; email: string }; se
 }
 
 /** The first screen of the desktop app: pick or create the folder the whole console works in. */
-export function Projects({ info, reload }: { info: ProjectsInfo; reload: () => void }) {
+export function Projects({ info, reload, wanted }: { info: ProjectsInfo; reload: () => void; /** The screen that was asked for while no project is open. */ wanted?: string }) {
   return (
     <>
       <PageHeader title="Projects" description="A project is a folder with its own git repository. Everything Ask AI writes, and everything you build, is saved in the project you pick here." />
+      {wanted && <div key={wanted} role="status"><Notice tone="warn"><b>{wanted} needs an open project.</b> Create one or open an existing one below. {wanted} opens right after that.</Notice></div>}
       {!info.git.installed && <Notice tone="bad">Git is not installed or not on the PATH. Install Git for Windows, then start Code Hands AI again. Projects need it.</Notice>}
       {info.current && <CurrentProject info={info} reload={reload} />}
       <div className="cards" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 380px), 1fr))' }}>

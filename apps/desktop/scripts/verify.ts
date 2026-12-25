@@ -131,7 +131,7 @@ const pageCall = (c: Cdp): Call => async (method, path, body) => {
 let DEBUG = 0
 const newDebugPort = async () => (DEBUG = await findFreePort([], [9400, 9899]))
 let app: ChildProcess | undefined
-const launch = (extra: string[] = [], e: NodeJS.ProcessEnv = env) => spawn(exe!, [`--remote-debugging-port=${DEBUG}`, '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', ...extra], { env: e, stdio: 'ignore', windowsHide: false })
+const launch = (extra: string[] = [], e: NodeJS.ProcessEnv = env) => spawn(exe!, [`--remote-debugging-port=${DEBUG}`, '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', '--disable-features=CalculateNativeWinOcclusion', ...extra], { env: e, stdio: 'ignore', windowsHide: false })
 const exited = (p: ChildProcess, ms: number) => new Promise<number | null | 'timeout'>((res) => { if (p.exitCode !== null) return res(p.exitCode); const t = setTimeout(() => res('timeout'), ms); p.once('exit', (c) => (clearTimeout(t), res(c))) })
 const lastPort = () => JSON.parse(readFileSync(join(userData, 'shell-settings.json'), 'utf8')).lastPort as number
 
@@ -173,11 +173,30 @@ async function runExe() {
   check('Build it with the stand-in claude gave a diff, type check passed', flow.buildChecks.some((c) => c.name === 'Type check' && c.status === 'pass'), flow.buildChecks.map((c) => `${c.name}:${c.status}`).join(', '))
   check('Accept wrote into the project and Commit committed only those files', flow.commitFiles.join() === flow.accepted.join(), flow.commitFiles.join())
   check('deploy and a sample run from the project files finished', flow.runStatus === 'finished')
+  // the headings of the menu open and close their own list, also the one that holds the screen that is shown
+  const group = (label: string) => cdp.eval<{ open: string | null; links: number } | null>(`(() => { const b = [...document.querySelectorAll('.nav-group-head')].find((x) => x.textContent.trim() === ${JSON.stringify(label)}); return b && { open: b.getAttribute('aria-expanded'), links: b.parentElement.querySelectorAll('a').length } })()`)
+  const toggle = async (label: string) => {
+    await cdp.eval(`[...document.querySelectorAll('.nav-group-head')].find((x) => x.textContent.trim() === ${JSON.stringify(label)})?.click()`)
+    await sleep(300)
+    return group(label)
+  }
+  await cdp.eval('localStorage.removeItem("jiffy-nav-closed"); location.hash = "/projects"; location.reload()')
+  await sleep(3000)
+  for (const label of ['Build', 'Operate']) {
+    const before = await group(label)
+    const shut = await toggle(label)
+    const again = await toggle(label)
+    check(`the ${label} heading of the menu hides and shows its list`, before?.open === 'true' && before.links > 0 && shut?.open === 'false' && shut.links === 0 && again?.open === 'true' && again.links === before.links, JSON.stringify([before, shut, again]))
+  }
+  await toggle('Operate')
+  await cdp.eval('location.hash = "/deployments"')
+  await sleep(1000)
+  const reopened = await group('Operate')
+  check('going to a screen opens the closed list it is in', reopened?.open === 'true' && reopened.links > 0, JSON.stringify(reopened))
+
   // look at the app again with a project open
   await cdp.eval('location.hash = "/clients/demo-orders"; location.reload()')
   await sleep(3000)
-  await cdp.shot('03-client-desktop.png')
-  await cdp.shot('04-client-375.png', 375, 800)
   const press = async (label: string) => {
     for (let i = 0; i < 60; i++) {
       if (await cdp.eval<boolean>(`(() => {
@@ -188,8 +207,14 @@ async function runExe() {
       })()`)) return
       await sleep(250)
     }
-    throw new Error('Button missing or disabled: ' + label)
+    await cdp.shot('missing-button.png')
+    throw new Error(`Button missing or disabled: ${label}. The window shows ${await cdp.eval<string>('location.hash')}: ${(await bodyText()).replace(/\s+/g, ' ').slice(0, 600)}`)
   }
+  await press('Code')
+  for (let i = 0; i < 40 && !/Team handoff/.test(await bodyText()); i++) await sleep(250)
+  check('the workflow Code tab shows the saved-file handoff', /Team handoff/.test(await bodyText()) && /Continue from files/.test(await bodyText()))
+  await cdp.shot('03-client-desktop.png')
+  await cdp.shot('04-client-375.png', 375, 800)
   await press('Review workflow files')
   const ui = windowUi(cdp)
   await ui.waitFor('.file-chips input:checked', 15_000)
@@ -309,10 +334,32 @@ async function runExeTestRun() {
   const wasEmpty = !existsSync(ud)
   const t0 = Date.now()
   app = launch([], env2)
-  const cdp = await Cdp.connect(DEBUG, 'http://127.0.0.1:')
+  let cdp: Cdp
+  try {
+    cdp = await Cdp.connect(DEBUG, 'http://127.0.0.1:')
+  } catch (e) {
+    for (const f of [join(ud, 'logs', 'server.log'), join(ud, 'logs', 'shell.log')]) if (existsSync(f)) writeFileSync(join(outDir, 'testrun-' + basename(f)), readFileSync(f))
+    throw e
+  }
   check('test run: the app starts on an EMPTY data folder and loads the console', wasEmpty, `${((Date.now() - t0) / 1000).toFixed(1)} s`)
   for (let i = 0; i < 40 && !/Open an existing project/.test(await cdp.eval<string>("(document.body && document.body.innerText) || ''")); i++) await sleep(500)
   check('test run: nothing is set up yet (Projects asks for New project)', /New project/.test(await cdp.eval<string>("(document.body && document.body.innerText) || ''")))
+  // before a project is open a click in the menu opens the screen or says what is missing, never the same page without a word
+  const clickNav = async (hash: string) => {
+    const there = await cdp.eval<boolean>(`(() => { const a = document.querySelector('aside a[href="#${hash}"]'); if (!a) return false; a.click(); return true })()`)
+    await sleep(1200)
+    return there ? cdp.eval<string>("(document.querySelector('main') || document.body).innerText") : 'no such link'
+  }
+  for (const hash of ['/setup', '/blueprints']) {
+    const text = await clickNav(hash)
+    check(`no project open: the menu opens ${hash}`, text !== 'no such link' && !/Open an existing project/.test(text), text.replace(/\s+/g, ' ').slice(0, 80))
+  }
+  for (const [hash, label] of [['/ask', 'Ask AI'], ['/runs', 'Runs'], ['/workflows', 'Workflows']]) {
+    const text = await clickNav(hash)
+    check(`no project open: ${label} says it needs one`, text.includes(`${label} needs an open project`) && /New project/.test(text), text.replace(/\s+/g, ' ').slice(0, 80))
+  }
+  await cdp.eval('location.hash = "/projects"')
+  await sleep(500)
   try {
     const r = await runTestRunFlow({ call: pageCall(cdp), ui: windowUi(cdp), location: join(s2, 'projects'), project: 'Northwind Check', identity, northwind: haveNorthwind ? northwind : undefined, log: (m) => console.log('      ' + m) })
     check('test run: interview from the order intake blueprint generated 7 cases and 6 fixtures into the folder', r.casesGenerated === 7 && r.fixturesGenerated === 6, `${r.casesGenerated} cases, ${r.fixturesGenerated} fixtures`)

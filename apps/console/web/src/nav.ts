@@ -81,6 +81,12 @@ export const needsBuilder = (address: string): boolean => {
   return first === 'clients' || NAV.some((n) => n.builder && n.path === '/' + first)
 }
 
+/** Desktop: what can be opened before a project is. The settings and the blueprints are not part of a project folder. */
+export const worksWithoutProject = (address: string): boolean => {
+  const path = '/' + (address.split('?')[0].split('/').filter(Boolean)[0] ?? '')
+  return path === '/blueprints' || NAV.some((n) => n.group === 'Settings' && n.path === path)
+}
+
 /** The nav item a screen address belongs to (`/workflow/x` is Workflows, `/proposals` is Quality). */
 export function activeItem(items: NavItem[], address: string): NavItem | undefined {
   const path = '/' + (address.split('?')[0].split('/').filter(Boolean)[0] ?? '')

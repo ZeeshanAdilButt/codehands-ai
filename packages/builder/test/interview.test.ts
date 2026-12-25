@@ -180,6 +180,26 @@ describe('sessions: later turns send only what changed', () => {
     await takeTurn(s, { text: 'more' }, c)
     expect(calls[1].prompt).toContain('CURRENT SPEC (it changed since your last reply)')
   })
+  it('changing models within a CLI or switching providers sends context without the prior session id', async () => {
+    const { provider, calls } = sessionProvider(n => reply('turn ' + n))
+    let model = 'planner'
+    provider.sessionModel = () => model
+    const ctx = { provider, catalog, sessionDir: '/tmp/iv' }
+    let s = await takeTurn(fresh(), { text: 'Orders arrive by email.' }, ctx)
+    model = 'implementer'
+    s = await takeTurn(s, { text: 'Check the plan.' }, ctx)
+    expect(s.session).toMatchObject({ model: 'implementer', turns: 1 })
+    provider.id = 'codex-cli'
+    s = await takeTurn(s, { text: 'Continue here.' }, ctx)
+    for (const call of calls.slice(1)) {
+      expect(call.session.id).toBeUndefined()
+      expect(call.prompt).toContain('CURRENT SPEC')
+      expect(call.prompt).toContain('Orders arrive by email.')
+      expect(call.prompt).toContain('Which system holds the data?')
+    }
+    await takeTurn(s, { text: 'Review.' }, ctx)
+    expect(calls[3].session.id).toBe('sess-1')
+  })
   it('a lost session is replaced by a fresh one with the full context', async () => {
     const { provider, calls } = sessionProvider((n) => (n === 2 ? new SessionLostError('claude-cli', 'gone') : reply(`r${n}`)))
     const c = { provider, catalog, sessionDir: '/tmp/iv' }

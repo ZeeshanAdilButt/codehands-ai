@@ -149,6 +149,27 @@ describe('Codex CLI provider (fake executable)', () => {
     const out = await new CodexCliProvider({ ...cli('codex', { FAKE_SIGNED_OUT: '1' }), model: () => undefined }).check()
     expect(out.ready).toBe(false)
   })
+  it('never asks for approval, and says why Codex failed instead of the notice it prints at every start', async () => {
+    const rec = join(dir, 'codex-notice.jsonl')
+    const make = (env: Record<string, string>) => new CodexCliProvider({ ...cli('codex', { FAKE_RECORD: rec, FAKE_NOTICE: '1', ...env }), model: () => undefined })
+    const session = { dir: join(dir, 'iv-notice') }
+    const ask = { system: '', prompt: 'Q' }
+    const good = make({})
+    await good.chat(ask)
+    await good.chat({ ...ask, session })
+    await good.chat({ ...ask, session: { ...session, id: 'thread-abc' } })
+    const calls = readFileSync(rec, 'utf8').trim().split('\n').map((l) => JSON.parse(l).args as string[])
+    expect(calls).toHaveLength(3)
+    for (const args of calls) expect(args[args.indexOf('-c') + 1]).toBe('approval_policy=never')
+
+    const limit = make({ FAKE_LIMIT: "You've hit your usage limit." })
+    await expect(limit.chat(ask)).rejects.toThrow("Codex failed: You've hit your usage limit.")
+    await expect(limit.chat({ ...ask, session })).rejects.toThrow("Codex failed: You've hit your usage limit.")
+    // the word "thread" in the notice is not a lost conversation
+    await expect(limit.chat({ ...ask, session: { ...session, id: 'thread-abc' } })).rejects.not.toBeInstanceOf(SessionLostError)
+    await expect(make({ FAKE_LIMIT: JSON.stringify({ type: 'error', status: 400, error: { message: 'That model is not supported.' } }) }).chat({ ...ask, session })).rejects.toThrow('Codex failed: That model is not supported.')
+    await expect(make({ FAKE_STDERR: 'Error: unknown option' }).chat({ ...ask, session })).rejects.toThrow('Codex failed: Error: unknown option')
+  })
   it('chat reads the last message file; build uses the workspace-write sandbox in the working copy', async () => {
     const rec = join(dir, 'codex.jsonl')
     const p = new CodexCliProvider({ ...cli('codex', { FAKE_RECORD: rec, FAKE_ANSWER: 'codex says hi', FAKE_WRITE: 'c.ts' }), model: () => undefined })

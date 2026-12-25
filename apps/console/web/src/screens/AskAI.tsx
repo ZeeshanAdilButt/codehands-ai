@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ApiError, GET, POST, PUT, getTenant, go, useGet, when } from '../api'
 import { readDraft, writeDraft } from '../session-draft'
 import { AskWith } from '../AskWith'
+import { PhaseModels, usePhaseModels, type InterviewPhase } from '../PhaseModels'
 import { Canvas, type Graph } from '../Canvas'
 import { Button, Card, Chip, confirmDialog, EmptyState, Field, Icon, Input, LinkButton, InlineError, Loading, Notice, PageHeader, ProgressBar, Select, Skeleton, Textarea, toast, usePersisted, type IconName } from '../ui'
 import { TurnProgress, clock } from '../TurnProgress'
@@ -12,9 +13,10 @@ interface SpecChange { area: string; change: 'added' | 'removed' | 'changed'; id
 interface Message { id: string; role: 'owner' | 'builder' | 'system'; text: string; at: string; questionIds?: string[]; changes?: SpecChange[]; held?: string[] }
 interface Changes { generatedBefore: boolean; changes: SpecChange[]; files: { path: string; status: 'new' | 'changed' | 'kept' }[]; rebuild: { id: string; label: string; files: string[] }[]; stale?: string[] }
 interface Interview {
+  handoffRevision?: string
   id: string; client: string; title: string; phase: 'describe' | 'asking' | 'review' | 'generated'; messages: Message[]; questions: Question[]
   topics: Record<string, { status: string; note?: string }>; spec: any; turn: number; generatedAt?: string; provider?: string; blueprint?: { name: string; title: string }
-  session?: { provider: string; id: string; turns: number }; lastTurn?: { provider: string; ms: number; mode: 'new session' | 'continued' | 'one-off'; promptChars: number }
+  session?: { provider: string; model?: string; id: string; turns: number }; lastTurn?: { provider: string; ms: number; mode: 'new session' | 'continued' | 'one-off'; promptChars: number }
 }
 interface View { interview: Interview; graph: Graph | null; graphError?: string; topics: Topic[]; can: { ok: boolean; blockers: string[]; gaps: string[]; partial: string[] }; built?: string[]; locked?: string[]; stale?: string[] }
 
@@ -53,7 +55,10 @@ export function AskList() {
   const bps = useGet<any[]>('/v1/blueprints')
   const near = useGet<any[]>(text.trim().length > 12 ? `/v1/blueprints?q=${encodeURIComponent(text.trim())}` : null)
   const closest = near.data?.find((b) => b.score > 0)
-  const [provider, setProvider] = useState<string | null>(null)
+  const choices = usePhaseModels()
+  const [fallback, setProvider] = useState<string | null>(null)
+  const selected = choices.pick('understand', fallback)
+  const provider = selected.provider
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
   const [id, setId] = useState(newId)
@@ -62,7 +67,7 @@ export function AskList() {
     setBusy(true)
     setError(undefined)
     try {
-      const v = await POST<View>('/api/interviews', { id, client: client || about.data?.workspace || 'client', provider, text, blueprint })
+      const v = await POST<View>('/api/interviews', { id, client: client || about.data?.workspace || 'client', ...selected, text, blueprint })
       writeDraft(draftKey, { client: '', text: '' })
       go(`/ask/${v.interview.id}`)
     } catch (e) {
@@ -94,7 +99,8 @@ export function AskList() {
               {(bps.data ?? []).map((b) => <option key={b.name} value={b.name}>{b.title}</option>)}
             </Select></Field>
           </div>
-          <AskWith value={provider} onChange={setProvider} compact />
+          <PhaseModels choices={choices} phase="understand" />
+          {!choices.routes.understand?.provider && <AskWith value={fallback} onChange={setProvider} compact />}
           {error && <Notice tone="bad" action={<Button size="sm" onClick={() => void start()}>Try again</Button>}>{error}</Notice>}
           <div className="row">
             <Button variant="primary" size="lg" type="submit" loading={busy} disabled={!!why}>{busy ? 'Starting' : 'Start'}</Button>
@@ -150,7 +156,13 @@ export function AskInterview({ id }: { id: string }) {
   const [view, setView] = useState<View>()
   const [error, setError] = useState<{ text: string; retry: Try } | undefined>()
   const [loadErr, setLoadErr] = useState<string>()
-  const [provider, setProvider] = useState<string | null>(null)
+  const choices = usePhaseModels()
+  // empty: a normal reply, sent without a phase instruction and with the model chosen for Plan
+  const [chosen, setChosen] = useState<InterviewPhase | ''>('')
+  const phase = chosen || 'plan'
+  const [fallback, setProvider] = useState<string | null>(null)
+  const selected = choices.pick(phase, fallback)
+  const provider = selected.provider
   const [busy, setBusy] = useState<'turn' | 'generate' | 'fix' | null>(null)
   // what is typed is kept in this browser as you type, so a closed tab or a failed send loses nothing
   const [draft, setDraft] = usePersisted<Draft>(`jiffy-draft:${id}`, EMPTY)
@@ -199,7 +211,7 @@ export function AskInterview({ id }: { id: string }) {
     setError({ text: (e as Error).message, retry })
   }
   const bodyNow = () => ({
-    provider, text: text.trim() || undefined,
+    ...selected, phase: chosen || undefined, text: text.trim() || undefined,
     answers: open.filter((q) => skips[q.id] || answers[q.id]?.trim()).map((q) => (skips[q.id] ? { questionId: q.id, skipped: true } : { questionId: q.id, text: answers[q.id] })),
   })
 
@@ -209,7 +221,7 @@ export function AskInterview({ id }: { id: string }) {
     try {
       if (t.kind === 'turn') apply(await POST<View>(`/api/interviews/${id}/turn`, t.body))
       else {
-        apply(await POST<View>(`/api/interviews/${id}/fix`, { provider }))
+        apply(await POST<View>(`/api/interviews/${id}/fix`, choices.pick('analyze', fallback ?? provider)))
         setGen(undefined)
         toast('Ask AI changed the workflow. Write it again to save the files.')
       }
@@ -252,7 +264,7 @@ export function AskInterview({ id }: { id: string }) {
 
   const known = Object.values(iv.topics).filter((t) => t.status === 'known').length
   const check = gen?.check
-  const continued = iv.session?.provider === provider && !!iv.session?.id
+  const continued = iv.session?.provider === provider && !!iv.session?.id && (!selected.model || selected.model === iv.session.model)
   const boxes = iv.spec.steps.length + (iv.spec.trigger ? 1 : 0)
   const sendLabel = answered + skipped > 0 ? `Send ${[answered ? `${answered} answer${answered > 1 ? 's' : ''}` : '', skipped ? `${skipped} skip${skipped > 1 ? 's' : ''}` : '', text.trim() ? 'a note' : ''].filter(Boolean).join(', ')}` : 'Send'
 
@@ -279,6 +291,12 @@ export function AskInterview({ id }: { id: string }) {
       <div className="workbench">
         <section className="wb-chat" aria-label="Conversation">
           <div className="msgs" ref={msgsRef} tabIndex={0} aria-live="polite" aria-label="Conversation so far">
+            {iv.handoffRevision && !iv.messages.length && <div className="turn builder">
+              <b>Continuing from the saved workflow</b>
+              <p>{iv.spec.summary || iv.title}</p>
+              <p>{iv.spec.steps.length} steps · {iv.spec.tests.length} planned tests · {view.locked?.length ?? 0} locked steps</p>
+              <p>Review the plan and describe the next change. Your selected model receives the specification and checklist when you send your message.</p>
+            </div>}
             {iv.messages.map((m) => (
               <div key={m.id} className={`turn ${m.role}`}>
                 <span className="turn-who">{m.role === 'owner' ? 'You' : 'Code Hands AI'}</span>
@@ -327,7 +345,14 @@ export function AskInterview({ id }: { id: string }) {
             <Field label={open.length ? "Anything else to add? (optional)" : "Add something, correct something, or answer in your own words"}>
               <Textarea rows={2} value={text} onChange={(e) => setDraft({ ...draft, text: e.target.value })} placeholder="Write here" onKeyDown={(e) => e.key === 'Enter' && (e.ctrlKey || e.metaKey) && hasInput && !busy && provider && send()} />
             </Field>
-            <AskWith value={provider} onChange={setProvider} compact />
+            <div className="row">
+              <Select aria-label="Current phase" disabled={!!busy} value={chosen} onChange={e => setChosen(e.target.value as InterviewPhase | '')}>
+                <option value="">Normal reply</option><option value="understand">Understand</option><option value="plan">Plan</option><option value="analyze">Analyze</option>
+              </Select>
+              <PhaseModels choices={choices} phase={phase} client={iv.client} />
+            </div>
+            {!choices.routes[phase]?.provider && <AskWith value={fallback} onChange={setProvider} compact />}
+            {provider && iv.provider && provider !== iv.provider && <span className="small muted">The new provider receives the plan, checklist, question history and recent messages. The previous provider’s session stays separate.</span>}
             {iv.lastTurn && !busy && <span className="small muted" data-testid="last-turn" title={iv.lastTurn.mode === 'continued' ? 'It continued the conversation and sent only what changed.' : iv.lastTurn.mode === 'new session' ? 'It started a conversation, so later turns send only what changed.' : 'This provider gets the whole context every turn.'}>Last answer took {clock(iv.lastTurn.ms)} with {providerName(iv.lastTurn.provider)}.</span>}
             <div className="composer-row">
               <span className="saved-note">{hasDraft ? <><Icon name="check" size={12} />Draft saved on this computer</> : !provider ? 'Pick who answers first.' : !hasInput ? 'Answer a question or write something.' : 'Ctrl+Enter sends.'}</span>

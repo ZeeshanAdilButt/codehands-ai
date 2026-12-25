@@ -109,6 +109,24 @@ describe('an API key that the service refuses', () => {
     expect((await p.check()).detail).not.toMatch(/key not verified/i)
   })
 
+  it('a key refused in a phase with a model of its own is refused in AI settings too, for every kind of provider', async () => {
+    const { s, fetch } = service()
+    const anthropic = new AnthropicApiProvider({ apiKey: () => 'sk-test-1111', model: () => 'main-model', fetch })
+    s.status = 401
+    await expect(anthropic.withModel('phase-model').chat({ system: '', prompt: 'x' })).rejects.toThrow(/refused/)
+    s.down = true // only the refused call can say it now
+    expect(await anthropic.check()).toMatchObject({ ready: false, refused: true })
+
+    const api = {
+      id: 'compatible' as const, label: 'compatible', keyName: 'COMPATIBLE_API_KEY', defaultModel: '',
+      configuration: async () => ({ apiKey: 'k1', baseUrl: 'https://example.test/v1' }),
+      generate: async (): Promise<{ text: string }> => { throw new Error('compatible 401. Check the API key and model access.') },
+    }
+    const chat = new ChatApiProvider(api, () => 'main-model', fetch)
+    await expect(chat.withModel('phase-model').chat({ system: '', prompt: 'x' })).rejects.toThrow(/401/)
+    expect(await chat.check()).toMatchObject({ ready: false, refused: true })
+  })
+
   it('the registry forgets its kept answer when a call is refused', async () => {
     const { s, fetch } = service()
     const reg = new ProviderRegistry({ settings: new SettingsStore(join(dir, 'r.json')), env: { ANTHROPIC_API_KEY: 'sk-1' }, anthropicFetch: fetch, claude: { command: 'not-installed-xyz' }, codex: { command: 'not-installed-xyz' } })

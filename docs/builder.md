@@ -109,6 +109,41 @@ The compiler check also checks a box that still needs code against its generated
 
 Regenerating overwrites a file only if it still matches what was written last time. A file you edited is kept and listed.
 
+## Choose models by phase
+
+Open **Phase models & cost** from Ask AI or a workflow. Pick a provider and optionally enter an exact model ID supported by that provider. A blank ID uses the configured model. **Ask with** keeps the regular picker. These preferences belong to the current workspace in this browser and stay outside the project repository.
+
+| Phase | When it runs | Example choice |
+| --- | --- | --- |
+| Understand | First message or a clarifying turn | Low-cost model for gathering requirements |
+| Plan | A normal reply, or select Plan in the conversation and send a message | Low-cost model for the first draft |
+| Analyze | Select Analyze or request a compiler fix | Stronger reasoning for complex cases |
+| Implement | Build it, including generated tests and repairs | A coding model through Codex or Claude Code |
+| Review | Request AI review on a pending build and confirm | An independent reviewer |
+
+A normal reply uses the Plan model but adds no phase instruction. Selecting Understand, Plan or Analyze adds the instruction of that phase to your messages until you change it back.
+
+The selector changes the next request. It does not start a five-call sequence. Review shares allowed diffs and check outcomes with the chosen provider. It leaves the approval decision to the human reviewer.
+
+Open the dialog on an interview or workflow to compare local totals by phase, provider and model. If you enter both prices, the estimate for a call is `(input tokens × input rate + output tokens × output rate) / 1,000,000`. Reported costs take precedence. Missing counts or rates leave the cost unknown. Subscription figures and estimates can differ from invoices. Rates apply to future calls only. Viewing costs never runs a model.
+
+## Share a workflow through Git
+
+Keep platform development in the public source repository. Give each client team a separate private project repository and grant access only to authorized collaborators.
+
+1. **Plan.** Choose a model under **Ask with**. Describe the process, review the plan and lock decisions you want to keep. **Generate files** writes the plan to `spec.json` and stores checklist statuses and explicit locks in `.jiffy/rebuild.json`. Generate again to share later planning changes.
+2. **Implement.** Choose a coding model under **Build it**. For example, use a lower-cost planning model first and select Codex for coding. The build task includes up to 1,200 characters of the workflow goal, each requested step's purpose, and paths to its contracts and tests. Review the diff, check the tests and accept the code you want to keep. The model choice for running an individual workflow step is separate.
+3. **Save a version.** Open **Team handoff**. In the desktop app, use **Projects → Commit changes** and review all changed files for this workflow. Include the project scaffold, workflow definition, specification, schemas, prompts, connection names, accepted code, tests, safe fixtures and hidden `.jiffy` records. The smaller commit after Accept can leave planning files out. A commit is local until you push to the team's private repository.
+4. **Continue.** A teammate clones the private project, opens the folder containing `jiffy.project.json` and selects the same workspace. In the workflow, select **Continue from files**. This creates a new local interview without calling a provider. Review the saved plan and choose a model for the next message. Commit further changes on a branch and review the diff together.
+
+For the browser console, point `JIFFY_CLIENTS_DIR` at the private checkout's `clients` directory before starting the server. Commit and push with Git in that checkout. The public checkout ignores new client folders. Already tracked demo files still appear in Git.
+
+**What travels.** The specification can include business details, test inputs and notes. Review those, fixtures and prompts before pushing. Keep keys, vaults, chat logs, session IDs, run data and real customer records outside Git. Each collaborator sets up their own connections. Only open trusted projects because they can contain executable components.
+
+**Switching models.** Inside one local interview, changing provider or the configured CLI model starts a fresh conversation with the specification, checklist, locks, question history and up to six recent messages. A cloned project starts without those private messages or question history. Built steps are detected from the files and locked by default. Older folders without saved checklist statuses use partial or missing statuses from the specification.
+
+**Conflicting versions.** A handoff checks the generated specification and workflow against the rebuild record when available. If a pull changes the source files during the new interview, Generate stops. Compare the branch changes and reopen the latest matching version with **Continue from files**. Hand edits to a workflow do not automatically update the planning specification.
+
 ## Compile errors
 
 The same compiler the platform uses runs over `workflow.yaml` (every mapping type checked against the contracts). Errors name the box by its label and carry a hint. The Ask AI screen has "Ask the builder to fix this", which sends the errors back as the next turn.

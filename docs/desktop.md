@@ -90,7 +90,7 @@ In desktop mode the server also:
 
 ## Projects
 
-The first screen until a project is open (after that the first screen is Home, and Projects is one click away). A project is a folder with its own git repository. The whole console (Ask AI, `workflow.yaml`, schemas, prompts, tests, components, the Code tab, canvas editing, Build it) reads and writes in `<project>\clients\<workspace>\<name>\` of the open project. Without desktop mode the root stays the repository's own `clients` folder, as before.
+The first screen until a project is open (after that the first screen is Home, and Projects is one click away). Until then Settings and Blueprints open as usual; every other entry of the menu shows Projects with a line that says it needs a project. A project is a folder with its own git repository. The whole console (Ask AI, `workflow.yaml`, schemas, prompts, tests, components, the Code tab, canvas editing, Build it) reads and writes in `<project>\clients\<workspace>\<name>\` of the open project. Without desktop mode the root stays the repository's own `clients` folder, as before.
 
 **New project**: a name, a location (default `Documents\Code Hands AI\projects`) and optionally a starting blueprint. The app makes the folder, runs `git init` (branch `main`), writes the scaffold (`.gitignore`, `README.md`, `CLAUDE.md`, `tsconfig.json`, `jiffy.project.json`, `clients/`, and a vendored copy of the component contract and `zod` in `.jiffy/sdk/` so type checks and tests work with no internet) and makes the first commit under your own git identity (`git config user.name` and `user.email`; if they are not set the app asks and saves them in that repository only). No co-author line, no tool credit.
 

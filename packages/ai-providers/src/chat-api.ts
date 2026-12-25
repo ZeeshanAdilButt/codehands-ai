@@ -17,7 +17,14 @@ const counted = (n: number | undefined) => n || undefined
 
 export class ChatApiProvider implements AiProvider {
   keyState = new KeyState()
-  constructor(private api: ChatApi, private model: () => string | undefined, private fetch?: typeof globalThis.fetch) {}
+  constructor(private api: ChatApi, private model: () => string | undefined, private fetch?: typeof globalThis.fetch, private loginModel = model) {}
+  sessionModel() { return this.model()?.trim() || this.api.defaultModel }
+  /** The new provider reports a refused key under the model everyone else uses, so AI settings hears of it. */
+  withModel(id: string) {
+    const p = new ChatApiProvider(this.api, () => id, this.fetch, this.loginModel)
+    p.keyState = this.keyState
+    return p
+  }
   get id() { return this.api.id }
   get label() { return this.api.label + ' API key' }
 
@@ -44,7 +51,7 @@ export class ChatApiProvider implements AiProvider {
       api: { model, source, baseUrl, keyName },
       ...(apiKey ? { login: { billing: 'api-key' as const, source: source === 'environment' ? keyName : 'Encrypted vault', summary: `${label} may charge for each call.` } } : {}),
     }
-    return { status, apiKey, mark: KeyState.mark(apiKey, model, baseUrl) }
+    return { status, apiKey, mark: KeyState.mark(apiKey, this.loginModel()?.trim() || this.api.defaultModel, baseUrl) }
   }
 
   async chat(req: ChatRequest): Promise<ChatResult> {

@@ -33,6 +33,8 @@ export interface RebuildRecord {
   version: 1
   inputs: GenerationInputs
   files: Record<string, string>
+  /** Portable planning state. Never serialize an InterviewState into the repository. */
+  handoff?: { topics: Record<string, string>; locked: string[] }
 }
 
 export const REBUILD_FILE = '.jiffy/rebuild.json'
