@@ -35,7 +35,7 @@ type Phase =
 const money = (n: number) => `$${n.toFixed(n < 1 ? 4 : 2)}`
 const seconds = (ms: number | null) => (ms === null ? 'not known' : ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`)
 const tone = (k: Outcome['kind']) => (k === 'finished' ? 'success' : k === 'waiting' ? 'accent' : k === 'cancelled' ? undefined : 'danger') as 'success' | 'accent' | 'danger' | undefined
-const kindWord = (k: Outcome['kind']) => ({ finished: 'Finished', waiting: 'Waiting for a person', failed: 'Failed', refused: 'Refused', cancelled: 'Cancelled', running: 'Running' })[k]
+const kindWord = (k: Outcome['kind']) => ({ finished: 'Finished', waiting: 'Waiting', failed: 'Failed', refused: 'Refused', cancelled: 'Cancelled', running: 'Running' })[k]
 
 /**
  * "Run a test": pick a sample, press the button, see what happened in plain words. It deploys a draft when there is none,
@@ -208,8 +208,8 @@ function Result({ phase, deployedNow, sample, again, keepWaiting, onTestSystem }
       {same !== undefined && <p className="small muted">{same ? 'That is what the sample said would happen.' : 'That is different from what the sample said would happen.'}</p>}
       {o.path.length > 0 && (
         <div className="col" style={{ gap: 4 }}>
-          <span className="small muted">The path through the boxes</span>
-          <ol className="row" style={{ listStyle: 'none', padding: 0, margin: 0, gap: 6 }} aria-label="Path through the boxes">
+          <span className="small muted">The path through the steps</span>
+          <ol className="row" style={{ listStyle: 'none', padding: 0, margin: 0, gap: 6 }} aria-label="Path through the steps">
             {o.path.map((p, i) => <li key={`${p.id}-${i}`}><Chip status={p.state === 'failed' ? 'danger' : p.state === 'waiting' ? 'accent' : undefined}>{p.label}{p.exit ? ` (${p.exit})` : ''}</Chip></li>)}
           </ol>
         </div>

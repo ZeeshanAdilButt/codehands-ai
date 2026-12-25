@@ -4,36 +4,51 @@ import { defineComponent } from '../define.ts'
 import { VerifiedOrder } from '../schemas.ts'
 
 type Order = z.infer<typeof VerifiedOrder>
-type Check = (o: Order) => boolean
+/** What is wrong with the order, one sentence for each thing. Nothing wrong: an empty list. */
+type Check = (o: Order) => string[]
+
+const money = (n: number) => n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+const named = (l: Order['lines'][number]) => l.sku ?? l.description
 
 /** Checks written in plain words. Each phrase maps to one test. */
 export function parseCheck(text: string): Check | undefined {
   const t = text.trim().toLowerCase()
-  if (t === 'all products found') return (o) => o.allFound
-  if (t === 'customer found') return (o) => o.customerFound
-  if (t === 'no price mismatch') return (o) => o.lines.every((l) => l.priceOk)
+  if (t === 'all products found') return (o) => o.lines.filter((l) => !l.found).map((l) => `The product ${named(l)} is not known`)
+  if (t === 'customer found') return (o) => (o.customerFound ? [] : [o.customerName ? `The customer ${o.customerName} is not known` : 'The order does not say who the customer is'])
+  if (t === 'no price mismatch') {
+    return (o) => o.lines.filter((l) => !l.priceOk).map((l) => `The price of ${named(l)} is ${money(l.unitPrice!)} in the order and ${money(l.erpPrice!)} with us`)
+  }
   let m = /^total under (\d+(?:\.\d+)?)$/.exec(t)
-  if (m) return (o) => o.total < Number(m![1])
+  if (m) {
+    const limit = Number(m[1])
+    return (o) => (o.total < limit ? [] : [`The total is ${money(o.total)}, and from ${money(limit)} on a person decides`])
+  }
   m = /^every quantity under (\d+)$/.exec(t)
-  if (m) return (o) => o.lines.every((l) => l.qty < Number(m![1]))
+  if (m) {
+    const limit = Number(m[1])
+    return (o) => o.lines.filter((l) => l.qty >= limit).map((l) => `${l.qty} of ${named(l)} is unusually many`)
+  }
   m = /^at most (\d+) lines$/.exec(t)
-  if (m) return (o) => o.lines.length <= Number(m![1])
+  if (m) {
+    const limit = Number(m[1])
+    return (o) => (o.lines.length <= limit ? [] : [`The order has ${o.lines.length} lines, more than ${limit}`])
+  }
   return undefined
 }
 
 export default defineComponent({
   kind: 'decision',
   name: 'decisions/checks',
-  description: 'Several checks written in plain words. All pass: exit yes. Any fails: exit no.',
+  description: 'Several checks written in plain words. All pass: exit yes. Any fails: exit no, and `failed` says what is wrong in sentences for the person who looks at it.',
   config: z.object({ checks: z.array(z.string()).min(1) }).superRefine((c, ctx) => {
     for (const [i, s] of c.checks.entries()) if (!parseCheck(s)) ctx.addIssue({ code: 'custom', path: ['checks', i], message: `unknown check "${s}"` })
   }),
   ports: ['yes', 'no'],
   input: z.object({ verified: VerifiedOrder }),
-  output: z.object({ passed: z.boolean(), results: z.array(z.object({ check: z.string(), ok: z.boolean() })) }),
+  output: z.object({ passed: z.boolean(), results: z.array(z.object({ check: z.string(), ok: z.boolean() })), failed: z.array(z.string()) }),
   async run({ input, config }) {
-    const results = config.checks.map((c) => ({ check: c, ok: parseCheck(c)!(input.verified) }))
-    const passed = results.every((r) => r.ok)
-    return exit(passed ? 'yes' : 'no', { passed, results })
+    const found = config.checks.map((check) => ({ check, problems: parseCheck(check)!(input.verified) }))
+    const failed = found.flatMap((f) => f.problems)
+    return exit(failed.length ? 'no' : 'yes', { passed: !failed.length, results: found.map((f) => ({ check: f.check, ok: !f.problems.length })), failed })
   },
 })

@@ -5,7 +5,7 @@ import {
 import type { Platform } from './platform.ts'
 
 type Config = Record<string, unknown>
-const TABLE_TOOLS = ['table-insert', 'table-find', 'table-update']
+const TABLE_TOOLS = ['table-insert', 'table-find', 'table-update', 'table-claim']
 const sorted = (s: Iterable<string>) => [...new Set(s)].sort()
 
 /** Every text and number inside a value, with the names of the fields above it. YAML reads `password: 12345678` as a number. */

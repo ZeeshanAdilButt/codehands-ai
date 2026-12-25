@@ -15,7 +15,7 @@ import {
 import { RunEngine, analyzeWorkflow, validateTuning, type EngineDeps } from '@ap/runtime'
 import {
   AdminService, BudgetService, ConnectionService, CustomerService, DeploymentService, IngressService, McpService, MemoryService, MonitoringService, PolicyService,
-  PromptService, RetentionService, RunsService, RecoveryService, HousekeepingService, positiveInt, TestService, Worker, type BundleLabel, type BundleRecord, type BundleValidator, type Drivers,
+  PromptService, RetentionService, RunsService, WaitsService, RecoveryService, HousekeepingService, positiveInt, startJob, wakeUp, TestService, Worker, type BundleLabel, type BundleRecord, type BundleValidator, type Drivers,
   AccountService, ClientTableService, ClientViewService, HeartbeatService, OAuthService, ReviewAnswers, ReviewNoticeService, type FetchLike, type McpConnector, type ScryptCost,
 } from '@ap/services'
 import { createQuality, migrateQuality, type Mailer as AlertMailer } from '@ap/quality'
@@ -167,6 +167,12 @@ export async function createPlatform(o: PlatformOptions = {}) {
   // connections: adapters are chosen by kind, instances are registered by name (demo ERP, tests)
   const dbInstances = new Map<string, Database>()
   const httpInstances = new Map<string, Http>()
+  // stand-ins live in this process and their connections in the database: after a restart the first use asks for them again
+  let missingStandIn: ((instance: string) => Promise<void>) | undefined
+  const standIn = async <T>(of: Map<string, T>, instance: string): Promise<T | undefined> => {
+    if (!of.has(instance)) await missingStandIn?.(instance)
+    return of.get(instance)
+  }
   const drivers: Drivers = {
     database: {
       postgres: async ({ secret }) => {
@@ -174,7 +180,7 @@ export async function createPlatform(o: PlatformOptions = {}) {
         return createPgDatabase(secret)
       },
       pglite: async ({ settings }) => {
-        const d = dbInstances.get(settings.instance)
+        const d = await standIn(dbInstances, settings.instance)
         if (!d) throw new Error(`no embedded database registered as "${settings.instance}"`)
         return d
       },
@@ -182,7 +188,7 @@ export async function createPlatform(o: PlatformOptions = {}) {
     http: {
       fetch: async ({ settings, secret }) => new FetchHttp({ baseUrl: settings.baseUrl, headers: secret ? { authorization: `Bearer ${secret}` } : {} }),
       fake: async ({ settings }) => {
-        const h = httpInstances.get(settings.instance)
+        const h = await standIn(httpInstances, settings.instance)
         if (!h) throw new Error(`no fake http system registered as "${settings.instance}"`)
         return h
       },
@@ -268,12 +274,14 @@ export async function createPlatform(o: PlatformOptions = {}) {
   const toolMap = new Map<string, Tool>(libraryTools.map((t) => [t.name, t]))
   for (const t of [...createDocumentTools(documentStore), ...(o.tools ?? []), ...(o.extraTools ?? []), ...(mcp?.tools ?? [])]) toolMap.set(t.name, t)
   const engineDeps: EngineDeps = {
-    executionKey: key,
+    executionKey: key, clock: o.clock,
     root, registry, prompts, model, documents, tools: toolMap, connections, budgets, policy,
     tenantTools: (tenantId, name) => mcpService.resolveTool(tenantId, name),
     // what tools may use besides files: one line per capability (see ToolServices in ports)
     toolServices: { memory: (scope) => memory.reader(scope), tables: (scope) => clientTables.rows(scope.tenantId, scope.environment === 'live' ? 'live' : 'staging') },
     bundles: deployments,
+    // the queue is made below, after the engine it reports to
+    jobs: { start: (tenantId, runId) => queue.enqueue(startJob(tenantId, runId)), wake: (tenantId, runId, waitId) => queue.enqueue(wakeUp(tenantId, runId, waitId)) },
     componentsFor: (tenantId, bundle) => deployed.for(tenantId, bundle),
     listeners: (db: Database) => [
       monitoring.listener(db),
@@ -298,14 +306,15 @@ export async function createPlatform(o: PlatformOptions = {}) {
     onGiveUpError: (m, error) => log.error('a run whose worker was lost could not be marked failed', { workspace: m.tenantId, error }),
   })
   const runs = new RunsService(root, queue, key)
-  const recovery = new RecoveryService(root, queue, engine)
+  const waits = new WaitsService(root, queue, o.clock)
+  const recovery = new RecoveryService(root, queue, engine, runs, key)
   const housekeeping = new HousekeepingService(root)
   // the judges are part of `quality`, made further down; they are only reached while a set with a judge rule is used
   const tests = new TestService(root, engine, {
     list: (tenantId, workflow) => quality.judges.list(tenantId, workflow),
     grade: (tenantId, judgeId, runId) => quality.judges.grade(tenantId, judgeId, runId),
   }, key)
-  const ingress = new IngressService(root, engine, queue, documents, customers)
+  const ingress = new IngressService(root, engine, queue, documents, customers, key)
   const mailer = o.mailer ?? mailerFromEnv(env)
   const publicUrl = o.publicUrl ?? env.AP_PUBLIC_URL ?? 'http://localhost:8787'
   // `AP_CONSOLE_URL=` left blank in .env means "not set"
@@ -389,7 +398,9 @@ export async function createPlatform(o: PlatformOptions = {}) {
     },
     registerDatabase: (name: string, db: Database) => void dbInstances.set(name, db),
     registerHttp: (name: string, h: Http) => void httpInstances.set(name, h),
-    services: { clientTables, clientView, admin, retention,memory, prompts, customers, budgets, policy, monitoring, deployments, connections, runs, recovery, housekeeping, tests, ingress, mcp: mcpService },
+    /** Called when a connection points at a stand-in this process does not have; it may register it. */
+    onMissingStandIn: (f: (instance: string) => Promise<void>) => void (missingStandIn = f),
+    services: { clientTables, clientView, admin, retention,memory, prompts, customers, budgets, policy, monitoring, deployments, connections, runs, waits, recovery, housekeeping, tests, ingress, mcp: mcpService },
     close: async () => {
       await mcpService.close()
       await mcp?.close()

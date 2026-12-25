@@ -43,3 +43,6 @@ export const VerifiedOrder = z.object({
   total: z.number(),
 })
 export type VerifiedOrder = z.infer<typeof VerifiedOrder>
+
+/** The domain in what a mail says about its sender. */
+export const domainOf = (from: string) => (/@([^>\s]+)/.exec(from)?.[1] ?? from).toLowerCase()

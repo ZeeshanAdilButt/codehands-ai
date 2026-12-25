@@ -83,10 +83,10 @@ export function validateTuning(ir: WorkflowIR, registry: ComponentRegistry, node
   return errors
 }
 
-function portsOf(comp: ComponentDef | undefined, config: unknown): string[] | undefined {
+function portsOf(comp: ComponentDef | undefined, config: unknown, given: Record<string, unknown>): string[] | undefined {
   if (!comp) return undefined
   if (comp.kind === 'for-each') return ['default', 'done']
-  const p = componentPorts(comp, config)
+  const p = componentPorts(comp, config, given)
   return p?.length ? p : ['default']
 }
 
@@ -124,6 +124,7 @@ export function analyzeWorkflow(ir: WorkflowIR, registry: ComponentRegistry): An
       if (why) errors.push(`box "${id}": ${why}`)
       continue
     }
+    if (kindInfo(comp.kind).own && registry.owns(node.use)) errors.push(`box "${id}": "${node.use}" is of the kind "${comp.kind}", which only the platform's own boxes can be`)
     const checked = checkBoxConfig(id, comp, node.config)
     errors.push(...checked.errors)
     if (checked.parsed) configs[id] = checked.parsed
@@ -141,13 +142,18 @@ export function analyzeWorkflow(ir: WorkflowIR, registry: ComponentRegistry): An
   for (const e of ir.edges as EdgeIR[]) {
     if (!ir.nodes[e.from]) { errors.push(`edge ${e.from} -> ${e.to}: no box named "${e.from}"`); continue }
     if (!ir.nodes[e.to]) { errors.push(`edge ${e.from} -> ${e.to}: no box named "${e.to}"`); continue }
-    const ports = portsOf(comps.get(e.from), configs[e.from] ?? ir.nodes[e.from].config)
+    const ports = portsOf(comps.get(e.from), configs[e.from] ?? ir.nodes[e.from].config, ir.nodes[e.from].in)
     if (ports && !ports.includes(e.port)) errors.push(`edge ${e.from}.${e.port} -> ${e.to}: "${e.from}" has no exit "${e.port}" (exits: ${ports.join(', ')})`)
     const m = out.get(e.from) ?? new Map()
     if (m.has(e.port)) errors.push(`box "${e.from}" exit "${e.port}" goes to two boxes; use a for-each to run things for many items`)
     m.set(e.port, e.to)
     out.set(e.from, m)
     if (e.to === triggerId) errors.push(`edge ${e.from} -> ${e.to}: nothing may lead into the trigger`)
+  }
+
+  for (const [id, comp] of comps) {
+    if (!comp?.check || !configs[id] || registry.owns(comp.name)) continue
+    for (const e of comp.check({ config: configs[id], in: ir.nodes[id].in, exits: [...(out.get(id)?.keys() ?? [])], nodes: ir.nodes })) errors.push(`box "${id}": ${e}`)
   }
 
   // Loops: a for-each body is everything reachable from its "default" exit.
@@ -174,7 +180,7 @@ export function analyzeWorkflow(ir: WorkflowIR, registry: ComponentRegistry): An
       for (const b of body) {
         const comp = comps.get(b)
         const why = !comp ? undefined
-          : comp.kind === 'review' || comp.kind === 'long-agent' ? 'it can wait for a person'
+          : kindInfo(comp.kind).pauses ? kindInfo(comp.kind).pauses
           : kindInfo(comp.kind).writes ? 'it writes to another system'
           : ir.nodes[b].config.retry_for !== undefined || configs[b]?.retry_for !== undefined ? 'retry_for puts the whole run to sleep'
           : reach(b, out, (from) => !body.has(from)).has(b) ? 'it is part of a cycle'
@@ -199,7 +205,7 @@ export function analyzeWorkflow(ir: WorkflowIR, registry: ComponentRegistry): An
     const nodesProps: Record<string, JSchema> = {}
     for (const [nid, c] of comps) {
       if (c?.kind === 'for-each') nodesProps[nid] = { type: 'object', properties: { items: { type: 'array', items: {} }, count: { type: 'integer' } }, required: ['items', 'count'] }
-      else nodesProps[nid] = c ? toJson(c.output, 'output') : {}
+      else nodesProps[nid] = c ? toJson(c.outputs?.({ config: configs[nid] ?? ir.nodes[nid].config, in: ir.nodes[nid].in }) ?? c.output, 'output') : {}
     }
     const props: Record<string, JSchema> = {
       request: triggerId && comps.get(triggerId) ? toJson(comps.get(triggerId)!.input, 'output') : {},
@@ -350,7 +356,7 @@ function analyzeWorkflowRoot(ir: WorkflowIR, registry: ComponentRegistry): (id: 
     let trigger: JSchema = {}
     for (const [id, n] of Object.entries(ir.nodes)) {
       const c = registry.get(n.use)
-      nodes[id] = c ? toJson(c.output, 'output') : {}
+      nodes[id] = c ? toJson(c.outputs?.({ config: n.config, in: n.in }) ?? c.output, 'output') : {}
       if (c?.kind === 'trigger') {
         request = toJson(c.input, 'output')
         trigger = toJson(c.output, 'output')

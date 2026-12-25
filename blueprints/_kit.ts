@@ -1,4 +1,7 @@
+import { mkdirSync, readFileSync, renameSync, writeFileSync, existsSync } from 'node:fs'
+import { dirname } from 'node:path'
 import { createPgliteDatabase } from '@ap/adapters'
+import { parseClientTables } from '@ap/core'
 import type { Database, Http, HttpRequest, HttpResponse } from '@ap/ports'
 
 /**
@@ -26,12 +29,23 @@ export interface StoredRecord {
 
 /**
  * A fake REST system. Every POST or PUT to a path is stored; the same idempotency key never stores twice.
- * `GET` of a path returns what was stored there. Records are public so tests can look at them.
+ * `GET` of a path returns what was stored there. Records are public so tests can look at them. With `file` they are
+ * kept there, so they are still known after a restart.
  */
 export class FakeApi implements Http {
   readonly records: StoredRecord[] = []
   readonly requests: HttpRequest[] = []
-  constructor(private prefix = 'REC') {}
+  constructor(private prefix = 'REC', private file?: string) {
+    if (file && existsSync(file)) this.records.push(...JSON.parse(readFileSync(file, 'utf8')))
+  }
+
+  /** Written beside and then moved, so a stop half way leaves the old file. */
+  private keep() {
+    if (!this.file) return
+    mkdirSync(dirname(this.file), { recursive: true })
+    writeFileSync(`${this.file}.tmp`, JSON.stringify(this.records, null, 2))
+    renameSync(`${this.file}.tmp`, this.file)
+  }
 
   async request(req: HttpRequest): Promise<HttpResponse> {
     this.requests.push(req)
@@ -41,6 +55,7 @@ export class FakeApi implements Http {
       const at = this.records.findIndex((r) => r.path === path)
       if (at >= 0) {
         this.records[at] = { ...this.records[at], body: req.body, key: req.idempotencyKey }
+        this.keep()
         return { status: 200, headers: {}, body: { id: this.records[at].id, status: 'updated' } }
       }
     }
@@ -49,6 +64,7 @@ export class FakeApi implements Http {
       if (dup) return { status: 200, headers: {}, body: { id: dup.id, status: 'already created' } }
       const id = `${this.prefix}-${1000 + this.records.length + 1}`
       this.records.push({ id, key: req.idempotencyKey, method: req.method, path, body: req.body })
+      this.keep()
       return { status: 201, headers: {}, body: { id, status: 'created' } }
     }
     if (req.method === 'GET') {
@@ -69,6 +85,17 @@ export async function addFakeApi(p: any, tenantId: string, name: string, prefix:
   p.registerHttp(instance, api)
   await p.services.connections.upsert(tenantId, { name, env: 'live', kind: 'fake', settings: { instance }, readOnly: false, rateLimitPerMin: 600 })
   return api
+}
+
+/**
+ * The data table `code/claim-once` writes to, made the way a client's own tables.yaml is applied. A table belongs to one
+ * folder of a workspace, so each blueprint has a name of its own for it.
+ */
+export async function addClaimTable(p: any, tenantId: string, blueprint: string, table: string): Promise<void> {
+  const folder = `blueprint:${blueprint}`
+  const defs = parseClientTables(`tables: { ${table}: { columns: { key: text, run_id: text, step: text, at: timestamp, about: json }, key: [key] } }`)
+  const plan = await p.services.clientTables.plan(tenantId, folder, defs)
+  if (plan.statements.length) await p.services.clientTables.apply(tenantId, folder, defs, { hash: plan.hash, by: folder })
 }
 
 /** `12,50`, `1.250,00`, `1,250.00` and `12.5` all read as numbers. Used by the fake models to play a careful reader. */

@@ -31,13 +31,13 @@ nodes:
   safe:
     use: decisions/checks
     label: Safe to create?
-    config: { checks: [all products found, customer found, total under 10000] }
+    config: { checks: [all products found, customer found, no price mismatch, total under 10000] }
     in: { verified: $.nodes.verify }
   desk:
     use: reviews/person
     label: Order desk looks at it
     config: { who: order desk, question: Something did not check out. Fix it or reject it. }
-    in: { data: $.nodes.verify }
+    in: { data: $.nodes.verify, why: $.nodes.safe.failed }
   create:
     use: actions/erp-create-order
     label: Create the order

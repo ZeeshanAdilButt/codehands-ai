@@ -99,6 +99,7 @@ export const ROUTES: Record<string, Gate> = {
 
   // ---- client admin and the agency ----
   'POST /v1/runs/:id/cancel': P('run.cancel'),
+  'POST /v1/runs/:id/practice': P('build.write'),
   'POST /v1/runs/:id/replay': P('run.replay'),
   'GET /v1/workflows/:name/tests': P('tests.read'),
   'GET /v1/workflows/:name/test-matrix': P('tests.read'),

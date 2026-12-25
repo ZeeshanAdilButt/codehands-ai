@@ -43,7 +43,7 @@ nodes:
     use: actions/post-bill
     label: Post the bill
     config: { connection: accounting }
-    in: { invoice: $.nodes.read, match: $.nodes.match }
+    in: { invoice: $.nodes.read, match: { first: [$.nodes.desk.data, $.nodes.dupe_desk.data, $.nodes.match] } }
 edges:
   - upload -> text
   - text -> read

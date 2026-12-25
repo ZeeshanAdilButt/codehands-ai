@@ -1,0 +1,168 @@
+workflow: nordline-intake
+description: The mailbox of a wholesaler. Orders are read, checked and booked, packing lists are counted in, and everything else goes to the right person.
+nodes:
+  email:
+    use: triggers/email
+    label: Email arrives
+    config: { mailbox: orders }
+  kind:
+    use: routes/classify
+    label: What is it about
+    config: { prompt: nordline-kind.main, model: fake-fast, classes: [order, packing_list, complaint, question, automatic] }
+    in: { subject: $.trigger.subject, body: $.trigger.body }
+
+  # an order: one email may hold several, and each goes its own way
+  documents:
+    use: code/pick-documents
+    label: Find the orders in it
+    in: { attachments: $.trigger.attachments, body: $.trigger.body }
+  each_order:
+    use: flow/for-each
+    label: For each order
+    over: $.nodes.documents.documents
+  text:
+    use: code/attachment-text
+    label: Get the text
+    in: { ref: $.item.ref, text: $.item.text, filename: $.item.filename, contentType: $.item.contentType }
+  readable:
+    use: decisions/rules
+    label: Is there text in it
+    config: { rules: [data.readable == true] }
+    in: { data: $.nodes.text }
+  read:
+    use: agents/read-customer-order
+    label: Read the order
+    config: { model: fake-reader, prompt: read-customer-order.main, tries: 2 }
+    in: { text: $.nodes.text.text, subject: $.trigger.subject }
+  check:
+    use: code/check-order
+    label: Check it against the ERP
+    config: { connection: nordline-erp, price_band: 2, person_above: 10000 }
+    in: { order: $.nodes.read, from: $.trigger.from, text: $.nodes.text.text, warnings: $.nodes.text.warnings, email: $.trigger.body }
+  safe:
+    use: decisions/rules
+    label: Everything right
+    config: { rules: [data.passed == true] }
+    in: { data: $.nodes.check }
+  scan:
+    use: reviews/person
+    label: Lina types it in
+    config: { who: Order desk, question: This file has no text in it. Please handle it by hand. }
+    in: { data: $.nodes.text, why: $.nodes.text.warnings }
+  desk:
+    use: reviews/person
+    label: Lina looks at it
+    config: { who: Order desk, question: Something is not right with this order. Correct and approve it or reject it. }
+    in: { data: { first: [$.nodes.desk.data, $.nodes.check.order] }, why: { first: [$.nodes.complete.missing, $.nodes.check.failed] } }
+    max_visits: 5
+  complete:
+    use: decisions/order-complete
+    label: Can it be booked
+    in: { order: $.nodes.desk.data }
+    max_visits: 5
+  seen:
+    use: code/claim-once
+    label: Did we do it before
+    config: { table: nordline_orders_done }
+    in:
+      who: { first: [$.nodes.desk.data.customerId, $.nodes.check.order.customerId] }
+      number: { first: [$.nodes.desk.data.poNumber, $.nodes.check.order.poNumber] }
+      about: { first: [$.nodes.desk.data, $.nodes.check.order] }
+  again:
+    use: reviews/person
+    label: Again, or a repeat
+    config: { who: Order desk, question: We had this order before. Approve only when the customer wants it a second time. }
+    in: { data: { first: [$.nodes.desk.data, $.nodes.check.order] }, why: $.nodes.seen.why }
+  create:
+    use: actions/create-sales-order
+    label: Book the order
+    config: { connection: nordline-erp-write }
+    in: { order: { first: [$.nodes.again.data, $.nodes.desk.data, $.nodes.check.order] } }
+
+  # a supplier's packing list
+  lists:
+    use: code/pick-documents
+    label: Find the packing lists
+    in: { attachments: $.trigger.attachments, body: $.trigger.body }
+  each_list:
+    use: flow/for-each
+    label: For each packing list
+    over: $.nodes.lists.documents
+  list_text:
+    use: code/attachment-text
+    label: Get its text
+    in: { ref: $.item.ref, text: $.item.text, filename: $.item.filename, contentType: $.item.contentType }
+  read_list:
+    use: agents/read-packing-list
+    label: Read the packing list
+    config: { model: fake-reader, prompt: read-packing-list.main, tries: 2 }
+    in: { text: $.nodes.list_text.text, subject: $.trigger.subject }
+  check_list:
+    use: code/check-packing-list
+    label: Check it against our order
+    config: { connection: nordline-erp }
+    in: { list: $.nodes.read_list, from: $.trigger.from, text: $.nodes.list_text.text }
+  list_safe:
+    use: decisions/rules
+    label: Is the list right
+    config: { rules: [data.passed == true] }
+    in: { data: $.nodes.check_list }
+  list_desk:
+    use: reviews/person
+    label: Lina counts it
+    config: { who: Order desk, question: This packing list does not fit. Correct and approve it or reject it. }
+    in: { data: $.nodes.check_list.receipt, why: $.nodes.check_list.failed }
+  receive:
+    use: actions/post-goods-receipt
+    label: Book the goods in
+    config: { connection: nordline-erp-write }
+    in: { receipt: { first: [$.nodes.list_desk.data, $.nodes.check_list.receipt] } }
+
+  # everything that is not a document to book
+  complaint:
+    use: flow/run-workflow
+    label: Hand over the complaint
+    config: { workflow: wrong-delivery }
+    in: { messageId: $.trigger.messageId, from: $.trigger.from, subject: $.trigger.subject, body: $.trigger.body, attachments: $.trigger.attachments }
+  inbox:
+    use: reviews/person
+    label: Lina answers it
+    config: { who: Order desk, question: This email needs a person. }
+    in: { data: $.trigger, why: { first: [$.nodes.documents.why, $.nodes.lists.why, $.nodes.complaint.error] } }
+edges:
+  - email -> kind
+  - kind.order -> documents
+  - kind.packing_list -> lists
+  - kind.complaint -> complaint
+  - kind.question -> inbox
+  # kind.automatic goes nowhere: nobody is waiting for an answer
+
+  - documents -> each_order
+  - documents.none -> inbox
+  - each_order -> text
+  - text -> readable
+  - readable.yes -> read
+  - readable.no -> scan
+  - read -> check
+  - check -> safe
+  - safe.yes -> seen
+  - safe.no -> desk
+  - desk.approved -> complete
+  - complete.no -> desk
+  - complete.yes -> seen
+  - seen.new -> create
+  - seen.same -> again
+  - seen.changed -> again
+  - again.approved -> create
+
+  - lists -> each_list
+  - lists.none -> inbox
+  - each_list -> list_text
+  - list_text -> read_list
+  - read_list -> check_list
+  - check_list -> list_safe
+  - list_safe.yes -> receive
+  - list_safe.no -> list_desk
+  - list_desk.approved -> receive
+
+  - complaint.failed -> inbox

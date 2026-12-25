@@ -39,6 +39,7 @@ interface ViewLike {
   nodes: { nodeId: string; status: string; error?: string | null; port?: string | null; output?: unknown; ms?: number | null; startedAt?: string | null }[]
   reviews: { id: string; nodeId: string; status: string; question?: string | null }[]
   events: { type: string; data?: any }[]
+  waitingFor?: { nodeId: string; kind: string; until?: string | null } | null
 }
 interface IrLike {
   nodes: Record<string, { label?: string }>
@@ -92,7 +93,7 @@ const REFUSAL_HEAD: Record<Refusal, string> = {
 }
 const REFUSAL_NEXT: Record<Refusal, string> = {
   budget: 'Raise the run budget on the Cost screen, or pick a smaller sample.',
-  validation: 'Pick another sample, or fix the input so it has the fields the first box needs.',
+  validation: 'Pick another sample, or fix the input so it has the fields the first step needs.',
   policy: 'Read the rule on the Policies screen. A rule that needs a person normally sends the run to Review instead.',
   connection: 'Open Connectors, connect it (a stand-in is enough for a test), and run the test again.',
   deployment: 'Deploy the workflow as a draft first.',
@@ -103,7 +104,7 @@ export function describeOutcome(view: ViewLike, ir?: IrLike): Outcome {
   const nodes = [...view.nodes].sort((a, b) => String(a.startedAt ?? '').localeCompare(String(b.startedAt ?? '')))
   const asked = view.reviews.filter((r) => r.status === 'asked')
   const path: PathStep[] = nodes.map((n) => {
-    const waiting = asked.some((r) => r.nodeId === n.nodeId)
+    const waiting = asked.some((r) => r.nodeId === n.nodeId) || (n.status === 'running' && view.waitingFor?.nodeId === n.nodeId)
     return { id: n.nodeId, label: labelOf(ir, n.nodeId), state: n.status === 'failed' ? 'failed' : waiting ? 'waiting' : n.status === 'running' ? 'running' : 'ok', ...(n.port && n.port !== 'default' ? { exit: n.port } : {}), ms: n.ms ?? null }
   })
   const start = run.startedAt ?? run.createdAt
@@ -118,6 +119,11 @@ export function describeOutcome(view: ViewLike, ir?: IrLike): Outcome {
   if (run.status === 'waiting') {
     const waiting = asked.map((r) => ({ reviewId: r.id, box: labelOf(ir, r.nodeId), question: r.question ?? 'A person has to look at this.' }))
     const who = waiting[0]
+    const f = view.waitingFor
+    if (!who && f && f.kind !== 'person') {
+      const what = f.kind === 'message' ? 'Waiting for a reply' : f.kind === 'child' ? 'Waiting for another workflow' : 'Waiting until its time'
+      return { ...base, outputs: lastOut, kind: 'waiting', waiting, headline: `${what} at "${labelOf(ir, f.nodeId)}"`, detail: f.until ? `It goes on by itself on ${new Date(f.until).toUTCString()} at the latest.` : 'It goes on by itself when that is over.' }
+    }
     return {
       ...base, outputs: lastOut, kind: 'waiting', waiting,
       headline: who ? `Waiting for a person at "${who.box}"` : 'Waiting for a person',
@@ -126,7 +132,7 @@ export function describeOutcome(view: ViewLike, ir?: IrLike): Outcome {
   }
   if (run.status === 'cancelled') return { ...base, outputs: lastOut, kind: 'cancelled', headline: 'Cancelled', detail: 'The run was stopped before it finished.' }
   if (run.status === 'finished') {
-    return { ...base, outputs: lastOut, kind: 'finished', headline: 'Finished', detail: `It went through ${path.length} box${path.length === 1 ? '' : 'es'} and finished without a person.` }
+    return { ...base, outputs: lastOut, kind: 'finished', headline: 'Finished', detail: `It went through ${path.length} step${path.length === 1 ? '' : 's'} and finished without a person.` }
   }
   // failed
   const failedNode = [...nodes].reverse().find((n) => n.status === 'failed')
@@ -138,8 +144,8 @@ export function describeOutcome(view: ViewLike, ir?: IrLike): Outcome {
   }
   return {
     ...base, outputs: lastOut, kind: 'failed', cause,
-    headline: failedNode ? `Failed at the box "${labelOf(ir, failedNode.nodeId)}"` : 'Failed',
-    detail: `${cause} Open the run to see what the box received and why it stopped.`,
+    headline: failedNode ? `Failed at the step "${labelOf(ir, failedNode.nodeId)}"` : 'Failed',
+    detail: `${cause} Open the run to see what the step received and why it stopped.`,
     ...(failedNode ? { failedBox: { id: failedNode.nodeId, label: labelOf(ir, failedNode.nodeId) } } : {}),
   }
 }

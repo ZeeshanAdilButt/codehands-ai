@@ -68,6 +68,8 @@ export interface Blueprint {
    * `dataDir`, when given, is a folder the stand-in systems may keep their data in, so they survive a restart.
    */
   setup?: (platform: any, tenantId: string, o?: { dataDir?: string }) => Promise<Record<string, any>>
+  /** `setup` adds what is missing and leaves the rest alone, so it runs even when the connections are there already. */
+  setupAgain?: boolean
   /**
    * Registers the stand-in systems again in a restarted process (they live in memory or in `dataDir`), for a tenant
    * that was set up before. Does nothing for a tenant the blueprint was never set up for.

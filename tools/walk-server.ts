@@ -7,10 +7,10 @@
  *   pnpm --filter @ap/console exec vite build --outDir ../../../.data/walk-dist --emptyOutDir
  *   npx tsx tools/walk-server.ts --port 8791 --data .data/walk --dist .data/walk-dist   (add --desktop for the desktop app's projects mode)
  *
- * Sign in as owner@jiffy.local with the password printed on start. It never calls a real model or system, and it uses its own
+ * Sign in as owner@codehands.local with the password printed on start. It never calls a real model or system, and it uses its own
  * data folder, so it can run next to `pnpm start`.
  */
-import { mkdirSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { serve } from '@hono/node-server'
 import { ScriptedProvider } from '@ap/ai-providers'
@@ -27,7 +27,9 @@ const data = resolve(defaultRepoRoot, opt('data', '.data/walk'))
 const delay = opt('delay', '6000')
 /** `--desktop` turns on the desktop app's projects mode, with one project already made, so the project screens and switcher can be looked at. */
 const desktop = args.includes('--desktop')
-if (!args.includes('--keep')) rmSync(data, { recursive: true, force: true })
+/** `--keep` starts on the data of the last time, with the runs that were made since, and seeds nothing again. */
+const kept = args.includes('--keep') && existsSync(join(data, 'console'))
+if (!kept) rmSync(data, { recursive: true, force: true })
 mkdirSync(data, { recursive: true })
 
 const REPLY = JSON.stringify({
@@ -51,37 +53,45 @@ const c = await createConsoleContext({
 const owner = await ensureFirstOwner(c)
 const app = createConsoleApp(c, { staticDir: resolve(defaultRepoRoot, opt('dist', 'apps/console/dist')) })
 const T = c.tenant
-const token = (await c.p.accounts.login(owner.email, owner.password!)).token
-const call = async (method: string, path: string, body?: unknown) => {
-  const res = await app.request(path, { method, headers: { 'content-type': 'application/json', authorization: `Bearer ${token}`, 'x-tenant-id': T }, body: body === undefined ? undefined : JSON.stringify(body) })
+const token = kept ? '' : (await c.p.accounts.login(owner.email, owner.password!)).token
+const call = async (method: string, path: string, body?: unknown, tenant = T) => {
+  const res = await app.request(path, { method, headers: { 'content-type': 'application/json', authorization: `Bearer ${token}`, 'x-tenant-id': tenant }, body: body === undefined ? undefined : JSON.stringify(body) })
   return res.json() as Promise<any>
 }
 
-if (desktop) await call('POST', '/api/projects', { name: 'Acme orders', location: join(data, 'projects'), identity: { name: 'Walk User', email: 'walk@example.com' } })
+let runPages: unknown = 'the ones of the last time'
+if (!kept) {
+  if (desktop) await call('POST', '/api/projects', { name: 'Acme orders', location: join(data, 'projects'), identity: { name: 'Walk User', email: 'walk@example.com' } })
 
-// a client folder, built, deployed and run once, so the Code tab, the canvas and Runs have something to show
-const first = await call('POST', '/api/interviews', { client: 'Demo Orders', provider: 'scripted', blueprint: 'none', text: 'Orders come in by email and we put them into our ERP.' })
-const id = first.interview.id
-await call('POST', `/api/interviews/${id}/turn`, { provider: 'scripted', answers: [{ questionId: 'q1', text: 'An ERP we read, and write orders to' }, { questionId: 'q2', text: 'Safe when all products exist and the total is under 10000' }] })
-await call('POST', `/api/interviews/${id}/turn`, { provider: 'scripted', answers: [{ questionId: 'q3', text: 'Stop and retry' }] })
-await call('POST', `/api/interviews/${id}/generate`)
-const b = await call('POST', '/api/clients/demo-orders/builds', { provider: 'scripted', boxes: 'all' })
-await c.buildsFor(T).idle()
-await call('POST', `/api/builds/${b.id}/accept`)
-await call('POST', '/api/clients/demo-orders/deploy')
-const samples = await call('GET', '/api/clients/demo-orders/samples')
-await call('POST', '/api/clients/demo-orders/run', { input: samples[0].input })
-await c.p.worker.drain()
-await seedOperate(c)
-const runPages = await seedRunPages(c)
-await c.p.accounts.createWorkspace({ id: 'acme-support', name: 'Acme Support' }, 'walk')
-await c.p.accounts.createUser({ email: 'client@jiffy.local', password: 'a long walkthrough phrase', role: 'client-admin', tenantId: 'acme-support' })
+  // a client folder, built, deployed and run once, so the Code tab, the canvas and Runs have something to show
+  const first = await call('POST', '/api/interviews', { client: 'Demo Orders', provider: 'scripted', blueprint: 'none', text: 'Orders come in by email and we put them into our ERP.' })
+  const id = first.interview.id
+  await call('POST', `/api/interviews/${id}/turn`, { provider: 'scripted', answers: [{ questionId: 'q1', text: 'An ERP we read, and write orders to' }, { questionId: 'q2', text: 'Safe when all products exist and the total is under 10000' }] })
+  await call('POST', `/api/interviews/${id}/turn`, { provider: 'scripted', answers: [{ questionId: 'q3', text: 'Stop and retry' }] })
+  await call('POST', `/api/interviews/${id}/generate`)
+  const b = await call('POST', '/api/clients/demo-orders/builds', { provider: 'scripted', boxes: 'all' })
+  await c.buildsFor(T).idle()
+  await call('POST', `/api/builds/${b.id}/accept`)
+  await call('POST', '/api/clients/demo-orders/deploy')
+  const samples = await call('GET', '/api/clients/demo-orders/samples')
+  await call('POST', '/api/clients/demo-orders/run', { input: samples[0].input })
+  await c.p.worker.drain()
+  await seedOperate(c)
+  runPages = await seedRunPages(c)
+  await c.p.accounts.createWorkspace({ id: 'acme-support', name: 'Acme Support' }, 'walk')
+  await c.p.accounts.createUser({ email: 'client@jiffy.local', password: 'a long walkthrough phrase', role: 'client-admin', tenantId: 'acme-support' })
+  // the client's own workspace has tickets too, so its Runs, Review and Playground are not empty
+  const tickets = '/api/workflows/support-ticket-triage'
+  const { samples: acme } = await call('GET', `${tickets}/samples`, undefined, 'acme-support')
+  for (const x of acme.slice(0, 5)) await call('POST', `${tickets}/test-run`, { sample: x.id }, 'acme-support')
+  await c.p.worker.drain()
+}
 
 const loop = c.p.worker.loop(300)
 const server = serve({ fetch: app.fetch, port, hostname: '127.0.0.1' })
 console.log(`Walk server on http://127.0.0.1:${port}`)
 console.log(`Runs to look at: ${JSON.stringify(runPages)}`)
-console.log(`Owner: ${owner.email} / ${owner.password}   Client admin: client@jiffy.local / a long walkthrough phrase (workspace acme-support)`)
+if (!kept) console.log(`Owner: ${owner.email} / ${owner.password}   Client admin: client@jiffy.local / a long walkthrough phrase (workspace acme-support)`)
 const stop = async () => {
   await loop.stop()
   server.close()

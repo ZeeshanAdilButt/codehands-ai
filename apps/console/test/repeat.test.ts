@@ -17,7 +17,7 @@ describe('the repeat score', () => {
     const s = repeatScore(views, ir)
     expect(s).toMatchObject({ runs: 3, done: 3, pending: [], steady: true, end: { same: 3 }, path: { same: 3 } })
     expect(s.boxes.map((b) => [b.label, b.same, b.variants])).toEqual([['Read the order', 3, 1], ['Check stock', 3, 1]])
-    expect(s.headline).toBe('All 3 runs ended the same way and took the same path, and every box gave the same answer each time.')
+    expect(s.headline).toBe('All 3 runs ended the same way and took the same path, and every step gave the same answer each time.')
   })
 
   it('names the box that answered differently, the fields that changed, and that the model answered differently', () => {

@@ -84,7 +84,7 @@ So the path is data you can read, draw and test, and the model is a worker insid
 
 **In Code Hands AI.** The path is `workflow.yaml`: boxes, arrows, and where each box gets its input. The same file is drawn on the canvas, checked by the compiler and turned into a LangGraph graph. The model can never edit it while a run is happening. Arrows can branch (`safe.yes -> create`, `safe.no -> desk`), loop back, or repeat for each attachment (`flow/for-each`).
 
-There are nine kinds of box: `trigger`, `agent`, `long-agent`, `route`, `decision`, `for-each`, `code`, `review` and `action`. An `agent` box calls a model once, for one job. Only the `long-agent` kind plans and chooses its own steps (see [15](#15-long-tasks-save-your-place)).
+There are ten kinds of box: `trigger`, `agent`, `long-agent`, `route`, `decision`, `for-each`, `wait`, `code`, `review` and `action`. An `agent` box calls a model once, for one job. Only the `long-agent` kind plans and chooses its own steps (see [15](#15-long-tasks-save-your-place)).
 
 A useful way to think about it is a dial:
 
@@ -154,9 +154,9 @@ Step retries are only safe because of **idempotency**: doing the same thing twic
 
 Add rules that are not up to the model at all. For example: "an order over 10,000 always needs a person".
 
-**In Code Hands AI.** A `reviews/person` box calls `ctx.askHuman`. The engine saves a checkpoint, marks the run `waiting`, and lets the worker go. When someone answers (in the console, or, where the owner allowed it, from a signed email link or a Slack button), a `resume` job continues the run exactly where it stopped. If two people answer at once, one wins. If the person corrects the data, the correction is stored as feedback, which later feeds the quality loop ([7](#7-tests-and-judges-know-if-a-change-made-things-better)).
+**In Code Hands AI.** A `reviews/person` box calls `ctx.askHuman`. The engine saves a checkpoint, marks the run `waiting`, and lets the worker go. When someone answers (in the console, or, where the owner allowed it, from a signed email link or a Slack button), a `resume` job continues the run exactly where it stopped. If two people answer at once, one wins. A review can have a deadline: a reminder at half of the time, once more with somebody else named, and then its own way on for "nobody answered". It can also ask for two different people. If the person corrects the data, the correction is stored as feedback, which later feeds the quality loop ([7](#7-tests-and-judges-know-if-a-change-made-things-better)).
 
-Policy rules (`packages/services/src/policy.ts`) are simple on purpose: compare a number in an action's input (`gt`, `lt`, `equals`), then `block` the action or require review. The demo has one rule: orders over 10,000 need a person.
+Policy rules (`packages/services/src/policy.ts`) are simple on purpose: compare a number in an action's input (`gt`, `lt`, `equals`), then `block` the action or require review. The demo has one rule: orders over 10,000 need a person. An approval belongs to one thing: the Action has to get exactly the data the person approved, corrections included, for the same item of a for-each. A yes for the first order does not let the second one through, and neither does a yes for data that a later box changed.
 
 There is no auto-approve anywhere. A review can be answered only by a person with a seat, a signed link, or an authenticated MCP client.
 
@@ -194,7 +194,7 @@ It is like re-watching a recorded football match and asking "what if the referee
 
 **In Code Hands AI.** `RunEngine.replay` creates a new run in `replay` mode, linked to the original (`parent_run_id`). Boxes before the change answer from the record. A box whose prompt or model changed calls its model for real, and later boxes whose input changed do too. Actions never write outside in replay. Replay needs only the old run's events, so it works after old checkpoints are pruned. Replays are excluded from monitoring rollups so they never distort success rates.
 
-In the console it is **Rerun from here** on any box of a finished run. The dialog estimates the cost first and warns when the model is real. The page then shows the two results side by side.
+In the console it is **Try a change** on a run. The Playground shows the two results side by side, says who answers and whether it costs anything, and saves what is better as a version.
 
 **See it.** `pnpm demo` has a replay step: one prompt changed, exactly one model call was made (the `read` box, about 0.0012 USD with the stand-in price list), and the route, tool and ERP calls were answered from the record at zero.
 
@@ -280,7 +280,7 @@ Use the right model for each job. A cheap, fast model can sort emails into three
 - The Models screen holds each model's price per million tokens, an enabled switch and a `fallback`. If a model is off, errors or times out, the next in the chain is tried.
 - The gateway turns tokens into dollars with that price list and writes it on each `call.model` event, so cost is known per call, per box, per run, per customer and per day. Set the prices before you trust a dollar figure: a model with no price costs 0.
 - Budgets: per run (cost, tokens, steps, seconds) and per workspace per day. The run budget is checked after every call, the daily budget before every model call. A breach fails the run with `budget.exceeded`. Cost budgets with warnings feed an alert.
-- Compare models safely: Rerun from here with another model, score bundles that differ by model on your test set, or send a share of live traffic to a canary.
+- Compare models safely: try a run in the Playground with another model, score bundles that differ by model on your test set, or send a share of live traffic to a canary.
 
 A worked example from `pnpm demo`: one clean order cost 0.00114 USD with the stand-in model and prices, and the one box that retried cost about twice the others. The point is not the dollar figure, it is that you can see which box costs what and what a retry costs. The scaling example in [architecture.md](../architecture.md#11-cost-analysis) shows how to turn it into a daily figure.
 
@@ -368,14 +368,14 @@ A proposal can be written by hand, or suggested by a model from what people corr
 **In Code Hands AI.** The builder is built around "AI proposes, code and people decide":
 
 1. **Ask AI** interviews you. The model returns one JSON object per turn (what it says, a patch to the spec, the checklist, questions). Code validates the patch and removes repeated questions.
-2. **Generate files** is *not* AI. Fixed generators turn the saved spec into `workflow.yaml`, schemas, contracts, prompts, test cases and a README. Same spec, same files (golden-file tests).
+2. **Write the workflow** is *not* AI. Fixed generators turn the saved spec into `workflow.yaml`, schemas, contracts, prompts, test cases and a README. Same spec, same files (golden-file tests).
 3. **Build it** is the only step where an AI writes code, and only for boxes no library component covers. It works in a copy of the folder, with file tools only (no shell).
 4. Checks run: changed files are listed, anything outside the requested box is flagged and refused, the type check runs, the new component's cases run.
 5. You read the diff and press **Accept** or **Reject**. Nothing is committed, pushed or made live by itself.
 
 Starting from a blueprint matters too: the closest of five ready-made workflows becomes the starting spec by plain text ranking, with no AI, so the canvas is already a working workflow and the AI fills the gaps instead of starting from nothing.
 
-**See it.** Ask AI, then Generate files, then Build it. The scripted walk-through (`pnpm console:walk`) does this with stand-ins.
+**See it.** Ask AI, then Write the workflow, then Build it. The scripted walk-through (`pnpm console:walk`) does this with stand-ins.
 
 **Limits.** The "sandbox" is a copy of the folder plus the provider's own tool limits, not an operating-system sandbox. The checks run the new component in a process of its own, before you have read it (see [12](#12-tools-connections-and-secrets-least-power)). The real Claude Code and Codex CLIs were only checked for readiness, never run through the app by a test.
 

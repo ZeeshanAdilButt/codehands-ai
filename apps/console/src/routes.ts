@@ -9,7 +9,7 @@ import { parse as parseYaml } from 'yaml'
 import type { ProviderId } from '@ap/ai-providers'
 import {
   EditError, editWorkflowYaml, canGenerate, checkClient, checkWorkflow, clientSlug, generateFolder, rebuildCheck, writeRebuildRecord, diffSpecs, frozenWrites, frozenDrift, markStale, readFrozen, lockedBoxes, setLock, planWrite, emptySpec, ProcessSpecSchema, irToGraph, listClientFiles, newInterview, packCode, readClientIr, specToIr,
-  takeTurn, writeClientFiles, addRecordedCase, readRecordedCases, runComponentCases, type RecordedCall, specFromBlueprint, refOf, TOPICS, readBlueprintSamples, blueprintSampleFiles, readCases, sampleCases, hasUsableCases, upsertCaseYaml, type InterviewState, type OwnerInput, MAX_REPAIRS,
+  takeTurn, writeClientFiles, addRecordedCase, readRecordedCases, runComponentCases, type RecordedCall, specFromBlueprint, refOf, TOPICS, readBlueprintSamples, blueprintSampleFiles, writeFileText, readCases, sampleCases, hasUsableCases, upsertCaseYaml, type InterviewState, type OwnerInput, MAX_REPAIRS,
 } from '@ap/builder'
 import { describeOutcome } from './outcome.ts'
 import { fileText, planPrompt, type PromptPlan, type SyncVersion } from './prompt-sync.ts'
@@ -26,6 +26,7 @@ import { projectRoutes } from './project-routes.ts'
 import { codeRoutes } from './code-routes.ts'
 import { platformStep, STEP_NAME } from './step-source.ts'
 import { databaseRoutes } from './database-routes.ts'
+import { playgroundRoutes } from './playground-routes.ts'
 import { chooseRunWith, runWithView } from './run-with.ts'
 
 
@@ -411,7 +412,7 @@ export function builderRoutes(c: ConsoleContext) {
     if (existsSync(tablesFile(name))) throw new HttpError(409, 'This workflow uses its own data tables, which the server cannot create yet.')
     await loadOwn(name)
     const check = checkClient(cdir(), name, componentsOf(name))
-    if (!check.ok || check.needsCode.length) throw new HttpError(409, 'The workflow does not compile yet, or has boxes that need code, so it cannot be downloaded for the server.', { check })
+    if (!check.ok || check.needsCode.length) throw new HttpError(409, 'The workflow does not compile yet, or has steps that need code, so it cannot be downloaded for the server.', { check })
     const yaml = readFileSync(join(dir, 'workflow.yaml'), 'utf8')
     const ir = parseWorkflowYaml(yaml)
     const need = needsOf(componentsOf(name), ir)
@@ -515,7 +516,7 @@ export function builderRoutes(c: ConsoleContext) {
     if ((edit.op === 'connect' || edit.op === 'disconnect') && !edit.port) {
       const fromId = edit.from
       const from = irToGraph(readClientIr(cdir(), name), componentsOf(name)).nodes.find((n) => n.id === fromId)
-      if (from && from.exits.length > 1) throw new HttpError(400, `The box ${from.label} has several exits (${from.exits.join(', ')}). Say which exit the arrow starts from.`)
+      if (from && from.exits.length > 1) throw new HttpError(400, `The step ${from.label} has several exits (${from.exits.join(', ')}). Say which exit the arrow starts from.`)
       edit = { ...edit, port: from?.exits[0] ?? 'default' }
     }
     let out
@@ -623,7 +624,7 @@ export function builderRoutes(c: ConsoleContext) {
     await loadOwn(name)
     const check = checkClient(cdir(), name, componentsOf(name))
     if (!check.ok) throw new HttpError(409, 'The workflow does not compile yet, so it cannot be deployed.', { check })
-    if (check.needsCode.length) throw new HttpError(409, `These boxes still need code: ${check.needsCode.map((n) => n.label ?? n.nodeId).join(', ')}. Use Build it first.`, { check })
+    if (check.needsCode.length) throw new HttpError(409, `These steps still need code: ${check.needsCode.map((n) => n.label ?? n.nodeId).join(', ')}. Use Build it first.`, { check })
     const dir = clientDir(name)
     const ir = parseWorkflowYaml(readFileSync(join(dir, 'workflow.yaml'), 'utf8'))
     // before anything is written: code that cannot be packed stops the deploy
@@ -634,7 +635,7 @@ export function builderRoutes(c: ConsoleContext) {
     const bpName = blueprintOf(name)
     const bp = bpName ? c.blueprints.get(bpName) : undefined
     // the blueprint's stand-in systems (fake databases and web services) so a sample run can work; real connections replace them later
-    const samples = bp ? await prepareWorkspaceForBlueprint(c.p, bp, TT()) : undefined
+    const samples = bp ? await prepareWorkspaceForBlueprint(c.p, bp, TT(), { dataDir: c.standInsDir }) : undefined
     // a draft runs against staging connections. The stand-in systems are safe to share, so they get a staging copy;
     // a real system never does: its staging connection is the owner's to set up.
     const conns = await c.p.services.connections.list(TT())
@@ -805,7 +806,7 @@ export function builderRoutes(c: ConsoleContext) {
         added = readCases(dir).map((x) => String(x?.name)).filter((n) => !before.has(n))
       } else if (!existsSync(full)) {
         mkdirSync(join(full, '..'), { recursive: true })
-        writeFileSync(full, f.content)
+        writeFileText(full, f.content)
         fixtures.push(f.path)
       }
     }
@@ -815,7 +816,7 @@ export function builderRoutes(c: ConsoleContext) {
   /** Deploys the blueprint's own workflow as the draft of this workspace (the demo workspace already has it live). */
   const deployBlueprintDraft = async (bp: Blueprint) => {
     const s = c.p.services
-    await prepareWorkspaceForBlueprint(c.p, bp, TT())
+    await prepareWorkspaceForBlueprint(c.p, bp, TT(), { dataDir: c.standInsDir })
     const seeded: string[] = []
     for (const [key, text] of Object.entries(bp.prompts)) {
       const have = await s.prompts.versions(TT(), key)
@@ -839,6 +840,18 @@ export function builderRoutes(c: ConsoleContext) {
     const env = ['draft', 'staging'].includes(label) ? 'staging' : 'live'
     const text = JSON.stringify(ir)
     return (await c.p.services.connections.list(TT())).filter((x: any) => x.env === env && !['pglite', 'fake'].includes(x.kind) && text.includes(JSON.stringify(x.name))).map((x: any) => x.name as string)
+  }
+
+  /** Deploys a draft of a workflow that has none, from its folder or its blueprint. */
+  const makeDraft = async (src: Source): Promise<{ bundleId: string; promptsSeeded: string[] }> => {
+    if (src.kind === 'blueprint') return deployBlueprintDraft(src.bp)
+    if (src.kind === 'deployed') throw new HttpError(409, 'This workflow has no draft and Code Hands AI has no files to deploy one from.', { refusal: 'cannot-deploy' })
+    try {
+      return await deployFolder(src.name)
+    } catch (e) {
+      if (e instanceof HttpError) throw new HttpError(409, `The test could not deploy a draft first. ${e.message}`, { ...e.extra, refusal: 'cannot-deploy' })
+      throw e
+    }
   }
 
   api.get('/workflows/:name/samples', async (ctx) => {
@@ -870,17 +883,9 @@ export function builderRoutes(c: ConsoleContext) {
     let deployed: { bundleId: string; promptsSeeded: string[] } | undefined
     if (!labels[label]) {
       if (label !== 'draft') throw new HttpError(409, `There is no ${label} deployment of this workflow yet. Run the test on the draft, or move the draft to ${label} on the Deployments screen first.`, { refusal: 'not-deployed' })
-      if (src.kind === 'folder') {
-        try {
-          deployed = await deployFolder(src.name)
-        } catch (e) {
-          if (e instanceof HttpError) throw new HttpError(409, `The test could not deploy a draft first. ${e.message}`, { ...e.extra, refusal: 'cannot-deploy' })
-          throw e
-        }
-      } else if (src.kind === 'blueprint') deployed = await deployBlueprintDraft(src.bp)
-      else throw new HttpError(409, 'This workflow has no draft and Code Hands AI has no files to deploy one from.', { refusal: 'cannot-deploy' })
+      deployed = await makeDraft(src)
     }
-    if (src.kind === 'blueprint') await prepareWorkspaceForBlueprint(c.p, src.bp, TT())
+    if (src.kind === 'blueprint') await prepareWorkspaceForBlueprint(c.p, src.bp, TT(), { dataDir: c.standInsDir })
     if (label !== 'live') await stagingCopies()
     const bundleId = deployed?.bundleId ?? (await c.p.services.deployments.labels(TT(), name))[label]?.bundleId
     const bundle = bundleId ? await c.p.services.deployments.get(TT(), bundleId) : undefined
@@ -951,6 +956,18 @@ export function builderRoutes(c: ConsoleContext) {
     return ctx.json({ runIds: views.map((v) => v!.run.id), enough: true, ...repeatScore(views as any, bundle?.ir as any) })
   })
 
+  playgroundRoutes(api, c, {
+    TT, models, realSystemsUsed, stageInput,
+    samples: async (name) => samplesOf(sourceOf(name)),
+    makeDraft: async (name) => makeDraft(sourceOf(name)),
+    prepare: async (name) => {
+      const src = sourceOf(name)
+      if (src.kind === 'blueprint') await prepareWorkspaceForBlueprint(c.p, src.bp, TT(), { dataDir: c.standInsDir })
+      await stagingCopies()
+    },
+    fromFolder: (name) => sourceOf(name).kind === 'folder',
+  })
+
   // ---- Rerun from one box of a finished run ----
   /** What a box of a run used: the prompt texts (the versions it really ran with) and the model it called. */
   const boxOfRun = async (runId: string, nodeId: string) => {
@@ -958,7 +975,7 @@ export function builderRoutes(c: ConsoleContext) {
     const run = (await db.query('select id, workflow, status, bundle_id from runs where id = $1', [runId]))[0]
     if (!run) throw new HttpError(404, 'That run was not found.')
     const nr = await db.query('select node_id, status, model, prompt_versions from node_runs where run_id = $1 and node_id = $2 order by visit', [runId, nodeId])
-    if (!nr.length) throw new HttpError(404, 'This box did not run in that run, so there is nothing to rerun from it.')
+    if (!nr.length) throw new HttpError(404, 'This step did not run in that run, so there is nothing to rerun from it.')
     const ids = [...new Set(nr.flatMap((n: any) => (Array.isArray(n.prompt_versions) ? (n.prompt_versions as string[]) : [])))]
     // a customer's text that was used instead of the prompt is the text this box ran with
     const rows = ids.length ? await db.query(`select id, key, version, text from prompt_versions where id = any($1::text[]) union all select id, key, version, text from prompt_layers where id = any($1::text[]) and mode = 'replace'`, [ids]) : []
@@ -987,10 +1004,10 @@ export function builderRoutes(c: ConsoleContext) {
     const nodeId = ctx.req.param('node')
     const { view, client, boxes } = await caseBoxesOf(ctx.req.param('id'))
     const box = boxes.find((x) => x.id === nodeId)
-    if (!client || !box) throw new HttpError(409, 'Real test cases are kept for boxes whose code is in the client folder. This box uses a library component, or its code is not built yet.')
+    if (!client || !box) throw new HttpError(409, 'Real test cases are kept for steps whose code is in the client folder. This step uses a library component, or its code is not built yet.')
     const row = view.nodes.filter((n: any) => n.nodeId === nodeId && (b.visit === undefined || n.visit === b.visit)).at(-1)
-    if (!row) throw new HttpError(404, 'This box did not run in that run.')
-    if (row.status !== 'ok') throw new HttpError(409, 'This box did not finish in that run, so there is no answer to keep. Save a case from a run where it worked.')
+    if (!row) throw new HttpError(404, 'This step did not run in that run.')
+    if (row.status !== 'ok') throw new HttpError(409, 'This step did not finish in that run, so there is no answer to keep. Save a case from a run where it worked.')
     const bundle = view.run.bundleId ? await c.p.services.deployments.get(TT(), view.run.bundleId) : undefined
     const raw = { ...((bundle?.ir.nodes[nodeId]?.config as Record<string, unknown>) ?? readClientIr(cdir(), client).nodes[nodeId]?.config ?? {}), ...(bundle?.tuning.nodeConfig[nodeId] ?? {}) }
     const config = Object.fromEntries(Object.entries(raw).filter(([k]) => !(HARNESS_SETTINGS as readonly string[]).includes(k)))
@@ -1033,9 +1050,9 @@ export function builderRoutes(c: ConsoleContext) {
     const name = ctx.req.param('name')
     needClient(name)
     const node = readClientIr(cdir(), name).nodes[ctx.req.param('box')]
-    if (!node) throw new HttpError(404, 'There is no box with that id in this workflow.')
+    if (!node) throw new HttpError(404, 'There is no step with that id in this workflow.')
     const dir = join(clientDir(name), 'components', ...node.use.split('/'))
-    if (!existsSync(join(dir, 'component.ts'))) throw new HttpError(409, 'This box has no code in the client folder, so there is nothing to test. Build it first.')
+    if (!existsSync(join(dir, 'component.ts'))) throw new HttpError(409, 'This step has no code in the client folder, so there is nothing to test. Build it first.')
     const checks = await runComponentCases(join(dir, 'component.ts'), join(dir, 'tests', 'cases.yaml'), ctx.req.param('box'))
     return ctx.json({ box: ctx.req.param('box'), real: readRecordedCases(dir).length, checks })
   })
@@ -1062,7 +1079,7 @@ export function builderRoutes(c: ConsoleContext) {
     let promptTexts: Record<string, string> | undefined
     if (b.promptText !== undefined) {
       const key = b.promptKey ?? box.prompts[0]?.key
-      if (!key || !box.prompts.some((p: any) => p.key === key)) throw new HttpError(400, 'This box did not use that prompt.')
+      if (!key || !box.prompts.some((p: any) => p.key === key)) throw new HttpError(400, 'This step did not use that prompt.')
       promptTexts = { [key]: b.promptText }
     }
     let bundleId = (box.run.bundle_id as string | null) ?? undefined
@@ -1098,7 +1115,7 @@ export function builderRoutes(c: ConsoleContext) {
     const runWith = run.bundle_id ? (await c.p.services.deployments.get(TT(), run.bundle_id))?.tuning.runWith : undefined
     const nodes = await db.query('select node_id, visit, model, tokens_in, tokens_out, cost_usd from node_runs where run_id = $1 order by started_at nulls last, visit', [ctx.req.param('id')])
     const from = nodes.findIndex((n: any) => n.node_id === b.nodeId)
-    if (from < 0) throw new HttpError(404, 'This box did not run in that run, so there is nothing to rerun from it.')
+    if (from < 0) throw new HttpError(404, 'This step did not run in that run, so there is nothing to rerun from it.')
     const prices = await c.p.services.admin.models(TT())
     const price = (name: string | null | undefined) => prices.find((m: any) => m.name === name) as { inputPerMTok: number; outputPerMTok: number; provider: string } | undefined
     const primaryModel = b.model ? modelsInSpec(b.model)[0] : undefined
@@ -1120,7 +1137,7 @@ export function builderRoutes(c: ConsoleContext) {
     return ctx.json({
       from: b.nodeId, model: label, boxes: rows, skipped: from,
       estimateUsd: rows.reduce((a: number, r: any) => a + r.usd, 0), beforeUsd: rows.reduce((a: number, r: any) => a + r.beforeUsd, 0), real, runWith: runWith ?? null,
-      note: rows.every((r: any) => r.tokensIn + r.tokensOut === 0) ? 'These boxes recorded no tokens, so there is nothing to price. A box that calls no model costs nothing.' : null,
+      note: rows.every((r: any) => r.tokensIn + r.tokensOut === 0) ? 'These steps recorded no tokens, so there is nothing to price. A step that calls no model costs nothing.' : null,
     })
   })
 

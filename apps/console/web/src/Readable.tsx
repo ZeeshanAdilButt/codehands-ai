@@ -9,14 +9,15 @@ import { MAX_DEPTH, MAX_FIELDS, MAX_ROWS, arranged, asDate, asFile, asLink, asMo
 
 /** What a hidden value was. The value itself is not on the page. */
 const Hidden = ({ what }: { what: string }) => <span className="rd-hidden" title="Hidden when it was recorded. The real value is not shown here."><Icon name="lock" size={11} />{what} hidden</span>
-const Text = ({ text }: { text: string }) => <>{splitHidden(text).map((p, i) => ('hidden' in p ? <Hidden key={i} what={p.hidden} /> : p.text))}</>
+/** A text with its hidden places named. */
+export const HiddenText = ({ text }: { text: string }) => <>{splitHidden(text).map((p, i) => ('hidden' in p ? <Hidden key={i} what={p.hidden} /> : p.text))}</>
 
 function LongText({ text }: { text: string }) {
   const [open, setOpen] = useState(false)
-  if (!isLong(text)) return <span className="rd-text"><Text text={text} /></span>
+  if (!isLong(text)) return <span className="rd-text"><HiddenText text={text} /></span>
   return (
     <span className="rd-text">
-      <Text text={open ? text : `${headOf(text)} ...`} />
+      <HiddenText text={open ? text : `${headOf(text)} ...`} />
       <button type="button" className="sm quiet rd-more" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Show less' : `Show all ${text.length.toLocaleString()} characters`}</button>
     </span>
   )
@@ -38,7 +39,7 @@ export const OpenDocument = createContext<((d: DocumentRef) => void) | undefined
 
 function File({ file }: { file: DocumentRef }) {
   const open = useContext(OpenDocument)
-  return <span className="rd-file"><Icon name="file" size={14} /><span className="op-wrap">{open && splitHidden(file.ref).every((x) => 'text' in x) ? <button type="button" className="linklike" title="Open the original" onClick={() => open(file)}><Text text={file.name} /></button> : <Text text={file.name} />}</span>{file.type && <span className="small muted">{file.type}</span>}</span>
+  return <span className="rd-file"><Icon name="file" size={14} /><span className="op-wrap">{open && splitHidden(file.ref).every((x) => 'text' in x) ? <button type="button" className="linklike" title="Open the original" onClick={() => open(file)}><HiddenText text={file.name} /></button> : <HiddenText text={file.name} />}</span>{file.type && <span className="small muted">{file.type}</span>}</span>
 }
 
 /** A single value, without its label. */

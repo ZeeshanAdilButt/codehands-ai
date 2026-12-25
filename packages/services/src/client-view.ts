@@ -1,7 +1,10 @@
 import { workingValue, type DatabaseRoot } from '@ap/ports'
+import { reviewTerms, votesFor } from './review-votes.ts'
 
 const iso = (d: unknown) => (d ? new Date(d as any).toISOString() : null)
 const DAY = 24 * 3600_000
+/** A run that waits for a time, a message or another run does not need the client: it is still being worked on. */
+const STATUS = `case when r.status = 'waiting' and exists (select 1 from run_waits w where w.tenant_id = r.tenant_id and w.id = r.waiting_on and w.kind <> 'person') then 'running' else r.status end`
 
 /** The words a client sees for a run's state. */
 export function clientStatus(s: string): 'working' | 'needs-you' | 'done' | 'problem' | 'stopped' {
@@ -38,7 +41,7 @@ export class ClientViewService {
          count(*) filter (where status = 'waiting')::int as waiting,
          count(*) filter (where status in ('queued','running'))::int as working,
          coalesce(sum(cost_usd), 0)::float as cost, max(created_at) as last_run
-       from runs where mode = 'live' and created_at >= $1::timestamptz group by workflow`,
+       from (select r.workflow, r.cost_usd, r.created_at, ${STATUS} as status from runs r where r.mode = 'live' and r.created_at >= $1::timestamptz) r group by workflow`,
       [since],
     )
     const open = await db.query(`select v.workflow, count(*)::int as n from reviews v where v.status = 'asked' and not exists (select 1 from runs r where r.id = v.run_id and r.mode <> 'live') group by v.workflow`)
@@ -64,8 +67,8 @@ export class ClientViewService {
   async runs(tenantId: string, f: { workflow?: string; status?: string; limit?: number; offset?: number } = {}) {
     const statuses = f.status ? { 'needs-you': ['waiting'], working: ['queued', 'running'], done: ['finished'], problem: ['failed'], stopped: ['cancelled'] }[f.status] ?? [f.status] : null
     const rows = await this.root.forTenant(tenantId).query(
-      `select id, workflow, status, customer, cost_usd, created_at, finished_at from runs
-       where mode = 'live' and ($1::text is null or workflow = $1) and ($2::text[] is null or status = any($2::text[]))
+      `select * from (select r.id, r.workflow, ${STATUS} as status, r.customer, r.cost_usd, r.created_at, r.finished_at from runs r where r.mode = 'live') r
+       where ($1::text is null or workflow = $1) and ($2::text[] is null or status = any($2::text[]))
        order by created_at desc, id desc limit $3 offset $4`,
       [f.workflow ?? null, statuses, Math.min(Math.max(f.limit || 50, 1), 200), Math.max(f.offset || 0, 0)],
     )
@@ -78,12 +81,13 @@ export class ClientViewService {
    */
   async run(tenantId: string, runId: string) {
     const db = this.root.forTenant(tenantId)
-    const r = (await db.query(`select id, workflow, bundle_id, status, customer, output, cost_usd, created_at, finished_at from runs where id = $1 and mode = 'live'`, [runId]))[0]
+    const r = (await db.query(`select r.id, r.workflow, r.bundle_id, ${STATUS} as status, r.customer, r.output, r.cost_usd, r.created_at, r.finished_at from runs r where r.id = $1 and r.mode = 'live'`, [runId]))[0]
     if (!r) return undefined
     const bundle = r.bundle_id ? (await db.query('select ir from bundles where id = $1', [r.bundle_id]))[0] : undefined
     const label = (id: string) => String(bundle?.ir?.nodes?.[id]?.label ?? id)
     const nodes = await db.query('select node_id, visit, status, started_at, finished_at from node_runs where run_id = $1 order by started_at, visit', [runId])
-    const reviews = await db.query('select id, node_id, status, question, data, private_data, answer, answered_by, asked_at, answered_at from reviews where run_id = $1 order by asked_at', [runId])
+    const reviews = await db.query('select id, node_id, status, question, data, private_data, answer, answered_by, asked_at, answered_at, due_at, escalated_at, escalate_to, need from reviews where run_id = $1 order by asked_at', [runId])
+    const votes = await votesFor(db, reviews)
     // a step that asked a person is still stored as running, so its open question says that it waits
     const asking = new Set(reviews.filter((x) => x.status === 'asked').map((x) => x.node_id))
     const nodeState = (s: string, id: string) => (s === 'ok' || s === 'finished' ? 'done' : s === 'failed' ? 'problem' : r.status === 'cancelled' || r.status === 'failed' ? 'stopped' : s === 'waiting' || asking.has(id) ? 'needs-you' : 'working')
@@ -94,7 +98,7 @@ export class ClientViewService {
       support: this.support,
       steps: nodes.map((n) => ({ name: label(n.node_id), state: nodeState(n.status, n.node_id), startedAt: iso(n.started_at), finishedAt: iso(n.finished_at) })),
       result: r.status === 'finished' ? (r.output ?? null) : null,
-      reviews: reviews.map((x) => ({ id: x.id as string, step: label(x.node_id), state: x.status === 'asked' ? 'open' : 'answered', question: x.question as string | null, data: x.status === 'asked' ? workingValue([tenantId, x.id, 'data'], x.data, x.private_data, this.executionKey) : x.data, answer: x.answer, answeredBy: (x.answered_by ?? null) as string | null, askedAt: iso(x.asked_at)!, answeredAt: iso(x.answered_at) })),
+      reviews: reviews.map((x) => ({ id: x.id as string, step: label(x.node_id), state: x.status === 'asked' ? 'open' : x.status === 'expired' ? 'expired' : 'answered', question: x.question as string | null, data: x.status === 'asked' ? workingValue([tenantId, x.id, 'data'], x.data, x.private_data, this.executionKey) : x.data, answer: x.answer, answeredBy: (x.answered_by ?? null) as string | null, askedAt: iso(x.asked_at)!, answeredAt: iso(x.answered_at), ...reviewTerms(x, votes) })),
     }
   }
 

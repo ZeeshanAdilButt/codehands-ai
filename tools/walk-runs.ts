@@ -135,7 +135,7 @@ export async function seedRunPages(c: ConsoleContext): Promise<Record<string, st
   }
   await p.services.prompts.addVersion(T, 'order-reply.main', 'Write a reply to {{from}} about order {{order}}.\n\nWhat the stock system said about each line:\n{{lines}}\n\nSay what is sent, what is sold out and what we could not find. Use at most 120 words.', { by: 'dana' })
   await p.services.prompts.setLayer(T, 'order-reply.main', 'north-shop', 'North Shop wants one delivery, never several. Address Marta by first name.')
-  await p.services.memory.approve(T, await p.services.memory.propose(T, { scope: 'workflow', scopeRef: 'order-replies', text: 'Never call an item cancelled when it is only sold out.', by: 'dana' }), 'owner@jiffy.local')
+  await p.services.memory.approve(T, await p.services.memory.propose(T, { scope: 'workflow', scopeRef: 'order-replies', text: 'Never call an item cancelled when it is only sold out.', by: 'dana' }), 'owner@codehands.local')
   for (const y of [REPLIES, COUNT]) {
     const ir = parseWorkflowYaml(y)
     const b = await p.services.deployments.createBundle(T, { workflow: ir.workflow, ir, codeRef: 'walk' })

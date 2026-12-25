@@ -8,6 +8,7 @@ import { analyzeWorkflow } from '@ap/runtime'
 import type { Generated, GeneratedFile } from './generate.ts'
 import { contractStubs, withStubs } from './contracts.ts'
 import { asGenerated } from './case-file.ts'
+import { readFileText, writeFileText } from './file-text.ts'
 import type { ProcessSpec } from './spec.ts'
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex')
@@ -33,7 +34,7 @@ export function planWrite(dir: string, files: GeneratedFile[]): { path: string; 
   return files.map((f) => {
     const full = join(dir, f.path)
     if (!existsSync(full)) return { path: f.path, status: 'new' as const }
-    const current = readFileSync(full, 'utf8')
+    const current = readFileText(full)
     const own = asGenerated(f.path, current)
     if (current === f.content || own === f.content) return { path: f.path, status: 'same' as const }
     return { path: f.path, status: manifest[f.path] !== sha(own) ? ('kept' as const) : ('changed' as const) }
@@ -58,7 +59,7 @@ export function writeClientFiles(clientsDir: string, client: string, files: Gene
     manifest[f.path] = sha(f.content)
     if (status === 'same') return
     mkdirSync(dirname(full), { recursive: true })
-    writeFileSync(full, f.content)
+    writeFileText(full, f.content)
     written.push(f.path)
   })
   mkdirSync(dirname(manifestFile), { recursive: true })

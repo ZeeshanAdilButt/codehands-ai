@@ -140,7 +140,8 @@ export function buildGraph(compiled: CompiledWorkflow, registry: ComponentRegist
         // a run saved in the middle of an item by an older version has no note of where the item started: its
         // boxes had no limit then, so it is not given one half way
         if (!state || state.base) harness.checkVisits(id, node, visit - (state?.base?.[id] ?? 0))
-        const res = await harness.runBox(env, id, node, visit, rootOf(s), compiled.configs[id])
+        const place = loop ? `${loop}#${(s.visits?.[loop] ?? 0) + 1}:${s.index}` : undefined
+        const res = await harness.runBox(env, id, node, visit, rootOf(s), compiled.configs[id], place)
         return {
           nodes: { [id]: res.output }, ports: { [id]: res.port }, visits: { [id]: visit },
           ...(id === compiled.triggerId ? { trigger: res.output } : {}),

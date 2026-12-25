@@ -15,25 +15,16 @@ import { Retention } from './screens/Retention'
 import { Setup } from './Setup'
 import { Security } from './screens/Security'
 import { Customer, Customers } from './screens/Customers'
+import { Playground } from './screens/Playground'
 import { Prompts } from './screens/PromptMetrics'
 import { RunDetail, Review, Runs, Tests } from './screens/Runs'
 import { Builder, Workflows } from './screens/Workflows'
 import { Projects, type ProjectsInfo } from './screens/Projects'
-import { Card, EmptyState, LinkButton, Tabs } from './ui'
+import { Card, EmptyState, LinkButton } from './ui'
 
 export interface RouteRole { owner: boolean; tenant: string; projects?: { info: ProjectsInfo; reload: () => void } }
 
 const OwnerOnly = ({ what }: { what: string }) => <Card flush><EmptyState icon="lock" title="Owner only">{what}</EmptyState></Card>
-
-/** Judges, prompt proposals and feedback are views of one thing, quality, so they share a tab strip above their own screens. */
-function Quality({ tab, children }: { tab: 'judges' | 'proposals' | 'feedback'; children: ReactNode }) {
-  return (
-    <>
-      <Tabs label="Quality" value={tab} onChange={(t) => go(`/${t}`)} tabs={[['judges', 'Judges'], ['proposals', 'Prompt proposals'], ['feedback', 'Feedback']]} />
-      {children}
-    </>
-  )
-}
 
 /** The agency console's screens. `key` says which navigation item is current, `el` is the screen. */
 export function agencyRoute(path: string, role: RouteRole): { key: string; el: ReactNode } {
@@ -49,14 +40,15 @@ export function agencyRoute(path: string, role: RouteRole): { key: string; el: R
   if (a === 'clients' && b) return { key: '/workflows', el: <Client key={b} name={b} owner={role.owner} /> }
   if (a === 'runs') return { key: '/runs', el: b ? <RunDetail key={b} id={b} /> : <Runs /> }
   if (a === 'review') return { key: '/review', el: <Review linked={b} /> }
-  if (a === 'feedback') return { key: '/judges', el: <Quality tab="feedback"><Feedback /></Quality> }
+  if (a === 'feedback') return { key: '/judges', el: <Feedback /> }
   if (a === 'tests') return { key: '/tests', el: <Tests /> }
   if (a === 'deployments') return { key: '/deployments', el: <Deployments name={b} /> }
   if (a === 'schedules') return { key: '/schedules', el: <Schedules /> }
   if (a === 'alerts') return { key: '/alerts', el: <Alerts canEdit={role.owner} /> }
   if (a === 'cost') return { key: '/cost', el: <Cost canEdit={role.owner} /> }
-  if (a === 'judges') return { key: '/judges', el: <Quality tab="judges"><Judges /></Quality> }
-  if (a === 'proposals') return { key: '/judges', el: <Quality tab="proposals"><Proposals /></Quality> }
+  if (a === 'judges') return { key: '/judges', el: <Judges /> }
+  if (a === 'proposals') return { key: '/judges', el: <Proposals /> }
+  if (a === 'playground') return { key: '/playground', el: <Playground owner={role.owner} /> }
   if (a === 'prompts') return { key: '/prompts', el: <Prompts k={b && decodeURIComponent(b)} /> }
   if (a === 'customers') return { key: '/customers', el: b ? <Customer key={b} id={decodeURIComponent(b)} /> : <Customers /> }
   if (a === 'setup') return { key: '/setup', el: <Setup owner={role.owner} projects={role.projects?.info} /> }
