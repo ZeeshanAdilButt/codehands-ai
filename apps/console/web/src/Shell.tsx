@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Guest, Hosted, POST, getTenant, setTenant, useGet, useHash } from './api'
 import { useAttention } from './attention'
 import { ChangePassword, FirstPasswordBanner } from './Account'
 import { ClientHome } from './ClientView'
 import { SecurityDialog } from './Security'
+import { workflowRows } from './screens/Workflows'
 import { CLIENT_NAV, GROUPS, TABS, activeItem, navFor, needsBuilder, worksWithoutProject, type NavGroup, type NavItem } from './nav'
 import { Palette, navCommands, type Command } from './Palette'
 import { agencyRoute } from './Routes'
@@ -89,6 +90,28 @@ function NewWorkspace({ onClose, onMade }: { onClose: () => void; onMade: (id: s
 /** The frame around every signed-in screen: navigation by task, switchers, command palette, phone bar, and the screen itself. */
 /** On a phone the settings are a strip that scrolls sideways: the page you are on is moved into sight. */
 const intoStrip = (a: HTMLAnchorElement | null) => { const nav = a?.parentElement; if (a && nav && nav.scrollWidth > nav.clientWidth) nav.scrollLeft = a.offsetLeft - nav.offsetLeft - (nav.clientWidth - a.offsetWidth) / 2 }
+
+const MAX_LISTED = 6
+/** The workflows of this workspace under their menu entry, so each of them is one click away, a new one too. */
+function MyWorkflows({ hosted, hash }: { hosted: boolean; hash: string }) {
+  const path = hash.split('?')[0]
+  const deployed = useGet<any[]>('/v1/workflows', { every: 20000 })
+  const folders = useGet<any[]>(hosted ? null : '/api/clients', { every: 20000 })
+  // one that was just written is there as soon as its page is opened
+  useEffect(() => { if (/^\/(clients|workflow)\//.test(path)) { deployed.reload(); folders.reload() } }, [path])
+  if (!deployed.data || (!hosted && !folders.data && !folders.error)) return null
+  const all = workflowRows(deployed.data, folders.data ?? [])
+  const here = (w: (typeof all)[number]) => path === w.href.slice(1) || path === `/workflow/${encodeURIComponent(w.workflow)}`
+  const busy = [...all].sort((a, b) => (b.summary?.runs ?? 0) - (a.summary?.runs ?? 0))
+  // the open one is always listed, in the place it has in the alphabet
+  const listed = new Set([...all.filter(here), ...busy].slice(0, MAX_LISTED).map((w) => w.key))
+  return (
+    <div className="nav-sub" role="group" aria-label="Your workflows">
+      {all.filter((w) => listed.has(w.key)).map((w) => <a key={w.key} href={w.href} aria-current={here(w) ? 'true' : undefined} title={w.name}><span className="nav-label">{w.name}</span></a>)}
+      {all.length > MAX_LISTED && <a href="#/workflows" className="nav-more"><span className="nav-label">All {all.length}</span></a>}
+    </div>
+  )
+}
 
 export function Shell({ me, reloadMe }: { me: Me; reloadMe: () => Promise<void> }) {
   const hash = useHash()
@@ -285,7 +308,7 @@ export function Shell({ me, reloadMe }: { me: Me; reloadMe: () => Promise<void> 
   // what is set up once is one entry here, with its own list beside the page; a client has too few screens to need that
   const settings = isAgency ? items.filter((n) => n.group === 'Settings') : []
   const inSettings = current?.group === 'Settings' && settings.length > 0
-  const grouped = GROUPS.filter((g) => !(isAgency && g === 'Settings')).map((g) => [g, items.filter((n) => n.group === g)] as [NavGroup, NavItem[]]).filter(([, l]) => l.length)
+  const grouped = GROUPS.filter((g) => !(isAgency && g === 'Settings')).map((g) => [g, items.filter((n) => n.group === g && !n.aside)] as [NavGroup, NavItem[]]).filter(([, l]) => l.length)
   const settingsA = settings.length > 0 && <a href={`#${settings[0].path}`} aria-current={inSettings ? 'page' : undefined} aria-label={rail ? 'Settings' : undefined}><Icon name="settings" size={17} /><span className="nav-label">Settings</span></a>
   const settingsLink = settingsA && (rail ? <Tooltip text="Settings" side="right">{settingsA}</Tooltip> : settingsA)
   const waiting = attention.reviews + attention.alerts
@@ -337,7 +360,7 @@ export function Shell({ me, reloadMe }: { me: Me; reloadMe: () => Promise<void> 
                       <span>{g}</span><Icon name="chevronDown" size={12} />
                     </button>
                   ))}
-                  {open && list.map(navLink)}
+                  {open && list.map((n) => (n.path === '/workflows' && !rail ? <Fragment key={n.path}>{navLink(n)}<MyWorkflows key={`${tenant} ${projectsGet.data?.current?.key ?? ''}`} hosted={hosted} hash={hash} /></Fragment> : navLink(n)))}
                 </div>
               )
             })}

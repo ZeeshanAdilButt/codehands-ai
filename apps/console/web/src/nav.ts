@@ -18,6 +18,8 @@ export interface NavItem {
   web?: boolean
   /** Needs the builder, which only the console on the owner's machine has. */
   builder?: boolean
+  /** Found by search and by the screens that need it, and not in the side menu. */
+  aside?: boolean
   /** Other paths that keep this item highlighted. */
   also?: string[]
   badge?: 'reviews' | 'alerts'
@@ -32,11 +34,11 @@ export const NAV: NavItem[] = [
   { path: '/', label: 'Home', icon: 'home', group: 'Home', who: 'agency', go: 'h', keywords: 'start overview checklist' },
   { path: '/runs', label: 'Runs', icon: 'play', group: 'Home', who: 'agency', go: 'r', keywords: 'executions history' },
   { path: '/review', label: 'Review', icon: 'inbox', group: 'Home', who: 'agency', badge: 'reviews', go: 'q', keywords: 'queue approve waiting people' },
-  { path: '/projects', label: 'Projects', icon: 'folder', group: 'Build', who: 'agency', desktop: true, builder: true, go: 'p', keywords: 'folder repository git' },
+  { path: '/projects', label: 'Projects', icon: 'folder', group: 'Build', who: 'agency', aside: true, desktop: true, builder: true, go: 'p', keywords: 'folder repository git' },
   { path: '/ask', label: 'Ask AI', icon: 'sparkles', group: 'Build', who: 'agency', builder: true, go: 'a', keywords: 'interview build describe' },
-  { path: '/blueprints', label: 'Blueprints', icon: 'layout', group: 'Build', who: 'agency', builder: true, go: 'b', keywords: 'templates ready made' },
+  { path: '/blueprints', label: 'Blueprints', icon: 'layout', group: 'Build', who: 'agency', aside: true, builder: true, go: 'b', keywords: 'templates ready made' },
   { path: '/workflows', label: 'Workflows', icon: 'workflow', group: 'Build', who: 'agency', go: 'w', also: ['/workflow', '/clients'], keywords: 'canvas client folders steps boxes' },
-  { path: '/playground', label: 'Playground', icon: 'flask', group: 'Build', who: 'agency', builder: true, go: 'y', keywords: 'try run test change prompt model compare rerun experiment' },
+  { path: '/playground', label: 'Playground', icon: 'flask', group: 'Build', who: 'agency', aside: true, builder: true, go: 'y', keywords: 'try run test change prompt model compare rerun experiment' },
   { path: '/prompts', label: 'Prompts', icon: 'file', group: 'Build', who: 'agency', go: 'm', keywords: 'text versions wording history preview pass rate' },
   { path: '/data', label: 'Data', icon: 'database', group: 'Build', who: 'agency', keywords: 'tables rows entities models schema database orders records erp' },
   { path: '/customers', label: 'Customers', icon: 'user', group: 'Build', who: 'agency', go: 'u', keywords: 'mail domain recognise tone values own workflow' },

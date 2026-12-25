@@ -3,7 +3,6 @@ import { Hosted, useGet, when } from '../api'
 import { PromptEditor } from '../PromptEditor'
 import { WorkflowPage } from '../workflow/WorkflowPage'
 import { VersionMetricsTable, type KeyMetrics } from './PromptMetrics'
-import { playgroundLink } from './Playground'
 import {
   Button, Card, Chip, DataTable, EmptyState, IconButton, KIND_LABEL, KindIcon, LinkButton, Loading, Notice, PageHeader, Skeleton, Tabs, useDialog,
   type Column,
@@ -58,12 +57,12 @@ export function Workflows() {
   const says = !ready ? null : !rows.length ? undefined : `${rows.length === 1 ? 'One workflow' : `${rows.length} workflows`}, ${live === rows.length ? (live === 1 ? 'and it is live' : 'all live') : `${live || 'none'} live`}.`
   return (
     <>
-      <PageHeader title="Workflows" description={says} actions={hosted ? undefined : <LinkButton variant="primary" href="#/ask" icon="sparkles">Ask AI to build one</LinkButton>} />
+      <PageHeader title="Workflows" description={says} actions={hosted ? undefined : <LinkButton variant="primary" href="#/ask" icon="plus">New workflow</LinkButton>} />
       {folders.error && <Notice tone="warn">The folders on this computer could not be read. {folders.error}</Notice>}
       <Card flush>
         {!ready ? <Loading what="workflows" /> : (
           <DataTable caption="Workflows" columns={cols} rows={rows} rowKey={(w) => w.key} rowHref={(w) => w.href}
-            actions={hosted ? undefined : (w) => (w.folder?.needsCode || w.folder?.errors ? null : <LinkButton size="sm" icon="play" href={playgroundLink(w.workflow)} aria-label={`Run ${w.name}`}>Run</LinkButton>)}
+            actions={hosted ? undefined : (w) => (w.folder?.needsCode || w.folder?.errors ? null : <LinkButton size="sm" icon="play" href={w.href} aria-label={`Try ${w.name}`}>Try</LinkButton>)}
             empty={<EmptyState icon="workflow" title="No workflow yet">{hosted ? 'A workflow appears here once it has been deployed to this server.' : 'Tell Ask AI what you do by hand today, or start from a blueprint.'}</EmptyState>} />
         )}
       </Card>

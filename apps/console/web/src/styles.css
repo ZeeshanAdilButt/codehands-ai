@@ -382,6 +382,10 @@ th[aria-sort='ascending'], th[aria-sort='descending'] { color: var(--ink); }
 .nav a[aria-current='page'] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .nav a[aria-current='page'] .ico { color: inherit; }
 .nav a .ico { flex: none; }
+.nav-sub { display: flex; flex-direction: column; gap: 1px; margin-left: 16px; padding-left: 9px; border-left: 1px solid var(--line); }
+.nav .nav-sub a { min-height: 27px; font-size: var(--t-sm); }
+.nav .nav-sub a[aria-current] { background: var(--hover); font-weight: 600; }
+.nav .nav-sub .nav-more { color: var(--muted); }
 .nav a .nav-label { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .side-foot { padding: var(--s2) var(--s3) var(--s3); display: flex; flex-direction: column; gap: var(--s1); }
 .userbtn { display: flex; align-items: center; gap: var(--s2); width: 100%; padding: 4px var(--s2); border-radius: var(--r1); text-align: left; min-width: 0; }

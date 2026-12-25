@@ -1,7 +1,7 @@
 import { useEffect, useId, useState } from 'react'
 import { ApiError, GET, POST, go, useGet, when } from '../api'
 import { workflowFiles } from '../workflow-files'
-import { Button, Card, Chip, Dialog, EmptyState, ErrorBox, Field, Icon, Input, Loading, Notice, PageHeader, Select, Textarea, confirmDialog, toast } from '../ui'
+import { Button, Card, Chip, Dialog, EmptyState, ErrorBox, Field, Icon, Input, Loading, Menu, Notice, PageHeader, Select, Textarea, confirmDialog, toast } from '../ui'
 import { aiReady } from '../checklist'
 import { resumeBlueprint, type SavedInterview } from '../resume'
 import { desktopShell } from '../desktop-shell'
@@ -245,16 +245,14 @@ function ChangedFiles({ files }: { files: FileStatus[] }) {
   )
 }
 
+const openProjectIn = (what: 'open-folder' | 'open-claude' | 'open-codex') => POST(`/api/projects/current/${what}`).catch((e) => toast(msg(e), true))
+
 /** Open the selected project in Explorer or a local CLI. */
 export function ProjectButtons() {
   const [busy, setBusy] = useState('')
   const run = async (what: 'open-folder' | 'open-claude' | 'open-codex') => {
     setBusy(what)
-    try {
-      await POST(`/api/projects/current/${what}`)
-    } catch (e) {
-      toast(msg(e), true)
-    }
+    await openProjectIn(what)
     setBusy('')
   }
   return (
@@ -404,8 +402,12 @@ export function ProjectHeader({ info }: { info: ProjectsInfo }) {
         {st && <><Chip icon="gitBranch">{st.branch ?? 'no branch'}</Chip>{st.clean ? <Chip status="success">clean</Chip> : <Chip status="warning">{st.files.length} changed</Chip>}</>}
       </span>
       <span className="row">
-        <ProjectButtons />
-        {st && !st.clean && <Button size="sm" icon="gitCommit" onClick={() => setCommitting(true)}>Commit changes</Button>}
+        {st && !st.clean && <Button size="sm" variant="quiet" onClick={() => setCommitting(true)}>Commit changes</Button>}
+        <Menu label="Open the project" align="end" triggerClass="sm quiet" trigger={<>Open in <Icon name="chevronDown" size={12} /></>} items={[
+          { label: 'Claude Code', icon: 'terminal', onSelect: () => void openProjectIn('open-claude') },
+          { label: 'Codex', icon: 'terminal', onSelect: () => void openProjectIn('open-codex') },
+          { label: 'Its folder', icon: 'folder', onSelect: () => void openProjectIn('open-folder') },
+        ]} />
       </span>
       {committing && st && cur.data && <CommitDialog files={st.files} initial={st.files.map((f) => f.path)} identity={cur.data.identity} branch={st.branch ?? undefined} onClose={() => setCommitting(false)} onDone={() => { setCommitting(false); cur.reload(); toast('Committed. Nothing was pushed.') }} />}
     </div>
