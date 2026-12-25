@@ -1,4 +1,5 @@
 /** One client's box is that client's alone, whatever another client called theirs. */
+import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import { ComponentRegistry, parseWorkflowYaml } from '@ap/core'
 import { analyzeWorkflow } from '@ap/runtime'
@@ -21,7 +22,8 @@ import { defineComponent } from '@ap/core'
 import { z } from 'zod'
 export default defineComponent({ kind: '${name.startsWith('actions') ? 'action' : 'code'}', name: '${name}', config: z.object({}), input: z.object({}), output: z.object({ fee: z.number() }), async run() { return { fee: ${value} } } })
 `)
-  return `${f.dir}/../${workspace}`
+  // joined, because Linux does not go through a folder that is not there
+  return join(f.dir, '..', workspace)
 }
 
 describe('boxes of two workspaces', () => {

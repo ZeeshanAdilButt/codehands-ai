@@ -108,6 +108,8 @@ const branches = [
 describe('a for-each with parallel', () => {
   it('runs several items at once, never more than asked, and keeps the results in the order of the list', async () => {
     reset()
+    // the first ones wait for each other, so a slow computer cannot make them miss each other
+    during = () => vi.waitUntil(() => most >= 3, { timeout: 5000 }).then(() => {})
     const p = await miniPlatform(comps)
     await deploy(p, loop('{ parallel: 3 }', ...branches))
     const r = await runOnce(p, 'many', { items: list(9) })
