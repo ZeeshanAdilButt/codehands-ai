@@ -59,7 +59,7 @@ export function chooseUse(kind: string, id: string, wanted: string | undefined, 
  * The prompt of a step: its key and its first text. A model sometimes writes the words into `config.prompt`, where the
  * key belongs. Words have spaces and a key has none, so they become the text and the step gets a key of its own.
  */
-function promptOf(s: Step, entry?: CatalogEntry): { key: string; text?: string } | undefined {
+export function promptOf(s: Step, entry?: CatalogEntry): { key: string; text?: string } | undefined {
   const own = typeof s.config?.prompt === 'string' ? s.config.prompt.trim() : ''
   const words = /\s/.test(own)
   const text = s.prompt?.trim() || (words ? own : undefined)

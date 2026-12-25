@@ -19,9 +19,14 @@ export function registryFor(bp: Blueprint, extra: ComponentDef[] = []): Componen
  */
 export function combinedFakeModel(handlers: Blueprint['fakeModel'][]): Blueprint['fakeModel'] {
   return async (req) => {
-    for (const h of handlers) {
-      const r = await h(req)
-      if (!(r && typeof r === 'object' && /does not know this prompt/.test(String((r as any).error ?? '')))) return allowed(r, req.schema) ? r : practiceAnswer(req.schema)
+    // a workflow's own copy of a prompt is called `<workflow>.<prompt>`, and is answered as the prompt it was copied from
+    const key = req.meta?.promptKey
+    const copied = key && /^[^.:]+\.(.+\..+)$/.exec(key)?.[1]
+    for (const ask of copied ? [req, { ...req, meta: { ...req.meta, promptKey: copied } }] : [req]) {
+      for (const h of handlers) {
+        const r = await h(ask)
+        if (!(r && typeof r === 'object' && /does not know this prompt/.test(String((r as any).error ?? '')))) return allowed(r, req.schema) ? r : practiceAnswer(req.schema)
+      }
     }
     return req.schema ? practiceAnswer(req.schema) : 'This is a practice answer. Choose a real model on this step for a real one.'
   }
