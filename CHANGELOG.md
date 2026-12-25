@@ -65,6 +65,7 @@ before runs has no number after the next upgrade: it is used, but the screen say
 
 ### Changed
 
+- Ask with starts on a program that is signed in with your plan. Before, an API key found on the computer came first and every answer cost money.
 - `pnpm start` a second time says that the console is already running. Before, both opened the built-in database, which can
   damage it.
 - Workflows run with the newest Codex too. It stops at a setting it does not know, so it now gets only the ones it lists.

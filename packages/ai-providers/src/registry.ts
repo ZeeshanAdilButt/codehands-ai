@@ -86,12 +86,13 @@ export class ProviderRegistry {
     this.o.settings.update({ lastProvider: id })
   }
 
-  /** The pick to show first: the last one used if it is still ready, else the first ready one. */
+  /** The pick to show first: the last one used if it is still ready, else one on a plan the owner already has, else the first ready one. */
   async defaultPick(fresh = false): Promise<ProviderId | undefined> {
     const r = await this.readiness(fresh)
     const last = this.last()
     if (last && r.find((x) => x.id === last)?.ready) return last
-    return r.find((x) => x.ready)?.id
+    // a key in the environment must not be spent only because it was found
+    return (r.find((x) => x.ready && x.login?.billing === 'subscription') ?? r.find((x) => x.ready))?.id
   }
 
   /** One small real call, only when the owner presses Test. */
