@@ -204,16 +204,21 @@ export function builderRoutes(c: ConsoleContext) {
 
   /**
    * The name a new workflow runs under. Two workflows from one blueprint would else share it, and with it their draft,
-   * their runs and what is live: the second one takes the name the person gave it.
+   * their runs and what is live: the second one takes the name the person gave it. A workflow keeps the name it has.
    */
-  const freeName = async (name: string, own: string) => {
-    const taken = async (n: string) => {
-      const src = sourceOf(n)
-      return (src.kind === 'folder' && src.name !== own) || Object.keys(await c.p.services.deployments.labels(TT(), n)).length > 0
-    }
-    if (!(await taken(name))) return name
+  const freeName = (name: string, own: string) => {
+    const names = new Map((existsSync(cdir()) ? readdirSync(cdir()) : []).flatMap((n) => {
+      try {
+        return existsSync(join(cdir(), n, 'workflow.yaml')) ? [[n, readClientIr(cdir(), n).workflow] as const] : []
+      } catch {
+        return []
+      }
+    }))
+    if (names.has(own)) return names.get(own)!
+    const taken = new Set(names.values())
+    if (!taken.has(name)) return name
     let free = own
-    for (let i = 2; await taken(free); i++) free = `${own}-${i}`
+    for (let i = 2; taken.has(free); i++) free = `${own}-${i}`
     return free
   }
 
@@ -232,7 +237,7 @@ export function builderRoutes(c: ConsoleContext) {
     } catch {
       spec = undefined
     }
-    if (spec?.name) spec = { ...spec, name: await freeName(spec.name, slug) }
+    if (spec?.name) spec = { ...spec, name: freeName(spec.name, slug) }
     const s = newInterview({ id, client: slug, title: b.title ?? b.client, provider: b.provider, tenant: TT(), ...(hit && spec ? { blueprint: refOf(hit), spec } : {}) })
     c.providers.remember(b.provider)
     // saved only once the first turn succeeds: a failed start would otherwise leave an empty interview behind on every try
@@ -375,6 +380,8 @@ export function builderRoutes(c: ConsoleContext) {
       try { revision = handoffRevision(clientDir(s.client)) } catch { /* missing or replaced files */ }
       if (revision !== s.handoffRevision) throw new HttpError(409, 'The shared workflow changed. Review the latest files and continue from them before generating again.')
     }
+    // another workflow may have taken the name since this conversation began
+    if (!s.generatedAt && s.spec.name) s.spec = { ...s.spec, name: freeName(s.spec.name, clientSlug(s.client)) }
     const { can, spec, g } = generationOf(s)
     if (!can.ok) throw new HttpError(400, can.blockers.join(' '))
     const changes = diffSpecs(lastGenerated(s) ?? emptySpec(), ProcessSpecSchema.parse(spec))
@@ -1066,6 +1073,10 @@ export function builderRoutes(c: ConsoleContext) {
       await stagingCopies()
     },
     fromFolder: (name) => sourceOf(name).kind === 'folder',
+    titleOf: (name) => {
+      const src = sourceOf(name)
+      return src.kind === 'folder' ? src.name : name
+    },
     draftBehind,
   })
 
