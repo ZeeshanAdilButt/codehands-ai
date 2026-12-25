@@ -57,6 +57,9 @@ export function AskList() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
   const [id, setId] = useState(newId)
+  // the answer can come after the owner went to another screen or project, and then it must not pull them back here
+  const here = useRef(true)
+  useEffect(() => { here.current = true; return () => { here.current = false } }, [])
 
   const start = async () => {
     setBusy(true)
@@ -64,7 +67,7 @@ export function AskList() {
     try {
       const v = await POST<View>('/api/interviews', { id, client: client || about.data?.workspace || 'client', provider, text, blueprint })
       writeDraft(draftKey, { client: '', text: '' })
-      go(`/ask/${v.interview.id}`)
+      if (here.current) go(`/ask/${v.interview.id}`)
     } catch (e) {
       setError((e as Error).message)
       setId(newId())

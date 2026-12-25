@@ -54,6 +54,11 @@ before runs has no number after the next upgrade: it is used, but the screen say
 - Workflows can run with the Claude Code or Codex on your own computer, without an API key: **Run workflows with** in AI
   settings, or one click on Home. A run says who answered. Existing deployments keep practice answers until you change them.
 
+### Fixed
+
+- Opening another project, or closing it, while Ask AI answers no longer saves the reply in the wrong project or loses it. Writing
+  the workflow, builds and deploys also stay in the project they were started in.
+
 ### Changed
 
 - **A rule that needs a person's approval now wants an approval of exactly this.** Before, one yes anywhere in a run let

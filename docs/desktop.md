@@ -112,6 +112,8 @@ Check **Codex CLI** in AI settings. The app checks PATH, then the registered VS 
 
 **Runs** use the platform database in the app's data folder. Deploys and runs made from a project are also listed per project (`projects\<key>\runs.jsonl`, shown in the project card).
 
+**Switching while something runs**: work that was started in a project, such as an answer of Ask AI, is saved in that project, also when you open another one meanwhile. Open the first project again to see it.
+
 ## How it is built
 
 | Part | Choice |
