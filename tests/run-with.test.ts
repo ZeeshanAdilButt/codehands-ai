@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { LOCAL_MODELS, parseWorkflowYaml, PlanLimitReached } from '@ap/core'
+import { LOCAL_MODELS, parseWorkflowPackage, parseWorkflowYaml, PlanLimitReached } from '@ap/core'
 import type { ModelProvider } from '@ap/ports'
 import { BoxClock } from '@ap/runtime'
-import { createPlatform } from '@ap/control-api'
+import { createPlatform, exportWorkflow, importWorkflow } from '@ap/control-api'
 
 const TENANT = 'run-with-test'
 const YAML = `
@@ -94,18 +94,26 @@ describe('what a deployment runs with', () => {
     }
   })
 
-  it('a deployment that names a program this server does not have says so', async () => {
-    const q = await createPlatform({ fakeModel: () => ({ label: 'other' }) })
+  it('moved to a server it keeps its choice: the import says what is missing, and the step fails instead of making something up', async () => {
+    const { pkg } = await exportWorkflow(p, { tenant: TENANT, workflow: 'sort-mail', label: 'live' })
+    expect(pkg).toMatchObject({ formatVersion: 2, runWith: LOCAL_MODELS.codex })
+    expect(pkg.needs.models).toContain(LOCAL_MODELS.codex)
+    // one that gives practice answers is the same package as before
+    const before = (await exportWorkflow(p, { tenant: TENANT, workflow: 'sort-mail', deployment: first })).pkg
+    expect(before.formatVersion).toBe(1)
+    expect(before).not.toHaveProperty('runWith')
+
+    const q = await createPlatform({ fakeModel: () => ({ label: 'other', reason: 'made up' }) })
     try {
       await q.services.admin.ensureTenant(TENANT)
-      await q.services.prompts.addVersion(TENANT, 'route.kind', 'Classify: {{body}}', { label: 'live' })
-      const b = await q.services.deployments.createBundle(TENANT, { workflow: 'sort-mail', ir: parseWorkflowYaml(YAML), tuning: { runWith: LOCAL_MODELS.codex } })
-      await q.services.deployments.setLabel(TENANT, 'sort-mail', 'live', b.id)
+      const r = await importWorkflow(q, parseWorkflowPackage(JSON.stringify(pkg)), { tenant: TENANT })
+      expect(r.missing.join()).toMatch(/Claude Code or Codex on the computer this was made on/)
+      await q.services.deployments.setLabel(TENANT, 'sort-mail', 'live', r.deployment!)
       const { runId } = await q.services.ingress.api(TENANT, 'sort-mail', MAIL)
       await q.worker.drain()
-      const r = (await q.services.runs.get(TENANT, runId))!
-      expect(r.run.status).toBe('failed')
-      expect(r.run.error).toMatch(/computer/)
+      const got = (await q.services.runs.get(TENANT, runId))!
+      expect(got.run.status).toBe('failed')
+      expect(got.run.error).toMatch(/this server cannot use them/)
     } finally {
       await q.close()
     }

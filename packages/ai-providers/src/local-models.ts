@@ -20,7 +20,8 @@ import { anthropicUsage } from './usage.ts'
  * and an answer is thrown away when it had, or used, more than that.
  *
  * Only the console on the owner's own computer makes these (`apps/console/src/context.ts`). The flags were read from
- * `--help` of Claude Code 2.1.330 and codex-cli 0.164.0; no real question was ever asked with them from here.
+ * `--help` of Claude Code 2.1.330 and codex-cli 0.164.0, and both take them (`--system-prompt-file` is not in the help, yet
+ * it is accepted). Both have answered real workflow steps with them on Windows.
  */
 export interface LocalModelOptions {
   settings: SettingsStore

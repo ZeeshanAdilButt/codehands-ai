@@ -5,8 +5,11 @@ import { stableHash } from './ids.ts'
 import { parseWorkflow, type WorkflowIR } from './ir.ts'
 
 export const PACKAGE_FORMAT = 'jiffy-workflow'
-/** Raise it when an older import could not read a new package correctly. */
-export const PACKAGE_VERSION = 1
+/**
+ * Raise it when an older import could not read a new package correctly. 2 adds `runWith`: an older import would leave it out
+ * and the workflow would give practice answers, so a package that has one says 2 and any other still says 1.
+ */
+export const PACKAGE_VERSION = 2
 
 /** One deployment as a file, to move it to another installation. Holds no secrets, run data or documents. */
 export interface WorkflowPackage {
@@ -18,6 +21,8 @@ export interface WorkflowPackage {
   nodeConfig: Record<string, Record<string, unknown>>
   /** Prompt key -> its text. Version ids are left out: they differ between databases. */
   prompts: Record<string, string>
+  /** The model that answers for steps that name only a stand-in, when the deployment has one. */
+  runWith?: string
   /** Custom components, the files they import, and tables.yaml. */
   code: BundleCode | null
   /** What the other installation must have, by name only. */
@@ -37,6 +42,7 @@ const inPackage = z.object({
   ir: z.unknown(),
   nodeConfig: z.record(z.string(), z.record(z.string(), z.unknown())),
   prompts: z.record(z.string().min(1), z.string()),
+  runWith: z.string().min(1).optional(),
   code: z.object({ version: z.literal(1), components: z.record(z.string(), z.string()), files: z.record(z.string(), z.string()) }).nullable(),
   needs: z.object({ connections: z.array(z.string()), models: z.array(z.string()), tables: z.array(z.string()) }),
 })
@@ -58,7 +64,7 @@ export function parseWorkflowPackage(text: string): WorkflowPackage {
     throw bad('the file is damaged or is not a workflow package.')
   }
   if (raw?.format !== PACKAGE_FORMAT) throw bad('it is not a workflow package.')
-  if (raw.formatVersion !== PACKAGE_VERSION) throw bad(`its format version is ${String(raw.formatVersion).slice(0, 20)}, and this installation reads version ${PACKAGE_VERSION}. Use the same version of the platform on both sides.`)
+  if (raw.formatVersion !== 1 && raw.formatVersion !== PACKAGE_VERSION) throw bad(`its format version is ${String(raw.formatVersion).slice(0, 20)}, and this installation reads up to version ${PACKAGE_VERSION}. Use the same version of the platform on both sides.`)
   if (typeof raw.hash !== 'string' || packageHash(raw) !== raw.hash) throw bad('its content does not match its hash, so it is damaged or was changed. Export it again.')
   const r = inPackage.safeParse(raw)
   if (!r.success) throw bad(r.error.issues.slice(0, 5).map((i) => `${i.path.join('.') || 'the file'}: ${i.message}`).join('; '))
@@ -72,5 +78,5 @@ export function parseWorkflowPackage(text: string): WorkflowPackage {
       if (!Object.hasOwn(code.files, f) || !f.endsWith(`/components/${use}/component.ts`)) throw bad(`the code of ${use} is not where it should be.`)
     }
   }
-  return { format: PACKAGE_FORMAT, formatVersion: PACKAGE_VERSION, ...rest, ir, code, hash: raw.hash }
+  return { format: PACKAGE_FORMAT, formatVersion: raw.formatVersion, ...rest, ir, code, hash: raw.hash }
 }

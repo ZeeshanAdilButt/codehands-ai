@@ -1,5 +1,5 @@
 import {
-  BadRequestError, bundleTables, modelSpecSchema, modelsInSpec, NotFoundError, packageHash, PACKAGE_FORMAT, PACKAGE_VERSION, TABLES_FILE,
+  BadRequestError, bundleTables, isStandInModel, modelSpecSchema, modelsInSpec, NotFoundError, packageHash, PACKAGE_FORMAT, PACKAGE_VERSION, TABLES_FILE,
   type ComponentDef, type WorkflowPackage,
 } from '@ap/core'
 import type { Platform } from './platform.ts'
@@ -137,13 +137,16 @@ export async function exportWorkflow(p: Platform, o: { tenant: string; workflow:
   const usesTables = boxes.some(({ def, config }) => TABLE_TOOLS.some((t) => def.tools?.includes(t) || [...leaves(config)].some((l) => l.text === t)))
   if (usesTables && !tables) throw new BadRequestError(`This workflow uses data tables, but its deployment does not hold ${TABLES_FILE}. Deploy the workflow again, then export it.`)
 
+  const named = boxes.flatMap((x) => modelNames(x.config))
+  const runWith = named.some(isStandInModel) ? b.tuning.runWith : undefined
   const pkg = {
-    format: PACKAGE_FORMAT, formatVersion: PACKAGE_VERSION, workflow: b.workflow, ir: b.ir, nodeConfig: b.tuning.nodeConfig,
+    format: PACKAGE_FORMAT, formatVersion: runWith ? PACKAGE_VERSION : 1, workflow: b.workflow, ir: b.ir, nodeConfig: b.tuning.nodeConfig,
     prompts: Object.fromEntries(pinned.map(([key, v]) => [key, texts.get(v)!] as const).sort(([x], [y]) => (x < y ? -1 : 1))),
+    ...(runWith ? { runWith } : {}),
     code: b.code ?? null,
     needs: {
       connections: sorted(connections),
-      models: sorted(boxes.flatMap((x) => modelNames(x.config))),
+      models: sorted([...named, ...(runWith ? [runWith] : [])]),
       tables: sorted((tables ?? []).map((t) => t.name)),
     },
   } satisfies Omit<WorkflowPackage, 'hash'>
