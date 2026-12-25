@@ -87,7 +87,8 @@ export function mountCustomers<E extends { Variables: { tenant: string; role: st
           const { prompt: main, model } = parsed?.success ? (parsed.data as Record<string, unknown>) : config
           // a stand-in is answered by what this deployment runs with
           const models = [...new Set((typeof model === 'string' ? [model] : model && typeof model === 'object' ? modelsInSpec(model as ModelSpec) : []).map((m) => (isStandInModel(m) && bundle.tuning.runWith) || m))]
-          for (const key of new Set([...(typeof main === 'string' ? [main] : []), ...(comp?.prompts ?? [])])) boxes.set(key, [...(boxes.get(key) ?? []), { id, label: (node as { label?: string }).label ?? id, place, models }])
+          // a prompt named in the settings takes the place of the component's own
+          for (const key of typeof main === 'string' ? [main] : (comp?.prompts ?? [])) boxes.set(key, [...(boxes.get(key) ?? []), { id, label: (node as { label?: string }).label ?? id, place, models }])
         }
         for (const [key, list] of boxes) out.set(key, [...(out.get(key) ?? []), { workflow, label, version: versions.get(bundle.tuning.prompts[key] ?? '') ?? null, boxes: list }])
       }
