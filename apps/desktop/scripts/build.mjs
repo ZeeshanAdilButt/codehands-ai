@@ -87,6 +87,8 @@ const pkgDir = (dir, name) => {
 }
 const nm = (name, from) => copy(real(from), join('node_modules', name))
 nm('@electric-sql/pglite', pkgDir(root, '@electric-sql/pglite'))
+// pdf.js loads its worker from beside the bundle; without it every PDF fails
+copy(join(real(pkgDir(join(root, 'packages', 'documents'), 'pdfjs-dist')), 'legacy', 'build', 'pdf.worker.min.mjs'), 'pdf.worker.mjs')
 nm('zod', pkgDir(root, 'zod')) // vendored into each project as its copy of zod
 // The isolated box loader resolves and allows YAML under repoRoot/node_modules.
 // The packaged repoRoot is stage/repo, one level below the server bundle.

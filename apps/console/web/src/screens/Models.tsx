@@ -14,22 +14,22 @@ export function Models() {
   const { busy, act } = useAct(m.reload)
   const used = (n: string) => use.data?.perModel.find((x) => x.model === n)
   const cols: Column<Model>[] = [
-    { key: 'name', header: 'Model', primary: true, sort: (x) => x.name, cell: (x) => <><b>{x.name}</b><div className="small muted">{x.provider}</div></> },
+    { key: 'name', header: 'Model', primary: true, sort: (x) => x.name, cell: (x) => <><b style={{ whiteSpace: 'nowrap' }}>{x.name}</b><div className="small muted">{x.provider}</div></> },
     { key: 'kind', header: 'Kind', cell: (x) => (standIn(x) ? <Tag tone="g">Stand-in, free</Tag> : <Tag tone="w">Real, billed</Tag>) },
+    { key: 'on', header: 'State', cell: (x) => <button className="sm" aria-pressed={x.enabled} disabled={busy === x.name} onClick={() => act(x.name, () => PUT(`/v1/models/${encodeURIComponent(x.name)}`, { provider: x.provider, inputPerMTok: x.inputPerMTok, outputPerMTok: x.outputPerMTok, enabled: !x.enabled, capabilities: x.capabilities ?? [], ...(x.fallback ? { fallback: x.fallback } : {}), ...(x.contextWindow ? { contextWindow: x.contextWindow } : {}) }), x.enabled ? 'Switched off. Boxes that name it fall back or fail.' : 'Switched on.')}>{x.enabled ? 'On' : 'Off'}</button> },
     { key: 'caps', header: 'Capabilities', secondary: true, cell: (x) => (x.capabilities?.length ? <span className="row">{x.capabilities.map((c) => <Tag key={c}>{c}</Tag>)}</span> : <span className="muted small">Any</span>) },
-    { key: 'in', header: 'Reading, per million tokens', align: 'right', sort: (x) => x.inputPerMTok, cell: (x) => <span className="op-num">${x.inputPerMTok}</span> },
-    { key: 'out', header: 'Writing, per million tokens', align: 'right', sort: (x) => x.outputPerMTok, cell: (x) => <span className="op-num">${x.outputPerMTok}</span> },
+    { key: 'in', header: 'Reading, per 1M', align: 'right', sort: (x) => x.inputPerMTok, cell: (x) => <span className="op-num">${x.inputPerMTok}</span> },
+    { key: 'out', header: 'Writing, per 1M', align: 'right', sort: (x) => x.outputPerMTok, cell: (x) => <span className="op-num">${x.outputPerMTok}</span> },
     { key: 'limit', header: 'Largest input', align: 'right', secondary: true, cell: (x) => (x.contextWindow ? <span className="op-num">{num(x.contextWindow)}</span> : <span className="muted small">Automatic</span>) },
     { key: 'fb', header: 'Falls back to', secondary: true, cell: (x) => x.fallback ?? <span className="muted">Nothing</span> },
     { key: 'used', header: 'Last 30 days', cell: (x) => (used(x.name) ? <span className="small op-num">{num(used(x.name)!.calls)} calls, {usd(used(x.name)!.costUsd)}</span> : <span className="muted small">Not used</span>) },
-    { key: 'on', header: 'State', cell: (x) => <button className="sm" aria-pressed={x.enabled} disabled={busy === x.name} onClick={() => act(x.name, () => PUT(`/v1/models/${encodeURIComponent(x.name)}`, { provider: x.provider, inputPerMTok: x.inputPerMTok, outputPerMTok: x.outputPerMTok, enabled: !x.enabled, capabilities: x.capabilities ?? [], ...(x.fallback ? { fallback: x.fallback } : {}), ...(x.contextWindow ? { contextWindow: x.contextWindow } : {}) }), x.enabled ? 'Switched off. Boxes that name it fall back or fail.' : 'Switched on.')}>{x.enabled ? 'On' : 'Off'}</button> },
   ]
   return (
     <>
       <PageHead title="Models" sub={"The models your boxes can call, what they cost and which are on. The fake provider uses free stand-ins for testing."} />
       <Section flush id="models" title="Available models">
         <Async state={m} what="models" rows={4}>{() => m.data!.length === 0 ? <EmptyState title="No models yet">Add one below. A workflow's boxes name the model they want, so the name must match.</EmptyState> : (
-          <DataTable<Model> caption="Models" rows={m.data!} rowKey={(x) => x.name} columns={cols} />
+          <div className="scroll-x"><DataTable<Model> caption="Models, prices per million tokens" rows={m.data!} rowKey={(x) => x.name} columns={cols} /></div>
         )}</Async>
       </Section>
       <AddModel onDone={m.reload} models={m.data ?? []} />
