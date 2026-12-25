@@ -104,7 +104,7 @@ function MyWorkflows({ hosted, hash }: { hosted: boolean; hash: string }) {
   const here = (w: (typeof all)[number]) => path === w.href.slice(1) || path === `/workflow/${encodeURIComponent(w.workflow)}`
   const busy = [...all].sort((a, b) => (b.summary?.runs ?? 0) - (a.summary?.runs ?? 0))
   // the open one is always listed, in the place it has in the alphabet
-  const listed = new Set([...all.filter(here), ...busy].slice(0, MAX_LISTED).map((w) => w.key))
+  const listed = new Set([...all.filter(here), ...busy.filter((w) => !here(w))].slice(0, MAX_LISTED).map((w) => w.key))
   return (
     <div className="nav-sub" role="group" aria-label="Your workflows">
       {all.filter((w) => listed.has(w.key)).map((w) => <a key={w.key} href={w.href} aria-current={here(w) ? 'true' : undefined} title={w.name}><span className="nav-label">{w.name}</span></a>)}
