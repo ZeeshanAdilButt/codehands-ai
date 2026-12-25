@@ -3,6 +3,7 @@ import { appendFileSync, existsSync as fileExists, mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, session, shell, Tray, type IpcMainInvokeEvent, type MessageBoxOptions } from 'electron'
 import { backupData, findFreePort, healthy, LOGIN_ITEM, loginItemOn as isLoginItem, mintSession, rotate, ServerProcess, setLoginItem, SettingsFile, useBuiltInDatabase } from './shell-lib.ts'
+import { toggleVoiceTyping } from './voice-typing.ts'
 
 /**
  * The Code Hands AI desktop shell. It owns a window and a tray icon and runs the console server (API, workers, schedules,
@@ -286,6 +287,8 @@ ipcMain.handle('jiffy:pick-folder', async (e, o: { title?: string; defaultPath?:
   const r = await dialog.showOpenDialog(win!, { title: String(o.title ?? 'Choose a folder').slice(0, 120), defaultPath: typeof o.defaultPath === 'string' && o.defaultPath ? o.defaultPath : undefined, properties: ['openDirectory', 'createDirectory'] })
   return r.canceled || !r.filePaths[0] ? null : r.filePaths[0]
 })
+// only while our window has the keyboard: the keys go to whichever window has it
+ipcMain.handle('jiffy:voice-typing', async (e) => (fromOurPage(e) && win?.isFocused() ? toggleVoiceTyping() : false))
 ipcMain.handle('jiffy:sign-in', async (e) => (fromOurPage(e) ? signIn() : false))
 ipcMain.handle('jiffy:start', async (e) => {
   if (!e.senderFrame?.url.startsWith('file:')) return false

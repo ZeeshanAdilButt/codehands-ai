@@ -78,7 +78,7 @@ export interface ConsoleOptions {
   dataDir?: string
   clientsDir?: string
   /** Desktop projects mode: the project the owner opened is the root of the clients folder. Off for `pnpm start`. */
-  projects?: { registryFile?: string; sdk?: SdkSources; gitEnv?: NodeJS.ProcessEnv; /** The project to open at start, besides the remembered one. */ open?: string }
+  projects?: { registryFile?: string; sdk?: SdkSources; gitEnv?: NodeJS.ProcessEnv; /** The project to open at start, besides the remembered one. */ open?: string; /** Where a first project is made when there is none to open. */ first?: string }
   /** Replaces the part that opens Explorer and a terminal (tests). */
   launcher?: Launcher
   /** How the type check is run and where the component library sources are (the packaged app has no source checkout). */
@@ -253,6 +253,7 @@ export async function createConsoleContext(o: ConsoleOptions = {}): Promise<Cons
     // the project that was open last time (or the one asked for) is opened again; its components load with it
     await projects.restore()
     if (o.projects.open) await projects.open(o.projects.open)
+    if (o.projects.first) await projects.openAny(o.projects.first)
   } else {
     // accepted client components of every workspace are loaded again on start
     await projects.loadComponents()

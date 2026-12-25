@@ -182,6 +182,14 @@ describe('connection strings', () => {
     const viaQuery = maskConnectionString('postgres://jiffy@db.internal/app?password=hunter2')
     expect(viaQuery).toBe('postgres://jiffy:****@db.internal:5432/app')
     expect(maskConnectionString('postgres://jiffy@db.internal/app')).not.toContain('****')
+    const prev = process.env.PGPASSWORD
+    process.env.PGPASSWORD = 'env-password'
+    try {
+      expect(maskConnectionString('postgres://jiffy@db.internal/app')).not.toContain('****')
+    } finally {
+      if (prev === undefined) delete process.env.PGPASSWORD
+      else process.env.PGPASSWORD = prev
+    }
   })
 
   it('are refused, without echoing them, when they cannot be read safely', async () => {

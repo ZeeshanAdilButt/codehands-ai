@@ -38,6 +38,11 @@ const L = (...lines: string[]) => lines.join('\n') + '\n'
 
 export const GITIGNORE = L(
   '# Code Hands AI project',
+  '# Documents a workflow reads or makes stay out of git. Runs keep theirs in the data of the app, not in this folder.',
+  '# The sample files that the tests of a workflow use do belong here.',
+  ...['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'zip'].map((x) => `*.${x}`),
+  '!**/fixtures/**',
+  '',
   '# Local data, the encrypted vault and anything secret never goes into git.',
   '.data/',
   '.jiffy/tmp/',

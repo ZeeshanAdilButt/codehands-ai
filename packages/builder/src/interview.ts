@@ -71,7 +71,9 @@ export interface InterviewState {
   turn: number
   generatedAt?: string
   /** The conversation kept alive with a CLI provider, so a later turn sends only what changed. */
-  session?: { provider: ProviderId; id: string; specHash: string; turns: number }
+  session?: { provider: ProviderId; model?: string; id: string; specHash: string; turns: number }
+  /** Local baseline for a conversation started from a shared workflow folder. */
+  handoffRevision?: string
   /** How the last turn ran, for the screen: how long it took and whether it continued a session. */
   lastTurn?: { provider: ProviderId; ms: number; mode: 'new session' | 'continued' | 'one-off'; promptChars: number; at: string }
   /** Boxes the owner locked: the builder may not change them. */
@@ -361,8 +363,11 @@ export async function takeTurn(state: InterviewState, input: OwnerInput, ctx: Tu
   let note = extra
   let lastError = ''
   const canKeep = !!ctx.sessionDir && !!ctx.provider.sessions
-  // the session of an earlier turn, if it belongs to this provider
-  let sessionId = canKeep && withInput.session?.provider === ctx.provider.id ? withInput.session.id : undefined
+  const model = ctx.provider.sessionModel?.()
+  const previous = withInput.session
+  let sessionId = canKeep && previous?.provider === ctx.provider.id && previous.model === model ? previous.id : undefined
+  let priorTurns = sessionId ? previous!.turns : 0
+  if (previous && !sessionId) ctx.onProgress?.('Switching models. Starting from the current specification and checklist.')
   let spec = withInput.session?.specHash === specHash(withInput.spec) ? false : true
   let ms = 0
   let chars = 0
@@ -383,6 +388,7 @@ export async function takeTurn(state: InterviewState, input: OwnerInput, ctx: Tu
       if (!(e instanceof SessionLostError)) throw e
       ctx.onProgress?.('The earlier conversation is gone, starting a new one with the full context')
       sessionId = undefined
+      priorTurns = 0
       r = await ask(undefined)
     }
     ms += r.ms
@@ -392,7 +398,7 @@ export async function takeTurn(state: InterviewState, input: OwnerInput, ctx: Tu
       const next = { ...applyReply(withInput, parseReply(r.text), now, locked), provider: ctx.provider.id }
       return {
         ...next,
-        ...(r.sessionId ? { session: { provider: ctx.provider.id, id: r.sessionId, specHash: specHash(next.spec), turns: (withInput.session?.provider === ctx.provider.id ? withInput.session.turns : 0) + 1 } } : { session: undefined }),
+        session: r.sessionId ? { provider: ctx.provider.id, model, id: r.sessionId, specHash: specHash(next.spec), turns: priorTurns + 1 } : undefined,
         lastTurn: { provider: ctx.provider.id, ms, mode: lastMode, promptChars: chars, at: now.toISOString() },
       }
     } catch (e) {
@@ -401,6 +407,6 @@ export async function takeTurn(state: InterviewState, input: OwnerInput, ctx: Tu
     }
   }
   const err = new Error(`${ctx.provider.label} answered twice in a form the builder could not use (${lastError}). Your message is saved; try again or pick another provider.`)
-  ;(err as any).state = { ...withInput, provider: ctx.provider.id, ...(sessionId ? { session: { provider: ctx.provider.id, id: sessionId, specHash: specHash(withInput.spec), turns: withInput.session?.turns ?? 0 } } : {}) }
+  ;(err as any).state = { ...withInput, provider: ctx.provider.id, session: sessionId ? { provider: ctx.provider.id, model, id: sessionId, specHash: specHash(withInput.spec), turns: priorTurns } : undefined }
   throw err
 }

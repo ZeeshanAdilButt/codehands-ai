@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isPlanLimit, LOCAL_MODELS } from '@ap/core'
-import { ClaudeAnswer, ClaudeCliProvider, codexTool, LocalModels, planLimit, plainMentions, SettingsStore, strictSchema, TurnLine } from '../src/index.ts'
+import { ClaudeAnswer, ClaudeCliProvider, codexSwitches, codexTool, LocalModels, planLimit, plainMentions, SettingsStore, strictSchema, TurnLine } from '../src/index.ts'
 
 const fake = fileURLToPath(new URL('./fake-cli.mjs', import.meta.url))
 const dir = mkdtempSync(join(tmpdir(), 'ai-local-'))
@@ -78,6 +78,17 @@ describe('Codex as the model of a workflow step', () => {
     for (const f of ['--ephemeral', '--ignore-user-config', '--ignore-rules', 'features.shell_tool=false', 'web_search=disabled', 'project_doc_max_bytes=0']) expect(args).toContain(f)
     expect(args).toContain(`developer_instructions=${JSON.stringify(ask.system)}`)
     expect(args).toContain('--output-schema')
+  })
+
+  it('sends a newer Codex only the features it has, because it stops at one it does not know', async () => {
+    const list = ['shell_tool                 stable             true', 'view_image                 stable             true', 'code_mode                  under development  false', 'something_new              stable             true'].join('\n')
+    const { codex, calls } = local({ FAKE_FEATURES: list })
+    expect(await codex.generate({ model: LOCAL_MODELS.codex, ...ask })).toMatchObject({ json: { kind: 'order' } })
+    const { args } = calls()[0]!
+    expect(args.filter((a: string) => /^(features|tools)\./.test(a)).sort()).toEqual(['features.code_mode=false', 'features.shell_tool=false', 'features.view_image=false'])
+    // an older one has no list: every name is sent, and pictures are switched off the old way
+    expect(codexSwitches('')).toEqual(expect.arrayContaining(['features.shell_tool=false', 'features.view_image_tool=false', 'tools.view_image=false']))
+    expect(codexSwitches('shell_tool  stable  true')).toEqual(['-c', 'features.shell_tool=false', '-c', 'tools.view_image=false'])
   })
 
   it('ends the program and throws the answer away when it starts a command', async () => {

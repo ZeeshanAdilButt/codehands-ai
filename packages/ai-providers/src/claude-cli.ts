@@ -13,6 +13,8 @@ export interface CliOptions {
   /** Arguments placed before ours (a fake script path, for example). */
   prefixArgs?: string[]
   model: () => string | undefined
+  /** The model that names the login in `keyState`. A phase with a model of its own reports on the login everyone else uses. */
+  loginModel?: () => string | undefined
   /** The environment for the child program. A function, so settings changes apply at once. */
   env?: NodeJS.ProcessEnv | (() => NodeJS.ProcessEnv)
   /** Claude Code only: the owner said it may be billed to an API key. */
@@ -83,7 +85,15 @@ export class ClaudeCliProvider implements AiProvider {
   label = 'Claude Code CLI'
   sessions = true
   keyState = new KeyState()
+  sessionModel() {
+    return this.o.model()?.trim() || undefined
+  }
   constructor(private o: CliOptions) {}
+  withModel(id: string) {
+    const p = new ClaudeCliProvider({ ...this.o, model: () => id, loginModel: this.o.loginModel ?? this.o.model })
+    p.keyState = this.keyState
+    return p
+  }
   private get command() {
     return this.o.command ?? 'claude'
   }
@@ -109,7 +119,7 @@ export class ClaudeCliProvider implements AiProvider {
   private async status(exe: string, flags: string[] = []) {
     const a = await runProcess(exe, [...this.args(), ...flags, 'auth', 'status'], { timeoutMs: 20_000, env: envOf(this.o.env) })
     const env = envOf(this.o.env)
-    const mark = KeyState.mark(a.stdout, env?.ANTHROPIC_API_KEY, env?.ANTHROPIC_AUTH_TOKEN, this.o.model())
+    const mark = KeyState.mark(a.stdout, env?.ANTHROPIC_API_KEY, env?.ANTHROPIC_AUTH_TOKEN, (this.o.loginModel ?? this.o.model)())
     try {
       const j = JSON.parse(a.stdout)
       const login = j.loggedIn ? claudeLogin(j, !!env?.ANTHROPIC_API_KEY) : undefined

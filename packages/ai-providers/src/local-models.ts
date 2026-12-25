@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { isPlanLimit, LOCAL_MODELS, ModelNotReady, PlanLimitReached } from '@ap/core'
 import { childEnv, type ModelProvider, type ModelRequest, type ModelResponse } from '@ap/ports'
 import { claudeLogin, WITHOUT_SETTINGS } from './claude-cli.ts'
-import { codexLogin, findCodex, readCodexRun } from './codex-cli.ts'
+import { CODEX_NO_APPROVAL, codexFailure, codexLogin, findCodex, readCodexRun } from './codex-cli.ts'
 import { tryParseJson } from './json.ts'
 import { KEY_REFUSED } from './key-state.ts'
 import { behindShim, findExecutable, runProcess } from './process.ts'
@@ -351,12 +351,23 @@ export function codexTool(line: string): string | undefined {
   return HARMLESS.has(type) ? undefined : type
 }
 
-/** Everything Codex could act with, switched off by name. A name this version does not know changes nothing. */
+/** Everything Codex could act with, switched off by name. */
 const CODEX_FEATURES = [
-  'shell_tool', 'unified_exec', 'shell_snapshot', 'apply_patch_freeform', 'view_image_tool', 'js_repl', 'code_mode', 'code_mode_host', 'multi_agent',
+  'shell_tool', 'unified_exec', 'shell_snapshot', 'apply_patch_freeform', 'view_image', 'view_image_tool', 'js_repl', 'code_mode', 'code_mode_host', 'multi_agent',
   'multi_agent_v2', 'image_generation', 'web_search_request', 'web_search_cached', 'standalone_web_search', 'search_tool', 'sleep_tool', 'browser_use',
   'browser_use_external', 'browser_use_full_cdp_access', 'computer_use', 'in_app_browser', 'apps', 'plugins', 'hooks', 'memories', 'goals', 'tool_suggest',
 ]
+/**
+ * The settings that switch those off, for the features this Codex has. Newer versions stop at a name they do not know (older ones
+ * let it pass), and a feature that is not there needs no switching off. Without a list every name is sent, as older versions want.
+ */
+export function codexSwitches(featureList: string): string[] {
+  const known = new Set(featureList.split(/\r?\n/).map((l) => /^([a-z][a-z0-9_]*)\s+\S.*\s(true|false)\s*$/.exec(l)?.[1]).filter(Boolean))
+  const off = CODEX_FEATURES.filter((f) => !known.size || known.has(f)).map((f) => `features.${f}=false`)
+  // looking at pictures was a setting of its own before it became a feature
+  if (!known.has('view_image')) off.push('tools.view_image=false')
+  return off.flatMap((x) => ['-c', x])
+}
 const CODEX_NEEDS = ['--ignore-user-config', '--ignore-rules', '--ephemeral', '--output-schema', '--json']
 const CODEX_SIGN_IN = 'Open a terminal, run "codex login" and choose Sign in with ChatGPT.'
 
@@ -364,6 +375,20 @@ export class CodexModel extends LocalModel {
   readonly name = 'codex'
   readonly model = LOCAL_MODELS.codex
   readonly label = 'Codex on this computer'
+
+  private switches?: { version: string; args: string[] }
+  /** Asked again when Codex was updated while the app runs. */
+  private async switchedOff(p: { file: string; args: string[] }, signal?: AbortSignal): Promise<string[]> {
+    const run = (args: string[]) => runProcess(p.file, [...p.args, ...args], { timeoutMs: 30_000, env: this.env(), signal, tree: true })
+    const version = first((await run(['--version'])).stdout)
+    if (this.switches?.version !== version) {
+      const l = await run(['features', 'list'])
+      const args = codexSwitches(l.code === 0 ? l.stdout : '')
+      if (l.code !== 0) return args
+      this.switches = { version, args }
+    }
+    return this.switches.args
+  }
 
   /** Never an API key: `codex exec` would take one from the environment even when it is signed in with ChatGPT. */
   private env(): NodeJS.ProcessEnv {
@@ -403,6 +428,9 @@ export class CodexModel extends LocalModel {
     req.signal?.throwIfAborted()
     if (blocked) throw new ModelNotReady(`Codex is not signed in with a ChatGPT account. ${blocked}`)
 
+    const switches = await this.switchedOff(p, req.signal)
+    req.signal?.throwIfAborted()
+
     const strict = strictSchema(req.schema)
     const schemaFile = join(dir, 'schema.json')
     if (strict) writeFileSync(schemaFile, JSON.stringify(strict))
@@ -412,8 +440,8 @@ export class CodexModel extends LocalModel {
     const answerFile = join(dir, 'answer.txt')
     const model = this.o.settings.read().codexModel?.trim()
     const args = [
-      ...p.args, 'exec', '--skip-git-repo-check', '--ephemeral', '--ignore-user-config', '--ignore-rules', '--json', '-s', 'read-only', '-C', work, '-o', answerFile,
-      ...CODEX_FEATURES.flatMap((f) => ['-c', `features.${f}=false`]), '-c', 'web_search=disabled', '-c', 'tools.view_image=false', '-c', 'project_doc_max_bytes=0',
+      ...p.args, 'exec', ...CODEX_NO_APPROVAL, '--skip-git-repo-check', '--ephemeral', '--ignore-user-config', '--ignore-rules', '--json', '-s', 'read-only', '-C', work, '-o', answerFile,
+      ...switches, '-c', 'web_search=disabled', '-c', 'project_doc_max_bytes=0',
       ...(byOption ? ['-c', `developer_instructions=${system}`] : []), ...(strict ? ['--output-schema', schemaFile] : []), ...(model && model.toLowerCase() !== 'default' ? ['-m', model] : []), '-',
     ]
     let tool: string | undefined
@@ -428,7 +456,7 @@ export class CodexModel extends LocalModel {
       const why = said.error || r.stderr || 'no message'
       if (/usage[ _]limit|out of credits|spend cap/i.test(why)) throw planLimit('ChatGPT plan', why)
       if (/\b401\b|not logged in|log ?in again|refresh token/i.test(why)) throw new ModelNotReady(`Codex is no longer signed in. ${CODEX_SIGN_IN}`)
-      throw new Error(`Codex failed: ${first(why)}`)
+      throw new Error(`Codex failed: ${first(codexFailure(r.stdout, r.stderr)) || 'no message'}`)
     }
     let text = said.message ?? ''
     try {

@@ -7,7 +7,7 @@ import { z } from 'zod'
 import { defineComponent } from '@ap/core'
 import { createRegistry } from '@ap/components'
 import {
-  REBUILD_FILE, catalogOf, generateFolder, readBlueprintSamples, rebuildCheck, writeClientFiles, writeRebuildRecord, type BlueprintSource, type ProcessSpec,
+  REBUILD_FILE, catalogOf, generateFolder, interviewFromFolder, planWrite, readBlueprintSamples, rebuildCheck, writeClientFiles, writeRebuildRecord, type BlueprintSource, type ProcessSpec,
 } from '../src/index.ts'
 
 /**
@@ -70,7 +70,21 @@ describe('rebuild check', () => {
     const dir = generate()
     const f = join(dir, 'workflow.yaml')
     writeFileSync(f, readFileSync(f, 'utf8').replace(/\n/g, '\r\n'))
+    expect(planWrite(dir, [{ path: 'workflow.yaml', content: 'a new plan' }])[0].status).toBe('changed')
+    const restored = interviewFromFolder(clients, { id: 'iv-resume', tenant: 'demo', client: 'acme', blueprint: noBlueprints })
+    expect(restored.topics.trigger.status).toBe('partial')
+    expect(restored.messages).toEqual([])
     expect(rebuildCheck(dir, catalog, noBlueprints)).toMatchObject({ ok: true, editedByHand: [] })
+  })
+
+  it('uses the installed blueprint and refuses missing blueprints or malformed context', () => {
+    const dir = generate(spec, invoiceBlueprint)
+    const opts = { id: 'iv-resume', tenant: 'demo', client: 'acme', blueprint: noBlueprints }
+    expect(() => interviewFromFolder(clients, opts)).toThrow(/blueprint/)
+    const bp = { name: invoiceBlueprint.name, title: invoiceBlueprint.title, summary: '', interview: [], peopleInTheLoop: [] }
+    expect(interviewFromFolder(clients, { ...opts, blueprint: name => name === bp.name ? bp : undefined }).blueprint).toEqual(bp)
+    writeFileSync(join(dir, REBUILD_FILE), '{broken')
+    expect(() => interviewFromFolder(clients, opts)).toThrow()
   })
 
   it('spec.json edited by hand fails, and names the files it would change', () => {
