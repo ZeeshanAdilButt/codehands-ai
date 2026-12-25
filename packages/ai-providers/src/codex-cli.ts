@@ -119,16 +119,20 @@ export class CodexCliProvider implements AiProvider {
   constructor(private o: CliOptions) {}
   private mark() {
     const env = envOf(this.o.env)
-    return KeyState.mark(env?.OPENAI_API_KEY, env?.CODEX_API_KEY, this.model())
+    return KeyState.mark(env?.OPENAI_API_KEY, env?.CODEX_API_KEY, this.model(this.o.loginModel))
   }
-  withModel(id: string) { return new CodexCliProvider({ ...this.o, model: () => id }) }
+  withModel(id: string) {
+    const p = new CodexCliProvider({ ...this.o, model: () => id, loginModel: this.o.loginModel ?? this.o.model })
+    p.keyState = this.keyState
+    return p
+  }
   private exe() {
     const env = envOf(this.o.env) ?? process.env
     if (this.o.command) return findExecutable(this.o.command, env)
     return findCodex(env)
   }
-  private model() {
-    const model = this.o.model()?.trim()
+  private model(from = this.o.model) {
+    const model = from()?.trim()
     return model?.toLowerCase() === 'default' ? undefined : model
   }
   private args() {

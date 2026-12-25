@@ -13,6 +13,8 @@ export interface AnthropicOptions {
   /** Called on every request so a key saved in settings is picked up at once. */
   apiKey: () => string | undefined | Promise<string | undefined>
   model: () => string | undefined
+  /** The model that names the key in `keyState`. A phase with a model of its own reports on the key everyone else uses. */
+  loginModel?: () => string | undefined
   baseUrl?: string
   fetch?: typeof fetch
 }
@@ -27,10 +29,14 @@ export class AnthropicApiProvider implements AiProvider {
     return this.o.baseUrl ?? 'https://api.anthropic.com'
   }
   private mark(key: string) {
-    return KeyState.mark(key, this.o.model(), this.base)
+    return KeyState.mark(key, (this.o.loginModel ?? this.o.model)(), this.base)
   }
   sessionModel() { return this.o.model() || DEFAULT_ANTHROPIC_MODEL }
-  withModel(id: string) { return new AnthropicApiProvider({ ...this.o, model: () => id }) }
+  withModel(id: string) {
+    const p = new AnthropicApiProvider({ ...this.o, model: () => id, loginModel: this.o.loginModel ?? this.o.model })
+    p.keyState = this.keyState
+    return p
+  }
 
   async check(): Promise<Readiness> {
     const key = await this.o.apiKey()
