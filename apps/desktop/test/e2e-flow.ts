@@ -259,9 +259,9 @@ export async function runTestRunFlow(o: TestRunFlowOptions): Promise<TestRunFlow
   const press = async (pick?: RegExp): Promise<string> => {
     if (o.ui) {
       const ui = o.ui
-      await ui.open('/workflow/order-intake')
+      await ui.open('/workflow/order-intake?tab=tests')
       if (!(await ui.waitFor('[role="tablist"]', 60_000))) throw new Error('the workflow tabs did not load')
-      await ui.click('[role="tab"]:nth-child(4)') // Tests moved from the old workflow page into its Tests tab.
+      await ui.click('[role="tab"]:nth-child(5)') // Tests moved from the old workflow page into its Tests tab.
       if (!(await ui.waitFor('#run-test [data-testid=run-a-test]', 60_000))) throw new Error(`the workflow page has no Run a test button: ${(await ui.text()).replace(/\s+/g, ' ').slice(0, 300)}`)
       if (pick) await ui.select('#run-test select', pick)
       await ui.click('#run-test [data-testid=run-a-test]')
@@ -345,9 +345,9 @@ export async function runTestRunFlow(o: TestRunFlowOptions): Promise<TestRunFlow
   let northwindAdded = 0
   if (o.ui) {
     const ui = o.ui
-    await ui.open('/workflow/order-intake')
+    await ui.open('/workflow/order-intake?tab=tests')
     if (!(await ui.waitFor('[role="tablist"]', 60_000))) throw new Error('the workflow tabs did not load')
-    await ui.click('[role="tab"]:nth-child(4)')
+    await ui.click('[role="tab"]:nth-child(5)')
     if (!(await ui.waitFor('#run-test .empty button', 60_000))) throw new Error('no Add button on the Northwind workflow page')
     const card = (await ui.text('#run-test')).replace(/\s+/g, ' ')
     if (!/Add the blueprint.s sample cases/.test(card)) throw new Error(`the empty card does not offer the fix: ${card.slice(0, 300)}`)

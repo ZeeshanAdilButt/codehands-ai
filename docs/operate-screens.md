@@ -150,13 +150,20 @@ Notes that go into prompts. The head says how many are in use and how many wait 
 
 ## Playground
 
-One screen to try a workflow, change it and put the better version to work (`#/playground?workflow=&run=&step=`). Runs, a run, a workflow and a prompt each have a button that opens it.
+The first tab of every workflow, **Try and change** (`#/workflow/<name>?tab=try&run=&step=`). An old `#/playground?workflow=` link opens it too. Runs, a run and a prompt each have a button that leads here.
 
-- **Input from:** a sample or an earlier run. Each field can be changed. Values the run page hides stay hidden here; the server puts the real ones back where they were left alone, and refuses a value that was never kept.
-- **Prompt and model:** per step, with the saved versions of the prompt to pick from and the difference with the one in use. Changes to several steps go into one run.
+- **The first draft** is made when a workflow without a version is opened, so its prompts can be read and changed before anything ran.
+- **The steps** stand in one line at the top. The ones with a prompt or a model open here; the others only show where they stand. "Add or change steps" opens the picture.
+- **Try it with** a sample, an earlier run, or what you type: a workflow without samples shows the fields its trigger takes. Values the run page hides stay hidden here; the server puts the real ones back where they were left alone, and refuses a value that was never kept.
+- **Workflow version** is what a run uses. **Prompt version** is which text one step uses in it.
+- **Prompt and model:** per step, with the saved versions of the prompt to pick from and the difference with the one in use. A prompt that other workflows use too names them. Changes to several steps go into one run.
 - **Run** (Ctrl+Enter) makes a test run on the test systems. The line under the input says who answers and whether it costs anything. A real test system is only called after a yes. A run can also be tried with the outside systems answered from its record; a step that then asks for something new stops there.
 - **Result:** every step with its answer, beside the run before it. The steps that gave another answer are open. Earlier tries can be compared, or taken as the next start.
-- **Save as draft** makes a version of each changed prompt and puts a new version of the workflow on draft. **Make live** is for the owner, says how many test cases pass, and is undone on Deployments.
+- **Save as a new version** makes a version of each changed prompt and puts a new version of the workflow on draft. **Make live** shows once a try of the saved version did not fail. It is for the owner, says how many test cases pass, and is undone on Deployments.
+
+**Practice answers** also work for a workflow that nobody prepared: a prompt they do not know gets a made-up answer in the shape the step asks for, always the same one.
+
+**The draft is older than your files.** A run takes the draft, not the files. When the files hold changes the draft does not have, such as after Ask AI wrote the workflow again, Try and change and Run a test name those files and offer Deploy as draft. A prompt or a model that was saved on screen is newer in the draft, so it is not named; a model chosen on screen is mentioned, because deploying from the files takes the model of the files again.
 
 What is tried is kept in the run (`meta.try`), so trying leaves no version behind. A live run never uses it. A model that was saved here is not written into the files of a workflow: the next deploy from the files takes the old one again, and the screen says so.
 

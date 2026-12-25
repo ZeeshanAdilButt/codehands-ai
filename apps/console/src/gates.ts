@@ -66,6 +66,8 @@ export const CONSOLE_ROUTES: Record<string, Gate> = {
   'GET /api/workflows/:name/playground': { perm: 'builder.use' },
   'GET /api/workflows/:name/playground/tries': { perm: 'builder.use' },
   'POST /api/workflows/:name/playground/run': { perm: 'build.write' },
+  // the first draft of a new workflow, so its prompts can be read and changed before anything runs
+  'POST /api/workflows/:name/playground/draft': { perm: 'build.write' },
   // saves prompt versions and puts a new version on draft; going live stays with the owner
   'POST /api/workflows/:name/playground/keep': { perm: 'build.write' },
   'GET /api/runs/:id/outcome': { perm: 'platform.read' },

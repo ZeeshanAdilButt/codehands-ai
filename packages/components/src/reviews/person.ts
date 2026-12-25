@@ -11,7 +11,7 @@ export default defineComponent({
   name: 'reviews/person',
   description: 'A person looks at the data, may change it, and approves or rejects. It can have a deadline (`due_in`) and ask for two people (`need: 2`).',
   config: z.object({
-    who: z.string().default('order desk'),
+    who: z.string().default('a reviewer'),
     question: z.string().default('Please check this and approve or reject.'),
     /** How long somebody has to answer. After that the run leaves through `expired`. */
     due_in: z.union([z.string(), z.number()]).optional().refine((v) => v === undefined || (parseDuration(v) ?? Infinity) <= LONGEST, 'is a duration like 30m, 4h or 2d, of at most 366d'),

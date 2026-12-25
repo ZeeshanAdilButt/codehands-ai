@@ -9,8 +9,8 @@ const LOCAL: Record<string, string> = { 'local/claude-code': 'Claude Code on thi
 /** Who a model is, in the words of the settings. */
 export const answerName = (model: string) => LOCAL[model] ?? (model.startsWith('fake') ? 'Practice answers' : model)
 export const onPlan = (model: string) => model in LOCAL
-/** A model in a list to pick from: the stand-ins keep their own names there, because there are two. */
-export const modelLabel = (model: string) => LOCAL[model] ?? model
+/** A model in a list to pick from. The stand-ins say that they are for practice, and which of them it is. */
+export const modelLabel = (model: string) => LOCAL[model] ?? (model.startsWith('fake-') ? `Practice answers, ${model.slice(5)}` : model)
 /** The programs of this computer that a step can name. Asks nothing of them. */
 export const useLocalModels = () => useGet<RunWithView>('/api/ai/run-with?offer=1').data?.local ?? []
 

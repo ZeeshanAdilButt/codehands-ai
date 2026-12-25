@@ -4,13 +4,15 @@ import { Button, Card, Chip, EmptyState, Field, LinkButton, Loading, Notice, Sel
 import { RepeatScore } from './RepeatScore'
 import { PracticeNotice } from './PracticeNotice'
 import { envOfLabel } from './practice'
+import { DraftBehind } from './DraftBehind'
+import type { Behind } from './draft-behind'
 import { POLL_RETRY_MS, actionFor, afterPollError } from './test-follow'
 
 /** How long a test run is followed before the panel says it is taking too long and offers Keep waiting. */
 export const TEST_TIMEOUT_MS = 60000
 
 interface Sample { id: string; label: string; expected: string; expectedStatus?: string; madeUp: boolean }
-interface SamplesInfo { source: 'folder' | 'blueprint' | 'deployed'; folder?: string; blueprint: string | null; labels: string[]; samples: Sample[]; canAddSamples: boolean }
+interface SamplesInfo { source: 'folder' | 'blueprint' | 'deployed'; folder?: string; blueprint: string | null; labels: string[]; samples: Sample[]; canAddSamples: boolean; behind: Behind | null }
 interface Outcome {
   runId: string
   comparison?: { runId: string; match: boolean }
@@ -41,7 +43,7 @@ const kindWord = (k: Outcome['kind']) => ({ finished: 'Finished', waiting: 'Wait
  * "Run a test": pick a sample, press the button, see what happened in plain words. It deploys a draft when there is none,
  * then compares a finished run with a previous record without calling the model again.
  */
-export function RunTest({ workflow, label: fixed, title = 'Run a test', onRan, choose, refresh }: { workflow: string; /** Which deployment to run. Without it the draft is used (and made when missing). */ label?: string; title?: string; onRan?: () => void; /** Let the person pick the deployment when there is more than the draft. */ choose?: boolean; /** Changes when the page deploys, so the card reads the deployments again. */ refresh?: number }) {
+export function RunTest({ workflow, label: fixed, title = 'Run a test', onRan, choose, refresh, deploy }: { /** The page's own Deploy as draft. */ deploy?: { run: () => void; busy: boolean }; workflow: string; /** Which deployment to run. Without it the draft is used (and made when missing). */ label?: string; title?: string; onRan?: () => void; /** Let the person pick the deployment when there is more than the draft. */ choose?: boolean; /** Changes when the page deploys, so the card reads the deployments again. */ refresh?: number }) {
   const info = useGet<SamplesInfo>(`/api/workflows/${encodeURIComponent(workflow)}/samples`)
   const [pick, setPick] = useState('')
   const [runOn, setRunOn] = useState('draft')
@@ -156,6 +158,7 @@ export function RunTest({ workflow, label: fixed, title = 'Run a test', onRan, c
               const s = info.data.samples.find((x) => x.id === (pick || info.data!.samples[0].id))
               return s?.madeUp ? <p className="small muted">This sample is made up from the fields the process receives. It is not a real example, so read the result with that in mind.</p> : s?.expected ? <p className="small muted">{s.expected}</p> : null
             })()}
+            {(label ?? 'draft') === 'draft' && <DraftBehind behind={info.data.behind} deploy={deploy?.run} busy={busy || deploy?.busy} onDeployed={() => { info.reload(); onRan?.() }} />}
             {!info.data.labels.includes(label ?? 'draft') && (label ?? 'draft') === 'draft' && <p className="small muted">There is no draft yet. Running a test deploys one first.</p>}
             {phase.at === 'done' && <PracticeNotice workflow={workflow} label={label ?? 'draft'} env={envOfLabel(label ?? 'draft')} />}
             <Result phase={phase} deployedNow={deployedNow} sample={sample} again={() => void run()} keepWaiting={keepWaiting} onTestSystem={(label ?? 'draft') !== 'live' ? runOnTestSystem : undefined} />

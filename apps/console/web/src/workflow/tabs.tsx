@@ -50,11 +50,11 @@ export function PromptsTab({ folder, ir: own, workflow, labels, pick, onPick }: 
 
 /* ---------- tests ---------- */
 
-export function TestsTab({ folder, d, workflow, ready, refresh, onRan, onSaved }: { folder?: string; d: any; workflow?: string; ready: boolean; deployed: boolean; refresh: number; onRan?: () => void; onSaved: () => void }) {
+export function TestsTab({ folder, d, workflow, ready, refresh, onRan, onSaved, deploy }: { deploy?: { run: () => void; busy: boolean }; folder?: string; d: any; workflow?: string; ready: boolean; deployed: boolean; refresh: number; onRan?: () => void; onSaved: () => void }) {
   const [adding, setAdding] = useState(false)
   return (
     <>
-      {workflow && ready ? <RunTest workflow={workflow} choose title="Run a test" refresh={refresh} onRan={onRan} /> : <EmptyState icon="flask" title="A test can run once the problems above are fixed" />}
+      {workflow && ready ? <RunTest workflow={workflow} choose title="Run a test" refresh={refresh} onRan={onRan} deploy={deploy} /> : <EmptyState icon="flask" title="A test can run once the problems above are fixed" />}
       {folder && (
         <section className="col" aria-labelledby="wf-cases">
           <div className="wf-section"><h2 id="wf-cases">Test cases</h2><Button size="sm" icon="plus" onClick={() => setAdding(true)}>Add a test case</Button></div>
