@@ -175,7 +175,7 @@ export function AskList() {
                 const to = resumeOf(i)
                 return (
                   <div key={i.id} className="list-item ask-saved">
-                    <a href={`#/ask/${i.id}`}><b>{i.title}</b><span className="small muted">{stateOf(i)}, {when(i.updatedAt)}</span></a>
+                    <a href={`#/ask/${i.id}`}><b>{i.title}</b><span className="small muted">{i.client}: {stateOf(i)}, {when(i.updatedAt)}</span></a>
                     {to.ask && <LinkButton size="sm" href={to.href}>{to.label}</LinkButton>}
                   </div>
                 )
