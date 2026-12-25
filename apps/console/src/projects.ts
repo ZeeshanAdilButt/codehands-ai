@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { loadClientComponents, type LoadReport, openProject, createProject, projectKey, readProject, type NewProjectOptions, type ProjectMeta, type ProjectRegistry, type SdkSources } from '@ap/builder'
+import { loadClientComponents, type LoadReport, openProject, createProject, projectKey, projectSlug, readProject, type NewProjectOptions, type ProjectMeta, type ProjectRegistry, type SdkSources } from '@ap/builder'
 import type { ComponentRegistry } from '@ap/core'
 
 /** Raised when a route needs a project folder and none is open. The routes turn it into a plain 409. */
@@ -11,6 +11,8 @@ export class NoProjectError extends Error {
     this.name = 'NoProjectError'
   }
 }
+
+const FIRST_PROJECT = 'My workspace'
 
 export interface ProjectView {
   root: string
@@ -97,6 +99,28 @@ export class ProjectManager {
       await this.open(root)
     } catch {
       this.o.registry.clearCurrent()
+    }
+  }
+
+  /**
+   * The desktop app starts with a project open, so every screen works at once: the last one used, else a first one called
+   * "My workspace". Without git, or before git knows who the owner is, it stays closed and Projects asks for what is missing.
+   */
+  async openAny(location: string) {
+    if (!this.o.enabled || this.cur) return
+    for (const p of this.o.registry.recent()) {
+      try {
+        return void (await this.open(p.root))
+      } catch {
+        /* the next one */
+      }
+    }
+    const root = join(location, projectSlug(FIRST_PROJECT))
+    try {
+      if (readProject(root)) await this.open(root)
+      else await this.create({ name: FIRST_PROJECT, location, identity: {} })
+    } catch {
+      /* Projects says what is missing */
     }
   }
 
