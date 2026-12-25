@@ -5,7 +5,8 @@ import { join } from 'node:path'
 const args = process.argv.slice(2)
 const record = process.env.FAKE_RECORD
 let stdin = ''
-if (!process.stdin.isTTY) stdin = readFileSync(0, 'utf8')
+// not readFileSync(0): on Linux that throws EAGAIN when the caller has not closed the input yet, and the check then says "did not start"
+if (!process.stdin.isTTY) for await (const piece of process.stdin.setEncoding('utf8')) stdin += piece
 // the sign-in question before each call is not a call: it is not recorded
 const signIn = args.includes('auth') && !args.includes('-p')
 // nor is the question which features there are

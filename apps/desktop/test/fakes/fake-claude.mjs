@@ -9,7 +9,8 @@ if (args.includes('--version')) {
 } else if (args.includes('auth')) {
   console.log(JSON.stringify({ loggedIn: true, authMethod: 'oauth', configDirectory: '/nowhere' }))
 } else {
-  if (!process.stdin.isTTY) readFileSync(0, 'utf8')
+  // read to the end, without readFileSync(0): on Linux that throws EAGAIN when the input is not closed yet
+  if (!process.stdin.isTTY) for await (const _ of process.stdin);
   const task = join(process.cwd(), 'BUILD_TASK.md')
   const folder = existsSync(task) ? /Folder: (components\/[^\s/]+\/[^\s/]+)\//.exec(readFileSync(task, 'utf8'))?.[1] : undefined
   if (folder && process.env.CLAUDE_FAKE_COMPONENT_FILE) {
