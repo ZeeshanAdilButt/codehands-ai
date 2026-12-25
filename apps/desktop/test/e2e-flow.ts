@@ -225,6 +225,8 @@ export interface TestRunFlowResult {
   northwindAdded: number
   northwindResult: string
   northwindSourceUntouched: boolean
+  /** How the order in a PDF ended. The packaged app has its own copy of the PDF reader, so only a run there shows that it works. */
+  pdfResult: string
 }
 
 const hashOf = (dir: string): string => {
@@ -267,6 +269,8 @@ export async function runTestRunFlow(o: TestRunFlowOptions): Promise<TestRunFlow
       await ui.click('#run-test [data-testid=run-a-test]')
       await sleep(600)
       if (!(await ui.waitFor('#run-test .result-panel, #run-test .notice.warn, #run-test .notice.bad', 90_000))) throw new Error('pressing Run a test showed nothing within 90 s')
+      // a notice about an older draft stands there before the run ends
+      for (let i = 0; i < 300 && /Running the sample/.test(await ui.text('#run-test')); i++) await sleep(300)
       const t = (await ui.text('#run-test')).replace(/\s+/g, ' ')
       if (/did not start|Something went wrong/.test(t)) throw new Error(`Run a test did not run: ${t.slice(0, 300)}`)
       return t
@@ -368,5 +372,20 @@ export async function runTestRunFlow(o: TestRunFlowOptions): Promise<TestRunFlow
   const untouched = !o.northwind || hashOf(o.northwind) === sourceHash
   if (!untouched) throw new Error('the original Northwind folder was changed')
   log('Northwind copy: samples added, a clean order finished')
-  return { root, casesGenerated, fixturesGenerated, firstResult, waitResult, runsFinished: await runsFinished(), northwindBefore: { samples: before.samples.length, canAdd: before.canAddSamples }, northwindAdded, northwindResult, northwindSourceUntouched: untouched }
+
+  // 5. an order that comes as a PDF
+  const iv3 = ok(await call('POST', '/api/interviews', { client: 'Pdf Orders', provider: 'scripted', text: 'Customers email us purchase orders.', blueprint: 'nordline-intake' }), 200, 'interview 3') as { interview: { id: string } }
+  ok(await call('POST', `/api/interviews/${iv3.interview.id}/generate`), 200, 'generate 3')
+  const pdfs = ok(await call('GET', '/api/workflows/nordline-intake/samples'), 200, 'PDF samples') as { samples: { id: string; label: string }[] }
+  const pdf = pdfs.samples.find((x) => /a PDF that writes/.test(x.label))
+  if (!pdf) throw new Error('the Nordline blueprint has no PDF sample')
+  const pdfRun = ok(await call('POST', '/api/workflows/nordline-intake/test-run', { sample: pdf.id }), 202, 'PDF test run') as { runId: string }
+  let pdfResult = 'running'
+  for (let i = 0; i < 180 && pdfResult === 'running'; i++) {
+    const out = ok(await call('GET', `/api/runs/${pdfRun.runId}/outcome`), 200, 'PDF outcome') as { kind: string; headline: string }
+    pdfResult = out.kind === 'running' ? 'running' : `${out.kind}: ${out.headline}`
+    if (pdfResult === 'running') await sleep(500)
+  }
+  log(`PDF order: ${pdfResult}`)
+  return { root, casesGenerated, fixturesGenerated, firstResult, waitResult, runsFinished: await runsFinished(), northwindBefore: { samples: before.samples.length, canAdd: before.canAddSamples }, northwindAdded, northwindResult, northwindSourceUntouched: untouched, pdfResult }
 }
