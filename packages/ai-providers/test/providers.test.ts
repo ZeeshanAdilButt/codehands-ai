@@ -193,7 +193,10 @@ describe('registry and settings', () => {
     expect(view).toContain('abcd')
     const r = await reg.readiness()
     expect(r.map((x) => [x.id, x.ready])).toEqual([['anthropic', true], ['claude-cli', true], ['codex-cli', true]])
-    expect(await reg.defaultPick()).toBe('anthropic')
+    // Claude Code is on a plan here, and the key would be paid per use
+    expect(await reg.defaultPick()).toBe('claude-cli')
+    const keyOnly = new ProviderRegistry({ settings: new SettingsStore(join(dir, 'key-only.json')), env: {}, savedAnthropicKey: async () => 'sk-secret-abcd', anthropicBaseUrl: base, claude: cli('claude', { FAKE_SIGNED_OUT: '1' }), codex: { command: join(dir, 'no-codex') } })
+    expect(await keyOnly.defaultPick()).toBe('anthropic')
     reg.remember('codex-cli')
     expect(await reg.defaultPick()).toBe('codex-cli')
     expect(new SettingsStore(join(dir, 'settings.json')).read().lastProvider).toBe('codex-cli')

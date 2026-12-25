@@ -21,7 +21,7 @@ Everything between the interview and the compiler check is deterministic. The sa
 
 ## Who answers what
 
-Every place that asks an AI shows an **Ask with** choice and remembers the last pick:
+Every place that asks an AI shows an **Ask with** choice and remembers the last pick. Before the first pick it offers a program that is signed in with your plan, and an API key only when there is none:
 
 | Choice | How it is called | Notes |
 | --- | --- | --- |
