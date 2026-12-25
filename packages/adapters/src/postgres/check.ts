@@ -49,7 +49,8 @@ function readConnectionString(connectionString: string) {
     throw new Error((e as { code?: string }).code === 'ENOENT' ? 'A certificate file named in the connection string could not be read.' : ENCODE)
   }
   const { host, port, user, database } = client
-  const password = typeof client.password === 'string' && client.password ? client.password : undefined
+  const hasPassword = Boolean(url.password || url.searchParams.get('password'))
+  const password = hasPassword && typeof client.password === 'string' && client.password ? client.password : undefined
   const sslmode = url.searchParams.get('sslmode')
   const who = user ? `${encodeURIComponent(user)}${password ? ':****' : ''}@` : ''
   const address = `postgres://${who}${host.includes(':') ? `[${host}]` : host}:${port}/${database ?? ''}${sslmode && /^[a-z-]+$/.test(sslmode) ? `?sslmode=${sslmode}` : ''}`
