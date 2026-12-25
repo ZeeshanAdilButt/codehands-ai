@@ -7,7 +7,7 @@ import { Original } from '../Original'
 import { Readable } from '../Readable'
 import { labelOf } from '../readable-value'
 import { RunDocuments } from '../DocumentView'
-import { asText, correctionsOf, groupsOf, hasFiles, isChoice, isQuote, keyOf, originalOf, piecesOf, spotsIn, wordsOf, type Group, type Leaf } from '../review-fields'
+import { asText, correctionsOf, groupsOf, hasFiles, isChoice, isQuote, keyOf, originalOf, piecesOf, readingOrder, rowKey, spotsIn, wordsOf, type Group, type Leaf } from '../review-fields'
 import { Meter, Tag, dur, exact, plural, useShortcuts, useStepNames } from '../operate-ui'
 
 export interface Item {
@@ -120,11 +120,18 @@ export function ReviewDetail({ item, index, count, slaHours, slaIsDefault, now, 
     const set = (v: string) => setTyped((t) => ({ ...t, [id]: v }))
     if (typeof l.value === 'boolean') return <select {...common} value={text} onChange={(e) => set(e.target.value)}><option value="true">Yes</option><option value="false">No</option></select>
     if (!cell && (text.length > 70 || text.includes('\n') || (l.value !== null && typeof l.value === 'object'))) return <textarea {...common} className={typeof l.value === 'object' ? 'mono' : undefined} rows={Math.min(14, text.split('\n').reduce((n, x) => n + 1 + Math.floor(x.length / 38), 0))} value={text} onChange={(e) => set(e.target.value)} />
-    return <input {...common} type={typeof l.value === 'number' ? 'number' : 'text'} step="any" value={text} placeholder={l.value === null || l.value === undefined ? 'Nothing found' : undefined} onChange={(e) => set(e.target.value)} />
+    return <input {...common} type={typeof l.value === 'number' ? 'number' : 'text'} step="any" value={text} placeholder={l.value === null || l.value === undefined ? (cell ? 'None' : 'Nothing found') : undefined} onChange={(e) => set(e.target.value)} />
   }
 
   const passed = groups.filter((g) => isPassedOn(g, item.source))
-  const read = groups.filter((g) => !passed.includes(g))
+  // short values first, then the lists, in the order a person reads them
+  const place = readingOrder(groups.map((g) => g.key))
+  const listsLast = (g: Group) => (g.shape === 'table' ? 1 : g.shape === 'raw' && g.value !== null ? 2 : 0)
+  const read = groups.filter((g) => !passed.includes(g)).sort((a, b) => listsLast(a) - listsLast(b) || place.indexOf(a.key) - place.indexOf(b.key))
+  /** As wide as the longest value in the column, within reason. */
+  const widthOf = (g: Group, c: string) => `calc(${Math.min(24, Math.max(4, ...g.leaves.filter((l) => l.key === c).map((l) => asText(l.value).length + 1)))}ch + 26px)`
+  /** A table with many columns gets the whole width, under the original and the other values. */
+  const isWide = (g: Group) => g.shape === 'table' && g.columns.length > 4
   const row = (g: Group, l: Leaf, sure: number | undefined, missing: boolean) => {
     const id = keyOf(l.path)
     const was = changed.find((c) => c.leaf === l)
@@ -152,8 +159,17 @@ export function ReviewDetail({ item, index, count, slaHours, slaIsDefault, now, 
         {g.shape === 'fields' ? <ul className="rv-fields">{g.leaves.map((l) => row(g, l, undefined, false))}</ul> : (
           <div className="rv-table" role="region" aria-label={labelOf(g.key)} tabIndex={0}>
             <table>
-              <thead><tr>{g.columns.map((c) => <th key={c} scope="col">{labelOf(c)}</th>)}</tr></thead>
-              <tbody>{(g.value as object[]).map((_, i) => <tr key={i}>{g.columns.map((c) => { const l = g.leaves.find((x) => x.path[1] === i && x.key === c); return <td key={c} onMouseEnter={() => l && setOn(keyOf(l.path))} onMouseLeave={() => setOn(undefined)}>{l && field(l, true)}</td> })}</tr>)}</tbody>
+              <thead><tr>{g.columns.map((c) => <th key={c} scope="col" style={{ minWidth: widthOf(g, c) }}>{labelOf(c)}</th>)}{canChange && <th><span className="sr">Take out</span></th>}</tr></thead>
+              <tbody>{(g.value as object[]).map((_, i) => {
+                const gone = typed[rowKey(g.key, i)] !== undefined
+                return (
+                  <tr key={i} data-gone={gone || undefined}>
+                    {g.columns.map((c) => { const l = g.leaves.find((x) => x.path[1] === i && x.key === c); return <td key={c} onMouseEnter={() => l && setOn(keyOf(l.path))} onMouseLeave={() => setOn(undefined)}>{l && (gone ? <s>{typeof l.value === 'boolean' ? (l.value ? 'Yes' : 'No') : asText(l.value)}</s> : field(l, true))}</td> })}
+                    {canChange && <td>{gone ? <button type="button" className="linklike" onClick={() => undo(rowKey(g.key, i))}>Undo</button>
+                      : <button type="button" className="sm quiet" aria-label={`Take out row ${i + 1}`} title="Take out this row" onClick={() => setTyped((t) => ({ ...t, [rowKey(g.key, i)]: '' }))}><Icon name="trash" size={14} /></button>}</td>}
+                  </tr>
+                )
+              })}</tbody>
             </table>
           </div>
         )}
@@ -176,16 +192,17 @@ export function ReviewDetail({ item, index, count, slaHours, slaIsDefault, now, 
       </header>
       <PipelineStrip steps={way.data?.path ?? [{ id: item.nodeId, label: names(item.workflow, item.nodeId), kind: 'review', state: 'now' }]} runId={item.runId} lit={corrected || wrong ? makers : undefined} />
 
-      <div className="rv-panes">
+      <div className="rv-panes" ref={fields}>
         <div className="rv-pane rv-paper"><h3>{original?.from ? 'The email' : 'The original'}</h3><RunDocuments runId={item.runId}><Original value={item.source} paint={paint} /></RunDocuments></div>
-        <div className="rv-pane" ref={fields}>
+        <div className="rv-pane">
           <div className="row" style={{ justifyContent: 'space-between' }}><h3>The result. Change anything that is wrong.</h3>{overall !== undefined && <span className="row small"><Meter value={overall} label={`Overall ${Math.round(overall * 100)} percent sure`} tone={overall >= 0.8 ? 'g' : overall >= 0.5 ? 'w' : 'b'} />{Math.round(overall * 100)}% sure</span>}</div>
           {groups.length === 0 ? <Readable value={item.data} title="Result" /> : read.length === 0
             ? <p className="small muted">Nothing was read from it. This step passes the original on to you as it came in.</p>
-            : <ul className="rv-fields" aria-label="Values of the result">{read.map(group)}</ul>}
+            : <ul className="rv-fields" aria-label="Values of the result">{read.filter((g) => !isWide(g)).map(group)}</ul>}
           {passed.length > 0 && <details className="rv-passed"><summary className="small">Passed on unchanged ({passed.length})</summary><ul className="rv-fields">{passed.map(group)}</ul></details>}
           {item.correctionsBefore > 0 && <p className="small muted">People have corrected this step {plural(item.correctionsBefore, 'time')} before. What they changed is under Answered.</p>}
         </div>
+        {read.some(isWide) && <ul className="rv-fields rv-wide" aria-label="Lists of the result">{read.filter(isWide).map(group)}</ul>}
       </div>
 
       <footer className="rv-actions">
