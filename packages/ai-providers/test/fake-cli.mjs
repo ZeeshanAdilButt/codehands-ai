@@ -8,13 +8,19 @@ let stdin = ''
 if (!process.stdin.isTTY) stdin = readFileSync(0, 'utf8')
 // the sign-in question before each call is not a call: it is not recorded
 const signIn = args.includes('auth') && !args.includes('-p')
-if (record && !signIn) appendFileSync(record, JSON.stringify({ args, stdin, cwd: process.cwd(), hasKey: !!process.env.ANTHROPIC_API_KEY }) + '\n')
+// nor is the question which features there are
+const features = args[0] === 'features'
+if (record && !signIn && !features) appendFileSync(record, JSON.stringify({ args, stdin, cwd: process.cwd(), hasKey: !!process.env.ANTHROPIC_API_KEY }) + '\n')
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const delay = Number(process.env.FAKE_DELAY_MS ?? 0)
 const mode = process.env.FAKE_MODE // 'claude' or 'codex'
 if (args.includes('--version')) {
   console.log(mode === 'codex' ? 'codex-cli 9.9.9' : '9.9.9 (Fake Claude)')
+} else if (features) {
+  // versions before the list do not know the command
+  if (!process.env.FAKE_FEATURES) process.exit(2)
+  console.log(process.env.FAKE_FEATURES)
 } else if (args.includes('--help')) {
   // FAKE_OLD: a version that does not have the options yet
   console.log(process.env.FAKE_OLD ? 'Usage: --json' : 'Usage: --setting-sources --safe-mode --strict-mcp-config --disable-slash-commands --no-session-persistence --json-schema --tools --ignore-user-config --ignore-rules --ephemeral --output-schema --json')
@@ -48,6 +54,12 @@ if (args.includes('--version')) {
     const o = args[args.indexOf('-o') + 1]
     // what newer versions print at every start, also when the run then goes well
     if (process.env.FAKE_NOTICE) console.error('WARNING: This thread is configured to ask a human for approval. `codex exec` runs non-interactively and immediately rejects approval requests it receives.\n- To review requests yourself, run this turn from the TUI.\n')
+    // newer versions stop at a feature they do not know
+    const unknown = process.env.FAKE_FEATURES && args.find((a) => (a.startsWith('features.') && !process.env.FAKE_FEATURES.includes(a.slice(9).split('=')[0] + ' ')) || a.startsWith('tools.view_image'))
+    if (unknown) {
+      console.error('Error: unknown configuration field `' + unknown.split('=')[0] + '` for -c/--config.')
+      process.exit(1)
+    }
     if (process.env.FAKE_STDERR) {
       console.error(process.env.FAKE_STDERR)
       process.exit(1)
