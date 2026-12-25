@@ -195,7 +195,7 @@ function Result({ phase, deployedNow, sample, again, keepWaiting, onTestSystem }
     <div className="col result-panel" aria-live="polite" data-outcome={o.kind}>
       {deployNote}
       <div className="row" style={{ justifyContent: 'space-between' }}>
-        <h3 style={{ margin: 0 }}><Chip status={tone(o.kind)}>{kindWord(o.kind)}</Chip> <span>{o.headline}</span></h3>
+        <h3 style={{ margin: 0 }}><Chip status={tone(o.kind)}>{kindWord(o.kind)}</Chip>{o.headline !== kindWord(o.kind) && <> <span>{o.headline}</span></>}</h3>
         <span className="small muted">{seconds(o.durationMs)} · cost {money(o.costUsd)}</span>
       </div>
       <p>{o.detail}</p>
