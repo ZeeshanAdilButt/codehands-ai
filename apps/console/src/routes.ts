@@ -55,7 +55,7 @@ export function builderRoutes(c: ConsoleContext) {
   }
   api.use('*', async (ctx, next) => {
     const T = ctx.get('tenant')
-    await als.run({ T }, () => next())
+    await c.projects.during(() => als.run({ T }, () => next()))
   })
 
   api.onError((e, ctx) => {

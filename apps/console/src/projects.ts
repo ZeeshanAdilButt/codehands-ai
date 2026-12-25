@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHash } from 'node:crypto'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -44,8 +45,23 @@ export interface ProjectManagerOptions {
  * `<data>/projects/<key>/`, never inside the project folder.
  */
 export class ProjectManager {
+  /** The project that is open now. Everything that serves a request reads `view` instead. */
   private cur: ProjectView | undefined
+  private request = new AsyncLocalStorage<{ view: ProjectView | undefined }>()
   constructor(private o: ProjectManagerOptions) {}
+
+  /**
+   * Runs one request with the project that is open when it starts. An AI can answer for minutes, and the owner may open
+   * another project meanwhile: what the request reads and saves stays in its own project. A request that opens or closes
+   * a project goes on with that one.
+   */
+  during<R>(work: () => R): R {
+    return this.request.run({ view: this.cur }, work)
+  }
+  private get view(): ProjectView | undefined {
+    const r = this.request.getStore()
+    return r ? r.view : this.cur
+  }
 
   get enabled() {
     return this.o.enabled
@@ -60,33 +76,33 @@ export class ProjectManager {
     return this.o.sdk
   }
   get current(): ProjectView | undefined {
-    return this.cur
+    return this.view
   }
   root(): string | undefined {
-    return this.o.enabled ? this.cur?.root : undefined
+    return this.o.enabled ? this.view?.root : undefined
   }
   /** `<project>/clients`, or the fixed clients folder when projects are off. */
   clientsDir(): string {
     if (!this.o.enabled) return this.o.fixedClientsDir
-    if (!this.cur) throw new NoProjectError()
-    return join(this.cur.root, 'clients')
+    if (!this.view) throw new NoProjectError()
+    return join(this.view.root, 'clients')
   }
   /** The app's per project folder. Without projects it is the data folder itself, so nothing moves for `pnpm start`. */
   dataDir(): string {
     if (!this.o.enabled) return this.o.dataDir
-    if (!this.cur) throw new NoProjectError()
-    return join(this.o.dataDir, 'projects', this.cur.key)
+    if (!this.view) throw new NoProjectError()
+    return join(this.o.dataDir, 'projects', this.view.key)
   }
   /** A tag for runs, deployments and builds made from this project. */
   tag(): string | undefined {
-    return this.cur?.key
+    return this.view?.key
   }
   /**
    * Names the project by what is committed in it, so it stays the same when the folder is moved, renamed or cloned
    * (`tag()` follows the path). A marker written by hand without a creation time falls back to the tag.
    */
   identity(): string | undefined {
-    const made = this.cur?.meta.createdAt
+    const made = this.view?.meta.createdAt
     return made ? createHash('sha256').update(made).digest('hex').slice(0, 16) : this.tag()
   }
 
@@ -147,6 +163,8 @@ export class ProjectManager {
   private switchTo(next: ProjectView | undefined) {
     this.o.components.clearWorkspaces() // the ones of the project that was open; the library stays
     this.cur = next
+    const request = this.request.getStore()
+    if (request) request.view = next
     if (next) mkdirSync(join(this.o.dataDir, 'projects', next.key), { recursive: true })
   }
 
@@ -160,6 +178,8 @@ export class ProjectManager {
   }
   /** Loads the components built in a workspace's client folders, or in `only` one of them. */
   async loadWorkspace(workspace: string, only?: string): Promise<LoadReport> {
+    // the owner opened another project: the boxes of this one are loaded again when it is opened again
+    if (this.view?.key !== this.cur?.key) return { loaded: [], failed: [] }
     const report = await loadClientComponents(join(this.clientsDir(), workspace), this.o.components.scoped(workspace), only, (client) => this.o.components.folder(workspace, this.codeRef(workspace, client)))
     this.o.onLoaded?.(report)
     return report
@@ -183,11 +203,11 @@ export class ProjectManager {
     return join(this.dataDir(), 'runs.jsonl')
   }
   recordRun(entry: { kind: 'deploy' | 'run'; client: string; workspace: string; workflow: string; bundleId?: string; runId?: string }) {
-    if (!this.o.enabled || !this.cur) return
+    if (!this.o.enabled || !this.view) return
     appendFileSync(this.runsFile(), JSON.stringify({ at: new Date().toISOString(), ...entry }) + String.fromCharCode(10))
   }
   runs(limit = 50) {
-    if (!this.o.enabled || !this.cur || !existsSync(this.runsFile())) return []
+    if (!this.o.enabled || !this.view || !existsSync(this.runsFile())) return []
     return readFileSync(this.runsFile(), 'utf8').split(String.fromCharCode(10)).filter(Boolean).map((l) => JSON.parse(l)).slice(-limit).reverse()
   }
 }
