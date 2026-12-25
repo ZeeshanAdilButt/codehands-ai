@@ -66,7 +66,8 @@ export function interviewFromFolder(clientsDir: string, options: {
   if (!spec.trigger || !spec.steps.length) throw new Error('Incomplete workflow specification.')
   for (const step of spec.steps) {
     const key = step.config?.prompt
-    if (typeof key === 'string' && /[\\/:]/.test(key)) throw new Error('Expected a prompt name.')
+    // words in the place of the name get a name of their own when the files are written
+    if (typeof key === 'string' && !/\s/.test(key.trim()) && /[\\/:]/.test(key)) throw new Error('Expected a prompt name.')
   }
   const record = source.record ? recordSchema.parse(JSON.parse(source.record)) : undefined
   if (record && (record.files['spec.json'] !== hash(source.spec) || record.files['workflow.yaml'] !== hash(source.workflow))) {

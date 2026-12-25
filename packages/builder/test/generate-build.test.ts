@@ -60,6 +60,23 @@ describe('generators (golden files)', () => {
   })
 })
 
+describe('the prompt of a step', () => {
+  it('keeps a name as the name, and turns words in its place into the text', () => {
+    const spec = structuredClone(state.spec)
+    const step = spec.steps.find((s) => s.prompt?.trim())!
+    const words = 'Give the message a category: refund/return or other.'
+    const made = (config: Record<string, unknown>, prompt?: string) => {
+      Object.assign(step, { config: { ...step.config, ...config }, prompt })
+      const g = generateClientFiles(spec, catalog)
+      const key = g.ir.nodes[step.id]!.config!.prompt as string
+      return { key, text: g.files.find((f) => f.path === `prompts/${key}.md`)?.content }
+    }
+    expect(made({ prompt: 'triage.main' }, 'Sort it.')).toEqual({ key: 'triage.main', text: 'Sort it.\n' })
+    expect(made({ prompt: words })).toEqual({ key: `${step.id}.main`, text: `${words}\n` })
+    expect(made({ prompt: words }, 'Sort it.')).toEqual({ key: `${step.id}.main`, text: 'Sort it.\n' })
+  })
+})
+
 describe('client folder and compiler check', () => {
   it('writes the folder, keeps hand edits on regeneration, and the compiler accepts the workflow', () => {
     const clients = join(scratch, 'clients')
