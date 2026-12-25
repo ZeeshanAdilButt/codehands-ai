@@ -16,7 +16,8 @@ const names = async (p: Awaited<ReturnType<typeof createPlatform>>) => (await p.
 const vault = () => new FileVault({ file: join(data, 'vault.enc.json'), keyFile: join(data, 'vault.key') })
 
 describe('the data folder of the desktop app', () => {
-  it('a backup taken while stopped can be put back, and a copy is kept before an upgrade', async () => {
+  // Verifies embedded DB folder files (db.execution-key and codehands-schema) that do not exist on real Postgres
+  it.skipIf(!!process.env.AP_TEST_ON_POSTGRES)('a backup taken while stopped can be put back, and a copy is kept before an upgrade', async () => {
     const first = await open()
     await first.platform.root.query("insert into tenants (id, name) values ('t1', 'Kept')")
     await vault().set('TOKEN', 'value-1')

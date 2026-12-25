@@ -185,7 +185,8 @@ describe('importing a workflow', () => {
 })
 
 describe('the command', () => {
-  it('writes to an embedded database only when nothing else has it open', async () => {
+  // Checks embedded-only .pid lock files that are not created when AP_TEST_ON_POSTGRES uses real Postgres
+  it.skipIf(!!process.env.AP_TEST_ON_POSTGRES)('writes to an embedded database only when nothing else has it open', async () => {
     const dir = join(scratch, 'server')
     const file = join(scratch, 'flow.json')
     writeFileSync(file, text(pkg))

@@ -44,11 +44,11 @@ async function setup(o: PlatformOptions = {}) {
     await p.engine.process(T, runId)
     return { runId, review: (await p.services.runs.get(T, runId))!.reviews[0] }
   }
-    const mailTo = async (to: string) => {
-  mail.sent.length = 0
-  await p.reviewNotices.send(T)
-  return mail.sent.find((m) => m.to === to)?.text ?? ''
-}
+  const mailTo = async (to: string) => {
+    mail.sent.length = 0
+    await p.reviewNotices.send(T)
+    return mail.sent.find((m) => m.to === to)?.text ?? ''
+  }
   const link = (text: string) => /(https:\/\/\S+\/hr\/\S+)/.exec(text)?.[1]
   const path = (url: string) => new URL(url).pathname
   const submit = (at: string, form: Record<string, string>) => app.request(at, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(form).toString() })
