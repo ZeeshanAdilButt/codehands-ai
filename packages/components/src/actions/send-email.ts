@@ -19,13 +19,13 @@ export default defineComponent({
     html: z.string().optional(),
     inReplyTo: z.string().optional(),
   }),
-  output: z.object({ sent: z.boolean(), messageId: z.string().optional() }),
+  output: z.object({ sent: z.boolean(), messageId: z.string().optional(), threadId: z.string().optional() }),
   async run({ input, config, ctx }) {
     if (ctx.dryRun) return { sent: false }
     const http = await ctx.connections.http(config.connection)
     const r = await http.request({ method: 'POST', url: '/send', body: input, idempotencyKey: ctx.idempotencyKey })
     if (r.status >= 300) throw new Error(`mail connection answered ${r.status}`)
-    const b = r.body as { messageId?: string; alreadySent?: boolean }
-    return { sent: !b?.alreadySent, messageId: b?.messageId }
+    const b = r.body as { messageId?: string; threadId?: string; alreadySent?: boolean }
+    return { sent: !b?.alreadySent, messageId: b?.messageId, ...(b?.threadId ? { threadId: b.threadId } : {}) }
   },
 })

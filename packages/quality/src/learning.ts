@@ -1,3 +1,4 @@
+import { makerOf } from '@ap/core'
 import type { DatabaseRoot, Model } from '@ap/ports'
 import type { MemoryEvidence, MemoryService } from '@ap/services'
 import { QualityError, iso, parseModelJson } from './util.ts'
@@ -45,13 +46,6 @@ const SYSTEM =
 const short = (v: unknown, max = 600) => (JSON.stringify(v ?? null) ?? 'null').slice(0, max)
 const oneLine = (s: unknown) => String(s ?? '').replace(/\s+/g, ' ').trim()
 const same = (a: string, b: string) => oneLine(a).toLowerCase() === oneLine(b).toLowerCase()
-
-/** True when `key` is a field anywhere inside `value`. The same rule prompt metrics use to tie a person's change to a box. */
-function hasField(value: unknown, key: string): boolean {
-  if (!value || typeof value !== 'object') return false
-  if (!Array.isArray(value) && Object.hasOwn(value, key)) return true
-  return Object.values(value).some((v) => hasField(v, key))
-}
 
 const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 
@@ -144,7 +138,7 @@ export class LearningService {
       const earlier = learners(f.run_id).filter((n) => !askedAt || new Date(n.started_at) <= new Date(askedAt))
       const placed = new Map<any, string[]>()
       for (const field of Object.keys(f.after)) {
-        const box = earlier.find((n) => hasField(n.output, field))
+        const box = makerOf(earlier, field)
         if (box) placed.set(box, [...(placed.get(box) ?? []), field])
       }
       if (!placed.size) unplaced++

@@ -1,9 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { go, useGet } from '../api'
+import { useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { Hosted, go, useGet } from '../api'
 import { PageHead } from '../ui'
 import { DataTable, type Column } from '../ui'
 import { EmptyState, ErrorState, Section, Segmented, SearchBox, RunStrip, StatusPill, Pager, Tag, Skeleton, ago, causeWords, dur, exact, num, plural, short, usd, useNarrow, useQuery, useStepNames, useStored } from '../operate-ui'
+import { WAITING_FOR } from '../waterfall'
 import { RunDetail } from './RunDetail'
+import { playgroundLink } from './Playground'
 import { Review } from './Review'
 import { Tests } from './Tests'
 
@@ -13,6 +15,7 @@ interface RunRow {
   id: string; workflow: string; bundleId: string | null; status: string; mode: string; trigger: string | null; customer: string | null
   costUsd: number; tokens: number; error: string | null; parentRunId: string | null; createdAt: string; finishedAt: string | null
   durationMs: number | null; boxes: number; stoppedAt: string | null; waitingSince: string | null; about?: string | null
+  waitingFor: { kind: string; until: string | null } | null
 }
 interface RunList {
   items: RunRow[]; total: number; totalCostUsd: number; limit: number; offset: number; counts: Record<string, number>
@@ -44,6 +47,7 @@ const sinceIso = (range: string) => {
 }
 
 export function Runs() {
+  const hosted = useContext(Hosted)
   const Q = useQuery()
   const narrow = useNarrow()
   const params: Params = Object.fromEntries(FILTER_KEYS.map((k) => [k, Q.get(k)]))
@@ -110,9 +114,10 @@ export function Runs() {
 
   return (
     <>
-      <PageHead title="Runs" sub={!d ? 'Loading the numbers' : allCount === 0 ? 'Nothing has run yet.' : <>{waitingNow > 0 ? <a href="#/review">{waitingNow.toLocaleString()} {waitingNow === 1 ? 'needs' : 'need'} you</a> : 'Nothing needs you'}, {num(failedNow)} failed, {num(sum('running', 'queued'))} running. {usd(d.totalCostUsd)} spent{filtered ? ' on these' : ''}.</>}>
+      <PageHead title="Runs" sub={!d ? 'Loading the numbers' : allCount === 0 ? 'Nothing has run yet.' : <>{waitingNow > 0 ? <a href="#/runs?status=waiting">{num(waitingNow)} waiting</a> : 'Nothing is waiting'}, {num(failedNow)} failed, {num(sum('running', 'queued'))} running. {usd(d.totalCostUsd)} spent{filtered ? ' on these' : ''}.</>}>
         <button className="sm quiet op-live" aria-pressed={live} onClick={() => setLive(!live)} title="Refresh the list every 5 seconds while this page is open">{live ? 'Live: on' : 'Live: off'}</button>
         <button className="sm" onClick={list.reload}>Refresh</button>
+        {!hosted && <a className="btn sm pri" href={params.workflow ? playgroundLink(params.workflow) : '#/playground'}>Run a workflow</a>}
       </PageHead>
 
       {d && d.items.length > 4 && !offset && (params.sort || 'newest') === 'newest' && <RunStrip runs={d.items} max={narrow ? 40 : 50} say={(r) => sayRun(r, name)} />}
@@ -163,7 +168,7 @@ export function Runs() {
       <Section flush>
         {list.error && !d ? <ErrorState what="runs" error={list.error} retry={list.reload} /> : !d ? <Skeleton rows={8} label="Loading runs" /> : d.items.length === 0 ? (
           filtered ? <EmptyState title="No runs match these filters" action={<button onClick={clear}>Clear filters</button>}>Try a wider date range, another status, or a shorter search.</EmptyState>
-            : <EmptyState title="No runs yet" action={<><a href="#/workflows"><button>Open a workflow</button></a><a href="#/schedules"><button>Set up a schedule</button></a></>}>A run starts when an email or a web request comes in, when a schedule is due, or when you start one yourself. It shows up here the moment it begins.</EmptyState>
+            : <EmptyState title="No runs yet" action={<>{!hosted && <a className="btn pri" href="#/playground">Run a sample</a>}<a href="#/workflows"><button>Open a workflow</button></a><a href="#/schedules"><button>Set up a schedule</button></a></>}>A run starts when an email or a web request comes in, when a schedule is due, or when you start one yourself. It shows up here the moment it begins.</EmptyState>
         ) : (
           <DataTable<RunRow> caption="Runs" rows={d.items} rowKey={(r) => r.id} rowHref={(r) => `#/runs/${r.id}`} columns={columns(fresh.current, name)} />
         )}
@@ -189,7 +194,11 @@ const columns = (fresh: Set<string>, name: Name): Column<RunRow>[] => [
 /** What a run did, in one line: where it stopped and why, or how far it got. */
 function Where({ r, name }: { r: RunRow; name: Name }) {
   const at = r.stoppedAt ? name(r.workflow, r.stoppedAt) : ''
-  if (r.status === 'waiting') return <span className="op-line">{at || 'A review'}{r.waitingSince && <span className="muted">, waiting {dur(Date.now() - new Date(r.waitingSince).getTime())}</span>}</span>
+  if (r.status === 'waiting') {
+    const w = r.waitingFor
+    const words = (WAITING_FOR[w?.kind ?? 'person'] ?? 'Waiting').toLowerCase()
+    return <span className="op-line">{at || 'A review'}<span className="muted">, {w?.kind === 'time' && w.until ? `waiting until ${exact(w.until)}` : `${words}${r.waitingSince ? ` for ${dur(Date.now() - new Date(r.waitingSince).getTime())}` : ''}`}</span></span>
+  }
   if (r.status === 'failed') return <span className="op-line" title={r.error ?? ''}>{at || 'Before the first step'}<span className="muted">: {r.error ?? 'no reason recorded'}</span></span>
   if (r.status === 'queued') return <span className="muted">In the queue</span>
   if (r.status === 'running') return <span className="op-line">{at || 'Starting'}</span>

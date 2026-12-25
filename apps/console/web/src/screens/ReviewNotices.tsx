@@ -1,8 +1,8 @@
 import { useState } from 'react'
 import { POST, PUT, type Loaded } from '../api'
 import { linkPatch } from '../link-patch'
-import { Spinner } from '../ui'
-import { Async, Section, Tag, ago, exact, useAct } from '../operate-ui'
+import { Button } from '../ui'
+import { Async, Section, ago, exact, plural, useAct } from '../operate-ui'
 
 export interface NoticeView {
   enabled: boolean
@@ -26,10 +26,24 @@ interface Result { channel: string; to: string; ok: boolean; error?: string }
 
 /** Who is told, by email and Slack, when a run stops to wait for a person. */
 export function ReviewNotices({ state }: { state: Loaded<NoticeView> }) {
+  const [open, setOpen] = useState(false)
+  const v = state.data
+  const ways = v ? [v.emails.length && `email to ${plural(v.emails.length, 'person', 'people')}`, v.slack.from && 'Slack', v.slackButtons && 'buttons in Slack'].filter(Boolean).join(' and ') : ''
+  const says = !v ? undefined : !v.enabled ? 'Nobody is told. Reviews wait until someone opens this app.' : `Told by ${ways || 'nobody yet'}, with a link to the review and no data from the run.`
   return (
-    <Section id="notices" title="Tell reviewers" hint="When a run stops to wait for a person, send an email or a Slack message with a link to the review. The message holds no data from the run, and answering needs a sign-in, unless you allow email links or Slack buttons below. Test runs are not announced.">
-      <Async state={state} what="review notices" rows={3}>{() => <Form view={state.data!} reload={state.reload} />}</Async>
+    <Section id="notices" title="When a run waits for a person" hint={says} actions={v && <Button size="sm" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Close' : v.enabled ? 'Change' : 'Tell people'}</Button>}>
+      <Async state={state} what="review notices" rows={1}>{() => <>{open && <Form view={v!} reload={state.reload} />}<Failures view={v!} /></>}</Async>
     </Section>
+  )
+}
+
+function Failures({ view }: { view: NoticeView }) {
+  if (!view.failures.length) return null
+  return (
+    <div className="col" style={{ gap: 4 }}>
+      <b className="small cx-bad">These did not arrive</b>
+      {view.failures.map((f) => <span key={`${f.reviewId}:${f.channel}:${f.recipient}`} className="small op-wrap" title={exact(f.at)}>{f.channel === 'slack' ? 'Slack' : f.recipient}, {ago(f.at)}: {f.error}{f.attempts >= 5 ? ' (given up)' : ''} <a href={`#/review/${f.reviewId}`}>See the review</a></span>)}
+    </div>
   )
 }
 
@@ -70,22 +84,20 @@ function Form({ view, reload }: { view: NoticeView; reload: () => void }) {
   const nothing = !view.emails.length && !view.slack.from && !view.slackButtons
 
   return (
-    <div className="col" style={{ gap: 'var(--s3)' }}>
+    <div className="col" style={{ gap: 'var(--s4)', maxWidth: 640 }}>
       {!view.mailConfigured && <div className="notice warn">No mail server is set up, so no email can be sent. Set SMTP_URL where the server runs and restart it. Slack works without it.</div>}
       {view.linkLocalOnly && <div className="notice warn">The link in a message starts with {view.linkBase}, so it opens only on the computer this server runs on. To tell other people, run it where they can reach it and set AP_CONSOLE_URL to that address.</div>}
 
-      <label className="row"><input type="checkbox" checked={on} onChange={(e) => setOn(e.target.checked)} /> <span>Send a notice when a run waits for a person</span></label>
+      <label className="check-row"><input type="checkbox" checked={on} onChange={(e) => setOn(e.target.checked)} /><span>Tell people when a run waits for them<br /><span className="small muted">Runs from tests are not announced.</span></span></label>
 
-      <label className="field">Email these addresses (one per line). Each person needs a sign-in here to answer.
+      <label className="field">Email addresses, one per line
         <textarea rows={3} value={emails} onChange={(e) => setEmails(e.target.value)} placeholder="reviewer@example.com" autoComplete="off" />
       </label>
-      {view.people.length > 0 && <div className="row"><button className="sm" onClick={addPeople}>Add the people who can sign in to this workspace</button></div>}
+      {view.people.length > 0 && <div><Button size="sm" variant="quiet" onClick={addPeople}>Add everyone who can sign in here</Button></div>}
 
-      <label className="row"><input type="checkbox" checked={links} disabled={!links && !!view.answerLinksUnavailable} onChange={(e) => setLinks(e.target.checked)} /> <span>Let reviewers answer from the email</span></label>
-      <span className="small muted">Anyone who gets hold of the link can see the data to check and answer as that person until it is used or expires. No password or second step is asked.</span>
-      {view.answerLinksUnavailable && <span className="small muted">Not available: {view.answerLinksUnavailable}.</span>}
+      <label className="check-row"><input type="checkbox" checked={links} disabled={!links && !!view.answerLinksUnavailable} onChange={(e) => setLinks(e.target.checked)} /><span>Let them answer from the email, without signing in<br /><span className="small muted">{view.answerLinksUnavailable ? `Not available: ${view.answerLinksUnavailable}.` : 'Anyone who gets hold of the link can see the data and answer as that person, until it is used or expires.'}</span></span></label>
       {links && (
-        <label className="field">Hours a link works (1 to 168)
+        <label className="field">Hours the link works, up to 168
           <input type="number" min={1} max={168} value={hours} onChange={(e) => setHours(Number(e.target.value))} aria-invalid={!!hoursError} />
           {hoursError && <span className="notice bad" role="alert">{hoursError}</span>}
         </label>
@@ -97,15 +109,13 @@ function Form({ view, reload }: { view: NoticeView; reload: () => void }) {
       </label>
       {view.slack.from && (
         <div className="row small">
-          {view.slack.configured ? <Tag tone="g">Slack is set up</Tag> : <Tag tone="b">The saved webhook cannot be read</Tag>}
+          {view.slack.configured ? <span>Slack is set up.</span> : <span className="cx-bad">The saved webhook cannot be read.</span>}
           <span className="muted">{view.slack.from === 'env' ? `Read from ${view.slack.envName}.` : 'Kept in the secret store and never shown again.'}</span>
-          <button className="sm quiet" disabled={busy === 'remove'} onClick={removeHook}>Remove the webhook</button>
+          <Button size="sm" variant="quiet" disabled={busy === 'remove'} onClick={removeHook}>Remove the webhook</Button>
         </div>
       )}
 
-      <label className="row"><input type="checkbox" checked={buttons} disabled={!buttons && !!view.slackButtonsUnavailable} onChange={(e) => setButtons(e.target.checked)} /> <span>Let reviewers answer from buttons in a Slack channel</span></label>
-      <span className="small muted">Everyone in the channel sees the question and the data to check. Only the people listed here can answer, and no password or second step is asked.</span>
-      {view.slackButtonsUnavailable && <span className="small muted">Not available: {view.slackButtonsUnavailable}.</span>}
+      <label className="check-row"><input type="checkbox" checked={buttons} disabled={!buttons && !!view.slackButtonsUnavailable} onChange={(e) => setButtons(e.target.checked)} /><span>Let them answer with buttons in a Slack channel<br /><span className="small muted">{view.slackButtonsUnavailable ? `Not available: ${view.slackButtonsUnavailable}.` : 'Everyone in the channel sees the question and the data. Only the people you list can answer, without signing in.'}</span></span></label>
       {buttons && (
         <>
           <span className="small muted op-wrap">In the Slack app, turn on Interactivity with this request URL: {view.slackRequestUrl}</span>
@@ -120,8 +130,8 @@ function Form({ view, reload }: { view: NoticeView; reload: () => void }) {
       )}
 
       <div className="row">
-        <button className="pri" disabled={!dirty || !!hoursError || busy === 'save'} onClick={() => void save()}>{busy === 'save' ? <Spinner /> : 'Save'}</button>
-        <button disabled={dirty || nothing || busy === 'test'} onClick={() => { setResults(undefined); void act('test', async () => setResults((await POST<{ results: Result[] }>('/v1/review-notices/test')).results)) }}>{busy === 'test' ? <><Spinner /> Sending</> : 'Send a test message'}</button>
+        <Button variant="primary" disabled={!dirty || !!hoursError} loading={busy === 'save'} onClick={() => void save()}>Save</Button>
+        <Button disabled={dirty || nothing} loading={busy === 'test'} onClick={() => { setResults(undefined); void act('test', async () => setResults((await POST<{ results: Result[] }>('/v1/review-notices/test')).results)) }}>Send a test message</Button>
         {dirty && <span className="small muted">Save before testing.</span>}
       </div>
 
@@ -131,12 +141,6 @@ function Form({ view, reload }: { view: NoticeView; reload: () => void }) {
         </ul>
       )}
 
-      {view.failures.length > 0 && (
-        <div className="col" style={{ gap: 4 }}>
-          <b className="small">Notices that did not arrive</b>
-          {view.failures.map((f) => <span key={`${f.reviewId}:${f.channel}:${f.recipient}`} className="small op-wrap" title={exact(f.at)}>{f.channel === 'slack' ? 'Slack' : f.recipient}, {ago(f.at)}: {f.error}{f.attempts >= 5 ? ' (given up)' : ''} <a href={`#/review/${f.reviewId}`}>See the review</a></span>)}
-        </div>
-      )}
     </div>
   )
 }

@@ -6,8 +6,44 @@ from the library, or makes bundles that an older version cannot run, says so.
 
 ## [Unreleased]
 
+Rollback: a workflow with a `flow/wait` or `flow/run-workflow` box does not run on an older version. Cancel its waiting runs first. An
+older version does not know `due_in` and `need` of `reviews/person`: it waits without an end, and takes one yes where two
+are asked for, so answer those reviews first. The database change only adds, so an older version can use the database.
+
+The Customers part of it: the version before is meant to read this database (not tried with an old build). It ignores customers, drafts and
+`replace`, and adds any live text. Two things to know: a message that went to a customer's own workflow is not found again by
+the version before, so if it is delivered a second time it starts a second run; and a customer text saved while the version
+before runs has no number after the next upgrade: it is used, but the screen says "not in use" until it is saved again.
+
 ### Added
 
+- The run page starts with the pipeline: the steps that ran, where the run stands and why, and what comes next. A click on a step shows what it got and what it gave. Under it the email stands as an email beside the result, as in Review. The list with the times is now the tab Time and cost.
+- The Playground: one screen to run a workflow with a sample or an earlier run, change the input, a prompt or a model, see
+  both results side by side, save what is better as a version and make it live. A test run can carry prompt texts and models
+  to try, so trying makes no versions. It takes the place of Rerun on the run page.
+- A new Review screen: the pipeline with the step that asks, the email with every value marked where it was read, and the
+  result open for change beside it. A correction is negative feedback for the step that gave the value, with the corrected
+  output. `GET /v1/reviews/:id` also returns `path` and `madeBy`.
+- The stand-in systems of a blueprint are made again when a run asks for them after a restart. Before, its samples and its
+  waiting runs failed until the blueprint was set up anew.
+- A Run button on Runs, on each workflow and on its page, and Try a change on a run and on a prompt.
+- Two samples of real work, both with a made-up wholesaler: `nordline-intake` (a mixed mailbox with orders in many forms) and
+  `wrong-delivery` (a complaint that waits for the customer's reply and may need two approvals).
+- `flow/wait`: a run waits for a while or until a date, without holding a worker, and goes on by itself.
+- `flow/wait` can wait for the reply to an email the run sent, at most as long as you say. Automatic replies do not count,
+  and a late reply or one from somebody else starts a run of its own, linked to the first. Not yet tried with a real mailbox.
+- `flow/run-workflow`: a workflow hands a part of its work to another one and goes on with its result, or by its other
+  exit when that failed. Each has its own run, and the run pages link them. At most three levels, never in a circle.
+- `code/claim-once`: asks right before an Action whether an earlier run already did this order, and says which run, when,
+  and what is different now. It writes to one of the workspace's own data tables, with the new tool `table-claim`.
+- `code/pick-documents`: the attachments of an email, or the email itself when the order is typed into it.
+- `code/attachment-text` says with `readable` when there is no text in a file, and `decisions/checks` gives the failed
+  checks as sentences (`failed`) for the person who looks at the order.
+- On a run whose systems are all stand-ins you can answer as the customer or let the time pass, from its page.
+- A review can have a deadline (`due_in`), a reminder at half of it, a second round with somebody else named, and an exit
+  for when nobody answers. It can ask for two different people (`need: 2`).
+- The page of an Action says whose approval let it through a rule.
+- A run writes down what it waits for and until when. The Runs screen, the run page and the API show it.
 - Customers: the businesses that write to a client, recognised by address, mail domain, a header or a field. Each has
   values for prompts, a text of their own per prompt, and another workflow where needed.
 - A customer's prompt text has versions, a draft and a live one, and can replace the prompt instead of being added to it.
@@ -20,6 +56,18 @@ from the library, or makes bundles that an older version cannot run, says so.
 
 ### Changed
 
+- **A rule that needs a person's approval now wants an approval of exactly this.** Before, one yes anywhere in a run let
+  every Action of the run through. Now the Action must get the data the person approved, for the same item of a for-each.
+  A deployed workflow that changes the data between the review and the Action, or that hands the Action the data from
+  before the review, is stopped where it was let through before: see "Give an Action what the person approved" in
+  `docs/extending.md`. Reviews answered before the upgrade count as before.
+- A replay is no longer stopped by such a rule: it changes nothing outside. It says in the record that it went on.
+- The Excel reader keeps an empty cell as an empty place, so a value stays under its heading, and names hidden rows,
+  columns and sheets and formulas without a value in the warnings. The text of a sheet with empty cells changes by that.
+- The order intake sample also asks a person when a price is more than 5 percent off, as its README always said. Until now
+  such an order was created without a person.
+- The invoice sample posts the numbers as the person corrected them, not as they were read.
+- A run that fails closes the question it had open for a person.
 - A run keeps the customer texts it started with until it ends. Before, a text saved while a run waited for a person
   reached that run.
 - A key in Claude's own settings file no longer keeps Ask AI from using the Claude account that is signed in too.
@@ -28,11 +76,6 @@ from the library, or makes bundles that an older version cannot run, says so.
   sent to the model as written. `{{customer.x|friendly}}` says what to use instead. The Prompts screen names the customers
   without a value before a text goes live. Prompts that run today keep running: every text saved before this upgrade goes on
   as it did, also after "Label live", until its text is saved as a new version. Tests and replays stop for those as before.
-
-Rollback: the version before is meant to read this database (not tried with an old build). It ignores customers, drafts and
-`replace`, and adds any live text. Two things to know: a message that went to a customer's own workflow is not found again by
-the version before, so if it is delivered a second time it starts a second run; and a customer text saved while the version
-before runs has no number after the next upgrade: it is used, but the screen says "not in use" until it is saved again.
 
 ## [0.1.0]
 

@@ -7,6 +7,7 @@ export interface Span {
   id: string; kind: SpanKind; name: string; node?: string; visit?: number; attempt?: number; item?: number; count?: number
   start: string; end: string | null; ms: number; waitMs: number; workMs: number; state: SpanState; error?: string; exit?: string
   costUsd: number; tokensIn: number; tokensOut: number; model?: string; replayed?: true; recordedMs?: number; by?: string; decision?: string; reviewId?: string; seq?: number; slowest?: true
+  waitFor?: { kind: string; until?: string; expired?: true }
   notes?: { seq: number; type: string; at: string; text?: string }[]
   pos?: number; hidden?: number; children: Span[]
 }
@@ -171,6 +172,9 @@ export function withChildren(root: Span, parent: string, page: Span[]): Span {
 // ---- words ----------------------------------------------------------------------------------------------------
 
 export const STATE_WORDS: Record<SpanState, string> = { ok: 'done', failed: 'failed', running: 'working', waiting: 'waiting', cancelled: 'cancelled' }
+/** What a paused step waits for, in the words of the screens. */
+export const WAITING_FOR: Record<string, string> = { person: 'Waiting for a person', time: 'Waiting until its time', message: 'Waiting for a reply', child: 'Waiting for another workflow' }
+
 export function nameOf(s: Span, label: (node: string) => string): string {
   switch (s.kind) {
     case 'run': return 'The whole run'
@@ -178,7 +182,7 @@ export function nameOf(s: Span, label: (node: string) => string): string {
     case 'item': return `Item ${(s.item ?? 0) + 1}`
     case 'try': return `Try ${s.attempt ?? 1}`
     case 'person': return s.replayed ? 'Answer from the record' : 'Waiting for a person'
-    case 'pause': return 'Waiting to try again'
+    case 'pause': return s.waitFor ? WAITING_FOR[s.waitFor.kind] ?? 'Waiting' : 'Waiting to try again'
     case 'queue': return 'Waiting for a free worker'
     default: return s.name
   }

@@ -156,7 +156,7 @@ async function runExe() {
   check('the page can reach the shell (folder picker bridge)', info.shell === 'function')
   check('no password page: signed in by the shell', !/Sign in|Forgot your password/.test(info.text))
   const me = await pageCall(cdp)('GET', '/v1/auth/me')
-  check('signed in as the owner from the window', me.status === 200 && me.body.user.email === 'owner@jiffy.local')
+  check('signed in as the owner from the window', me.status === 200 && me.body.user.email === 'owner@codehands.local')
   const bare = await fetch(`http://127.0.0.1:${port}/v1/auth/me`)
   check('a plain request without the window cookie is refused', bare.status === 401)
   const evil = await fetch(`http://127.0.0.1:${port}/api/projects`, { headers: { origin: 'https://evil.example', 'sec-fetch-site': 'cross-site' } })

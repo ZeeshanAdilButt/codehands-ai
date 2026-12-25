@@ -68,12 +68,143 @@ A wait over 10 seconds does not hold a worker: the run is queued again for that 
 `connections.database/http`, `documents`, `askHuman`, plus `runId`, `tenantId`, `attempt`, `feedback`, `customer`,
 `idempotencyKey` and `dryRun`. An Action passes `ctx.idempotencyKey` to the outside system.
 
+### Give an Action what the person approved
+
+A rule with `then: review` lets an Action through only when an approved review of the same item gave out exactly what
+the Action gets, as its whole input or as one of its fields. Pass the review's data on as it is:
+
+```yaml
+desk:   { use: reviews/person, in: { data: $.nodes.verify } }
+create: { use: actions/erp-create-order, in: { order: { first: [$.nodes.desk.data, $.nodes.verify] } } }
+```
+
+A box between the two that builds a new object, or an Action that is given `$.nodes.verify` after the person corrected
+it, is stopped: "This was changed after it was approved, or it was never approved." Do the changing before the review.
+
+### A review with a deadline, or for two people
+
+```yaml
+desk:
+  use: reviews/person
+  in: { data: $.nodes.verify }
+  config: { due_in: 4h, remind: true, escalate_to: the shop manager, need: 2 }
+```
+
+- `due_in` gives the box a third exit, `expired`. It has to lead somewhere, or the workflow cannot be deployed.
+- `remind` sends the review notice once more when half of the time is over.
+- `escalate_to` is a name. When the time is up the question is asked once more, "now also with" that name, and the same
+  time starts again. It gives nobody rights, and the people who were asked first can still answer.
+- `need: 2` wants a yes from two different signed-in accounts; one no ends it. The data cannot be changed then. The
+  machine key and an MCP client cannot vote. A Slack button or an email link counts for the account behind it.
+
+Reminders go to the people under Review notices; without notices nobody is written to, and the review only shows it.
+A client's own box has `ctx.askHuman`, without these.
+
+### Do it once
+
+An idempotency key stops one run from writing twice. It does not stop the customer from sending the same order again next
+week. `code/claim-once` does: put it after the checks and after the person, right before the Action.
+
+```yaml
+nodes:
+  seen:   { use: code/claim-once, config: { table: order_claims }, in: { who: $.nodes.check.order.customerId, number: $.nodes.check.order.poNumber, about: $.nodes.check.order } }
+  again:  { use: reviews/person, config: { question: Again, or a repeat? }, in: { data: $.nodes.check.order, why: $.nodes.seen.why } }
+edges:
+  - seen.new -> create
+  - seen.same -> again
+  - seen.changed -> again
+  - again.approved -> create
+```
+
+- `about` may be the whole order: only `lines` (`item`, `qty`) and `total` are kept and compared.
+- The table is one of the workspace's [data tables](console.md#data-tables), with the columns `key`, `run_id`, `step` (text), `at`
+  (timestamp) and `about` (json), and `key: [key]`.
+- Of two runs at the same moment one gets `new`. A box that is tried again after a crash finds its own row and gets `new`.
+- A run that claimed and then failed has still claimed. The next one goes to the person, who sees which run it was.
+
+### Waiting for a time
+
+`flow/wait` lets go of the run and goes on later. It has one exit.
+
+```yaml
+pause:    { use: flow/wait, config: { for: 2h } }                    # 30s, 10m, 2h, 3d
+due_date: { use: flow/wait, in: { until: $.nodes.read.payment_due } } # a date from the data
+```
+
+A date without a time is the start of that day in UTC, and a date in the past goes on at once. The longest wait is
+366 days. It is refused in a for-each with `parallel`. The kind `wait` is for the platform's own boxes: a client's box
+cannot be of it, and its `ctx` has no way to wait.
+
+### Waiting for a reply
+
+Give `flow/wait` the message id of the box that sent an email, and it waits for the answer, for as long as `for` or
+`until` says. It then has two exits, and both have to lead somewhere.
+
+```yaml
+nodes:
+  ask:   { use: actions/send-email, in: { to: $.trigger.from, subject: $.trigger.subject, text: $.nodes.write.text } }
+  reply: { use: flow/wait, config: { for: 3d }, in: { sent: $.nodes.ask.messageId } }
+edges:
+  - ask -> reply
+  - reply.message -> read_answer   # messageId, from, fromDomain, to, subject, body, attachments, like an email trigger
+  - reply.expired -> tell_the_team
+```
+
+The reply comes in through the workspace's mailbox like any email. It belongs to the run when it names the sent message
+(`In-Reply-To`, then `References`), or else when it is in the same Gmail conversation. A subject or an order number is
+never used to guess. What then happens:
+
+| The email | The run that asked | A new run |
+| --- | --- | --- |
+| from the address that was asked, in time | goes on at `message` | no |
+| from that address, before the run got to the wait | takes it when it gets there | only if the run ends before |
+| written by a program (out of office, delivery report) | keeps waiting and shows it | no |
+| from another address | keeps waiting and shows it | yes, linked |
+| after the time was up or the run ended, or a second reply | shows it | yes, linked |
+
+One mail counts once, however often the mailbox gives it. Only the address counts: a colleague of the customer who
+answers starts a run of its own. For a second question send a second email and wait for that one.
+
+The mailbox that receives has to be the one that sends, or get its replies: with Gmail that is one account. This was
+built against recorded answers of Gmail and has not yet been tried with a real mailbox.
+
+**Practice.** Where every connection of a workflow is a stand-in (`pglite` or `fake`), the page of a waiting run lets
+you answer as the customer or let the time pass. With one real connection both are refused.
+
+### One workflow that leads others
+
+`flow/run-workflow` hands a part of the work to another workflow of the same workspace. That workflow gets a run of its
+own, with its own page, cost, reviews and retries, so each specialist can be tried, tested and changed alone.
+
+```yaml
+nodes:
+  check_credit: { use: flow/run-workflow, config: { workflow: credit-check }, in: { customer: $.trigger.customer } }
+  decide:       { use: decisions/rules, in: { limit: $.nodes.check_credit.output.nodes.score.limit } }
+  tell_a_person: { use: reviews/person, in: { data: { problem: $.nodes.check_credit.error } } }
+edges:
+  - check_credit.finished -> decide
+  - check_credit.failed -> tell_a_person
+```
+
+- `in` is what the trigger of the other workflow takes. Its result is the result of every box, under `output.nodes`.
+- It takes the `failed` exit when the other run failed, was cancelled, or has no deployment on the same label.
+- With `wait: false` it only starts the other run and goes on at once, by its one exit, with `runId`.
+- The other run is on the same label and for the same customer, live or test like the first.
+- Cancelling a run cancels the runs it waits for. One that it only started goes on.
+- What it waits for counts for its own cost and token limit, and gets no more than what is left of it. Each run shows only
+  what it spent itself.
+- At most three levels, and never a workflow that is already running further up. The box then fails, and says the path.
+- Several of them run one after the other. A replay starts none: it takes the results from the record.
+
+A package made by `ops export-workflow` holds one workflow, so move the others too.
+
 ## 2. A new component kind
 
 Only when a box needs different *treatment*, not just a different job. Most new things are a new component of an existing kind.
 
 1. Add a line to `KIND_INFO` in `packages/core/src/component.ts`: `folder`, default `tries`, and `writes` (true when the
-   box changes something outside; policy rules then apply to it and replay gives it stand-in answers).
+   box changes something outside; policy rules then apply to it and replay gives it stand-in answers). `pauses` says why
+   such a box can let go of the run (it is then refused where items run at once), `own` keeps the kind for the library.
 2. Create the folder `packages/components/src/<folder>/` (the layer lint picks it up from `KIND_INFO`).
 3. If the kind changes how the graph is built (like `trigger` and `for-each`), also change
    `packages/runtime/src/compile.ts` and `graph.ts`; plain kinds need nothing else.
@@ -88,7 +219,7 @@ A tool is a function boxes call as `ctx.tools.call('name', input)`. It is record
 2. Add it to the array in `packages/components/src/tools/index.ts`. A client repo passes `createPlatform({ tools: [...] })`.
 3. A component lists it in its `tools: [...]`.
 
-The built-in `table-insert`, `table-find` and `table-update` tools are the only way a box reaches a client's [data tables](console.md#data-tables).
+The built-in `table-insert`, `table-find`, `table-update` and `table-claim` tools are the only way a box reaches a client's [data tables](console.md#data-tables).
 
 **A tool that needs a new service** (reading memory was the first): add the interface to `ToolServices` in
 `packages/ports/src/index.ts`, implement it in `packages/services/src`, and add one line to `toolServices` in

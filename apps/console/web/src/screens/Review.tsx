@@ -1,56 +1,20 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { POST, useGet } from '../api'
 import { LoadMore, usePaged } from '../paged'
 import { PageHead, Spinner, Tabs, toast } from '../ui'
-import { Readable } from '../Readable'
-import { labelOf } from '../readable-value'
-import { Async, EmptyState, ErrorState, Meter, Section, Segmented, Skeleton, StatusPill, Tag, ago, dur, exact, plural, short, useNarrow, useShortcuts, useStepNames } from '../operate-ui'
+import { inWords, labelOf } from '../readable-value'
+import { originalOf, titleOf } from '../review-fields'
+import { ReviewDetail, cap, type Item } from './ReviewDetail'
+import { playgroundLink } from './Playground'
+import { Async, EmptyState, ErrorState, Section, Segmented, Skeleton, StatusPill, Tag, ago, diffJson, dur, exact, plural, useNarrow } from '../operate-ui'
 
-interface Item {
-  id: string; runId: string; nodeId: string; workflow: string; question: string; data: any; options: string[] | null; askedAt: string
-  customer: string | null; trigger: string | null; source: any; correctionsBefore: number
-}
 interface Past {
   id: string; runId: string; nodeId: string; workflow: string; question: string; customer: string | null; decision: string | null; changes: Record<string, unknown> | null
-  comment: string | null; answeredBy: string | null; askedAt: string; answeredAt: string | null; waitedMs: number | null; corrected: boolean
+  comment: string | null; answeredBy: string | null; askedAt: string; answeredAt: string | null; waitedMs: number | null; corrected: boolean; data: any; source: unknown
   reuse: { usedLater: number; memoriesMade: number; memoriesApproved: number; memoryUses: number }
 }
 
 const DEFAULT_SLA_HOURS = 24
-const REASONS = ['Wrong customer', 'Not what the workflow is for', 'Information is missing', 'Looks like a duplicate']
-
-const isObj = (v: unknown): v is Record<string, any> => v !== null && typeof v === 'object' && !Array.isArray(v)
-const approveOf = (o: string[]) => o.find((x) => /^(approv|accept|yes|ok)/i.test(x)) ?? o[0]
-const rejectOf = (o: string[]) => o.find((x) => /^(reject|deny|decline|no\b)/i.test(x)) ?? o.find((x) => x !== approveOf(o))
-const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
-const VERB: Record<string, string> = { approved: 'Approve', rejected: 'Reject' }
-const verb = (s: string) => VERB[s] ?? cap(s)
-
-interface Row { path: string[]; key: string; value: unknown; confidence?: number; missing?: boolean }
-/** The result as rows a person can read and change: one per field. A `fields` object (document intake) is opened one level. */
-function rowsOf(data: any): { rows: Row[]; overall?: number; rest: [string, unknown][] } {
-  if (!isObj(data)) return { rows: [], rest: [] }
-  const conf = data.confidence
-  const overall = typeof conf === 'number' ? conf : undefined
-  const cmap = isObj(conf) ? (conf as Record<string, number>) : {}
-  const missing: string[] = Array.isArray(data.missing) ? data.missing : []
-  const rows: Row[] = []
-  const rest: [string, unknown][] = []
-  for (const [k, v] of Object.entries(data)) {
-    if (k === 'confidence' || k === 'missing') continue
-    if (k === 'fields' && isObj(v)) {
-      for (const [fk, fv] of Object.entries(v)) rows.push({ path: ['fields', fk], key: fk, value: fv, confidence: cmap[fk], missing: missing.includes(fk) })
-    } else rows.push({ path: [k], key: k, value: v, confidence: cmap[k], missing: missing.includes(k) })
-  }
-  return { rows, overall, rest }
-}
-const asText = (v: unknown) => (typeof v === 'string' ? v : v === null || v === undefined ? '' : typeof v === 'object' ? JSON.stringify(v, null, 2) : String(v))
-const fromText = (orig: unknown, t: string): { ok: boolean; value: unknown } => {
-  if (typeof orig === 'number') return t.trim() !== '' && !Number.isNaN(Number(t)) ? { ok: true, value: Number(t) } : { ok: false, value: orig }
-  if (typeof orig === 'boolean') return { ok: true, value: t === 'true' }
-  if (orig !== null && typeof orig === 'object') { try { return { ok: true, value: JSON.parse(t) } } catch { return { ok: false, value: orig } } }
-  return { ok: true, value: t }
-}
 
 /** `linked`: the review a message pointed at (`#/review/<id>`). */
 export function Review({ linked }: { linked?: string }) {
@@ -112,9 +76,10 @@ function Queue({ state, items, linked, slaHours, slaIsDefault, onAnswered }: { s
           const late = waited > slaHours * 3600e3
           return (
             <li key={i.id}>
-              <button className="rv-item" aria-current={i.id === cur?.id ? 'true' : undefined} onClick={() => setSel(i.id)} aria-label={`${n + 1} of ${shown.length}: ${i.question}. Waiting ${dur(waited)}${late ? ', overdue' : ''}`}>
-                <span className="rv-item-q op-ellipsis">{i.question}</span>
-                <span className="rv-item-meta"><span className="op-ellipsis">{i.customer ?? i.workflow}</span><span data-late={late || undefined}>{ago(i.askedAt, now)}</span></span>
+              <button className="rv-item" aria-current={i.id === cur?.id ? 'true' : undefined} onClick={() => setSel(i.id)} aria-label={`${n + 1} of ${shown.length}: ${titleOf(i.source, i.question)}, ${i.question}. Waiting ${dur(waited)}${late ? ', overdue' : ''}`}>
+                <span className="rv-item-q op-ellipsis">{titleOf(i.source, i.question)}</span>
+                <span className="rv-item-from op-ellipsis">{originalOf(i.source)?.from ?? i.customer ?? i.question}</span>
+                <span className="rv-item-meta"><span className="op-ellipsis">{i.workflow}</span><span data-late={late || undefined}>{ago(i.askedAt, now)}</span></span>
               </button>
             </li>
           )
@@ -126,160 +91,7 @@ function Queue({ state, items, linked, slaHours, slaIsDefault, onAnswered }: { s
   return (
     <div className="rv">
       {narrow ? <details className="rv-narrow"><summary><b>{idx + 1} of {shown.length}</b>, show the list</summary>{list}</details> : list}
-      {cur ? <Detail key={cur.id} item={cur} index={idx} count={shown.length} slaHours={slaHours} slaIsDefault={slaIsDefault} now={now} onMove={move} onDone={() => advance(cur.id)} /> : <section className="card"><EmptyState title="Nothing matches this workflow" /></section>}
-    </div>
-  )
-}
-
-function Detail({ item, index, count, slaHours, slaIsDefault, now, onMove, onDone }: { item: Item; index: number; count: number; slaHours: number; slaIsDefault: boolean; now: number; onMove: (by: number) => void; onDone: () => void }) {
-  const { rows, overall } = useMemo(() => rowsOf(item.data), [item.data])
-  const name = useStepNames([item.workflow])
-  const options = item.options?.length ? item.options : ['approved', 'rejected']
-  const approve = approveOf(options)
-  const reject = rejectOf(options)
-  const others = options.filter((o) => o !== approve && o !== reject)
-  const [mode, setMode] = useState<'view' | 'edit' | 'reject'>('view')
-  const [text, setText] = useState<Record<string, string>>({})
-  const [reason, setReason] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [armed, setArmed] = useState(false)
-  const reasonRef = useRef<HTMLTextAreaElement>(null)
-  // a short pause after an item opens, so a key pressed for the last item cannot answer this one
-  useEffect(() => { const id = setTimeout(() => setArmed(true), 500); return () => clearTimeout(id) }, [])
-  const waited = now - new Date(item.askedAt).getTime()
-  const late = waited > slaHours * 3600e3
-
-  const edits = useMemo(() => {
-    const changes: Record<string, unknown> = {}
-    const bad: string[] = []
-    const names: string[] = []
-    for (const r of rows) {
-      const k = r.path.join('.')
-      if (!(k in text)) continue
-      const parsed = fromText(r.value, text[k])
-      if (!parsed.ok) { bad.push(r.key); continue }
-      if (JSON.stringify(parsed.value) === JSON.stringify(r.value)) continue
-      names.push(r.key)
-      if (r.path.length === 1) changes[r.path[0]] = parsed.value
-      else changes.fields = { ...(changes.fields as object ?? item.data.fields), [r.path[1]]: parsed.value }
-    }
-    return { changes, bad, names }
-  }, [text, rows, item.data])
-  const changed = Object.keys(edits.changes).length > 0
-
-  const send = async (decision: string, extra: { changes?: Record<string, unknown>; comment?: string } = {}) => {
-    if (busy || !armed) return
-    setBusy(true)
-    try {
-      await POST(`/v1/reviews/${item.id}/answer`, { decision, ...(extra.changes && Object.keys(extra.changes).length ? { changes: extra.changes } : {}), ...(extra.comment ? { comment: extra.comment } : {}) })
-      toast(`${cap(decision)}${extra.changes && Object.keys(extra.changes).length ? ' with your changes' : ''}: ${item.question.slice(0, 60)}. The run carries on.`)
-      onDone()
-    } catch (e) {
-      toast((e as Error).message, true)
-      setBusy(false)
-    }
-  }
-  useShortcuts({
-    j: () => onMove(1), k: () => onMove(-1), arrowdown: () => onMove(1), arrowup: () => onMove(-1),
-    a: () => mode === 'view' && approve && void send(approve),
-    e: () => setMode('edit'),
-    r: () => { setMode('reject'); setTimeout(() => reasonRef.current?.focus(), 0) },
-    escape: () => setMode('view'),
-  }, !busy)
-
-  return (
-    <section className="rv-detail" aria-label={item.question}>
-      <header className="rv-head">
-        <div className="col" style={{ gap: 2 }}>
-          <h2 className="op-wrap">{item.question}</h2>
-          <span className="small muted"><a href={`#/runs/${item.runId}`}>{item.workflow}</a>, at {name(item.workflow, item.nodeId)}{item.customer ? `, for ${item.customer}` : ''}{item.trigger ? `, started by ${item.trigger}` : ''}</span>
-        </div>
-        <span className="small muted" title={exact(item.askedAt)}>{late ? <span style={{ color: 'var(--bad)' }}>Late by {dur(waited - slaHours * 3600e3)}</span> : `Waiting ${dur(waited)}`}. Target {slaHours} h{slaIsDefault ? <>, <a href="#/alerts">change it</a></> : ''}.</span>
-      </header>
-
-      <div className="rv-panes">
-        <div className="rv-pane rv-paper"><h3>The original</h3><Source value={item.source} /></div>
-        <div className="rv-pane">
-          <div className="row" style={{ justifyContent: 'space-between' }}><h3>What the system understood</h3>{overall !== undefined && <span className="row small"><Meter value={overall} label={`Overall confidence ${Math.round(overall * 100)} percent`} warnAt={0} tone={overall >= 0.8 ? 'g' : overall >= 0.5 ? 'w' : 'b'} /><b className="op-num">{Math.round(overall * 100)}% sure</b></span>}</div>
-          {rows.length === 0 ? <Readable value={item.data} title="Result" /> : (
-            <ul className="rv-fields" aria-label="Fields of the result">
-              {rows.map((r) => {
-                const k = r.path.join('.')
-                const editing = mode === 'edit'
-                const edited = r.key !== undefined && edits.names.includes(r.key)
-                const complex = r.value !== null && typeof r.value === 'object'
-                const id = `f-${item.id}-${k}`
-                return (
-                  <li key={k} data-edited={edited} data-missing={r.missing}>
-                    <label htmlFor={id} className="rv-key" title={r.key}>{labelOf(r.key)}</label>
-                    <span className="rv-val">
-                      {editing ? (typeof r.value === 'boolean' ? <select id={id} value={text[k] ?? String(r.value)} onChange={(e) => setText({ ...text, [k]: e.target.value })}><option value="true">true</option><option value="false">false</option></select>
-                        : complex || String(r.value ?? '').length > 80 ? <textarea id={id} className="mono" rows={Math.min(8, asText(r.value).split('\n').length + 1)} value={text[k] ?? asText(r.value)} onChange={(e) => setText({ ...text, [k]: e.target.value })} aria-invalid={edits.bad.includes(r.key)} />
-                        : <input id={id} type={typeof r.value === 'number' ? 'number' : 'text'} step="any" value={text[k] ?? asText(r.value)} onChange={(e) => setText({ ...text, [k]: e.target.value })} aria-invalid={edits.bad.includes(r.key)} />)
-                        : complex ? <Readable plain value={r.value} /> : <span id={id} className="op-wrap">{r.missing && (r.value === null || r.value === '' || r.value === undefined) ? <span className="muted">Not found in the original</span> : asText(r.value)}</span>}
-                      {edited && <Tag tone="w">changed</Tag>}
-                      {r.missing && <Tag tone="b">Missing</Tag>}
-                    </span>
-                    {r.confidence !== undefined && <span className="rv-conf" title={`${Math.round(r.confidence * 100)}% sure`}><Meter value={r.confidence} label={`Confidence for ${r.key}: ${Math.round(r.confidence * 100)} percent`} tone={r.confidence >= 0.8 ? 'g' : r.confidence >= 0.5 ? 'w' : 'b'} /><span className="small op-num">{Math.round(r.confidence * 100)}%</span></span>}
-                  </li>
-                )
-              })}
-            </ul>
-          )}
-          {rows.length > 0 && !rows.some((r) => r.confidence !== undefined) && overall === undefined && <p className="small muted">This step does not say how sure it is.</p>}
-          {item.correctionsBefore > 0 && <p className="small muted">People have corrected this step {plural(item.correctionsBefore, 'time')} before. What they changed is under Answered.</p>}
-        </div>
-      </div>
-
-      {mode === 'reject' && (
-        <div className="rv-reject" role="group" aria-label="Why reject">
-          <label className="field">Why are you rejecting this? The reason is kept with the run.<textarea ref={reasonRef} rows={2} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="For example: the order is for a customer we do not serve." /></label>
-          <div className="row">{REASONS.map((x) => <button key={x} className="sm" onClick={() => setReason(x)}>{x}</button>)}</div>
-        </div>
-      )}
-      {edits.bad.length > 0 && <p className="small" role="alert" style={{ color: 'var(--bad)' }}>Check {edits.bad.join(', ')}: the value is not valid for that field.</p>}
-
-      <footer className="rv-actions">
-        <div className="row">
-          {mode === 'view' && <>
-            <button className="pri" disabled={busy || !armed} onClick={() => approve && send(approve)}>{busy ? <Spinner /> : <>{verb(approve ?? 'approved')} <kbd>A</kbd></>}</button>
-            {rows.length > 0 && <button disabled={busy} onClick={() => setMode('edit')}>Change it <kbd>E</kbd></button>}
-            {reject && <button disabled={busy} onClick={() => { setMode('reject'); setTimeout(() => reasonRef.current?.focus(), 0) }}>{verb(reject)} <kbd>R</kbd></button>}
-            {others.map((o) => <button key={o} disabled={busy} onClick={() => send(o)}>{cap(o)}</button>)}
-          </>}
-          {mode === 'edit' && <>
-            <button className="pri" disabled={busy || !armed || !changed || edits.bad.length > 0} onClick={() => approve && send(approve, { changes: edits.changes })}>{busy ? <Spinner /> : `${verb(approve ?? 'approved')} with my changes`}</button>
-            <button disabled={busy} onClick={() => { setMode('view'); setText({}) }}>Cancel the change <kbd>Esc</kbd></button>
-            {!changed && <span className="small muted">Change a field first.</span>}
-          </>}
-          {mode === 'reject' && reject && <>
-            <button className="op-danger" disabled={busy || !armed || !reason.trim()} onClick={() => send(reject, { comment: reason.trim() })}>{busy ? <Spinner /> : `${verb(reject)} with this reason`}</button>
-            <button disabled={busy} onClick={() => setMode('view')}>Cancel <kbd>Esc</kbd></button>
-            {!reason.trim() && <span className="small muted">A reason is needed.</span>}
-          </>}
-        </div>
-        <div className="row small muted">
-          <button className="sm" onClick={() => onMove(-1)} disabled={index === 0} aria-label="Previous item">Previous <kbd>K</kbd></button>
-          <span>{index + 1} of {count}</span>
-          <button className="sm" onClick={() => onMove(1)} disabled={index >= count - 1} aria-label="Next item">Next <kbd>J</kbd></button>
-        </div>
-      </footer>
-    </section>
-  )
-}
-
-/** The original document or email. Email-like fields read as an email; anything else as labelled values. */
-function Source({ value }: { value: any }) {
-  if (value === null || value === undefined) return <p className="muted small">The run recorded no input, so there is no original to show.</p>
-  if (!isObj(value)) return <Readable value={value} title="What came in" />
-  const body = ['body', 'text', 'content', 'message', 'plain'].find((k) => typeof value[k] === 'string')
-  const head = ['from', 'to', 'subject', 'date', 'customer'].filter((k) => typeof value[k] === 'string')
-  const others = Object.entries(value).filter(([k, v]) => k !== body && !head.includes(k) && v !== null && v !== undefined)
-  return (
-    <div className="col" style={{ gap: 'var(--s3)' }}>
-      {head.length > 0 && <dl className="op-kv">{head.map((k) => <><dt key={`${k}-t`}>{cap(k)}</dt><dd key={`${k}-d`}>{value[k]}</dd></>)}</dl>}
-      {body && <div className="rv-body" tabIndex={0} role="region" aria-label="Original text">{value[body]}</div>}
-      {others.length > 0 && (body || head.length ? <details><summary className="small">Other details ({others.length})</summary><Readable plain value={Object.fromEntries(others)} /></details> : <Readable value={value} title="What came in" />)}
+      {cur ? <ReviewDetail key={cur.id} item={cur} index={idx} count={shown.length} slaHours={slaHours} slaIsDefault={slaIsDefault} now={now} onMove={move} onDone={() => advance(cur.id)} onVoted={state.reload} /> : <section className="card"><EmptyState title="Nothing matches this workflow" /></section>}
     </div>
   )
 }
@@ -303,11 +115,17 @@ function Answered({ only, setOnly }: { only: 'all' | 'corrected' | 'rejected'; s
           {rows.map((x) => (
             <li key={x.id}>
               <div className="op-rowcard">
-                <span className="top"><span className="row"><StatusPill status={/reject/i.test(x.decision ?? '') ? 'failed' : 'finished'} label={cap(x.decision ?? 'answered')} />{x.corrected && <Tag tone="w">Corrected</Tag>}</span><span className="small muted" title={exact(x.answeredAt)}>{ago(x.answeredAt)}</span></span>
-                <b className="op-wrap">{x.question}</b>
-                <span className="meta"><span>{x.workflow}</span>{x.customer && <span>{x.customer}</span>}<span>by {x.answeredBy ?? 'unknown'}</span><span>waited {dur(x.waitedMs)}</span><a href={`#/runs/${x.runId}`}>Open the run</a></span>
+                <span className="top"><span className="row"><StatusPill status={/reject/i.test(x.decision ?? '') ? 'failed' : 'finished'} label={cap(x.decision ?? 'answered')} />{x.corrected && <Tag tone="b">Negative feedback</Tag>}</span><span className="small muted" title={exact(x.answeredAt)}>{ago(x.answeredAt)}</span></span>
+                <b className="op-wrap">{titleOf(x.source, x.question)}</b>
+                <span className="meta"><span>{x.workflow}</span><span>{x.question}</span>{x.customer && <span>{x.customer}</span>}<span>by {x.answeredBy ?? 'unknown'}</span><span>waited {dur(x.waitedMs)}</span><a href={`#/runs/${x.runId}`}>Open the run</a></span>
                 {x.comment && <span className="why">Reason: {x.comment}</span>}
-                {x.corrected && x.changes && <><span className="why">Changed: {Object.entries(x.changes).map(([k, v]) => `${k} to ${typeof v === 'string' ? v : JSON.stringify(v)}`).join('; ').slice(0, 200)}</span><Reuse past={x} open={open === x.id} onOpen={(o) => setOpen(o ? x.id : undefined)} onDone={h.reload} /></>}
+                {x.corrected && x.changes && (
+                  <div className="rv-was">
+                    <Corrections before={x.data} after={x.changes} />
+                    <a className="small" href={playgroundLink(x.workflow, { run: x.runId })}>Try a better prompt on this run</a>
+                    <Reuse past={x} open={open === x.id} onOpen={(o) => setOpen(o ? x.id : undefined)} onDone={h.reload} />
+                  </div>
+                )}
               </div>
             </li>
           ))}
@@ -318,29 +136,45 @@ function Answered({ only, setOnly }: { only: 'all' | 'corrected' | 'rejected'; s
   )
 }
 
+const PLACE = /\[(\d+)\]/g
+/** What a person put right, value by value: what the workflow said, and what it should have said. */
+function Corrections({ before, after }: { before: any; after: Record<string, unknown> }) {
+  const [all, setAll] = useState(false)
+  const rows = diffJson(Object.fromEntries(Object.keys(after).map((k) => [k, before?.[k]])), after).filter((c) => c.kind !== 'same')
+  const show = (v: unknown) => (v === null || v === undefined || v === '' ? 'empty' : inWords(String(v)))
+  return (
+    <>
+      <dl className="rv-fixes">
+        {(all ? rows : rows.slice(0, 6)).map((c) => (
+          <div key={c.path}><dt>{c.path.split('.').map((p) => labelOf(p.replace(PLACE, '')) + [...p.matchAll(PLACE)].map((m) => ` ${Number(m[1]) + 1}`).join('')).join(', ')}</dt><dd><s>{show(c.from)}</s><span>{c.kind === 'removed' ? 'taken out' : show(c.to)}</span></dd></div>
+        ))}
+      </dl>
+      {rows.length > 6 && !all && <button className="sm quiet" onClick={() => setAll(true)}>Show all {rows.length}</button>}
+    </>
+  )
+}
+
 function Reuse({ past, open, onOpen, onDone }: { past: Past; open: boolean; onOpen: (o: boolean) => void; onDone: () => void }) {
   const r = past.reuse
   const [text, setText] = useState(`In ${past.workflow}, at the step ${past.nodeId}, a person corrected: ${Object.entries(past.changes ?? {}).map(([k, v]) => `${k} should be ${typeof v === 'string' ? v : JSON.stringify(v)}`).join('; ')}.`.slice(0, 400))
   const [busy, setBusy] = useState(false)
   const add = async () => {
     setBusy(true)
-    try { await POST('/v1/memories', { scope: 'workflow', scopeRef: past.workflow, text, sourceRunId: past.runId }); toast('Proposed as a memory. It is used only after you approve it on the Memory screen.'); onOpen(false); onDone() } catch (e) { toast((e as Error).message, true) } finally { setBusy(false) }
+    try { await POST('/v1/memories', { scope: 'workflow', scopeRef: past.workflow, text, sourceRunId: past.runId }); toast('Added as a note. It is used only after you approve it under Memory.'); onOpen(false); onDone() } catch (e) { toast((e as Error).message, true) } finally { setBusy(false) }
   }
   const reused = r.memoryUses > 0 || r.usedLater > 0
   return (
     <div className="col" style={{ gap: 'var(--s2)' }}>
       <span className="small">
         {reused ? <Tag tone="g">Reused {plural(Math.max(r.memoryUses, r.usedLater), 'time')} since</Tag> : r.memoriesApproved ? <Tag>Approved as a memory, not used yet</Tag> : r.memoriesMade ? <Tag tone="w">Proposed as a memory, waiting for approval</Tag> : <Tag>Not reused yet</Tag>}
-        {!r.memoriesMade && !open && <> <button className="sm" onClick={() => onOpen(true)}>Make it a memory</button></>}
+        {!r.memoriesMade && !open && <> <button className="sm" onClick={() => onOpen(true)}>Make it a note</button></>}
       </span>
       {open && (
         <div className="col" style={{ gap: 'var(--s2)' }}>
           <label className="field">What should the agents remember? You approve it on the Memory screen before any prompt uses it.<textarea rows={3} value={text} onChange={(e) => setText(e.target.value)} /></label>
-          <div className="row"><button className="sm pri" disabled={busy || !text.trim()} onClick={add}>{busy ? <Spinner /> : 'Propose the memory'}</button><button className="sm" onClick={() => onOpen(false)}>Cancel</button></div>
+          <div className="row"><button className="sm pri" disabled={busy || !text.trim()} onClick={add}>{busy ? <Spinner /> : 'Add the note'}</button><button className="sm" onClick={() => onOpen(false)}>Cancel</button></div>
         </div>
       )}
     </div>
   )
 }
-
-void short

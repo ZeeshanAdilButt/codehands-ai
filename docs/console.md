@@ -21,7 +21,7 @@ Environment: `PORT`, `JIFFY_DATA_DIR`, `JIFFY_CLIENTS_DIR`, `JIFFY_OWNER_EMAIL`,
 
 ### The login the first start creates
 
-On the first start (no users yet) one **agency owner** is created: `owner@jiffy.local` (or `JIFFY_OWNER_EMAIL`). Its password is `JIFFY_OWNER_PASSWORD` when that is set. Otherwise one is generated and saved to `.data/console/first-login.txt` (outside git, and never printed, because output often ends up in a log; the file is deleted when you change the password). Lost it: `pnpm ops reset-link --email owner@jiffy.local` prints a reset link.
+On the first start (no users yet) one **agency owner** is created: `owner@codehands.local` (or `JIFFY_OWNER_EMAIL`). An installation made before this name was chosen keeps `owner@jiffy.local`. Its password is `JIFFY_OWNER_PASSWORD` when that is set. Otherwise one is generated and saved to `.data/console/first-login.txt` (outside git, and never printed, because output often ends up in a log; the file is deleted when you change the password). Lost it: `pnpm ops reset-link --email owner@codehands.local` prints a reset link.
 
 ## Who sees what
 
@@ -54,17 +54,17 @@ When an account has two-step sign-in on, or the installation requires it, the si
 | Workflows | Deployed workflows and client folders | `/v1/workflows`, `/api/clients` |
 | Ask AI | The interview, the checklist, the canvas, generate, fix. Lists what each turn changed, keeps locked and built boxes out of the builder's reach, and asks before Generate changes the contract of accepted code (that box then needs a new build). Starts from the closest blueprint (or one you pick, or none), knows the connector library and that PDF, Word and Excel can be inputs | `/api/interviews/*`, `/v1/blueprints` |
 | Workflow | One page with tabs. Canvas (your files, the draft or the live version; the settings of a step or an arrow open beside it), Code (the files of the folder, what each is for, the step it belongs to, "Get the code" when there is no folder yet, and Open in VS Code, Folder, Claude Code or Codex for the owner on this computer), Prompts, Tests, Runs, Versions, Settings. Build it, diff, accept or reject, deploy as draft (which then says what still needs a test connection), Run a test (on a real test connection only after "Run once against your test system" and a confirm), [data tables](#data-tables) | `/api/clients/*`, `/api/builds/*`, `/api/workflows/:name/samples`, `/api/workflows/:name/test-run`, `/api/runs/:id/outcome` |
-| Blueprints | The five ready-made workflows: search, what they need, questions they ask, "Start Ask AI from this" | `/v1/blueprints` |
+| Blueprints | The five ready-made workflows: a list, and beside it what the picked one solves, works with, asks a person and asks you, with "Start from this" | `/v1/blueprints` |
 | Prompts | Every prompt with its live and draft version, the boxes that use it, and the text a customer has of their own. The editor stands beside what the model sees; every save is a new version, and an earlier one can be made live again. See [operate-screens.md](operate-screens.md#prompts) | `/v1/prompts`, `/v1/prompt-use`, `/v1/customer-texts` |
 | Customers | Who writes to the client, how a message is recognised as theirs, their values, prompts, own workflows and runs. See [operate-screens.md](operate-screens.md#customers) | `/v1/customers` |
 | Connections | Connections of the workspace with their secrets; connect Gmail (on the desktop the sign-in finishes in your browser), MCP servers and the systems in the connector library; Test. Triggers (Gmail, Slack, webhook with its own token) can be added, paused and resumed, and warn when they cannot work yet. Works on a server too | `/v1/features`, `/v1/connector-library`, `/v1/connections...`, `/v1/vault`, `/v1/sources...`, `/v1/mcp-sources...` |
 | Runs, Review, Tests, Deployments | Deployments also lists what starts each workflow (triggers and schedules) with Pause and Resume, and names them when a version is made live. A run page is a list of its steps with their times beside the readable detail of the chosen one, see [operate-screens.md](operate-screens.md#run-detail) | `/v1/runs`, `/v1/reviews`, `/v1/workflows/*` |
 | Schedules | Cron or interval, preview of the next runs, pause, resume, remove | `/v1/schedules` |
-| Alerts | What fired, rules (the owner edits), check now, and who is told when a run waits for a person (email, Slack, a test message) | `/v1/alerts`, `/v1/alert-rules`, `/v1/review-notices` |
-| Cost | Totals, per day, box and model, top runs, budgets that warn, and a daily limit that stops runs (the owner edits both) | `/v1/cost/*`, `/v1/budgets` |
-| Quality (Judges, Prompt proposals) | One navigation item, two tabs. Create a judge and check it against your pass and fail marks; compare, approve or reject a proposed prompt | `/v1/judges` |
+| Alerts | What happened, what is being watched (the owner edits the rules), check now, and who is told when a run waits for a person (email, Slack, a test message) | `/v1/alerts`, `/v1/alert-rules`, `/v1/review-notices` |
+| Cost | Totals, per day, workflow, customer, step and model, top runs, budgets that warn, and a daily limit that stops runs (the owner edits both) | `/v1/cost/*`, `/v1/budgets` |
+| Quality (Judges, Prompt proposals, Corrections) | One navigation item, three tabs. Create a judge and check it against your pass and fail marks; compare, approve or reject a proposed prompt | `/v1/judges` |
 | Prompt proposals | Compare, approve (saved under the label `proposed`) or reject | `/v1/prompt-proposals` |
-| Models, Memory | As before | `/v1/models`, `/v1/memories` |
+| Models, Memory | The models steps can call and their prices; the notes that go into prompts, with approval | `/v1/models`, `/v1/memories` |
 | Security | Owner only, not in the desktop app: who has to use two-step sign-in (nobody, the agency, everyone), who has it on, with Reset for a lost phone, and the last 100 sign-in events | `/v1/security/two-factor`, `/v1/users`, `/v1/account-events` |
 | Data retention | How long this workspace keeps run data, turned on by the owner, and what has been removed | `/v1/retention` |
 | AI settings | **Run workflows with** (owner): Claude Code or Codex on this computer, a model with an API key, or practice answers ([what it changes](builder.md#workflows-that-run-on-your-own-plan)). Provider readiness, connection tests, API keys and model names (owner). A refused key shows as not ready. Claude Code signed in with an API key is used only when the owner ticks that it may be | `/api/ai/*` |
@@ -134,11 +134,12 @@ tables:
 - **Allowed changes:** a new table, a new column that may be empty, and letting a required column be empty. Everything that would drop or rewrite data is refused with the reason (removing or renaming a table or column, another type, another key, a new required column), and then nothing in the file is applied.
 - **Walls:** each workspace gets its own table in the database, with `tenant_id` and row level security. A name belongs to one client folder of the workspace. In the desktop app the folder is known by its project (the creation time in `jiffy.project.json`), its workspace and its own name, so moving, renaming or cloning the project keeps its tables.
 - **Test and live rows** are kept apart by the `env` column: draft and staging runs see only what draft and staging runs wrote.
-- **Boxes** use three tools and never SQL. List the ones a component calls in its `tools` field. The library box `code/call-tool` can call them too.
+- **Boxes** use four tools and never SQL. List the ones a component calls in its `tools` field. The library box `code/call-tool` can call them too.
 
 | Tool | Input | Answer |
 | --- | --- | --- |
 | `table-insert` | `{ table, row }` | `{ inserted }`: false when a row with that key is already there, which is left as it is |
+| `table-claim` | `{ table, key, about }` | `{ mine, runId, at, about }`: writes the row unless the key is taken, and says whose it is. `code/claim-once` uses it |
 | `table-find` | `{ table, where?, limit? }` | `{ rows }` with equal values (`null` matches empty), in key order, 100 unless said, 1000 at most |
 | `table-update` | `{ table, key, set }` | `{ updated }`: the one row with that key |
 
@@ -214,6 +215,8 @@ Pressing Test on the real AI providers (Anthropic API key, Claude Code CLI, Code
 | `GET /api/runs/:id/prompts`, `GET /api/runs/:id/box/:node`, `GET /api/runs/:id/case-boxes` | `platform.read` |
 | `GET /api/runs/:id/repeat-score` (this test and the earlier ones with the same input, box by box, from the records) | `platform.read` |
 | `POST /api/runs/:id/boxes/:node/case` (keep a box's real input and answer as its test case; when the run holds hidden values it answers 409 with `hiddenValues` until `keepHiddenValues: true` is sent, see [recording-privacy.md](recording-privacy.md)), `POST /api/clients/:name/boxes/:box/cases/run` | `builder.use` |
+| `GET /api/workflows/:name/playground` (`?run=`, `?sample=`, `?version=`: the input, the steps with their prompts and models), `GET /api/workflows/:name/playground/tries` | `builder.use` |
+| `POST /api/workflows/:name/playground/run` (a test run with other prompt texts, models or input; `record: true` answers outside systems from the run it starts from), `POST /api/workflows/:name/playground/keep` (saves them as versions, on draft) | `build.write` |
 | `POST /api/runs/:id/rerun-box` | `build.write` |
 | `POST /api/runs/:id/rerun-box/estimate` | `platform.read` |
 | `GET /api/vault`, `PUT /api/connections/:name`, `PUT` and `DELETE /api/connections/:name/secret` | `connections.write` |

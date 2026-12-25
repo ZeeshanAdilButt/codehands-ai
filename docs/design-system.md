@@ -25,6 +25,7 @@ The console is a workshop ledger: work comes in, goes through steps and goes out
 | run | job, execution | `run` |
 | needs you | pending review, asked | `waiting`, `asked` |
 | customer | tenant | `customer` |
+| note (under Memory) | memory, rule, fact | `memory` |
 | workspace | tenant | `tenant` |
 
 ## Principles
@@ -56,6 +57,8 @@ Colours are tokens at the top of `styles.css` (`--bg`, `--surface`, `--sunk`, `-
 | `Chip` / `Badge` | A short label or state | `status` neutral, accent, success, warning, danger (or `tone` g, w, b, a); warnings and failures get an icon |
 | `StatusText`, `Dot`, `Avatar`, `KeyHint` | State in a table, an initial, shortcut keys | |
 | `Card` | A group with a heading. Open on a page, boxed only in a dialog or beside other content | `title`, `description`, `actions`, `flush` (no padding, for tables and lists) |
+| `Facts`, `Fact` | A settings page: one row per setting, its name at the left, what it is or its form at the right | `title`, `hint`, `actions` |
+| `.ql`, `.ql-row` (operate.css) | A list where each line is a thing with a state and an action: `.ql-what` (name and one quiet line), `.ql-num` (the number that matters, `data-warn`, `data-bad`), then the buttons. Columns line up across the list; `.ql-more` opens under a line | |
 | `PageHeader` (`PageHead`) | Top of every screen | `title`, `description`, `actions`, `breadcrumbs` |
 | `Toolbar` | Controls that belong together | `label` |
 | `DataTable` | Any list of records | `columns` (`header`, `cell`, `sort`, `primary`, `align`, `secondary`), `rows`, `rowKey`, `rowHref` or `onRowClick`, `actions`, `caption`, `empty`, `defaultSort`. Sticky header, sortable, keyboard reachable. On a phone a row is its name and a line of facts; `phone` on a column says where it goes (`end`, `bare`, `wide`, `hide`) |
@@ -82,6 +85,8 @@ Colours are tokens at the top of `styles.css` (`--bg`, `--surface`, `--sunk`, `-
 - Tables with raw `<table>` markup inside `.scroll-x` get a sideways scroll hint on a phone for free; new tables should use `DataTable`.
 - A coloured state also has an icon or a word. A dot alone is never the only signal.
 - Text is never under 12 px. Tap targets on a phone are at least 36 px.
+- **A form opens when asked for.** One primary button in the page head opens it in a `Dialog`; a form that is always open under a list is not read as part of the page.
+- **The line under the page title says what is true now** ("3 alerts to look at"), not what the page is for.
 
 ## Shell
 

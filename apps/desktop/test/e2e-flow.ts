@@ -48,7 +48,7 @@ export async function runFlow(o: FlowOptions): Promise<FlowResult> {
 
   // 1. signed in as the owner without a password page
   const me = ok(await call('GET', '/v1/auth/me'), 200, 'who am I') as { user: { email: string } }
-  if (me.user.email !== 'owner@jiffy.local') throw new Error(`signed in as ${me.user.email}`)
+  if (me.user.email !== 'owner@codehands.local') throw new Error(`signed in as ${me.user.email}`)
   log('signed in as the owner')
 
   // 2. no project yet: the builder says so

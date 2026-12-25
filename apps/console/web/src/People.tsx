@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { DEL, GET, POST, PUT, useGet, when } from './api'
 import { emailOk } from './email'
 import { heldReset, memberActions } from './member-actions'
-import { Button, Card, Chip, EmptyState, ErrorBox, Field, Input, Loading, Notice, PageHeader, Select, confirmDialog, toast } from './ui'
+import { Button, Card, Dialog, EmptyState, ErrorBox, Field, Icon, Input, Loading, Menu, Notice, PageHeader, Select, confirmDialog, toast, type MenuItem } from './ui'
 
 export const ROLE_LABEL: Record<string, string> = { 'agency-owner': 'Agency owner', 'agency-builder': 'Agency builder', 'client-admin': 'Client admin', 'client-staff': 'Client staff' }
 
@@ -24,7 +24,7 @@ function LinkBox({ link, emailed, email }: { link: string; emailed: boolean; ema
   return (
     <Notice tone={emailed && !onlyHere ? 'good' : 'warn'}>
       <div className="col">
-        {onlyHere && <span><b>This link only works on this computer.</b> Invite clients from your server's console.</span>}
+        {onlyHere && <span><b>This link only works on this computer.</b> Invite clients from the console on your server.</span>}
         {emailed ? <span>The invitation was emailed to <b>{email}</b>. The link is also here in case it lands in spam.</span> : <span>No mail server is set up, so nothing was emailed. Send this link to <b>{email}</b> yourself. It works once and for 7 days.</span>}
         <div className="row"><input ref={setEl} readOnly value={link} aria-label="Invitation link" onFocus={(e) => e.currentTarget.select()} style={{ flex: '1 1 260px', width: 'auto' }} /><Button icon="copy" onClick={copy}>Copy the link</Button></div>
       </div>
@@ -51,6 +51,8 @@ export function People({ workspace, mine }: { workspace: string; mine: 'agency-o
   const [made, setMade] = useState<{ link: string; emailed: boolean; email: string }>()
   const agencyRole = role.startsWith('agency-')
   const [touched, setTouched] = useState(false)
+  const [inviting, setInviting] = useState(false)
+  const closeInvite = () => { setInviting(false); setMade(undefined); setError(undefined); setTouched(false); setEmail('') }
   const valid = emailOk(email)
 
   const invite = async () => {
@@ -59,7 +61,6 @@ export function People({ workspace, mine }: { workspace: string; mine: 'agency-o
     try {
       const r = await POST('/v1/invitations', { email: email.trim(), role, ...(agencyRole ? {} : { workspace }) })
       setMade({ link: r.link, emailed: r.emailed, email: email.trim() })
-      setEmail('')
       invites.reload()
       outbox.reload()
     } catch (e) {
@@ -118,81 +119,82 @@ export function People({ workspace, mine }: { workspace: string; mine: 'agency-o
   const row = (m: any) => {
     const can = memberActions({ as: mine, userId: me.data?.user?.id }, m)
     const held = can.reset ? heldReset(outbox.data, m.email) : undefined
+    const more: MenuItem[] = [
+      ...(can.reset && !held ? [{ label: 'Make a password reset link', onSelect: () => void makeReset(m) }] : []),
+      ...(can.status ? [{ label: can.status === 'disable' ? 'Disable sign-in' : 'Enable sign-in', onSelect: () => void setStatus(m, can.status!) }] : []),
+      ...(can.remove ? [{ label: 'Remove access', danger: true, onSelect: () => void remove(m) }] : []),
+    ]
     return (
-      <div key={m.membershipId} className="list-item" style={{ flexWrap: 'wrap' }}>
-        <span className="col" style={{ gap: 0, flex: '1 1 220px', minWidth: 0 }}><b>{m.name || m.email}</b><span className="small muted" style={{ overflowWrap: 'anywhere' }}>{m.email}{m.lastLoginAt ? ` · last signed in ${when(m.lastLoginAt)}` : ' · never signed in'}</span>{held && <span className="small">Asked to reset their password {when(held.createdAt)}. No mail was sent, so send them the link.</span>}</span>
-        <span className="row" style={{ flexWrap: 'wrap' }}>
-          {m.status !== 'active' && <Chip status="warning">{m.status}</Chip>}
-          {can.roles.length ? <Select aria-label={`Role of ${m.email}`} value={m.role} onChange={(e) => void changeRole(m, e.target.value)} style={{ width: 'auto' }}>{can.roles.map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}</Select> : <Chip>{ROLE_LABEL[m.role] ?? m.role}</Chip>}
-          {held && <Button size="sm" icon="copy" onClick={() => setReset({ email: m.email, link: held.link! })}>Show the reset link</Button>}
-          {can.reset && !held && <Button size="sm" icon="key" onClick={() => void makeReset(m)}>Make a reset link</Button>}
-          {can.status && <Button size="sm" onClick={() => void setStatus(m, can.status!)}>{can.status === 'disable' ? 'Disable' : 'Enable'}</Button>}
-          {can.remove && <Button size="sm" variant="danger" onClick={() => void remove(m)}>Remove access</Button>}
-        </span>
+      <li key={m.membershipId}>
+        <div className="ql-row" data-off={m.status !== 'active' || undefined}>
+          <span className="ql-what"><b>{m.name || m.email}</b>{m.name && m.name !== m.email && <span className="small muted">{m.email}</span>}{held && <span className="small cx-warn">Asked for a new password {when(held.createdAt)}. No mail was sent, so send them the link.</span>}</span>
+          <span className="ql-num"><span>{m.status !== 'active' ? <b className="cx-warn">{m.status === 'disabled' ? 'Cannot sign in' : m.status}</b> : m.lastLoginAt ? `Signed in ${when(m.lastLoginAt)}` : <span className="muted">Never signed in</span>}</span></span>
+          <span className="row">
+            {held && <Button size="sm" onClick={() => setReset({ email: m.email, link: held.link! })}>Show the reset link</Button>}
+            {can.roles.length ? <Select aria-label={`Role of ${m.email}`} value={m.role} onChange={(e) => void changeRole(m, e.target.value)} style={{ width: 'auto' }}>{can.roles.map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}</Select> : <span>{ROLE_LABEL[m.role] ?? m.role}</span>}
+            {more.length > 0 && <Menu label={`More for ${m.email}`} align="end" triggerClass="btn sm quiet" trigger={<Icon name="more" size={16} />} items={more} />}
+          </span>
+        </div>
         {reset?.email === m.email && (
-          <div className="row" style={{ flexBasis: '100%' }}>
+          <div className="ql-more"><div className="row">
             <input readOnly value={reset!.link} aria-label={`Reset link for ${m.email}`} onFocus={(e) => e.currentTarget.select()} style={{ flex: '1 1 240px', width: 'auto' }} />
-            <Button size="sm" icon="copy" onClick={async () => toast((await copyText(reset!.link)) ? 'Link copied.' : 'Select the link and copy it with Ctrl+C.')}>Copy the link</Button>
-            <span className="small muted" style={{ flexBasis: '100%' }}>Send it to {m.email} yourself. It works once and for one hour.</span>
+            <Button size="sm" onClick={async () => toast((await copyText(reset!.link)) ? 'Link copied.' : 'Select the link and copy it with Ctrl+C.')}>Copy the link</Button>
+            </div><span className="small muted">Send it to {m.email} yourself. It works once and for one hour.</span>
           </div>
         )}
-      </div>
+      </li>
     )
   }
   const emailError = touched && email.trim() && !valid ? 'That does not look like an email address. Check for a missing @ or dot.' : undefined
 
+  const says = !members.data || !invites.data ? undefined : `${here.length ? `${here.length === 1 ? 'One person' : `${here.length} people`} can sign in to this workspace.` : 'Only the agency team can sign in to this workspace.'}${pending.length ? ` ${pending.length === 1 ? 'One invitation waits' : `${pending.length} invitations wait`} to be accepted.` : ''}`
+  const roleSays: Record<string, string> = {
+    'client-admin': 'Sees the client view, answers reviews, replays runs and invites their own colleagues.',
+    'client-staff': 'Sees the client view, answers reviews and starts runs.',
+    'agency-builder': 'Builds and runs everything in every workspace. Cannot put anything live or manage people.',
+    'agency-owner': 'Everything, in every workspace, including people and going live.',
+  }
   return (
     <>
-      <PageHeader title="People" description={mine === 'agency-owner' ? 'Who can sign in to this workspace, and the agency team. Invite by email, with a role.' : 'Who can sign in to your workspace. Invite your colleagues, with a role.'} />
-      <Card title="Invite someone" description="They get a link to choose a password. It works once and for 7 days.">
-        <form className="col" noValidate onSubmit={(e) => { e.preventDefault(); setTouched(true); if (valid) void invite() }}>
-          <div className="form-grid">
-            <Field label="Email" help="Where the invitation goes." error={emailError}><Input type="text" inputMode="email" autoComplete="off" value={email} onBlur={() => setTouched(true)} onChange={(e) => setEmail(e.target.value)} placeholder="name@company.com" /></Field>
-            <Field label="Role"><Select value={role} onChange={(e) => setRole(e.target.value)}>{roles.map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}</Select></Field>
-          </div>
-          <span className="small muted">
-            {role === 'client-admin' && 'Sees the client view, answers reviews, replays runs, and invites their own colleagues.'}
-            {role === 'client-staff' && 'Sees the client view, answers reviews and starts runs.'}
-            {role === 'agency-builder' && 'Builds and runs everything in every workspace. Cannot put anything live or manage people.'}
-            {role === 'agency-owner' && 'Everything, in every workspace, including people and going live.'}
-            {!agencyRole ? ` Access is to ${workspace} only.` : ''}
-          </span>
-          {status.data && !status.data.mailConfigured && <span className="small muted">No mail server is set up on this installation, so an invitation is not emailed. You get the link to send yourself.</span>}
+      <PageHeader title="People" description={says ?? null} actions={<Button variant="primary" onClick={() => setInviting(true)}>Invite someone</Button>} />
+      {inviting && (made ? (
+        <Dialog title="The invitation is ready" onClose={closeInvite} footer={<Button variant="primary" onClick={closeInvite}>Done</Button>}><LinkBox {...made} /></Dialog>
+      ) : (
+        <Dialog as="form" title="Invite someone" description="They get a link to choose a password. It works once and for 7 days." onClose={closeInvite} busy={busy} onSubmit={() => { setTouched(true); if (valid) void invite() }}
+          footer={<><Button onClick={closeInvite} disabled={busy}>Cancel</Button><Button type="submit" variant="primary" loading={busy} disabled={!email.trim()}>Create the invitation</Button></>}>
+          <Field label="Email" error={emailError}><Input type="text" inputMode="email" autoComplete="off" value={email} onBlur={() => setTouched(true)} onChange={(e) => setEmail(e.target.value)} placeholder="name@company.com" /></Field>
+          <Field label="Role" help={`${roleSays[role]}${agencyRole ? '' : ' Only in this workspace.'}`}><Select value={role} onChange={(e) => setRole(e.target.value)}>{roles.map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}</Select></Field>
+          {status.data && !status.data.mailConfigured && <p className="small muted">No mail server is set up, so nothing is emailed. You get the link to send yourself.</p>}
           <ErrorBox error={error} />
-          <div className="row"><Button type="submit" variant="primary" icon="send" loading={busy} disabled={!email.trim()}>Create the invitation</Button></div>
-        </form>
-        {made && <LinkBox {...made} />}
-      </Card>
+        </Dialog>
+      ))}
 
-      <Card title="Waiting to accept" flush>
-        {!invites.data ? <Loading what="invitations" /> : pending.length === 0 ? <EmptyState icon="send" title="No pending invitations">An invitation stays here until it is accepted, revoked, or 7 days pass.</EmptyState> : (
-          <div className="list">
+      {pending.length > 0 && (
+        <Card title="Waiting to accept" description={mine === 'client-admin' ? 'If a link was lost, revoke the invitation and make a new one.' : undefined} flush>
+          <ul className="ql">
             {pending.map((i) => {
               const link = heldLink(i)
               return (
-                <div key={i.id} className="list-item">
-                  <span className="col" style={{ gap: 0 }}><b>{i.email}</b><span className="small muted">{ROLE_LABEL[i.role] ?? i.role}{i.workspaceName ? ` in ${i.workspaceName}` : ''} · invited {when(i.createdAt)} by {i.invitedBy ?? 'someone'} · expires {when(i.expiresAt)}</span></span>
+                <li key={i.id}><div className="ql-row">
+                  <span className="ql-what"><b>{i.email}</b><span className="small muted">Invited {when(i.createdAt)} by {i.invitedBy ?? 'someone'} as {(ROLE_LABEL[i.role] ?? i.role).toLowerCase()}</span></span>
+                  <span className="ql-num"><span>Works until {when(i.expiresAt)}</span></span>
                   <span className="row">
-                    {link && <Button size="sm" icon="copy" onClick={() => copyHeld(link)}>Copy link</Button>}
-                    <Button size="sm" variant="danger" onClick={() => revoke(i)}>Revoke</Button>
+                    {link && <Button size="sm" onClick={() => copyHeld(link)}>Copy link</Button>}
+                    <Button size="sm" variant="quiet" onClick={() => revoke(i)}>Revoke</Button>
                   </span>
-                </div>
+                </div></li>
               )
             })}
-          </div>
-        )}
-        {mine === 'client-admin' && pending.length > 0 && <p className="small muted" style={{ padding: '0 var(--s4) var(--s4)' }}>The link was shown when you invited. If it was lost, revoke the invitation and make a new one.</p>}
-      </Card>
+          </ul>
+        </Card>
+      )}
 
-      <Card title="Has access" flush>
-        {!members.data ? <Loading what="people" /> : here.length === 0 ? <EmptyState icon="users" title="Nobody yet">Invite the first person above.</EmptyState> : <div className="list">{here.map(row)}</div>}
+      <Card title={mine === 'agency-owner' ? 'This workspace' : 'Your team'} flush>
+        {!members.data ? <Loading what="people" /> : here.length === 0 ? <EmptyState title="Nobody from the client yet" action={<Button onClick={() => setInviting(true)}>Invite someone</Button>}>Whoever you invite sees the client view of this workspace and nothing else.</EmptyState> : <ul className="ql">{here.map(row)}</ul>}
       </Card>
       {mine === 'agency-owner' && agency.length > 0 && (
-        <Card title="Agency team" description="They see every client workspace." flush>
-          <div className="list">{agency.map(row)}</div>
-        </Card>
+        <Card title="Agency team" description="They see every client workspace." flush><ul className="ql">{agency.map(row)}</ul></Card>
       )}
     </>
   )
 }
-

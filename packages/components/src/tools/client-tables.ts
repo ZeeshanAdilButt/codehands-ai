@@ -42,3 +42,26 @@ export const tableUpdate: Tool = {
     return tables(deps).update(table, key, set)
   },
 }
+
+/**
+ * Writes down that this is being done, unless somebody already did. The insert decides, so of two runs at the same
+ * moment only one gets it. The run and the time are filled in here and are not part of the input: a replay asks the same
+ * question as the first time, and gets the recorded answer. A box that is tried again after a crash finds its own row.
+ */
+export const tableClaim: Tool = {
+  name: 'table-claim',
+  description: 'Writes a row {key, run_id, step, at, about} unless the key is taken. Input {table, key, about}. Answers {mine, runId, at, about} of the row that is there; `mine` is true when it is from this very step of this run.',
+  inputSchema: schema({ key: { type: 'string' }, about: object }, ['key', 'about']),
+  standIn: { answer: { mine: true } },
+  async call(input, deps) {
+    const { table, key, about } = input as { table: string; key: string; about: TableRow }
+    const { runId, step } = deps.scope
+    if (!runId || !step) throw new Error('table-claim is for the boxes of a run')
+    const rows = tables(deps)
+    const mine = { key, run_id: runId, step, at: new Date().toISOString(), about }
+    if ((await rows.insert(table, mine)).inserted) return { mine: true, runId, at: mine.at, about }
+    const [there] = (await rows.find(table, { where: { key } })).rows
+    if (!there) throw new Error(`the row "${key}" of the table "${table}" is taken and cannot be read`)
+    return { mine: there.step === step, runId: there.run_id, at: there.at, about: there.about }
+  },
+}

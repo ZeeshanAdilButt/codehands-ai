@@ -103,6 +103,13 @@ describe('control API', () => {
     const reviews = (await GET('/v1/reviews')).body
     const mine = reviews.find((r: any) => r.runId === hook.body.runId)
     expect(mine.question).toMatch(/order desk/)
+    // where it stands, for people who may not open the run: names and states, never what went in or came out
+    const one = (await GET(`/v1/reviews/${mine.id}`)).body
+    expect(one.path.filter((s: any) => s.state === 'now').map((s: any) => s.id)).toEqual([mine.nodeId])
+    expect(one.path[0]).toMatchObject({ state: 'done', label: expect.any(String) })
+    expect(one.path.at(-1)).toMatchObject({ state: 'next', port: 'approved' })
+    expect(one.path.every((s: any) => Object.keys(s).every((k) => ['id', 'label', 'kind', 'state', 'port', 'times', 'failed'].includes(k)))).toBe(true)
+    expect(one.madeBy.lines).toBe('read')
     const ans = await POST(`/v1/reviews/${mine.id}/answer`, { decision: 'approved', changes: { lines: mine.data.lines.filter((l: any) => l.found) } }, { 'x-actor': 'dana', 'x-role': 'client-staff' })
     expect(ans.body.runId).toBe(hook.body.runId)
     await p.worker.drain()

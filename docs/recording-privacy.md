@@ -26,4 +26,4 @@ Replay and scoring use encrypted differences for PII in source inputs, necessary
 
 ## Test cases kept from a run
 
-**Keep as a test case of this box** writes what one box was given, gave and received from models and tools into `components/<box>/tests/recorded.yaml` of the client folder, with the real values. The project commits that file, so whoever can read the repository can read them. When the run holds hidden values the console says so and saves only after a yes. Recognized credentials and custom hidden fields stay as markers. To keep real values out of the repository, do not save that run, or edit the file before you commit.
+**Keep as a test case of this step** writes what one box was given, gave and received from models and tools into `components/<box>/tests/recorded.yaml` of the client folder, with the real values. The project commits that file, so whoever can read the repository can read them. When the run holds hidden values the console says so and saves only after a yes. Recognized credentials and custom hidden fields stay as markers. To keep real values out of the repository, do not save that run, or edit the file before you commit.

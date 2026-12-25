@@ -360,8 +360,10 @@ export interface BarPoint { label: string; value: number; note?: string }
  * A bar chart in plain SVG with a labelled axis and a text alternative. Every bar has a title; the first, middle and last
  * labels are drawn, and the same numbers are available as a table to screen readers.
  */
+const axisDay = (label: string) => (/^\d{4}-\d\d-\d\d$/.test(label) ? new Date(`${label}T00:00:00Z`).toLocaleDateString(undefined, { day: 'numeric', month: 'short', timeZone: 'UTC' }) : label)
 export function BarChart({ data, format = (n) => String(n), title, yLabel, height = 160 }: { data: BarPoint[]; format?: (n: number) => string; title: string; yLabel: string; height?: number }) {
-  const W = useNarrow(1000) ? 640 : 1120
+  const phone = useNarrow(600)
+  const W = useNarrow(1000) ? (phone ? 360 : 640) : 1120
   const pad = { l: 52, r: 8, t: 8, b: 26 }
   const max = Math.max(...data.map((d) => d.value), 0.0000001)
   const ticks = [0, max / 2, max]
@@ -384,12 +386,13 @@ export function BarChart({ data, format = (n) => String(n), title, yLabel, heigh
           return (
             <g key={d.label + i}>
               <rect x={x} y={y(d.value)} width={bw} height={Math.max(2, H - pad.b - y(d.value))} rx="3" className="op-bar"><title>{`${d.label}: ${format(d.value)}${d.note ? `, ${d.note}` : ''}`}</title></rect>
-              {showLabel(i) && <text x={x + bw / 2} y={H - 8} textAnchor={i === 0 ? 'start' : i === data.length - 1 ? 'end' : 'middle'} className="op-axis">{d.label.slice(5) || d.label}</text>}
+              {showLabel(i) && <text x={x + bw / 2} y={H - 8} textAnchor={i === 0 ? 'start' : i === data.length - 1 ? 'end' : 'middle'} className="op-axis">{axisDay(d.label)}</text>}
             </g>
           )
         })}
       </svg>
-      <table className="sr"><caption>{title}</caption><thead><tr><th>Day</th><th>{yLabel}</th></tr></thead><tbody>{data.map((d) => <tr key={d.label}><td>{d.label}</td><td>{format(d.value)}</td></tr>)}</tbody></table>
+      {/* in a box of its own: a hidden table keeps its height, and the page would scroll into nothing */}
+      <div className="sr"><table><caption>{title}</caption><thead><tr><th>Day</th><th>{yLabel}</th></tr></thead><tbody>{data.map((d) => <tr key={d.label}><td>{d.label}</td><td>{format(d.value)}</td></tr>)}</tbody></table></div>
     </figure>
   )
 }
@@ -402,7 +405,7 @@ export function HBars({ rows, format = (n) => String(n), label }: { rows: { key:
       {rows.map((r) => (
         <li key={r.key}>
           <span className="op-hbars-name">{r.label}{r.sub && <span className="small muted"> {r.sub}</span>}</span>
-          <span className="op-hbars-bar" aria-hidden="true"><span style={{ width: `${Math.max(2, (r.value / max) * 100)}%` }} /></span>
+          <span className="op-hbars-bar" aria-hidden="true"><span style={{ width: r.value > 0 ? `${Math.max(1, (r.value / max) * 100)}%` : 0 }} /></span>
           <span className="op-hbars-val">{format(r.value)}</span>
         </li>
       ))}
@@ -587,5 +590,5 @@ export function everyWords(seconds: number): string {
 export function whenRel(iso: string | null | undefined, now = Date.now()): string {
   if (!iso) return ''
   const ms = new Date(iso).getTime() - now
-  return ms >= 0 ? (ms < 45_000 ? 'in a moment' : `in ${dur(ms)}`) : ago(iso, now)
+  return ms >= 0 ? (ms < 45_000 ? 'in a moment' : `in ${dur(Math.max(1, Math.round(ms / 60_000)) * 60_000)}`) : ago(iso, now)
 }

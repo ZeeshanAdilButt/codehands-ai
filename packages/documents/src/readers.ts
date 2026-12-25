@@ -85,7 +85,21 @@ export class DocxReader implements DocumentReader {
   }
 }
 
-/** Excel (.xlsx) with exceljs. One page per sheet; a row is a line (cells joined by tabs); each cell is a block with its address. */
+/** What a cell shows. A formula that was never worked out has no value, which is not the same as an empty cell. */
+function cellText(v: any): string | undefined {
+  if (v == null) return ''
+  if (v instanceof Date) return v.toISOString().slice(0, 10)
+  if (typeof v !== 'object') return String(v)
+  if (v.richText) return v.richText.map((x: any) => x.text).join('')
+  if ('formula' in v || 'sharedFormula' in v) return v.result == null ? undefined : cellText(v.result)
+  return String(v.text?.richText ? cellText(v.text) : (v.text ?? v.error ?? ''))
+}
+
+/**
+ * Excel (.xlsx) with exceljs. One page per sheet; a row is a line (cells joined by tabs, an empty cell stays an empty
+ * place so every value is under its heading); each cell is a block with its address. What a person who opens the sheet
+ * does not see (hidden rows, columns and sheets, formulas without a value) is in the warnings.
+ */
 export class XlsxReader implements DocumentReader {
   name = 'exceljs'
   canRead(ct: string, fn: string) {
@@ -96,25 +110,36 @@ export class XlsxReader implements DocumentReader {
     const wb = new (ExcelJS.default?.Workbook ?? ExcelJS.Workbook)()
     await wb.xlsx.load(Buffer.from(input.data) as any)
     const pages: PageText[] = []
+    const warnings: string[] = []
     wb.eachSheet((ws: any, id: number) => {
       const blocks: Block[] = []
       const lines: string[] = []
+      const noValue: string[] = []
+      const hiddenRows: number[] = []
+      const usedColumns = new Set<number>()
       ws.eachRow({ includeEmpty: false }, (row: any, rowNumber: number) => {
         const cells: string[] = []
         const line = lines.length
-        row.eachCell({ includeEmpty: false }, (cell: any) => {
-          const v = cell.value
-          const t = v == null ? '' : typeof v === 'object' ? (v.result ?? v.text ?? (v.richText ? v.richText.map((x: any) => x.text).join('') : '')) : v
-          const s = String(t instanceof Date ? t.toISOString().slice(0, 10) : t)
-          cells.push(s)
-          if (s.trim()) blocks.push({ text: s.trim(), cell: cell.address, line, kind: 'table-cell' })
+        row.eachCell({ includeEmpty: true }, (cell: any, column: number) => {
+          const s = cellText(cell.value)
+          if (s === undefined) noValue.push(cell.address)
+          cells.push(s ?? '')
+          if (!s?.trim()) return
+          usedColumns.add(column)
+          blocks.push({ text: s.trim(), cell: cell.address, line, kind: 'table-cell' })
         })
-        void rowNumber
-        lines.push(cells.join('\t'))
+        if (row.hidden && cells.some((c) => c.trim())) hiddenRows.push(rowNumber)
+        lines.push(cells.join('\t').trimEnd())
       })
+      const hiddenColumns = [...usedColumns].sort((a, b) => a - b).filter((n) => ws.getColumn(n).hidden).map((n) => ws.getColumn(n).letter)
+      const say = (what: string, which: (string | number)[]) => which.length && warnings.push(`sheet "${ws.name}": ${what}${which.length > 1 ? 's' : ''} ${which.join(', ')} ${which.length > 1 ? 'are' : 'is'} hidden`)
+      if (ws.state && ws.state !== 'visible') warnings.push(`sheet "${ws.name}" is hidden`)
+      say('row', hiddenRows)
+      say('column', hiddenColumns)
+      if (noValue.length) warnings.push(`sheet "${ws.name}": no value was saved for the formula in ${noValue.join(', ')}`)
       pages.push({ number: id, text: lines.join('\n'), label: ws.name, blocks })
     })
-    return { reader: this.name, ocr: false, pages, warnings: [] }
+    return { reader: this.name, ocr: false, pages, warnings }
   }
 }
 

@@ -49,7 +49,7 @@ export function catalogOf(registry: ComponentRegistry): CatalogEntry[] {
 export function catalogText(entries: CatalogEntry[]): string {
   return entries
     .map((c) => {
-      const ex = c.portsFromConfig ? 'exits: one per entry of config.classes' : c.ports && c.ports.length > 1 ? `exits: ${c.ports.join(', ')}` : ''
+      const ex = c.portsFromConfig ? (c.configFields.includes('classes') ? 'exits: one per entry of config.classes' : 'exits: as the description says') : c.ports && c.ports.length > 1 ? `exits: ${c.ports.join(', ')}` : ''
       return [
         `- ${c.name} (${c.kind}): ${c.description}`,
         `    config: ${c.configFields.join(', ') || 'none'}`,

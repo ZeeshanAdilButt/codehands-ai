@@ -127,7 +127,7 @@ export function Waterfall({ trace, selected, onSelect, onNear, label, idOf, kind
               </div>
             )
           })}
-          {spans.length === 1 && <p className="small muted wf-none">{show === 'all' ? 'No box has run yet.' : 'Nothing like that in this run.'}</p>}
+          {spans.length === 1 && <p className="small muted wf-none">{show === 'all' ? 'No step has run yet.' : 'Nothing like that in this run.'}</p>}
         </div>
       </div>
     </section>

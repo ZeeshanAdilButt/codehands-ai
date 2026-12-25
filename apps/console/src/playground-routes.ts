@@ -1,0 +1,216 @@
+import type { Hono } from 'hono'
+import type { Env } from '@ap/control-api'
+import { z } from 'zod'
+import { irToGraph, modelsInSpec, modelSpecSchema, type ModelSpec } from '@ap/core'
+import { hasRedaction, keepHidden, workingValue } from '@ap/ports'
+import type { ConsoleContext } from './context.ts'
+import { HttpError } from './errors.ts'
+
+interface Sample { id: string; label: string; input: Record<string, unknown>; expected: string }
+export interface PlaygroundDeps {
+  /** The workspace of this request. */
+  TT: () => string
+  models: () => Promise<string[]>
+  samples: (workflow: string) => Promise<Sample[]>
+  /** Deploys a draft of a workflow that has none. */
+  makeDraft: (workflow: string) => Promise<{ bundleId: string }>
+  /** Gives the test systems of the workflow what a run needs. */
+  prepare: (workflow: string) => Promise<void>
+  realSystemsUsed: (ir: unknown, label: string) => Promise<string[]>
+  stageInput: (input: Record<string, unknown>) => Promise<Record<string, unknown>>
+  /** Its files are on this computer, so the next deploy takes them. */
+  fromFolder: (workflow: string) => boolean
+}
+
+const Texts = z.record(z.string(), z.string().min(1, 'A prompt cannot be empty.').max(60000))
+const Models = z.record(z.string(), modelSpecSchema)
+/** What a try changed, as it is kept with the run. */
+interface Tried { prompts?: Record<string, string>; nodeConfig?: Record<string, { model?: ModelSpec }>; sample?: string; input?: boolean }
+
+/**
+ * The Playground: one input, a workflow, and the prompts and models of its steps to change. A try is a test run with the
+ * changes kept in the run itself (`TriedChanges` of the engine), so trying leaves no version behind; Keep makes one.
+ */
+export function playgroundRoutes(api: Hono<Env>, c: ConsoleContext, d: PlaygroundDeps) {
+  const db = () => c.p.root.forTenant(d.TT())
+  const deployments = c.p.services.deployments
+
+  const runRow = async (workflow: string, id: string) => {
+    const [row] = await db().query('select id, workflow, bundle_id, status, mode, input, customer, private_input, meta from runs where id = $1', [id])
+    if (!row || row.workflow !== workflow) throw new HttpError(404, 'That run was not found in this workflow.')
+    return row
+  }
+  /** The version a try starts from: the one that was asked for, the one of the run, else the draft, else what is live. */
+  const versionOf = async (workflow: string, asked?: string | null) => {
+    const labels = await deployments.labels(d.TT(), workflow)
+    const id = asked ?? labels.draft?.bundleId ?? labels.staging?.bundleId ?? labels.live?.bundleId
+    const bundle = id ? await deployments.get(d.TT(), id) : undefined
+    if (asked && bundle?.workflow !== workflow) throw new HttpError(404, 'That version is not one of this workflow.')
+    return bundle
+  }
+  type Version = NonNullable<Awaited<ReturnType<typeof versionOf>>>
+
+  /** The steps of a version that have something to try: the prompts with the text they run with, and the model. */
+  const stepsOf = async (bundle: Version) => {
+    const registry = await c.p.componentsOf(d.TT(), bundle)
+    // in the order of the workflow, as on the canvas
+    const order = irToGraph(bundle.ir, registry).nodes.sort((a, b) => a.x - b.x || a.y - b.y).map((n) => n.id)
+    const steps = order.flatMap((id) => {
+      const node = bundle.ir.nodes[id]!
+      const comp = registry.get(node.use)
+      const config = { ...(node.config ?? {}), ...(bundle.tuning.nodeConfig[id] ?? {}) }
+      const parsed = comp?.config?.safeParse(config)
+      const set = (parsed?.success ? parsed.data : config) as { prompt?: unknown; model?: ModelSpec }
+      const keys = [...new Set([...(typeof set.prompt === 'string' ? [set.prompt] : []), ...(comp?.prompts ?? [])])]
+      return keys.length || set.model ? [{ id, label: node.label ?? id, model: set.model ?? null, keys }] : []
+    })
+    const texts = new Map<string, { version: number; text: string }>()
+    for (const key of new Set(steps.flatMap((s) => s.keys))) {
+      const all = await c.p.services.prompts.versions(d.TT(), key)
+      const v = all.find((x) => x.id === bundle.tuning.prompts[key]) ?? all.find((x) => x.labels.includes('live')) ?? all[0]
+      if (v) texts.set(key, { version: v.version, text: v.text })
+    }
+    return steps.map(({ keys, ...s }) => ({ ...s, prompts: keys.flatMap((key) => (texts.has(key) ? [{ key, ...texts.get(key)! }] : [])) }))
+  }
+
+  const known = async (changes: Record<string, ModelSpec>, bundle: Version) => {
+    const names = await d.models()
+    for (const [node, spec] of Object.entries(changes)) {
+      if (!bundle.ir.nodes[node]) throw new HttpError(400, `This version has no step "${node}".`)
+      const missing = modelsInSpec(spec).find((m) => !names.includes(m))
+      if (missing !== undefined) throw new HttpError(400, `There is no model called ${missing} in this workspace. Models are listed on the Models screen.`)
+    }
+    return Object.fromEntries(Object.entries(changes).map(([node, model]) => [node, { model }]))
+  }
+  const own = async (texts: Record<string, string>, bundle: Version) => {
+    const keys = new Set((await stepsOf(bundle)).flatMap((s) => s.prompts.map((p) => p.key)))
+    for (const [key, text] of Object.entries(texts)) {
+      if (!keys.has(key)) throw new HttpError(400, `This version does not use the prompt "${key}".`)
+      if (hasRedaction(text)) throw new HttpError(400, `The text of "${key}" has a marker in it that stands for a hidden value. Type what should stand there.`)
+    }
+  }
+
+  api.get('/workflows/:name/playground', async (ctx) => {
+    const name = ctx.req.param('name')
+    const from = ctx.req.query('run')
+    const run = from ? await runRow(name, from) : undefined
+    const bundle = await versionOf(name, ctx.req.query('version') ?? run?.bundle_id)
+    const samples = await d.samples(name)
+    const tried = run?.meta?.try as Tried | undefined
+    const picked = samples.find((s) => s.id === ctx.req.query('sample')) ?? samples[0]
+    return ctx.json({
+      workflow: name,
+      version: bundle?.id ?? null,
+      runWith: bundle?.tuning.runWith ?? null,
+      steps: bundle ? await stepsOf(bundle) : [],
+      models: await d.models(),
+      fromFolder: d.fromFolder(name),
+      samples: samples.map(({ id, label, expected }) => ({ id, label, expected })),
+      sample: !run && picked ? { id: picked.id, input: picked.input } : null,
+      // values the run page hides stay hidden here too; `run` below puts them back where they were not changed
+      run: run ? {
+        id: run.id, status: run.status, input: run.input, purged: !!run.meta?.purged,
+        prompts: Object.fromEntries(Object.entries(tried?.prompts ?? {}).filter(([, t]) => !hasRedaction(t))),
+        models: Object.fromEntries(Object.entries(tried?.nodeConfig ?? {}).flatMap(([id, x]) => (x.model ? [[id, x.model]] : []))),
+      } : null,
+    })
+  })
+
+  /** The latest tries of a workflow, with what each of them changed. */
+  api.get('/workflows/:name/playground/tries', async (ctx) => {
+    const rows = await db().query(
+      `select r.id, r.status, r.mode, r.parent_run_id, r.bundle_id, r.cost_usd, r.created_at, r.meta->'try' as tried,
+              (select coalesce(sum(n.ms), 0)::int from node_runs n where n.run_id = r.id) as ms
+         from runs r where r.workflow = $1 and r.meta->'try' is not null order by r.created_at desc limit 30`,
+      [ctx.req.param('name')],
+    )
+    return ctx.json(rows.map((r) => {
+      const t = (r.tried ?? {}) as Tried
+      return {
+        id: r.id, status: r.status, parentRunId: r.parent_run_id, version: r.bundle_id, costUsd: Number(r.cost_usd ?? 0), ms: r.ms, createdAt: new Date(r.created_at as string).toISOString(),
+        prompts: Object.keys(t.prompts ?? {}), models: Object.fromEntries(Object.entries(t.nodeConfig ?? {}).flatMap(([id, x]) => (x.model ? [[id, modelsInSpec(x.model).join(', ')]] : []))),
+        input: !!t.input, sample: t.sample ?? null, record: r.mode === 'replay',
+      }
+    }))
+  })
+
+  /**
+   * One try. It starts from a sample or from an earlier run, whose hidden values are put back here where the person left
+   * them. It is a test run on the test systems, or with `record` a replay whose outside systems answer from that run.
+   */
+  api.post('/workflows/:name/playground/run', async (ctx) => {
+    const name = ctx.req.param('name')
+    const b = z.object({
+      run: z.string().optional(), sample: z.string().optional(), bundleId: z.string().optional(), input: z.record(z.string(), z.unknown()).optional(),
+      prompts: Texts.default({}), models: Models.default({}), record: z.boolean().optional(), allowStaging: z.boolean().optional(),
+    }).parse(await ctx.req.json().catch(() => ({})))
+    const src = b.run ? await runRow(name, b.run) : undefined
+    if (src?.meta?.purged) throw new HttpError(409, 'The data of that run was deleted by the retention rule. Start from a sample or another run.')
+    const bundle = await versionOf(name, b.bundleId ?? src?.bundle_id) ?? await versionOf(name, (await d.makeDraft(name)).bundleId)
+    if (!bundle) throw new HttpError(409, 'This workflow has no version to run yet. Deploy it as a draft first.', { refusal: 'cannot-deploy' })
+    await own(b.prompts, bundle)
+    const nodeConfig = await known(b.models, bundle)
+
+    let input: Record<string, unknown>
+    let customer: string | undefined
+    let changed = false
+    if (src) {
+      const shown = { input: src.input, customer: src.customer }
+      const real = workingValue([d.TT(), src.id as string, 'input'], shown, src.private_input as string | null, c.p.engineDeps.executionKey)
+      input = (b.input ? keepHidden(b.input, shown.input, real.input) : real.input) as Record<string, unknown>
+      changed = !!b.input && JSON.stringify(b.input) !== JSON.stringify(shown.input)
+      customer = hasRedaction(real.customer ?? null) ? undefined : real.customer ?? undefined
+    } else {
+      const all = await d.samples(name)
+      const s = b.sample ? all.find((x) => x.id === b.sample) : all[0]
+      if (b.sample && !s) throw new HttpError(404, 'That sample is not in this workflow any more. Reload the page and pick another.', { refusal: 'no-sample' })
+      if (!b.input && !s) throw new HttpError(409, 'There is no sample for this workflow yet. Type an input, or start from one of its runs.', { refusal: 'no-sample' })
+      input = b.input ?? s!.input
+      changed = !!b.input && !!s && JSON.stringify(b.input) !== JSON.stringify(s.input)
+    }
+
+    if (b.record) {
+      if (!src) throw new HttpError(409, 'Only a try that starts from a run can take the answers of the outside systems from the record.')
+      if (changed) throw new HttpError(409, 'The record belongs to the input of that run. Undo your change to the input, or use the test systems.')
+      if (['queued', 'running'].includes(src.status as string)) throw new HttpError(409, 'That run is still going. Try again when it has finished.')
+      const r = await c.p.engine.replay({ tenantId: d.TT(), sourceRunId: src.id as string, bundleId: bundle.id, promptTexts: b.prompts, nodeConfig })
+        .catch((e) => { throw new HttpError(400, (e as Error).message) })
+      return ctx.json({ runId: r.runId, bundleId: bundle.id }, 202)
+    }
+    if (hasRedaction(input)) throw new HttpError(409, 'The input holds a value that was never kept, only a marker for it. Type a value where it says hidden.', { refusal: 'hidden-input' })
+    await d.prepare(name)
+    const real = await d.realSystemsUsed(bundle.ir, 'draft')
+    if (real.length && !b.allowStaging) throw new HttpError(409, `A try does not call a real system unless you say so. This workflow's test connections are real: ${real.join(', ')}.`, { refusal: 'real-system', systems: real })
+    const changes: Tried = { prompts: b.prompts, nodeConfig, ...(src ? {} : b.sample ? { sample: b.sample } : {}), ...(changed ? { input: true } : {}) }
+    const r = await c.p.services.ingress.api(d.TT(), name, await d.stageInput(input), {
+      label: 'draft', test: true, customer, requestId: `console-try-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      tried: { bundleId: bundle.id, parentRunId: src?.id as string | undefined, changes: { ...changes } },
+    })
+    return ctx.json({ runId: r.runId, bundleId: bundle.id }, 202)
+  })
+
+  /** Keeps what was tried: each text becomes a version of its prompt, and a version of the workflow with them goes on draft. */
+  api.post('/workflows/:name/playground/keep', async (ctx) => {
+    const name = ctx.req.param('name')
+    const b = z.object({ bundleId: z.string(), prompts: Texts.default({}), models: Models.default({}), note: z.string().trim().max(300).optional() }).parse(await ctx.req.json().catch(() => ({})))
+    if (!Object.keys(b.prompts).length && !Object.keys(b.models).length) throw new HttpError(400, 'There is no change to keep. Change a prompt or a model first.')
+    const base = (await versionOf(name, b.bundleId))!
+    await own(b.prompts, base)
+    const changed = await known(b.models, base)
+    const by = ctx.get('actor')
+    const saved: { key: string; version: number }[] = []
+    const prompts: Record<string, string> = {}
+    for (const [key, text] of Object.entries(b.prompts)) {
+      // a text that is a version already, such as an older one that was picked, does not become a second one
+      const same = (await c.p.services.prompts.versions(d.TT(), key)).find((v) => v.text === text)
+      const v = same ?? await c.p.services.prompts.addVersion(d.TT(), key, text, { by, note: b.note || 'from the Playground' })
+      if (same) await c.p.services.prompts.setLabel(d.TT(), key, 'draft', same.id, by)
+      prompts[key] = v.id
+      saved.push({ key, version: v.version })
+    }
+    const nodeConfig = Object.fromEntries(Object.entries(changed).map(([id, x]) => [id, { ...(base.tuning.nodeConfig[id] ?? {}), ...x }]))
+    const next = await deployments.retune(d.TT(), base.id, { prompts, nodeConfig }, by)
+    await deployments.setLabel(d.TT(), name, 'draft', next.id, { by })
+    return ctx.json({ bundleId: next.id, prompts: saved, models: Object.keys(changed), fromFolder: d.fromFolder(name) }, 201)
+  })
+}

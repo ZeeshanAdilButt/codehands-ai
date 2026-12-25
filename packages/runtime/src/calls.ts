@@ -1,6 +1,6 @@
 import { stableHash, untilAborted, type CallRecord } from '@ap/core'
 import { hasRedaction } from '@ap/ports'
-import type { BudgetLimits, EventSink, HumanAnswer, ResolvedPrompt } from '@ap/ports'
+import type { BudgetLimits, EventSink, HumanAnswer, ResolvedPrompt, WaitOutcome } from '@ap/ports'
 import { BudgetExceeded, ReplayMiss } from './errors.ts'
 
 /** What a finished run recorded, indexed for replay. */
@@ -14,6 +14,10 @@ export interface ReplaySource {
   prompts: Map<string, ResolvedPrompt>
   /** `${nodeId}|${visit}` -> the person's answer */
   reviews: Map<string, HumanAnswer>
+  /** `${nodeId}|${visit}` -> how the wait of that box ended */
+  waits: Map<string, WaitOutcome>
+  /** `${nodeId}|${visit}` -> the run of another workflow that box started */
+  started: Map<string, string>
 }
 
 export interface ReplayPlan {
@@ -27,7 +31,7 @@ export interface ReplayPlan {
 }
 
 export function buildReplaySource(runId: string | null, events: { type: string; nodeId?: string; data: any }[]): ReplaySource {
-  const src: ReplaySource = { runId, calls: new Map(), prompts: new Map(), reviews: new Map() }
+  const src: ReplaySource = { runId, calls: new Map(), prompts: new Map(), reviews: new Map(), waits: new Map(), started: new Map() }
   for (const e of events) {
     if (e.type.startsWith('call.') && e.nodeId && !e.data.error) {
       const list = src.calls.get(e.nodeId) ?? []
@@ -38,17 +42,24 @@ export function buildReplaySource(runId: string | null, events: { type: string; 
       for (const p of (e.data.prompts ?? []) as ResolvedPrompt[]) src.prompts.set(`${e.nodeId}|${p.key}`, p)
     }
     if (e.type === 'review.answered' && e.nodeId) src.reviews.set(`${e.nodeId}|${e.data.visit}`, e.data.answer as HumanAnswer)
+    if (e.type === 'review.expired' && e.nodeId) src.reviews.set(`${e.nodeId}|${e.data.visit}`, { decision: 'expired' })
+    if (e.type === 'workflow.started' && e.nodeId) src.started.set(`${e.nodeId}|${e.data.visit}`, e.data.runId)
+    if (e.type === 'wait.ended' && e.nodeId) src.waits.set(`${e.nodeId}|${e.data.visit}`, { state: e.data.state, until: e.data.until, result: e.data.result })
   }
   return src
 }
 
 const withoutKey = (input: unknown) => ({ ...(input as Record<string, unknown>), idempotencyKey: undefined })
 
+export interface RunLeft { costUsd?: number; tokens?: number }
+
 /** Per-run totals checked against the budget after every outside call and box. */
 export class RunTracker {
   costUsd = 0
   tokens = 0
   steps = 0
+  /** Spent by runs this one waited for: it counts for the limits, and is shown on their own pages. */
+  below = { costUsd: 0, tokens: 0 }
   readonly startedAt = Date.now()
   constructor(
     readonly limits: BudgetLimits,
@@ -63,12 +74,23 @@ export class RunTracker {
     await this.check(nodeId)
   }
 
+  /** What is left of the limits: a run that this one waits for may not spend more. */
+  left(): RunLeft {
+    const { maxCostUsd, maxTokens } = this.limits
+    return {
+      ...(maxCostUsd === undefined ? {} : { costUsd: Math.max(0, maxCostUsd - this.costUsd - this.below.costUsd) }),
+      ...(maxTokens === undefined ? {} : { tokens: Math.max(0, maxTokens - this.tokens - this.below.tokens) }),
+    }
+  }
+
   async check(nodeId?: string): Promise<void> {
     const l = this.limits
     const secs = (Date.now() - this.startedAt) / 1000
+    const cost = this.costUsd + this.below.costUsd
+    const tokens = this.tokens + this.below.tokens
     let why: string | undefined
-    if (l.maxCostUsd !== undefined && this.costUsd > l.maxCostUsd) why = `cost ${this.costUsd.toFixed(4)} USD is over the run limit of ${l.maxCostUsd}`
-    else if (l.maxTokens !== undefined && this.tokens > l.maxTokens) why = `${this.tokens} tokens is over the run limit of ${l.maxTokens}`
+    if (l.maxCostUsd !== undefined && cost > l.maxCostUsd) why = `cost ${cost.toFixed(4)} USD is over the run limit of ${l.maxCostUsd}`
+    else if (l.maxTokens !== undefined && tokens > l.maxTokens) why = `${tokens} tokens is over the run limit of ${l.maxTokens}`
     else if (l.maxSteps !== undefined && this.steps > l.maxSteps) why = `${this.steps} steps is over the run limit of ${l.maxSteps}`
     else if (l.maxSeconds !== undefined && secs > l.maxSeconds) why = `${Math.round(secs)} s is over the run limit of ${l.maxSeconds}`
     if (why) {

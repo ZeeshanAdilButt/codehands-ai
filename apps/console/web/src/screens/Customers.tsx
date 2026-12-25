@@ -4,7 +4,7 @@ import { RULE_KINDS, mailRule, ruleLabel, ruleOf, ruleValue, rulesInShort, type 
 import { promptLink } from '../PromptEditor'
 import { linesOfUse, textState, type CustomerText, type PromptUse } from '../prompt-view'
 import { Async, EmptyState, Section, StatusPill, ago, exact, num, pct, plural, short, usd, useAct } from '../operate-ui'
-import { Button, Chip, DataTable, Dialog, Field, IconButton, Input, Notice, PageHeader, Textarea, confirmDialog, toast } from '../ui'
+import { Button, Chip, DataTable, Dialog, Fact, Facts, Field, IconButton, Input, Notice, PageHeader, Select, Textarea, confirmDialog, toast } from '../ui'
 import '../customers.css'
 
 interface CustomerItem {
@@ -24,29 +24,29 @@ export function Customers() {
   const gone = all.filter((c) => !c.active).length
   return (
     <>
-      <PageHeader title="Customers" description="The businesses and people who write to you." actions={<Button variant="primary" icon="plus" onClick={() => setAdding({})}>Add a customer</Button>} />
+      <PageHeader title="Customers" description={list.data && all.length > 0 ? `${plural(shown.length, 'customer')}, ${plural(shown.reduce((n, c) => n + c.runs, 0), 'run')} in the last ${list.data.days} days.` : 'The businesses and people who write to you.'} actions={<Button variant="primary" onClick={() => setAdding({})}>Add a customer</Button>} />
       <Async state={list} what="the customers" rows={6}>{() => (
         <>
           <Section flush>
             <DataTable<CustomerItem> caption="Customers" rows={shown} rowKey={(c) => c.id} rowHref={(c) => link(c.id)}
-              empty={<EmptyState icon="users" title="No customers yet">Add one to give them their own tone, or their own workflow.</EmptyState>}
+              empty={<EmptyState title="No customers yet">Every customer gets the same prompts and workflows. Add one to give them their own tone or their own workflow.</EmptyState>}
               columns={[
                 { key: 'name', header: 'Customer', primary: true, sort: (c) => c.name, cell: (c) => <>{c.name}{!c.active && <> <Chip>archived</Chip></>}</> },
-                { key: 'by', header: 'Recognised by', secondary: true, cell: (c) => (c.match.length ? <span className="op-wrap">{rulesInShort(c.match)}</span> : <span className="muted">no rule</span>) },
+                { key: 'by', header: 'Recognised by', secondary: true, cell: (c) => (c.match.length ? <span className="op-wrap">{rulesInShort(c.match)}</span> : <span className="muted">Not by a rule yet</span>) },
                 { key: 'runs', header: `Runs in ${list.data!.days} days`, align: 'right', sort: (c) => c.runs, cell: (c) => num(c.runs) },
                 { key: 'ok', header: 'Success', align: 'right', sort: (c) => c.success, cell: (c) => pct(c.success) },
                 { key: 'cost', header: 'Cost', align: 'right', sort: (c) => c.costUsd, cell: (c) => usd(c.costUsd) },
-                { key: 'last', header: 'Last run', sort: (c) => c.lastRunAt, cell: (c) => <span className="muted" title={exact(c.lastRunAt)}>{c.lastRunAt ? ago(c.lastRunAt) : 'none'}</span> },
+                { key: 'last', header: 'Last run', sort: (c) => c.lastRunAt, cell: (c) => <span className="muted" title={exact(c.lastRunAt)}>{c.lastRunAt ? ago(c.lastRunAt) : 'Never'}</span> },
               ]} />
           </Section>
           {gone > 0 && <div><Button size="sm" variant="quiet" aria-pressed={archived} onClick={() => setArchived(!archived)}>{archived ? 'Hide archived' : `Show ${gone} archived`}</Button></div>}
           {list.data!.unlisted.length > 0 && (
-            <Section title="Names without a customer" hint="Runs or prompt texts use these names. Add one to give it rules and values.">
+            <Section title="Seen in runs, not added yet" hint="Add one to give them rules, values or a text of their own.">
               <div className="cu-rows">
                 {list.data!.unlisted.map((u) => (
                   <div key={u.id}>
                     <span className="what"><b>{u.id}</b><span className="small muted">{[u.runs > 0 && plural(u.runs, 'run'), u.texts > 0 && plural(u.texts, 'prompt text')].filter(Boolean).join(', ')}</span></span>
-                    <Button size="sm" onClick={() => setAdding({ id: u.id })}>Add as a customer</Button>
+                    <Button size="sm" onClick={() => setAdding({ id: u.id })} aria-label={`Add ${u.id} as a customer`}>Add</Button>
                   </div>
                 ))}
               </div>
@@ -79,7 +79,7 @@ function AddCustomer({ id, onClose }: { id?: string; onClose: () => void }) {
   }
   return (
     <Dialog as="form" title={id ? `Add ${id} as a customer` : 'Add a customer'} size="sm" onClose={onClose} onSubmit={save} busy={busy}
-      footer={<><Button onClick={onClose} disabled={busy}>Cancel</Button><Button type="submit" variant="primary" loading={busy} disabled={!name.trim()}>Add</Button></>}>
+      footer={<><Button onClick={onClose} disabled={busy}>Cancel</Button><Button type="submit" variant="primary" loading={busy} disabled={!name.trim()}>Add the customer</Button></>}>
       <Field label="Name"><Input autoFocus value={name} maxLength={120} onChange={(e) => setName(e.target.value)} /></Field>
       <Field label="Mail domain or address" optional help="Mail from here is theirs, like contoso.example." error={error}><Input value={mail} onChange={(e) => setMail(e.target.value)} /></Field>
     </Dialog>
@@ -101,20 +101,16 @@ export function Customer({ id }: { id: string }) {
   return (
     <>
       <PageHeader title={d.name} breadcrumbs={crumbs}
-        description={<>{plural(d.runs, 'run')} in 30 days{d.success !== null && <>, {pct(d.success)} succeeded</>}{d.runs > 0 && <>, {usd(d.costUsd)}</>}{d.note && <><br />{d.note}</>}</>}
+        description={<>{plural(d.runs, 'run')} in 30 days{d.success !== null && <>, {pct(d.success)} succeeded</>}{d.runs > 0 && <>, {usd(d.costUsd)}</>}.{d.note && <> {d.note}</>}</>}
         actions={<><Button onClick={() => setEditing(true)}>Edit</Button>{d.active && <Button disabled={!!busy} onClick={archive}>Archive</Button>}</>} />
       {!d.active && <Notice tone="warn" action={<Button size="sm" loading={busy === 'restore'} onClick={() => act('restore', () => POST(`/v1/customers/${encodeURIComponent(id)}/restore`), `${d.name} is back.`)}>Bring back</Button>}>This customer is archived, so no message is recognised as theirs.</Notice>}
-      <div className="cu-columns">
-        <div>
-          <TheirPrompts id={id} name={d.name} />
-          <TheirRuns id={id} />
-        </div>
-        <div>
-          <Recognise c={d} busy={!!busy} change={change} />
-          <Values key={JSON.stringify(d.values)} values={d.values} busy={busy === 'values'} save={(values) => change('values', { values }, 'Saved. The next run uses it.')} />
-          <TheirWorkflows workflows={d.workflows} busy={!!busy} save={(workflows, ok) => change('workflows', { workflows }, ok)} />
-        </div>
-      </div>
+      <Facts>
+        <Recognise c={d} busy={!!busy} change={change} />
+        <TheirPrompts id={id} name={d.name} />
+        <Values key={JSON.stringify(d.values)} values={d.values} busy={busy === 'values'} save={(values) => change('values', { values }, 'Saved. The next run uses it.')} />
+        <TheirWorkflows workflows={d.workflows} busy={!!busy} save={(workflows, ok) => change('workflows', { workflows }, ok)} />
+      </Facts>
+      <TheirRuns id={id} />
       {editing && <EditCustomer c={d} onClose={() => setEditing(false)} save={(p) => change('edit', p, 'Saved.')} />}
     </>
   )
@@ -142,7 +138,7 @@ function TheirPrompts({ id, name }: { id: string; name: string }) {
   const chosen = pick || (rest.length === 1 ? rest[0]!.key : '')
   const boxes = (k: string) => [...new Set(linesOfUse(uses.data?.[k] ?? []).map((u) => u.boxes))].join(', ')
   return (
-    <Section title="Their prompts">
+    <Fact title="Their prompts" hint="What the AI is told">
       <Async state={texts} what="their prompts" rows={2}>{() => (
         <>
           {texts.data!.length > 0 && (
@@ -156,13 +152,13 @@ function TheirPrompts({ id, name }: { id: string; name: string }) {
           )}
           {rest.length > 0 ? (
             <div className="cu-form">
-              <Field label={texts.data!.length ? 'Another prompt' : `${name} gets the same prompts as everyone`}><select value={chosen} onChange={(e) => setPick(e.target.value)}>{rest.length > 1 && <option value="">Pick a prompt</option>}{rest.map((p) => <option key={p.key} value={p.key}>{p.key}{boxes(p.key) && ` (${boxes(p.key)})`}</option>)}</select></Field>
-              <Button variant="primary" disabled={!chosen} onClick={() => go(promptLink(chosen, id).slice(1))}>Write a text for {name}</Button>
+              <Field label={texts.data!.length ? 'Another prompt' : `${name} gets the same prompts as everyone`}><Select value={chosen} onChange={(e) => setPick(e.target.value)}>{rest.length > 1 && <option value="">Pick a prompt</option>}{rest.map((p) => <option key={p.key} value={p.key}>{p.key}{boxes(p.key) && ` (${boxes(p.key)})`}</option>)}</Select></Field>
+              <Button disabled={!chosen} onClick={() => go(promptLink(chosen, id).slice(1))}>Write their own</Button>
             </div>
           ) : prompts.data && !texts.data!.length && <p className="small muted">There are no prompts yet. They appear when a workflow is deployed.</p>}
         </>
       )}</Async>
-    </Section>
+    </Fact>
   )
 }
 
@@ -194,7 +190,7 @@ function Recognise({ c, busy, change }: { c: CustomerItem; busy: boolean; change
     if (await change('rule', { match: [...c.match, ruleOf(kind, place, value)] }, 'Added.')) { setAdding(false); setPlace(''); setValue('') }
   }
   return (
-    <Section title="How we recognise them" actions={<><Button size="sm" onClick={() => setTesting(true)}>Try a message</Button>{!adding && <Button size="sm" onClick={() => setAdding(true)}>Add a rule</Button>}</>}>
+    <Fact title="Recognised by" hint="How a message becomes theirs" actions={<><Button size="sm" variant="quiet" onClick={() => setTesting(true)}>Try a message</Button>{!adding && <Button size="sm" onClick={() => setAdding(true)}>Add a rule</Button>}</>}>
       {c.match.length > 0 ? (
         <div className="cu-rows">
           {c.match.map((r, i) => (
@@ -204,17 +200,17 @@ function Recognise({ c, busy, change }: { c: CustomerItem; busy: boolean; change
             </div>
           ))}
         </div>
-      ) : !adding && <p className="small muted">No rule yet. Only a call that names {c.name} is theirs.</p>}
+      ) : !adding && <p className="small muted">No rule yet, so only a call that names {c.name} is theirs.</p>}
       {adding && (
         <form className="col" onSubmit={(e) => { e.preventDefault(); void add() }}>
-          <Field label="Look at"><select autoFocus value={kind} onChange={(e) => setKind(e.target.value as Rule['kind'])}>{RULE_KINDS.map((k) => <option key={k.id} value={k.id}>{k.label}</option>)}</select></Field>
+          <Field label="Look at"><Select autoFocus value={kind} onChange={(e) => setKind(e.target.value as Rule['kind'])}>{RULE_KINDS.map((k) => <option key={k.id} value={k.id}>{k.label}</option>)}</Select></Field>
           {named && <Field label={kind === 'field' ? 'Field' : 'Header'}><Input value={place} placeholder={kind === 'field' ? 'order.account' : 'X-Shop'} onChange={(e) => setPlace(e.target.value)} /></Field>}
           <Field label={named ? 'Is' : ruleLabel(kind)} help={kind === 'field' ? 'Several values: put a comma between them.' : undefined}><Input value={value} placeholder={kind === 'domain' ? 'contoso.example' : kind === 'address' ? 'orders@contoso.example' : ''} onChange={(e) => setValue(e.target.value)} /></Field>
           <div className="row"><Button type="submit" size="sm" variant="primary" disabled={busy || !value.trim() || (named && !place.trim())}>Add the rule</Button><Button size="sm" onClick={() => setAdding(false)}>Cancel</Button></div>
         </form>
       )}
       {testing && <TryMessage c={c} onClose={() => setTesting(false)} />}
-    </Section>
+    </Fact>
   )
 }
 
@@ -248,7 +244,8 @@ function Values({ values, busy, save }: { values: Record<string, string>; busy: 
     else save(Object.fromEntries(kept.map(([k, v]) => [k.trim(), v])))
   }
   return (
-    <Section title="Their values" hint={<>A prompt takes them in with {'{{customer.tone}}'}.</>} actions={<Button size="sm" onClick={() => setRows([...rows, ['', '']])}>Add a value</Button>}>
+    <Fact title="Their values" hint={<>A prompt takes one in with {'{{customer.tone}}'}</>} actions={<Button size="sm" onClick={() => setRows([...rows, ['', '']])}>Add a value</Button>}>
+      {rows.length === 0 && !dirty && <p className="small muted">None yet. A value is a small fact, such as their tone or their currency.</p>}
       {rows.length > 0 && (
         <form className="col" style={{ gap: 'var(--s2)' }} onSubmit={(e) => { e.preventDefault(); submit() }}>
           {rows.map(([k, v], i) => (
@@ -262,7 +259,7 @@ function Values({ values, busy, save }: { values: Record<string, string>; busy: 
         </form>
       )}
       {rows.length === 0 && dirty && <div className="row"><Button size="sm" variant="primary" loading={busy} onClick={submit}>Save</Button><Button size="sm" onClick={() => setRows(Object.entries(values))}>Discard</Button></div>}
-    </Section>
+    </Fact>
   )
 }
 
@@ -277,7 +274,7 @@ function TheirWorkflows({ workflows, busy, save }: { workflows: Record<string, s
   const rows = Object.entries(workflows)
   const without = (w: string) => Object.fromEntries(rows.filter(([f]) => f !== w))
   return (
-    <Section title="Their workflows" actions={!adding && names.length > 1 && <Button size="sm" onClick={() => setAdding(true)}>Use another one</Button>}>
+    <Fact title="Their workflows" hint="Where their messages go" actions={!adding && names.length > 1 && <Button size="sm" onClick={() => setAdding(true)}>Use another one</Button>}>
       {rows.length > 0 ? (
         <div className="cu-rows">
           {rows.map(([f, t]) => (
@@ -290,11 +287,11 @@ function TheirWorkflows({ workflows, busy, save }: { workflows: Record<string, s
       ) : !adding && <p className="small muted">The same as everyone.</p>}
       {adding && (
         <form className="col" onSubmit={(e) => { e.preventDefault(); void save({ ...workflows, [from]: to }, 'Saved. Their next message goes there.').then((ok) => { if (ok) { setAdding(false); setFrom('') } }) }}>
-          <Field label="Instead of"><select autoFocus value={from} onChange={(e) => setFrom(e.target.value)}><option value="">Pick a workflow</option>{names.map((n) => <option key={n}>{n}</option>)}</select></Field>
-          <Field label="Use" help={to && !live(to) ? `${to} is not live yet. Until it is, ${from} runs.` : undefined}><select value={to} disabled={!from} onChange={(e) => setTo(e.target.value)}><option value="">Pick a workflow</option>{names.filter((n) => n !== from).map((n) => <option key={n}>{n}</option>)}</select></Field>
+          <Field label="Instead of"><Select autoFocus value={from} onChange={(e) => setFrom(e.target.value)}><option value="">Pick a workflow</option>{names.map((n) => <option key={n}>{n}</option>)}</Select></Field>
+          <Field label="Use" help={to && !live(to) ? `${to} is not live yet. Until it is, ${from} runs.` : undefined}><Select value={to} disabled={!from} onChange={(e) => setTo(e.target.value)}><option value="">Pick a workflow</option>{names.filter((n) => n !== from).map((n) => <option key={n}>{n}</option>)}</Select></Field>
           <div className="row"><Button type="submit" size="sm" variant="primary" disabled={busy || !from || !to}>Save</Button><Button size="sm" onClick={() => setAdding(false)}>Cancel</Button></div>
         </form>
       )}
-    </Section>
+    </Fact>
   )
 }

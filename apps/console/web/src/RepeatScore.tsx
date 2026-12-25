@@ -14,7 +14,7 @@ interface Score {
 }
 
 const WHY: Record<NonNullable<Box['cause']>, string> = {
-  before: 'An earlier box gave it something else',
+  before: 'An earlier step gave it something else',
   outside: 'An outside system answered differently (expected)',
   model: 'The model answered differently',
   code: 'Its own code gave a different answer',
@@ -38,8 +38,8 @@ export function RepeatScore({ runId }: { runId: string }) {
       </summary>
       <p>{d.headline}</p>
       <div className="scroll-x" style={{ border: '1px solid var(--line)', borderRadius: 'var(--r1)' }}>
-        <table aria-label="Box by box">
-          <thead><tr><th>Box</th><th>Same answer</th><th>Why it differed</th><th>Fields that changed</th></tr></thead>
+        <table aria-label="Step by step">
+          <thead><tr><th>Step</th><th>Same answer</th><th>Why it differed</th><th>Fields that changed</th></tr></thead>
           <tbody>
             {(d.boxes ?? []).map((b) => (
               <tr key={b.id}>
@@ -52,7 +52,7 @@ export function RepeatScore({ runId }: { runId: string }) {
           </tbody>
         </table>
       </div>
-      {differed.some((b) => b.cause === 'model') && <p className="small muted">A box whose model answers differently can be made steadier: give its prompt clearer rules and an example of the answer.</p>}
+      {differed.some((b) => b.cause === 'model') && <p className="small muted">A step whose model answers differently can be made steadier: give its prompt clearer rules and an example of the answer.</p>}
       <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
         <span className="small muted">The runs compared:</span>
         {d.runIds.map((id, i) => <LinkButton key={id} size="sm" href={`#/runs/${id}`}>{i === d.runIds.length - 1 ? 'This test' : `Test ${i + 1}`}</LinkButton>)}
