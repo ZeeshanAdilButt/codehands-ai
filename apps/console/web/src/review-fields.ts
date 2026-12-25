@@ -2,7 +2,7 @@
  * What the Review screen shows of a result: its fields as things a person can read and change, and where each value stands in
  * what came in. Plain functions; `screens/ReviewDetail.tsx` draws them.
  */
-import { asFile, isObj, type Obj } from './readable-value'
+import { asFile, inOrder, isObj, type Obj } from './readable-value'
 
 export type Path = (string | number)[]
 export const keyOf = (path: Path) => JSON.stringify(path)
@@ -13,6 +13,13 @@ export interface Leaf { path: Path; key: string; value: unknown }
  * each. `raw`: anything else, changed as JSON.
  */
 export interface Group { key: string; value: unknown; shape: 'one' | 'fields' | 'table' | 'raw'; leaves: Leaf[]; columns: string[]; sure?: number; sureOf: Record<string, number>; missing: boolean }
+
+/** A list with more columns than this reads better as JSON. */
+const MAX_COLUMNS = 12
+/** The keys in the order a person reads them. The database sorts them by their length. */
+export const readingOrder = (keys: string[]) => Object.keys(inOrder(Object.fromEntries(keys.map((k) => [k, null]))) as Obj)
+/** Where `typed` holds that a person took out row `i` of a list. */
+export const rowKey = (group: string, i: number) => keyOf([group, i])
 
 const single = (v: unknown) => v === null || v === undefined || typeof v !== 'object'
 const flat = (v: unknown): v is Obj => isObj(v) && Object.keys(v).length > 0 && !asFile(v) && Object.values(v).every(single)
@@ -27,8 +34,8 @@ export function groupsOf(data: unknown): { groups: Group[]; overall?: number; mi
     if (single(value)) return { ...base, shape: 'one', leaves: [{ path: [key], key, value }] }
     if (flat(value)) return { ...base, shape: 'fields', leaves: Object.entries(value).map(([k, v]) => ({ path: [key, k], key: k, value: v })) }
     if (Array.isArray(value) && value.length && value.length <= 50 && value.every(flat)) {
-      const columns = [...new Set(value.flatMap((x) => Object.keys(x as Obj)))]
-      if (columns.length <= 7) return { ...base, shape: 'table', columns, leaves: value.flatMap((x, i) => columns.filter((c) => c in (x as Obj)).map((c) => ({ path: [key, i, c], key: c, value: (x as Obj)[c] }))) }
+      const columns = readingOrder([...new Set(value.flatMap((x) => Object.keys(x as Obj)))])
+      if (columns.length <= MAX_COLUMNS) return { ...base, shape: 'table', columns, leaves: value.flatMap((x, i) => columns.filter((c) => c in (x as Obj)).map((c) => ({ path: [key, i, c], key: c, value: (x as Obj)[c] }))) }
     }
     return { ...base, shape: 'raw', leaves: [{ path: [key], key, value }] }
   })
@@ -61,14 +68,21 @@ export function correctionsOf(groups: Group[], typed: Record<string, string>): {
   const changes: Obj = {}
   const changed: { leaf: Leaf; group: string; now: unknown }[] = []
   const bad: Leaf[] = []
-  for (const g of groups) for (const leaf of g.leaves) {
-    const text = typed[keyOf(leaf.path)]
-    if (text === undefined) continue
-    const to = fromText(leaf.value, text)
-    if (!to.ok) { bad.push(leaf); continue }
-    if (JSON.stringify(to.value) === JSON.stringify(leaf.value)) continue
-    changed.push({ leaf, group: g.key, now: to.value })
-    changes[g.key] = setAt(g.key in changes ? changes[g.key] : g.value, leaf.path.slice(1), to.value)
+  for (const g of groups) {
+    const out = g.shape === 'table' ? (g.value as unknown[]).flatMap((_, i) => (typed[rowKey(g.key, i)] === undefined ? [] : [i])) : []
+    for (const leaf of g.leaves) {
+      const text = typed[keyOf(leaf.path)]
+      if (text === undefined || out.includes(leaf.path[1] as number)) continue
+      const to = fromText(leaf.value, text)
+      if (!to.ok) { bad.push(leaf); continue }
+      if (JSON.stringify(to.value) === JSON.stringify(leaf.value)) continue
+      changed.push({ leaf, group: g.key, now: to.value })
+      changes[g.key] = setAt(g.key in changes ? changes[g.key] : g.value, leaf.path.slice(1), to.value)
+    }
+    if (!out.length) continue
+    // rows go last, so the places of the other corrections still hold
+    for (const i of out) changed.push({ leaf: { path: [g.key, i], key: g.key, value: (g.value as unknown[])[i] }, group: g.key, now: undefined })
+    changes[g.key] = ((changes[g.key] ?? g.value) as unknown[]).filter((_, i) => !out.includes(i))
   }
   return { changes, changed, bad }
 }
