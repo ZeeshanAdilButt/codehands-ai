@@ -25,7 +25,19 @@ export function embeddedDatabaseUser(dataDir: string): number | undefined {
 export async function createPgliteDatabase(opts: { dataDir?: string; analyzeMs?: number } = {}): Promise<DatabaseRoot> {
   const pg = await PGlite.create(opts.dataDir)
   // the embedded build has no autovacuum: without table statistics the planner picks plans that block the whole process
-  const analyze = () => pg.exec('analyze').then(() => {}, () => {})
+  let analyzing = false
+  let closed = false
+  const analyze = async () => {
+    if (analyzing || closed) return
+    analyzing = true
+    try {
+      await pg.exec('analyze')
+    } catch {
+      /* ignore */
+    } finally {
+      analyzing = false
+    }
+  }
   await analyze()
   const timer = setInterval(() => void analyze(), opts.analyzeMs ?? 5 * 60_000)
   timer.unref()
@@ -54,6 +66,7 @@ export async function createPgliteDatabase(opts: { dataDir?: string; analyzeMs?:
       )
     },
     close: async () => {
+      closed = true
       clearInterval(timer)
       clearTimeout(first)
       await pg.close()
