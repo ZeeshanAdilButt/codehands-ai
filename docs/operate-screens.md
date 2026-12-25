@@ -114,6 +114,8 @@ On the left are the systems the workspace is connected to, each with its tables;
 - **Your own tables** (`tables.yaml`): the table itself, live and staging.
 - **Every other system**, a practice web service or a real one: what the runs of this workspace wrote there, from their own record, each row with its run. A real system is never asked, and rows it already had are not shown.
 
+Values the run page hides, such as email addresses, are hidden here too.
+
 Which step used which table is read from the recorded calls of the latest runs: the tables a SQL statement names, or the last part of a web address (`POST /orders` is a write to `orders`). It reads the common forms of SQL; a second table after a comma is left out. The numbers of the practice order system start again at SO-1001 when the app restarts, so an order is known by its number and its run.
 
 ## Alerts

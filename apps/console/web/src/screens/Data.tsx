@@ -62,7 +62,6 @@ const FROM = {
 function OneTable({ system, table }: { system: System; table: Table }) {
   const rows = useGet<Rows>(`/v1/data/rows?${new URLSearchParams({ ...(system.name === null ? {} : { system: system.name }), table: table.name })}`)
   const r = rows.data
-  const types = new Map((table.columns ?? []).map((c) => [c.name, c.type]))
   const envs = new Set(r?.rows.map((x) => x.env))
   return (
     <section className="pr-work" aria-label={table.name}>
@@ -75,15 +74,16 @@ function OneTable({ system, table }: { system: System; table: Table }) {
       <div className="data-uses">
         <Uses words="Written by" uses={table.uses.filter((u) => u.op === 'write')} />
         <Uses words="Read by" uses={table.uses.filter((u) => u.op === 'read')} />
+        {table.columns && <p><b>Columns</b> {table.columns.map((c, i) => <span key={c.name}>{i > 0 && ', '}{c.name} <span className="muted">{c.type}</span></span>)}</p>}
         {!table.uses.length && <p className="small muted">{system.steps.length ? <>No run has used it yet. Steps that use {systemName(system.name)}: {system.steps.map((s, i) => <span key={`${s.workflow} ${s.id}`}>{i > 0 && ', '}<a href={workflowLink(s)}>{s.label}</a> in {s.workflow}</span>)}.</> : 'No step has used it yet.'}</p>}
       </div>
       <Async state={rows} what="the rows" rows={5}>{() => !r!.rows.length ? (
-        r!.from === 'runs' ? <Notice>Your runs only read this table. Its rows stay in {systemName(system.name)}.</Notice> : <p className="muted">The table is empty.</p>
+        r!.from === 'runs' ? <Notice>Your latest runs wrote nothing here. Rows this table already has stay in {systemName(system.name)}.</Notice> : <p className="muted">The table is empty.</p>
       ) : (
         <>
           <ScrollTable label={`Rows of ${table.name}`}>
             <table className="op-table">
-              <thead><tr>{r!.columns.map((c) => <th key={c} title={types.get(c)}>{c}</th>)}{envs.size > 1 && <th>Environment</th>}{r!.from === 'runs' && <><th>Written</th><th>Run</th></>}</tr></thead>
+              <thead><tr>{r!.columns.map((c) => <th key={c}>{c}</th>)}{envs.size > 1 && <th>Environment</th>}{r!.from === 'runs' && <><th>Written</th><th>Run</th></>}</tr></thead>
               <tbody>
                 {r!.rows.map((x, i) => (
                   <tr key={i}>

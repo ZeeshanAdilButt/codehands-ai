@@ -24,7 +24,7 @@ export const systemName = (system: string | null) => system ?? 'your own tables'
 /** The words before the table's name: "Wrote SO-1001 to", "Read 2 rows from". */
 export function touchWords(t: TouchLine): string {
   if (t.op === 'write') {
-    const what = t.id ? ` ${t.id}` : ''
+    const what = t.id && !t.id.includes('[REDACTED_') ? ` ${t.id}` : ''
     if (t.outcome === 'failed') return `Could not write${what} to`
     if (t.outcome === 'not_sent') return 'Would write to'
     return t.outcome === 'recorded' ? `Wrote${what} in the earlier run, not again, to` : `Wrote${what} to`
@@ -38,5 +38,5 @@ export function cellText(v: unknown): string {
   if (v === null || v === undefined || v === '') return '-'
   if (Array.isArray(v)) return v.every((x) => typeof x !== 'object' || x === null) ? v.join(', ') || '-' : `${v.length} ${v.length === 1 ? 'item' : 'items'}`
   if (typeof v === 'object') return Object.entries(v).filter(([, x]) => typeof x !== 'object' && x !== '').map(([k, x]) => `${k} ${x}`).join(', ') || '-'
-  return typeof v === 'boolean' ? (v ? 'yes' : 'no') : String(v)
+  return typeof v === 'boolean' ? (v ? 'yes' : 'no') : String(v).replace(/\[REDACTED_[A-Z_]+\]/g, 'hidden')
 }

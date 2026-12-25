@@ -1,6 +1,7 @@
 import type { Context, Hono } from 'hono'
 import { z } from 'zod'
 import { NotFoundError } from '@ap/core'
+import { recording } from '@ap/ports'
 import { touchesOf, type DataTouch } from '@ap/services'
 import type { Platform } from './platform.ts'
 import type { RouteKit } from './quality-routes.ts'
@@ -22,12 +23,17 @@ interface System { name: string | null; kind: string; practice: boolean; readOnl
 export function mountData<E extends { Variables: { tenant: string; role: string; actor: string } }>(app: Hono<E>, p: Platform, k: Pick<RouteKit<E>, 't'>) {
   const { connections, clientTables, deployments, runs } = p.services
 
-  /** One of each connection: live, or the first environment it exists in. */
+  /** One of each connection: live, or the first environment it exists in. No secret is looked up for this. */
   const reached = async (tenant: string) => {
-    const out = new Map<string, Awaited<ReturnType<typeof connections.list>>[number]>()
-    for (const c of await connections.list(tenant)) if (!out.has(c.name) || c.env === 'live') out.set(c.name, c)
+    const out = new Map<string, { name: string; env: string; kind: string; readOnly: boolean }>()
+    for (const c of await p.root.forTenant(tenant).query('select name, env, kind, read_only from connections order by name, env')) if (!out.has(c.name) || c.env === 'live') out.set(c.name, { name: c.name, env: c.env, kind: c.kind, readOnly: c.read_only })
     return out
   }
+  /**
+   * What the run page hides is hidden here too. The log is masked when it is written, but a table is not, and a web
+   * address may hold a value in a form the mask did not know until it was read.
+   */
+  const shown = async <T,>(tenant: string, value: T): Promise<T> => JSON.parse((await recording(p.root.forTenant(tenant), tenant)).json(value))
   const columnsOf = async (tenant: string, c: { name: string; env: string }) => {
     const db = await connections.database(tenant, c.name, c.env)
     const rows = await db.query<{ t: string; c: string; type: string }>(`select table_name as t, column_name as c, data_type as type from information_schema.columns where table_schema = 'public' order by table_name, ordinal_position`)
@@ -43,7 +49,8 @@ export function mountData<E extends { Variables: { tenant: string; role: string;
     if (!(await runs.get(tenant, id, { summary: true }))) throw new NotFoundError('run not found')
     const events = await p.root.forTenant(tenant).query(`select type, node_id, data from events e where run_id = $1 and node_id is not null and ${TOUCHING} order by seq limit ${CALLS}`, [id])
     const kinds = await reached(tenant)
-    return c.json(events.flatMap((e) => touchesOf({ type: e.type, nodeId: e.node_id, data: e.data })).map((t: DataTouch) => ({ ...t, practice: t.system !== null && PRACTICE.includes(kinds.get(t.system)?.kind ?? '') })))
+    const touches = events.flatMap((e) => touchesOf({ type: e.type, nodeId: e.node_id, data: e.data })).map((t: DataTouch) => ({ ...t, practice: t.system !== null && PRACTICE.includes(kinds.get(t.system)?.kind ?? '') }))
+    return c.json(await shown(tenant, touches))
   })
 
   app.get('/v1/data', async (c: Context<E>) => {
@@ -92,9 +99,9 @@ export function mountData<E extends { Variables: { tenant: string; role: string;
         }
       }
     }
-    // what the latest runs did. Answers can be long, so only the status of a web call is read
+    // what the latest runs did. Answers can be long, so only what became of a web call is read
     const calls = await db.query(
-      `select e.type, e.node_id, e.ts, r.workflow, e.data - 'output' as data, case when e.type = 'call.http' and jsonb_typeof(e.data->'output') = 'object' then jsonb_build_object('status', e.data->'output'->'status') end as output
+      `select e.type, e.node_id, e.ts, r.workflow, e.data - 'output' as data, case when e.type = 'call.http' and jsonb_typeof(e.data->'output') = 'object' then jsonb_build_object('status', e.data->'output'->'status', 'body', jsonb_build_object('dryRun', e.data->'output'->'body'->'dryRun')) end as output
        from events e join runs r on r.id = e.run_id where e.node_id is not null and ${TOUCHING} order by e.ts desc limit ${CALLS}`)
     for (const e of calls) {
       for (const t of touchesOf({ type: e.type, nodeId: e.node_id, data: { ...e.data, output: e.output } })) {
@@ -123,7 +130,7 @@ export function mountData<E extends { Variables: { tenant: string; role: string;
       if (!def) throw new NotFoundError('this workspace has no such table')
       const found = []
       for (const env of ['live', 'staging'] as const) for (const values of (await clientTables.rows(tenant, env).find(name, { limit: ROWS })).rows) found.push({ values, env })
-      return c.json({ from: 'own', columns: Object.keys(def.columns), rows: found, more: found.length >= ROWS })
+      return c.json({ from: 'own', columns: Object.keys(def.columns), rows: await shown(tenant, found), more: found.length >= ROWS })
     }
     const conn = (await reached(tenant)).get(system)
     if (!conn) throw new NotFoundError('this workspace has no such connection')
@@ -133,7 +140,7 @@ export function mountData<E extends { Variables: { tenant: string; role: string;
       const columns = there?.tables.get(name)?.map((x) => x.name)
       if (there && columns) {
         const rows = await there.db.query<Record<string, unknown>>(`select * from ${quoted(name)} limit ${ROWS + 1}`)
-        return c.json({ from: 'practice', columns, rows: rows.slice(0, ROWS).map((values) => ({ values })), more: rows.length > ROWS })
+        return c.json({ from: 'practice', columns, rows: await shown(tenant, rows.slice(0, ROWS).map((values) => ({ values }))), more: rows.length > ROWS })
       }
     }
     const events = await p.root.forTenant(tenant).query(
@@ -151,6 +158,6 @@ export function mountData<E extends { Variables: { tenant: string; role: string;
       const body = e.data.input?.body
       rows.push({ values: { ...(t.id ? { id: t.id } : {}), ...(body && typeof body === 'object' && !Array.isArray(body) ? body : body === undefined ? {} : { sent: body }) }, run: e.run_id, workflow: e.workflow, at: new Date(e.ts).toISOString() })
     }
-    return c.json({ from: 'runs', columns: [...new Set(rows.flatMap((r) => Object.keys(r.values)))], rows: rows.slice(0, ROWS), more: rows.length > ROWS || events.length >= CALLS })
+    return c.json({ from: 'runs', columns: [...new Set(rows.flatMap((r) => Object.keys(r.values)))], rows: await shown(tenant, rows.slice(0, ROWS)), more: rows.length > ROWS || events.length >= CALLS })
   })
 }
