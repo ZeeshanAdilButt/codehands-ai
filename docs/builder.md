@@ -57,6 +57,7 @@ The flags were read from `claude --help` and `codex exec --help` on claude 2.1.3
 - Live and canary keep what they were published with until you publish again or press **Change them too**. **Roll back** on Deployments undoes that, and **Compare** shows it.
 - A prompt or setting change keeps what the deployment had. Runs that already started keep theirs too.
 - Workspaces where nobody chose yet take the last program (or practice answers) that was chosen on this computer.
+- `pnpm ops export-workflow` takes the choice along ([deploy.md](deploy.md#moving-a-workflow-to-a-server)). **Download for the server** does not, and says so.
 - With a real choice, a step never falls back to a practice answer. If the choice cannot answer, the step fails and says why.
 
 **What the program may do: answer.** The text of a step can come from a stranger, so both programs start with no tools, in an empty temporary folder, without your settings, instructions, MCP servers or a saved session. Claude Code is told so with `--tools "" --setting-sources "" --safe-mode --strict-mcp-config --disable-slash-commands --no-session-persistence`; Codex with `-s read-only --ephemeral --ignore-user-config --ignore-rules` and each tool switched off by name. What the program reports is watched too: when it was started with a tool or tries one, it is ended with everything it started and the answer is thrown away.

@@ -379,6 +379,8 @@ export async function createPlatform(o: PlatformOptions = {}) {
   return {
     root, registry, engine, engineDeps, queue, worker, documents, vault, fake, chatProviders, accounts, oauth, mailer, consoleUrl, publicUrl, quality, documentStore, tools: toolMap,
     checkExecutionKey: checkKey,
+    /** Whether this program can use Claude Code or Codex of the computer it runs on for runs. */
+    runsLocal: (name: string) => providers.some((x) => x.supports(name)),
     /** The boxes one deployment uses, to draw or price it on a screen. */
     componentsOf: (tenantId: string, bundle: BundleRecord) => deployed.show(tenantId, bundle),
     /** Whether code can be put together from its own files and the platform alone. Runs nothing of it. */

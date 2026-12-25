@@ -33,7 +33,7 @@ export interface BundleRecord {
 export type BundleValidator = (b: { tenantId: string; workflow: string; ir: WorkflowIR; tuning: TuningSnapshot; codeRef?: string | null; code?: BundleCode | null; codeHash?: string | null }, label: BundleLabel) => void | Promise<void>
 
 export class DeploymentService {
-  constructor(private root: DatabaseRoot, private prompts: PromptService, private validate: BundleValidator = () => {}, /** What new deployments of a workspace run with (see `TuningSnapshot.runWith`). Only a console on the owner's computer has one. */ private runWith: (tenantId: string) => string | undefined = () => undefined) {}
+  constructor(private root: DatabaseRoot, private prompts: PromptService, private validate: BundleValidator = () => {}, /** What new deployments of a workspace run with (see `TuningSnapshot.runWith`). Only a console on the owner's computer has one. */ readonly runWith: (tenantId: string) => string | undefined = () => undefined) {}
 
   /** `tuning.runWith` null means practice answers on purpose; left out, the workspace's present choice is taken. */
   async createBundle(tenantId: string, b: { workflow: string; ir: WorkflowIR; codeRef?: string; code?: BundleCode | null; tuning?: Partial<Omit<TuningSnapshot, 'runWith'>> & { runWith?: string | null }; by?: string; promptLabel?: string }): Promise<BundleRecord> {

@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react'
 import { ApiError, POST, api } from './api'
+import { answerName } from './RunWith'
 import { Button, confirmDialog, toast } from './ui'
 
 // A workflow built on this computer, moved to the client's server: download it here, import it there (docs/deploy.md).
@@ -10,7 +11,7 @@ export function DownloadForServer({ name, disabled }: { name: string; disabled?:
   const download = async () => {
     setBusy(true)
     try {
-      const file = await api<{ workflow: string }>('GET', `/api/clients/${name}/export`)
+      const file = await api<{ workflow: string; runWith?: string }>('GET', `/api/clients/${name}/export`)
       const url = URL.createObjectURL(new Blob([JSON.stringify(file, null, 2)], { type: 'application/json' }))
       const a = document.createElement('a')
       a.href = url
@@ -19,6 +20,7 @@ export function DownloadForServer({ name, disabled }: { name: string; disabled?:
       a.click()
       a.remove()
       setTimeout(() => URL.revokeObjectURL(url), 10_000)
+      if (file.runWith) toast(`Saved. ${answerName(file.runWith)} answers here, but on the server the steps without a model of their own give practice answers. Choose a real model in those steps, then download again.`, true)
     } catch (e) {
       toast((e as Error).message, true)
     } finally {

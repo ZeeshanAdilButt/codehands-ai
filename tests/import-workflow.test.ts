@@ -159,7 +159,7 @@ describe('importing a workflow', () => {
     expect(refuse(text(pkg).slice(0, -20))).toMatch(/damaged/)
     expect(refuse(text(pkg).replace('Hello', 'Hullo'))).toMatch(/does not match its hash/)
     expect(refuse('null')).toMatch(/not a workflow package/)
-    expect(refuse(text(changed((p) => { p.formatVersion = 2 })))).toMatch(/format version is 2/)
+    expect(refuse(text(changed((p) => { p.formatVersion = 3 })))).toMatch(/format version is 3/)
     expect(refuse(text(changed((p) => { p.workflow = 'other' })))).toMatch(/named "other"/)
     expect(refuse(text(changed((p) => { p.nodeConfig.ghost = {} })))).toMatch(/box "ghost"/)
     expect(refuse(text(changed((p) => { p.code.components['code/ghost'] = 'flow/schemas/Out.ts' })))).toMatch(/code\/ghost is not where/)
