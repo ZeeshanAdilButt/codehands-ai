@@ -1,3 +1,4 @@
+import { modelLabel } from '../RunWith'
 import { Button, Field, Input, Select } from '../ui'
 
 export type ModelPolicyUI =
@@ -79,8 +80,8 @@ export function ModelPolicyEditor({
       {typeof value === 'string' && (
         <Field label="Model">
           <Select value={value} onChange={(e) => onChange(e.target.value)}>
-            {!models.includes(value) && value && <option value={value}>{value}</option>}
-            {models.map((m) => <option key={m} value={m}>{m}</option>)}
+            {!models.includes(value) && value && <option value={value}>{modelLabel(value)}</option>}
+            {models.map((m) => <option key={m} value={m}>{modelLabel(m)}</option>)}
           </Select>
         </Field>
       )}
@@ -91,7 +92,7 @@ export function ModelPolicyEditor({
           {value.models.map((m, i) => (
             <div key={i} className="row" style={{ gap: 'var(--s1)' }}>
               <Select value={m} onChange={(e) => { const list = [...value.models]; list[i] = e.target.value; onChange({ strategy: 'fallback', models: list }) }}>
-                {models.map((x) => <option key={x} value={x}>{x}</option>)}
+                {models.map((x) => <option key={x} value={x}>{modelLabel(x)}</option>)}
               </Select>
               <Button size="sm" disabled={i === 0} onClick={() => onChange({ strategy: 'fallback', models: move(value.models, i, -1) })}>Up</Button>
               <Button size="sm" disabled={i === value.models.length - 1} onClick={() => onChange({ strategy: 'fallback', models: move(value.models, i, 1) })}>Down</Button>
@@ -108,7 +109,7 @@ export function ModelPolicyEditor({
           {value.tiers.map((t, i) => (
             <div key={i} className="row" style={{ gap: 'var(--s1)' }}>
               <Select value={t.model} onChange={(e) => { const tiers = [...value.tiers]; tiers[i] = { ...t, model: e.target.value }; onChange({ strategy: 'cascade', tiers }) }}>
-                {models.map((x) => <option key={x} value={x}>{x}</option>)}
+                {models.map((x) => <option key={x} value={x}>{modelLabel(x)}</option>)}
               </Select>
               <Input type="number" min={1} style={{ width: 80 }} value={t.maxTries} onChange={(e) => { const tiers = [...value.tiers]; tiers[i] = { ...t, maxTries: Math.max(1, Number(e.target.value) || 1) }; onChange({ strategy: 'cascade', tiers }) }} title="Max tries on this tier" />
               <Button size="sm" disabled={i === 0} onClick={() => onChange({ strategy: 'cascade', tiers: move(value.tiers, i, -1) })}>Up</Button>
@@ -124,7 +125,7 @@ export function ModelPolicyEditor({
         <div className="col" style={{ gap: 'var(--s1)' }}>
           <Field label="Default model">
             <Select value={value.default} onChange={(e) => onChange({ ...value, default: e.target.value })}>
-              {models.map((x) => <option key={x} value={x}>{x}</option>)}
+              {models.map((x) => <option key={x} value={x}>{modelLabel(x)}</option>)}
             </Select>
           </Field>
           {value.rules.map((r, i) => (
@@ -133,7 +134,7 @@ export function ModelPolicyEditor({
               <Input type="number" min={0} style={{ width: 90 }} value={r.when.promptCharsGt ?? 0} onChange={(e) => { const rules = [...value.rules]; rules[i] = { ...r, when: { ...r.when, promptCharsGt: Number(e.target.value) || 0 } }; onChange({ ...value, rules }) }} />
               <span className="small muted">use</span>
               <Select value={r.model} onChange={(e) => { const rules = [...value.rules]; rules[i] = { ...r, model: e.target.value }; onChange({ ...value, rules }) }}>
-                {models.map((x) => <option key={x} value={x}>{x}</option>)}
+                {models.map((x) => <option key={x} value={x}>{modelLabel(x)}</option>)}
               </Select>
               <Button size="sm" onClick={() => onChange({ ...value, rules: value.rules.filter((_, idx) => idx !== i) })}>Remove</Button>
             </div>
@@ -154,14 +155,14 @@ export function ModelPolicyEditor({
             <Field label="Judge model (optional)">
               <Select value={value.judge ?? ''} onChange={(e) => onChange({ ...value, judge: e.target.value || undefined })}>
                 <option value="">None (hash vote)</option>
-                {models.map((x) => <option key={x} value={x}>{x}</option>)}
+                {models.map((x) => <option key={x} value={x}>{modelLabel(x)}</option>)}
               </Select>
             </Field>
           </div>
           {value.models.map((m, i) => (
             <div key={i} className="row" style={{ gap: 'var(--s1)' }}>
               <Select value={m} onChange={(e) => { const list = [...value.models]; list[i] = e.target.value; onChange({ ...value, models: list }) }}>
-                {models.map((x) => <option key={x} value={x}>{x}</option>)}
+                {models.map((x) => <option key={x} value={x}>{modelLabel(x)}</option>)}
               </Select>
               <Button size="sm" disabled={value.models.length <= 2} onClick={() => onChange({ ...value, models: value.models.filter((_, idx) => idx !== i) })}>Remove</Button>
             </div>

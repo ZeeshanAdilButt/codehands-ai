@@ -180,6 +180,8 @@ export function builderRoutes(c: ConsoleContext) {
     }
     return (await c.p.services.admin.models(TT())).map((m: any) => m.name as string)
   }
+  /** What a person can pick for one step: Claude Code and Codex where this computer has them, then the models of the workspace. */
+  const stepModels = async () => [...(c.local?.names ?? []), ...(await models())]
 
   api.get('/interviews', (ctx) => ctx.json(c.interviews.list().filter((s) => (s.tenant ?? c.tenant) === TT()).map((s) => ({ id: s.id, client: s.client, title: s.title, phase: s.phase, updatedAt: s.updatedAt, steps: s.spec.steps.length, known: Object.values(s.topics).filter((t) => t.status === 'known').length, topics: Object.keys(s.topics).length, blueprint: s.blueprint?.title ?? null }))))
 
@@ -957,7 +959,7 @@ export function builderRoutes(c: ConsoleContext) {
   })
 
   playgroundRoutes(api, c, {
-    TT, models, realSystemsUsed, stageInput,
+    TT, models: stepModels, realSystemsUsed, stageInput,
     samples: async (name) => samplesOf(sourceOf(name)),
     makeDraft: async (name) => makeDraft(sourceOf(name)),
     prepare: async (name) => {
@@ -1064,7 +1066,7 @@ export function builderRoutes(c: ConsoleContext) {
   })
   api.get('/runs/:id/box/:node', async (ctx) => {
     const b = await boxOfRun(ctx.req.param('id'), ctx.req.param('node'))
-    return ctx.json({ model: b.model, prompts: b.prompts, models: await models() })
+    return ctx.json({ model: b.model, prompts: b.prompts, models: await stepModels() })
   })
   /**
    * Plays a finished run again with one box changed: another model, another prompt text, or both. It is the existing replay
@@ -1084,7 +1086,7 @@ export function builderRoutes(c: ConsoleContext) {
     }
     let bundleId = (box.run.bundle_id as string | null) ?? undefined
     if (b.model) {
-      const known = await models()
+      const known = await stepModels()
       for (const m of modelsInSpec(b.model)) {
         if (!known.includes(m)) throw new HttpError(400, `There is no model called ${m} in this workspace. Models are listed on the Models screen.`)
       }
@@ -1121,7 +1123,7 @@ export function builderRoutes(c: ConsoleContext) {
     const primaryModel = b.model ? modelsInSpec(b.model)[0] : undefined
     if (b.model) {
       for (const m of modelsInSpec(b.model)) {
-        if (!price(m)) throw new HttpError(400, `There is no model called ${m} in this workspace.`)
+        if (!price(m) && !c.local?.names.includes(m)) throw new HttpError(400, `There is no model called ${m} in this workspace.`)
       }
     }
     const rows = nodes.slice(from).map((n: any) => {

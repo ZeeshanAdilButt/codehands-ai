@@ -3,12 +3,16 @@ import { PUT, useGet } from './api'
 import { Button, Fact, Field, Loading, Notice, Select, confirmDialog, toast } from './ui'
 
 interface Program { model: string; label: string; found: boolean; ready: boolean; paidByKey?: boolean; say?: string }
-interface RunWithView { model: string | null; chosen: boolean; programs: Program[]; models: string[]; live: { workflow: string; model: string | null }[] }
+interface RunWithView { model: string | null; chosen: boolean; programs: Program[]; models: string[]; local: string[]; live: { workflow: string; model: string | null }[] }
 
 const LOCAL: Record<string, string> = { 'local/claude-code': 'Claude Code on this computer', 'local/codex': 'Codex on this computer' }
 /** Who a model is, in the words of the settings. */
 export const answerName = (model: string) => LOCAL[model] ?? (model.startsWith('fake') ? 'Practice answers' : model)
 export const onPlan = (model: string) => model in LOCAL
+/** A model in a list to pick from: the stand-ins keep their own names there, because there are two. */
+export const modelLabel = (model: string) => LOCAL[model] ?? model
+/** The programs of this computer that a step can name. Asks nothing of them. */
+export const useLocalModels = () => useGet<RunWithView>('/api/ai/run-with?offer=1').data?.local ?? []
 
 /** Saves the choice. `live` also moves the workflows that are live now. */
 async function choose(model: string | null, live = false): Promise<boolean> {

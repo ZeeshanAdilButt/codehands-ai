@@ -470,6 +470,11 @@ export class LocalModels {
     this.providers = [new ClaudeCodeModel(o, line), new CodexModel(o, line)]
   }
 
+  /** The names a step can use for them. Starts nothing, so it does not say whether they are ready. */
+  get names(): string[] {
+    return this.providers.map((p) => p.model)
+  }
+
   /** Which of them can answer now. Starts programs, so it is kept for 20 seconds; it never asks a question. */
   readiness(fresh = false): Promise<LocalReadiness[]> {
     if (!fresh && this.cache && Date.now() - this.cache.at < 20_000) return this.cache.value

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ApiError, GET, POST, useGet } from '../api'
 import { Readable } from '../Readable'
-import { answerName, onPlan } from '../RunWith'
+import { answerName, modelLabel, onPlan } from '../RunWith'
 import { labelOf } from '../readable-value'
 import { Button, EmptyState, LinkButton, Notice, PageHeader, Skeleton, Spinner, confirmDialog, toast } from '../ui'
 import { ChangeList, ErrorState, StatusPill, TextDiff, ago, diffJson, dur, plural, short, usd, useQuery, verOf } from '../operate-ui'
@@ -26,7 +26,7 @@ type Input = Record<string, unknown>
 
 const going = (s: string) => s === 'queued' || s === 'running'
 const HIDDEN = /\[REDACTED_[A-Z_]+\]/
-const specWords = (m: ModelSpecUI | null | undefined) => (!m ? 'the default model' : typeof m === 'string' ? m : `${m.strategy} (${modelsUsedInSpec(m).join(', ')})`)
+const specWords = (m: ModelSpecUI | null | undefined) => (!m ? 'the default model' : typeof m === 'string' ? modelLabel(m) : `${m.strategy} (${modelsUsedInSpec(m).map(modelLabel).join(', ')})`)
 const without = <T,>(o: Record<string, T>, key: string) => Object.fromEntries(Object.entries(o).filter(([k]) => k !== key))
 
 /** Reads a run until it is over or waits. */
@@ -143,8 +143,8 @@ function Bench({ workflow, owner, pick }: { workflow: string; owner: boolean; pi
   // who will answer, so that a cost is never a surprise
   const used = [...new Set(steps.flatMap((s) => modelsUsedInSpec(changedModels[s.id] ?? s.model ?? undefined)).map((m) => (m.startsWith('fake') && d?.runWith) || m))]
   const paid = used.filter((m) => !m.startsWith('fake') && !onPlan(m))
-  const plan = used.find(onPlan)
-  const cost = paid.length ? `Calls ${paid.join(', ')}. You pay what it costs.` : plan ? `${answerName(plan)} answers, on your plan.` : 'Practice answers. This costs nothing; the prices shown are examples.'
+  const plan = used.filter(onPlan).map(answerName)
+  const cost = paid.length ? `Calls ${paid.join(', ')}. You pay what it costs.` : plan.length > 1 ? `${plan.join(' and ')} answer, on your plans.` : plan.length ? `${plan[0]} answers, on your plan.` : 'Practice answers. This costs nothing; the prices shown are examples.'
 
   const run = async (allowStaging = false): Promise<void> => {
     setBusy('run')
@@ -307,7 +307,7 @@ function Bench({ workflow, owner, pick }: { workflow: string; owner: boolean; pi
 }
 
 const changedWords = (t: Try, label: (id: string) => string) => {
-  const parts = [...t.prompts.map((p) => `Prompt ${p}`), ...Object.entries(t.models).map(([id, m]) => `${label(id)} on ${m}`), ...(t.input ? ['Input changed'] : [])]
+  const parts = [...t.prompts.map((p) => `Prompt ${p}`), ...Object.entries(t.models).map(([id, m]) => `${label(id)} on ${m.split(', ').map(modelLabel).join(', ')}`), ...(t.input ? ['Input changed'] : [])]
   return `${parts.length ? parts.join(', ') : 'No change'}${t.record ? ' (from the record)' : ''}`
 }
 
@@ -321,7 +321,7 @@ function StepEditor({ step, all, texts, model, onText, onModel }: { step: Step; 
         <label className="field">Model
           <select value={typeof model === 'string' ? model : ''} onChange={(e) => (e.target.value === '+' ? setMore(true) : onModel(e.target.value || undefined))}>
             <option value="">As in this version ({specWords(step.model)})</option>
-            {all.filter((m) => m !== step.model).map((m) => <option key={m}>{m}</option>)}
+            {all.filter((m) => m !== step.model).map((m) => <option key={m} value={m}>{modelLabel(m)}</option>)}
             <option value="+">Several models with rules</option>
           </select>
         </label>
