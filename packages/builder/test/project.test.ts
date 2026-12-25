@@ -49,6 +49,15 @@ describe('project scaffold', () => {
     expect(projectSlug('???')).toBe('')
   })
 
+  it('keeps documents and secrets out of git, and the samples of the tests in', async () => {
+    const { root } = await createProject({ location: join(scratch, 'projects'), name: 'Documents', identity: OWNER, sdk, env })
+    for (const f of ['invoice.pdf', 'clients/ws/orders/out/report.xlsx', 'clients/ws/orders/fixtures/order.pdf', 'clients/ws/orders/fixtures/.env', 'clients/ws/orders/fixtures/mail.key']) {
+      mkdirSync(dirname(join(root, f)), { recursive: true })
+      writeFileSync(join(root, f), 'x')
+    }
+    expect((await git(root, 'status', '--porcelain', '--untracked-files=all')).split('\n')).toEqual(['?? clients/ws/orders/fixtures/order.pdf'])
+  })
+
   it('writes the scaffold, matches the golden files, and makes a first commit under the owner identity', async () => {
     const made = await createProject({ location: join(scratch, 'projects'), name: 'Acme Orders', blueprint: 'order-intake', identity: OWNER, sdk, env, now: new Date('2026-01-01T00:00:00Z') })
     expect(made.root).toBe(join(scratch, 'projects', 'acme-orders'))
