@@ -86,7 +86,7 @@ export function PlaygroundMoved() {
  * Try a workflow with another input, prompt or model, see what became different, and keep what is better: the first tab of
  * every workflow, from its first run to going live. A try is a test run; it leaves no version behind until it is saved.
  */
-export function Bench({ workflow, owner, onSteps }: { workflow: string; owner: boolean; /** Opens the picture, where steps are added and moved. */ onSteps?: () => void }) {
+export function Bench({ workflow, owner, onSteps, onVersions }: { workflow: string; owner: boolean; /** Opens the picture, where steps are added and moved. */ onSteps?: () => void; /** A version was made, or another one went live. */ onVersions?: () => void }) {
   const Q = useQuery()
   const at = `/api/workflows/${encodeURIComponent(workflow)}/playground`
   const from = Q.get('run')
@@ -206,6 +206,14 @@ export function Bench({ workflow, owner, onSteps }: { workflow: string; owner: b
 
   const bundles = dep.data?.bundles ?? []
   const liveId = dep.data?.labels.live?.bundleId
+  const draftId = dep.data?.labels.draft?.bundleId
+  const known = useRef<string>(undefined)
+  useEffect(() => {
+    if (!dep.data) return
+    const now = `${draftId} ${liveId}`
+    if (known.current !== undefined && known.current !== now) onVersions?.()
+    known.current = now
+  }, [dep.data, draftId, liveId])
   const base = bundles.find((b) => b.id === d?.version)
   const nameOf = (id: string) => verOf(bundles, id)
   const goLive = async () => {

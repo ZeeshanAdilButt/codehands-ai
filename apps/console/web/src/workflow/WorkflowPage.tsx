@@ -116,7 +116,7 @@ export function WorkflowPage({ folder, workflow, owner }: { folder?: string; wor
         </Notice>
       )}
 
-      {tab === 'try' && (blocked ? <EmptyState icon="flask" title="It can be tried once the problems above are fixed" /> : name ? <Bench key={name} workflow={name} owner={owner} onSteps={() => goTo('canvas')} /> : <Skeleton h={320} />)}
+      {tab === 'try' && (blocked ? <EmptyState icon="flask" title="It can be tried once the problems above are fixed" /> : name ? <Bench key={name} workflow={name} owner={owner} onSteps={() => goTo('canvas')} onVersions={() => wf.reload()} /> : <Skeleton h={320} />)}
       {tab === 'canvas' && <CanvasTab key={folder ?? name} folder={folder} d={d} name={name} labels={labels} known={wf.status === 404 || !!wf.data} reload={c.reload} onCode={hosted ? undefined : (id) => goTo('code', { step: id })} step={Q.get('step')} />}
       {tab === 'code' && (folder ? (
         <Suspense fallback={<Loading what="the files" />}>

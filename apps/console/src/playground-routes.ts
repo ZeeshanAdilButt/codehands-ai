@@ -13,6 +13,8 @@ export interface PlaygroundDeps {
   TT: () => string
   models: () => Promise<string[]>
   samples: (workflow: string) => Promise<Sample[]>
+  /** What the menu calls a workflow. */
+  titleOf: (workflow: string) => string
   /** Deploys a draft of a workflow that has none. */
   makeDraft: (workflow: string) => Promise<{ bundleId: string }>
   /** Gives the test systems of the workflow what a run needs. */
@@ -99,7 +101,7 @@ export function playgroundRoutes(api: Hono<Env>, c: ConsoleContext, d: Playgroun
       if (!other) continue
       // a version pins every prompt of the workspace, so what counts is what its steps use
       const used = new Set((await usesOf(other)).flatMap((s) => s.keys))
-      for (const key of keys) if (used.has(key) && !out[key]?.includes(other.workflow)) (out[key] ??= []).push(other.workflow)
+      for (const key of keys) if (used.has(key) && !out[key]?.includes(d.titleOf(other.workflow))) (out[key] ??= []).push(d.titleOf(other.workflow))
     }
     return out
   }

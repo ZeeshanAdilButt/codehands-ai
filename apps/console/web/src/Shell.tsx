@@ -109,6 +109,7 @@ function MyWorkflows({ hosted, hash }: { hosted: boolean; hash: string }) {
     <div className="nav-sub" role="group" aria-label="Your workflows">
       {all.filter((w) => listed.has(w.key)).map((w) => <a key={w.key} href={w.href} aria-current={here(w) ? 'true' : undefined} title={w.name}><span className="nav-label">{w.name}</span></a>)}
       {all.length > MAX_LISTED && <a href="#/workflows" className="nav-more"><span className="nav-label">All {all.length}</span></a>}
+      {!hosted && <a href="#/ask" className="nav-more"><span className="nav-label">+ New workflow</span></a>}
     </div>
   )
 }
