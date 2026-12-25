@@ -81,7 +81,7 @@ They sit behind the same guard as `/v1`, one entry each in `apps/console/src/gat
 | `GET /api/about` | any seat |
 | `GET /api/ai`, `PUT /api/ai/last`, `POST /api/ai/test` | `builder.use` (agency) |
 | `PUT /api/ai/settings` | `ai.configure` (agency owner) |
-| `GET /api/ai/run-with` (who answers the steps that name no real model, whether Claude Code and Codex are ready, and what each live workflow runs with; `?offer=1` for Home, `?fresh=1` to check again) | `builder.use` |
+| `GET /api/ai/run-with` (who answers the steps that name no real model, whether Claude Code and Codex are ready, what each live workflow runs with, and in `local` the names a step can use for them; `?offer=1` for Home, `?fresh=1` to check again) | `builder.use` |
 | `PUT /api/ai/run-with` (`{ model, live? }`; `model: null` is practice answers; `live: true` also moves live and canary; 409 when that choice is not ready) | `ai.configure` (agency owner) |
 | `GET /api/database`, `POST /api/database/test`, `PUT /api/database`, `DELETE /api/database` | `database.configure` (agency owner, no workspace) |
 | interviews, `GET /api/clients...`, `POST /api/clients/:name/check`, `GET /api/clients/:name/rebuild-check`, `GET /api/interviews/:id/changes`, `PUT /api/interviews/:id/lock`, `POST /api/clients/:name/builds`, `GET /api/builds/:id`, `POST /api/builds/:id/reject`, `GET /api/clients/:name/samples` | `builder.use` |

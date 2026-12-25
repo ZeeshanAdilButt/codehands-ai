@@ -45,6 +45,8 @@ The flags were read from `claude --help` and `codex exec --help` on claude 2.1.3
 | A model with an API key | A model that is on under **Models** and whose key is saved | tokens times the price in Models |
 | Practice answers | the stand-ins: free and made up | the practice price in Models |
 
+**A model for one step.** The choice above is for the steps that name no real model. A step can also name its own, in its settings on the canvas or in the Playground: Claude Code, Codex or any model under **Models**, alone or as a fallback chain, a router or a vote. In `workflow.yaml` the two programs are called `local/claude-code` and `local/codex`. A step that names one keeps it whatever the choice above is, and on a server that has no such program it fails and says so.
+
 **What the choice changes.** It is written into each deployment when that is made, so a run can be explained by its deployment later.
 
 - Drafts and staging versions follow a new choice at once.
@@ -61,7 +63,7 @@ The flags were read from `claude --help` and `codex exec --help` on claude 2.1.3
 
 **Only on your own computer.** `pnpm start`, `pnpm console` and the desktop app offer the programs. They do not when `AP_CONSOLE_URL` or `AP_PUBLIC_URL` is another address, when guests may sign in (`AP_GUEST_LOGIN=1`) or in a container. The hosted server (`apps/cli`) never has them.
 
-**Not proven yet.** The options were read from `--help` of Claude Code 2.1.330 and codex-cli 0.164.0 and tried with stand-in programs. No real question was asked with them, so make one small run first and read its answer. Codex may still read a global `AGENTS.md` in its own folder. Test judges are not part of a run: one that names a stand-in still gives practice answers.
+**Not proven yet.** The options were read from `--help` of Claude Code 2.1.330 and codex-cli 0.164.0 and tried with stand-in programs. Real runs of the order workflow went through on one Windows computer with both, also with Codex on one step and Claude Code on the next. On another computer or version, make one small run first and read its answer. Codex may still read a global `AGENTS.md` in its own folder. Test judges are not part of a run: one that names a stand-in still gives practice answers.
 
 ## The interview
 
