@@ -158,6 +158,8 @@ One screen to try a workflow, change it and put the better version to work (`#/p
 - **Result:** every step with its answer, beside the run before it. The steps that gave another answer are open. Earlier tries can be compared, or taken as the next start.
 - **Save as draft** makes a version of each changed prompt and puts a new version of the workflow on draft. **Make live** is for the owner, says how many test cases pass, and is undone on Deployments.
 
+**The draft is older than your files.** A run takes the draft, not the files. When the files hold changes the draft does not have, such as after Ask AI wrote the workflow again, the Playground and Run a test name those files and offer Deploy as draft. A prompt or a model that was saved on screen is newer in the draft, so it is not named.
+
 What is tried is kept in the run (`meta.try`), so trying leaves no version behind. A live run never uses it. A model that was saved here is not written into the files of a workflow: the next deploy from the files takes the old one again, and the screen says so.
 
 ## Blueprints

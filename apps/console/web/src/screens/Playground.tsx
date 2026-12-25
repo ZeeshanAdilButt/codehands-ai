@@ -6,6 +6,8 @@ import { Readable } from '../Readable'
 import { answerName, modelLabel, onPlan } from '../RunWith'
 import { labelOf } from '../readable-value'
 import { Button, EmptyState, LinkButton, Notice, PageHeader, Skeleton, Spinner, confirmDialog, toast } from '../ui'
+import { DraftBehind } from '../DraftBehind'
+import type { Behind } from '../draft-behind'
 import { ChangeList, ErrorState, StatusPill, TextDiff, ago, diffJson, dur, plural, short, usd, useQuery, verOf } from '../operate-ui'
 import { ModelPolicyEditor, modelsUsedInSpec, type ModelSpecUI } from './ModelPolicyEditor'
 
@@ -15,7 +17,7 @@ export const playgroundLink = (workflow: string, at: { run?: string; step?: stri
 
 interface Step { id: string; label: string; model: ModelSpecUI | null; prompts: { key: string; version: number; text: string }[] }
 interface Setup {
-  workflow: string; version: string | null; runWith: string | null; steps: Step[]; models: string[]; fromFolder: boolean
+  workflow: string; version: string | null; runWith: string | null; steps: Step[]; models: string[]; fromFolder: boolean; behind: Behind | null
   samples: { id: string; label: string; expected: string }[]
   sample: { id: string; input: Input } | null
   run: { id: string; status: string; input: Input; purged: boolean; prompts: Record<string, string>; models: Record<string, ModelSpecUI> } | null
@@ -256,6 +258,7 @@ function Bench({ workflow, owner, pick }: { workflow: string; owner: boolean; pi
           <Button variant="primary" icon="play" loading={busy === 'run'} disabled={!d || !!busy || !!blocked} title={blocked ?? 'Ctrl+Enter'} onClick={() => void run()}>Run</Button>
         </div>
       </div>
+      <DraftBehind behind={d?.behind} busy={!!busy} onDeployed={(id) => { setKept(undefined); dep.reload(); Q.set({ version: id }) }} />
       {blocked && <p className="small" style={{ color: 'var(--bad)' }}>{blocked}</p>}
       {kept && <Notice tone="good"><b>Saved on the draft: {kept.words}.</b> {owner ? 'Run it once more, then make it live.' : 'The agency owner can make it live.'}{kept.models && kept.fromFolder ? ' The model is not written into the files of this workflow, so the next deploy from the files takes the old one again.' : ''}</Notice>}
 

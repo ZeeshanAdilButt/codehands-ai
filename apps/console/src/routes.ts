@@ -13,6 +13,7 @@ import {
   takeTurn, writeClientFiles, addRecordedCase, readRecordedCases, runComponentCases, type RecordedCall, specFromBlueprint, refOf, TOPICS, readBlueprintSamples, blueprintSampleFiles, writeFileText, readCases, sampleCases, hasUsableCases, upsertCaseYaml, type InterviewState, type OwnerInput, MAX_REPAIRS,
 } from '@ap/builder'
 import { describeOutcome } from './outcome.ts'
+import { filesAheadOf } from './draft-behind.ts'
 import { fileText, planPrompt, type PromptPlan, type SyncVersion } from './prompt-sync.ts'
 import { repeatScore } from './repeat.ts'
 import { HARNESS_SETTINGS, isStandInModel, modelsInSpec, modelSpecSchema, parseClientTables, parseWorkflow, parseWorkflowYaml, PlatformError, stableStringify, TABLES_FILE, type ModelSpec } from '@ap/core'
@@ -778,6 +779,16 @@ export function builderRoutes(c: ConsoleContext) {
     const bp = c.blueprints.get(workflow)
     return bp ? { kind: 'blueprint', bp, dir: bp.dir } : { kind: 'deployed' }
   }
+  /** What the files of a workflow have that its draft does not: a test runs the draft, so the screens say it. */
+  const draftBehind = async (workflow: string) => {
+    const src = sourceOf(workflow)
+    if (src.kind !== 'folder') return null
+    const at = (await c.p.services.deployments.labels(TT(), workflow)).draft
+    const draft = at && (await c.p.services.deployments.get(TT(), at.bundleId))
+    if (!draft) return null
+    const files = await filesAheadOf(draft, src.name, src.dir, (key) => c.p.services.prompts.versions(TT(), key))
+    return files.length ? { folder: src.name, bundleId: draft.id, files } : null
+  }
   const expectedOf = (e: unknown): { status?: 'finished' | 'waiting' | 'failed'; text: string } => {
     if (typeof e === 'string') return { text: e }
     const st = (e as any)?.status
@@ -934,6 +945,7 @@ export function builderRoutes(c: ConsoleContext) {
       labels,
       samples: samples.map(({ input: _i, ...x }) => x),
       canAddSamples: src.kind === 'folder' && !!src.blueprint && !hasUsableCases(src.dir),
+      behind: await draftBehind(name),
     })
   })
 
@@ -1034,6 +1046,7 @@ export function builderRoutes(c: ConsoleContext) {
       await stagingCopies()
     },
     fromFolder: (name) => sourceOf(name).kind === 'folder',
+    draftBehind,
   })
 
   // ---- Rerun from one box of a finished run ----

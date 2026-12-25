@@ -20,6 +20,8 @@ export interface PlaygroundDeps {
   stageInput: (input: Record<string, unknown>) => Promise<Record<string, unknown>>
   /** Its files are on this computer, so the next deploy takes them. */
   fromFolder: (workflow: string) => boolean
+  /** The files that hold changes the draft does not have. */
+  draftBehind: (workflow: string) => Promise<{ folder: string; bundleId: string; files: string[] } | null>
 }
 
 const Texts = z.record(z.string(), z.string().min(1, 'A prompt cannot be empty.').max(60000))
@@ -96,6 +98,7 @@ export function playgroundRoutes(api: Hono<Env>, c: ConsoleContext, d: Playgroun
     const run = from ? await runRow(name, from) : undefined
     const bundle = await versionOf(name, ctx.req.query('version') ?? run?.bundle_id)
     const samples = await d.samples(name)
+    const behind = await d.draftBehind(name)
     const tried = run?.meta?.try as Tried | undefined
     const picked = samples.find((s) => s.id === ctx.req.query('sample')) ?? samples[0]
     return ctx.json({
@@ -105,6 +108,7 @@ export function playgroundRoutes(api: Hono<Env>, c: ConsoleContext, d: Playgroun
       steps: bundle ? await stepsOf(bundle) : [],
       models: await d.models(),
       fromFolder: d.fromFolder(name),
+      behind: behind && behind.bundleId === bundle?.id ? behind : null,
       samples: samples.map(({ id, label, expected }) => ({ id, label, expected })),
       sample: !run && picked ? { id: picked.id, input: picked.input } : null,
       // values the run page hides stay hidden here too; `run` below puts them back where they were not changed

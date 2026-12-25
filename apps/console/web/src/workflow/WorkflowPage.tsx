@@ -118,7 +118,7 @@ export function WorkflowPage({ folder, workflow, owner }: { folder?: string; wor
         </Suspense>
       ) : hosted ? (wf.data || wf.error ? stored : <Loading what="the files" />) : name ? <NoFolder workflow={name} /> : null)}
       {tab === 'prompts' && <PromptsTab folder={folder} ir={d?.ir} workflow={name} labels={labels} pick={Q.get('prompt')} onPick={(prompt) => Q.set({ prompt })} />}
-      {tab === 'tests' && <TestsTab folder={folder} d={d} workflow={name} ready={!folder || !blocked} deployed={!!wf.data} refresh={deploys} onRan={wf.data ? undefined : wf.reload} onSaved={c.reload} />}
+      {tab === 'tests' && <TestsTab folder={folder} d={d} workflow={name} ready={!folder || !blocked} deployed={!!wf.data} refresh={deploys} onRan={wf.data ? undefined : wf.reload} onSaved={c.reload} deploy={folder && !blocked ? { run: () => void deploy(), busy } : undefined} />}
       {tab === 'runs' && <RunsTab workflow={name} deployed={!!wf.data} />}
       {tab === 'versions' && (Q.get('version') ? <>
         <div className="row"><Button size="sm" icon="chevronLeft" onClick={() => goTo('versions')}>All versions</Button></div>
