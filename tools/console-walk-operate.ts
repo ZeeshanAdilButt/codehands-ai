@@ -94,9 +94,9 @@ export async function walkOperate(browser: Browser, combo: Combo, creds: { owner
   })
   await step('run: try a change in the Playground', async () => {
     await page.click('a:has-text("Try a change")')
-    await page.waitForSelector('.pl-grid .pl-steps')
+    await page.waitForSelector('.pl-flow')
     await page.locator('.pl-left textarea').first().fill('Answer in one line.')
-    await page.waitForSelector('button:has-text("Save as draft")')
+    await page.waitForSelector('button:has-text("Save as a new version")')
   })
   await step('run: a failed run', async () => { await go(`/runs/${failed}`); await page.waitForSelector('.notice.bad'); await page.click('.notice.bad button'); await page.waitForTimeout(300) })
   await step('run: save as a test case dialog', async () => { await go(`/runs/${finished}`); await page.click('button:has-text("Save as a test case")'); await page.waitForSelector('.modal'); await esc('the dialog') })

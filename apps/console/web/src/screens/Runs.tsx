@@ -117,7 +117,7 @@ export function Runs() {
       <PageHead title="Runs" sub={!d ? 'Loading the numbers' : allCount === 0 ? 'Nothing has run yet.' : <>{waitingNow > 0 ? <a href="#/runs?status=waiting">{num(waitingNow)} waiting</a> : 'Nothing is waiting'}, {num(failedNow)} failed, {num(sum('running', 'queued'))} running. {usd(d.totalCostUsd)} spent{filtered ? ' on these' : ''}.</>}>
         <button className="sm quiet op-live" aria-pressed={live} onClick={() => setLive(!live)} title="Refresh the list every 5 seconds while this page is open">{live ? 'Live: on' : 'Live: off'}</button>
         <button className="sm" onClick={list.reload}>Refresh</button>
-        {!hosted && <a className="btn sm pri" href={params.workflow ? playgroundLink(params.workflow) : '#/playground'}>Run a workflow</a>}
+        {!hosted && <a className="btn sm pri" href={params.workflow ? playgroundLink(params.workflow) : '#/workflows'}>Run a workflow</a>}
       </PageHead>
 
       {d && d.items.length > 4 && !offset && (params.sort || 'newest') === 'newest' && <RunStrip runs={d.items} max={narrow ? 40 : 50} say={(r) => sayRun(r, name)} />}
@@ -168,7 +168,7 @@ export function Runs() {
       <Section flush>
         {list.error && !d ? <ErrorState what="runs" error={list.error} retry={list.reload} /> : !d ? <Skeleton rows={8} label="Loading runs" /> : d.items.length === 0 ? (
           filtered ? <EmptyState title="No runs match these filters" action={<button onClick={clear}>Clear filters</button>}>Try a wider date range, another status, or a shorter search.</EmptyState>
-            : <EmptyState title="No runs yet" action={<>{!hosted && <a className="btn pri" href="#/playground">Run a sample</a>}<a href="#/workflows"><button>Open a workflow</button></a><a href="#/schedules"><button>Set up a schedule</button></a></>}>A run starts when an email or a web request comes in, when a schedule is due, or when you start one yourself. It shows up here the moment it begins.</EmptyState>
+            : <EmptyState title="No runs yet" action={<>{!hosted && <a className="btn pri" href="#/workflows">Try a workflow</a>}<a href="#/workflows"><button>Open a workflow</button></a><a href="#/schedules"><button>Set up a schedule</button></a></>}>A run starts when an email or a web request comes in, when a schedule is due, or when you start one yourself. It shows up here the moment it begins.</EmptyState>
         ) : (
           <DataTable<RunRow> caption="Runs" rows={d.items} rowKey={(r) => r.id} rowHref={(r) => `#/runs/${r.id}`} columns={columns(fresh.current, name)} />
         )}

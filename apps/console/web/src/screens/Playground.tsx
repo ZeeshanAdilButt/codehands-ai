@@ -1,23 +1,29 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { ApiError, GET, POST, useGet } from '../api'
 import type { Touch } from '../data-view'
 import { Touches } from '../Touches'
 import { Readable } from '../Readable'
 import { answerName, modelLabel, onPlan } from '../RunWith'
 import { labelOf } from '../readable-value'
-import { Button, EmptyState, LinkButton, Notice, PageHeader, Skeleton, Spinner, confirmDialog, toast } from '../ui'
+import { Button, EmptyState, KIND_LABEL, KindIcon, Notice, Skeleton, Spinner, confirmDialog, toast } from '../ui'
 import { DraftBehind } from '../DraftBehind'
 import type { Behind } from '../draft-behind'
 import { ChangeList, ErrorState, StatusPill, TextDiff, ago, diffJson, dur, plural, short, usd, useQuery, verOf } from '../operate-ui'
 import { ModelPolicyEditor, modelsUsedInSpec, type ModelSpecUI } from './ModelPolicyEditor'
 
-/** The address of the Playground, set to a run, a sample, a step or a version. */
-export const playgroundLink = (workflow: string, at: { run?: string; step?: string; version?: string } = {}) =>
-  `#/playground?${new URLSearchParams(Object.entries({ workflow, ...at }).filter((e): e is [string, string] => !!e[1]))}`
+/** Where a workflow is tried and changed, set to a run, a sample, a step or a version. */
+export const playgroundLink = (workflow: string, at: { run?: string; step?: string; version?: string; sample?: string } = {}) =>
+  `#/workflow/${encodeURIComponent(workflow)}?${new URLSearchParams(Object.entries({ tab: 'try', ...at }).filter((e): e is [string, string] => !!e[1]))}`
 
 interface Step { id: string; label: string; model: ModelSpecUI | null; prompts: { key: string; version: number; text: string }[] }
 interface Setup {
   workflow: string; version: string | null; runWith: string | null; steps: Step[]; models: string[]; fromFolder: boolean; behind: Behind | null
+  /** Every step, in order. */
+  flow: { id: string; label: string; kind: string }[]
+  /** Prompt to the other workflows that use it too. */
+  shared: Record<string, string[]>
+  /** The fields the trigger takes, when there is no sample to start from. */
+  blank: Input
   samples: { id: string; label: string; expected: string }[]
   sample: { id: string; input: Input } | null
   run: { id: string; status: string; input: Input; purged: boolean; prompts: Record<string, string>; models: Record<string, ModelSpecUI> } | null
@@ -31,6 +37,8 @@ type Input = Record<string, unknown>
 const going = (s: string) => s === 'queued' || s === 'running'
 const HIDDEN = /\[REDACTED_[A-Z_]+\]/
 const specWords = (m: ModelSpecUI | null | undefined) => (!m ? 'the default model' : typeof m === 'string' ? modelLabel(m) : `${m.strategy} (${modelsUsedInSpec(m).map(modelLabel).join(', ')})`)
+/** A field left empty in a form that started empty was not given. */
+const filled = (i: Input): Input => Object.fromEntries(Object.entries(i).filter(([, v]) => v !== ''))
 const without = <T,>(o: Record<string, T>, key: string) => Object.fromEntries(Object.entries(o).filter(([k]) => k !== key))
 
 /** Reads a run until it is over or waits. */
@@ -63,37 +71,22 @@ function useRun(id: string | undefined) {
   return { data, error }
 }
 
-/**
- * Try a workflow with another input, prompt or model, see what became different, and keep what is better: one screen from the
- * first run to going live. A try is a test run; it leaves no version behind until it is saved.
- */
-export function Playground({ owner }: { owner: boolean }) {
+/** Old links to the Playground, which had a screen of its own, open the workflow they are about. */
+export function PlaygroundMoved() {
   const Q = useQuery()
-  const deployed = useGet<{ name: string }[]>('/v1/workflows')
-  const folders = useGet<{ workflow?: string }[]>('/api/clients')
-  const names = useMemo(() => [...new Set([...(deployed.data ?? []).map((w) => w.name), ...(folders.data ?? []).flatMap((f) => (f.workflow ? [f.workflow] : []))])].sort(), [deployed.data, folders.data])
-  const workflow = Q.get('workflow') || names[0] || ''
-  const ready = deployed.data && (folders.data || folders.error)
-  const pick = (
-    <label className="field">Workflow
-      <select value={workflow} onChange={(e) => Q.set({ workflow: e.target.value, run: undefined, sample: undefined, step: undefined, version: undefined })}>
-        {!names.includes(workflow) && <option value={workflow}>{workflow}</option>}
-        {names.map((n) => <option key={n}>{n}</option>)}
-      </select>
-    </label>
-  )
-  return (
-    <>
-      <PageHeader title="Playground" description="Change the input, a prompt or a model, run it, and compare. Nothing changes for live runs until you make a version live." />
-      {deployed.error && !deployed.data ? <ErrorState what="the workflows" error={deployed.error} retry={deployed.reload} />
-        : !ready && !workflow ? <Skeleton h={320} />
-        : !workflow ? <EmptyState icon="workflow" title="No workflow to try yet" action={<LinkButton variant="primary" href="#/ask">Ask AI to build one</LinkButton>}>Build one with Ask AI or start from a blueprint.</EmptyState>
-        : <Bench key={workflow} workflow={workflow} owner={owner} pick={pick} />}
-    </>
-  )
+  useEffect(() => {
+    const workflow = Q.get('workflow')
+    const { run, step, version, sample } = Object.fromEntries(Q.q)
+    location.replace(workflow ? playgroundLink(workflow, { run, step, version, sample }) : '#/workflows')
+  }, [])
+  return <Skeleton h={320} />
 }
 
-function Bench({ workflow, owner, pick }: { workflow: string; owner: boolean; pick: ReactNode }) {
+/**
+ * Try a workflow with another input, prompt or model, see what became different, and keep what is better: the first tab of
+ * every workflow, from its first run to going live. A try is a test run; it leaves no version behind until it is saved.
+ */
+export function Bench({ workflow, owner, onSteps }: { workflow: string; owner: boolean; /** Opens the picture, where steps are added and moved. */ onSteps?: () => void }) {
   const Q = useQuery()
   const at = `/api/workflows/${encodeURIComponent(workflow)}/playground`
   const from = Q.get('run')
@@ -133,13 +126,34 @@ function Bench({ workflow, owner, pick }: { workflow: string; owner: boolean; pi
   const ended = result.data && !going(result.data.run.status) ? result.data.run.id : undefined
   useEffect(() => { if (ended) tries.reload() }, [ended])
 
+  // a new workflow has no version yet; its first draft is made when it is opened, so its prompts are here before anything ran
+  const [noDraft, setNoDraft] = useState<string>()
+  const leftRef = useRef<HTMLElement>(null)
+  const asking = useRef(false)
+  const firstDraft = async () => {
+    if (asking.current) return
+    asking.current = true
+    setNoDraft(undefined)
+    try {
+      await POST(`${at}/draft`)
+      setup.reload()
+      dep.reload()
+    } catch (e) {
+      setNoDraft((e as Error).message)
+    } finally {
+      asking.current = false
+    }
+  }
+  const needsDraft = !!d && !d.version && d.fromFolder
+  useEffect(() => { if (needsDraft) void firstDraft() }, [needsDraft])
+
   const steps = d?.steps ?? []
   const step = steps.find((s) => s.id === Q.get('step')) ?? steps.find((s) => s.prompts.length) ?? steps[0]
   const original = Object.fromEntries(steps.flatMap((s) => s.prompts.map((p) => [p.key, p])))
   const changedTexts = Object.fromEntries(Object.entries(texts).filter(([k, t]) => original[k] && original[k].text !== t))
   const changedModels = Object.fromEntries(Object.entries(models).filter(([id, m]) => { const s = steps.find((x) => x.id === id); return s && JSON.stringify(s.model) !== JSON.stringify(m) }))
   const changes = Object.keys(changedTexts).length + Object.keys(changedModels).length
-  const first = d?.run?.input ?? d?.sample?.input ?? {}
+  const first = d?.run?.input ?? d?.sample?.input ?? d?.blank ?? {}
   const inputChanged = !!input && JSON.stringify(input) !== JSON.stringify(first)
   const empty = Object.entries(changedTexts).find(([, t]) => !t.trim())?.[0]
   const blocked = badInput.length ? `The input field ${badInput.join(', ')} is not valid JSON.` : empty ? `The prompt ${empty} is empty.` : d?.run?.purged ? 'The data of this run was deleted. Pick a sample or another run.' : undefined
@@ -155,7 +169,7 @@ function Bench({ workflow, owner, pick }: { workflow: string; owner: boolean; pi
     try {
       const r = await POST<{ runId: string; bundleId: string }>(`${at}/run`, {
         ...(d?.run ? { run: d.run.id } : d?.sample ? { sample: d.sample.id } : {}), ...(d?.version ? { bundleId: d.version } : {}),
-        ...(input ? { input } : {}), prompts: changedTexts, models: changedModels, ...(record && !inputChanged ? { record } : {}), ...(allowStaging ? { allowStaging } : {}),
+        ...(input ? { input: d?.run || d?.sample ? input : filled(input) } : {}), prompts: changedTexts, models: changedModels, ...(record && !inputChanged ? { record } : {}), ...(allowStaging ? { allowStaging } : {}),
       })
       // beside the run it was made from the first time, then beside the one that was on the screen
       setAgainst(shown ?? d?.run?.id)
@@ -233,18 +247,17 @@ function Bench({ workflow, owner, pick }: { workflow: string; owner: boolean; pi
   return (
     <>
       <div className="pl-bar">
-        {pick}
-        <label className="field pl-from">Input from
+        <label className="field pl-from">Try it with
           <select value={from ? `r:${from}` : `s:${d?.sample?.id ?? asked}`} onChange={(e) => startFrom(e.target.value)}>
             {!!d?.samples.length && <optgroup label="Samples">{d.samples.map((s) => <option key={s.id} value={`s:${s.id}`}>{s.label}</option>)}</optgroup>}
-            {!d?.samples.length && !from && <option value="s:">Type it below</option>}
+            {!d?.samples.length && !from && <option value="s:">What I type below</option>}
             <optgroup label="Runs">
               {from && <option value={`r:${from}`}>Run {short(from)}</option>}
               {runs.map((r) => <option key={r.id} value={`r:${r.id}`}>{r.about ? `${r.about.slice(0, 60)}, ` : ''}{short(r.id)}, {ago(r.createdAt)}</option>)}
             </optgroup>
           </select>
         </label>
-        <label className="field">Version
+        <label className="field">Workflow version
           <select value={d?.version ?? ''} disabled={!bundles.length} onChange={(e) => { setKept(undefined); Q.set({ version: e.target.value }) }}>
             {!d?.version && <option value="">Not deployed yet</option>}
             {d?.version && !base && <option value={d.version}>{short(d.version)}</option>}
@@ -253,8 +266,8 @@ function Bench({ workflow, owner, pick }: { workflow: string; owner: boolean; pi
         </label>
         <span className="grow" />
         <div className="pl-acts">
-          {changes > 0 && d?.version && <Button loading={busy === 'keep'} disabled={!!busy || !!empty} title="Saves the prompts as new versions and puts them on the draft" onClick={() => void keep()}>Save as draft</Button>}
-          {changes === 0 && base && base.id !== liveId && <Button icon="rocket" loading={busy === 'live'} disabled={!!busy || !owner} title={owner ? undefined : 'Only the agency owner makes a version live'} onClick={() => void goLive()}>Make {nameOf(base.id).toLowerCase()} live</Button>}
+          {changes > 0 && d?.version && <Button loading={busy === 'keep'} disabled={!!busy || !!empty} title="Saves the prompts as new versions and puts them on the draft" onClick={() => void keep()}>Save as a new version</Button>}
+          {changes === 0 && !!shown && result.data?.run?.status !== 'failed' && base && base.id !== liveId && <Button icon="rocket" loading={busy === 'live'} disabled={!!busy || !owner} title={owner ? undefined : 'Only the agency owner makes a version live'} onClick={() => void goLive()}>Make {nameOf(base.id).toLowerCase()} live</Button>}
           <Button variant="primary" icon="play" loading={busy === 'run'} disabled={!d || !!busy || !!blocked} title={blocked ?? 'Ctrl+Enter'} onClick={() => void run()}>Run</Button>
         </div>
       </div>
@@ -263,18 +276,15 @@ function Bench({ workflow, owner, pick }: { workflow: string; owner: boolean; pi
       {kept && <Notice tone="good"><b>Saved on the draft: {kept.words}.</b> {owner ? 'Run it once more, then make it live.' : 'The agency owner can make it live.'}{kept.models && kept.fromFolder ? ' The model is not written into the files of this workflow, so the next deploy from the files takes the old one again.' : ''}</Notice>}
 
       {setup.error && !d ? <ErrorState what="this workflow" error={setup.error} retry={setup.reload} /> : !d ? <Skeleton h={320} /> : (
-        <div className="pl-grid">
-          <section className="pl-left" aria-label="What to try">
-            {steps.length > 0 ? <>
-              <div className="pl-head"><h2>Prompt and model</h2>{changes > 0 && <button type="button" className="sm quiet" onClick={() => { setTexts({}); setModels({}) }}>Undo {plural(changes, 'change')}</button>}</div>
-              <div className="pl-steps" role="group" aria-label="Step to change">
-                {steps.map((s) => {
-                  const mine = !!changedModels[s.id] || s.prompts.some((p) => p.key in changedTexts)
-                  return <button key={s.id} type="button" aria-pressed={s.id === step?.id} onClick={() => Q.set({ step: s.id })}>{s.label}{mine && <span className="pl-dot" role="img" aria-label="changed" />}</button>
-                })}
-              </div>
-              {step && <StepEditor key={step.id} step={step} all={d.models} texts={texts} model={changedModels[step.id]} onText={(k, t) => setTexts(t === undefined ? without(texts, k) : { ...texts, [k]: t })} onModel={(m) => setModels(m === undefined ? without(models, step.id) : { ...models, [step.id]: m })} />}
-            </> : <p className="muted">{d.version ? 'No step of this workflow uses a prompt or a model, so only the input can change.' : 'The first run deploys a draft. Its prompts can be changed here after that.'}</p>}
+        <>
+        {needsDraft && (noDraft ? <Notice tone="bad" action={<Button size="sm" onClick={() => void firstDraft()}>Try again</Button>}>This workflow cannot be tried yet. {noDraft}</Notice> : <p className="row muted"><Spinner /> Getting it ready to try</p>)}
+        {d.flow.length > 0 && <FlowStrip flow={d.flow} steps={steps} at={step?.id} changed={(s) => !!changedModels[s.id] || s.prompts.some((p) => p.key in changedTexts)} onPick={(id) => Q.set({ step: id })} onSteps={onSteps} />}
+        {!needsDraft && <div className="pl-grid">
+          <section className="pl-left" ref={leftRef} aria-label="What to try">
+            {step ? <>
+              <div className="pl-head"><h2>{step.label}</h2>{changes > 0 && <button type="button" className="sm quiet" onClick={() => { setTexts({}); setModels({}) }}>Undo {plural(changes, 'change')}</button>}</div>
+              <StepEditor key={step.id} step={step} all={d.models} shared={d.shared} texts={texts} model={changedModels[step.id]} onText={(k, t) => setTexts(t === undefined ? without(texts, k) : { ...texts, [k]: t })} onModel={(m) => setModels(m === undefined ? without(models, step.id) : { ...models, [step.id]: m })} />
+            </> : <p className="muted">No step of this workflow uses a prompt or a model, so only the input can change.</p>}
 
             <div className="pl-head"><h2>Input</h2>{inputChanged && <button type="button" className="sm quiet" onClick={() => { setInput(undefined); setBadInput([]) }}>Undo</button>}</div>
             <InputForm key={start} value={first} onChange={setInput} onBad={setBadInput} fresh={!input} />
@@ -285,7 +295,7 @@ function Bench({ workflow, owner, pick }: { workflow: string; owner: boolean; pi
           <section className="pl-right" aria-label="Result">
             {!shown ? <EmptyState icon="play" title="Nothing has run yet" action={<Button variant="primary" icon="play" disabled={!!busy || !!blocked} onClick={() => void run()}>Run</Button>}>Run it once as it is. Then change something and run it again: both results stand side by side.</EmptyState>
               : result.error ? <ErrorState what="the run" error={result.error} />
-              : <Result now={result.data} before={other.data} waitBefore={!!against} label={(id) => steps.find((s) => s.id === id)?.label} workflow={workflow} />}
+              : <Result now={result.data} before={other.data} waitBefore={!!against} label={(id) => steps.find((s) => s.id === id)?.label} workflow={workflow} canChange={(id) => id !== step?.id && steps.some((s) => s.id === id)} onChange={(id) => { Q.set({ step: id }); leftRef.current?.scrollIntoView({ block: 'nearest' }) }} />}
             {!!tries.data?.length && (
               <section className="pl-tries" aria-labelledby="pl-tries">
                 <h2 id="pl-tries">Earlier tries</h2>
@@ -294,7 +304,7 @@ function Bench({ workflow, owner, pick }: { workflow: string; owner: boolean; pi
                     <li key={t.id} data-on={t.id === shown || undefined}>
                       <button type="button" className="pl-try" aria-current={t.id === shown || undefined} onClick={() => { if (t.id === against) setAgainst(undefined); setShown(t.id) }}>
                         <span>{changedWords(t, (id) => steps.find((s) => s.id === id)?.label ?? id)}</span>
-                        <span className="small muted">{ago(t.createdAt)}, {dur(t.ms)}, {usd(t.costUsd)}{t.version !== d.version && bundles.length ? `, ${nameOf(t.version)}` : ''}</span>
+                        <span className="small muted">{ago(t.createdAt)}, {dur(t.ms)}, {usd(t.costUsd)}{bundles.length ? `, ${nameOf(t.version)}` : ''}</span>
                       </button>
                       <StatusPill status={t.status} />
                       {t.id !== shown && <button type="button" className="sm quiet" aria-pressed={t.id === against} onClick={() => setAgainst(t.id === against ? undefined : t.id)}>{t.id === against ? 'Compared' : 'Compare'}</button>}
@@ -305,27 +315,48 @@ function Bench({ workflow, owner, pick }: { workflow: string; owner: boolean; pi
               </section>
             )}
           </section>
-        </div>
+        </div>}
+        </>
       )}
     </>
   )
 }
 
+/** The workflow as one line of steps. The ones with a prompt or a model open here; the others only show where they stand. */
+function FlowStrip({ flow, steps, at, changed, onPick, onSteps }: { flow: Setup['flow']; steps: Step[]; at?: string; changed: (s: Step) => boolean; onPick: (id: string) => void; onSteps?: () => void }) {
+  return (
+    <div className="pl-flow">
+      <ol className="pl" aria-label="Steps of the workflow">
+        {flow.map((f) => {
+          const s = steps.find((x) => x.id === f.id)
+          const mine = s && changed(s)
+          const inside = <>
+            <span className="pl-icon"><KindIcon kind={f.kind} size={14} /></span>
+            <span className="pl-text"><span className="pl-name">{f.label}</span><span className="pl-note">{mine ? 'Changed, not saved' : s ? (s.prompts.length ? 'Prompt and model' : 'Model') : KIND_LABEL[f.kind] ?? 'Step'}</span></span>
+          </>
+          return <li key={f.id} data-state={s ? undefined : 'plain'} data-changed={mine || undefined}>{s ? <button type="button" aria-pressed={f.id === at} onClick={() => onPick(f.id)}>{inside}</button> : <span className="pl-still">{inside}</span>}</li>
+        })}
+      </ol>
+      {onSteps && <button type="button" className="sm quiet" onClick={onSteps}>Add or change steps</button>}
+    </div>
+  )
+}
+
 const changedWords = (t: Try, label: (id: string) => string) => {
   const parts = [...t.prompts.map((p) => `Prompt ${p}`), ...Object.entries(t.models).map(([id, m]) => `${label(id)} on ${m.split(', ').map(modelLabel).join(', ')}`), ...(t.input ? ['Input changed'] : [])]
-  return `${parts.length ? parts.join(', ') : 'No change'}${t.record ? ' (from the record)' : ''}`
+  return `${parts.length ? parts.join(', ') : 'As saved'}${t.record ? ' (from the record)' : ''}`
 }
 
 /** One step: the text of its prompts, with the saved versions to go back to, and its model. */
-function StepEditor({ step, all, texts, model, onText, onModel }: { step: Step; all: string[]; texts: Record<string, string>; model?: ModelSpecUI; onText: (key: string, text: string | undefined) => void; onModel: (m: ModelSpecUI | undefined) => void }) {
+function StepEditor({ step, all, shared, texts, model, onText, onModel }: { step: Step; all: string[]; shared: Record<string, string[]>; texts: Record<string, string>; model?: ModelSpecUI; onText: (key: string, text: string | undefined) => void; onModel: (m: ModelSpecUI | undefined) => void }) {
   const [more, setMore] = useState(typeof model === 'object')
   return (
     <div className="col" style={{ gap: 'var(--s3)' }}>
-      {step.prompts.map((p) => <PromptField key={`${p.key} ${p.version}`} p={p} text={texts[p.key]} onText={(t) => onText(p.key, t === p.text ? undefined : t)} />)}
-      {more ? <ModelPolicyEditor value={model} models={all} onChange={onModel} allowKeepSame keepLabel={`As in this version (${specWords(step.model)})`} /> : (
+      {step.prompts.map((p) => <PromptField key={`${p.key} ${p.version}`} p={p} shared={shared[p.key]} text={texts[p.key]} onText={(t) => onText(p.key, t === p.text ? undefined : t)} />)}
+      {more ? <ModelPolicyEditor value={model} models={all} onChange={onModel} allowKeepSame keepLabel={`As saved: ${specWords(step.model)}`} /> : (
         <label className="field">Model
           <select value={typeof model === 'string' ? model : ''} onChange={(e) => (e.target.value === '+' ? setMore(true) : onModel(e.target.value || undefined))}>
-            <option value="">As in this version ({specWords(step.model)})</option>
+            <option value="">As saved: {specWords(step.model)}</option>
             {all.filter((m) => m !== step.model).map((m) => <option key={m} value={m}>{modelLabel(m)}</option>)}
             <option value="+">Several models with rules</option>
           </select>
@@ -335,7 +366,7 @@ function StepEditor({ step, all, texts, model, onText, onModel }: { step: Step; 
   )
 }
 
-function PromptField({ p, text, onText }: { p: Step['prompts'][number]; text?: string; onText: (t: string) => void }) {
+function PromptField({ p, shared, text, onText }: { p: Step['prompts'][number]; shared?: string[]; text?: string; onText: (t: string) => void }) {
   const saved = useGet<{ versions: { id: string; version: number; text: string; labels: string[] }[] }>(`/v1/prompts/${encodeURIComponent(p.key)}`)
   const now = text ?? p.text
   const versions = saved.data?.versions ?? []
@@ -344,20 +375,22 @@ function PromptField({ p, text, onText }: { p: Step['prompts'][number]; text?: s
   return (
     <div className="col" style={{ gap: 'var(--s1)' }}>
       <div className="pl-prompt">
-        <label htmlFor={`pl-${p.key}`}>{p.key}</label>
+        <label htmlFor={`pl-${p.key}`} title={p.key}>Prompt</label>
         <select aria-label={`Version of ${p.key}`} value={same ?? ''} onChange={(e) => { const v = versions.find((x) => x.version === Number(e.target.value)); if (v) onText(v.text) }}>
           {same === undefined && <option value="">Not saved</option>}
-          {!versions.length && <option value={p.version}>Version {p.version}</option>}
-          {versions.map((v) => <option key={v.id} value={v.version}>Version {v.version}{v.labels.length ? ` (${v.labels.join(', ')})` : ''}</option>)}
+          {!versions.length && <option value={p.version}>Prompt version {p.version}</option>}
+          {versions.map((v) => <option key={v.id} value={v.version}>Prompt version {v.version}{v.labels.length ? ` (${v.labels.join(', ')})` : ''}</option>)}
         </select>
       </div>
       <textarea id={`pl-${p.key}`} className="mono" rows={Math.min(18, Math.max(7, now.split('\n').length + 1))} value={now} onChange={(e) => onText(e.target.value)} />
+      {!!shared?.length && <span className="small muted">Also used by {shared.join(', ')}. A saved change reaches {shared.length === 1 ? 'it' : 'them'} at the next deploy.</span>}
       {now !== p.text && <div className="row"><button type="button" className="sm quiet" aria-expanded={diff} onClick={() => setDiff(!diff)}>{diff ? 'Hide the difference' : `Show the difference with version ${p.version}`}</button><button type="button" className="sm quiet" onClick={() => onText(p.text)}>Undo</button></div>}
       {diff && now !== p.text && <TextDiff a={p.text} b={now} />}
     </div>
   )
 }
 
+const LONG = /^(body|text|message|content|description|notes?)$/i
 /** The input as fields. A list or a group of fields is edited as JSON. */
 function InputForm({ value, onChange, onBad, fresh }: { value: Input; onChange: (v: Input) => void; onBad: (fields: string[]) => void; fresh: boolean }) {
   const [draft, setDraft] = useState<Input>(value)
@@ -387,7 +420,7 @@ function InputForm({ value, onChange, onBad, fresh }: { value: Input; onChange: 
         if (typeof value[k] === 'number') return <label key={k} className="field">{labelOf(k)}<input type="number" step="any" value={typeof v === 'number' ? v : ''} onChange={(e) => set({ ...draft, [k]: e.target.value === '' ? null : Number(e.target.value) })} /></label>
         if (typeof value[k] === 'string') {
           const s = String(v ?? '')
-          const long = String(value[k]).length > 70 || String(value[k]).includes('\n')
+          const long = LONG.test(k) || String(value[k]).length > 70 || String(value[k]).includes('\n')
           return <label key={k} className="field">{labelOf(k)}{long ? <textarea rows={Math.min(14, Math.max(4, s.split('\n').length + 1))} value={s} onChange={(e) => set({ ...draft, [k]: e.target.value })} /> : <input type="text" value={s} onChange={(e) => set({ ...draft, [k]: e.target.value })} />}</label>
         }
         if (Array.isArray(value[k]) && !(value[k] as unknown[]).length) return null
@@ -399,7 +432,7 @@ function InputForm({ value, onChange, onBad, fresh }: { value: Input; onChange: 
 }
 
 /** What a run gave, step by step, beside another run when there is one. The steps that gave another answer are open. */
-function Result({ now, before, waitBefore, label, workflow }: { now?: RunData; before?: RunData; waitBefore: boolean; label: (id: string) => string | undefined; workflow: string }) {
+function Result({ now, before, waitBefore, label, workflow, canChange, onChange }: { canChange: (id: string) => boolean; onChange: (id: string) => void; now?: RunData; before?: RunData; waitBefore: boolean; label: (id: string) => string | undefined; workflow: string }) {
   const g = useGet<{ ir: { nodes: Record<string, { label?: string }> } }>(now?.run.bundleId ? `/v1/workflows/${encodeURIComponent(workflow)}/graph?bundle=${now.run.bundleId}` : null)
   // asked again whenever another step is done
   const data = useGet<Touch[]>(now?.nodes.length ? `/v1/runs/${now.run.id}/data?after=${now.nodes.length}-${now.run.status}` : null)
@@ -438,6 +471,7 @@ function Result({ now, before, waitBefore, label, workflow }: { now?: RunData; b
             <details open={before ? differs : n === last} data-differs={differs || undefined}>
               <summary><b>{name(n.nodeId)}{n.visit > 1 ? ` (${n.visit})` : ''}</b><span className="small muted">{[n.status !== 'ok' && (n.status === 'running' && now.run.status === 'waiting' ? 'waiting' : n.status), n.port && n.port !== 'default' && `went to ${n.port}`, n.model && answerName(n.model), n.ms !== null && dur(n.ms)].filter(Boolean).join(', ')}</span>{before && <span className="pl-same" data-differs={differs || undefined}>{!o ? 'New' : differs ? 'Different' : 'Same'}</span>}</summary>
               {n.error && <p className="small op-wrap" style={{ color: 'var(--bad)' }}>{n.error}</p>}
+              {canChange(n.nodeId) && <div><button type="button" className="sm quiet" onClick={() => onChange(n.nodeId)}>Change this step</button></div>}
               <Touches all={data.data} step={n.nodeId} visit={n.visit} />
               {before && o && differs ? <SideBySide before={o} after={n} /> : <Readable value={n.output} none={n.status === 'running' ? 'No answer yet.' : 'No answer was recorded.'} />}
             </details>
