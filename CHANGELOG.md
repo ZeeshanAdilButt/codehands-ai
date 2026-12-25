@@ -17,6 +17,11 @@ before runs has no number after the next upgrade: it is used, but the screen say
 
 ### Added
 
+- Speak: answer the questions of Ask AI by voice. In the desktop app it turns on the voice typing of Windows.
+- Free AI in AI settings: use a model that Ollama runs on this computer, or a free Google Gemini key.
+- A blueprint you started from offers to continue the conversation, or to open the workflow it wrote.
+- New projects keep PDF, Word, Excel, PowerPoint and ZIP files out of git, except the samples in `fixtures/`.
+- The desktop app starts with a project open: the last one used, or a first one called "My workspace".
 - Phase models & cost: choose a provider and model for Understand, Plan, Analyze, Implement and Review, and see the calls, tokens
   and costs of each workflow. An AI review of a build can be asked for before a person accepts it.
 - Continue from files: a teammate opens a clone of the project and goes on from the saved plan, without the earlier chat.

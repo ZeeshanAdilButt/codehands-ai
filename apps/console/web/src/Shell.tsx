@@ -352,7 +352,8 @@ export function Shell({ me, reloadMe }: { me: Me; reloadMe: () => Promise<void> 
 
       <div className="content">
         <main id="main" ref={mainRef} tabIndex={-1} className={`main ${wide ? 'wide' : ''}`} key={`${tenant}:${projectsGet.data?.current?.key ?? ''}:${currentKey}:${wide ? first + second : ''}`}>
-          {desktop && !!projectsGet.data!.current && <ProjectHeader info={projectsGet.data!} />}
+          {/* Projects shows the same project, with the same buttons */}
+          {desktop && !!projectsGet.data!.current && current?.path !== '/projects' && <ProjectHeader info={projectsGet.data!} />}
           {!desktop && about.data?.firstLoginPending && <FirstPasswordBanner onChange={() => setChanging(true)} />}
           <Hosted.Provider value={hosted}><Guest.Provider value={me.guest === true}>{inSettings ? (
             <div className="settings">

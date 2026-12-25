@@ -42,8 +42,13 @@ The flags were read from `claude --help` and `codex exec --help` on claude 2.1.3
 | --- | --- | --- |
 | Claude Code on this computer | `claude -p`, signed in with a Claude account | $0 on your plan. With "Let Claude Code use ANTHROPIC_API_KEY" ticked and a key in use: the program's own figure |
 | Codex on this computer | `codex exec`, signed in with ChatGPT. An API key sign-in is refused | $0 on your plan |
-| A model with an API key | A model that is on under **Models** and whose key is saved | tokens times the price in Models |
+| Another model | A model that is on under **Models** and whose key is saved, or a free one (below) | tokens times the price in Models |
 | Practice answers | the stand-ins: free and made up | the practice price in Models |
+
+**Free AI** in AI settings has two ways to go without a paid account. Both use the OpenAI-compatible API, so saving one replaces a compatible API that was saved before (the screen asks first), and both put the model under **Models** at price 0.
+
+- **Ollama**, a program that runs models on this computer. The app looks for it at `http://127.0.0.1:11434`, only when the console serves the person at this computer, and lists the models it has; it installs nothing. Models that Ollama runs on its own servers are left out. Ollama cuts a text that is longer than its context length without saying so, and Ask AI sends long ones, so set the context length to 32k or more. Without a graphics card a small model is fine for short steps and slow for Ask AI.
+- **A Google Gemini key** from Google AI Studio. The free plan has a daily limit, and Google may use what is sent to improve its products, so it is not for real client data.
 
 **What the choice changes.** It is written into each deployment when that is made, so a run can be explained by its deployment later.
 
@@ -78,6 +83,8 @@ State lives in `.data/console/interviews/ID.json`, so an interview can be stoppe
 - Questions come with the reason only the owner can answer them.
 
 **Each turn.** The prompt carries the library catalog, the current spec, the checklist, the whole question log and the last messages. The model answers one JSON object: `say`, `spec_patch`, `checklist`, `questions`, `ready`. If the reply is not usable the builder tells the model why and asks once more; if that fails the owner's message is kept and the error is shown in plain words.
+
+**Speak** under a text box of Ask AI turns speech into text in that box, to read and change before it is sent. It uses the speech recognition of the browser (Chrome and Edge), which may send the sound to the maker of the browser; Code Hands AI never gets or keeps the sound. The desktop window has no such service, so there Speak puts the cursor in the box and turns on the voice typing of Windows (the same as Windows + H), which types what is said; Speak again turns it off. When Windows does not start it, the page names the keys.
 
 **The canvas** is drawn from the spec after every turn, so the workflow forms while the owner answers.
 

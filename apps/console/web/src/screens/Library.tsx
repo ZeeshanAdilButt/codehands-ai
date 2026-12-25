@@ -1,5 +1,6 @@
 import { useMemo } from 'react'
-import { go, useGet } from '../api'
+import { go, useGet, when } from '../api'
+import { resumeBlueprint, type Resume, type SavedInterview } from '../resume'
 import { Button, LinkButton, PageHeader, Select } from '../ui'
 import { Async, EmptyState, ErrorState, SearchBox, Skeleton, plural, useNarrow, useQuery } from '../operate-ui'
 
@@ -21,6 +22,8 @@ export function Blueprints() {
   if (type) u.set('businessType', type)
   const list = useGet<Bp[]>(`/v1/blueprints?${u}`)
   const all = useGet<Bp[]>('/v1/blueprints')
+  // refused without an open project, and then nothing was started either
+  const saved = useGet<SavedInterview[]>('/api/interviews')
   const types = useMemo(() => [...new Set((all.data ?? []).flatMap((b) => b.businessTypes))].sort(), [all.data])
   const systems = useMemo(() => [...new Set((all.data ?? []).flatMap((b) => b.systems.map((s) => s.name)))].sort(), [all.data])
   const filtered = !!(q || type || needs)
@@ -49,23 +52,27 @@ export function Blueprints() {
               {shown.map((b) => (
                 <a key={b.name} href={`#/blueprints?${new URLSearchParams({ ...(q ? { q } : {}), ...(type ? { type } : {}), ...(needs ? { needs } : {}), open: b.name })}`} aria-current={b.name === picked?.name ? 'true' : undefined}>
                   <b>{b.title}</b>
+                  {resumeBlueprint(saved.data, b.name) && <span className="small bp-started">{resumeBlueprint(saved.data, b.name)!.state}</span>}
                   <span className="small muted">{b.summary}</span>
                 </a>
               ))}
             </nav>
           )}
-          {picked && <Detail key={picked.name} b={picked} searched={!!q} />}
+          {picked && <Detail key={picked.name} b={picked} searched={!!q} resume={resumeBlueprint(saved.data, picked.name)} />}
         </div>
       )}
     </>
   )
 }
 
-function Detail({ b, searched }: { b: Bp; searched: boolean }) {
+function Detail({ b, searched, resume }: { b: Bp; searched: boolean; resume?: Resume }) {
   const d = useGet<Bp & { workflow: string }>(`/v1/blueprints/${b.name}`)
   return (
     <section className="bp-one" aria-labelledby="bp-t">
-      <div className="card-head"><h2 id="bp-t">{b.title}</h2><LinkButton variant="primary" href={`#/ask?blueprint=${b.name}`}>Start from this</LinkButton></div>
+      <div className="card-head"><h2 id="bp-t">{b.title}</h2>{resume
+        ? <span className="row" style={{ flexWrap: 'nowrap' }}><LinkButton variant="quiet" href={`#/ask?blueprint=${b.name}`}>Start a new one</LinkButton><LinkButton variant="primary" href={resume.href}>{resume.label}</LinkButton></span>
+        : <LinkButton variant="primary" href={`#/ask?blueprint=${b.name}`}>Start from this</LinkButton>}</div>
+      {resume && <p className="small muted">You started from this blueprint. {resume.state}, {when(resume.at)}.{resume.ask && <> <a href={resume.ask}>Open the conversation</a></>}</p>}
       <p className="bp-lead">{b.problem}</p>
       <p>{b.summary}</p>
       <dl className="bp-facts">
