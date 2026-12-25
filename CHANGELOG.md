@@ -17,6 +17,7 @@ before runs has no number after the next upgrade: it is used, but the screen say
 
 ### Added
 
+- Free AI in AI settings: use a model that Ollama runs on this computer, or a free Google Gemini key.
 - Speak: answer the questions of Ask AI by voice. In the desktop app it turns on the voice typing of Windows.
 - A blueprint you started from offers to continue the conversation, or to open the workflow it wrote.
 - New projects keep PDF, Word, Excel, PowerPoint and ZIP files out of git, except the samples in `fixtures/`.

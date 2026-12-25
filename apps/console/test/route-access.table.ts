@@ -322,6 +322,8 @@ export const TABLE: Record<string, Entry> = {
   'PUT /api/ai/settings': local('the AI key of this machine'),
   'GET /api/ai/run-with': w({ same: 'both workspaces have the same workflow live under the same name' }),
   'PUT /api/ai/run-with': w({ body: () => ({ model: null }) }),
+  'GET /api/ai/free': local('the AI programs of this machine'),
+  'PUT /api/ai/free': local('the AI key of this machine'),
   'PUT /api/ai/last': local('the builder last used on this machine'),
   'POST /api/ai/test': local('tries the builder of this machine'),
   'GET /api/database': local('the database of this machine'),
