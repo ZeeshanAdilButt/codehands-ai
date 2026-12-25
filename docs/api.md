@@ -54,7 +54,7 @@ Who may write: in the tables below `owner` means the agency (`agency-owner`; mos
 | `GET /v1/prompts`, `GET /v1/prompts/:key` | any | prompt keys with the live, draft and newest version and how many customers have their own text; versions with labels; customer texts (`layers`) |
 | `POST /v1/prompts/:key/versions` | client-admin | a new version (becomes `draft`, or `live` for the first) |
 | `PUT /v1/prompts/:key/labels/:label` | client-admin | `{ version }` moves a label (going live is this) |
-| `GET /v1/prompt-use` | agency | per prompt key: the workflows and boxes that use it, per label, with the version that deployment froze |
+| `GET /v1/prompt-use` | agency | per prompt key: the workflows and boxes that use it, per label, with the version that deployment froze; a box also has its place in the workflow and the models it asks |
 | `GET /v1/prompts/:key/customers`, `GET /v1/customer-texts?customer=` | any | the text customers have of their own, for one prompt or of one customer: `{ key, customer, name, live, draft, versions }`; a version has `version`, `text`, `mode`, `note`, who and when |
 | `POST /v1/prompts/:key/customers/:customer/versions` | client-admin | `{ text, mode?, note?, live? }`: a new version of that text. It is a draft until it is made live. `mode` is `add` (after the prompt, the default) or `replace` (instead of it) |
 | `PUT /v1/prompts/:key/customers/:customer/labels/:label` | client-admin | `{ version }` points `live` or `draft` at a version, an earlier one too; `null` takes it away. A run keeps the version it started with; the next run gets the new one, without a deployment |

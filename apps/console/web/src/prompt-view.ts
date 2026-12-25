@@ -17,7 +17,24 @@ export const textState = (t: Pick<CustomerText, 'live' | 'draft'>): string =>
   [t.live !== null && `version ${t.live} live`, t.draft !== null && `version ${t.draft} draft`].filter(Boolean).join(', ') || 'not in use'
 
 /** Where a prompt is used, one entry per workflow and label. */
-export interface PromptUse { workflow: string; label: string; version: number | null; boxes: { id: string; label: string }[] }
+export interface PromptUse { workflow: string; label: string; version: number | null; boxes: { id: string; label: string; /** Its position in the workflow. */ place?: number; /** The models it asks. */ models?: string[] }[] }
+
+export interface PromptStep { key: string; id: string; label: string; place: number; models: string[] }
+/** The steps that use a prompt, per workflow and in the order of the workflow. What is live wins over a draft. */
+export function stepsByWorkflow(uses: Record<string, PromptUse[]>): { workflow: string; live: boolean; steps: PromptStep[] }[] {
+  const out = new Map<string, { live: boolean; steps: Map<string, PromptStep> }>()
+  const all = Object.entries(uses).flatMap(([key, list]) => list.map((u) => ({ key, ...u })))
+  for (const u of [...all.filter((x) => x.label === 'live'), ...all.filter((x) => x.label !== 'live')]) {
+    const w = out.get(u.workflow) ?? { live: false, steps: new Map<string, PromptStep>() }
+    if (u.label === 'live') w.live = true
+    for (const b of u.boxes) {
+      const at = `${b.id} ${u.key}`
+      if (!w.steps.has(at)) w.steps.set(at, { key: u.key, id: b.id, label: b.label, place: b.place ?? 0, models: b.models ?? [] })
+    }
+    out.set(u.workflow, w)
+  }
+  return [...out].sort(([a], [b]) => a.localeCompare(b)).map(([workflow, w]) => ({ workflow, live: w.live, steps: [...w.steps.values()].sort((a, b) => a.place - b.place || a.key.localeCompare(b.key)) }))
+}
 
 /** The version live runs use, from the live deployments. Undefined when it is in none, or when they differ. */
 export function versionInUse(uses: PromptUse[]): number | undefined {

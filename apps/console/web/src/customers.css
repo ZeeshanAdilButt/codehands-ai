@@ -1,10 +1,12 @@
 /* Customers and Prompts: what styles.css and operate.css do not have. */
 .pr-layout { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: var(--s6); align-items: start; }
 .pr-list { margin-left: calc(var(--s3) * -1); display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.pr-list > a { display: flex; flex-direction: column; gap: 2px; padding: var(--s2) var(--s3); border-radius: var(--r1); color: inherit; text-decoration: none; overflow-wrap: anywhere; }
-.pr-list > a:hover { background: var(--hover); }
-.pr-list > a[aria-current] { background: var(--accent-soft); }
-.pr-list > a b { font-weight: 600; }
+.pr-list > section { display: flex; flex-direction: column; gap: 2px; } .pr-list > section + section { margin-top: var(--s4); }
+.pr-list h2 { display: flex; align-items: center; gap: var(--s2); padding: 0 var(--s3) var(--s1); font: 600 var(--t-sm)/1.4 var(--fb); overflow-wrap: anywhere; } .pr-list h2 > svg { flex: none; color: var(--muted); } .pr-list section > a { margin-left: 22px; } .pr-list h2 a { color: inherit; text-decoration: none; } .pr-list h2 a:hover { text-decoration: underline; }
+.pr-list section > a { display: flex; flex-direction: column; gap: 2px; padding: var(--s2) var(--s3); border-radius: var(--r1); color: inherit; text-decoration: none; overflow-wrap: anywhere; }
+.pr-list section > a:hover { background: var(--hover); }
+.pr-list section > a[aria-current] { background: var(--accent-soft); }
+.pr-list section > a b { font-weight: 600; }
 .pr-work { display: flex; flex-direction: column; gap: var(--s4); min-width: 0; }
 .pr-delta { font-size: var(--t-xs); color: var(--good); } .pr-delta[data-good='false'] { color: var(--bad); }
 .pr-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: var(--s3); }
@@ -47,6 +49,7 @@
 @media (max-width: 860px) {
   .pr-layout { grid-template-columns: minmax(0, 1fr); }
   .pr-list { margin-left: 0; }
-  .pr-list > a { padding-inline: 0; border-radius: 0; border-bottom: 1px solid var(--line-soft); }
+  .pr-list h2 { padding-inline: 0; }
+  .pr-list section > a { padding-inline: 0; border-radius: 0; border-bottom: 1px solid var(--line-soft); }
   .pr-head .field { width: 100%; }
 }
