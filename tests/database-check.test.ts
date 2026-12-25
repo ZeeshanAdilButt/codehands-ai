@@ -192,6 +192,19 @@ describe('connection strings', () => {
     }
   })
 
+  it('keep a password from PGPASSWORD out of what the server answers', async () => {
+    const prev = process.env.PGPASSWORD
+    process.env.PGPASSWORD = 'env-password'
+    try {
+      const r = await checkPostgres('postgres://jiffy@db.internal/app', { connect: async () => { throw Object.assign(new Error('refused env-password here'), { code: 'XX000' }) } })
+      expect(r.ok).toBe(false)
+      expect(JSON.stringify(r)).not.toContain('env-password')
+    } finally {
+      if (prev === undefined) delete process.env.PGPASSWORD
+      else process.env.PGPASSWORD = prev
+    }
+  })
+
   it('are refused, without echoing them, when they cannot be read safely', async () => {
     for (const bad of ['host=db user=jiffy password=hunter2', 'mysql://jiffy:hunter2@db/app', 'postgres://jiffy:hunter2/x@db/app', 'postgres://jiffy:12?hunter2@db/app', 'postgres://jiffy:12#hunter2@db/app', 'postgres://jiffy:hu#nter2@db/app']) {
       let connected = false

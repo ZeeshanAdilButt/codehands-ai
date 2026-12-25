@@ -49,10 +49,11 @@ function readConnectionString(connectionString: string) {
     throw new Error((e as { code?: string }).code === 'ENOENT' ? 'A certificate file named in the connection string could not be read.' : ENCODE)
   }
   const { host, port, user, database } = client
-  const hasPassword = Boolean(url.password || url.searchParams.get('password'))
-  const password = hasPassword && typeof client.password === 'string' && client.password ? client.password : undefined
+  // the real one, also when it comes from PGPASSWORD: it is taken out of what the server answers
+  const password = typeof client.password === 'string' && client.password ? client.password : undefined
+  const shown = !!(url.password || url.searchParams.get('password'))
   const sslmode = url.searchParams.get('sslmode')
-  const who = user ? `${encodeURIComponent(user)}${password ? ':****' : ''}@` : ''
+  const who = user ? `${encodeURIComponent(user)}${shown ? ':****' : ''}@` : ''
   const address = `postgres://${who}${host.includes(':') ? `[${host}]` : host}:${port}/${database ?? ''}${sslmode && /^[a-z-]+$/.test(sslmode) ? `?sslmode=${sslmode}` : ''}`
   return { text, address, host, port, database: database ?? '', password }
 }
