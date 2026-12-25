@@ -10,10 +10,11 @@ import type { ProviderId } from '@ap/ai-providers'
 import {
   EditedWorkflowError, handoffOf, handoffRevision, interviewFromFolder,
   EditError, editWorkflowYaml, canGenerate, checkClient, checkWorkflow, clientSlug, generateFolder, rebuildCheck, writeRebuildRecord, diffSpecs, frozenWrites, frozenDrift, markStale, readFrozen, lockedBoxes, setLock, planWrite, emptySpec, ProcessSpecSchema, irToGraph, listClientFiles, newInterview, packCode, readClientIr, specToIr,
-  takeTurn, writeClientFiles, addRecordedCase, readRecordedCases, runComponentCases, type RecordedCall, specFromBlueprint, refOf, TOPICS, readBlueprintSamples, blueprintSampleFiles, writeFileText, readCases, sampleCases, hasUsableCases, upsertCaseYaml, type InterviewState, type OwnerInput, MAX_REPAIRS,
+  takeTurn, writeClientFiles, addRecordedCase, readRecordedCases, runComponentCases, type RecordedCall, specFromBlueprint, refOf, TOPICS, readBlueprintSamples, blueprintSampleFiles, writeFileText, readCases, sampleCases, hasUsableCases, upsertCaseYaml, promptKeysOf, type InterviewState, type OwnerInput, MAX_REPAIRS,
 } from '@ap/builder'
 import { describeOutcome } from './outcome.ts'
 import { filesAheadOf } from './draft-behind.ts'
+import { ownPrompts } from './own-prompts.ts'
 import { fileText, planPrompt, type PromptPlan, type SyncVersion } from './prompt-sync.ts'
 import { repeatScore } from './repeat.ts'
 import { HARNESS_SETTINGS, isStandInModel, modelsInSpec, modelSpecSchema, parseClientTables, parseWorkflow, parseWorkflowYaml, PlatformError, stableStringify, TABLES_FILE, type ModelSpec } from '@ap/core'
@@ -222,6 +223,32 @@ export function builderRoutes(c: ConsoleContext) {
     return free
   }
 
+  /** Which prompts this workflow uses, and which ones the others do: from their files, and from what is deployed. */
+  const promptUse = async (folder: string) => {
+    const mine = new Set<string>()
+    const taken = new Set<string>()
+    const own = new Set<string>()
+    for (const n of existsSync(cdir()) ? readdirSync(cdir()) : []) {
+      if (!existsSync(join(cdir(), n, 'workflow.yaml'))) continue
+      try {
+        const ir = readClientIr(cdir(), n)
+        if (n === folder) own.add(ir.workflow)
+        const registry = componentsOf(n)
+        for (const node of Object.values(ir.nodes)) for (const key of promptKeysOf(node, registry)) (n === folder ? mine : taken).add(key)
+      } catch {
+        /* a folder that does not read uses no prompt */
+      }
+    }
+    for (const r of await c.p.root.forTenant(TT()).query('select distinct workflow, bundle_id from bundle_labels')) {
+      if (own.has(r.workflow as string)) continue
+      const b = await c.p.services.deployments.get(TT(), r.bundle_id as string)
+      if (!b) continue
+      const registry = await c.p.componentsOf(TT(), b)
+      for (const node of Object.values(b.ir.nodes)) for (const key of promptKeysOf(node, registry)) taken.add(key)
+    }
+    return { mine, taken }
+  }
+
   api.post('/interviews', async (ctx) => {
     const b = await body(ctx, ModelChoice.extend({ id: z.string().regex(/^iv-[a-z0-9]{6,16}$/).optional(), client: z.string().min(1), title: z.string().optional(), provider: Provider, text: z.string().min(1), blueprint: z.string().optional() }))
     const slug = clientSlug(b.client)
@@ -382,6 +409,8 @@ export function builderRoutes(c: ConsoleContext) {
     }
     // another workflow may have taken the name since this conversation began
     if (!s.generatedAt && s.spec.name) s.spec = { ...s.spec, name: freeName(s.spec.name, clientSlug(s.client)) }
+    // so do its prompts: changing one here must not change another workflow
+    s.spec = ownPrompts(s.spec, clientSlug(s.client), { ...(await promptUse(clientSlug(s.client))), catalog: c.baseCatalog(), texts: s.blueprint && blueprintSource(s.blueprint.name)?.prompts })
     const { can, spec, g } = generationOf(s)
     if (!can.ok) throw new HttpError(400, can.blockers.join(' '))
     const changes = diffSpecs(lastGenerated(s) ?? emptySpec(), ProcessSpecSchema.parse(spec))

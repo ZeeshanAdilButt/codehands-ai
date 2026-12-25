@@ -163,6 +163,8 @@ The first tab of every workflow, **Try and change** (`#/workflow/<name>?tab=try&
 
 **Practice answers** also work for a workflow that nobody prepared: a prompt they do not know gets a made-up answer in the shape the step asks for, always the same one.
 
+**Prompts of its own:** when Ask AI writes a new workflow and a prompt it needs is already used by another one, the new workflow gets a copy under its own name (`second-shop.draft-reply.main`), so a change in one does not reach the other. Workflows written before this keep sharing, and the page says which ones do.
+
 **The draft is older than your files.** A run takes the draft, not the files. When the files hold changes the draft does not have, such as after Ask AI wrote the workflow again, Try and change and Run a test name those files and offer Deploy as draft. A prompt or a model that was saved on screen is newer in the draft, so it is not named; a model chosen on screen is mentioned, because deploying from the files takes the model of the files again.
 
 What is tried is kept in the run (`meta.try`), so trying leaves no version behind. A live run never uses it. A model that was saved here is not written into the files of a workflow: the next deploy from the files takes the old one again, and the screen says so.

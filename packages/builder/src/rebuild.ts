@@ -49,7 +49,8 @@ export function generateFolder(spec: ProcessSpec, catalog: CatalogEntry[], input
   const extra: GeneratedFile[] = bp
     ? [
         ...Object.entries(bp.prompts)
-          .filter(([k]) => !g.files.some((f) => f.path === `prompts/${k}.md`))
+          // a step with its own copy of a blueprint's prompt (`<folder>.<prompt>`) does not need the first one too
+          .filter(([k]) => !g.files.some((f) => f.path === `prompts/${k}.md` || (f.path.startsWith('prompts/') && f.path.endsWith(`.${k}.md`))))
           .map(([k, text]) => ({ path: `prompts/${k}.md`, content: text.trim() + NL })),
         { path: 'blueprint.json', content: JSON.stringify({ name: bp.name, title: bp.title }, null, 2) + NL },
       ]
