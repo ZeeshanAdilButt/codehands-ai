@@ -232,6 +232,14 @@ describe('model gateway and providers (no real network)', () => {
     expect(judged.json).toEqual({ answer: 'B' })
     expect(judged.triedModels).toEqual(['fake-m1', 'fake-m2', 'fake-m3', 'fake-judge'])
   })
+
+  it('votes on the fields a step names, so answers that only word their reason differently agree', async () => {
+    const say = (name: string, label: string, reason: string) => new FakeProvider(() => ({ label, reason }), name)
+    const gw = new ModelGateway([say('fake-v1', 'order', 'It lists products'), say('fake-v2', 'order', 'There is a PO number'), say('fake-v3', 'inquiry', 'It asks a question')], async () => ({ inputPerMTok: 0, outputPerMTok: 0 }))
+    const req = { model: 'fake-v1', prompt: 'which kind', policy: { strategy: 'consensus' as const, models: ['fake-v1', 'fake-v2', 'fake-v3'], mode: 'majority' as const } }
+    await expect(gw.generate(req)).rejects.toThrow(/no majority/)
+    expect((await gw.generate({ ...req, voteOn: ['label'] })).json).toMatchObject({ label: 'order' })
+  })
 })
 
 describe('http, storage, vault', () => {

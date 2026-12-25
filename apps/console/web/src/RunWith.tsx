@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { PUT, useGet } from './api'
-import { Button, Fact, Field, Loading, Notice, Select, confirmDialog, toast } from './ui'
+import { Button, Fact, Field, LinkButton, Loading, Notice, Select, confirmDialog, toast } from './ui'
 
 interface Program { model: string; label: string; found: boolean; ready: boolean; paidByKey?: boolean; say?: string }
 interface RunWithView { model: string | null; chosen: boolean; programs: Program[]; models: string[]; local: string[]; live: { workflow: string; model: string | null }[] }
@@ -88,7 +88,11 @@ export function RunWithOffer() {
   if (!ready.length) {
     const p = d.programs.find((x) => x.found && !x.ready) ?? d.programs.find((x) => !x.ready)
     if (!p) return null
-    return <Notice action={no}><b>Workflows give practice answers now.</b> To run them with {p.label}: {p.say}</Notice>
+    return (
+      <Notice action={<span className="row"><LinkButton size="sm" href="#/settings">Set up {p.label.replace(' on this computer', '')}</LinkButton>{no}</span>}>
+        <b>Workflows give practice answers now.</b> They are free and made up, so you can try everything. For real answers, use your own Claude or Codex plan.
+      </Notice>
+    )
   }
   return (
     <Notice tone="good" action={<span className="row">{ready.map((p) => <Button key={p.model} size="sm" disabled={busy} onClick={() => void set(p.model)}>Use {p.label.replace(' on this computer', '')}</Button>)}{no}</span>}>

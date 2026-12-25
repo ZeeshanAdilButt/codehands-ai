@@ -272,7 +272,8 @@ function Inner({ graph, selected, onSelect, statuses, notes, stats, editing, siz
     >
       <Background gap={18} size={1} />
       <Controls showInteractive={false} showFitView={false} position="top-right" orientation="horizontal" />
-      <MiniMap style={{ width: 160, height: 100 }} pannable zoomable ariaLabel="Overview of the whole workflow" nodeColor="var(--muted)" nodeStrokeWidth={0} />
+      {/* a small workflow fits on the screen: there the map would only cover its last steps */}
+      {nodes.length > 12 && <MiniMap style={{ width: 160, height: 100 }} pannable zoomable ariaLabel="Overview of the whole workflow" nodeColor="var(--muted)" nodeStrokeWidth={0} />}
       <Panel position="top-left" className="canvas-tools">
         <div role="toolbar" aria-label="Canvas tools" className="toolbar" style={{ gap: 2 }}>
           {editing?.onAddBox && tb('plus', 'Add step', editing.onAddBox)}

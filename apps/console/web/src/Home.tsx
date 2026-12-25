@@ -63,8 +63,10 @@ export function Home({ projects, owner }: { projects?: ProjectsInfo; owner: bool
   const byFlow = new Map<string, Recent['items']>()
   for (const r of w?.items ?? []) byFlow.set(r.workflow, [...(byFlow.get(r.workflow) ?? []), r])
   const wfRows = [...(workflows.data ?? [])].sort((a, b) => (b.summary?.runs ?? 0) - (a.summary?.runs ?? 0)).slice(0, 8)
+  // the menu and the list call a workflow by its folder, which can differ from the name it runs under
+  const nameOf = (x: { name: string }) => (clients.data ?? []).find((c) => c.workflow === x.name)?.name ?? x.name
   const cols: Column<any>[] = [
-    { key: 'name', header: 'Workflow', primary: true, sort: (x) => x.name, cell: (x) => x.name },
+    { key: 'name', header: 'Workflow', primary: true, sort: nameOf, cell: nameOf },
     { key: 'line', header: 'Runs this week, newest at the right', phone: 'wide', cell: (x) => (byFlow.get(x.name)?.length ? <RunLine runs={byFlow.get(x.name)!} max={48} /> : <span className="muted">None this week</span>) },
     { key: 'live', header: 'Version', phone: 'end', cell: (x) => (x.labels.live ? <span className="op-quiet">Live</span> : <Chip>Not live</Chip>) },
     { key: 'runs', header: 'All runs', align: 'right', sort: (x) => x.summary.runs, cell: (x) => x.summary.runs },
