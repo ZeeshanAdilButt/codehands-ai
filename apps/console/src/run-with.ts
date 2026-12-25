@@ -46,6 +46,8 @@ export interface RunWithView {
   programs: LocalReadiness[]
   /** Real models of this workspace that are switched on and have a key. */
   models: string[]
+  /** The programs of this computer by name, for a step that picks one of its own. Always there when they can be used, ready or not. */
+  local: string[]
   /** Live workflows with a step the choice is for, and what they run with now. */
   live: { workflow: string; model: string | null }[]
 }
@@ -76,7 +78,8 @@ export async function runWithView(c: ConsoleContext, tenant: string, o: { fresh?
   const model = chosenModel(c.settings, tenant, !!c.local) ?? null
   const saved = c.settings.read().runWith ?? {}
   const chosen = !!(saved[tenant] ?? saved[DEFAULT])
-  if (o.offer && (chosen || !c.local)) return { model, chosen, programs: [], models: [], live: [] }
+  const local = c.local?.names ?? []
+  if (o.offer && (chosen || !c.local)) return { model, chosen, programs: [], models: [], local, live: [] }
   const live = (await c.p.services.deployments.labelled(tenant, ['live', 'canary'])).filter((d) => hasStandIn(c, tenant, d))
   // one line per workflow; when live and canary differ, the one that is not the choice is the one to show
   live.sort((a, b) => Number(a.runWith !== model) - Number(b.runWith !== model))
@@ -84,6 +87,7 @@ export async function runWithView(c: ConsoleContext, tenant: string, o: { fresh?
     model, chosen,
     programs: c.local ? await c.local.readiness(o.fresh) : [],
     models: await modelsWithKey(c, tenant),
+    local,
     live: [...new Map(live.map((d) => [d.workflow, { workflow: d.workflow, model: d.runWith }])).values()],
   }
 }

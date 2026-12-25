@@ -45,6 +45,7 @@ The flags were read from `claude --help` and `codex exec --help` on claude 2.1.3
 | Another model | A model that is on under **Models** and whose key is saved, or a free one (below) | tokens times the price in Models |
 | Practice answers | the stand-ins: free and made up | the practice price in Models |
 
+**A model for one step.** The choice above is for the steps that name no real model. A step can also name its own, in its settings on the canvas or in the Playground: Claude Code, Codex or any model under **Models**, alone or as a fallback chain, a router or a vote. In `workflow.yaml` the two programs are called `local/claude-code` and `local/codex`. A step that names one keeps it whatever the choice above is, and on a server that has no such program it fails and says so.
 **Free AI** in AI settings has two ways to go without a paid account. Both use the OpenAI-compatible API, so saving one replaces a compatible API that was saved before (the screen asks first), and both put the model under **Models** at price 0.
 
 - **Ollama**, a program that runs models on this computer. The app looks for it at `http://127.0.0.1:11434`, only when the console serves the person at this computer, and lists the models it has; it installs nothing. Models that Ollama runs on its own servers are left out. Ollama cuts a text that is longer than its context length without saying so, and Ask AI sends long ones, so set the context length to 32k or more. Without a graphics card a small model is fine for short steps and slow for Ask AI.
@@ -66,7 +67,7 @@ The flags were read from `claude --help` and `codex exec --help` on claude 2.1.3
 
 **Only on your own computer.** `pnpm start`, `pnpm console` and the desktop app offer the programs. They do not when `AP_CONSOLE_URL` or `AP_PUBLIC_URL` is another address, when guests may sign in (`AP_GUEST_LOGIN=1`) or in a container. The hosted server (`apps/cli`) never has them.
 
-**Not proven yet.** The options were read from `--help` of Claude Code 2.1.330 and codex-cli 0.164.0 and tried with stand-in programs. No real question was asked with them, so make one small run first and read its answer. Codex may still read a global `AGENTS.md` in its own folder. Test judges are not part of a run: one that names a stand-in still gives practice answers.
+**Not proven yet.** The options were read from `--help` of Claude Code 2.1.330 and codex-cli 0.164.0 and tried with stand-in programs. Real runs of the order workflow went through on one Windows computer with both, also with Codex on one step and Claude Code on the next. On another computer or version, make one small run first and read its answer. Codex may still read a global `AGENTS.md` in its own folder. Test judges are not part of a run: one that names a stand-in still gives practice answers.
 
 ## The interview
 

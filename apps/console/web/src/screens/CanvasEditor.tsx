@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { POST, useGet } from '../api'
 import type { UndoStack } from '../history'
 import { Button, Dialog, Field, IconButton, Input, KIND_LABEL, Loading, Select, Textarea, toast, useDialog } from '../ui'
+import { modelLabel, useLocalModels } from '../RunWith'
 import { ModelPolicyEditor, type ModelSpecUI } from './ModelPolicyEditor'
 
 export type Edit =
@@ -154,7 +155,7 @@ export function StepSettings({ id, graph, ir, ed, onDelete }: { id: string; grap
   const saved = JSON.stringify(node)
   const [f, setF] = useState<Form>(() => formOf(node))
   useEffect(() => setF(formOf(node)), [id, saved])
-  const models = (useGet<{ name: string }[]>('/v1/models').data ?? []).map((m) => m.name)
+  const models = [...useLocalModels(), ...(useGet<{ name: string }[]>('/v1/models').data ?? []).map((m) => m.name)]
   const set = (patch: Partial<Form>) => setF((x) => ({ ...x, ...patch }))
   const row = (i: number, patch: Partial<{ k: string; v: string }>) => set({ rows: f.rows.map((r, j) => (j === i ? { ...r, ...patch } : r)) })
   const was = formOf(node)
@@ -187,7 +188,7 @@ export function StepSettings({ id, graph, ir, ed, onDelete }: { id: string; grap
         {node.use === 'agents/long-run' && (
           <details><summary>Another model for a part of the work</summary>
             {ROLES.map((r) => (
-              <Field key={r} label={r}><Select value={typeof f.roles[r] === 'string' ? (f.roles[r] as string) : ''} onChange={(e) => { const roles = { ...f.roles }; if (e.target.value) roles[r] = e.target.value; else delete roles[r]; set({ roles }) }}><option value="">The model above</option>{models.map((m) => <option key={m}>{m}</option>)}</Select></Field>
+              <Field key={r} label={r}><Select value={typeof f.roles[r] === 'string' ? (f.roles[r] as string) : ''} onChange={(e) => { const roles = { ...f.roles }; if (e.target.value) roles[r] = e.target.value; else delete roles[r]; set({ roles }) }}><option value="">The model above</option>{models.map((m) => <option key={m} value={m}>{modelLabel(m)}</option>)}</Select></Field>
             ))}
           </details>
         )}

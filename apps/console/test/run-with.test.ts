@@ -63,11 +63,21 @@ describe('"Run workflows with"', () => {
     expect((await x.call('PUT', '/api/ai/run-with', { model: null })).body).toMatchObject({ model: null, chosen: true, live: [{ model: LOCAL_MODELS.codex }] })
   }, 60_000)
 
+  it('lets one step name a program of its own, and the other steps keep theirs', async () => {
+    expect((await x.call('GET', '/api/ai/run-with?offer=1')).body.local).toEqual([LOCAL_MODELS.claude, LOCAL_MODELS.codex])
+    const { body } = await x.call('GET', '/api/workflows/order-intake/playground')
+    expect(body.models).toEqual(expect.arrayContaining([LOCAL_MODELS.claude, LOCAL_MODELS.codex, 'fake-fast']))
+    const step = body.steps.find((s: any) => s.model).id
+    const run = (model: string) => x.call('POST', '/api/workflows/order-intake/playground/run', { sample: body.sample.id, models: { [step]: model } })
+    expect((await run('local/nothing')).status).toBe(400)
+    expect((await run(LOCAL_MODELS.codex)).status).toBe(202)
+  }, 60_000)
+
   it('has no programs unless the console was started for the person at this computer', async () => {
     const y = await open('served', {})
     try {
       expect(y.c.local).toBeUndefined()
-      expect((await y.call('GET', '/api/ai/run-with')).body.programs).toEqual([])
+      expect((await y.call('GET', '/api/ai/run-with')).body).toMatchObject({ programs: [], local: [] })
       expect((await y.call('PUT', '/api/ai/run-with', { model: LOCAL_MODELS.codex })).status).toBe(409)
     } finally {
       await y.c.close()
