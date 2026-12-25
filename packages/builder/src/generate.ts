@@ -59,12 +59,23 @@ export function chooseUse(kind: string, id: string, wanted: string | undefined, 
  * The prompt of a step: its key and its first text. A model sometimes writes the words into `config.prompt`, where the
  * key belongs. Words have spaces and a key has none, so they become the text and the step gets a key of its own.
  */
-function promptOf(s: Step): { key: string; text?: string } | undefined {
+function promptOf(s: Step, entry?: CatalogEntry): { key: string; text?: string } | undefined {
   const own = typeof s.config?.prompt === 'string' ? s.config.prompt.trim() : ''
   const words = /\s/.test(own)
   const text = s.prompt?.trim() || (words ? own : undefined)
   if (!text && !own) return undefined
-  return { key: own && !words ? own : `${slug(s.id)}.main`, text }
+  return { key: own && !words ? own : `${slug(s.id)}.main`, text: text && withInputs(text, s, entry) }
+}
+
+/**
+ * A step's input reaches the model only where its prompt names it, as in `{{body}}`. A prompt that names none would be
+ * answered without the message it is about, and the run would still look fine. So the step's inputs are put under it.
+ */
+function withInputs(text: string, s: Step, entry?: CatalogEntry): string {
+  if (/\{\{\s*[A-Za-z0-9_.]+\s*\}\}/.test(text)) return text
+  const wired = Object.keys(loopList(s).inputs ?? {})
+  const names = wired.length ? wired : (entry?.inputFields ?? s.inputFields ?? []).map((f) => f.name)
+  return [text, ...names.map((n) => `${n}:\n{{${n}}}`)].join('\n\n')
 }
 
 /**
@@ -96,7 +107,7 @@ export function specToIr(spec: ProcessSpec, catalog: CatalogEntry[]): { ir: Gene
     const entry = catalog.find((x) => x.name === c.use)
     const config: Record<string, unknown> = { ...(s.config ?? {}) }
     let promptKey: string | undefined
-    const prompt = promptOf(s)
+    const prompt = promptOf(s, entry)
     if (prompt?.text && (c.needsCode || entry?.configFields.includes('prompt'))) config.prompt = promptKey = prompt.key
     if (s.connection && (c.needsCode || entry?.configFields.includes('connection')) && config.connection === undefined) config.connection = s.connection
     if (s.exits?.length && s.kind === 'route' && config.classes === undefined && (c.needsCode || entry?.portsFromConfig)) config.classes = s.exits
@@ -353,7 +364,7 @@ export function generateClientFiles(spec: ProcessSpec, catalog: CatalogEntry[], 
   } else files.push({ path: 'tests/cases.yaml', content: renderCases(spec) })
   for (const s of spec.steps) {
     const box = boxes.find((b) => b.id === s.id)!
-    const text = promptOf(s)?.text
+    const text = promptOf(s, catalog.find((x) => x.name === box.use))?.text
     if (box.promptKey && text) files.push({ path: `prompts/${box.promptKey}.md`, content: text + '\n' })
   }
   files.push({ path: 'connections.yaml', content: renderConnections(spec) })
