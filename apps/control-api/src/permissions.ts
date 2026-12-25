@@ -168,6 +168,10 @@ export const ROUTES: Record<string, Gate> = {
   'GET /v1/runs/:id/trace': P('platform.read'),
   'GET /v1/runs/:id/steps/:node': P('platform.read'),
   'GET /v1/runs/:id/document': P('platform.read'),
+  // the tables behind the workflows, and what one run read and wrote
+  'GET /v1/runs/:id/data': P('platform.read'),
+  'GET /v1/data': P('platform.read'),
+  'GET /v1/data/rows': P('platform.read'),
   'GET /v1/connections': P('platform.read'),
   'GET /v1/mcp-sources': P('platform.read'),
   'PUT /v1/mcp-sources/:name': P('connections.write'),

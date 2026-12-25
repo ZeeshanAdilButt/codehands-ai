@@ -17,6 +17,7 @@ import { CONNECTOR_LIBRARY, DOCUMENT_INPUTS, kindOf } from './connector-library.
 import { mountQuality } from './quality-routes.ts'
 import { mountReviewNotices } from './notice-routes.ts'
 import { mountCustomers } from './customer-routes.ts'
+import { mountData } from './data-routes.ts'
 import { mountConnectionSetup } from './connections-routes.ts'
 import { ImportBody, importYaml } from './workflow-import.ts'
 import { mountVersionFiles } from './version-files.ts'
@@ -789,6 +790,7 @@ export function createApp(p: Platform, o: AppOptions = {}) {
   mountReviewNotices(app, p, { t, json })
   mountVersionFiles(app, p, t)
   mountCustomers(app, p, { t, json })
+  mountData(app, p, { t })
   mountConnectionSetup(app, p, { t, builder: !!o.mount })
 
   o.mount?.(app)

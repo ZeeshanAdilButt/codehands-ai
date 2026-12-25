@@ -106,6 +106,9 @@ live. Tests and drafts run what was asked for. A message delivered twice gives o
 | `GET /v1/runs/:id/trace?span=&offset=&limit=` | agency | what is inside one span, a page at a time (200, at most 500): `{ span, offset, total, children }`; 404 when the run has no such span |
 | `GET /v1/runs/:id/steps/:node?visit=&after=` | agency | one visit of a box (the first when `visit` is left out): `{ box, events, eventsTotal, reviews, approvals, prompts, customerTexts, memories, typedPrompt }`. `approvals` (`{ reviewId, by, at }`) say whose yes let an Action through a rule that needs one. `events` are the first 100 of that visit with their calls in full; `after` (a sequence number) gives the next ones. Hidden values are markers. 404 when the box did not run |
 | `GET /v1/runs/:id/document?ref=` | agency | the original of a document this run was given, by the `ref` its data names. It is the file itself, with the values the run page hides, so each opening is written to the audit log (`document.opened`). PDF, pictures and plain text are shown, anything else is a download. 404 for a `ref` that is not this run's |
+| `GET /v1/runs/:id/data` | agency | the tables each step read and wrote, in order: `[{ step, visit, system, table, op, rows, id, outcome, practice }]`. `op` is `read` or `write`, `system` is the connection (`null` for the own tables of the workspace), `outcome` is `done`, `failed`, `recorded` (a replay answered from the record) or `not_sent` (a try-out held the write back) |
+| `GET /v1/data` | agency | `{ systems: [{ name, kind, practice, readOnly, steps, tables: [{ name, columns, uses }] }], calls, limit }`: the connected systems, the tables known of each, and the steps that used them in the latest `limit` calls |
+| `GET /v1/data/rows?system=&table=` | agency | at most 100 rows: `{ from, columns, rows, more }`. `from` is `own`, `practice` (read from the table) or `runs` (what runs wrote, with `run`, `workflow` and `at`). Without `system` it is an own table. A real system is not asked |
 | `GET /v1/runs/:id/events?after=` | any | new events after a sequence number (polling) |
 | `GET /v1/runs/:id/stream?after=` | any | the same as server-sent events, until the run finishes, fails, waits or is cancelled |
 | `POST /v1/workflows/:name/runs` | any | `{ input, requestId?, customer?, label? }`. Same `requestId` returns the same run. A `label` other than `live` needs `build.write` (403 otherwise). 404 when the workflow has no deployment on that label. A run on `draft` or `staging`, like a test run from the console, has `mode: test`: it runs for real but is left out of client views, costs, success rates and alerts |
@@ -483,6 +486,9 @@ Three rules sit on top: only an owner may put a bundle on the `live` or `canary`
 | `GET /v1/runs/:id/trace` | `platform.read` | owner, builder |
 | `GET /v1/runs/:id/steps/:node` | `platform.read` | owner, builder |
 | `GET /v1/runs/:id/document` | `platform.read` | owner, builder |
+| `GET /v1/runs/:id/data` | `platform.read` | owner, builder |
+| `GET /v1/data` | `platform.read` | owner, builder |
+| `GET /v1/data/rows` | `platform.read` | owner, builder |
 | `GET /v1/connections` | `platform.read` | owner, builder |
 | `GET /v1/mcp-sources` | `platform.read` | owner, builder |
 | `PUT /v1/mcp-sources/:name` | `connections.write` | owner, builder |
