@@ -137,7 +137,7 @@ describe('console API', () => {
     expect((await PUT(`/api/interviews/${id}/lock`, { box: 'nope', locked: true })).status).toBe(400)
     const dep = await POST('/api/clients/demo-orders/deploy')
     expect(dep.status).toBe(201)
-    expect(dep.body.promptsSeeded).toContain('read-order.main')
+    expect(dep.body.promptsSeeded).toContain('demo-orders.read-order.main')
 
     const samples = (await GET('/api/clients/demo-orders/samples')).body
     expect(samples[0].label).toMatch(/Synthetic email/)
