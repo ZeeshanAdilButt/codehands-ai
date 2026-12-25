@@ -42,8 +42,13 @@ The flags were read from `claude --help` and `codex exec --help` on claude 2.1.3
 | --- | --- | --- |
 | Claude Code on this computer | `claude -p`, signed in with a Claude account | $0 on your plan. With "Let Claude Code use ANTHROPIC_API_KEY" ticked and a key in use: the program's own figure |
 | Codex on this computer | `codex exec`, signed in with ChatGPT. An API key sign-in is refused | $0 on your plan |
-| A model with an API key | A model that is on under **Models** and whose key is saved | tokens times the price in Models |
+| Another model | A model that is on under **Models** and whose key is saved, or a free one (below) | tokens times the price in Models |
 | Practice answers | the stand-ins: free and made up | the practice price in Models |
+
+**Free AI** in AI settings has two ways to go without a paid account. Both use the OpenAI-compatible API, so saving one replaces a compatible API that was saved before (the screen asks first), and both put the model under **Models** at price 0.
+
+- **Ollama**, a program that runs models on this computer. The app looks for it at `http://127.0.0.1:11434`, only when the console serves the person at this computer, and lists the models it has; it installs nothing. Models that Ollama runs on its own servers are left out. Ollama cuts a text that is longer than its context length without saying so, and Ask AI sends long ones, so set the context length to 32k or more. Without a graphics card a small model is fine for short steps and slow for Ask AI.
+- **A Google Gemini key** from Google AI Studio. The free plan has a daily limit, and Google may use what is sent to improve its products, so it is not for real client data.
 
 **What the choice changes.** It is written into each deployment when that is made, so a run can be explained by its deployment later.
 

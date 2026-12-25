@@ -42,7 +42,8 @@ export class ChatApiProvider implements AiProvider {
       id: this.id, label: this.label, ready: !problem, buildMode: 'returns files',
       detail: problem ?? `Model ${model} at ${baseUrl}. Press Test to verify access.`,
       api: { model, source, baseUrl, keyName },
-      ...(apiKey ? { login: { billing: 'api-key' as const, source: source === 'environment' ? keyName : 'Encrypted vault', summary: `${label} may charge for each call.` } } : {}),
+      // a server on this computer bills nobody
+      ...(apiKey && !/^http:\/\/(localhost|127\.0\.0\.1|\[::1\])[:/]/.test(baseUrl ?? '') ? { login: { billing: 'api-key' as const, source: source === 'environment' ? keyName : 'Encrypted vault', summary: `${label} may charge for each call.` } } : {}),
     }
     return { status, apiKey, mark: KeyState.mark(apiKey, model, baseUrl) }
   }
