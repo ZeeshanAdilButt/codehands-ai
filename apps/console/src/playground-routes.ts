@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import type { Hono } from 'hono'
 import type { Env } from '@ap/control-api'
 import { z } from 'zod'
@@ -56,12 +57,12 @@ export function playgroundRoutes(api: Hono<Env>, c: ConsoleContext, d: Playgroun
   const flowOf = async (bundle: Version) =>
     irToGraph(bundle.ir, await c.p.componentsOf(d.TT(), bundle)).nodes.sort((a, b) => a.x - b.x || a.y - b.y).map((n) => ({ id: n.id, label: n.label, kind: n.kind as string }))
 
-  /** The steps of a version that have something to try: the prompts with the text they run with, and the model. */
-  const stepsOf = async (bundle: Version) => {
+  /** The steps of a version that have something to try, with the prompts each of them really uses. */
+  const usesOf = async (bundle: Version) => {
     const registry = await c.p.componentsOf(d.TT(), bundle)
     // in the order of the workflow, as on the canvas
     const order = irToGraph(bundle.ir, registry).nodes.sort((a, b) => a.x - b.x || a.y - b.y).map((n) => n.id)
-    const steps = order.flatMap((id) => {
+    return order.flatMap((id) => {
       const node = bundle.ir.nodes[id]!
       const comp = registry.get(node.use)
       const config = { ...(node.config ?? {}), ...(bundle.tuning.nodeConfig[id] ?? {}) }
@@ -74,6 +75,11 @@ export function playgroundRoutes(api: Hono<Env>, c: ConsoleContext, d: Playgroun
       const keys = [...new Set([...(typeof set.prompt === 'string' ? [set.prompt] : []), ...(comp?.prompts ?? []).filter((k) => k === set.prompt || k !== unused)])]
       return keys.length || set.model ? [{ id, label: node.label ?? id, model: set.model ?? null, keys }] : []
     })
+  }
+
+  /** Those steps with the text their prompts run with. */
+  const stepsOf = async (bundle: Version) => {
+    const steps = await usesOf(bundle)
     const texts = new Map<string, { version: number; text: string }>()
     for (const key of new Set(steps.flatMap((s) => s.keys))) {
       const all = await c.p.services.prompts.versions(d.TT(), key)
@@ -90,25 +96,34 @@ export function playgroundRoutes(api: Hono<Env>, c: ConsoleContext, d: Playgroun
     const rows = await db().query('select distinct workflow, bundle_id from bundle_labels where workflow <> $1', [workflow])
     for (const r of rows) {
       const other = await deployments.get(d.TT(), r.bundle_id as string)
-      for (const key of keys) if (other?.tuning.prompts[key] && !out[key]?.includes(other.workflow)) (out[key] ??= []).push(other.workflow)
+      if (!other) continue
+      // a version pins every prompt of the workspace, so what counts is what its steps use
+      const used = new Set((await usesOf(other)).flatMap((s) => s.keys))
+      for (const key of keys) if (used.has(key) && !out[key]?.includes(other.workflow)) (out[key] ??= []).push(other.workflow)
     }
     return out
   }
 
-  /** An empty input with the fields the trigger takes, for a workflow that has no sample yet. */
-  const blankOf = async (bundle: Version): Promise<Record<string, unknown>> => {
+  /**
+   * An input to fill in with the fields the trigger takes, for a workflow that has no sample yet. An id and a sender are
+   * there already: nobody has those at hand, and the run needs them. `needed` are the fields that may not be left out.
+   */
+  const blankOf = async (bundle: Version): Promise<{ input: Record<string, unknown>; needed: string[] }> => {
     const trigger = Object.values(bundle.ir.nodes).find((n) => n.use.startsWith('triggers/'))
     const shape = trigger && (await c.p.componentsOf(d.TT(), bundle)).get(trigger.use)?.input
-    if (!shape) return {}
+    if (!shape) return { input: {}, needed: [] }
     try {
-      const schema = z.toJSONSchema(shape, { unrepresentable: 'any', io: 'input' }) as { properties?: Record<string, { type?: string; default?: unknown; enum?: unknown[] }> }
+      const schema = z.toJSONSchema(shape, { unrepresentable: 'any', io: 'input' }) as { properties?: Record<string, { type?: string; default?: unknown; enum?: unknown[] }>; required?: string[] }
       const empty: Record<string, unknown> = { string: '', number: 0, integer: 0, boolean: false, array: [], object: {} }
-      return Object.fromEntries(Object.entries(schema.properties ?? {}).flatMap(([k, s]) => {
-        const v = s.default ?? s.enum?.[0] ?? (s.type ? empty[s.type] : undefined)
+      const needed = schema.required ?? []
+      const input = Object.fromEntries(Object.entries(schema.properties ?? {}).flatMap(([k, s]) => {
+        const known = s.type !== 'string' || !needed.includes(k) ? undefined : /id$/i.test(k) ? `try-${randomUUID().slice(0, 8)}` : k === 'from' ? 'someone@example.com' : undefined
+        const v = s.default ?? s.enum?.[0] ?? known ?? (s.type ? empty[s.type] : undefined)
         return v === undefined ? [] : [[k, v]]
       }))
+      return { input, needed }
     } catch {
-      return {}
+      return { input: {}, needed: [] }
     }
   }
 
@@ -146,7 +161,7 @@ export function playgroundRoutes(api: Hono<Env>, c: ConsoleContext, d: Playgroun
       steps,
       flow: bundle ? await flowOf(bundle) : [],
       shared: await sharedWith(name, steps.flatMap((s) => s.prompts.map((p) => p.key))),
-      blank: bundle && !run && !picked ? await blankOf(bundle) : {},
+      blank: bundle && !run && !picked ? await blankOf(bundle) : { input: {}, needed: [] },
       models: await d.models(),
       fromFolder: d.fromFolder(name),
       behind: behind && behind.bundleId === bundle?.id ? behind : null,

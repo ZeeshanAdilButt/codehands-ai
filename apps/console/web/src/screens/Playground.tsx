@@ -23,7 +23,7 @@ interface Setup {
   /** Prompt to the other workflows that use it too. */
   shared: Record<string, string[]>
   /** The fields the trigger takes, when there is no sample to start from. */
-  blank: Input
+  blank: { input: Input; needed: string[] }
   samples: { id: string; label: string; expected: string }[]
   sample: { id: string; input: Input } | null
   run: { id: string; status: string; input: Input; purged: boolean; prompts: Record<string, string>; models: Record<string, ModelSpecUI> } | null
@@ -37,8 +37,8 @@ type Input = Record<string, unknown>
 const going = (s: string) => s === 'queued' || s === 'running'
 const HIDDEN = /\[REDACTED_[A-Z_]+\]/
 const specWords = (m: ModelSpecUI | null | undefined) => (!m ? 'the default model' : typeof m === 'string' ? modelLabel(m) : `${m.strategy} (${modelsUsedInSpec(m).map(modelLabel).join(', ')})`)
-/** A field left empty in a form that started empty was not given. */
-const filled = (i: Input): Input => Object.fromEntries(Object.entries(i).filter(([, v]) => v !== ''))
+/** A field left empty in a form that started empty was not given, unless the workflow cannot start without it. */
+const filled = (i: Input, needed: string[]): Input => Object.fromEntries(Object.entries(i).filter(([k, v]) => v !== '' || needed.includes(k)))
 const without = <T,>(o: Record<string, T>, key: string) => Object.fromEntries(Object.entries(o).filter(([k]) => k !== key))
 
 /** Reads a run until it is over or waits. */
@@ -153,7 +153,7 @@ export function Bench({ workflow, owner, onSteps }: { workflow: string; owner: b
   const changedTexts = Object.fromEntries(Object.entries(texts).filter(([k, t]) => original[k] && original[k].text !== t))
   const changedModels = Object.fromEntries(Object.entries(models).filter(([id, m]) => { const s = steps.find((x) => x.id === id); return s && JSON.stringify(s.model) !== JSON.stringify(m) }))
   const changes = Object.keys(changedTexts).length + Object.keys(changedModels).length
-  const first = d?.run?.input ?? d?.sample?.input ?? d?.blank ?? {}
+  const first = d?.run?.input ?? d?.sample?.input ?? d?.blank.input ?? {}
   const inputChanged = !!input && JSON.stringify(input) !== JSON.stringify(first)
   const empty = Object.entries(changedTexts).find(([, t]) => !t.trim())?.[0]
   const blocked = badInput.length ? `The input field ${badInput.join(', ')} is not valid JSON.` : empty ? `The prompt ${empty} is empty.` : d?.run?.purged ? 'The data of this run was deleted. Pick a sample or another run.' : undefined
@@ -169,7 +169,7 @@ export function Bench({ workflow, owner, onSteps }: { workflow: string; owner: b
     try {
       const r = await POST<{ runId: string; bundleId: string }>(`${at}/run`, {
         ...(d?.run ? { run: d.run.id } : d?.sample ? { sample: d.sample.id } : {}), ...(d?.version ? { bundleId: d.version } : {}),
-        ...(input ? { input: d?.run || d?.sample ? input : filled(input) } : {}), prompts: changedTexts, models: changedModels, ...(record && !inputChanged ? { record } : {}), ...(allowStaging ? { allowStaging } : {}),
+        ...(d?.run || d?.sample ? (input ? { input } : {}) : { input: filled(input ?? first, d?.blank.needed ?? []) }), prompts: changedTexts, models: changedModels, ...(record && !inputChanged ? { record } : {}), ...(allowStaging ? { allowStaging } : {}),
       })
       // beside the run it was made from the first time, then beside the one that was on the screen
       setAgainst(shown ?? d?.run?.id)
