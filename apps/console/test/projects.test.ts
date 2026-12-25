@@ -302,7 +302,9 @@ describe('everything works inside the selected project', () => {
       const edited = readFileSync(yaml, 'utf8') + '\n# Changed on another branch\n'
       writeFileSync(yaml, edited)
       expect((await call('POST', url + '/generate')).status).toBe(409)
-      expect((await call('POST', path)).status).toBe(409)
+      const refused = await call('POST', path)
+      expect(refused.status).toBe(409)
+      expect(JSON.stringify(refused.body)).toContain('This workflow was edited after it was generated')
       expect(readFileSync(yaml, 'utf8')).toBe(edited)
     } finally {
       await call('POST', '/api/projects/open', { root: projectRoot })

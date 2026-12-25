@@ -47,6 +47,14 @@ export function handoffRevision(dir: string) {
   return hash(JSON.stringify(readSource(dir)))
 }
 
+/** The files are fine, but the workflow was changed after Generate, so the saved plan describes another version. */
+export class EditedWorkflowError extends Error {
+  constructor() {
+    super('This workflow was edited after it was generated, so the saved plan no longer matches it. You can keep editing it on the canvas or the Code tab.')
+    this.name = 'EditedWorkflowError'
+  }
+}
+
 /** Start a new, local interview from a clone. No provider calls, copied messages or CLI sessions. */
 export function interviewFromFolder(clientsDir: string, options: {
   id: string; tenant: string; client: string; blueprint: (name: string) => BlueprintRef | undefined
@@ -62,7 +70,7 @@ export function interviewFromFolder(clientsDir: string, options: {
   }
   const record = source.record ? recordSchema.parse(JSON.parse(source.record)) : undefined
   if (record && (record.files['spec.json'] !== hash(source.spec) || record.files['workflow.yaml'] !== hash(source.workflow))) {
-    throw new Error('The saved workflow and specification differ from the generated version.')
+    throw new EditedWorkflowError()
   }
   const bpName = record ? record.inputs.blueprint : source.blueprint ? z.object({ name: z.string() }).parse(JSON.parse(source.blueprint)).name : undefined
   const blueprint = bpName ? options.blueprint(bpName) : undefined

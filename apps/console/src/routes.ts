@@ -8,7 +8,7 @@ import { z, ZodError } from 'zod'
 import { parse as parseYaml } from 'yaml'
 import type { ProviderId } from '@ap/ai-providers'
 import {
-  handoffOf, handoffRevision, interviewFromFolder,
+  EditedWorkflowError, handoffOf, handoffRevision, interviewFromFolder,
   EditError, editWorkflowYaml, canGenerate, checkClient, checkWorkflow, clientSlug, generateFolder, rebuildCheck, writeRebuildRecord, diffSpecs, frozenWrites, frozenDrift, markStale, readFrozen, lockedBoxes, setLock, planWrite, emptySpec, ProcessSpecSchema, irToGraph, listClientFiles, newInterview, packCode, readClientIr, specToIr,
   takeTurn, writeClientFiles, addRecordedCase, readRecordedCases, runComponentCases, type RecordedCall, specFromBlueprint, refOf, TOPICS, readBlueprintSamples, blueprintSampleFiles, writeFileText, readCases, sampleCases, hasUsableCases, upsertCaseYaml, type InterviewState, type OwnerInput, MAX_REPAIRS,
 } from '@ap/builder'
@@ -262,7 +262,8 @@ export function builderRoutes(c: ConsoleContext) {
           return bp && refOf(bp)
         },
       })
-    } catch {
+    } catch (e) {
+      if (e instanceof EditedWorkflowError) throw new HttpError(409, e.message)
       throw new HttpError(409, 'Cannot continue from these files. Check the specification, workflow, rebuild record and installed blueprint against the last generated version.')
     }
     c.interviews.save(state)
