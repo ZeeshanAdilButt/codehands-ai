@@ -88,7 +88,7 @@ If you have Claude Code or Codex with a paid plan, your workflows can use it. Yo
    - **Claude Code:** `claude auth login`, then choose your **Claude account**. An API key in Claude's own settings can stay there; it is not used.
 2. Start Code Hands AI (`pnpm start`, or the desktop app).
 3. On **Home**, press **Use Codex** or **Use Claude Code**. The button also names the live workflows it changes.
-4. Open a workflow, press **Run a sample**, and open the run. It says **Answered by: Codex on this computer** and **$0 on your plan**.
+4. Open a workflow, press **Run**, and open the run. It says **Answered by: Codex on this computer** and **$0 on your plan**.
 
 To change it later, open **Setup → AI settings** and look at **Run workflows with**. **Practice answers** are free and made up, for trying things out.
 
