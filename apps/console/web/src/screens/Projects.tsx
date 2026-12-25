@@ -3,6 +3,7 @@ import { ApiError, GET, POST, go, useGet, when } from '../api'
 import { workflowFiles } from '../workflow-files'
 import { Button, Card, Chip, Dialog, EmptyState, ErrorBox, Field, Icon, Input, Loading, Notice, PageHeader, Select, Textarea, confirmDialog, toast } from '../ui'
 import { aiReady } from '../checklist'
+import { resumeBlueprint, type SavedInterview } from '../resume'
 import { desktopShell } from '../desktop-shell'
 
 export interface ProjectsInfo {
@@ -15,7 +16,7 @@ export interface ProjectsInfo {
 
 interface FileStatus { path: string; code: string; state: string }
 interface Status { isRepo: boolean; branch: string | null; hasCommits: boolean; clean: boolean; files: FileStatus[]; remote: string | null; ahead: number | null }
-interface Current {
+export interface Current {
   project: { name: string; root: string; key: string; blueprint: string | null }
   status: Status
   log: { sha: string; subject: string; author: string; date: string }[]
@@ -57,10 +58,11 @@ function IdentityFields({ id, setId }: { id: { name: string; email: string }; se
 }
 
 /** The first screen of the desktop app: pick or create the folder the whole console works in. */
-export function Projects({ info, reload }: { info: ProjectsInfo; reload: () => void }) {
+export function Projects({ info, reload, wanted }: { info: ProjectsInfo; reload: () => void; /** The screen that was asked for while no project is open. */ wanted?: string }) {
   return (
     <>
       <PageHeader title="Projects" description="A project is a folder with its own git repository. Everything Ask AI writes, and everything you build, is saved in the project you pick here." />
+      {wanted && <div key={wanted} role="status"><Notice tone="warn"><b>{wanted} needs an open project.</b> Create one or open an existing one below. {wanted} opens right after that.</Notice></div>}
       {!info.git.installed && <Notice tone="bad">Git is not installed or not on the PATH. Install Git for Windows, then start Code Hands AI again. Projects need it.</Notice>}
       {info.current && <CurrentProject info={info} reload={reload} />}
       <div className="cards" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 380px), 1fr))' }}>
@@ -162,6 +164,7 @@ const STATE_TONE: Record<string, 'accent' | 'success' | 'warning' | 'danger' | u
 
 function CurrentProject({ info, reload }: { info: ProjectsInfo; reload: () => void }) {
   const cur = useGet<Current>('/api/projects/current')
+  const saved = useGet<SavedInterview[]>('/api/interviews')
   const ai = useGet<{ providers: { id: string; ready: boolean }[] }>('/api/ai')
   const bps = useGet<{ name: string }[]>('/v1/blueprints')
   const [committing, setCommitting] = useState<string[] | null>(null)
@@ -182,6 +185,7 @@ function CurrentProject({ info, reload }: { info: ProjectsInfo; reload: () => vo
   if (!d) return cur.error ? <ErrorBox error={cur.error} onRetry={cur.reload} /> : <Loading what="the project" />
   const st = d.status
   // without an AI to talk to, what this project can do today is run its blueprint's sample, which needs no model key
+  const started = resumeBlueprint(saved.data, d.project.blueprint)
   const noAi = !!ai.data && !aiReady(ai.data.providers)
   const sample = noAi && bps.data?.some((b) => b.name === d.project.blueprint) ? d.project.blueprint : null
   const push = async () => {
@@ -200,7 +204,8 @@ function CurrentProject({ info, reload }: { info: ProjectsInfo; reload: () => vo
       {noAi && <Notice>No AI is connected yet, so Ask AI cannot answer. {sample ? 'The blueprint sample runs without one. ' : ''}<a href="#/settings">Connect one in AI settings</a>.</Notice>}
       <div className="row">
         {sample && <Button variant="primary" icon="play" onClick={() => go(`/workflow/${sample}`)}>Run the blueprint sample</Button>}
-        <Button variant={sample ? undefined : 'primary'} icon="sparkles" onClick={() => go(d.project.blueprint ? `/ask?blueprint=${d.project.blueprint}` : '/ask')}>Ask AI in this project</Button>
+        <Button variant={sample ? undefined : 'primary'} icon="sparkles" onClick={() => go(started ? started.href.slice(1) : d.project.blueprint ? `/ask?blueprint=${d.project.blueprint}` : '/ask')}>{started ? started.label : 'Ask AI in this project'}</Button>
+        {started && <Button variant="quiet" onClick={() => go('/ask')}>Ask AI for something else</Button>}
         <ProjectButtons />
         <Button disabled={st.clean} icon="gitCommit" onClick={() => setCommitting(st.files.map((f) => f.path))}>Commit changes</Button>
         {!st.remote && <Button disabled={!!busy || !st.hasCommits} icon="github" onClick={() => setGh(true)}>Create a private GitHub repo and push</Button>}

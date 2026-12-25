@@ -1,5 +1,5 @@
 /** `parallel` on a for-each: several items at once, never more than asked, and only where that is safe. */
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { defineComponent, library } from '@ap/components'
 import { exit } from '@ap/core'
@@ -169,7 +169,7 @@ describe('a for-each with parallel', () => {
       if (n === 4) lost.abort(new Error('lost'))
     }
     await expect(p.engine.process(T, runId, undefined, { signal: lost.signal })).rejects.toThrow('lost')
-    await sleep(200)
+    await vi.waitFor(() => expect(inFlight).toBe(0), { timeout: 5000 })
     const done = (await p.services.runs.get(T, runId))!.nodes.filter((n) => n.nodeId === 'work' && n.status === 'ok').map((n) => n.visit - 1)
     expect(done.length).toBeGreaterThanOrEqual(2)
     reset()

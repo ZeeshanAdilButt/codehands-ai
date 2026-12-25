@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { PUT, POST, useGet, when } from '../api'
 import { nudgeAttention } from '../attention'
 import { LoginNote, useAi, type Readiness } from '../AskWith'
+import { FreeAiCard } from '../FreeAi'
 import { RunWithCard } from '../RunWith'
 import { Button, ErrorBox, Fact, Facts, Field, Input, Loading, PageHeader, Select, StatusText, confirmDialog, toast } from '../ui'
 
@@ -109,6 +110,7 @@ export function Settings() {
               ))}
             </ul>
           </Fact>
+          <FreeAiCard onSaved={ai.reload} />
           <ChatApiSettings providers={ai.data.providers} save={save} />
           <Fact title="Anthropic API key" hint="Used when you choose Anthropic API key under Ask with. Calls cost money at the API price.">
             {s.anthropicKey ? <p>A key is set from the <b>{s.anthropicKey.source}</b> (ends <code>{s.anthropicKey.hint.slice(3)}</code>).</p> : <p className="muted">No key yet.</p>}

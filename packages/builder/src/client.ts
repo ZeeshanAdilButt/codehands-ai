@@ -12,6 +12,7 @@ import { readFileText, writeFileText } from './file-text.ts'
 import type { ProcessSpec } from './spec.ts'
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex')
+const matchesManifest = (text: string, hash: string) => sha(text) === hash || sha(text.replace(/\r\n/g, '\n')) === hash
 
 export const clientSlug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
 
@@ -36,8 +37,8 @@ export function planWrite(dir: string, files: GeneratedFile[]): { path: string; 
     if (!existsSync(full)) return { path: f.path, status: 'new' as const }
     const current = readFileText(full)
     const own = asGenerated(f.path, current)
-    if (current === f.content || own === f.content) return { path: f.path, status: 'same' as const }
-    return { path: f.path, status: manifest[f.path] !== sha(own) ? ('kept' as const) : ('changed' as const) }
+    if (current === f.content || own === f.content || own.replace(/\r\n/g, '\n') === f.content) return { path: f.path, status: 'same' as const }
+    return { path: f.path, status: matchesManifest(own, manifest[f.path]) ? ('changed' as const) : ('kept' as const) }
   })
 }
 
@@ -164,7 +165,7 @@ function readSpecForCheck(dir: string): { spec?: ProcessSpec; edited: Set<string
       for (const name of readdirSync(join(base, folder))) {
         const rel = `components/${folder}/${name}/contract.ts`
         const file = join(dir, rel)
-        if (existsSync(file) && manifest[rel] && sha(readFileSync(file, 'utf8')) !== manifest[rel]) edited.add(`${folder}/${name}`)
+        if (existsSync(file) && manifest[rel] && !matchesManifest(readFileSync(file, 'utf8'), manifest[rel])) edited.add(`${folder}/${name}`)
       }
     }
   }

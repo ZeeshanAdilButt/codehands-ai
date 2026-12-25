@@ -79,6 +79,27 @@ export function readCodexRun(stdout: string): { usage?: Usage; message?: string;
   return out
 }
 
+/** Nobody is there to approve anything in `codex exec`. The sandbox stays as it is: what it does not allow is refused instead of asked for. */
+export const CODEX_NO_APPROVAL = ['-c', 'approval_policy=never']
+
+/** Why a `codex exec --json` run failed: the error event, or else the first line of stderr that is not a notice Codex prints at every start. */
+export function codexFailure(stdout: string, stderr: string): string {
+  const said = readCodexRun(stdout).error
+  if (said) {
+    try {
+      // the service's own answer can be passed on as JSON text
+      const inner = JSON.parse(said)
+      const message = inner?.error?.message ?? inner?.message
+      if (typeof message === 'string') return message
+    } catch {
+      // plain words
+    }
+    return said
+  }
+  const lines = stderr.split(/\r?\n/).map((l) => l.trim())
+  return lines.find((l) => l && !/^(warning: this thread is configured|- to (review|change|disable) |reading (additional input|prompt) from stdin)/i.test(l)) ?? ''
+}
+
 /**
  * Codex CLI, non-interactive (`codex exec`). Flags checked against `codex exec --help` and `codex exec resume --help` on codex-cli 0.164.0:
  * --skip-git-repo-check lets it run in a plain folder; --ephemeral keeps no session files; -s picks the sandbox
@@ -92,18 +113,26 @@ export class CodexCliProvider implements AiProvider {
   label = 'Codex CLI'
   sessions = true
   keyState = new KeyState()
+  sessionModel() {
+    return this.model() || undefined
+  }
   constructor(private o: CliOptions) {}
   private mark() {
     const env = envOf(this.o.env)
-    return KeyState.mark(env?.OPENAI_API_KEY, env?.CODEX_API_KEY, this.model())
+    return KeyState.mark(env?.OPENAI_API_KEY, env?.CODEX_API_KEY, this.model(this.o.loginModel))
+  }
+  withModel(id: string) {
+    const p = new CodexCliProvider({ ...this.o, model: () => id, loginModel: this.o.loginModel ?? this.o.model })
+    p.keyState = this.keyState
+    return p
   }
   private exe() {
     const env = envOf(this.o.env) ?? process.env
     if (this.o.command) return findExecutable(this.o.command, env)
     return findCodex(env)
   }
-  private model() {
-    const model = this.o.model()?.trim()
+  private model(from = this.o.model) {
+    const model = from()?.trim()
     return model?.toLowerCase() === 'default' ? undefined : model
   }
   private args() {
@@ -136,7 +165,7 @@ export class CodexCliProvider implements AiProvider {
     try {
       const r = await runProcess(
         exe,
-        [...this.args(), 'exec', '--skip-git-repo-check', '--ephemeral', '--json', '-s', sandbox, '-C', cwd, '-o', outFile, ...(model ? ['-m', model] : []), '-'],
+        [...this.args(), 'exec', ...CODEX_NO_APPROVAL, '--skip-git-repo-check', '--ephemeral', '--json', '-s', sandbox, '-C', cwd, '-o', outFile, ...(model ? ['-m', model] : []), '-'],
         { cwd, stdin: prompt, timeoutMs, env: envOf(this.o.env), signal },
       )
       if (r.timedOut) throw new ProviderError(this.id, 'Codex did not finish in time.')
@@ -148,7 +177,7 @@ export class CodexCliProvider implements AiProvider {
         text = said.message ?? ''
       }
       if (r.code !== 0) {
-        const why = first(said.error || r.stderr || text) || 'no message'
+        const why = first(codexFailure(r.stdout, r.stderr) || text) || 'no message'
         if (KEY_REFUSED.test(why)) this.keyState.refuse(this.mark())
         throw new ProviderError(this.id, `Codex failed: ${why}`, said.usage)
       }
@@ -177,7 +206,7 @@ export class CodexCliProvider implements AiProvider {
       if (r?.progress) req.onProgress?.(r.progress)
     }
     req.onProgress?.('Sending the question to Codex')
-    const common = ['--skip-git-repo-check', '--json', '-o', outFile, ...(model ? ['-m', model] : [])]
+    const common = [...CODEX_NO_APPROVAL, '--skip-git-repo-check', '--json', '-o', outFile, ...(model ? ['-m', model] : [])]
     const args = s.id ? [...this.args(), 'exec', 'resume', ...common, s.id, '-'] : [...this.args(), 'exec', '-s', 'read-only', '-C', s.dir, ...common, '-']
     try {
       const r = await runProcess(exe, args, {
@@ -202,7 +231,7 @@ export class CodexCliProvider implements AiProvider {
         text = ''
       }
       if (r.code !== 0 || !text) {
-        const why = first(r.stderr || text || r.stdout) || 'no message'
+        const why = first(codexFailure(r.stdout, r.stderr) || text) || 'no message'
         if (s.id && /session|thread|conversation|not found/i.test(why)) throw new SessionLostError(this.id, `The Codex conversation could not be continued: ${why}`)
         if (KEY_REFUSED.test(why)) this.keyState.refuse(this.mark())
         throw new ProviderError(this.id, `Codex failed: ${why}`)

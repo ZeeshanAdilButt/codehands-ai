@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -7,6 +7,7 @@ import { findExecutable, runProcess, ScriptedProvider } from '@ap/ai-providers'
 import { COMPONENT_TS, SCRIPT_REPLIES } from '../../../packages/builder/test/fixture.ts'
 import { gitOnlyDir, prependPath, writeStandInGh } from '../../../packages/builder/test/standins.ts'
 import { createConsoleApp, createConsoleContext, type ConsoleContext, type Launcher } from '../src/index.ts'
+import { focus } from '../src/phases.ts'
 import { workflowFiles } from '../web/src/workflow-files.ts'
 
 const repoRoot = join(fileURLToPath(new URL('.', import.meta.url)), '..', '..', '..')
@@ -52,7 +53,7 @@ beforeAll(async () => {
   const gitDir = gitOnlyDir(scratch)
   env.PATH = gitDir
   env.Path = gitDir
-  const scripted = new ScriptedProvider([...SCRIPT_REPLIES, { files: [{ path: 'components/code/summarise-order/component.ts', content: COMPONENT_TS }], notes: 'Wrote the summary component.' }])
+  const scripted = new ScriptedProvider([...SCRIPT_REPLIES, { files: [{ path: 'components/code/summarise-order/component.ts', content: COMPONENT_TS }], notes: 'Wrote the summary component.' }, 'Review the rounding.'])
   c = await createConsoleContext({
     repoRoot, dataDir: join(scratch, 'appdata'), memory: true, env, extraProviders: [scripted], launcher,
     projects: { registryFile: join(scratch, 'appdata', 'projects.json'), gitEnv: env },
@@ -147,11 +148,19 @@ describe('everything works inside the selected project', () => {
   const ws = () => join(projectRoot, 'clients', 'demo-shop', 'demo-orders')
 
   it('an interview generates files into the project, not into the app folder', async () => {
+    const chat = vi.spyOn(ScriptedProvider.prototype, 'chat')
     const first = await call('POST', '/api/interviews', { client: 'Demo Orders', provider: 'scripted', text: 'Orders come by email.', blueprint: 'none' })
     expect(first.status).toBe(200)
     ivId = first.body.interview.id
     await call('POST', `/api/interviews/${ivId}/turn`, { provider: 'scripted', answers: [{ questionId: 'q1', text: 'An ERP' }, { questionId: 'q2', text: 'Under 10000' }] })
-    await call('POST', `/api/interviews/${ivId}/turn`, { provider: 'scripted', answers: [{ questionId: 'q3', text: 'Stop and retry' }] })
+    await call('POST', `/api/interviews/${ivId}/turn`, { provider: 'scripted', phase: 'analyze', answers: [{ questionId: 'q3', text: 'Stop and retry' }] })
+    // the start and a normal reply carry no phase instruction; a phase the person chose does
+    const prompts = chat.mock.calls.map(([req]) => req.prompt)
+    chat.mockRestore()
+    expect(prompts).toHaveLength(3)
+    expect(prompts.map((p) => p.includes('NOTE:'))).toEqual([false, false, true])
+    expect(prompts[2]).toContain(focus.analyze)
+    expect((await call('PUT', `/api/interviews/${ivId}/lock`, { box: 'kind', locked: true })).status).toBe(200)
     const gen = await call('POST', `/api/interviews/${ivId}/generate`)
     expect(gen.status).toBe(200)
     expect(gen.body.check.needsCode.map((n: any) => n.nodeId)).toEqual(['summary'])
@@ -185,6 +194,18 @@ describe('everything works inside the selected project', () => {
     expect(existsSync(join(ws(), 'components', 'code', 'summarise-order', 'component.ts'))).toBe(false) // nothing is written before Accept
     // the working copy is in the app data folder, not in the project
     expect(rec.sandbox.startsWith(join(scratch, 'appdata', 'projects'))).toBe(true)
+    const task = readFileSync(join(rec.sandbox, 'BUILD_TASK.md'), 'utf8')
+    expect(task).toContain('An order email arrives')
+    expect(task).not.toContain('Orders come by email.')
+    const costs = () => call('GET', '/api/ai/phase-usage/demo-orders')
+    const before = (await costs()).body
+    expect(before.map((entry: any) => entry.phase)).toEqual(['understand', 'plan', 'analyze', 'implement'])
+    expect((await costs()).body).toEqual(before)
+    const review = await call('POST', `/api/builds/${b.body.id}/review`, { provider: 'scripted' })
+    expect(review.body.text).toContain('Review the rounding')
+    expect((await costs()).body.at(-1)).toMatchObject({ phase: 'review', calls: 1, unknownCalls: 1 })
+    expect((await call('GET', `/api/builds/${b.body.id}`)).body.status).toBe('review')
+    expect(existsSync(join(ws(), 'components/code/summarise-order/component.ts'))).toBe(false)
     const acc = await call('POST', `/api/builds/${b.body.id}/accept`)
     expect(acc.status).toBe(200)
     expect(acc.body.loaded.failed).toEqual([])
@@ -245,6 +266,50 @@ describe('everything works inside the selected project', () => {
     expect(runs.map((r: any) => r.kind)).toEqual(['run', 'deploy'])
     expect(existsSync(join(scratch, 'appdata', 'projects', c.projects.current!.key, 'runs.jsonl'))).toBe(true)
     expect(readFileSync(join(projectRoot, '.gitignore'), 'utf8')).toMatch(/\.data\//)
+  }, 120000)
+
+  it('continues from a Git clone without transferring a conversation, overwriting changes or calling AI', async () => {
+    const original = (await call('GET', `/api/interviews/${ivId}`)).body.interview
+    const project = (await call('GET', '/api/projects/current')).body
+    expect(project.status.clean).toBe(true)
+    expect(await git(projectRoot, 'ls-files', 'clients/demo-shop/demo-orders/.jiffy/rebuild.json')).toBe('clients/demo-shop/demo-orders/.jiffy/rebuild.json')
+    const copy = join(scratch, 'teammate')
+    await git(projectRoot, 'clone', '--quiet', projectRoot, copy)
+    const dir = join(copy, 'clients', 'demo-shop', 'demo-orders')
+    expect(existsSync(join(dir, 'components/code/summarise-order/component.ts'))).toBe(true)
+    const record = JSON.parse(readFileSync(join(dir, '.jiffy/rebuild.json'), 'utf8'))
+    expect(Object.keys(record.handoff).sort()).toEqual(['locked', 'topics'])
+    expect(record.handoff.locked).toEqual(['kind'])
+    expect(record.handoff.topics.trigger).toBe('known')
+    expect(JSON.stringify(record.handoff)).not.toContain('Orders come by email.')
+    try {
+      expect((await call('POST', '/api/projects/open', { root: copy })).status).toBe(200)
+      expect((await call('GET', '/api/interviews')).body).toEqual([])
+      expect((await call('GET', '/api/ai/phase-usage/demo-orders')).body).toEqual([])
+      const path = '/api/clients/demo-orders/continue'
+      expect((await call('POST', path, { projectKey: project.project.key })).status).toBe(409)
+      const result = await call('POST', path)
+      expect(result.status).toBe(201)
+      const url = `/api/interviews/${result.body.id}`
+      const restored = (await call('GET', url)).body
+      expect(restored.interview).toMatchObject({ tenant: 'demo-shop', client: 'demo-orders', messages: [], questions: [], turn: 0 })
+      expect(restored.interview.spec).toEqual(original.spec)
+      expect(restored.interview.provider).toBeUndefined()
+      expect(restored.interview.session).toBeUndefined()
+      expect(restored.locked).toEqual(expect.arrayContaining(['kind', 'summary']))
+      expect(await git(copy, 'status', '--porcelain')).toBe('')
+      const yaml = join(dir, 'workflow.yaml')
+      const edited = readFileSync(yaml, 'utf8') + '\n# Changed on another branch\n'
+      writeFileSync(yaml, edited)
+      expect((await call('POST', url + '/generate')).status).toBe(409)
+      const refused = await call('POST', path)
+      expect(refused.status).toBe(409)
+      expect(JSON.stringify(refused.body)).toContain('This workflow was edited after it was generated')
+      expect(readFileSync(yaml, 'utf8')).toBe(edited)
+    } finally {
+      await call('POST', '/api/projects/open', { root: projectRoot })
+    }
+    expect((await call('GET', '/api/interviews')).body.map((s: any) => s.id)).toEqual([ivId])
   }, 120000)
 
   it('opens the selected project in Explorer, Claude Code and Codex, ignoring supplied paths', async () => {
@@ -327,5 +392,35 @@ describe('data tables belong to the project, not to the path it sits at', () => 
     await newProject('Another')
     expect((await save(YAML)).plan.refused).toEqual([expect.stringMatching(/table "orders" belongs to /)])
     await call('POST', '/api/projects/close')
+  }, 60000)
+})
+
+describe('a project to start with', () => {
+  it('makes "My workspace" once, comes back to the last one used, and makes nothing while git has no name', async () => {
+    const { ProjectManager } = await import('../src/projects.ts')
+    const { ProjectRegistry } = await import('@ap/builder')
+    const { ComponentRegistry } = await import('@ap/core')
+    const place = join(scratch, 'first')
+    const start = async (data: string, gitEnv: NodeJS.ProcessEnv) => {
+      const m = new ProjectManager({ enabled: true, fixedClientsDir: '', dataDir: join(scratch, data), registry: new ProjectRegistry(join(scratch, data, 'projects.json')), sdk: c.projects.sdk, components: new ComponentRegistry(), gitEnv })
+      await m.restore()
+      await m.openAny(place)
+      return m
+    }
+    expect((await start('first-a', env)).current).toBeUndefined()
+    expect(existsSync(place)).toBe(false)
+
+    const cfg = join(scratch, 'gitconfig-named')
+    writeFileSync(cfg, `[user]\n\tname = ${OWNER.name}\n\temail = ${OWNER.email}\n`)
+    const named = { ...env, GIT_CONFIG_GLOBAL: cfg }
+    const m = await start('first-a', named)
+    expect([m.current?.name, m.current?.root]).toEqual(['My workspace', join(place, 'my-workspace')])
+    expect((await git(m.current!.root, 'log', '--format=%an')).split('\n')).toEqual([OWNER.name])
+
+    const mine = await m.create({ name: 'Mine', location: place })
+    m.close()
+    expect((await start('first-a', named)).current?.root).toBe(mine.root)
+    // new app data beside an old project folder: it is opened, never written over
+    expect((await start('first-b', named)).current?.root).toBe(join(place, 'my-workspace'))
   }, 60000)
 })

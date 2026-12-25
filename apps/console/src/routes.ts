@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -8,6 +8,7 @@ import { z, ZodError } from 'zod'
 import { parse as parseYaml } from 'yaml'
 import type { ProviderId } from '@ap/ai-providers'
 import {
+  EditedWorkflowError, handoffOf, handoffRevision, interviewFromFolder,
   EditError, editWorkflowYaml, canGenerate, checkClient, checkWorkflow, clientSlug, generateFolder, rebuildCheck, writeRebuildRecord, diffSpecs, frozenWrites, frozenDrift, markStale, readFrozen, lockedBoxes, setLock, planWrite, emptySpec, ProcessSpecSchema, irToGraph, listClientFiles, newInterview, packCode, readClientIr, specToIr,
   takeTurn, writeClientFiles, addRecordedCase, readRecordedCases, runComponentCases, type RecordedCall, specFromBlueprint, refOf, TOPICS, readBlueprintSamples, blueprintSampleFiles, writeFileText, readCases, sampleCases, hasUsableCases, upsertCaseYaml, type InterviewState, type OwnerInput, MAX_REPAIRS,
 } from '@ap/builder'
@@ -23,11 +24,13 @@ import { firstLoginPending, savedAnthropicKey, type ConsoleContext } from './con
 import { HttpError } from './errors.ts'
 import { NoProjectError } from './projects.ts'
 import { projectRoutes } from './project-routes.ts'
+import { focus, ModelChoice, phaseProvider, PlanningPhase, readTotals, reviewRequest, usageFile, type Choice, type Phase } from './phases.ts'
 import { codeRoutes } from './code-routes.ts'
 import { platformStep, STEP_NAME } from './step-source.ts'
 import { databaseRoutes } from './database-routes.ts'
 import { playgroundRoutes } from './playground-routes.ts'
 import { chooseRunWith, runWithView } from './run-with.ts'
+import { freeAiView, useFreeAi } from './free-ai.ts'
 
 
 const NL = String.fromCharCode(10)
@@ -91,6 +94,10 @@ export function builderRoutes(c: ConsoleContext) {
     return { providers: readiness, pick: await c.providers.defaultPick(), last: c.providers.last() ?? null, settings: c.settings.publicView(c.env, await savedAnthropicKey(c.aiVault)) }
   }
   api.get('/ai', async (ctx) => ctx.json(await aiView()))
+  const phaseFile = (client: string) => usageFile(c.projectData, TT(), clientSlug(client))
+  const forPhase = (id: ProviderId, phase: Phase, choice: Choice, client: string) =>
+    phaseProvider(c.providers.get(id), phase, choice, phaseFile(client))
+  api.get('/ai/phase-usage/:client', ctx => ctx.json(readTotals(phaseFile(ctx.req.param('client')))))
   api.put('/ai/settings', async (ctx) => {
     const { chatApi, anthropicApiKey, ...settings } = await body(ctx, z.object({
       anthropicApiKey: z.string().nullable().optional(), anthropicModel: z.string().optional(),
@@ -127,6 +134,15 @@ export function builderRoutes(c: ConsoleContext) {
   api.put('/ai/run-with', async (ctx) => {
     const b = await body(ctx, z.object({ model: z.string().min(1).max(256).nullable(), live: z.boolean().optional() }))
     return ctx.json(await chooseRunWith(c, TT(), b, ctx.get('actor')))
+  })
+  /** AI without a paid account: a model on this computer, or Google's free key. */
+  api.get('/ai/free', async (ctx) => ctx.json(await freeAiView(c, c.modelFetch)))
+  api.put('/ai/free', async (ctx) => {
+    const b = await body(ctx, z.object({
+      kind: z.enum(['ollama', 'gemini']), model: z.string().trim().min(1).max(256),
+      apiKey: z.string().trim().min(1).max(8192).regex(/^[!-~]+$/).optional(), replace: z.boolean().optional(),
+    }))
+    return ctx.json(await useFreeAi(c, TT(), b, c.modelFetch))
   })
   api.put('/ai/last', async (ctx) => {
     const b = await body(ctx, z.object({ provider: Provider }))
@@ -183,10 +199,10 @@ export function builderRoutes(c: ConsoleContext) {
   /** What a person can pick for one step: Claude Code and Codex where this computer has them, then the models of the workspace. */
   const stepModels = async () => [...(c.local?.names ?? []), ...(await models())]
 
-  api.get('/interviews', (ctx) => ctx.json(c.interviews.list().filter((s) => (s.tenant ?? c.tenant) === TT()).map((s) => ({ id: s.id, client: s.client, title: s.title, phase: s.phase, updatedAt: s.updatedAt, steps: s.spec.steps.length, known: Object.values(s.topics).filter((t) => t.status === 'known').length, topics: Object.keys(s.topics).length, blueprint: s.blueprint?.title ?? null }))))
+  api.get('/interviews', (ctx) => ctx.json(c.interviews.list().filter((s) => (s.tenant ?? c.tenant) === TT()).map((s) => ({ id: s.id, client: s.client, title: s.title, phase: s.phase, updatedAt: s.updatedAt, steps: s.spec.steps.length, known: Object.values(s.topics).filter((t) => t.status === 'known').length, topics: Object.keys(s.topics).length, blueprint: s.blueprint?.title ?? null, blueprintName: s.blueprint?.name ?? null }))))
 
   api.post('/interviews', async (ctx) => {
-    const b = await body(ctx, z.object({ id: z.string().regex(/^iv-[a-z0-9]{6,16}$/).optional(), client: z.string().min(1), title: z.string().optional(), provider: Provider, text: z.string().min(1), blueprint: z.string().optional() }))
+    const b = await body(ctx, ModelChoice.extend({ id: z.string().regex(/^iv-[a-z0-9]{6,16}$/).optional(), client: z.string().min(1), title: z.string().optional(), provider: Provider, text: z.string().min(1), blueprint: z.string().optional() }))
     const slug = clientSlug(b.client)
     if (!slug) throw new HttpError(400, 'Give the client a name with letters or digits.')
     const id = b.id ?? `iv-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`
@@ -203,7 +219,7 @@ export function builderRoutes(c: ConsoleContext) {
     const s = newInterview({ id, client: slug, title: b.title ?? b.client, provider: b.provider, tenant: TT(), ...(hit && spec ? { blueprint: refOf(hit), spec } : {}) })
     c.providers.remember(b.provider)
     // saved only once the first turn succeeds: a failed start would otherwise leave an empty interview behind on every try
-    return runTurn(ctx, s, { text: b.text }, b.provider, undefined, true)
+    return runTurn(ctx, s, { text: b.text }, b.provider, 'understand', b, { fresh: true })
   })
 
   /** What the provider is doing right now, per interview, so the screen can show it is working. Kept in memory only. */
@@ -214,7 +230,7 @@ export function builderRoutes(c: ConsoleContext) {
     return ctx.json({ busy: !p.done, provider: p.provider, startedAt: p.startedAt, elapsedMs: Date.now() - p.startedAt, events: p.events })
   })
 
-  const runTurn = async (ctx: { json: (o: unknown, s?: any) => Response }, s: InterviewState, input: OwnerInput, provider: ProviderId, extra?: string, fresh = false) => {
+  const runTurn = async (ctx: { json: (o: unknown, s?: any) => Response }, s: InterviewState, input: OwnerInput, provider: ProviderId, phase: keyof typeof focus, choice: Choice, { fresh = false, note: instruction }: { fresh?: boolean; note?: string } = {}) => {
     if (busy.has(s.id)) throw new HttpError(409, 'The builder is still thinking about the last message.')
     busy.add(s.id)
     const prog = { tenant: TT(), provider, startedAt: Date.now(), events: [] as { at: number; text: string }[], done: false }
@@ -227,7 +243,7 @@ export function builderRoutes(c: ConsoleContext) {
       if (prog.events.length > 40) prog.events.splice(0, prog.events.length - 40)
     }
     try {
-      const next = await takeTurn(s, input, { provider: c.providers.get(provider), catalog: c.catalog(TT()), models: await models(), connectors: connectorLibraryText(), sessionDir: join(c.projectData, 'scratch', s.id, provider), onProgress: note, built: builtOf(s) }, extra)
+      const next = await takeTurn(s, input, { provider: forPhase(provider, phase, choice, s.client), catalog: c.catalog(TT()), models: await models(), connectors: connectorLibraryText(), sessionDir: join(c.projectData, 'scratch', s.id, provider), onProgress: note, built: builtOf(s) }, instruction)
       c.interviews.save(next)
       c.providers.remember(provider)
       return ctx.json(viewOf(next))
@@ -243,19 +259,43 @@ export function builderRoutes(c: ConsoleContext) {
 
   api.get('/interviews/:id', (ctx) => ctx.json(viewOf(interview(ctx.req.param('id')))))
 
+  api.post('/clients/:name/continue', async (ctx) => {
+    const b = await body(ctx, z.object({ projectKey: z.string().optional() }))
+    if (b.projectKey && b.projectKey !== c.projects.current?.key) throw new HttpError(409, 'The open project changed. Reopen this workflow.')
+    const client = ctx.req.param('name')
+    if (!client || client !== clientSlug(client)) throw new HttpError(400, 'Choose a workflow folder.')
+    needClient(client)
+    let state: InterviewState
+    try {
+      state = interviewFromFolder(cdir(), {
+        client, tenant: TT(), id: `iv-${randomUUID().replaceAll('-', '').slice(0, 16)}`,
+        blueprint: name => {
+          const bp = c.blueprints.get(name)
+          return bp && refOf(bp)
+        },
+      })
+    } catch (e) {
+      if (e instanceof EditedWorkflowError) throw new HttpError(409, e.message)
+      throw new HttpError(409, 'Cannot continue from these files. Check the specification, workflow, rebuild record and installed blueprint against the last generated version.')
+    }
+    c.interviews.save(state)
+    return ctx.json({ id: state.id }, 201)
+  })
+
   api.post('/interviews/:id/turn', async (ctx) => {
-    const b = await body(ctx, z.object({ provider: Provider, text: z.string().optional(), answers: Answers.optional() }))
-    return runTurn(ctx, interview(ctx.req.param('id')), { text: b.text, answers: b.answers }, b.provider)
+    const b = await body(ctx, ModelChoice.extend({ provider: Provider, phase: PlanningPhase.optional(), text: z.string().optional(), answers: Answers.optional() }))
+    // a phase adds its instruction only when the person chose it; a normal reply counts as planning but reads the same prompt as before
+    return runTurn(ctx, interview(ctx.req.param('id')), { text: b.text, answers: b.answers }, b.provider, b.phase ?? 'plan', b, { note: b.phase && focus[b.phase] })
   })
 
   /** Sends the compiler's complaints back to the builder as the next turn. */
   api.post('/interviews/:id/fix', async (ctx) => {
-    const b = await body(ctx, z.object({ provider: Provider }))
+    const b = await body(ctx, ModelChoice.extend({ provider: Provider }))
     const s = interview(ctx.req.param('id'))
     const check = checkClient(cdir(), s.client, componentsOf(s.client))
     if (check.ok) throw new HttpError(409, 'The workflow has no compile errors, so there is nothing to fix.')
     const lines = check.errors.map((e) => `- ${e.text}${e.hint ? ` (${e.hint})` : ''}`).join('\n')
-    return runTurn(ctx, s, { text: `The compiler found these problems in the workflow you described. Please fix them in spec_patch:\n${lines}` }, b.provider)
+    return runTurn(ctx, s, { text: `The compiler found these problems in the workflow you described. Please fix them in spec_patch:\n${lines}` }, b.provider, 'analyze', b)
   })
 
   /** What Generate would make from the interview as it is now. */
@@ -313,6 +353,11 @@ export function builderRoutes(c: ConsoleContext) {
     // `rebuild`: built boxes whose contract the owner agrees to change; their code is then marked to be built again
     const b = await body(ctx, z.object({ rebuild: z.array(z.string()).optional() }))
     const s = interview(ctx.req.param('id'))
+    if (s.handoffRevision) {
+      let revision: string | undefined
+      try { revision = handoffRevision(clientDir(s.client)) } catch { /* missing or replaced files */ }
+      if (revision !== s.handoffRevision) throw new HttpError(409, 'The shared workflow changed. Review the latest files and continue from them before generating again.')
+    }
     const { can, spec, g } = generationOf(s)
     if (!can.ok) throw new HttpError(400, can.blockers.join(' '))
     const changes = diffSpecs(lastGenerated(s) ?? emptySpec(), ProcessSpecSchema.parse(spec))
@@ -327,10 +372,11 @@ export function builderRoutes(c: ConsoleContext) {
         { frozen: refused },
       )
     const report = writeClientFiles(cdir(), s.client, g.files)
-    writeRebuildRecord(clientDir(s.client), g.record)
+    writeRebuildRecord(clientDir(s.client), { ...g.record, handoff: handoffOf(s) })
     markStale(clientDir(s.client), [...new Set(hits.map((h) => h.use))])
     await loadOwn(s.client)
-    c.interviews.save({ ...s, phase: 'generated', generatedAt: new Date().toISOString(), spec })
+    c.interviews.save({ ...s, phase: 'generated', generatedAt: new Date().toISOString(), spec,
+      ...(s.handoffRevision ? { handoffRevision: handoffRevision(clientDir(s.client)) } : {}) })
     return ctx.json({ report: { dir: `clients/${TT()}/${clientSlug(s.client)}`, written: report.written, kept: report.kept }, changes, rebuild: hits.map((h) => ({ id: h.id, label: h.label })), check: checkClient(cdir(), s.client, componentsOf(s.client)), boxes: g.boxes })
   })
 
@@ -539,9 +585,9 @@ export function builderRoutes(c: ConsoleContext) {
     const name = ctx.req.param('name')
     needClient(name)
     // repairs: how many more times the provider may try when checks fail; the build manager has the default
-    const b = await body(ctx, z.object({ provider: Provider, boxes: z.union([z.literal('all'), z.array(z.string()).min(1)]).default('all'), repairs: z.number().int().min(0).max(MAX_REPAIRS).optional() }))
+    const b = await body(ctx, ModelChoice.extend({ provider: Provider, boxes: z.union([z.literal('all'), z.array(z.string()).min(1)]).default('all'), repairs: z.number().int().min(0).max(MAX_REPAIRS).optional() }))
     try {
-      const rec = scope().builds.start(name, b.boxes, c.providers.get(b.provider), { repairs: b.repairs })
+      const rec = scope().builds.start(name, b.boxes, forPhase(b.provider, 'implement', b, name), { repairs: b.repairs })
       c.providers.remember(b.provider)
       return ctx.json(rec, 202)
     } catch (e) {
@@ -552,6 +598,24 @@ export function builderRoutes(c: ConsoleContext) {
     const r = scope().builds.get(ctx.req.param('id'))
     if (!r) throw new HttpError(404, 'That build was not found.')
     return ctx.json(r)
+  })
+  api.post('/builds/:id/review', async (ctx) => {
+    if (!/^b[a-z0-9]{6,32}$/.test(ctx.req.param('id'))) throw new HttpError(400, 'Invalid build id.')
+    const b = await body(ctx, ModelChoice.extend({ provider: Provider }))
+    const r = scope().builds.get(ctx.req.param('id'))
+    if (!r) throw new HttpError(404, 'That build was not found.')
+    if (r.status !== 'review') throw new HttpError(409, 'Only a build waiting for review can be reviewed.')
+    const request = reviewRequest(r)
+    const reviewer = forPhase(b.provider, 'review', b, r.client)
+    const key = `review:${TT()}:${r.id}`
+    if (busy.has(key)) throw new HttpError(409, 'This build is already being reviewed.')
+    busy.add(key)
+    try {
+      const result = await reviewer.chat(request)
+      return ctx.json({ text: result.text, provider: b.provider, model: reviewer.sessionModel?.(), usage: result.usage })
+    } finally {
+      busy.delete(key)
+    }
   })
   api.post('/builds/:id/accept', async (ctx) => {
     // the reason is needed only when a check failed; the build manager decides that

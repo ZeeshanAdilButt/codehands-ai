@@ -56,6 +56,8 @@ export interface ConsoleContext {
   providers: ProviderRegistry
   /** Claude Code and Codex as models for runs. Only on the owner's own computer. */
   local?: LocalModels
+  /** Replaces the network for model servers (tests answer from a stand-in). */
+  modelFetch?: typeof fetch
   readonly interviews: InterviewStore
   /** Sources of the shared component library, shown read only in the Code tab and as examples to a build. */
   librarySrc: string
@@ -76,7 +78,7 @@ export interface ConsoleOptions {
   dataDir?: string
   clientsDir?: string
   /** Desktop projects mode: the project the owner opened is the root of the clients folder. Off for `pnpm start`. */
-  projects?: { registryFile?: string; sdk?: SdkSources; gitEnv?: NodeJS.ProcessEnv; /** The project to open at start, besides the remembered one. */ open?: string }
+  projects?: { registryFile?: string; sdk?: SdkSources; gitEnv?: NodeJS.ProcessEnv; /** The project to open at start, besides the remembered one. */ open?: string; /** Where a first project is made when there is none to open. */ first?: string }
   /** Replaces the part that opens Explorer and a terminal (tests). */
   launcher?: Launcher
   /** How the type check is run and where the component library sources are (the packaged app has no source checkout). */
@@ -251,6 +253,7 @@ export async function createConsoleContext(o: ConsoleOptions = {}): Promise<Cons
     // the project that was open last time (or the one asked for) is opened again; its components load with it
     await projects.restore()
     if (o.projects.open) await projects.open(o.projects.open)
+    if (o.projects.first) await projects.openAny(o.projects.first)
   } else {
     // accepted client components of every workspace are loaded again on start
     await projects.loadComponents()
@@ -258,7 +261,7 @@ export async function createConsoleContext(o: ConsoleOptions = {}): Promise<Cons
   void providers.readiness().catch(() => {}) // warm the readiness check so the first screen is quick
 
   return {
-    p, env, boxIsolation: isolate, vault, aiVault, savedKey: () => savedAnthropicKey(aiVault), tenant: DEMO_TENANT, repoRoot, dataDir, standInsDir: standIns, librarySrc: o.tools?.librarySrc ?? join(repoRoot, 'packages', 'components', 'src'), launcher: o.launcher ?? systemLauncher, settings, providers, local, projects, buildsFor, blueprints: createBlueprintRegistry(), catalog, baseCatalog, database: chosen.use, close: async () => { await p.close(); closeBoxes(); await chosen.close() },
+    modelFetch: o.modelFetch, p, env, boxIsolation: isolate, vault, aiVault, savedKey: () => savedAnthropicKey(aiVault), tenant: DEMO_TENANT, repoRoot, dataDir, standInsDir: standIns, librarySrc: o.tools?.librarySrc ?? join(repoRoot, 'packages', 'components', 'src'), launcher: o.launcher ?? systemLauncher, settings, providers, local, projects, buildsFor, blueprints: createBlueprintRegistry(), catalog, baseCatalog, database: chosen.use, close: async () => { await p.close(); closeBoxes(); await chosen.close() },
     get clientsDir() { return projects.clientsDir() },
     get projectData() { return projects.dataDir() },
     get interviews() { return interviewsNow() },

@@ -18,6 +18,14 @@ before runs has no number after the next upgrade: it is used, but the screen say
 ### Added
 
 - One step can run on Claude Code and the next on Codex. Both programs are in the model list of a step, on the canvas and in the Playground, next to the models of the workspace. Before, only the whole workflow could use them.
+- Free AI in AI settings: use a model that Ollama runs on this computer, or a free Google Gemini key.
+- Speak: answer the questions of Ask AI by voice. In the desktop app it turns on the voice typing of Windows.
+- A blueprint you started from offers to continue the conversation, or to open the workflow it wrote.
+- New projects keep PDF, Word, Excel, PowerPoint and ZIP files out of git, except the samples in `fixtures/`.
+- The desktop app starts with a project open: the last one used, or a first one called "My workspace".
+- Phase models & cost: choose a provider and model for Understand, Plan, Analyze, Implement and Review, and see the calls, tokens
+  and costs of each workflow. An AI review of a build can be asked for before a person accepts it.
+- Continue from files: a teammate opens a clone of the project and goes on from the saved plan, without the earlier chat.
 - The run page starts with the pipeline: the steps that ran, where the run stands and why, and what comes next. A click on a step shows what it got and what it gave. Under it the email stands as an email beside the result, as in Review. The list with the times is now the tab Time and cost.
 - The Playground: one screen to run a workflow with a sample or an earlier run, change the input, a prompt or a model, see
   both results side by side, save what is better as a version and make it live. A test run can carry prompt texts and models
@@ -57,6 +65,11 @@ before runs has no number after the next upgrade: it is used, but the screen say
 
 ### Changed
 
+- `pnpm start` a second time says that the console is already running. Before, both opened the built-in database, which can
+  damage it.
+- Workflows run with the newest Codex too. It stops at a setting it does not know, so it now gets only the ones it lists.
+- Desktop: Settings and Blueprints open before a project is open. The other screens say that they need one. Before, every
+  entry of the menu showed Projects again without a word. The heading of a menu list also closes the list of the screen shown.
 - **A rule that needs a person's approval now wants an approval of exactly this.** Before, one yes anywhere in a run let
   every Action of the run through. Now the Action must get the data the person approved, for the same item of a for-each.
   A deployed workflow that changes the data between the review and the Action, or that hands the Action the data from
