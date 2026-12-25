@@ -391,7 +391,7 @@ function GithubDialog({ suggested, onClose, onDone }: { suggested: string; onClo
 
 /** A strip above every screen in the desktop app: which project is open, its branch and whether it has changes. */
 export function ProjectHeader({ info }: { info: ProjectsInfo }) {
-  const cur = useGet<Current>(info.current ? '/api/projects/current' : null, { every: 8000 })
+  const cur = useGet<Current>(info.current ? '/api/projects/current' : null, { every: 20000 })
   const [committing, setCommitting] = useState(false)
   if (!info.current) return null
   const st = cur.data?.status
