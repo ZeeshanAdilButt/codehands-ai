@@ -6,6 +6,7 @@ import { PhaseModels, usePhaseModels, type InterviewPhase } from '../PhaseModels
 import { Canvas, type Graph } from '../Canvas'
 import { Button, Card, Chip, confirmDialog, EmptyState, Field, Icon, Input, LinkButton, InlineError, Loading, Notice, PageHeader, ProgressBar, Select, Skeleton, toast, usePersisted, type IconName } from '../ui'
 import { resumeOf, stateOf, type SavedInterview } from '../resume'
+import { cannotChange, conversationOf, folderOf, nameProblem, suggestName, type RebuildCheck } from '../ask-start'
 import { SpokenTextarea } from '../SpokenTextarea'
 import { TurnProgress, clock } from '../TurnProgress'
 
@@ -43,23 +44,34 @@ function ChangeList({ changes, summary }: { changes: SpecChange[]; summary: stri
   )
 }
 
+interface Ready { name: string; title: string; summary: string; score?: number }
+
 export function AskList() {
   const list = useGet<SavedInterview[]>('/api/interviews')
-  const about = useGet<any>('/api/about')
+  const about = useGet<{ workspace: string }>('/api/about')
+  const folders = useGet<{ name: string }[]>('/api/clients')
+  const projects = useGet<{ current: { name: string; key: string } | null }>('/api/projects')
   // kept for this browser tab until the interview starts, so a reload, Back or a failed start loses nothing
   const draftKey = `jiffy-new-interview:${getTenant()}`
-  const [form, setForm] = useState(() => readDraft(draftKey, { client: '', text: '' }))
+  const [form, setForm] = useState(() => readDraft(draftKey, { client: '', text: '', into: '' }))
   const { client, text } = form
   useEffect(() => writeDraft(draftKey, form), [draftKey, form])
-  const setClient = (v: string) => setForm((f) => ({ ...f, client: v }))
-  const setText = (v: string) => setForm((f) => ({ ...f, text: v }))
-  const [blueprint, setBlueprint] = useState(new URLSearchParams(location.hash.split('?')[1] ?? '').get('blueprint') ?? 'auto')
-  const bps = useGet<any[]>('/v1/blueprints')
-  const near = useGet<any[]>(text.trim().length > 12 ? `/v1/blueprints?q=${encodeURIComponent(text.trim())}` : null)
-  const closest = near.data?.find((b) => b.score > 0)
+  const set = (patch: Partial<typeof form>) => setForm((f) => ({ ...f, ...patch }))
+  // a link from Blueprints names its start, so it is about a new workflow whatever was picked here before
+  const linked = new URLSearchParams(location.hash.split('?')[1] ?? '').get('blueprint')
+  const [blueprint, setBlueprint] = useState(linked ?? 'auto')
+  useEffect(() => { if (linked) set({ into: '' }) }, [linked])
+  const bps = useGet<Ready[]>('/v1/blueprints')
+  const near = useGet<Ready[]>(text.trim().length > 12 ? `/v1/blueprints?q=${encodeURIComponent(text.trim())}` : null)
+  const closest = text.trim().length > 12 ? near.data?.find((b) => b.score! > 0) : undefined
+  const saved = list.data ?? []
+  const mine = folders.data ?? []
+  const into = mine.find((w) => w.name === form.into)
+  const before = into && conversationOf(saved, into.name)
   const choices = usePhaseModels()
   const [fallback, setProvider] = useState<string | null>(null)
-  const selected = choices.pick('understand', fallback)
+  const phase = into ? 'plan' : 'understand'
+  const selected = choices.pick(phase, fallback)
   const provider = selected.provider
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
@@ -68,50 +80,88 @@ export function AskList() {
   const here = useRef(true)
   useEffect(() => { here.current = true; return () => { here.current = false } }, [])
 
+  // a plan that no longer fits the files cannot be changed by asking, and that is said before anything is typed
+  const [plan, setPlan] = useState<{ of: string; check: RebuildCheck }>()
+  useEffect(() => {
+    if (into) GET<RebuildCheck>(`/api/clients/${encodeURIComponent(into.name)}/rebuild-check`).then((check) => setPlan({ of: into.name, check })).catch(() => {})
+  }, [into?.name])
+  const stuck = into && plan?.of === into.name ? cannotChange(plan.check, !!before) : undefined
+
+  const names = { folders: mine.map((w) => w.name), conversations: saved.map((i) => i.client) }
+  const picked = blueprint === 'auto' ? closest : bps.data?.find((b) => b.name === blueprint)
+  const name = client.trim() || suggestName({ text, start: picked?.title, taken: [...names.folders, ...names.conversations] })
+  const problem = into ? undefined : nameProblem(client, names)
+
   const start = async () => {
     setBusy(true)
     setError(undefined)
     try {
-      const v = await POST<View>('/api/interviews', { id, client: client || about.data?.workspace || 'client', ...selected, text, blueprint })
-      writeDraft(draftKey, { client: '', text: '' })
-      if (here.current) go(`/ask/${v.interview.id}`)
+      let at = id
+      if (into) {
+        at = before?.id ?? (await POST<{ id: string }>(`/api/clients/${encodeURIComponent(into.name)}/continue`, { projectKey: projects.data?.current?.key })).id
+        setId(at)
+        await POST<View>(`/api/interviews/${at}/turn`, { ...selected, text })
+      } else await POST<View>('/api/interviews', { id, client: name, ...selected, text, blueprint })
+      writeDraft(draftKey, { client: '', text: '', into: '' })
+      if (here.current) go(`/ask/${at}`)
     } catch (e) {
       setError((e as Error).message)
       setId(newId())
+      // what was started is in the list now, and the next try goes on with it
+      if (into) list.reload()
     } finally {
       setBusy(false)
     }
   }
-  const why = !text.trim() ? 'Describe the work first.' : !provider ? 'Pick who answers first.' : ''
-  const saved = list.data ?? []
+  const loading = !list.data || !folders.data
+  const why = stuck || problem ? (problem ? 'Change the name first.' : 'Pick another workflow, or a new one.') : !text.trim() ? (into ? 'Describe the change first.' : 'Describe the work first.') : !provider ? 'Pick who answers first.' : loading ? 'Loading your workflows.' : ''
+  const titleOf = (folder: string) => conversationOf(saved, folder)?.title ?? folder
+  const where = projects.data?.current?.name
 
   return (
     <>
       <PageHeader title="Ask AI" description="Describe the work, answer a few questions, and get a workflow you can try." />
       <div className="ask">
         <form className="ask-new" aria-label="Describe your work" onSubmit={(e) => { e.preventDefault(); if (!why && !busy) void start() }}>
-          <div className="ask-what"><label htmlFor="ask-what">What work should run by itself?</label>
-            <SpokenTextarea id="ask-what" rows={6} value={text} onText={setText} busy={busy} placeholder="Say what comes in, what happens to it today, which systems are used and who decides." />
-          </div>
-          {!text.trim() && (
-            <div className="ask-try"><span className="small muted">For example</span>{EXAMPLES.map(([name, says]) => <button key={name} type="button" className="sm" onClick={() => setText(says)}>{name}</button>)}</div>
+          {mine.length > 0 && (
+            <Field label="Add it to" className="ask-into" help={into ? (before ? `Goes on with your conversation from ${when(before.updatedAt)}. The files change when you write the workflow again.` : 'Starts from the saved plan of this workflow. The files change when you write the workflow again.') : undefined}>
+              <Select value={into?.name ?? ''} disabled={busy} onChange={(e) => { set({ into: e.target.value }); setError(undefined) }}>
+                <option value="">A new workflow</option>
+                <optgroup label="Change one you have">
+                  {mine.map((w) => <option key={w.name} value={w.name}>{titleOf(w.name)}{folderOf(titleOf(w.name)) === w.name ? '' : ` (${w.name})`}</option>)}
+                </optgroup>
+              </Select>
+            </Field>
           )}
-          <div className="ask-facts">
-            <Field label="Client or project" optional><Input type="text" value={client} onChange={(e) => setClient(e.target.value)} placeholder={about.data?.workspace ?? 'For example Demo'} /></Field>
-            <Field label="Start from"><Select value={blueprint} onChange={(e) => setBlueprint(e.target.value)}>
-              <option value="auto">The closest blueprint{closest ? ` (${closest.title})` : ''}</option>
-              <option value="none">Nothing, from scratch</option>
-              {(bps.data ?? []).map((b) => <option key={b.name} value={b.name}>{b.title}</option>)}
-            </Select></Field>
+          {stuck && into && <Notice tone="warn" action={<LinkButton size="sm" href={`#/clients/${encodeURIComponent(into.name)}`}>Open the canvas</LinkButton>}>{stuck}</Notice>}
+          <div className="ask-what"><label htmlFor="ask-what">{into ? 'What should change?' : 'What work should run by itself?'}</label>
+            <SpokenTextarea id="ask-what" rows={6} value={text} onText={(v) => set({ text: v })} busy={busy} placeholder={into ? 'For example: when the total is above 5,000, ask the sales manager before the order is created.' : 'Say what comes in, what happens to it today, which systems are used and who decides.'} />
           </div>
-          <PhaseModels choices={choices} phase="understand" short />
-          {!choices.routes.understand?.provider && <AskWith value={fallback} onChange={setProvider} compact />}
+          {!text.trim() && !into && (
+            <div className="ask-try"><span className="small muted">For example</span>{EXAMPLES.map(([name, says]) => <button key={name} type="button" className="sm" onClick={() => set({ text: says })}>{name}</button>)}</div>
+          )}
+          {!into && (
+            <div className="ask-facts">
+              <Field label="Start from" help={picked ? picked.summary : blueprint === 'none' ? 'Every step is worked out from your description.' : text.trim().length > 12 && near.data ? 'No ready-made workflow is close, so every step is worked out from your description.' : 'The closest ready-made workflow is picked once you describe the work.'}>
+                <Select value={blueprint} onChange={(e) => setBlueprint(e.target.value)}>
+                  <option value="auto">{closest ? `Best match: ${closest.title}` : 'Best match for my description'}</option>
+                  <option value="none">None, a blank start</option>
+                  <optgroup label="Ready-made workflows">{(bps.data ?? []).map((b) => <option key={b.name} value={b.name}>{b.title}</option>)}</optgroup>
+                </Select>
+              </Field>
+              <Field label="Name" error={problem} help={text.trim() || client.trim() || picked ? <>Saved as <code>{folderOf(name)}</code>{where ? <> in the project {where}</> : null}{about.data ? <>, for {about.data.workspace}</> : null}.</> : 'Left empty, it gets a name from your description.'}>
+                <Input type="text" value={client} onChange={(e) => set({ client: e.target.value })} placeholder={text.trim() || picked ? name : 'For example Orders by email'} />
+              </Field>
+            </div>
+          )}
+          <PhaseModels choices={choices} phase={phase} short />
+          {!choices.routes[phase]?.provider && <AskWith value={fallback} onChange={setProvider} compact />}
           {error && <Notice tone="bad" action={<Button size="sm" onClick={() => void start()}>Try again</Button>}>{error}</Notice>}
           <div className="row">
-            <Button variant="primary" size="lg" type="submit" loading={busy} disabled={!!why}>{busy ? 'Starting' : 'Start'}</Button>
+            <Button variant="primary" size="lg" type="submit" loading={busy} disabled={!!why}>{busy ? 'Starting' : into ? 'Ask for this change' : 'Start'}</Button>
             {!busy && why && <span className="small muted">{why}</span>}
           </div>
-          {busy && <TurnProgress id={id} provider={provider} continued={false} what="Reading your description" />}
+          {busy && <TurnProgress id={id} provider={provider} continued={!!before} what={into ? 'Reading your change' : 'Reading your description'} />}
           <p className="small muted">It can work with Gmail and other mail, web APIs, SQL databases, HubSpot, Odoo and Business Central, and read PDF, Word and Excel files.</p>
         </form>
         <section className="ask-list" aria-labelledby="ask-list-t">

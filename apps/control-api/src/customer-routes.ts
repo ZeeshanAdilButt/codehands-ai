@@ -1,6 +1,6 @@
 import type { Context, Hono } from 'hono'
 import { z } from 'zod'
-import { NotFoundError } from '@ap/core'
+import { NotFoundError, isStandInModel, modelsInSpec, type ModelSpec } from '@ap/core'
 import { CUSTOMER_TEXT_MODES } from '@ap/services'
 import type { Platform } from './platform.ts'
 import type { RouteKit } from './quality-routes.ts'
@@ -71,20 +71,24 @@ export function mountCustomers<E extends { Variables: { tenant: string; role: st
   app.get('/v1/prompt-use', async (c: Context<E>) => {
     const tenant = k.t(c)
     const versions = new Map((await p.root.forTenant(tenant).query('select id, version from prompt_versions')).map((v) => [v.id as string, v.version as number]))
-    const out = new Map<string, { workflow: string; label: string; version: number | null; boxes: { id: string; label: string }[] }[]>()
+    type Box = { id: string; label: string; place: number; models: string[] }
+    const out = new Map<string, { workflow: string; label: string; version: number | null; boxes: Box[] }[]>()
     for (const { workflow } of await p.root.forTenant(tenant).query('select distinct workflow from bundle_labels order by workflow')) {
       for (const [label, { bundleId }] of Object.entries(await deployments.labels(tenant, workflow)).sort(([a], [b]) => LABELS.indexOf(a) - LABELS.indexOf(b))) {
         const bundle = await deployments.get(tenant, bundleId)
         if (!bundle) continue
         const registry = await p.componentsOf(tenant, bundle)
-        const boxes = new Map<string, { id: string; label: string }[]>()
-        for (const [id, node] of Object.entries(bundle.ir.nodes)) {
+        const boxes = new Map<string, Box[]>()
+        for (const [place, [id, node]] of Object.entries(bundle.ir.nodes).entries()) {
           const comp = registry.get(node.use)
           const config = { ...(node.config ?? {}), ...(bundle.tuning.nodeConfig[id] ?? {}) }
           // the setting of the box, or what the component takes without one
           const parsed = comp?.config?.safeParse(config)
-          const main = (parsed?.success ? (parsed.data as Record<string, unknown>) : config).prompt
-          for (const key of new Set([...(typeof main === 'string' ? [main] : []), ...(comp?.prompts ?? [])])) boxes.set(key, [...(boxes.get(key) ?? []), { id, label: (node as { label?: string }).label ?? id }])
+          const { prompt: main, model } = parsed?.success ? (parsed.data as Record<string, unknown>) : config
+          // a stand-in is answered by what this deployment runs with
+          const models = [...new Set((typeof model === 'string' ? [model] : model && typeof model === 'object' ? modelsInSpec(model as ModelSpec) : []).map((m) => (isStandInModel(m) && bundle.tuning.runWith) || m))]
+          // a prompt named in the settings takes the place of the component's own
+          for (const key of typeof main === 'string' ? [main] : (comp?.prompts ?? [])) boxes.set(key, [...(boxes.get(key) ?? []), { id, label: (node as { label?: string }).label ?? id, place, models }])
         }
         for (const [key, list] of boxes) out.set(key, [...(out.get(key) ?? []), { workflow, label, version: versions.get(bundle.tuning.prompts[key] ?? '') ?? null, boxes: list }])
       }

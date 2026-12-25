@@ -9,6 +9,8 @@ import { Readable, Said } from '../Readable'
 import { originalOf } from '../review-fields'
 import { gaveOf } from '../run-path'
 import { answerName } from '../RunWith'
+import type { Touch } from '../data-view'
+import { Touches } from '../Touches'
 import { arranged, inOrder, isEmpty, isObj, isWide, labelOf, parsedJson, promptParts, type BoxFields, type FieldOrder } from '../readable-value'
 import type { GNode } from '../Canvas'
 import { findSpan, nameOf, walk, type Span, type Trace } from '../waterfall'
@@ -130,6 +132,7 @@ export function RunPane({ ctx, children }: { ctx: Ctx; children?: ReactNode }) {
       {skipped.length > 0 && <ul className="rp-skipped" aria-label="What failed on the way">{skipped.slice(0, 5).map(({ box, item }) => <li key={box.id}><Icon name="xCircle" size={14} /><span className="op-wrap"><button type="button" className="linklike" onClick={() => ctx.select(item ?? box)}>{item ? `${nameOf(item, ctx.label)} of ${ctx.label(item.name)}` : ctx.label(box.name)}</button> failed: {box.error ?? 'no reason was recorded'}{ctx.skips(box.name) && '. The run went on without it.'}</span></li>)}{skipped.length > 5 && <li className="muted">and {num(skipped.length - 5)} more</li>}</ul>}
       <RunCalls ctx={ctx} />
       <RunMail ctx={ctx} />
+      <RunWrites ctx={ctx} />
       <div className="rv-panes">
         <div className="rv-pane rv-paper"><h3>{originalOf(r.input)?.from ? 'The email' : 'What came in'}</h3><Original value={r.input} order={starts ? ctx.boxes[starts]?.out : undefined} /></div>
         <div className="rv-pane rp-results">
@@ -154,6 +157,19 @@ export function RunPane({ ctx, children }: { ctx: Ctx; children?: ReactNode }) {
       {children}
     </div>
   )
+}
+
+/** Where the run wrote, one line per step, so the way to its rows is on the first page. */
+function RunWrites({ ctx }: { ctx: Ctx }) {
+  const d = useGet<Touch[]>(`/v1/runs/${ctx.run.run.id}/data?after=${ctx.run.run.steps}-${ctx.run.run.status}`)
+  const wrote = (d.data ?? []).filter((t) => t.op === 'write')
+  const steps = [...new Map(wrote.map((t) => [`${t.step} ${t.visit}`, t])).values()].slice(0, 10)
+  if (!steps.length) return null
+  return <section className="col" aria-label="What this run wrote">{steps.map((t) => <Touches key={`${t.step} ${t.visit}`} all={wrote} step={t.step} visit={t.visit} />)}</section>
+}
+function StepTouches({ run, step, visit, done }: { run: string; step: string; visit: number; done: string }) {
+  const d = useGet<Touch[]>(`/v1/runs/${run}/data?after=${encodeURIComponent(done)}`)
+  return <Touches all={d.data} step={step} visit={visit} />
 }
 
 // ---- a box ------------------------------------------------------------------------------------------------------
@@ -210,6 +226,7 @@ export function BoxPane({ ctx, node, visit, span, attempt, initialTab, onTab }: 
       <Tabs label="Details of this step" value={at} onChange={(t) => { setTab(t); onTab(t === 'data' ? undefined : t) }} tabs={tabs} />
       {at === 'data' && <>
         {run.purged && <p className="small muted">The data was deleted by the retention rule.</p>}
+        <StepTouches run={run.id} step={node} visit={visit} done={b.finishedAt ?? b.status} />
         <InOut ctx={ctx} input={b.input ?? asked?.data} inOf={ctx.boxes[node]?.in} noInput={b.status === 'running' ? 'Recorded when the step is done.' : undefined} output={b.output} outOf={ctx.boxes[node]?.out} none={b.status === 'failed' ? 'None, the step failed.' : b.status === 'ok' ? 'None.' : 'None yet.'} />
         {b.status === 'ok' && caseBoxes.data?.boxes.includes(node) && <KeepBoxCase runId={run.id} n={{ nodeId: node, visit }} />}
       </>}

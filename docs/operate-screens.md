@@ -102,9 +102,21 @@ A From address can be forged. Use a rule to choose a tone or a workflow, not to 
 
 ## Prompts
 
-The prompts are on the left; on the right the text for everyone or for one customer, beside what the model sees. In that view each part is marked with where it comes from: the prompt, the text for the customer, memory. Values are marked inside the text and a missing one stands out. The screen also names the customers without a value for a name the prompt uses: their live runs stop at the box, unless the prompt says what to use instead, as in `{{customer.tone|friendly}}`. A run that stopped does not go on by itself: give the customer the value and have the message sent again. A rerun shows what would come out, but is a try-out. A text saved before this was so goes on as it did, and the screen says so. Places the box fills in, like `{{subject}}`, stay as they are.
+On the left are the workflows, each with its steps that ask a model, in the order they run. A step shows its model and the version in use. When one prompt serves several steps, the screen names the others that a change reaches. Prompts that no deployed workflow uses are listed last. On the right is the text for everyone or for one customer, beside what the model sees. In that view each part is marked with where it comes from: the prompt, the text for the customer, memory. Values are marked inside the text and a missing one stands out. The screen also names the customers without a value for a name the prompt uses: their live runs stop at the box, unless the prompt says what to use instead, as in `{{customer.tone|friendly}}`. A run that stopped does not go on by itself: give the customer the value and have the message sent again. A rerun shows what would come out, but is a try-out. A text saved before this was so goes on as it did, and the screen says so. Places the box fills in, like `{{subject}}`, stay as they are.
 
 A text for a customer is added to the prompt or used instead of it. Saving makes a draft; a live one is in use from the next run on, without a deploy. A run keeps the version it started with, over a pause and in a replay. A new version of the text for everyone is used once the workflow is deployed again. Versions compares an earlier version with the live one and makes it live again; Numbers shows what each version did in live runs, and the same by customer.
+
+## Data
+
+On the left are the systems the workspace is connected to, each with its tables; on the right the rows of one table, with the steps that write and read it. What the rows are depends on the system, and the screen says which it is:
+
+- **Practice database** (a stand-in inside this app): the table itself, read only.
+- **Your own tables** (`tables.yaml`): the table itself, live and staging.
+- **Every other system**, a practice web service or a real one: what the runs of this workspace wrote there, from their own record, each row with its run. A real system is never asked, and rows it already had are not shown.
+
+Values the run page hides, such as email addresses, are hidden here too.
+
+Which step used which table is read from the recorded calls of the latest runs: the tables a SQL statement names, or the last part of a web address (`POST /orders` is a write to `orders`). It reads the common forms of SQL; a second table after a comma is left out. The numbers of the practice order system start again at SO-1001 when the app restarts, so an order is known by its number and its run.
 
 ## Alerts
 

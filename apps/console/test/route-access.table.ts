@@ -170,6 +170,9 @@ export const TABLE: Record<string, Entry> = {
   'GET /v1/runs/:id/trace': w({ params: run }),
   'GET /v1/runs/:id/steps/:node': w({ params: { ...run, node: (f) => f.box } }),
   'GET /v1/runs/:id/document': w({ params: run, query: (f) => `ref=${encodeURIComponent(f.document)}` }),
+  'GET /v1/runs/:id/data': w({ params: run, same: 'names of systems and tables only' }),
+  'GET /v1/data': w({ same: 'both have the same connections and no recorded call' }),
+  'GET /v1/data/rows': w({ query: () => 'system=shared-conn&table=orders', same: 'no seeded run wrote to an outside system' }),
   'POST /v1/runs/:id/cancel': w({ params: run, body: () => ({}), reads: true }),
   // the run in this test waits for nothing, so its own workspace gets a conflict
   'POST /v1/runs/:id/practice': w({ params: run, body: () => ({ do: 'time' }), control: [409], reads: true }),

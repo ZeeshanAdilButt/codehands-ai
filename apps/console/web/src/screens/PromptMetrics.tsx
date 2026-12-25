@@ -1,9 +1,10 @@
 import { useContext, useState } from 'react'
 import { Hosted, useGet } from '../api'
 import { CustomerTextEditor, CustomerTextHistory, ModelView, PromptHistory, PromptText, promptLink, type PromptData } from '../PromptEditor'
-import { linesOfUse, versionInUse, type CustomerText, type PromptUse } from '../prompt-view'
+import { linesOfUse, stepsByWorkflow, versionInUse, type CustomerText, type PromptStep, type PromptUse } from '../prompt-view'
+import { answerName } from '../RunWith'
 import { playgroundLink } from './Playground'
-import { DataTable, LinkButton, PageHeader, Tabs } from '../ui'
+import { DataTable, Icon, LinkButton, PageHeader, Tabs } from '../ui'
 import { Async, EmptyState, ScrollTable, SearchBox, Section, Tag, WorkflowSelect, ago, exact, num, pct, plural, usd, useNarrow, useQuery } from '../operate-ui'
 
 export interface VersionMetrics {
@@ -61,51 +62,79 @@ export function VersionMetricsTable({ k, versions, compact }: { k: string; versi
 type Item = { key: string; description: string | null; latest: number; live: number | null; draft: number | null; customers: number }
 type Who = { id: string; name: string; active: boolean }
 
-/** Every prompt on the left; on the right its text for everyone or for one customer, beside what the model sees. */
+const stepLink = (workflow: string, s: PromptStep) => `${promptLink(s.key)}?${new URLSearchParams({ in: workflow, step: s.id })}`
+const modelsOf = (s: PromptStep) => [...new Set(s.models.map(answerName))].join(', ')
+
+/** The workflows on the left, each with its steps that ask a model; on the right the prompt of one step, beside what the model sees. */
 export function Prompts({ k }: { k?: string }) {
+  const hosted = useContext(Hosted)
+  const Q = useQuery()
   const list = useGet<Item[]>('/v1/prompts')
   const uses = useGet<Record<string, PromptUse[]>>('/v1/prompt-use')
+  // folders are only on the computer where workflows are built
+  const folders = useGet<{ name: string; workflow: string | null }[]>(hosted ? null : '/api/clients')
   const narrow = useNarrow(860)
   const [find, setFind] = useState('')
-  const items = (list.data ?? []).filter((p) => `${p.key} ${boxesOf(uses.data?.[p.key])}`.toLowerCase().includes(find.trim().toLowerCase()))
-  const open = k ?? (narrow ? undefined : list.data?.[0]?.key)
+  const has = (...words: string[]) => words.join(' ').toLowerCase().includes(find.trim().toLowerCase())
+  const all = stepsByWorkflow(uses.data ?? {})
+  const places = all.flatMap((w) => w.steps.map((step) => ({ workflow: w.workflow, step })))
+  const wanted = k ?? (narrow ? undefined : places[0]?.step.key ?? list.data?.[0]?.key)
+  // one prompt can serve several steps: the address says which one was opened
+  const at = places.find((p) => p.step.key === wanted && p.workflow === Q.get('in') && p.step.id === Q.get('step')) ?? places.find((p) => p.step.key === wanted)
+  const used = new Set(places.map((p) => p.step.key))
+  const loose = (list.data ?? []).filter((p) => !used.has(p.key) && has(p.key))
+  const waiting = (folders.data ?? []).filter((f) => f.workflow && !all.some((w) => w.workflow === f.workflow) && has(f.workflow, f.name))
+  const shown = all.map((w) => ({ ...w, steps: w.steps.filter((s) => has(w.workflow, s.label, s.key)) })).filter((w) => w.steps.length)
+  const state = (key: string) => {
+    const p = list.data?.find((x) => x.key === key)
+    const live = versionInUse(uses.data?.[key] ?? []) ?? p?.live ?? null
+    return p ? [live !== null && `version ${live} live`, p.draft !== null && p.draft !== live && `version ${p.draft} draft`, p.customers > 0 && plural(p.customers, 'customer text')].filter(Boolean).join(', ') : ''
+  }
   return (
     <>
-      <PageHeader title="Prompts" description={list.data?.length ? `${plural(list.data.length, 'prompt')}. A saved change is a new version, and runs use it once the workflow is deployed.` : 'What the AI is told at each step.'} breadcrumbs={narrow && k ? [{ label: 'All prompts', href: '#/prompts' }] : undefined} />
-      <Async state={list} what="the prompts" rows={6}>{() => !list.data!.length ? (
+      <PageHeader title="Prompts" description="What each step of your workflows tells the model. A saved change is a new version, and runs use it once the workflow is deployed." breadcrumbs={narrow && k ? [{ label: 'All prompts', href: '#/prompts' }] : undefined} />
+      <Async state={list} what="the prompts" rows={6}>{() => <Async state={uses} what="the steps" rows={6}>{() => !list.data!.length && !waiting.length ? (
         <Section><EmptyState title="No prompts yet" action={<LinkButton href="#/workflows">Go to Workflows</LinkButton>}>A prompt appears here when a workflow that uses it is deployed.</EmptyState></Section>
       ) : (
         <div className="pr-layout">
           {!(narrow && k) && (
-            <nav className="pr-list" aria-label="Prompts">
-              {list.data!.length > 8 && <SearchBox label="Search prompts" placeholder="Search" value={find} onChange={setFind} />}
-              {items.map((p) => {
-                const live = versionInUse(uses.data?.[p.key] ?? []) ?? p.live
-                return (
-                  <a key={p.key} href={promptLink(p.key)} aria-current={p.key === open ? 'page' : undefined}>
-                    <b>{p.key}</b>
-                    <span className="small muted">{boxesOf(uses.data?.[p.key]) || 'Not in a deployed workflow'}</span>
-                    <span className="small muted">{[live !== null && `version ${live} live`, p.draft !== null && p.draft !== live && `version ${p.draft} draft`, p.customers > 0 && plural(p.customers, 'customer text')].filter(Boolean).join(', ')}</span>
-                  </a>
-                )
-              })}
-              {!items.length && <p className="small muted">No prompt has that in its name.</p>}
+            <nav className="pr-list" aria-label="Prompts by workflow">
+              {(places.length > 8 || find) && <SearchBox label="Search prompts" placeholder="Workflow, step or prompt" value={find} onChange={setFind} />}
+              {shown.map((w) => (
+                <section key={w.workflow} aria-label={w.workflow}>
+                  <h2><Icon name="workflow" size={14} /><a href={`#/workflow/${encodeURIComponent(w.workflow)}`}>{w.workflow}</a>{!w.live && <Tag>not live</Tag>}</h2>
+                  {w.steps.map((s) => (
+                    <a key={`${s.id} ${s.key}`} href={stepLink(w.workflow, s)} aria-current={at?.workflow === w.workflow && at.step.id === s.id && at.step.key === s.key ? 'page' : undefined}>
+                      <b>{s.label}</b>
+                      {s.models.length > 0 && <span className="small muted">{modelsOf(s)}</span>}
+                      <span className="small muted">{state(s.key)}</span>
+                    </a>
+                  ))}
+                </section>
+              ))}
+              {waiting.map((f) => (
+                <section key={f.name} aria-label={f.workflow!}>
+                  <h2><Icon name="workflow" size={14} /><a href={`#/clients/${encodeURIComponent(f.name)}`}>{f.workflow}</a><Tag>not deployed</Tag></h2>
+                  <a href={`#/clients/${encodeURIComponent(f.name)}?tab=prompts`}><span className="small">See the prompts of its steps</span></a>
+                </section>
+              ))}
+              {loose.length > 0 && (
+                <section aria-label="Not used by a workflow">
+                  <h2>Not used by a workflow</h2>
+                  {loose.map((p) => <a key={p.key} href={promptLink(p.key)} aria-current={!at && p.key === wanted ? 'page' : undefined}><b>{p.key}</b><span className="small muted">{state(p.key)}</span></a>)}
+                </section>
+              )}
+              {!shown.length && !waiting.length && !loose.length && <p className="small muted">Nothing has that in its name.</p>}
             </nav>
           )}
-          {open && <OnePrompt key={open} k={open} uses={uses.data?.[open] ?? []} />}
+          {wanted && <OnePrompt key={`${wanted} ${at?.workflow} ${at?.step.id}`} k={wanted} uses={uses.data?.[wanted] ?? []} at={at} />}
         </div>
-      )}</Async>
+      )}</Async>}</Async>
     </>
   )
 }
-const boxesOf = (uses?: PromptUse[]) => {
-  const lines = linesOfUse(uses ?? [])
-  const steps = [...new Set(lines.map((u) => u.boxes))]
-  // the same step in two workflows is named once
-  return steps.map((s) => `${s}, in ${lines.filter((u) => u.boxes === s).map((u) => u.workflow).join(' and ')}`).join('. ')
-}
 
-function OnePrompt({ k, uses }: { k: string; uses: PromptUse[] }) {
+function OnePrompt({ k, uses, at: open }: { k: string; uses: PromptUse[]; at?: { workflow: string; step: PromptStep } }) {
   const hosted = useContext(Hosted)
   const Q = useQuery()
   const who = Q.get('for')
@@ -118,8 +147,12 @@ function OnePrompt({ k, uses }: { k: string; uses: PromptUse[] }) {
   const name = customers.data?.customers.find((c) => c.id === who)?.name ?? own?.name ?? who
   const versions = p.data?.versions ?? []
   const inUse = versionInUse(uses)
-  const place = uses.find((u) => u.label === 'live') ?? uses[0]
-  const at = { workflow: place?.workflow, nodeId: place?.boxes[0]?.id }
+  const at = { workflow: open?.workflow, nodeId: open?.step.id }
+  const here = uses.filter((u) => u.workflow === open?.workflow && u.version !== null)
+  // one version on every label is said once
+  const versionsHere = new Set(here.map((u) => u.version)).size === 1 ? `version ${here[0]!.version}` : linesOfUse(here)[0]?.versions
+  // the same text in more than one step: a change reaches them all
+  const others = stepsByWorkflow({ [k]: uses }).flatMap((w) => w.steps.filter((s) => w.workflow !== open?.workflow || s.id !== open.step.id).map((s) => ({ workflow: w.workflow, step: s })))
   const people = [
     ...(customers.data?.customers ?? []).filter((c) => c.active || c.id === who || texts.data?.some((t) => t.customer === c.id)),
     ...(texts.data ?? []).filter((t) => t.name === null).map((t) => ({ id: t.customer, name: t.customer })),
@@ -129,10 +162,12 @@ function OnePrompt({ k, uses }: { k: string; uses: PromptUse[] }) {
     <section className="pr-work" aria-label={k}>
       <header className="pr-head">
         <div className="col" style={{ gap: 2 }}>
-          <h2>{k}</h2>
-          {linesOfUse(uses).map((u) => <span key={u.workflow} className="small muted">{u.boxes} in <a href={`#/workflow/${encodeURIComponent(u.workflow)}`}>{u.workflow}</a>: {u.versions}</span>)}
+          {open && <span className="small"><a href={`#/workflow/${encodeURIComponent(open.workflow)}`}>{open.workflow}</a></span>}
+          <h2>{open?.step.label ?? k}</h2>
+          {open ? <span className="small muted">Prompt <code>{k}</code>{versionsHere && `, ${versionsHere}`}{open.step.models.length > 0 && `. Model: ${modelsOf(open.step)}`}</span> : <span className="small muted">No deployed workflow uses it.</span>}
+          {others.length > 0 && <span className="small">A change here also changes {others.map((o, i) => <span key={`${o.workflow} ${o.step.id}`}>{i > 0 && ', '}<a href={stepLink(o.workflow, o.step)}>{o.step.label}</a> in {o.workflow}</span>)}.</span>}
         </div>
-        {!hosted && place && <LinkButton icon="play" href={playgroundLink(place.workflow, { step: place.boxes[0]?.id })}>Try a change</LinkButton>}
+        {!hosted && open && <LinkButton icon="play" href={playgroundLink(open.workflow, { step: open.step.id })}>Try a change</LinkButton>}
         <label className="field">Text for
           <select value={who} onChange={(e) => Q.set({ for: e.target.value || undefined, tab: undefined })}>
             <option value="">Everyone</option>

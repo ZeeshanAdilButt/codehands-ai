@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { draftOf, editedText, gapLines, linesOfUse, shownPieces, textState, versionInUse, writtenBy, type CustomerText, type PromptUse } from '../web/src/prompt-view.ts'
+import { draftOf, editedText, gapLines, linesOfUse, shownPieces, stepsByWorkflow, textState, versionInUse, writtenBy, type CustomerText, type PromptUse } from '../web/src/prompt-view.ts'
 
 describe('what the prompt screen shows', () => {
   const v = (version: number, labels: string[]) => ({ version, labels })
@@ -36,6 +36,18 @@ describe('what the prompt screen shows', () => {
     expect(versionInUse([use('a', 'live', 2), use('b', 'live', 3)])).toBeUndefined()
     expect(versionInUse([use('a', 'draft', 4)])).toBeUndefined()
     expect(linesOfUse([use('a', 'live', 2), use('a', 'draft', 4)])).toEqual([{ workflow: 'a', boxes: 'Draft the reply', versions: 'live uses version 2, draft uses version 4' }])
+  })
+
+  it('lists the steps per workflow in the order they run, each once, with what is live first', () => {
+    const box = (id: string, place: number, ...models: string[]) => ({ id, label: id, place, models })
+    expect(stepsByWorkflow({
+      'read.main': [{ workflow: 'orders', label: 'draft', version: 2, boxes: [box('read', 4, 'codex')] }, { workflow: 'orders', label: 'live', version: 1, boxes: [box('read', 4, 'claude')] }],
+      'route.kind': [{ workflow: 'orders', label: 'live', version: 1, boxes: [box('kind', 1, 'claude')] }, { workflow: 'answers', label: 'draft', version: 1, boxes: [box('sort', 0)] }],
+    })).toEqual([
+      { workflow: 'answers', live: false, steps: [{ key: 'route.kind', id: 'sort', label: 'sort', place: 0, models: [] }] },
+      { workflow: 'orders', live: true, steps: [{ key: 'route.kind', id: 'kind', label: 'kind', place: 1, models: ['claude'] }, { key: 'read.main', id: 'read', label: 'read', place: 4, models: ['claude'] }] },
+    ])
+    expect(stepsByWorkflow({})).toEqual([])
   })
 
   it('says per value who has none', () => {

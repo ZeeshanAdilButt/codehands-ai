@@ -8,6 +8,7 @@ import { Deployments, Memory, Models, Settings } from './screens/Admin'
 import { Client } from './screens/Client'
 import { Blueprints } from './screens/Library'
 import { Connectors } from './screens/Connectors'
+import { Data } from './screens/Data'
 import { Database } from './screens/Database'
 import { Alerts, Cost, Judges, Proposals, Schedules } from './screens/Ops'
 import { Feedback } from './screens/Feedback'
@@ -50,6 +51,7 @@ export function agencyRoute(path: string, role: RouteRole): { key: string; el: R
   if (a === 'proposals') return { key: '/judges', el: <Proposals /> }
   if (a === 'playground') return { key: '/playground', el: <Playground owner={role.owner} /> }
   if (a === 'prompts') return { key: '/prompts', el: <Prompts k={b && decodeURIComponent(b)} /> }
+  if (a === 'data') return { key: '/data', el: <Data /> }
   if (a === 'customers') return { key: '/customers', el: b ? <Customer key={b} id={decodeURIComponent(b)} /> : <Customers /> }
   if (a === 'setup') return { key: '/setup', el: <Setup owner={role.owner} projects={role.projects?.info} /> }
   if (a === 'connections') return { key: '/connections', el: <Connectors canEdit /> }

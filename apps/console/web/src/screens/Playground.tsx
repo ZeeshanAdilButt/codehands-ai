@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ApiError, GET, POST, useGet } from '../api'
+import type { Touch } from '../data-view'
+import { Touches } from '../Touches'
 import { Readable } from '../Readable'
 import { answerName, modelLabel, onPlan } from '../RunWith'
 import { labelOf } from '../readable-value'
@@ -396,6 +398,8 @@ function InputForm({ value, onChange, onBad, fresh }: { value: Input; onChange: 
 /** What a run gave, step by step, beside another run when there is one. The steps that gave another answer are open. */
 function Result({ now, before, waitBefore, label, workflow }: { now?: RunData; before?: RunData; waitBefore: boolean; label: (id: string) => string | undefined; workflow: string }) {
   const g = useGet<{ ir: { nodes: Record<string, { label?: string }> } }>(now?.run.bundleId ? `/v1/workflows/${encodeURIComponent(workflow)}/graph?bundle=${now.run.bundleId}` : null)
+  // asked again whenever another step is done
+  const data = useGet<Touch[]>(now?.nodes.length ? `/v1/runs/${now.run.id}/data?after=${now.nodes.length}-${now.run.status}` : null)
   if (!now || (waitBefore && !before)) return <Skeleton h={280} />
   const name = (id: string) => g.data?.ir.nodes[id]?.label ?? label(id) ?? labelOf(id)
   const key = (n: NodeRow) => `${n.nodeId} ${n.visit}`
@@ -431,6 +435,7 @@ function Result({ now, before, waitBefore, label, workflow }: { now?: RunData; b
             <details open={before ? differs : n === last} data-differs={differs || undefined}>
               <summary><b>{name(n.nodeId)}{n.visit > 1 ? ` (${n.visit})` : ''}</b><span className="small muted">{[n.status !== 'ok' && (n.status === 'running' && now.run.status === 'waiting' ? 'waiting' : n.status), n.port && n.port !== 'default' && `went to ${n.port}`, n.model && answerName(n.model), n.ms !== null && dur(n.ms)].filter(Boolean).join(', ')}</span>{before && <span className="pl-same" data-differs={differs || undefined}>{!o ? 'New' : differs ? 'Different' : 'Same'}</span>}</summary>
               {n.error && <p className="small op-wrap" style={{ color: 'var(--bad)' }}>{n.error}</p>}
+              <Touches all={data.data} step={n.nodeId} visit={n.visit} />
               {before && o && differs ? <SideBySide before={o} after={n} /> : <Readable value={n.output} none={n.status === 'running' ? 'No answer yet.' : 'No answer was recorded.'} />}
             </details>
           </li>
