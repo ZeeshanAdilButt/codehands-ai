@@ -35,7 +35,7 @@ describe('code/pick-documents', () => {
     expect((await run('code/pick-documents', { attachments: [], body: 'See our order BE-2260 from last week.' })).$port).toBe('none')
   })
   it('finds the order lines that people write', async () => {
-    for (const body of ['please send 4 boxes of NW-FIX-M10', '12 x AB-100', '3pcs XY-9', '2,5 m of ROPE-AB-1', 'Qty:10 AB-1-2', '1.000 pcs AB-CD-EF', 'Hello,\n\n4 boxes of NW-FIX-M10 and 12 x AB-100.\nThanks']) {
+    for (const body of ['please send 4 boxes of NW-FIX-M10', '12 x AB-100', '3pcs XY-9', '2,5 m of ROPE-AB-1', 'Qty:10 AB-1-2', 'Qty.10 AB-1-2', 'Pos.4 x NW-FIX-M10', '1.000 pcs AB-CD-EF', 'Hello,\n\n4 boxes of NW-FIX-M10 and 12 x AB-100.\nThanks']) {
       expect([body, (await run('code/pick-documents', { attachments: [], body })).$port]).toEqual([body, 'default'])
     }
     for (const body of ['x1 AB-1', 'order BE-2260', '4 boxes', 'nothing here at all']) {
