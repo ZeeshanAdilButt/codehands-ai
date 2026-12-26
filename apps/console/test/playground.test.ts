@@ -46,6 +46,21 @@ afterAll(async () => {
 describe('the Playground', () => {
   let first: string
 
+  it('opens the file of a sample from its run', async () => {
+    const at = '/api/workflows/nordline-intake/playground'
+    const { samples } = (await call('GET', at)).body
+    const r = await call('POST', `${at}/run`, { sample: samples.find((s: any) => s.label.includes('a scan without any text')).id })
+    expect(r.status).toBe(202)
+    const [file] = (await call('GET', `/v1/runs/${r.body.runId}`)).body.run.input.attachments
+    const open = (ref: string) => app.request(`/v1/runs/${r.body.runId}/document?ref=${encodeURIComponent(ref)}`, { headers: { authorization: `Bearer ${token}`, 'x-tenant-id': T } })
+    const res = await open(file.ref)
+    expect([res.status, res.headers.get('content-type')]).toEqual([200, 'application/pdf'])
+    expect(Buffer.from(await res.arrayBuffer()).subarray(0, 5).toString()).toBe('%PDF-')
+    // a file of a sample that this run was not given stays closed
+    expect((await open(file.ref.replace(file.filename, 'nordic-pl-3342.pdf'))).status).toBe(404)
+    await c.p.worker.drain()
+  })
+
   it('runs a sample of a workflow that was never deployed, on a draft it makes', async () => {
     expect((await call('GET', WF)).body).toMatchObject({ version: null, run: null })
     // opening it makes the first draft, once, so its prompts are there before anything ran

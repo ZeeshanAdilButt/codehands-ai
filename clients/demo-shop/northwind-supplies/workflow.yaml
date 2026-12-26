@@ -54,6 +54,7 @@ nodes:
       checks:
         - all products found
         - customer found
+        - no price mismatch
         - total under 10000
     in:
       verified: $.nodes.verify

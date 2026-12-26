@@ -62,7 +62,11 @@ export const systemLauncher: Launcher = {
       if (!explorer) throw new HttpError(409, 'Windows Explorer was not found. Copy the folder path and open it yourself.')
       detach(explorer, [root])
     } else if (process.platform === 'darwin') detach('open', [root])
-    else detach('xdg-open', [root])
+    else {
+      // a server, or a small Linux, has nothing that opens a folder: say so, and do not report that it is opening
+      if (!findExecutable('xdg-open')) throw new HttpError(409, 'This computer has no program that opens a folder (xdg-open). Copy the folder path and open it yourself.')
+      detach('xdg-open', [root])
+    }
   },
   openEditor(root, file, env = process.env) {
     const exe = findEditor(env)
