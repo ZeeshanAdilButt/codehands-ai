@@ -77,6 +77,7 @@ before runs has no number after the next upgrade: it is used, but the screen say
 
 ### Fixed
 
+- Models that vote on reading an order are compared by customer, PO number, currency and lines. Before, a different note about the same order counted as a disagreement.
 - When Ask AI changes one setting of a step, the other settings of that step stay. Before, a step could lose its model or the name of the person it asks.
 - Two Ask AI conversations that began at the same time with the same name each write a folder of their own. Before, the second one replaced the files of the first.
 - Ask AI is told to keep the steps of an example and to add one only when the owner asks for something that no step does. Before, it could add a step of its own that needed code, and the workflow did not run.

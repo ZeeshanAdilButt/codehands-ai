@@ -130,6 +130,46 @@ describe('multi-model workflow execution (Phase 3)', () => {
     }
   })
 
+  it('lets a vote on an order pass when only the notes differ, and not when a quantity does', async () => {
+    const order = (qty: number, notes?: string) => ({ customerName: 'acme', poNumber: 'PO-100', currency: 'USD', lines: [{ sku: 'SKU-1', description: 'Widget', qty, unitPrice: 10 }], ...(notes ? { notes } : {}) })
+    const p = await createPlatform({
+      fakeModel: (req) => (req.model === 'fake-a' ? order(2, 'No currency on the order, so USD was used.') : order(/three/.test(req.prompt) ? 3 : 2)),
+    })
+    try {
+      await p.services.admin.ensureTenant(TENANT)
+      await p.services.prompts.addVersion(TENANT, 'read-order.main', 'Read: {{text}} ({{customer}})', { label: 'live' })
+      const ir = parseWorkflowYaml(`
+workflow: vote-on-order
+nodes:
+  email:
+    use: triggers/email
+    config: { mailbox: orders }
+  read:
+    use: agents/read-order
+    config:
+      prompt: read-order.main
+      tries: 1
+      model: { strategy: consensus, mode: unanimous, models: [fake-a, fake-b] }
+    in: { text: $.trigger.body, customer: $.trigger.fromDomain }
+edges:
+  - email -> read
+`)
+      const bundle = await p.services.deployments.createBundle(TENANT, { workflow: 'vote-on-order', ir })
+      await p.services.deployments.setLabel(TENANT, 'vote-on-order', 'live', bundle.id)
+      const run = async (messageId: string, body: string) => {
+        const { runId } = await p.services.ingress.api(TENANT, 'vote-on-order', { messageId, from: 'buyer@acme.test', subject: 'New PO', body })
+        await p.worker.drain()
+        return (await p.services.runs.get(TENANT, runId))!.run
+      }
+      expect((await run('vote-1', '2x SKU-1')).status).toBe('finished')
+      const apart = await run('vote-2', 'three SKU-1')
+      expect(apart.status).toBe('failed')
+      expect(JSON.stringify(apart.error)).toMatch(/models disagreed/)
+    } finally {
+      await p.close()
+    }
+  })
+
   it('does not override an explicit single-model request with the box policy', async () => {
     const cheapRoleComp = defineComponent({
       kind: 'agent',
