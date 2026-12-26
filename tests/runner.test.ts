@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { LocalRunner, fakeAgents, parseAgentLine, quoteForCmd, sanitizeEnv, type CodingJob, type RunnerEvent } from '@ap/adapters'
@@ -14,7 +14,8 @@ let logFile: string
 const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, encoding: 'utf8' })
 
 beforeAll(() => {
-  root = mkdtempSync(join(tmpdir(), 'runner-test-'))
+  // on a Mac the temp folder is a link, and a started program reports the real path
+  root = realpathSync(mkdtempSync(join(tmpdir(), 'runner-test-')))
   repo = join(root, 'repo')
   mkdirSync(repo)
   git(repo, 'init', '-q')
