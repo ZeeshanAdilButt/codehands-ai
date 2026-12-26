@@ -3,7 +3,7 @@ import type { Step } from './checklist'
 import { doStep, useSetup } from './Setup'
 import { RunWithOffer } from './RunWith'
 import type { ProjectsInfo } from './screens/Projects'
-import { Card, Chip, DataTable, EmptyState, Icon, LinkButton, PageHeader, Skeleton, SkeletonLines, type Column } from './ui'
+import { Card, Chip, DataTable, EmptyState, Icon, LinkButton, Loading, PageHeader, Skeleton, type Column } from './ui'
 import { RunLine, ago, causeWords, dur, plural, short, usd, useStepNames } from './operate-ui'
 
 interface Need { key: string; n: number; tone?: 'w' | 'b' | 'a'; title: string; note: string; href: string }
@@ -57,6 +57,8 @@ export function Home({ projects, owner }: { projects?: ProjectsInfo; owner: bool
     ...(broken.length ? [{ key: 'bk', n: broken.length, tone: 'w' as const, title: `client ${broken.length === 1 ? 'folder has' : 'folders have'} an error`, note: `Start with ${broken[0].name}`, href: `#/clients/${broken[0].name}` }] : []),
   ]
   const needsLoaded = reviews.data && alerts.data
+  // a number that never came must not read as one that is still on its way
+  const unread = [week, reviews, alerts].some((x) => x.data === undefined && x.error)
   const name = useStepNames(oldest.slice(0, 4).map((r) => r.workflow).concat((w?.items ?? []).filter((r) => r.status === 'failed').map((r) => r.workflow)))
   const stepName = (id: string) => (w?.items ?? []).map((r) => name(r.workflow, id)).find((x) => x !== id) ?? id
 
@@ -79,7 +81,7 @@ export function Home({ projects, owner }: { projects?: ProjectsInfo; owner: bool
   const fresh = runs.data?.length === 0 && !reviews.data?.length
 
   const waiting = reviews.data?.length ?? 0
-  const line = !needsLoaded || !w ? 'Loading the numbers' : fresh ? 'Nothing has run here yet.' : `${waiting ? `${plural(waiting, 'review')} ${waiting === 1 ? 'waits' : 'wait'} for you.` : 'Nothing waits for you.'} ${w.total ? `${failed ? failed.toLocaleString() : 'None'} of ${plural(w.total, 'run')} failed this week.` : 'No runs this week.'}`
+  const line = !needsLoaded || !w ? (unread ? 'The numbers could not be loaded.' : 'Loading the numbers') : fresh ? 'Nothing has run here yet.' : `${waiting ? `${plural(waiting, 'review')} ${waiting === 1 ? 'waits' : 'wait'} for you.` : 'Nothing waits for you.'} ${w.total ? `${failed ? failed.toLocaleString() : 'None'} of ${plural(w.total, 'run')} failed this week.` : 'No runs this week.'}`
 
   // the rest of the setup is under Settings: Home shows the way only while there is nothing else to show
   const setup = !fresh || !listed ? null : !stepsLoaded ? (builder ? <StartHere /> : <Skeleton h={64} />) : next && (builder ? <StartHere next={next} /> : (
@@ -100,7 +102,7 @@ export function Home({ projects, owner }: { projects?: ProjectsInfo; owner: bool
       {!(fresh && !needs.length) && (
         <div className="home-grid">
           <Card title="Needs you" flush>
-            {!needsLoaded ? <div className="loading"><SkeletonLines n={4} /></div> : needs.length === 0 && !waiting ? (
+            {!needsLoaded ? <Loading what="what needs you" /> : needs.length === 0 && !waiting ? (
               <EmptyState title="Nothing needs you">Reviews, alerts and prompt proposals show up here when there is something to decide.</EmptyState>
             ) : (
               <div>
@@ -116,7 +118,7 @@ export function Home({ projects, owner }: { projects?: ProjectsInfo; owner: bool
           </Card>
 
           <Card title="What failed this week" flush actions={failed > 0 && <LinkButton size="sm" variant="quiet" href="#/runs?status=failed&range=7d">See {failed === 1 ? 'it' : `all ${failed}`}</LinkButton>}>
-            {!w ? <div className="loading"><SkeletonLines n={4} /></div> : !w.causes.length ? <EmptyState title="Nothing failed">{w.total ? `All ${plural(w.total, 'run')} this week went through or are still going.` : 'No runs this week.'}</EmptyState> : (
+            {!w ? <Loading what="this week's runs" /> : !w.causes.length ? <EmptyState title="Nothing failed">{w.total ? `All ${plural(w.total, 'run')} this week went through or are still going.` : 'No runs this week.'}</EmptyState> : (
               <div>{w.causes.slice(0, 5).map((c) => (
                 <a key={`${c.nodeId}|${c.cause}`} className="need" href={`#/runs/${c.runIds[0]}`} title={`Open the latest, run ${short(c.runIds[0])}`}><span className="need-n" data-tone="b">{c.count}</span><span className="need-body"><b style={{ fontWeight: 400 }}>{causeWords(c)}</b><span>{c.nodeId ? `At ${stepName(c.nodeId)}, last` : 'Last'} {ago(c.lastSeen)}</span></span><Icon name="chevronRight" size={16} /></a>
               ))}</div>
@@ -127,7 +129,7 @@ export function Home({ projects, owner }: { projects?: ProjectsInfo; owner: bool
 
       {!(fresh && !wfRows.length) && (
         <Card title="Workflows" actions={<LinkButton size="sm" href="#/workflows" variant="quiet">All workflows</LinkButton>} flush>
-          {!workflows.data ? <div className="loading"><SkeletonLines n={3} /></div> : (
+          {!workflows.data ? <Loading what="your workflows" /> : (
             <DataTable caption="Workflows with the most runs" columns={cols} rows={wfRows} rowKey={(x) => x.name} rowHref={(x) => `#/workflow/${x.name}`}
               empty={builder
                 ? <EmptyState title="No workflow yet" action={<LinkButton size="sm" href="#/ask">Describe one to Ask AI</LinkButton>}>A workflow takes one kind of work through its steps. Describe the work, or start from a blueprint.</EmptyState>
