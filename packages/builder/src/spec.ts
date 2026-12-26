@@ -177,8 +177,18 @@ export function applyPatch(spec: ProcessSpec, patchIn: unknown): ProcessSpec {
   next.connections = upsert(spec.connections, patch.connections as any, 'name')
   next.tests = upsert(spec.tests, patch.tests as any, 'name')
   if (patch.edges) next.edges = patch.edges
+  const trigger = triggerId(next)
+  if (trigger !== 'start' && !(next.steps as Step[]).some((s) => s.id === 'start')) {
+    // the interview calls every trigger "start", but the one of an example has an id of its own
+    const own = (id: unknown) => (id === 'start' ? trigger : id)
+    next.edges = (next.edges as EdgeSpec[]).map((e) => ({ ...e, from: own(e.from) }))
+    next.tests = (next.tests as TestCaseSpec[]).map((t) => {
+      const path = (t.expect as { path?: unknown } | undefined)?.path
+      return !t.step && Array.isArray(path) ? { ...t, expect: { ...(t.expect as object), path: path.map(own) } } : t
+    })
+  }
   // edges to a removed box are dropped with it
-  const ids = new Set<string>([...(next.steps as Step[]).map((s) => s.id), next.trigger?.id ?? 'start'])
+  const ids = new Set<string>([...(next.steps as Step[]).map((s) => s.id), trigger])
   next.edges = (next.edges as EdgeSpec[]).filter((e) => ids.has(e.from) && ids.has(e.to))
   if (patch.facts) next.facts = { ...spec.facts, ...stripUndefined(patch.facts), notes: [...new Set([...(spec.facts.notes ?? []), ...(patch.facts.notes ?? [])])] }
   return ProcessSpecSchema.parse(next)
