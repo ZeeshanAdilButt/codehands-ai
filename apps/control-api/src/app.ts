@@ -199,6 +199,8 @@ export function createApp(p: Platform, o: AppOptions = {}) {
   installAuth(app, p.accounts, { apiKey, trustedOrigins: origins, sourceToken: (tenant, source, token) => s.ingress.sourceTokenMatches(tenant, source, token) })
   // after the guard, so an unknown caller is turned away from a protected route without its body being read
   app.use('/v1/*', (c, next) => (/^\/v1\/(auth|ingress\/slack)\//.test(c.req.path) ? anyones : signedIn)(c, next))
+  // the console's own routes (/api, mounted below) read bodies into memory too, so they have the same limit as the rest of what a signed-in caller sends
+  app.use('/api/*', signedIn)
   registerAccountRoutes(app, { accounts: p.accounts, oauth: p.oauth, consoleUrl: p.consoleUrl, setupToken: o.setupToken ?? process.env.AP_SETUP_TOKEN, cookieSecure: o.cookieSecure, trustedOrigins: origins, onGuest: () => refreshGuestSamples(p).catch((error) => p.log.warn('the sample data for guests was not renewed', { error })) })
   registerClientRoutes(app, p)
 
