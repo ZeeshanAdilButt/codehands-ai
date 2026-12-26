@@ -1,4 +1,4 @@
-import { stableHash, untilAborted, type CallRecord } from '@ap/core'
+import { paidOf, stableHash, untilAborted, type CallRecord } from '@ap/core'
 import { hasRedaction } from '@ap/ports'
 import type { BudgetLimits, EventSink, HumanAnswer, ResolvedPrompt, WaitOutcome } from '@ap/ports'
 import { BudgetExceeded, ReplayMiss } from './errors.ts'
@@ -195,12 +195,15 @@ export class CallBroker {
       if (e instanceof BudgetExceeded) throw e
       this.o.signal?.throwIfAborted()
       const why = opts.signal?.aborted ? `stopped: ${(opts.signal.reason as Error).message}` : String((e as Error).message)
+      // a call that failed after some of it was paid for (models that answered and did not agree) still cost that
+      const paid = paidOf(e)
       await this.o.sink.write({
         ...ids,
         type: `call.${kind}` as any,
         nodeId,
-        data: { kind, name, inputHash, input, output: null, ms: Date.now() - t0, error: why, attempt: opts.attempt, visit: opts.visit },
+        data: { kind, name, inputHash, input, output: null, ms: Date.now() - t0, error: why, attempt: opts.attempt, visit: opts.visit, ...(paid ? { costUsd: paid.costUsd, tokensIn: paid.tokensIn, tokensOut: paid.tokensOut } : {}) },
       })
+      if (paid) await this.o.tracker.add({ costUsd: paid.costUsd, tokens: paid.tokensIn + paid.tokensOut }, nodeId)
       throw e
     }
   }

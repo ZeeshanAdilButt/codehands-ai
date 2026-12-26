@@ -1,4 +1,4 @@
-import { InputTooLarge, estimateTokens, isLocalModel, isPlanLimit, isStandInModel, modelFacts, stableHash, untilAborted, type ModelCapability, type ModelPolicy, type ModelRouteRule } from '@ap/core'
+import { InputTooLarge, estimateTokens, withPaid, isLocalModel, isPlanLimit, isStandInModel, modelFacts, stableHash, untilAborted, type ModelCapability, type ModelPolicy, type ModelRouteRule } from '@ap/core'
 import type { Model, ModelProvider, ModelRequest, ModelResponse } from '@ap/ports'
 
 export interface ModelInfo {
@@ -159,44 +159,48 @@ export class ModelGateway implements Model {
 
     const paid = [...successes]
     const triedModels = [...policy.models]
-
     let winner: ModelResponse | undefined
-    if (policy.judge) {
-      triedModels.push(policy.judge)
-      const candidatesText = successes.map((s, i) => `Candidate ${i} (${s.model}):\n${s.text}`).join('\n\n')
-      const judgeRes = await this.callSingle(policy.judge, {
-        model: policy.judge,
-        prompt: `Original prompt:\n${req.prompt}\n\n${candidatesText}\n\nPick the best candidate index (0 to ${successes.length - 1}). Answer JSON: {"winner": <number>}`,
-        schema: { type: 'object', properties: { winner: { type: 'integer' } }, required: ['winner'] },
-        meta: req.meta,
-        timeoutMs: req.timeoutMs,
-        signal: req.signal,
-        onWait: req.onWait,
-      })
-      paid.push(judgeRes)
-      const idx = Number((judgeRes.json as any)?.winner)
-      winner = Number.isInteger(idx) && idx >= 0 && idx < successes.length ? successes[idx] : successes[0]
-    } else {
-      const groups = new Map<string, { count: number; res: ModelResponse }>()
-      for (const r of successes) {
-        const key = stableHash(votedOn(r, req.voteOn))
-        const g = groups.get(key)
-        if (g) g.count++
-        else groups.set(key, { count: 1, res: r })
-      }
-      const ranked = [...groups.values()].sort((a, b) => b.count - a.count)
-      const top = ranked[0]
-      if (policy.mode === 'unanimous') {
-        if (successes.length < policy.models.length || ranked.length !== 1) {
-          throw new Error(`consensus failed (unanimous): models disagreed (${successes.length}/${policy.models.length} succeeded, ${ranked.length} distinct answers)`)
-        }
-        winner = top.res
+    try {
+      if (policy.judge) {
+        triedModels.push(policy.judge)
+        const candidatesText = successes.map((s, i) => `Candidate ${i} (${s.model}):\n${s.text}`).join('\n\n')
+        const judgeRes = await this.callSingle(policy.judge, {
+          model: policy.judge,
+          prompt: `Original prompt:\n${req.prompt}\n\n${candidatesText}\n\nPick the best candidate index (0 to ${successes.length - 1}). Answer JSON: {"winner": <number>}`,
+          schema: { type: 'object', properties: { winner: { type: 'integer' } }, required: ['winner'] },
+          meta: req.meta,
+          timeoutMs: req.timeoutMs,
+          signal: req.signal,
+          onWait: req.onWait,
+        })
+        paid.push(judgeRes)
+        const idx = Number((judgeRes.json as any)?.winner)
+        winner = Number.isInteger(idx) && idx >= 0 && idx < successes.length ? successes[idx] : successes[0]
       } else {
-        if (top.count <= successes.length / 2) {
-          throw new Error(`consensus failed (majority): no majority (${top.count}/${successes.length})`)
+        const groups = new Map<string, { count: number; res: ModelResponse }>()
+        for (const r of successes) {
+          const key = stableHash(votedOn(r, req.voteOn))
+          const g = groups.get(key)
+          if (g) g.count++
+          else groups.set(key, { count: 1, res: r })
         }
-        winner = top.res
+        const ranked = [...groups.values()].sort((a, b) => b.count - a.count)
+        const top = ranked[0]
+        if (policy.mode === 'unanimous') {
+          if (successes.length < policy.models.length || ranked.length !== 1) {
+            throw new Error(`consensus failed (unanimous): models disagreed (${successes.length}/${policy.models.length} succeeded, ${ranked.length} distinct answers)`)
+          }
+          winner = top.res
+        } else {
+          if (top.count <= successes.length / 2) {
+            throw new Error(`consensus failed (majority): no majority (${top.count}/${successes.length})`)
+          }
+          winner = top.res
+        }
       }
+    } catch (e) {
+      // the models that answered were paid whatever comes of the vote: say what that was, so it is counted
+      throw withPaid(e, { costUsd: paid.reduce((a, r) => a + (r.costUsd ?? 0), 0), tokensIn: paid.reduce((a, r) => a + (r.tokensIn ?? 0), 0), tokensOut: paid.reduce((a, r) => a + (r.tokensOut ?? 0), 0) })
     }
 
     const sum = (of: (r: ModelResponse) => number | undefined) => paid.reduce((a, r) => a + (of(r) ?? 0), 0)

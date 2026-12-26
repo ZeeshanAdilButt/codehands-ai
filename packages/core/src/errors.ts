@@ -125,3 +125,20 @@ export class BadRequestError extends PlatformError {
     super('bad_request', message, details)
   }
 }
+
+/** What was spent on a model call that then failed: a consensus whose models were paid and did not agree, or whose judge failed. */
+export interface Paid {
+  costUsd: number
+  tokensIn: number
+  tokensOut: number
+}
+const PAID = Symbol('paid')
+/** Marks the error of a failed call with what the call cost, so whoever counts money can count it. */
+export function withPaid(e: unknown, paid: Paid): Error {
+  const err = e instanceof Error ? e : new Error(String(e))
+  ;(err as unknown as Record<symbol, Paid>)[PAID] = paid
+  return err
+}
+export function paidOf(e: unknown): Paid | undefined {
+  return e && typeof e === 'object' ? (e as Record<symbol, Paid | undefined>)[PAID] : undefined
+}
