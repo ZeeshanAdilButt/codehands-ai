@@ -5,8 +5,14 @@ import { AttachmentRef } from '../schemas.ts'
 
 /** What mail programs attach by themselves: signatures, meeting invitations, business cards. */
 const NOT_A_DOCUMENT = /^(application\/(pkcs7|x-pkcs7|pgp)|text\/(calendar|vcard|x-vcard))/i
-/** A quantity next to something shaped like a product code: "4 boxes of NW-FIX-M10", "12 x AB-100". */
-const ORDER_LINE = String.raw`\b\d[\d.,]*\s*(x|pcs|pieces|box(es)?|rolls?|m|metres?|meters?)?\s*(of\s+)?[A-Z]{2,}(-[A-Z0-9]+)+\b`
+/**
+ * A quantity next to something shaped like a product code: "4 boxes of NW-FIX-M10", "12 x AB-100".
+ * It is read on the text of an email that anyone can send, in the process of the worker, so it must take time in proportion to the
+ * length of the text. Two things kept it from that: a number was tried from every place inside a run such as "1,1,1,1" (the first
+ * digit is the start, never one after a digit or after a "," or "."), and two `\s*` with a word that may be missing between them
+ * could share a long run of spaces in many ways (the spaces after the word are part of the word).
+ */
+const ORDER_LINE = String.raw`(?<![\d.,])\b\d[\d.,]*\s*(?:(?:x|pcs|pieces|box(?:es)?|rolls?|m|metres?|meters?)\s*)?(?:of\s+)?[A-Z]{2,}(?:-[A-Z0-9]+)+\b`
 
 /**
  * Lists the documents of an email, so an order that was typed into the email is read like one that was attached. With
