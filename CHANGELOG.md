@@ -74,6 +74,9 @@ before runs has no number after the next upgrade: it is used, but the screen say
 
 ### Fixed
 
+- The first run of another sample is no longer compared with the sample before it.
+- The starting blueprint picked with a new project is now the one Ask AI starts from.
+- The demo workflow `northwind-supplies` has the lines in its prompts that keep text inside an email or an order from giving orders.
 - Opening another project, or closing it, while Ask AI answers no longer saves the reply in the wrong project or loses it. Writing
   the workflow, builds and deploys also stay in the project they were started in.
 - The console no longer stops right after it starts on a computer that has no program to open the browser (`xdg-open`).

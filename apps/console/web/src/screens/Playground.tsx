@@ -113,6 +113,7 @@ export function Bench({ workflow, owner, onSteps, onVersions }: { workflow: stri
   const [busy, setBusy] = useState<'run' | 'keep' | 'live'>()
   const [shown, setShown] = useState<string>()
   const [against, setAgainst] = useState<string>()
+  const ranFrom = useRef<string | undefined>(undefined)
   const [kept, setKept] = useState<{ bundleId: string; words: string; models: boolean; fromFolder: boolean }>()
   const d = setup.data
   const result = useRun(shown)
@@ -181,8 +182,10 @@ export function Bench({ workflow, owner, onSteps, onVersions }: { workflow: stri
         ...(d?.run ? { run: d.run.id } : d?.sample ? { sample: d.sample.id } : {}), ...(d?.version ? { bundleId: d.version } : {}),
         ...(d?.run || d?.sample ? (input ? { input } : {}) : { input: filled(input ?? first, d?.blank.needed ?? []) }), prompts: changedTexts, models: changedModels, ...(record && !inputChanged ? { record } : {}), ...(allowStaging ? { allowStaging } : {}),
       })
-      // beside the run it was made from the first time, then beside the one that was on the screen
-      setAgainst(shown ?? d?.run?.id)
+      // beside the run it was made from the first time, then beside the one that was on the screen. Another sample is another
+      // email, so its first answer stands alone.
+      setAgainst(ranFrom.current === start ? shown : d?.run?.id)
+      ranFrom.current = start
       setShown(r.runId)
       if (!d?.version) { setup.reload(); dep.reload() }
       tries.reload()
