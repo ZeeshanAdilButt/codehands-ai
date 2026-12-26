@@ -161,7 +161,7 @@ Use **Run it again** only when you want one more execution. Real models can char
 | `apps/control-api` | The control API and the server wiring |
 | `apps/desktop` | The Windows app |
 | `blueprints/` | The ready-made workflows |
-| `clients/` | Client workflows and components, written by the builder. Git ignores everything here except the sample `demo-shop/northwind-supplies` |
+| `clients/` | Client workflows and components, written by the builder. Git ignores everything here except the samples `demo-shop/northwind-supplies` and `demo-shop/expense-claims` |
 | `docs/` | The documentation, with an index in [docs/README.md](docs/README.md) |
 
 The full map, including where to find a prompt, a run event, a secret or a cost, is section 3 of [architecture.md](architecture.md).
