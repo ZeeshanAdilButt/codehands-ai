@@ -1,5 +1,5 @@
 /** The way a run took through its workflow, for the pipeline on top of the run page. `PipelineStrip.tsx` draws it. */
-import { isEmpty, isObj } from './readable-value'
+import { isEmpty, isObj, labelOf } from './readable-value'
 import { findSpan, isWait, nameOf, walk, type Span } from './waterfall'
 
 /** One step of a pipeline. `GET /v1/reviews/:id` gives the same (`packages/services/src/review-path.ts`). */
@@ -10,6 +10,12 @@ export interface PathStep {
   /** Said under the name in place of the usual words. */
   note?: string
 }
+/** The name of what runs after this answer, when the workflow goes on with it. */
+export const afterAnswer = (steps: PathStep[] | undefined, answer: string | undefined): string | undefined => {
+  const next = (steps ?? []).filter((s) => s.state === 'next' && (!s.port || s.port === answer))
+  return next.length ? next.map((s) => (s.label === s.id ? labelOf(s.id) : s.label)).join(' and ') : undefined
+}
+
 /** `span` is the row of the trace that a click opens. */
 export interface RunStep extends PathStep { span?: Span }
 interface Flow { nodes: { id: string; kind: string }[]; edges: { from: string; to: string; port: string }[] }

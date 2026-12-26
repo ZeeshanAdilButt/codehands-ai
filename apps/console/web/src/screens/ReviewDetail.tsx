@@ -6,6 +6,7 @@ import { PipelineStrip, type PathStep } from '../PipelineStrip'
 import { Original } from '../Original'
 import { Readable } from '../Readable'
 import { labelOf } from '../readable-value'
+import { afterAnswer } from '../run-path'
 import { RunDocuments } from '../DocumentView'
 import { askAndWhy, asText, correctionsOf, groupsOf, hasFiles, isChoice, isQuote, keyOf, originalOf, piecesOf, readingOrder, rowKey, spotsIn, wordsOf, type Group, type Leaf } from '../review-fields'
 import { Meter, Tag, dur, exact, plural, useShortcuts, useStepNames } from '../operate-ui'
@@ -37,6 +38,7 @@ export function ReviewDetail({ item, index, count, slaHours, slaIsDefault, now, 
   const approve = approveOf(options)
   const reject = rejectOf(options)
   const others = options.filter((o) => o !== approve && o !== reject)
+  const nextUp = afterAnswer(way.data?.path, approve)
   const canChange = item.need === 1
   const [typed, setTyped] = useState<Record<string, string>>({})
   const [on, setOn] = useState<string>()
@@ -231,6 +233,7 @@ export function ReviewDetail({ item, index, count, slaHours, slaIsDefault, now, 
             {!reason.trim() && <span className="small muted">A reason is needed.</span>}
           </> : <>
             <button className="pri" disabled={busy || !armed || bad.length > 0} onClick={() => approve && send(approve)}>{busy ? <Spinner /> : <>{verb(approve ?? 'approved')}{corrected && ` with ${plural(changed.length, 'correction')}`} <kbd>A</kbd></>}</button>
+            {nextUp && <span className="small muted">Next step: {nextUp}</span>}
             {reject && <button disabled={busy} onClick={startReject}>{verb(reject)} <kbd>R</kbd></button>}
             {others.map((o) => <button key={o} disabled={busy || !armed || bad.length > 0} onClick={() => send(o)}>{cap(o)}</button>)}
             {corrected && <button className="quiet" disabled={busy} onClick={() => setTyped({})}><Icon name="undo" size={14} />Undo all</button>}
