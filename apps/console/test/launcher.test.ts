@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 /** Nothing is started here: the test only looks at what a terminal window would be given. */
 const started = vi.hoisted(() => [] as { file: string; env?: Record<string, string> }[])
@@ -53,5 +53,24 @@ describe.runIf(process.platform === 'win32')('the terminal of a coding assistant
     for (const given of [claude, codex]) for (const name of none) expect(given, name).not.toHaveProperty(name)
     expect(claude).not.toHaveProperty('CODEX_HOME')
     expect(codex).not.toHaveProperty('CLAUDE_CONFIG_DIR')
+  })
+})
+
+describe('opening a folder on Linux', () => {
+  const real = process.platform
+  beforeEach(() => void Object.defineProperty(process, 'platform', { value: 'linux' }))
+  afterEach(() => { Object.defineProperty(process, 'platform', { value: real }); vi.unstubAllEnvs() })
+
+  it('says so when nothing can open it, and starts nothing', () => {
+    vi.stubEnv('PATH', '')
+    expect(() => systemLauncher.openFolder('/work')).toThrow(/xdg-open/)
+    expect(started).toHaveLength(0)
+  })
+
+  it('opens it with xdg-open', () => {
+    writeFileSync(join(bin, 'xdg-open'), '')
+    vi.stubEnv('PATH', bin)
+    systemLauncher.openFolder('/work')
+    expect(started.map((s) => s.file)).toEqual(['xdg-open'])
   })
 })
