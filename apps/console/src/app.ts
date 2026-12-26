@@ -32,7 +32,9 @@ export function createConsoleApp(c: ConsoleContext, o: { staticDir?: string; des
     if (host && !LOCAL_HOST.test(host)) return ctx.json({ error: 'This console only answers on this machine.' }, 403)
     if (ctx.req.method !== 'GET' && ctx.req.method !== 'HEAD') {
       const origin = ctx.req.header('origin')
-      if (origin && new URL(origin).host !== host) return ctx.json({ error: 'Requests from other sites are refused.' }, 403)
+      // a page that has no origin of its own (a sandboxed frame, a file) sends the word "null", which is not an address
+      const from = origin ? (URL.canParse(origin) ? new URL(origin).host : null) : host
+      if (from !== host) return ctx.json({ error: 'Requests from other sites are refused.' }, 403)
     }
     await next()
   })
