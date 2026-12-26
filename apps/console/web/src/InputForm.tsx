@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
+import { ATTACH_ACCEPT, asAttachment } from './attach'
 import { labelOf } from './readable-value'
+import { toast } from './ui'
 
 export type Input = Record<string, unknown>
 /** What the record writes in place of a private value. */
@@ -27,6 +29,11 @@ export function InputForm({ value, onChange, onBad, fresh }: { value: Input; onC
     onBad(bad.map(labelOf))
     if (!bad.includes(k)) set({ ...draft, [k]: JSON.parse(text) })
   }
+  const attach = async (k: string, file: File) => {
+    const a = asAttachment(file.name, await file.text())
+    if (!a) return toast('Only text, CSV and HTML files can be added here.', true)
+    typeJson(k, JSON.stringify([...(draft[k] as unknown[]), a], null, 2))
+  }
   return (
     <div className="col" style={{ gap: 'var(--s2)' }}>
       {keys.map((k) => {
@@ -38,8 +45,12 @@ export function InputForm({ value, onChange, onBad, fresh }: { value: Input; onC
           const long = LONG.test(k) || String(value[k]).length > 70 || String(value[k]).includes('\n')
           return <label key={k} className="field">{labelOf(k)}{long ? <textarea rows={Math.min(14, Math.max(4, s.split('\n').length + 1))} value={s} onChange={(e) => set({ ...draft, [k]: e.target.value })} /> : <input type="text" value={s} onChange={(e) => set({ ...draft, [k]: e.target.value })} />}</label>
         }
-        if (Array.isArray(value[k]) && !(value[k] as unknown[]).length) return null
-        return <details key={k} className="pl-json"><summary>{labelOf(k)}{Array.isArray(v) ? ` (${v.length})` : ''}</summary><textarea className="mono" aria-label={labelOf(k)} rows={8} value={json[k] ?? JSON.stringify(v, null, 2)} onChange={(e) => typeJson(k, e.target.value)} /></details>
+        return (
+          <div key={k}>
+            <details className="pl-json"><summary>{labelOf(k)}{Array.isArray(v) ? ` (${v.length})` : ''}</summary><textarea className="mono" aria-label={labelOf(k)} rows={8} value={json[k] ?? JSON.stringify(v, null, 2)} onChange={(e) => typeJson(k, e.target.value)} /></details>
+            {k === 'attachments' && Array.isArray(v) && <label className="field">Add a file (text, CSV or HTML)<input type="file" accept={ATTACH_ACCEPT} onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ''; if (file) void attach(k, file) }} /></label>}
+          </div>
+        )
       })}
       {HIDDEN.test(JSON.stringify(draft)) && <p className="small muted">A mark such as [REDACTED_EMAIL] stands for a hidden value. Leave it as it is and the run gets the real one.</p>}
     </div>
