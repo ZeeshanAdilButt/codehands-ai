@@ -5,6 +5,7 @@ import { Touches } from '../Touches'
 import { Readable } from '../Readable'
 import { answerName, modelLabel, onPlan } from '../RunWith'
 import { labelOf } from '../readable-value'
+import { InputForm, type Input } from '../InputForm'
 import { Button, EmptyState, KIND_LABEL, KindIcon, Notice, Skeleton, Spinner, confirmDialog, toast } from '../ui'
 import { DraftBehind } from '../DraftBehind'
 import type { Behind } from '../draft-behind'
@@ -32,10 +33,8 @@ interface Try { id: string; status: string; parentRunId: string | null; version:
 interface NodeRow { nodeId: string; visit: number; status: string; output: unknown; error: string | null; port: string | null; ms: number | null; model: string | null; costUsd: number }
 interface RunData { run: { id: string; workflow: string; bundleId: string | null; status: string; costUsd: number; error: string | null; parentRunId: string | null }; nodes: NodeRow[]; reviews: { id: string; status: string; question: string }[] }
 interface Deployed { labels: Record<string, { bundleId: string }>; bundles: { id: string; labels: string[]; createdAt: string; testScore: number | null }[] }
-type Input = Record<string, unknown>
 
 const going = (s: string) => s === 'queued' || s === 'running'
-const HIDDEN = /\[REDACTED_[A-Z_]+\]/
 const specWords = (m: ModelSpecUI | null | undefined) => (!m ? 'the default model' : typeof m === 'string' ? modelLabel(m) : `${m.strategy} (${modelsUsedInSpec(m).map(modelLabel).join(', ')})`)
 /** A field left empty in a form that started empty was not given, unless the workflow cannot start without it. */
 const filled = (i: Input, needed: string[]): Input => Object.fromEntries(Object.entries(i).filter(([k, v]) => v !== '' || needed.includes(k)))
@@ -394,47 +393,6 @@ function PromptField({ p, shared, text, onText }: { p: Step['prompts'][number]; 
       {!!shared?.length && <span className="small muted">Also used by {shared.join(', ')}. A saved change reaches {shared.length === 1 ? 'it' : 'them'} at the next deploy.</span>}
       {now !== p.text && <div className="row"><button type="button" className="sm quiet" aria-expanded={diff} onClick={() => setDiff(!diff)}>{diff ? 'Hide the difference' : `Show the difference with version ${p.version}`}</button><button type="button" className="sm quiet" onClick={() => onText(p.text)}>Undo</button></div>}
       {diff && now !== p.text && <TextDiff a={p.text} b={now} />}
-    </div>
-  )
-}
-
-const LONG = /^(body|text|message|content|description|notes?)$/i
-/** The input as fields. A list or a group of fields is edited as JSON. */
-function InputForm({ value, onChange, onBad, fresh }: { value: Input; onChange: (v: Input) => void; onBad: (fields: string[]) => void; fresh: boolean }) {
-  const [draft, setDraft] = useState<Input>(value)
-  const [json, setJson] = useState<Record<string, string>>({})
-  const [whole, setWhole] = useState('{\n}')
-  useEffect(() => { if (fresh) { setDraft(value); setJson({}) } }, [fresh])
-  const set = (next: Input) => { setDraft(next); onChange(next) }
-  const keys = Object.keys(value)
-  if (!keys.length) return (
-    <label className="field">As JSON<textarea className="mono" rows={7} value={whole} onChange={(e) => {
-      setWhole(e.target.value)
-      try { const v = JSON.parse(e.target.value); if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error('not an object'); onBad([]); onChange(v) } catch { onBad(['JSON']) }
-    }} /></label>
-  )
-  const typeJson = (k: string, text: string) => {
-    const next = { ...json, [k]: text }
-    setJson(next)
-    const bad = Object.keys(next).filter((x) => { try { JSON.parse(next[x]!); return false } catch { return true } })
-    onBad(bad.map(labelOf))
-    if (!bad.includes(k)) set({ ...draft, [k]: JSON.parse(text) })
-  }
-  return (
-    <div className="col" style={{ gap: 'var(--s2)' }}>
-      {keys.map((k) => {
-        const v = draft[k]
-        if (typeof v === 'boolean') return <label key={k} className="row small"><input type="checkbox" checked={v} onChange={(e) => set({ ...draft, [k]: e.target.checked })} />{labelOf(k)}</label>
-        if (typeof value[k] === 'number') return <label key={k} className="field">{labelOf(k)}<input type="number" step="any" value={typeof v === 'number' ? v : ''} onChange={(e) => set({ ...draft, [k]: e.target.value === '' ? null : Number(e.target.value) })} /></label>
-        if (typeof value[k] === 'string') {
-          const s = String(v ?? '')
-          const long = LONG.test(k) || String(value[k]).length > 70 || String(value[k]).includes('\n')
-          return <label key={k} className="field">{labelOf(k)}{long ? <textarea rows={Math.min(14, Math.max(4, s.split('\n').length + 1))} value={s} onChange={(e) => set({ ...draft, [k]: e.target.value })} /> : <input type="text" value={s} onChange={(e) => set({ ...draft, [k]: e.target.value })} />}</label>
-        }
-        if (Array.isArray(value[k]) && !(value[k] as unknown[]).length) return null
-        return <details key={k} className="pl-json"><summary>{labelOf(k)}{Array.isArray(v) ? ` (${v.length})` : ''}</summary><textarea className="mono" aria-label={labelOf(k)} rows={8} value={json[k] ?? JSON.stringify(v, null, 2)} onChange={(e) => typeJson(k, e.target.value)} /></details>
-      })}
-      {HIDDEN.test(JSON.stringify(draft)) && <p className="small muted">A mark such as [REDACTED_EMAIL] stands for a hidden value. Leave it as it is and the run gets the real one.</p>}
     </div>
   )
 }

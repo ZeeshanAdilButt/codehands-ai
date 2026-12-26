@@ -16,6 +16,8 @@ interface SamplesInfo { source: 'folder' | 'blueprint' | 'deployed'; folder?: st
 interface Outcome {
   runId: string
   comparison?: { runId: string; match: boolean }
+  /** What the run did other than its test case says: the steps and the checked values. */
+  problems?: string[]
   kind: 'running' | 'finished' | 'waiting' | 'failed' | 'refused' | 'cancelled'
   headline: string
   detail: string
@@ -64,7 +66,7 @@ export function RunTest({ workflow, label: fixed, title = 'Run a test', onRan, c
     if (info.data && /[?&]test=1/.test(location.hash)) document.getElementById('run-test')?.scrollIntoView({ block: 'center' })
   }, [!!info.data])
 
-  const follow = (runId: string, since: number) => {
+  const follow = (runId: string, since: number, from = sample?.id) => {
     stop()
     const mine = turn.current
     let failures = 0
@@ -72,7 +74,7 @@ export function RunTest({ workflow, label: fixed, title = 'Run a test', onRan, c
     const tick = async () => {
       if (Date.now() - since > TEST_TIMEOUT_MS) return setPhase({ at: 'timeout', runId })
       try {
-        const o = await GET<Outcome>(`/api/runs/${runId}/outcome?compare=previous`)
+        const o = await GET<Outcome>(`/api/runs/${runId}/outcome?compare=previous${from ? `&sample=${encodeURIComponent(from)}` : ''}`)
         if (turn.current !== mine) return
         failures = 0
         if (o.kind === 'running') {
@@ -100,7 +102,7 @@ export function RunTest({ workflow, label: fixed, title = 'Run a test', onRan, c
       const r = await POST<{ runId: string; deployedNow: boolean }>(`/api/workflows/${encodeURIComponent(workflow)}/test-run`, { ...(s ? { sample: s.id } : {}), ...(label ? { label } : {}), ...(allowStaging ? { allowStaging } : {}) })
       setDeployedNow(r.deployedNow)
       info.reload()
-      follow(r.runId, Date.now())
+      follow(r.runId, Date.now(), s?.id)
     } catch (e) {
       if (e instanceof ApiError && e.status < 500) setPhase({ at: 'refused', message: e.message, refusal: e.body?.refusal, systems: e.body?.systems })
       else setPhase({ at: 'broken', message: (e as Error).message })
@@ -190,6 +192,7 @@ function Result({ phase, deployedNow, sample, again, keepWaiting, onTestSystem }
   if (phase.at === 'broken') return notice('bad', <><b>Something went wrong.</b> {phase.message}</>, phase.runId ? follow(phase.runId) : <Button size="sm" onClick={again}>Try again</Button>)
   if (phase.at === 'timeout') return notice('warn', <><b>This is taking longer than a minute.</b> The run may still finish. Keep waiting, or open it to see where it is.</>, follow(phase.runId))
   const o = phase.outcome
+  const problems = o.problems ?? []
   const same = sample?.expectedStatus && ['finished', 'waiting', 'failed'].includes(o.kind) ? sample.expectedStatus === o.kind : undefined
   return (
     <div className="col result-panel" aria-live="polite" data-outcome={o.kind}>
@@ -208,7 +211,8 @@ function Result({ phase, deployedNow, sample, again, keepWaiting, onTestSystem }
         </div>
       )}
       {['finished', 'waiting', 'failed'].includes(o.kind) && <RepeatScore key={o.runId} runId={o.runId} />}
-      {same !== undefined && <p className="small muted">{same ? 'That is what the sample said would happen.' : 'That is different from what the sample said would happen.'}</p>}
+      {same && !problems.length && <p className="small muted">That is what the test case said would happen.</p>}
+      {(same === false || problems.length > 0) && <Notice tone="bad"><b>That is not what the test case said would happen.</b>{same === false && <div>{sample!.expected}</div>}{problems.map((x) => <div key={x}>{x}</div>)}</Notice>}
       {o.path.length > 0 && (
         <div className="col" style={{ gap: 4 }}>
           <span className="small muted">The path through the steps</span>

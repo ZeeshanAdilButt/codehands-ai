@@ -17,6 +17,8 @@ before runs has no number after the next upgrade: it is used, but the screen say
 
 ### Added
 
+- A test case can be changed and deleted on the Tests tab: its name, its input, how it should end, the steps and the values to check. A
+  test says which step or value was other than its case expects; before, only the way it ended was compared.
 - One step can run on Claude Code and the next on Codex. Both programs are in the model list of a step, on the canvas and in the Playground, next to the models of the workspace. Before, only the whole workflow could use them.
 - Free AI in AI settings: use a model that Ollama runs on this computer, or a free Google Gemini key.
 - Speak: answer the questions of Ask AI by voice. In the desktop app it turns on the voice typing of Windows.
