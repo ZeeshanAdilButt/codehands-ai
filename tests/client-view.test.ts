@@ -119,6 +119,14 @@ describe('client view', () => {
     expect(c.daily.length).toBeGreaterThanOrEqual(1)
   })
 
+  it('reads the number of days from the address: a word is a 400, and the window is one to 366 days', async () => {
+    const bad = await get(staff, '/v1/client/costs?days=abc')
+    expect(bad.status).toBe(400)
+    expect(bad.body.error).toMatch(/days must be a number/)
+    for (const days of ['0', '-5', '0.4', '100000']) expect([days, (await get(staff, `/v1/client/costs?days=${days}`)).status]).toEqual([days, 200])
+    expect((await get(staff, '/v1/client/costs?days=0')).body.daily.length).toBeLessThanOrEqual(1)
+  })
+
   it('lets staff answer the review queue, then the run moves on', async () => {
     const q = (await get(staff, '/v1/reviews')).body
     expect(q.length).toBeGreaterThanOrEqual(2)

@@ -14,6 +14,9 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }))
 
 const cli = (mode: string, env: NodeJS.ProcessEnv) => ({ command: process.execPath, prefixArgs: [fake], env: () => ({ ...process.env, FAKE_MODE: mode, ...env }), model: () => undefined })
 
+/** The real environment without the cloud switches, so a machine that has one set does not change what the test counts. */
+const baseEnv = () => Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('CLAUDE_CODE_USE_')))
+
 /** A stand-in for the Messages API: `status` answers every request. */
 const service = () => {
   const s = { status: 200, down: false, seen: [] as string[] }
@@ -182,7 +185,7 @@ if (a.includes('-p')) { appendFileSync(${JSON.stringify(rec)}, JSON.stringify(Ob
 else if (a[0] === 'auth') console.log(JSON.stringify({ loggedIn: true, authMethod: 'oauth' }))
 `)
     const settings = new SettingsStore(join(dir, 'cloud.json'))
-    const reg = new ProviderRegistry({ settings, env: { ...process.env, CLAUDE_CODE_USE_BEDROCK: '1', CLAUDE_CODE_USE_VERTEX: '1', CLAUDE_CODE_USE_FOUNDRY: '1' }, claude: { command: process.execPath, prefixArgs: [probe] } })
+    const reg = new ProviderRegistry({ settings, env: { ...baseEnv(), CLAUDE_CODE_USE_BEDROCK: '1', CLAUDE_CODE_USE_VERTEX: '1', CLAUDE_CODE_USE_FOUNDRY: '1' }, claude: { command: process.execPath, prefixArgs: [probe] } })
     await reg.get('claude-cli').chat({ system: '', prompt: 'x' })
     settings.update({ claudeUseEnvKey: true })
     await reg.get('claude-cli').chat({ system: '', prompt: 'x' })

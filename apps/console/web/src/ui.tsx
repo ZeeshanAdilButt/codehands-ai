@@ -64,17 +64,22 @@ function useOverlayRoot() {
 
 /**
  * Marks every sideways scrolling area that really has more to see (`data-more`), so a table on a phone says so in words.
+ * A table wrapper (`.dt-wrap`) is also marked (`data-over`) whenever its table is wider than its box, at any scroll position, so
+ * the styles can let the wrapper scroll instead of stretching the whole page.
  * Call it once in the shell: it watches the page for tables as they come and go.
  */
 export function useScrollHints() {
   useEffect(() => {
     const mark = (el: HTMLElement) => {
+      const over = el.scrollWidth > el.clientWidth + 1
+      if (String(over) !== el.dataset.over) el.dataset.over = String(over)
+      if (!el.classList.contains('scroll-x')) return
       const more = el.scrollWidth > el.clientWidth + 4 && el.scrollLeft + el.clientWidth < el.scrollWidth - 4
       if (String(more) !== el.dataset.more) el.dataset.more = String(more)
     }
     const seen = new WeakSet<Element>()
     const ro = new ResizeObserver((es) => es.forEach((e) => mark(e.target as HTMLElement)))
-    const scan = () => document.querySelectorAll<HTMLElement>('.scroll-x').forEach((el) => {
+    const scan = () => document.querySelectorAll<HTMLElement>('.scroll-x, .dt-wrap').forEach((el) => {
       if (seen.has(el)) return
       seen.add(el)
       ro.observe(el)

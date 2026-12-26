@@ -60,7 +60,9 @@ describe('a schedule that cannot fire', () => {
       expect((await s.get(T, good.id)).fires[0]).toMatchObject({ status: 'fired' })
       const failed = await s.get(T, bad.id)
       expect(failed.fires[0]).toMatchObject({ status: 'failed', note: 'no room left' })
-      expect(failed.nextRunAt).toBe('2026-11-15T10:00:00.000Z')
+      // the time that could not be started stays due, so the next tick tries it again; the others moved on
+      expect(failed.nextRunAt).toBe('2026-11-15T09:00:00.000Z')
+      expect((await s.get(T, good.id)).nextRunAt).toBe('2026-11-15T10:00:00.000Z')
       expect((await s.get(T, broken.id)).fires[0]).toMatchObject({ status: 'failed' })
       expect(told).toHaveLength(2)
       // without a listener the failure still reaches the caller, after the others ran

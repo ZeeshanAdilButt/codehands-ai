@@ -265,6 +265,8 @@ tbody tr.click { cursor: pointer; }
 tbody tr.click:hover, tbody tr.selected { background: var(--hover); }
 td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .dt-wrap { width: 100%; }
+/* a table wider than its box scrolls inside the box; without this it pushes the whole page sideways (set by useScrollHints) */
+.dt-wrap[data-over='true'] { overflow-x: auto; }
 .dt { table-layout: auto; }
 .dt thead th { position: sticky; top: 0; z-index: 1; border-bottom: 1px solid var(--line); padding-block: 6px; }
 .dt td { overflow-wrap: anywhere; }

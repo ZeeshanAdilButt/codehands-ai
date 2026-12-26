@@ -2,6 +2,7 @@ import type { Context, Hono } from 'hono'
 import { z } from 'zod'
 import { ALERT_TYPES } from '@ap/quality'
 import type { Platform } from './platform.ts'
+import { HttpError } from './context.ts'
 
 /** What the quality routes borrow from the main app. Who may call each route is decided by the guard (`permissions.ts`), not here. */
 export interface RouteKit<E extends { Variables: { tenant: string; role: string; actor: string } }> {
@@ -98,7 +99,11 @@ export function mountQuality<E extends { Variables: { tenant: string; role: stri
     await q.alerts.removeRule(t(c), c.req.param('id'))
     return c.json({ ok: true })
   })
-  app.get('/v1/alerts', async (c) => c.json(await q.alerts.list(t(c), { open: c.req.query('open') === 'true', limit: Number(c.req.query('limit') ?? 100) })))
+  app.get('/v1/alerts', async (c) => {
+    const limit = Number(c.req.query('limit') ?? 100)
+    if (!Number.isFinite(limit)) throw new HttpError(400, 'limit must be a number')
+    return c.json(await q.alerts.list(t(c), { open: c.req.query('open') === 'true', limit: Math.min(Math.max(Math.trunc(limit), 1), 500) }))
+  })
   app.post('/v1/alerts/evaluate', async (c) => {
     return c.json(await q.alerts.evaluate(t(c)))
   })

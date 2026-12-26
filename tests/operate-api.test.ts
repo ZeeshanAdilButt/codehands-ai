@@ -38,6 +38,31 @@ describe('the Runs screen list', () => {
     expect(next.body.total).toBe(5)
   })
 
+  it('answers 400, not 500, to a limit or an offset that is not a number', async () => {
+    for (const bad of ['limit=abc', 'offset=x', 'limit=1e999', 'offset=NaN']) {
+      const r = await call('GET', `/v1/run-list?${bad}`)
+      expect([bad, r.status]).toEqual([bad, 400])
+      expect(r.body.error).toMatch(/must be a number/)
+    }
+    // a number that is out of range is still clamped, as before
+    expect((await call('GET', '/v1/run-list?limit=0&offset=-3')).status).toBe(200)
+    expect((await call('GET', '/v1/run-list?limit=999')).body.items.length).toBe(5)
+  })
+
+  it('answers 400, not 500, to an alerts limit that is not a number, and keeps it between 1 and 500', async () => {
+    const bad = await call('GET', '/v1/alerts?limit=abc')
+    expect(bad.status).toBe(400)
+    expect(bad.body.error).toMatch(/limit must be a number/)
+    for (const limit of ['0', '-4', '100000']) expect([limit, (await call('GET', `/v1/alerts?limit=${limit}`)).status]).toEqual([limit, 200])
+  })
+
+  it('answers 400, not 500, to a canary comparison with a date that is not a date', async () => {
+    const bad = await call('GET', '/v1/monitoring/triage/compare?since=garbage')
+    expect(bad.status).toBe(400)
+    expect(bad.body.error).toMatch(/since must be a date/)
+    expect((await call('GET', '/v1/monitoring/triage/compare?since=2020-01-01')).status).toBe(200)
+  })
+
   it('filters by status (several at once), customer, trigger and words, and counts ignore the status filter', async () => {
     const failed = await call('GET', '/v1/run-list?status=failed')
     expect(failed.body.items).toHaveLength(3)
