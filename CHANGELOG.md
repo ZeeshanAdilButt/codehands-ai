@@ -67,6 +67,13 @@ before runs has no number after the next upgrade: it is used, but the screen say
 
 - Opening another project, or closing it, while Ask AI answers no longer saves the reply in the wrong project or loses it. Writing
   the workflow, builds and deploys also stay in the project they were started in.
+- The console no longer stops right after it starts on a computer that has no program to open the browser (`xdg-open`).
+- On a narrow window the Runs table scrolls inside its box, so the whole page no longer scrolls sideways.
+- Home: the last three columns of the Workflows table count live runs only, and are named that way.
+- A schedule whose run could not be started (for example during a database restart) is tried again on the next ticks, for up to an
+  hour, instead of being skipped to the next time.
+- A limit, offset, date or number of days that is not a number now gets a 400 with the name of the field, not a 500, on the Runs list,
+  the canary comparison, the client costs and the alerts list. A request whose Origin is not an address gets a 403.
 
 ### Changed
 
