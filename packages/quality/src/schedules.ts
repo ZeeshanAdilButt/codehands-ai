@@ -251,7 +251,9 @@ export class ScheduleService {
         continue
       }
       startedAt = at
-      await db.query(
+      // while an earlier time is retried, the later ones are asked for again on every tick: write each down once
+      const written = r.deduped && (await db.query(`select 1 from schedule_fires where schedule_id = $1 and scheduled_for = $2 and status = 'fired' limit 1`, [s.id, at.toISOString()])).length > 0
+      if (!written) await db.query(
         `insert into schedule_fires (tenant_id, id, schedule_id, scheduled_for, status, run_id, deduped, note) values ($1,$2,$3,$4,'fired',$5,$6,$7)`,
         [tenantId, newId('fire'), s.id, at.toISOString(), r.runId, r.deduped, missedNote(at, now, grace)],
       )
