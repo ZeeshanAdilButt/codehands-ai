@@ -3,7 +3,7 @@ import { Hono, type Context } from 'hono'
 import { streamSSE } from 'hono/streaming'
 import { routePath } from 'hono/route'
 import { z, ZodError } from 'zod'
-import { newId, PlatformError, type ComponentDef, modelCapabilitySchema, parseWorkflow, parseWorkflowYaml, portsOf, irToGraph } from '@ap/core'
+import { BadRequestError, newId, PlatformError, type ComponentDef, modelCapabilitySchema, parseWorkflow, parseWorkflowYaml, portsOf, irToGraph } from '@ap/core'
 import { CompileError, analyzeWorkflow, fieldOrders, toJson } from '@ap/runtime'
 import { cors } from 'hono/cors'
 import { bodyLimit } from 'hono/body-limit'
@@ -473,7 +473,16 @@ export function createApp(p: Platform, o: AppOptions = {}) {
   })
   app.post('/v1/ingress/poll', async (c) => c.json(await p.pollMailboxes()))
   app.post('/v1/ingress/:source', async (c) => {
-    const body = await c.req.json().catch(() => ({}))
+    // a ping may have no body; one that cannot be read must be refused, not run as an empty order and then deduped
+    const raw = await c.req.text()
+    let body: unknown = {}
+    if (raw.trim()) {
+      try {
+        body = JSON.parse(raw)
+      } catch {
+        throw new BadRequestError('The body of a webhook must be JSON.')
+      }
+    }
     return c.json(accepted(c, t(c), await s.ingress.webhook(t(c), c.req.param('source'), body, Object.fromEntries(c.req.raw.headers))), 202)
   })
   app.post('/v1/ingress/slack/:tenantId/:source', async (c) => {
