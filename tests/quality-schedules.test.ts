@@ -102,6 +102,24 @@ describe('schedules', () => {
     await p.close()
   })
 
+  it('writes a time down once while an earlier one is retried', async () => {
+    const { p, s, clock } = await scheduled()
+    const { id } = await s.create(T, { workflow: 'triage', name: 'h', intervalSeconds: 600, input: { text: 'refund' }, missedPolicy: 'catch_up' })
+    const starter = (s as any).starter
+    const real = starter.api.bind(starter)
+    starter.api = async (...a: any[]) => {
+      if (a[3].requestId.endsWith('2026-11-15T08:10:00.000Z')) throw new Error('cannot start')
+      return real(...a)
+    }
+    for (let i = 0; i < 4; i++) {
+      clock.t = new Date(at('2026-11-15T08:20:01Z').getTime() + i * 15_000)
+      await s.tick({ onError: () => {} })
+    }
+    const fires = (await s.get(T, id)).fires.map((f: any) => `${f.scheduledFor} ${f.status}`)
+    expect(fires.sort()).toEqual(['2026-11-15T08:10:00.000Z failed', '2026-11-15T08:20:00.000Z fired'])
+    await p.close()
+  })
+
   it('starts a run through the queue when due, once, and keeps to the interval grid', async () => {
     const { p, clock, s } = await scheduled()
     const { id, nextRunAt } = await s.create(T, { workflow: 'triage', name: 'hourly refund check', intervalSeconds: 3600, input: { text: 'refund scheduled' }, customer: 'acme' })
