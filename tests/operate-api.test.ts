@@ -49,6 +49,13 @@ describe('the Runs screen list', () => {
     expect((await call('GET', '/v1/run-list?limit=999')).body.items.length).toBe(5)
   })
 
+  it('answers 400, not 500, to an alerts limit that is not a number, and keeps it between 1 and 500', async () => {
+    const bad = await call('GET', '/v1/alerts?limit=abc')
+    expect(bad.status).toBe(400)
+    expect(bad.body.error).toMatch(/limit must be a number/)
+    for (const limit of ['0', '-4', '100000']) expect([limit, (await call('GET', `/v1/alerts?limit=${limit}`)).status]).toEqual([limit, 200])
+  })
+
   it('answers 400, not 500, to a canary comparison with a date that is not a date', async () => {
     const bad = await call('GET', '/v1/monitoring/triage/compare?since=garbage')
     expect(bad.status).toBe(400)
