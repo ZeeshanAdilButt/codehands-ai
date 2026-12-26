@@ -1,7 +1,7 @@
 import { Suspense, lazy, useState } from 'react'
 import { useGet } from '../api'
 import { DataTables } from '../DataTables'
-import { StatusPill, Tag, ago, dur, exact, short, usd } from '../operate-ui'
+import { StatusPill, Tag, ago, dur, exact, usd, verOf } from '../operate-ui'
 import { PromptEditor } from '../PromptEditor'
 import { RunTest } from '../RunTest'
 import { DownloadForServer } from '../ServerMove'
@@ -119,10 +119,10 @@ export function VersionsTab({ workflow, deployed, refresh, onOpen }: { workflow?
   if (!v.data) return <Loading what="the versions" />
   const next = (id: string) => v.data!.bundles[v.data!.bundles.findIndex((b) => b.id === id) + 1]?.id
   const cols: Column<VersionRow>[] = [
-    { key: 'when', header: 'Deployed', primary: true, cell: (b) => <span title={exact(b.createdAt)}>{ago(b.createdAt)}</span> },
+    { key: 'id', header: 'Version', primary: true, cell: (b) => <span title={b.id}>{verOf(v.data!.bundles, b.id)}</span> },
+    { key: 'when', header: 'Deployed', cell: (b) => <span title={exact(b.createdAt)}>{ago(b.createdAt)}</span> },
     { key: 'labels', header: 'Used as', cell: (b) => <span className="row">{b.labels.map((l) => <Chip key={l} status={l === 'live' ? 'success' : undefined}>{l}</Chip>)}</span> },
     { key: 'by', header: 'By', cell: (b) => b.createdBy ?? <span className="muted">unknown</span> },
-    { key: 'id', header: 'Version', cell: (b) => <span className="op-mono small muted">{short(b.id)}</span> },
     { key: 'open', header: 'Files', align: 'right', cell: (b) => <span className="row wf-end">{next(b.id) && <Button size="sm" onClick={() => onOpen({ version: b.id, with: next(b.id) })}>What changed</Button>}<Button size="sm" onClick={() => onOpen({ version: b.id })}>See the files</Button></span> },
   ]
   return (
