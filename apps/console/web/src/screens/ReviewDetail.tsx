@@ -49,6 +49,8 @@ export function ReviewDetail({ item, index, count, slaHours, slaIsDefault, now, 
   useEffect(() => { const id = setTimeout(() => setArmed(true), 500); return () => clearTimeout(id) }, [])
   const waited = now - new Date(item.askedAt).getTime()
   const late = waited > slaHours * 3600e3
+  // the review step adds " Why: ..." to the question; show that part on its own line
+  const [ask, why] = item.question.split(' Why: ')
 
   const { changes, changed, bad } = useMemo(() => correctionsOf(groups, typed), [groups, typed])
   const corrected = changed.length > 0
@@ -183,7 +185,8 @@ export function ReviewDetail({ item, index, count, slaHours, slaIsDefault, now, 
       <header className="rv-head">
         <div className="col" style={{ gap: 2 }}>
           <span className="small muted"><a className="rv-flow" href={`#/workflows/${encodeURIComponent(item.workflow)}`}>{item.workflow}</a>{item.customer ? ` for ${item.customer}` : ''}{item.trigger ? `, started by ${item.trigger}` : ''}, <a href={`#/runs/${item.runId}`}>open the run</a></span>
-          <h2 className="op-wrap">{item.question}</h2>
+          <h2 className="op-wrap">{ask}</h2>
+          {why && <p className="op-wrap" style={{ margin: 0 }}><b style={{ color: 'var(--bad)' }}>Failed check:</b> {why}</p>}
           {item.alsoWith && <span className="small">Nobody answered in time. Now also with: {item.alsoWith}</span>}
           {item.need > 1 && <span className="small">{item.votes.length} of {item.need} people said yes{item.votes.length > 0 && <>: <b className="op-wrap">{item.votes.map((v) => v.by).join(', ')}</b></>}. Where more than one person approves, nobody can change the values.</span>}
           {item.dueAt && <span className="small">Answer before {exact(item.dueAt)}</span>}

@@ -65,6 +65,7 @@ nodes:
       question: Something did not check out. Fix it or reject it.
     in:
       data: $.nodes.verify
+      why: $.nodes.safe.failed
   create:
     use: actions/erp-create-order
     label: Create the order
