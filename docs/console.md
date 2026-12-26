@@ -21,7 +21,7 @@ Environment: `PORT`, `JIFFY_DATA_DIR`, `JIFFY_CLIENTS_DIR`, `JIFFY_OWNER_EMAIL`,
 
 ### The login the first start creates
 
-On the first start (no users yet) one **agency owner** is created: `owner@codehands.local` (or `JIFFY_OWNER_EMAIL`). An installation made before this name was chosen keeps `owner@jiffy.local`. Its password is `JIFFY_OWNER_PASSWORD` when that is set. Otherwise one is generated and saved to `.data/console/first-login.txt` (outside git, and never printed, because output often ends up in a log; the file is deleted when you change the password). Lost it: `pnpm ops reset-link --email owner@codehands.local` prints a reset link.
+On the first start (no users yet) one **agency owner** is created: `owner@codehands.local` (or `JIFFY_OWNER_EMAIL`). An installation made before this name was chosen keeps `owner@jiffy.local`. Its password is `JIFFY_OWNER_PASSWORD` when that is set. Otherwise one is generated and saved to `.data/console/first-login.txt` (outside git, and never printed, because output often ends up in a log; the file is deleted when you change the password). Lost it: stop the console (the built-in database takes one program at a time), run `pnpm ops reset-link --email owner@codehands.local --data-dir .data/console/platform`, and start the console again before you open the link.
 
 ## Who sees what
 

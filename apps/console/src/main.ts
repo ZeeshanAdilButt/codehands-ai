@@ -52,7 +52,7 @@ if (owner.created && owner.password) {
 } else if (owner.created) {
   console.log('An agency owner was created using the configured login.')
 } else {
-  console.log('Sign in with the agency owner account. For password recovery use pnpm ops reset-link --email <address>.')
+  console.log(`Sign in with the agency owner account. For password recovery, stop this console and run: pnpm ops reset-link --email <address> --data-dir "${join(c.dataDir, 'platform')}"`)
 }
 console.log('Workers, schedules, alerts and review notices run in this process. Your client folders are in clients/<workspace>/. Press Ctrl+C to stop.')
 
