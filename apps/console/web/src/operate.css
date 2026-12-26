@@ -464,6 +464,8 @@ button.sm.quiet.rd-more { min-height: 26px; padding: 0; text-decoration: underli
 .rv-table .rv-out { position: sticky; right: 0; background: var(--bg); }
 .rv-table [data-gone] td { padding: var(--s1) var(--s2); color: var(--muted); }
 .rv-table input, .rv-table select { width: 100%; min-width: 56px; min-height: 32px; padding-inline: var(--s2); }
+.rv-table input[type=number] { appearance: textfield; }
+.rv-table input[type=number]::-webkit-inner-spin-button { appearance: none; margin: 0; }
 .rv-table [data-nowhere] { border-bottom: 2px dashed var(--warn); }
 .rv-passed summary { cursor: pointer; color: var(--muted); }
 .rv-check { display: flex; align-items: flex-start; gap: var(--s2); font-size: var(--t-sm); }

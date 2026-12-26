@@ -33,6 +33,19 @@ describe('spec diff', () => {
     ])
   })
 
+  it('a patch of one setting keeps the others, null takes one away, and another component starts clean', () => {
+    const configOf = (s: typeof spec, id: string) => s.steps.find((x) => x.id === id)!.config
+    const one = applyPatch(spec, { steps: [{ id: 'read_invoice', config: { model: 'm-1', tries: 3 } }] })
+    const two = applyPatch(one, { steps: [{ id: 'read_invoice', config: { tries: 2 } }] })
+    expect(configOf(two, 'read_invoice')).toEqual({ ...configOf(one, 'read_invoice'), tries: 2 })
+    expect(configOf(two, 'read_invoice')).toMatchObject({ model: 'm-1' })
+    expect(configOf(applyPatch(two, { steps: [{ id: 'read_invoice', config: {} }] }), 'read_invoice')).toEqual(configOf(two, 'read_invoice'))
+    const gone = configOf(applyPatch(two, { steps: [{ id: 'read_invoice', config: { tries: null } }] }), 'read_invoice')!
+    expect(gone).toMatchObject({ model: 'm-1' })
+    expect('tries' in gone).toBe(false)
+    expect(configOf(applyPatch(two, { steps: [{ id: 'read_invoice', use: 'actions/send-email', config: { connection: 'mail' } }] }), 'read_invoice')).toEqual({ connection: 'mail' })
+  })
+
   it('lists added and removed boxes, arrows and test cases', () => {
     const after = applyPatch(spec, {
       steps: [{ id: 'tell_duplicate', remove: true }, { id: 'notify', label: 'Tell the supplier', kind: 'action', use: 'actions/send-email' }],

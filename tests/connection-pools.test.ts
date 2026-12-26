@@ -44,13 +44,21 @@ describe('one pool per client database', () => {
     const t = await setup()
     const held = await t.service.database(T, 'erp', 'live')
     t.set('two')
-    await t.service.database(T, 'erp', 'live')
-    for (let i = 0; i < 5; i++) {
-      await new Promise((r) => setTimeout(r, 20))
-      await held.query('select 1')
+    // the test moves the clock itself: on a busy computer a real wait of 20 ms can last longer than the 50 ms a pool is kept
+    vi.useFakeTimers({ toFake: ['setTimeout', 'Date'] })
+    try {
+      await t.service.database(T, 'erp', 'live')
+      for (let i = 0; i < 5; i++) {
+        await vi.advanceTimersByTimeAsync(20)
+        await held.query('select 1')
+      }
+      await vi.advanceTimersByTimeAsync(49)
+      expect(t.closed).toEqual([])
+      await vi.advanceTimersByTimeAsync(20)
+      expect(t.closed).toEqual(['one'])
+    } finally {
+      vi.useRealTimers()
     }
-    expect(t.closed).toEqual([])
-    await vi.waitFor(() => expect(t.closed).toEqual(['one']))
     await t.p.close()
   })
 
