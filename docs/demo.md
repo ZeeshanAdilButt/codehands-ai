@@ -41,7 +41,7 @@ Just before you start, run part 1 once. If the plan has reached its limit, you f
 **Say:** "This one was already there. Now we make a new one by describing the work."
 
 1. Open **Ask AI** and press **Support questions**. It fills in a description. Press **Start**.
-2. Answer the questions. Ask AI can word them differently each time, so read them before you answer. For the question about where emails arrive, this answer works: "The emails arrive at our support address and we work on them in our help desk. The suggested reply should go on the ticket there." If it asks where the help articles are, this works: "In our help center, and we keep them up to date." It may then ask more, for example about refunds, the tone of replies or a sample email. You can leave those unanswered. If it asks who handles the rest, this fits the example: "Senior support looks at everything that is not a common question." Naming other people, for example finance, changes the steps. Before you press **Send**, also write "Please keep the steps of the example as they are." in **Anything else to add?**
+2. Answer the questions. Ask AI can word them differently each time, so read them before you answer. For the question about where emails arrive, this answer works: "The emails arrive at our support address and we work on them in our help desk. The suggested reply should go on the ticket there." If it asks where the help articles are, this works: "In our help center, and we keep them up to date." It may then ask more, for example about refunds, the tone of replies or a sample email. You can leave those unanswered. If it asks who handles the rest, this fits the example: "Senior support looks at everything that is not a common question." Naming other people, for example finance, changes the steps.
 3. Say that an outage is urgent. It may not ask about payment problems. Do not add them, because then the billing question also stops for a person.
 4. Press **Write the workflow**. If it asks **Write it with open topics?**, press **Write it anyway**. The open points are listed in the README it writes.
 5. Press **See the code**. Show the workflow file, the two prompts and the tests: they are files you can read and keep. The code of each step is marked **built in**.
@@ -55,7 +55,7 @@ Just before you start, run part 1 once. If the plan has reached its limit, you f
 | What you see | What to do |
 | --- | --- |
 | The limit of your plan is reached | Go to **Settings**, then AI settings, and choose the other program or practice answers. Then press **Change it too** and **Change**, because the order workflow is live and keeps the old one until you do |
-| It says **The check found 1 problem** and there is no **See the code** | Ask AI changed the steps of the example. Open the workflow you made when you practised. Next time, ask it to keep the steps of the example, as in part 3, step 2 |
+| It says **The check found 1 problem** and there is no **See the code** | Ask AI changed the steps of the example. Open the workflow you made when you practised. If you have time, make a new one and write "Please keep the steps of the example as they are." in **Anything else to add?** before you press **Send** |
 | Ask AI takes longer than a minute | Keep talking about part 2. Nothing is lost while it thinks |
 | Ask AI cannot answer | Open the support workflow you made when you practised, and go on from step 5 |
 | A run stops at a connection that is missing | You answered that you have only a mailbox. Use the workflow from your practice |

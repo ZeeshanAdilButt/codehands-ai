@@ -223,6 +223,16 @@ export function builderRoutes(c: ConsoleContext) {
     return free
   }
 
+  /** The folder a conversation writes: its own name, unless another conversation has written there. */
+  const freeFolder = (s: InterviewState) => {
+    const others = c.interviews.list().filter((x) => x.id !== s.id && (x.tenant ?? c.tenant) === TT())
+    if (!others.some((x) => x.generatedAt && clientSlug(x.client) === clientSlug(s.client)) || !existsSync(clientDir(s.client))) return s.client
+    const taken = new Set([...others.map((x) => clientSlug(x.client)), ...readdirSync(cdir())])
+    let n = 2
+    while (taken.has(`${clientSlug(s.client)}-${n}`)) n++
+    return `${clientSlug(s.client)}-${n}`
+  }
+
   /** Which prompts this workflow uses, and which ones the others do: from their files, and from what is deployed. */
   const promptUse = async (folder: string) => {
     const mine = new Set<string>()
@@ -414,6 +424,8 @@ export function builderRoutes(c: ConsoleContext) {
       try { revision = handoffRevision(clientDir(s.client)) } catch { /* missing or replaced files */ }
       if (revision !== s.handoffRevision) throw new HttpError(409, 'The shared workflow changed. Review the latest files and continue from them before generating again.')
     }
+    // another conversation that began with the same name may have written its folder first: its files are not replaced
+    if (!s.generatedAt && !s.handoffRevision) s.client = freeFolder(s)
     // another workflow may have taken the name since this conversation began
     if (!s.generatedAt && s.spec.name) s.spec = { ...s.spec, name: freeName(s.spec.name, clientSlug(s.client)) }
     // so do its prompts: changing one here must not change another workflow
