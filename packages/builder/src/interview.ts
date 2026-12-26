@@ -289,7 +289,7 @@ Answer with one JSON object and nothing else:
   "answered": ["q1"]
 }
 "answered" lists the ids of open questions that the owner's message answered, or that are no longer needed. Leave out any question that still needs an answer.
-spec_patch is a patch: send only what changed. A step or shape or connection or test is changed by its id or name; add "remove": true to delete one. If you send "edges", send the full list. Field types are string, number, boolean, date, list, object, any. Set "ready" to true only when every required topic is known and you have no question left.`
+spec_patch is a patch: send only what changed. A step or shape or connection or test is changed by its id or name; add "remove": true to delete one. Inside "config" too, a setting you leave out stays as it is; send it as null to take it away. If you send "edges", send the full list. Field types are string, number, boolean, date, list, object, any. Set "ready" to true only when every required topic is known and you have no question left.`
 
 const compactSpec = (s: ProcessSpec) => JSON.stringify({ ...s, tests: s.tests.map((t) => ({ name: t.name, step: t.step })) })
 

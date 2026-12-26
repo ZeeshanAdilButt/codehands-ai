@@ -164,6 +164,10 @@ function upsert<T extends Record<string, any>>(list: T[], items: (Partial<T> & {
 }
 const stripUndefined = (o: Record<string, unknown>) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined))
 
+type Settings = Record<string, unknown>
+/** The settings of a box after a patch: one that is left out stays, and null takes one away. */
+const settingsOf = (was: Settings | undefined, patch: Settings): Settings => Object.fromEntries(Object.entries({ ...was, ...patch }).filter(([, v]) => v !== null))
+
 /** Applies a model's patch to the spec. Pure: returns a new spec and checks the result. */
 export function applyPatch(spec: ProcessSpec, patchIn: unknown): ProcessSpec {
   const patch = SpecPatchSchema.parse(patchIn)
@@ -171,8 +175,16 @@ export function applyPatch(spec: ProcessSpec, patchIn: unknown): ProcessSpec {
   if (patch.name) next.name = patch.name
   if (patch.title) next.title = patch.title
   if (patch.summary) next.summary = patch.summary
-  if (patch.trigger) next.trigger = { ...(spec.trigger ?? {}), ...stripUndefined(patch.trigger) }
-  next.steps = upsert(spec.steps, patch.steps as any, 'id')
+  if (patch.trigger) {
+    const same = !patch.trigger.kind || patch.trigger.kind === spec.trigger?.kind
+    next.trigger = { ...(spec.trigger ?? {}), ...stripUndefined(patch.trigger), ...(patch.trigger.config ? { config: settingsOf(same ? spec.trigger?.config : undefined, patch.trigger.config) } : {}) }
+  }
+  next.steps = upsert(spec.steps, patch.steps?.map((p) => {
+    if (!p.config) return p
+    const was = spec.steps.find((s) => s.id === p.id)
+    // another component has settings of its own
+    return { ...p, config: settingsOf(p.use === undefined || p.use === was?.use ? was?.config : undefined, p.config) }
+  }) as any, 'id')
   next.shapes = upsert(spec.shapes, patch.shapes as any, 'name')
   next.connections = upsert(spec.connections, patch.connections as any, 'name')
   next.tests = upsert(spec.tests, patch.tests as any, 'name')
