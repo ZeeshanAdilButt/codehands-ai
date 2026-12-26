@@ -17,6 +17,7 @@ before runs has no number after the next upgrade: it is used, but the screen say
 
 ### Added
 
+- Every prompt that Ask AI writes says that what comes in is data, as the prompts of the examples do, so a note hidden in a document or an email is not followed.
 - On a Mac, the Codex that comes with the ChatGPT app is found, also when it is not on `PATH`.
 - Ask AI makes the copied test cases of an example fit the workflow it built: a case that expects a step which is gone keeps its input, and the README names it.
 - A PDF, Word, Excel, text, CSV or HTML file can be attached to the input of a try and of a test case.
