@@ -1140,8 +1140,10 @@ export function builderRoutes(c: ConsoleContext) {
     // the steps and the checks of the sample the test started from
     const from = /^case:(\d+)$/.exec(ctx.req.query('sample') ?? '')
     const src = from && outcome.kind !== 'running' ? sourceOf(view.run.workflow) : undefined
-    const problems = src && src.kind !== 'deployed' ? caseProblems(readCases(src.dir)[Number(from![1])]?.expect, view.nodes, (id) => bundle?.ir.nodes[id]?.label ?? id) : []
-    return ctx.json({ ...outcome, workflow: view.run.workflow, comparison, problems })
+    const said = src && src.kind !== 'deployed' ? readCases(src.dir)[Number(from![1])] : undefined
+    const untilPerson = outcome.kind === 'waiting' && Array.isArray(said?.answers) && said.answers.length > 0
+    const problems = said ? caseProblems(said.expect, view.nodes, (id) => bundle?.ir.nodes[id]?.label ?? id, untilPerson) : []
+    return ctx.json({ ...outcome, workflow: view.run.workflow, comparison, problems, untilPerson })
   })
 
   // ---- Repeat score: how often the same test gave the same result, from the records only ----

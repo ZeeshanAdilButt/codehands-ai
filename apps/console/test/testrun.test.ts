@@ -87,6 +87,12 @@ describe('samples and Run a test on the workflow', () => {
     expect(r.samples.find((s: any) => /unknown product goes/.test(s.label)).expectedStatus).toBe('waiting')
   })
 
+  it('a case with the answer of a person in it is compared up to that person', async () => {
+    const { r } = await testRun('support-ticket-triage', { sample: 'case:3' })
+    expect(r.body.sample).toMatchObject({ label: expect.stringContaining('senior support fixes the reply'), expectedStatus: 'waiting' })
+    expect((await call('GET', `/api/runs/${r.body.runId}/outcome?sample=case:3`)).body).toMatchObject({ kind: 'waiting', untilPerson: true, problems: [] })
+  })
+
   it('deploys a draft when there is none, says so, and a clean order finishes with a path, outputs, cost and a link', async () => {
     expect(Object.keys((await call('GET', '/v1/workflows/order-intake')).body?.labels ?? {})).not.toContain('draft')
     const { r, outcome } = await testRun('order-intake', { sample: 'case:0' })

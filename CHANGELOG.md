@@ -74,6 +74,7 @@ before runs has no number after the next upgrade: it is used, but the screen say
 
 ### Fixed
 
+- A test case with the answer of a person in it is compared up to that person when it runs on screen, where nobody answers. Before, it never matched.
 - The first run of another sample is no longer compared with the sample before it.
 - The starting blueprint picked with a new project is now the one Ask AI starts from.
 - The demo workflow `northwind-supplies` has the lines in its prompts that keep text inside an email or an order from giving orders.
