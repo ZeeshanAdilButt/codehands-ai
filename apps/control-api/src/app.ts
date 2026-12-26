@@ -357,10 +357,15 @@ export function createApp(p: Platform, o: AppOptions = {}) {
   /** The Runs screen: filters, paging, counts per status, filter choices and failures grouped by cause. */
   app.get('/v1/run-list', async (c) => {
     const q = c.req.query()
-    const num = (v: string | undefined) => (v === undefined || v === '' ? undefined : Number(v))
+    const num = (name: string, v: string | undefined) => {
+      if (v === undefined || v === '') return undefined
+      const n = Number(v)
+      if (!Number.isFinite(n)) throw new HttpError(400, `${name} must be a number`)
+      return n
+    }
     const sorts = ['newest', 'oldest', 'cost', 'duration'] as const
     if (q.sort && !(sorts as readonly string[]).includes(q.sort)) throw new HttpError(400, `sort must be one of: ${sorts.join(', ')}`)
-    return c.json(await s.runs.search(t(c), { status: q.status, workflow: q.workflow, trigger: q.trigger, customer: q.customer, mode: q.mode, from: q.from, to: q.to, q: q.q, sort: q.sort as (typeof sorts)[number] | undefined, limit: num(q.limit), offset: num(q.offset) }))
+    return c.json(await s.runs.search(t(c), { status: q.status, workflow: q.workflow, trigger: q.trigger, customer: q.customer, mode: q.mode, from: q.from, to: q.to, q: q.q, sort: q.sort as (typeof sorts)[number] | undefined, limit: num('limit', q.limit), offset: num('offset', q.offset) }))
   })
   app.get('/v1/runs/:id', async (c) => {
     const r = await s.runs.get(t(c), c.req.param('id'), c.req.query('view') === 'summary' ? { summary: true } : { latestEvents: 2000 })

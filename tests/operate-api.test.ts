@@ -38,6 +38,17 @@ describe('the Runs screen list', () => {
     expect(next.body.total).toBe(5)
   })
 
+  it('answers 400, not 500, to a limit or an offset that is not a number', async () => {
+    for (const bad of ['limit=abc', 'offset=x', 'limit=1e999', 'offset=NaN']) {
+      const r = await call('GET', `/v1/run-list?${bad}`)
+      expect([bad, r.status]).toEqual([bad, 400])
+      expect(r.body.error).toMatch(/must be a number/)
+    }
+    // a number that is out of range is still clamped, as before
+    expect((await call('GET', '/v1/run-list?limit=0&offset=-3')).status).toBe(200)
+    expect((await call('GET', '/v1/run-list?limit=999')).body.items.length).toBe(5)
+  })
+
   it('filters by status (several at once), customer, trigger and words, and counts ignore the status filter', async () => {
     const failed = await call('GET', '/v1/run-list?status=failed')
     expect(failed.body.items).toHaveLength(3)
