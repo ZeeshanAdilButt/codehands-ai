@@ -70,7 +70,7 @@ export function specFromBlueprint(b: BlueprintLike, catalog: CatalogEntry[]): Pr
 /** Text for the turn prompt when the interview started from a blueprint. */
 export function blueprintPromptText(r: BlueprintRef): string {
   return [
-    `STARTING POINT: this interview started from the blueprint "${r.title}" (${r.name}). The CURRENT SPEC below is that blueprint's workflow. Keep what fits the owner's business, change what does not, and add boxes the blueprint lacks. Do not rebuild it from nothing.`,
+    `STARTING POINT: this interview started from the blueprint "${r.title}" (${r.name}). The CURRENT SPEC below is that blueprint's workflow. It already runs, so keep its boxes and arrows, and fit it to the owner through its rules, prompts, settings and the people it asks. An answer that an existing box can carry changes that box and adds none. Add a box only when the owner asks for something that no box here does, take it from the library, and use one that needs code only when nothing in the library can do it. Say in your answer which box you added and why. Remove a box only when the owner does not want what it does. Do not rebuild it from nothing.`,
     `What it does: ${r.summary}`,
     r.peopleInTheLoop.length ? `People it asks: ${r.peopleInTheLoop.join('; ')}` : '',
     r.interview.length ? `Questions the blueprint's author would ask (ask the ones the owner has not answered yet, at most ${3} per turn, never repeat one):\n${r.interview.map((q) => `- ${q}`).join('\n')}` : '',

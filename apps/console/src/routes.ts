@@ -349,7 +349,7 @@ export function builderRoutes(c: ConsoleContext) {
     const check = checkClient(cdir(), s.client, componentsOf(s.client))
     if (check.ok) throw new HttpError(409, 'The workflow has no compile errors, so there is nothing to fix.')
     const lines = check.errors.map((e) => `- ${e.text}${e.hint ? ` (${e.hint})` : ''}`).join('\n')
-    return runTurn(ctx, s, { text: `The compiler found these problems in the workflow you described. Please fix them in spec_patch:\n${lines}` }, b.provider, 'analyze', b)
+    return runTurn(ctx, s, { text: `The compiler found these problems in the workflow you described. Please fix them in spec_patch. Change only what these problems name, and do not turn a library box into one that needs code: if a box you added cannot work with the library, take it out and lead its arrow to the box that does the nearest thing.\n${lines}` }, b.provider, 'analyze', b)
   })
 
   /** What Generate would make from the interview as it is now. */
