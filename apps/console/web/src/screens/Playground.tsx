@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ApiError, GET, POST, useGet } from '../api'
+import { ApiError, GET, POST, getTenant, useGet } from '../api'
 import type { Touch } from '../data-view'
 import { Touches } from '../Touches'
 import { Readable } from '../Readable'
@@ -9,6 +9,7 @@ import { InputForm, type Input } from '../InputForm'
 import { Button, EmptyState, KIND_LABEL, KindIcon, Notice, Skeleton, Spinner, confirmDialog, toast } from '../ui'
 import { DraftBehind } from '../DraftBehind'
 import type { Behind } from '../draft-behind'
+import { readChanges, writeChanges } from '../session-draft'
 import { ChangeList, ErrorState, StatusPill, TextDiff, ago, diffJson, dur, plural, short, usd, useQuery, verOf } from '../operate-ui'
 import { ModelPolicyEditor, modelsUsedInSpec, type ModelSpecUI } from './ModelPolicyEditor'
 
@@ -99,8 +100,13 @@ export function Bench({ workflow, owner, onSteps, onVersions }: { workflow: stri
   const recent = useGet<{ items: { id: string; status: string; mode: string; createdAt: string; about?: string | null }[] }>(`/v1/run-list?workflow=${encodeURIComponent(workflow)}&limit=15`)
   const dep = useGet<Deployed>(`/v1/workflows/${encodeURIComponent(workflow)}/deployments`)
 
-  const [texts, setTexts] = useState<Record<string, string>>({})
-  const [models, setModels] = useState<Record<string, ModelSpecUI>>({})
+  const draftKey = `try:${getTenant()}:${workflow}`
+  const [left] = useState(() => readChanges<ModelSpecUI>(draftKey))
+  const [texts, setTexts] = useState(left.texts)
+  const [models, setModels] = useState(left.models)
+  useEffect(() => writeChanges(draftKey, texts, models), [draftKey, texts, models])
+  // what was left unsaved wins over what the run in the address had tried, the first time it is read
+  const restored = useRef(Object.keys(left.texts).length + Object.keys(left.models).length > 0)
   const [input, setInput] = useState<Input>()
   const [badInput, setBadInput] = useState<string[]>([])
   const [record, setRecord] = useState(false)
@@ -119,9 +125,11 @@ export function Bench({ workflow, owner, onSteps, onVersions }: { workflow: stri
     setInput(undefined)
     setBadInput([])
     setRecord(false)
+    const mine = restored.current
+    restored.current = false
     if (!d.run) return
-    if (Object.keys(d.run.prompts).length) setTexts((t) => ({ ...t, ...d.run!.prompts }))
-    if (Object.keys(d.run.models).length) setModels((m) => ({ ...m, ...d.run!.models }))
+    if (Object.keys(d.run.prompts).length) setTexts((t) => (mine ? { ...d.run!.prompts, ...t } : { ...t, ...d.run!.prompts }))
+    if (Object.keys(d.run.models).length) setModels((m) => (mine ? { ...d.run!.models, ...m } : { ...m, ...d.run!.models }))
     if (!shown) setShown(d.run.id)
   }, [start])
   // the list of tries shows how the one on the screen ended
