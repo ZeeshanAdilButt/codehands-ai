@@ -159,13 +159,13 @@ export function ReviewDetail({ item, index, count, slaHours, slaIsDefault, now, 
         {g.shape === 'fields' ? <ul className="rv-fields">{g.leaves.map((l) => row(g, l, undefined, false))}</ul> : (
           <div className="rv-table" role="region" aria-label={labelOf(g.key)} tabIndex={0}>
             <table>
-              <thead><tr>{g.columns.map((c) => <th key={c} scope="col" style={{ minWidth: widthOf(g, c) }}>{labelOf(c)}</th>)}{canChange && <th><span className="sr">Take out</span></th>}</tr></thead>
+              <thead><tr>{g.columns.map((c) => <th key={c} scope="col" style={{ minWidth: widthOf(g, c) }}>{labelOf(c)}</th>)}{canChange && <th className="rv-out"><span className="sr">Take out</span></th>}</tr></thead>
               <tbody>{(g.value as object[]).map((_, i) => {
                 const gone = typed[rowKey(g.key, i)] !== undefined
                 return (
                   <tr key={i} data-gone={gone || undefined}>
                     {g.columns.map((c) => { const l = g.leaves.find((x) => x.path[1] === i && x.key === c); return <td key={c} onMouseEnter={() => l && setOn(keyOf(l.path))} onMouseLeave={() => setOn(undefined)}>{l && (gone ? <s>{typeof l.value === 'boolean' ? (l.value ? 'Yes' : 'No') : asText(l.value)}</s> : field(l, true))}</td> })}
-                    {canChange && <td>{gone ? <button type="button" className="linklike" onClick={() => undo(rowKey(g.key, i))}>Undo</button>
+                    {canChange && <td className="rv-out">{gone ? <button type="button" className="linklike" onClick={() => undo(rowKey(g.key, i))}>Undo</button>
                       : <button type="button" className="sm quiet" aria-label={`Take out row ${i + 1}`} title="Take out this row" onClick={() => setTyped((t) => ({ ...t, [rowKey(g.key, i)]: '' }))}><Icon name="trash" size={14} /></button>}</td>}
                   </tr>
                 )

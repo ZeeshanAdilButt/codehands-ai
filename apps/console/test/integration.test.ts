@@ -102,6 +102,9 @@ describe('Ask AI from a blueprint, with connectors and documents, in a client wo
     expect(first.body.graph.nodes.map((n: any) => n.id)).toEqual(expect.arrayContaining(['ticket', 'triage', 'find', 'draft']))
     const prompt = scripted.calls[0].prompt
     expect(prompt).toMatch(/STARTING POINT: this interview started from the blueprint/)
+    // an example that runs is fitted to the owner; a step of the model's own often needs code, and then nothing runs
+    expect(prompt).toMatch(/keep its boxes and arrows/)
+    expect(prompt).not.toMatch(/add boxes the blueprint lacks/)
     expect(prompt).toMatch(/CONNECTOR LIBRARY/)
     expect(prompt).toMatch(/hubspot/)
     expect(prompt).toMatch(/DOCUMENTS the process can take in/)
