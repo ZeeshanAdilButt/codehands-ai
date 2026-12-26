@@ -47,6 +47,24 @@ describe('the test cases of an example, in the workflow made from it', () => {
     expect(fitExampleCases(end as ProcessSpec, text).loose).toEqual(cases(text).filter((c) => c.expect.path?.at(-1) === 'suggest').map((c) => c.name))
   })
 
+  it('"start" is the trigger of the example, in the arrows and in the tests Ask AI writes', () => {
+    const input = { messageId: 'm-1', from: 'a@example.com', subject: 'Site down', body: 'Nothing works.' }
+    const spec = changed({
+      edges: ['start -> triage', 'triage -> find', 'find -> draft', 'draft -> safe', 'safe.yes -> suggest', 'safe.no -> senior', 'senior.approved -> escalate'],
+      tests: [
+        { name: 'waits', input, expect: { status: 'waiting', path: ['start', 'triage', 'find', 'draft', 'safe', 'senior'] } },
+        { name: 'approved', input, expect: { status: 'finished', path: ['start', 'triage', 'find', 'draft', 'safe', 'senior.approved', 'escalate'] } },
+      ],
+    })
+    expect(spec.edges[0]).toMatchObject({ from: 'ticket', to: 'triage' })
+    const files = generateClientFiles(spec, catalog, [], { blueprintSamples: samplesOf('support-ticket-triage') }).files
+    const written = cases(files.find((f) => f.path === 'tests/cases.yaml')!.content)
+    const path = ['ticket', 'triage', 'find', 'draft', 'safe', 'senior']
+    expect(written.find((c) => c.name === 'waits')!.expect).toEqual({ status: 'waiting', path })
+    expect(written.find((c) => c.name === 'approved')).toMatchObject({ answers: [{ decision: 'approved' }], expect: { status: 'finished', path: [...path, 'escalate'] } })
+    expect(files.find((f) => f.path === 'README.md')!.content).not.toMatch(/No arrow left the trigger|names a box the workflow does not have/)
+  })
+
   it('the README names the cases that lost their expectation', () => {
     const spec = changed({ steps: [{ id: 'escalate', remove: true }] })
     const files = generateClientFiles(spec, catalog, [], { blueprintSamples: samplesOf('support-ticket-triage') }).files

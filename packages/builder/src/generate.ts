@@ -360,7 +360,7 @@ export function generateClientFiles(spec: ProcessSpec, catalog: CatalogEntry[], 
   if (o.blueprintSamples?.casesYaml || o.blueprintSamples?.fixtures.length) {
     const fitted = o.blueprintSamples.casesYaml ? fitExampleCases(spec, o.blueprintSamples.casesYaml) : undefined
     loose = fitted?.loose ?? []
-    const own = ownerCases.map((t) => ({ name: t.name, ...(t.description ? { description: t.description } : {}), input: t.input, expect: t.expect ?? 'describe the expected result' }))
+    const own = checkableCases({ ...spec, tests: ownerCases }).cases
     const bp = blueprintSampleFiles({ ...o.blueprintSamples, casesYaml: fitted?.content }, undefined, own)
     if (!bp.some((f) => f.path === 'tests/cases.yaml')) files.push({ path: 'tests/cases.yaml', content: renderCases(spec, undefined, { madeUp: !o.blueprintSamples.fixtures.length }) })
     files.push(...bp)
