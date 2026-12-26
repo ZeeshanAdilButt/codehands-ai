@@ -116,3 +116,17 @@ describe('removing a saved connection or trigger', () => {
     expect(await kept()).toEqual([true, true])
   })
 })
+
+describe('saving a connection again with another address', () => {
+  const save = (values: Record<string, string>, secret?: string) => call('PUT', '/v1/connections/moved/setup', { kind: 'rest', values: { authType: 'bearer', ...values }, ...(secret ? { secret: { token: secret } } : {}) })
+  it('does not hand the saved secret to the new one', async () => {
+    expect((await save({ baseUrl: 'https://erp.example.test/api' }, 'first')).status).toBe(200)
+    expect((await save({ baseUrl: 'https://erp.example.test/api/v2' })).status).toBe(200)
+    const moved = await save({ baseUrl: 'https://elsewhere.example.test' })
+    expect(moved.status).toBe(400)
+    expect(moved.body.error).toContain('Type the secret again')
+    expect((await call('GET', '/v1/connections')).body.find((c: any) => c.name === 'moved').settings.baseUrl).toBe('https://erp.example.test/api/v2')
+    expect((await save({ baseUrl: 'https://elsewhere.example.test' }, 'second')).status).toBe(200)
+    await call('DELETE', '/v1/connections/moved?env=live')
+  })
+})
