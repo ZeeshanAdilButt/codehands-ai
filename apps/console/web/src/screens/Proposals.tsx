@@ -3,11 +3,13 @@ import { POST, useGet } from '../api'
 import { Button, Dialog, Field, Select, toast } from '../ui'
 import { Async, Confirm, EmptyState, ScrollTable, Segmented, TextDiff, WorkflowSelect, ago, exact, pct, plural, useAct } from '../operate-ui'
 import { QualityHead } from './QualityHead'
+import { useWorkflowNames } from '../workflow-names'
 
 interface Delta { caseId: string; name: string; baseline: number; candidate: number; diff: number }
 interface Proposal { id: string; workflow: string; promptKey: string; status: 'pending' | 'approved' | 'rejected'; baseText: string; candidateText: string; rationale: string | null; cases: number; baselineScore: number | null; candidateScore: number | null; scoreDiff: number | null; details: Delta[]; createdVersion: number | null; createdBy: string | null; decidedBy: string | null; createdAt: string; decidedAt: string | null }
 
 export function Proposals() {
+  const { nameOf } = useWorkflowNames()
   const [status, setStatus] = useState<'pending' | 'all'>('pending')
   const list = useGet<Proposal[]>(`/v1/prompt-proposals${status === 'pending' ? '?status=pending' : ''}`)
   const pendingCount = useGet<Proposal[]>('/v1/prompt-proposals?status=pending')
@@ -33,7 +35,7 @@ export function Proposals() {
                 <div className="ql-row">
                   <span className="ql-what">
                     <b>{p.rationale ?? 'The model gave no reason.'}</b>
-                    <span className="small muted"><a href={`#/prompts/${encodeURIComponent(p.promptKey)}`}>{p.promptKey}</a> in {p.workflow}, <span title={exact(p.createdAt)}>{ago(p.createdAt)}</span></span>
+                    <span className="small muted"><a href={`#/prompts/${encodeURIComponent(p.promptKey)}`}>{p.promptKey}</a> in {nameOf(p.workflow)}, <span title={exact(p.createdAt)}>{ago(p.createdAt)}</span></span>
                     {p.status === 'approved' && <span className="small muted">Approved by {p.decidedBy ?? 'someone'} {ago(p.decidedAt)}, saved as version {p.createdVersion}. To use it, deploy a draft with that version and make it live.</span>}
                     {p.status === 'rejected' && <span className="small muted">Rejected by {p.decidedBy ?? 'someone'} {ago(p.decidedAt)}.</span>}
                   </span>

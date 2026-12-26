@@ -8,6 +8,7 @@ import { answerName } from '../RunWith'
 import { StarterList, toggleStarter, useStarters } from '../StarterList'
 import { scoreGate, tally } from '../score-gate'
 import { Async, Confirm, EmptyState, ErrorState, Meter, ScrollTable, RunStrip, Section, Skeleton, Tag, TextDiff, ago, dur, exact, num, pct, plural, short, statusLabel, usd, useAct, useQuery, verOf } from '../operate-ui'
+import { useWorkflowNames } from '../workflow-names'
 
 interface Bundle { id: string; createdAt: string; createdBy: string | null; codeRef: string | null; testScore: number | null; labels: string[]; promptVersions: Record<string, string> }
 interface Dep { labels: Record<string, { bundleId: string; splitPercent?: number }>; bundles: Bundle[]; history: { label: string; bundle_id: string | null; previous_bundle_id: string | null; by: string | null; at: string; kind: string }[] }
@@ -30,6 +31,7 @@ const FLOW: ['draft' | 'staging' | 'live', string, string][] = [
 ]
 
 export function Deployments({ name }: { name?: string }) {
+  const { nameOf } = useWorkflowNames()
   const hosted = useContext(Hosted)
   const Q = useQuery()
   const wfs = useGet<any[]>('/v1/workflows')
@@ -88,7 +90,7 @@ export function Deployments({ name }: { name?: string }) {
   return (
     <>
       <PageHead title="Deployments" sub={!d.data ? 'Loading the versions' : live ? <>{ver(live.id)} of {wf} is live since {ago(d.data.history.find((h) => h.label === 'live' && h.bundle_id === live.id)?.at ?? live.createdAt)}.{recent.data?.items.length ? ` ${recent.data.counts.failed ? num(recent.data.counts.failed) : 'None'} of its ${plural(recent.data.total, 'run')} this week failed.` : ''}</> : `No version of ${wf} is live yet.`}>
-        {wfs.data && wfs.data.length > 0 && <select aria-label="Workflow" value={wf} onChange={(e) => Q.set({ workflow: e.target.value })} style={{ width: 'auto' }}>{wfs.data.map((w) => <option key={w.name}>{w.name}</option>)}</select>}
+        {wfs.data && wfs.data.length > 0 && <select aria-label="Workflow" value={wf} onChange={(e) => Q.set({ workflow: e.target.value })} style={{ width: 'auto' }}>{wfs.data.map((w) => <option key={w.name} value={w.name}>{nameOf(w.name)}</option>)}</select>}
         {importer}
       </PageHead>
 

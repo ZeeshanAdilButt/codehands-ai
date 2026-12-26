@@ -10,6 +10,7 @@ import { Palette, navCommands, type Command } from './Palette'
 import { agencyRoute } from './Routes'
 import { Projects, ProjectHeader, type ProjectsInfo } from './screens/Projects'
 import { Avatar, Button, ConfirmHost, Dialog, EmptyState, Card, ErrorBox, Field, Icon, IconButton, Loading, Input, KeyHint, Menu, ScreenError, Toaster, Tooltip, toast, useMedia, usePersisted, useScrollHints, type IconName, type MenuItem } from './ui'
+import { WorkflowFolders } from './workflow-names'
 
 interface Me {
   guest?: boolean
@@ -92,16 +93,25 @@ function NewWorkspace({ onClose, onMade }: { onClose: () => void; onMade: (id: s
 const intoStrip = (a: HTMLAnchorElement | null) => { const nav = a?.parentElement; if (a && nav && nav.scrollWidth > nav.clientWidth) nav.scrollLeft = a.offsetLeft - nav.offsetLeft - (nav.clientWidth - a.offsetWidth) / 2 }
 
 const MAX_LISTED = 6
+/** Reads the folders of one workspace. It is mounted anew for another one, so a name never comes from the wrong one. */
+function Folders({ path, onRead }: { path: string; onRead: (folders: any[] | undefined) => void }) {
+  const folders = useGet<any[]>('/api/clients', { every: 20000 })
+  // one that was just written is there as soon as its page is opened
+  useEffect(() => { if (/^\/(clients|workflow)\//.test(path)) folders.reload() }, [path])
+  useEffect(() => onRead(folders.data ?? (folders.error ? [] : undefined)), [folders.data, folders.error])
+  useEffect(() => () => onRead(undefined), [])
+  return null
+}
+
 /** The workflows of this workspace under their menu entry, so each of them is one click away, a new one too. */
-function MyWorkflows({ hosted, hash, tenant }: { hosted: boolean; hash: string; tenant: string }) {
+function MyWorkflows({ hosted, hash, tenant, folders }: { hosted: boolean; hash: string; tenant: string; folders: any[] | undefined }) {
   const path = hash.split('?')[0]
   // both are of one workspace and the server refuses them without one, so they wait until the choice is made (right after sign-in it is not yet)
   const deployed = useGet<any[]>(tenant ? '/v1/workflows' : null, { every: 20000 })
-  const folders = useGet<any[]>(hosted || !tenant ? null : '/api/clients', { every: 20000 })
   // one that was just written is there as soon as its page is opened
-  useEffect(() => { if (/^\/(clients|workflow)\//.test(path)) { deployed.reload(); folders.reload() } }, [path])
-  if (!deployed.data || (!hosted && !folders.data && !folders.error)) return null
-  const all = workflowRows(deployed.data, folders.data ?? [])
+  useEffect(() => { if (/^\/(clients|workflow)\//.test(path)) { deployed.reload() } }, [path])
+  if (!deployed.data || (!hosted && !folders)) return null
+  const all = workflowRows(deployed.data, folders ?? [])
   const here = (w: (typeof all)[number]) => path === w.href.slice(1) || path === `/workflow/${encodeURIComponent(w.workflow)}`
   const busy = [...all].sort((a, b) => (b.summary?.runs ?? 0) - (a.summary?.runs ?? 0))
   // the open one is always listed, in the place it has in the alphabet
@@ -143,6 +153,7 @@ export function Shell({ me, reloadMe }: { me: Me; reloadMe: () => Promise<void> 
   const mainRef = useRef<HTMLElement>(null)
   useScrollHints()
   const attention = useAttention(!!tenant, tenant, isAgency)
+  const [folders, setFolders] = useState<any[]>()
   // a workspace just made may not be in the list yet, so it is kept here until the list catches up
   const [made, setMade] = useState<{ id: string; name: string }[]>([])
 
@@ -320,7 +331,9 @@ export function Shell({ me, reloadMe }: { me: Me; reloadMe: () => Promise<void> 
     : [{ path: '/', label: 'Overview', icon: 'home' }, { path: '/runs', label: 'Runs', icon: 'play' }, { path: '/review', label: 'Waiting', icon: 'inbox', badge: attention.reviews }, { path: '/costs', label: 'Costs', icon: 'coins' }, { label: 'More', icon: 'menu', onClick: () => setMenu(true) }]
 
   return (
+    <WorkflowFolders.Provider value={hosted ? [] : folders}>
     <div className={`shell ${rail ? 'rail' : ''}`}>
+      {builder && !!tenant && <Folders key={`${tenant} ${projectsGet.data?.current?.key ?? ''}`} path={hash.split('?')[0]} onRead={setFolders} />}
       <button className="skip" onClick={() => mainRef.current?.focus()}>Skip to the page</button>
       <header className="topbar">
         <IconButton icon="menu" label="Open the menu" aria-expanded={menu} onClick={() => setMenu(true)} tip={false} />
@@ -362,7 +375,7 @@ export function Shell({ me, reloadMe }: { me: Me; reloadMe: () => Promise<void> 
                       <span>{g}</span><Icon name="chevronDown" size={12} />
                     </button>
                   ))}
-                  {open && list.map((n) => (n.path === '/workflows' && !rail ? <Fragment key={n.path}>{navLink(n)}<MyWorkflows key={`${tenant} ${projectsGet.data?.current?.key ?? ''}`} hosted={hosted} hash={hash} tenant={tenant} /></Fragment> : navLink(n)))}
+                  {open && list.map((n) => (n.path === '/workflows' && !rail ? <Fragment key={n.path}>{navLink(n)}<MyWorkflows key={`${tenant} ${projectsGet.data?.current?.key ?? ''}`} hosted={hosted} hash={hash} tenant={tenant} folders={folders} /></Fragment> : navLink(n)))}
                 </div>
               )
             })}
@@ -405,5 +418,6 @@ export function Shell({ me, reloadMe }: { me: Me; reloadMe: () => Promise<void> 
       <Toaster />
       <ConfirmHost />
     </div>
+    </WorkflowFolders.Provider>
   )
 }

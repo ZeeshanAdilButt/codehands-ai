@@ -3,6 +3,7 @@ import { DEL, PUT, useGet } from '../api'
 import { budgetBody, dailyLimit, type LimitRow } from '../budget'
 import { Button, DataTable, Dialog, Field, IconButton, Input, LinkButton, PageHeader, Select } from '../ui'
 import { Async, BarChart, Confirm, EmptyState, ErrorState, HBars, Meter, ScrollTable, Section, Skeleton, StatusPill, num, plural, usd, useAct, useQuery, useStepNames } from '../operate-ui'
+import { useWorkflowNames } from '../workflow-names'
 
 interface Dash {
   from: string; to: string; total: { runs: number; costUsd: number; tokens: number; perRunUsd: number }
@@ -16,11 +17,12 @@ interface Dash {
 interface Budget { id: string; scope: 'tenant' | 'workflow' | 'client'; scopeRef: string | null; period: 'day' | 'month'; maxCostUsd: number; warnPercent: number; spentUsd: number; usedPercent: number; state: 'ok' | 'warning' | 'exceeded'; message: string | null }
 
 const dayWords = (day: string) => new Date(`${day}T00:00:00Z`).toLocaleDateString(undefined, { day: 'numeric', month: 'short', timeZone: 'UTC' })
-const whose = (x: Budget) => (x.scope === 'tenant' ? 'The whole workspace' : x.scopeRef)
+const whose = (x: Budget, nameOf: (workflow: string) => string) => (x.scope === 'tenant' ? 'The whole workspace' : x.scope === 'workflow' ? nameOf(x.scopeRef!) : x.scopeRef)
 
 const RANGES: [string, string, number][] = [['7', 'Last 7 days', 7], ['30', 'Last 30 days', 30], ['90', 'Last 90 days', 90]]
 
 export function Cost({ canEdit }: { canEdit: boolean }) {
+  const { nameOf } = useWorkflowNames()
   const Q = useQuery()
   const range = Q.get('days') || '30'
   const wf = Q.get('workflow')
@@ -46,13 +48,13 @@ export function Cost({ canEdit }: { canEdit: boolean }) {
       <PageHeader title="Cost" description={says ?? null} />
       {tripped.length > 0 && (
         <div className={`notice ${tripped.some((x) => x.state === 'exceeded') ? 'bad' : 'warn'}`} role={tripped.some((x) => x.state === 'exceeded') ? 'alert' : 'status'}>
-          <p><b>{tripped.some((x) => x.state === 'exceeded') ? 'A budget is used up.' : 'A budget is close to its limit.'}</b> {tripped.map((x) => `${whose(x)} has spent ${usd(x.spentUsd)} of ${usd(x.maxCostUsd)} ${x.period === 'day' ? 'today' : 'this month'}.`).join(' ')}</p>
+          <p><b>{tripped.some((x) => x.state === 'exceeded') ? 'A budget is used up.' : 'A budget is close to its limit.'}</b> {tripped.map((x) => `${whose(x, nameOf)} has spent ${usd(x.spentUsd)} of ${usd(x.maxCostUsd)} ${x.period === 'day' ? 'today' : 'this month'}.`).join(' ')}</p>
         </div>
       )}
 
       <div className="op-filters narrow" role="search" aria-label="Filters">
         <Select aria-label="Period" value={range} onChange={(e) => Q.set({ days: e.target.value })}>{RANGES.map((r) => <option key={r[0]} value={r[0]}>{r[1]}</option>)}</Select>
-        <Select aria-label="Workflow" value={wf} onChange={(e) => Q.set({ workflow: e.target.value })}><option value="">All workflows</option>{(base.data?.perWorkflow ?? []).map((w) => <option key={w.workflow}>{w.workflow}</option>)}</Select>
+        <Select aria-label="Workflow" value={wf} onChange={(e) => Q.set({ workflow: e.target.value })}><option value="">All workflows</option>{(base.data?.perWorkflow ?? []).map((w) => <option key={w.workflow} value={w.workflow}>{nameOf(w.workflow)}</option>)}</Select>
         <Select aria-label="Customer" value={customer} onChange={(e) => Q.set({ customer: e.target.value })}><option value="">All customers</option>{(base.data?.perClient ?? []).filter((c) => c.client !== '(none)').map((c) => <option key={c.client}>{c.client}</option>)}</Select>
         {filtered && <Button variant="quiet" onClick={() => Q.set({ workflow: '', customer: '' })}>Clear filters</Button>}
       </div>
@@ -66,7 +68,7 @@ export function Cost({ canEdit }: { canEdit: boolean }) {
           </Section>
           <div className="op-two">
             <Section id="byflow" title="By workflow">
-              <HBars label="Cost by workflow" rows={d.data.perWorkflow.map((x) => ({ key: x.workflow, label: x.workflow, sub: plural(x.runs, 'run'), value: x.costUsd }))} format={usd} />
+              <HBars label="Cost by workflow" rows={d.data.perWorkflow.map((x) => ({ key: x.workflow, label: nameOf(x.workflow), sub: plural(x.runs, 'run'), value: x.costUsd }))} format={usd} />
             </Section>
             <Section id="byclient" title="By customer">
               <HBars label="Cost by customer" rows={d.data.perClient.map((x) => ({ key: x.client, label: x.client === '(none)' ? 'No customer' : x.client, sub: plural(x.runs, 'run'), value: x.costUsd }))} format={usd} />
@@ -75,7 +77,7 @@ export function Cost({ canEdit }: { canEdit: boolean }) {
           {limits}
           <Section flush id="bybox" title="By step" hint="A step that calls no paid model costs nothing and is not listed.">
             {paid.length === 0 ? <p className="muted">No step has cost anything.</p> : (
-              <ScrollTable label="Cost by step"><table className="op-table"><thead><tr><th>Step</th><th>Workflow</th><th className="r">Times run</th><th className="r">Tokens</th><th className="r">Cost</th></tr></thead><tbody>{paid.slice(0, 12).map((x) => <tr key={x.workflow + x.nodeId}><td><b>{steps(x.workflow, x.nodeId)}</b></td><td>{x.workflow}</td><td className="r op-num">{num(x.visits)}</td><td className="r op-num">{num(x.tokens)}</td><td className="r op-num">{usd(x.costUsd)}</td></tr>)}</tbody></table></ScrollTable>
+              <ScrollTable label="Cost by step"><table className="op-table"><thead><tr><th>Step</th><th>Workflow</th><th className="r">Times run</th><th className="r">Tokens</th><th className="r">Cost</th></tr></thead><tbody>{paid.slice(0, 12).map((x) => <tr key={x.workflow + x.nodeId}><td><b>{steps(x.workflow, x.nodeId)}</b></td><td>{nameOf(x.workflow)}</td><td className="r op-num">{num(x.visits)}</td><td className="r op-num">{num(x.tokens)}</td><td className="r op-num">{usd(x.costUsd)}</td></tr>)}</tbody></table></ScrollTable>
             )}
           </Section>
           <Section flush id="bymodel" title="By model">
@@ -85,7 +87,7 @@ export function Cost({ canEdit }: { canEdit: boolean }) {
           </Section>
           <Section flush id="top" title="The runs that cost most">
             <DataTable caption="The runs that cost most" rows={d.data.topRuns} rowKey={(r) => r.runId} columns={[
-              { key: 'wf', header: 'Run', primary: true, cell: (r) => <a href={`#/runs/${r.runId}`}>{r.workflow}</a> },
+              { key: 'wf', header: 'Run', primary: true, cell: (r) => <a href={`#/runs/${r.runId}`}>{nameOf(r.workflow)}</a> },
               { key: 'who', header: 'Customer', cell: (r) => r.customer ?? <span className="muted">None</span> },
               { key: 'st', header: 'Status', cell: (r) => <StatusPill status={r.status} /> },
               { key: 'c', header: 'Cost', align: 'right', cell: (r) => <span className="op-num">{usd(r.costUsd)}</span> },
@@ -100,6 +102,7 @@ export function Cost({ canEdit }: { canEdit: boolean }) {
 
 /** What stops runs and what only warns, in one list: the difference is the first thing each line says. */
 function Limits({ budgets, canEdit, workflows, customers }: { budgets: ReturnType<typeof useGet<Budget[]>>; canEdit: boolean; workflows: string[]; customers: string[] }) {
+  const { nameOf } = useWorkflowNames()
   const day = useGet<{ limits: LimitRow[]; usageToday: { costUsd: number } }>('/v1/budgets')
   const { busy, act } = useAct(budgets.reload)
   const [form, setForm] = useState<'limit' | 'budget'>()
@@ -119,7 +122,7 @@ function Limits({ budgets, canEdit, workflows, customers }: { budgets: ReturnTyp
             </div></li>
             {budgets.data!.map((x) => (
               <li key={x.id}><div className="ql-row">
-                <span className="ql-what"><b>{x.scope === 'tenant' ? 'Whole workspace' : x.scopeRef}</b><span className="small muted">Budget per {x.period}{x.scope === 'client' ? ' for this customer' : x.scope === 'workflow' ? ' for this workflow' : ''}. Warns at {x.warnPercent}%.</span></span>
+                <span className="ql-what"><b>{x.scope === 'tenant' ? 'Whole workspace' : x.scope === 'workflow' ? nameOf(x.scopeRef!) : x.scopeRef}</b><span className="small muted">Budget per {x.period}{x.scope === 'client' ? ' for this customer' : x.scope === 'workflow' ? ' for this workflow' : ''}. Warns at {x.warnPercent}%.</span></span>
                 <span className="ql-num" data-warn={x.state === 'warning'} data-bad={x.state === 'exceeded'}><b className="op-num">{usd(x.spentUsd)} of {usd(x.maxCostUsd)}{x.state === 'exceeded' ? ', over' : ''}</b><Meter value={x.spentUsd} max={x.maxCostUsd} label={`${usd(x.spentUsd)} of ${usd(x.maxCostUsd)} used`} warnAt={x.warnPercent / 100} /></span>
                 {canEdit && <IconButton icon="trash" size="sm" label={`Remove the budget of ${x.scope === 'tenant' ? 'the whole workspace' : x.scopeRef} per ${x.period}`} onClick={() => setRemoving(x)} />}
               </div></li>
@@ -151,6 +154,7 @@ function DailyLimitForm({ row, spent, onClose, saved }: { row: LimitRow | undefi
 }
 
 function BudgetForm({ workflows, customers, onClose, saved }: { workflows: string[]; customers: string[]; onClose: () => void; saved: () => void }) {
+  const { nameOf } = useWorkflowNames()
   const { busy, act } = useAct(saved)
   const [f, setF] = useState({ scope: 'tenant', ref: '', period: 'day', max: '5', warn: '80' })
   const needsRef = f.scope !== 'tenant'
@@ -163,7 +167,7 @@ function BudgetForm({ workflows, customers, onClose, saved }: { workflows: strin
       footer={<><Button onClick={onClose} disabled={!!busy}>Cancel</Button><Button type="submit" variant="primary" loading={!!busy} disabled={bad}>Add the budget</Button></>}>
       <div className="form-grid">
         <Field label="For"><Select value={f.scope} onChange={(e) => setF({ ...f, scope: e.target.value, ref: '' })}><option value="tenant">The whole workspace</option><option value="workflow">One workflow</option><option value="client">One customer</option></Select></Field>
-        {needsRef && <Field label={f.scope === 'workflow' ? 'Workflow' : 'Customer'}><Select value={f.ref} onChange={(e) => setF({ ...f, ref: e.target.value })}><option value="">Pick one</option>{(f.scope === 'workflow' ? workflows : customers).map((x) => <option key={x}>{x}</option>)}</Select></Field>}
+        {needsRef && <Field label={f.scope === 'workflow' ? 'Workflow' : 'Customer'}><Select value={f.ref} onChange={(e) => setF({ ...f, ref: e.target.value })}><option value="">Pick one</option>{(f.scope === 'workflow' ? workflows : customers).map((x) => <option key={x} value={x}>{f.scope === 'workflow' ? nameOf(x) : x}</option>)}</Select></Field>}
         <Field label="Dollars" error={badMax ? 'Above zero.' : undefined}><Input type="number" min={0.01} step="0.5" value={f.max} onChange={(e) => setF({ ...f, max: e.target.value })} /></Field>
         <Field label="Per"><Select value={f.period} onChange={(e) => setF({ ...f, period: e.target.value })}><option value="day">Day</option><option value="month">Month</option></Select></Field>
         <Field label="Warn at percent" error={badWarn ? 'From 1 to 100.' : undefined}><Input type="number" min={1} max={100} value={f.warn} onChange={(e) => setF({ ...f, warn: e.target.value })} /></Field>

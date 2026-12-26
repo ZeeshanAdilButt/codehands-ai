@@ -18,12 +18,14 @@ import { findSpan, firstSpan, nameOf, openFor, walk, withChildren, type Span, ty
 import { BoxPane, CallPane, ItemPane, LoopPane, PausePane, RunPane, stepUrl, type Ctx, type RunSummary, type Step } from './RunPanes'
 import { Waterfall } from './RunWaterfall'
 import { playgroundLink } from './Playground'
+import { useWorkflowNames } from '../workflow-names'
 
 type View = 'steps' | 'time' | 'flow' | 'replays'
 const VIEWS: View[] = ['steps', 'time', 'flow', 'replays']
 const CALLS = ['model', 'tool', 'database', 'http']
 
 export function RunDetail({ id }: { id: string }) {
+  const { nameOf, hrefOf } = useWorkflowNames()
   const hosted = useContext(Hosted)
   const Q = useQuery()
   const narrow = useNarrow(1000)
@@ -116,7 +118,7 @@ export function RunDetail({ id }: { id: string }) {
   const named = !!g.data || !!g.error || !r.bundleId
   const way = root && named && runPath(root, g.data?.graph, label, { asks: waiting?.nodeId, complete: trace.shown >= trace.totals.spans })
   const picked = way ? stepOf(way.steps, span, chosen?.parents ?? [], Q.get('step')) ?? (span ? undefined : box ?? undefined) : undefined
-  const name = titleOf(r.input, r.workflow)
+  const name = titleOf(r.input, nameOf(r.workflow))
 
   const detailOf = trace && ctx && root && (
     <section className="rp-detail" aria-label={span?.kind === 'run' ? 'What came in and what came out' : 'Details of the chosen step'} ref={detail}>
@@ -131,7 +133,7 @@ export function RunDetail({ id }: { id: string }) {
     <>
       <PageHead title={<><a href="#/runs" className="muted" style={{ textDecoration: 'none' }}>Runs</a> / {inWords(name)}</>} sub={(
         <span className="rp-facts">
-          <span><a href={`#/workflows/${encodeURIComponent(r.workflow)}`}>{r.workflow}</a>{r.askedWorkflow && ` instead of ${r.askedWorkflow}`}{r.customer && <> for {r.customerName ? <a href={`#/customers/${encodeURIComponent(r.customer)}`}>{r.customerName}</a> : r.customer}</>}{r.customer ? runCustomerLine(r) : runCustomerLine(r) && `, ${runCustomerLine(r)}`}</span>
+          <span><a href={hrefOf(r.workflow)}>{nameOf(r.workflow)}</a>{r.askedWorkflow && ` instead of ${r.askedWorkflow}`}{r.customer && <> for {r.customerName ? <a href={`#/customers/${encodeURIComponent(r.customer)}`}>{r.customerName}</a> : r.customer}</>}{r.customer ? runCustomerLine(r) : runCustomerLine(r) && `, ${runCustomerLine(r)}`}</span>
           <span>{r.trigger ? `${r.trigger}, ` : ''}{exact(r.startedAt ?? r.createdAt)}</span>
           {root && <span>{live ? 'working for' : 'worked'} {dur(root.workMs)}</span>}
           {t && t.waitMs > 0 && <span>waited {dur(t.waitMs)}{t.personMs >= t.waitMs * 0.9 ? ' for a person' : ''}</span>}
@@ -183,7 +185,7 @@ export function RunDetail({ id }: { id: string }) {
       {view === 'replays' && <ReplaysTab run={d} />}
       {r.bundleId && r.mode !== 'replay' && <PracticeNotice workflow={r.workflow} bundle={r.bundleId} env={envOfLabel(r.label)} />}
 
-      {naming && <NameCaseDialog id={id} suggested={`${r.workflow} ${short(id)}`} onClose={() => setNaming(false)} />}
+      {naming && <NameCaseDialog id={id} suggested={`${nameOf(r.workflow)} ${short(id)}`} onClose={() => setNaming(false)} />}
       {cancelling && (
         <Confirm title="Cancel this run?" confirm="Cancel the run" danger busy={busy} onConfirm={cancel} onCancel={() => setCancelling(false)}>
           <p>The run stops where it is and any question waiting for a person is closed. Steps that already ran are kept in the record. A cancelled run cannot be resumed.</p>

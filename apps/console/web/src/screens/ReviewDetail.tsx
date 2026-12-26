@@ -9,6 +9,7 @@ import { labelOf } from '../readable-value'
 import { RunDocuments } from '../DocumentView'
 import { asText, correctionsOf, groupsOf, hasFiles, isChoice, isQuote, keyOf, originalOf, piecesOf, readingOrder, rowKey, spotsIn, wordsOf, type Group, type Leaf } from '../review-fields'
 import { Meter, Tag, dur, exact, plural, useShortcuts, useStepNames } from '../operate-ui'
+import { useWorkflowNames } from '../workflow-names'
 
 export interface Item {
   id: string; runId: string; nodeId: string; workflow: string; question: string; data: any; options: string[] | null; askedAt: string
@@ -26,6 +27,7 @@ const verb = (s: string) => VERB[s] ?? cap(s)
 type Props = { item: Item; index: number; count: number; slaHours: number; slaIsDefault: boolean; now: number; onMove: (by: number) => void; onDone: () => void; onVoted: () => void }
 
 export function ReviewDetail({ item, index, count, slaHours, slaIsDefault, now, onMove, onDone, onVoted }: Props) {
+  const { nameOf, hrefOf } = useWorkflowNames()
   const { groups, overall } = useMemo(() => groupsOf(item.data), [item.data])
   const original = useMemo(() => originalOf(item.source), [item.source])
   const way = useGet<{ path?: PathStep[]; madeBy?: Record<string, string> }>(`/v1/reviews/${item.id}`)
@@ -182,7 +184,7 @@ export function ReviewDetail({ item, index, count, slaHours, slaIsDefault, now, 
     <section className="rv-detail" aria-label={item.question}>
       <header className="rv-head">
         <div className="col" style={{ gap: 2 }}>
-          <span className="small muted"><a className="rv-flow" href={`#/workflows/${encodeURIComponent(item.workflow)}`}>{item.workflow}</a>{item.customer ? ` for ${item.customer}` : ''}{item.trigger ? `, started by ${item.trigger}` : ''}, <a href={`#/runs/${item.runId}`}>open the run</a></span>
+          <span className="small muted"><a className="rv-flow" href={hrefOf(item.workflow)}>{nameOf(item.workflow)}</a>{item.customer ? ` for ${item.customer}` : ''}{item.trigger ? `, started by ${item.trigger}` : ''}, <a href={`#/runs/${item.runId}`}>open the run</a></span>
           <h2 className="op-wrap">{item.question}</h2>
           {item.alsoWith && <span className="small">Nobody answered in time. Now also with: {item.alsoWith}</span>}
           {item.need > 1 && <span className="small">{item.votes.length} of {item.need} people said yes{item.votes.length > 0 && <>: <b className="op-wrap">{item.votes.map((v) => v.by).join(', ')}</b></>}. Where more than one person approves, nobody can change the values.</span>}
