@@ -216,6 +216,8 @@ Pressing Test on the real AI providers (Anthropic API key, Claude Code CLI, Code
 | --- | --- |
 | `GET /api/interviews/:id/progress` | `builder.use` |
 | `PUT /api/components/source`, `POST /api/clients/:name/edit` | `build.write` |
+| `GET /api/clients/:name/cases/:index` (one test case with its input) | `builder.use` |
+| `PUT /api/clients/:name/cases/:index` (`{ was, name, input?, expect? }`), `DELETE /api/clients/:name/cases/:index?was=` (`was` is the name the case had when it was opened; 409 when the file changed since) | `build.write` |
 | `GET /api/runs/:id/prompts`, `GET /api/runs/:id/box/:node`, `GET /api/runs/:id/case-boxes` | `platform.read` |
 | `GET /api/runs/:id/repeat-score` (this test and the earlier ones with the same input, box by box, from the records) | `platform.read` |
 | `POST /api/runs/:id/boxes/:node/case` (keep a box's real input and answer as its test case; when the run holds hidden values it answers 409 with `hiddenValues` until `keepHiddenValues: true` is sent, see [recording-privacy.md](recording-privacy.md)), `POST /api/clients/:name/boxes/:box/cases/run` | `builder.use` |
