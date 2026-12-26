@@ -108,13 +108,17 @@ const HINTS: [RegExp, string][] = [
   [/is inside a for-each loop/, 'Read loop results from the for-each box after the loop ends.'],
 ]
 
-/** Rewrites the compiler's messages so they name boxes by their labels and say what to do. */
+/** The screen calls them steps. What is in quotes is a name, a label or a value of the workflow, and stays as it is. */
+const inSteps = (text: string) => text.split(/("[^"]*")/).map((part, i) => (i % 2 ? part : part.replace(/\b([Bb])ox(es)?\b/g, (_, b, es) => `${b === 'B' ? 'S' : 's'}tep${es ? 's' : ''}`))).join('')
+
+/** Rewrites the compiler's messages so they name steps by their labels and say what to do. */
 export function plainIssues(messages: string[], ir: WorkflowIR | undefined): PlainIssue[] {
   const label = (id: string) => ir?.nodes[id]?.label ?? id
   return messages.map((m) => {
     const box = /box "([^"]+)"/.exec(m)?.[1] ?? /^edge ([A-Za-z0-9_-]+)/.exec(m)?.[1]
     const text = m.replace(/box "([^"]+)"/g, (_, id) => `the box "${label(id)}" (${id})`).replace(/^(the box)/, (s) => s[0].toUpperCase() + s.slice(1))
-    return { box, text, hint: HINTS.find(([re]) => re.test(m))?.[1] }
+    const hint = HINTS.find(([re]) => re.test(m))?.[1]
+    return { box, text: inSteps(text), hint: hint && inSteps(hint) }
   })
 }
 
