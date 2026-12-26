@@ -178,12 +178,14 @@ describe('tests in one call', () => {
     const next = await p.services.deployments.retune(T, base, { prompts: { 'sort.main': v.id } })
     await call('POST', `/v1/workflows/triage/bundles/${next.id}/score`)
     const m = (await call('GET', '/v1/workflows/triage/test-matrix')).body
-    expect(m.cases.map((c: any) => c.name)).toEqual(['plain refund', 'greeting'])
-    expect(m.cases[0]).toMatchObject({ tags: ['refund'], expected: expect.anything(), input: { text: 'refund please' } })
+    // two cases saved in the same millisecond stand in the order of their random ids, so they are found by name
+    expect(m.cases.map((c: any) => c.name).sort()).toEqual(['greeting', 'plain refund'])
+    const refund = m.cases.find((c: any) => c.name === 'plain refund')
+    expect(refund).toMatchObject({ tags: ['refund'], expected: expect.anything(), input: { text: 'refund please' } })
     expect(m.bundles[0].id).toBe(next.id)
     expect(m.bundles.find((b: any) => b.id === base).labels).toContain('live')
     expect(Object.keys(m.results[base])).toHaveLength(2)
-    expect(m.results[base][m.cases[0].id]).toMatchObject({ score: 1, misses: [], status: 'finished' })
+    expect(m.results[base][refund.id]).toMatchObject({ score: 1, misses: [], status: 'finished' })
     expect((await call('GET', '/v1/workflows/triage/test-matrix?bundles=1')).body.bundles).toHaveLength(1)
     expect((await call('GET', '/v1/workflows/none/test-matrix')).body).toEqual({ cases: [], bundles: [], results: {} })
   })
