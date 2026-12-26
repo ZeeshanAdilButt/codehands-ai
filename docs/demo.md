@@ -31,7 +31,7 @@ Just before you start, run part 1 once. If the plan has reached its limit, you f
 1. Choose **unknown product goes to the order desk and waits** and press **Run**.
 2. It says **Needs you**. Press **Answer**, which opens it in Review.
 3. Show the email on one side and what was read on the other. To show the file, press its name, `po-2210.txt`, under **Attachments**. It opens over the page; close it with **Close**. The product `WIDGET-9` does not exist in the ERP.
-4. In the line with `WIDGET-9`, press the bin icon at the end of the line. On a narrow window, scroll the table to the side to see it. Change **Total** from 225 to 180.
+4. In the line with `WIDGET-9`, press the bin icon at the end of the line. Change **Total** from 225 to 180.
 5. Press **Approve with 2 corrections**, then open **Runs** and the run at the top. The order was created with the corrected line and total, and the page names who approved it. `WIDGET-9` is still listed under **Read the order**, because that is what was read. What was changed is behind **See the corrections**, lower on the page.
 
 **Say:** "It did not guess and it did not fail. It asked a person, and it kept the correction, so we can use it to make the workflow better."

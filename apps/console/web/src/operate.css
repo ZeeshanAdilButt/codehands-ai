@@ -460,6 +460,8 @@ button.sm.quiet.rd-more { min-height: 26px; padding: 0; text-decoration: underli
 .rv-table table { width: 100%; border-collapse: collapse; }
 .rv-table th { text-align: left; font-size: 12px; font-weight: 500; color: var(--muted); padding: 0 var(--s1) 2px; white-space: nowrap; }
 .rv-table td { padding: 2px; }
+/* the button that takes a line out stays in view while a wide table scrolls under it */
+.rv-table .rv-out { position: sticky; right: 0; background: var(--bg); }
 .rv-table [data-gone] td { padding: var(--s1) var(--s2); color: var(--muted); }
 .rv-table input, .rv-table select { width: 100%; min-width: 56px; min-height: 32px; padding-inline: var(--s2); }
 .rv-table [data-nowhere] { border-bottom: 2px dashed var(--warn); }
