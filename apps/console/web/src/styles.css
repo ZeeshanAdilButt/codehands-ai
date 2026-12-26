@@ -170,9 +170,10 @@ kbd { display: inline-flex; align-items: center; justify-content: center; min-wi
 .count { display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: var(--rp); background: var(--accent); color: var(--accent-ink); font-size: var(--t-xs); font-weight: 600; line-height: 1; }
 .count.quiet { background: var(--sunk); color: var(--muted); }
 
-.notice { display: flex; align-items: flex-start; gap: var(--s3); padding: var(--s3) var(--s4); border-radius: var(--r1); border: 1px solid var(--line); background: var(--surface); font-size: var(--t-sm); }
+.notice { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--s3); padding: var(--s3) var(--s4); border-radius: var(--r1); border: 1px solid var(--line); background: var(--surface); font-size: var(--t-sm); }
 .notice > .ico { margin-top: 2px; color: var(--muted); }
-.notice-body { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
+/* on a narrow window the buttons go under the text instead of squeezing it */
+.notice-body { flex: 1 1 min(16rem, calc(100% - 16px - var(--s3))); min-width: 0; overflow-wrap: anywhere; }
 .notice.warn { background: var(--warn-soft); border-color: transparent; color: var(--warn); }
 .notice.bad { background: var(--bad-soft); border-color: transparent; color: var(--bad); }
 .notice.good { background: var(--good-soft); border-color: transparent; color: var(--good); }

@@ -2,7 +2,7 @@ import { stringify } from 'yaml'
 import { BadRequestError } from '@ap/core'
 import type { CatalogEntry } from './catalog.ts'
 import { madeUpCase, type BlueprintSamples, blueprintSampleFiles } from './samples.ts'
-import { caseCoverage, checkableCases } from './cases.ts'
+import { caseCoverage, checkableCases, fitExampleCases } from './cases.ts'
 import { edgePort, missingStartEdge, triggerId, type Field, type ProcessSpec, type Shape, type Step } from './spec.ts'
 
 export interface GeneratedFile {
@@ -356,9 +356,12 @@ export function generateClientFiles(spec: ProcessSpec, catalog: CatalogEntry[], 
     files.push({ path: `${dir}/tests/cases.yaml`, content: renderCases(spec, s) })
   }
   const ownerCases = spec.tests.filter((t) => !t.step && t.input && runnable(t as { input?: unknown }))
+  let loose: string[] = []
   if (o.blueprintSamples?.casesYaml || o.blueprintSamples?.fixtures.length) {
+    const fitted = o.blueprintSamples.casesYaml ? fitExampleCases(spec, o.blueprintSamples.casesYaml) : undefined
+    loose = fitted?.loose ?? []
     const own = ownerCases.map((t) => ({ name: t.name, ...(t.description ? { description: t.description } : {}), input: t.input, expect: t.expect ?? 'describe the expected result' }))
-    const bp = blueprintSampleFiles(o.blueprintSamples, undefined, own)
+    const bp = blueprintSampleFiles({ ...o.blueprintSamples, casesYaml: fitted?.content }, undefined, own)
     if (!bp.some((f) => f.path === 'tests/cases.yaml')) files.push({ path: 'tests/cases.yaml', content: renderCases(spec, undefined, { madeUp: !o.blueprintSamples.fixtures.length }) })
     files.push(...bp)
   } else files.push({ path: 'tests/cases.yaml', content: renderCases(spec) })
@@ -368,7 +371,7 @@ export function generateClientFiles(spec: ProcessSpec, catalog: CatalogEntry[], 
     if (box.promptKey && text) files.push({ path: `prompts/${box.promptKey}.md`, content: text + '\n' })
   }
   files.push({ path: 'connections.yaml', content: renderConnections(spec) })
-  files.push({ path: 'README.md', content: renderReadme(spec, boxes, openNotes) })
+  files.push({ path: 'README.md', content: renderReadme(spec, boxes, loose.length ? [...openNotes, `${loose.length === 1 ? 'One test case of the example expects' : `${loose.length} test cases of the example expect`} something this workflow does not do any more, so only the input was kept: ${loose.map((n) => `"${n}"`).join(', ')}. Run ${loose.length === 1 ? 'it' : 'them'} and write down what you expect.`] : openNotes) })
   files.push({ path: 'spec.json', content: JSON.stringify(spec, null, 2) + '\n' })
   return { files, ir, yaml, boxes }
 }
