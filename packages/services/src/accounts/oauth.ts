@@ -152,6 +152,15 @@ export class OAuthService {
         userId = u.id
       }
       await this.accounts.linkIdentity(name, p.subject, userId, p.email)
+    } else if (st.invitation_hash) {
+      // someone who has signed in this way before, now invited to another workspace; a used or withdrawn link only signs them in
+      const inv = (await this.root.query('select email from invitations where token_hash = $1 and accepted_at is null and revoked_at is null and expires_at > $2::timestamptz', [st.invitation_hash, this.at()]))[0]
+      if (inv) {
+        const invited = p.verified ? await this.accounts.userByEmail(p.email) : undefined
+        // the seat goes to the person signing in, never to another account that happens to hold the invited email
+        if (invited?.id !== userId) throw new AuthError(403, `this invitation is for ${inv.email}, not the account you signed in with`, 'wrong_email')
+        if (invited.status === 'active') await this.acceptWithHash(st.invitation_hash, p.email, p.name)
+      }
     }
     const s = await this.accounts.startSessionFor(userId, name, { ...ctx, redirect: safeRedirect(st.redirect) })
     return { ...s, redirect: safeRedirect(st.redirect) }
