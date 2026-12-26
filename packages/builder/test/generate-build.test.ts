@@ -104,7 +104,7 @@ describe('client folder and compiler check', () => {
     writeClientFiles(clients, 'bad', bad.files)
     const check = checkClient(clients, 'bad', registry)
     expect(check.ok).toBe(false)
-    expect(check.errors[0].text).toMatch(/the box "Check against the ERP" \(verify\)/i)
+    expect(check.errors[0].text).toMatch(/the step "Check against the ERP" \(verify\)/i)
     expect(check.errors[0].box).toBe('verify')
     expect(plainIssues(['box "x": config is wrong: y'], undefined)[0].hint).toMatch(/setting/)
     expect(checkClient(clients, 'nobody', registry).errors[0].text).toMatch(/no workflow.yaml/)

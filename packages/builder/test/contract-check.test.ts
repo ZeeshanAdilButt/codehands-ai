@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
 import { defineComponent } from '@ap/core'
 import { createRegistry } from '@ap/components'
-import { catalogOf, checkClient, contractStubs, generateClientFiles, writeClientFiles, type ProcessSpec } from '../src/index.ts'
+import { catalogOf, checkClient, contractStubs, generateClientFiles, plainIssues, writeClientFiles, type ProcessSpec } from '../src/index.ts'
 
 /**
  * A box that still needs code is checked against its generated contract, at Generate time. The fixture is the spec a
@@ -51,7 +51,7 @@ describe('checking boxes that need code against their contracts', () => {
 
   it('names the box by its label, so the owner and the builder can fix it', () => {
     const check = checkClient(clients, 'leave', registry)
-    expect(check.errors[0].text).toMatch(/^The box "Check balance and manager in BambooHR" \(check_balance\)/)
+    expect(check.errors[0].text).toMatch(/^The step "Check balance and manager in BambooHR" \(check_balance\)/)
   })
 
   it('passes once the contract accepts what the workflow gives it', () => {
@@ -91,5 +91,13 @@ describe('checking boxes that need code against their contracts', () => {
     expect(stub.ports).toEqual(['ok', 'down'])
     await expect(stub.run({ input: {}, config: {}, ctx: {} })).rejects.toThrow(/Build it/)
     expect(registry.has('code/check-balance')).toBe(false)
+  })
+})
+
+describe('the problems shown above the steps', () => {
+  it('call them steps, and leave the names in quotes alone', () => {
+    const [issue] = plainIssues(['box "a" exit "box" goes to two boxes; use a for-each'], undefined)
+    expect(issue!.text).toBe('The step "a" (a) exit "box" goes to two steps; use a for-each')
+    expect(issue!.hint).toBe('Each exit can lead to only one step. Use a for-each to run things for many items.')
   })
 })
