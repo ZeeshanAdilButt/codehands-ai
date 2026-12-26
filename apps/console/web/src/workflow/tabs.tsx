@@ -1,12 +1,12 @@
 import { Suspense, lazy, useState } from 'react'
 import { useGet } from '../api'
 import { DataTables } from '../DataTables'
-import { StatusPill, Tag, ago, dur, exact, short, usd } from '../operate-ui'
+import { StatusPill, Tag, ago, dur, exact, usd, verOf } from '../operate-ui'
 import { PromptEditor } from '../PromptEditor'
 import { RunTest } from '../RunTest'
 import { DownloadForServer } from '../ServerMove'
 import { Button, Chip, DataTable, EmptyState, ErrorBox, KindIcon, LinkButton, Loading, type Column } from '../ui'
-import { AddCaseDialog, Expected } from './cases'
+import { CaseDialog, Expected } from './cases'
 import type { VersionRow } from './VersionFiles'
 
 const VersionFiles = lazy(() => import('./VersionFiles'))
@@ -50,18 +50,21 @@ export function PromptsTab({ folder, ir: own, workflow, labels, pick, onPick }: 
 
 /* ---------- tests ---------- */
 
-export function TestsTab({ folder, d, workflow, ready, refresh, onRan, onSaved }: { folder?: string; d: any; workflow?: string; ready: boolean; deployed: boolean; refresh: number; onRan?: () => void; onSaved: () => void }) {
-  const [adding, setAdding] = useState(false)
+export function TestsTab({ folder, d, workflow, ready, refresh, onRan, onSaved, deploy }: { deploy?: { run: () => void; busy: boolean }; folder?: string; d: any; workflow?: string; ready: boolean; deployed: boolean; refresh: number; onRan?: () => void; onSaved: () => void }) {
+  const [open, setOpen] = useState<number | 'new'>()
+  // the lists of samples are read again too: a changed case is what the next test starts from
+  const [saves, setSaves] = useState(0)
+  const steps = d?.ir?.nodes ?? {}
   return (
     <>
-      {workflow && ready ? <RunTest workflow={workflow} choose title="Run a test" refresh={refresh} onRan={onRan} /> : <EmptyState icon="flask" title="A test can run once the problems above are fixed" />}
+      {workflow && ready ? <RunTest workflow={workflow} choose title="Run a test" refresh={refresh + saves} onRan={onRan} deploy={deploy} /> : <EmptyState icon="flask" title="A test can run once the problems above are fixed" />}
       {folder && (
         <section className="col" aria-labelledby="wf-cases">
-          <div className="wf-section"><h2 id="wf-cases">Test cases</h2><Button size="sm" icon="plus" onClick={() => setAdding(true)}>Add a test case</Button></div>
-          {d.cases.length === 0 ? <p className="muted">None yet.</p> : <ul className="wf-cases">{d.cases.map((t: any, i: number) => <li key={i}><b>{t.name}</b><Expected expect={t.expect} /></li>)}</ul>}
+          <div className="wf-section"><h2 id="wf-cases">Test cases</h2><Button size="sm" icon="plus" onClick={() => setOpen('new')}>Add a test case</Button></div>
+          {d.cases.length === 0 ? <p className="muted">None yet.</p> : <ul className="wf-cases">{d.cases.map((t: any, i: number) => <li key={i} className="wf-case"><div><b>{t.name}</b><Expected expect={t.expect} steps={steps} /></div><Button size="sm" aria-label={`Edit ${t.name}`} onClick={() => setOpen(i)}>Edit</Button></li>)}</ul>}
         </section>
       )}
-      {adding && folder && <AddCaseDialog name={folder} onClose={() => setAdding(false)} onSaved={() => { setAdding(false); onSaved() }} />}
+      {open !== undefined && folder && <CaseDialog folder={folder} index={open === 'new' ? undefined : open} like={d.cases.length ? 0 : undefined} steps={steps} email={Object.values<any>(steps).some((n) => n.use === 'triggers/email')} onClose={() => setOpen(undefined)} onSaved={() => { setOpen(undefined); setSaves(saves + 1); onSaved() }} />}
     </>
   )
 }
@@ -116,10 +119,10 @@ export function VersionsTab({ workflow, deployed, refresh, onOpen }: { workflow?
   if (!v.data) return <Loading what="the versions" />
   const next = (id: string) => v.data!.bundles[v.data!.bundles.findIndex((b) => b.id === id) + 1]?.id
   const cols: Column<VersionRow>[] = [
-    { key: 'when', header: 'Deployed', primary: true, cell: (b) => <span title={exact(b.createdAt)}>{ago(b.createdAt)}</span> },
+    { key: 'id', header: 'Version', primary: true, cell: (b) => <span title={b.id}>{verOf(v.data!.bundles, b.id)}</span> },
+    { key: 'when', header: 'Deployed', cell: (b) => <span title={exact(b.createdAt)}>{ago(b.createdAt)}</span> },
     { key: 'labels', header: 'Used as', cell: (b) => <span className="row">{b.labels.map((l) => <Chip key={l} status={l === 'live' ? 'success' : undefined}>{l}</Chip>)}</span> },
     { key: 'by', header: 'By', cell: (b) => b.createdBy ?? <span className="muted">unknown</span> },
-    { key: 'id', header: 'Version', cell: (b) => <span className="op-mono small muted">{short(b.id)}</span> },
     { key: 'open', header: 'Files', align: 'right', cell: (b) => <span className="row wf-end">{next(b.id) && <Button size="sm" onClick={() => onOpen({ version: b.id, with: next(b.id) })}>What changed</Button>}<Button size="sm" onClick={() => onOpen({ version: b.id })}>See the files</Button></span> },
   ]
   return (

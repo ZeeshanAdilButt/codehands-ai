@@ -8,6 +8,7 @@ import { desktopShell } from '../desktop-shell'
 import { isPractice } from '../practice'
 import { Section, plural } from '../operate-ui'
 import { Button, Dialog, EmptyState, ErrorBox, Field, Icon, Input, Loading, Menu, Notice, PageHeader, Select, confirmDialog, toast, type MenuItem } from '../ui'
+import { useWorkflowNames } from '../workflow-names'
 
 const SAFE_NAME = /^[a-z][a-z0-9-]*$/
 /** Picked in the list of systems, though it is saved somewhere else than a connection. */
@@ -44,6 +45,7 @@ interface McpSource {
 }
 
 export function Connectors({ canEdit }: { canEdit: boolean }) {
+  const { nameOf, hrefOf } = useWorkflowNames()
   const hosted = useContext(Hosted)
   const where = hosted ? 'on this server' : 'on this machine'
   const conns = useGet<any[]>('/v1/connections')
@@ -257,7 +259,7 @@ export function Connectors({ canEdit }: { canEdit: boolean }) {
         settings: {},
         ...(srcKind === 'slack' && srcSecret.trim() ? { signingSecret: srcSecret.trim() } : {}),
       })
-      toast(`${n} now starts ${wf}.`)
+      toast(`${n} now starts ${nameOf(wf)}.`)
       setAdding(undefined)
       // a new webhook needs a token for its sender; saving an existing one keeps the token it has
       if (srcKind === 'webhook' && !(sources.data ?? []).some((x) => x.name === n && x.kind === 'webhook')) await newToken(n)
@@ -405,7 +407,7 @@ export function Connectors({ canEdit }: { canEdit: boolean }) {
               <div key={src.name} className="list-item">
                 <span className="cx-what">
                   <span><b>{src.name}</b>{!src.enabled && <span className="cx-warn"> paused</span>}</span>
-                  <span className="small muted">{STARTS[src.kind] ?? src.kind}, <a href={`#/workflow/${encodeURIComponent(src.workflow)}`}>{src.workflow}</a> runs</span>
+                  <span className="small muted">{STARTS[src.kind] ?? src.kind}, <a href={hrefOf(src.workflow)}>{nameOf(src.workflow)}</a> runs</span>
                   {src.kind === 'slack' && <span className="small muted">Address for Slack: <code>{slackUrl(window.location.origin, getTenant(), src.name)}</code></span>}
                   {src.kind === 'webhook' && <span className="small muted">Address for the sender: <code>{window.location.origin}/v1/ingress/{src.name}</code></span>}
                   {mcp.data && workflows.data && triggerWarnings(src, !!emailMcp, live).map((w) => <span key={w} className="small cx-warn">{w}</span>)}
@@ -499,7 +501,7 @@ export function Connectors({ canEdit }: { canEdit: boolean }) {
           <Field label="Of the workflow">
             <Select value={srcWorkflow} onChange={(e) => setSrcWorkflow(e.target.value)}>
               <option value="">Pick a workflow</option>
-              {(workflows.data ?? []).map((w) => <option key={w.name} value={w.name}>{w.name}</option>)}
+              {(workflows.data ?? []).map((w) => <option key={w.name} value={w.name}>{nameOf(w.name)}</option>)}
             </Select>
           </Field>
           <Field label="Name"><Input type="text" value={srcName} onChange={(e) => setSrcName(e.target.value.toLowerCase())} placeholder={srcKind === 'email' ? 'inbox' : srcKind === 'slack' ? 'slack-events' : 'web-orders'} /></Field>

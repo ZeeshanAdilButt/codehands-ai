@@ -3,6 +3,7 @@ import { cellText, dataLink, systemName } from '../data-view'
 import { Async, EmptyState, ScrollTable, Tag, plural, useNarrow, useQuery } from '../operate-ui'
 import { Readable } from '../Readable'
 import { Icon, LinkButton, Notice, PageHeader } from '../ui'
+import { useWorkflowNames } from '../workflow-names'
 
 interface Step { workflow: string; id: string; label: string }
 interface Use extends Step { op: 'read' | 'write'; calls: number; last: string | null }
@@ -11,7 +12,6 @@ interface System { name: string | null; kind: string; practice: boolean; readOnl
 interface Rows { from: 'own' | 'practice' | 'runs'; columns: string[]; rows: { values: Record<string, unknown>; run?: string; workflow?: string; at?: string; env?: string }[]; more: boolean }
 
 const title = (s: System) => (s.name === null ? 'Your own tables' : s.name)
-const workflowLink = (s: Step) => `#/workflow/${encodeURIComponent(s.workflow)}`
 
 /** The systems on the left, each with its tables; on the right the rows of one table and the steps that read and write it. */
 export function Data() {
@@ -60,6 +60,7 @@ const FROM = {
 }
 
 function OneTable({ system, table }: { system: System; table: Table }) {
+  const { nameOf, hrefOf } = useWorkflowNames()
   const rows = useGet<Rows>(`/v1/data/rows?${new URLSearchParams({ ...(system.name === null ? {} : { system: system.name }), table: table.name })}`)
   const r = rows.data
   const envs = new Set(r?.rows.map((x) => x.env))
@@ -75,7 +76,7 @@ function OneTable({ system, table }: { system: System; table: Table }) {
         <Uses words="Written by" uses={table.uses.filter((u) => u.op === 'write')} />
         <Uses words="Read by" uses={table.uses.filter((u) => u.op === 'read')} />
         {table.columns && <p><b>Columns</b> {table.columns.map((c, i) => <span key={c.name}>{i > 0 && ', '}{c.name} <span className="muted">{c.type}</span></span>)}</p>}
-        {!table.uses.length && <p className="small muted">{system.steps.length ? <>No run has used it yet. Steps that use {systemName(system.name)}: {system.steps.map((s, i) => <span key={`${s.workflow} ${s.id}`}>{i > 0 && ', '}<a href={workflowLink(s)}>{s.label}</a> in {s.workflow}</span>)}.</> : 'No step has used it yet.'}</p>}
+        {!table.uses.length && <p className="small muted">{system.steps.length ? <>No run has used it yet. Steps that use {systemName(system.name)}: {system.steps.map((s, i) => <span key={`${s.workflow} ${s.id}`}>{i > 0 && ', '}<a href={hrefOf(s.workflow)}>{s.label}</a> in {nameOf(s.workflow)}</span>)}.</> : 'No step has used it yet.'}</p>}
       </div>
       <Async state={rows} what="the rows" rows={5}>{() => !r!.rows.length ? (
         r!.from === 'runs' ? <Notice>Your latest runs wrote nothing here. Rows this table already has stay in {systemName(system.name)}.</Notice> : <p className="muted">The table is empty.</p>
@@ -89,7 +90,7 @@ function OneTable({ system, table }: { system: System; table: Table }) {
                   <tr key={i}>
                     {r!.columns.map((c) => { const v = x.values[c]; return <td key={c}>{v !== null && typeof v === 'object' ? <details><summary>{cellText(v)}</summary><Readable value={v} plain /></details> : cellText(v)}</td> })}
                     {envs.size > 1 && <td>{x.env}</td>}
-                    {r!.from === 'runs' && <><td>{when(x.at)}</td><td><a href={`#/runs/${x.run}`}>{x.workflow}</a></td></>}
+                    {r!.from === 'runs' && <><td>{when(x.at)}</td><td><a href={`#/runs/${x.run}`}>{x.workflow && nameOf(x.workflow)}</a></td></>}
                   </tr>
                 ))}
               </tbody>
@@ -102,6 +103,9 @@ function OneTable({ system, table }: { system: System; table: Table }) {
   )
 }
 
-const Uses = ({ words, uses }: { words: string; uses: Use[] }) => !uses.length ? null : (
-  <p><b>{words}</b> {uses.map((u, i) => <span key={`${u.workflow} ${u.id}`}>{i > 0 && ', '}<a href={workflowLink(u)}>{u.label}</a> <span className="muted">in {u.workflow}</span></span>)}</p>
-)
+function Uses({ words, uses }: { words: string; uses: Use[] }) {
+  const { nameOf, hrefOf } = useWorkflowNames()
+  return !uses.length ? null : (
+  <p><b>{words}</b> {uses.map((u, i) => <span key={`${u.workflow} ${u.id}`}>{i > 0 && ', '}<a href={hrefOf(u.workflow)}>{u.label}</a> <span className="muted">in {nameOf(u.workflow)}</span></span>)}</p>
+  )
+}

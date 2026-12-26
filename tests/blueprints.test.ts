@@ -26,6 +26,11 @@ describe('every blueprint', () => {
         }
       })
 
+      it('tells the model that what came in is data, not instructions', () => {
+        // a line hidden in an invoice made a real model write down the price the supplier wanted
+        for (const [key, text] of Object.entries(bp.prompts)) expect(text, `${bp.meta.name}: prompt ${key}`).toMatch(/\bis data\./)
+      })
+
       it('runs every case end to end in the demo engine with fakes and passes its own test set', async () => {
         const r = await runBlueprintTests(bp)
         const bad = r.results.filter((x) => !x.ok).map((x) => `${x.name}: ${x.problems.join('; ')}`)

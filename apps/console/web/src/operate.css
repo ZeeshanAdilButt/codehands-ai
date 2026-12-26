@@ -460,6 +460,8 @@ button.sm.quiet.rd-more { min-height: 26px; padding: 0; text-decoration: underli
 .rv-table table { width: 100%; border-collapse: collapse; }
 .rv-table th { text-align: left; font-size: 12px; font-weight: 500; color: var(--muted); padding: 0 var(--s1) 2px; white-space: nowrap; }
 .rv-table td { padding: 2px; }
+/* the button that takes a line out stays in view while a wide table scrolls under it */
+.rv-table .rv-out { position: sticky; right: 0; background: var(--bg); }
 .rv-table [data-gone] td { padding: var(--s1) var(--s2); color: var(--muted); }
 .rv-table input, .rv-table select { width: 100%; min-width: 56px; min-height: 32px; padding-inline: var(--s2); }
 .rv-table [data-nowhere] { border-bottom: 2px dashed var(--warn); }
@@ -555,12 +557,12 @@ fieldset.rule { margin: 0; padding: 0 0 var(--s4); border: 0; border-bottom: 1px
 .pl-left, .pl-right { display: flex; flex-direction: column; gap: var(--s3); min-width: 0; }
 .pl-head { display: flex; justify-content: space-between; align-items: center; gap: var(--s2); min-height: 28px; }
 .pl-head h2, .pl-tries h2 { font-size: var(--t-lg); margin: 0; }
-.pl-steps { display: flex; flex-wrap: wrap; gap: var(--s1); }
-.pl-steps button { min-height: 28px; padding: 0 var(--s3); font-size: var(--t-sm); display: inline-flex; align-items: center; gap: 6px; }
-.pl-steps button[aria-pressed='true'] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
-.pl-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+.pl-flow { display: flex; flex-direction: column; align-items: flex-start; gap: var(--s1); margin-bottom: var(--s2); }
+.pl-flow .pl button[aria-pressed='true'] { border-color: var(--accent); background: var(--accent-soft); }
+.pl-flow .pl li[data-changed] .pl-note { color: var(--accent); }
+.pl-flow .pl li[data-state='plain'] > * { border-color: var(--line-soft); color: var(--muted); }
 .pl-prompt { display: flex; justify-content: space-between; align-items: center; gap: var(--s2); }
-.pl-prompt label { font: 500 var(--t-sm) var(--fm); overflow-wrap: anywhere; }
+.pl-prompt label { font-size: var(--t-sm); font-weight: 500; overflow-wrap: anywhere; }
 .pl-prompt select { width: auto; max-width: 60%; }
 .pl-left textarea { resize: vertical; }
 .pl-json summary { cursor: pointer; font-size: var(--t-sm); padding: var(--s1) 0; }

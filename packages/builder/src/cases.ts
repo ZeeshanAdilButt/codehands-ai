@@ -1,3 +1,4 @@
+import { isMap, isSeq, parseDocument } from 'yaml'
 import { edgePort, missingStartEdge, triggerId, type ProcessSpec, type TestCaseSpec } from './spec.ts'
 
 /**
@@ -126,6 +127,69 @@ export function checkableCases(spec: ProcessSpec): CaseReport {
     if (r.note) notes.push(r.note)
   }
   return { cases, notes }
+}
+
+// ---- The cases of an example ---------------------------------------------------------------------------------------
+
+/** What a copied case says once its expectation no longer belongs to this workflow. */
+export const NOT_CHECKED = 'The example expected something else than this workflow does. Run it, look at the result, and write down what you expect.'
+
+/**
+ * Whether what a case of an example expects can still happen in this workflow. Its path is the order in which the run
+ * recorded the boxes, so it is not walked arrow by arrow: two branches can be mixed. Every box must exist and be reached
+ * from an earlier one, and in a finished run a box with one plain way on must be followed. A for-each is looked through,
+ * because the run does not record it.
+ */
+export function exampleFits(spec: ProcessSpec, expect: unknown): boolean {
+  if (!expect || typeof expect !== 'object' || Array.isArray(expect)) return true
+  const e = expect as { status?: unknown; path?: unknown; outputs?: unknown }
+  const start = triggerId(spec)
+  const known = new Set([start, ...spec.steps.map((s) => s.id)])
+  const checked = e.outputs && typeof e.outputs === 'object' ? Object.keys(e.outputs).map((k) => k.split('.')[0]) : []
+  if (checked.some((id) => !known.has(id))) return false
+  if (!Array.isArray(e.path) || !e.path.length) return true
+  const path = e.path.map(String)
+  if (path[0] !== start || path.some((id) => !known.has(id))) return false
+  const out = arrows(spec)
+  const isLoop = (id: string) => spec.steps.find((s) => s.id === id)?.kind === 'for-each'
+  const after = (id: string, seen = new Set<string>()): string[] =>
+    (out.get(id) ?? []).flatMap((a) => {
+      if (!isLoop(a.to)) return [a.to]
+      if (seen.has(a.to)) return []
+      return after(a.to, new Set([...seen, a.to]))
+    })
+  const reached = new Set([start])
+  for (const id of path) {
+    if (!reached.has(id)) return false
+    for (const to of after(id)) reached.add(to)
+  }
+  if (e.status !== 'finished') return true
+  return path.every((id) => {
+    const ways = out.get(id) ?? []
+    // a list can be empty, and a box with named exits can end the run at one that leads nowhere
+    if (!ways.length || ways.some((a) => a.port !== 'default' || isLoop(a.to))) return true
+    return ways.some((a) => path.includes(a.to))
+  })
+}
+
+/**
+ * The test cases of the example a workflow started from, made to fit what the interview turned it into. The input of a
+ * case is always kept, so it is still something to run. Text that fits comes back unchanged.
+ */
+export function fitExampleCases(spec: ProcessSpec, casesYaml: string): { content: string; loose: string[] } {
+  const doc = parseDocument(casesYaml)
+  const cases = doc.get('cases')
+  if (doc.errors.length || !isSeq(cases)) return { content: casesYaml, loose: [] }
+  const loose: string[] = []
+  for (const item of cases.items) {
+    if (!isMap(item)) continue
+    const c = item.toJS(doc) as { name?: unknown; expect?: unknown }
+    if (exampleFits(spec, c.expect)) continue
+    item.set('expect', NOT_CHECKED)
+    item.delete('answers')
+    loose.push(String(c.name))
+  }
+  return loose.length ? { content: doc.toString({ lineWidth: 0 }), loose } : { content: casesYaml, loose }
 }
 
 /** Boxes where a run can end, and which of them a checkable case reaches. For the README. */

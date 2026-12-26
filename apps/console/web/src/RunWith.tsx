@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { PUT, useGet } from './api'
-import { Button, Fact, Field, Loading, Notice, Select, confirmDialog, toast } from './ui'
+import { Button, Fact, Field, LinkButton, Loading, Notice, Select, confirmDialog, toast } from './ui'
+import { useWorkflowNames } from './workflow-names'
 
 interface Program { model: string; label: string; found: boolean; ready: boolean; paidByKey?: boolean; say?: string }
 interface RunWithView { model: string | null; chosen: boolean; programs: Program[]; models: string[]; local: string[]; live: { workflow: string; model: string | null }[] }
@@ -9,8 +10,8 @@ const LOCAL: Record<string, string> = { 'local/claude-code': 'Claude Code on thi
 /** Who a model is, in the words of the settings. */
 export const answerName = (model: string) => LOCAL[model] ?? (model.startsWith('fake') ? 'Practice answers' : model)
 export const onPlan = (model: string) => model in LOCAL
-/** A model in a list to pick from: the stand-ins keep their own names there, because there are two. */
-export const modelLabel = (model: string) => LOCAL[model] ?? model
+/** A model in a list to pick from. The stand-ins say that they are for practice, and which of them it is. */
+export const modelLabel = (model: string) => LOCAL[model] ?? (model.startsWith('fake-') ? `Practice answers, ${model.slice(5)}` : model)
 /** The programs of this computer that a step can name. Asks nothing of them. */
 export const useLocalModels = () => useGet<RunWithView>('/api/ai/run-with?offer=1').data?.local ?? []
 
@@ -29,6 +30,7 @@ async function choose(model: string | null, live = false): Promise<boolean> {
 
 /** "Run workflows with" in AI settings. */
 export function RunWithCard({ atOnce, save }: { atOnce: number; save: (patch: Record<string, unknown>) => Promise<boolean> }) {
+  const { nameOf } = useWorkflowNames()
   const [fresh, setFresh] = useState(0)
   const v = useGet<RunWithView>(`/api/ai/run-with${fresh ? `?fresh=1&n=${fresh}` : ''}`)
   const [busy, setBusy] = useState(false)
@@ -41,7 +43,7 @@ export function RunWithCard({ atOnce, save }: { atOnce: number; save: (patch: Re
   const other = d?.live.filter((x) => x.model !== d.model) ?? []
   const now = d?.model ? answerName(d.model) : 'practice answers'
   const moveLive = async () => {
-    if (await confirmDialog({ title: `Run what is live with ${now}?`, body: <p>{other.map((x) => x.workflow).join(', ')}. New runs use it from now on. Roll back on the Deployments screen undoes it.</p>, confirmLabel: 'Change' })) await set(d!.model, true)
+    if (await confirmDialog({ title: `Run what is live with ${now}?`, body: <p>{other.map((x) => nameOf(x.workflow)).join(', ')}. New runs use it from now on. Roll back on the Deployments screen undoes it.</p>, confirmLabel: 'Change' })) await set(d!.model, true)
   }
   const api = d?.model && !onPlan(d.model) ? d.model : undefined
   const row = (key: string, checked: boolean, label: string, note: string | undefined, pick: () => void, disabled = false) => (
@@ -60,7 +62,7 @@ export function RunWithCard({ atOnce, save }: { atOnce: number; save: (patch: Re
             {api && <Field label="Model"><Select value={api} disabled={busy} onChange={(e) => void set(e.target.value)}>{[...new Set([api, ...d.models])].map((m) => <option key={m}>{m}</option>)}</Select></Field>}
             {row('practice', !d.model, 'Practice answers', 'Free and made up, for trying things out.', () => void set(null))}
           </div>
-          {other.length > 0 && <div className="row"><span className="small">Live workflows keep what they were published with: {other.map((x) => `${x.workflow} (${x.model ? answerName(x.model) : 'practice answers'})`).join(', ')}.</span><Button size="sm" disabled={busy} onClick={() => void moveLive()}>{other.length === 1 ? 'Change it too' : 'Change them too'}</Button></div>}
+          {other.length > 0 && <div className="row"><span className="small">Live workflows keep what they were published with: {other.map((x) => `${nameOf(x.workflow)} (${x.model ? answerName(x.model) : 'practice answers'})`).join(', ')}.</span><Button size="sm" disabled={busy} onClick={() => void moveLive()}>{other.length === 1 ? 'Change it too' : 'Change them too'}</Button></div>}
           {d.programs.length > 0 && (
             <Field label="Steps at the same time" help="For Claude Code and Codex. The others wait in line.">
               <Select style={{ width: 'auto' }} value={String(atOnce)} onChange={(e) => void save({ localAtOnce: Number(e.target.value) })}>{[1, 2, 3, 4, 6, 8].map((n) => <option key={n}>{n}</option>)}</Select>
@@ -74,6 +76,7 @@ export function RunWithCard({ atOnce, save }: { atOnce: number; save: (patch: Re
 
 /** On Home until a choice is made: use the Claude Code or Codex that is already here, in one click. */
 export function RunWithOffer() {
+  const { nameOf } = useWorkflowNames()
   const v = useGet<RunWithView>('/api/ai/run-with?offer=1')
   const [busy, setBusy] = useState(false)
   const d = v.data
@@ -88,11 +91,15 @@ export function RunWithOffer() {
   if (!ready.length) {
     const p = d.programs.find((x) => x.found && !x.ready) ?? d.programs.find((x) => !x.ready)
     if (!p) return null
-    return <Notice action={no}><b>Workflows give practice answers now.</b> To run them with {p.label}: {p.say}</Notice>
+    return (
+      <Notice action={<span className="row"><LinkButton size="sm" href="#/settings">Set up {p.label.replace(' on this computer', '')}</LinkButton>{no}</span>}>
+        <b>Workflows give practice answers now.</b> They are free and made up, so you can try everything. For real answers, use your own Claude or Codex plan.
+      </Notice>
+    )
   }
   return (
     <Notice tone="good" action={<span className="row">{ready.map((p) => <Button key={p.model} size="sm" disabled={busy} onClick={() => void set(p.model)}>Use {p.label.replace(' on this computer', '')}</Button>)}{no}</span>}>
-      <b>Run your workflows with {ready.map((p) => p.label.replace(' on this computer', '')).join(' or ')} on this computer.</b> It uses the plan you already have, without an API key.{d.live.length > 0 && ` This also changes what is live now: ${d.live.map((x) => x.workflow).join(', ')}.`}
+      <b>Run your workflows with {ready.map((p) => p.label.replace(' on this computer', '')).join(' or ')} on this computer.</b> It uses the plan you already have, without an API key.{d.live.length > 0 && ` This also changes what is live now: ${d.live.map((x) => nameOf(x.workflow)).join(', ')}.`}
     </Notice>
   )
 }

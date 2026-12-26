@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import { envOf, type CliOptions } from './claude-cli.ts'
@@ -27,9 +27,15 @@ export function findVSCodeCodex(profile: string | undefined, arch = process.arch
   }
 }
 
+/** The ChatGPT app for Mac brings its own Codex and does not put it on PATH. An app is installed for everybody or for one person. */
+export function findChatGptCodex(home: string | undefined, everybody = '/Applications'): string | undefined {
+  if (!home || !isAbsolute(home)) return
+  return [everybody, join(home, 'Applications')].map((dir) => join(dir, 'ChatGPT.app', 'Contents', 'Resources', 'codex-cli', 'bin', 'codex')).find((exe) => existsSync(exe))
+}
+
 /** Use the same local installation for Ask AI, builds and the desktop project terminal. */
 export function findCodex(env: NodeJS.ProcessEnv = process.env) {
-  return findExecutable('codex', env) ?? (process.platform === 'win32' ? findVSCodeCodex(env.USERPROFILE) : undefined)
+  return findExecutable('codex', env) ?? (process.platform === 'win32' ? findVSCodeCodex(env.USERPROFILE) : process.platform === 'darwin' ? findChatGptCodex(env.HOME) : undefined)
 }
 
 /** Which login `codex login status` reports ("Logged in using ChatGPT" or "... an API key"), and who pays for it. */

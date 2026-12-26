@@ -132,9 +132,10 @@ function watch(page: Page, where: () => string) {
   })
 }
 
+/** `workspace` empty: nothing is chosen before sign-in, as for a person who comes for the first time. */
 async function signIn(page: Page, email: string, password: string, workspace: string) {
   await page.goto(base)
-  await page.evaluate((w) => { try { localStorage.setItem('jiffy-workspace', w) } catch { /* blocked */ } }, workspace)
+  if (workspace) await page.evaluate((w) => { try { localStorage.setItem('jiffy-workspace', w) } catch { /* blocked */ } }, workspace)
   await page.reload()
   await page.fill('input[type=email], input[type=text]', email)
   await page.fill('input[type=password]', password)
@@ -155,6 +156,16 @@ interface Combo { name: string; width: number; height: number; scheme: 'light' |
 
 /** What the Operate walk (console-walk-operate.ts) borrows from this file. */
 const helpers = (): Helpers => ({ base, shots, api, watch, inspect, signIn, newContext, report, refusing: (on) => { refusing = on } })
+
+/** The moment after sign-in, before a workspace is chosen: the menu must not ask for what belongs to one (the server refuses it). */
+async function walkFirstSignIn(browser: Browser, combo: Combo, creds: { owner: string; password: string }) {
+  const ctx = await newContext(browser, { viewport: { width: combo.width, height: combo.height }, colorScheme: combo.scheme })
+  const page = await ctx.newPage()
+  watch(page, () => `first sign in, no workspace chosen @ ${combo.name}`)
+  await signIn(page, creds.owner, creds.password, '')
+  await page.waitForTimeout(1500)
+  await ctx.close()
+}
 
 async function walkAgency(browser: Browser, combo: Combo, creds: { owner: string; password: string }) {
   const ctx = await newContext(browser, { viewport: { width: combo.width, height: combo.height }, colorScheme: combo.scheme })
@@ -280,7 +291,7 @@ async function walkInteractions(browser: Browser, combo: Combo, creds: { owner: 
   await step('connections: confirm before a test', async () => { await go('/connections'); await page.click('button:has-text("Test") >> nth=0'); await page.waitForSelector('.modal'); await page.keyboard.press('Escape'); await needClosed('the confirm dialog', '.modal') })
 
   // the client folder: drawer, code, files
-  await step('client box drawer', async () => { await go('/clients/demo-orders'); await page.click(`.react-flow__node >> nth=${phone ? 1 : 4}`); await page.waitForSelector('.drawer') })
+  await step('client box drawer', async () => { await go('/clients/demo-orders?tab=canvas'); await page.click(`.react-flow__node >> nth=${phone ? 1 : 4}`); await page.waitForSelector('.drawer') })
   await step('client drawer code tab', async () => { await page.click('.drawer [role=tab]:has-text("Code")'); await page.waitForTimeout(600) })
   await step('client drawer closes', async () => { await page.keyboard.press('Escape'); await needClosed('the drawer', '.drawer') })
   // a test run must always end in something a person can read: press Run a test and fail if no result panel appears
@@ -298,9 +309,9 @@ async function walkInteractions(browser: Browser, combo: Combo, creds: { owner: 
     if (/\{"|\[object|undefined|NaN/.test(text)) throw new Error(`${what}: the result shows raw data (${text.slice(0, 160)})`)
     return text
   }
-  await step('workflow page: Run a test finishes a clean order', async () => { await go('/workflow/order-intake'); const t = await pressRunTest('order-intake', /clean order/); if (!/Finished/.test(t)) throw new Error(`the clean order did not finish: ${t.slice(0, 200)}`) })
-  await step('workflow page: the unknown product waits for a person', async () => { await go('/workflow/order-intake'); const t = await pressRunTest('order-intake unknown product', /unknown product goes/); if (!/Waiting for a person/.test(t) || !(await page.locator('#run-test a:has-text("Open Review")').count())) throw new Error(`expected a wait with a link to Review: ${t.slice(0, 200)}`) })
-  await step('client folder: Run a test shows a result', async () => { await go('/clients/demo-orders'); await pressRunTest('demo-orders') })
+  await step('workflow page: Run a test finishes a clean order', async () => { await go('/workflow/order-intake?tab=tests'); const t = await pressRunTest('order-intake', /clean order/); if (!/Finished/.test(t)) throw new Error(`the clean order did not finish: ${t.slice(0, 200)}`) })
+  await step('workflow page: the unknown product waits for a person', async () => { await go('/workflow/order-intake?tab=tests'); const t = await pressRunTest('order-intake unknown product', /unknown product goes/); if (!/Waiting for a person/.test(t) || !(await page.locator('#run-test a:has-text("Open Review")').count())) throw new Error(`expected a wait with a link to Review: ${t.slice(0, 200)}`) })
+  await step('client folder: Run a test shows a result', async () => { await go('/clients/demo-orders?tab=tests'); await pressRunTest('demo-orders') })
   await step('client file view', async () => { await page.click('.list button.list-item >> nth=0'); await page.waitForSelector('.drawer'); await page.waitForTimeout(400); await page.keyboard.press('Escape') })
   // forms
   await step('ask ai new interview form', async () => { await go('/ask'); await page.waitForSelector('textarea') })
@@ -324,7 +335,7 @@ async function walkCanvas(browser: Browser, creds: { owner: string; password: st
   let where = 'canvas'
   watch(page, () => where)
   await signIn(page, creds.owner, creds.password, 'demo-shop')
-  await page.goto(`${base}/#/workflow/order-intake-demo`)
+  await page.goto(`${base}/#/workflow/order-intake-demo?tab=canvas`)
   await page.waitForSelector('.react-flow__node')
   await page.waitForTimeout(500)
   const view = () => page.evaluate(() => {
@@ -410,6 +421,7 @@ try {
       continue
     }
     await walkSignedOut(browser, c)
+    await walkFirstSignIn(browser, c, creds)
     await walkAgency(browser, c, creds)
     await walkClient(browser, c, creds)
     await walkInteractions(browser, c, creds)

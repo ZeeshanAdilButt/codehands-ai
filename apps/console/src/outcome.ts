@@ -32,6 +32,8 @@ export interface Outcome {
   failedBox?: { id: string; label: string }
   cause?: string
   waiting?: { reviewId: string; box: string; question: string }[]
+  /** Why a run that finished did less than its steps promise: a list with nothing in it. */
+  note?: string
 }
 
 interface ViewLike {
@@ -42,7 +44,8 @@ interface ViewLike {
   waitingFor?: { nodeId: string; kind: string; until?: string | null } | null
 }
 interface IrLike {
-  nodes: Record<string, { label?: string }>
+  nodes: Record<string, { label?: string; use?: string; over?: unknown }>
+  edges?: { from: string; port: string; to: string }[]
 }
 
 const labelOf = (ir: IrLike | undefined, id: string) => ir?.nodes?.[id]?.label ?? id
@@ -99,6 +102,20 @@ const REFUSAL_NEXT: Record<Refusal, string> = {
   deployment: 'Deploy the workflow as a draft first.',
 }
 
+/** A for-each is not a step the run records, so a list with nothing in it would leave no trace: the run just ends. */
+function emptyLists(ir: IrLike | undefined, nodes: ViewLike['nodes']): string | undefined {
+  const edges = ir?.edges ?? []
+  const said = Object.entries(ir?.nodes ?? {}).flatMap(([id, n]) => {
+    if (n.use !== 'flow/for-each') return []
+    const reached = edges.some((e) => e.to === id && nodes.some((r) => r.nodeId === e.from && r.status === 'ok' && (r.port ?? 'default') === e.port))
+    const worked = edges.some((e) => e.from === id && e.port !== 'done' && nodes.some((r) => r.nodeId === e.to))
+    if (!reached || worked) return []
+    const list = typeof n.over === 'string' ? n.over.split('.').at(-1)! : 'list'
+    return [`"${labelOf(ir, id)}" had nothing to do, because ${list === 'attachments' ? 'the input has no attachment' : `the list "${list}" is empty`}. The steps after it did not run.`]
+  })
+  return said.length ? said.join(' ') : undefined
+}
+
 export function describeOutcome(view: ViewLike, ir?: IrLike): Outcome {
   const { run } = view
   const nodes = [...view.nodes].sort((a, b) => String(a.startedAt ?? '').localeCompare(String(b.startedAt ?? '')))
@@ -132,7 +149,8 @@ export function describeOutcome(view: ViewLike, ir?: IrLike): Outcome {
   }
   if (run.status === 'cancelled') return { ...base, outputs: lastOut, kind: 'cancelled', headline: 'Cancelled', detail: 'The run was stopped before it finished.' }
   if (run.status === 'finished') {
-    return { ...base, outputs: lastOut, kind: 'finished', headline: 'Finished', detail: `It went through ${path.length} step${path.length === 1 ? '' : 's'} and finished without a person.` }
+    const note = emptyLists(ir, nodes)
+    return { ...base, ...(note ? { note } : {}), outputs: lastOut, kind: 'finished', headline: 'Finished', detail: `It went through ${path.length} step${path.length === 1 ? '' : 's'} and finished without a person.` }
   }
   // failed
   const failedNode = [...nodes].reverse().find((n) => n.status === 'failed')

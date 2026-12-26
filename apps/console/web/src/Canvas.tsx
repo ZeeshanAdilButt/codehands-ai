@@ -3,6 +3,7 @@ import { Background, Controls, Handle, MarkerType, MiniMap, Panel, Position, Rea
 import '@xyflow/react/dist/style.css'
 import type { BoxStat } from './canvas-stats'
 import { UndoStack } from './history'
+import { modelLabel } from './RunWith'
 import { Icon, KIND_LABEL, KindIcon, Menu, ToolbarDivider, Tooltip, type IconName } from './ui'
 import { BOX_H, BOX_W, assignRanks, chooseCols, computeFit, layoutGraph, type Bounds, type Pos } from './layout'
 
@@ -40,7 +41,7 @@ const Box = memo(function Box({ data }: NodeProps<Node<BoxData>>) {
       {note && <div className="box-note">{note}</div>}
       {meta && (
         <div className="box-meta">
-          {stat.model && <span title="Model">{stat.model}</span>}
+          {stat.model && <span title="Model">{modelLabel(stat.model)}</span>}
           {stat.successRate != null && <span title="Success rate"><Icon name="checkCircle" size={11} />{Math.round(stat.successRate * 100)}%</span>}
           {stat.successRate === null && stat.runs ? <span title="Too few finished runs for a success rate">{stat.runs} {stat.runs === 1 ? 'run' : 'runs'}</span> : null}
           {stat.costUsd && stat.runs ? <span title="Cost so far">{usdShort(stat.costUsd)}</span> : null}
@@ -271,7 +272,8 @@ function Inner({ graph, selected, onSelect, statuses, notes, stats, editing, siz
     >
       <Background gap={18} size={1} />
       <Controls showInteractive={false} showFitView={false} position="top-right" orientation="horizontal" />
-      <MiniMap style={{ width: 160, height: 100 }} pannable zoomable ariaLabel="Overview of the whole workflow" nodeColor="var(--muted)" nodeStrokeWidth={0} />
+      {/* a small workflow fits on the screen: there the map would only cover its last steps */}
+      {nodes.length > 12 && <MiniMap style={{ width: 160, height: 100 }} pannable zoomable ariaLabel="Overview of the whole workflow" nodeColor="var(--muted)" nodeStrokeWidth={0} />}
       <Panel position="top-left" className="canvas-tools">
         <div role="toolbar" aria-label="Canvas tools" className="toolbar" style={{ gap: 2 }}>
           {editing?.onAddBox && tb('plus', 'Add step', editing.onAddBox)}

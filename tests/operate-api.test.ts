@@ -38,6 +38,31 @@ describe('the Runs screen list', () => {
     expect(next.body.total).toBe(5)
   })
 
+  it('answers 400, not 500, to a limit or an offset that is not a number', async () => {
+    for (const bad of ['limit=abc', 'offset=x', 'limit=1e999', 'offset=NaN']) {
+      const r = await call('GET', `/v1/run-list?${bad}`)
+      expect([bad, r.status]).toEqual([bad, 400])
+      expect(r.body.error).toMatch(/must be a number/)
+    }
+    // a number that is out of range is still clamped, as before
+    expect((await call('GET', '/v1/run-list?limit=0&offset=-3')).status).toBe(200)
+    expect((await call('GET', '/v1/run-list?limit=999')).body.items.length).toBe(5)
+  })
+
+  it('answers 400, not 500, to an alerts limit that is not a number, and keeps it between 1 and 500', async () => {
+    const bad = await call('GET', '/v1/alerts?limit=abc')
+    expect(bad.status).toBe(400)
+    expect(bad.body.error).toMatch(/limit must be a number/)
+    for (const limit of ['0', '-4', '100000']) expect([limit, (await call('GET', `/v1/alerts?limit=${limit}`)).status]).toEqual([limit, 200])
+  })
+
+  it('answers 400, not 500, to a canary comparison with a date that is not a date', async () => {
+    const bad = await call('GET', '/v1/monitoring/triage/compare?since=garbage')
+    expect(bad.status).toBe(400)
+    expect(bad.body.error).toMatch(/since must be a date/)
+    expect((await call('GET', '/v1/monitoring/triage/compare?since=2020-01-01')).status).toBe(200)
+  })
+
   it('filters by status (several at once), customer, trigger and words, and counts ignore the status filter', async () => {
     const failed = await call('GET', '/v1/run-list?status=failed')
     expect(failed.body.items).toHaveLength(3)
@@ -153,12 +178,14 @@ describe('tests in one call', () => {
     const next = await p.services.deployments.retune(T, base, { prompts: { 'sort.main': v.id } })
     await call('POST', `/v1/workflows/triage/bundles/${next.id}/score`)
     const m = (await call('GET', '/v1/workflows/triage/test-matrix')).body
-    expect(m.cases.map((c: any) => c.name)).toEqual(['plain refund', 'greeting'])
-    expect(m.cases[0]).toMatchObject({ tags: ['refund'], expected: expect.anything(), input: { text: 'refund please' } })
+    // two cases saved in the same millisecond stand in the order of their random ids, so they are found by name
+    expect(m.cases.map((c: any) => c.name).sort()).toEqual(['greeting', 'plain refund'])
+    const refund = m.cases.find((c: any) => c.name === 'plain refund')
+    expect(refund).toMatchObject({ tags: ['refund'], expected: expect.anything(), input: { text: 'refund please' } })
     expect(m.bundles[0].id).toBe(next.id)
     expect(m.bundles.find((b: any) => b.id === base).labels).toContain('live')
     expect(Object.keys(m.results[base])).toHaveLength(2)
-    expect(m.results[base][m.cases[0].id]).toMatchObject({ score: 1, misses: [], status: 'finished' })
+    expect(m.results[base][refund.id]).toMatchObject({ score: 1, misses: [], status: 'finished' })
     expect((await call('GET', '/v1/workflows/triage/test-matrix?bundles=1')).body.bundles).toHaveLength(1)
     expect((await call('GET', '/v1/workflows/none/test-matrix')).body).toEqual({ cases: [], bundles: [], results: {} })
   })

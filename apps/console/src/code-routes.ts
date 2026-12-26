@@ -4,6 +4,7 @@ import { Hono } from 'hono'
 import { requestFields, type Env } from '@ap/control-api'
 import { can } from '@ap/services'
 import { parseWorkflowYaml, type ComponentRegistry, type WorkflowIR } from '@ap/core'
+import { PROMPT_FILE, deployedFiles } from './draft-behind.ts'
 import { changedSinceDeploy, checkClient, clientSlug, explainFile, explainFiles, folderFile, listFolder, readClientIr, readFolderFile, textHash, type CheckLine, type FolderFile, type LoadReport } from '@ap/builder'
 import { parse as parseYaml } from 'yaml'
 import { z } from 'zod'
@@ -116,13 +117,10 @@ export function codeRoutes(c: ConsoleContext, h: FolderTools) {
     const bundle = since && (await s.deployments.get(h.tenant(), labels[since].bundleId))
     if (!bundle) return none()
     const root = h.clientDir(name)
-    const files = listFolder(root).filter((f) => /^(workflow\.yaml|tables\.yaml|prompts\/.+|schemas\/.+|components\/.+)$/.test(f.path)).flatMap((f) => {
-      const read = readFolderFile(root, f.path)
-      return read && 'content' in read ? [{ path: f.path, text: read.content }] : []
-    })
+    const files = deployedFiles(root)
     const prompts: Record<string, string> = {}
     for (const f of files) {
-      const key = /^prompts\/(.+)\.md$/.exec(f.path)?.[1]
+      const key = PROMPT_FILE.exec(f.path)?.[1]
       const pinned = key && bundle.tuning.prompts[key]
       const v = pinned && (await s.prompts.versions(h.tenant(), key)).find((x) => x.id === pinned)
       if (key && v) prompts[key] = v.text

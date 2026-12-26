@@ -161,6 +161,7 @@ describe('the console server as the desktop app runs it', () => {
       expect(r.northwindBefore).toEqual({ samples: 0, canAdd: true })
       expect(r.northwindAdded).toBe(7)
       expect(r.northwindResult).toMatch(/Finished/)
+      expect(r.pdfResult).toMatch(/^finished/)
     } finally {
       await s.stop()
     }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { spawnSync } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { removeDir, tempDir } from './tmp.ts'
@@ -36,5 +36,19 @@ describe('settings that are checked before anything is opened', () => {
 
   it('the database password in the template is empty, so compose stops before Postgres is set up with it', () => {
     expect(readFileSync(join(root, 'deploy/env/agency-cloud.env.example'), 'utf8')).toMatch(/^POSTGRES_PASSWORD=\r?$/m)
+  })
+})
+
+describe('the embedded database takes one program at a time', () => {
+  it('ops leaves it alone while another program has it open', async () => {
+    const dir = tempDir('ap-in-use-')
+    // what a running console writes beside its database
+    writeFileSync(join(dir, 'db.pid'), String(process.pid))
+    const r = spawnSync(process.execPath, ['--import', 'tsx', 'apps/cli/src/ops.ts', 'outbox'], { cwd: root, env: { ...process.env, DATABASE_URL: '', AP_DATA_DIR: dir }, encoding: 'utf8', timeout: 120_000 })
+    const opened = existsSync(join(dir, 'db'))
+    await removeDir(dir)
+    expect(r.status).toBe(1)
+    expect(r.stderr).toContain('Stop the console first')
+    expect(opened).toBe(false)
   })
 })

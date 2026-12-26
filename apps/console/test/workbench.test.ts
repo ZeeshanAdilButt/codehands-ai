@@ -234,6 +234,17 @@ describe('Canvas editing: palette, arrows and deleting a box change workflow.yam
     const updatedCase = await call('builder', 'POST', '/api/clients/demo-orders/cases', { name: 'Deterministic sample', input: { messageId: '<det-1>', from: 'buyer@acme.test', subject: 'PO 101', body: '12 widgets' }, expect: 'finished' })
     expect(updatedCase.status).toBe(200)
     expect(updatedCase.body.replaced).toBe(true)
+
+    const at = updatedCase.body.cases.findIndex((c: any) => c.name === 'Deterministic sample')
+    const url = `/api/clients/demo-orders/cases/${at}`
+    expect((await call('owner', 'POST', '/api/clients/demo-orders/cases', { name: 'Deterministic sample', input: { subject: 'other' }, fresh: true })).status).toBe(409)
+    expect((await call('owner', 'GET', url)).body).toMatchObject({ name: 'Deterministic sample', input: { subject: 'PO 101' }, expect: 'finished' })
+    expect((await call('builder', 'PUT', url, { was: 'an older name', name: 'x' })).status).toBe(409)
+    const saved = await call('builder', 'PUT', url, { was: 'Deterministic sample', name: 'Twelve widgets', expect: { status: 'waiting', path: ['email'] } })
+    expect(saved.status).toBe(200)
+    expect(saved.body.cases[at]).toMatchObject({ name: 'Twelve widgets', input: { subject: 'PO 101' }, expect: { status: 'waiting', path: ['email'] } })
+    expect((await call('owner', 'DELETE', `${url}?was=Twelve%20widgets`)).body.cases.some((c: any) => c.name === 'Twelve widgets')).toBe(false)
+    expect((await call('owner', 'GET', '/api/clients/demo-orders/cases/999')).status).toBe(404)
   })
 })
 
@@ -247,15 +258,15 @@ describe('Rerun from a single box', () => {
     expect(src.run.status).toBe('finished')
     box = (await GET(`/api/runs/${runId}/box/read`)).body
     expect(box.prompts).toHaveLength(1)
-    expect(box.prompts[0]).toMatchObject({ key: 'read-order.main' })
+    expect(box.prompts[0]).toMatchObject({ key: 'demo-orders.read-order.main' })
     expect(box.prompts[0].text.length).toBeGreaterThan(20)
     expect(box.models).toEqual(expect.arrayContaining(['fake-fast', 'fake-reader']))
   })
 
   it('reruns with a changed prompt: the earlier boxes are answered from the record, nothing real is called', async () => {
-    const r = await rerun({ nodeId: 'read', promptKey: 'read-order.main', promptText: box.prompts[0].text + '\nBe brief.' })
+    const r = await rerun({ nodeId: 'read', promptKey: 'demo-orders.read-order.main', promptText: box.prompts[0].text + '\nBe brief.' })
     expect(r.status).toBe(200)
-    expect(r.body).toMatchObject({ from: 'read', changedPrompt: 'read-order.main' })
+    expect(r.body).toMatchObject({ from: 'read', changedPrompt: 'demo-orders.read-order.main' })
     const out = (await GET(`/v1/runs/${r.body.runId}`)).body
     expect(out.run.mode).toBe('replay')
     expect(out.run.parentRunId ?? out.run.parent_run_id).toBe(runId)
@@ -312,7 +323,7 @@ describe('Rerun from a single box', () => {
 describe('the prompts of a run, for the Replay dialog', () => {
   it('lists the prompt keys and the text the run really used', async () => {
     const p = (await GET(`/api/runs/${runId}/prompts`)).body
-    expect(p.map((x: any) => x.key)).toContain('read-order.main')
+    expect(p.map((x: any) => x.key)).toContain('demo-orders.read-order.main')
     expect(p[0].text.length).toBeGreaterThan(20)
   })
 })

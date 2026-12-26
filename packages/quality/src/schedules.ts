@@ -235,16 +235,25 @@ export class ScheduleService {
     let fired = 0
     let deduped = 0
     const errors: unknown[] = []
+    // the first time that could not be started, and the last one that was
+    let failedAt: Date | undefined
+    let startedAt: Date | undefined
     for (const at of fire) {
       let r: { runId: string; deduped: boolean }
       try {
         r = await this.starter.api(tenantId, s.workflow, s.input ?? {}, { requestId: `sched:${s.id}:${at.toISOString()}`, customer: s.customer ?? undefined, kind: 'schedule' })
       } catch (e) {
         errors.push(e)
-        await db.query(`insert into schedule_fires (tenant_id, id, schedule_id, scheduled_for, status, note) values ($1,$2,$3,$4,'failed',$5)`, [tenantId, newId('fire'), s.id, at.toISOString(), String((e as Error).message)])
+        failedAt ??= at
+        // a retry on the next tick fails again for the same time: say so once
+        const told = await db.query(`select 1 from schedule_fires where schedule_id = $1 and scheduled_for = $2 and status = 'failed' limit 1`, [s.id, at.toISOString()])
+        if (!told.length) await db.query(`insert into schedule_fires (tenant_id, id, schedule_id, scheduled_for, status, note) values ($1,$2,$3,$4,'failed',$5)`, [tenantId, newId('fire'), s.id, at.toISOString(), String((e as Error).message)])
         continue
       }
-      await db.query(
+      startedAt = at
+      // while an earlier time is retried, the later ones are asked for again on every tick: write each down once
+      const written = r.deduped && (await db.query(`select 1 from schedule_fires where schedule_id = $1 and scheduled_for = $2 and status = 'fired' limit 1`, [s.id, at.toISOString()])).length > 0
+      if (!written) await db.query(
         `insert into schedule_fires (tenant_id, id, schedule_id, scheduled_for, status, run_id, deduped, note) values ($1,$2,$3,$4,'fired',$5,$6,$7)`,
         [tenantId, newId('fire'), s.id, at.toISOString(), r.runId, r.deduped, missedNote(at, now, grace)],
       )
@@ -256,8 +265,11 @@ export class ScheduleService {
     for (const at of skip.slice(-SKIPPED_LISTED)) {
       await db.query(`insert into schedule_fires (tenant_id, id, schedule_id, scheduled_for, status, note) values ($1,$2,$3,$4,'skipped',$5)`, [tenantId, newId('fire'), s.id, at.toISOString(), `missed, policy ${policy}`])
     }
+    // A time that could not be started stays due, so the next tick tries it again (the request id is the same, so a time that did start is not started twice).
+    // It is given up on after an hour, or when the missed-time policy no longer starts it: then it moves on like any missed time.
+    const retry = failedAt && now.getTime() - failedAt.getTime() <= RETRY_FAILED_MS ? failedAt : undefined
     // move on only if nobody else did (compare and set on the old next time)
-    await db.query('update schedules set next_run_at = $3, last_run_at = coalesce($4::timestamptz, last_run_at) where id = $1 and next_run_at = $2', [s.id, first.toISOString(), t.toISOString(), fire.at(-1)?.toISOString() ?? null])
+    await db.query('update schedules set next_run_at = $3, last_run_at = coalesce($4::timestamptz, last_run_at) where id = $1 and next_run_at = $2', [s.id, first.toISOString(), (retry ?? t).toISOString(), startedAt?.toISOString() ?? null])
     return { fired, skipped: dropped + skip.length, deduped, errors }
   }
 
@@ -276,6 +288,8 @@ export class ScheduleService {
 
 /** Missed times written down one by one after an outage; older ones are one line with their count. */
 const SKIPPED_LISTED = 100
+/** How long a time that could not be started is tried again, tick after tick. */
+const RETRY_FAILED_MS = 3600_000
 
 function missedNote(at: Date, now: Date, grace: number): string | null {
   return now.getTime() - at.getTime() > grace ? `late by ${Math.round((now.getTime() - at.getTime()) / 1000)} s (missed run)` : null

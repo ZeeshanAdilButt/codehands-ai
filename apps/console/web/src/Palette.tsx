@@ -3,11 +3,13 @@ import { createPortal } from 'react-dom'
 import { GET } from './api'
 import { Icon, KeyHint, useDialog, type IconName } from './ui'
 import { rankCommands, type NavItem } from './nav'
+import { useWorkflowNames } from './workflow-names'
 
 export interface Command { id: string; label: string; group: string; icon: IconName; hint?: string; keywords?: string; run: () => void }
 
 /** Pulls the things a person may want to jump to (projects, workflows, recent runs, interviews) when the palette opens. */
 function useTargets(on: boolean, o: { projects: { name: string; root: string }[]; openProject: (root: string) => void; hosted?: boolean }) {
+  const { nameOf } = useWorkflowNames()
   const [items, setItems] = useState<Command[]>([])
   useEffect(() => {
     if (!on) return
@@ -22,9 +24,9 @@ function useTargets(on: boolean, o: { projects: { name: string; root: string }[]
       if (!alive) return
       setItems([
         ...o.projects.map((p) => ({ id: `p:${p.root}`, label: p.name, group: 'Projects', icon: 'folder' as const, hint: 'Open project', run: () => o.openProject(p.root) })),
-        ...wf.map((w) => ({ id: `w:${w.name}`, label: w.name, group: 'Workflows', icon: 'workflow' as const, hint: 'Workflow', run: go(`/workflow/${w.name}`) })),
+        ...wf.map((w) => ({ id: `w:${w.name}`, label: nameOf(w.name), keywords: w.name, group: 'Workflows', icon: 'workflow' as const, hint: 'Workflow', run: go(`/workflow/${w.name}`) })),
         ...clients.map((c) => ({ id: `c:${c.name}`, label: c.name, group: 'Client folders', icon: 'folder' as const, hint: 'Client folder', run: go(`/clients/${c.name}`) })),
-        ...runs.map((r) => ({ id: `r:${r.id}`, label: `${r.workflow} run ${String(r.id).slice(-6)}`, group: 'Runs', icon: 'play' as const, hint: r.status, keywords: r.id, run: go(`/runs/${r.id}`) })),
+        ...runs.map((r) => ({ id: `r:${r.id}`, label: `${nameOf(r.workflow)} run ${String(r.id).slice(-6)}`, group: 'Runs', icon: 'play' as const, hint: r.status, keywords: r.id, run: go(`/runs/${r.id}`) })),
         ...ivs.map((i) => ({ id: `i:${i.id}`, label: i.title, group: 'Interviews', icon: 'sparkles' as const, hint: 'Ask AI', run: go(`/ask/${i.id}`) })),
       ])
     })

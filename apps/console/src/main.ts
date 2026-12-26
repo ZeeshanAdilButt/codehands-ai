@@ -52,14 +52,17 @@ if (owner.created && owner.password) {
 } else if (owner.created) {
   console.log('An agency owner was created using the configured login.')
 } else {
-  console.log('Sign in with the agency owner account. For password recovery use pnpm ops reset-link --email <address>.')
+  console.log(`Sign in with the agency owner account. For password recovery, stop this console and run: pnpm ops reset-link --email <address> --data-dir "${join(c.dataDir, 'platform')}"`)
 }
 console.log('Workers, schedules, alerts and review notices run in this process. Your client folders are in clients/<workspace>/. Press Ctrl+C to stop.')
 
 if (!flag('no-open') && !process.env.CI) {
   const cmd = process.platform === 'win32' ? ['cmd', ['/c', 'start', '""', url]] : process.platform === 'darwin' ? ['open', [url]] : ['xdg-open', [url]]
   try {
-    spawn(cmd[0] as string, cmd[1] as string[], { stdio: 'ignore', detached: true }).unref()
+    const child = spawn(cmd[0] as string, cmd[1] as string[], { stdio: 'ignore', detached: true })
+    // a missing program (no xdg-open) is reported as an event, not thrown: without this listener it ends the process
+    child.on('error', () => {})
+    child.unref()
   } catch {
     /* the address is printed above */
   }

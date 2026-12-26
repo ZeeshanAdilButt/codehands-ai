@@ -4,16 +4,24 @@ import { Button, Card, Chip, EmptyState, Field, LinkButton, Loading, Notice, Sel
 import { RepeatScore } from './RepeatScore'
 import { PracticeNotice } from './PracticeNotice'
 import { envOfLabel } from './practice'
+import { DraftBehind } from './DraftBehind'
+import type { Behind } from './draft-behind'
 import { POLL_RETRY_MS, actionFor, afterPollError } from './test-follow'
 
 /** How long a test run is followed before the panel says it is taking too long and offers Keep waiting. */
 export const TEST_TIMEOUT_MS = 60000
 
 interface Sample { id: string; label: string; expected: string; expectedStatus?: string; madeUp: boolean }
-interface SamplesInfo { source: 'folder' | 'blueprint' | 'deployed'; folder?: string; blueprint: string | null; labels: string[]; samples: Sample[]; canAddSamples: boolean }
+interface SamplesInfo { source: 'folder' | 'blueprint' | 'deployed'; folder?: string; blueprint: string | null; labels: string[]; samples: Sample[]; canAddSamples: boolean; behind: Behind | null }
 interface Outcome {
   runId: string
   comparison?: { runId: string; match: boolean }
+  /** Why a run that finished did less than its steps promise. */
+  note?: string
+  /** What the run did other than its test case says: the steps and the checked values. */
+  problems?: string[]
+  /** It stopped at a person, and what the case says about the steps after the answer was not compared. */
+  untilPerson?: boolean
   kind: 'running' | 'finished' | 'waiting' | 'failed' | 'refused' | 'cancelled'
   headline: string
   detail: string
@@ -41,7 +49,7 @@ const kindWord = (k: Outcome['kind']) => ({ finished: 'Finished', waiting: 'Wait
  * "Run a test": pick a sample, press the button, see what happened in plain words. It deploys a draft when there is none,
  * then compares a finished run with a previous record without calling the model again.
  */
-export function RunTest({ workflow, label: fixed, title = 'Run a test', onRan, choose, refresh }: { workflow: string; /** Which deployment to run. Without it the draft is used (and made when missing). */ label?: string; title?: string; onRan?: () => void; /** Let the person pick the deployment when there is more than the draft. */ choose?: boolean; /** Changes when the page deploys, so the card reads the deployments again. */ refresh?: number }) {
+export function RunTest({ workflow, label: fixed, title = 'Run a test', onRan, choose, refresh, deploy }: { /** The page's own Deploy as draft. */ deploy?: { run: () => void; busy: boolean }; workflow: string; /** Which deployment to run. Without it the draft is used (and made when missing). */ label?: string; title?: string; onRan?: () => void; /** Let the person pick the deployment when there is more than the draft. */ choose?: boolean; /** Changes when the page deploys, so the card reads the deployments again. */ refresh?: number }) {
   const info = useGet<SamplesInfo>(`/api/workflows/${encodeURIComponent(workflow)}/samples`)
   const [pick, setPick] = useState('')
   const [runOn, setRunOn] = useState('draft')
@@ -62,7 +70,7 @@ export function RunTest({ workflow, label: fixed, title = 'Run a test', onRan, c
     if (info.data && /[?&]test=1/.test(location.hash)) document.getElementById('run-test')?.scrollIntoView({ block: 'center' })
   }, [!!info.data])
 
-  const follow = (runId: string, since: number) => {
+  const follow = (runId: string, since: number, from = sample?.id) => {
     stop()
     const mine = turn.current
     let failures = 0
@@ -70,7 +78,7 @@ export function RunTest({ workflow, label: fixed, title = 'Run a test', onRan, c
     const tick = async () => {
       if (Date.now() - since > TEST_TIMEOUT_MS) return setPhase({ at: 'timeout', runId })
       try {
-        const o = await GET<Outcome>(`/api/runs/${runId}/outcome?compare=previous`)
+        const o = await GET<Outcome>(`/api/runs/${runId}/outcome?compare=previous${from ? `&sample=${encodeURIComponent(from)}` : ''}`)
         if (turn.current !== mine) return
         failures = 0
         if (o.kind === 'running') {
@@ -98,7 +106,7 @@ export function RunTest({ workflow, label: fixed, title = 'Run a test', onRan, c
       const r = await POST<{ runId: string; deployedNow: boolean }>(`/api/workflows/${encodeURIComponent(workflow)}/test-run`, { ...(s ? { sample: s.id } : {}), ...(label ? { label } : {}), ...(allowStaging ? { allowStaging } : {}) })
       setDeployedNow(r.deployedNow)
       info.reload()
-      follow(r.runId, Date.now())
+      follow(r.runId, Date.now(), s?.id)
     } catch (e) {
       if (e instanceof ApiError && e.status < 500) setPhase({ at: 'refused', message: e.message, refusal: e.body?.refusal, systems: e.body?.systems })
       else setPhase({ at: 'broken', message: (e as Error).message })
@@ -156,6 +164,7 @@ export function RunTest({ workflow, label: fixed, title = 'Run a test', onRan, c
               const s = info.data.samples.find((x) => x.id === (pick || info.data!.samples[0].id))
               return s?.madeUp ? <p className="small muted">This sample is made up from the fields the process receives. It is not a real example, so read the result with that in mind.</p> : s?.expected ? <p className="small muted">{s.expected}</p> : null
             })()}
+            {(label ?? 'draft') === 'draft' && <DraftBehind behind={info.data.behind} deploy={deploy?.run} busy={busy || deploy?.busy} onDeployed={() => { info.reload(); onRan?.() }} />}
             {!info.data.labels.includes(label ?? 'draft') && (label ?? 'draft') === 'draft' && <p className="small muted">There is no draft yet. Running a test deploys one first.</p>}
             {phase.at === 'done' && <PracticeNotice workflow={workflow} label={label ?? 'draft'} env={envOfLabel(label ?? 'draft')} />}
             <Result phase={phase} deployedNow={deployedNow} sample={sample} again={() => void run()} keepWaiting={keepWaiting} onTestSystem={(label ?? 'draft') !== 'live' ? runOnTestSystem : undefined} />
@@ -187,15 +196,17 @@ function Result({ phase, deployedNow, sample, again, keepWaiting, onTestSystem }
   if (phase.at === 'broken') return notice('bad', <><b>Something went wrong.</b> {phase.message}</>, phase.runId ? follow(phase.runId) : <Button size="sm" onClick={again}>Try again</Button>)
   if (phase.at === 'timeout') return notice('warn', <><b>This is taking longer than a minute.</b> The run may still finish. Keep waiting, or open it to see where it is.</>, follow(phase.runId))
   const o = phase.outcome
+  const problems = o.problems ?? []
   const same = sample?.expectedStatus && ['finished', 'waiting', 'failed'].includes(o.kind) ? sample.expectedStatus === o.kind : undefined
   return (
     <div className="col result-panel" aria-live="polite" data-outcome={o.kind}>
       {deployNote}
       <div className="row" style={{ justifyContent: 'space-between' }}>
-        <h3 style={{ margin: 0 }}><Chip status={tone(o.kind)}>{kindWord(o.kind)}</Chip> <span>{o.headline}</span></h3>
+        <h3 style={{ margin: 0 }}><Chip status={tone(o.kind)}>{kindWord(o.kind)}</Chip>{o.headline !== kindWord(o.kind) && <> <span>{o.headline}</span></>}</h3>
         <span className="small muted">{seconds(o.durationMs)} · cost {money(o.costUsd)}</span>
       </div>
       <p>{o.detail}</p>
+      {o.note && <Notice tone="warn">{o.note}</Notice>}
       {o.kind === 'finished' && (
         <div data-testid="test-comparison">
           {o.comparison ? <Notice tone={o.comparison.match ? 'good' : 'warn'}>
@@ -205,7 +216,8 @@ function Result({ phase, deployedNow, sample, again, keepWaiting, onTestSystem }
         </div>
       )}
       {['finished', 'waiting', 'failed'].includes(o.kind) && <RepeatScore key={o.runId} runId={o.runId} />}
-      {same !== undefined && <p className="small muted">{same ? 'That is what the sample said would happen.' : 'That is different from what the sample said would happen.'}</p>}
+      {same && !problems.length && <p className="small muted">{o.untilPerson ? 'Up to the person, that is what the test case said would happen. Nobody answers here, so the steps after the answer were not checked.' : 'That is what the test case said would happen.'}</p>}
+      {(same === false || problems.length > 0) && <Notice tone="bad"><b>That is not what the test case said would happen.</b>{same === false && <div>{sample!.expected}</div>}{problems.map((x) => <div key={x}>{x}</div>)}</Notice>}
       {o.path.length > 0 && (
         <div className="col" style={{ gap: 4 }}>
           <span className="small muted">The path through the steps</span>

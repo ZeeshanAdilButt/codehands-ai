@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { clientSlug } from '@ap/builder'
+import { clientSlug, ProcessSpecSchema, type CatalogEntry } from '@ap/builder'
+import { ownPrompts } from '../src/own-prompts.ts'
 import { cannotChange, conversationOf, folderOf, nameProblem, suggestName } from '../web/src/ask-start.ts'
 import type { SavedInterview } from '../web/src/resume.ts'
 
@@ -37,5 +38,18 @@ describe('starting with Ask AI', () => {
     expect(cannotChange({ ...ok, editedByHand: ['workflow.yaml'] }, true)).toContain('changed by hand')
     expect(cannotChange({ ...ok, reason: 'There is no spec.json' }, false)).toContain('no plan')
     expect(cannotChange({ ...ok, reason: 'There is no spec.json' }, true)).toBeUndefined()
+  })
+
+  it('gives a new workflow its own copy of a prompt another workflow uses', () => {
+    const entry = { name: 'agents/sort', kind: 'agent', description: '', ports: null, portsFromConfig: false, configFields: ['prompt'], inputFields: [], outputFields: [], prompts: ['sort.main'] } as CatalogEntry
+    const spec = ProcessSpecSchema.parse({ steps: [{ id: 'sort', label: 'Sort', kind: 'agent', use: 'agents/sort' }] })
+    const use = { taken: new Set(['sort.main']), mine: new Set<string>(), catalog: [entry], texts: { 'sort.main': 'Sort this.' } }
+    const own = ownPrompts(spec, 'returns', use)
+    expect(own.steps[0]).toMatchObject({ prompt: 'Sort this.', config: { prompt: 'returns.sort.main' } })
+    // written again it keeps the name, and with it the versions
+    expect(ownPrompts(own, 'returns', { ...use, mine: new Set(['returns.sort.main']) })).toEqual(own)
+    expect(ownPrompts(spec, 'returns', { ...use, taken: new Set() })).toEqual(spec)
+    // a workflow that already shares a prompt is left as it is
+    expect(ownPrompts(spec, 'returns', { ...use, mine: new Set(['sort.main']) })).toEqual(spec)
   })
 })

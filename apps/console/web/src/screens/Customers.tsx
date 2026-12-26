@@ -5,6 +5,7 @@ import { promptLink } from '../PromptEditor'
 import { linesOfUse, textState, type CustomerText, type PromptUse } from '../prompt-view'
 import { Async, EmptyState, Section, StatusPill, ago, exact, num, pct, plural, short, usd, useAct } from '../operate-ui'
 import { Button, Chip, DataTable, Dialog, Fact, Facts, Field, IconButton, Input, Notice, PageHeader, Select, Textarea, confirmDialog, toast } from '../ui'
+import { useWorkflowNames } from '../workflow-names'
 import '../customers.css'
 
 interface CustomerItem {
@@ -163,13 +164,14 @@ function TheirPrompts({ id, name }: { id: string; name: string }) {
 }
 
 function TheirRuns({ id }: { id: string }) {
+  const { nameOf } = useWorkflowNames()
   const runs = useGet<{ total: number; items: { id: string; workflow: string; status: string; createdAt: string; costUsd: number }[] }>(`/v1/run-list?mode=live&limit=6&customer=${encodeURIComponent(id)}`)
   return (
     <Section flush title="Recent runs" actions={(runs.data?.total ?? 0) > 6 && <a className="small" href={`#/runs?customer=${encodeURIComponent(id)}`}>All {num(runs.data!.total)}</a>}>
       <Async state={runs} what="their runs" rows={3}>{() => (
         <DataTable caption="Recent runs" rows={runs.data!.items} rowKey={(r) => r.id} rowHref={(r) => `#/runs/${r.id}`} empty={<p className="small muted" style={{ padding: 'var(--s4)' }}>No runs yet.</p>} columns={[
           { key: 'when', header: 'Started', primary: true, cell: (r) => <span title={`${exact(r.createdAt)}, run ${short(r.id)}`}>{ago(r.createdAt)}</span> },
-          { key: 'wf', header: 'Workflow', cell: (r) => <span className="op-wrap">{r.workflow}</span> },
+          { key: 'wf', header: 'Workflow', cell: (r) => <span className="op-wrap">{nameOf(r.workflow)}</span> },
           { key: 'status', header: 'Status', cell: (r) => <StatusPill status={r.status} /> },
           { key: 'cost', header: 'Cost', align: 'right', cell: (r) => usd(r.costUsd) },
         ]} />
@@ -264,6 +266,7 @@ function Values({ values, busy, save }: { values: Record<string, string>; busy: 
 }
 
 function TheirWorkflows({ workflows, busy, save }: { workflows: Record<string, string>; busy: boolean; save: (w: Record<string, string>, ok: string) => Promise<boolean> }) {
+  const { nameOf } = useWorkflowNames()
   const all = useGet<{ name: string; labels: Record<string, unknown> }[]>('/v1/workflows')
   const [adding, setAdding] = useState(false)
   const [from, setFrom] = useState('')
@@ -279,16 +282,16 @@ function TheirWorkflows({ workflows, busy, save }: { workflows: Record<string, s
         <div className="cu-rows">
           {rows.map(([f, t]) => (
             <div key={f}>
-              <span className="what"><span><a href={`#/workflow/${encodeURIComponent(t)}`}>{t}</a> instead of {f}</span>{!live(t) && <span className="small muted">{t} is not live, so {f} runs for now</span>}</span>
-              <IconButton icon="trash" size="sm" label={`Use ${f} again`} disabled={busy} onClick={() => save(without(f), `${f} runs for them again.`)} />
+              <span className="what"><span><a href={`#/workflow/${encodeURIComponent(t)}`}>{nameOf(t)}</a> instead of {nameOf(f)}</span>{!live(t) && <span className="small muted">{nameOf(t)} is not live, so {nameOf(f)} runs for now</span>}</span>
+              <IconButton icon="trash" size="sm" label={`Use ${nameOf(f)} again`} disabled={busy} onClick={() => save(without(f), `${nameOf(f)} runs for them again.`)} />
             </div>
           ))}
         </div>
       ) : !adding && <p className="small muted">The same as everyone.</p>}
       {adding && (
         <form className="col" onSubmit={(e) => { e.preventDefault(); void save({ ...workflows, [from]: to }, 'Saved. Their next message goes there.').then((ok) => { if (ok) { setAdding(false); setFrom('') } }) }}>
-          <Field label="Instead of"><Select autoFocus value={from} onChange={(e) => setFrom(e.target.value)}><option value="">Pick a workflow</option>{names.map((n) => <option key={n}>{n}</option>)}</Select></Field>
-          <Field label="Use" help={to && !live(to) ? `${to} is not live yet. Until it is, ${from} runs.` : undefined}><Select value={to} disabled={!from} onChange={(e) => setTo(e.target.value)}><option value="">Pick a workflow</option>{names.filter((n) => n !== from).map((n) => <option key={n}>{n}</option>)}</Select></Field>
+          <Field label="Instead of"><Select autoFocus value={from} onChange={(e) => setFrom(e.target.value)}><option value="">Pick a workflow</option>{names.map((n) => <option key={n} value={n}>{nameOf(n)}</option>)}</Select></Field>
+          <Field label="Use" help={to && !live(to) ? `${nameOf(to)} is not live yet. Until it is, ${nameOf(from)} runs.` : undefined}><Select value={to} disabled={!from} onChange={(e) => setTo(e.target.value)}><option value="">Pick a workflow</option>{names.filter((n) => n !== from).map((n) => <option key={n} value={n}>{nameOf(n)}</option>)}</Select></Field>
           <div className="row"><Button type="submit" size="sm" variant="primary" disabled={busy || !from || !to}>Save</Button><Button size="sm" onClick={() => setAdding(false)}>Cancel</Button></div>
         </form>
       )}

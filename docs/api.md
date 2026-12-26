@@ -116,7 +116,7 @@ live. Tests and drafts run what was asked for. A message delivered twice gives o
 | `POST /v1/runs/:id/practice` | agency | for a waiting run whose connections are all stand-ins (409 otherwise): `{ do: "reply", body, subject?, from?, automatic?, attachments? }` answers its last email as the customer, by the same way as a real one, and `{ do: "time" }` lets the time it waits for pass. Returns `{ runId }`: this run, or the one a late reply started |
 | `POST /v1/runs/:id/cancel` | any | `{ cancelled: boolean }`; a queued, running or waiting run, and the runs it waits for; a working box gets the stop signal and nothing it returns afterwards is recorded; closes its reviews |
 | `POST /v1/runs/:id/mark-correct` | any | `{ name, expected?, tags? }` makes a finished live or test run a test case; a replay is refused with 409 |
-| `POST /v1/ingress/:source` | any | a webhook into a configured source; 403 while the workspace is suspended |
+| `POST /v1/ingress/:source` | any | a webhook into a configured source. The body is JSON or empty, anything else is 400; 403 while the workspace is suspended |
 
 ### Review queue
 

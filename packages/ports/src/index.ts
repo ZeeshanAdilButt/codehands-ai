@@ -66,6 +66,8 @@ export interface ModelRequest {
   prompt: string
   /** JSON schema the answer must follow (structured output). */
   schema?: unknown
+  /** The fields of the answer that decide a vote between models. Without it the whole answer has to be the same. */
+  voteOn?: string[]
   /** Capabilities required from the chosen model (checked against catalog metadata when available). */
   capabilities?: ModelCapability[]
   temperature?: number

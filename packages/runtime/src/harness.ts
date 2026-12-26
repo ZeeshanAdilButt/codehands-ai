@@ -5,7 +5,7 @@ import type {
   BudgetGuard, Clock, ComponentContext, ConnectionFactory, Database, Documents, EventSink, Http, HumanAnswer, Model, PolicyEngine,
   CustomerPin, PromptStore, ResolvedPrompt, TenantToolResolver, Tool, ToolServiceFactories, ToolServices, ReviewContext, ReviewTerms, TuningSnapshot, WaitingContext, WaitOutcome, CalledResult,
 } from '@ap/ports'
-import { renderTemplate, newId, HARNESS_SETTINGS, kindInfo, parseDuration, untilAborted } from '@ap/core'
+import { renderTemplate, newId, HARNESS_SETTINGS, kindInfo, parseDuration, untilAborted, paidOf } from '@ap/core'
 import { addressesOf, spentBelow, endWait, executionKey, hasRedaction, lostResult, messageKey, messagePayload, openWait, privateValues, readWait, recording, scopedDocuments, waitId, writeMessage } from '@ap/ports'
 import { CallBroker, RunTracker, type ReplayPlan, type RunLeft } from './calls.ts'
 import { isFirst } from './compile.ts'
@@ -517,7 +517,12 @@ export class Harness {
           ...(runWith ? { runWith } : {}),
         }
         return broker.call(nodeId, 'model', callName, brokerInput, async () => {
-          const r = await d.model.generate(withMeta)
+          const r = await d.model.generate(withMeta).catch(async (e) => {
+            // the models that answered were paid even though the call failed: the tenant's day counts it
+            const paid = paidOf(e)
+            if (paid) await d.budgets.record(env.tenantId, { costUsd: paid.costUsd, tokens: paid.tokensIn + paid.tokensOut }).catch(() => {})
+            throw e
+          })
           await d.budgets.record(env.tenantId, { costUsd: r.costUsd, tokens: r.tokensIn + r.tokensOut })
           return { output: r, costUsd: r.costUsd, tokensIn: r.tokensIn, tokensOut: r.tokensOut }
         }, { attempt, visit, signal })

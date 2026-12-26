@@ -87,6 +87,12 @@ describe('samples and Run a test on the workflow', () => {
     expect(r.samples.find((s: any) => /unknown product goes/.test(s.label)).expectedStatus).toBe('waiting')
   })
 
+  it('a case with the answer of a person in it is compared up to that person', async () => {
+    const { r } = await testRun('support-ticket-triage', { sample: 'case:3' })
+    expect(r.body.sample).toMatchObject({ label: expect.stringContaining('senior support fixes the reply'), expectedStatus: 'waiting' })
+    expect((await call('GET', `/api/runs/${r.body.runId}/outcome?sample=case:3`)).body).toMatchObject({ kind: 'waiting', untilPerson: true, problems: [] })
+  })
+
   it('deploys a draft when there is none, says so, and a clean order finishes with a path, outputs, cost and a link', async () => {
     expect(Object.keys((await call('GET', '/v1/workflows/order-intake')).body?.labels ?? {})).not.toContain('draft')
     const { r, outcome } = await testRun('order-intake', { sample: 'case:0' })
@@ -110,6 +116,19 @@ describe('samples and Run a test on the workflow', () => {
     const { r, outcome } = await testRun('order-intake', { sample: 'case:0' })
     expect(r.body.deployedNow).toBe(false)
     expect(outcome.kind).toBe('finished')
+  })
+
+  it('says why nothing was done when the email has no attachment, and reads one that was picked on screen', async () => {
+    const mail = { messageId: 'typed-order', from: 'Pat Lee <pat@northwind.example>', subject: 'Purchase order PO-1042', body: 'PO-1042\n10 x BOLT-M8', attachments: [] }
+    const typed = await testRun('order-intake', { input: mail })
+    expect(typed.outcome.kind).toBe('finished')
+    expect(typed.outcome.note).toMatch(/had nothing to do, because the input has no attachment/)
+    const text = 'PURCHASE ORDER PO-1042\nCustomer: Northwind Traders\nDate: 2026-11-02\nItem: BOLT-M8 | Hex bolt M8 | qty 200 | price 0.12\n'
+    const picked = { filename: 'po-1042.txt', contentType: 'text/plain', encoding: 'base64', data: Buffer.from(text).toString('base64') }
+    const attached = await testRun('order-intake', { input: { ...mail, messageId: 'attached-order', attachments: [picked] } })
+    expect(attached.outcome.note).toBeUndefined()
+    const read = (await call('GET', `/v1/runs/${attached.outcome.runId}`)).body.nodes.find((n: any) => n.nodeId === 'text')
+    expect(JSON.stringify(read.output)).toContain('BOLT-M8')
   })
 
   it('compares completed tests using only the recorded paths and full outputs, with no extra model calls', async () => {

@@ -50,7 +50,7 @@ export function AskList() {
   const list = useGet<SavedInterview[]>('/api/interviews')
   const about = useGet<{ workspace: string }>('/api/about')
   const folders = useGet<{ name: string }[]>('/api/clients')
-  const projects = useGet<{ current: { name: string; key: string } | null }>('/api/projects')
+  const projects = useGet<{ current: { name: string; key: string; blueprint: string | null } | null }>('/api/projects')
   // kept for this browser tab until the interview starts, so a reload, Back or a failed start loses nothing
   const draftKey = `jiffy-new-interview:${getTenant()}`
   const [form, setForm] = useState(() => readDraft(draftKey, { client: '', text: '', into: '' }))
@@ -59,13 +59,18 @@ export function AskList() {
   const set = (patch: Partial<typeof form>) => setForm((f) => ({ ...f, ...patch }))
   // a link from Blueprints names its start, so it is about a new workflow whatever was picked here before
   const linked = new URLSearchParams(location.hash.split('?')[1] ?? '').get('blueprint')
-  const [blueprint, setBlueprint] = useState(linked ?? 'auto')
+  const [chosen, setBlueprint] = useState(linked)
+  // a link from a workflow is about changing that one
+  const change = new URLSearchParams(location.hash.split('?')[1] ?? '').get('into')
+  useEffect(() => { if (change) set({ into: change }) }, [change])
   useEffect(() => { if (linked) set({ into: '' }) }, [linked])
   const bps = useGet<Ready[]>('/v1/blueprints')
   const near = useGet<Ready[]>(text.trim().length > 12 ? `/v1/blueprints?q=${encodeURIComponent(text.trim())}` : null)
   const closest = text.trim().length > 12 ? near.data?.find((b) => b.score! > 0) : undefined
   const saved = list.data ?? []
   const mine = folders.data ?? []
+  // the start picked with a new project counts for its first workflow, until something else is picked here
+  const blueprint = chosen ?? ((folders.data && !mine.length && projects.data?.current?.blueprint) || 'auto')
   const into = mine.find((w) => w.name === form.into)
   const before = into && conversationOf(saved, into.name)
   const choices = usePhaseModels()
@@ -133,7 +138,7 @@ export function AskList() {
               </Select>
             </Field>
           )}
-          {stuck && into && <Notice tone="warn" action={<LinkButton size="sm" href={`#/clients/${encodeURIComponent(into.name)}`}>Open the canvas</LinkButton>}>{stuck}</Notice>}
+          {stuck && into && <Notice tone="warn" action={<LinkButton size="sm" href={`#/clients/${encodeURIComponent(into.name)}?tab=canvas`}>Open its steps</LinkButton>}>{stuck}</Notice>}
           <div className="ask-what"><label htmlFor="ask-what">{into ? 'What should change?' : 'What work should run by itself?'}</label>
             <SpokenTextarea id="ask-what" rows={6} value={text} onText={(v) => set({ text: v })} busy={busy} placeholder={into ? 'For example: when the total is above 5,000, ask the sales manager before the order is created.' : 'Say what comes in, what happens to it today, which systems are used and who decides.'} />
           </div>
@@ -172,7 +177,7 @@ export function AskList() {
                 const to = resumeOf(i)
                 return (
                   <div key={i.id} className="list-item ask-saved">
-                    <a href={`#/ask/${i.id}`}><b>{i.title}</b><span className="small muted">{stateOf(i)}, {when(i.updatedAt)}</span></a>
+                    <a href={`#/ask/${i.id}`}><b>{i.title}</b><span className="small muted">{i.client}: {stateOf(i)}, {when(i.updatedAt)}</span></a>
                     {to.ask && <LinkButton size="sm" href={to.href}>{to.label}</LinkButton>}
                   </div>
                 )
@@ -349,7 +354,7 @@ export function AskInterview({ id }: { id: string }) {
     <>
       <PageHeader title={iv.title} breadcrumbs={[{ label: 'Ask AI', href: '#/ask' }, { label: iv.client }]}
         description={`${PHASE[iv.phase]}${iv.blueprint ? ` Started from the ${iv.blueprint.title} blueprint.` : ''}`}
-        actions={iv.generatedAt && <><LinkButton href={`#/clients/${iv.client}?tab=code`}>See the code</LinkButton><LinkButton variant="primary" href={`#/clients/${iv.client}`}>Open the workflow</LinkButton></>} />
+        actions={iv.generatedAt && <LinkButton variant="primary" icon="play" href={`#/clients/${iv.client}`}>Try the workflow</LinkButton>} />
       <div className="workbench">
         <section className="wb-chat" aria-label="Conversation">
           <div className="msgs" ref={msgsRef} tabIndex={0} aria-live="polite" aria-label="Conversation so far">
@@ -476,7 +481,7 @@ export function AskInterview({ id }: { id: string }) {
             )}
             {check && (
               check.ok ? (
-                <Notice tone="good" action={<LinkButton size="sm" variant="primary" href={`#/clients/${iv.client}?tab=code`}>{check.needsCode.length ? `Build the ${check.needsCode.length > 1 ? 'steps' : 'step'}` : 'See the code'}</LinkButton>}>The workflow is checked and fits together.{check.needsCode.length ? ` ${plural(check.needsCode.length, 'step needs', 'steps need')} code: ${check.needsCode.map((n: any) => n.label ?? n.nodeId).join(', ')}.` : ''}</Notice>
+                <Notice tone="good" action={<LinkButton size="sm" href={`#/clients/${iv.client}?tab=code`}>{check.needsCode.length ? `Build the ${check.needsCode.length > 1 ? 'steps' : 'step'}` : 'See the code'}</LinkButton>}>The workflow is checked and fits together.{check.needsCode.length ? ` ${plural(check.needsCode.length, 'step needs', 'steps need')} code: ${check.needsCode.map((n: any) => n.label ?? n.nodeId).join(', ')}.` : ''}</Notice>
               ) : (
                 <div className="col">
                   <Notice tone="bad">The check found {plural(check.errors.length, 'problem')}.</Notice>

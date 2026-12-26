@@ -3,7 +3,7 @@ import { Hono, type Context } from 'hono'
 import { streamSSE } from 'hono/streaming'
 import { routePath } from 'hono/route'
 import { z, ZodError } from 'zod'
-import { newId, PlatformError, type ComponentDef, modelCapabilitySchema, parseWorkflow, parseWorkflowYaml, portsOf, irToGraph } from '@ap/core'
+import { BadRequestError, newId, PlatformError, type ComponentDef, modelCapabilitySchema, parseWorkflow, parseWorkflowYaml, portsOf, irToGraph } from '@ap/core'
 import { CompileError, analyzeWorkflow, fieldOrders, toJson } from '@ap/runtime'
 import { cors } from 'hono/cors'
 import { bodyLimit } from 'hono/body-limit'
@@ -199,6 +199,8 @@ export function createApp(p: Platform, o: AppOptions = {}) {
   installAuth(app, p.accounts, { apiKey, trustedOrigins: origins, sourceToken: (tenant, source, token) => s.ingress.sourceTokenMatches(tenant, source, token) })
   // after the guard, so an unknown caller is turned away from a protected route without its body being read
   app.use('/v1/*', (c, next) => (/^\/v1\/(auth|ingress\/slack)\//.test(c.req.path) ? anyones : signedIn)(c, next))
+  // the console's own routes (/api, mounted below) read bodies into memory too, so they have the same limit as the rest of what a signed-in caller sends
+  app.use('/api/*', signedIn)
   registerAccountRoutes(app, { accounts: p.accounts, oauth: p.oauth, consoleUrl: p.consoleUrl, setupToken: o.setupToken ?? process.env.AP_SETUP_TOKEN, cookieSecure: o.cookieSecure, trustedOrigins: origins, onGuest: () => refreshGuestSamples(p).catch((error) => p.log.warn('the sample data for guests was not renewed', { error })) })
   registerClientRoutes(app, p)
 
@@ -357,10 +359,15 @@ export function createApp(p: Platform, o: AppOptions = {}) {
   /** The Runs screen: filters, paging, counts per status, filter choices and failures grouped by cause. */
   app.get('/v1/run-list', async (c) => {
     const q = c.req.query()
-    const num = (v: string | undefined) => (v === undefined || v === '' ? undefined : Number(v))
+    const num = (name: string, v: string | undefined) => {
+      if (v === undefined || v === '') return undefined
+      const n = Number(v)
+      if (!Number.isFinite(n)) throw new HttpError(400, `${name} must be a number`)
+      return n
+    }
     const sorts = ['newest', 'oldest', 'cost', 'duration'] as const
     if (q.sort && !(sorts as readonly string[]).includes(q.sort)) throw new HttpError(400, `sort must be one of: ${sorts.join(', ')}`)
-    return c.json(await s.runs.search(t(c), { status: q.status, workflow: q.workflow, trigger: q.trigger, customer: q.customer, mode: q.mode, from: q.from, to: q.to, q: q.q, sort: q.sort as (typeof sorts)[number] | undefined, limit: num(q.limit), offset: num(q.offset) }))
+    return c.json(await s.runs.search(t(c), { status: q.status, workflow: q.workflow, trigger: q.trigger, customer: q.customer, mode: q.mode, from: q.from, to: q.to, q: q.q, sort: q.sort as (typeof sorts)[number] | undefined, limit: num('limit', q.limit), offset: num('offset', q.offset) }))
   })
   app.get('/v1/runs/:id', async (c) => {
     const r = await s.runs.get(t(c), c.req.param('id'), c.req.query('view') === 'summary' ? { summary: true } : { latestEvents: 2000 })
@@ -466,7 +473,16 @@ export function createApp(p: Platform, o: AppOptions = {}) {
   })
   app.post('/v1/ingress/poll', async (c) => c.json(await p.pollMailboxes()))
   app.post('/v1/ingress/:source', async (c) => {
-    const body = await c.req.json().catch(() => ({}))
+    // a ping may have no body; one that cannot be read must be refused, not run as an empty order and then deduped
+    const raw = await c.req.text()
+    let body: unknown = {}
+    if (raw.trim()) {
+      try {
+        body = JSON.parse(raw)
+      } catch {
+        throw new BadRequestError('The body of a webhook must be JSON.')
+      }
+    }
     return c.json(accepted(c, t(c), await s.ingress.webhook(t(c), c.req.param('source'), body, Object.fromEntries(c.req.raw.headers))), 202)
   })
   app.post('/v1/ingress/slack/:tenantId/:source', async (c) => {
@@ -495,6 +511,12 @@ export function createApp(p: Platform, o: AppOptions = {}) {
     const b = await json(c, z.object({ promptTexts: z.record(z.string(), z.string()).optional(), bundleId: z.string().optional(), useBundlePrompts: z.boolean().optional() }))
     // own prompt text in a replay is a prompt edit: it needs the same right
     if (Object.keys(b.promptTexts ?? {}).length && !can(c.get('role'), 'prompts.write', { allowPrompts: c.get('allowPrompts') })) throw new HttpError(403, 'replaying with your own prompt text needs the right to edit prompts')
+    // another version than the one the run had is work not yet approved, and it calls the models: it is for those who build, as for a new run
+    if (b.bundleId && !can(c.get('role'), 'build.write')) {
+      const source = await s.runs.get(t(c), c.req.param('id'), { summary: true })
+      if (!source) throw new HttpError(404, 'run not found')
+      if (b.bundleId !== source.run.bundleId) throw new HttpError(403, 'only the agency can replay a run on a version other than the one it ran on')
+    }
     return c.json(await p.engine.replay({ tenantId: t(c), sourceRunId: c.req.param('id'), ...b }))
   })
   app.post('/v1/runs/:id/cancel', async (c) => {
@@ -758,6 +780,7 @@ export function createApp(p: Platform, o: AppOptions = {}) {
     // like for like: by default only runs since the canary was set, so both columns saw the same stretch of traffic
     const set = labels.canary && !raw ? (await p.root.forTenant(t(c)).query(`select max(at) as at from label_history where workflow = $1 and label = 'canary' and bundle_id = $2`, [wf, labels.canary.bundleId]))[0]?.at : null
     const since = c.req.query('since') ? new Date(String(c.req.query('since'))) : set ? new Date(set) : undefined
+    if (since && Number.isNaN(since.getTime())) throw new HttpError(400, 'since must be a date, for example 2026-01-31 or 2026-01-31T09:00:00Z')
     return c.json({ labels, since: since?.toISOString() ?? null, bundles: await s.monitoring.compareLive(t(c), wf, [...new Set(ids)], since) })
   })
   app.get('/v1/monitoring/:workflow', async (c) => {

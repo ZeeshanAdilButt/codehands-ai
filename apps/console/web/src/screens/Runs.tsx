@@ -8,6 +8,7 @@ import { RunDetail } from './RunDetail'
 import { playgroundLink } from './Playground'
 import { Review } from './Review'
 import { Tests } from './Tests'
+import { useWorkflowNames } from '../workflow-names'
 
 export { RunDetail, Review, Tests }
 
@@ -47,6 +48,7 @@ const sinceIso = (range: string) => {
 }
 
 export function Runs() {
+  const { nameOf } = useWorkflowNames()
   const hosted = useContext(Hosted)
   const Q = useQuery()
   const narrow = useNarrow()
@@ -107,7 +109,7 @@ export function Runs() {
   const name = useStepNames((d?.items ?? []).map((r) => r.workflow))
   const failedNow = counts.failed ?? 0
   const everyday = <>
-    <select aria-label="Workflow" value={params.workflow ?? ''} onChange={(e) => set({ workflow: e.target.value })}><option value="">All workflows</option>{(d?.workflows ?? []).map((w) => <option key={w.value} value={w.value}>{w.value} ({w.runs})</option>)}</select>
+    <select aria-label="Workflow" value={params.workflow ?? ''} onChange={(e) => set({ workflow: e.target.value })}><option value="">All workflows</option>{(d?.workflows ?? []).map((w) => <option key={w.value} value={w.value}>{nameOf(w.value)} ({w.runs})</option>)}</select>
     <select aria-label="Customer" value={params.customer ?? ''} onChange={(e) => set({ customer: e.target.value })}><option value="">All customers</option>{(d?.customers ?? []).map((w) => <option key={w.value} value={w.value}>{w.value} ({w.runs})</option>)}</select>
     <select aria-label="When" value={params.range || (params.from ? 'custom' : 'all')} onChange={(e) => set({ range: e.target.value === 'all' ? '' : e.target.value, from: undefined, to: undefined })}>{RANGES.map((r) => <option key={r[0]} value={r[0]}>{r[1]}</option>)}<option value="custom">Between dates</option></select>
   </>
@@ -117,10 +119,10 @@ export function Runs() {
       <PageHead title="Runs" sub={!d ? 'Loading the numbers' : allCount === 0 ? 'Nothing has run yet.' : <>{waitingNow > 0 ? <a href="#/runs?status=waiting">{num(waitingNow)} waiting</a> : 'Nothing is waiting'}, {num(failedNow)} failed, {num(sum('running', 'queued'))} running. {usd(d.totalCostUsd)} spent{filtered ? ' on these' : ''}.</>}>
         <button className="sm quiet op-live" aria-pressed={live} onClick={() => setLive(!live)} title="Refresh the list every 5 seconds while this page is open">{live ? 'Live: on' : 'Live: off'}</button>
         <button className="sm" onClick={list.reload}>Refresh</button>
-        {!hosted && <a className="btn sm pri" href={params.workflow ? playgroundLink(params.workflow) : '#/playground'}>Run a workflow</a>}
+        {!hosted && <a className="btn sm pri" href={params.workflow ? playgroundLink(params.workflow) : '#/workflows'}>Run a workflow</a>}
       </PageHead>
 
-      {d && d.items.length > 4 && !offset && (params.sort || 'newest') === 'newest' && <RunStrip runs={d.items} max={narrow ? 40 : 50} say={(r) => sayRun(r, name)} />}
+      {d && d.items.length > 4 && !offset && (params.sort || 'newest') === 'newest' && <RunStrip runs={d.items} max={narrow ? 40 : 50} say={(r) => sayRun(r, name, nameOf)} />}
 
       <section className="col" aria-label="Filters" style={{ gap: 'var(--s2)' }}>
         <Segmented label="Status" options={tabs} value={params.status ?? ''} onChange={(v) => set({ status: v })} />
@@ -168,9 +170,9 @@ export function Runs() {
       <Section flush>
         {list.error && !d ? <ErrorState what="runs" error={list.error} retry={list.reload} /> : !d ? <Skeleton rows={8} label="Loading runs" /> : d.items.length === 0 ? (
           filtered ? <EmptyState title="No runs match these filters" action={<button onClick={clear}>Clear filters</button>}>Try a wider date range, another status, or a shorter search.</EmptyState>
-            : <EmptyState title="No runs yet" action={<>{!hosted && <a className="btn pri" href="#/playground">Run a sample</a>}<a href="#/workflows"><button>Open a workflow</button></a><a href="#/schedules"><button>Set up a schedule</button></a></>}>A run starts when an email or a web request comes in, when a schedule is due, or when you start one yourself. It shows up here the moment it begins.</EmptyState>
+            : <EmptyState title="No runs yet" action={<>{!hosted && <a className="btn pri" href="#/workflows">Try a workflow</a>}<a href="#/workflows"><button>Open a workflow</button></a><a href="#/schedules"><button>Set up a schedule</button></a></>}>A run starts when an email or a web request comes in, when a schedule is due, or when you start one yourself. It shows up here the moment it begins.</EmptyState>
         ) : (
-          <DataTable<RunRow> caption="Runs" rows={d.items} rowKey={(r) => r.id} rowHref={(r) => `#/runs/${r.id}`} columns={columns(fresh.current, name)} />
+          <DataTable<RunRow> caption="Runs" rows={d.items} rowKey={(r) => r.id} rowHref={(r) => `#/runs/${r.id}`} columns={columns(fresh.current, name, nameOf)} />
         )}
         {d && <Pager offset={d.offset} limit={d.limit} total={d.total} onPage={(o) => Q.set({ o: o ? String(o) : undefined })} />}
         {d && <p className="small muted" aria-live="polite">{filtered ? `${plural(d.total, 'run')} match these filters. ` : ''}Updated {ago(new Date(stamp).toISOString())}.</p>}
@@ -181,8 +183,8 @@ export function Runs() {
 
 type Name = (workflow: string, step: string | null) => string
 
-const columns = (fresh: Set<string>, name: Name): Column<RunRow>[] => [
-  { key: 'run', header: 'Run', primary: true, cell: (r) => <span title={`Run ${r.id}`}>{r.workflow}{r.customer && <span className="op-for"> for {r.customer}</span>}<span className="sr">, run {short(r.id)}</span></span> },
+const columns = (fresh: Set<string>, name: Name, nameOf: (workflow: string) => string): Column<RunRow>[] => [
+  { key: 'run', header: 'Run', primary: true, cell: (r) => <span title={`Run ${r.id}`}>{nameOf(r.workflow)}{r.customer && <span className="op-for"> for {r.customer}</span>}<span className="sr">, run {short(r.id)}</span></span> },
   { key: 'status', header: 'Status', phone: 'end', cell: (r) => <span className="row" style={{ gap: 'var(--s1)', flexWrap: 'nowrap' }}><StatusPill status={r.status} />{r.mode !== 'live' && <Tag title={r.mode === 'test' ? 'A draft, staging or test run: it does not count as live' : 'Made from another run'}>{r.mode}</Tag>}{fresh.has(r.id) && <Tag>new</Tag>}</span> },
   { key: 'where', header: 'What happened', phone: 'wide', cell: (r) => <Where r={r} name={name} /> },
   { key: 'trigger', header: 'Started by', secondary: true, phone: 'hide', cell: (r) => <span className="muted">{r.trigger ?? 'unknown'}</span> },
@@ -207,10 +209,10 @@ function Where({ r, name }: { r: RunRow; name: Name }) {
 }
 
 /** One run in a sentence, for the run line. */
-function sayRun(r: RunRow, name: Name): string {
+function sayRun(r: RunRow, name: Name, nameOf: (workflow: string) => string): string {
   const at = r.stoppedAt ? ` at ${name(r.workflow, r.stoppedAt)}` : ''
   const what = r.status === 'failed' ? `Failed${at}: ${r.error?.replace(/^box "[^"]+" failed:\s*/i, '') ?? 'no reason recorded'}` : r.status === 'waiting' ? `Waits for a person${at}` : r.status === 'finished' ? `Finished${r.about ? `: ${r.about}` : ''}` : r.status === 'cancelled' ? `Cancelled${at}` : r.status === 'queued' ? 'In the queue' : `Running${at}`
-  return `${r.workflow}${r.customer ? ` for ${r.customer}` : ''}, ${ago(r.createdAt)}. ${what}`
+  return `${nameOf(r.workflow)}${r.customer ? ` for ${r.customer}` : ''}, ${ago(r.createdAt)}. ${what}`
 }
 
 function Causes({ causes, failed, open0, name }: { causes: RunList['causes']; failed: number; open0: boolean; name: (step: string) => string }) {

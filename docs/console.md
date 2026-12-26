@@ -21,7 +21,7 @@ Environment: `PORT`, `JIFFY_DATA_DIR`, `JIFFY_CLIENTS_DIR`, `JIFFY_OWNER_EMAIL`,
 
 ### The login the first start creates
 
-On the first start (no users yet) one **agency owner** is created: `owner@codehands.local` (or `JIFFY_OWNER_EMAIL`). An installation made before this name was chosen keeps `owner@jiffy.local`. Its password is `JIFFY_OWNER_PASSWORD` when that is set. Otherwise one is generated and saved to `.data/console/first-login.txt` (outside git, and never printed, because output often ends up in a log; the file is deleted when you change the password). Lost it: `pnpm ops reset-link --email owner@codehands.local` prints a reset link.
+On the first start (no users yet) one **agency owner** is created: `owner@codehands.local` (or `JIFFY_OWNER_EMAIL`). An installation made before this name was chosen keeps `owner@jiffy.local`. Its password is `JIFFY_OWNER_PASSWORD` when that is set. Otherwise one is generated and saved to `.data/console/first-login.txt` (outside git, and never printed, because output often ends up in a log; the file is deleted when you change the password). Lost it: stop the console (the built-in database takes one program at a time), run `pnpm ops reset-link --email owner@codehands.local --data-dir .data/console/platform`, and start the console again before you open the link.
 
 ## Who sees what
 
@@ -167,7 +167,7 @@ State never depends on colour alone (a coloured badge carries an icon, a failed 
 
 ## Navigation and keyboard
 
-The sidebar is grouped by task: Home, Runs and Review first, then Build (Projects in the desktop app, Ask AI, Blueprints, Workflows, Prompts, Customers), Operate (Deployments, Tests, Quality, Schedules, Alerts, Cost) and one Settings entry with its own list beside the page (Connections, Models, Memory, People, Security, Data retention, AI settings, Database). Feedback is a tab of Quality. Build and Operate collapse and the choice is remembered; the rail button collapses the whole sidebar to icons. Reviews waiting and alerts nobody has seen show as counts. The client workspace (and in the desktop app the project) is switched from the top of the sidebar. On a phone the groups sit in a drawer behind a bottom bar (Home, Ask AI, Runs, Review, More).
+The sidebar is grouped by task: Home, Runs and Review first, then Build (Ask AI, Workflows with your own workflows listed under it, Prompts, Data, Customers), Operate (Deployments, Tests, Quality, Schedules, Alerts, Cost) and one Settings entry with its own list beside the page (Connections, Models, Memory, People, Security, Data retention, AI settings, Database). Feedback is a tab of Quality. Projects and Blueprints are found by search (Ctrl K); a project is also opened from the switcher at the top and a blueprint from Ask AI. Build and Operate collapse and the choice is remembered; the rail button collapses the whole sidebar to icons. Reviews waiting and alerts nobody has seen show as counts. The client workspace (and in the desktop app the project) is switched from the top of the sidebar. On a phone the groups sit in a drawer behind a bottom bar (Home, Ask AI, Runs, Review, More).
 
 | Keys | What they do |
 | --- | --- |
@@ -216,11 +216,13 @@ Pressing Test on the real AI providers (Anthropic API key, Claude Code CLI, Code
 | --- | --- |
 | `GET /api/interviews/:id/progress` | `builder.use` |
 | `PUT /api/components/source`, `POST /api/clients/:name/edit` | `build.write` |
+| `GET /api/clients/:name/cases/:index` (one test case with its input) | `builder.use` |
+| `PUT /api/clients/:name/cases/:index` (`{ was, name, input?, expect? }`), `DELETE /api/clients/:name/cases/:index?was=` (`was` is the name the case had when it was opened; 409 when the file changed since) | `build.write` |
 | `GET /api/runs/:id/prompts`, `GET /api/runs/:id/box/:node`, `GET /api/runs/:id/case-boxes` | `platform.read` |
 | `GET /api/runs/:id/repeat-score` (this test and the earlier ones with the same input, box by box, from the records) | `platform.read` |
 | `POST /api/runs/:id/boxes/:node/case` (keep a box's real input and answer as its test case; when the run holds hidden values it answers 409 with `hiddenValues` until `keepHiddenValues: true` is sent, see [recording-privacy.md](recording-privacy.md)), `POST /api/clients/:name/boxes/:box/cases/run` | `builder.use` |
 | `GET /api/workflows/:name/playground` (`?run=`, `?sample=`, `?version=`: the input, the steps with their prompts and models), `GET /api/workflows/:name/playground/tries` | `builder.use` |
-| `POST /api/workflows/:name/playground/run` (a test run with other prompt texts, models or input; `record: true` answers outside systems from the run it starts from), `POST /api/workflows/:name/playground/keep` (saves them as versions, on draft) | `build.write` |
+| `POST /api/workflows/:name/playground/run` (a test run with other prompt texts, models or input; `record: true` answers outside systems from the run it starts from), `POST /api/workflows/:name/playground/keep` (saves them as versions, on draft), `POST /api/workflows/:name/playground/draft` (the first draft of a workflow that has none) | `build.write` |
 | `POST /api/runs/:id/rerun-box` | `build.write` |
 | `POST /api/runs/:id/rerun-box/estimate` | `platform.read` |
 | `GET /api/vault`, `PUT /api/connections/:name`, `PUT` and `DELETE /api/connections/:name/secret` | `connections.write` |

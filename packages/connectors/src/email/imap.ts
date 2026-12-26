@@ -28,8 +28,21 @@ export interface ImapSettings {
 export async function openImapSession(s: ImapSettings): Promise<ImapSession> {
   const { ImapFlow } = await import('imapflow')
   const client = new ImapFlow({ host: s.host, port: s.port ?? 993, secure: s.secure ?? true, auth: { user: s.user, pass: s.password }, logger: false })
-  await client.connect()
-  const lock = await client.getMailboxLock(s.mailbox ?? 'INBOX')
+  // imapflow reports a connection that breaks (reset, timeout) as an 'error' event, and an event with no listener throws
+  // in the whole process. The command that is waiting fails by itself; this keeps the process alive and the reason at hand.
+  let lost: Error | undefined
+  client.on('error', (e: Error) => {
+    lost ??= e
+  })
+  let lock: { release(): void } | undefined
+  try {
+    await client.connect()
+    lock = await client.getMailboxLock(s.mailbox ?? 'INBOX')
+  } catch (e) {
+    // a connection that opened but could not be used (wrong mailbox, refused) must not stay open
+    client.close()
+    throw e
+  }
   return {
     async uidValidity() {
       return String((client.mailbox as any).uidValidity)
@@ -49,8 +62,14 @@ export async function openImapSession(s: ImapSettings): Promise<ImapSession> {
       await client.messageMove(String(uid), destination, { uid: true })
     },
     async close() {
-      lock.release()
-      await client.logout()
+      try {
+        lock?.release()
+        if (lost) client.close()
+        else await client.logout()
+      } catch {
+        // already gone, or the server did not answer the logout: close the socket whatever it says
+        client.close()
+      }
     },
   }
 }

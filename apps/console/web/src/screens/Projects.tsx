@@ -1,10 +1,11 @@
 import { useEffect, useId, useState } from 'react'
 import { ApiError, GET, POST, go, useGet, when } from '../api'
 import { workflowFiles } from '../workflow-files'
-import { Button, Card, Chip, Dialog, EmptyState, ErrorBox, Field, Icon, Input, Loading, Notice, PageHeader, Select, Textarea, confirmDialog, toast } from '../ui'
+import { Button, Card, Chip, Dialog, EmptyState, ErrorBox, Field, Icon, Input, Loading, Menu, Notice, PageHeader, Select, Textarea, confirmDialog, toast } from '../ui'
 import { aiReady } from '../checklist'
 import { resumeBlueprint, type SavedInterview } from '../resume'
 import { desktopShell } from '../desktop-shell'
+import { useWorkflowNames } from '../workflow-names'
 
 export interface ProjectsInfo {
   enabled: boolean
@@ -163,6 +164,7 @@ function OpenProject({ info, reload }: { info: ProjectsInfo; reload: () => void 
 const STATE_TONE: Record<string, 'accent' | 'success' | 'warning' | 'danger' | undefined> = { modified: 'accent', added: 'success', untracked: 'success', deleted: 'danger' }
 
 function CurrentProject({ info, reload }: { info: ProjectsInfo; reload: () => void }) {
+  const { nameOf } = useWorkflowNames()
   const cur = useGet<Current>('/api/projects/current')
   const saved = useGet<SavedInterview[]>('/api/interviews')
   const ai = useGet<{ providers: { id: string; ready: boolean }[] }>('/api/ai')
@@ -214,7 +216,7 @@ function CurrentProject({ info, reload }: { info: ProjectsInfo; reload: () => vo
       <span className="small muted">Nothing is committed or pushed unless you press a button here, and each one asks first.</span>
       {st.files.length > 0 && <ChangedFiles files={st.files} />}
       {d.log.length > 0 && <details><summary className="small">Recent commits ({d.log.length})</summary><ul className="small">{d.log.map((l) => <li key={l.sha}><code>{l.sha}</code> {l.subject} <span className="muted">by {l.author}</span></li>)}</ul></details>}
-      {d.runs.length > 0 && <details><summary className="small">Recent deploys and runs from this project ({d.runs.length})</summary><ul className="small">{d.runs.map((r, i) => <li key={i}>{when(r.at)}: {r.kind} of {r.workflow} ({r.client})</li>)}</ul></details>}
+      {d.runs.length > 0 && <details><summary className="small">Recent deploys and runs from this project ({d.runs.length})</summary><ul className="small">{d.runs.map((r, i) => <li key={i}>{when(r.at)}: {r.kind} of {nameOf(r.workflow)} ({r.client})</li>)}</ul></details>}
       {committing && <CommitDialog files={st.files} initial={committing} identity={d.identity} branch={st.branch ?? undefined} onClose={() => setCommitting(null)} onDone={() => { setCommitting(null); cur.reload(); toast('Committed. Nothing was pushed.') }} />}
       {gh && <GithubDialog suggested={d.project.name} onClose={() => setGh(false)} onDone={() => { setGh(false); cur.reload() }} />}
       <span className="small muted">Your git identity here: {d.identity.name ? `${d.identity.name} <${d.identity.email}>` : 'not set, you will be asked on the first commit'}. {info.git.installed ? '' : 'Git is missing.'}</span>
@@ -245,16 +247,14 @@ function ChangedFiles({ files }: { files: FileStatus[] }) {
   )
 }
 
+const openProjectIn = (what: 'open-folder' | 'open-claude' | 'open-codex') => POST(`/api/projects/current/${what}`).catch((e) => toast(msg(e), true))
+
 /** Open the selected project in Explorer or a local CLI. */
 export function ProjectButtons() {
   const [busy, setBusy] = useState('')
   const run = async (what: 'open-folder' | 'open-claude' | 'open-codex') => {
     setBusy(what)
-    try {
-      await POST(`/api/projects/current/${what}`)
-    } catch (e) {
-      toast(msg(e), true)
-    }
+    await openProjectIn(what)
     setBusy('')
   }
   return (
@@ -393,7 +393,7 @@ function GithubDialog({ suggested, onClose, onDone }: { suggested: string; onClo
 
 /** A strip above every screen in the desktop app: which project is open, its branch and whether it has changes. */
 export function ProjectHeader({ info }: { info: ProjectsInfo }) {
-  const cur = useGet<Current>(info.current ? '/api/projects/current' : null, { every: 8000 })
+  const cur = useGet<Current>(info.current ? '/api/projects/current' : null, { every: 20000 })
   const [committing, setCommitting] = useState(false)
   if (!info.current) return null
   const st = cur.data?.status
@@ -404,8 +404,12 @@ export function ProjectHeader({ info }: { info: ProjectsInfo }) {
         {st && <><Chip icon="gitBranch">{st.branch ?? 'no branch'}</Chip>{st.clean ? <Chip status="success">clean</Chip> : <Chip status="warning">{st.files.length} changed</Chip>}</>}
       </span>
       <span className="row">
-        <ProjectButtons />
-        {st && !st.clean && <Button size="sm" icon="gitCommit" onClick={() => setCommitting(true)}>Commit changes</Button>}
+        {st && !st.clean && <Button size="sm" variant="quiet" onClick={() => setCommitting(true)}>Commit changes</Button>}
+        <Menu label="Open the project" align="end" triggerClass="sm quiet" trigger={<>Open in <Icon name="chevronDown" size={12} /></>} items={[
+          { label: 'Claude Code', icon: 'terminal', onSelect: () => void openProjectIn('open-claude') },
+          { label: 'Codex', icon: 'terminal', onSelect: () => void openProjectIn('open-codex') },
+          { label: 'Its folder', icon: 'folder', onSelect: () => void openProjectIn('open-folder') },
+        ]} />
       </span>
       {committing && st && cur.data && <CommitDialog files={st.files} initial={st.files.map((f) => f.path)} identity={cur.data.identity} branch={st.branch ?? undefined} onClose={() => setCommitting(false)} onDone={() => { setCommitting(false); cur.reload(); toast('Committed. Nothing was pushed.') }} />}
     </div>

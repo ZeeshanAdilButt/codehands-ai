@@ -14,10 +14,11 @@ Everything in this folder, grouped by what you want to do. If you are new, read 
 
 | Read | You get |
 | --- | --- |
+| [demo.md](demo.md) | A script for showing it to somebody in fifteen minutes |
 | [console.md](console.md) | The local web console: every screen and what it is for |
 | [desktop.md](desktop.md) | The Windows desktop app: projects, data folder, start with Windows |
 | [builder.md](builder.md) | Ask AI, the interview, generated files, Build it, Accept |
-| [blueprints.md](blueprints.md) | Five ready-made workflows and how to start from one |
+| [blueprints.md](blueprints.md) | The ready-made workflows and how to start from one |
 
 ## Understand a part in depth
 

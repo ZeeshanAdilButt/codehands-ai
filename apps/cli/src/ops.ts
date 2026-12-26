@@ -2,7 +2,7 @@ import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { dirname, join } from 'node:path'
 import { serve } from '@hono/node-server'
-import { createLogger, createPgDatabase, createPgliteDatabase, dumpLogical, exitOnCrash, maskSecrets, migrate, restoreLogical } from '@ap/adapters'
+import { createLogger, createPgDatabase, createPgliteDatabase, dumpLogical, embeddedDatabaseUser, exitOnCrash, maskSecrets, migrate, restoreLogical } from '@ap/adapters'
 import { AuthError, AccountService, GUEST_WORKSPACE, workerConcurrency } from '@ap/services'
 import { APP_VERSION, NewerDatabaseError, schemaState, knownMigrations, createPlatform, instanceName, migrateAll, prepareGuest, registerDemoSystems, seedOrderIntake, startOperatorWatch, startTimers, startWorkerHeartbeat, statusReport, type Platform } from '@ap/control-api'
 import { fileURLToPath } from 'node:url'
@@ -54,8 +54,11 @@ async function openRoot(): Promise<DatabaseRoot> {
   if (url) return createPgDatabase(url)
   const dir = dataDir()
   if (!dir) return die('Set DATABASE_URL, or AP_DATA_DIR for the embedded database.')
-  mkdirSync(join(dir, 'db'), { recursive: true })
-  return createPgliteDatabase({ dataDir: join(dir, 'db') })
+  const db = join(dir, 'db')
+  const pid = embeddedDatabaseUser(db)
+  if (pid) return die(`Another program (process ${pid}) has this database open, and two at once lose data. Stop the console first, then run this again. If no console is running, delete ${db}.pid.`)
+  mkdirSync(db, { recursive: true })
+  return createPgliteDatabase({ dataDir: db })
 }
 
 /** A template value nobody replaced is a secret everybody knows. */

@@ -1,5 +1,7 @@
+import { tookFromFiles } from '../draft-behind'
 import { Suspense, lazy, useContext, useEffect, useMemo, useState } from 'react'
 import { ApiError, Hosted, POST, getTenant, useGet } from '../api'
+import { cannotChange, type RebuildCheck } from '../ask-start'
 import { boxStats } from '../canvas-stats'
 import { Canvas, type Graph } from '../Canvas'
 import { UndoStack } from '../history'
@@ -8,7 +10,7 @@ import { PromptConflicts, type PromptChoices, type PromptConflict } from '../Pro
 import { AddBoxDialog, ArrowDrawer, StepSettings, useEditor } from '../screens/CanvasEditor'
 import { BuildSteps } from '../screens/Client'
 import { WorkflowFilesButton, type ProjectsInfo } from '../screens/Projects'
-import { playgroundLink } from '../screens/Playground'
+import { Bench } from '../screens/Playground'
 import { BoxDrawer } from '../screens/Workflows'
 import { Button, Chip, EmptyState, ErrorBox, LinkButton, Loading, Notice, PageHeader, SegmentedControl, Skeleton, Tabs, confirmDialog, toast } from '../ui'
 import { PromptsTab, RunsTab, SettingsTab, StoredCode, TestsTab, VersionsTab } from './tabs'
@@ -17,8 +19,8 @@ import './workflow.css'
 // the viewer is a file of its own, read when the Code tab is opened
 const CodePane = lazy(() => import('./CodePane'))
 
-export type WorkflowTab = 'canvas' | 'code' | 'prompts' | 'tests' | 'runs' | 'versions' | 'settings'
-const LABELS: Record<WorkflowTab, string> = { canvas: 'Canvas', code: 'Code', prompts: 'Prompts', tests: 'Tests', runs: 'Runs', versions: 'Versions', settings: 'Settings' }
+export type WorkflowTab = 'try' | 'canvas' | 'code' | 'prompts' | 'tests' | 'runs' | 'versions' | 'settings'
+const LABELS: Record<WorkflowTab, string> = { try: 'Try and change', canvas: 'Steps', code: 'Code', prompts: 'Prompts', tests: 'Tests', runs: 'Runs', versions: 'Versions', settings: 'Settings' }
 /** Which picture the canvas shows: the files on this computer, or what is deployed under a label. */
 const COPY = 'files'
 
@@ -39,10 +41,15 @@ export function WorkflowPage({ folder, workflow, owner }: { folder?: string; wor
   const proj = useGet<ProjectsInfo>(folder ? '/api/projects' : null).data
   const labels = Object.keys(wf.data?.labels ?? {}).sort((a, b) => (a === 'live' ? -1 : b === 'live' ? 1 : a < b ? -1 : 1))
 
-  const asked = Q.get('tab') || (Q.get('test') ? 'tests' : 'canvas')
-  const tabs = (Object.keys(LABELS) as WorkflowTab[]).filter((t) => !hosted || !['tests', 'settings'].includes(t))
-  const tab = tabs.includes(asked as WorkflowTab) ? (asked as WorkflowTab) : 'canvas'
-  const goTo = (t: WorkflowTab, more: Record<string, string | undefined> = {}) => Q.set({ tab: t === 'canvas' ? undefined : t, step: undefined, file: undefined, test: undefined, version: undefined, with: undefined, ...more }, false)
+  // only a workflow that Ask AI wrote has a plan it can go on from; one made by hand is changed on its steps
+  const plan = useGet<RebuildCheck>(folder && !hosted ? `/api/clients/${encodeURIComponent(folder)}/rebuild-check` : null)
+  const canAsk = !!plan.data && !cannotChange(plan.data, false)
+  const tabs = (Object.keys(LABELS) as WorkflowTab[]).filter((t) => !hosted || !['try', 'tests', 'settings'].includes(t))
+  // a workflow opens where it is tried and changed; one that cannot run yet opens on its steps
+  const start: WorkflowTab = hosted || (d?.check && (!d.check.ok || d.check.needsCode.length > 0)) ? 'canvas' : 'try'
+  const asked = Q.get('tab') || (Q.get('test') ? 'tests' : start)
+  const tab = tabs.includes(asked as WorkflowTab) ? (asked as WorkflowTab) : start
+  const goTo = (t: WorkflowTab, more: Record<string, string | undefined> = {}) => Q.set({ tab: t, run: undefined, sample: undefined, step: undefined, file: undefined, test: undefined, version: undefined, with: undefined, ...more }, false)
 
   const stored = <StoredCode workflow={name} deployed={!!wf.data} version={Q.get('version')} against={Q.get('with')} onPick={(v) => Q.set({ version: v.version, with: v.with })} onStep={(id) => goTo('canvas', { step: id })} />
 
@@ -58,6 +65,8 @@ export function WorkflowPage({ folder, workflow, owner }: { folder?: string; wor
   const head = (actions?: React.ReactNode, sub?: React.ReactNode) => <PageHeader title={title} breadcrumbs={[{ label: 'Workflows', href: '#/workflows' }, { label: title }]} description={sub} actions={actions} />
   if (folder && c.error && !d) return <>{head()}<ErrorBox error={c.error} onRetry={c.reload} /></>
   if (folder && !d) return <>{head()}<Skeleton h={420} /></>
+  // neither a folder here nor anything deployed: an old link or a typing mistake, not a workflow to run
+  if (!folder && wf.status === 404) return <>{head()}<EmptyState icon="search" title={`There is no workflow called ${title}`} action={<LinkButton variant="primary" href="#/workflows">All workflows</LinkButton>}>It may have been removed, or the address is mistyped.</EmptyState></>
 
   const check = d?.check
   const missing: number = check?.needsCode.length ?? 0
@@ -69,7 +78,7 @@ export function WorkflowPage({ folder, workflow, owner }: { folder?: string; wor
       const r = await POST(`/api/clients/${folder}/deploy`, { promptChoices })
       setConflicts([])
       setAnswers({})
-      toast(`Deployed as draft${r.promptsSeeded.length ? `, ${r.promptsSeeded.length} prompt(s) added from files` : ''}${r.promptsKept.length ? `. Kept the screen text of ${r.promptsKept.join(', ')}` : ''}.`)
+      toast(`Deployed as draft. ${tookFromFiles(r)}`.trim())
       c.reload()
       wf.reload()
       setDeploys((n) => n + 1)
@@ -91,8 +100,9 @@ export function WorkflowPage({ folder, workflow, owner }: { folder?: string; wor
       {head(
         <>
           {labels.map((l) => <Chip key={l} status={l === 'live' ? 'success' : undefined}>{l === 'live' ? 'Live' : l === 'draft' ? 'Draft' : l}</Chip>)}
-          {!hosted && workflow && !blocked && <LinkButton icon="play" href={playgroundLink(workflow)}>Run</LinkButton>}
-          {folder && <Button variant="primary" icon="rocket" loading={busy} disabled={busy || !!blocked} title={blocked} onClick={() => void deploy()}>Deploy as draft</Button>}
+          {folder && canAsk && <LinkButton icon="sparkles" href={`#/ask?into=${encodeURIComponent(folder)}`}>Change it with Ask AI</LinkButton>}
+          {folder && tab !== 'try' && <Button icon="rocket" loading={busy} disabled={busy || !!blocked} title={blocked} onClick={() => void deploy()}>Deploy as draft</Button>}
+          {!hosted && name && !blocked && tab !== 'try' && <Button variant="primary" icon="play" onClick={() => goTo('try')}>Try it</Button>}
         </>,
         d?.description ? <span className="wf-desc" title={d.description}>{d.description}</span> : undefined,
       )}
@@ -109,6 +119,7 @@ export function WorkflowPage({ folder, workflow, owner }: { folder?: string; wor
         </Notice>
       )}
 
+      {tab === 'try' && (blocked ? <EmptyState icon="flask" title="It can be tried once the problems above are fixed" /> : name ? <Bench key={name} workflow={name} owner={owner} onSteps={() => goTo('canvas')} onVersions={() => wf.reload()} /> : <Skeleton h={320} />)}
       {tab === 'canvas' && <CanvasTab key={folder ?? name} folder={folder} d={d} name={name} labels={labels} known={wf.status === 404 || !!wf.data} reload={c.reload} onCode={hosted ? undefined : (id) => goTo('code', { step: id })} step={Q.get('step')} />}
       {tab === 'code' && (folder ? (
         <Suspense fallback={<Loading what="the files" />}>
@@ -118,7 +129,7 @@ export function WorkflowPage({ folder, workflow, owner }: { folder?: string; wor
         </Suspense>
       ) : hosted ? (wf.data || wf.error ? stored : <Loading what="the files" />) : name ? <NoFolder workflow={name} /> : null)}
       {tab === 'prompts' && <PromptsTab folder={folder} ir={d?.ir} workflow={name} labels={labels} pick={Q.get('prompt')} onPick={(prompt) => Q.set({ prompt })} />}
-      {tab === 'tests' && <TestsTab folder={folder} d={d} workflow={name} ready={!folder || !blocked} deployed={!!wf.data} refresh={deploys} onRan={wf.data ? undefined : wf.reload} onSaved={c.reload} />}
+      {tab === 'tests' && <TestsTab folder={folder} d={d} workflow={name} ready={!folder || !blocked} deployed={!!wf.data} refresh={deploys} onRan={wf.data ? undefined : wf.reload} onSaved={c.reload} deploy={folder && !blocked ? { run: () => void deploy(), busy } : undefined} />}
       {tab === 'runs' && <RunsTab workflow={name} deployed={!!wf.data} />}
       {tab === 'versions' && (Q.get('version') ? <>
         <div className="row"><Button size="sm" icon="chevronLeft" onClick={() => goTo('versions')}>All versions</Button></div>

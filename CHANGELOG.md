@@ -17,6 +17,16 @@ before runs has no number after the next upgrade: it is used, but the screen say
 
 ### Added
 
+- Every prompt that Ask AI writes says that what comes in is data, as the prompts of the examples do, so a note hidden in a document or an email is not followed.
+- On a Mac, the Codex that comes with the ChatGPT app is found, also when it is not on `PATH`.
+- Ask AI makes the copied test cases of an example fit the workflow it built: a case that expects a step which is gone keeps its input, and the README names it.
+- A PDF, Word, Excel, text, CSV or HTML file can be attached to the input of a try and of a test case.
+- The first tab of a workflow and Deploy as draft name the connections that its steps need and that are not set up, before a run stops there.
+- A run that finished without doing its work because a list was empty, such as an email without an attachment, says so.
+- Deploy as draft names each prompt whose text it replaced with the text of a file, and the version that had the older text.
+- The first tab of a workflow offers the samples it was made with when it has none, and names the model that really answers.
+- A test case can be changed and deleted on the Tests tab: its name, its input, how it should end, the steps and the values to check. A
+  test says which step or value was other than its case expects; before, only the way it ended was compared.
 - One step can run on Claude Code and the next on Codex. Both programs are in the model list of a step, on the canvas and in the Playground, next to the models of the workspace. Before, only the whole workflow could use them.
 - Free AI in AI settings: use a model that Ollama runs on this computer, or a free Google Gemini key.
 - Speak: answer the questions of Ask AI by voice. In the desktop app it turns on the voice typing of Windows.
@@ -65,8 +75,23 @@ before runs has no number after the next upgrade: it is used, but the screen say
 
 ### Fixed
 
+- Two Ask AI conversations that began at the same time with the same name each write a folder of their own. Before, the second one replaced the files of the first.
+- Ask AI is told to keep the steps of an example and to add one only when the owner asks for something that no step does. Before, it could add a step of its own that needed code, and the workflow did not run.
+- In Review the button that takes a line out stays in view when the table is wider than the page.
+- A test case with the answer of a person in it is compared up to that person when it runs on screen, where nobody answers. Before, it never matched.
+- The first run of another sample is no longer compared with the sample before it.
+- The starting blueprint picked with a new project is now the one Ask AI starts from.
+- The demo workflow `northwind-supplies` has the lines in its prompts that keep text inside an email or an order from giving orders.
+- The test cases that Ask AI writes for a workflow made from an example name its first step right and hold the answers of the people in them. Before, a run that did what the case says was shown as wrong, and the README said that no arrow left the trigger.
 - Opening another project, or closing it, while Ask AI answers no longer saves the reply in the wrong project or loses it. Writing
   the workflow, builds and deploys also stay in the project they were started in.
+- The console no longer stops right after it starts on a computer that has no program to open the browser (`xdg-open`).
+- On a narrow window the Runs table scrolls inside its box, so the whole page no longer scrolls sideways.
+- Home: the last three columns of the Workflows table count live runs only, and are named that way.
+- A schedule whose run could not be started (for example during a database restart) is tried again on the next ticks, for up to an
+  hour, instead of being skipped to the next time.
+- A limit, offset, date or number of days that is not a number now gets a 400 with the name of the field, not a 500, on the Runs list,
+  the canary comparison, the client costs and the alerts list. A request whose Origin is not an address gets a 403.
 
 ### Changed
 

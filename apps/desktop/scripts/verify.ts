@@ -351,8 +351,11 @@ async function runExeTestRun() {
     return there ? cdp.eval<string>("(document.querySelector('main') || document.body).innerText") : 'no such link'
   }
   for (const hash of ['/setup', '/blueprints']) {
-    const text = await clickNav(hash)
-    check(`no project open: the menu opens ${hash}`, text !== 'no such link' && !/Open an existing project/.test(text), text.replace(/\s+/g, ' ').slice(0, 80))
+    // Blueprints has no place in the menu: Ask AI leads to it
+    const inMenu = hash !== '/blueprints'
+    if (!inMenu) await cdp.eval(`location.hash = '${hash}'`).then(() => sleep(1200))
+    const text = inMenu ? await clickNav(hash) : await cdp.eval<string>("(document.querySelector('main') || document.body).innerText")
+    check(`no project open: ${inMenu ? 'the menu opens ' : ''}${hash}${inMenu ? '' : ' opens'}`, text.trim() !== '' && text !== 'no such link' && !/Open an existing project/.test(text), text.replace(/\s+/g, ' ').slice(0, 80))
   }
   for (const [hash, label] of [['/ask', 'Ask AI'], ['/runs', 'Runs'], ['/workflows', 'Workflows']]) {
     const text = await clickNav(hash)
@@ -368,6 +371,7 @@ async function runExeTestRun() {
     check('test run: Runs shows a finished run of order-intake', r.runsFinished >= 1, `${r.runsFinished} finished`)
     check(`test run: ${haveNorthwind ? 'a copy of the Northwind folder' : 'a folder made like Northwind'} had no sample and offered Add the blueprint's sample cases`, r.northwindBefore.samples === 0 && r.northwindBefore.canAdd)
     check('test run: Add sample cases added the 7 cases and a test run on it finished', r.northwindAdded === 7 && /Finished/.test(r.northwindResult), r.northwindResult.slice(0, 140))
+    check('test run: an order in a PDF is read and finishes', /^finished/.test(r.pdfResult), r.pdfResult)
     if (haveNorthwind) check('test run: the original Northwind folder was not touched', r.northwindSourceUntouched)
     await cdp.eval('location.hash = "/workflow/order-intake"')
     await sleep(1500)

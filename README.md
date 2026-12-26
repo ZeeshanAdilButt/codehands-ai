@@ -71,7 +71,7 @@ pnpm install
 pnpm demo           # the order-intake story end to end, with a fake model and a fake ERP
 pnpm start          # builds the web app and opens the console at http://127.0.0.1:8788
 pnpm test           # all tests, no network, no Docker
-pnpm blueprints     # list the five ready-made workflows
+pnpm blueprints     # list the ready-made workflows
 pnpm blueprints run # run every blueprint's test set with stand-ins
 ```
 
@@ -88,7 +88,7 @@ If you have Claude Code or Codex with a paid plan, your workflows can use it. Yo
    - **Claude Code:** `claude auth login`, then choose your **Claude account**. An API key in Claude's own settings can stay there; it is not used.
 2. Start Code Hands AI (`pnpm start`, or the desktop app).
 3. On **Home**, press **Use Codex** or **Use Claude Code**. The button also names the live workflows it changes.
-4. Open a workflow, press **Run a sample**, and open the run. It says **Answered by: Codex on this computer** and **$0 on your plan**.
+4. Open a workflow, press **Run**, and open the run. It says **Answered by: Codex on this computer** and **$0 on your plan**.
 
 To change it later, open **Setup → AI settings** and look at **Run workflows with**. **Practice answers** are free and made up, for trying things out.
 
@@ -118,7 +118,7 @@ The console encrypts the saved keys, the Anthropic one too, in its local vault o
 
 For server configuration, set the key from the table before startup. Environment keys take precedence over saved keys. Use the matching `_MODEL` and `_BASE_URL` variables for server defaults, for example `COMPATIBLE_MODEL` and `COMPATIBLE_BASE_URL`. A custom endpoint and key must be supplied together. Only use a provider you trust with the prompts and files you send.
 
-**Windows Codex users** can leave the API key fields empty. Code Hands AI checks `PATH` and then the registered OpenAI VS Code extension. A blank Codex model or `default` uses the CLI's configured model.
+**Codex users** can leave the API key fields empty. Code Hands AI checks `PATH`, and then the registered OpenAI VS Code extension on Windows or the ChatGPT app on a Mac. A blank Codex model or `default` uses the CLI's configured model.
 
 See the [DeepSeek API guide](https://api-docs.deepseek.com/) and the [OpenAI Chat Completions reference](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create) for request formats.
 
@@ -135,7 +135,7 @@ Details, the data folder and "start with Windows": [docs/desktop.md](docs/deskto
 
 ## Ready-made workflows
 
-`blueprints/` holds five tested workflows by business type: order intake, invoice matching, support ticket triage, lead qualifying and document intake. Ask AI starts from the closest one, so the canvas is a working workflow from the first minute. See [docs/blueprints.md](docs/blueprints.md).
+`blueprints/` holds tested workflows by business type, among them order intake, invoice matching, support ticket triage, lead qualifying and document intake. Ask AI starts from the closest one, so the canvas is a working workflow from the first minute. See [docs/blueprints.md](docs/blueprints.md).
 
 ## Check test results without extra model calls
 
@@ -160,7 +160,7 @@ Use **Run it again** only when you want one more execution. Real models can char
 | `apps/console` | The web console and its server |
 | `apps/control-api` | The control API and the server wiring |
 | `apps/desktop` | The Windows app |
-| `blueprints/` | The five ready-made workflows |
+| `blueprints/` | The ready-made workflows |
 | `clients/` | Client workflows and components, written by the builder. Git ignores everything here except the sample `demo-shop/northwind-supplies` |
 | `docs/` | The documentation, with an index in [docs/README.md](docs/README.md) |
 
@@ -170,7 +170,7 @@ The full map, including where to find a prompt, a run event, a secret or a cost,
 
 Be clear about what has and has not been proven.
 
-- **Built and tested against stand-ins.** The whole system works against a fake model, a fake ERP, fake mail, a fake coding agent and an embedded Postgres. There are 248 test files. CI has six jobs: a scan for committed keys; types, layers and tests; the Docker image build; a real Postgres 16 for migrations, races, the load test and a backup restore; the compose stack with a workflow run through it; and the whole test suite on real Postgres under a normal user. Of the scan, the last two and the load test no CI run is known yet.
+- **Built and tested against stand-ins.** The whole system works against a fake model, a fake ERP, fake mail, a fake coding agent and an embedded Postgres. There are 249 test files. CI has six jobs: a scan for committed keys; types, layers and tests; the Docker image build; a real Postgres 16 for migrations, races, the load test and a backup restore; the compose stack with a workflow run through it; and the whole test suite on real Postgres under a normal user. Of the scan, the last two and the load test no CI run is known yet.
 - **Never called for real by any test:** Claude Code, Codex, Anthropic and OpenAI models, Gmail, HubSpot, Odoo, Business Central, Slack, WhatsApp, SMTP, GitHub and Google sign-in.
 - **Tried once, on one Windows PC:** a real Postgres 18 (row level security, a restart while a run waits, a backup restored onto an empty server, the load test with a killed worker), and the packaged desktop app, driven with stand-ins.
 - **Known gaps, in short:** A client's own component code runs in a process of its own, away from the server's files and secrets, but it can reach the network and this is no defence against hostile code, so read the diff before you accept it. That has run on Windows only. Nobody has started this version from its Docker image, upgraded a real server with it, or put it behind a real domain. Two-step sign-in has not met a real authenticator app. Gmail polling has never read a real mailbox, and no review notice has been sent through a real mail server or Slack. A hosted stack runs workflows and takes reviews, but building happens on your own machine. How good Build it is with a real AI has not been measured. Recorded runs hide the emails, numbers and keys they recognise, and miss some. There is no OpenTelemetry and no outside security review.

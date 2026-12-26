@@ -131,7 +131,7 @@ export class MonitoringService {
     for (const r of old) out.push({ type: 'review_waiting', workflow: r.workflow, message: `${r.n} review(s) waiting more than ${o.reviewWaitingHours ?? 24} hours` })
     const live = await db.query(`select workflow, label, bundle_id from bundle_labels where label = 'live'`)
     for (const l of live) {
-      const prev = (await db.query(`select previous_bundle_id from label_history where workflow = $1 and label = 'live' and bundle_id = $2 and kind = 'set' order by id desc limit 1`, [l.workflow, l.bundle_id]))[0]?.previous_bundle_id
+      const prev = (await db.query(`select previous_bundle_id from label_history where workflow = $1 and label = 'live' and bundle_id = $2 and kind = 'set' and previous_bundle_id is distinct from bundle_id order by id desc limit 1`, [l.workflow, l.bundle_id]))[0]?.previous_bundle_id
       if (!prev) continue
       const rate = async (b: string) => {
         const r = (await db.query(`select count(*) filter (where status = 'finished')::int as ok, count(*) filter (where status in ('finished','failed'))::int as done from (select status from runs where bundle_id = $1 and mode = 'live' and status in ('finished','failed') order by created_at desc limit 500) newest`, [b]))[0]

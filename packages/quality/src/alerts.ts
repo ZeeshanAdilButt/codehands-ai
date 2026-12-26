@@ -206,7 +206,7 @@ export class AlertService {
     const db = this.root.forTenant(tenantId)
     const live = (await db.query(`select bundle_id from bundle_labels where workflow = $1 and label = 'live'`, [workflow]))[0]?.bundle_id as string | undefined
     if (!live) return []
-    const prev = (await db.query(`select previous_bundle_id from label_history where workflow = $1 and label = 'live' and bundle_id = $2 order by id desc limit 1`, [workflow, live]))[0]?.previous_bundle_id as string | undefined
+    const prev = (await db.query(`select previous_bundle_id from label_history where workflow = $1 and label = 'live' and bundle_id = $2 and previous_bundle_id is distinct from bundle_id order by id desc limit 1`, [workflow, live]))[0]?.previous_bundle_id as string | undefined
     if (!prev) return []
     const rate = async (b: string) => {
       const r = (await db.query(`select count(*) filter (where status = 'finished')::int as ok, count(*) filter (where status in ('finished','failed'))::int as done from (select status from runs where bundle_id = $1 and mode = 'live' and status in ('finished','failed') order by created_at desc limit 500) newest`, [b]))[0]
@@ -226,7 +226,7 @@ export class AlertService {
     const db = this.root.forTenant(tenantId)
     const live = (await db.query(`select bundle_id from bundle_labels where workflow = $1 and label = 'live'`, [workflow]))[0]?.bundle_id as string | undefined
     if (!live) return []
-    const prev = (await db.query(`select previous_bundle_id from label_history where workflow = $1 and label = 'live' and bundle_id = $2 order by id desc limit 1`, [workflow, live]))[0]?.previous_bundle_id as string | undefined
+    const prev = (await db.query(`select previous_bundle_id from label_history where workflow = $1 and label = 'live' and bundle_id = $2 and previous_bundle_id is distinct from bundle_id order by id desc limit 1`, [workflow, live]))[0]?.previous_bundle_id as string | undefined
     if (!prev) return []
     const avg = async (b: string) => db.query(`select node_id, sum(ok)::int as ok, (sum(ms_total) / nullif(sum(ok),0))::float as ms from rollups_hourly where workflow = $1 and bundle_id = $2 group by node_id`, [workflow, b])
     const [now, before] = [await avg(live), await avg(prev)]

@@ -64,7 +64,8 @@ export async function gitIdentity(root: string | undefined, o: GitEnv = {}): Pro
     const v = r.stdout.trim()
     return r.code === 0 && v ? v : undefined
   }
-  return { name: await get('user.name'), email: await get('user.email') }
+  const [name, email] = await Promise.all([get('user.name'), get('user.email')])
+  return { name, email }
 }
 
 const identityArgs = (id?: Identity) => (id ? ['-c', `user.name=${id.name}`, '-c', `user.email=${id.email}`] : [])
@@ -100,12 +101,20 @@ function stateOf(code: string): FileStatus['state'] {
 
 export async function gitStatus(root: string, o: GitEnv = {}): Promise<RepoStatus> {
   const none: RepoStatus = { isRepo: false, branch: null, hasCommits: false, clean: true, files: [], remote: null, ahead: null }
-  if (!existsSync(root) || !(await isGitRepo(root, o))) return none
-  const branchR = await git(root, ['symbolic-ref', '--short', 'HEAD'], o)
+  if (!existsSync(join(root, '.git'))) return none
+  // all at once: they only read, and starting a program is slow on Windows
+  const [isRepo, branchR, head, st, rem, aheadR] = await Promise.all([
+    isGitRepo(root, o),
+    git(root, ['symbolic-ref', '--short', 'HEAD'], o),
+    git(root, ['rev-parse', '--verify', '-q', 'HEAD'], o),
+    // -z: names are not quoted or escaped; -uall: files inside new folders are listed one by one
+    git(root, ['status', '--porcelain=v1', '-z', '-uall'], o),
+    git(root, ['remote', 'get-url', 'origin'], o),
+    git(root, ['rev-list', '--count', '@{upstream}..HEAD'], o),
+  ])
+  if (!isRepo) return none
   const branch = branchR.code === 0 ? branchR.stdout.trim() : null
-  const hasCommits = (await git(root, ['rev-parse', '--verify', '-q', 'HEAD'], o)).code === 0
-  // -z: names are not quoted or escaped; -uall: files inside new folders are listed one by one
-  const st = await git(root, ['status', '--porcelain=v1', '-z', '-uall'], o)
+  const hasCommits = head.code === 0
   const parts = st.stdout.split('\0').filter(Boolean)
   const files: FileStatus[] = []
   for (let i = 0; i < parts.length; i++) {
@@ -114,12 +123,7 @@ export async function gitStatus(root: string, o: GitEnv = {}): Promise<RepoStatu
     if (code.includes('R') || code.includes('C')) i++ // the old name follows
     files.push({ path, code, state: stateOf(code) })
   }
-  const rem = await git(root, ['remote', 'get-url', 'origin'], o)
-  let ahead: number | null = null
-  if (rem.code === 0 && hasCommits) {
-    const a = await git(root, ['rev-list', '--count', '@{upstream}..HEAD'], o)
-    ahead = a.code === 0 ? Number(a.stdout.trim()) : null
-  }
+  const ahead = rem.code === 0 && hasCommits && aheadR.code === 0 ? Number(aheadR.stdout.trim()) : null
   return { isRepo: true, branch, hasCommits, clean: files.length === 0, files, remote: rem.code === 0 ? rem.stdout.trim() : null, ahead }
 }
 

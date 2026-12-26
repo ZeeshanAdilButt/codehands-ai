@@ -9,11 +9,13 @@ import { parse as parseYaml } from 'yaml'
 import type { ProviderId } from '@ap/ai-providers'
 import {
   EditedWorkflowError, handoffOf, handoffRevision, interviewFromFolder,
-  EditError, editWorkflowYaml, canGenerate, checkClient, checkWorkflow, clientSlug, generateFolder, rebuildCheck, writeRebuildRecord, diffSpecs, frozenWrites, frozenDrift, markStale, readFrozen, lockedBoxes, setLock, planWrite, emptySpec, ProcessSpecSchema, irToGraph, listClientFiles, newInterview, packCode, readClientIr, specToIr,
-  takeTurn, writeClientFiles, addRecordedCase, readRecordedCases, runComponentCases, type RecordedCall, specFromBlueprint, refOf, TOPICS, readBlueprintSamples, blueprintSampleFiles, writeFileText, readCases, sampleCases, hasUsableCases, upsertCaseYaml, type InterviewState, type OwnerInput, MAX_REPAIRS,
+  EditError, caseForEdit, caseProblems, editCaseYaml, removeCaseYaml, editWorkflowYaml, canGenerate, checkClient, checkWorkflow, clientSlug, generateFolder, rebuildCheck, writeRebuildRecord, diffSpecs, frozenWrites, frozenDrift, markStale, readFrozen, lockedBoxes, setLock, planWrite, emptySpec, ProcessSpecSchema, irToGraph, listClientFiles, newInterview, packCode, readClientIr, specToIr,
+  takeTurn, writeClientFiles, addRecordedCase, readRecordedCases, runComponentCases, type RecordedCall, specFromBlueprint, refOf, TOPICS, readBlueprintSamples, blueprintSampleFiles, writeFileText, readCases, sampleCases, hasUsableCases, upsertCaseYaml, promptKeysOf, type InterviewState, type OwnerInput, MAX_REPAIRS,
 } from '@ap/builder'
 import { describeOutcome } from './outcome.ts'
-import { fileText, planPrompt, type PromptPlan, type SyncVersion } from './prompt-sync.ts'
+import { filesAheadOf } from './draft-behind.ts'
+import { ownPrompts } from './own-prompts.ts'
+import { currentVersion, fileText, planPrompt, type PromptPlan, type SyncVersion } from './prompt-sync.ts'
 import { repeatScore } from './repeat.ts'
 import { HARNESS_SETTINGS, isStandInModel, modelsInSpec, modelSpecSchema, parseClientTables, parseWorkflow, parseWorkflowYaml, PlatformError, stableStringify, TABLES_FILE, type ModelSpec } from '@ap/core'
 import { safeFileName } from '@ap/services'
@@ -201,6 +203,62 @@ export function builderRoutes(c: ConsoleContext) {
 
   api.get('/interviews', (ctx) => ctx.json(c.interviews.list().filter((s) => (s.tenant ?? c.tenant) === TT()).map((s) => ({ id: s.id, client: s.client, title: s.title, phase: s.phase, updatedAt: s.updatedAt, steps: s.spec.steps.length, known: Object.values(s.topics).filter((t) => t.status === 'known').length, topics: Object.keys(s.topics).length, blueprint: s.blueprint?.title ?? null, blueprintName: s.blueprint?.name ?? null }))))
 
+  /**
+   * The name a new workflow runs under. Two workflows from one blueprint would else share it, and with it their draft,
+   * their runs and what is live: the second one takes the name the person gave it. A workflow keeps the name it has.
+   */
+  const freeName = (name: string, own: string) => {
+    const names = new Map((existsSync(cdir()) ? readdirSync(cdir()) : []).flatMap((n) => {
+      try {
+        return existsSync(join(cdir(), n, 'workflow.yaml')) ? [[n, readClientIr(cdir(), n).workflow] as const] : []
+      } catch {
+        return []
+      }
+    }))
+    if (names.has(own)) return names.get(own)!
+    const taken = new Set(names.values())
+    if (!taken.has(name)) return name
+    let free = own
+    for (let i = 2; taken.has(free); i++) free = `${own}-${i}`
+    return free
+  }
+
+  /** The folder a conversation writes: its own name, unless another conversation has written there. */
+  const freeFolder = (s: InterviewState) => {
+    const others = c.interviews.list().filter((x) => x.id !== s.id && (x.tenant ?? c.tenant) === TT())
+    if (!others.some((x) => x.generatedAt && clientSlug(x.client) === clientSlug(s.client)) || !existsSync(clientDir(s.client))) return s.client
+    const taken = new Set([...others.map((x) => clientSlug(x.client)), ...readdirSync(cdir())])
+    let n = 2
+    while (taken.has(`${clientSlug(s.client)}-${n}`)) n++
+    return `${clientSlug(s.client)}-${n}`
+  }
+
+  /** Which prompts this workflow uses, and which ones the others do: from their files, and from what is deployed. */
+  const promptUse = async (folder: string) => {
+    const mine = new Set<string>()
+    const taken = new Set<string>()
+    const own = new Set<string>()
+    for (const n of existsSync(cdir()) ? readdirSync(cdir()) : []) {
+      if (!existsSync(join(cdir(), n, 'workflow.yaml'))) continue
+      try {
+        const ir = readClientIr(cdir(), n)
+        if (n === folder) own.add(ir.workflow)
+        const registry = componentsOf(n)
+        for (const node of Object.values(ir.nodes)) for (const key of promptKeysOf(node, registry)) (n === folder ? mine : taken).add(key)
+      } catch {
+        /* a folder that does not read uses no prompt */
+      }
+    }
+    for (const r of await c.p.root.forTenant(TT()).query('select distinct workflow, bundle_id from bundle_labels')) {
+      if (own.has(r.workflow as string)) continue
+      const b = await c.p.services.deployments.get(TT(), r.bundle_id as string)
+      if (!b) continue
+      const registry = await c.p.componentsOf(TT(), b)
+      for (const node of Object.values(b.ir.nodes)) for (const key of promptKeysOf(node, registry)) taken.add(key)
+    }
+    return { mine, taken }
+  }
+
   api.post('/interviews', async (ctx) => {
     const b = await body(ctx, ModelChoice.extend({ id: z.string().regex(/^iv-[a-z0-9]{6,16}$/).optional(), client: z.string().min(1), title: z.string().optional(), provider: Provider, text: z.string().min(1), blueprint: z.string().optional() }))
     const slug = clientSlug(b.client)
@@ -216,6 +274,7 @@ export function builderRoutes(c: ConsoleContext) {
     } catch {
       spec = undefined
     }
+    if (spec?.name) spec = { ...spec, name: freeName(spec.name, slug) }
     const s = newInterview({ id, client: slug, title: b.title ?? b.client, provider: b.provider, tenant: TT(), ...(hit && spec ? { blueprint: refOf(hit), spec } : {}) })
     c.providers.remember(b.provider)
     // saved only once the first turn succeeds: a failed start would otherwise leave an empty interview behind on every try
@@ -229,6 +288,11 @@ export function builderRoutes(c: ConsoleContext) {
     if (!p || p.tenant !== TT()) return ctx.json({ busy: false, events: [], elapsedMs: 0 })
     return ctx.json({ busy: !p.done, provider: p.provider, startedAt: p.startedAt, elapsedMs: Date.now() - p.startedAt, events: p.events })
   })
+
+  /** A turn answers from the state it started with, so a change made while it runs would be undone when it ends. */
+  const notThinking = (id: string) => {
+    if (busy.has(id)) throw new HttpError(409, 'The builder is still thinking about the last message. Try again when it has answered.')
+  }
 
   const runTurn = async (ctx: { json: (o: unknown, s?: any) => Response }, s: InterviewState, input: OwnerInput, provider: ProviderId, phase: keyof typeof focus, choice: Choice, { fresh = false, note: instruction }: { fresh?: boolean; note?: string } = {}) => {
     if (busy.has(s.id)) throw new HttpError(409, 'The builder is still thinking about the last message.')
@@ -295,7 +359,7 @@ export function builderRoutes(c: ConsoleContext) {
     const check = checkClient(cdir(), s.client, componentsOf(s.client))
     if (check.ok) throw new HttpError(409, 'The workflow has no compile errors, so there is nothing to fix.')
     const lines = check.errors.map((e) => `- ${e.text}${e.hint ? ` (${e.hint})` : ''}`).join('\n')
-    return runTurn(ctx, s, { text: `The compiler found these problems in the workflow you described. Please fix them in spec_patch:\n${lines}` }, b.provider, 'analyze', b)
+    return runTurn(ctx, s, { text: `The compiler found these problems in the workflow you described. Please fix them in spec_patch. Change only what these problems name, and do not turn a library box into one that needs code: if a box you added cannot work with the library, take it out and lead its arrow to the box that does the nearest thing.\n${lines}` }, b.provider, 'analyze', b)
   })
 
   /** What Generate would make from the interview as it is now. */
@@ -339,6 +403,7 @@ export function builderRoutes(c: ConsoleContext) {
   api.put('/interviews/:id/lock', async (ctx) => {
     const b = await body(ctx, z.object({ box: z.string(), locked: z.boolean() }))
     const s = interview(ctx.req.param('id'))
+    notThinking(s.id)
     let next: InterviewState
     try {
       next = setLock(s, b.box, b.locked)
@@ -353,11 +418,18 @@ export function builderRoutes(c: ConsoleContext) {
     // `rebuild`: built boxes whose contract the owner agrees to change; their code is then marked to be built again
     const b = await body(ctx, z.object({ rebuild: z.array(z.string()).optional() }))
     const s = interview(ctx.req.param('id'))
+    notThinking(s.id)
     if (s.handoffRevision) {
       let revision: string | undefined
       try { revision = handoffRevision(clientDir(s.client)) } catch { /* missing or replaced files */ }
       if (revision !== s.handoffRevision) throw new HttpError(409, 'The shared workflow changed. Review the latest files and continue from them before generating again.')
     }
+    // another conversation that began with the same name may have written its folder first: its files are not replaced
+    if (!s.generatedAt && !s.handoffRevision) s.client = freeFolder(s)
+    // another workflow may have taken the name since this conversation began
+    if (!s.generatedAt && s.spec.name) s.spec = { ...s.spec, name: freeName(s.spec.name, clientSlug(s.client)) }
+    // so do its prompts: changing one here must not change another workflow
+    s.spec = ownPrompts(s.spec, clientSlug(s.client), { ...(await promptUse(clientSlug(s.client))), catalog: c.baseCatalog(), texts: s.blueprint && blueprintSource(s.blueprint.name)?.prompts })
     const { can, spec, g } = generationOf(s)
     if (!can.ok) throw new HttpError(400, can.blockers.join(' '))
     const changes = diffSpecs(lastGenerated(s) ?? emptySpec(), ProcessSpecSchema.parse(spec))
@@ -381,7 +453,7 @@ export function builderRoutes(c: ConsoleContext) {
   })
 
   api.delete('/interviews/:id', (ctx) => {
-    interview(ctx.req.param('id'))
+    notThinking(interview(ctx.req.param('id')).id)
     rmSync(join(c.projectData, 'interviews', ctx.req.param('id') + '.json'), { force: true })
     rmSync(join(c.projectData, 'scratch', ctx.req.param('id')), { recursive: true, force: true })
     progress.delete(ctx.req.param('id'))
@@ -649,11 +721,16 @@ export function builderRoutes(c: ConsoleContext) {
     const pdir = join(clientDir(name), 'prompts')
     const note = `from clients/${clientSlug(name)}`
     const plans: { key: string; text: string; plan: PromptPlan; keepScreen?: SyncVersion }[] = []
+    // what the draft used until now, for the prompts whose text a file takes the place of
+    const replaced: { key: string; version: number }[] = []
     const conflicts: { key: string; id: string; version: number; screenText: string; fileText: string }[] = []
     for (const f of existsSync(pdir) ? readdirSync(pdir).filter((n) => n.endsWith('.md')) : []) {
       const key = f.slice(0, -3)
       const text = fileText(readFileSync(join(pdir, f), 'utf8'))
-      const plan = planPrompt(await c.p.services.prompts.versions(TT(), key), text, note)
+      const versions = await c.p.services.prompts.versions(TT(), key)
+      const plan = planPrompt(versions, text, note)
+      const before = currentVersion(versions)
+      if (plan.action === 'import' && before) replaced.push({ key, version: before.version })
       if (plan.action !== 'conflict') {
         plans.push({ key, text, plan })
         continue
@@ -683,7 +760,16 @@ export function builderRoutes(c: ConsoleContext) {
         await add(key, keepScreen.text, 'console', `kept the screen text of version ${keepScreen.version} over the file`)
       }
     }
-    return { seeded, kept }
+    return { seeded, kept, replaced }
+  }
+
+  /** The connections the steps name that a draft would not find. A run stops at the first step that asks for one. */
+  const missingSystems = async (ir: { nodes: Record<string, { config?: Record<string, unknown> }> }): Promise<string[]> => {
+    const conns = await c.p.services.connections.list(TT())
+    // a stand-in gets its staging copy by itself
+    const there = new Set(conns.filter((x) => x.env === 'staging' || ['pglite', 'fake'].includes(x.kind)).map((x) => x.name))
+    const named = Object.values(ir.nodes).flatMap((n) => (typeof n.config?.connection === 'string' && n.config.connection ? [n.config.connection] : []))
+    return [...new Set(named)].filter((x) => !there.has(x))
   }
 
   /** Deploys a client folder as the draft: the check, the prompts, the stand-in systems and a bundle labelled draft. Used by Deploy and by a test run that finds no draft. */
@@ -699,7 +785,7 @@ export function builderRoutes(c: ConsoleContext) {
     const code = await packCode({ workspaceDir: cdir(), client: clientSlug(name), ir }).catch((e) => {
       throw new HttpError(409, `The custom code could not be packed into the deployment. ${(e as Error).message}`)
     })
-    const { seeded, kept } = await takePrompts(name, choices)
+    const { seeded, kept, replaced } = await takePrompts(name, choices)
     const bpName = blueprintOf(name)
     const bp = bpName ? c.blueprints.get(bpName) : undefined
     // the blueprint's stand-in systems (fake databases and web services) so a sample run can work; real connections replace them later
@@ -713,10 +799,11 @@ export function builderRoutes(c: ConsoleContext) {
       if (['pglite', 'fake'].includes(x.kind)) await c.p.services.connections.upsert(TT(), { ...x, env: 'staging' })
       else needsStaging.push(x.name)
     }
+    needsStaging.push(...(await missingSystems(ir)).filter((x) => !needsStaging.includes(x)))
     const bundle = await c.p.services.deployments.createBundle(TT(), { workflow: ir.workflow, ir, codeRef: c.projects.codeRef(TT(), clientSlug(name)), code, by: 'console', promptLabel: 'draft' })
     await c.p.services.deployments.setLabel(TT(), ir.workflow, 'draft', bundle.id, { by: 'console' })
     c.projects.recordRun({ kind: 'deploy', client: clientSlug(name), workspace: TT(), workflow: ir.workflow, bundleId: bundle.id })
-    return { workflow: ir.workflow, bundleId: bundle.id, promptsSeeded: seeded, promptsKept: kept, needsStaging, ...(samples ? { sampleSystems: samples.systems } : {}) }
+    return { workflow: ir.workflow, bundleId: bundle.id, promptsSeeded: seeded, promptsKept: kept, promptsReplaced: replaced, needsStaging, ...(samples ? { sampleSystems: samples.systems } : {}) }
   }
   api.post('/clients/:name/deploy', async (ctx) => {
     const b = await body(ctx, z.object({ promptChoices: z.record(z.string(), z.object({ take: z.enum(['screen', 'file']), seen: z.string() })).optional() }))
@@ -732,8 +819,10 @@ export function builderRoutes(c: ConsoleContext) {
         if (a && typeof a.data === 'string') {
           const filename = safeFileName(String(a.filename ?? ''))
           const ref = `${TT()}/console/${createHash('sha256').update(String(input.messageId ?? a.filename) + a.data).digest('hex').slice(0, 12)}/${filename}`
-          await scopedDocuments(c.p.documents, TT()).put(ref, a.data, { contentType: a.contentType })
-          await c.p.root.forTenant(TT()).query('insert into documents (tenant_id, key, filename, content_type, size) values ($1,$2,$3,$4,$5) on conflict do nothing', [TT(), ref, filename, a.contentType, a.data.length])
+          // a file picked on screen comes as base64, a sample's document as its text
+          const data = a.encoding === 'base64' ? new Uint8Array(Buffer.from(a.data, 'base64')) : a.data
+          await scopedDocuments(c.p.documents, TT()).put(ref, data, { contentType: a.contentType })
+          await c.p.root.forTenant(TT()).query('insert into documents (tenant_id, key, filename, content_type, size) values ($1,$2,$3,$4,$5) on conflict do nothing', [TT(), ref, filename, a.contentType, data.length])
           staged.push({ filename, contentType: a.contentType, ref })
         } else if (a && typeof a.ref === 'string' && !a.ref.startsWith(`${TT()}/`)) {
           // a made-up reference such as "sample-ref-1" names no stored file: say so before the run, not as a storage error inside it
@@ -778,22 +867,38 @@ export function builderRoutes(c: ConsoleContext) {
     const bp = c.blueprints.get(workflow)
     return bp ? { kind: 'blueprint', bp, dir: bp.dir } : { kind: 'deployed' }
   }
-  const expectedOf = (e: unknown): { status?: 'finished' | 'waiting' | 'failed'; text: string } => {
-    if (typeof e === 'string') return { text: e }
+  /** What the files of a workflow have that its draft does not: a test runs the draft, so the screens say it. */
+  const draftBehind = async (workflow: string) => {
+    const src = sourceOf(workflow)
+    if (src.kind !== 'folder') return null
+    const at = (await c.p.services.deployments.labels(TT(), workflow)).draft
+    const draft = at && (await c.p.services.deployments.get(TT(), at.bundleId))
+    if (!draft) return null
+    const files = await filesAheadOf(draft, src.name, src.dir, (key) => c.p.services.prompts.versions(TT(), key))
+    // a model chosen on screen lives in the draft only, so a deploy from the files takes the one of the files again
+    const models = Object.entries(draft.tuning.nodeConfig).filter(([id, x]) => x.model !== undefined && draft.ir.nodes[id]).map(([id]) => draft.ir.nodes[id].label ?? id)
+    return files.length ? { folder: src.name, bundleId: draft.id, files, models } : null
+  }
+  const expectedOf = (e: unknown, answered = false): { status?: 'finished' | 'waiting' | 'failed'; text: string } => {
+    // the one word that the form used to write
+    if (typeof e === 'string') return ['finished', 'waiting', 'failed'].includes(e.trim().toLowerCase()) ? expectedOf({ status: e.trim().toLowerCase() }, answered) : { text: e }
     const st = (e as any)?.status
     // a generated case says in its own words what should happen; the status alone is the fallback
     const own = typeof (e as any)?.text === 'string' && (e as any).text.trim() ? `Expected: ${(e as any).text.trim()}` : undefined
+    // nobody answers for the person in a test on screen, so it stops where the person is asked
+    if (answered && st === 'finished') return { status: 'waiting', text: 'Expected: it waits for a person. The answer in this case is not given for you.' }
     if (st === 'waiting') return { status: 'waiting', text: own ?? 'Expected: it waits for a person.' }
     if (st === 'finished') return { status: 'finished', text: own ?? 'Expected: it finishes without a person.' }
     if (st === 'failed') return { status: 'failed', text: own ?? 'Expected: it fails.' }
-    return { text: '' }
+    return { text: own ?? '' }
   }
   interface Sample { id: string; label: string; input: Record<string, unknown>; expectedStatus?: string; expected: string; madeUp: boolean }
   const samplesOf = async (src: Source): Promise<Sample[]> => {
     if (src.kind === 'deployed') return []
     const bpName = src.kind === 'blueprint' ? src.bp.meta.name : src.blueprint
     const holder = { dir: src.dir, meta: { name: src.kind === 'blueprint' ? src.bp.meta.name : `client-${src.name}` } }
-    const trig = Object.entries((src.kind === 'blueprint' ? src.bp.ir : readClientIr(cdir(), src.name)).nodes).find(([, n]) => n.use.startsWith('triggers/'))?.[1]
+    const nodes = Object.values((src.kind === 'blueprint' ? src.bp.ir : readClientIr(cdir(), src.name)).nodes)
+    const trig = nodes.find((n) => n.use.startsWith('triggers/'))
     const schema = trig ? (src.kind === 'folder' ? componentsOf(src.name) : c.p.registry).get(trig.use)?.input : undefined
     // does the input have the shape the trigger takes? (attachments are checked as the references they become)
     const fits = (input: Record<string, unknown>) => {
@@ -804,7 +909,7 @@ export function builderRoutes(c: ConsoleContext) {
     const good: Sample[] = []
     const odd: Sample[] = []
     for (const x of sampleCases(src.dir)) {
-      const e = expectedOf(x.expect)
+      const e = expectedOf(x.expect, x.answered)
       let input: Record<string, unknown>
       try {
         input = (await resolveFiles(c.p, holder, TT(), x.input)) as Record<string, unknown>
@@ -816,8 +921,9 @@ export function builderRoutes(c: ConsoleContext) {
       ;(ok ? good : odd).push({ id: `case:${x.index}`, label: `${x.madeUp ? x.name : `${bpName ? 'Blueprint sample' : 'Test case'}: ${x.name}`}${ok ? '' : ' (may not fit what the trigger takes)'}`, input, expectedStatus: e.status, expected: e.text, madeUp: x.madeUp })
     }
     const mails: Sample[] = []
-    // an older folder with no usable case and an email trigger: the synthetic emails of the demo
-    if (!good.length && !bpName && trig?.use === 'triggers/email') loadEmails().forEach((m, i) => mails.push({ id: `email:${i}`, label: `Synthetic email: ${m.subject}`, input: m as any, expected: '', madeUp: false }))
+    // a folder that reads orders from email and has no usable case: the synthetic order emails of the demo. Another
+    // workflow gets none, because an order would say nothing about it.
+    if (!good.length && !bpName && trig?.use === 'triggers/email' && nodes.some((n) => n.use === 'agents/read-order')) loadEmails().forEach((m, i) => mails.push({ id: `email:${i}`, label: `Synthetic email: ${m.subject}`, input: m as any, expected: '', madeUp: false }))
     const out = [...good, ...mails, ...odd]
     return out
   }
@@ -827,6 +933,26 @@ export function builderRoutes(c: ConsoleContext) {
     needClient(name)
     return ctx.json(await samplesOf({ kind: 'folder', name: clientSlug(name), dir: clientDir(name), blueprint: blueprintOf(name) }))
   })
+
+  const onCases = <T>(f: () => T): T => {
+    try {
+      return f()
+    } catch (e) {
+      throw e instanceof EditError ? new HttpError(409, e.message) : e
+    }
+  }
+  const writeCases = (dir: string, content: string) => {
+    const casesFile = join(dir, 'tests', 'cases.yaml')
+    mkdirSync(join(dir, 'tests'), { recursive: true })
+    writeFileSync(casesFile + '.tmp', content)
+    renameSync(casesFile + '.tmp', casesFile)
+  }
+  const changeCases = (name: string, index: string, was: string, change: (text: string, at: { index: number; name: string }) => string) => {
+    const dir = clientDir(name)
+    const casesFile = join(dir, 'tests', 'cases.yaml')
+    const text = existsSync(casesFile) ? readFileSync(casesFile, 'utf8') : ''
+    writeCases(dir, onCases(() => change(text, { index: Number(index), name: was })))
+  }
 
   api.post('/clients/:name/cases', async (ctx) => {
     const name = ctx.req.param('name')
@@ -838,16 +964,43 @@ export function builderRoutes(c: ConsoleContext) {
         description: z.string().trim().max(300).optional(),
         input: z.record(z.string(), z.unknown()),
         expect: z.union([z.string(), z.record(z.string(), z.unknown())]).optional(),
+        /** Refuse a name that is taken, in place of changing that case. */
+        fresh: z.boolean().optional(),
       }),
     )
+    const { fresh, ...entry } = b
     const dir = clientDir(name)
     const casesFile = join(dir, 'tests', 'cases.yaml')
     const existing = existsSync(casesFile) ? readFileSync(casesFile, 'utf8') : undefined
-    const { content, replaced } = upsertCaseYaml(existing, b)
-    mkdirSync(join(dir, 'tests'), { recursive: true })
-    writeFileSync(casesFile + '.tmp', content)
-    renameSync(casesFile + '.tmp', casesFile)
+    const { content, replaced } = onCases(() => upsertCaseYaml(existing, entry))
+    if (fresh && replaced) throw new HttpError(409, `There is already a test case called "${b.name}". Choose another name, or edit that one.`)
+    writeCases(dir, content)
     return ctx.json({ replaced, cases: casesOf(name) }, replaced ? 200 : 201)
+  })
+
+  const caseIndex = z.coerce.number().int().min(0)
+  api.get('/clients/:name/cases/:index', (ctx) => {
+    const name = ctx.req.param('name')
+    needClient(name)
+    const at = caseIndex.safeParse(ctx.req.param('index'))
+    const found = at.success ? caseForEdit(clientDir(name), at.data) : undefined
+    if (!found) throw new HttpError(404, 'That test case is not in this workflow any more. Reload the page.')
+    return ctx.json(found)
+  })
+  /** `was` is the name the case had when it was opened: a file that changed in the meantime is not written over. */
+  api.put('/clients/:name/cases/:index', async (ctx) => {
+    const name = ctx.req.param('name')
+    needClient(name)
+    const b = await body(ctx, z.object({ was: z.string(), name: z.string().trim().min(1).max(120), input: z.record(z.string(), z.unknown()).optional(), expect: z.union([z.string(), z.record(z.string(), z.unknown()), z.null()]).optional() }))
+    const { was, ...change } = b
+    changeCases(name, ctx.req.param('index'), was, (text, at) => editCaseYaml(text, at, change))
+    return ctx.json({ cases: casesOf(name) })
+  })
+  api.delete('/clients/:name/cases/:index', (ctx) => {
+    const name = ctx.req.param('name')
+    needClient(name)
+    changeCases(name, ctx.req.param('index'), ctx.req.query('was') ?? '', removeCaseYaml)
+    return ctx.json({ cases: casesOf(name) })
   })
 
   /** Copies the blueprint's sample cases and fixtures into a folder that has none a run can use. Never overwrites a case the owner wrote. */
@@ -934,6 +1087,7 @@ export function builderRoutes(c: ConsoleContext) {
       labels,
       samples: samples.map(({ input: _i, ...x }) => x),
       canAddSamples: src.kind === 'folder' && !!src.blueprint && !hasUsableCases(src.dir),
+      behind: await draftBehind(name),
     })
   })
 
@@ -995,7 +1149,13 @@ export function builderRoutes(c: ConsoleContext) {
         comparison = { runId: before.run.id, match: signature(before) === signature(view) }
       }
     }
-    return ctx.json({ ...outcome, workflow: view.run.workflow, comparison })
+    // the steps and the checks of the sample the test started from
+    const from = /^case:(\d+)$/.exec(ctx.req.query('sample') ?? '')
+    const src = from && outcome.kind !== 'running' ? sourceOf(view.run.workflow) : undefined
+    const said = src && src.kind !== 'deployed' ? readCases(src.dir)[Number(from![1])] : undefined
+    const untilPerson = outcome.kind === 'waiting' && Array.isArray(said?.answers) && said.answers.length > 0
+    const problems = said ? caseProblems(said.expect, view.nodes, (id) => bundle?.ir.nodes[id]?.label ?? id, untilPerson) : []
+    return ctx.json({ ...outcome, workflow: view.run.workflow, comparison, problems, untilPerson })
   })
 
   // ---- Repeat score: how often the same test gave the same result, from the records only ----
@@ -1025,7 +1185,7 @@ export function builderRoutes(c: ConsoleContext) {
   })
 
   playgroundRoutes(api, c, {
-    TT, models: stepModels, realSystemsUsed, stageInput,
+    TT, models: stepModels, realSystemsUsed, missingSystems, stageInput,
     samples: async (name) => samplesOf(sourceOf(name)),
     makeDraft: async (name) => makeDraft(sourceOf(name)),
     prepare: async (name) => {
@@ -1034,6 +1194,11 @@ export function builderRoutes(c: ConsoleContext) {
       await stagingCopies()
     },
     fromFolder: (name) => sourceOf(name).kind === 'folder',
+    titleOf: (name) => {
+      const src = sourceOf(name)
+      return src.kind === 'folder' ? src.name : name
+    },
+    draftBehind,
   })
 
   // ---- Rerun from one box of a finished run ----

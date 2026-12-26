@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { MemoryMailer } from '@ap/adapters'
+import { parseWorkflowYaml } from '@ap/core'
 import { createApp, type Platform } from '@ap/control-api'
 import { can, ROLES, type Role } from '@ap/services'
 import { ROUTES, registerRoutes } from '../apps/control-api/src/permissions.ts'
@@ -274,6 +275,20 @@ describe('what a role may do with runs', () => {
     expect((await replay(admin, {})).status).toBe(200)
     expect((await replay(admin, { promptTexts: {} })).status).toBe(200)
     expect((await replay(tokens['agency-builder:*'], { promptTexts: { 'code/double': 'x' } })).status).not.toBe(403)
+  })
+
+  it('a replay on another version than the run had is for those who build', async () => {
+    const source = (await req(tokens['agency-owner:*'], 'GET', '/v1/runs?workflow=double-it&limit=1', undefined, { 'x-tenant-id': T })).body[0]
+    // a version that is not live: made, but not put on any label
+    const draft = await p.services.deployments.createBundle(T, { workflow: 'double-it', ir: parseWorkflowYaml(WF), codeRef: 'draft' })
+    const replay = (token: string, body: object, id = source.id) => req(token, 'POST', `/v1/runs/${id}/replay`, body, { 'x-tenant-id': T })
+    const admin = tokens[`client-admin:${T}`]
+    expect((await replay(admin, { bundleId: draft.id })).status).toBe(403)
+    // the version the run had is the ordinary replay, and a run that does not exist is not found, not refused
+    expect((await replay(admin, { bundleId: source.bundleId })).status).toBe(200)
+    expect((await replay(admin, { bundleId: draft.id }, 'run_does_not_exist')).status).toBe(404)
+    // the agency may try any version of the workflow
+    expect((await replay(tokens['agency-builder:*'], { bundleId: draft.id })).status).toBe(200)
   })
 
   it('client staff start the live version only', async () => {

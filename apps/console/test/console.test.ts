@@ -53,6 +53,11 @@ describe('console API', () => {
     expect(r1.status).toBe(403)
     const r2 = await app.request('/api/ai/last', { method: 'PUT', headers: { host: '127.0.0.1:8788', origin: 'https://evil.example', 'content-type': 'application/json' }, body: '{"provider":"claude-cli"}' })
     expect(r2.status).toBe(403)
+    // "null" is what a sandboxed frame or a file sends: refused like any other site, not a crash
+    for (const origin of ['null', 'not a url']) {
+      const r3 = await app.request('/api/ai/last', { method: 'PUT', headers: { host: '127.0.0.1:8788', origin, 'content-type': 'application/json' }, body: '{"provider":"claude-cli"}' })
+      expect([origin, r3.status]).toEqual([origin, 403])
+    }
     const ok = await app.request('/healthz', { headers: { host: '127.0.0.1:8788' } })
     expect([ok.status, await ok.text()]).toEqual([200, '{"ok":true}'])
   })
@@ -137,7 +142,7 @@ describe('console API', () => {
     expect((await PUT(`/api/interviews/${id}/lock`, { box: 'nope', locked: true })).status).toBe(400)
     const dep = await POST('/api/clients/demo-orders/deploy')
     expect(dep.status).toBe(201)
-    expect(dep.body.promptsSeeded).toContain('read-order.main')
+    expect(dep.body.promptsSeeded).toContain('demo-orders.read-order.main')
 
     const samples = (await GET('/api/clients/demo-orders/samples')).body
     expect(samples[0].label).toMatch(/Synthetic email/)

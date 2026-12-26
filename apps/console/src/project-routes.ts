@@ -89,12 +89,12 @@ export function projectRoutes(c: ConsoleContext) {
   /** The header: name, folder, branch, clean or the changed files, the last commits, and where it is pushed. */
   api.get('/current', async (ctx) => {
     const p = current()
-    const st = await gitStatus(p.root, { env: gitEnv() })
+    const [st, log, identity] = await Promise.all([gitStatus(p.root, { env: gitEnv() }), gitLog(p.root, 5, { env: gitEnv() }), gitIdentity(p.root, { env: gitEnv() })])
     return ctx.json({
       project: { name: p.name, root: p.root, key: p.key, blueprint: p.meta.blueprint ?? null },
       status: st,
-      log: st.hasCommits ? await gitLog(p.root, 5, { env: gitEnv() }) : [],
-      identity: await gitIdentity(p.root, { env: gitEnv() }),
+      log: st.hasCommits ? log : [],
+      identity,
       runs: c.projects.runs(10),
     })
   })

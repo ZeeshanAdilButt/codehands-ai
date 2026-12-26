@@ -178,6 +178,8 @@ describe('deployments: bundles, labels, rollback, pinning', () => {
     await p.worker.drain()
     expect((await p.services.runs.get(T, r2))!.run.bundleId).toBe(B.id)
     // rollback moves live back
+    // the same bundle set live a second time (a stale page, a retried request) does not become its own previous one
+    await d.setLabel(T, 'order-intake', 'live', B.id, { by: 'owner' })
     expect(await d.rollback(T, 'order-intake', 'live', 'owner')).toBe(liveA)
     expect((await d.labels(T, 'order-intake')).live.bundleId).toBe(liveA)
     await expect(d.rollback(T, 'order-intake', 'staging')).rejects.toThrow(/nothing to roll back/)

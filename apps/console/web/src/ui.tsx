@@ -1,5 +1,5 @@
 import {
-  Children, cloneElement, isValidElement, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
+  Children, Component, cloneElement, isValidElement, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
   type ButtonHTMLAttributes, type AnchorHTMLAttributes, type InputHTMLAttributes, type ReactElement, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes,
 } from 'react'
 import { createPortal } from 'react-dom'
@@ -64,17 +64,22 @@ function useOverlayRoot() {
 
 /**
  * Marks every sideways scrolling area that really has more to see (`data-more`), so a table on a phone says so in words.
+ * A table wrapper (`.dt-wrap`) is also marked (`data-over`) whenever its table is wider than its box, at any scroll position, so
+ * the styles can let the wrapper scroll instead of stretching the whole page.
  * Call it once in the shell: it watches the page for tables as they come and go.
  */
 export function useScrollHints() {
   useEffect(() => {
     const mark = (el: HTMLElement) => {
+      const over = el.scrollWidth > el.clientWidth + 1
+      if (String(over) !== el.dataset.over) el.dataset.over = String(over)
+      if (!el.classList.contains('scroll-x')) return
       const more = el.scrollWidth > el.clientWidth + 4 && el.scrollLeft + el.clientWidth < el.scrollWidth - 4
       if (String(more) !== el.dataset.more) el.dataset.more = String(more)
     }
     const seen = new WeakSet<Element>()
     const ro = new ResizeObserver((es) => es.forEach((e) => mark(e.target as HTMLElement)))
-    const scan = () => document.querySelectorAll<HTMLElement>('.scroll-x').forEach((el) => {
+    const scan = () => document.querySelectorAll<HTMLElement>('.scroll-x, .dt-wrap').forEach((el) => {
       if (seen.has(el)) return
       seen.add(el)
       ro.observe(el)
@@ -762,4 +767,19 @@ export function Diff({ text }: { text: string }) {
       ))}
     </div>
   )
+}
+
+/** One screen that fails to draw must not take the menu and every other screen with it. */
+export class ScreenError extends Component<{ at: string; children: ReactNode }, { error?: Error }> {
+  state: { error?: Error } = {}
+  static getDerivedStateFromError(error: Error) {
+    return { error }
+  }
+  // another address is another chance; the screen itself is not made anew by it
+  componentDidUpdate(before: { at: string }) {
+    if (before.at !== this.props.at && this.state.error) this.setState({ error: undefined })
+  }
+  render() {
+    return this.state.error ? <InlineError title="This screen could not be shown" message={this.state.error.message} onRetry={() => this.setState({ error: undefined })} /> : this.props.children
+  }
 }

@@ -158,6 +158,21 @@ describe('invitations by OAuth', () => {
     expect((await oauth.callback('github', { code: 'c', state: stateOf((await oauth.start('github')).url) })).principal.email).toBe('dana@acme.test')
   })
 
+  it('gives someone who already signs in this way the seat in a second workspace', async () => {
+    await acc.createWorkspace({ id: 'beta', name: 'Beta' }, 'o')
+    const signIn = async (link?: string) => oauth.callback('github', { code: 'c', state: stateOf((await oauth.start('github', link ? { invitation: link.split('token=')[1] } : {})).url) })
+    github = { id: 60, email: 'gia@acme.test', verified: true, name: 'Gia' }
+    await signIn((await acc.invite({ email: 'gia@acme.test', role: 'client-staff', tenantId: 'acme', by: 'o' })).link)
+    const second = (await acc.invite({ email: 'gia@acme.test', role: 'client-staff', tenantId: 'beta', by: 'o' })).link
+    const s = await signIn(second)
+    expect(s.principal.memberships.map((m) => m.tenantId).sort()).toEqual(['acme', 'beta'])
+    expect((await acc.invitations()).map((i) => i.email)).not.toContain('gia@acme.test')
+    // the used link still signs them in, and someone else's link gives them nothing
+    expect((await signIn(second)).principal.email).toBe('gia@acme.test')
+    const other = (await acc.invite({ email: 'hal@acme.test', role: 'client-staff', tenantId: 'beta', by: 'o' })).link
+    expect(await code(signIn(other))).toBe('403:wrong_email')
+  })
+
   it('refuses when the provider email differs from the invited one', async () => {
     const inv = await acc.invite({ email: 'eve@acme.test', role: 'client-staff', tenantId: 'acme', by: 'o' })
     github = { id: 51, email: 'mallory@x.test', verified: true, name: 'M' }

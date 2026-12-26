@@ -14,18 +14,49 @@ export function registryFor(bp: Blueprint, extra: ComponentDef[] = []): Componen
 
 /**
  * One fake model for a platform that hosts every blueprint: each blueprint's model plays only the prompts it knows,
- * so the first one that does not answer "I do not know this prompt" wins. Nothing leaves the machine.
+ * so the first one that does not answer "I do not know this prompt" wins. A prompt that none of them knows, as in a
+ * workflow someone just made, gets an answer in the shape it asked for. Nothing leaves the machine.
  */
 export function combinedFakeModel(handlers: Blueprint['fakeModel'][]): Blueprint['fakeModel'] {
   return async (req) => {
-    let last: unknown = { error: 'the demo model does not know this prompt' }
-    for (const h of handlers) {
-      const r = await h(req)
-      if (!(r && typeof r === 'object' && /does not know this prompt/.test(String((r as any).error ?? '')))) return r
-      last = r
+    // a workflow's own copy of a prompt is called `<workflow>.<prompt>`, and is answered as the prompt it was copied from
+    const key = req.meta?.promptKey
+    const copied = key && /^[^.:]+\.(.+\..+)$/.exec(key)?.[1]
+    for (const ask of copied ? [req, { ...req, meta: { ...req.meta, promptKey: copied } }] : [req]) {
+      for (const h of handlers) {
+        const r = await h(ask)
+        if (!(r && typeof r === 'object' && /does not know this prompt/.test(String((r as any).error ?? '')))) return allowed(r, req.schema) ? r : practiceAnswer(req.schema)
+      }
     }
-    return last
+    return req.schema ? practiceAnswer(req.schema) : 'This is a practice answer. Choose a real model on this step for a real one.'
   }
+}
+
+interface Shape { type?: string | string[]; enum?: unknown[]; const?: unknown; default?: unknown; properties?: Record<string, Shape>; required?: string[]; items?: Shape; anyOf?: Shape[]; oneOf?: Shape[]; minimum?: number; maximum?: number; minItems?: number }
+
+/** False when an answer picks something that is not on the list it was given: a blueprint's model only knows its own classes. */
+function allowed(answer: unknown, schema: unknown): boolean {
+  if (!answer || typeof answer !== 'object') return true
+  const fields = (schema as Shape | undefined)?.properties ?? {}
+  return Object.entries(fields).every(([k, s]) => !s.enum || !(k in answer) || s.enum.includes((answer as Record<string, unknown>)[k]))
+}
+
+/** A made-up answer that fits a schema, always the same one, so a new workflow runs through before a real model is chosen. */
+export function practiceAnswer(schema: unknown): unknown {
+  const s = (schema ?? {}) as Shape
+  if (s.const !== undefined) return s.const
+  if (s.enum?.length) return s.enum[0]
+  if (s.default !== undefined) return s.default
+  const either = s.anyOf ?? s.oneOf
+  if (either?.length) return practiceAnswer(either[0])
+  const type = Array.isArray(s.type) ? s.type[0] : s.type
+  if (type === 'object' || s.properties) return Object.fromEntries(Object.entries(s.properties ?? {}).map(([k, v]) => [k, practiceAnswer(v)]))
+  if (type === 'array') return Array.from({ length: Math.max(1, s.minItems ?? 0) }, () => practiceAnswer(s.items))
+  // a share such as a confidence, or a plain count
+  if (type === 'number' || type === 'integer') return s.maximum === 1 && type === 'number' ? 0.9 : Math.max(s.minimum ?? 1, Math.min(1, s.maximum ?? 1))
+  if (type === 'boolean') return true
+  if (type === 'null') return null
+  return 'Practice answer'
 }
 
 /** A platform that plays the blueprint's fake model and knows its components. Nothing leaves the machine. */

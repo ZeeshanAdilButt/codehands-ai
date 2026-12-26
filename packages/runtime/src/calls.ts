@@ -1,4 +1,4 @@
-import { stableHash, untilAborted, type CallRecord } from '@ap/core'
+import { paidOf, stableHash, untilAborted, type CallRecord } from '@ap/core'
 import { hasRedaction } from '@ap/ports'
 import type { BudgetLimits, EventSink, HumanAnswer, ResolvedPrompt, WaitOutcome } from '@ap/ports'
 import { BudgetExceeded, ReplayMiss } from './errors.ts'
@@ -61,6 +61,8 @@ export class RunTracker {
   /** Spent by runs this one waited for: it counts for the limits, and is shown on their own pages. */
   below = { costUsd: 0, tokens: 0 }
   readonly startedAt = Date.now()
+  /** Saves the totals on the run. Called after each addition, so a worker that is killed leaves what it spent, not what it had at the start of the pass. */
+  persist?: () => Promise<void>
   constructor(
     readonly limits: BudgetLimits,
     private sink: EventSink,
@@ -71,6 +73,8 @@ export class RunTracker {
     this.costUsd += u.costUsd ?? 0
     this.tokens += u.tokens ?? 0
     this.steps += u.steps ?? 0
+    // before the check: the call that went over the limit was paid for, and the run shows it
+    await this.persist?.().catch(() => {})
     await this.check(nodeId)
   }
 
@@ -195,12 +199,15 @@ export class CallBroker {
       if (e instanceof BudgetExceeded) throw e
       this.o.signal?.throwIfAborted()
       const why = opts.signal?.aborted ? `stopped: ${(opts.signal.reason as Error).message}` : String((e as Error).message)
+      // a call that failed after some of it was paid for (models that answered and did not agree) still cost that
+      const paid = paidOf(e)
       await this.o.sink.write({
         ...ids,
         type: `call.${kind}` as any,
         nodeId,
-        data: { kind, name, inputHash, input, output: null, ms: Date.now() - t0, error: why, attempt: opts.attempt, visit: opts.visit },
+        data: { kind, name, inputHash, input, output: null, ms: Date.now() - t0, error: why, attempt: opts.attempt, visit: opts.visit, ...(paid ? { costUsd: paid.costUsd, tokensIn: paid.tokensIn, tokensOut: paid.tokensOut } : {}) },
       })
+      if (paid) await this.o.tracker.add({ costUsd: paid.costUsd, tokens: paid.tokensIn + paid.tokensOut }, nodeId)
       throw e
     }
   }

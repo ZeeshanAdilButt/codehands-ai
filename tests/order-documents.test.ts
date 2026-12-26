@@ -34,6 +34,24 @@ describe('code/pick-documents', () => {
   it('leaves through "none" when there is no order', async () => {
     expect((await run('code/pick-documents', { attachments: [], body: 'See our order BE-2260 from last week.' })).$port).toBe('none')
   })
+  it('finds the order lines that people write', async () => {
+    for (const body of ['please send 4 boxes of NW-FIX-M10', '12 x AB-100', '3pcs XY-9', '2,5 m of ROPE-AB-1', 'Qty:10 AB-1-2', 'Qty.10 AB-1-2', 'Pos.4 x NW-FIX-M10', '1.000 pcs AB-CD-EF', 'Hello,\n\n4 boxes of NW-FIX-M10 and 12 x AB-100.\nThanks']) {
+      expect([body, (await run('code/pick-documents', { attachments: [], body })).$port]).toEqual([body, 'default'])
+    }
+    for (const body of ['x1 AB-1', 'order BE-2260', '4 boxes', 'nothing here at all']) {
+      expect([body, (await run('code/pick-documents', { attachments: [], body })).$port]).toEqual([body, 'none'])
+    }
+  })
+  it('takes time in proportion to the length of an email, whatever the email holds', async () => {
+    // each of these took seconds at 64 000 characters and minutes at a million, and blocked the whole worker while it ran
+    const n = 200_000
+    const bodies = { spaces: '1' + ' '.repeat(n) + 'x', 'tabs and lines': '1' + '\t\n '.repeat(n / 3) + 'x', commas: '1,'.repeat(n / 2) + 'x', 'double commas': '1,,'.repeat(n / 3) + 'x', dots: '1.,'.repeat(n / 3) + 'x' }
+    for (const [what, body] of Object.entries(bodies)) {
+      const t0 = Date.now()
+      const r = await run('code/pick-documents', { attachments: [], body })
+      expect([what, r.$port, Date.now() - t0 < 1000]).toEqual([what, 'none', true])
+    }
+  })
 })
 
 describe('decisions/checks', () => {

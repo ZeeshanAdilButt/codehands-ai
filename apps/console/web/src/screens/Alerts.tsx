@@ -4,6 +4,7 @@ import { emailOk } from '../email'
 import { Button, Dialog, Field, IconButton, Input, Select, PageHeader, toast } from '../ui'
 import { Async, Confirm, EmptyState, Section, Segmented, WorkflowSelect, ago, exact, plural, useAct } from '../operate-ui'
 import { ReviewNotices, type NoticeView } from './ReviewNotices'
+import { useWorkflowNames } from '../workflow-names'
 
 interface Rule { id: string; type: string; workflow: string | null; params: Record<string, number>; channels: { kind: string; to?: string[] }[]; autoRollback: boolean; enabled: boolean; cooldownMinutes: number }
 interface Fired { id: string; type: string; workflow: string | null; message: string; firedAt: string; acknowledged: boolean; rolledBackTo?: string | null; delivery?: { channel: string; ok: boolean; error?: string }[] }
@@ -26,6 +27,7 @@ const tells = (r: Rule) => {
 }
 
 export function Alerts({ canEdit }: { canEdit: boolean }) {
+  const { nameOf } = useWorkflowNames()
   const rules = useGet<Rule[]>('/v1/alert-rules')
   const [show, setShow] = useState<'open' | 'all'>('open')
   const alerts = useGet<Fired[]>(`/v1/alerts?limit=100${show === 'open' ? '&open=true' : ''}`, { every: 10000 })
@@ -56,7 +58,7 @@ export function Alerts({ canEdit }: { canEdit: boolean }) {
                   <span>{a.message}</span>
                   {a.delivery?.filter((d) => !d.ok).map((d) => <span key={d.channel} className="small cx-bad">Not sent by {d.channel}: {d.error}</span>)}
                   {a.rolledBackTo && <span className="small cx-warn">The previous version was put back live.</span>}
-                  <span className="small muted ql-links"><span title={exact(a.firedAt)}>{ago(a.firedAt)}</span>{a.workflow && <><a href={`#/runs?workflow=${a.workflow}`}>Runs of {a.workflow}</a><a href={`#/deployments/${a.workflow}`}>Its versions</a></>}</span>
+                  <span className="small muted ql-links"><span title={exact(a.firedAt)}>{ago(a.firedAt)}</span>{a.workflow && <><a href={`#/runs?workflow=${a.workflow}`}>Runs of {nameOf(a.workflow)}</a><a href={`#/deployments/${a.workflow}`}>Its versions</a></>}</span>
                 </span>
                 {!a.acknowledged && <Button size="sm" loading={busy === a.id} onClick={() => act(a.id, () => POST(`/v1/alerts/${a.id}/ack`), 'Marked as seen.')}>Mark as seen</Button>}
               </div></li>
@@ -72,7 +74,7 @@ export function Alerts({ canEdit }: { canEdit: boolean }) {
               <li key={r.id}><div className="ql-row" data-off={!r.enabled}>
                 <span className="ql-what">
                   <b>{TYPES[r.type]?.name ?? r.type}{r.enabled ? '' : ' (off)'}</b>
-                  <span className="small muted">{r.workflow && r.workflow !== '*' ? `${r.workflow}: ` : ''}{inWords(r.type, r.params)} {tells(r)}</span>
+                  <span className="small muted">{r.workflow && r.workflow !== '*' ? `${nameOf(r.workflow)}: ` : ''}{inWords(r.type, r.params)} {tells(r)}</span>
                 </span>
                 {canEdit && (
                   <span className="row">
@@ -92,7 +94,7 @@ export function Alerts({ canEdit }: { canEdit: boolean }) {
       {editing && <EditParams r={editing} onClose={() => setEditing(undefined)} onDone={() => { setEditing(undefined); reload() }} />}
       {removing && (
         <Confirm title="Remove this alert rule?" confirm="Remove the rule" danger busy={busy === removing.id} onCancel={() => setRemoving(undefined)} onConfirm={async () => { if (await act(removing.id, () => DEL(`/v1/alert-rules/${removing.id}`), 'Rule removed.')) setRemoving(undefined) }}>
-          <p>{TYPES[removing.type]?.name ?? removing.type}{removing.workflow ? ` on ${removing.workflow}` : ''} stops being watched. Alerts it already raised stay in the list.</p>
+          <p>{TYPES[removing.type]?.name ?? removing.type}{removing.workflow ? ` on ${nameOf(removing.workflow)}` : ''} stops being watched. Alerts it already raised stay in the list.</p>
         </Confirm>
       )}
     </>

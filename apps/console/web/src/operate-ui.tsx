@@ -7,6 +7,7 @@ import { inWords } from './readable-value'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { GET, getTenant, useGet, useHash } from './api'
 import { Button, Chip, Dialog, EmptyState as SharedEmpty, InlineError, SegmentedControl, SkeletonLines, toast, type IconName } from './ui'
+import { useWorkflowNames } from './workflow-names'
 import './operate.css'
 
 // ---- formatting -------------------------------------------------------------------------------------------
@@ -554,11 +555,12 @@ export function SearchBox({ value, onChange, placeholder, label }: { value: stri
 
 /** A workflow picker fed by the workspace's workflows. */
 export function WorkflowSelect({ value, onChange, label = 'Workflow', anyLabel }: { value: string; onChange: (v: string) => void; label?: string; anyLabel?: string }) {
+  const { nameOf } = useWorkflowNames()
   const w = useGet<any[]>('/v1/workflows')
   return (
     <select aria-label={label} value={value} onChange={(e) => onChange(e.target.value)}>
       <option value="">{anyLabel ?? 'Pick a workflow'}</option>
-      {(w.data ?? []).map((x) => <option key={x.name}>{x.name}</option>)}
+      {(w.data ?? []).map((x) => <option key={x.name} value={x.name}>{nameOf(x.name)}</option>)}
     </select>
   )
 }

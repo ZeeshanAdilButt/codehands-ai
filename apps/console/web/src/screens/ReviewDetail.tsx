@@ -9,6 +9,7 @@ import { labelOf } from '../readable-value'
 import { RunDocuments } from '../DocumentView'
 import { asText, correctionsOf, groupsOf, hasFiles, isChoice, isQuote, keyOf, originalOf, piecesOf, readingOrder, rowKey, spotsIn, wordsOf, type Group, type Leaf } from '../review-fields'
 import { Meter, Tag, dur, exact, plural, useShortcuts, useStepNames } from '../operate-ui'
+import { useWorkflowNames } from '../workflow-names'
 
 export interface Item {
   id: string; runId: string; nodeId: string; workflow: string; question: string; data: any; options: string[] | null; askedAt: string
@@ -26,6 +27,7 @@ const verb = (s: string) => VERB[s] ?? cap(s)
 type Props = { item: Item; index: number; count: number; slaHours: number; slaIsDefault: boolean; now: number; onMove: (by: number) => void; onDone: () => void; onVoted: () => void }
 
 export function ReviewDetail({ item, index, count, slaHours, slaIsDefault, now, onMove, onDone, onVoted }: Props) {
+  const { nameOf, hrefOf } = useWorkflowNames()
   const { groups, overall } = useMemo(() => groupsOf(item.data), [item.data])
   const original = useMemo(() => originalOf(item.source), [item.source])
   const way = useGet<{ path?: PathStep[]; madeBy?: Record<string, string> }>(`/v1/reviews/${item.id}`)
@@ -50,7 +52,8 @@ export function ReviewDetail({ item, index, count, slaHours, slaIsDefault, now, 
   const waited = now - new Date(item.askedAt).getTime()
   const late = waited > slaHours * 3600e3
   // the review step adds " Why: ..." to the question; show that part on its own line
-  const [ask, why] = item.question.split(' Why: ')
+  const at = item.question.indexOf(' Why: ')
+  const [ask, why] = at < 0 ? [item.question, ''] : [item.question.slice(0, at), item.question.slice(at + 6)]
 
   const { changes, changed, bad } = useMemo(() => correctionsOf(groups, typed), [groups, typed])
   const corrected = changed.length > 0
@@ -161,13 +164,13 @@ export function ReviewDetail({ item, index, count, slaHours, slaIsDefault, now, 
         {g.shape === 'fields' ? <ul className="rv-fields">{g.leaves.map((l) => row(g, l, undefined, false))}</ul> : (
           <div className="rv-table" role="region" aria-label={labelOf(g.key)} tabIndex={0}>
             <table>
-              <thead><tr>{g.columns.map((c) => <th key={c} scope="col" style={{ minWidth: widthOf(g, c) }}>{labelOf(c)}</th>)}{canChange && <th><span className="sr">Take out</span></th>}</tr></thead>
+              <thead><tr>{g.columns.map((c) => <th key={c} scope="col" style={{ minWidth: widthOf(g, c) }}>{labelOf(c)}</th>)}{canChange && <th className="rv-out"><span className="sr">Take out</span></th>}</tr></thead>
               <tbody>{(g.value as object[]).map((_, i) => {
                 const gone = typed[rowKey(g.key, i)] !== undefined
                 return (
                   <tr key={i} data-gone={gone || undefined}>
                     {g.columns.map((c) => { const l = g.leaves.find((x) => x.path[1] === i && x.key === c); return <td key={c} onMouseEnter={() => l && setOn(keyOf(l.path))} onMouseLeave={() => setOn(undefined)}>{l && (gone ? <s>{typeof l.value === 'boolean' ? (l.value ? 'Yes' : 'No') : asText(l.value)}</s> : field(l, true))}</td> })}
-                    {canChange && <td>{gone ? <button type="button" className="linklike" onClick={() => undo(rowKey(g.key, i))}>Undo</button>
+                    {canChange && <td className="rv-out">{gone ? <button type="button" className="linklike" onClick={() => undo(rowKey(g.key, i))}>Undo</button>
                       : <button type="button" className="sm quiet" aria-label={`Take out row ${i + 1}`} title="Take out this row" onClick={() => setTyped((t) => ({ ...t, [rowKey(g.key, i)]: '' }))}><Icon name="trash" size={14} /></button>}</td>}
                   </tr>
                 )
@@ -184,9 +187,9 @@ export function ReviewDetail({ item, index, count, slaHours, slaIsDefault, now, 
     <section className="rv-detail" aria-label={item.question}>
       <header className="rv-head">
         <div className="col" style={{ gap: 2 }}>
-          <span className="small muted"><a className="rv-flow" href={`#/workflows/${encodeURIComponent(item.workflow)}`}>{item.workflow}</a>{item.customer ? ` for ${item.customer}` : ''}{item.trigger ? `, started by ${item.trigger}` : ''}, <a href={`#/runs/${item.runId}`}>open the run</a></span>
+          <span className="small muted"><a className="rv-flow" href={hrefOf(item.workflow)}>{nameOf(item.workflow)}</a>{item.customer ? ` for ${item.customer}` : ''}{item.trigger ? `, started by ${item.trigger}` : ''}, <a href={`#/runs/${item.runId}`}>open the run</a></span>
           <h2 className="op-wrap">{ask}</h2>
-          {why && <p className="op-wrap" style={{ margin: 0 }}><b style={{ color: 'var(--bad)' }}>Failed check:</b> {why}</p>}
+          {why && <p className="op-wrap" style={{ margin: 0 }}><b style={{ color: 'var(--bad)' }}>Why it stopped:</b> {why}</p>}
           {item.alsoWith && <span className="small">Nobody answered in time. Now also with: {item.alsoWith}</span>}
           {item.need > 1 && <span className="small">{item.votes.length} of {item.need} people said yes{item.votes.length > 0 && <>: <b className="op-wrap">{item.votes.map((v) => v.by).join(', ')}</b></>}. Where more than one person approves, nobody can change the values.</span>}
           {item.dueAt && <span className="small">Answer before {exact(item.dueAt)}</span>}

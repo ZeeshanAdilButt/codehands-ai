@@ -153,7 +153,7 @@ export class DeploymentService {
     const db = this.root.forTenant(tenantId)
     const curRow = (await db.query('select bundle_id, split_percent from bundle_labels where workflow = $1 and label = $2', [workflow, label]))[0]
     const cur = curRow?.bundle_id
-    const rows = cur ? await db.query(`select previous_bundle_id from label_history where workflow = $1 and label = $2 and bundle_id = $3 and kind = 'set' order by id desc limit 1`, [workflow, label, cur]) : []
+    const rows = cur ? await db.query(`select previous_bundle_id from label_history where workflow = $1 and label = $2 and bundle_id = $3 and kind = 'set' and previous_bundle_id is distinct from bundle_id order by id desc limit 1`, [workflow, label, cur]) : []
     const prev = rows[0]?.previous_bundle_id
     if (!prev) throw new ConflictError(`nothing to roll back: label ${label} of ${workflow} has no earlier bundle`)
     await this.setLabel(tenantId, workflow, label, prev, { by, kind: 'rollback', splitPercent: curRow.split_percent })
