@@ -17,6 +17,7 @@ before runs has no number after the next upgrade: it is used, but the screen say
 
 ### Added
 
+- Ask AI makes the copied test cases of an example fit the workflow it built: a case that expects a step which is gone keeps its input, and the README names it.
 - A PDF, Word, Excel, text, CSV or HTML file can be attached to the input of a try and of a test case.
 - The first tab of a workflow and Deploy as draft name the connections that its steps need and that are not set up, before a run stops there.
 - A run that finished without doing its work because a list was empty, such as an email without an attachment, says so.

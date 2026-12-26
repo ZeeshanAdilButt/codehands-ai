@@ -24,11 +24,9 @@ const base = (extra: Partial<ProcessSpec> = {}): ProcessSpec =>
 const casesOf = (files: { path: string; content: string }[]) => (parseYaml(files.find((f) => f.path === 'tests/cases.yaml')!.content) as any).cases as any[]
 
 describe('samples for a folder made from a blueprint', () => {
-  it('the generator writes the blueprint cases verbatim and every fixture beside them', () => {
+  it('the generator writes every fixture beside the blueprint cases', () => {
     const bp = readBlueprintSamples(bpDir)
     const g = generateClientFiles(base(), catalog, [], { blueprintSamples: bp })
-    const cases = g.files.find((f) => f.path === 'tests/cases.yaml')!
-    expect(cases.content).toBe(bp.casesYaml)
     expect(g.files.filter((f) => f.path.startsWith('fixtures/')).map((f) => f.path)).toEqual(bp.fixtures.map((f) => f.path))
     expect(bp.fixtures).toHaveLength(6)
     // each case points at a fixture that comes along
