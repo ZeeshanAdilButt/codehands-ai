@@ -112,6 +112,19 @@ describe('samples and Run a test on the workflow', () => {
     expect(outcome.kind).toBe('finished')
   })
 
+  it('says why nothing was done when the email has no attachment, and reads one that was picked on screen', async () => {
+    const mail = { messageId: 'typed-order', from: 'Pat Lee <pat@northwind.example>', subject: 'Purchase order PO-1042', body: 'PO-1042\n10 x BOLT-M8', attachments: [] }
+    const typed = await testRun('order-intake', { input: mail })
+    expect(typed.outcome.kind).toBe('finished')
+    expect(typed.outcome.note).toMatch(/had nothing to do, because the input has no attachment/)
+    const text = 'PURCHASE ORDER PO-1042\nCustomer: Northwind Traders\nDate: 2026-11-02\nItem: BOLT-M8 | Hex bolt M8 | qty 200 | price 0.12\n'
+    const picked = { filename: 'po-1042.txt', contentType: 'text/plain', encoding: 'base64', data: Buffer.from(text).toString('base64') }
+    const attached = await testRun('order-intake', { input: { ...mail, messageId: 'attached-order', attachments: [picked] } })
+    expect(attached.outcome.note).toBeUndefined()
+    const read = (await call('GET', `/v1/runs/${attached.outcome.runId}`)).body.nodes.find((n: any) => n.nodeId === 'text')
+    expect(JSON.stringify(read.output)).toContain('BOLT-M8')
+  })
+
   it('compares completed tests using only the recorded paths and full outputs, with no extra model calls', async () => {
     const input = { messageId: 'comparison-test', from: 'owner@example.test', subject: 'Do you stock M10 bolts?', body: 'Can you send a price list?', attachments: [] }
     const first = await testRun('order-intake', { input })

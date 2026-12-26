@@ -1,3 +1,4 @@
+import { tookFromFiles } from '../draft-behind'
 import { Suspense, lazy, useContext, useEffect, useMemo, useState } from 'react'
 import { ApiError, Hosted, POST, getTenant, useGet } from '../api'
 import { cannotChange, type RebuildCheck } from '../ask-start'
@@ -75,7 +76,7 @@ export function WorkflowPage({ folder, workflow, owner }: { folder?: string; wor
       const r = await POST(`/api/clients/${folder}/deploy`, { promptChoices })
       setConflicts([])
       setAnswers({})
-      toast(`Deployed as draft${r.promptsSeeded.length ? `, ${r.promptsSeeded.length} prompt(s) added from files` : ''}${r.promptsKept.length ? `. Kept the screen text of ${r.promptsKept.join(', ')}` : ''}.`)
+      toast(`Deployed as draft. ${tookFromFiles(r)}`.trim())
       c.reload()
       wf.reload()
       setDeploys((n) => n + 1)

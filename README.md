@@ -71,7 +71,7 @@ pnpm install
 pnpm demo           # the order-intake story end to end, with a fake model and a fake ERP
 pnpm start          # builds the web app and opens the console at http://127.0.0.1:8788
 pnpm test           # all tests, no network, no Docker
-pnpm blueprints     # list the five ready-made workflows
+pnpm blueprints     # list the ready-made workflows
 pnpm blueprints run # run every blueprint's test set with stand-ins
 ```
 
@@ -135,7 +135,7 @@ Details, the data folder and "start with Windows": [docs/desktop.md](docs/deskto
 
 ## Ready-made workflows
 
-`blueprints/` holds five tested workflows by business type: order intake, invoice matching, support ticket triage, lead qualifying and document intake. Ask AI starts from the closest one, so the canvas is a working workflow from the first minute. See [docs/blueprints.md](docs/blueprints.md).
+`blueprints/` holds tested workflows by business type, among them order intake, invoice matching, support ticket triage, lead qualifying and document intake. Ask AI starts from the closest one, so the canvas is a working workflow from the first minute. See [docs/blueprints.md](docs/blueprints.md).
 
 ## Check test results without extra model calls
 
@@ -160,7 +160,7 @@ Use **Run it again** only when you want one more execution. Real models can char
 | `apps/console` | The web console and its server |
 | `apps/control-api` | The control API and the server wiring |
 | `apps/desktop` | The Windows app |
-| `blueprints/` | The five ready-made workflows |
+| `blueprints/` | The ready-made workflows |
 | `clients/` | Client workflows and components, written by the builder. Git ignores everything here except the sample `demo-shop/northwind-supplies` |
 | `docs/` | The documentation, with an index in [docs/README.md](docs/README.md) |
 

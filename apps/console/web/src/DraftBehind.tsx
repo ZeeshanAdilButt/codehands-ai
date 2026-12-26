@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { ApiError, POST } from './api'
 import { PromptConflicts, type PromptChoices, type PromptConflict } from './PromptConflicts'
 import { Button, Notice, toast } from './ui'
-import { behindWords, modelWords, type Behind } from './draft-behind'
+import { behindWords, modelWords, tookFromFiles, type Behind } from './draft-behind'
 
 /** Says that a test would run a draft without the latest changes in the files, with the button that takes them in. */
 export function DraftBehind({ behind, onDeployed, deploy, busy }: { behind: Behind | null | undefined; onDeployed?: (bundleId: string) => void; /** The page's own Deploy as draft, where it has one. */ deploy?: () => void; busy?: boolean }) {
@@ -15,9 +15,9 @@ export function DraftBehind({ behind, onDeployed, deploy, busy }: { behind: Behi
   const own = async (promptChoices: PromptChoices = {}) => {
     setGoing(true)
     try {
-      const r = await POST<{ bundleId: string }>(`/api/clients/${encodeURIComponent(behind.folder)}/deploy`, { promptChoices })
+      const r = await POST<{ bundleId: string; promptsReplaced?: { key: string; version: number }[]; promptsKept?: string[] }>(`/api/clients/${encodeURIComponent(behind.folder)}/deploy`, { promptChoices })
       done()
-      toast('Deployed as draft. A test now runs your latest files.')
+      toast(`Deployed as draft. A test now runs your latest files. ${tookFromFiles(r)}`.trim())
       onDeployed?.(r.bundleId)
     } catch (e) {
       const found: PromptConflict[] | undefined = e instanceof ApiError ? e.body?.promptConflicts : undefined

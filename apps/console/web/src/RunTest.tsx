@@ -16,6 +16,8 @@ interface SamplesInfo { source: 'folder' | 'blueprint' | 'deployed'; folder?: st
 interface Outcome {
   runId: string
   comparison?: { runId: string; match: boolean }
+  /** Why a run that finished did less than its steps promise. */
+  note?: string
   /** What the run did other than its test case says: the steps and the checked values. */
   problems?: string[]
   kind: 'running' | 'finished' | 'waiting' | 'failed' | 'refused' | 'cancelled'
@@ -202,6 +204,7 @@ function Result({ phase, deployedNow, sample, again, keepWaiting, onTestSystem }
         <span className="small muted">{seconds(o.durationMs)} · cost {money(o.costUsd)}</span>
       </div>
       <p>{o.detail}</p>
+      {o.note && <Notice tone="warn">{o.note}</Notice>}
       {o.kind === 'finished' && (
         <div data-testid="test-comparison">
           {o.comparison ? <Notice tone={o.comparison.match ? 'good' : 'warn'}>

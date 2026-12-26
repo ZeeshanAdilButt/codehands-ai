@@ -30,7 +30,7 @@ export function CaseDialog({ folder, index, like, steps, email, onClose, onSaved
   const g = useGet<Found>(from === undefined ? null : `/api/clients/${folder}/cases/${from}`)
   const title = index === undefined ? 'Add a test case' : 'Edit the test case'
   if (from !== undefined && !g.data) return <Dialog title={title} onClose={onClose}>{g.error ? <ErrorBox error={g.error} onRetry={g.reload} /> : <Loading what="the test case" />}</Dialog>
-  const found: Found = g.data ?? { index: 0, name: '', input: email ? { messageId: '<test-1@example.com>', from: 'customer@example.com', subject: '', body: '' } : {}, expect: null, answered: false }
+  const found: Found = g.data ?? { index: 0, name: '', input: email ? { messageId: '<test-1@example.com>', from: 'customer@example.com', subject: '', body: '', attachments: [] } : {}, expect: null, answered: false }
   return <CaseForm title={title} folder={folder} index={index} found={index === undefined ? { ...found, name: '', expect: { status: 'finished' }, answered: false, fixture: undefined } : found} steps={steps} onClose={onClose} onSaved={onSaved} />
 }
 
