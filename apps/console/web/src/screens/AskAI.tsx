@@ -50,7 +50,7 @@ export function AskList() {
   const list = useGet<SavedInterview[]>('/api/interviews')
   const about = useGet<{ workspace: string }>('/api/about')
   const folders = useGet<{ name: string }[]>('/api/clients')
-  const projects = useGet<{ current: { name: string; key: string } | null }>('/api/projects')
+  const projects = useGet<{ current: { name: string; key: string; blueprint: string | null } | null }>('/api/projects')
   // kept for this browser tab until the interview starts, so a reload, Back or a failed start loses nothing
   const draftKey = `jiffy-new-interview:${getTenant()}`
   const [form, setForm] = useState(() => readDraft(draftKey, { client: '', text: '', into: '' }))
@@ -59,7 +59,7 @@ export function AskList() {
   const set = (patch: Partial<typeof form>) => setForm((f) => ({ ...f, ...patch }))
   // a link from Blueprints names its start, so it is about a new workflow whatever was picked here before
   const linked = new URLSearchParams(location.hash.split('?')[1] ?? '').get('blueprint')
-  const [blueprint, setBlueprint] = useState(linked ?? 'auto')
+  const [chosen, setBlueprint] = useState(linked)
   // a link from a workflow is about changing that one
   const change = new URLSearchParams(location.hash.split('?')[1] ?? '').get('into')
   useEffect(() => { if (change) set({ into: change }) }, [change])
@@ -69,6 +69,8 @@ export function AskList() {
   const closest = text.trim().length > 12 ? near.data?.find((b) => b.score! > 0) : undefined
   const saved = list.data ?? []
   const mine = folders.data ?? []
+  // the start picked with a new project counts for its first workflow, until something else is picked here
+  const blueprint = chosen ?? ((folders.data && !mine.length && projects.data?.current?.blueprint) || 'auto')
   const into = mine.find((w) => w.name === form.into)
   const before = into && conversationOf(saved, into.name)
   const choices = usePhaseModels()
