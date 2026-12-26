@@ -93,10 +93,11 @@ const intoStrip = (a: HTMLAnchorElement | null) => { const nav = a?.parentElemen
 
 const MAX_LISTED = 6
 /** The workflows of this workspace under their menu entry, so each of them is one click away, a new one too. */
-function MyWorkflows({ hosted, hash }: { hosted: boolean; hash: string }) {
+function MyWorkflows({ hosted, hash, tenant }: { hosted: boolean; hash: string; tenant: string }) {
   const path = hash.split('?')[0]
-  const deployed = useGet<any[]>('/v1/workflows', { every: 20000 })
-  const folders = useGet<any[]>(hosted ? null : '/api/clients', { every: 20000 })
+  // both are of one workspace and the server refuses them without one, so they wait until the choice is made (right after sign-in it is not yet)
+  const deployed = useGet<any[]>(tenant ? '/v1/workflows' : null, { every: 20000 })
+  const folders = useGet<any[]>(hosted || !tenant ? null : '/api/clients', { every: 20000 })
   // one that was just written is there as soon as its page is opened
   useEffect(() => { if (/^\/(clients|workflow)\//.test(path)) { deployed.reload(); folders.reload() } }, [path])
   if (!deployed.data || (!hosted && !folders.data && !folders.error)) return null
@@ -361,7 +362,7 @@ export function Shell({ me, reloadMe }: { me: Me; reloadMe: () => Promise<void> 
                       <span>{g}</span><Icon name="chevronDown" size={12} />
                     </button>
                   ))}
-                  {open && list.map((n) => (n.path === '/workflows' && !rail ? <Fragment key={n.path}>{navLink(n)}<MyWorkflows key={`${tenant} ${projectsGet.data?.current?.key ?? ''}`} hosted={hosted} hash={hash} /></Fragment> : navLink(n)))}
+                  {open && list.map((n) => (n.path === '/workflows' && !rail ? <Fragment key={n.path}>{navLink(n)}<MyWorkflows key={`${tenant} ${projectsGet.data?.current?.key ?? ''}`} hosted={hosted} hash={hash} tenant={tenant} /></Fragment> : navLink(n)))}
                 </div>
               )
             })}
