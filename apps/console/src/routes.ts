@@ -9,7 +9,7 @@ import { parse as parseYaml } from 'yaml'
 import type { ProviderId } from '@ap/ai-providers'
 import {
   EditedWorkflowError, handoffOf, handoffRevision, interviewFromFolder,
-  EditError, editWorkflowYaml, canGenerate, checkClient, checkWorkflow, clientSlug, generateFolder, rebuildCheck, writeRebuildRecord, diffSpecs, frozenWrites, frozenDrift, markStale, readFrozen, lockedBoxes, setLock, planWrite, emptySpec, ProcessSpecSchema, irToGraph, listClientFiles, newInterview, packCode, readClientIr, specToIr,
+  EditError, caseForEdit, caseProblems, editCaseYaml, removeCaseYaml, editWorkflowYaml, canGenerate, checkClient, checkWorkflow, clientSlug, generateFolder, rebuildCheck, writeRebuildRecord, diffSpecs, frozenWrites, frozenDrift, markStale, readFrozen, lockedBoxes, setLock, planWrite, emptySpec, ProcessSpecSchema, irToGraph, listClientFiles, newInterview, packCode, readClientIr, specToIr,
   takeTurn, writeClientFiles, addRecordedCase, readRecordedCases, runComponentCases, type RecordedCall, specFromBlueprint, refOf, TOPICS, readBlueprintSamples, blueprintSampleFiles, writeFileText, readCases, sampleCases, hasUsableCases, upsertCaseYaml, promptKeysOf, type InterviewState, type OwnerInput, MAX_REPAIRS,
 } from '@ap/builder'
 import { describeOutcome } from './outcome.ts'
@@ -843,15 +843,18 @@ export function builderRoutes(c: ConsoleContext) {
     const models = Object.entries(draft.tuning.nodeConfig).filter(([id, x]) => x.model !== undefined && draft.ir.nodes[id]).map(([id]) => draft.ir.nodes[id].label ?? id)
     return files.length ? { folder: src.name, bundleId: draft.id, files, models } : null
   }
-  const expectedOf = (e: unknown): { status?: 'finished' | 'waiting' | 'failed'; text: string } => {
-    if (typeof e === 'string') return { text: e }
+  const expectedOf = (e: unknown, answered = false): { status?: 'finished' | 'waiting' | 'failed'; text: string } => {
+    // the one word that the form used to write
+    if (typeof e === 'string') return ['finished', 'waiting', 'failed'].includes(e.trim().toLowerCase()) ? expectedOf({ status: e.trim().toLowerCase() }, answered) : { text: e }
     const st = (e as any)?.status
     // a generated case says in its own words what should happen; the status alone is the fallback
     const own = typeof (e as any)?.text === 'string' && (e as any).text.trim() ? `Expected: ${(e as any).text.trim()}` : undefined
+    // nobody answers for the person in a test on screen, so it stops where the person is asked
+    if (answered && st === 'finished') return { status: 'waiting', text: 'Expected: it waits for a person. The answer in this case is not given for you.' }
     if (st === 'waiting') return { status: 'waiting', text: own ?? 'Expected: it waits for a person.' }
     if (st === 'finished') return { status: 'finished', text: own ?? 'Expected: it finishes without a person.' }
     if (st === 'failed') return { status: 'failed', text: own ?? 'Expected: it fails.' }
-    return { text: '' }
+    return { text: own ?? '' }
   }
   interface Sample { id: string; label: string; input: Record<string, unknown>; expectedStatus?: string; expected: string; madeUp: boolean }
   const samplesOf = async (src: Source): Promise<Sample[]> => {
@@ -870,7 +873,7 @@ export function builderRoutes(c: ConsoleContext) {
     const good: Sample[] = []
     const odd: Sample[] = []
     for (const x of sampleCases(src.dir)) {
-      const e = expectedOf(x.expect)
+      const e = expectedOf(x.expect, x.answered)
       let input: Record<string, unknown>
       try {
         input = (await resolveFiles(c.p, holder, TT(), x.input)) as Record<string, unknown>
@@ -895,6 +898,26 @@ export function builderRoutes(c: ConsoleContext) {
     return ctx.json(await samplesOf({ kind: 'folder', name: clientSlug(name), dir: clientDir(name), blueprint: blueprintOf(name) }))
   })
 
+  const onCases = <T>(f: () => T): T => {
+    try {
+      return f()
+    } catch (e) {
+      throw e instanceof EditError ? new HttpError(409, e.message) : e
+    }
+  }
+  const writeCases = (dir: string, content: string) => {
+    const casesFile = join(dir, 'tests', 'cases.yaml')
+    mkdirSync(join(dir, 'tests'), { recursive: true })
+    writeFileSync(casesFile + '.tmp', content)
+    renameSync(casesFile + '.tmp', casesFile)
+  }
+  const changeCases = (name: string, index: string, was: string, change: (text: string, at: { index: number; name: string }) => string) => {
+    const dir = clientDir(name)
+    const casesFile = join(dir, 'tests', 'cases.yaml')
+    const text = existsSync(casesFile) ? readFileSync(casesFile, 'utf8') : ''
+    writeCases(dir, onCases(() => change(text, { index: Number(index), name: was })))
+  }
+
   api.post('/clients/:name/cases', async (ctx) => {
     const name = ctx.req.param('name')
     needClient(name)
@@ -905,16 +928,43 @@ export function builderRoutes(c: ConsoleContext) {
         description: z.string().trim().max(300).optional(),
         input: z.record(z.string(), z.unknown()),
         expect: z.union([z.string(), z.record(z.string(), z.unknown())]).optional(),
+        /** Refuse a name that is taken, in place of changing that case. */
+        fresh: z.boolean().optional(),
       }),
     )
+    const { fresh, ...entry } = b
     const dir = clientDir(name)
     const casesFile = join(dir, 'tests', 'cases.yaml')
     const existing = existsSync(casesFile) ? readFileSync(casesFile, 'utf8') : undefined
-    const { content, replaced } = upsertCaseYaml(existing, b)
-    mkdirSync(join(dir, 'tests'), { recursive: true })
-    writeFileSync(casesFile + '.tmp', content)
-    renameSync(casesFile + '.tmp', casesFile)
+    const { content, replaced } = onCases(() => upsertCaseYaml(existing, entry))
+    if (fresh && replaced) throw new HttpError(409, `There is already a test case called "${b.name}". Choose another name, or edit that one.`)
+    writeCases(dir, content)
     return ctx.json({ replaced, cases: casesOf(name) }, replaced ? 200 : 201)
+  })
+
+  const caseIndex = z.coerce.number().int().min(0)
+  api.get('/clients/:name/cases/:index', (ctx) => {
+    const name = ctx.req.param('name')
+    needClient(name)
+    const at = caseIndex.safeParse(ctx.req.param('index'))
+    const found = at.success ? caseForEdit(clientDir(name), at.data) : undefined
+    if (!found) throw new HttpError(404, 'That test case is not in this workflow any more. Reload the page.')
+    return ctx.json(found)
+  })
+  /** `was` is the name the case had when it was opened: a file that changed in the meantime is not written over. */
+  api.put('/clients/:name/cases/:index', async (ctx) => {
+    const name = ctx.req.param('name')
+    needClient(name)
+    const b = await body(ctx, z.object({ was: z.string(), name: z.string().trim().min(1).max(120), input: z.record(z.string(), z.unknown()).optional(), expect: z.union([z.string(), z.record(z.string(), z.unknown()), z.null()]).optional() }))
+    const { was, ...change } = b
+    changeCases(name, ctx.req.param('index'), was, (text, at) => editCaseYaml(text, at, change))
+    return ctx.json({ cases: casesOf(name) })
+  })
+  api.delete('/clients/:name/cases/:index', (ctx) => {
+    const name = ctx.req.param('name')
+    needClient(name)
+    changeCases(name, ctx.req.param('index'), ctx.req.query('was') ?? '', removeCaseYaml)
+    return ctx.json({ cases: casesOf(name) })
   })
 
   /** Copies the blueprint's sample cases and fixtures into a folder that has none a run can use. Never overwrites a case the owner wrote. */
@@ -1063,7 +1113,11 @@ export function builderRoutes(c: ConsoleContext) {
         comparison = { runId: before.run.id, match: signature(before) === signature(view) }
       }
     }
-    return ctx.json({ ...outcome, workflow: view.run.workflow, comparison })
+    // the steps and the checks of the sample the test started from
+    const from = /^case:(\d+)$/.exec(ctx.req.query('sample') ?? '')
+    const src = from && outcome.kind !== 'running' ? sourceOf(view.run.workflow) : undefined
+    const problems = src && src.kind !== 'deployed' ? caseProblems(readCases(src.dir)[Number(from![1])]?.expect, view.nodes, (id) => bundle?.ir.nodes[id]?.label ?? id) : []
+    return ctx.json({ ...outcome, workflow: view.run.workflow, comparison, problems })
   })
 
   // ---- Repeat score: how often the same test gave the same result, from the records only ----

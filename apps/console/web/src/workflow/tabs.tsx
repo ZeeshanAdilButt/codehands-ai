@@ -6,7 +6,7 @@ import { PromptEditor } from '../PromptEditor'
 import { RunTest } from '../RunTest'
 import { DownloadForServer } from '../ServerMove'
 import { Button, Chip, DataTable, EmptyState, ErrorBox, KindIcon, LinkButton, Loading, type Column } from '../ui'
-import { AddCaseDialog, Expected } from './cases'
+import { CaseDialog, Expected } from './cases'
 import type { VersionRow } from './VersionFiles'
 
 const VersionFiles = lazy(() => import('./VersionFiles'))
@@ -51,17 +51,20 @@ export function PromptsTab({ folder, ir: own, workflow, labels, pick, onPick }: 
 /* ---------- tests ---------- */
 
 export function TestsTab({ folder, d, workflow, ready, refresh, onRan, onSaved, deploy }: { deploy?: { run: () => void; busy: boolean }; folder?: string; d: any; workflow?: string; ready: boolean; deployed: boolean; refresh: number; onRan?: () => void; onSaved: () => void }) {
-  const [adding, setAdding] = useState(false)
+  const [open, setOpen] = useState<number | 'new'>()
+  // the lists of samples are read again too: a changed case is what the next test starts from
+  const [saves, setSaves] = useState(0)
+  const steps = d?.ir?.nodes ?? {}
   return (
     <>
-      {workflow && ready ? <RunTest workflow={workflow} choose title="Run a test" refresh={refresh} onRan={onRan} deploy={deploy} /> : <EmptyState icon="flask" title="A test can run once the problems above are fixed" />}
+      {workflow && ready ? <RunTest workflow={workflow} choose title="Run a test" refresh={refresh + saves} onRan={onRan} deploy={deploy} /> : <EmptyState icon="flask" title="A test can run once the problems above are fixed" />}
       {folder && (
         <section className="col" aria-labelledby="wf-cases">
-          <div className="wf-section"><h2 id="wf-cases">Test cases</h2><Button size="sm" icon="plus" onClick={() => setAdding(true)}>Add a test case</Button></div>
-          {d.cases.length === 0 ? <p className="muted">None yet.</p> : <ul className="wf-cases">{d.cases.map((t: any, i: number) => <li key={i}><b>{t.name}</b><Expected expect={t.expect} /></li>)}</ul>}
+          <div className="wf-section"><h2 id="wf-cases">Test cases</h2><Button size="sm" icon="plus" onClick={() => setOpen('new')}>Add a test case</Button></div>
+          {d.cases.length === 0 ? <p className="muted">None yet.</p> : <ul className="wf-cases">{d.cases.map((t: any, i: number) => <li key={i} className="wf-case"><div><b>{t.name}</b><Expected expect={t.expect} steps={steps} /></div><Button size="sm" aria-label={`Edit ${t.name}`} onClick={() => setOpen(i)}>Edit</Button></li>)}</ul>}
         </section>
       )}
-      {adding && folder && <AddCaseDialog name={folder} onClose={() => setAdding(false)} onSaved={() => { setAdding(false); onSaved() }} />}
+      {open !== undefined && folder && <CaseDialog folder={folder} index={open === 'new' ? undefined : open} like={d.cases.length ? 0 : undefined} steps={steps} email={Object.values<any>(steps).some((n) => n.use === 'triggers/email')} onClose={() => setOpen(undefined)} onSaved={() => { setOpen(undefined); setSaves(saves + 1); onSaved() }} />}
     </>
   )
 }

@@ -76,6 +76,15 @@ textarea.wf-editor { flex: 1; min-height: 260px; resize: none; font-family: var(
 .wf-cases { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: var(--r2); background: var(--surface); }
 .wf-cases > li { padding: var(--s3) var(--s4); overflow-wrap: anywhere; }
 .wf-cases > li + li { border-top: 1px solid var(--line-soft); }
+.wf-case { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--s4); }
+.wf-case > div { min-width: 0; }
+.case-form { gap: var(--s5); }
+.case-form h3 { margin: 0; }
+.case-path { display: flex; flex-wrap: wrap; gap: var(--s2); list-style: none; margin: 0; padding: 0; }
+.case-path > li { display: inline-flex; align-items: center; gap: var(--s1); padding: 2px 4px 2px 10px; border: 1px solid var(--line); border-radius: var(--r2); background: var(--surface); }
+.case-path button { display: inline-flex; padding: 4px; border: 0; background: none; color: var(--muted); }
+.case-check { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto minmax(0, 1fr) auto; align-items: center; gap: var(--s2); }
+@media (max-width: 640px) { .case-check { grid-template-columns: minmax(0, 1fr) auto; } .case-check > .muted { display: none; } }
 .wf-line { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s2) var(--s4); }
 .wf-more { padding: var(--s3) var(--s4); border-top: 1px solid var(--line-soft); }
 

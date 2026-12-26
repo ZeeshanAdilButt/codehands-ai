@@ -1,6 +1,9 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
-import { parse as parseYaml, stringify } from 'yaml'
+import { isDeepStrictEqual } from 'node:util'
+import { isMap, isSeq, parse as parseYaml, parseDocument, stringify } from 'yaml'
+import { hasRedaction } from '@ap/ports'
+import { EditError } from './edit.ts'
 import { readFileText } from './file-text.ts'
 import type { Field, ProcessSpec } from './spec.ts'
 
@@ -27,6 +30,8 @@ export interface SampleCase {
   madeUp: boolean
   /** Fixture the input was read from, when the case used `start`. */
   fixture?: string
+  /** The case also holds the answer of a person. A test on screen stops where that person is asked. */
+  answered?: boolean
 }
 
 const PLACEHOLDER = /<\w+>/
@@ -66,7 +71,7 @@ export function sampleCases(dir: string): SampleCase[] {
   const out: SampleCase[] = []
   readCases(dir).forEach((c, index) => {
     if (!isObject(c) || typeof c.name !== 'string') return
-    const base = { index, name: c.name, description: typeof c.description === 'string' ? c.description : undefined, expect: c.expect, madeUp: c.madeUp === true }
+    const base = { index, name: c.name, description: typeof c.description === 'string' ? c.description : undefined, expect: c.expect, madeUp: c.madeUp === true, answered: Array.isArray(c.answers) && c.answers.length > 0 }
     if (isObject(c.input) && (Object.keys(c.input).length > 0 || c.madeUp === true) && !PLACEHOLDER.test(JSON.stringify(c.input))) {
       out.push({ ...base, input: c.input })
       return
@@ -118,16 +123,20 @@ const casesOfYaml = (text: string | undefined): any[] => {
 }
 
 /**
- * Adds or updates one case in `tests/cases.yaml` text, keeping all other cases intact.
+ * Adds or updates one case in `tests/cases.yaml` text, keeping all other cases intact. A text that cannot be read is refused:
+ * writing over it would lose the cases in it.
  * Returns the updated YAML text and whether an existing case was replaced.
  */
 export function upsertCaseYaml(
   existingText: string | undefined,
   entry: { name: string; input: Record<string, unknown>; expect?: unknown; description?: string },
 ): { content: string; replaced: boolean } {
+  const head = headOf(existingText)
   const cases = [...casesOfYaml(existingText)]
   const idx = cases.findIndex((c) => isObject(c) && c.name === entry.name)
+  const { start: _start, input: _input, ...kept } = idx >= 0 ? cases[idx] : {}
   const record: Record<string, unknown> = {
+    ...kept,
     name: entry.name,
     ...(entry.description ? { description: entry.description } : {}),
     input: entry.input,
@@ -135,7 +144,91 @@ export function upsertCaseYaml(
   }
   if (idx >= 0) cases[idx] = record
   else cases.push(record)
-  return { content: stringify({ cases }, { lineWidth: 0 }), replaced: idx >= 0 }
+  return { content: stringify({ ...head, cases }, { lineWidth: 0 }), replaced: idx >= 0 }
+}
+
+const readDoc = (text: string) => {
+  const doc = parseDocument(text)
+  if (doc.errors.length) throw new EditError(`tests/cases.yaml could not be read, so nothing was changed: ${doc.errors[0]!.message.split('\n')[0]}`)
+  return doc
+}
+/** What the file says beside its cases, such as the name of the workflow. */
+function headOf(text: string | undefined): Record<string, unknown> {
+  if (!text?.trim()) return {}
+  const head = readDoc(text).toJS() as unknown
+  if (head === null) return {}
+  if (!isObject(head) || (head.cases !== undefined && head.cases !== null && !Array.isArray(head.cases))) throw new EditError('tests/cases.yaml has no list of cases, so nothing was changed.')
+  return head
+}
+
+/** A case is pointed at by its place and its name, so a file that changed in the meantime is noticed. */
+export interface CaseAt { index: number; name: string }
+export interface CaseChange {
+  name: string
+  /** Only when the input was changed: it then stands in the case itself and no longer in the fixture file, which other cases may use. */
+  input?: Record<string, unknown>
+  /** null takes the expectation away; left out, it stays as it is. */
+  expect?: unknown
+}
+
+function openCase(text: string, at: CaseAt) {
+  const doc = readDoc(text)
+  const cases = doc.get('cases')
+  const item = isSeq(cases) ? cases.items[at.index] : undefined
+  if (!isSeq(cases) || !isMap(item) || item.get('name') !== at.name) throw new EditError('This test case was changed in its file since you opened it. Reload the page and try again.')
+  return { doc, cases, item }
+}
+
+/** Changes one case in the text of `tests/cases.yaml`. The other cases, the comments and what this case also holds (the answer of a person) stay. */
+export function editCaseYaml(text: string, at: CaseAt, change: CaseChange): string {
+  const { doc, cases, item } = openCase(text, at)
+  if (cases.items.some((x) => x !== item && isMap(x) && x.get('name') === change.name)) throw new EditError(`There is already a test case called "${change.name}". Choose another name.`)
+  const now = item.toJS(doc) as Record<string, unknown>
+  if (change.name !== at.name) item.set('name', change.name)
+  if (change.input && !isDeepStrictEqual(change.input, now.input)) {
+    item.set('input', doc.createNode(change.input))
+    item.delete('start')
+    // it is what a person wrote now, not what was made up from the fields
+    item.delete('madeUp')
+  }
+  if (change.expect === null) item.delete('expect')
+  else if (change.expect !== undefined && !isDeepStrictEqual(change.expect, now.expect)) item.set('expect', doc.createNode(change.expect))
+  return doc.toString({ lineWidth: 0 })
+}
+
+/** Takes one case out of the text of `tests/cases.yaml`. Its fixture file stays, because another case can use it. */
+export function removeCaseYaml(text: string, at: CaseAt): string {
+  const { doc, cases } = openCase(text, at)
+  cases.delete(at.index)
+  return doc.toString({ lineWidth: 0 })
+}
+
+/** One case as the edit form needs it: the input as it is written, also when it stands in a fixture file. */
+export function caseForEdit(dir: string, index: number) {
+  const c = readCases(dir)[index]
+  if (!isObject(c) || typeof c.name !== 'string') return undefined
+  const own = isObject(c.input) && Object.keys(c.input).length > 0
+  const fx = own ? undefined : startFixture(dir, c.start)
+  return { index, name: c.name, input: own ? (c.input as Record<string, unknown>) : (fx?.value ?? {}), fixture: fx?.rel, expect: c.expect ?? null, answered: Array.isArray(c.answers) && c.answers.length > 0 }
+}
+
+/**
+ * What a run did other than its case says, one plain sentence each: the steps in their order and the checked outputs. How the
+ * run ended is told by the caller. A value that is hidden in the record cannot be compared and is left out.
+ */
+export function caseProblems(expect: unknown, nodes: { nodeId: string; output?: unknown }[], label: (id: string) => string): string[] {
+  if (!isObject(expect)) return []
+  const out: string[] = []
+  const went = nodes.map((n) => n.nodeId)
+  if (Array.isArray(expect.path) && !isDeepStrictEqual(expect.path, went)) out.push(`It went through ${went.map(label).join(', ')}. The case says ${expect.path.map((x) => label(String(x))).join(', ')}.`)
+  for (const [key, want] of Object.entries(isObject(expect.outputs) ? expect.outputs : {})) {
+    const [id, ...rest] = key.split('.')
+    let got: any = nodes.filter((n) => n.nodeId === id).at(-1)?.output
+    for (const seg of rest) got = got === null || got === undefined ? undefined : got[seg]
+    if (hasRedaction(got ?? null) || isDeepStrictEqual(got, want)) continue
+    out.push(`${label(id!)}: ${rest.join('.') || 'the answer'} is ${got === undefined ? 'missing' : JSON.stringify(got)}. The case says ${JSON.stringify(want)}.`)
+  }
+  return out
 }
 
 /**

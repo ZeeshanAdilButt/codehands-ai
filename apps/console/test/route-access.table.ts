@@ -21,6 +21,8 @@ export interface Fixtures {
   bundle: string
   box: string
   testCase: string
+  /** The place of the case in the client folder that holds this workspace's own words. */
+  folderCase: string
   memory: string
   judge: string
   rule: string
@@ -393,6 +395,9 @@ export const TABLE: Record<string, Entry> = {
   'POST /api/clients/:name/run': w({ params: client, body: () => ({ input: {} }), control: [202, 400] }),
   'POST /api/clients/:name/add-samples': w({ params: client, reads: true }),
   'POST /api/clients/:name/cases': w({ params: client, body: () => ({ name: 'added', input: { n: 1 } }) }),
+  'GET /api/clients/:name/cases/:index': w({ params: { ...client, index: (f) => f.folderCase } }),
+  'PUT /api/clients/:name/cases/:index': w({ params: { ...client, index: () => '0' }, body: () => ({ was: 'no such case', name: 'x' }), control: [409], reads: true }),
+  'DELETE /api/clients/:name/cases/:index': w({ params: { ...client, index: () => '0' }, control: [409], reads: true }),
   'GET /api/workflows/:name/samples': w({ params: wf }),
   'POST /api/workflows/:name/test-run': w({ params: wf, body: () => ({}) }),
   'GET /api/workflows/:name/playground': w({ params: wf }),

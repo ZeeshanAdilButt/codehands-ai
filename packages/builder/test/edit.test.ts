@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { createRegistry } from '@ap/components'
 import { parseWorkflowYaml } from '@ap/core'
-import { EditError, editWorkflowYaml, freeBoxId, upsertCaseYaml } from '../src/index.ts'
+import { parse as parseYaml } from 'yaml'
+import { EditError, caseProblems, editCaseYaml, editWorkflowYaml, freeBoxId, removeCaseYaml, upsertCaseYaml } from '../src/index.ts'
 
 const registry = createRegistry()
 
@@ -124,5 +125,54 @@ describe('canvas edits of workflow.yaml', () => {
     expect(updated.replaced).toBe(true)
     expect(updated.content).toContain('PO-2')
     expect(updated.content).toContain('bad order')
+  })
+
+  const CASES = `workflow: orders # the name it runs under
+cases:
+  - name: clean
+    start: { email: fixtures/a.json }
+    expect: { status: finished, path: [email, read] }
+  # the desk says no
+  - name: rejected
+    start: { email: fixtures/b.json }
+    answers: [{ decision: rejected, by: desk }]
+    expect: { status: finished }
+`
+  const parsed = (text: string) => parseYaml(text)
+
+  it('changes one case and keeps the rest of the file: comments, the other case and the answer of a person', () => {
+    const at = { index: 1, name: 'rejected' }
+    const renamed = editCaseYaml(CASES, at, { name: 'desk rejects', expect: { status: 'waiting' } })
+    expect(renamed).toContain('# the desk says no')
+    expect(renamed).toContain('# the name it runs under')
+    expect(parsed(renamed).cases[0]).toEqual(parsed(CASES).cases[0])
+    expect(parsed(renamed).cases[1]).toEqual({ name: 'desk rejects', start: { email: 'fixtures/b.json' }, answers: [{ decision: 'rejected', by: 'desk' }], expect: { status: 'waiting' } })
+    // a changed input stands in the case itself, the fixture is for the others
+    const changed = parsed(editCaseYaml(CASES, at, { name: 'rejected', input: { subject: 'PO-9' } })).cases[1]
+    expect(changed).toEqual({ name: 'rejected', input: { subject: 'PO-9' }, answers: [{ decision: 'rejected', by: 'desk' }], expect: { status: 'finished' } })
+    expect(parsed(editCaseYaml(CASES, at, { name: 'rejected', expect: null })).cases[1].expect).toBeUndefined()
+    expect(parsed(removeCaseYaml(CASES, { index: 0, name: 'clean' })).cases.map((c: any) => c.name)).toEqual(['rejected'])
+  })
+
+  it('changes nothing when the file changed since, the name is taken or the file cannot be read', () => {
+    expect(() => editCaseYaml(CASES, { index: 0, name: 'rejected' }, { name: 'x' })).toThrow(/changed in its file/)
+    expect(() => removeCaseYaml(CASES, { index: 5, name: 'clean' })).toThrow(EditError)
+    expect(() => editCaseYaml(CASES, { index: 0, name: 'clean' }, { name: 'rejected' })).toThrow(/already a test case/)
+    const broken = 'cases:\n  - name: "open\n'
+    expect(() => editCaseYaml(broken, { index: 0, name: 'open' }, { name: 'x' })).toThrow(/could not be read/)
+    expect(() => upsertCaseYaml(broken, { name: 'x', input: { a: 1 } })).toThrow(/could not be read/)
+    expect(parsed(upsertCaseYaml(CASES, { name: 'new', input: { a: 1 } }).content)).toMatchObject({ workflow: 'orders', cases: [{}, {}, { name: 'new' }] })
+  })
+
+  it('says which step or value of a run is other than the case expects', () => {
+    const nodes = [{ nodeId: 'email', output: {} }, { nodeId: 'read', output: { po: 'PO-1', from: '[REDACTED_EMAIL]' } }]
+    const say = (expect: unknown) => caseProblems(expect, nodes, (id) => ({ email: 'Email arrives', read: 'Read the order' })[id] ?? id)
+    expect(say({ status: 'finished', path: ['email', 'read'], outputs: { 'read.po': 'PO-1', 'read.from': 'a@b.test' } })).toEqual([])
+    expect(say({ path: ['email'], outputs: { 'read.po': 'PO-2', 'read.none': true } })).toEqual([
+      'It went through Email arrives, Read the order. The case says Email arrives.',
+      'Read the order: po is "PO-1". The case says "PO-2".',
+      'Read the order: none is missing. The case says true.',
+    ])
+    expect(say('finished')).toEqual([])
   })
 })

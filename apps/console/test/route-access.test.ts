@@ -61,7 +61,7 @@ async function seed(tenant: string, said: string) {
   writeFileSync(join(dir, 'notes.md'), `${said}\n`)
   mkdirSync(join(dir, 'components', 'code', 'own-box'), { recursive: true })
   writeFileSync(join(dir, 'components', 'code', 'own-box', 'component.ts'), `// ${said}\n`)
-  await must(tenant, 'POST', '/api/clients/acme/cases', { name: 'noted', input: { subject: said } })
+  const folderCase = String((await must(tenant, 'POST', '/api/clients/acme/cases', { name: 'noted', input: { subject: said } })).cases.length - 1)
   await must(tenant, 'POST', '/api/clients/acme/deploy')
   const samples = await must(tenant, 'GET', '/api/clients/acme/samples')
   const sample = samples.find((s: any) => /Blueprint sample/.test(s.label)) ?? samples[0]
@@ -117,7 +117,7 @@ async function seed(tenant: string, said: string) {
   const build = `b${tenant.replace('-', '')}build`
   c.buildsFor(tenant)
   writeFileSync(join(c.projectData, 'tenants', tenant, 'builds', `${build}.json`), JSON.stringify({ id: build, client: 'acme', status: 'failed', startedAt: new Date().toISOString(), boxes: [], note: said, log: [said], files: [], checks: [] }))
-  return { wf, run: started.runId as string, liveRun: (live as { runId: string }).runId, review, bundle, box, testCase, memory, judge, rule, schedule, budget, interview, build, alert, document, proposal: await proposal(`approve-${tenant}`), otherProposal: await proposal(`reject-${tenant}`) }
+  return { wf, run: started.runId as string, liveRun: (live as { runId: string }).runId, review, bundle, box, testCase, folderCase, memory, judge, rule, schedule, budget, interview, build, alert, document, proposal: await proposal(`approve-${tenant}`), otherProposal: await proposal(`reject-${tenant}`) }
 }
 
 const folderHash = (dir: string): string => {
