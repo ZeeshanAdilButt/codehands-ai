@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ATTACH_ACCEPT, asAttachment } from './attach'
+import { ATTACH_ACCEPT, ATTACH_MAX, asAttachment } from './attach'
 import { labelOf } from './readable-value'
 import { toast } from './ui'
 
@@ -30,8 +30,9 @@ export function InputForm({ value, onChange, onBad, fresh }: { value: Input; onC
     if (!bad.includes(k)) set({ ...draft, [k]: JSON.parse(text) })
   }
   const attach = async (k: string, file: File) => {
-    const a = asAttachment(file.name, await file.text())
-    if (!a) return toast('Only text, CSV and HTML files can be added here.', true)
+    if (file.size > ATTACH_MAX) return toast(`${file.name} is larger than 5 MB.`, true)
+    const a = asAttachment(file.name, new Uint8Array(await file.arrayBuffer()))
+    if (!a) return toast('Only PDF, Word, Excel, text, CSV and HTML files can be added here.', true)
     typeJson(k, JSON.stringify([...(draft[k] as unknown[]), a], null, 2))
   }
   return (
@@ -48,7 +49,7 @@ export function InputForm({ value, onChange, onBad, fresh }: { value: Input; onC
         return (
           <div key={k}>
             <details className="pl-json"><summary>{labelOf(k)}{Array.isArray(v) ? ` (${v.length})` : ''}</summary><textarea className="mono" aria-label={labelOf(k)} rows={8} value={json[k] ?? JSON.stringify(v, null, 2)} onChange={(e) => typeJson(k, e.target.value)} /></details>
-            {k === 'attachments' && Array.isArray(v) && <label className="field">Add a file (text, CSV or HTML)<input type="file" accept={ATTACH_ACCEPT} onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ''; if (file) void attach(k, file) }} /></label>}
+            {k === 'attachments' && Array.isArray(v) && <label className="field">{v.length ? `Attached: ${(v as { filename?: string }[]).map((x, i) => x?.filename ?? `file ${i + 1}`).join(', ')}. Add another file` : 'Add a file (PDF, Word, Excel, text, CSV or HTML)'}<input type="file" accept={ATTACH_ACCEPT} onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ''; if (file) void attach(k, file) }} /></label>}
           </div>
         )
       })}

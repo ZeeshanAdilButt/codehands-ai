@@ -55,6 +55,12 @@ describe('the Playground', () => {
     const opened = (await call('GET', WF)).body
     expect(opened).toMatchObject({ version: made.body.bundleId, run: null })
     expect(opened.flow.map((s: any) => s.id)).toEqual(expect.arrayContaining(['ticket', 'triage', 'draft']))
+    // a connection that a step names and nobody set up is said before a run stops there
+    expect(opened.missing).toEqual([])
+    const conns = c.p.root.forTenant(T)
+    await conns.query("update connections set name = name || '-away'")
+    expect((await call('GET', WF)).body.missing).toContain('helpdesk')
+    await conns.query("update connections set name = replace(name, '-away', '')")
     const v = await tried({})
     expect(v.run).toMatchObject({ status: 'finished', mode: 'test' })
     first = v.run.id

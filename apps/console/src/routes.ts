@@ -744,6 +744,15 @@ export function builderRoutes(c: ConsoleContext) {
     return { seeded, kept, replaced }
   }
 
+  /** The connections the steps name that a draft would not find. A run stops at the first step that asks for one. */
+  const missingSystems = async (ir: { nodes: Record<string, { config?: Record<string, unknown> }> }): Promise<string[]> => {
+    const conns = await c.p.services.connections.list(TT())
+    // a stand-in gets its staging copy by itself
+    const there = new Set(conns.filter((x) => x.env === 'staging' || ['pglite', 'fake'].includes(x.kind)).map((x) => x.name))
+    const named = Object.values(ir.nodes).flatMap((n) => (typeof n.config?.connection === 'string' && n.config.connection ? [n.config.connection] : []))
+    return [...new Set(named)].filter((x) => !there.has(x))
+  }
+
   /** Deploys a client folder as the draft: the check, the prompts, the stand-in systems and a bundle labelled draft. Used by Deploy and by a test run that finds no draft. */
   const deployFolder = async (name: string, choices: PromptChoices = {}) => {
     needClient(name)
@@ -771,6 +780,7 @@ export function builderRoutes(c: ConsoleContext) {
       if (['pglite', 'fake'].includes(x.kind)) await c.p.services.connections.upsert(TT(), { ...x, env: 'staging' })
       else needsStaging.push(x.name)
     }
+    needsStaging.push(...(await missingSystems(ir)).filter((x) => !needsStaging.includes(x)))
     const bundle = await c.p.services.deployments.createBundle(TT(), { workflow: ir.workflow, ir, codeRef: c.projects.codeRef(TT(), clientSlug(name)), code, by: 'console', promptLabel: 'draft' })
     await c.p.services.deployments.setLabel(TT(), ir.workflow, 'draft', bundle.id, { by: 'console' })
     c.projects.recordRun({ kind: 'deploy', client: clientSlug(name), workspace: TT(), workflow: ir.workflow, bundleId: bundle.id })
@@ -1154,7 +1164,7 @@ export function builderRoutes(c: ConsoleContext) {
   })
 
   playgroundRoutes(api, c, {
-    TT, models: stepModels, realSystemsUsed, stageInput,
+    TT, models: stepModels, realSystemsUsed, missingSystems, stageInput,
     samples: async (name) => samplesOf(sourceOf(name)),
     makeDraft: async (name) => makeDraft(sourceOf(name)),
     prepare: async (name) => {
