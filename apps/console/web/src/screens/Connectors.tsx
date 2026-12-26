@@ -259,7 +259,7 @@ export function Connectors({ canEdit }: { canEdit: boolean }) {
         settings: {},
         ...(srcKind === 'slack' && srcSecret.trim() ? { signingSecret: srcSecret.trim() } : {}),
       })
-      toast(`${n} now starts ${wf}.`)
+      toast(`${n} now starts ${nameOf(wf)}.`)
       setAdding(undefined)
       // a new webhook needs a token for its sender; saving an existing one keeps the token it has
       if (srcKind === 'webhook' && !(sources.data ?? []).some((x) => x.name === n && x.kind === 'webhook')) await newToken(n)

@@ -89,7 +89,7 @@ export function Deployments({ name }: { name?: string }) {
 
   return (
     <>
-      <PageHead title="Deployments" sub={!d.data ? 'Loading the versions' : live ? <>{ver(live.id)} of {nameOf(wf!)} is live since {ago(d.data.history.find((h) => h.label === 'live' && h.bundle_id === live.id)?.at ?? live.createdAt)}.{recent.data?.items.length ? ` ${recent.data.counts.failed ? num(recent.data.counts.failed) : 'None'} of its ${plural(recent.data.total, 'run')} this week failed.` : ''}</> : `No version of ${wf} is live yet.`}>
+      <PageHead title="Deployments" sub={!d.data ? 'Loading the versions' : live ? <>{ver(live.id)} of {nameOf(wf!)} is live since {ago(d.data.history.find((h) => h.label === 'live' && h.bundle_id === live.id)?.at ?? live.createdAt)}.{recent.data?.items.length ? ` ${recent.data.counts.failed ? num(recent.data.counts.failed) : 'None'} of its ${plural(recent.data.total, 'run')} this week failed.` : ''}</> : `No version of ${nameOf(wf!)} is live yet.`}>
         {wfs.data && wfs.data.length > 0 && <select aria-label="Workflow" value={wf} onChange={(e) => Q.set({ workflow: e.target.value })} style={{ width: 'auto' }}>{wfs.data.map((w) => <option key={w.name} value={w.name}>{nameOf(w.name)}</option>)}</select>}
         {importer}
       </PageHead>
