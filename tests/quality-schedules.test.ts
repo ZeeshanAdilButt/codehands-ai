@@ -52,6 +52,56 @@ async function scheduled(start = '2026-11-15T08:00:00Z') {
 const runsOf = async (p: Awaited<ReturnType<typeof triagePlatform>>) => (await p.root.forTenant(T).query(`select id, trigger_kind, status, input from runs where workflow = 'triage' order by created_at`)) as any[]
 
 describe('schedules', () => {
+  it('tries a time again when the run could not be started, and does not lose it', async () => {
+    const { p, clock, s } = await scheduled()
+    const { id } = await s.create(T, { workflow: 'triage', name: 'daily', intervalSeconds: 86400, input: { text: 'refund scheduled' }, missedPolicy: 'skip' } as any)
+    const starter = (s as any).starter
+    const real = starter.api.bind(starter)
+    let down = true
+    starter.api = async (...a: any[]) => {
+      if (down) throw new Error('database is restarting')
+      return real(...a)
+    }
+    const due = at('2026-11-16T08:00:00Z')
+    clock.t = new Date(due.getTime() + 1000)
+    const errs: unknown[] = []
+    expect(await s.tick({ onError: (e) => errs.push(e) })).toEqual({ fired: 0, skipped: 0, deduped: 0 })
+    expect(errs).toHaveLength(1)
+    // the time is still due, not moved to tomorrow
+    expect((await s.get(T, id)).nextRunAt).toBe(due.toISOString())
+    // it fails again on the next tick: one note about it, not one per tick
+    clock.t = new Date(due.getTime() + 11_000)
+    await s.tick({ onError: () => {} })
+    expect((await s.get(T, id)).fires.filter((f: any) => f.status === 'failed')).toHaveLength(1)
+    // the database is back: the next tick starts the run of that time, once, and the schedule moves on
+    down = false
+    clock.t = new Date(due.getTime() + 31_000)
+    expect(await s.tick()).toMatchObject({ fired: 1 })
+    await p.worker.drain()
+    expect(await runsOf(p)).toHaveLength(1)
+    const got = await s.get(T, id)
+    expect(got.nextRunAt).toBe('2026-11-17T08:00:00.000Z')
+    expect(got.lastRunAt).toBe(due.toISOString())
+    expect(await s.tick()).toEqual({ fired: 0, skipped: 0, deduped: 0 })
+    await p.close()
+  })
+
+  it('gives up on a time that cannot be started after an hour, and moves on', async () => {
+    const { p, clock, s } = await scheduled()
+    const { id } = await s.create(T, { workflow: 'triage', name: 'daily', intervalSeconds: 86400, input: { text: 'x' }, missedPolicy: 'run_one' } as any)
+    ;(s as any).starter.api = async () => {
+      throw new Error('the workflow is gone')
+    }
+    const due = at('2026-11-16T08:00:00Z')
+    clock.t = new Date(due.getTime() + 1000)
+    await s.tick({ onError: () => {} })
+    expect((await s.get(T, id)).nextRunAt).toBe(due.toISOString())
+    clock.t = new Date(due.getTime() + 3600_000 + 5000)
+    await s.tick({ onError: () => {} })
+    expect((await s.get(T, id)).nextRunAt).toBe('2026-11-17T08:00:00.000Z')
+    await p.close()
+  })
+
   it('starts a run through the queue when due, once, and keeps to the interval grid', async () => {
     const { p, clock, s } = await scheduled()
     const { id, nextRunAt } = await s.create(T, { workflow: 'triage', name: 'hourly refund check', intervalSeconds: 3600, input: { text: 'refund scheduled' }, customer: 'acme' })
