@@ -21,5 +21,10 @@ export function registerClientRoutes(app: Hono<Env>, p: Platform) {
     if (!r) throw new HttpError(404, 'run not found')
     return c.json(guest(c) ? { ...r, support: null, reviews: r.reviews.map((x) => ({ ...x, answer: null, answeredBy: null })) } : r)
   })
-  app.get('/v1/client/costs', async (c) => c.json(await v.costs(c.get('tenant'), Math.min(Number(c.req.query('days') ?? 30), 366))))
+  app.get('/v1/client/costs', async (c) => {
+    const days = Number(c.req.query('days') ?? 30)
+    if (!Number.isFinite(days)) throw new HttpError(400, 'days must be a number')
+    // at least today, at most a year
+    return c.json(await v.costs(c.get('tenant'), Math.min(Math.max(Math.trunc(days), 1), 366)))
+  })
 }
