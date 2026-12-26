@@ -65,13 +65,14 @@ export function Home({ projects, owner }: { projects?: ProjectsInfo; owner: bool
   const wfRows = [...(workflows.data ?? [])].sort((a, b) => (b.summary?.runs ?? 0) - (a.summary?.runs ?? 0)).slice(0, 8)
   // the menu and the list call a workflow by its folder, which can differ from the name it runs under
   const nameOf = (x: { name: string }) => (clients.data ?? []).find((c) => c.workflow === x.name)?.name ?? x.name
+  // the last three columns count live runs only; the week line and the header above also count test runs
   const cols: Column<any>[] = [
     { key: 'name', header: 'Workflow', primary: true, sort: nameOf, cell: nameOf },
     { key: 'line', header: 'Runs this week, newest at the right', phone: 'wide', cell: (x) => (byFlow.get(x.name)?.length ? <RunLine runs={byFlow.get(x.name)!} max={48} /> : <span className="muted">None this week</span>) },
     { key: 'live', header: 'Version', phone: 'end', cell: (x) => (x.labels.live ? <span className="op-quiet">Live</span> : <Chip>Not live</Chip>) },
-    { key: 'runs', header: 'All runs', align: 'right', sort: (x) => x.summary.runs, cell: (x) => x.summary.runs },
-    { key: 'ok', header: 'Success', align: 'right', sort: (x) => x.summary.successRate, cell: (x) => (x.summary.successRate === null ? <span className="muted">Too few</span> : `${Math.round(x.summary.successRate * 100)}%`) },
-    { key: 'cost', header: 'Cost', align: 'right', sort: (x) => x.summary.costUsd, cell: (x) => usd(x.summary.costUsd) },
+    { key: 'runs', header: 'Live runs', align: 'right', sort: (x) => x.summary.runs, cell: (x) => x.summary.runs },
+    { key: 'ok', header: 'Live success', align: 'right', sort: (x) => x.summary.successRate, cell: (x) => (x.summary.successRate === null ? <span className="muted">Too few</span> : `${Math.round(x.summary.successRate * 100)}%`) },
+    { key: 'cost', header: 'Live cost', align: 'right', sort: (x) => x.summary.costUsd, cell: (x) => usd(x.summary.costUsd) },
   ]
   const openIv = (interviews.data ?? []).filter((i) => i.phase !== 'generated').slice(0, 3)
   // a workspace where nothing has run has nothing to list: it gets the way to its first workflow and no empty tables
