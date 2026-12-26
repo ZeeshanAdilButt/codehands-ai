@@ -17,6 +17,11 @@ before runs has no number after the next upgrade: it is used, but the screen say
 
 ### Added
 
+- A PDF, Word, Excel, text, CSV or HTML file can be attached to the input of a try and of a test case.
+- The first tab of a workflow and Deploy as draft name the connections that its steps need and that are not set up, before a run stops there.
+- A run that finished without doing its work because a list was empty, such as an email without an attachment, says so.
+- Deploy as draft names each prompt whose text it replaced with the text of a file, and the version that had the older text.
+- The first tab of a workflow offers the samples it was made with when it has none, and names the model that really answers.
 - A test case can be changed and deleted on the Tests tab: its name, its input, how it should end, the steps and the values to check. A
   test says which step or value was other than its case expects; before, only the way it ended was compared.
 - One step can run on Claude Code and the next on Codex. Both programs are in the model list of a step, on the canvas and in the Playground, next to the models of the workspace. Before, only the whole workflow could use them.

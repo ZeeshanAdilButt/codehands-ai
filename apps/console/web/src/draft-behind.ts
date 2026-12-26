@@ -13,3 +13,10 @@ export function behindWords(files: string[]): string {
 
 /** What deploying from the files would undo, said before the button is pressed. */
 export const modelWords = (steps: string[]) => (steps.length ? ` Deploying puts the model you chose on screen for ${listed(steps)} back to the one in the files.` : '')
+
+/** Said after a deploy: whose text a prompt has now. Nothing is lost, the older text is a version of the prompt. */
+export const tookFromFiles = (r: { promptsReplaced?: { key: string; version: number }[]; promptsKept?: string[] }): string =>
+  [
+    ...(r.promptsReplaced ?? []).map((x) => `${x.key} now has the text of its file, in place of version ${x.version}, which stays in its history.`),
+    ...(r.promptsKept?.length ? [`Kept the screen text of ${r.promptsKept.join(', ')}.`] : []),
+  ].join(' ')

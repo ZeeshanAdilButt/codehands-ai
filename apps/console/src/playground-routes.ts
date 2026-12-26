@@ -20,6 +20,8 @@ export interface PlaygroundDeps {
   /** Gives the test systems of the workflow what a run needs. */
   prepare: (workflow: string) => Promise<void>
   realSystemsUsed: (ir: unknown, label: string) => Promise<string[]>
+  /** Connections the steps name that are not set up for a test. */
+  missingSystems: (ir: { nodes: Record<string, { config?: Record<string, unknown> }> }) => Promise<string[]>
   stageInput: (input: Record<string, unknown>) => Promise<Record<string, unknown>>
   /** Its files are on this computer, so the next deploy takes them. */
   fromFolder: (workflow: string) => boolean
@@ -164,6 +166,7 @@ export function playgroundRoutes(api: Hono<Env>, c: ConsoleContext, d: Playgroun
       flow: bundle ? await flowOf(bundle) : [],
       shared: await sharedWith(name, steps.flatMap((s) => s.prompts.map((p) => p.key))),
       blank: bundle && !run && !picked ? await blankOf(bundle) : { input: {}, needed: [] },
+      missing: bundle ? await d.missingSystems(bundle.ir) : [],
       models: await d.models(),
       fromFolder: d.fromFolder(name),
       behind: behind && behind.bundleId === bundle?.id ? behind : null,

@@ -15,7 +15,7 @@ import {
 import { describeOutcome } from './outcome.ts'
 import { filesAheadOf } from './draft-behind.ts'
 import { ownPrompts } from './own-prompts.ts'
-import { fileText, planPrompt, type PromptPlan, type SyncVersion } from './prompt-sync.ts'
+import { currentVersion, fileText, planPrompt, type PromptPlan, type SyncVersion } from './prompt-sync.ts'
 import { repeatScore } from './repeat.ts'
 import { HARNESS_SETTINGS, isStandInModel, modelsInSpec, modelSpecSchema, parseClientTables, parseWorkflow, parseWorkflowYaml, PlatformError, stableStringify, TABLES_FILE, type ModelSpec } from '@ap/core'
 import { safeFileName } from '@ap/services'
@@ -702,11 +702,16 @@ export function builderRoutes(c: ConsoleContext) {
     const pdir = join(clientDir(name), 'prompts')
     const note = `from clients/${clientSlug(name)}`
     const plans: { key: string; text: string; plan: PromptPlan; keepScreen?: SyncVersion }[] = []
+    // what the draft used until now, for the prompts whose text a file takes the place of
+    const replaced: { key: string; version: number }[] = []
     const conflicts: { key: string; id: string; version: number; screenText: string; fileText: string }[] = []
     for (const f of existsSync(pdir) ? readdirSync(pdir).filter((n) => n.endsWith('.md')) : []) {
       const key = f.slice(0, -3)
       const text = fileText(readFileSync(join(pdir, f), 'utf8'))
-      const plan = planPrompt(await c.p.services.prompts.versions(TT(), key), text, note)
+      const versions = await c.p.services.prompts.versions(TT(), key)
+      const plan = planPrompt(versions, text, note)
+      const before = currentVersion(versions)
+      if (plan.action === 'import' && before) replaced.push({ key, version: before.version })
       if (plan.action !== 'conflict') {
         plans.push({ key, text, plan })
         continue
@@ -736,7 +741,16 @@ export function builderRoutes(c: ConsoleContext) {
         await add(key, keepScreen.text, 'console', `kept the screen text of version ${keepScreen.version} over the file`)
       }
     }
-    return { seeded, kept }
+    return { seeded, kept, replaced }
+  }
+
+  /** The connections the steps name that a draft would not find. A run stops at the first step that asks for one. */
+  const missingSystems = async (ir: { nodes: Record<string, { config?: Record<string, unknown> }> }): Promise<string[]> => {
+    const conns = await c.p.services.connections.list(TT())
+    // a stand-in gets its staging copy by itself
+    const there = new Set(conns.filter((x) => x.env === 'staging' || ['pglite', 'fake'].includes(x.kind)).map((x) => x.name))
+    const named = Object.values(ir.nodes).flatMap((n) => (typeof n.config?.connection === 'string' && n.config.connection ? [n.config.connection] : []))
+    return [...new Set(named)].filter((x) => !there.has(x))
   }
 
   /** Deploys a client folder as the draft: the check, the prompts, the stand-in systems and a bundle labelled draft. Used by Deploy and by a test run that finds no draft. */
@@ -752,7 +766,7 @@ export function builderRoutes(c: ConsoleContext) {
     const code = await packCode({ workspaceDir: cdir(), client: clientSlug(name), ir }).catch((e) => {
       throw new HttpError(409, `The custom code could not be packed into the deployment. ${(e as Error).message}`)
     })
-    const { seeded, kept } = await takePrompts(name, choices)
+    const { seeded, kept, replaced } = await takePrompts(name, choices)
     const bpName = blueprintOf(name)
     const bp = bpName ? c.blueprints.get(bpName) : undefined
     // the blueprint's stand-in systems (fake databases and web services) so a sample run can work; real connections replace them later
@@ -766,10 +780,11 @@ export function builderRoutes(c: ConsoleContext) {
       if (['pglite', 'fake'].includes(x.kind)) await c.p.services.connections.upsert(TT(), { ...x, env: 'staging' })
       else needsStaging.push(x.name)
     }
+    needsStaging.push(...(await missingSystems(ir)).filter((x) => !needsStaging.includes(x)))
     const bundle = await c.p.services.deployments.createBundle(TT(), { workflow: ir.workflow, ir, codeRef: c.projects.codeRef(TT(), clientSlug(name)), code, by: 'console', promptLabel: 'draft' })
     await c.p.services.deployments.setLabel(TT(), ir.workflow, 'draft', bundle.id, { by: 'console' })
     c.projects.recordRun({ kind: 'deploy', client: clientSlug(name), workspace: TT(), workflow: ir.workflow, bundleId: bundle.id })
-    return { workflow: ir.workflow, bundleId: bundle.id, promptsSeeded: seeded, promptsKept: kept, needsStaging, ...(samples ? { sampleSystems: samples.systems } : {}) }
+    return { workflow: ir.workflow, bundleId: bundle.id, promptsSeeded: seeded, promptsKept: kept, promptsReplaced: replaced, needsStaging, ...(samples ? { sampleSystems: samples.systems } : {}) }
   }
   api.post('/clients/:name/deploy', async (ctx) => {
     const b = await body(ctx, z.object({ promptChoices: z.record(z.string(), z.object({ take: z.enum(['screen', 'file']), seen: z.string() })).optional() }))
@@ -785,8 +800,10 @@ export function builderRoutes(c: ConsoleContext) {
         if (a && typeof a.data === 'string') {
           const filename = safeFileName(String(a.filename ?? ''))
           const ref = `${TT()}/console/${createHash('sha256').update(String(input.messageId ?? a.filename) + a.data).digest('hex').slice(0, 12)}/${filename}`
-          await scopedDocuments(c.p.documents, TT()).put(ref, a.data, { contentType: a.contentType })
-          await c.p.root.forTenant(TT()).query('insert into documents (tenant_id, key, filename, content_type, size) values ($1,$2,$3,$4,$5) on conflict do nothing', [TT(), ref, filename, a.contentType, a.data.length])
+          // a file picked on screen comes as base64, a sample's document as its text
+          const data = a.encoding === 'base64' ? new Uint8Array(Buffer.from(a.data, 'base64')) : a.data
+          await scopedDocuments(c.p.documents, TT()).put(ref, data, { contentType: a.contentType })
+          await c.p.root.forTenant(TT()).query('insert into documents (tenant_id, key, filename, content_type, size) values ($1,$2,$3,$4,$5) on conflict do nothing', [TT(), ref, filename, a.contentType, data.length])
           staged.push({ filename, contentType: a.contentType, ref })
         } else if (a && typeof a.ref === 'string' && !a.ref.startsWith(`${TT()}/`)) {
           // a made-up reference such as "sample-ref-1" names no stored file: say so before the run, not as a storage error inside it
@@ -1147,7 +1164,7 @@ export function builderRoutes(c: ConsoleContext) {
   })
 
   playgroundRoutes(api, c, {
-    TT, models: stepModels, realSystemsUsed, stageInput,
+    TT, models: stepModels, realSystemsUsed, missingSystems, stageInput,
     samples: async (name) => samplesOf(sourceOf(name)),
     makeDraft: async (name) => makeDraft(sourceOf(name)),
     prepare: async (name) => {

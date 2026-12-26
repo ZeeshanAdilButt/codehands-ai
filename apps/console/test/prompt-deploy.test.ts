@@ -114,9 +114,12 @@ describe('Deploy as draft and a prompt edited on screen', () => {
   })
 
   it('takes a changed file without asking when nobody edited the prompt on screen', async () => {
+    const before = (await draft()).version
     writePrompt('File change three')
     const r = await deploy()
     expect(r.status).toBe(201)
+    // said, so a text that is replaced is never lost without a word
+    expect(r.body.promptsReplaced).toEqual([{ key: KEY, version: before }])
     expect(r.body.promptsSeeded).toEqual([KEY])
     expect(await pinned(r.body.bundleId)).toBe('File change three')
   })

@@ -19,6 +19,8 @@ export const playgroundLink = (workflow: string, at: { run?: string; step?: stri
 interface Step { id: string; label: string; model: ModelSpecUI | null; prompts: { key: string; version: number; text: string }[] }
 interface Setup {
   workflow: string; version: string | null; runWith: string | null; steps: Step[]; models: string[]; fromFolder: boolean; behind: Behind | null
+  /** Connections the steps name that are not set up for a test. */
+  missing: string[]
   /** Every step, in order. */
   flow: { id: string; label: string; kind: string }[]
   /** Prompt to the other workflows that use it too. */
@@ -36,6 +38,7 @@ interface Deployed { labels: Record<string, { bundleId: string }>; bundles: { id
 
 const going = (s: string) => s === 'queued' || s === 'running'
 const specWords = (m: ModelSpecUI | null | undefined) => (!m ? 'the default model' : typeof m === 'string' ? modelLabel(m) : `${m.strategy} (${modelsUsedInSpec(m).map(modelLabel).join(', ')})`)
+const savedWords = (m: ModelSpecUI | null | undefined, runWith: string | null) => (runWith && typeof m === 'string' && m.startsWith('fake') ? modelLabel(runWith) : specWords(m))
 /** A field left empty in a form that started empty was not given, unless the workflow cannot start without it. */
 const filled = (i: Input, needed: string[]): Input => Object.fromEntries(Object.entries(i).filter(([k, v]) => v !== '' || needed.includes(k)))
 const without = <T,>(o: Record<string, T>, key: string) => Object.fromEntries(Object.entries(o).filter(([k]) => k !== key))
@@ -279,6 +282,7 @@ export function Bench({ workflow, owner, onSteps, onVersions }: { workflow: stri
         </div>
       </div>
       <DraftBehind behind={d?.behind} busy={!!busy} onDeployed={(id) => { setKept(undefined); dep.reload(); Q.set({ version: id }) }} />
+      {!!d?.missing.length && <Notice tone="warn" action={<a href="#/connections">Open Connections</a>}><b>{d.missing.length === 1 ? `The connection ${d.missing[0]} is not set up yet.` : `These connections are not set up yet: ${d.missing.join(', ')}.`}</b> A run stops at the step that uses {d.missing.length === 1 ? 'it' : 'them'}. Save {d.missing.length === 1 ? 'it' : 'each one'} under this name for drafts and tests.</Notice>}
       {blocked && <p className="small" style={{ color: 'var(--bad)' }}>{blocked}</p>}
       {kept && <Notice tone="good"><b>Saved on the draft: {kept.words}.</b> {owner ? 'Run it once more, then make it live.' : 'The agency owner can make it live.'}{kept.models && kept.fromFolder ? ' The model is not written into the files of this workflow, so the next deploy from the files takes the old one again.' : ''}</Notice>}
 
@@ -290,10 +294,11 @@ export function Bench({ workflow, owner, onSteps, onVersions }: { workflow: stri
           <section className="pl-left" ref={leftRef} aria-label="What to try">
             {step ? <>
               <div className="pl-head"><h2>{step.label}</h2>{changes > 0 && <button type="button" className="sm quiet" onClick={() => { setTexts({}); setModels({}) }}>Undo {plural(changes, 'change')}</button>}</div>
-              <StepEditor key={step.id} step={step} all={d.models} shared={d.shared} texts={texts} model={changedModels[step.id]} onText={(k, t) => setTexts(t === undefined ? without(texts, k) : { ...texts, [k]: t })} onModel={(m) => setModels(m === undefined ? without(models, step.id) : { ...models, [step.id]: m })} />
+              <StepEditor key={step.id} runWith={d.runWith} step={step} all={d.models} shared={d.shared} texts={texts} model={changedModels[step.id]} onText={(k, t) => setTexts(t === undefined ? without(texts, k) : { ...texts, [k]: t })} onModel={(m) => setModels(m === undefined ? without(models, step.id) : { ...models, [step.id]: m })} />
             </> : <p className="muted">No step of this workflow uses a prompt or a model, so only the input can change.</p>}
 
             <div className="pl-head"><h2>Input</h2>{inputChanged && <button type="button" className="sm quiet" onClick={() => { setInput(undefined); setBadInput([]) }}>Undo</button>}</div>
+            {!d.samples.length && !from && d.fromFolder && <ReadySamples workflow={d.workflow} onAdded={setup.reload} />}
             <InputForm key={start} value={first} onChange={setInput} onBad={setBadInput} fresh={!input} />
             {d.run && !going(d.run.status) && !inputChanged && <label className="row small"><input type="checkbox" checked={record} onChange={(e) => setRecord(e.target.checked)} />Answer outside systems from this run</label>}
             <p className="small muted">{cost} {record && !inputChanged ? 'Nothing outside is called. A step that asks for something this run did not ask for stops there.' : 'Runs on the test systems of this workflow.'}</p>
@@ -354,16 +359,28 @@ const changedWords = (t: Try, label: (id: string) => string) => {
   return `${parts.length ? parts.join(', ') : 'As saved'}${t.record ? ' (from the record)' : ''}`
 }
 
+/** A folder that came without the samples of the blueprint it was made from: offers them where a person would need one. */
+function ReadySamples({ workflow, onAdded }: { workflow: string; onAdded: () => void }) {
+  const info = useGet<{ folder?: string; canAddSamples: boolean }>(`/api/workflows/${encodeURIComponent(workflow)}/samples`)
+  const [busy, setBusy] = useState(false)
+  if (!info.data?.folder || !info.data.canAddSamples) return null
+  const add = async () => {
+    setBusy(true)
+    try { toast((await POST<{ note: string }>(`/api/clients/${encodeURIComponent(info.data!.folder!)}/add-samples`)).note); onAdded() } catch (e) { toast((e as Error).message, true) } finally { setBusy(false) }
+  }
+  return <Notice action={<Button size="sm" loading={busy} disabled={busy} onClick={() => void add()}>Add the samples</Button>}>This workflow has no sample yet. The one it was made from comes with some.</Notice>
+}
+
 /** One step: the text of its prompts, with the saved versions to go back to, and its model. */
-function StepEditor({ step, all, shared, texts, model, onText, onModel }: { step: Step; all: string[]; shared: Record<string, string[]>; texts: Record<string, string>; model?: ModelSpecUI; onText: (key: string, text: string | undefined) => void; onModel: (m: ModelSpecUI | undefined) => void }) {
+function StepEditor({ runWith, step, all, shared, texts, model, onText, onModel }: { /** What answers for the practice models, when that is set. */ runWith: string | null; step: Step; all: string[]; shared: Record<string, string[]>; texts: Record<string, string>; model?: ModelSpecUI; onText: (key: string, text: string | undefined) => void; onModel: (m: ModelSpecUI | undefined) => void }) {
   const [more, setMore] = useState(typeof model === 'object')
   return (
     <div className="col" style={{ gap: 'var(--s3)' }}>
       {step.prompts.map((p) => <PromptField key={`${p.key} ${p.version}`} p={p} shared={shared[p.key]} text={texts[p.key]} onText={(t) => onText(p.key, t === p.text ? undefined : t)} />)}
-      {more ? <ModelPolicyEditor value={model} models={all} onChange={onModel} allowKeepSame keepLabel={`As saved: ${specWords(step.model)}`} /> : (
+      {more ? <ModelPolicyEditor value={model} models={all} onChange={onModel} allowKeepSame keepLabel={`As saved: ${savedWords(step.model, runWith)}`} /> : (
         <label className="field">Model
           <select value={typeof model === 'string' ? model : ''} onChange={(e) => (e.target.value === '+' ? setMore(true) : onModel(e.target.value || undefined))}>
-            <option value="">As saved: {specWords(step.model)}</option>
+            <option value="">As saved: {savedWords(step.model, runWith)}</option>
             {all.filter((m) => m !== step.model).map((m) => <option key={m} value={m}>{modelLabel(m)}</option>)}
             <option value="+">Several models with rules</option>
           </select>
@@ -400,6 +417,8 @@ function PromptField({ p, shared, text, onText }: { p: Step['prompts'][number]; 
 /** What a run gave, step by step, beside another run when there is one. The steps that gave another answer are open. */
 function Result({ now, before, waitBefore, label, workflow, canChange, onChange }: { canChange: (id: string) => boolean; onChange: (id: string) => void; now?: RunData; before?: RunData; waitBefore: boolean; label: (id: string) => string | undefined; workflow: string }) {
   const g = useGet<{ ir: { nodes: Record<string, { label?: string }> } }>(now?.run.bundleId ? `/v1/workflows/${encodeURIComponent(workflow)}/graph?bundle=${now.run.bundleId}` : null)
+  // the reason a finished run did less than its steps promise
+  const said = useGet<{ note?: string }>(now?.run.status === 'finished' ? `/api/runs/${now.run.id}/outcome` : null)
   // asked again whenever another step is done
   const data = useGet<Touch[]>(now?.nodes.length ? `/v1/runs/${now.run.id}/data?after=${now.nodes.length}-${now.run.status}` : null)
   if (!now || (waitBefore && !before)) return <Skeleton h={280} />
@@ -431,6 +450,7 @@ function Result({ now, before, waitBefore, label, workflow, canChange, onChange 
       {before && <p className="small muted">Before is run <a href={`#/runs/${before.run.id}`}>{short(before.run.id)}</a>, {before.run.status}. After is run {short(now.run.id)}.</p>}
       {now.run.error && <Notice tone="bad"><span className="op-wrap">{now.run.error}</span></Notice>}
       {asked && <p>Waits for a person: {asked.question}</p>}
+      {said.data?.note && <Notice tone="warn">{said.data.note}</Notice>}
       <ol className="pl-out">
         {rows.map(({ n, o, differs }) => (
           <li key={key(n)}>
