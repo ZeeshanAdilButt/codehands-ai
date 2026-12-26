@@ -89,7 +89,7 @@ export function Deployments({ name }: { name?: string }) {
 
   return (
     <>
-      <PageHead title="Deployments" sub={!d.data ? 'Loading the versions' : live ? <>{ver(live.id)} of {wf} is live since {ago(d.data.history.find((h) => h.label === 'live' && h.bundle_id === live.id)?.at ?? live.createdAt)}.{recent.data?.items.length ? ` ${recent.data.counts.failed ? num(recent.data.counts.failed) : 'None'} of its ${plural(recent.data.total, 'run')} this week failed.` : ''}</> : `No version of ${wf} is live yet.`}>
+      <PageHead title="Deployments" sub={!d.data ? 'Loading the versions' : live ? <>{ver(live.id)} of {nameOf(wf!)} is live since {ago(d.data.history.find((h) => h.label === 'live' && h.bundle_id === live.id)?.at ?? live.createdAt)}.{recent.data?.items.length ? ` ${recent.data.counts.failed ? num(recent.data.counts.failed) : 'None'} of its ${plural(recent.data.total, 'run')} this week failed.` : ''}</> : `No version of ${wf} is live yet.`}>
         {wfs.data && wfs.data.length > 0 && <select aria-label="Workflow" value={wf} onChange={(e) => Q.set({ workflow: e.target.value })} style={{ width: 'auto' }}>{wfs.data.map((w) => <option key={w.name} value={w.name}>{nameOf(w.name)}</option>)}</select>}
         {importer}
       </PageHead>
@@ -168,12 +168,12 @@ export function Deployments({ name }: { name?: string }) {
           onConfirm={doMove} onCancel={() => { setMove(undefined); setSure(false) }}>
           {move.kind === 'rollback' ? (
             <>
-              <p>New runs of <b>{wf}</b> go back to <b>{ver(move.to.id)}</b>. {ver(move.from.id)} stops being live but stays in the list, so you can make it live again.</p>
+              <p>New runs of <b>{nameOf(wf!)}</b> go back to <b>{ver(move.to.id)}</b>. {ver(move.from.id)} stops being live but stays in the list, so you can make it live again.</p>
               <p className="small muted">Runs that already started finish on the version they started on. Nothing is deleted.</p>
             </>
           ) : move.label === 'live' ? (
             <>
-              <p>New runs of <b>{wf}</b> use <b>{ver(move.bundle.id)}</b> from now on.{live ? <> Roll back returns to {ver(live.id)}, which is live now.</> : ' Nothing was live before.'}</p>
+              <p>New runs of <b>{nameOf(wf!)}</b> use <b>{ver(move.bundle.id)}</b> from now on.{live ? <> Roll back returns to {ver(live.id)}, which is live now.</> : ' Nothing was live before.'}</p>
               <p className="small muted">Runs that already started finish on the version they started on.</p>
               {starters.list && (starters.list.some((x) => x.on)
                 ? <><p className="small"><b>Starting it from now on:</b></p><StarterList list={starters.list.filter((x) => x.on)} /></>
