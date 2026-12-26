@@ -1,5 +1,5 @@
 import {
-  Children, cloneElement, isValidElement, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
+  Children, Component, cloneElement, isValidElement, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
   type ButtonHTMLAttributes, type AnchorHTMLAttributes, type InputHTMLAttributes, type ReactElement, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes,
 } from 'react'
 import { createPortal } from 'react-dom'
@@ -767,4 +767,19 @@ export function Diff({ text }: { text: string }) {
       ))}
     </div>
   )
+}
+
+/** One screen that fails to draw must not take the menu and every other screen with it. */
+export class ScreenError extends Component<{ at: string; children: ReactNode }, { error?: Error }> {
+  state: { error?: Error } = {}
+  static getDerivedStateFromError(error: Error) {
+    return { error }
+  }
+  // another address is another chance; the screen itself is not made anew by it
+  componentDidUpdate(before: { at: string }) {
+    if (before.at !== this.props.at && this.state.error) this.setState({ error: undefined })
+  }
+  render() {
+    return this.state.error ? <InlineError title="This screen could not be shown" message={this.state.error.message} onRetry={() => this.setState({ error: undefined })} /> : this.props.children
+  }
 }

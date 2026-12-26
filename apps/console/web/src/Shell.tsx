@@ -9,7 +9,7 @@ import { CLIENT_NAV, GROUPS, TABS, activeItem, navFor, needsBuilder, worksWithou
 import { Palette, navCommands, type Command } from './Palette'
 import { agencyRoute } from './Routes'
 import { Projects, ProjectHeader, type ProjectsInfo } from './screens/Projects'
-import { Avatar, Button, ConfirmHost, Dialog, EmptyState, Card, ErrorBox, Field, Icon, IconButton, Loading, Input, KeyHint, Menu, Toaster, Tooltip, toast, useMedia, usePersisted, useScrollHints, type IconName, type MenuItem } from './ui'
+import { Avatar, Button, ConfirmHost, Dialog, EmptyState, Card, ErrorBox, Field, Icon, IconButton, Loading, Input, KeyHint, Menu, ScreenError, Toaster, Tooltip, toast, useMedia, usePersisted, useScrollHints, type IconName, type MenuItem } from './ui'
 
 interface Me {
   guest?: boolean
@@ -383,9 +383,9 @@ export function Shell({ me, reloadMe }: { me: Me; reloadMe: () => Promise<void> 
           <Hosted.Provider value={hosted}><Guest.Provider value={me.guest === true}>{inSettings ? (
             <div className="settings">
               <nav className="settings-nav" aria-label="Settings">{settings.map((n) => <a key={n.path} ref={current?.path === n.path ? intoStrip : undefined} href={`#${n.path}`} aria-current={current?.path === n.path ? 'page' : undefined}>{n.label}</a>)}</nav>
-              <div className="page-in">{view}</div>
+              <div className="page-in"><ScreenError at={hash}>{view}</ScreenError></div>
             </div>
-          ) : view}</Guest.Provider></Hosted.Provider>
+          ) : <ScreenError at={hash}>{view}</ScreenError>}</Guest.Provider></Hosted.Provider>
         </main>
       </div>
 

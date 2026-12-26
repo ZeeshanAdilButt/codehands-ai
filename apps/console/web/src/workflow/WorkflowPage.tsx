@@ -65,6 +65,8 @@ export function WorkflowPage({ folder, workflow, owner }: { folder?: string; wor
   const head = (actions?: React.ReactNode, sub?: React.ReactNode) => <PageHeader title={title} breadcrumbs={[{ label: 'Workflows', href: '#/workflows' }, { label: title }]} description={sub} actions={actions} />
   if (folder && c.error && !d) return <>{head()}<ErrorBox error={c.error} onRetry={c.reload} /></>
   if (folder && !d) return <>{head()}<Skeleton h={420} /></>
+  // neither a folder here nor anything deployed: an old link or a typing mistake, not a workflow to run
+  if (!folder && wf.status === 404) return <>{head()}<EmptyState icon="search" title={`There is no workflow called ${title}`} action={<LinkButton variant="primary" href="#/workflows">All workflows</LinkButton>}>It may have been removed, or the address is mistyped.</EmptyState></>
 
   const check = d?.check
   const missing: number = check?.needsCode.length ?? 0
