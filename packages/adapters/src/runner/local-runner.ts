@@ -4,7 +4,7 @@ import { isAbsolute, join, relative, resolve } from 'node:path'
 import { codingJobSchema, type AgentKind, type CodingJob, type CodingResult, type RunnerEvent, type TestOutcome } from './types.ts'
 import { parseAgentLine } from './parse.ts'
 import { childEnv } from '@ap/ports'
-import { killTree, runCapture, startProcess, type Exec } from './spawn.ts'
+import { AFTER_KILL_MS, killTree, runCapture, startProcess, type Exec } from './spawn.ts'
 
 export interface RepoConfig {
   /** The repository on this machine. The runner clones it and never writes to it. */
@@ -149,7 +149,13 @@ export class LocalRunner {
       const child = startProcess(exec, this.agentArgs(job, workdir, lastMessageFile), { cwd: workdir, env })
       let final: { summary?: string; costUsd?: number; isError?: boolean } = {}
       // the box stopped waiting: the agent and everything it started stop too
-      const stop = () => killTree(child)
+      // a program that will not let go of its output must not hold the job for ever once it was told to stop
+      let giveUp = () => {}
+      const stopAndGiveUp = () => {
+        killTree(child)
+        setTimeout(() => giveUp(), AFTER_KILL_MS).unref()
+      }
+      const stop = stopAndGiveUp
       if (o.signal?.aborted) stop()
       else o.signal?.addEventListener('abort', stop, { once: true })
       let timedOut = false
@@ -175,9 +181,10 @@ export class LocalRunner {
       child.stdin!.end(this.prompt(job, testCommand))
       const timer = setTimeout(() => {
         timedOut = true
-        killTree(child)
+        stopAndGiveUp()
       }, (job.timeoutSec ?? this.o.defaultTimeoutSec ?? 1800) * 1000)
       const exitCode = await new Promise<number | null>((res) => {
+        giveUp = () => res(null)
         child.on('error', (e) => {
           emit({ agent: 'runner', kind: 'error', text: `could not start ${exec.command}: ${e.message}` })
           res(null)
@@ -226,7 +233,7 @@ export class LocalRunner {
 
   private async runTests(workdir: string, command: string | undefined, env: Record<string, string>, timeoutSec?: number, signal?: AbortSignal): Promise<TestOutcome> {
     if (!command) return { ran: false, command: null, passed: false, exitCode: null, outputTail: 'no test command is configured for this repository' }
-    const r = await runCapture(command, [], { cwd: workdir, env, shell: true, signal, timeoutMs: (this.o.testTimeoutSec ?? Math.min(timeoutSec ?? 600, 600)) * 1000 })
+    const r = await runCapture(command, [], { cwd: workdir, env, shell: true, tree: true, signal, timeoutMs: (this.o.testTimeoutSec ?? Math.min(timeoutSec ?? 600, 600)) * 1000 })
     const out = `${r.stdout}${r.stderr ? `\n${r.stderr}` : ''}`.trim()
     return { ran: true, command, passed: r.code === 0 && !r.timedOut, exitCode: r.code, outputTail: r.timedOut ? `${tail(out, 3500)}\n(the tests were stopped for taking too long)` : tail(out, 4000) }
   }

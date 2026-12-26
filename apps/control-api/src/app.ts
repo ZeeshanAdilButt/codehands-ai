@@ -199,6 +199,8 @@ export function createApp(p: Platform, o: AppOptions = {}) {
   installAuth(app, p.accounts, { apiKey, trustedOrigins: origins, sourceToken: (tenant, source, token) => s.ingress.sourceTokenMatches(tenant, source, token) })
   // after the guard, so an unknown caller is turned away from a protected route without its body being read
   app.use('/v1/*', (c, next) => (/^\/v1\/(auth|ingress\/slack)\//.test(c.req.path) ? anyones : signedIn)(c, next))
+  // the console's own routes (/api, mounted below) read bodies into memory too, so they have the same limit as the rest of what a signed-in caller sends
+  app.use('/api/*', signedIn)
   registerAccountRoutes(app, { accounts: p.accounts, oauth: p.oauth, consoleUrl: p.consoleUrl, setupToken: o.setupToken ?? process.env.AP_SETUP_TOKEN, cookieSecure: o.cookieSecure, trustedOrigins: origins, onGuest: () => refreshGuestSamples(p).catch((error) => p.log.warn('the sample data for guests was not renewed', { error })) })
   registerClientRoutes(app, p)
 
@@ -500,6 +502,12 @@ export function createApp(p: Platform, o: AppOptions = {}) {
     const b = await json(c, z.object({ promptTexts: z.record(z.string(), z.string()).optional(), bundleId: z.string().optional(), useBundlePrompts: z.boolean().optional() }))
     // own prompt text in a replay is a prompt edit: it needs the same right
     if (Object.keys(b.promptTexts ?? {}).length && !can(c.get('role'), 'prompts.write', { allowPrompts: c.get('allowPrompts') })) throw new HttpError(403, 'replaying with your own prompt text needs the right to edit prompts')
+    // another version than the one the run had is work not yet approved, and it calls the models: it is for those who build, as for a new run
+    if (b.bundleId && !can(c.get('role'), 'build.write')) {
+      const source = await s.runs.get(t(c), c.req.param('id'), { summary: true })
+      if (!source) throw new HttpError(404, 'run not found')
+      if (b.bundleId !== source.run.bundleId) throw new HttpError(403, 'only the agency can replay a run on a version other than the one it ran on')
+    }
     return c.json(await p.engine.replay({ tenantId: t(c), sourceRunId: c.req.param('id'), ...b }))
   })
   app.post('/v1/runs/:id/cancel', async (c) => {
