@@ -12,7 +12,7 @@ You need no real mailbox, ERP or help desk: the systems in it are practice syste
 5. Finish what still waits in **Review**, so that the new order is easy to find.
 6. If every page says **You still use the password made at the first start**, press **Change the password**.
 
-Just before you start, run part 1 once. If the plan has reached its limit, you find out then and not in front of people.
+Just before you start, run part 1 once. If the plan has reached its limit, you find out then and not in front of people. If Codex is your second choice, press **Test** for it in AI settings on the same day.
 
 ## Part 1: an order nobody has to touch (3 minutes)
 
@@ -55,6 +55,8 @@ Just before you start, run part 1 once. If the plan has reached its limit, you f
 | What you see | What to do |
 | --- | --- |
 | The limit of your plan is reached | Go to **Settings**, then AI settings, and choose the other program or practice answers. Then press **Change it too** and **Change**, because the order workflow is live and keeps the old one until you do |
+| Ask AI still uses the program that has no answers left | Ask AI has its own choice. On the **Ask AI** page, choose the other program under **Ask with** |
+| Ask AI fails at once with Codex | It uses the model from your own Codex settings, and your plan may not have that model. Go to **Settings**, then AI settings, and write a model that you have in **Codex CLI model** |
 | It says **The check found 1 problem** and there is no **See the code** | Ask AI changed the steps of the example. Open the workflow you made when you practised. If you have time, make a new one and write "Please keep the steps of the example as they are." in **Anything else to add?** before you press **Send** |
 | Ask AI takes longer than a minute | Keep talking about part 2. Nothing is lost while it thinks |
 | Ask AI cannot answer | Open the support workflow you made when you practised, and go on from step 5 |
