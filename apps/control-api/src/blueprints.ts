@@ -138,7 +138,10 @@ export async function resolveFiles(p: Platform, bp: { dir: string; meta: { name:
       const filename = basename(o.$file)
       const contentType = typeof o.contentType === 'string' ? o.contentType : 'text/plain'
       const ref = `${tenantId}/blueprints/${bp.meta.name}/${filename}`
-      await p.documents.put(ref, readFileSync(ownFile(bp.dir, o.$file)), { contentType })
+      const data = readFileSync(ownFile(bp.dir, o.$file))
+      await p.documents.put(ref, data, { contentType })
+      // a run opens only files that are written down here, as those of a real email are
+      await p.root.forTenant(tenantId).query('insert into documents (tenant_id, key, filename, content_type, size) values ($1,$2,$3,$4,$5) on conflict do nothing', [tenantId, ref, filename, contentType, data.length])
       return { filename, contentType, ref }
     }
     const out: Record<string, unknown> = {}
