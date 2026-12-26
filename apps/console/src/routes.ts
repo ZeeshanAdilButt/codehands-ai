@@ -279,6 +279,11 @@ export function builderRoutes(c: ConsoleContext) {
     return ctx.json({ busy: !p.done, provider: p.provider, startedAt: p.startedAt, elapsedMs: Date.now() - p.startedAt, events: p.events })
   })
 
+  /** A turn answers from the state it started with, so a change made while it runs would be undone when it ends. */
+  const notThinking = (id: string) => {
+    if (busy.has(id)) throw new HttpError(409, 'The builder is still thinking about the last message. Try again when it has answered.')
+  }
+
   const runTurn = async (ctx: { json: (o: unknown, s?: any) => Response }, s: InterviewState, input: OwnerInput, provider: ProviderId, phase: keyof typeof focus, choice: Choice, { fresh = false, note: instruction }: { fresh?: boolean; note?: string } = {}) => {
     if (busy.has(s.id)) throw new HttpError(409, 'The builder is still thinking about the last message.')
     busy.add(s.id)
@@ -388,6 +393,7 @@ export function builderRoutes(c: ConsoleContext) {
   api.put('/interviews/:id/lock', async (ctx) => {
     const b = await body(ctx, z.object({ box: z.string(), locked: z.boolean() }))
     const s = interview(ctx.req.param('id'))
+    notThinking(s.id)
     let next: InterviewState
     try {
       next = setLock(s, b.box, b.locked)
@@ -402,6 +408,7 @@ export function builderRoutes(c: ConsoleContext) {
     // `rebuild`: built boxes whose contract the owner agrees to change; their code is then marked to be built again
     const b = await body(ctx, z.object({ rebuild: z.array(z.string()).optional() }))
     const s = interview(ctx.req.param('id'))
+    notThinking(s.id)
     if (s.handoffRevision) {
       let revision: string | undefined
       try { revision = handoffRevision(clientDir(s.client)) } catch { /* missing or replaced files */ }
@@ -434,7 +441,7 @@ export function builderRoutes(c: ConsoleContext) {
   })
 
   api.delete('/interviews/:id', (ctx) => {
-    interview(ctx.req.param('id'))
+    notThinking(interview(ctx.req.param('id')).id)
     rmSync(join(c.projectData, 'interviews', ctx.req.param('id') + '.json'), { force: true })
     rmSync(join(c.projectData, 'scratch', ctx.req.param('id')), { recursive: true, force: true })
     progress.delete(ctx.req.param('id'))
