@@ -3,12 +3,14 @@ import { POST, useGet } from '../api'
 import { Button, Dialog, Field, Input, Select } from '../ui'
 import { Async, EmptyState, WorkflowSelect, ago, exact, num, plural, short, useAct, useStepNames } from '../operate-ui'
 import { QualityHead } from './QualityHead'
+import { useWorkflowNames } from '../workflow-names'
 
 interface Confusion { pass_pass: number; pass_fail: number; fail_pass: number; fail_fail: number }
 interface Cal { id: string; version: number; samples: number; agreement: number | null; kappa: number | null; confusion: Confusion; warning: boolean; disagreements: { runId: string; human: 'pass' | 'fail'; judge: 'pass' | 'fail'; reason: string | null }[]; createdAt: string }
 interface Judge { id: string; workflow: string; nodeId: string; name: string; model: string; minAgreement: number; minSamples: number; currentVersion: number; active: boolean; latest: Cal | null }
 
 export function Judges() {
+  const { nameOf } = useWorkflowNames()
   const list = useGet<Judge[]>('/v1/judges')
   const { busy, act } = useAct(list.reload)
   const [open, setOpen] = useState<string>()
@@ -35,7 +37,7 @@ export function Judges() {
                 <div className="ql-row">
                   <span className="ql-what">
                     <b>{j.name}</b>
-                    <span className="small muted">Grades {steps(j.workflow, j.nodeId)} in {j.workflow}, with {j.model}</span>
+                    <span className="small muted">Grades {steps(j.workflow, j.nodeId)} in {nameOf(j.workflow)}, with {j.model}</span>
                   </span>
                   <span className="ql-num" data-warn={!!c?.warning}>
                     {c ? <><b className="op-num">{Math.round(c.agreement! * 100)}% agreement</b><span className="small muted">on {plural(c.samples, 'marked run')}, needs {c.samples < j.minSamples ? `${j.minSamples} runs` : `${Math.round(j.minAgreement * 100)}%`}</span></>

@@ -4,6 +4,7 @@ import { Button, DataTable, Icon, IconButton, LinkButton, Menu, PageHeader, Sele
 import { Async, Code, Confirm, EmptyState, ErrorState, ScrollTable, Section, Skeleton, Tag, ago, dur, exact, flatten, plural, usd, useAct, useQuery, useStepNames, verOf } from '../operate-ui'
 import { ScoringRules, type Rule } from './ScoringRules'
 import { CaseForm, ImportCases, type Case } from './TestCaseDialogs'
+import { useWorkflowNames } from '../workflow-names'
 
 interface Bundle { id: string; createdAt: string; testScore: number | null; codeRef: string | null; labels: string[] }
 interface Result { score: number; misses: string[]; reasons?: Record<string, string>; status: string | null; recorded: boolean; runId: string | null; at: string }
@@ -43,6 +44,7 @@ function summarise(m: Matrix) {
 }
 
 export function Tests() {
+  const { nameOf } = useWorkflowNames()
   const hosted = useContext(Hosted)
   const Q = useQuery()
   const wfs = useGet<any[]>('/v1/workflows')
@@ -104,7 +106,7 @@ export function Tests() {
   return (
     <>
       <PageHeader title="Tests" description={says ?? null} actions={wfs.data && wfs.data.length > 0 && <>
-        <Select aria-label="Workflow" value={name} onChange={(e) => { setOpen(undefined); Q.set({ workflow: e.target.value }) }} style={{ width: 'auto' }}>{wfs.data.map((w) => <option key={w.name}>{w.name}</option>)}</Select>
+        <Select aria-label="Workflow" value={name} onChange={(e) => { setOpen(undefined); Q.set({ workflow: e.target.value }) }} style={{ width: 'auto' }}>{wfs.data.map((w) => <option key={w.name} value={w.name}>{nameOf(w.name)}</option>)}</Select>
         {mx.data && <Button variant="primary" onClick={() => setAdding(true)}>Add a case</Button>}
       </>} />
 

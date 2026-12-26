@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { POST, useGet } from '../api'
 import { Button, toast } from '../ui'
 import { Async, Confirm, EmptyState, Section, ago, exact, learnedFrom, plural, useStepNames } from '../operate-ui'
+import { useWorkflowNames } from '../workflow-names'
 
 interface Evidence { kind: 'correction' | 'label'; id: string; runId: string; at: string; summary: string }
 interface Box { workflow: string; nodeId: string; corrections: number; fails: number; evidence: Evidence[] }
@@ -11,6 +12,7 @@ const plain = (s: string) => { const t = s.replace(/(\\n|\s)+/g, ' ').trim(); re
 
 /** Corrections and runs marked wrong, per step, and the button that asks a model to turn them into a memory to approve. */
 export function LearnFromCorrections() {
+  const { nameOf } = useWorkflowNames()
   // not polled: working this out reads the record of every run behind it
   const s = useGet<{ boxes: Box[]; unplaced: number }>('/v1/memory-suggestions')
   const [asking, setAsking] = useState<Box>()
@@ -29,7 +31,7 @@ export function LearnFromCorrections() {
               <div className="ql-row">
                 <span className="ql-what">
                   <b>{steps(b.workflow, b.nodeId)}</b>
-                  <span className="small muted">{b.workflow}, {learnedFrom(b.corrections, b.fails)}</span>
+                  <span className="small muted">{nameOf(b.workflow)}, {learnedFrom(b.corrections, b.fails)}</span>
                   {b.evidence.slice(0, 3).map((e) => <span key={e.id} className="small">{plain(e.summary)} <a href={`#/runs/${e.runId}`} title={exact(e.at)} aria-label={`The run of ${ago(e.at)}`}>{ago(e.at)}</a></span>)}
                   {b.evidence.length > 3 && <details className="small"><summary>{plural(b.evidence.length - 3, 'more')}</summary>{b.evidence.slice(3).map((e) => <p key={e.id}>{plain(e.summary)} <a href={`#/runs/${e.runId}`} title={exact(e.at)}>{ago(e.at)}</a></p>)}</details>}
                 </span>

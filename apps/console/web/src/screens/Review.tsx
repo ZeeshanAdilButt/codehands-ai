@@ -7,6 +7,7 @@ import { originalOf, titleOf } from '../review-fields'
 import { ReviewDetail, cap, type Item } from './ReviewDetail'
 import { playgroundLink } from './Playground'
 import { Async, EmptyState, ErrorState, Section, Segmented, Skeleton, StatusPill, Tag, ago, diffJson, dur, exact, plural, useNarrow } from '../operate-ui'
+import { useWorkflowNames } from '../workflow-names'
 
 interface Past {
   id: string; runId: string; nodeId: string; workflow: string; question: string; customer: string | null; decision: string | null; changes: Record<string, unknown> | null
@@ -43,6 +44,7 @@ export function Review({ linked }: { linked?: string }) {
 }
 
 function Queue({ state, items, linked, slaHours, slaIsDefault, onAnswered }: { state: { data: Item[] | undefined; error?: string; reload: () => void }; items: Item[]; linked?: string; slaHours: number; slaIsDefault: boolean; onAnswered: (id: string) => void }) {
+  const { nameOf } = useWorkflowNames()
   const narrow = useNarrow(900)
   const [sel, setSel] = useState<string | undefined>(linked)
   useEffect(() => { if (linked) setSel(linked) }, [linked])
@@ -66,7 +68,7 @@ function Queue({ state, items, linked, slaHours, slaIsDefault, onAnswered }: { s
     <nav className="rv-list" aria-label="Waiting items">
       <div className="rv-list-head">
         <span className="row" style={{ gap: 'var(--s1)', flexWrap: 'nowrap' }}>
-          {workflows.length > 1 && <select aria-label="Workflow" value={wf} onChange={(e) => setWf(e.target.value)} style={{ width: 'auto', minHeight: 32 }}><option value="">All workflows</option>{workflows.map((w) => <option key={w}>{w}</option>)}</select>}
+          {workflows.length > 1 && <select aria-label="Workflow" value={wf} onChange={(e) => setWf(e.target.value)} style={{ width: 'auto', minHeight: 32 }}><option value="">All workflows</option>{workflows.map((w) => <option key={w} value={w}>{nameOf(w)}</option>)}</select>}
           <select aria-label="Order" value={order} onChange={(e) => setOrder(e.target.value as any)} style={{ width: 'auto', minHeight: 32 }}><option value="oldest">Oldest first</option><option value="workflow">By workflow</option></select>
         </span>
       </div>
@@ -79,7 +81,7 @@ function Queue({ state, items, linked, slaHours, slaIsDefault, onAnswered }: { s
               <button className="rv-item" aria-current={i.id === cur?.id ? 'true' : undefined} onClick={() => setSel(i.id)} aria-label={`${n + 1} of ${shown.length}: ${titleOf(i.source, i.question)}, ${i.question}. Waiting ${dur(waited)}${late ? ', overdue' : ''}`}>
                 <span className="rv-item-q op-ellipsis">{titleOf(i.source, i.question)}</span>
                 <span className="rv-item-from op-ellipsis">{originalOf(i.source)?.from ?? i.customer ?? i.question}</span>
-                <span className="rv-item-meta"><span className="op-ellipsis">{i.workflow}</span><span data-late={late || undefined}>{ago(i.askedAt, now)}</span></span>
+                <span className="rv-item-meta"><span className="op-ellipsis">{nameOf(i.workflow)}</span><span data-late={late || undefined}>{ago(i.askedAt, now)}</span></span>
               </button>
             </li>
           )
@@ -104,6 +106,7 @@ function History() {
 }
 
 function Answered({ only, setOnly }: { only: 'all' | 'corrected' | 'rejected'; setOnly: (v: 'all' | 'corrected' | 'rejected') => void }) {
+  const { nameOf } = useWorkflowNames()
   const h = usePaged<Past>(`/v1/reviews/history${only === 'all' ? '' : `?show=${only}`}`, (x) => x.answeredAt ?? '')
   const [open, setOpen] = useState<string>()
   const rows = h.rows ?? []
@@ -117,7 +120,7 @@ function Answered({ only, setOnly }: { only: 'all' | 'corrected' | 'rejected'; s
               <div className="op-rowcard">
                 <span className="top"><span className="row"><StatusPill status={/reject/i.test(x.decision ?? '') ? 'failed' : 'finished'} label={cap(x.decision ?? 'answered')} />{x.corrected && <Tag tone="b">Negative feedback</Tag>}</span><span className="small muted" title={exact(x.answeredAt)}>{ago(x.answeredAt)}</span></span>
                 <b className="op-wrap">{titleOf(x.source, x.question)}</b>
-                <span className="meta"><span>{x.workflow}</span><span>{x.question}</span>{x.customer && <span>{x.customer}</span>}<span>by {x.answeredBy ?? 'unknown'}</span><span>waited {dur(x.waitedMs)}</span><a href={`#/runs/${x.runId}`}>Open the run</a></span>
+                <span className="meta"><span>{nameOf(x.workflow)}</span><span>{x.question}</span>{x.customer && <span>{x.customer}</span>}<span>by {x.answeredBy ?? 'unknown'}</span><span>waited {dur(x.waitedMs)}</span><a href={`#/runs/${x.runId}`}>Open the run</a></span>
                 {x.comment && <span className="why">Reason: {x.comment}</span>}
                 {x.corrected && x.changes && (
                   <div className="rv-was">

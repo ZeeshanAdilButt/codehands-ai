@@ -5,6 +5,7 @@ import { Button, Card, Chip, Dialog, EmptyState, ErrorBox, Field, Icon, Input, L
 import { aiReady } from '../checklist'
 import { resumeBlueprint, type SavedInterview } from '../resume'
 import { desktopShell } from '../desktop-shell'
+import { useWorkflowNames } from '../workflow-names'
 
 export interface ProjectsInfo {
   enabled: boolean
@@ -163,6 +164,7 @@ function OpenProject({ info, reload }: { info: ProjectsInfo; reload: () => void 
 const STATE_TONE: Record<string, 'accent' | 'success' | 'warning' | 'danger' | undefined> = { modified: 'accent', added: 'success', untracked: 'success', deleted: 'danger' }
 
 function CurrentProject({ info, reload }: { info: ProjectsInfo; reload: () => void }) {
+  const { nameOf } = useWorkflowNames()
   const cur = useGet<Current>('/api/projects/current')
   const saved = useGet<SavedInterview[]>('/api/interviews')
   const ai = useGet<{ providers: { id: string; ready: boolean }[] }>('/api/ai')
@@ -214,7 +216,7 @@ function CurrentProject({ info, reload }: { info: ProjectsInfo; reload: () => vo
       <span className="small muted">Nothing is committed or pushed unless you press a button here, and each one asks first.</span>
       {st.files.length > 0 && <ChangedFiles files={st.files} />}
       {d.log.length > 0 && <details><summary className="small">Recent commits ({d.log.length})</summary><ul className="small">{d.log.map((l) => <li key={l.sha}><code>{l.sha}</code> {l.subject} <span className="muted">by {l.author}</span></li>)}</ul></details>}
-      {d.runs.length > 0 && <details><summary className="small">Recent deploys and runs from this project ({d.runs.length})</summary><ul className="small">{d.runs.map((r, i) => <li key={i}>{when(r.at)}: {r.kind} of {r.workflow} ({r.client})</li>)}</ul></details>}
+      {d.runs.length > 0 && <details><summary className="small">Recent deploys and runs from this project ({d.runs.length})</summary><ul className="small">{d.runs.map((r, i) => <li key={i}>{when(r.at)}: {r.kind} of {nameOf(r.workflow)} ({r.client})</li>)}</ul></details>}
       {committing && <CommitDialog files={st.files} initial={committing} identity={d.identity} branch={st.branch ?? undefined} onClose={() => setCommitting(null)} onDone={() => { setCommitting(null); cur.reload(); toast('Committed. Nothing was pushed.') }} />}
       {gh && <GithubDialog suggested={d.project.name} onClose={() => setGh(false)} onDone={() => { setGh(false); cur.reload() }} />}
       <span className="small muted">Your git identity here: {d.identity.name ? `${d.identity.name} <${d.identity.email}>` : 'not set, you will be asked on the first commit'}. {info.git.installed ? '' : 'Git is missing.'}</span>

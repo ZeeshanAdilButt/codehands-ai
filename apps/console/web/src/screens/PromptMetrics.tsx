@@ -6,6 +6,7 @@ import { answerName } from '../RunWith'
 import { playgroundLink } from './Playground'
 import { DataTable, Icon, LinkButton, PageHeader, Tabs } from '../ui'
 import { Async, EmptyState, ScrollTable, SearchBox, Section, Tag, WorkflowSelect, ago, exact, num, pct, plural, usd, useNarrow, useQuery } from '../operate-ui'
+import { useWorkflowNames } from '../workflow-names'
 
 export interface VersionMetrics {
   versionId: string; version: number; labels: string[]; note: string | null; createdBy: string | null; createdAt: string
@@ -30,6 +31,7 @@ function delta(cur: number | null, prev: number | null | undefined, higher: bool
  * deployments that pin it. A small number shows the change against the version below it.
  */
 export function VersionMetricsTable({ k, versions, compact }: { k: string; versions: VersionMetrics[]; /** For a narrow drawer: no notes and no token column. */ compact?: boolean }) {
+  const { nameOf } = useWorkflowNames()
   if (!versions.length) return <p className="muted small">No version of <code>{k}</code> is saved yet.</p>
   return (
     <ScrollTable label={`Numbers per version of ${k}`}>
@@ -46,7 +48,7 @@ export function VersionMetricsTable({ k, versions, compact }: { k: string; versi
                 <td className="r op-num">{pct(v.passRate)} {delta(v.passRate, prev?.passRate, true, (n) => pct(n))}</td>
                 <td className="r op-num">{v.retriesPerRun === null ? '-' : v.retriesPerRun.toFixed(2)} {delta(v.retriesPerRun, prev?.retriesPerRun, false, (n) => n.toFixed(2))}</td>
                 <td className="r op-num">{pct(v.reviewCorrectionRate)} {delta(v.reviewCorrectionRate, prev?.reviewCorrectionRate, false, (n) => pct(n))}</td>
-                <td className="r op-num">{t ? <span title={`${t.passedCases} of ${t.cases} cases pass in ${t.workflow}, the first time this version was deployed${v.testDeployments.length > 1 ? `. Later deployments: ${v.testDeployments.slice(0, -1).map((x) => pct(x.score)).join(', ')}` : ''}`}>{pct(t.score)} <span className="small muted">({t.passedCases}/{t.cases})</span></span> : <span className="muted small">not scored</span>} {delta(v.testScore, prev?.testScore, true, (n) => pct(n))}</td>
+                <td className="r op-num">{t ? <span title={`${t.passedCases} of ${t.cases} cases pass in ${nameOf(t.workflow)}, the first time this version was deployed${v.testDeployments.length > 1 ? `. Later deployments: ${v.testDeployments.slice(0, -1).map((x) => pct(x.score)).join(', ')}` : ''}`}>{pct(t.score)} <span className="small muted">({t.passedCases}/{t.cases})</span></span> : <span className="muted small">not scored</span>} {delta(v.testScore, prev?.testScore, true, (n) => pct(n))}</td>
                 {!compact && <td className="r op-num">{num(v.avgTokens)}</td>}
                 <td className="r op-num">{usd(v.avgCostUsd)}</td>
 
@@ -67,6 +69,7 @@ const modelsOf = (s: PromptStep) => [...new Set(s.models.map(answerName))].join(
 
 /** The workflows on the left, each with its steps that ask a model; on the right the prompt of one step, beside what the model sees. */
 export function Prompts({ k }: { k?: string }) {
+  const { nameOf, hrefOf } = useWorkflowNames()
   const hosted = useContext(Hosted)
   const Q = useQuery()
   const list = useGet<Item[]>('/v1/prompts')
@@ -101,8 +104,8 @@ export function Prompts({ k }: { k?: string }) {
             <nav className="pr-list" aria-label="Prompts by workflow">
               {(places.length > 8 || find) && <SearchBox label="Search prompts" placeholder="Workflow, step or prompt" value={find} onChange={setFind} />}
               {shown.map((w) => (
-                <section key={w.workflow} aria-label={w.workflow}>
-                  <h2><Icon name="workflow" size={14} /><a href={`#/workflow/${encodeURIComponent(w.workflow)}`}>{w.workflow}</a>{!w.live && <Tag>not live</Tag>}</h2>
+                <section key={w.workflow} aria-label={nameOf(w.workflow)}>
+                  <h2><Icon name="workflow" size={14} /><a href={hrefOf(w.workflow)}>{nameOf(w.workflow)}</a>{!w.live && <Tag>not live</Tag>}</h2>
                   {w.steps.map((s) => (
                     <a key={`${s.id} ${s.key}`} href={stepLink(w.workflow, s)} aria-current={at?.workflow === w.workflow && at.step.id === s.id && at.step.key === s.key ? 'page' : undefined}>
                       <b>{s.label}</b>
@@ -114,7 +117,7 @@ export function Prompts({ k }: { k?: string }) {
               ))}
               {waiting.map((f) => (
                 <section key={f.name} aria-label={f.workflow!}>
-                  <h2><Icon name="workflow" size={14} /><a href={`#/clients/${encodeURIComponent(f.name)}`}>{f.workflow}</a><Tag>not deployed</Tag></h2>
+                  <h2><Icon name="workflow" size={14} /><a href={`#/clients/${encodeURIComponent(f.name)}`}>{f.name}</a><Tag>not deployed</Tag></h2>
                   <a href={`#/clients/${encodeURIComponent(f.name)}?tab=prompts`}><span className="small">See the prompts of its steps</span></a>
                 </section>
               ))}
@@ -135,6 +138,7 @@ export function Prompts({ k }: { k?: string }) {
 }
 
 function OnePrompt({ k, uses, at: open }: { k: string; uses: PromptUse[]; at?: { workflow: string; step: PromptStep } }) {
+  const { nameOf, hrefOf } = useWorkflowNames()
   const hosted = useContext(Hosted)
   const Q = useQuery()
   const who = Q.get('for')
@@ -162,10 +166,10 @@ function OnePrompt({ k, uses, at: open }: { k: string; uses: PromptUse[]; at?: {
     <section className="pr-work" aria-label={k}>
       <header className="pr-head">
         <div className="col" style={{ gap: 2 }}>
-          {open && <span className="small"><a href={`#/workflow/${encodeURIComponent(open.workflow)}`}>{open.workflow}</a></span>}
+          {open && <span className="small"><a href={hrefOf(open.workflow)}>{nameOf(open.workflow)}</a></span>}
           <h2>{open?.step.label ?? k}</h2>
           {open ? <span className="small muted">Prompt <code>{k}</code>{versionsHere && `, ${versionsHere}`}{open.step.models.length > 0 && `. Model: ${modelsOf(open.step)}`}</span> : <span className="small muted">No deployed workflow uses it.</span>}
-          {others.length > 0 && <span className="small">A change here also changes {others.map((o, i) => <span key={`${o.workflow} ${o.step.id}`}>{i > 0 && ', '}<a href={stepLink(o.workflow, o.step)}>{o.step.label}</a> in {o.workflow}</span>)}.</span>}
+          {others.length > 0 && <span className="small">A change here also changes {others.map((o, i) => <span key={`${o.workflow} ${o.step.id}`}>{i > 0 && ', '}<a href={stepLink(o.workflow, o.step)}>{o.step.label}</a> in {nameOf(o.workflow)}</span>)}.</span>}
         </div>
         {!hosted && open && <LinkButton icon="play" href={playgroundLink(open.workflow, { step: open.step.id })}>Try a change</LinkButton>}
         <label className="field">Text for

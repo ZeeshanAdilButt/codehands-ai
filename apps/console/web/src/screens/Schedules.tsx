@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { DEL, POST, useGet } from '../api'
 import { Button, DataTable, Dialog, Field, IconButton, Input, PageHeader, Select, type Column } from '../ui'
 import { Async, Confirm, EmptyState, WorkflowSelect, cronWords, ago, everyWords, exact, plural, useAct, whenRel } from '../operate-ui'
+import { useWorkflowNames } from '../workflow-names'
 
 interface Sched { id: string; workflow: string; name: string; kind: string; cron: string | null; intervalSeconds: number | null; timezone: string; customer: string | null; missedPolicy: string; maxCatchUp: number; paused: boolean; nextRunAt: string | null; lastRunAt: string | null }
 
@@ -13,6 +14,7 @@ const MISSED: Record<string, [string, string]> = {
 const PRESETS: [string, string][] = [['every15', 'Every 15 minutes'], ['hourly', 'Every hour'], ['daily', 'Every day at a time'], ['weekdays', 'Every weekday at a time'], ['custom-seconds', 'Every so many seconds'], ['custom-cron', 'A cron line']]
 
 export function Schedules() {
+  const { nameOf } = useWorkflowNames()
   const list = useGet<Sched[]>('/v1/schedules', { every: 8000 })
   const { busy, act } = useAct(list.reload)
   const [removing, setRemoving] = useState<Sched>()
@@ -24,7 +26,7 @@ export function Schedules() {
   const says = !list.data ? undefined : !all.length ? 'Nothing starts on a timer yet.' : next ? `${next.name} runs next, ${whenRel(next.nextRunAt)}.${paused ? ` ${plural(paused, 'schedule')} ${paused === 1 ? 'is' : 'are'} paused.` : ''}` : 'Every schedule is paused, so nothing starts on a timer.'
   const cols: Column<Sched>[] = [
     { key: 'name', header: 'Schedule', primary: true, sort: (s) => s.name, cell: (s) => <><b>{s.name}</b>{s.customer && <span className="muted"> for {s.customer}</span>}</> },
-    { key: 'wf', header: 'Starts', sort: (s) => s.workflow, cell: (s) => <a href={`#/runs?workflow=${s.workflow}&trigger=schedule`} title="See the runs this schedule started">{s.workflow}</a> },
+    { key: 'wf', header: 'Starts', sort: (s) => s.workflow, cell: (s) => <a href={`#/runs?workflow=${s.workflow}&trigger=schedule`} title="See the runs this schedule started">{nameOf(s.workflow)}</a> },
     { key: 'when', header: 'When', cell: (s) => <span>{timing(s)}{s.timezone !== here && <span className="muted">, {s.timezone}</span>}</span> },
     { key: 'next', header: 'Next run', sort: (s) => s.nextRunAt, cell: (s) => s.paused ? <span className="cx-warn">Paused</span> : <span className="op-num" title={exact(s.nextRunAt)}>{whenRel(s.nextRunAt)}</span> },
     { key: 'last', header: 'Last run', secondary: true, cell: (s) => <span className="op-num muted" title={exact(s.lastRunAt)}>{s.lastRunAt ? ago(s.lastRunAt) : 'Never'}</span> },
@@ -46,7 +48,7 @@ export function Schedules() {
       {adding && <NewSchedule onClose={() => setAdding(false)} onCreated={() => { setAdding(false); list.reload() }} />}
       {removing && (
         <Confirm title={`Remove the schedule "${removing.name}"?`} confirm="Remove it" danger busy={busy === removing.id} onCancel={() => setRemoving(undefined)} onConfirm={async () => { if (await act(removing.id, () => DEL(`/v1/schedules/${removing.id}`), 'Schedule removed.')) setRemoving(undefined) }}>
-          <p>{removing.workflow} stops starting from this timer. Runs it already started are kept. This cannot be undone, but you can add the schedule again.</p>
+          <p>{nameOf(removing.workflow)} stops starting from this timer. Runs it already started are kept. This cannot be undone, but you can add the schedule again.</p>
         </Confirm>
       )}
     </>
