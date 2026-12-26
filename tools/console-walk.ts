@@ -132,9 +132,10 @@ function watch(page: Page, where: () => string) {
   })
 }
 
+/** `workspace` empty: nothing is chosen before sign-in, as for a person who comes for the first time. */
 async function signIn(page: Page, email: string, password: string, workspace: string) {
   await page.goto(base)
-  await page.evaluate((w) => { try { localStorage.setItem('jiffy-workspace', w) } catch { /* blocked */ } }, workspace)
+  if (workspace) await page.evaluate((w) => { try { localStorage.setItem('jiffy-workspace', w) } catch { /* blocked */ } }, workspace)
   await page.reload()
   await page.fill('input[type=email], input[type=text]', email)
   await page.fill('input[type=password]', password)
@@ -155,6 +156,16 @@ interface Combo { name: string; width: number; height: number; scheme: 'light' |
 
 /** What the Operate walk (console-walk-operate.ts) borrows from this file. */
 const helpers = (): Helpers => ({ base, shots, api, watch, inspect, signIn, newContext, report, refusing: (on) => { refusing = on } })
+
+/** The moment after sign-in, before a workspace is chosen: the menu must not ask for what belongs to one (the server refuses it). */
+async function walkFirstSignIn(browser: Browser, combo: Combo, creds: { owner: string; password: string }) {
+  const ctx = await newContext(browser, { viewport: { width: combo.width, height: combo.height }, colorScheme: combo.scheme })
+  const page = await ctx.newPage()
+  watch(page, () => `first sign in, no workspace chosen @ ${combo.name}`)
+  await signIn(page, creds.owner, creds.password, '')
+  await page.waitForTimeout(1500)
+  await ctx.close()
+}
 
 async function walkAgency(browser: Browser, combo: Combo, creds: { owner: string; password: string }) {
   const ctx = await newContext(browser, { viewport: { width: combo.width, height: combo.height }, colorScheme: combo.scheme })
@@ -410,6 +421,7 @@ try {
       continue
     }
     await walkSignedOut(browser, c)
+    await walkFirstSignIn(browser, c, creds)
     await walkAgency(browser, c, creds)
     await walkClient(browser, c, creds)
     await walkInteractions(browser, c, creds)
