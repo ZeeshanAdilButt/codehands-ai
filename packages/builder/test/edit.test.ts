@@ -175,4 +175,15 @@ cases:
     ])
     expect(say('finished')).toEqual([])
   })
+
+  it('compares a case with an answer in it only up to the person when nobody answered', () => {
+    const nodes = [{ nodeId: 'draft', output: { sure: 0.3 } }, { nodeId: 'senior', output: null }]
+    const say = (expect: unknown, untilPerson = true) => caseProblems(expect, nodes, (id) => id, untilPerson)
+    const fixed = { status: 'finished', path: ['draft', 'senior', 'escalate'], outputs: { 'draft.sure': 0.3, 'senior.reply': 'x', 'escalate.mode': 'escalate' } }
+    expect(say(fixed)).toEqual([])
+    expect(say(fixed, false)).toHaveLength(3)
+    // what happened before the person still counts
+    expect(say({ ...fixed, path: ['draft', 'suggest', 'escalate'] })).toEqual(['It went through draft, senior. The case says draft, suggest.'])
+    expect(say({ outputs: { 'draft.sure': 0.9 } })).toEqual(['draft: sure is 0.3. The case says 0.9.'])
+  })
 })

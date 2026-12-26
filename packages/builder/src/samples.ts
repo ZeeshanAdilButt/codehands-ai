@@ -215,14 +215,17 @@ export function caseForEdit(dir: string, index: number) {
 /**
  * What a run did other than its case says, one plain sentence each: the steps in their order and the checked outputs. How the
  * run ended is told by the caller. A value that is hidden in the record cannot be compared and is left out.
+ * `untilPerson`: the run stopped at a person whose answer only the case has, so what comes after that is not compared.
  */
-export function caseProblems(expect: unknown, nodes: { nodeId: string; output?: unknown }[], label: (id: string) => string): string[] {
+export function caseProblems(expect: unknown, nodes: { nodeId: string; output?: unknown }[], label: (id: string) => string, untilPerson = false): string[] {
   if (!isObject(expect)) return []
   const out: string[] = []
   const went = nodes.map((n) => n.nodeId)
-  if (Array.isArray(expect.path) && !isDeepStrictEqual(expect.path, went)) out.push(`It went through ${went.map(label).join(', ')}. The case says ${expect.path.map((x) => label(String(x))).join(', ')}.`)
+  const path = Array.isArray(expect.path) ? (untilPerson ? expect.path.slice(0, went.length) : expect.path) : undefined
+  if (path && !isDeepStrictEqual(path, went)) out.push(`It went through ${went.map(label).join(', ')}. The case says ${path.map((x) => label(String(x))).join(', ')}.`)
   for (const [key, want] of Object.entries(isObject(expect.outputs) ? expect.outputs : {})) {
     const [id, ...rest] = key.split('.')
+    if (untilPerson && !went.slice(0, -1).includes(id!)) continue
     let got: any = nodes.filter((n) => n.nodeId === id).at(-1)?.output
     for (const seg of rest) got = got === null || got === undefined ? undefined : got[seg]
     if (hasRedaction(got ?? null) || isDeepStrictEqual(got, want)) continue

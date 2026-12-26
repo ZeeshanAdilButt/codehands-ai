@@ -20,6 +20,8 @@ interface Outcome {
   note?: string
   /** What the run did other than its test case says: the steps and the checked values. */
   problems?: string[]
+  /** It stopped at a person, and what the case says about the steps after the answer was not compared. */
+  untilPerson?: boolean
   kind: 'running' | 'finished' | 'waiting' | 'failed' | 'refused' | 'cancelled'
   headline: string
   detail: string
@@ -214,7 +216,7 @@ function Result({ phase, deployedNow, sample, again, keepWaiting, onTestSystem }
         </div>
       )}
       {['finished', 'waiting', 'failed'].includes(o.kind) && <RepeatScore key={o.runId} runId={o.runId} />}
-      {same && !problems.length && <p className="small muted">That is what the test case said would happen.</p>}
+      {same && !problems.length && <p className="small muted">{o.untilPerson ? 'Up to the person, that is what the test case said would happen. Nobody answers here, so the steps after the answer were not checked.' : 'That is what the test case said would happen.'}</p>}
       {(same === false || problems.length > 0) && <Notice tone="bad"><b>That is not what the test case said would happen.</b>{same === false && <div>{sample!.expected}</div>}{problems.map((x) => <div key={x}>{x}</div>)}</Notice>}
       {o.path.length > 0 && (
         <div className="col" style={{ gap: 4 }}>
