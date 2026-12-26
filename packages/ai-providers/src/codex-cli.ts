@@ -29,8 +29,8 @@ export function findVSCodeCodex(profile: string | undefined, arch = process.arch
 
 /** The ChatGPT app for Mac brings its own Codex and does not put it on PATH. An app is installed for everybody or for one person. */
 export function findChatGptCodex(home: string | undefined, everybody = '/Applications'): string | undefined {
-  const folders = [everybody, ...(home && isAbsolute(home) ? [join(home, 'Applications')] : [])]
-  return folders.map((dir) => join(dir, 'ChatGPT.app', 'Contents', 'Resources', 'codex-cli', 'bin', 'codex')).find((exe) => existsSync(exe))
+  if (!home || !isAbsolute(home)) return
+  return [everybody, join(home, 'Applications')].map((dir) => join(dir, 'ChatGPT.app', 'Contents', 'Resources', 'codex-cli', 'bin', 'codex')).find((exe) => existsSync(exe))
 }
 
 /** Use the same local installation for Ask AI, builds and the desktop project terminal. */

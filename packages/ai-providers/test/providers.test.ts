@@ -142,9 +142,10 @@ describe('Codex CLI provider (fake executable)', () => {
     expect(findChatGptCodex(home, everybody)).toBeUndefined()
     const own = install(join(home, 'Applications'))
     expect(findChatGptCodex(home, everybody)).toBe(own)
-    expect(findChatGptCodex(undefined, everybody)).toBeUndefined()
     const shared = install(everybody)
     expect(findChatGptCodex(home, everybody)).toBe(shared)
+    // an environment without a home is not the one of a person, as in the tests: nothing of this computer is used
+    expect(findChatGptCodex(undefined, everybody)).toBeUndefined()
   })
   it('lets Codex choose its default for both connection tests and interviews, and trims custom model names', async () => {
     const rec = join(dir, 'codex-model.jsonl')
