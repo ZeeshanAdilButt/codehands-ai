@@ -49,6 +49,13 @@ describe('the Runs screen list', () => {
     expect((await call('GET', '/v1/run-list?limit=999')).body.items.length).toBe(5)
   })
 
+  it('answers 400, not 500, to a canary comparison with a date that is not a date', async () => {
+    const bad = await call('GET', '/v1/monitoring/triage/compare?since=garbage')
+    expect(bad.status).toBe(400)
+    expect(bad.body.error).toMatch(/since must be a date/)
+    expect((await call('GET', '/v1/monitoring/triage/compare?since=2020-01-01')).status).toBe(200)
+  })
+
   it('filters by status (several at once), customer, trigger and words, and counts ignore the status filter', async () => {
     const failed = await call('GET', '/v1/run-list?status=failed')
     expect(failed.body.items).toHaveLength(3)

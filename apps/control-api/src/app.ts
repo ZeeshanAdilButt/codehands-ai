@@ -763,6 +763,7 @@ export function createApp(p: Platform, o: AppOptions = {}) {
     // like for like: by default only runs since the canary was set, so both columns saw the same stretch of traffic
     const set = labels.canary && !raw ? (await p.root.forTenant(t(c)).query(`select max(at) as at from label_history where workflow = $1 and label = 'canary' and bundle_id = $2`, [wf, labels.canary.bundleId]))[0]?.at : null
     const since = c.req.query('since') ? new Date(String(c.req.query('since'))) : set ? new Date(set) : undefined
+    if (since && Number.isNaN(since.getTime())) throw new HttpError(400, 'since must be a date, for example 2026-01-31 or 2026-01-31T09:00:00Z')
     return c.json({ labels, since: since?.toISOString() ?? null, bundles: await s.monitoring.compareLive(t(c), wf, [...new Set(ids)], since) })
   })
   app.get('/v1/monitoring/:workflow', async (c) => {
