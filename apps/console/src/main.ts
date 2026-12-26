@@ -59,7 +59,10 @@ console.log('Workers, schedules, alerts and review notices run in this process. 
 if (!flag('no-open') && !process.env.CI) {
   const cmd = process.platform === 'win32' ? ['cmd', ['/c', 'start', '""', url]] : process.platform === 'darwin' ? ['open', [url]] : ['xdg-open', [url]]
   try {
-    spawn(cmd[0] as string, cmd[1] as string[], { stdio: 'ignore', detached: true }).unref()
+    const child = spawn(cmd[0] as string, cmd[1] as string[], { stdio: 'ignore', detached: true })
+    // a missing program (no xdg-open) is reported as an event, not thrown: without this listener it ends the process
+    child.on('error', () => {})
+    child.unref()
   } catch {
     /* the address is printed above */
   }
