@@ -63,6 +63,15 @@ describe('a webhook sender has a token for one source', () => {
     expect((await runs()) - before).toBe(1)
   })
 
+  it('refuses a body that is not JSON and starts nothing, but takes an empty one', async () => {
+    const send = (body: string) => app.request('/v1/ingress/orders', { method: 'POST', headers: { ...owner, 'content-type': 'application/x-www-form-urlencoded' }, body })
+    const runs = async () => (await p.root.query('select count(*)::int as n from runs'))[0].n
+    const before = await runs()
+    for (const bad of ['order=1', '{"n":3,']) expect((await send(bad)).status, bad).toBe(400)
+    expect(await runs()).toBe(before)
+    expect((await send('')).status).toBe(202)
+  })
+
   it('only the people who set up sources can make one', async () => {
     expect((await call('POST', '/v1/sources/orders/token', { ...owner, 'x-role': 'client-admin' })).status).toBe(403)
     expect((await call('POST', '/v1/sources/nothing/token', owner)).status).toBe(404)
