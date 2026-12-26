@@ -50,6 +50,10 @@ Just before you start, run part 1 once. If the plan has reached its limit, you f
 
 **Say:** "What you get is a folder with the steps, the prompts and the tests. It is yours, and it runs on your own computer."
 
+## A second example, if there is time (8 minutes)
+
+Expense claims, from the receipt to the row of a table: a claim that goes through by itself, one that finance corrects, a receipt with a hidden note for the AI, and one sentence of a prompt changed and made live. The steps, and what to set up the day before, are in [its README](../clients/demo-shop/expense-claims/README.md).
+
 ## If something goes wrong
 
 | What you see | What to do |
