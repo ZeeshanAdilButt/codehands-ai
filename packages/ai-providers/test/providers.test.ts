@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   AnthropicApiProvider, SessionLostError, ClaudeCliProvider, CodexCliProvider, ProviderRegistry, ScriptedProvider, SettingsStore,
-  applyFileEdits, findVSCodeCodex, insideRoot, parseFileEdits, tryParseJson,
+  applyFileEdits, findChatGptCodex, findVSCodeCodex, insideRoot, parseFileEdits, tryParseJson,
 } from '../src/index.ts'
 
 const fake = fileURLToPath(new URL('./fake-cli.mjs', import.meta.url))
@@ -130,6 +130,21 @@ describe('Codex CLI provider (fake executable)', () => {
     expect(findVSCodeCodex(profile, 'x64')).toBeUndefined()
     writeFileSync(index, '{')
     expect(findVSCodeCodex(profile, 'x64')).toBeUndefined()
+  })
+  it('finds the Codex inside the ChatGPT app for Mac, installed for everybody or for one person', () => {
+    const [everybody, home] = [join(dir, 'mac', 'Applications'), join(dir, 'mac', 'home')]
+    const install = (apps: string) => {
+      const bin = join(apps, 'ChatGPT.app', 'Contents', 'Resources', 'codex-cli', 'bin')
+      mkdirSync(bin, { recursive: true })
+      writeFileSync(join(bin, 'codex'), '')
+      return join(bin, 'codex')
+    }
+    expect(findChatGptCodex(home, everybody)).toBeUndefined()
+    const own = install(join(home, 'Applications'))
+    expect(findChatGptCodex(home, everybody)).toBe(own)
+    expect(findChatGptCodex(undefined, everybody)).toBeUndefined()
+    const shared = install(everybody)
+    expect(findChatGptCodex(home, everybody)).toBe(shared)
   })
   it('lets Codex choose its default for both connection tests and interviews, and trims custom model names', async () => {
     const rec = join(dir, 'codex-model.jsonl')

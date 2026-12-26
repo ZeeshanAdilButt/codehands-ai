@@ -118,7 +118,7 @@ The console encrypts the saved keys, the Anthropic one too, in its local vault o
 
 For server configuration, set the key from the table before startup. Environment keys take precedence over saved keys. Use the matching `_MODEL` and `_BASE_URL` variables for server defaults, for example `COMPATIBLE_MODEL` and `COMPATIBLE_BASE_URL`. A custom endpoint and key must be supplied together. Only use a provider you trust with the prompts and files you send.
 
-**Windows Codex users** can leave the API key fields empty. Code Hands AI checks `PATH` and then the registered OpenAI VS Code extension. A blank Codex model or `default` uses the CLI's configured model.
+**Codex users** can leave the API key fields empty. Code Hands AI checks `PATH`, and then the registered OpenAI VS Code extension on Windows or the ChatGPT app on a Mac. A blank Codex model or `default` uses the CLI's configured model.
 
 See the [DeepSeek API guide](https://api-docs.deepseek.com/) and the [OpenAI Chat Completions reference](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create) for request formats.
 
