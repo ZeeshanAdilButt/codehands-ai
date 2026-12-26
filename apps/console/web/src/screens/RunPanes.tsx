@@ -6,7 +6,7 @@ import { ChangeList, Code, ErrorState, Skeleton, StatusPill, ago, diffJson, dur,
 import { Icon } from '../icons'
 import { Original } from '../Original'
 import { Readable, Said } from '../Readable'
-import { originalOf } from '../review-fields'
+import { askAndWhy, originalOf } from '../review-fields'
 import { gaveOf } from '../run-path'
 import { answerName } from '../RunWith'
 import type { Touch } from '../data-view'
@@ -82,9 +82,11 @@ function Decision({ r, onOpen }: { r: ReviewRow; onOpen?: () => void }) {
   // an answer may repeat a field it left as it was
   const changes = a && isObj(a.changes) ? Object.entries(inOrder(a.changes) as object).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(data[k])) : []
   const waited = r.askedAt && r.answeredAt ? new Date(r.answeredAt).getTime() - new Date(r.askedAt).getTime() : null
+  const [ask, why] = askAndWhy(r.question || 'A person was asked')
   return (
     <section className="rp-decision" aria-label="A person's decision">
-      <h3><Icon name="user" size={14} /> {r.question || 'A person was asked'}</h3>
+      <h3><Icon name="user" size={14} /> {ask}</h3>
+      {why && <p className="op-wrap" style={{ margin: 0 }}><b style={{ color: 'var(--bad)' }}>Why it stopped:</b> {why}</p>}
       {r.status === 'asked' ? <p>{(r.need ?? 1) > 1 ? `${r.votes?.length ?? 0} of ${r.need} people said yes${r.votes?.length ? `: ${r.votes.map((v) => v.by).join(', ')}` : ''}.` : 'Nobody has answered yet.'} Asked {ago(r.askedAt)}{r.alsoWith && <>, now also with {r.alsoWith}</>}.{r.dueAt && <> The time is up {exact(r.dueAt)}.</>} <a href={`#/review/${r.id}`}>Answer it</a></p>
         : r.status === 'expired' ? <p>Nobody answered in time{r.dueAt && <span className="muted">, {exact(r.dueAt)}</span>}.</p>
         : r.status === 'cancelled' ? <p className="muted">Closed without an answer, because the run stopped.</p>

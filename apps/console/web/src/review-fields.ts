@@ -160,3 +160,9 @@ export const titleOf = (source: unknown, otherwise: string): string => {
   const o = originalOf(source)
   return o?.subject ?? o?.body?.trim().split('\n')[0]?.slice(0, 120) ?? otherwise
 }
+
+/** The review step adds " Why: ..." to its question. Screens show that part on its own line. */
+export function askAndWhy(question: string): [ask: string, why: string] {
+  const at = question.indexOf(' Why: ')
+  return at < 0 ? [question, ''] : [question.slice(0, at), question.slice(at + 6)]
+}

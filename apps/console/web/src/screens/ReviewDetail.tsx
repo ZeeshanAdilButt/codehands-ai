@@ -7,7 +7,7 @@ import { Original } from '../Original'
 import { Readable } from '../Readable'
 import { labelOf } from '../readable-value'
 import { RunDocuments } from '../DocumentView'
-import { asText, correctionsOf, groupsOf, hasFiles, isChoice, isQuote, keyOf, originalOf, piecesOf, readingOrder, rowKey, spotsIn, wordsOf, type Group, type Leaf } from '../review-fields'
+import { askAndWhy, asText, correctionsOf, groupsOf, hasFiles, isChoice, isQuote, keyOf, originalOf, piecesOf, readingOrder, rowKey, spotsIn, wordsOf, type Group, type Leaf } from '../review-fields'
 import { Meter, Tag, dur, exact, plural, useShortcuts, useStepNames } from '../operate-ui'
 import { useWorkflowNames } from '../workflow-names'
 
@@ -51,9 +51,7 @@ export function ReviewDetail({ item, index, count, slaHours, slaIsDefault, now, 
   useEffect(() => { const id = setTimeout(() => setArmed(true), 500); return () => clearTimeout(id) }, [])
   const waited = now - new Date(item.askedAt).getTime()
   const late = waited > slaHours * 3600e3
-  // the review step adds " Why: ..." to the question; show that part on its own line
-  const at = item.question.indexOf(' Why: ')
-  const [ask, why] = at < 0 ? [item.question, ''] : [item.question.slice(0, at), item.question.slice(at + 6)]
+  const [ask, why] = askAndWhy(item.question)
 
   const { changes, changed, bad } = useMemo(() => correctionsOf(groups, typed), [groups, typed])
   const corrected = changed.length > 0
