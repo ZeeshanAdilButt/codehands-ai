@@ -1,0 +1,15 @@
+tables:
+  expense_claims:
+    columns:
+      shop: text
+      amount: number
+      currency: text
+      bought_on: date
+      kind: text
+      decision: text
+      sent_by: text
+      receipt: text
+      approved_by: text
+      claim: text
+    key: [claim]
+    required: [decision, sent_by, receipt]

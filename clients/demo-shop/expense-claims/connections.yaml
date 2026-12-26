@@ -1,0 +1,2 @@
+note: Names and kinds only. Secrets are never written here; set them in the console, which keeps them outside git.
+connections: []

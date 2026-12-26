@@ -1,0 +1,95 @@
+workflow: expense-claims
+description: Employees email a receipt to expenses@. It is read into shop, date, amount, currency and kind of expense, and checked against the rules. A claim that follows every rule is saved by itself. Anything else goes to finance with the reasons in plain words. Nothing is ever paid from here.
+nodes:
+  start:
+    use: triggers/email
+    label: A claim arrives at expenses@
+    config:
+      mailbox: expenses@
+  pick:
+    use: code/pick-documents
+    label: Find the receipts
+    in:
+      attachments: $.trigger.attachments
+  no_receipt:
+    use: reviews/person
+    label: Finance asks for the receipt
+    config:
+      who: finance
+      question: There is no receipt with this claim. Ask the sender for it, then press Approve. Nothing is saved.
+    in:
+      data: $.trigger.body
+  each_receipt:
+    use: flow/for-each
+    label: For each receipt
+    over: $.nodes.pick.documents
+  receipt_text:
+    use: code/attachment-text
+    label: Get the text
+    in:
+      ref: $.item.ref
+      filename: $.item.filename
+      contentType: $.item.contentType
+      text: $.item.text
+  read_receipt:
+    use: agents/extract-fields
+    label: Read the receipt
+    config:
+      model: fake-reader
+      prompt: read-receipt.main
+      docType: receipt
+      fields:
+        - { name: shop, type: string }
+        - { name: date, type: date }
+        - { name: amount, type: number }
+        - { name: currency, type: string }
+        - { name: kind, type: string }
+      tries: 2
+    in:
+      text: $.nodes.receipt_text.text
+      filename: $.nodes.receipt_text.filename
+  check:
+    use: code/check-expense
+    label: Check it against the rules
+    config:
+      most: 200
+      most_for_a_meal: 50
+      currency: EUR
+      kinds: [travel, meals, hotel, office supplies]
+    in:
+      read: $.nodes.read_receipt.fields
+      text: $.nodes.receipt_text.text
+      file: $.nodes.receipt_text.filename
+      from: $.trigger.from
+  finance:
+    use: reviews/person
+    label: Finance decides
+    config:
+      who: finance
+      question: Save this claim? Correct what is wrong, then approve or reject it.
+    in:
+      data: $.nodes.check.claim
+      why: $.nodes.check.failed
+  save:
+    use: actions/save-expense
+    label: Save the claim
+    config:
+      table: expense_claims
+    in:
+      claim:
+        first:
+          - $.nodes.finance.data
+          - $.nodes.check.claim
+      approved_by:
+        first:
+          - $.nodes.finance.by
+edges:
+  - start -> pick
+  - pick.none -> no_receipt
+  - pick -> each_receipt
+  - each_receipt -> receipt_text
+  - receipt_text -> read_receipt
+  - read_receipt -> check
+  - check.ok -> save
+  - check.person -> finance
+  - finance.approved -> save
