@@ -314,6 +314,11 @@ export class RunEngine {
       tracker.tokens = Number(run.tokens ?? 0)
       tracker.steps = Number(run.steps ?? 0)
       tracker.below = await spentBelow(db, runId)
+      // a pass that lost the run (cancelled, taken over) writes nothing; the one that has it does
+      tracker.persist = async () => {
+        if (opts.signal?.aborted) return
+        await db.query(`update runs set cost_usd = $1, tokens = $2, steps = $3 where id = $4 and status = 'running'`, [tracker.costUsd, tracker.tokens, tracker.steps, runId])
+      }
 
       let replay: ReplayPlan | undefined
       if (run.mode === 'replay' && run.meta?.replay) {

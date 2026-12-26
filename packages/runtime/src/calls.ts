@@ -61,6 +61,8 @@ export class RunTracker {
   /** Spent by runs this one waited for: it counts for the limits, and is shown on their own pages. */
   below = { costUsd: 0, tokens: 0 }
   readonly startedAt = Date.now()
+  /** Saves the totals on the run. Called after each addition, so a worker that is killed leaves what it spent, not what it had at the start of the pass. */
+  persist?: () => Promise<void>
   constructor(
     readonly limits: BudgetLimits,
     private sink: EventSink,
@@ -71,6 +73,8 @@ export class RunTracker {
     this.costUsd += u.costUsd ?? 0
     this.tokens += u.tokens ?? 0
     this.steps += u.steps ?? 0
+    // before the check: the call that went over the limit was paid for, and the run shows it
+    await this.persist?.().catch(() => {})
     await this.check(nodeId)
   }
 
