@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { correctionsOf, groupsOf, isChoice, isQuote, keyOf, originalOf, piecesOf, readings, rowKey, spotsIn, titleOf } from '../web/src/review-fields.ts'
+import { askAndWhy, correctionsOf, groupsOf, isChoice, isQuote, keyOf, originalOf, piecesOf, readings, rowKey, spotsIn, titleOf } from '../web/src/review-fields.ts'
 
 const found = (text: string, value: unknown) => spotsIn(text, value).map(([a, b]) => text.slice(a, b))
 
@@ -72,5 +72,12 @@ describe('what came in', () => {
     expect(originalOf({ from: 'a@b.example', subject: 'PO 1', body: 'Hi', messageId: 'm' })).toEqual({ from: 'a@b.example', subject: 'PO 1', body: 'Hi', rest: { messageId: 'm' } })
     expect(titleOf({ text: 'INVOICE 1\nmore', filename: 'invoice-1.pdf' }, 'x')).toBe('invoice-1.pdf')
     expect([titleOf({ text: 'INVOICE 1\nmore' }, 'x'), titleOf({ n: 1 }, 'x'), titleOf(null, 'x')]).toEqual(['INVOICE 1', 'x', 'x'])
+  })
+})
+
+describe('the question of a review', () => {
+  it('splits the reason from the question', () => {
+    expect(askAndWhy('Check it. Why: too big.')).toEqual(['Check it.', 'too big.'])
+    expect(askAndWhy('Check it.')).toEqual(['Check it.', ''])
   })
 })
