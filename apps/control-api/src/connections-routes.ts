@@ -33,6 +33,9 @@ const secretFor = (kind: string, values: Record<string, string | undefined>, par
   }
 }
 
+/** Where the secret of these settings is sent: the kind of system, and the addresses it is given to. */
+const sentTo = (kind: string, settings: any) => JSON.stringify([kind, ...[settings?.baseUrl, settings?.auth?.tokenUrl].map((u) => (u && URL.canParse(u) ? new URL(u).origin : (u ?? ''))), settings?.host ?? ''])
+
 /** Saves a connection from the form's flat values, with the typed secret when there is one. */
 export async function saveConnection(p: Platform, tenant: string, name: string, raw: unknown) {
   if (!CName.test(name)) throw new BadRequestError('The name is lower case letters, digits and dashes, starting with a letter.')
@@ -41,14 +44,21 @@ export async function saveConnection(p: Platform, tenant: string, name: string, 
   if (!k) throw new BadRequestError(`There is no connector kind called ${b.kind}.`)
   const missing = missingSettings(b.kind, b.values)
   if (missing.length) throw new BadRequestError(`Fill in: ${missing.join(', ')}.`)
-  let secretRef = (await existing(p, tenant, name, b.env))?.secretRef ?? undefined
+  const before = await existing(p, tenant, name, b.env)
+  const settings = settingsFor(b.kind, b.values) as Record<string, any>
+  const typed = !!b.secret && Object.values(b.secret).some((v) => v.trim())
+  // a saved secret was given for one system: a new address must not receive it just because the form was saved again
+  if (!typed && !b.envRef && before?.secretRef && sentTo(before.kind, before.settings) !== sentTo(b.kind, settings) && (await p.vault.get(before.secretRef))) {
+    throw new BadRequestError(`The address of "${name}" changed, and its saved secret belongs to the old one. Type the secret again.`)
+  }
+  let secretRef = before?.secretRef ?? undefined
   if (b.envRef) secretRef = b.envRef
-  if (b.secret && Object.values(b.secret).some((v) => v.trim())) {
+  if (typed && b.secret) {
     const value = secretFor(b.kind, b.values, b.secret)
     secretRef = vaultRef(tenant, name, b.env)
     await store(p).set(secretRef, value)
   }
-  await p.services.connections.upsert(tenant, { name, env: b.env, kind: b.kind, settings: settingsFor(b.kind, b.values) as Record<string, any>, readOnly: k.canWrite ? b.readOnly : true, ...(secretRef ? { secretRef } : {}) })
+  await p.services.connections.upsert(tenant, { name, env: b.env, kind: b.kind, settings, readOnly: k.canWrite ? b.readOnly : true, ...(secretRef ? { secretRef } : {}) })
   return { ok: true, name, env: b.env, secretRef: secretRef ?? null, secretStored: !!secretRef && !!(await p.vault.get(secretRef)) }
 }
 
