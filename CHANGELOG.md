@@ -75,6 +75,7 @@ before runs has no number after the next upgrade: it is used, but the screen say
 
 ### Fixed
 
+- Two Ask AI conversations that began at the same time with the same name each write a folder of their own. Before, the second one replaced the files of the first.
 - Ask AI is told to keep the steps of an example and to add one only when the owner asks for something that no step does. Before, it could add a step of its own that needed code, and the workflow did not run.
 - In Review the button that takes a line out stays in view when the table is wider than the page.
 - A test case with the answer of a person in it is compared up to that person when it runs on screen, where nobody answers. Before, it never matched.

@@ -157,6 +157,17 @@ describe('Ask AI from a blueprint, with connectors and documents, in a client wo
     expect(sample.body.ok).toBe(true)
     expect((await call('client', 'POST', '/v1/connections/knowledge/test', {})).status).toBe(403)
   })
+
+  it('writes a second conversation with the same name to a folder of its own', async () => {
+    const start = async () => (await call('owner', 'POST', '/api/interviews', { client: 'Twin Support', provider: 'scripted', text: 'We answer support emails and want suggested replies.' })).body.interview.id
+    // both begin before either has written, so neither sees the name of the other
+    const [one, two] = [await start(), await start()]
+    const write = async (id: string) => (await call('owner', 'POST', `/api/interviews/${id}/generate`)).body.report.dir
+    expect([await write(one), await write(two)]).toEqual(['clients/acme-support/twin-support', 'clients/acme-support/twin-support-2'])
+    expect((await call('owner', 'GET', `/api/interviews/${two}`)).body.interview.client).toBe('twin-support-2')
+    // writing again stays in the folder that each of them has
+    expect([await write(one), await write(two)]).toEqual(['clients/acme-support/twin-support', 'clients/acme-support/twin-support-2'])
+  })
 })
 
 describe('what one workspace can reach', () => {
