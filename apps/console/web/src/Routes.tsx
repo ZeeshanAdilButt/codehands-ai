@@ -27,6 +27,9 @@ export interface RouteRole { owner: boolean; tenant: string; projects?: { info: 
 
 const OwnerOnly = ({ what }: { what: string }) => <Card flush><EmptyState icon="lock" title="Owner only">{what}</EmptyState></Card>
 
+/** A part of the address as it was meant. One that was cut or mistyped is kept as it is, and the screen says it knows none like it. */
+const decoded = (part: string) => { try { return decodeURIComponent(part) } catch { return part } }
+
 /** The agency console's screens. `key` says which navigation item is current, `el` is the screen. */
 export function agencyRoute(path: string, role: RouteRole): { key: string; el: ReactNode } {
   const [p] = path.split('?')
@@ -50,9 +53,9 @@ export function agencyRoute(path: string, role: RouteRole): { key: string; el: R
   if (a === 'judges') return { key: '/judges', el: <Judges /> }
   if (a === 'proposals') return { key: '/judges', el: <Proposals /> }
   if (a === 'playground') return { key: '/workflows', el: <PlaygroundMoved /> }
-  if (a === 'prompts') return { key: '/prompts', el: <Prompts k={b && decodeURIComponent(b)} /> }
+  if (a === 'prompts') return { key: '/prompts', el: <Prompts k={b && decoded(b)} /> }
   if (a === 'data') return { key: '/data', el: <Data /> }
-  if (a === 'customers') return { key: '/customers', el: b ? <Customer key={b} id={decodeURIComponent(b)} /> : <Customers /> }
+  if (a === 'customers') return { key: '/customers', el: b ? <Customer key={b} id={decoded(b)} /> : <Customers /> }
   if (a === 'setup') return { key: '/setup', el: <Setup owner={role.owner} projects={role.projects?.info} /> }
   if (a === 'connections') return { key: '/connections', el: <Connectors canEdit /> }
   if (a === 'models') return { key: '/models', el: <Models /> }
