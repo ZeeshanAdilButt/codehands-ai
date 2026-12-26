@@ -26,6 +26,8 @@ export default defineComponent({
       prompt: p.text + hint,
       meta: { promptKey: config.prompt },
       schema: z.toJSONSchema(OrderDraft, { io: 'input' }),
+      // models that read the same order write different notes about it, or none
+      voteOn: ['customerName', 'poNumber', 'currency', 'lines'],
     })
     return res.json as z.infer<typeof OrderDraft>
   },
