@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from 'vitest'
+import { describe, it, expect, afterEach, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { createPgliteDatabase, dumpLogical, restoreLogical } from '@ap/adapters'
 import { migrateAll, startTimers, startWorkerHeartbeat, type Platform } from '@ap/control-api'
@@ -8,6 +8,8 @@ import { manual, miniPlatform } from './helpers.ts'
 const fast = { alertMs: 20, noticeMs: 20, scheduleMs: 20, mailMs: 20, retentionMs: 20, recoveryMs: 20, housekeepingMs: 20 }
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 const names = async (p: Platform) => (await p.root.query<{ name: string }>('select distinct name from heartbeats order by name')).map((r) => r.name)
+/** A busy computer needs longer for the first pass, so this waits for the beat and not for a fixed time. */
+const soon = (check: () => Promise<void>) => vi.waitFor(check, { timeout: 15_000, interval: 50 })
 
 let p: Platform | undefined
 afterEach(async () => {
@@ -19,8 +21,7 @@ describe('heartbeats', () => {
   it('every timer beats when a pass completes, and removes its rows when it stops', async () => {
     p = await miniPlatform([manual])
     const timers = startTimers(p, fast)
-    await sleep(700)
-    expect(await names(p)).toEqual(['timer:alerts', 'timer:housekeeping', 'timer:mail', 'timer:notices', 'timer:recovery', 'timer:retention', 'timer:schedules'])
+    await soon(async () => expect(await names(p!)).toEqual(['timer:alerts', 'timer:housekeeping', 'timer:mail', 'timer:notices', 'timer:recovery', 'timer:retention', 'timer:schedules']))
     await timers.stop()
     expect(await names(p)).toEqual([])
   })
@@ -29,9 +30,9 @@ describe('heartbeats', () => {
     p = await miniPlatform([manual])
     p.quality.alerts.evaluate = () => new Promise(() => {})
     const timers = startTimers(p, fast)
+    await soon(async () => expect(await names(p!)).toContain('timer:notices'))
     await sleep(500)
     expect(await names(p)).not.toContain('timer:alerts')
-    expect(await names(p)).toContain('timer:notices')
     void timers.stop() // waits for the pass that never ends, so it is not awaited
   })
 
@@ -42,8 +43,7 @@ describe('heartbeats', () => {
     await sleep(100)
     expect(await names(p)).toEqual([])
     healthy = true
-    await sleep(100)
-    expect(await names(p)).toEqual(['worker'])
+    await soon(async () => expect(await names(p!)).toEqual(['worker']))
     await beat.stop()
     expect(await names(p)).toEqual([])
   })
