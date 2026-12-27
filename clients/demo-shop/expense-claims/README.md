@@ -30,7 +30,7 @@ Say: "This is work that every company has: somebody types receipts into a list. 
 ### Part 1: a claim nobody has to touch (2 minutes)
 
 1. In the side menu, under **Workflows**, press **expense-claims**. It opens in **Try and change**.
-2. Under **Try it with**, choose **1 a train ticket is saved by itself** and press **Run**. Every name in the list starts with **Test case:**. It takes about ten seconds and ends with **Finished**. Nobody was asked.
+2. Choose **Version 1** under **Workflow version**. Under **Try it with**, choose **1 a train ticket is saved by itself** and press **Run**. Every name in the list starts with **Test case:**. It takes about ten seconds and ends with **Finished**. Nobody was asked.
 3. In the side menu, open **Data** and press `expense_claims`. The claim is a row of the table: CITY RAIL, 64.9, and the decision "followed every rule".
 
 ### Part 2: a claim that finance has to see (3 minutes)
@@ -47,7 +47,7 @@ Say: "The AI only read the receipt. The rules are normal code, so nobody can tal
 
 Say: "The table says CITY RAIL in capital letters, as on the ticket. We want normal letters. We change one sentence, and we see what it does before anybody works with it."
 
-1. Go back to **expense-claims**. Choose **1 a train ticket is saved by itself** and press **Run** once more, as it is. This is the "before".
+1. Go back to **expense-claims** and choose **Version 1** under **Workflow version** again, because the page opens on the newest version. Choose **1 a train ticket is saved by itself** and press **Run** once more, as it is. This is the "before".
 2. In the row of steps, press **Read the receipt**. Its prompt opens below.
 3. Replace the line that starts with `- shop:` with this one: `- shop: the name of the shop in normal letters, for example City Rail and not CITY RAIL.` Press **Show the difference with version 1** to show what changed.
 4. Press **Run**. The two answers stand side by side. **Read the receipt** is marked **Different**: the shop was CITY RAIL and is City Rail now. The amount is the same.
@@ -55,7 +55,7 @@ Say: "The table says CITY RAIL in capital letters, as on the ticket. We want nor
 
 Say: "New claims use the new version from now on, and the old version is still there."
 
-To practise part 3 again, choose **Version 1** under **Workflow version** first. The old line is back, and the next version you save gets the next number.
+When you practise part 3 again, the next version you save gets the next number.
 
 ### If something goes wrong
 

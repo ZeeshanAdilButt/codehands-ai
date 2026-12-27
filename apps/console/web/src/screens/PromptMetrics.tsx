@@ -171,7 +171,7 @@ function OnePrompt({ k, uses, at: open }: { k: string; uses: PromptUse[]; at?: {
           {open ? <span className="small muted">Prompt <code>{k}</code>{versionsHere && `, ${versionsHere}`}{open.step.models.length > 0 && `. Model: ${modelsOf(open.step)}`}</span> : <span className="small muted">No deployed workflow uses it.</span>}
           {others.length > 0 && <span className="small">A change here also changes {others.map((o, i) => <span key={`${o.workflow} ${o.step.id}`}>{i > 0 && ', '}<a href={stepLink(o.workflow, o.step)}>{o.step.label}</a> in {nameOf(o.workflow)}</span>)}.</span>}
         </div>
-        {!hosted && open && <LinkButton icon="play" href={playgroundLink(open.workflow, { step: open.step.id })}>Try a change</LinkButton>}
+        {!hosted && open && <LinkButton icon="play" href={playgroundLink(open.workflow, { step: open.step.id })}>Test a change</LinkButton>}
         <label className="field">Text for
           <select value={who} onChange={(e) => Q.set({ for: e.target.value || undefined, tab: undefined })}>
             <option value="">Everyone</option>

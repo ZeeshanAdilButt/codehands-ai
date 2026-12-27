@@ -77,6 +77,8 @@ before runs has no number after the next upgrade: it is used, but the screen say
 
 ### Fixed
 
+- Review names the step that comes after Approve. On the page of a run, the ids are under Details, and Try a change is now called Test a change.
+- An unknown product no longer shows "Price ok: Yes". There is no price to compare with, so it says No.
 - Models that vote on reading an order are compared by customer, PO number, currency and lines. Before, a different note about the same order counted as a disagreement.
 - On the Code tab, a long file name and the text beside it no longer print over each other.
 - When Ask AI changes one setting of a step, the other settings of that step stay. Before, a step could lose its model or the name of the person it asks.
