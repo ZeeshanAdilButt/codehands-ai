@@ -15,6 +15,7 @@ import { ProjectManager } from './projects.ts'
 import { chosenModel } from './run-with.ts'
 import { openOnChosenDatabase, type DatabaseUse, type PostgresAccess } from './database.ts'
 import { systemLauncher, type Launcher } from './launcher.ts'
+import { platformStep } from './step-source.ts'
 import { blueprintComponents, blueprints as allBlueprints, createBlueprintRegistry } from '../../../blueprints/index.ts'
 
 export const DEMO_TENANT = 'demo-shop'
@@ -218,6 +219,8 @@ export async function createConsoleContext(o: ConsoleOptions = {}): Promise<Cons
   if (!isolate) p.log.warn('box isolation is off: the code of client boxes runs inside the server process, with its secrets and files')
   // from any folder: a desktop project, or a JIFFY_CLIENTS_DIR outside the repository, has no node_modules
   setComponentImporter(isolate ? isolatedImporter(isolation) : esbuildImporter({ cacheDir }))
+  const blueprints = createBlueprintRegistry()
+  const librarySrc = o.tools?.librarySrc ?? join(repoRoot, 'packages', 'components', 'src')
   const buildManagers = new Map<string, BuildManager>()
   const buildsFor = (tenant: string) => {
     const root = projects.root()
@@ -232,7 +235,8 @@ export async function createConsoleContext(o: ConsoleOptions = {}): Promise<Cons
         dataDir: join(projects.dataDir(), 'tenants', tenant),
         registry: p.registry.scoped(tenant),
         catalog: catalog(tenant),
-        librarySrc: o.tools?.librarySrc ?? join(repoRoot, 'packages', 'components', 'src'),
+        librarySrc,
+        stepSource: (use) => platformStep({ librarySrc, blueprints }, use)?.file,
         // a project type-checks against its own vendored SDK, with no internet and no global install
         ...(root ? { tsconfigBase: join(root, '.jiffy', 'sdk', 'tsconfig.base.json') } : {}),
         ...(o.tools?.tsc ? { tsc: o.tools.tsc } : {}),
@@ -261,7 +265,7 @@ export async function createConsoleContext(o: ConsoleOptions = {}): Promise<Cons
   void providers.readiness().catch(() => {}) // warm the readiness check so the first screen is quick
 
   return {
-    modelFetch: o.modelFetch, p, env, boxIsolation: isolate, vault, aiVault, savedKey: () => savedAnthropicKey(aiVault), tenant: DEMO_TENANT, repoRoot, dataDir, standInsDir: standIns, librarySrc: o.tools?.librarySrc ?? join(repoRoot, 'packages', 'components', 'src'), launcher: o.launcher ?? systemLauncher, settings, providers, local, projects, buildsFor, blueprints: createBlueprintRegistry(), catalog, baseCatalog, database: chosen.use, close: async () => { await p.close(); closeBoxes(); await chosen.close() },
+    modelFetch: o.modelFetch, p, env, boxIsolation: isolate, vault, aiVault, savedKey: () => savedAnthropicKey(aiVault), tenant: DEMO_TENANT, repoRoot, dataDir, standInsDir: standIns, librarySrc, launcher: o.launcher ?? systemLauncher, settings, providers, local, projects, buildsFor, blueprints, catalog, baseCatalog, database: chosen.use, close: async () => { await p.close(); closeBoxes(); await chosen.close() },
     get clientsDir() { return projects.clientsDir() },
     get projectData() { return projects.dataDir() },
     get interviews() { return interviewsNow() },

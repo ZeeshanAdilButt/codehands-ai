@@ -93,6 +93,8 @@ export interface BuildEnv {
   catalog: CatalogEntry[]
   /** Folder with the library's component sources, shown to the model as examples. */
   librarySrc: string
+  /** Where the code of a step is that comes with the platform but not in `librarySrc`, such as one of a blueprint. */
+  stepSource?: (use: string) => string | undefined
   /** The tsconfig the working copy extends. Defaults to the repository's. A project passes its vendored SDK's. */
   tsconfigBase?: string
   /** The type checker to run. Defaults to the repository's own tsc, else one on PATH. The packaged app passes the one it ships. */
@@ -133,7 +135,8 @@ export const BUILD_SYSTEM = `You write component code for Code Hands AI, a platf
 - Change only files under components/<folder>/<name>/ for the boxes named in BUILD_TASK.md. Write component.ts there. Do not edit contract.ts unless it is plainly wrong, and then say why.
 - A component default-exports defineComponent({...}) imported from '@ap/components'. Use the shapes in contract.ts (config, input, output). Named exits use exit('name', output) from '@ap/core'.
 - A component never imports another component, never opens a database or API itself (it asks ctx for a named connection), and never knows the rest of the workflow.
-- Look at the files in reference/ for the style of the existing library. Do not copy their names.
+- Look at the example files that BUILD_TASK.md names for the style of the existing library. Do not copy their names.
+- A box asks a model in one way only: const p = await ctx.prompt(config.prompt, { ...values }), then const res = await ctx.model.generate({ model: config.model, prompt: p.text, meta: { promptKey: config.prompt }, schema: z.toJSONSchema(output, { io: 'input' }) }). The answer is in res.json. ctx.model has no other method.
 - The test cases in tests/cases.yaml are written already and your code must pass them. Do not change or remove a test case that is already there.
 - Import only 'zod', '@ap/core', '@ap/components', '@ap/ports', files in the component's own folder and '../../../schemas/'. A build that imports anything else fails.
 - Do not use process, fetch, WebSocket, require, eval, Function or globalThis, and import no node: module. Settings come from config, outside systems from ctx.connections and ctx.tools.
@@ -141,7 +144,7 @@ export const BUILD_SYSTEM = `You write component code for Code Hands AI, a platf
 - Do not install packages. Do not use the network. Do not write secrets. Write no em dashes.
 Finish with a short plain summary of what you wrote.`
 
-function taskText(client: string, boxes: { id: string; label: string; use: string; purpose?: string }[], nearest: Record<string, CatalogEntry[]>, goal?: string): string {
+function taskText(client: string, boxes: { id: string; label: string; use: string; purpose?: string }[], examples: Record<string, string[]>, goal?: string): string {
   return [
     `# Build task for ${client}`,
     ...(goal ? ['', 'Workflow goal from the saved plan (background only)', JSON.stringify(goal)] : []),
@@ -153,7 +156,7 @@ function taskText(client: string, boxes: { id: string; label: string; use: strin
       `## ${b.label} (${b.use})`,
       b.purpose ?? '',
       `Folder: components/${b.use}/`,
-      `Nearest library components (see reference/): ${nearest[b.id]?.map((c) => c.name).join(', ') || 'none'}`,
+      `Examples to read first: ${examples[b.id]?.join(', ') || 'none'}`,
       '',
     ]),
     'The workflow that uses them is in workflow.yaml. The data shapes are in schemas/.',
@@ -163,6 +166,22 @@ function taskText(client: string, boxes: { id: string; label: string; use: strin
 /** Without a filter, Node 22 on Windows copies to a garbled folder when the path is not plain ASCII. */
 const KEEP_PATHS = { filter: () => true }
 
+/**
+ * Puts the code of a step in the working copy as an example and returns its path there, or undefined when its code is
+ * not found. A blueprint's step gets a folder of its own, because the shapes it imports have the same file name in each.
+ */
+function copyExample(env: BuildEnv, dir: string, use: string): string | undefined {
+  const lib = join(env.librarySrc, `${use}.ts`)
+  const from = existsSync(lib) ? lib : env.stepSource?.(use)
+  if (!from || !existsSync(from)) return undefined
+  const to = from === lib ? `reference/${use}.ts` : `reference/${use}/component.ts`
+  mkdirSync(dirname(join(dir, to)), { recursive: true })
+  cpSync(from, join(dir, to), KEEP_PATHS)
+  const shapes = join(dirname(from), 'schemas.ts')
+  if (from !== lib && existsSync(shapes)) cpSync(shapes, join(dirname(join(dir, to)), 'schemas.ts'), KEEP_PATHS)
+  return to
+}
+
 /** Makes a working copy of the client folder, with the library examples and a tsconfig, and returns its path. */
 export function prepareSandbox(env: BuildEnv, client: string, id: string, boxes: { id: string; label: string; use: string; purpose?: string; kind: string }[], goal?: string): string {
   const src = join(env.clientsDir, clientSlug(client))
@@ -170,20 +189,24 @@ export function prepareSandbox(env: BuildEnv, client: string, id: string, boxes:
   rmSync(dir, { recursive: true, force: true })
   mkdirSync(dir, { recursive: true })
   cpSync(src, dir, { recursive: true, filter: (s) => !/[\\/](node_modules|\.jiffy)([\\/]|$)/.test(s) })
-  const nearest: Record<string, CatalogEntry[]> = {}
-  const copied = new Set<string>(['define.ts', 'schemas.ts'])
+  // a step without code to show is passed over for the next nearest one, so the task never names an example that is not there
+  const examples: Record<string, string[]> = {}
   for (const b of boxes) {
-    nearest[b.id] = nearestComponents(env.catalog, b.kind, `${b.use} ${b.label} ${b.purpose ?? ''}`)
-    for (const c of nearest[b.id]) copied.add(c.name + '.ts')
+    examples[b.id] = []
+    for (const c of nearestComponents(env.catalog, b.kind, `${b.use} ${b.label} ${b.purpose ?? ''}`, env.catalog.length)) {
+      const at = copyExample(env, dir, c.name)
+      if (at) examples[b.id].push(at)
+      if (examples[b.id].length === 3) break
+    }
   }
-  for (const f of copied) {
+  for (const f of ['define.ts', 'schemas.ts']) {
     const from = join(env.librarySrc, f)
     if (existsSync(from)) {
       mkdirSync(dirname(join(dir, 'reference', f)), { recursive: true })
       cpSync(from, join(dir, 'reference', f), KEEP_PATHS)
     }
   }
-  writeFileSync(join(dir, 'BUILD_TASK.md'), taskText(client, boxes, nearest, goal))
+  writeFileSync(join(dir, 'BUILD_TASK.md'), taskText(client, boxes, examples, goal))
   // the working copy can be outside the repository, where zod and the types of Node are not found by looking upwards: say where they are
   const at = (...p: string[]) => [join(env.repoRoot, ...p).replace(/\\/g, '/')]
   const paths = env.tsconfigBase ? {} : { typeRoots: at('node_modules', '@types'), paths: { zod: at('node_modules', 'zod'), ...Object.fromEntries(['core', 'ports', 'components'].map((n) => [`@ap/${n}`, at('packages', n, 'src', 'index.ts')])) } }
