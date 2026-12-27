@@ -7,7 +7,7 @@ You need no real mailbox, ERP or help desk: the systems in it are practice syste
 
 1. On **Home**, choose Claude Code or Codex if you want real answers. Each step then counts toward the limit of your plan. Without it, practice answers are used: they are free and always the same. Parts 1 and 2 work with them. In part 3, Ask AI needs Claude Code or Codex.
 2. Open the order workflow. In the side menu, under **Workflows**, it is called `order-intake` in the desktop app and `northwind-supplies` when you start from the source code.
-3. In the tab **Try and change**, a new installation has no samples yet. Scroll down to **This workflow has no sample yet** and press **Add the samples**. They then show in the list under **Try it with**. Each name starts with **Blueprint sample:**, and the closed list cuts off the longer ones.
+3. In the tab **Try and change**, open the list under **Try it with**. The samples may be there already: each name starts with **Blueprint sample:**, and the closed list cuts off the longer ones. If there are none, scroll down to **This workflow has no sample yet** and press **Add the samples**.
 4. Go through all three parts twice, on the computer you will use, with the answers you will give.
 5. Finish what still waits in **Review**, so that the new order is easy to find.
 6. If every page says **You still use the password made at the first start**, press **Change the password**.
