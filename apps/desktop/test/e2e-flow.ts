@@ -320,11 +320,12 @@ export async function runTestRunFlow(o: TestRunFlowOptions): Promise<TestRunFlow
     await o.ui.open('/runs')
     let seen = false
     for (let i = 0; i < 40 && !seen; i++) {
-      const t = await o.ui.text()
-      seen = /order-intake/.test(t) && /finished/i.test(t)
+      // the list itself, not the menu beside it: it calls the workflow by the name of its folder
+      const t = await o.ui.text('main')
+      seen = /northwind-test/.test(t) && /Finished \([1-9]/.test(t)
       if (!seen) await sleep(500)
     }
-    if (!seen) throw new Error(`the Runs screen does not show a finished order-intake run: ${(await o.ui.text()).replace(/\s+/g, ' ').slice(0, 300)}`)
+    if (!seen) throw new Error(`the Runs screen does not show a finished northwind-test run: ${(await o.ui.text('main')).replace(/\s+/g, ' ').slice(0, 300)}`)
   }
   const finished = await runsFinished()
   if (finished < 1) throw new Error('Runs has no finished run of order-intake')
