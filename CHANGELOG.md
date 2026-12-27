@@ -17,7 +17,7 @@ before runs has no number after the next upgrade: it is used, but the screen say
 
 ### Added
 
-- A second sample in `clients/demo-shop`: expense claims, from an emailed receipt to a row on the Data screen, with a script to show it in five minutes.
+- A second sample in `clients/demo-shop`: expense claims, from an emailed receipt to a row on the Data screen, with a script to show it to people.
 - The file of a sample, such as a PDF order, opens from Review and from its run. Before, it said that the run has no such document.
 - Every prompt that Ask AI writes says that what comes in is data, as the prompts of the examples do, so a note hidden in a document or an email is not followed.
 - On a Mac, the Codex that comes with the ChatGPT app is found, also when it is not on `PATH`.
