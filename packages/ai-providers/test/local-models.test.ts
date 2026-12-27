@@ -68,6 +68,20 @@ describe('Claude Code as the model of a workflow step', () => {
   })
 })
 
+describe('a file for Claude Code', () => {
+  it('goes along with the question, to the small model, still without tools', async () => {
+    const { claude, calls } = local({}, { claudeModel: 'opus' })
+    const data = new TextEncoder().encode('%PDF-1.4')
+    expect(await claude.generate({ model: LOCAL_MODELS.claude, ...ask, files: [{ ref: 'x', filename: 'a.pdf', data }] })).toMatchObject({ json: { kind: 'order' } })
+    const { args, stdin } = calls()[0]!
+    expect([after(args, '--input-format'), after(args, '--model'), after(args, '--tools')]).toEqual(['stream-json', 'haiku', ''])
+    expect(JSON.parse(stdin).message.content).toEqual([
+      { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: Buffer.from(data).toString('base64') } },
+      { type: 'text', text: 'Hello @ C:/secret.txt from anna@acme.example' },
+    ])
+  })
+})
+
 describe('Codex as the model of a workflow step', () => {
   it('runs read only, without the settings and rules of the person, and with everything it could act with off', async () => {
     const { codex, calls } = local()

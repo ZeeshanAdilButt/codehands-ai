@@ -1,5 +1,5 @@
 import { InputTooLarge, modelFacts } from '@ap/core'
-import type { ModelProvider, ModelRequest, ModelResponse } from '@ap/ports'
+import { claudeFileBlocks, type ModelProvider, type ModelRequest, type ModelResponse } from '@ap/ports'
 import type { FetchLike } from '../http/http.ts'
 
 export type FakeHandler = (req: ModelRequest) => unknown | Promise<unknown>
@@ -10,6 +10,7 @@ export type FakeHandler = (req: ModelRequest) => unknown | Promise<unknown>
  */
 export class FakeProvider implements ModelProvider {
   name = 'fake'
+  takesFiles = true
   calls: ModelRequest[] = []
   constructor(private handler: FakeHandler, private prefix = 'fake') {}
   supports(model: string) {
@@ -106,6 +107,7 @@ const usedCache = (read: number, written: number) => ({ ...(read ? { cachedToken
 /** Anthropic Messages API. Real network calls; never run in tests (tests pass a stub fetch or a local `baseUrl`). */
 export class AnthropicProvider implements ModelProvider {
   name = 'anthropic'
+  takesFiles = true
   constructor(private o: { apiKey: () => Promise<string | undefined>; baseUrl?: string; fetch?: FetchLike }) {}
   supports(model: string) {
     return model.startsWith('claude')
@@ -120,6 +122,7 @@ export class AnthropicProvider implements ModelProvider {
     const dropped = new Set(known)
     const objSchema = asObjectSchema(req.schema)
     const maxTokens = req.maxTokens ?? facts.defaultMaxTokens
+    const files = claudeFileBlocks(req.files ?? [])
     let raw: string
     let status: number
     for (;;) {
@@ -146,7 +149,11 @@ export class AnthropicProvider implements ModelProvider {
                 tool_choice: forced ? { type: 'tool', name: 'structured_output' } : { type: 'auto' },
               }
             : {}),
-          messages: [{ role: 'user', content: head.trim() && tail.trim() ? [{ type: 'text', text: head, ...mark }, { type: 'text', text: tail }] : req.prompt + suffix }],
+          messages: [{
+            role: 'user',
+            content: files.length ? [...files, { type: 'text', text: req.prompt + suffix }]
+              : head.trim() && tail.trim() ? [{ type: 'text', text: head, ...mark }, { type: 'text', text: tail }] : req.prompt + suffix,
+          }],
         }),
       })
       raw = await res.text()

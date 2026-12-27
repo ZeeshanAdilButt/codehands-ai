@@ -150,22 +150,20 @@ export function buildSecret(kind: string, values: Record<string, string | undefi
 
 /** Documents a workflow can take in, and how they are read. */
 export const DOCUMENT_INPUTS = [
-  { kind: 'pdf', label: 'PDF', summary: 'Text PDFs are read directly; scans need Docling (OCR).' },
+  { kind: 'pdf', label: 'PDF', summary: 'Text PDFs are read directly. Scanned pages: see Scans and photos.' },
   { kind: 'word', label: 'Word', summary: 'DOCX files.' },
   { kind: 'excel', label: 'Excel', summary: 'XLSX sheets.' },
   { kind: 'text', label: 'Text, CSV and HTML', summary: 'Plain files, read as they are.' },
-  { kind: 'scan', label: 'Scans and photos', summary: 'Images of paper. Needs Docling (set DOCLING_PYTHON).' },
+  { kind: 'scan', label: 'Scans and photos', summary: 'Read by the step agents/read-file with a cheap Claude model, or by Docling where it is set up (DOCLING_PYTHON).' },
 ] as const
 
 /** The library as plain text for the interview prompt. */
 export function connectorLibraryText(): string {
   const lines = CONNECTOR_LIBRARY.map((k) => `- ${k.kind} (${k.label}, ${k.group}): ${k.summary}${k.canWrite ? '' : ' Read only.'}`)
-  // the server image has no OCR: scans are offered only where it was set up
-  const scans = !!process.env.DOCLING_PYTHON
-  const docs = DOCUMENT_INPUTS.filter((d) => scans || d.kind !== 'scan').map((d) => `${d.label}`).join(', ')
+  const docs = DOCUMENT_INPUTS.map((d) => `${d.label}`).join(', ')
   return [
     'CONNECTOR LIBRARY (name a connection in spec_patch.connections with one of these kinds; the owner sets the secret in the console, never write one):',
     ...lines,
-    `DOCUMENTS the process can take in: ${docs}. A document that arrives by email or upload is stored first and read by the library box code/attachment-text (convert-to-text); triggers/document starts a run from an uploaded file.${scans ? '' : ' Scans and photos cannot be read here.'}`,
+    `DOCUMENTS the process can take in: ${docs}. A document that arrives by email or upload is stored first and read by the library box code/attachment-text (convert-to-text); triggers/document starts a run from an uploaded file. Where scans or photos can come in, use agents/read-file in its place: it takes the same input, reads files with text the same way, and lets a Claude model (config.model, a cheap one such as claude-haiku-5-5) read only pages without text. Other makes of model cannot read files here.`,
   ].join('\n')
 }

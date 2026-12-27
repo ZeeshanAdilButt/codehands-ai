@@ -6,7 +6,7 @@ import type {
   CustomerPin, PromptStore, ResolvedPrompt, TenantToolResolver, Tool, ToolServiceFactories, ToolServices, ReviewContext, ReviewTerms, TuningSnapshot, WaitingContext, WaitOutcome, CalledResult,
 } from '@ap/ports'
 import { renderTemplate, newId, HARNESS_SETTINGS, kindInfo, parseDuration, untilAborted, paidOf } from '@ap/core'
-import { addressesOf, spentBelow, endWait, executionKey, hasRedaction, lostResult, messageKey, messagePayload, openWait, privateValues, readWait, recording, scopedDocuments, waitId, writeMessage } from '@ap/ports'
+import { addressesOf, spentBelow, endWait, executionKey, hasRedaction, lostResult, MAX_MODEL_FILE_BYTES, type ModelFile, messageKey, messagePayload, openWait, privateValues, readWait, recording, scopedDocuments, waitId, writeMessage } from '@ap/ports'
 import { CallBroker, RunTracker, type ReplayPlan, type RunLeft } from './calls.ts'
 import { isFirst } from './compile.ts'
 import { InputError, LoopExceeded, PolicyBlocked, RetryWithFeedback, RetryLater, isFatal, FatalError } from './errors.ts'
@@ -137,6 +137,20 @@ function guarded(docs: Documents, signal: AbortSignal): Documents {
     list: q(async (prefix) => live(() => docs.list(prefix))),
     delete: q(async (key) => live(() => docs.delete(key))),
   }
+}
+
+/** The files of a question with their content, from the storage of this run's workspace only (`docs` refuses any other key). */
+async function loadFiles(docs: Documents, files: ModelFile[]): Promise<ModelFile[]> {
+  let size = 0
+  const out: ModelFile[] = []
+  for (const { ref, filename } of files) {
+    const doc = await docs.get(ref)
+    if (!doc) throw new Error(`file ${ref} not found`)
+    size += doc.data.byteLength
+    if (size > MAX_MODEL_FILE_BYTES) throw new FatalError(`${filename} is too large for a model to read (at most ${MAX_MODEL_FILE_BYTES / 1024 / 1024} MB).`, 'file_too_large')
+    out.push({ ref, filename, data: doc.data })
+  }
+  return out
 }
 
 /**
@@ -510,6 +524,7 @@ export class Harness {
           ...(policy ? { policy } : {}),
           system: req.system,
           prompt: req.prompt,
+          ...(req.files?.length ? { files: req.files.map(({ ref, filename }) => ({ ref, filename })) } : {}),
           schema: req.schema,
           temperature: req.temperature,
           ...(policy?.strategy === 'cascade' ? { attempt } : {}),
@@ -517,7 +532,9 @@ export class Harness {
           ...(runWith ? { runWith } : {}),
         }
         return broker.call(nodeId, 'model', callName, brokerInput, async () => {
-          const r = await d.model.generate(withMeta).catch(async (e) => {
+          // read here, so that a replay opens no file and the record holds none
+          const files = req.files?.length ? { files: await loadFiles(docs, req.files) } : {}
+          const r = await d.model.generate({ ...withMeta, ...files }).catch(async (e) => {
             // the models that answered were paid even though the call failed: the tenant's day counts it
             const paid = paidOf(e)
             if (paid) await d.budgets.record(env.tenantId, { costUsd: paid.costUsd, tokens: paid.tokensIn + paid.tokensOut }).catch(() => {})

@@ -3,7 +3,7 @@ import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { isPlanLimit, LOCAL_MODELS, ModelNotReady, PlanLimitReached } from '@ap/core'
-import { childEnv, type ModelProvider, type ModelRequest, type ModelResponse } from '@ap/ports'
+import { childEnv, claudeFileBlocks, type ModelProvider, type ModelRequest, type ModelResponse } from '@ap/ports'
 import { claudeLogin, WITHOUT_SETTINGS } from './claude-cli.ts'
 import { CODEX_NO_APPROVAL, codexFailure, codexLogin, findCodex, readCodexRun } from './codex-cli.ts'
 import { tryParseJson } from './json.ts'
@@ -200,6 +200,7 @@ export class ClaudeCodeModel extends LocalModel {
   readonly name = 'claude-code'
   readonly model = LOCAL_MODELS.claude
   readonly label = 'Claude Code on this computer'
+  readonly takesFiles = true
 
   private keyMayPay() {
     return !!this.o.settings.read().claudeUseEnvKey
@@ -265,15 +266,18 @@ export class ClaudeCodeModel extends LocalModel {
     const byOption = !p.shell && plain.type === 'object' && text.length <= LONGEST_ARGUMENT
     const systemFile = join(dir, 'system.txt')
     writeFileSync(systemFile, req.system || 'Answer the question. Reply with the answer only.')
-    const model = this.o.settings.read().claudeModel?.trim()
+    const files = claudeFileBlocks(req.files ?? [])
+    // copying the text of a scan is work for the small model, whatever the owner chose for the other steps
+    const model = files.length ? 'haiku' : this.o.settings.read().claudeModel?.trim()
     const args = [
-      ...p.args, '-p', '--output-format', 'stream-json', '--verbose', '--no-session-persistence', ...this.sources(), '--safe-mode',
+      ...p.args, '-p', ...(files.length ? ['--input-format', 'stream-json'] : []), '--output-format', 'stream-json', '--verbose', '--no-session-persistence', ...this.sources(), '--safe-mode',
       '--strict-mcp-config', '--disable-slash-commands', '--no-chrome', '--tools', '', '--permission-mode', 'dontAsk',
       '--system-prompt-file', systemFile, ...(req.schema && byOption ? ['--json-schema', text] : []), ...(model && model.toLowerCase() !== 'default' ? ['--model', model] : []),
     ]
+    const question = plainMentions(req.prompt) + (req.schema && !byOption ? inWords(req.schema) : '')
     const said = new ClaudeAnswer(this.keyMayPay())
     const r = await watched(p.file, args, {
-      cwd: work, env: this.env(), signal: req.signal, stdin: plainMentions(req.prompt) + (req.schema && !byOption ? inWords(req.schema) : ''),
+      cwd: work, env: this.env(), signal: req.signal, stdin: files.length ? JSON.stringify({ type: 'user', message: { role: 'user', content: [...files, { type: 'text', text: question }] } }) + '\n' : question,
       eat: (line) => {
         said.eat(line)
         return said.problem
