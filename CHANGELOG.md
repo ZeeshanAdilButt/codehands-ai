@@ -78,6 +78,7 @@ before runs has no number after the next upgrade: it is used, but the screen say
 
 ### Fixed
 
+- Build it gives the AI the code of the examples it names, also when they come from a blueprint, and says how a step asks a model. Before, those files were missing without a word, and the AI guessed.
 - Review names the step that comes after Approve. On the page of a run, the ids are under Details, and Try a change is now called Test a change.
 - An unknown product no longer shows "Price ok: Yes". There is no price to compare with, so it says No.
 - Models that vote on reading an order are compared by customer, PO number, currency and lines. Before, a different note about the same order counted as a disagreement.
