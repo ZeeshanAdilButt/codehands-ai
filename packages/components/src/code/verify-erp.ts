@@ -26,7 +26,8 @@ export default defineComponent({
         : await db.query<{ id: string; unit_price: number }>('select id, unit_price from products where lower(name) = lower($1)', [l.description])
       const p = rows[0]
       const erpPrice = p ? Number(p.unit_price) : null
-      const priceOk = !p || l.unitPrice === undefined || Math.abs(l.unitPrice - Number(p.unit_price)) <= Number(p.unit_price) * config.priceTolerance
+      // An unknown product has no price to compare with, so its price is not ok.
+      const priceOk = !!p && (l.unitPrice === undefined || Math.abs(l.unitPrice - Number(p.unit_price)) <= Number(p.unit_price) * config.priceTolerance)
       lines.push({ ...l, productId: p?.id ?? null, found: !!p, erpPrice, priceOk })
     }
     const total = Math.round(lines.reduce((a, l) => a + l.qty * (l.erpPrice ?? l.unitPrice ?? 0), 0) * 100) / 100

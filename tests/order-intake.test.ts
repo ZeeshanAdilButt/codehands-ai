@@ -37,6 +37,8 @@ describe('order intake end to end (fake model, fake ERP)', () => {
     expect(await status('<m1003@fabrikam.example>')).toBe('waiting')
     const open = await p.services.runs.openReviews(T)
     expect(open.map((r) => r.nodeId)).toEqual(['desk', 'desk'])
+    const lines = open.flatMap((r) => (r.data as { lines: { sku?: string; found: boolean; priceOk: boolean }[] }).lines)
+    expect(lines.find((l) => l.sku === 'WIDGET-9')).toMatchObject({ found: false, priceOk: false })
   })
 
   it('answers an inquiry without creating anything', async () => {
