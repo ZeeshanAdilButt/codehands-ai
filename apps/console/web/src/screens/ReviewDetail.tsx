@@ -38,7 +38,7 @@ export function ReviewDetail({ item, index, count, slaHours, slaIsDefault, now, 
   const approve = approveOf(options)
   const reject = rejectOf(options)
   const others = options.filter((o) => o !== approve && o !== reject)
-  const nextUp = afterAnswer(way.data?.path, approve)
+  const nextUp = item.votes.length + 1 >= item.need ? afterAnswer(way.data?.path, approve) : undefined
   const canChange = item.need === 1
   const [typed, setTyped] = useState<Record<string, string>>({})
   const [on, setOn] = useState<string>()

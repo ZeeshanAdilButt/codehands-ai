@@ -16,7 +16,7 @@ export function parseCheck(text: string): Check | undefined {
   if (t === 'all products found') return (o) => o.lines.filter((l) => !l.found).map((l) => `The product ${named(l)} is not known`)
   if (t === 'customer found') return (o) => (o.customerFound ? [] : [o.customerName ? `The customer ${o.customerName} is not known` : 'The order does not say who the customer is'])
   if (t === 'no price mismatch') {
-    return (o) => o.lines.filter((l) => !l.priceOk).map((l) => `The price of ${named(l)} is ${money(l.unitPrice!)} in the order and ${money(l.erpPrice!)} with us`)
+    return (o) => o.lines.filter((l) => l.found && !l.priceOk).map((l) => `The price of ${named(l)} is ${money(l.unitPrice!)} in the order and ${money(l.erpPrice!)} with us`)
   }
   let m = /^total under (\d+(?:\.\d+)?)$/.exec(t)
   if (m) {

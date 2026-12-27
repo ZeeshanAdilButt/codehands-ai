@@ -194,7 +194,7 @@ It is like re-watching a recorded football match and asking "what if the referee
 
 **In Code Hands AI.** `RunEngine.replay` creates a new run in `replay` mode, linked to the original (`parent_run_id`). Boxes before the change answer from the record. A box whose prompt or model changed calls its model for real, and later boxes whose input changed do too. Actions never write outside in replay. Replay needs only the old run's events, so it works after old checkpoints are pruned. Replays are excluded from monitoring rollups so they never distort success rates.
 
-In the console it is **Try a change** on a run. The Playground shows the two results side by side, says who answers and whether it costs anything, and saves what is better as a version.
+In the console it is **Test a change** on a run. The tab Try and change shows the two results side by side, says who answers and whether it costs anything, and saves what is better as a version.
 
 **See it.** `pnpm demo` has a replay step: one prompt changed, exactly one model call was made (the `read` box, about 0.0012 USD with the stand-in price list), and the route, tool and ERP calls were answered from the record at zero.
 

@@ -92,8 +92,8 @@ export async function walkOperate(browser: Browser, combo: Combo, creds: { owner
     await page.waitForTimeout(200)
     if (!(await page.evaluate(() => document.activeElement?.classList.contains('wf-row') && document.activeElement !== document.querySelector('.wf-row')))) throw new Error('the arrow key does not move in the list')
   })
-  await step('run: try a change in the Playground', async () => {
-    await page.click('a:has-text("Try a change")')
+  await step('run: test a change in Try and change', async () => {
+    await page.click('a:has-text("Test a change")')
     await page.waitForSelector('.pl-flow')
     await page.locator('.pl-left textarea').first().fill('Answer in one line.')
     await page.waitForSelector('button:has-text("Save as a new version")')

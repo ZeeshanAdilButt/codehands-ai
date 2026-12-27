@@ -144,7 +144,7 @@ export function RunDetail({ id }: { id: string }) {
         <StatusPill status={r.status} />
         {(live || r.status === 'waiting') && <button className="sm" onClick={() => setCancelling(true)}>Cancel the run</button>}
         {r.status === 'finished' && r.mode !== 'replay' && <button className="sm" onClick={() => setNaming(true)}>Save as a test case</button>}
-        {!hosted && !live && !r.purged && <a className={waiting ? 'btn sm' : 'btn sm pri'} href={playgroundLink(r.workflow, { run: id, step: (span?.kind === 'box' && span.model ? span : failedBox ?? modelBox)?.node })}>Test a change in Playground</a>}
+        {!hosted && !live && !r.purged && <a className={waiting ? 'btn sm' : 'btn sm pri'} href={playgroundLink(r.workflow, { run: id, step: (span?.kind === 'box' && span.model ? span : failedBox ?? modelBox)?.node })}>Test a change</a>}
         {waiting && <a className="btn sm pri" href={`#/review/${waiting.id}`}>Answer</a>}
       </PageHead>
       <details className="small muted">
@@ -242,7 +242,7 @@ function Flow({ graph: g, root, selected, onSelect }: { graph: { data?: { graph:
 function ReplaysTab({ run }: { run: RunSummary }) {
   return (
     <section className="card flush">
-      {run.replays.length === 0 ? <EmptyState title="Nothing has been made from this run">Use Test a change in Playground to run it again with another input, prompt or model. Each attempt shows up here with its cost, and you can compare its result with this one.</EmptyState> : (
+      {run.replays.length === 0 ? <EmptyState title="Nothing has been made from this run">Use Test a change to run it again with another input, prompt or model. Each attempt shows up here with its cost, and you can compare its result with this one.</EmptyState> : (
         <ul className="op-cards" style={{ margin: 0, padding: 0, listStyle: 'none' }}>
           {run.replays.map((x) => (
             <li key={x.id}><a className="op-rowcard" href={`#/runs/${x.id}?span=run`}><span className="top"><span className="row"><StatusPill status={x.status} /><b className="op-mono">{short(x.id)}</b></span><span className="small muted">{ago(x.createdAt)}</span></span><span className="meta"><span>{usd(x.costUsd)}</span><span>{x.mode}</span><span>Open it to compare its result with this run</span></span></a></li>

@@ -57,7 +57,7 @@ describe('code/pick-documents', () => {
 describe('decisions/checks', () => {
   it('says what failed in sentences', () => {
     const line = { sku: 'BOLT', description: 'Bolt', qty: 5, unitPrice: 2, productId: 'P', found: true, erpPrice: 1, priceOk: false }
-    const order = { currency: 'USD', customerId: null, customerFound: false, customerName: 'Nobody', lines: [line, { ...line, sku: 'X', found: false, priceOk: true }], allFound: false, total: 12000 }
+    const order = { currency: 'USD', customerId: null, customerFound: false, customerName: 'Nobody', lines: [line, { ...line, sku: 'X', found: false, priceOk: false }], allFound: false, total: 12000 }
     expect(['all products found', 'customer found', 'no price mismatch', 'total under 10000'].flatMap((c) => parseCheck(c)!(order))).toEqual([
       'The product X is not known', 'The customer Nobody is not known', 'The price of BOLT is 2.00 in the order and 1.00 with us', 'The total is 12,000.00, and from 10,000.00 on a person decides',
     ])
