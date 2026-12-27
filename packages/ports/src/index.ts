@@ -58,12 +58,23 @@ export interface Http {
   request(req: HttpRequest): Promise<HttpResponse>
 }
 
+/** A stored file that goes to the model with the question. */
+export interface ModelFile {
+  /** Storage key. This, and never the content, is what the record of a run keeps. */
+  ref: string
+  filename: string
+  /** Filled in by the engine right before the call, from the storage of the workspace the run belongs to. */
+  data?: Uint8Array
+}
+
 export interface ModelRequest {
   model: string
   /** Optional multi-model policy (fallback, route, cascade). When omitted, `model` is used directly. */
   policy?: ModelPolicy
   system?: string
   prompt: string
+  /** Stored files the model reads with the question. A model whose provider does not take files is not asked. */
+  files?: ModelFile[]
   /** JSON schema the answer must follow (structured output). */
   schema?: unknown
   /** The fields of the answer that decide a vote between models. Without it the whole answer has to be the same. */
@@ -113,6 +124,8 @@ export interface Model {
 export interface ModelProvider {
   name: string
   supports(model: string): boolean
+  /** True: it sends `files` along. Without it a request with files is refused, never answered without them. */
+  takesFiles?: boolean
   generate(req: ModelRequest): Promise<ModelResponse>
   /** For a provider that takes a few calls at once: waits for a turn and returns what gives it back. The time limit of a call starts after it. */
   turn?(signal?: AbortSignal): Promise<() => void>
@@ -510,3 +523,4 @@ export * from './state.ts'
 export * from './waits.ts'
 export * from './messages.ts'
 export * from './called-runs.ts'
+export * from './model-files.ts'

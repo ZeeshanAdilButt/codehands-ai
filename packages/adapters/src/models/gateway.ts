@@ -90,6 +90,13 @@ export class ModelGateway implements Model {
         if (!req.policy && info?.fallback) queue.push(info.fallback)
         continue
       }
+      if (req.files?.length && !provider.takesFiles) {
+        const blind = cannotReadFiles(model)
+        reasons.push(blind.message)
+        lastError = failure = blind
+        if (!req.policy && info?.fallback) queue.push(info.fallback)
+        continue
+      }
 
       try {
         const timeoutMs = req.timeoutMs ?? this.opts.timeoutMs ?? 120_000
@@ -232,6 +239,7 @@ export class ModelGateway implements Model {
     if (skip) throw skip
     const provider = this.providerFor(model, info)
     if (!provider) throw noProvider(model)
+    if (req.files?.length && !provider.takesFiles) throw cannotReadFiles(model)
     try {
       const timeoutMs = req.timeoutMs ?? this.opts.timeoutMs ?? 120_000
       const res = await ask(provider, { ...req, model }, timeoutMs)
@@ -303,6 +311,10 @@ function noProvider(model: string): Error {
   return new Error(isLocalModel(model)
     ? 'This workflow is set to run with Claude Code or Codex on the computer it was made on, and this server cannot use them. Choose another way to run workflows in AI settings and deploy it again.'
     : `no provider for model "${model}"`)
+}
+
+function cannotReadFiles(model: string): Error {
+  return new Error(`model ${model} cannot read files here. Choose a Claude model for this step, such as claude-haiku-5-5, or Claude Code.`)
 }
 
 function resolveCandidates(policy: Exclude<ModelPolicy, { strategy: 'consensus' }>, req: ModelRequest): string[] {

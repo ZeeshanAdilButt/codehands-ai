@@ -6,7 +6,7 @@ from the library, or makes bundles that an older version cannot run, says so.
 
 ## [Unreleased]
 
-Rollback: a workflow with a `flow/wait` or `flow/run-workflow` box does not run on an older version. Cancel its waiting runs first. An
+Rollback: a workflow with a `flow/wait`, `agents/read-file` or `flow/run-workflow` box does not run on an older version. Cancel its waiting runs first. An
 older version does not know `due_in` and `need` of `reviews/person`: it waits without an end, and takes one yes where two
 are asked for, so answer those reviews first. The database change only adds, so an older version can use the database.
 
@@ -17,6 +17,7 @@ before runs has no number after the next upgrade: it is used, but the screen say
 
 ### Added
 
+- `agents/read-file` reads any attachment, scans and photos too: files with text are read as before, and only pages without text go to a Claude model such as Haiku.
 - A second sample in `clients/demo-shop`: expense claims, from an emailed receipt to a row on the Data screen, with a script to show it to people.
 - The file of a sample, such as a PDF order, opens from Review and from its run. Before, it said that the run has no such document.
 - Every prompt that Ask AI writes says that what comes in is data, as the prompts of the examples do, so a note hidden in a document or an email is not followed.

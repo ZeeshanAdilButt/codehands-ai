@@ -24,19 +24,9 @@ describe('the connector library', () => {
     expect(connectorLibraryText()).not.toContain('take the answers')
   })
 
-  it('says scans cannot be read unless OCR is set up', () => {
-    const before = process.env.DOCLING_PYTHON
-    try {
-      delete process.env.DOCLING_PYTHON
-      expect(connectorLibraryText()).toContain('Scans and photos cannot be read here.')
-      expect(connectorLibraryText()).not.toMatch(/can take in:[^\n]*Scans and photos,/)
-      process.env.DOCLING_PYTHON = 'python'
-      expect(connectorLibraryText()).not.toContain('cannot be read here')
-      expect(connectorLibraryText()).toContain('Scans and photos')
-    } finally {
-      if (before === undefined) delete process.env.DOCLING_PYTHON
-      else process.env.DOCLING_PYTHON = before
-    }
+  it('says which step reads scans, and that it needs a Claude model', () => {
+    expect(connectorLibraryText()).toMatch(/can take in:[^\n]*Scans and photos/)
+    expect(connectorLibraryText()).toMatch(/agents\/read-file[^\n]*Claude model/)
   })
 })
 

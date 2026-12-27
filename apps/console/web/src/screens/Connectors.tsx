@@ -427,7 +427,7 @@ export function Connectors({ canEdit }: { canEdit: boolean }) {
         )}
       </Section>
 
-      {lib.data && <p className="small muted">Files a workflow can read: {lib.data.documents.map((d: any) => d.label).join(', ')}. They arrive by email or upload. Scanned pages need Docling.</p>}
+      {lib.data && <p className="small muted">Files a workflow can read: {lib.data.documents.map((d: any) => d.label).join(', ')}. They arrive by email or upload. Scans and photos are read by the step agents/read-file with a Claude model.</p>}
 
       {adding === 'system' && !kind && (
         <Dialog size="lg" title="Connect a system" onClose={close}>

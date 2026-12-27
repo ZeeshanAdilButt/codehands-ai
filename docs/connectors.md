@@ -152,6 +152,23 @@ Change means "approve with these corrections": the answer has `decision: approve
 
 The chain (`ReaderChain.fromEnv`) tries Docling when `DOCLING_PYTHON` is set and importable, falls back to the pure JavaScript reader with a warning saying why Docling did not run, and fails with a clear "needs OCR" error for images and scans when Docling is missing, instead of returning empty text. Old binary `.doc` and `.xls` need Docling.
 
+### Scans and photos with a model
+
+The step `agents/read-file` takes the same input as `code/attachment-text` and needs no installation. Existing workflows keep the step they have.
+
+- A file with text in it is read by the readers above: exactly, and without a model.
+- A photo (JPEG, PNG, GIF, WebP), or a PDF page with no text or fewer than 40 characters, goes to the model in the step's `model`. The whole PDF is sent for every 10 such pages, at most 20 MB. TIFF, BMP and HEIC pictures give `readable: false` and say why.
+- It works with a Claude model over the Anthropic API, for example `claude-haiku-5-5`, and with Claude Code on this computer, which always uses its Haiku model for this. Codex and the OpenAI-compatible APIs are refused with a message.
+- `readByAi` is true when the model read any of it, and `warnings` names the pages. A model can misread a digit, so let a person check scans that lead to a payment or an order. What it cannot read it is told to mark `[unreadable]`.
+- Fields of a scan read this way are not linked to a place on the page (`code/link-fields`).
+
+```yaml
+text:
+  use: agents/read-file
+  config: { model: claude-haiku-5-5 }
+  in: { ref: $.item.ref, filename: $.item.filename, contentType: $.item.contentType }
+```
+
 ### Setup
 
 Docling installs in a Python environment outside the repo. Disk is the cost (torch and models are several GB), so keep it off a small drive:
