@@ -139,16 +139,19 @@ export function RunDetail({ id }: { id: string }) {
           {t && t.waitMs > 0 && <span>waited {dur(t.waitMs)}{t.personMs >= t.waitMs * 0.9 ? ' for a person' : ''}</span>}
           {r.answeredBy.length > 0 && <span>answered by {[...new Set(r.answeredBy.map(answerName))].join(', ')}</span>}
           <span title={`${num(r.tokens)} tokens`}>{usd(r.costUsd)}{r.costUsd === 0 && r.answeredBy.some(onPlan) && ' on your plan'}</span>
-          <span title={id}>run {short(id)}</span>
-          {r.bundleId && <span>version <a href={`#/deployments/${r.workflow}`}>{short(r.bundleId)}</a></span>}
         </span>
       )}>
         <StatusPill status={r.status} />
         {(live || r.status === 'waiting') && <button className="sm" onClick={() => setCancelling(true)}>Cancel the run</button>}
         {r.status === 'finished' && r.mode !== 'replay' && <button className="sm" onClick={() => setNaming(true)}>Save as a test case</button>}
-        {!hosted && !live && !r.purged && <a className={waiting ? 'btn sm' : 'btn sm pri'} href={playgroundLink(r.workflow, { run: id, step: (span?.kind === 'box' && span.model ? span : failedBox ?? modelBox)?.node })}>Try a change</a>}
+        {!hosted && !live && !r.purged && <a className={waiting ? 'btn sm' : 'btn sm pri'} href={playgroundLink(r.workflow, { run: id, step: (span?.kind === 'box' && span.model ? span : failedBox ?? modelBox)?.node })}>Test a change in Playground</a>}
         {waiting && <a className="btn sm pri" href={`#/review/${waiting.id}`}>Answer</a>}
       </PageHead>
+      <details className="small muted">
+        <summary>Details</summary>
+        <span title={id}>run {short(id)}</span>
+        {r.bundleId && <span>, version <a href={`#/deployments/${r.workflow}`}>{short(r.bundleId)}</a></span>}
+      </details>
 
       {r.status === 'failed' && (
         <div className="notice bad op-stack" role="alert">
@@ -239,7 +242,7 @@ function Flow({ graph: g, root, selected, onSelect }: { graph: { data?: { graph:
 function ReplaysTab({ run }: { run: RunSummary }) {
   return (
     <section className="card flush">
-      {run.replays.length === 0 ? <EmptyState title="Nothing has been made from this run">Use Try a change to run it again with another input, prompt or model. Each attempt shows up here with its cost, and you can compare its result with this one.</EmptyState> : (
+      {run.replays.length === 0 ? <EmptyState title="Nothing has been made from this run">Use Test a change in Playground to run it again with another input, prompt or model. Each attempt shows up here with its cost, and you can compare its result with this one.</EmptyState> : (
         <ul className="op-cards" style={{ margin: 0, padding: 0, listStyle: 'none' }}>
           {run.replays.map((x) => (
             <li key={x.id}><a className="op-rowcard" href={`#/runs/${x.id}?span=run`}><span className="top"><span className="row"><StatusPill status={x.status} /><b className="op-mono">{short(x.id)}</b></span><span className="small muted">{ago(x.createdAt)}</span></span><span className="meta"><span>{usd(x.costUsd)}</span><span>{x.mode}</span><span>Open it to compare its result with this run</span></span></a></li>
