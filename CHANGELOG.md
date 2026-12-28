@@ -118,6 +118,9 @@ before runs has no number after the next upgrade: it is used, but the screen say
 - A replay is no longer stopped by such a rule: it changes nothing outside. It says in the record that it went on.
 - The Excel reader keeps an empty cell as an empty place, so a value stays under its heading, and names hidden rows,
   columns and sheets and formulas without a value in the warnings. The text of a sheet with empty cells changes by that.
+- Text in a PDF that a person does not see, such as white on white, is named in the warnings of the file, and the order intake sample asks a person
+  about it. Before, an order line in white text was ordered. A workflow that is installed already keeps its old check until it is
+  deployed again: add `nothing hidden in the file` to its checks and `warnings: $.nodes.text.warnings` to the inputs of that box.
 - The order intake sample also asks a person when a price is more than 5 percent off, as its README always said. Until now
   such an order was created without a person.
 - The invoice sample posts the numbers as the person corrected them, not as they were read.

@@ -56,8 +56,10 @@ nodes:
         - customer found
         - no price mismatch
         - total under 10000
+        - nothing hidden in the file
     in:
       verified: $.nodes.verify
+      warnings: $.nodes.text.warnings
   desk:
     use: reviews/person
     label: Order desk looks at it
