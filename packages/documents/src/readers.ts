@@ -1,3 +1,4 @@
+import { hiddenText } from './hidden-text.ts'
 import { isDocx, isImage, isPdf, isText, isXlsx, NoReaderError, type Block, type DocumentReader, type PageText, type ReadInput, type ReadResult } from './types.ts'
 
 const dec = new TextDecoder()
@@ -40,7 +41,16 @@ export function layoutLines(items: { str: string; x: number; y: number; w: numbe
 }
 const round = (n: number) => Math.round(n * 100) / 100
 
-/** Text PDFs with pdf.js (Apache-2.0, Mozilla). No OCR: a page with no text layer is reported, not guessed. */
+/** Looking for hidden text decodes the pictures of a page too, which takes long in a big scan. The pages after this time are named in a warning. */
+const HIDDEN_TEXT_MS = 30_000
+/** At the end of the version of a PDF reading that was checked for hidden text. A reading kept from before is checked when it is used again. */
+export const CHECKED_FOR_HIDDEN = '+hidden-text'
+const quoted = (s: string) => `"${s.length > 160 ? `${s.slice(0, 160)}...` : s}"`
+
+/**
+ * Text PDFs with pdf.js (Apache-2.0, Mozilla). No OCR: a page with no text layer is reported, not guessed. Text that is
+ * in the file and that a person does not see on the page stays in the text, and the warnings name it.
+ */
 export class PdfJsReader implements DocumentReader {
   name = 'pdfjs'
   canRead(ct: string, fn: string) {
@@ -52,6 +62,7 @@ export class PdfJsReader implements DocumentReader {
     const doc = await task.promise
     const pages: PageText[] = []
     const warnings: string[] = []
+    let checking = 0
     for (let n = 1; n <= doc.numPages; n++) {
       const page = await doc.getPage(n)
       const vp = page.getViewport({ scale: 1 })
@@ -61,11 +72,20 @@ export class PdfJsReader implements DocumentReader {
         .map((i) => ({ str: i.str as string, x: i.transform[4] as number, y: i.transform[5] as number, w: i.width as number, h: (i.height as number) || Math.abs(i.transform[3]) || 10 }))
       const { text, blocks } = layoutLines(items, vp.height)
       if (!text.trim()) warnings.push(`page ${n} has no text layer (a scan?). An OCR reader is needed for it.`)
+      else if (checking > HIDDEN_TEXT_MS) warnings.push(`page ${n} was not checked for hidden text, because the file is very large`)
+      else {
+        const t0 = performance.now()
+        // a page that can be read and not drawn is still read, and a person is told that nobody looked
+        const found = await page.getOperatorList({ annotationMode: pdfjs.AnnotationMode.DISABLE }).then((l: any) => hiddenText(pdfjs.OPS, l, page.view), () => undefined)
+        checking += performance.now() - t0
+        if (!found) warnings.push(`page ${n} could not be checked for hidden text`)
+        else if (found.length) warnings.push(`page ${n} has hidden text, which a person who opens it does not see: ${found.slice(0, 3).map(quoted).join(', ')}${found.length > 3 ? ` and ${found.length - 3} more` : ''}`)
+      }
       pages.push({ number: n, text, width: round(vp.width), height: round(vp.height), blocks })
       page.cleanup()
     }
     await task.destroy()
-    return { reader: this.name, readerVersion: pdfjs.version, ocr: false, pages, warnings }
+    return { reader: this.name, readerVersion: `${pdfjs.version}${CHECKED_FOR_HIDDEN}`, ocr: false, pages, warnings }
   }
 }
 

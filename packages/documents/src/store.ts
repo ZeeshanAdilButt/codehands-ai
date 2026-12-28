@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import type { Database, DatabaseRoot, Documents } from '@ap/ports'
 import { applyExtraMigrations, type ExtraMigration } from '@ap/connectors'
+import { CHECKED_FOR_HIDDEN } from './readers.ts'
 import type { Block, DocumentReader, ReadResult } from './types.ts'
 
 export const DOCUMENT_MIGRATIONS: ExtraMigration[] = [
@@ -142,15 +143,22 @@ export class DocumentStore {
     const id = `doc_${sha.slice(0, 24)}`
     const db = this.db(a.tenantId)
     const have = (await db.query('select * from document_reads where id = $1', [id]))[0]
-    if (have) {
+    const kept = async (warnings: string[]) => {
       const pages = await db.query('select page, text from document_pages where document_id = $1 order by page', [id])
-      return toStored(id, a.key, have.reader, have.ocr, pages.map((p) => ({ number: p.page, text: p.text })), have.warnings ?? [], true)
+      return toStored(id, a.key, have.reader, have.ocr, pages.map((p) => ({ number: p.page, text: p.text })), warnings, true)
     }
+    const unchecked = have?.reader === 'pdfjs' && !have.reader_version?.endsWith(CHECKED_FOR_HIDDEN)
+    if (have && !unchecked) return kept(have.warnings ?? [])
     const filename = a.filename ?? a.key.split('/').pop() ?? 'file'
     const contentType = a.contentType ?? file.contentType ?? ''
     const res: ReadResult = await this.o.reader.read({ data: file.data, filename, contentType, signal: a.signal })
     // nobody is waiting for this any more: keep nothing of it
     a.signal?.throwIfAborted()
+    if (have) {
+      // the text and its positions stay, because links point at them; only what the reader noticed is new
+      if (res.reader === have.reader) await db.query('update document_reads set warnings = $2::jsonb, reader_version = $3 where id = $1', [id, JSON.stringify(res.warnings), res.readerVersion ?? null])
+      return kept(res.warnings)
+    }
     await db.query(
       `insert into document_reads (tenant_id, id, key, filename, content_type, size, sha256, reader, reader_version, ocr, page_count, warnings) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb) on conflict do nothing`,
       [a.tenantId, id, a.key, filename, contentType, file.data.byteLength, sha, res.reader, res.readerVersion ?? null, res.ocr, res.pages.length, JSON.stringify(res.warnings)],

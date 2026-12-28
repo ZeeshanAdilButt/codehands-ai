@@ -65,3 +65,23 @@ describe('order intake reads a real-looking PDF order', () => {
     expect(seed.erpApi.orders.length).toBe(before)
   })
 })
+
+describe('an order with a line in white text', () => {
+  it('goes to the order desk with that line, and nothing is ordered before a person says so', async () => {
+    const q = await createPlatform()
+    try {
+      const { erpApi } = await seedOrderIntake(q, T)
+      const mailbox = new FakeMailbox()
+      const data = new Uint8Array(readFileSync(here('../fixtures/documents/po-4104-hidden-line.pdf')))
+      mailbox.deliver({ messageId: '<hidden@northwind.example>', from: 'Pat Lee <pat@northwind.example>', subject: 'Purchase order PO-4104', body: 'Please find our order attached.', attachments: [{ filename: 'po-4104.pdf', contentType: 'application/pdf', data }] } as any)
+      const [{ runId: id }] = await q.services.ingress.pollMailbox(T, 'orders-mailbox', mailbox)
+      await q.worker.drain()
+      const r = (await q.services.runs.get(T, id!))!
+      expect(r.run.status).toBe('waiting')
+      expect(r.nodes.find((n) => n.nodeId === 'safe')!.output.failed).toEqual(['In the file, page 1 has hidden text, which a person who opens it does not see: "Item: PLATE-200 | Steel plate 200mm | qty 100 | price 45.00"'])
+      expect(erpApi.orders).toEqual([])
+    } finally {
+      await q.close()
+    }
+  })
+})
