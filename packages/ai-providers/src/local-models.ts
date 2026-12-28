@@ -28,7 +28,15 @@ export interface LocalModelOptions {
   env?: NodeJS.ProcessEnv
   claude?: { command?: string; prefixArgs?: string[]; passEnv?: RegExp[] }
   codex?: { command?: string; prefixArgs?: string[]; passEnv?: RegExp[] }
+  /** How long a program may take to say its version and who is signed in. */
+  statusMs?: number
 }
+
+/** On a busy computer Claude Code was seen to need 30 seconds to say who is signed in. */
+const STATUS_MS = 60_000
+/** Stopped at its time limit, or it could not start. On Windows a stopped program has an exit code like any other. */
+const silent = (r: { code: number | null; timedOut: boolean }) => r.timedOut || r.code === null
+const noAnswer = (program: string) => `${program} did not answer in time. This computer may be very busy: close programs that you don't need and try again.`
 
 /** Whether a program can answer for a workflow, and if not, the one thing to do about it. */
 export interface LocalReadiness {
@@ -140,11 +148,14 @@ abstract class LocalModel implements ModelProvider {
 
   private known?: { version: string; missing: string[] }
   /** The options a call stands on that this version does not have. Asked once per version. */
-  protected async missingOptions(run: (args: string[]) => Promise<{ stdout: string }>, help: string[], options: string[]): Promise<string[]> {
-    const version = first((await run(['--version'])).stdout)
+  protected async missingOptions(run: (args: string[]) => Promise<{ code: number | null; stdout: string; timedOut: boolean }>, help: string[], options: string[]): Promise<string[] | undefined> {
+    const v = await run(['--version'])
+    if (silent(v)) return undefined
+    const version = first(v.stdout)
     if (this.known?.version !== version) {
-      const text = (await run(help)).stdout
-      this.known = { version, missing: options.filter((x) => !text.includes(x)) }
+      const h = await run(help)
+      if (silent(h)) return undefined
+      this.known = { version, missing: options.filter((x) => !h.stdout.includes(x)) }
     }
     return this.known.missing
   }
@@ -236,7 +247,9 @@ export class ClaudeCodeModel extends LocalModel {
 
   /** Who would pay for a call made now, or the sentence that says why there can be none. */
   private async login(p: { file: string; args: string[] }, signal?: AbortSignal): Promise<LoginInfo | string> {
-    const a = await runProcess(p.file, [...p.args, ...this.sources(), 'auth', 'status'], { timeoutMs: 20_000, env: this.env(), signal, tree: true })
+    const a = await runProcess(p.file, [...p.args, ...this.sources(), 'auth', 'status'], { timeoutMs: this.o.statusMs ?? STATUS_MS, env: this.env(), signal, tree: true })
+    // no answer says nothing about who is signed in
+    if (silent(a)) return noAnswer('Claude Code')
     const j = tryParseJson(a.stdout) as Parameters<typeof claudeLogin>[0] & { loggedIn?: boolean } | undefined
     if (!j?.loggedIn) return CLAUDE_SIGN_IN
     const login = claudeLogin(j, !!this.env().ANTHROPIC_API_KEY)
@@ -246,8 +259,10 @@ export class ClaudeCodeModel extends LocalModel {
   async check(): Promise<LocalReadiness> {
     const p = this.program()
     if (!p) return this.is(false, 'Install Claude Code (claude.com/claude-code), then run "claude auth login" in a terminal and choose your Claude account.')
-    const run = (args: string[]) => runProcess(p.file, [...p.args, ...args], { timeoutMs: 20_000, env: this.env(), tree: true })
-    if ((await this.missingOptions(run, ['--help'], CLAUDE_NEEDS)).length) return this.is(true, 'This version of Claude Code is too old for workflows: run "claude update" in a terminal.')
+    const run = (args: string[]) => runProcess(p.file, [...p.args, ...args], { timeoutMs: this.o.statusMs ?? STATUS_MS, env: this.env(), tree: true })
+    const missing = await this.missingOptions(run, ['--help'], CLAUDE_NEEDS)
+    if (!missing) return this.is(true, noAnswer('Claude Code'))
+    if (missing.length) return this.is(true, 'This version of Claude Code is too old for workflows: run "claude update" in a terminal.')
     const login = await this.login(p)
     if (typeof login === 'string') return this.is(true, login)
     return { ...this.is(true), ...(login.billing === 'subscription' ? {} : { paidByKey: true }) }
@@ -258,7 +273,7 @@ export class ClaudeCodeModel extends LocalModel {
     if (!p) throw new ModelNotReady('Claude Code is not on this computer any more. Install it, or choose another way to run workflows in AI settings.')
     const login = await this.login(p, req.signal)
     req.signal?.throwIfAborted()
-    if (typeof login === 'string') throw new ModelNotReady(`Claude Code is not signed in with a Claude account. ${login}`)
+    if (typeof login === 'string') throw new ModelNotReady(login === CLAUDE_SIGN_IN ? `Claude Code is not signed in with a Claude account. ${login}` : login)
 
     // its schema option takes an object schema, on the command line; anything else is asked for in words
     const { $schema: _, ...plain } = (req.schema ?? {}) as Record<string, unknown>
@@ -410,7 +425,8 @@ export class CodexModel extends LocalModel {
 
   /** The sentence that says why no call can be made now. */
   private async blocked(p: { file: string; args: string[] }, signal?: AbortSignal): Promise<string | undefined> {
-    const l = await runProcess(p.file, [...p.args, 'login', 'status'], { timeoutMs: 30_000, env: this.env(), signal, tree: true })
+    const l = await runProcess(p.file, [...p.args, 'login', 'status'], { timeoutMs: this.o.statusMs ?? STATUS_MS, env: this.env(), signal, tree: true })
+    if (silent(l)) return noAnswer('Codex')
     const said = first(l.stdout || l.stderr)
     if (l.code !== 0 || /not logged|no auth/i.test(said)) return CODEX_SIGN_IN
     const { billing } = codexLogin(said)
@@ -421,8 +437,10 @@ export class CodexModel extends LocalModel {
   async check(): Promise<LocalReadiness> {
     const p = this.program()
     if (!p) return this.is(false, 'Install the Codex CLI (developers.openai.com/codex), then run "codex login" in a terminal and choose Sign in with ChatGPT.')
-    const run = (args: string[]) => runProcess(p.file, [...p.args, ...args], { timeoutMs: 30_000, env: this.env(), tree: true })
-    if ((await this.missingOptions(run, ['exec', '--help'], CODEX_NEEDS)).length) return this.is(true, 'This version of Codex is too old for workflows: update the Codex CLI.')
+    const run = (args: string[]) => runProcess(p.file, [...p.args, ...args], { timeoutMs: this.o.statusMs ?? STATUS_MS, env: this.env(), tree: true })
+    const missing = await this.missingOptions(run, ['exec', '--help'], CODEX_NEEDS)
+    if (!missing) return this.is(true, noAnswer('Codex'))
+    if (missing.length) return this.is(true, 'This version of Codex is too old for workflows: update the Codex CLI.')
     return this.is(true, await this.blocked(p))
   }
 
@@ -431,7 +449,7 @@ export class CodexModel extends LocalModel {
     if (!p) throw new ModelNotReady('Codex is not on this computer any more. Install it, or choose another way to run workflows in AI settings.')
     const blocked = await this.blocked(p, req.signal)
     req.signal?.throwIfAborted()
-    if (blocked) throw new ModelNotReady(`Codex is not signed in with a ChatGPT account. ${blocked}`)
+    if (blocked) throw new ModelNotReady(blocked === noAnswer('Codex') ? blocked : `Codex is not signed in with a ChatGPT account. ${blocked}`)
 
     const switches = await this.switchedOff(p, req.signal)
     req.signal?.throwIfAborted()

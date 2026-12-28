@@ -79,6 +79,7 @@ before runs has no number after the next upgrade: it is used, but the screen say
 ### Fixed
 
 - Try and change runs the sample that the list shows. On a slow computer, Run could start the one that was chosen before; it now waits until the new one is there.
+- A computer that is too busy to say who is signed in to Claude Code or Codex gets more time, and the message says that. Before, it said that you are not signed in.
 - An app that is already installed offers the newer version of an example, in Try and change and under Run a test. The button makes it the draft, with your prompts and models. Before, the old steps stayed and nothing said so.
 - Order intake: a customer who sends the same order in a second email no longer gets two orders. The order desk is asked, and sees which run had it
   and what is different. An order without a number goes to them too. Deploy the workflow again to get it.

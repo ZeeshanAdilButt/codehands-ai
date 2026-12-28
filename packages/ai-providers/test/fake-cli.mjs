@@ -16,6 +16,8 @@ if (record && !signIn && !features) appendFileSync(record, JSON.stringify({ args
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const delay = Number(process.env.FAKE_DELAY_MS ?? 0)
 const mode = process.env.FAKE_MODE // 'claude' or 'codex'
+// FAKE_SLOW_SIGN_IN: a computer so busy that the question who is signed in takes long
+if ((signIn || args[0] === 'login') && process.env.FAKE_SLOW_SIGN_IN) await sleep(Number(process.env.FAKE_SLOW_SIGN_IN))
 if (args.includes('--version')) {
   console.log(mode === 'codex' ? 'codex-cli 9.9.9' : '9.9.9 (Fake Claude)')
 } else if (features) {
