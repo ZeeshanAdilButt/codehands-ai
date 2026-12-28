@@ -12,11 +12,11 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }))
 let n = 0
 
 const program = { command: process.execPath, prefixArgs: [fake], passEnv: [/^FAKE_/] }
-function local(env: Record<string, string> = {}, saved: Parameters<SettingsStore['update']>[0] = {}) {
+function local(env: Record<string, string> = {}, saved: Parameters<SettingsStore['update']>[0] = {}, statusMs?: number) {
   const settings = new SettingsStore(join(dir, `settings-${++n}.json`))
   settings.update(saved)
   const record = join(dir, `calls-${n}.txt`)
-  const m = new LocalModels({ settings, env: { ...process.env, ANTHROPIC_API_KEY: 'sk-not-wanted', CODEX_API_KEY: 'sk-not-wanted', FAKE_RECORD: record, ...env }, claude: program, codex: program })
+  const m = new LocalModels({ settings, env: { ...process.env, ANTHROPIC_API_KEY: 'sk-not-wanted', CODEX_API_KEY: 'sk-not-wanted', FAKE_RECORD: record, ...env }, claude: program, codex: program, statusMs })
   const calls = () => (existsSync(record) ? readFileSync(record, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as { args: string[]; stdin: string; cwd: string; hasKey: boolean }) : []).filter((c) => c.args.includes('-p') || c.args[0] === 'exec' && c.args.includes('-o'))
   const [claude, codex] = m.providers
   return { m, claude, codex, calls }
@@ -172,6 +172,21 @@ describe('waiting in line', () => {
     await expect(local({ FAKE_HANG: '1' }).claude.generate({ model: LOCAL_MODELS.claude, prompt: 'x', signal: AbortSignal.timeout(2000) })).rejects.toThrow()
     expect(readdirSync(tmpdir()).filter((f) => f.startsWith('codehands-step-')).length).toBe(before)
   }, 30_000)
+})
+
+describe('a computer too busy to say who is signed in', () => {
+  it.each(['claude', 'codex'] as const)('%s: says so, and does not call the account signed out', async (which) => {
+    const l = local({ FAKE_SLOW_SIGN_IN: '20000', FAKE_MODE: which }, {}, 1500)
+    await expect(l[which].generate({ model: LOCAL_MODELS[which], ...ask })).rejects.toThrow(/^(Claude Code|Codex) did not answer in time/)
+    expect(l.calls()).toEqual([])
+  })
+  it('waits for a slow answer that still comes', async () => {
+    const r = await local({ FAKE_SLOW_SIGN_IN: '1500' }).claude.generate({ model: LOCAL_MODELS.claude, ...ask })
+    expect(r.json).toEqual({ kind: 'order' })
+  })
+  it('still names an account that is signed out', async () => {
+    await expect(local({ FAKE_SIGNED_OUT: '1' }).claude.generate({ model: LOCAL_MODELS.claude, ...ask })).rejects.toThrow(/not signed in with a Claude account/)
+  })
 })
 
 describe('small parts', () => {

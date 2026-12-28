@@ -10,6 +10,7 @@ import { Button, EmptyState, KIND_LABEL, KindIcon, Notice, Skeleton, Spinner, co
 import { DraftBehind } from '../DraftBehind'
 import type { Behind } from '../draft-behind'
 import { readChanges, writeChanges } from '../session-draft'
+import { startIsLate } from '../start-ready'
 import { ChangeList, ErrorState, StatusPill, TextDiff, ago, diffJson, dur, plural, short, usd, useQuery, verOf } from '../operate-ui'
 import { ModelPolicyEditor, modelsUsedInSpec, type ModelSpecUI } from './ModelPolicyEditor'
 
@@ -116,6 +117,7 @@ export function Bench({ workflow, owner, onSteps, onVersions }: { workflow: stri
   const ranFrom = useRef<string | undefined>(undefined)
   const [kept, setKept] = useState<{ bundleId: string; words: string; models: boolean; fromFolder: boolean }>()
   const d = setup.data
+  const late = startIsLate({ run: from, sample: asked, version }, d, { loading: setup.loading, failed: !!setup.error })
   const result = useRun(shown)
   const other = useRun(against)
 
@@ -256,7 +258,7 @@ export function Bench({ workflow, owner, onSteps, onVersions }: { workflow: stri
 
   // Ctrl+Enter anywhere on the screen
   const press = useRef<() => void>(() => {})
-  press.current = () => { if (d && !busy && !blocked) void run() }
+  press.current = () => { if (d && !busy && !blocked && !late) void run() }
   useEffect(() => {
     const f = (e: KeyboardEvent) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !document.querySelector('.modal')) { e.preventDefault(); press.current() } }
     addEventListener('keydown', f)
@@ -269,7 +271,7 @@ export function Bench({ workflow, owner, onSteps, onVersions }: { workflow: stri
     <>
       <div className="pl-bar">
         <label className="field pl-from">Try it with
-          <select value={from ? `r:${from}` : `s:${d?.sample?.id ?? asked}`} onChange={(e) => startFrom(e.target.value)}>
+          <select value={from ? `r:${from}` : `s:${late ? asked : d?.sample?.id ?? asked}`} onChange={(e) => startFrom(e.target.value)}>
             {!!d?.samples.length && <optgroup label="Samples">{d.samples.map((s) => <option key={s.id} value={`s:${s.id}`}>{s.label}</option>)}</optgroup>}
             {!d?.samples.length && !from && <option value="s:">What I type below</option>}
             <optgroup label="Runs">
@@ -289,11 +291,12 @@ export function Bench({ workflow, owner, onSteps, onVersions }: { workflow: stri
         <div className="pl-acts">
           {changes > 0 && d?.version && <Button loading={busy === 'keep'} disabled={!!busy || !!empty} title="Saves the prompts as new versions and puts them on the draft" onClick={() => void keep()}>Save as a new version</Button>}
           {changes === 0 && !!shown && result.data?.run?.status !== 'failed' && base && base.id !== liveId && <Button icon="rocket" loading={busy === 'live'} disabled={!!busy || !owner} title={owner ? undefined : 'Only the agency owner makes a version live'} onClick={() => void goLive()}>Make {nameOf(base.id).toLowerCase()} live</Button>}
-          <Button variant="primary" icon="play" loading={busy === 'run'} disabled={!d || !!busy || !!blocked} title={blocked ?? 'Ctrl+Enter'} onClick={() => void run()}>Run</Button>
+          <Button variant="primary" icon="play" loading={busy === 'run' || (late && setup.loading)} disabled={!d || !!busy || !!blocked || late} title={blocked ?? (late ? 'Reading what you chose' : 'Ctrl+Enter')} onClick={() => void run()}>Run</Button>
         </div>
       </div>
       <DraftBehind workflow={workflow} behind={d?.behind} busy={!!busy} onDeployed={(id) => { setKept(undefined); dep.reload(); Q.set({ version: id }) }} />
       {!!d?.missing.length && <Notice tone="warn" action={<a href="#/connections">Open Connections</a>}><b>{d.missing.length === 1 ? `The connection ${d.missing[0]} is not set up yet.` : `These connections are not set up yet: ${d.missing.join(', ')}.`}</b> A run stops at the step that uses {d.missing.length === 1 ? 'it' : 'them'}. Save {d.missing.length === 1 ? 'it' : 'each one'} under this name for drafts and tests.</Notice>}
+      {late && setup.error && <Notice tone="bad" action={<Button size="sm" onClick={setup.reload}>Try again</Button>}>What you chose could not be read, so it cannot run yet. {setup.error}</Notice>}
       {blocked && <p className="small" style={{ color: 'var(--bad)' }}>{blocked}</p>}
       {kept && <Notice tone="good"><b>Saved on the draft: {kept.words}.</b> {owner ? 'Run it once more, then make it live.' : 'The agency owner can make it live.'}{kept.models && kept.fromFolder ? ' The model is not written into the files of this workflow, so the next deploy from the files takes the old one again.' : ''}</Notice>}
 
@@ -316,7 +319,7 @@ export function Bench({ workflow, owner, onSteps, onVersions }: { workflow: stri
           </section>
 
           <section className="pl-right" aria-label="Result">
-            {!shown ? <EmptyState icon="play" title="Nothing has run yet" action={<Button variant="primary" icon="play" disabled={!!busy || !!blocked} onClick={() => void run()}>Run</Button>}>Run it once as it is. Then change something and run it again: both results stand side by side.</EmptyState>
+            {!shown ? <EmptyState icon="play" title="Nothing has run yet" action={<Button variant="primary" icon="play" disabled={!!busy || !!blocked || late} onClick={() => void run()}>Run</Button>}>Run it once as it is. Then change something and run it again: both results stand side by side.</EmptyState>
               : result.error ? <ErrorState what="the run" error={result.error} />
               : <Result now={result.data} before={other.data} waitBefore={!!against} label={(id) => steps.find((s) => s.id === id)?.label} workflow={workflow} canChange={(id) => id !== step?.id && steps.some((s) => s.id === id)} onChange={(id) => { Q.set({ step: id }); leftRef.current?.scrollIntoView({ block: 'nearest' }) }} />}
             {!!tries.data?.length && (
