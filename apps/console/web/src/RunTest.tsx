@@ -164,7 +164,7 @@ export function RunTest({ workflow, label: fixed, title = 'Run a test', onRan, c
               const s = info.data.samples.find((x) => x.id === (pick || info.data!.samples[0].id))
               return s?.madeUp ? <p className="small muted">This sample is made up from the fields the process receives. It is not a real example, so read the result with that in mind.</p> : s?.expected ? <p className="small muted">{s.expected}</p> : null
             })()}
-            {(label ?? 'draft') === 'draft' && <DraftBehind behind={info.data.behind} deploy={deploy?.run} busy={busy || deploy?.busy} onDeployed={() => { info.reload(); onRan?.() }} />}
+            {(label ?? 'draft') === 'draft' && <DraftBehind workflow={workflow} behind={info.data.behind} deploy={deploy?.run} busy={busy || deploy?.busy} onDeployed={() => { info.reload(); onRan?.() }} />}
             {!info.data.labels.includes(label ?? 'draft') && (label ?? 'draft') === 'draft' && <p className="small muted">There is no draft yet. Running a test deploys one first.</p>}
             {phase.at === 'done' && <PracticeNotice workflow={workflow} label={label ?? 'draft'} env={envOfLabel(label ?? 'draft')} />}
             <Result phase={phase} deployedNow={deployedNow} sample={sample} again={() => void run()} keepWaiting={keepWaiting} onTestSystem={(label ?? 'draft') !== 'live' ? runOnTestSystem : undefined} />

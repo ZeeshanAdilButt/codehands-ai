@@ -292,7 +292,7 @@ export function Bench({ workflow, owner, onSteps, onVersions }: { workflow: stri
           <Button variant="primary" icon="play" loading={busy === 'run'} disabled={!d || !!busy || !!blocked} title={blocked ?? 'Ctrl+Enter'} onClick={() => void run()}>Run</Button>
         </div>
       </div>
-      <DraftBehind behind={d?.behind} busy={!!busy} onDeployed={(id) => { setKept(undefined); dep.reload(); Q.set({ version: id }) }} />
+      <DraftBehind workflow={workflow} behind={d?.behind} busy={!!busy} onDeployed={(id) => { setKept(undefined); dep.reload(); Q.set({ version: id }) }} />
       {!!d?.missing.length && <Notice tone="warn" action={<a href="#/connections">Open Connections</a>}><b>{d.missing.length === 1 ? `The connection ${d.missing[0]} is not set up yet.` : `These connections are not set up yet: ${d.missing.join(', ')}.`}</b> A run stops at the step that uses {d.missing.length === 1 ? 'it' : 'them'}. Save {d.missing.length === 1 ? 'it' : 'each one'} under this name for drafts and tests.</Notice>}
       {blocked && <p className="small" style={{ color: 'var(--bad)' }}>{blocked}</p>}
       {kept && <Notice tone="good"><b>Saved on the draft: {kept.words}.</b> {owner ? 'Run it once more, then make it live.' : 'The agency owner can make it live.'}{kept.models && kept.fromFolder ? ' The model is not written into the files of this workflow, so the next deploy from the files takes the old one again.' : ''}</Notice>}

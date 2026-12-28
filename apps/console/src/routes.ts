@@ -867,9 +867,20 @@ export function builderRoutes(c: ConsoleContext) {
     const bp = c.blueprints.get(workflow)
     return bp ? { kind: 'blueprint', bp, dir: bp.dir } : { kind: 'deployed' }
   }
-  /** What the files of a workflow have that its draft does not: a test runs the draft, so the screens say it. */
+  /** The version of an example that a test starts from, when it was made from the example that comes with Code Hands AI (`local` is the first start). */
+  const exampleInUse = async (bp: Blueprint) => {
+    const labels = await c.p.services.deployments.labels(TT(), bp.ir.workflow)
+    const at = labels.draft ?? labels.staging ?? labels.live
+    const now = at && (await c.p.services.deployments.get(TT(), at.bundleId))
+    return now && (now.codeRef === 'local' || now.codeRef === `blueprint:${bp.meta.name}`) ? now : undefined
+  }
+  /** What the files of a workflow have that its draft does not: a test runs the draft, so the screens say it. The same for an example that a newer Code Hands AI changed. */
   const draftBehind = async (workflow: string) => {
     const src = sourceOf(workflow)
+    if (src.kind === 'blueprint') {
+      const now = await exampleInUse(src.bp)
+      return now && stableStringify(now.ir) !== stableStringify(src.bp.ir) ? { example: true, folder: '', bundleId: now.id, files: [], models: [] } : null
+    }
     if (src.kind !== 'folder') return null
     const at = (await c.p.services.deployments.labels(TT(), workflow)).draft
     const draft = at && (await c.p.services.deployments.get(TT(), at.bundleId))
@@ -1037,6 +1048,8 @@ export function builderRoutes(c: ConsoleContext) {
   /** Deploys the blueprint's own workflow as the draft of this workspace (the demo workspace already has it live). */
   const deployBlueprintDraft = async (bp: Blueprint) => {
     const s = c.p.services
+    // a newer example keeps the prompts and the models that were chosen for the one in use
+    const now = await exampleInUse(bp)
     await prepareWorkspaceForBlueprint(c.p, bp, TT(), { dataDir: c.standInsDir })
     const seeded: string[] = []
     for (const [key, text] of Object.entries(bp.prompts)) {
@@ -1046,7 +1059,7 @@ export function builderRoutes(c: ConsoleContext) {
         seeded.push(key)
       }
     }
-    const bundle = await s.deployments.createBundle(TT(), { workflow: bp.ir.workflow, ir: bp.ir, codeRef: `blueprint:${bp.meta.name}`, by: 'console', promptLabel: 'draft' })
+    const bundle = await s.deployments.createBundle(TT(), { workflow: bp.ir.workflow, ir: bp.ir, codeRef: `blueprint:${bp.meta.name}`, by: 'console', promptLabel: 'draft', ...(now ? { tuning: { prompts: { ...(await s.prompts.snapshot(TT(), 'draft')), ...now.tuning.prompts }, nodeConfig: Object.fromEntries(Object.entries(now.tuning.nodeConfig).filter(([id]) => bp.ir.nodes[id])), runWith: now.tuning.runWith ?? null } } : {}) })
     await s.deployments.setLabel(TT(), bp.ir.workflow, 'draft', bundle.id, { by: 'console' })
     return { workflow: bp.ir.workflow, bundleId: bundle.id, promptsSeeded: seeded }
   }
@@ -1089,6 +1102,13 @@ export function builderRoutes(c: ConsoleContext) {
       canAddSamples: src.kind === 'folder' && !!src.blueprint && !hasUsableCases(src.dir),
       behind: await draftBehind(name),
     })
+  })
+
+  /** Makes the example as it comes with this Code Hands AI the draft. What is live stays live until somebody moves it. */
+  api.post('/workflows/:name/example', async (ctx) => {
+    const src = sourceOf(ctx.req.param('name'))
+    if (src.kind !== 'blueprint') throw new HttpError(404, 'There is no example with this name, or it has files of its own. Change those files instead.')
+    return ctx.json(await deployBlueprintDraft(src.bp), 201)
   })
 
   api.post('/workflows/:name/test-run', async (ctx) => {

@@ -35,6 +35,7 @@ export const CONSOLE_ROUTES: Record<string, Gate> = {
   'GET /api/clients/:name': { perm: 'builder.use' },
   'GET /api/workflows/:name/folder': { perm: 'builder.use' },
   'POST /api/workflows/:name/folder': { perm: 'build.write' },
+  'POST /api/workflows/:name/example': { perm: 'build.write' },
   'GET /api/clients/:name/files': { perm: 'builder.use' },
   'GET /api/clients/:name/file': { perm: 'builder.use' },
   'PUT /api/clients/:name/file': { perm: 'build.write' },
