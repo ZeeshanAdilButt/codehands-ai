@@ -67,6 +67,51 @@ nodes:
     in:
       data: $.nodes.verify
       why: $.nodes.safe.failed
+  numbered:
+    use: decisions/checks
+    label: Does it have a number?
+    config:
+      checks:
+        - order number given
+    in:
+      verified:
+        first:
+          - $.nodes.desk.data
+          - $.nodes.verify
+  seen:
+    use: code/claim-once
+    label: Did we have it before?
+    config:
+      table: orders_done
+    in:
+      who:
+        first:
+          - $.nodes.desk.data.customerId
+          - $.nodes.verify.customerId
+      number:
+        first:
+          - $.nodes.desk.data.poNumber
+          - $.nodes.verify.poNumber
+      about:
+        first:
+          - $.nodes.desk.data
+          - $.nodes.verify
+      message: $.trigger.messageId
+  again:
+    use: reviews/person
+    label: A new order or a repeat?
+    config:
+      who: order desk
+      question: This may be an order we already have. Approve it only if the customer wants it as a new order.
+    in:
+      data:
+        first:
+          - $.nodes.desk.data
+          - $.nodes.verify
+      why:
+        first:
+          - $.nodes.seen.why
+          - $.nodes.numbered.failed
   create:
     use: actions/erp-create-order
     label: Create the order
@@ -75,6 +120,7 @@ nodes:
     in:
       order:
         first:
+          - $.nodes.again.data
           - $.nodes.desk.data
           - $.nodes.verify
 edges:
@@ -84,6 +130,12 @@ edges:
   - text -> read
   - read -> verify
   - verify -> safe
-  - safe.yes -> create
+  - safe.yes -> numbered
   - safe.no -> desk
-  - desk.approved -> create
+  - desk.approved -> numbered
+  - numbered.yes -> seen
+  - numbered.no -> again
+  - seen.new -> create
+  - seen.same -> again
+  - seen.changed -> again
+  - again.approved -> create

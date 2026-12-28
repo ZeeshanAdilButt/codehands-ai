@@ -56,7 +56,7 @@ export function orderIntakeModel(req: ModelRequest): unknown {
       }
     }
     const customer = customerName ?? /Bill to\s*\n\s*(.+)/i.exec(text)?.[1]?.trim()
-    const po = poNumber ?? /PO(?: number| no\.?)?\s*[:#]?\s*([A-Z0-9-]{4,})/i.exec(text)?.[1]
+    const po = poNumber ?? /\bPO(?: number| no\.?)?\s*[:#]?\s*(?=[A-Z-]*\d)([A-Z0-9-]{4,})/i.exec(text)?.[1]
     return { customerName: customer, poNumber: po, currency: 'USD', lines }
   }
   return { error: 'the demo model does not know this prompt' }

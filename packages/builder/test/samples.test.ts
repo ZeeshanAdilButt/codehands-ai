@@ -28,7 +28,7 @@ describe('samples for a folder made from a blueprint', () => {
     const bp = readBlueprintSamples(bpDir)
     const g = generateClientFiles(base(), catalog, [], { blueprintSamples: bp })
     expect(g.files.filter((f) => f.path.startsWith('fixtures/')).map((f) => f.path)).toEqual(bp.fixtures.map((f) => f.path))
-    expect(bp.fixtures).toHaveLength(6)
+    expect(bp.fixtures).toHaveLength(9)
     // each case points at a fixture that comes along
     for (const k of casesOf(g.files)) expect(g.files.some((f) => f.path === Object.values(k.start)[0])).toBe(true)
     expect(g.files.filter((f) => f.path === 'tests/cases.yaml')).toHaveLength(1)
@@ -38,7 +38,7 @@ describe('samples for a folder made from a blueprint', () => {
     const own = { name: 'my real order', input: { customer: 'Acme' }, expect: 'it finishes' }
     const g = generateClientFiles(base({ tests: [own] }), catalog, [], { blueprintSamples: readBlueprintSamples(bpDir) })
     const cases = casesOf(g.files)
-    expect(cases).toHaveLength(8)
+    expect(cases).toHaveLength(11)
     expect(cases.at(-1)).toMatchObject(own)
   })
 
@@ -48,7 +48,7 @@ describe('samples for a folder made from a blueprint', () => {
       const g = generateClientFiles(base(), catalog, [], { blueprintSamples: readBlueprintSamples(bpDir) })
       writeClientFiles(dir, 'x', g.files)
       const s = sampleCases(join(dir, 'x'))
-      expect(s).toHaveLength(7)
+      expect(s).toHaveLength(10)
       expect(s[0]).toMatchObject({ name: 'clean order is created without a person', fixture: 'fixtures/01-clean-order.json', madeUp: false })
       expect((s[0].input as any).subject).toMatch(/PO-1042/)
       expect(hasUsableCases(join(dir, 'x'))).toBe(true)

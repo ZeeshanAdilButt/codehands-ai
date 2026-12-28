@@ -251,6 +251,7 @@ export async function runTestRunFlow(o: TestRunFlowOptions): Promise<TestRunFlow
     return r.body
   }
   const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+  const jsonIn = (dir: string) => readdirSync(dir, { recursive: true }).filter((f) => String(f).endsWith('.json')).length
   const casesIn = (dir: string): number => {
     const f = join(dir, 'tests', 'cases.yaml')
     if (!existsSync(f)) return 0
@@ -305,9 +306,9 @@ export async function runTestRunFlow(o: TestRunFlowOptions): Promise<TestRunFlow
   if (!gen.check.ok || gen.check.needsCode.length) throw new Error('the generated workflow does not check: ' + JSON.stringify(gen.check).slice(0, 600))
   const dir = join(root, 'clients', T, 'northwind-test')
   const casesGenerated = casesIn(dir)
-  const fixturesGenerated = existsSync(join(dir, 'fixtures')) ? readdirSync(join(dir, 'fixtures')).length : 0
-  if (casesGenerated !== 7) throw new Error(`the generated folder has ${casesGenerated} test cases, expected the blueprint's 7`)
-  if (fixturesGenerated !== 6) throw new Error(`the generated folder has ${fixturesGenerated} fixtures, expected 6`)
+  const fixturesGenerated = existsSync(join(dir, 'fixtures')) ? jsonIn(join(dir, 'fixtures')) : 0
+  if (casesGenerated !== 10) throw new Error(`the generated folder has ${casesGenerated} test cases, expected the blueprint's 10`)
+  if (fixturesGenerated !== 9) throw new Error(`the generated folder has ${fixturesGenerated} fixtures, expected 9`)
   log(`generated: ${casesGenerated} cases, ${fixturesGenerated} fixtures`)
 
   // 3. the workflow page: Run a test (it deploys a draft first) and a finished run in Runs
@@ -357,15 +358,15 @@ export async function runTestRunFlow(o: TestRunFlowOptions): Promise<TestRunFlow
     const card = (await ui.text('#run-test')).replace(/\s+/g, ' ')
     if (!/Add the blueprint.s sample cases/.test(card)) throw new Error(`the empty card does not offer the fix: ${card.slice(0, 300)}`)
     await ui.click('#run-test .empty button')
-    for (let i = 0; i < 100 && casesIn(nw) < 7; i++) await sleep(300)
+    for (let i = 0; i < 100 && casesIn(nw) < 10; i++) await sleep(300)
   } else {
     const r = ok(await call('POST', '/api/clients/northwind-copy/add-samples'), 200, 'add samples') as { added: string[] }
     northwindAdded = r.added.length
   }
   const after = casesIn(nw)
-  if (after !== 7) throw new Error(`Add sample cases left ${after} cases in the Northwind folder, expected 7`)
+  if (after !== 10) throw new Error(`Add sample cases left ${after} cases in the Northwind folder, expected 10`)
   northwindAdded = northwindAdded || after
-  if (!existsSync(join(nw, 'fixtures')) || readdirSync(join(nw, 'fixtures')).length !== 6) throw new Error('Add sample cases did not write the fixtures')
+  if (!existsSync(join(nw, 'fixtures')) || jsonIn(join(nw, 'fixtures')) !== 9) throw new Error('Add sample cases did not write the fixtures')
   const northwindResult = await press(/clean order/)
   if (!/Finished/.test(northwindResult)) throw new Error(`the Northwind clean order did not finish: ${northwindResult.slice(-450)}`)
   const second = ok(await call('POST', '/api/clients/northwind-copy/add-samples'), 200, 'add samples again') as { added: string[] }

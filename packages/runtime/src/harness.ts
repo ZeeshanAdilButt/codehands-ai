@@ -610,7 +610,7 @@ export class Harness {
           const emit = async (data: Record<string, unknown>) => {
             if (!signal.aborted) await d.sink.write({ ...ids, type: 'runner.event', nodeId, data: { visit, tool: name, ...data } })
           }
-          const noop = tool.standIn && standsIn(!!tool.standIn.read) ? () => tool.standIn!.answer as T : undefined
+          const noop = tool.standIn && (standsIn(!!tool.standIn.read) || (tool.standIn.anyBox && !!replay)) ? () => tool.standIn!.answer as T : undefined
           return broker.call<T>(nodeId, 'tool', name, input, async () => ({ output: (await tool.call(input, { ...toolDeps, emit })) as T }), { attempt, visit, noop, signal })
         },
       },

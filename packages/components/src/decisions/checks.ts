@@ -15,6 +15,7 @@ export function parseCheck(text: string): Check | undefined {
   const t = text.trim().toLowerCase()
   if (t === 'all products found') return (o) => o.lines.filter((l) => !l.found).map((l) => `The product ${named(l)} is not known`)
   if (t === 'customer found') return (o) => (o.customerFound ? [] : [o.customerName ? `The customer ${o.customerName} is not known` : 'The order does not say who the customer is'])
+  if (t === 'order number given') return (o) => (o.poNumber?.trim() ? [] : ['The order has no number, so nobody can say whether it came before'])
   if (t === 'no price mismatch') {
     return (o) => o.lines.filter((l) => l.found && !l.priceOk).map((l) => `The price of ${named(l)} is ${money(l.unitPrice!)} in the order and ${money(l.erpPrice!)} with us`)
   }
