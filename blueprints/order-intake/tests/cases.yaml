@@ -3,7 +3,7 @@ cases:
     start: { email: fixtures/01-clean-order.json }
     expect:
       status: finished
-      path: [email, kind, text, read, verify, safe, create]
+      path: [email, kind, text, read, verify, safe, numbered, seen, create]
       outputs: { read.poNumber: PO-1042, safe.passed: true }
   - name: unknown product goes to the order desk and waits
     start: { email: fixtures/02-unknown-product.json }
@@ -35,3 +35,21 @@ cases:
     start: { email: fixtures/06-two-orders.json }
     expect:
       status: finished
+  # The next two find the order of the first case, so run that one before them.
+  - name: the same order in a second email is a repeat
+    start: { email: fixtures/repeats/07-same-order-again.json }
+    answers: [{ decision: rejected, by: desk, comment: a repeat }]
+    expect:
+      status: finished
+      path: [email, kind, text, read, verify, safe, numbered, seen, again]
+  - name: the same number with another quantity shows what changed
+    start: { email: fixtures/repeats/08-same-number-changed.json }
+    expect:
+      status: waiting
+      path: [email, kind, text, read, verify, safe, numbered, seen, again]
+      outputs: { seen.why.1: "Line 1, BOLT-M8: 200 before, 300 now" }
+  - name: an order without a number goes to the order desk
+    start: { email: fixtures/repeats/09-no-number.json }
+    expect:
+      status: waiting
+      path: [email, kind, text, read, verify, safe, numbered, again]

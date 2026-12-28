@@ -117,6 +117,82 @@
       }
     },
     {
+      "id": "numbered",
+      "label": "Does it have a number?",
+      "kind": "decision",
+      "purpose": "Without an order number nobody can say whether the order came before.",
+      "use": "decisions/checks",
+      "config": {
+        "checks": [
+          "order number given"
+        ]
+      },
+      "inputs": {
+        "verified": {
+          "first": [
+            "$.nodes.desk.data",
+            "$.nodes.verify"
+          ]
+        }
+      }
+    },
+    {
+      "id": "seen",
+      "label": "Did we have it before?",
+      "kind": "code",
+      "purpose": "Writes down that this order is being created, and finds out whether an earlier run did it.",
+      "use": "code/claim-once",
+      "config": {
+        "table": "orders_done"
+      },
+      "inputs": {
+        "who": {
+          "first": [
+            "$.nodes.desk.data.customerId",
+            "$.nodes.verify.customerId"
+          ]
+        },
+        "number": {
+          "first": [
+            "$.nodes.desk.data.poNumber",
+            "$.nodes.verify.poNumber"
+          ]
+        },
+        "about": {
+          "first": [
+            "$.nodes.desk.data",
+            "$.nodes.verify"
+          ]
+        },
+        "message": "$.trigger.messageId"
+      }
+    },
+    {
+      "id": "again",
+      "label": "A new order or a repeat?",
+      "kind": "review",
+      "purpose": "A person says whether the customer wants the order a second time.",
+      "use": "reviews/person",
+      "config": {
+        "who": "order desk",
+        "question": "This may be an order we already have. Approve it only if the customer wants it as a new order."
+      },
+      "inputs": {
+        "data": {
+          "first": [
+            "$.nodes.desk.data",
+            "$.nodes.verify"
+          ]
+        },
+        "why": {
+          "first": [
+            "$.nodes.seen.why",
+            "$.nodes.numbered.failed"
+          ]
+        }
+      }
+    },
+    {
       "id": "create",
       "label": "Create the order",
       "kind": "action",
@@ -128,6 +204,7 @@
       "inputs": {
         "order": {
           "first": [
+            "$.nodes.again.data",
             "$.nodes.desk.data",
             "$.nodes.verify"
           ]
@@ -164,7 +241,7 @@
     {
       "from": "safe",
       "port": "yes",
-      "to": "create"
+      "to": "numbered"
     },
     {
       "from": "safe",
@@ -173,6 +250,36 @@
     },
     {
       "from": "desk",
+      "port": "approved",
+      "to": "numbered"
+    },
+    {
+      "from": "numbered",
+      "port": "yes",
+      "to": "seen"
+    },
+    {
+      "from": "numbered",
+      "port": "no",
+      "to": "again"
+    },
+    {
+      "from": "seen",
+      "port": "new",
+      "to": "create"
+    },
+    {
+      "from": "seen",
+      "port": "same",
+      "to": "again"
+    },
+    {
+      "from": "seen",
+      "port": "changed",
+      "to": "again"
+    },
+    {
+      "from": "again",
       "port": "approved",
       "to": "create"
     }

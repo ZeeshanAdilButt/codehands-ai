@@ -1,6 +1,5 @@
 import type { ModelRequest } from '@ap/ports'
-import { defineBlueprint } from '@ap/blueprints'
-import { addClaimTable } from '../_kit.ts'
+import { addClaimTable, defineBlueprint } from '@ap/blueprints'
 import { addNordline, restoreNordline } from '../_nordline.ts'
 import checkClaim from './components/check-claim.ts'
 import createCreditNote from './components/create-credit-note.ts'

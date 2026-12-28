@@ -28,7 +28,7 @@ describe('order intake end to end (fake model, fake ERP)', () => {
   it('creates the clean order without a person', async () => {
     expect(await status('<m1001@northwind.example>')).toBe('finished')
     const r = (await p.services.runs.get(T, byMsg['<m1001@northwind.example>']))!
-    expect(r.nodes.map((n) => n.nodeId)).toEqual(['email', 'kind', 'text', 'read', 'verify', 'safe', 'create'])
+    expect(r.nodes.map((n) => n.nodeId)).toEqual(['email', 'kind', 'text', 'read', 'verify', 'safe', 'numbered', 'seen', 'create'])
     expect(seed.erpApi.orders.some((o) => o.body.reference === 'PO-1042')).toBe(true)
   })
 

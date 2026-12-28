@@ -58,7 +58,7 @@ describe('the generator brings the blueprint samples along', () => {
     expect(readFileSync(join(dir, 'tests', 'cases.yaml'), 'utf8').replace(/\r\n/g, '\n')).toBe(bpCases)
     expect(readdirSync(join(dir, 'fixtures')).sort()).toEqual(readdirSync(join(repoRoot, 'blueprints', 'order-intake', 'fixtures')).sort())
     const cases = (parseYaml(bpCases) as any).cases
-    expect(cases).toHaveLength(7)
+    expect(cases).toHaveLength(10)
     for (const k of cases) expect(existsSync(join(dir, Object.values(k.start)[0] as string))).toBe(true)
     expect(JSON.parse(readFileSync(join(dir, 'blueprint.json'), 'utf8')).name).toBe('order-intake')
   })
@@ -82,7 +82,7 @@ describe('samples and Run a test on the workflow', () => {
     expect(r.source).toBe('folder')
     expect(r.blueprint).toBe('order-intake')
     expect(r.canAddSamples).toBe(false)
-    expect(r.samples).toHaveLength(7)
+    expect(r.samples).toHaveLength(10)
     expect(r.samples[0].label).toMatch(/Blueprint sample: clean order/)
     expect(r.samples.find((s: any) => /unknown product goes/.test(s.label)).expectedStatus).toBe('waiting')
   })
@@ -101,7 +101,7 @@ describe('samples and Run a test on the workflow', () => {
     expect(r.body.label).toBe('draft')
     expect(outcome.kind).toBe('finished')
     expect(outcome.headline).toBe('Finished')
-    expect(outcome.path.map((p: any) => p.id)).toEqual(['email', 'kind', 'text', 'read', 'verify', 'safe', 'create'])
+    expect(outcome.path.map((p: any) => p.id)).toEqual(['email', 'kind', 'text', 'read', 'verify', 'safe', 'numbered', 'seen', 'create'])
     expect(outcome.path.every((p: any) => p.state === 'ok')).toBe(true)
     expect(outcome.outputs.rows.length).toBeGreaterThan(0)
     expect(JSON.stringify(outcome)).not.toMatch(/\[object|undefined/)
@@ -271,7 +271,7 @@ describe('samples and Run a test on the workflow', () => {
     }
     const info = (await demo('/api/workflows/order-intake/samples')).body
     expect(info.source).toBe('blueprint')
-    expect(info.samples.length).toBe(7)
+    expect(info.samples.length).toBe(10)
     expect(info.labels).toContain('live')
     const r = await demo('/api/workflows/order-intake/test-run', { sample: 'case:0', label: 'live' })
     expect(r.status).toBe(202)
@@ -293,7 +293,7 @@ describe('add the blueprint samples to a folder that has none', () => {
     return dir
   }
 
-  it('shows the folder as having no sample, then adds 7 cases and 6 fixtures', async () => {
+  it('shows the folder as having no sample, then adds 10 cases and 9 fixtures', async () => {
     const dir = emptied()
     const before = (await call('GET', '/api/workflows/order-intake/samples')).body
     expect(before.samples).toEqual([])
@@ -305,11 +305,11 @@ describe('add the blueprint samples to a folder that has none', () => {
 
     const r = await call('POST', '/api/clients/acme-orders/add-samples')
     expect(r.status).toBe(200)
-    expect(r.body.added).toHaveLength(7)
-    expect(r.body.fixtures).toHaveLength(6)
-    expect(readdirSync(join(dir, 'fixtures'))).toHaveLength(6)
+    expect(r.body.added).toHaveLength(10)
+    expect(r.body.fixtures).toHaveLength(9)
+    expect(readdirSync(join(dir, 'fixtures'), { recursive: true }).filter((f) => String(f).endsWith('.json'))).toHaveLength(9)
     const after = (await call('GET', '/api/workflows/order-intake/samples')).body
-    expect(after.samples).toHaveLength(7)
+    expect(after.samples).toHaveLength(10)
     expect(after.canAddSamples).toBe(false)
     expect((await testRun('order-intake', { sample: 'case:0' })).outcome.kind).toBe('finished')
   })
@@ -327,10 +327,10 @@ describe('add the blueprint samples to a folder that has none', () => {
     const mine = { name: 'my own case', input: { note: '<note>' }, expect: 'something' }
     writeFileSync(join(dir, 'tests', 'cases.yaml'), `workflow: order-intake\ncases:\n  - name: my own case\n    input: { note: "<note>" }\n    expect: something\n`)
     const r = await call('POST', '/api/clients/acme-orders/add-samples')
-    expect(r.body.added).toHaveLength(7)
+    expect(r.body.added).toHaveLength(10)
     const cases = (parseYaml(readFileSync(join(dir, 'tests', 'cases.yaml'), 'utf8')) as any).cases
     expect(cases[0]).toEqual(mine)
-    expect(cases).toHaveLength(8)
+    expect(cases).toHaveLength(11)
   })
 
   it('does not add anything when the folder already has a usable case', async () => {

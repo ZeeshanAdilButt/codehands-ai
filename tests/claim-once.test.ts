@@ -74,4 +74,17 @@ describe('claim once', () => {
     const v = (await p.services.runs.get(T, again.runId))!
     expect(v.nodes.find((n) => n.nodeId === 'seen')!.port).toBe('new')
   })
+
+  it('goes on in a replay that asks something else, and writes nothing', async () => {
+    await deploy(p, FLOW.replace('ABOUT', about(5)))
+    const first = await runOnce(p, 'claims', mail('BE-6'))
+    await deploy(p, FLOW.replace('ABOUT', about(6)))
+    const rows = async () => (await p.services.clientTables.rows(T, 'live').find('order_claims')).rows
+    const before = await rows()
+    const bundleId = (await p.services.deployments.labels(T, 'claims')).live!.bundleId
+    const again = await p.engine.replay({ tenantId: T, sourceRunId: first.run.id, bundleId })
+    const v = (await p.services.runs.get(T, again.runId))!
+    expect(v.nodes.find((n) => n.nodeId === 'seen')).toMatchObject({ status: 'ok', port: 'new' })
+    expect(await rows()).toEqual(before)
+  })
 })

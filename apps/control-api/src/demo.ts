@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { parseWorkflowYaml } from '@ap/core'
 import type { RawEmail } from '@ap/ports'
+import { addClaimTable } from '@ap/blueprints'
 import { FakeMailbox, createPgliteDatabase } from '@ap/adapters'
 import { FakeErpApi, defaultPrompts, seedErp } from '@ap/components'
 import { GUEST_ACTOR, GUEST_WORKSPACE } from '@ap/services'
@@ -50,6 +51,8 @@ export async function seedOrderIntake(p: Platform, tenantId = 'demo-shop', o: { 
   await s.connections.upsert(tenantId, { name: 'erp', env: 'live', kind: 'pglite', settings: { instance: 'erp-main' }, readOnly: true, rateLimitPerMin: 600 })
   await s.connections.upsert(tenantId, { name: 'erp-api', env: 'live', kind: 'fake', settings: { instance: 'erp-api-main' }, readOnly: false, rateLimitPerMin: 120 })
 
+  await addClaimTable(p, tenantId, 'order-intake', 'orders_done')
+
   await s.policy.set(tenantId, 'order-intake', { id: 'big-orders-need-review', component: 'actions/*', when: { path: 'order.total', gt: 10000 }, then: 'review', message: 'Orders above 10,000 need a person to approve them first' })
   await s.budgets.set(tenantId, 'run', { maxCostUsd: 0.5, maxSteps: 200, maxSeconds: 300 })
   await s.budgets.set(tenantId, 'tenant-day', { maxCostUsd: 5 })
@@ -92,6 +95,11 @@ export async function refreshGuestSamples(p: Platform): Promise<void> {
   // the day is part of the message id, so two processes that do this at once start each order only once
   const day = new Date().toISOString().slice(0, 10)
   const mailbox = new FakeMailbox()
-  mailbox.deliver(...mails.map((m) => ({ ...m, messageId: `${day}-${m.messageId}` })))
+  // and part of the order numbers, else each order would be a repeat of the one from the last time
+  const numbered = (text: string) => text.replace(/\bPO-\d+/g, (n) => `${n}${day.replaceAll('-', '')}`)
+  mailbox.deliver(...mails.map((m) => ({
+    ...m, messageId: `${day}-${m.messageId}`, subject: numbered(m.subject), body: numbered(m.body),
+    attachments: m.attachments?.map((x) => (typeof x.data === 'string' ? { ...x, data: numbered(x.data) } : x)),
+  })))
   await p.services.ingress.pollMailbox(GUEST_WORKSPACE, 'orders-mailbox', mailbox)
 }

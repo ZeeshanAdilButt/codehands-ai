@@ -1,7 +1,6 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync, existsSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { createPgliteDatabase } from '@ap/adapters'
-import { parseClientTables } from '@ap/core'
 import type { Database, Http, HttpRequest, HttpResponse } from '@ap/ports'
 
 /**
@@ -85,17 +84,6 @@ export async function addFakeApi(p: any, tenantId: string, name: string, prefix:
   p.registerHttp(instance, api)
   await p.services.connections.upsert(tenantId, { name, env: 'live', kind: 'fake', settings: { instance }, readOnly: false, rateLimitPerMin: 600 })
   return api
-}
-
-/**
- * The data table `code/claim-once` writes to, made the way a client's own tables.yaml is applied. A table belongs to one
- * folder of a workspace, so each blueprint has a name of its own for it.
- */
-export async function addClaimTable(p: any, tenantId: string, blueprint: string, table: string): Promise<void> {
-  const folder = `blueprint:${blueprint}`
-  const defs = parseClientTables(`tables: { ${table}: { columns: { key: text, run_id: text, step: text, at: timestamp, about: json }, key: [key] } }`)
-  const plan = await p.services.clientTables.plan(tenantId, folder, defs)
-  if (plan.statements.length) await p.services.clientTables.apply(tenantId, folder, defs, { hash: plan.hash, by: folder })
 }
 
 /** `12,50`, `1.250,00`, `1,250.00` and `12.5` all read as numbers. Used by the fake models to play a careful reader. */

@@ -353,7 +353,7 @@ export interface Tool {
    * What an action box is told in a replay when this call is not in the record, so the replay can carry on without
    * doing it. `read` marks a call that asks for data: with no recorded run at all it stays a miss.
    */
-  standIn?: { answer: unknown; read?: boolean }
+  standIn?: { answer: unknown; read?: boolean; /** Also in a box that is not an Action. */ anyBox?: boolean }
   call(input: unknown, deps: ToolDeps): Promise<unknown>
 }
 

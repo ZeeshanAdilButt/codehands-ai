@@ -4,12 +4,14 @@ import { defineComponent } from '../define.ts'
 
 /** What is done, as far as it says whether the same thing came again. Anything else in the data is left out. */
 const About = z.object({
-  lines: z.array(z.object({ item: z.string().nullish(), qty: z.number().nullish() })).default([]),
+  /** `item` names the product; without it the `sku` or the `description` does. */
+  lines: z.array(z.object({ item: z.string().nullish(), sku: z.string().nullish(), description: z.string().nullish(), qty: z.number().nullish() })).default([]),
   total: z.number().nullish(),
 })
 type About = z.infer<typeof About>
 
 const money = (n: number) => n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+const named = (l: About['lines'][number]) => l.item ?? l.sku ?? l.description
 const plain = (s: string) => s.trim().toLowerCase().replace(/\s+/g, ' ')
 const day = (iso: string) => new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', timeZone: 'UTC' })
 
@@ -18,10 +20,10 @@ export function differences(was: About, now: About): string[] {
   const out: string[] = []
   for (let i = 0; i < Math.max(was.lines.length, now.lines.length); i++) {
     const [a, b] = [was.lines[i], now.lines[i]]
-    if (!a) out.push(`Line ${i + 1} is new: ${b!.qty} of ${b!.item}`)
-    else if (!b) out.push(`Line ${i + 1} is gone: it was ${a.qty} of ${a.item}`)
-    else if (a.item !== b.item) out.push(`Line ${i + 1}: ${a.qty} of ${a.item} before, ${b.qty} of ${b.item} now`)
-    else if (a.qty !== b.qty) out.push(`Line ${i + 1}, ${a.item}: ${a.qty} before, ${b.qty} now`)
+    if (!a) out.push(`Line ${i + 1} is new: ${b!.qty} of ${named(b!)}`)
+    else if (!b) out.push(`Line ${i + 1} is gone: it was ${a.qty} of ${named(a)}`)
+    else if (named(a) !== named(b)) out.push(`Line ${i + 1}: ${a.qty} of ${named(a)} before, ${b.qty} of ${named(b)} now`)
+    else if (a.qty !== b.qty) out.push(`Line ${i + 1}, ${named(a)}: ${a.qty} before, ${b.qty} now`)
   }
   if (typeof was.total === 'number' && typeof now.total === 'number' && was.total !== now.total) out.push(`The total: ${money(was.total)} before, ${money(now.total)} now`)
   return out
@@ -48,12 +50,14 @@ export default defineComponent({
     /** The number that is only used once, like an order number. */
     number: z.string().nullish(),
     about: About,
+    /** The id of the email it came in. A draft or a test that plays the same email once more is then not told it was done before; a live run always is. */
+    message: z.string().nullish(),
   }),
   output: z.object({ runId: z.string().optional(), why: z.array(z.string()) }),
   async run({ input, config, ctx }) {
     if (!input.number?.trim()) throw new InputError('there is no number to tell this one from another, so nobody can say whether it was done before')
     const key = [input.who ?? 'unknown', input.number].map(plain).join(' / ')
-    const r = await ctx.tools.call<{ mine: boolean; runId?: string; at?: string; about?: unknown }>('table-claim', { table: config.table, key, about: input.about })
+    const r = await ctx.tools.call<{ mine: boolean; runId?: string; at?: string; about?: unknown }>('table-claim', { table: config.table, key, about: input.message ? { ...input.about, message: input.message } : input.about })
     if (r.mine) return exit('new', { why: [] })
     const changed = differences(About.parse(r.about ?? {}), input.about)
     const seen = `${input.number} came in before: run ${r.runId?.slice(-8)}${r.at ? ` on ${day(r.at)}` : ''}`

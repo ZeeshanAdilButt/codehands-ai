@@ -154,12 +154,12 @@ describe('the console server as the desktop app runs it', () => {
         return { status: res.status, body: text ? JSON.parse(text) : null }
       }
       const r = await runTestRunFlow({ call, location: join(scratch, 'projects-testrun'), project: 'Northwind Check', identity })
-      expect(r.casesGenerated).toBe(7)
-      expect(r.fixturesGenerated).toBe(6)
+      expect(r.casesGenerated).toBe(10)
+      expect(r.fixturesGenerated).toBe(9)
       expect(r.firstResult).toMatch(/Finished/)
       expect(r.waitResult).toMatch(/Waiting for a person/)
       expect(r.northwindBefore).toEqual({ samples: 0, canAdd: true })
-      expect(r.northwindAdded).toBe(7)
+      expect(r.northwindAdded).toBe(10)
       expect(r.northwindResult).toMatch(/Finished/)
       expect(r.pdfResult).toMatch(/^finished/)
     } finally {

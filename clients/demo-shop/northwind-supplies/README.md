@@ -13,6 +13,9 @@ Customers email purchase orders as attachments. The workflow reads each order, c
 | Check against the ERP | code | library `code/verify-erp` |
 | Safe to create? | decision | library `decisions/checks` |
 | Order desk looks at it | review | library `reviews/person` |
+| Does it have a number? | decision | library `decisions/checks` |
+| Did we have it before? | code | library `code/claim-once` |
+| A new order or a repeat? | review | library `reviews/person` |
 | Create the order | action | library `actions/erp-create-order` |
 
 ## Connections

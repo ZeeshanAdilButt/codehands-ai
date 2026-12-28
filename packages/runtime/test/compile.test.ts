@@ -14,7 +14,7 @@ describe('IR and compiler', () => {
   it('parses the order intake workflow and compiles it with no errors or warnings', () => {
     const c = compileWorkflow(load(), registry)
     expect(c.triggerId).toBe('email')
-    expect([...c.loops.get('each_file')!].sort()).toEqual(['create', 'desk', 'read', 'safe', 'text', 'verify'])
+    expect([...c.loops.get('each_file')!].sort()).toEqual(['again', 'create', 'desk', 'numbered', 'read', 'safe', 'seen', 'text', 'verify'])
     expect(c.warnings).toEqual([])
   })
 

@@ -1,6 +1,6 @@
 import { FakeMailbox, createPgliteDatabase } from '@ap/adapters'
 import { FakeErpApi, orderIntakeModel, seedErp } from '@ap/components'
-import { defineBlueprint } from '@ap/blueprints'
+import { addClaimTable, defineBlueprint } from '@ap/blueprints'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -10,8 +10,13 @@ const here = fileURLToPath(new URL('.', import.meta.url))
 /** Order intake: the first blueprint, for a typical distributor. Uses only shared components. */
 export default defineBlueprint(import.meta.url, {
   fakeModel: orderIntakeModel,
+  setupAgain: true,
+  /** Safe to run again: a workspace that has the connections, stand-ins or real ones, only gets the table if it is missing. */
   async setup(p, tenantId) {
     const s = p.services
+    await addClaimTable(p, tenantId, 'order-intake', 'orders_done')
+    const have = new Set((await s.connections.list(tenantId)).map((c: { name: string }) => c.name))
+    if (have.has('erp') && have.has('erp-api')) return {}
     const erp = await createPgliteDatabase()
     await seedErp(erp)
     const erpApi = new FakeErpApi()

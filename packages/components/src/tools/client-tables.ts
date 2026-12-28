@@ -47,12 +47,15 @@ export const tableUpdate: Tool = {
  * Writes down that this is being done, unless somebody already did. The insert decides, so of two runs at the same
  * moment only one gets it. The run and the time are filled in here and are not part of the input: a replay asks the same
  * question as the first time, and gets the recorded answer. A box that is tried again after a crash finds its own row.
+ * Outside live, a run that plays the same email (`about.message`) as an earlier run takes the row over, so a sample can be
+ * tried many times. The same thing twice in one run is still found.
  */
 export const tableClaim: Tool = {
   name: 'table-claim',
   description: 'Writes a row {key, run_id, step, at, about} unless the key is taken. Input {table, key, about}. Answers {mine, runId, at, about} of the row that is there; `mine` is true when it is from this very step of this run.',
   inputSchema: schema({ key: { type: 'string' }, about: object }, ['key', 'about']),
-  standIn: { answer: { mine: true } },
+  // a changed prompt can read another quantity than the recorded one: the replay goes on as for a new order, and writes nothing
+  standIn: { answer: { mine: true }, anyBox: true },
   async call(input, deps) {
     const { table, key, about } = input as { table: string; key: string; about: TableRow }
     const { runId, step } = deps.scope
@@ -62,6 +65,12 @@ export const tableClaim: Tool = {
     if ((await rows.insert(table, mine)).inserted) return { mine: true, runId, at: mine.at, about }
     const [there] = (await rows.find(table, { where: { key } })).rows
     if (!there) throw new Error(`the row "${key}" of the table "${table}" is taken and cannot be read`)
+    const message = (a: unknown) => (a as { message?: unknown } | null | undefined)?.message
+    if (deps.scope.environment !== 'live' && there.run_id !== runId && message(about) && message(about) === message(there.about)) {
+      const { key: _key, ...row } = mine
+      await rows.update(table, { key }, row)
+      return { mine: true, runId, at: mine.at, about }
+    }
     return { mine: there.step === step, runId: there.run_id, at: there.at, about: there.about }
   },
 }

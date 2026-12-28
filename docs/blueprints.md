@@ -8,7 +8,7 @@ Everything here runs in the demo engine with fakes. No blueprint calls a paid mo
 
 | Blueprint | For | What it does | Person asked | Test set |
 | --- | --- | --- | --- | --- |
-| `order-intake` | wholesale, distribution, manufacturing | Emailed purchase orders are read, checked against the ERP and created, or sent to the order desk | order desk | 7 cases, passing |
+| `order-intake` | wholesale, distribution, manufacturing | Emailed purchase orders are read, checked against the ERP and created, or sent to the order desk. The same order in a second email goes to the order desk too | order desk | 10 cases, passing |
 | `invoice-matching` | wholesale, manufacturing, construction, retail | Supplier invoices are read and matched to the purchase order and goods received, then posted, or sent to accounts payable (duplicates always held) | accounts payable | 7 cases, passing |
 | `support-ticket-triage` | software, e-commerce, services | Support email is sorted, matched to help articles, and a suggested reply is put on the ticket (never sent). Urgent or unsure goes to senior support first | senior support | 7 cases, passing |
 | `lead-qualifying` | software, agencies, b2b services | A web form is checked against the CRM, scored against the ideal customer, filed hot (sales told), nurture, or dropped | none (sales acts on the message) | 6 cases, passing |

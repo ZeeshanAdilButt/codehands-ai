@@ -117,6 +117,7 @@ edges:
 ```
 
 - `about` may be the whole order: only `lines` (`item`, `qty`) and `total` are kept and compared.
+- `message`, the id of the email, is optional. With it a draft or a test can play the same email again without being told that it was done before. A live run is always told.
 - The table is one of the workspace's [data tables](console.md#data-tables), with the columns `key`, `run_id`, `step` (text), `at`
   (timestamp) and `about` (json), and `key: [key]`.
 - Of two runs at the same moment one gets `new`. A box that is tried again after a crash finds its own row and gets `new`.
