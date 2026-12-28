@@ -8,6 +8,7 @@ You need no real mailbox, ERP or help desk: the systems in it are practice syste
 1. On **Home**, choose Claude Code or Codex if you want real answers. Each step then counts toward the limit of your plan. Without it, practice answers are used: they are free and always the same. Parts 1 and 2 work with them. In part 3, Ask AI needs Claude Code or Codex.
 2. Open the order workflow. In the side menu, under **Workflows**, it is called `order-intake` in the desktop app and `northwind-supplies` when you start from the source code.
 3. In the tab **Try and change**, open the list under **Try it with**. The samples may be there already: each name starts with **Blueprint sample:**, and the closed list cuts off the longer ones. If there are none, scroll down to **This workflow has no sample yet** and press **Add the samples**.
+   If it says **Code Hands AI came with a newer version of this example**, press **Use the newer version**. An app that was installed before keeps the old steps until you do.
 4. Go through all three parts twice, on the computer you will use, with the answers you will give.
 5. Finish what still waits in **Review**, so that the new order is easy to find.
 6. If every page says **You still use the password made at the first start**, press **Change the password**.
@@ -20,7 +21,7 @@ Just before you start, run part 1 once. If the plan has reached its limit, you f
 
 1. Open the order workflow and stay in **Try and change**.
 2. Under **Try it with**, choose **clean order is created without a person** and press **Run**.
-3. Go down the steps slowly. The email was sorted as an order. The file was read. The customer, the products and the prices were checked against the ERP. The order was created, and the last step shows its number.
+3. Go down the steps slowly. The email was sorted as an order. The file was read. The customer, the products and the prices were checked against the ERP. Then it looked whether the order has a number and whether we had it before. The order was created, and the last step shows its number.
 
 **Say:** "The AI only did two of these steps: it sorted the email and it read the file. The checks are normal code, so they give the same result every time."
 

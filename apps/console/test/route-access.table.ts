@@ -373,6 +373,7 @@ export const TABLE: Record<string, Entry> = {
   'GET /api/clients/:name/files': w({ params: client }),
   'GET /api/workflows/:name/folder': w({ params: wf, same: 'only the name of the folder, which is the same in both; code-tab.test.ts checks that a folder of the other is not found' }),
   'POST /api/workflows/:name/folder': w({ params: { name: () => 'no-such-workflow' }, control: [404], reads: true }),
+  'POST /api/workflows/:name/example': w({ params: { name: () => 'no-such-workflow' }, control: [404], reads: true }),
   'GET /api/clients/:name/file': w({ params: client, query: () => 'path=notes.md' }),
   'PUT /api/clients/:name/file': w({ params: client, body: () => ({ path: 'no-such-file.md', content: 'x', hash: 'x' }), control: [404], reads: true }),
   'GET /api/clients/:name/changes': w({ params: client }),

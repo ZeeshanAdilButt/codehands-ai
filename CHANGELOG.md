@@ -78,6 +78,7 @@ before runs has no number after the next upgrade: it is used, but the screen say
 
 ### Fixed
 
+- An app that is already installed offers the newer version of an example, in Try and change and under Run a test. The button makes it the draft, with your prompts and models. Before, the old steps stayed and nothing said so.
 - Order intake: a customer who sends the same order in a second email no longer gets two orders. The order desk is asked, and sees which run had it
   and what is different. An order without a number goes to them too. Deploy the workflow again to get it.
 - Build it gives the AI the code of the examples it names, also when they come from a blueprint, and says how a step asks a model. Before, those files were missing without a word, and the AI guessed.

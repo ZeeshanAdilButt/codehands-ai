@@ -1,5 +1,5 @@
 /** The files of a workflow that hold changes its draft does not have. Null when a test runs what the files say. */
-export interface Behind { folder: string; bundleId: string; files: string[]; /** Steps whose model was chosen on screen, which a deploy from the files undoes. */ models: string[] }
+export interface Behind { /** An example without files of its own: a newer one came with the app. */ example?: boolean; folder: string; bundleId: string; files: string[]; /** Steps whose model was chosen on screen, which a deploy from the files undoes. */ models: string[] }
 
 const listed = (all: string[]) => (all.length > 1 ? `${all.slice(0, -1).join(', ')} and ${all.at(-1)}` : all[0])
 const name = (path: string) => (path === 'workflow.yaml' ? 'the workflow' : /^prompts\/(.+)\.md$/.exec(path)?.[1].replace(/^/, 'the prompt ') ?? path)
