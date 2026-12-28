@@ -62,4 +62,10 @@ describe('decisions/checks', () => {
       'The product X is not known', 'The customer Nobody is not known', 'The price of BOLT is 2.00 in the order and 1.00 with us', 'The total is 12,000.00, and from 10,000.00 on a person decides',
     ])
   })
+  it('asks about what only the reader of the file saw, and about nothing else it noticed', () => {
+    const order = { currency: 'USD', customerId: 'C', customerFound: true, lines: [], allFound: true, total: 1 }
+    const check = parseCheck('nothing hidden in the file')!
+    expect(check(order)).toEqual([])
+    expect(check(order, ['Word files have no fixed pages', 'sheet "Order": row 4 is hidden'])).toEqual(['In the file, sheet "Order": row 4 is hidden'])
+  })
 })

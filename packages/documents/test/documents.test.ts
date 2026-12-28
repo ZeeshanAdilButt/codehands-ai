@@ -104,6 +104,22 @@ describe('document store', () => {
     await root.close()
   })
 
+  it('checks a PDF for hidden text once when it was read by a version that did not look for it', async () => {
+    const { root, documents, s } = await store()
+    const at = { tenantId: 't1', key: 't1/mail/abc/po.pdf' }
+    await documents.put(at.key, fx('po-4104-hidden-line.pdf'), { contentType: 'application/pdf' })
+    const first = await s.read(at)
+    await root.forTenant('t1').query(`update document_reads set warnings = '[]', reader_version = '6.5.438'`)
+    const again = await s.read(at)
+    expect(again.warnings).toEqual([expect.stringContaining('hidden text')])
+    expect(again).toMatchObject({ documentId: first.documentId, text: first.text })
+    const read = vi.spyOn(reader, 'read')
+    expect((await s.read(at)).warnings).toEqual(again.warnings)
+    expect(read).not.toHaveBeenCalled()
+    read.mockRestore()
+    await root.close()
+  })
+
   it('links extracted fields to page and position, each line to its own place, and flags what is not in the document', async () => {
     const { root, documents, s } = await store()
     await documents.put('t1/mail/abc/po.pdf', fx('po-3107.pdf'), { contentType: 'application/pdf' })
