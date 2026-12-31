@@ -1,8 +1,6 @@
 import { JOBS } from './jobs.js'
 
 const $ = (id) => document.getElementById(id)
-const SVG = 'http://www.w3.org/2000/svg'
-const ICONS = { done: 'm5 9.4 2.8 2.8L13.2 6', stop: 'M9 4.8v5M9 13v.2', wait: '' }
 
 function el(tag, props = {}, ...children) {
   const node = Object.assign(document.createElement(tag), props)
@@ -10,87 +8,100 @@ function el(tag, props = {}, ...children) {
   return node
 }
 function icon(name) {
-  const s = document.createElementNS(SVG, 'svg')
-  for (const [k, v] of Object.entries({ viewBox: '0 0 18 18', 'aria-hidden': 'true', class: `mark ${name}` })) s.setAttribute(k, v)
-  const path = document.createElementNS(SVG, 'path')
-  path.setAttribute('d', ICONS[name])
-  s.append(path)
-  return s
+  const node = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+  const use = document.createElementNS('http://www.w3.org/2000/svg', 'use')
+  node.setAttribute('aria-hidden', 'true')
+  use.setAttribute('href', `#i-${name}`)
+  node.append(use)
+  return node
 }
 
-/* ---- the run: it stands still where the workflow stopped, and goes on when the visitor decides ---- */
+/* ---- the app window: every run in it stands still until the visitor decides ---- */
 
+const answers = new Map() // what the visitor chose, for each job
 let current = JOBS[0]
 
-function drawPaper({ title, text, rows = [], sum, note, hidden }) {
+function drawPaper({ title, text, rows = [], sum, note }) {
   const row = ([a, b], className = '') => el('div', { className }, el('dt', { textContent: a }), el('dd', { textContent: b }))
   return el('div', { className: 'paper' },
-    el('h3', { textContent: title }), el('p', { textContent: text }),
+    el('p', { className: 'name', textContent: title }), el('p', { textContent: text }),
     rows.length ? el('dl', {}, ...rows.map((r) => row(r)), sum ? row(sum, 'sum') : null) : null,
-    note ? el('p', { className: 'note', textContent: note }) : null,
-    hidden ? el('p', { className: 'note', textContent: hidden }) : null)
+    note ? el('p', { className: 'note', textContent: note }) : null)
 }
 
-const drawStep = (state, { label, who }, told) =>
-  el('li', { className: `step ${state}` }, icon(state), el('div', {}, el('h3', { textContent: label }), told ? el('p', { textContent: told }) : null), el('span', { className: 'who', textContent: who }))
+function drawSteps({ steps }, choice) {
+  const done = choice && !choice.stops
+  const kinds = [['bot', 'AI'], ['code', 'Code'], ['user', choice ? 'You answered' : 'You are here'], ['arrow', done ? 'Done' : choice ? 'Not done' : 'Waits for you']]
+  return el('ol', { className: 'steps' }, ...steps.map((label, i) =>
+    el('li', { className: i === 2 && !choice ? 'here' : i === 3 && !done ? 'later' : '' }, el('span', { textContent: label }), el('small', {}, icon(kinds[i][0]), kinds[i][1]))))
+}
 
-function drawDecision(job, choice) {
-  if (!job.ask) return el('li', { className: 'decision free' }, el('p', { textContent: job.end }))
+function drawFields({ fields }, choice) {
+  return el('div', { className: 'fields' }, el('p', { className: 'label', textContent: choice?.fix ? 'After your changes' : 'What the AI read' }),
+    el('dl', {}, ...fields.map(([name, value, stop]) => {
+      const fixed = choice?.fix?.[name]
+      return el('div', { className: fixed ? 'fixed' : stop && !choice ? 'stop' : '' }, el('dt', { textContent: name }), el('dd', {}, fixed ?? value, fixed ? el('small', { textContent: 'by you' }) : null))
+    })))
+}
+
+function drawQuestion(job, choice) {
+  const { question, why, choices } = job
   if (choice) {
-    return el('li', { className: 'decision', tabIndex: -1 }, el('p', { textContent: `You chose: ${choice.button}` }), el('p', { textContent: choice.end }),
-      el('button', { type: 'button', className: 'again', textContent: 'Decide again', onclick: () => { show(job); $('panel').querySelector('.choices button').focus({ preventScroll: true }) } }))
+    return el('div', { className: 'ask', tabIndex: -1 }, el('h2', { className: 'question' }, icon(choice.stops ? 'x' : 'check'), choice.done), el('p', { textContent: choice.end }),
+      el('div', { className: 'choices' }, el('button', { type: 'button', className: 'app-btn', textContent: 'Undo', onclick: () => decide(job) })))
   }
-  return el('li', { className: 'decision' }, el('p', { textContent: job.ask.question }),
-    el('div', { className: 'choices' }, ...job.ask.choices.map((c) => el('button', { type: 'button', textContent: c.button, onclick: () => decide(job, c) }))))
+  return el('div', { className: 'ask', tabIndex: -1 }, el('h2', { className: 'question', textContent: question }),
+    el('p', { textContent: why }),
+    el('div', { className: 'choices' }, ...choices.map((c) => el('button', { type: 'button', className: 'app-btn', textContent: c.button, onclick: () => decide(job, c) }))))
 }
 
-function show(job, choice) {
+// All the views share one grid cell. The tallest sets its height, even after
+// a font change or resize. Only the active view is visible or focusable.
+function makeView(job, choice) {
+  const view = el('div', { className: 'run', inert: true },
+    drawQuestion(job, choice), drawSteps(job, choice),
+    el('div', { className: 'pair' }, drawPaper(job.paper), drawFields(job, choice)))
+  $('case').append(view)
+  return view
+}
+
+const views = new Map()
+let active
+function show(job) {
   current = job
-  for (const b of $('jobs').children) b.setAttribute('aria-pressed', String(b.job === job))
-  const { read, check, last } = job
-  const done = !job.ask || (choice && !choice.stops)
-  $('panel').replaceChildren(
-    el('p', { className: 'asked', textContent: job.asked }),
-    drawPaper(job.paper),
-    el('ol', {},
-      drawStep('done', read, read.take.join(', ')),
-      drawStep(check.bad ? 'stop' : 'done', check, check.bad ?? check.good),
-      drawDecision(job, choice),
-      drawStep(done ? 'done' : 'wait', last, done ? last.done : choice ? 'Not done' : 'Waits for the answer')))
+  const answer = answers.get(job)
+  if (active) active.inert = true
+  active = views.get(job).get(answer)
+  // Keep the selected run first in the DOM as well as in the tab order.
+  $('case').prepend(active)
+  active.inert = false
+  for (const b of $('queue').children) {
+    b.setAttribute('aria-pressed', String(b.job === job))
+    b.lastChild.textContent = answers.has(b.job) ? 'Answered' : ''
+  }
+  const waiting = JOBS.length - answers.size
+  $('waiting').textContent = waiting || ''
+  $('place').textContent = `${JOBS.indexOf(job) + 1} of ${JOBS.length}`
+  $('run-status').textContent = `${job.paper.title}. ${answer?.done ?? job.question}`
 }
 
 function decide(job, choice) {
-  show(job, choice)
-  $('panel').querySelector('.decision').focus({ preventScroll: true })
-}
-
-// The tallest job sets the height for all, so that the page below never moves.
-function reserve() {
-  const panel = $('panel')
-  const now = [...panel.childNodes]
-  const job = current
-  panel.style.minHeight = ''
-  let most = 0
-  for (const j of JOBS) for (const c of [undefined, ...(j.ask?.choices ?? [])]) { show(j, c); most = Math.max(most, panel.offsetHeight) }
+  if (choice) answers.set(job, choice)
+  else answers.delete(job)
   show(job)
-  panel.replaceChildren(...now)
-  panel.style.minHeight = `${most}px`
+  active.firstChild.focus({ preventScroll: true })
 }
 
 for (const job of JOBS) {
-  const button = el('button', { type: 'button', textContent: job.name, onclick: () => {
-    show(job)
-    // the tabs can be wider than a phone: the chosen one moves into view, the page does not
-    $('jobs').scrollTo({ left: button.offsetLeft - ($('jobs').clientWidth - button.offsetWidth) / 2 })
-  } })
+  views.set(job, new Map([undefined, ...job.choices].map(choice => [choice, makeView(job, choice)])))
+  const button = el('button', { type: 'button', onclick: () => show(job) }, el('span', { textContent: job.paper.title }), el('small', { textContent: job.name }), el('small', { className: 'state' }))
   button.job = job
-  $('jobs').append(button)
+  $('queue').append(button)
 }
+const step = (by) => show(JOBS[(JOBS.indexOf(current) + by + JOBS.length) % JOBS.length])
+$('before').addEventListener('click', () => step(-1))
+$('after').addEventListener('click', () => step(1))
 show(current)
-
-let width = 0
-new ResizeObserver(([e]) => { if (e.contentRect.width !== width) { width = e.contentRect.width; reserve() } }).observe(document.body)
-document.fonts?.ready.then(reserve)
 
 // A Mac cannot start the Windows app, so it sees the commands first.
 if (/^mac/i.test(navigator.userAgentData?.platform ?? navigator.platform)) {
