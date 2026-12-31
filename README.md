@@ -4,6 +4,8 @@
 
 Code Hands AI is a platform for building and running agentic AI systems for client businesses. You describe a process in a chat, it turns your answers into a working workflow, and it runs that workflow with a person at the risky points, a full record of every step, and a cost on every call.
 
+See it at work on [codehandsai.com](https://codehandsai.com), or [download the Windows app](https://github.com/ZeeshanAdilButt/codehands-ai/releases/latest).
+
 > Internal package names are still `@ap/*`.
 
 Keep real workflows and credentials outside this public repository. Use a [desktop project](docs/desktop.md#save-and-restore-a-workflow) or set `JIFFY_CLIENTS_DIR` to a separate private folder before starting the console. Changes to tracked demo files remain visible to Git.
@@ -160,6 +162,7 @@ Use **Run it again** only when you want one more execution. Real models can char
 | `apps/console` | The web console and its server |
 | `apps/control-api` | The control API and the server wiring |
 | `apps/desktop` | The Windows app |
+| `site` | The website codehandsai.com, plain files with no build |
 | `blueprints/` | The ready-made workflows |
 | `clients/` | Client workflows and components, written by the builder. Git ignores everything here except the samples `demo-shop/northwind-supplies` and `demo-shop/expense-claims` |
 | `docs/` | The documentation, with an index in [docs/README.md](docs/README.md) |
