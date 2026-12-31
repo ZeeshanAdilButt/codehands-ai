@@ -1,0 +1,434 @@
+import { createHash } from 'node:crypto'
+import { BadRequestError, ConflictError, NotFoundError } from '@ap/core'
+import type { Database, DatabaseRoot, Documents, KnowledgeAnswer, KnowledgePassage, KnowledgeReader, ToolScope } from '@ap/ports'
+import type { DocumentReader } from '../types.ts'
+import { chunkText, type SourceText } from './chunk.ts'
+import { readForKnowledge } from './read.ts'
+import { PassageIndex, rank, unit, type Ranked } from './search.ts'
+import { CHUNK_WAYS, DEFAULT_SETTINGS, SEARCH_METHODS, type Chunk, type ChunkSettings, type Embedder, type EmbeddingChoice, type KnowledgeSettings, type SearchMethod, type SearchSettings } from './types.ts'
+
+export interface KnowledgeDocument {
+  id: string
+  title: string
+  filename: string | null
+  tags: string[]
+  /** Off: kept, and never found. */
+  enabled: boolean
+  characters: number
+  passages: number
+  /** Passages without a vector of the chosen model. */
+  withoutVector: number
+  warnings: string[]
+  addedBy: string | null
+  updatedAt: string
+}
+export interface KnowledgeBase {
+  name: string
+  title: string
+  settings: KnowledgeSettings
+  documents: number
+  passages: number
+  withoutVector: number
+  /** Tokens sent to the embedding model so far. */
+  embeddedTokens: number
+  updatedAt: string
+}
+export interface NewDocument {
+  id?: string
+  title?: string
+  tags?: string[]
+  filename?: string
+  contentType?: string
+  data: Uint8Array | string
+}
+export interface KnowledgeQuestion { id: number; question: string; documents: string[] }
+export interface WayScore {
+  chunk: ChunkSettings
+  methods: SearchMethod[]
+  /** The way the knowledge base is set to now. */
+  current: boolean
+  passages: number
+  /** Questions answered from the right document, or with nothing where nothing was right. */
+  right: number
+  /** Mean of 1 / place of the first right passage. */
+  mrr: number
+  /** Per question: the place of the first right passage, 0 when none was. */
+  places: number[]
+}
+
+const NAME = /^[a-z0-9][a-z0-9-]{0,59}$/
+const MOST_CHARACTERS = 2_000_000
+/** Search looks at every passage in memory. Above this a question takes too long. */
+const MOST_PASSAGES = 20_000
+const MOST_QUESTIONS = 200
+const LONGEST_QUESTION = 4000
+const AT_ONCE = 64
+
+const slug = (s: string) => s.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60).replace(/-+$/, '')
+const modelOf = (c: EmbeddingChoice | null) => (c ? `${c.provider}/${c.model}` : null)
+const iso = (d: unknown) => new Date(d as string).toISOString()
+const headOf = (title: string, heading: string) => [title, heading].filter(Boolean).join(' > ')
+/** What is searched and embedded: a passage out of its place says too little without its title and headings. */
+const asFound = (title: string, c: Pick<Chunk, 'heading' | 'lead' | 'text'>) => [headOf(title, c.heading), c.lead, c.text].filter(Boolean).join('\n')
+
+interface Held { revision: number; index: PassageIndex; rows: PassageRow[] }
+interface PassageRow { document_id: string; n: number; heading: string; lead: string; text: string; page: number; title: string; tags: string[]; of: number; embedding: number[] | null }
+
+/** The documents a workspace answers from: kept, cut into passages, and searched. */
+export class KnowledgeStore {
+  private held = new Map<string, Held>()
+  constructor(private o: { root: DatabaseRoot; documents: Documents; reader: DocumentReader; embedder?: Embedder }) {}
+
+  private db(tenantId: string) {
+    return this.o.root.forTenant(tenantId)
+  }
+  private async base(db: Database, name: string): Promise<{ name: string; title: string; settings: KnowledgeSettings; revision: number; embedded_tokens: number; updated_at: string }> {
+    const [b] = await db.query('select * from knowledge_bases where name = $1', [name])
+    if (!b) throw new NotFoundError(`There is no knowledge base called "${name}". Make it under Knowledge.`)
+    const s = b.settings as Partial<KnowledgeSettings>
+    return { ...b, settings: { chunk: { ...DEFAULT_SETTINGS.chunk, ...s.chunk }, search: { ...DEFAULT_SETTINGS.search, ...s.search }, embedding: s.embedding ?? null } } as never
+  }
+  private async changed(db: Database, base: string, by: string, action: string, detail: unknown = {}) {
+    await db.query('update knowledge_bases set revision = revision + 1, updated_at = now() where name = $1', [base])
+    await db.query('insert into audit_log (tenant_id, actor, action, target, detail) values (current_setting($1), $2, $3, $4, $5::jsonb)', ['app.tenant_id', by, action, base, JSON.stringify(detail)])
+  }
+
+  async list(tenantId: string, only?: string): Promise<KnowledgeBase[]> {
+    const db = this.db(tenantId)
+    const rows = await db.query(
+      `select b.name, b.settings, b.title, b.embedded_tokens, b.updated_at,
+         (select count(*) from knowledge_documents d where d.base = b.name)::int as documents,
+         (select count(*) from knowledge_chunks c where c.base = b.name)::int as passages,
+         (select count(*) from knowledge_chunks c where c.base = b.name and b.settings->'embedding'->>'model' is not null
+            and c.embedding_model is distinct from (b.settings->'embedding'->>'provider') || '/' || (b.settings->'embedding'->>'model'))::int as without_vector
+       from knowledge_bases b where $1::text is null or b.name = $1 order by b.title, b.name`, [only ?? null])
+    return Promise.all(rows.map(async (r) => ({ name: r.name, title: r.title, settings: (await this.base(db, r.name)).settings, documents: r.documents, passages: r.passages, withoutVector: r.without_vector, embeddedTokens: Number(r.embedded_tokens), updatedAt: iso(r.updated_at) })))
+  }
+  async get(tenantId: string, name: string): Promise<KnowledgeBase> {
+    const [b] = await this.list(tenantId, name)
+    if (!b) throw new NotFoundError(`There is no knowledge base called "${name}".`)
+    return b
+  }
+
+  async create(tenantId: string, a: { title: string; name?: string }, by: string): Promise<KnowledgeBase> {
+    const title = a.title.trim()
+    const name = a.name ?? slug(title)
+    if (!title) throw new BadRequestError('Give the knowledge base a name.')
+    if (!NAME.test(name)) throw new BadRequestError('The short name may have small letters, digits and dashes.')
+    const db = this.db(tenantId)
+    const made = await db.query('insert into knowledge_bases (tenant_id, name, title, settings) values ($1,$2,$3,$4::jsonb) on conflict do nothing returning name', [tenantId, name, title, JSON.stringify(DEFAULT_SETTINGS)])
+    if (!made.length) throw new ConflictError(`There is already a knowledge base called "${name}".`)
+    await this.changed(db, name, by, 'knowledge.create')
+    return this.get(tenantId, name)
+  }
+
+  /** Makes a base with its first documents, once. One that is there stays as it is, whatever a person did to it. */
+  async ensure(tenantId: string, a: { name: string; title: string; documents: NewDocument[] }, by = 'seed'): Promise<boolean> {
+    const [there] = await this.db(tenantId).query('select 1 from knowledge_bases where name = $1', [a.name])
+    if (there) return false
+    await this.create(tenantId, a, by)
+    for (const d of a.documents) await this.add(tenantId, a.name, d, by)
+    return true
+  }
+
+  async remove(tenantId: string, name: string, by: string): Promise<void> {
+    const db = this.db(tenantId)
+    await this.base(db, name)
+    const files = await db.query<{ key: string }>('select key from knowledge_documents where base = $1 and key is not null', [name])
+    await db.transaction(async (tx) => {
+      await this.changed(tx, name, by, 'knowledge.delete')
+      for (const t of ['knowledge_chunks', 'knowledge_documents', 'knowledge_questions']) await tx.query(`delete from ${t} where base = $1`, [name])
+      await tx.query('delete from knowledge_bases where name = $1', [name])
+    })
+    this.held.delete(`${tenantId}/${name}`)
+    for (const f of files) await this.o.documents.delete(f.key)
+  }
+
+  /** New settings. A new way of cutting cuts every document again; a new embedding model needs `embed` afterwards. */
+  async configure(tenantId: string, name: string, a: { title?: string; settings?: { chunk?: Partial<ChunkSettings>; search?: Partial<SearchSettings>; embedding?: EmbeddingChoice | null } }, by: string): Promise<KnowledgeBase> {
+    const db = this.db(tenantId)
+    const b = await this.base(db, name)
+    const s: KnowledgeSettings = { chunk: { ...b.settings.chunk, ...a.settings?.chunk }, search: { ...b.settings.search, ...a.settings?.search }, embedding: a.settings?.embedding === undefined ? b.settings.embedding : a.settings.embedding }
+    if (s.chunk.overlap > s.chunk.size / 2) throw new BadRequestError('Passages may repeat at most half of their size.')
+    if (!s.embedding) s.search.methods = s.search.methods.filter((m) => m !== 'meaning')
+    if (!s.search.methods.length) throw new BadRequestError('Choose at least one way to search.')
+    await db.transaction(async (tx) => {
+      await tx.query('update knowledge_bases set title = $2, settings = $3::jsonb where name = $1', [name, a.title?.trim() || b.title, JSON.stringify(s)])
+      if (JSON.stringify(s.chunk) !== JSON.stringify(b.settings.chunk)) for (const d of await this.sources(tx, name)) await this.cut(tx, tenantId, name, d.id, d.source, s.chunk)
+      await this.changed(tx, name, by, 'knowledge.settings', s)
+    })
+    return this.get(tenantId, name)
+  }
+
+  private async sources(db: Database, base: string): Promise<{ id: string; title: string; tags: string[]; enabled: boolean; source: SourceText }[]> {
+    const rows = await db.query('select id, title, tags, enabled, text, pages, headings from knowledge_documents where base = $1 order by id', [base])
+    return rows.map((r) => ({ id: r.id, title: r.title, tags: r.tags, enabled: r.enabled, source: { text: r.text, pages: r.pages, headings: r.headings } }))
+  }
+
+  private async cut(tx: Database, tenantId: string, base: string, id: string, source: SourceText, o: ChunkSettings): Promise<number> {
+    const chunks = chunkText(source, o)
+    await tx.query('delete from knowledge_chunks where base = $1 and document_id = $2', [base, id])
+    const [n] = await tx.query('select count(*)::int as n from knowledge_chunks where base = $1', [base])
+    if (n!.n + chunks.length > MOST_PASSAGES) throw new BadRequestError(`A knowledge base holds at most ${MOST_PASSAGES.toLocaleString('en-US')} passages. Use longer passages, or a second knowledge base.`)
+    for (let i = 0; i < chunks.length; i += 500) {
+      await tx.query(
+        `insert into knowledge_chunks (tenant_id, base, document_id, n, start_at, end_at, page, heading, lead, text)
+         select $1, $2, $3, n, start_at, end_at, page, heading, lead, text from jsonb_to_recordset($4::jsonb) as x(n int, start_at int, end_at int, page int, heading text, lead text, text text)`,
+        [tenantId, base, id, JSON.stringify(chunks.slice(i, i + 500).map((c, j) => ({ n: i + j + 1, start_at: c.start, end_at: c.end, page: c.page, heading: c.heading, lead: c.lead, text: c.text })))])
+    }
+    return chunks.length
+  }
+
+  async documents(tenantId: string, base: string): Promise<KnowledgeDocument[]> {
+    const db = this.db(tenantId)
+    const b = await this.base(db, base)
+    const rows = await db.query(
+      `select d.id, d.title, d.filename, d.tags, d.enabled, d.warnings, d.added_by, d.updated_at, length(d.text)::int as characters, count(c.n)::int as passages,
+         count(c.n) filter (where $2::text is not null and c.embedding_model is distinct from $2)::int as without_vector
+       from knowledge_documents d left join knowledge_chunks c on c.tenant_id = d.tenant_id and c.base = d.base and c.document_id = d.id
+       where d.base = $1 group by d.tenant_id, d.base, d.id order by d.title, d.id`, [base, modelOf(b.settings.embedding)])
+    return rows.map((r) => ({ id: r.id, title: r.title, filename: r.filename, tags: r.tags, enabled: r.enabled, characters: r.characters, passages: r.passages, withoutVector: r.without_vector, warnings: r.warnings, addedBy: r.added_by, updatedAt: iso(r.updated_at) }))
+  }
+
+  /** One document with its passages, or with the passages other settings would give. */
+  async document(tenantId: string, base: string, id: string, tryChunk?: ChunkSettings): Promise<KnowledgeDocument & { text: string; chunks: Chunk[] }> {
+    const db = this.db(tenantId)
+    const b = await this.base(db, base)
+    const d = (await this.documents(tenantId, base)).find((x) => x.id === id)
+    if (!d) throw new NotFoundError(`There is no document "${id}" in this knowledge base.`)
+    const [r] = await db.query('select text, pages, headings from knowledge_documents where base = $1 and id = $2', [base, id])
+    return { ...d, text: r!.text, chunks: chunkText(r as never, tryChunk ?? b.settings.chunk) }
+  }
+
+  /** Reads, cuts and keeps a document. The same id again replaces it. */
+  async add(tenantId: string, base: string, a: NewDocument, by: string): Promise<KnowledgeDocument> {
+    const db = this.db(tenantId)
+    const b = await this.base(db, base)
+    const filename = a.filename?.split(/[\\/]/).pop()?.trim() || undefined
+    const data = typeof a.data === 'string' ? new TextEncoder().encode(a.data) : a.data
+    let read
+    try {
+      read = await readForKnowledge(this.o.reader, { data, filename: filename ?? 'text.md', contentType: a.contentType ?? (filename ? '' : 'text/markdown') })
+    } catch (e) {
+      throw new BadRequestError(`${filename ?? 'The text'} could not be read: ${(e as Error).message}`)
+    }
+    // a zero byte is not allowed in a Postgres text
+    const source: SourceText = { text: read.text.replaceAll('\0', ' '), pages: read.pages, headings: read.headings ?? [] }
+    if (!source.text.trim()) throw new BadRequestError(`${filename ?? 'The text'} has no text in it. A scan has to be made into text first.`)
+    if (source.text.length > MOST_CHARACTERS) throw new BadRequestError(`${filename ?? 'The text'} is too long: at most ${MOST_CHARACTERS.toLocaleString('en-US')} characters. Split it into parts.`)
+    const first = /^#\s+(.+)$/m.exec(source.text.slice(0, 2000))?.[1]
+    const title = (a.title?.trim() || read.title || first || filename?.replace(/\.\w+$/, '').replace(/[_-]+/g, ' ') || 'Untitled').slice(0, 200)
+    const tags = [...new Set((a.tags ?? read.tags ?? []).map((t) => t.trim().toLowerCase()).filter(Boolean))].slice(0, 20)
+    // the id is what a reply cites, so a file that is sent again keeps it
+    const id = (a.id ?? (slug(filename?.replace(/\.\w+$/, '') ?? title) || createHash('sha256').update(data).digest('hex').slice(0, 12))).slice(0, 80)
+    if (!/^[\w.-]+$/.test(id)) throw new BadRequestError('The id of a document may have letters, digits, dots, dashes and underscores.')
+    const key = filename ? `${tenantId}/knowledge/${base}/${id}/${filename.replace(/[^\w.-]+/g, '_').replace(/^\.+/, '_')}` : null
+    const [old] = await db.query<{ key: string | null }>('select key from knowledge_documents where base = $1 and id = $2', [base, id])
+    if (key) await this.o.documents.put(key, data, { contentType: a.contentType })
+    await db.transaction(async (tx) => {
+      await tx.query(
+        `insert into knowledge_documents (tenant_id, base, id, title, filename, content_type, key, tags, text, pages, headings, warnings, added_by)
+         values ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10::jsonb,$11::jsonb,$12::jsonb,$13)
+         on conflict (tenant_id, base, id) do update set title = excluded.title, filename = excluded.filename, content_type = excluded.content_type, key = excluded.key, tags = excluded.tags,
+           text = excluded.text, pages = excluded.pages, headings = excluded.headings, warnings = excluded.warnings, added_by = excluded.added_by, updated_at = now()`,
+        [tenantId, base, id, title, filename ?? null, a.contentType ?? null, key, JSON.stringify(tags), source.text, JSON.stringify(source.pages), JSON.stringify(source.headings), JSON.stringify(read.warnings), by])
+      await this.cut(tx, tenantId, base, id, source, b.settings.chunk)
+      await this.changed(tx, base, by, old ? 'knowledge.replace' : 'knowledge.add', { document: id })
+    })
+    if (old?.key && old.key !== key) await this.o.documents.delete(old.key)
+    return (await this.documents(tenantId, base)).find((d) => d.id === id)!
+  }
+
+  async change(tenantId: string, base: string, id: string, a: { title?: string; tags?: string[]; enabled?: boolean }, by: string): Promise<void> {
+    const db = this.db(tenantId)
+    const done = await db.query(
+      `update knowledge_documents set title = coalesce($3, title), tags = coalesce($4::jsonb, tags), enabled = coalesce($5, enabled), updated_at = now() where base = $1 and id = $2 returning id`,
+      [base, id, a.title?.trim() || null, a.tags ? JSON.stringify([...new Set(a.tags.map((t) => t.trim().toLowerCase()).filter(Boolean))].slice(0, 20)) : null, a.enabled ?? null])
+    if (!done.length) throw new NotFoundError(`There is no document "${id}" in this knowledge base.`)
+    // the title is part of what was embedded
+    if (a.title?.trim()) await db.query('update knowledge_chunks set embedding = null, embedding_model = null where base = $1 and document_id = $2', [base, id])
+    await this.changed(db, base, by, 'knowledge.change', { document: id, ...a })
+  }
+
+  async drop(tenantId: string, base: string, id: string, by: string): Promise<void> {
+    const db = this.db(tenantId)
+    const gone = await db.transaction(async (tx) => {
+      await tx.query('delete from knowledge_chunks where base = $1 and document_id = $2', [base, id])
+      const r = await tx.query<{ key: string | null }>('delete from knowledge_documents where base = $1 and id = $2 returning key', [base, id])
+      if (r.length) await this.changed(tx, base, by, 'knowledge.remove', { document: id })
+      return r[0]
+    })
+    if (!gone) throw new NotFoundError(`There is no document "${id}" in this knowledge base.`)
+    if (gone.key) await this.o.documents.delete(gone.key)
+  }
+
+  /** Makes vectors for passages that have none of the chosen model, some at a time. Call again while `left` is above 0. */
+  async embed(tenantId: string, base: string, signal?: AbortSignal): Promise<{ done: number; left: number; tokens: number }> {
+    const db = this.db(tenantId)
+    const { settings } = await this.base(db, base)
+    const choice = settings.embedding
+    if (!choice || !this.o.embedder) throw new BadRequestError('Choose an embedding model first.')
+    const model = modelOf(choice)
+    const rows = await db.query(
+      `select c.document_id, c.n, c.heading, c.lead, c.text, d.title from knowledge_chunks c join knowledge_documents d on d.tenant_id = c.tenant_id and d.base = c.base and d.id = c.document_id
+       where c.base = $1 and c.embedding_model is distinct from $2 order by c.document_id, c.n limit $3`, [base, model, AT_ONCE])
+    if (!rows.length) return { done: 0, left: 0, tokens: 0 }
+    const { vectors, tokens } = await this.o.embedder.embed(choice, rows.map((r) => asFound(r.title, r as never)), signal)
+    if (vectors.length !== rows.length || vectors.some((v) => !v?.length || v.length !== vectors[0]!.length || v.some((x) => !Number.isFinite(x)))) throw new Error('The embedding model did not answer with one vector for each passage.')
+    await db.transaction(async (tx) => {
+      // a passage that was cut again in the meantime has another text, and stays without a vector
+      await tx.query(
+        `update knowledge_chunks c set embedding = array(select e::real from jsonb_array_elements_text(x.v) with ordinality t(e, o) order by o), embedding_model = $2
+         from jsonb_to_recordset($3::jsonb) as x(d text, n int, t text, v jsonb) where c.base = $1 and c.document_id = x.d and c.n = x.n and c.text = x.t`,
+        [base, model, JSON.stringify(rows.map((r, i) => ({ d: r.document_id, n: r.n, t: r.text, v: unit(vectors[i]!) })))])
+      await tx.query('update knowledge_bases set revision = revision + 1, embedded_tokens = embedded_tokens + $2 where name = $1', [base, tokens])
+    })
+    const [left] = await db.query('select count(*)::int as n from knowledge_chunks where base = $1 and embedding_model is distinct from $2', [base, model])
+    return { done: rows.length, left: left!.n, tokens }
+  }
+
+  /** The passages in memory, read again only when the base changed. */
+  private async index(tenantId: string, db: Database, base: string, revision: number, model: string | null): Promise<Held> {
+    const key = `${tenantId}/${base}`
+    const had = this.held.get(key)
+    if (had?.revision === revision) {
+      this.held.delete(key)
+      this.held.set(key, had)
+      return had
+    }
+    const rows = await db.query<PassageRow>(
+      `select c.document_id, c.n, c.heading, c.lead, c.text, c.page, d.title, d.tags, count(*) over (partition by c.document_id)::int as of,
+         case when c.embedding_model = $2 then c.embedding end as embedding
+       from knowledge_chunks c join knowledge_documents d on d.tenant_id = c.tenant_id and d.base = c.base and d.id = c.document_id
+       where c.base = $1 and d.enabled order by c.document_id, c.n`, [base, model])
+    const now = { revision, rows, index: indexOf(rows) }
+    this.held.set(key, now)
+    if (this.held.size > 20) this.held.delete(this.held.keys().next().value!)
+    return now
+  }
+
+  private async vectorOf(choice: EmbeddingChoice, question: string, signal?: AbortSignal): Promise<number[]> {
+    if (!this.o.embedder) throw new Error('this platform has no embedding model')
+    const { vectors } = await this.o.embedder.embed(choice, [question], signal)
+    if (!vectors[0]?.length) throw new Error('the embedding model gave no vector')
+    return unit(vectors[0])
+  }
+
+  /** The passages that fit a question best, with what each way of searching made of them. */
+  async search(tenantId: string, base: string, question: string, o: Partial<SearchSettings> & { tags?: string[]; signal?: AbortSignal } = {}): Promise<KnowledgeAnswer> {
+    const db = this.db(tenantId)
+    const b = await this.base(db, base)
+    const { tags, signal, ...own } = o
+    const s: SearchSettings = { ...b.settings.search, ...Object.fromEntries(Object.entries(own).filter(([, v]) => v !== undefined)) }
+    const q = question.trim().slice(0, LONGEST_QUESTION)
+    const warnings: string[] = []
+    if (!q) return { found: false, passages: [], searched: s.methods, warnings: ['There was no question to search for.'] }
+    const held = await this.index(tenantId, db, base, b.revision, modelOf(b.settings.embedding))
+    let methods = [...new Set(s.methods)]
+    let vector: number[] | undefined
+    if (methods.includes('meaning')) {
+      const missing = held.rows.filter((r) => !r.embedding).length
+      try {
+        if (!b.settings.embedding) throw new Error('no embedding model is chosen')
+        if (missing === held.rows.length && missing) throw new Error('the passages have no vectors yet')
+        vector = await this.vectorOf(b.settings.embedding, q, signal)
+        if (missing) warnings.push(`${missing} of ${held.rows.length} passages have no vector yet and were searched by words only.`)
+      } catch (e) {
+        signal?.throwIfAborted()
+        // an answer from the words is better than a run that stops, and the run says what happened
+        methods = methods.filter((m) => m !== 'meaning')
+        if (!methods.length) methods = ['keyword', 'fuzzy']
+        warnings.push(`Not searched by meaning: ${(e as Error).message}`)
+      }
+    }
+    const passages = rank(held.index, q, { ...s, methods, vector, tags }).map((r) => passageOf(held.rows[r.at]!, r))
+    return { found: passages.length > 0, passages, searched: methods, warnings }
+  }
+
+  reader(scope: ToolScope): KnowledgeReader {
+    return { search: (base, question, o) => this.search(scope.tenantId, base, question, o) }
+  }
+
+  // ---- questions with a known answer, to choose between ways of cutting and searching ----
+
+  async questions(tenantId: string, base: string): Promise<KnowledgeQuestion[]> {
+    const db = this.db(tenantId)
+    await this.base(db, base)
+    return (await db.query('select n, question, documents from knowledge_questions where base = $1 order by n', [base])).map((r) => ({ id: r.n, question: r.question, documents: r.documents }))
+  }
+  async addQuestion(tenantId: string, base: string, a: { question: string; documents: string[] }): Promise<KnowledgeQuestion[]> {
+    const db = this.db(tenantId)
+    await this.base(db, base)
+    const question = a.question.trim()
+    if (!question) throw new BadRequestError('Write the question.')
+    const known = new Set((await this.documents(tenantId, base)).map((d) => d.id))
+    const unknown = a.documents.filter((d) => !known.has(d))
+    if (unknown.length) throw new BadRequestError(`There is no document ${unknown.join(', ')} in this knowledge base.`)
+    const have = await this.questions(tenantId, base)
+    if (have.length >= MOST_QUESTIONS) throw new BadRequestError(`At most ${MOST_QUESTIONS} questions.`)
+    await db.query('insert into knowledge_questions (tenant_id, base, n, question, documents) values ($1,$2,(select coalesce(max(n),0)+1 from knowledge_questions where base = $2),$3,$4::jsonb)', [tenantId, base, question.slice(0, LONGEST_QUESTION), JSON.stringify([...new Set(a.documents)])])
+    return this.questions(tenantId, base)
+  }
+  async dropQuestion(tenantId: string, base: string, id: number): Promise<KnowledgeQuestion[]> {
+    await this.db(tenantId).query('delete from knowledge_questions where base = $1 and n = $2', [base, id])
+    return this.questions(tenantId, base)
+  }
+
+  /**
+   * How each way of cutting and searching does on the questions. Other ways of cutting are tried in memory, so nothing
+   * is changed; by meaning only the passages as they are now can be tried, because others have no vectors.
+   */
+  async compare(tenantId: string, base: string, signal?: AbortSignal): Promise<{ questions: KnowledgeQuestion[]; ways: WayScore[]; warnings: string[] }> {
+    const db = this.db(tenantId)
+    const b = await this.base(db, base)
+    const questions = await this.questions(tenantId, base)
+    if (!questions.length) throw new BadRequestError('Write a few questions first, each with the document that answers it.')
+    const s = b.settings
+    const warnings: string[] = []
+    const held = await this.index(tenantId, db, base, b.revision, modelOf(s.embedding))
+    let vectors: number[][] | undefined
+    if (s.embedding && held.rows.some((r) => r.embedding)) {
+      try {
+        vectors = []
+        for (let i = 0; i < questions.length; i += AT_ONCE) vectors.push(...(await this.o.embedder!.embed(s.embedding, questions.slice(i, i + AT_ONCE).map((q) => q.question), signal)).vectors.map(unit))
+      } catch (e) {
+        signal?.throwIfAborted()
+        vectors = undefined
+        warnings.push(`Search by meaning was not compared: ${(e as Error).message}`)
+      }
+    }
+    const score = (index: PassageIndex, chunk: ChunkSettings, methods: SearchMethod[], current: boolean): WayScore => {
+      const places = questions.map((q, i) => {
+        const found = rank(index, q.question, { ...s.search, methods, vector: vectors?.[i] })
+        if (!q.documents.length) return found.length ? 0 : 1
+        return found.findIndex((r) => q.documents.includes(index.passages[r.at]!.document)) + 1
+      })
+      return { chunk, methods, current, passages: index.passages.length, places, right: places.filter(Boolean).length, mrr: places.reduce((n, p) => n + (p ? 1 / p : 0), 0) / places.length }
+    }
+    const same = (a: SearchMethod[]) => [...a].sort().join() === [...s.search.methods].sort().join()
+    const wordWays: SearchMethod[][] = [['keyword'], ['keyword', 'fuzzy']]
+    const allWays: SearchMethod[][] = [...wordWays, ...(vectors ? ([['meaning'], ['keyword', 'fuzzy', 'meaning']] as SearchMethod[][]) : [])]
+    if (!allWays.some(same) && (vectors || !s.search.methods.includes('meaning'))) allWays.unshift(s.search.methods)
+    const ways = allWays.map((m) => score(held.index, s.chunk, m, same(m)))
+    const words = s.search.methods.filter((m) => m !== 'meaning')
+    const docs = (await this.sources(db, base)).filter((d) => d.enabled)
+    for (const by of CHUNK_WAYS.filter((w) => w !== s.chunk.by)) {
+      const chunk = { ...s.chunk, by }
+      const rows = docs.flatMap((d) => chunkText(d.source, chunk).map((c, i) => ({ ...c, document_id: d.id, n: i + 1, title: d.title, tags: d.tags, of: 1, embedding: null })))
+      if (rows.length <= MOST_PASSAGES) ways.push(score(indexOf(rows), chunk, words.length ? words : ['keyword', 'fuzzy'], false))
+    }
+    return { questions, ways, warnings }
+  }
+}
+
+const passageId = (r: Pick<PassageRow, 'document_id' | 'n' | 'of'>) => (r.of > 1 ? `${r.document_id}#${r.n}` : r.document_id)
+const indexOf = (rows: PassageRow[]) => new PassageIndex(rows.map((r) => ({ id: passageId(r), document: r.document_id, tags: r.tags, head: headOf(r.title, r.heading), body: [r.lead, r.text].filter(Boolean).join('\n'), vector: r.embedding })))
+
+function passageOf(r: PassageRow, f: Ranked): KnowledgePassage {
+  const round = (n: number) => Math.round(n * 1000) / 1000
+  return {
+    id: passageId(r), document: r.document_id, title: r.title, ...(r.heading ? { heading: r.heading } : {}), page: r.page,
+    text: [r.lead, r.text].filter(Boolean).join('\n'), match: round(f.match),
+    by: Object.fromEntries(SEARCH_METHODS.flatMap((m) => (f.by[m] ? [[m, { rank: f.by[m]!.rank, score: round(f.by[m]!.score) }]] : []))),
+  }
+}

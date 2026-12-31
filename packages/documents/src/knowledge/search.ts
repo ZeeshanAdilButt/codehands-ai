@@ -1,0 +1,175 @@
+import type { SearchMethod, SearchSettings, Strictness } from './types.ts'
+
+const STOP = new Set('a an and are as at be been but by can could did do does for from had has have he her his how i if in into is it its me my no not of on or our she so than that the their them then there these they this to us was we were what when where which who why will with would you your please hi hello thanks thank dear regards'.split(' '))
+/** Scripts written without spaces: every two characters are a word. */
+const NO_SPACES = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]/u
+
+/** Word endings are taken off the same way in documents and questions, so `charged` finds `charges`. */
+function stem(w: string): string {
+  if (!/^[a-z]+$/.test(w) || w.length < 4) return w
+  let s = w
+  if (s.endsWith('ies') && s.length > 4) s = `${s.slice(0, -3)}y`
+  else if (s.endsWith('s') && !/(ss|us|is)$/.test(s)) s = s.slice(0, -1)
+  for (const end of ['ing', 'ed']) if (s.endsWith(end) && s.length - end.length >= 3 && !s.endsWith('eed') && /[aeiouy]/.test(s.slice(0, -end.length))) {
+    s = s.slice(0, -end.length).replace(/([bdfgmnprt])\1$/, '$1')
+    break
+  }
+  return s.length > 3 && s.endsWith('e') ? s.slice(0, -1) : s
+}
+
+export function wordsOf(text: string): string[] {
+  const out: string[] = []
+  const plain = text.normalize('NFKD').replace(/(?<=\p{Script=Latin})\p{M}+/gu, '').toLowerCase()
+  for (const [w] of plain.matchAll(/[\p{L}\p{N}][\p{L}\p{M}\p{N}]*(?:[-_./][\p{L}\p{M}\p{N}]+)*/gu)) {
+    const parts = w.split(/[-_./]/)
+    // a number such as SKU-1042 is found as it is written and without the dash
+    if (parts.length > 1 && /\d/.test(w)) out.push(parts.join(''))
+    for (const p of parts) {
+      if (NO_SPACES.test(p) && [...p].length > 1) { const c = [...p]; for (let i = 0; i + 1 < c.length; i++) out.push(c[i]! + c[i + 1]!) }
+      else if (p.length > 1 || /\d/.test(p) ? !STOP.has(p) : false) out.push(stem(p))
+    }
+  }
+  return out
+}
+
+const trigrams = (w: string) => { const p = `  ${w} `; return new Set(Array.from({ length: p.length - 2 }, (_, i) => p.slice(i, i + 3))) }
+const alike = (a: Set<string>, b: Set<string>) => { let n = 0; for (const x of a) if (b.has(x)) n++; return (2 * n) / (a.size + b.size) }
+
+export interface IndexedPassage {
+  id: string
+  document: string
+  tags: string[]
+  /** Title and headings: a word in them counts twice. */
+  head: string
+  body: string
+  /** Of length 1, so that a product of two is their cosine. */
+  vector?: number[] | null
+}
+export interface Found { at: number; score: number; /** 0 to 1: the share of the question it covers, or its cosine. */ match: number }
+export interface Ranked {
+  at: number
+  score: number
+  match: number
+  by: Partial<Record<SearchMethod, { rank: number; score: number; match: number }>>
+}
+
+const K1 = 1.2
+const B = 0.75
+/** A long email holds many words that no document has. No more than this many rare words are asked of a passage. */
+const ENOUGH = 6
+/** How alike two words must be for one to be taken for the other. */
+const SAME_WORD = 0.45
+
+/** The passages of one knowledge base in memory: BM25 over their words, and their vectors. */
+export class PassageIndex {
+  private terms = new Map<string, [number, number][]>()
+  private lengths: number[] = []
+  private mean = 1
+  private shapes: [string, Set<string>][] | undefined
+  constructor(readonly passages: IndexedPassage[]) {
+    for (const [i, p] of passages.entries()) {
+      const head = wordsOf(p.head)
+      const words = [...head, ...head, ...wordsOf(p.body)]
+      this.lengths.push(words.length)
+      const n = new Map<string, number>()
+      for (const w of words) n.set(w, (n.get(w) ?? 0) + 1)
+      for (const [w, c] of n) { const l = this.terms.get(w); if (l) l.push([i, c]); else this.terms.set(w, [[i, c]]) }
+    }
+    this.mean = Math.max(1, this.lengths.reduce((a, b) => a + b, 0) / Math.max(1, passages.length))
+  }
+
+  private rarity(count: number) {
+    return Math.log(1 + (this.passages.length - count + 0.5) / (count + 0.5))
+  }
+
+  /** The word itself, or for `fuzzy` the closest word of the documents when none of them has it. */
+  private resolve(word: string, fuzzy: boolean): { word: string; weight: number } | undefined {
+    if (this.terms.has(word)) return { word, weight: 1 }
+    if (!fuzzy || word.length < 4 || /\d/.test(word)) return undefined
+    this.shapes ??= [...this.terms.keys()].filter((w) => w.length > 2 && !/\d/.test(w)).map((w) => [w, trigrams(w)])
+    const mine = trigrams(word)
+    let best: { word: string; weight: number } | undefined
+    for (const [w, t] of this.shapes) {
+      if (Math.abs(w.length - word.length) > 3) continue
+      const weight = alike(mine, t)
+      if (weight >= SAME_WORD && (!best || weight > best.weight)) best = { word: w, weight }
+    }
+    return best
+  }
+
+  words(question: string, fuzzy: boolean, may: (at: number) => boolean): Found[] {
+    const asked = [...new Set(wordsOf(question))]
+    const score = new Map<number, { score: number; got: number }>()
+    const rarest = this.rarity(1)
+    let all = 0
+    for (const w of asked) {
+      const r = this.resolve(w, fuzzy)
+      const list = r ? this.terms.get(r.word)! : []
+      const idf = this.rarity(list.length)
+      // a word nobody wrote counts like a rare one, or in a small base two everyday words outweigh a good passage
+      all += Math.min(idf, rarest)
+      for (const [i, c] of list) {
+        if (!may(i)) continue
+        const s = score.get(i) ?? { score: 0, got: 0 }
+        s.score += r!.weight * idf * ((c * (K1 + 1)) / (c + K1 * (1 - B + (B * this.lengths[i]!) / this.mean)))
+        s.got += r!.weight * idf
+        score.set(i, s)
+      }
+    }
+    const need = Math.min(all, ENOUGH * rarest) || 1
+    return [...score].map(([at, s]) => ({ at, score: s.score, match: Math.min(1, s.got / need) })).sort((a, b) => b.score - a.score || a.at - b.at)
+  }
+
+  meaning(vector: number[], may: (at: number) => boolean): Found[] {
+    const out: Found[] = []
+    for (const [at, p] of this.passages.entries()) {
+      if (!p.vector || p.vector.length !== vector.length || !may(at)) continue
+      let s = 0
+      for (let i = 0; i < vector.length; i++) s += vector[i]! * p.vector[i]!
+      out.push({ at, score: s, match: Math.max(0, Math.min(1, s)) })
+    }
+    return out.sort((a, b) => b.score - a.score || a.at - b.at)
+  }
+}
+
+export function unit(v: number[]): number[] {
+  const n = Math.sqrt(v.reduce((a, x) => a + x * x, 0)) || 1
+  return v.map((x) => x / n)
+}
+
+/** The least a passage must reach: the share of the question's words it covers, or its cosine. */
+export const LEAST: Record<Strictness, { words: number; meaning: number }> = {
+  loose: { words: 0, meaning: 0 },
+  normal: { words: 0.2, meaning: 0.3 },
+  strict: { words: 0.45, meaning: 0.45 },
+}
+/** The usual constant of reciprocal rank fusion: the first places count more, but one method alone does not decide. */
+const RRF = 60
+
+/**
+ * Puts the lists of several methods together by rank, because their scores cannot be compared: BM25 has no upper end and a
+ * cosine does. Then keeps the ones that fit well enough and not too many of one document.
+ */
+export function rank(index: PassageIndex, question: string, o: SearchSettings & { vector?: number[]; tags?: string[] }): Ranked[] {
+  const may = (at: number) => !o.tags?.length || index.passages[at]!.tags.some((t) => o.tags!.includes(t))
+  const all = new Map<number, Ranked>()
+  for (const method of new Set(o.methods)) {
+    if (method === 'meaning' && !o.vector) continue
+    const found = method === 'meaning' ? index.meaning(o.vector!, may) : index.words(question, method === 'fuzzy', may)
+    const least = LEAST[o.strictness][method === 'meaning' ? 'meaning' : 'words']
+    for (const [i, f] of found.filter((x) => x.match >= least && x.score > 0).slice(0, o.candidates).entries()) {
+      const r = all.get(f.at) ?? { at: f.at, score: 0, match: 0, by: {} }
+      r.score += 1 / (RRF + i + 1)
+      r.match = Math.max(r.match, f.match)
+      r.by[method] = { rank: i + 1, score: f.score, match: f.match }
+      all.set(f.at, r)
+    }
+  }
+  const per = new Map<string, number>()
+  return [...all.values()].sort((a, b) => b.score - a.score || b.match - a.match || a.at - b.at).filter((r) => {
+    const d = index.passages[r.at]!.document
+    const n = (per.get(d) ?? 0) + 1
+    per.set(d, n)
+    return n <= o.perDocument
+  }).slice(0, o.take)
+}

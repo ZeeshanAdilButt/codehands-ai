@@ -1,0 +1,5 @@
+export * from './types.ts'
+export { chunkText, type SourceText } from './chunk.ts'
+export { PassageIndex, rank, unit, wordsOf, LEAST } from './search.ts'
+export { htmlToText } from './read.ts'
+export * from './store.ts'

@@ -29,6 +29,36 @@ create table document_fields (
 );
 `,
   },
+  {
+    id: 311,
+    name: 'knowledge bases, their documents, passages and test questions',
+    tables: ['knowledge_bases', 'knowledge_documents', 'knowledge_chunks', 'knowledge_questions'],
+    sql: `
+create table knowledge_bases (
+  tenant_id text not null, name text not null, title text not null, settings jsonb not null,
+  revision int not null default 1, embedded_tokens bigint not null default 0,
+  created_at timestamptz not null default now(), updated_at timestamptz not null default now(),
+  primary key (tenant_id, name)
+);
+create table knowledge_documents (
+  tenant_id text not null, base text not null, id text not null, title text not null, filename text, content_type text, key text,
+  tags jsonb not null default '[]', enabled boolean not null default true, text text not null, pages jsonb not null, headings jsonb not null default '[]',
+  warnings jsonb not null default '[]', added_by text, created_at timestamptz not null default now(), updated_at timestamptz not null default now(),
+  primary key (tenant_id, base, id)
+);
+create table knowledge_chunks (
+  tenant_id text not null, base text not null, document_id text not null, n int not null, start_at int not null, end_at int not null,
+  page int not null, heading text not null default '', lead text not null default '', text text not null,
+  embedding real[], embedding_model text,
+  primary key (tenant_id, base, document_id, n)
+);
+create table knowledge_questions (
+  tenant_id text not null, base text not null, n int not null, question text not null, documents jsonb not null default '[]',
+  created_at timestamptz not null default now(),
+  primary key (tenant_id, base, n)
+);
+`,
+  },
 ]
 export const applyDocumentMigrations = (root: DatabaseRoot) => applyExtraMigrations(root, DOCUMENT_MIGRATIONS)
 
