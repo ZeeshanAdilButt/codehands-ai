@@ -66,7 +66,10 @@ export class PassageIndex {
   private lengths: number[] = []
   private mean = 1
   private shapes: [string, Set<string>][] | undefined
-  constructor(readonly passages: IndexedPassage[]) {
+  /** The best score of questions that have nothing to do with the documents. */
+  readonly noise: { middle: number; spread: number } | undefined
+  /** `strangers`: the vectors of `STRANGERS` by the same model. With them the index knows what an unrelated question scores here. */
+  constructor(readonly passages: IndexedPassage[], strangers?: number[][]) {
     for (const [i, p] of passages.entries()) {
       const head = wordsOf(p.head)
       const words = [...head, ...head, ...wordsOf(p.body)]
@@ -76,6 +79,11 @@ export class PassageIndex {
       for (const [w, c] of n) { const l = this.terms.get(w); if (l) l.push([i, c]); else this.terms.set(w, [[i, c]]) }
     }
     this.mean = Math.max(1, this.lengths.reduce((a, b) => a + b, 0) / Math.max(1, passages.length))
+    const tops = (strangers ?? []).flatMap((v) => this.meaning(v, () => true).slice(0, 1).map((f) => f.score))
+    if (tops.length < 5) return
+    // the middle and the usual distance from it, so that one stranger the documents do speak about changes nothing
+    const middle = median(tops)
+    this.noise = { middle, spread: Math.max(0.01, 1.4826 * median(tops.map((x) => Math.abs(x - middle)))) }
   }
 
   private rarity(count: number) {
@@ -137,12 +145,30 @@ export function unit(v: number[]): number[] {
   return v.map((x) => x / n)
 }
 
-/** The least a passage must reach: the share of the question's words it covers, or its cosine. */
+const median = (v: number[]) => { const s = [...v].sort((a, b) => a - b); const m = s.length >> 1; return s.length % 2 ? s[m]! : (s[m - 1]! + s[m]!) / 2 }
+
+/**
+ * Everyday sentences about nothing in particular. Which cosine means "the same subject" differs from model to model (an
+ * unrelated question scores 0.1 with one and 0.5 with another), so each base measures these against its own passages, and
+ * a passage counts as found only when it scores clearly better than they do.
+ */
+export const STRANGERS = [
+  'What is the weather like today?', 'Tell me a joke about cats.', 'How do I boil an egg?', 'Who won the football match last night?',
+  'Can I speak to the president of the company?', 'I would like to learn to play the guitar.', 'What time does the train to the airport leave?',
+  'Please write a poem about the sea.', 'My neighbour has a new dog.', 'Which film should we watch tonight?', 'Is there a job open in your team?',
+  'How tall is the highest mountain in the world?', 'Do you sell gift cards?', 'We are planning a birthday party for Saturday.',
+  'What is the capital of Australia?', 'My back hurts after running.', 'Could you add a dark theme?', 'What are your opening hours on Sunday?',
+  'I want to become a partner of your company.', 'The children are playing in the garden.',
+]
+
+/** The least a passage must reach: the share of the question's words it covers, or its cosine while the noise is not known. */
 export const LEAST: Record<Strictness, { words: number; meaning: number }> = {
   loose: { words: 0, meaning: 0 },
   normal: { words: 0.2, meaning: 0.3 },
   strict: { words: 0.45, meaning: 0.45 },
 }
+/** How many usual distances above the noise a passage must score to count as the same subject. */
+const ABOVE: Record<Strictness, number> = { loose: 1, normal: 2, strict: 3.5 }
 /** The usual constant of reciprocal rank fusion: the first places count more, but one method alone does not decide. */
 const RRF = 60
 
@@ -156,7 +182,7 @@ export function rank(index: PassageIndex, question: string, o: SearchSettings & 
   for (const method of new Set(o.methods)) {
     if (method === 'meaning' && !o.vector) continue
     const found = method === 'meaning' ? index.meaning(o.vector!, may) : index.words(question, method === 'fuzzy', may)
-    const least = LEAST[o.strictness][method === 'meaning' ? 'meaning' : 'words']
+    const least = method !== 'meaning' ? LEAST[o.strictness].words : index.noise ? index.noise.middle + ABOVE[o.strictness] * index.noise.spread : LEAST[o.strictness].meaning
     for (const [i, f] of found.filter((x) => x.match >= least && x.score > 0).slice(0, o.candidates).entries()) {
       const r = all.get(f.at) ?? { at: f.at, score: 0, match: 0, by: {} }
       r.score += 1 / (RRF + i + 1)

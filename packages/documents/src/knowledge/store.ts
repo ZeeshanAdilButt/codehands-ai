@@ -4,7 +4,7 @@ import type { Database, DatabaseRoot, Documents, KnowledgeAnswer, KnowledgePassa
 import type { DocumentReader } from '../types.ts'
 import { chunkText, type SourceText } from './chunk.ts'
 import { readForKnowledge } from './read.ts'
-import { PassageIndex, rank, unit, type Ranked } from './search.ts'
+import { STRANGERS, PassageIndex, rank, unit, type Ranked } from './search.ts'
 import { CHUNK_WAYS, DEFAULT_SETTINGS, SEARCH_METHODS, type Chunk, type ChunkSettings, type Embedder, type EmbeddingChoice, type KnowledgeSettings, type SearchMethod, type SearchSettings } from './types.ts'
 
 export interface KnowledgeDocument {
@@ -269,12 +269,21 @@ export class KnowledgeStore {
     const choice = settings.embedding
     if (!choice || !this.o.embedder) throw new BadRequestError('Choose an embedding model first.')
     const model = modelOf(choice)
+    const good = (v: number[][], n: number) => v.length === n && v.every((x) => x?.length && x.length === v[0]!.length && x.every(Number.isFinite))
+    let extra = 0
+    const [known] = await db.query(`select strangers->>'model' as model from knowledge_bases where name = $1`, [base])
+    if (known?.model !== model) {
+      const r = await this.o.embedder.embed(choice, STRANGERS, signal)
+      if (!good(r.vectors, STRANGERS.length)) throw new Error('The embedding model did not answer with one vector for each text.')
+      extra = r.tokens
+      await db.query('update knowledge_bases set revision = revision + 1, embedded_tokens = embedded_tokens + $2, strangers = $3::jsonb where name = $1', [base, extra, JSON.stringify({ model, vectors: r.vectors.map((v) => unit(v).map((x) => Math.round(x * 1e5) / 1e5)) })])
+    }
     const rows = await db.query(
       `select c.document_id, c.n, c.heading, c.lead, c.text, d.title from knowledge_chunks c join knowledge_documents d on d.tenant_id = c.tenant_id and d.base = c.base and d.id = c.document_id
        where c.base = $1 and c.embedding_model is distinct from $2 order by c.document_id, c.n limit $3`, [base, model, AT_ONCE])
-    if (!rows.length) return { done: 0, left: 0, tokens: 0 }
+    if (!rows.length) return { done: 0, left: 0, tokens: extra }
     const { vectors, tokens } = await this.o.embedder.embed(choice, rows.map((r) => asFound(r.title, r as never)), signal)
-    if (vectors.length !== rows.length || vectors.some((v) => !v?.length || v.length !== vectors[0]!.length || v.some((x) => !Number.isFinite(x)))) throw new Error('The embedding model did not answer with one vector for each passage.')
+    if (!good(vectors, rows.length)) throw new Error('The embedding model did not answer with one vector for each passage.')
     await db.transaction(async (tx) => {
       // a passage that was cut again in the meantime has another text, and stays without a vector
       await tx.query(
@@ -284,7 +293,7 @@ export class KnowledgeStore {
       await tx.query('update knowledge_bases set revision = revision + 1, embedded_tokens = embedded_tokens + $2 where name = $1', [base, tokens])
     })
     const [left] = await db.query('select count(*)::int as n from knowledge_chunks where base = $1 and embedding_model is distinct from $2', [base, model])
-    return { done: rows.length, left: left!.n, tokens }
+    return { done: rows.length, left: left!.n, tokens: tokens + extra }
   }
 
   /** The passages in memory, read again only when the base changed. */
@@ -301,7 +310,8 @@ export class KnowledgeStore {
          case when c.embedding_model = $2 then c.embedding end as embedding
        from knowledge_chunks c join knowledge_documents d on d.tenant_id = c.tenant_id and d.base = c.base and d.id = c.document_id
        where c.base = $1 and d.enabled order by c.document_id, c.n`, [base, model])
-    const now = { revision, rows, index: indexOf(rows) }
+    const [b] = model ? await db.query(`select strangers->'vectors' as vectors from knowledge_bases where name = $1 and strangers->>'model' = $2`, [base, model]) : []
+    const now = { revision, rows, index: indexOf(rows, b?.vectors as number[][] | undefined) }
     this.held.set(key, now)
     if (this.held.size > 20) this.held.delete(this.held.keys().next().value!)
     return now
@@ -422,7 +432,7 @@ export class KnowledgeStore {
 }
 
 const passageId = (r: Pick<PassageRow, 'document_id' | 'n' | 'of'>) => (r.of > 1 ? `${r.document_id}#${r.n}` : r.document_id)
-const indexOf = (rows: PassageRow[]) => new PassageIndex(rows.map((r) => ({ id: passageId(r), document: r.document_id, tags: r.tags, head: headOf(r.title, r.heading), body: [r.lead, r.text].filter(Boolean).join('\n'), vector: r.embedding })))
+const indexOf = (rows: PassageRow[], strangers?: number[][]) => new PassageIndex(rows.map((r) => ({ id: passageId(r), document: r.document_id, tags: r.tags, head: headOf(r.title, r.heading), body: [r.lead, r.text].filter(Boolean).join('\n'), vector: r.embedding })), strangers)
 
 function passageOf(r: PassageRow, f: Ranked): KnowledgePassage {
   const round = (n: number) => Math.round(n * 1000) / 1000

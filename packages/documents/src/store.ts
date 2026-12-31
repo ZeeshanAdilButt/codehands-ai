@@ -36,7 +36,7 @@ create table document_fields (
     sql: `
 create table knowledge_bases (
   tenant_id text not null, name text not null, title text not null, settings jsonb not null,
-  revision int not null default 1, embedded_tokens bigint not null default 0,
+  revision int not null default 1, embedded_tokens bigint not null default 0, strangers jsonb,
   created_at timestamptz not null default now(), updated_at timestamptz not null default now(),
   primary key (tenant_id, name)
 );

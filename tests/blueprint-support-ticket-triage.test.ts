@@ -65,7 +65,7 @@ describe('support ticket triage blueprint', () => {
     const r = await runBlueprintCase(p, support, 'old', support.cases.find((c) => c.name.startsWith('a billing question'))!)
     expect(r.status).toBe('finished')
     const view = (await p.services.runs.get('old', r.runId))!
-    expect(view.events.find((e) => e.type === 'node.finished' && e.nodeId === 'find')!.data.output).toMatchObject({ articles: [{ id: 'KB-101' }] })
+    expect(view.events.find((e) => e.type === 'node.finished' && e.nodeId === 'find')!.data.output).toMatchObject({ articles: [{ id: 'KB-101' }, { id: 'KB-102' }] })
   })
 
   it('rewrites a draft that cites an article it was not given', async () => {

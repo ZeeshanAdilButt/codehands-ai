@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { MemoryDocuments, createPgliteDatabase, migrate } from '@ap/adapters'
 import type { DatabaseRoot } from '@ap/ports'
-import { DEFAULT_SETTINGS, KnowledgeStore, PassageIndex, PureJsReader, applyDocumentMigrations, chunkText, htmlToText, rank, wordsOf, type ChunkSettings, type Embedder } from '@ap/documents'
+import { DEFAULT_SETTINGS, KnowledgeStore, PassageIndex, PureJsReader, applyDocumentMigrations, STRANGERS, chunkText, htmlToText, rank, wordsOf, type ChunkSettings, type Embedder } from '@ap/documents'
 
 const src = (text: string) => ({ text, pages: [{ number: 1, start: 0 }] })
 const cut = (text: string, o: Partial<ChunkSettings> = {}) => chunkText(src(text), { by: 'headings', size: 200, overlap: 0, ...o })
@@ -92,8 +92,9 @@ describe('a knowledge base', () => {
   let k: KnowledgeStore
   const asked: string[][] = []
   let broken = false
-  // stands in for a model: texts about money are close to each other
-  const embedder: Embedder = { embed: async (_c, texts) => { if (broken) throw new Error('the provider is away'); asked.push(texts); return { vectors: texts.map((t) => (/refund|money|reimburse/i.test(t) ? [3, 0.1] : [0.1, 3])), tokens: texts.length * 10 } } }
+  // stands in for a model: texts about money are close to each other, so are texts about the shop, and other texts are far from both
+  const about = (t: string) => (/refund|money|reimburse/i.test(t) ? [3, 0.1, 0.1] : /goods|days? |9 to 5/i.test(t) ? [0.1, 3, 0.1] : [0.1, 0.1, 3])
+  const embedder: Embedder = { embed: async (_c, texts) => { if (broken) throw new Error('the provider is away'); asked.push(texts); return { vectors: texts.map(about), tokens: texts.length * 10 } } }
   const files = new MemoryDocuments()
   beforeAll(async () => {
     root = await createPgliteDatabase()
@@ -133,10 +134,12 @@ describe('a knowledge base', () => {
   it('searches by meaning once the passages have vectors, and by words when the model is away', async () => {
     await k.configure('t1', 'help-center', { settings: { embedding: { provider: 'openai', model: 'm1' }, search: { methods: ['keyword', 'meaning'] } } }, 'me')
     expect((await k.search('t1', 'help-center', 'reimburse me')).warnings[0]).toMatch(/no vectors yet/)
-    expect(await k.embed('t1', 'help-center')).toEqual({ done: 4, left: 0, tokens: 40 })
+    expect(await k.embed('t1', 'help-center')).toEqual({ done: 4, left: 0, tokens: 40 + STRANGERS.length * 10 })
     expect(asked.at(-1)!.find((t) => t.includes('photo'))).toMatch(/^Returns > Returns > Damaged goods\n/)
     const r = await k.search('t1', 'help-center', 'reimburse me')
     expect(r.passages[0]).toMatchObject({ id: 'returns#3', by: { meaning: { rank: 1 } } })
+    // the nearest passage is not an answer to a question about something else
+    expect(await k.search('t1', 'help-center', 'who painted this picture', { methods: ['meaning'] })).toMatchObject({ found: false, warnings: [] })
     broken = true
     const w = await k.search('t1', 'help-center', 'damaged goods')
     broken = false
