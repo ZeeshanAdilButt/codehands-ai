@@ -21,3 +21,6 @@ class ForOneCall {
   }
 }
 AsyncLocalStorageProviderSingleton.initializeGlobalInstance(new ForOneCall() as any)
+
+// Zod would try to compile its checks with `new Function`, which the page's security policy stops. This is its own setting for that.
+;(globalThis as { __zod_globalConfig?: object }).__zod_globalConfig = { jitless: true }
