@@ -81,7 +81,7 @@ Documents that workflows answer from. What the settings mean: [knowledge.md](kno
 | `POST /v1/knowledge/:base/documents/:id/preview` | agency | `{ by, size, overlap }`: the passages another way of cutting would give. Nothing is changed |
 | `POST /v1/knowledge/:base/vectors` | agency | makes vectors for up to 64 passages with the chosen model: `{ done, left, tokens }`. Call again while `left` is above 0. This can cost money |
 | `POST /v1/knowledge/:base/search` | agency | `{ question, tags?, settings? }`: what a step would get, `{ found, passages, searched, warnings }` |
-| `GET /v1/knowledge/:base/questions`, `POST`, `DELETE .../:id` | agency | questions with the documents that answer them; an empty list means that none does |
+| `GET /v1/knowledge/:base/questions`, `POST`, `DELETE /v1/knowledge/:base/questions/:id` | agency | questions with the documents that answer them; an empty list means that none does |
 | `POST /v1/knowledge/:base/compare` | agency | how each way of cutting and searching does on those questions |
 
 ### Customers

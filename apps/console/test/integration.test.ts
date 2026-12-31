@@ -153,9 +153,11 @@ describe('Ask AI from a blueprint, with connectors and documents, in a client wo
     const r = await call('owner', 'POST', '/v1/connections/hubspot-crm/test', {})
     expect(r.body.ok).toBe(false)
     expect(r.body.detail).toMatch(/AP_CONNECTION_HUBSPOT_TEST/)
-    const sample = await call('owner', 'POST', '/v1/connections/helpdesk/test', { env: 'live' })
+    // the practice table of articles, as a workspace has it that ran the example before there were knowledge bases
+    await c.p.services.connections.upsert('acme-support', { name: 'knowledge', env: 'live', kind: 'pglite', settings: { instance: 'acme-support:knowledge' }, readOnly: true, rateLimitPerMin: 600 })
+    const sample = await call('owner', 'POST', '/v1/connections/knowledge/test', { env: 'live' })
     expect(sample.body.ok).toBe(true)
-    expect((await call('client', 'POST', '/v1/connections/helpdesk/test', {})).status).toBe(403)
+    expect((await call('client', 'POST', '/v1/connections/knowledge/test', {})).status).toBe(403)
   })
 
   it('writes a second conversation with the same name to a folder of its own', async () => {
