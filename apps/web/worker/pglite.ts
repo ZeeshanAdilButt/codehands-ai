@@ -1,4 +1,5 @@
 import { IdbFs, PGlite as Real, type PGliteOptions } from '@electric-sql/pglite'
+import emptyUrl from '../node_modules/.cache/empty-database.data?url'
 import dataUrl from '../../../node_modules/@electric-sql/pglite/dist/pglite.data?url'
 import initdbUrl from '../../../node_modules/@electric-sql/pglite/dist/initdb.wasm?url'
 import wasmUrl from '../../../node_modules/@electric-sql/pglite/dist/pglite.wasm?url'
@@ -60,25 +61,19 @@ let stored: StoredFiles | undefined
 export const storeDatabase = () => stored?.store() ?? Promise.resolve()
 export const onStoreError = (f: (e: unknown) => void) => void (stored && (stored.onError = f))
 
-/** An empty database, copied for every one that lives in memory: making one from nothing takes much longer. */
+/** An empty database, made once in the build (vite.config.ts): making one from nothing takes seconds in a browser. */
 let empty: Promise<Blob> | undefined
+const emptyDatabase = () => (empty ??= fetch(emptyUrl).then(async (r) => new Blob([await r.arrayBuffer()], { type: 'application/x-gzip' })))
 
 /** What `createPgliteDatabase` opens. A folder means the workspace database; none means one in memory. */
 export const PGlite = {
   async create(dataDir?: string): Promise<Real> {
     const shared = await databaseParts()
-    if (dataDir) {
-      stored = new StoredFiles(DATABASE)
-      const db = await Real.create({ ...shared, fs: stored })
-      stored.opened(db)
-      return db
-    }
-    empty ??= (async () => {
-      const first = await Real.create(shared)
-      const blob = await first.dumpDataDir('none')
-      await first.close()
-      return blob
-    })()
-    return Real.create({ ...shared, loadDataDir: await empty })
+    if (!dataDir) return Real.create({ ...shared, loadDataDir: await emptyDatabase() })
+    const isNew = !(await indexedDB.databases()).some((d) => d.name === `/pglite/${DATABASE}`)
+    stored = new StoredFiles(DATABASE)
+    const db = await Real.create({ ...shared, fs: stored, ...(isNew ? { loadDataDir: await emptyDatabase() } : {}) })
+    stored.opened(db)
+    return db
   },
 }

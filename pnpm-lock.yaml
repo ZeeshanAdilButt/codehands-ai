@@ -202,6 +202,9 @@ importers:
       buffer:
         specifier: ^6.0.3
         version: 6.0.3
+      pdfjs-dist:
+        specifier: ^6.5.438
+        version: 6.5.438
     devDependencies:
       '@vitejs/plugin-react':
         specifier: ^5.0.2

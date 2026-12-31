@@ -11,7 +11,8 @@
   "dependencies": {
     "@noble/ciphers": "^2.5.0",
     "@noble/hashes": "^2.5.1",
-    "buffer": "^6.0.3"
+    "buffer": "^6.0.3",
+    "pdfjs-dist": "^6.5.438"
   },
   "devDependencies": {
     "@vitejs/plugin-react": "^5.0.2",

@@ -5,6 +5,7 @@ import { REPO } from '../node/fs.ts'
 import { keepFiles } from './keep-files.ts'
 import { databaseParts, onStoreError, storeDatabase } from './pglite.ts'
 import { requestsTo } from './requests.ts'
+import { addSamples } from './samples.ts'
 
 const notHere = (): never => {
   throw Object.assign(new Error(NEEDS_APP), { status: 409 })
@@ -30,6 +31,7 @@ export async function start(o: { progress: (step: string) => void; error: (what:
   const { email } = await ensureFirstOwner(c, { desktop: true })
   const owner = await c.p.accounts.userByEmail(email)
   onStoreError(full)
+  await addSamples(c.p)
   // the keys first: a database that is stored without the key to its sealed values could not be read again
   const store = () => files.flush().then(storeDatabase)
   await store()

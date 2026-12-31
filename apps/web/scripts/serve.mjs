@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript', '.mjs': 'text/javascript', '.wasm': 'application/wasm', '.svg': 'image/svg+xml', '.data': 'application/octet-stream' }
 export const dist = fileURLToPath(new URL('../dist', import.meta.url))
 
-/** The rules of public/_headers as Cloudflare and Netlify read them: a path, then its headers, each on a line that starts with spaces. */
+/** The rules of dist/_headers as Cloudflare and Netlify read them: a path, then its headers, each on a line that starts with spaces. */
 function headerRules() {
   const rules = []
   for (const line of readFileSync(join(dist, '_headers'), 'utf8').split('\n')) {
