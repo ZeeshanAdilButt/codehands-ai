@@ -1,0 +1,16 @@
+/* Knowledge: passages of documents, and how each way of searching did. */
+.kn-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.kn-list > li { padding: var(--s4) 0; display: flex; flex-direction: column; gap: var(--s2); min-width: 0; }
+.kn-list > li + li { border-top: 1px solid var(--line-soft); }
+.kn-list > li:first-child { padding-top: 0; }
+.kn-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--s1) var(--s4); }
+.kn-head > span { overflow-wrap: anywhere; min-width: 0; }
+.kn-head b { font-weight: 600; }
+.kn-text { margin: 0; max-width: 78ch; white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--t-sm); line-height: 1.6; }
+.kn-cut { max-height: 9.6em; overflow: hidden; -webkit-mask-image: linear-gradient(#000 70%, transparent); mask-image: linear-gradient(#000 70%, transparent); }
+.kn-ask { display: flex; flex-direction: column; gap: var(--s3); max-width: 78ch; }
+.kn-ways { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s4); }
+.kn-set { display: flex; flex-direction: column; gap: var(--s3); max-width: 60ch; }
+.kn-set .input { max-width: 360px; }
+.kn-two { display: grid; grid-template-columns: repeat(2, minmax(0, 180px)); gap: var(--s3); align-items: start; }
+.kn-now { font-weight: 600; }
