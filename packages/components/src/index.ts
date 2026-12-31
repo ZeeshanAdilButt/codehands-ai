@@ -5,6 +5,7 @@ import readOrder from './agents/read-order.ts'
 import readFile from './agents/read-file.ts'
 import attachmentText from './code/attachment-text.ts'
 import pickDocuments from './code/pick-documents.ts'
+import searchKnowledge from './code/search-knowledge.ts'
 import claimOnce from './code/claim-once.ts'
 import verifyErp from './code/verify-erp.ts'
 import checks from './decisions/checks.ts'
@@ -37,7 +38,7 @@ export * from './long-run/runner.ts'
 export * from './long-run/context.ts'
 export * from './long-run/prompts.ts'
 
-export const library = [emailTrigger, slackTrigger, classify, readOrder, readFile, pickDocuments, attachmentText, claimOnce, verifyErp, checks, person, erpCreateOrder, forEach, wait, runWorkflow, factCheck, sendEmail, httpRequest, callTool, linkFields, rules, documentTrigger, longRun]
+export const library = [emailTrigger, slackTrigger, classify, readOrder, readFile, pickDocuments, attachmentText, searchKnowledge, claimOnce, verifyErp, checks, person, erpCreateOrder, forEach, wait, runWorkflow, factCheck, sendEmail, httpRequest, callTool, linkFields, rules, documentTrigger, longRun]
 
 /** The component library, plus any components a client repo adds. */
 export function createRegistry(extra: ComponentDef[] = []): ComponentRegistry {
