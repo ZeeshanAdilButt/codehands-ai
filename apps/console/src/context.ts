@@ -101,6 +101,8 @@ export interface ConsoleOptions {
   connectorFetch?: FetchFn
   extraProviders?: AiProvider[]
   providerOverrides?: ConstructorParameters<typeof ProviderRegistry>[0]['overrides']
+  /** The AI providers to offer. Default: all. */
+  onlyProviders?: ConstructorParameters<typeof ProviderRegistry>[0]['only']
   anthropicBaseUrl?: string
   modelFetch?: typeof fetch
   /**
@@ -200,7 +202,7 @@ export async function createConsoleContext(o: ConsoleOptions = {}): Promise<Cons
     ...(o.extraProviders ?? []),
   ]
   if (o.scriptFile && existsSync(o.scriptFile)) extra.push(new ScriptedProvider(JSON.parse(readFileSync(o.scriptFile, 'utf8'))))
-  const providers = new ProviderRegistry({ settings, env, extra, overrides: o.providerOverrides, anthropicBaseUrl: o.anthropicBaseUrl, anthropicFetch: o.modelFetch, savedAnthropicKey: () => savedAnthropicKey(aiVault), claude: o.claude, codex: o.codex })
+  const providers = new ProviderRegistry({ settings, env, extra, overrides: o.providerOverrides, only: o.onlyProviders, anthropicBaseUrl: o.anthropicBaseUrl, anthropicFetch: o.modelFetch, savedAnthropicKey: () => savedAnthropicKey(aiVault), claude: o.claude, codex: o.codex })
 
   const catalog = (tenant?: string) => catalogOf(tenant ? p.registry.scoped(tenant) : p.registry)
   const baseNames = new Set(p.registry.list().map((d) => d.name))
