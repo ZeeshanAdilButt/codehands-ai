@@ -247,6 +247,8 @@ Then, for each release:
 3. It runs the CI checks, builds and scans the image (it stops on a high or critical finding that has a fix), packages the desktop app and drives the packaged app with `pnpm desktop:verify` (stand-ins only, nothing paid). Approve the `release` environment when it asks: it then pushes the image to `ghcr.io/<repository>:<version>` and makes a draft release with the zip, `SHA256SUMS` and the lists of what is inside (SPDX).
 4. Read the draft and publish it.
 
+**Only the desktop app.** The download on codehandsai.com is a release made by hand with a tag that starts with `desktop-`, so that the workflow above does not start. Package the app from a commit on main, run `pnpm desktop:verify`, zip the folder as `CodeHandsAI-win-x64.zip`, add `SHA256SUMS`, and make the release with `gh release create desktop-<version> --target <commit> --latest`. Keep the name of the zip: the website links to it in the newest release.
+
 The workflow has not run yet. Expect to fix something on the first tag, the Windows packaging most likely.
 
 ## How long run data is kept

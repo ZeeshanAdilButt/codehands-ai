@@ -14,3 +14,6 @@ preview.html
 /clients/demo-shop/*
 !/clients/demo-shop/northwind-supplies/
 !/clients/demo-shop/expense-claims/
+
+# what cf writes when the website is published
+site/.cloudflare/
