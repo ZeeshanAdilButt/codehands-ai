@@ -3,7 +3,7 @@
 Plain HTML, CSS and one script in `public/`. There is no build step, no tracking and nothing from another server.
 
 - The app window at the top is drawn with HTML, so that its text stays readable. Its runs are in `public/jobs.js`, and the data comes from the test cases of the examples. When an example changes, change it there too. The other small pictures of the app are in `public/index.html`.
-- White background, black text and buttons, one font. The only decoration is the artwork of misty hills (`public/hills.webp` and `public/mist.webp`), made for this page. Bold only for titles. Blue and red are only small signals inside the pictures of the app. Nothing moves by itself.
+- White background, black text and buttons, one font. The only decoration is the artwork of misty hills (`public/hills.webp` and `public/mist.webp`), made for this page. Bold only for titles. Green and red are only small signals inside the pictures of the app. Nothing moves by itself.
 - Design for a phone first. A phone gets a button that sends the page to a computer, because it cannot run the app.
 - Look at it at 1366 x 650 too. The download button and the question of the example have to be seen there without scrolling.
 - Say only what works today. The note under the download follows "An honest status" in the main README.
