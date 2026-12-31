@@ -1,5 +1,6 @@
 import { useContext } from 'react'
 import { Hosted, getTenant, useGet } from './api'
+import { browserShell } from './browser-shell'
 import { aiReady, checklist, homeState, isLive, nextStep, serverChecklist, wantedConnections, type HomeFacts, type Step } from './checklist'
 import type { ProjectsInfo } from './screens/Projects'
 import { Card, EmptyState, Icon, LinkButton, PageHeader, SkeletonLines } from './ui'
@@ -50,6 +51,7 @@ export function useSetup(owner: boolean, projects?: ProjectsInfo) {
   const facts: HomeFacts = {
     aiReady: aiReady(ai.data?.providers),
     desktop,
+    browser: !!browserShell(),
     hasProject: desktop ? !!projects?.current : !!about.data && !about.data.demo,
     live: isLive({ desktop, demo: !!about.data?.demo, workflows: workflows.data ?? [], folders: (clients.data ?? []).map((c) => c.workflow) }),
     interviews: interviews.data?.length ?? 0,

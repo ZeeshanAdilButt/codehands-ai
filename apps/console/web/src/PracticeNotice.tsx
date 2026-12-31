@@ -1,4 +1,5 @@
 import { useGet } from './api'
+import { browserShell } from './browser-shell'
 import { practiceIn } from './practice'
 import { Notice } from './ui'
 
@@ -11,8 +12,8 @@ export function PracticeNotice({ workflow, bundle, label, env }: { workflow: str
   return (
     <Notice tone="warn">
       <b>Pretend {names.length === 1 ? 'system' : 'systems'}: no real order is placed and nothing outside is changed.</b>{' '}
-      {names.join(', ')} {names.length === 1 ? 'is a stand-in' : 'are stand-ins'} that came with the blueprint. To use your real {names.length === 1 ? 'system' : 'systems'}, open{' '}
-      <a href="#/connections">Connections</a> and save {names.length === 1 ? 'it' : 'each one'} under the same name, for {env === 'live' ? 'live runs' : 'drafts and tests'}.
+      {names.join(', ')} {names.length === 1 ? 'is a stand-in' : 'are stand-ins'} that came with the blueprint. {browserShell() ? 'Connecting your real systems needs the desktop app or your own server.' : <>To use your real {names.length === 1 ? 'system' : 'systems'}, open{' '}
+      <a href="#/connections">Connections</a> and save {names.length === 1 ? 'it' : 'each one'} under the same name, for {env === 'live' ? 'live runs' : 'drafts and tests'}.</>}
     </Notice>
   )
 }

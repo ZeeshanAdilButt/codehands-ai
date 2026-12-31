@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { PUT, useGet } from './api'
+import { browserShell } from './browser-shell'
 import { Button, Fact, Field, LinkButton, Loading, Notice, Select, confirmDialog, toast } from './ui'
 import { useWorkflowNames } from './workflow-names'
 
@@ -29,7 +30,7 @@ async function choose(model: string | null, live = false): Promise<boolean> {
 }
 
 /** "Run workflows with" in AI settings. */
-export function RunWithCard({ atOnce, save }: { atOnce: number; save: (patch: Record<string, unknown>) => Promise<boolean> }) {
+export function RunWithCard({ atOnce, save }: { atOnce?: number; save: (patch: Record<string, unknown>) => Promise<boolean> }) {
   const { nameOf } = useWorkflowNames()
   const [fresh, setFresh] = useState(0)
   const v = useGet<RunWithView>(`/api/ai/run-with${fresh ? `?fresh=1&n=${fresh}` : ''}`)
@@ -58,7 +59,7 @@ export function RunWithCard({ atOnce, save }: { atOnce: number; save: (patch: Re
         <>
           <div className="col" role="radiogroup" aria-label="Run workflows with">
             {d.programs.map((p) => row(p.model, d.model === p.model, p.label, !p.ready ? p.say : p.paidByKey ? 'Uses the API key you allowed below. You pay per use.' : 'Uses the plan you already have. No API key.', () => void set(p.model), !p.ready))}
-            {row('api', !!api, 'Another model', d.models.length ? 'The provider sets the price. A free model costs nothing.' : 'Save a key or pick a free model below and switch the model on under Models first.', () => void set(d.models[0]!), !d.models.length)}
+            {row('api', !!api, 'Another model', d.models.length ? 'The provider sets the price. A free model costs nothing.' : browserShell() ? 'Save a key above and switch the model on under Models first.' : 'Save a key or pick a free model below and switch the model on under Models first.', () => void set(d.models[0]!), !d.models.length)}
             {api && <Field label="Model"><Select value={api} disabled={busy} onChange={(e) => void set(e.target.value)}>{[...new Set([api, ...d.models])].map((m) => <option key={m}>{m}</option>)}</Select></Field>}
             {row('practice', !d.model, 'Practice answers', 'Free and made up, for trying things out.', () => void set(null))}
           </div>

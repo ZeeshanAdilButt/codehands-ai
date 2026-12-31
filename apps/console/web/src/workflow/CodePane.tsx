@@ -1,5 +1,6 @@
 import { memo, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { POST, getTenant, useGet } from '../api'
+import { browserShell } from '../browser-shell'
 import { CopyButton } from '../operate-ui'
 import { Button, Icon, InlineError, KindIcon, Loading, Notice, SegmentedControl, Skeleton, toast, usePersisted } from '../ui'
 import { EditFile, SaveResult, draftKey, hasDraft, type Saved } from './EditFile'
@@ -26,8 +27,8 @@ function Where({ view, actions }: { view: FolderView; actions?: ReactNode }) {
   const [busy, setBusy] = useState<Program>()
   return (
     <div className="wf-where">
-      <span className="wf-path"><Icon name="folder" size={16} /><code title={view.folder}>{view.folder}</code></span>
-      <CopyButton text={view.folder} label="Copy path" />
+      {!browserShell() && <><span className="wf-path"><Icon name="folder" size={16} /><code title={view.folder}>{view.folder}</code></span>
+      <CopyButton text={view.folder} label="Copy path" /></>}
       {view.open && (
         <span className="wf-open" role="group" aria-label="Open the folder in">
           <span className="small muted" aria-hidden="true">Open in</span>
@@ -38,7 +39,7 @@ function Where({ view, actions }: { view: FolderView; actions?: ReactNode }) {
         </span>
       )}
       {actions}
-      <span className="small muted wf-idea">What you change on the screen is written to these files. They are yours.</span>
+      <span className="small muted wf-idea">What you change on the screen is written to these files. They are yours.{browserShell() && ' They are stored in this browser.'}</span>
     </div>
   )
 }
