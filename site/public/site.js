@@ -67,13 +67,14 @@ function draw(job) {
   const { paper, spots } = drawPaper(job.paper)
   const [read, check, last] = [job.read, job.check, job.last].map(drawCard)
   const you = el('li', { className: 'decision' }, el('p', { className: 'idle' }, job.ask ? job.ask.who : 'You', el('span', { textContent: 'Only if something is not right' })))
-  $('cards').replaceChildren(paper, read.card, check.card, you, last.card)
+  const asked = el('li', { className: 'asked' }, el('span', { textContent: 'You asked for this' }), job.asked)
+  $('cards').replaceChildren(asked, paper, read.card, check.card, you, last.card)
   const wire = (kind) => {
     const g = svg('g', { class: kind })
     g.append(svg('path', { class: 'base' }), svg('path', { class: 'live', pathLength: 1 }), svg('path', { class: 'head' }))
     return g
   }
-  scene = { job, paper, spots, read, check, last, you, wires: { a: wire(''), b: wire(''), past: wire('alt'), down: wire('person'), up: wire('person') } }
+  scene = { job, asked, paper, spots, read, check, last, you, wires: { a: wire(''), b: wire(''), past: wire('alt'), down: wire('person'), up: wire('person') } }
   $('wires').replaceChildren(...Object.values(scene.wires))
   layout()
 }
@@ -127,15 +128,22 @@ async function fly(from, chip, mine) {
 function say(text) { if (!tour) $('live').textContent = text }
 
 async function play(job) {
+  started = true // somebody who picks a job first must not see it start again
   const mine = ++turn
   current = job
-  for (const b of $('jobs').children) b.setAttribute('aria-pressed', String(b.job === job))
+  for (const b of $('jobs').children) {
+    b.setAttribute('aria-pressed', String(b.job === job))
+    if (b.job === job) showTab(b)
+  }
   $('live').textContent = ''
   for (const extra of $('stage').querySelectorAll('.sheet, .flying')) extra.remove()
   draw(job)
-  const { paper, spots, read, check, wires } = scene
-  if (!still) paper.animate([{ transform: 'translateY(-2.5rem) rotate(-7deg)', opacity: 0 }, { transform: 'rotate(-1.4deg)', opacity: 1 }], { duration: 600, easing: 'cubic-bezier(0.2, 0.85, 0.25, 1)' })
-  if (!(await rest(950, mine))) return
+  const { asked, paper, spots, read, check, wires } = scene
+  if (!still) {
+    asked.animate([{ transform: 'translateY(0.7rem)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 450, easing: 'cubic-bezier(0.2, 0.85, 0.25, 1)' })
+    paper.animate([{ transform: 'translateY(-2.5rem) rotate(-7deg)', opacity: 0 }, { transform: 'rotate(-1.4deg)', opacity: 1 }], { duration: 600, delay: 600, fill: 'backwards', easing: 'cubic-bezier(0.2, 0.85, 0.25, 1)' })
+  }
+  if (!(await rest(1550, mine))) return
 
   if (!(await travel(wires.a, mine))) return
   read.set('busy')
@@ -164,7 +172,7 @@ async function play(job) {
 function drawAsk(you, job) {
   const buttons = job.ask.choices.map((choice) => el('button', { type: 'button', textContent: choice.button, onclick: (e) => { if (e.isTrusted) takeOver(); decide(choice, job) } }))
   you.className = 'decision now'
-  you.replaceChildren(el('p', { className: 'q', textContent: job.ask.question }), el('div', { className: 'choices' }, ...buttons))
+  you.replaceChildren(el('p', { className: 'q' }, el('b', { textContent: 'Your turn' }), job.ask.question), el('div', { className: 'choices' }, ...buttons))
   return buttons
 }
 
@@ -178,10 +186,12 @@ function reserve() {
   const stage = $('stage')
   stage.style.removeProperty('--paper')
   stage.style.removeProperty('--ask')
-  let [most, ask] = [0, 0]
+  stage.style.removeProperty('--asked')
+  let [most, ask, said] = [0, 0, 0]
   for (const job of JOBS) {
     draw(job)
-    const { paper, you } = scene
+    const { asked, paper, you } = scene
+    said = Math.max(said, asked.offsetHeight)
     most = Math.max(most, paper.offsetHeight)
     const see = () => { ask = Math.max(ask, you.offsetHeight) }
     if (job.ask) {
@@ -191,6 +201,7 @@ function reserve() {
   }
   stage.style.setProperty('--paper', `${most}px`)
   stage.style.setProperty('--ask', `${ask}px`)
+  stage.style.setProperty('--asked', `${said}px`)
   draw(current)
 }
 
@@ -235,8 +246,12 @@ async function next(job, mine) {
 
 /* ---- the tour: it plays by itself until somebody takes over ---- */
 
+let shown = false
 async function showHow(button, mine) {
-  if (!(await rest(1900, mine)) || !tour) return
+  // The first decision is left to the visitor. Only when nobody answers does the page show how it goes on.
+  const wait = shown ? 1900 : 12000
+  shown = true
+  if (!(await rest(wait, mine)) || !tour) return
   const box = $('stage').getBoundingClientRect()
   const goal = button.getBoundingClientRect()
   const x = goal.left - box.left + goal.width * 0.6
@@ -262,6 +277,8 @@ for (const job of JOBS) {
   button.job = job
   $('jobs').append(button)
 }
+// The tabs can be wider than a phone, so the chosen one is moved into view, without moving the page.
+function showTab(button) { $('jobs').scrollTo({ left: button.offsetLeft - ($('jobs').clientWidth - button.offsetWidth) / 2, behavior: still ? 'auto' : 'smooth' }) }
 $('again').addEventListener('click', () => { takeOver(); play(current) })
 $('tour').hidden = still
 $('tour').addEventListener('click', () => {
@@ -279,8 +296,10 @@ const fit = () => { reserve(); if (started) play(current) }
 new ResizeObserver(([e]) => { if (e.contentRect.width !== stageWidth) { stageWidth = e.contentRect.width; fit() } else layout() }).observe($('stage'))
 new IntersectionObserver(([entry]) => {
   onScreen = entry.isIntersecting
-  if (onScreen && !started) { started = true; play(current) }
-}, { threshold: 0.12 }).observe($('stage'))
+  // On a low screen a third of the run never fits, so most of the screen is enough.
+  const enough = Math.min(entry.boundingClientRect.height * 0.35, innerHeight * 0.6)
+  if (!started && entry.intersectionRect.height >= enough) play(current)
+}, { threshold: [0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.36] }).observe($('stage'))
 
 /* ---- the small pictures move once, when they come into view ---- */
 
@@ -319,6 +338,12 @@ if (!still) {
   let inView = false
   new IntersectionObserver(([e]) => { inView = e.isIntersecting }, { threshold: 0.8 }).observe(sentence)
   setInterval(() => { if (auto && inView && !document.hidden) showSentence(which + 1) }, 5200)
+}
+
+// A Mac cannot start the Windows app, so it sees the commands first.
+if (/^mac/i.test(navigator.userAgentData?.platform ?? navigator.platform)) {
+  document.documentElement.classList.add('mac')
+  $('mac').open = true
 }
 
 /* ---- send the page to a computer, copy the commands ---- */

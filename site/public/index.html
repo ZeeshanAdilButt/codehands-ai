@@ -30,8 +30,8 @@
 <header class="top wrap">
   <a class="brand" href="/"><svg viewBox="0 0 256 256" width="32" height="32" aria-hidden="true"><rect width="256" height="256" rx="60" fill="#121d56"/><path d="M144 40 64 144h56l-8 72 80-104h-56z" fill="#fff"/></svg><span>Code Hands AI</span></a>
   <nav aria-label="Main">
-    <a class="wide" href="#why">Why</a>
     <a class="wide" href="#build">What you can build</a>
+    <a class="wide" href="#why">Why it is different</a>
     <a href="https://github.com/ZeeshanAdilButt/codehands-ai">GitHub</a>
   </nav>
 </header>
@@ -40,14 +40,14 @@
 <section class="field"><div class="hero wrap">
   <div class="say">
     <h1><span>Hand the work to&nbsp;AI.</span> <span>Keep the decisions.</span></h1>
-    <p class="lead">Describe a job in plain words. It runs on your own computer, and when something is not right, it stops and asks you.</p>
-    <p class="actions for-pc"><a class="btn" href="https://github.com/ZeeshanAdilButt/codehands-ai/releases/latest/download/CodeHandsAI-win-x64.zip">Download for Windows</a><a class="plain" href="#start">Mac or Linux</a></p>
-    <p class="actions for-phone"><a class="btn share" href="mailto:?subject=Code%20Hands%20AI&amp;body=https%3A%2F%2Fcodehandsai.com">Send it to my computer</a></p>
-    <p class="fine">Free and open source</p>
+    <p class="lead">Describe an office job in plain words. This desktop app builds the workflow, runs it on your computer, and asks you when something is not right.</p>
+    <p class="actions for-pc"><a class="btn not-mac" href="https://github.com/ZeeshanAdilButt/codehands-ai/releases/latest/download/CodeHandsAI-win-x64.zip">Download for Windows</a><a class="btn on-mac" href="#start">Run it on a Mac</a><a class="plain not-mac" href="#start">Mac or Linux</a></p>
+    <p class="actions for-phone"><a class="btn share" href="mailto:?subject=Code%20Hands%20AI&amp;body=https%3A%2F%2Fcodehandsai.com">Send the link to my computer</a></p>
+    <p class="fine">Free and open source. An early version.</p>
   </div>
 
   <div class="run" id="run" role="group" aria-labelledby="run-title">
-    <h2 class="sr" id="run-title">Watch a workflow run, and make the decision yourself</h2>
+    <h2 class="pick" id="run-title">Pick a job and watch it run</h2>
     <div class="jobs" id="jobs" role="group" aria-label="Choose a job"></div>
     <div class="stage" id="stage">
       <svg class="wires" id="wires" aria-hidden="true"></svg>
@@ -59,6 +59,35 @@
     <p class="sr" id="live" role="status"></p>
   </div>
 </div></section>
+
+<section class="build wrap" id="build" aria-labelledby="build-title">
+  <h2 id="build-title">If you can say it, you can build it</h2>
+  <div class="saying"><p id="sentence">When <mark class="start">a customer needs help</mark>, <mark class="ai">draft a reply</mark> and <mark class="code">put it on the ticket</mark>. If it is urgent, <mark class="you">ask support</mark>.</p></div>
+  <div class="key"><ul><li class="ai">AI does it</li><li class="code">Code does it</li><li class="you">You decide</li></ul><button type="button" id="other" hidden>Show another job</button></div>
+
+  <ol class="next">
+    <li>
+      <h3>It asks what you left out</h3>
+      <div class="mock chat"><p>What is the most you pay for a meal?</p><p class="a">50 euros</p></div>
+    </li>
+    <li>
+      <h3>You try it on samples</h3>
+      <div class="mock rows"><p>Train ticket <b class="ok">Finished</b></p><p>Client dinner <b class="ask">Needs you</b></p></div>
+    </li>
+    <li>
+      <h3>You make it live</h3>
+      <div class="mock rows"><p>Version 2 <b class="ok">Live</b></p><p>Version 1 <b class="back">Go back</b></p></div>
+    </li>
+  </ol>
+
+  <figure class="real">
+    <picture>
+      <source media="(max-width: 48rem)" srcset="/app-phone.webp" width="854" height="874">
+      <img src="/app.webp" width="2000" height="1388" loading="lazy" alt="The review screen of the app. On the left is the email with the order, on the right is what the AI read, ready to be corrected, and below are the buttons Approve and Reject.">
+    </picture>
+    <figcaption>The real app, with sample data. It stopped because a product is not known, and you can correct what the AI read.</figcaption>
+  </figure>
+</section>
 
 <section class="deep" id="why" aria-labelledby="why-title">
   <div class="wrap">
@@ -88,27 +117,6 @@
   </div>
 </section>
 
-<section class="build wrap" id="build" aria-labelledby="build-title">
-  <h2 id="build-title">If you can say it, you can build it</h2>
-  <div class="saying"><p id="sentence">When <mark class="start">an invoice arrives</mark>, <mark class="ai">read every line</mark> and <mark class="code">compare it with our order</mark>. If the price went up, <mark class="you">ask accounts</mark>.</p></div>
-  <div class="key"><ul><li class="ai">AI does it</li><li class="code">Code does it</li><li class="you">You decide</li></ul><button type="button" id="other" hidden>Show another job</button></div>
-
-  <ol class="next">
-    <li>
-      <h3>It asks what you left out</h3>
-      <div class="mock chat"><p>What is the most you pay for a meal?</p><p class="a">50 euros</p></div>
-    </li>
-    <li>
-      <h3>You try it on samples</h3>
-      <div class="mock rows"><p>Train ticket <b class="ok">Finished</b></p><p>Client dinner <b class="ask">Needs you</b></p></div>
-    </li>
-    <li>
-      <h3>You make it live</h3>
-      <div class="mock rows"><p>Version 2 <b class="ok">Live</b></p><p>Version 1 <b class="back">Go back</b></p></div>
-    </li>
-  </ol>
-</section>
-
 <section class="soft" aria-labelledby="yours-title">
   <div class="wrap">
     <h2 id="yours-title">It is all yours</h2>
@@ -126,14 +134,15 @@
     <h2 id="start-title">Give it one job today</h2>
     <div class="for-phone">
       <p>The app runs on a computer. Send yourself the link and open it there.</p>
-      <p><a class="btn invert share" href="mailto:?subject=Code%20Hands%20AI&amp;body=https%3A%2F%2Fcodehandsai.com">Send it to my computer</a></p>
+      <p><a class="btn invert share" href="mailto:?subject=Code%20Hands%20AI&amp;body=https%3A%2F%2Fcodehandsai.com">Send the link to my computer</a></p>
     </div>
     <div class="for-pc">
-      <p>Download it, unzip it and start <b>Code Hands AI.exe</b>. There is nothing to install.</p>
-      <p><a class="btn invert" href="https://github.com/ZeeshanAdilButt/codehands-ai/releases/latest/download/CodeHandsAI-win-x64.zip">Download for Windows</a></p>
+      <p class="not-mac">Unzip it and start <b>Code Hands AI.exe</b>. Try it free with practice answers. For real work, connect Claude Code, Codex or an API key.</p>
+      <p class="on-mac">There is no Mac app yet. It runs from the code with the four commands below.</p>
+      <p class="not-mac"><a class="btn invert" href="https://github.com/ZeeshanAdilButt/codehands-ai/releases/latest/download/CodeHandsAI-win-x64.zip">Download for Windows</a></p>
     </div>
-    <p class="small">64-bit Windows, 188 MB. The app is not signed yet, so Windows may show a warning. <a href="https://github.com/ZeeshanAdilButt/codehands-ai/releases/latest">What to press</a></p>
-    <details id="mac">
+    <p class="small not-mac">An early version for 64-bit Windows, 188 MB. It is not signed yet. If Windows shows a warning, press <b>More info</b> and then <b>Run anyway</b>. <a href="https://github.com/ZeeshanAdilButt/codehands-ai/releases/latest">Release notes and checksum</a></p>
+    <details id="mac" class="for-pc">
       <summary>Mac, Linux, or from the code</summary>
       <p>You need <a href="https://nodejs.org/">Node.js 22.14</a> or newer, <a href="https://pnpm.io/installation">pnpm</a> and Git.</p>
       <pre id="commands" tabindex="0" aria-label="Commands">git clone https://github.com/ZeeshanAdilButt/codehands-ai

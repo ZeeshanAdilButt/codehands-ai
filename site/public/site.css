@@ -29,7 +29,10 @@ button { font: inherit; color: inherit; cursor: pointer; -webkit-tap-highlight-c
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .skip { position: absolute; left: 1rem; top: -4rem; background: var(--ink); color: #fff; padding: 0.6rem 1rem; z-index: 9; }
 .skip:focus { top: 1rem; }
-.for-phone { display: none; }
+.for-phone, .on-mac, .btn.on-mac { display: none; }
+.mac .on-mac { display: revert; }
+.mac .btn.on-mac { display: inline-flex; }
+.mac .not-mac { display: none; }
 
 .btn { display: inline-flex; align-items: center; min-height: 3.4rem; padding: 0 1.6rem; border-radius: 999px; background: var(--deep); color: #fff; font-size: 1.12rem; font-weight: 700; letter-spacing: -0.01em; text-decoration: none; white-space: nowrap; transition: transform 0.15s, background 0.15s; }
 .btn:hover { background: #1d2c7d; }
@@ -54,8 +57,9 @@ header.top { background: var(--field); }
 
 /* the run: a paper comes in, the steps follow, and the last word is yours */
 .run { min-width: 0; }
-.jobs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.35rem; margin-bottom: 1.1rem; }
-.jobs button { border: 0; background: rgb(255 255 255 / 0.42); border-radius: 999px; min-height: 2.6rem; font-weight: 600; font-size: 0.98rem; transition: background 0.2s; }
+.pick { font-size: 1.3rem; font-weight: 750; letter-spacing: -0.02em; margin-bottom: 0.7rem; }
+.jobs { position: relative; display: flex; gap: 0.3rem; margin-bottom: 0.9rem; overflow-x: auto; scrollbar-width: none; }
+.jobs button { flex: 1 0 auto; padding: 0 0.78rem; border: 0; background: rgb(255 255 255 / 0.42); border-radius: 999px; min-height: 2.6rem; font-weight: 600; font-size: 0.98rem; transition: background 0.2s; }
 .jobs button:hover { background: rgb(255 255 255 / 0.75); }
 .jobs button[aria-pressed='true'] { background: var(--deep); color: #fff; }
 .stage { position: relative; }
@@ -67,6 +71,9 @@ header.top { background: var(--field); }
 .wires .on .live { opacity: 1; stroke-dashoffset: 0; transition: stroke-dashoffset 0.6s var(--glide); }
 .wires .on .head { stroke: var(--deep); stroke-width: 3; }
 .wires .person.on .live, .wires .person.on .head { stroke: var(--you); }
+
+.asked { justify-self: end; max-width: 92%; min-height: var(--asked, 0); background: var(--you); color: #fff; border-radius: 16px 16px 4px 16px; padding: 0.6rem 1rem 0.7rem; margin-bottom: 0.85rem; font-weight: 600; line-height: 1.35; text-wrap: pretty; }
+.asked span { display: block; font-size: 0.9rem; font-weight: 500; color: #d5ddff; }
 
 .paper { position: relative; background: #fff; padding: 0.95rem 1.15rem 1rem; margin: 0 0.9rem 1.9rem; min-height: var(--paper, 0); transform: rotate(-1.4deg); box-shadow: 0 22px 34px -24px rgb(18 29 86 / 0.7), 0 2px 5px rgb(18 29 86 / 0.1); font-size: 0.97rem; clip-path: polygon(0 0, calc(100% - 20px) 0, 100% 20px, 100% 100%, 0 100%); }
 .paper::before { content: ''; position: absolute; right: 0; top: 0; width: 20px; height: 20px; background: #b3c1f7; }
@@ -81,7 +88,7 @@ header.top { background: var(--field); }
 .paper .note { color: var(--ink); margin-top: 0.6rem; }
 .paper .hidden { font-size: 0.92rem; color: #fff; margin-top: 0.35rem; transition: color 0.5s; }
 .paper.found .hidden { color: var(--caught); }
-.paper::after { content: ''; position: absolute; inset: 0 0 auto; height: 3.5rem; opacity: 0; background: linear-gradient(transparent, rgb(35 64 214 / 0.16)); border-bottom: 2px solid var(--you); }
+.paper::after { content: ''; position: absolute; inset: 0 0 auto; height: 3.5rem; opacity: 0; background: linear-gradient(transparent, rgb(18 29 86 / 0.14)); border-bottom: 2px solid var(--deep); }
 .paper.reading::after { animation: scan 1.2s var(--glide); }
 
 .card { display: grid; grid-template-columns: 2.35rem minmax(0, 1fr) auto; column-gap: 0.8rem; align-items: center; background: #fff; border-radius: 14px; padding: 0.7rem 1rem 0.7rem 0.75rem; min-height: 4.65rem; box-shadow: 0 14px 22px -20px rgb(18 29 86 / 0.75); transition: opacity 0.35s, box-shadow 0.3s, background 0.3s; margin-bottom: 2rem; }
@@ -109,6 +116,7 @@ header.top { background: var(--field); }
 .decision .idle span { display: block; font-weight: 400; }
 .decision.now { background: var(--you); border: 2px solid var(--you); color: #fff; animation: call 1.9s ease-out infinite; }
 .decision.now .q { font-weight: 650; line-height: 1.35; }
+.decision .q b { display: block; font-size: 1.25rem; font-weight: 800; letter-spacing: -0.02em; margin-bottom: 0.15rem; }
 .decision .choices { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.8rem; }
 .decision button { min-height: 2.75rem; padding: 0 1.1rem; border-radius: 999px; font-weight: 700; border: 2px solid #fff; background: none; color: #fff; transition: transform 0.12s, background 0.15s; }
 .decision button:first-child { background: #fff; color: var(--you); }
@@ -139,8 +147,8 @@ header.top { background: var(--field); }
 .shot { height: 12.5rem; border-radius: 16px; background: #22307e; display: grid; place-content: center; position: relative; overflow: hidden; color: var(--ink); }
 .shot b { font-weight: 750; }
 .code { grid-template-columns: auto auto; gap: 0 1.1rem; align-items: center; }
-.code .tag { background: #fff; font: 700 1.02rem var(--mono); padding: 0.45rem 0.6rem; border-radius: 6px; }
-.code ul { color: #aab8f5; font: 500 0.95rem/1.95 var(--mono); }
+.code .tag { background: #fff; font-weight: 750; font-size: 1.08rem; padding: 0.45rem 0.6rem; border-radius: 6px; }
+.code ul { color: #aab8f5; font-weight: 500; line-height: 1.9; }
 .code .caught { grid-column: 1 / -1; justify-self: center; margin-top: 0.9rem; background: var(--caught); color: #fff; padding: 0.35rem 0.85rem; border-radius: 999px; }
 .slip { position: relative; background: #fff; width: 13.2rem; padding: 1rem 1.1rem 1.1rem; display: grid; grid-template-columns: 1fr auto; gap: 0.6rem; font-size: 1.15rem; transform: rotate(-3deg); overflow: hidden; }
 .slip b { font-weight: 850; }
@@ -209,6 +217,10 @@ mark { color: inherit; background: none; }
 .rows .ok { color: var(--good); }
 .rows .ask, .rows .back { color: var(--you); }
 
+.real { margin: clamp(3rem, 6vw, 5rem) 0 0; }
+.real img { display: block; width: 100%; height: auto; border-radius: 14px; box-shadow: 0 0 0 1px var(--line), 0 40px 60px -40px rgb(18 29 86 / 0.55); }
+.real figcaption { margin-top: 1rem; color: var(--muted); max-width: 40rem; }
+
 .soft { background: var(--soft); padding-block: clamp(3.25rem, 7vw, 6rem); }
 .facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1.5rem 2rem; margin-top: clamp(1.5rem, 3vw, 2.5rem); }
 .facts dt { font-weight: 750; font-size: 1.25rem; letter-spacing: -0.018em; }
@@ -246,9 +258,12 @@ section.start :focus-visible, .deep :focus-visible { outline-color: #fff; }
   .state { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 36rem) {
-  .cases { display: flex; gap: 0.9rem; overflow-x: auto; scroll-snap-type: x mandatory; margin-inline: -1.25rem; padding-inline: 1.25rem; scroll-padding-inline: 1.25rem; scrollbar-width: none; }
-  .cases > li { flex: 0 0 80%; scroll-snap-align: start; }
-  .shot { height: 12rem; }
+  .cases { grid-template-columns: minmax(0, 1fr); gap: 1.75rem; }
+  .cases h3 { margin-top: 0.85rem; }
+  .shot { height: 9.75rem; }
+  .code .caught { margin-top: 0.35rem; }
+  .code ul { line-height: 1.6; }
+  .jobs { margin-inline: -1.25rem; padding-inline: 1.25rem; }
   .facts { grid-template-columns: minmax(0, 1fr); gap: 1.15rem; }
   .actions .btn, .start .btn { width: 100%; justify-content: center; }
   .key button { width: 100%; }
@@ -258,7 +273,7 @@ section.start :focus-visible, .deep :focus-visible { outline-color: #fff; }
 @media (min-width: 48.01rem) { #sentence mark { white-space: nowrap; } }
 /* a phone cannot run a Windows app, so it gets another button */
 @media (hover: none) and (pointer: coarse) and (max-width: 62rem) {
-  .for-pc, .actions.for-pc { display: none; }
+  .for-pc, .actions.for-pc, details.for-pc { display: none; }
   .for-phone { display: block; }
   .actions.for-phone { display: flex; }
 }
@@ -267,3 +282,13 @@ section.start :focus-visible, .deep :focus-visible { outline-color: #fff; }
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
 .lost { background: var(--field); min-height: 100vh; display: grid; align-items: center; }
+
+/* All six jobs fit beside the headline. */
+@media (min-width: 36.01rem) {
+  .jobs { gap: 0.25rem; }
+  .jobs button { padding-inline: 0.5rem; font-size: 0.92rem; }
+}
+
+/* On the smallest phones some lines need two rows, so every card has room for them. */
+@media (max-width: 24rem) { .card { min-height: 5.35rem; } }
+.start .wrap > div p.on-mac { font-size: clamp(1.15rem, 1.7vw, 1.4rem); margin-top: 1.3rem; }
