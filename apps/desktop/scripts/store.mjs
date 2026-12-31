@@ -80,8 +80,11 @@ writeFileSync(join(work, 'AppxManifest.xml'), `<?xml version="1.0" encoding="utf
   </Capabilities>
 </Package>
 `)
-run('makepri.exe', ['createconfig', '/cf', join(work, '..', 'priconfig.xml'), '/dq', 'en-US', '/o'])
-run('makepri.exe', ['new', '/pr', work, '/cf', join(work, '..', 'priconfig.xml'), '/mn', join(work, 'AppxManifest.xml'), '/of', join(work, 'resources.pri'), '/o'])
+const pri = join(work, '..', 'priconfig.xml')
+run('makepri.exe', ['createconfig', '/cf', pri, '/dq', 'en-US', '/o'])
+// one package holds every size; split files are only read from a bundle
+writeFileSync(pri, readFileSync(pri, 'utf8').replace(/<packaging>[\s\S]*?<\/packaging>/, ''))
+run('makepri.exe', ['new', '/pr', work, '/cf', pri, '/mn', join(work, 'AppxManifest.xml'), '/of', join(work, 'resources.pri'), '/o'])
 
 const files = (dir) => readdirSync(dir, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => join(e.parentPath, e.name))
 const lines = [...files(work).map((f) => [f, relative(work, f)]), ...files(app).map((f) => [f, join('app', relative(app, f))])]
