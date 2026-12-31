@@ -10,8 +10,8 @@ Support tickets are answered in the order they arrive. An urgent outage waits be
 
 1. A support email arrives.
 2. The workflow **sorts** it: topic (billing, account, technical, shipping, other), priority (low to urgent), how the customer feels, and a one-line summary.
-3. It **looks up** your published help articles for that topic and picks the closest ones.
-4. It **drafts a reply** using only those articles. A draft may only cite articles it was actually given, and without a source it cannot sound sure. If it makes one up, the draft is rejected and rewritten.
+3. It **searches** your documents (help articles, policies) and takes the passages that fit best.
+4. It **drafts a reply** using only those passages. A draft may only cite passages it was actually given, and without a source it cannot sound sure. If it makes one up, the draft is rejected and rewritten.
 5. **Normal ticket, well supported draft:** the suggested reply is put on the ticket in your help desk. An agent reads it, edits it if needed, and sends it.
 6. **Urgent ticket, or a draft with no good source:** senior support looks first. If they approve (with or without edits), the ticket is assigned to senior support with their reply attached. If they reject, nothing is sent.
 
@@ -28,8 +28,9 @@ Support tickets are answered in the order they arrive. An urgent outage waits be
 
 | Connection | What for | Access |
 | --- | --- | --- |
-| `knowledge` | your published help articles (id, category, title, body) | read only |
 | `helpdesk` | adding a suggested reply and an assignment to a ticket | write, with an idempotency key |
+
+Your documents go into the knowledge base **Help center** on the Knowledge screen. It starts with seven sample documents; replace them with yours. How they are cut and searched is set there too, see [docs/knowledge.md](../../docs/knowledge.md).
 
 ## What you can tune
 
@@ -42,7 +43,7 @@ Prompts change in the Prompts screen without a deploy.
 
 ## How we test it
 
-`tests/cases.yaml` holds seven synthetic tickets: a billing question, a password question, two outages (one waits, one is fixed and escalated), a question with no article that senior support rejects, and a warranty question where the model first cites an article that does not exist. They run end to end in the demo engine with a fake model, a fake knowledge base and a fake help desk. Nothing leaves the machine. Run them with `pnpm vitest run tests/blueprints.test.ts`.
+`tests/cases.yaml` holds seven synthetic tickets: a billing question, a password question, two outages (one waits, one is fixed and escalated), a question with no article that senior support rejects, and a warranty question where the model first cites an article that does not exist. They run end to end in the demo engine with a fake model, sample documents and a fake help desk. Nothing leaves the machine. Run them with `pnpm vitest run tests/blueprints.test.ts`.
 
 ## Files
 
@@ -50,6 +51,7 @@ Prompts change in the Prompts screen without a deploy.
 | --- | --- |
 | `blueprint.yaml` | title, business types, systems needed, interview questions |
 | `workflow.yaml` | the boxes and arrows |
-| `components/` | sort ticket, find answers, draft reply, help desk suggestion |
+| `components/` | sort ticket, draft reply, help desk suggestion; `find-answers` only for workflows deployed before Knowledge |
+| `knowledge/help-center/` | the sample documents |
 | `prompts/` | first versions of the two prompts |
 | `tests/cases.yaml` | the test set |

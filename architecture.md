@@ -244,7 +244,7 @@ The layer rule (`tools/check-layers.ts`, table `ALLOWED`): a package may import 
 | Where are test cases and scores? | Tables `test_cases`, `test_results`, column `bundles.test_score`; screen Tests |
 | Where are the first-login password and the generated owner? | `.data/console/first-login.txt` (browser version only; deleted when you change the password) |
 
-Database size: a fresh database has 62 tables in the `public` schema (two of them migration bookkeeping), 52 of which have row-level security policies (counted by script on a fresh database). Migrations are in `packages/adapters/src/postgres/migrations.ts` (ids 1 to 49, with gaps), `migrations-accounts.ts` (100, 101, 103), `packages/quality/src/migrations.ts`, `packages/connectors/src/migrations.ts` (300) and `packages/documents/src/store.ts`; one call, `migrateAll` in `apps/control-api/src/platform.ts`, applies all of them.
+Database size: a fresh database has 78 tables in the `public` schema (two of them migration bookkeeping), 61 of which have row-level security policies (counted by script on a fresh database). Migrations are in `packages/adapters/src/postgres/migrations.ts` (ids 1 to 49, with gaps), `migrations-accounts.ts` (100, 101, 103), `packages/quality/src/migrations.ts`, `packages/connectors/src/migrations.ts` (300) and `packages/documents/src/store.ts`; one call, `migrateAll` in `apps/control-api/src/platform.ts`, applies all of them.
 
 ## 4. The life of a workflow: when and where code is created
 
@@ -799,6 +799,10 @@ The Review box always writes a `reviews` row and pauses the run. People answer i
 
 **Scans without Docling**: the step `agents/read-file` reads files with text through `convert-to-text`, and hands only photos and PDF pages without text to a Claude model. A model request names stored files (`ModelRequest.files`); the engine loads them right before the call, so the record of a run holds the storage key and never the file.
 
+### Knowledge
+
+`packages/documents/src/knowledge`: `chunk.ts` cuts a document into passages (by heading, paragraph, sentence, size or not at all), `search.ts` ranks them (BM25, the closest word for a mistyped one, cosine of embeddings, joined by reciprocal rank fusion), `store.ts` keeps them in `knowledge_bases`, `knowledge_documents`, `knowledge_chunks` (vectors as `real[]`, compared in memory, no pgvector) and `knowledge_questions` (migration 311), and `read.ts` turns files into text with headings. The step `code/search-knowledge` calls the tool `search-knowledge`, so its answer is recorded and a replay uses the same passages. Embeddings come from OpenAI or a compatible server (`apps/control-api/src/embeddings.ts`); tried for real with Ollama, with OpenAI only against a stand-in, and their cost is not part of a run's budget. [docs/knowledge.md](docs/knowledge.md) has the measurements and the limits.
+
 **The "page links" have no screen and no API route yet**: the data is stored for a later UI. Docling was run for real on this machine (2.150.1, CPU; the PDF order and a scanned image were read; 1 to 3 minutes per read) and those two tests are skipped when `DOCLING_PYTHON` is not set (`packages/documents/test/docling.test.ts`). Disk cost is several GB.
 
 ## 14. Quality loop
@@ -1105,7 +1109,7 @@ Status words: **Built and tested with fakes** (works in tests and the walk-throu
 | Choice per client: shared database with RLS, or their own database | Shared with RLS only |
 | Retention per client and redaction before data leaves the data plane | An age the owner sets per workspace, purged on a schedule (30 and 90 days by default); recorded values are redacted with markers |
 | Memory limit on the Memory screen | A constructor option, not stored |
-| Tables listed (`deployments` and others) | `deployments` is three tables (`bundles`, `bundle_labels`, `label_history`); a fresh database has 62 tables in all |
+| Tables listed (`deployments` and others) | `deployments` is three tables (`bundles`, `bundle_labels`, `label_history`); a fresh database has 78 tables in all |
 | Repos: the platform plus one private repo per client | Client folders in the `clients/` folder beside the code (ignored by git) or in a desktop project (its own git repository) |
 | Phase 0 proofs | All five are tests (`tests/phase0.test.ts`, `tests/order-intake.test.ts`) |
 | "Nothing AI writes reaches live without a merge and a passing test set" | Nothing AI writes reaches the folder without Accept, a running deployment without Deploy, or live without an owner moving the label. A passing test set is advice in the UI, not enforced for accepting code |
