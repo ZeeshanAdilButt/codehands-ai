@@ -4,6 +4,7 @@
  */
 import { createContext, useContext, useMemo, useState, type ReactNode } from 'react'
 import { Icon } from './icons'
+import { Passages, isAnswer } from './Passages'
 import { Code, CopyButton, ScrollTable } from './operate-ui'
 import { MAX_DEPTH, MAX_FIELDS, MAX_ROWS, arranged, asDate, asFile, asLink, asMoney, columnsOf, currencyOf, fieldsOf, filterValue, headOf, inOrder, isEmpty, isLong, isNumeric, isObj, isShort, jsonParts, labelOf, leaves, parsedJson, splitHidden, summaryOf, type BoxFields, type FieldOrder, type Obj } from './readable-value'
 
@@ -51,6 +52,7 @@ function Value({ value, name = '', currency, depth }: { value: unknown; name?: s
   if (typeof value === 'string') return <StringValue text={value} depth={depth} />
   const file = asFile(value)
   if (file) return <File file={file} />
+  if (isAnswer(value)) return <Passages answer={value} />
   if (depth >= MAX_DEPTH) return <details><summary className="small muted">{summaryOf(value)}</summary><Code value={value} label="As JSON" max={240} /></details>
   return Array.isArray(value) ? <List list={value} currency={currency} depth={depth} /> : <Fields value={value as Obj} currency={currency} depth={depth} />
 }

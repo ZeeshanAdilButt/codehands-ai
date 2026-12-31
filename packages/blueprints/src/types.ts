@@ -15,6 +15,8 @@ export const blueprintMetaSchema = z.object({
   tags: z.array(z.string()).default([]),
   /** Outside systems the client has to connect, by connection name. */
   systems: z.array(z.object({ name: z.string(), kind: z.string(), why: z.string() })).default([]),
+  /** Documents it answers from, as files in `knowledge/<name>/`. A workspace gets them as a knowledge base of that name. */
+  knowledge: z.array(z.object({ name: z.string(), title: z.string(), why: z.string() })).default([]),
   /** Where a person is asked, in plain words. */
   people_in_the_loop: z.array(z.string()).default([]),
   /** Questions the builder's interview should ask the owner to tune this blueprint. */
@@ -68,6 +70,10 @@ export interface Blueprint {
    * `dataDir`, when given, is a folder the stand-in systems may keep their data in, so they survive a restart.
    */
   setup?: (platform: any, tenantId: string, o?: { dataDir?: string }) => Promise<Record<string, any>>
+  /** The first documents of its knowledge bases, read from `knowledge/<name>/`. */
+  knowledge: { name: string; title: string; documents: { id: string; filename: string; data: string }[] }[]
+  /** Stand-in systems it no longer asks for, which workflows deployed earlier still use. `setup` makes them again after a restart. */
+  oldSystems?: string[]
   /** `setup` adds what is missing and leaves the rest alone, so it runs even when the connections are there already. */
   setupAgain?: boolean
   /**

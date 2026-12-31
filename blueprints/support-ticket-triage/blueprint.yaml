@@ -5,8 +5,9 @@ problem: Your support inbox is first come first served, urgent problems wait beh
 business_types: [software, e-commerce, retail, agency, services, saas]
 tags: [support, tickets, helpdesk, triage, replies, knowledge base, customer service]
 systems:
-  - { name: knowledge, kind: database (read only), why: your published help articles }
   - { name: helpdesk, kind: http, why: to put the suggested reply (and an assignment) on the ticket; it never emails the customer }
+knowledge:
+  - { name: help-center, title: Help center, why: the articles and policies that replies are written from }
 people_in_the_loop:
   - Support agent, who sends or edits every suggested reply (the workflow never sends to a customer)
   - Senior support, when the ticket is urgent or the draft has no good source

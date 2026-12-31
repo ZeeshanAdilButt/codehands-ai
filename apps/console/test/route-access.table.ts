@@ -70,6 +70,7 @@ const conn = { name: () => 'shared-conn' }
 const key = { key: () => 'shared-prompt' }
 const customer = { id: () => 'shared-customer' }
 const judge = { id: (f: Fixtures) => f.judge }
+const base = { base: () => 'shared-base' }
 const memory = { id: (f: Fixtures) => f.memory }
 const rule = { id: (f: Fixtures) => f.rule }
 const sched = { id: (f: Fixtures) => f.schedule }
@@ -229,6 +230,25 @@ export const TABLE: Record<string, Entry> = {
   'POST /v1/prompts/:key/customers/:customer/versions': w({ params: { ...key, customer: () => 'shared-customer' }, body: () => ({ text: 'a draft' }) }),
   'PUT /v1/prompts/:key/customers/:customer/labels/:label': w({ params: { ...key, customer: () => 'shared-customer', label: () => 'live' }, body: () => ({ version: 1 }) }),
   'POST /v1/prompts/:key/preview': w({ params: key, body: () => ({ customer: 'shared-customer' }), reads: true }),
+
+  // ---- documents to answer from ----
+  'GET /v1/knowledge': w(),
+  'POST /v1/knowledge': w({ body: () => ({ title: 'Another base' }) }),
+  'GET /v1/knowledge/:base': w({ params: base }),
+  'PATCH /v1/knowledge/:base': w({ params: base, body: () => ({ title: 'changed' }) }),
+  'POST /v1/knowledge/:base/documents': w({ params: base, body: () => ({ title: 'New', data: 'Some text.' }) }),
+  'GET /v1/knowledge/:base/documents/:id': w({ params: { ...base, id: () => 'shared-document' } }),
+  'POST /v1/knowledge/:base/documents/:id/preview': w({ params: { ...base, id: () => 'shared-document' }, body: () => ({ by: 'size', size: 500, overlap: 0 }), reads: true }),
+  'PATCH /v1/knowledge/:base/documents/:id': w({ params: { ...base, id: () => 'shared-document' }, body: () => ({ tags: ['changed'] }) }),
+  // no embedding model is chosen, so the control is told to choose one
+  'POST /v1/knowledge/:base/vectors': w({ params: base, control: [400] }),
+  'POST /v1/knowledge/:base/search': w({ params: base, body: () => ({ question: 'anything' }), reads: true }),
+  'GET /v1/knowledge/:base/questions': w({ params: base }),
+  'POST /v1/knowledge/:base/questions': w({ params: base, body: () => ({ question: 'another', documents: [] }) }),
+  'POST /v1/knowledge/:base/compare': w({ params: base, reads: true }),
+  'DELETE /v1/knowledge/:base/questions/:id': w({ params: { ...base, id: () => '1' } }),
+  'DELETE /v1/knowledge/:base/documents/:id': w({ params: { ...base, id: () => 'shared-document' } }),
+  'DELETE /v1/knowledge/:base': w({ params: base }),
 
   // ---- customers of a client ----
   'GET /v1/customers': w(),

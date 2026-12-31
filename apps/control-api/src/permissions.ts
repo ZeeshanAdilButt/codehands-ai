@@ -145,6 +145,24 @@ export const ROUTES: Record<string, Gate> = {
   'POST /v1/customers/:id/archive': P('build.write'),
   'POST /v1/customers/:id/restore': P('build.write'),
   'POST /v1/customers/:id/match-test': P('platform.read'),
+  // the documents of a workspace that its workflows answer from
+  'GET /v1/knowledge': P('platform.read'),
+  'POST /v1/knowledge': P('build.write'),
+  'GET /v1/knowledge/:base': P('platform.read'),
+  'PATCH /v1/knowledge/:base': P('build.write'),
+  'DELETE /v1/knowledge/:base': P('build.write'),
+  'POST /v1/knowledge/:base/documents': P('build.write'),
+  'GET /v1/knowledge/:base/documents/:id': P('platform.read'),
+  'POST /v1/knowledge/:base/documents/:id/preview': P('platform.read'),
+  'PATCH /v1/knowledge/:base/documents/:id': P('build.write'),
+  'DELETE /v1/knowledge/:base/documents/:id': P('build.write'),
+  'POST /v1/knowledge/:base/vectors': P('build.write'),
+  // a search or a comparison by meaning asks the embedding model, which costs a little
+  'POST /v1/knowledge/:base/search': P('build.write'),
+  'GET /v1/knowledge/:base/questions': P('platform.read'),
+  'POST /v1/knowledge/:base/questions': P('build.write'),
+  'DELETE /v1/knowledge/:base/questions/:id': P('build.write'),
+  'POST /v1/knowledge/:base/compare': P('build.write'),
 
   // ---- the agency: code, wiring, raw runs ----
   'GET /v1/components': P('platform.read'),

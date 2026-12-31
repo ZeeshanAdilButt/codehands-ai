@@ -29,7 +29,7 @@ cases:
     expect:
       status: waiting
       path: [ticket, triage, find, draft, safe, senior]
-      outputs: { find.articles: [], draft.confidence: 0.3 }
+      outputs: { find.found: false, draft.confidence: 0.3 }
   - name: senior support rejects a draft with no source
     input: { messageId: "<t6@shop.example>", from: "Kim <kim@customer.example>", subject: "Sponsorship request for a hackathon", body: "We run a student hackathon and would love your support." }
     answers: [{ decision: rejected, by: senior agent }]

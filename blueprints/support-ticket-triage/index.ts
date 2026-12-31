@@ -6,7 +6,8 @@ import findAnswers from './components/find-answers.ts'
 import draftReply from './components/draft-reply.ts'
 import helpdeskReply from './components/helpdesk-reply.ts'
 
-const knowledge = `
+/** The articles as a table, for workflows that were deployed before the articles became documents (knowledge/help-center). */
+const oldKnowledge = `
   create table kb_articles (id text primary key, category text not null, title text not null, body text not null, published boolean not null default true);
   insert into kb_articles values
     ('KB-101','billing','Charged twice for one order','A second charge is usually a pending authorisation that disappears within 3 business days. If it is still there after 3 days, reply with your order number and we refund the duplicate charge.',true),
@@ -41,8 +42,8 @@ export function supportModel(req: ModelRequest): unknown {
     const told = /not among the articles/.test(text)
     const head = text.split('\n\nYour earlier answer was rejected')[0]
     const section = head.split('Help articles:\n')[1] ?? ''
-    const ids = [...section.matchAll(/"id":\s*"(KB-\d+)"/g)].map((m) => m[1])
-    const firstBody = /"body":\s*"([^"]*)"/.exec(section)?.[1]
+    const ids = [...section.matchAll(/"id":\s*"([\w.#-]+)"/g)].map((m) => m[1])
+    const firstBody = /"text":\s*"([^"]*)"/.exec(section)?.[1]
     const warranty = /warranty/i.test(head.split('Help articles:')[0])
     if (warranty && !told) return { reply: 'Your hardware is covered for 3 years. Reply to claim.', usedArticles: ['KB-999'], confidence: 0.9 }
     if (!ids.length) return { reply: 'Thanks for your message. A member of our team will follow up with you shortly.', usedArticles: [], confidence: 0.3 }
@@ -54,9 +55,11 @@ export function supportModel(req: ModelRequest): unknown {
 export default defineBlueprint(import.meta.url, {
   components: [triageTicket, findAnswers, draftReply, helpdeskReply],
   fakeModel: supportModel,
+  oldSystems: ['knowledge'],
   async setup(p, tenantId) {
-    const kb = await addFakeDatabase(p, tenantId, 'knowledge', knowledge)
+    const old = (await p.services.connections.list(tenantId)).some((c: { name: string }) => c.name === 'knowledge')
+    if (old) await addFakeDatabase(p, tenantId, 'knowledge', oldKnowledge)
     const helpdesk = await addFakeApi(p, tenantId, 'helpdesk', 'SUG')
-    return { knowledge: kb, helpdesk }
+    return { helpdesk }
   },
 })

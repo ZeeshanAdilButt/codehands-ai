@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
-import { platformFor, seedBlueprint, runBlueprintCase, type Platform } from '@ap/control-api'
+import { platformFor, prepareWorkspaceForBlueprint, restoreStandIns, seedBlueprint, runBlueprintCase, type Platform } from '@ap/control-api'
 import support from '../blueprints/support-ticket-triage/index.ts'
 
 let p: Platform
@@ -33,9 +33,39 @@ describe('support ticket triage blueprint', () => {
     expect(fakes.helpdesk.records.some((x: any) => x.body.ticketRef === '<t3@shop.example>')).toBe(false)
   })
 
-  it('does not find unpublished articles', async () => {
-    const rows = await fakes.knowledge.query("select id from kb_articles where published and title like '%retired%'")
-    expect(rows).toEqual([])
+  it('answers from the documents of the workspace, and stops using one that is switched off', async () => {
+    const question = support.cases.find((c) => c.name.startsWith('a password question'))!
+    let n = 0
+    // another name each time: the same one again is answered with the run it already had
+    const ask = async () => {
+      const r = await runBlueprintCase(p, support, T, { ...question, name: `${question.name} ${++n}` })
+      return (await p.services.runs.get(T, r.runId))!.events.find((e) => e.type === 'node.finished' && e.nodeId === 'find')!.data.output as { found: boolean; passages: { id: string }[] }
+    }
+    expect((await ask()).passages[0]!.id).toBe('KB-201')
+    await p.knowledge.change(T, 'help-center', 'KB-201', { enabled: false }, 'me')
+    expect((await ask()).passages.map((x) => x.id)).not.toContain('KB-201')
+    await p.knowledge.change(T, 'help-center', 'KB-201', { enabled: true }, 'me')
+  })
+
+  it('leaves the documents alone when the example is set up again', async () => {
+    await p.knowledge.drop(T, 'help-center', 'KB-102', 'me')
+    await prepareWorkspaceForBlueprint(p, support, T)
+    expect((await p.knowledge.documents(T, 'help-center')).map((d) => d.id)).not.toContain('KB-102')
+  })
+
+  it('still runs a workflow that was deployed when the articles were a table', async () => {
+    const old = support.workflowYaml
+      .replace('code/search-knowledge', 'code/find-answers').replace('{ base: help-center, max: 4 }', '{ connection: knowledge, max: 3 }')
+      .replace('{ question: $.nodes.triage.summary, more: $.trigger.body }', '{ category: $.nodes.triage.category, summary: $.nodes.triage.summary }')
+      .replace('$.nodes.find.passages', '$.nodes.find.articles')
+    await seedBlueprint(p, support, 'old')
+    await p.services.connections.upsert('old', { name: 'knowledge', env: 'live', kind: 'pglite', settings: { instance: 'old:knowledge' }, readOnly: true, rateLimitPerMin: 600 })
+    restoreStandIns(p, [support])
+    await p.deployWorkflow('old', old)
+    const r = await runBlueprintCase(p, support, 'old', support.cases.find((c) => c.name.startsWith('a billing question'))!)
+    expect(r.status).toBe('finished')
+    const view = (await p.services.runs.get('old', r.runId))!
+    expect(view.events.find((e) => e.type === 'node.finished' && e.nodeId === 'find')!.data.output).toMatchObject({ articles: [{ id: 'KB-101' }, { id: 'KB-102' }] })
   })
 
   it('rewrites a draft that cites an article it was not given', async () => {
