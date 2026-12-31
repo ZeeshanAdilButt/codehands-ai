@@ -1,16 +1,14 @@
-import { JOBS } from './jobs.js'
+import { JOBS, SENTENCES } from './jobs.js'
 
 const $ = (id) => document.getElementById(id)
-const still = matchMedia('(prefers-reduced-motion: reduce)')
-const TRAVEL = 'cubic-bezier(0.45, 0, 0.1, 1)'
+const still = matchMedia('(prefers-reduced-motion: reduce)').matches
+const GLIDE = 'cubic-bezier(0.45, 0, 0.1, 1)'
 const SVG = 'http://www.w3.org/2000/svg'
-const NODE = { w: 162, h: 58, top: 26, second: 134 }
-
 const ICONS = {
-  Start: 'M4 1.5h5L12.5 5v9.5h-8.5zM9 1.5V5h3.5',
-  AI: 'M2.5 5h11v8h-11zM8 5V2M5.8 8.5v1.6M10.2 8.5v1.6',
-  Code: 'M5.5 4 2 8l3.5 4M10.5 4 14 8l-3.5 4',
-  You: 'M8 7.6a2.8 2.8 0 1 0 0-5.6 2.8 2.8 0 0 0 0 5.6zM2.6 14c.5-2.8 2.6-4.3 5.4-4.3s4.9 1.5 5.4 4.3',
+  AI: 'M3 6h12v8.5H3zM9 6V2.5M6.5 9.6v1.6M11.5 9.6v1.6',
+  Code: 'M6.2 4.5 2 9l4.2 4.5M11.8 4.5 16 9l-4.2 4.5',
+  done: 'm3.8 9.6 3.4 3.4 7-7.6',
+  bad: 'M9 3.6v6.6M9 13.9v.2',
 }
 
 function el(tag, props = {}, ...children) {
@@ -23,290 +21,254 @@ function svg(tag, attrs) {
   for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v)
   return node
 }
-const icon = (d) => {
-  const s = svg('svg', { viewBox: '0 0 16 16', width: 16, height: 16, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.5, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' })
-  s.append(svg('path', { d }))
+function icon(name) {
+  const s = svg('svg', { viewBox: '0 0 18 18', fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' })
+  s.append(svg('path', { d: ICONS[name] }))
   return s
 }
 
-/* ---- the run in the app window ---- */
+/* ---- the run ---- */
 
 let turn = 0 // a new run makes the older one stop
 let current = JOBS[0]
-let graph = null
-let tour = !still.matches
+let scene = null
+let tour = !still
 let onScreen = false
-let runs = 0
 
-// Resolves to false when this run is no longer the one on the screen. While nobody can see it, it waits.
+// Resolves to false when this run is no longer the one on the screen. While nobody can see it, the tour waits.
 async function rest(ms, mine) {
-  if (!still.matches) await new Promise((r) => setTimeout(r, ms))
+  if (!still) await new Promise((r) => setTimeout(r, ms))
   while (mine === turn && tour && (!onScreen || document.hidden)) await new Promise((r) => setTimeout(r, 250))
   return mine === turn
 }
 
-function drawPaper({ title, text = [], rows = [], sum, note, hidden }) {
-  const lines = el('p')
-  text.forEach((t, i) => lines.append(...(i ? [el('br'), t] : [t])))
+function drawPaper({ title, text, rows = [], sum, note, hidden }) {
+  const spots = {}
+  const word = (key, value) => (spots[key] = el('mark', { textContent: value }))
   const list = el('dl')
-  for (const [a, b] of rows) list.append(el('div', {}, el('dt', { textContent: a }), el('dd', { textContent: b })))
-  if (sum) list.append(el('div', { className: 'sum' }, el('dt', { textContent: sum[0] }), el('dd', { textContent: sum[1] })))
-  $('paper').className = 'paper'
-  $('paper').replaceChildren(...[
-    el('h3', { textContent: title }), lines, rows.length ? list : null,
-    note ? el('p', { className: 'note', textContent: note }) : null,
-    hidden ? el('p', { className: 'hidden-note', textContent: hidden }) : null,
-  ].filter(Boolean))
-  if (!still.matches) $('paper').animate([{ transform: 'translate(-3rem, 1rem) rotate(-6deg)', opacity: 0 }, {}], { duration: 700, easing: 'cubic-bezier(0.25, 0.8, 0.25, 1)' })
+  rows.forEach(([a, b], i) => list.append(el('div', {}, el('dt', { textContent: a }), el('dd', {}, word(i, b)))))
+  if (sum) list.append(el('div', { className: 'sum' }, el('dt', { textContent: sum[0] }), el('dd', {}, word('sum', sum[1]))))
+  const paper = el('li', { className: 'paper' },
+    el('h3', {}, word('title', title)), el('p', { textContent: text }),
+    rows.length ? list : null,
+    note ? el('p', { className: 'note' }, word('note', note)) : null,
+    hidden ? el('p', { className: 'hidden', textContent: hidden }) : null)
+  return { paper, spots }
 }
 
-function drawNode([label, who], className) {
-  return el('li', { className: `node ${className}` }, icon(ICONS[who]), el('b', { textContent: label }), el('span', { textContent: who }))
+function drawCard({ label, who }) {
+  const mark = el('span', { className: 'mark' }, icon(who))
+  const told = el('p', { className: 'told' })
+  const card = el('li', { className: 'card wait' }, mark, el('h3', { textContent: label }), el('span', { className: 'who', textContent: who }), told)
+  return { card, mark, told, set(state) { card.className = `card ${state}`; if (state === 'done' || state === 'bad') mark.replaceChildren(icon(state)) } }
 }
 
-function drawGraph(job) {
-  const plane = $('plane')
-  const wires = svg('svg', { class: 'wires', 'aria-hidden': 'true' })
-  const list = el('ol')
-  const nodes = job.steps.map((s) => drawNode(s, 'wait'))
-  const you = job.ask ? drawNode([job.ask.label, 'You'], 'wait person') : null
-  const last = nodes.length - 1
-  list.append(...nodes.slice(0, last), ...(you ? [you] : []), nodes[last])
-  plane.replaceChildren(wires, list)
-  const wire = () => {
-    const g = svg('g', { class: 'wire' })
+function draw(job) {
+  const { paper, spots } = drawPaper(job.paper)
+  const [read, check, last] = [job.read, job.check, job.last].map(drawCard)
+  const you = el('li', { className: 'decision' }, el('p', { className: 'idle' }, job.ask ? job.ask.who : 'You', el('span', { textContent: 'Only if something is not right' })))
+  const asked = el('li', { className: 'asked' }, el('span', { textContent: 'You asked for this' }), job.asked)
+  $('cards').replaceChildren(asked, paper, read.card, check.card, you, last.card)
+  const wire = (kind) => {
+    const g = svg('g', { class: kind })
     g.append(svg('path', { class: 'base' }), svg('path', { class: 'live', pathLength: 1 }), svg('path', { class: 'head' }))
-    wires.append(g)
     return g
   }
-  graph = { nodes, you, plane, straight: nodes.slice(1).map(wire), down: you ? wire() : null, up: you ? wire() : null }
-  if (you) graph.straight[last - 1].classList.add('direct')
+  scene = { job, asked, paper, spots, read, check, last, you, wires: { a: wire(''), b: wire(''), past: wire('alt'), down: wire('person'), up: wire('person') } }
+  $('wires').replaceChildren(...Object.values(scene.wires))
   layout()
 }
 
-// The places are worked out once, and both the lines and the papers that travel on them use the same path.
+// The lines and the papers that travel on them use the same path.
 function layout() {
-  if (!graph) return
-  const { nodes, you, plane } = graph
-  const room = $('canvas').clientWidth
-  const pad = 18
-  const pitch = Math.min(230, Math.max(NODE.w + 30, (room - pad * 2 - NODE.w) / (nodes.length - 1)))
-  const width = pad * 2 + NODE.w + pitch * (nodes.length - 1)
-  const start = pad + Math.max(0, (room - width) / 2)
-  const x = nodes.map((_, i) => start + pitch * i)
-  const place = (node, left, top) => { node.style.left = `${left}px`; node.style.top = `${top}px` }
-  nodes.forEach((n, i) => place(n, x[i], NODE.top))
-  const line = (g, d, tip, up) => {
-    g.dataset.d = d
-    g.children[0].setAttribute('d', d)
-    g.children[1].setAttribute('d', d)
-    const [a, b] = tip
-    g.children[2].setAttribute('d', up ? `M${a - 5} ${b + 7} ${a} ${b}l5 7` : `M${a - 7} ${b - 5} ${a} ${b}l-7 5`)
+  if (!scene) return
+  const { paper, read, check, last, you, wires } = scene
+  const bottom = (n) => n.offsetTop + n.offsetHeight
+  const line = (g, x, from, to) => {
+    g.dataset.d = `M${x} ${from + 3}V${to - 5}`
+    g.children[0].setAttribute('d', g.dataset.d)
+    g.children[1].setAttribute('d', g.dataset.d)
+    g.children[2].setAttribute('d', `M${x - 6} ${to - 12} ${x} ${to - 5}l6-7`)
   }
-  const mid = NODE.top + NODE.h / 2
-  graph.straight.forEach((g, i) => line(g, `M${x[i] + NODE.w} ${mid}H${x[i + 1] - 3}`, [x[i + 1] - 3, mid]))
-  if (you) {
-    const last = nodes.length - 1
-    const from = x[last - 1] + 34
-    const to = x[last] + NODE.w - 34
-    const left = (from + to) / 2 - NODE.w / 2
-    const low = NODE.second + NODE.h / 2
-    const foot = NODE.top + NODE.h
-    place(you, left, NODE.second)
-    line(graph.down, `M${from} ${foot}V${low - 14}Q${from} ${low} ${from + 14} ${low}H${left - 3}`, [left - 3, low])
-    line(graph.up, `M${left + NODE.w} ${low}H${to - 14}Q${to} ${low} ${to} ${low - 14}V${foot + 3}`, [to, foot + 3], true)
-  }
-  plane.style.width = `${Math.max(room, width)}px`
-  plane.dataset.width = String(width)
-  if (graph.active) follow(graph.active)
+  const side = read.card.offsetLeft + 31
+  const middle = you.offsetLeft + you.offsetWidth / 2
+  line(wires.a, middle, bottom(paper), read.card.offsetTop)
+  line(wires.b, middle, bottom(read.card), check.card.offsetTop)
+  line(wires.down, middle, bottom(check.card), you.offsetTop)
+  line(wires.up, middle, bottom(you), last.card.offsetTop)
+  line(wires.past, Math.min(side, you.offsetLeft - 16), bottom(check.card), last.card.offsetTop)
 }
 
-// On a small screen the canvas moves along, so that the step that works is in view.
-function follow(node) {
-  graph.active = node
-  const room = $('canvas').clientWidth
-  const extra = Math.max(0, Number(graph.plane.dataset.width) - room)
-  const middle = node.offsetLeft + NODE.w / 2 - room / 2
-  graph.plane.style.transform = `translateX(${-Math.min(extra, Math.max(0, middle))}px)`
-}
-
-async function travel(wire, target, mine, person) {
-  follow(target)
+async function travel(wire, mine, ms = 620) {
   wire.classList.add('on')
-  if (person) wire.classList.add('person')
-  if (still.matches) return mine === turn
-  const sheet = el('i', { className: person ? 'sheet person' : 'sheet' })
+  if (still) return mine === turn
+  const sheet = el('i', { className: wire.classList.contains('person') ? 'sheet person' : 'sheet' })
   sheet.style.offsetPath = `path('${wire.dataset.d}')`
-  graph.plane.append(sheet)
-  sheet.animate([{ offsetDistance: '0%' }, { offsetDistance: '100%' }], { duration: person ? 900 : 560, easing: TRAVEL, fill: 'forwards' })
-  const ok = await rest(person ? 900 : 560, mine)
+  $('stage').append(sheet)
+  sheet.animate([{ offsetDistance: '0%', opacity: 0 }, { opacity: 1, offset: 0.2 }, { opacity: 1, offset: 0.85 }, { offsetDistance: '100%', opacity: 0 }], { duration: ms, easing: GLIDE, fill: 'both' })
+  const ok = await rest(ms, mine)
   sheet.remove()
   return ok
 }
 
-function status(text, kind) {
-  $('pill').textContent = text
-  $('pill').className = `pill ${kind}`
+// What the AI reads flies from its place on the paper into the step.
+async function fly(from, chip, mine) {
+  from.parentElement.classList.add('taken')
+  if (still) return chip.classList.remove('off')
+  const box = $('stage').getBoundingClientRect()
+  const [a, b] = [from.getBoundingClientRect(), chip.getBoundingClientRect()]
+  const copy = el('span', { className: 'flying', textContent: chip.textContent })
+  $('stage').append(copy)
+  const at = (r) => `translate(${r.left - box.left}px, ${r.top - box.top}px)`
+  await copy.animate([{ transform: at(a), opacity: 0 }, { transform: at(a), opacity: 1, offset: 0.18 }, { transform: at(b), opacity: 1 }], { duration: 780, easing: GLIDE, fill: 'both' }).finished
+  copy.remove()
+  if (mine === turn) chip.classList.remove('off')
 }
 
-function waiting(n) {
-  $('waiting').textContent = String(n)
-  $('review').classList.toggle('on', n > 0)
-}
-
-function say(text) {
-  if (!tour) $('live').textContent = text
-}
-
-function drawResult() {
-  const said = el('p', { className: 'said' })
-  const fields = el('dl', { className: 'fields' })
-  const next = el('div', { className: 'next' })
-  $('result').replaceChildren(said, fields, next)
-  return { said, fields, next }
-}
-
-function addField([name, value], i, box) {
-  const row = el('div', {}, el('dt', { textContent: name }), el('dd', { textContent: value }))
-  row.dataset.name = name
-  row.style.animationDelay = `${i * 130}ms`
-  box.append(row)
-}
-
-async function runStep(i, job, panel, mine) {
-  const [, who, text, more = {}] = job.steps[i]
-  const node = graph.nodes[i]
-  node.className = 'node busy'
-  follow(node)
-  panel.said.textContent = text
-  panel.said.className = 'said'
-  if (who === 'AI') $('paper').classList.add('reading')
-  if (more.fields) more.fields.forEach((f, k) => addField(f, k, panel.fields))
-  const ok = await rest(who === 'AI' ? 1150 : 800, mine)
-  if (mine !== turn) return false
-  $('paper').classList.remove('reading')
-  node.className = more.bad ? 'node bad' : 'node done'
-  if (more.bad) {
-    panel.said.className = 'said bad'
-    $('paper').classList.add('found')
-    for (const row of panel.fields.children) row.classList.toggle('bad', row.dataset.name === more.bad)
-  }
-  return ok
-}
+function say(text) { if (!tour) $('live').textContent = text }
 
 async function play(job) {
+  started = true // somebody who picks a job first must not see it start again
   const mine = ++turn
   current = job
-  for (const b of $('jobs').children) b.setAttribute('aria-pressed', String(b.job === job))
-  $('name').textContent = job.name
+  for (const b of $('jobs').children) {
+    b.setAttribute('aria-pressed', String(b.job === job))
+    if (b.job === job) showTab(b)
+  }
   $('live').textContent = ''
-  hideGhost()
-  waiting(0)
-  status('Running', 'run')
-  drawPaper(job.paper)
-  drawGraph(job)
-  const panel = drawResult()
-  const last = job.steps.length - 1
-  for (let i = 0; i <= last; i++) {
-    if (job.ask && i === last) break
-    if (i && !(await travel(graph.straight[i - 1], graph.nodes[i], mine))) return
-    if (!(await runStep(i, job, panel, mine))) return
+  for (const extra of $('stage').querySelectorAll('.sheet, .flying')) extra.remove()
+  draw(job)
+  const { asked, paper, spots, read, check, wires } = scene
+  if (!still) {
+    asked.animate([{ transform: 'translateY(0.7rem)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 450, easing: 'cubic-bezier(0.2, 0.85, 0.25, 1)' })
+    paper.animate([{ transform: 'translateY(-2.5rem) rotate(-7deg)', opacity: 0 }, { transform: 'rotate(-1.4deg)', opacity: 1 }], { duration: 600, delay: 600, fill: 'backwards', easing: 'cubic-bezier(0.2, 0.85, 0.25, 1)' })
   }
-  if (job.ask) await askPerson(job, panel, mine)
-  else await finish(job.end, job, panel, mine, false)
+  if (!(await rest(1550, mine))) return
+
+  if (!(await travel(wires.a, mine))) return
+  read.set('busy')
+  paper.classList.add('reading')
+  const chips = job.read.take.map(([text]) => el('span', { className: 'chip off', textContent: text }))
+  read.told.append(...chips)
+  if (!(await rest(650, mine))) return
+  for (const [i, [, where]] of job.read.take.entries()) {
+    fly(spots[where], chips[i], mine)
+    if (!(await rest(300, mine))) return
+  }
+  if (!(await rest(650, mine))) return
+  read.set('done')
+
+  if (!(await travel(wires.b, mine))) return
+  check.set('busy')
+  if (!(await rest(1000, mine))) return
+  check.set(job.check.bad ? 'bad' : 'done')
+  check.told.textContent = job.check.bad ?? job.check.good
+  if (job.check.bad) paper.classList.add('found')
+  if (!(await rest(900, mine))) return
+  if (job.ask) return askPerson(job, mine)
+  if (await travel(wires.past, mine, 1100)) await finish(job, job.end, mine)
 }
 
-async function askPerson(job, panel, mine) {
-  const { ask } = job
-  if (!(await travel(graph.down, graph.you, mine, true))) return
-  graph.you.className = 'node person now'
-  status('Needs you', 'you')
-  waiting(1)
-  const form = el('form', { className: 'decide' }, el('p', { textContent: ask.question }))
-  let input
-  if (ask.input) {
-    input = el('input', { type: 'text', value: ask.input[1], maxLength: 20, required: true, autocomplete: 'off' })
-    form.append(el('label', {}, ask.input[0], input))
-  }
-  ask.choices.forEach((choice, i) => {
-    const button = el('button', { type: 'submit', textContent: choice.button, className: i ? 'second' : 'first' })
-    if (choice.stops) button.formNoValidate = true
-    button.choice = choice
-    form.append(button)
-  })
-  form.addEventListener('submit', (event) => {
-    event.preventDefault()
-    const { choice } = event.submitter ?? form.querySelector('button')
-    decide(choice, job, panel, form, input?.value.trim())
-  })
-  panel.next.append(form)
-  say(`Needs you. ${panel.said.textContent} ${ask.question}`)
-  if (tour) await showHow(form, mine)
+function drawAsk(you, job) {
+  const buttons = job.ask.choices.map((choice) => el('button', { type: 'button', textContent: choice.button, onclick: (e) => { if (e.isTrusted) takeOver(); decide(choice, job) } }))
+  you.className = 'decision now'
+  you.replaceChildren(el('p', { className: 'q' }, el('b', { textContent: 'Your turn' }), job.ask.question), el('div', { className: 'choices' }, ...buttons))
+  return buttons
 }
 
-async function decide(choice, job, panel, form, typed) {
+function drawAnswer(you, title, text) {
+  you.className = title ? 'decision made' : 'decision free'
+  you.replaceChildren(...[title ? el('b', { textContent: title }) : null, el('p', { textContent: text })].filter(Boolean))
+}
+
+// The tallest paper and the tallest decision set the height for all jobs, so that the page below never moves.
+function reserve() {
+  const stage = $('stage')
+  stage.style.removeProperty('--paper')
+  stage.style.removeProperty('--ask')
+  stage.style.removeProperty('--asked')
+  let [most, ask, said] = [0, 0, 0]
+  for (const job of JOBS) {
+    draw(job)
+    const { asked, paper, you } = scene
+    said = Math.max(said, asked.offsetHeight)
+    most = Math.max(most, paper.offsetHeight)
+    const see = () => { ask = Math.max(ask, you.offsetHeight) }
+    if (job.ask) {
+      drawAsk(you, job); see()
+      for (const c of job.ask.choices) { drawAnswer(you, `You: ${c.button}`, c.end); see() }
+    } else { drawAnswer(you, '', job.end); see() }
+  }
+  stage.style.setProperty('--paper', `${most}px`)
+  stage.style.setProperty('--ask', `${ask}px`)
+  stage.style.setProperty('--asked', `${said}px`)
+  draw(current)
+}
+
+async function askPerson(job, mine) {
+  const { you, wires, check } = scene
+  if (!(await travel(wires.down, mine))) return
+  const buttons = drawAsk(you, job)
+  say(`${check.told.textContent}. ${job.ask.question}`)
+  if (tour) await showHow(buttons[0], mine)
+}
+
+async function decide(choice, job) {
   const mine = ++turn
-  const byHand = form.contains(document.activeElement)
-  hideGhost()
-  form.remove()
-  waiting(0)
-  status('Running', 'run')
-  graph.you.className = 'node person done'
-  const row = panel.fields.querySelector('.bad')
-  if (choice.change && row) {
-    const value = row.querySelector('dd')
-    value.replaceChildren(el('s', { textContent: value.textContent }), ` ${choice.change === true ? typed : choice.change}`)
-    row.className = 'changed'
-  }
-  panel.said.className = 'said person'
-  panel.said.textContent = `You decided: ${choice.button}`
-  if (!choice.stops) {
-    const last = job.steps.length - 1
-    if (!(await travel(graph.up, graph.nodes[last], mine, true))) return
-    graph.nodes[last].className = 'node busy'
-    if (!(await rest(700, mine))) return
-    graph.nodes[last].className = 'node done'
-  }
-  await finish(choice.end, job, panel, mine, byHand)
+  const { you, wires } = scene
+  const byHand = you.contains(document.activeElement)
+  $('tap').getAnimations().forEach((a) => a.cancel())
+  drawAnswer(you, `You: ${choice.button}`, choice.end)
+  say(choice.end)
+  if (byHand) { you.tabIndex = -1; you.focus({ preventScroll: true }) }
+  if (!(await rest(500, mine))) return
+  if (choice.stops) return next(job, mine)
+  if (await travel(wires.up, mine)) await finish(job, null, mine)
 }
 
-async function finish(text, job, panel, mine, byHand) {
-  $('runs').textContent = String(++runs)
-  status('Finished', 'ok')
-  const again = el('button', { type: 'button', className: 'again', textContent: 'Run it again', onclick: () => play(job) })
-  const box = el('div', { className: 'end', tabIndex: -1 }, el('p', { textContent: text }), again)
-  panel.next.replaceChildren(box)
-  say(text)
-  if (byHand) box.focus({ preventScroll: true })
-  if (!tour || !(await rest(3400, mine)) || !tour) return
+async function finish(job, words, mine) {
+  const { last, you } = scene
+  last.set('busy')
+  if (!(await rest(800, mine))) return
+  last.set('done')
+  last.told.textContent = job.last.done
+  if (words) {
+    drawAnswer(you, '', words)
+    say(words)
+  }
+  await next(job, mine)
+}
+
+async function next(job, mine) {
+  if (!tour || !(await rest(3600, mine)) || !tour) return
   play(JOBS[(JOBS.indexOf(job) + 1) % JOBS.length])
 }
 
 /* ---- the tour: it plays by itself until somebody takes over ---- */
 
-const ghost = $('ghost')
-function hideGhost() { ghost.classList.remove('on', 'press') }
-
-async function showHow(form, mine) {
-  const button = form.querySelector('button')
-  if (!(await rest(1500, mine)) || !tour) return
-  const app = $('app').getBoundingClientRect()
+let shown = false
+async function showHow(button, mine) {
+  // The first decision is left to the visitor. Only when nobody answers does the page show how it goes on.
+  const wait = shown ? 1900 : 12000
+  shown = true
+  if (!(await rest(wait, mine)) || !tour) return
+  const box = $('stage').getBoundingClientRect()
   const goal = button.getBoundingClientRect()
-  const x = goal.left - app.left + goal.width * 0.72
-  const y = goal.top - app.top + goal.height * 0.6
-  ghost.classList.add('on')
-  ghost.animate([{ transform: `translate(${x + 190}px, ${y + 90}px)` }, { transform: `translate(${x}px, ${y}px)` }], { duration: 1000, easing: TRAVEL, fill: 'forwards' })
-  if (!(await rest(1350, mine)) || !tour) return hideGhost()
-  ghost.classList.add('press')
+  const x = goal.left - box.left + goal.width * 0.6
+  const y = goal.top - box.top + goal.height * 0.55
+  $('tap').animate([
+    { transform: `translate(${x + 90}px, ${y + 70}px)`, opacity: 0 }, { transform: `translate(${x}px, ${y}px)`, opacity: 1, offset: 0.7 },
+    { transform: `translate(${x}px, ${y}px) scale(0.7)`, opacity: 1, offset: 0.85 }, { transform: `translate(${x}px, ${y}px) scale(1.25)`, opacity: 0 },
+  ], { duration: 1100, easing: GLIDE })
+  if (!(await rest(900, mine)) || !tour) return
   button.classList.add('pressed')
-  if (!(await rest(260, mine)) || !tour) return hideGhost()
-  form.requestSubmit(button)
+  if (!(await rest(220, mine)) || !tour) return
+  button.click()
 }
 
 function setTour(on) {
   tour = on
-  $('tour').textContent = on ? 'Pause' : 'Play'
-  if (!on) hideGhost()
+  $('tour').textContent = on ? 'Pause' : 'Play them all'
 }
 function takeOver() { if (tour) setTour(false) }
 
@@ -315,123 +277,93 @@ for (const job of JOBS) {
   button.job = job
   $('jobs').append(button)
 }
-$('tour').hidden = still.matches
+// The tabs can be wider than a phone, so the chosen one is moved into view, without moving the page.
+function showTab(button) { $('jobs').scrollTo({ left: button.offsetLeft - ($('jobs').clientWidth - button.offsetWidth) / 2, behavior: still ? 'auto' : 'smooth' }) }
+$('again').addEventListener('click', () => { takeOver(); play(current) })
+$('tour').hidden = still
 $('tour').addEventListener('click', () => {
   const on = !tour
   setTour(on)
   if (on) play(current)
 })
-const screen = document.querySelector('.work')
-screen.addEventListener('pointerdown', takeOver)
-screen.addEventListener('focusin', takeOver)
-screen.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse' && $('waiting').textContent === '1') takeOver() })
+// Somebody who points at the decision wants to make it.
+$('cards').addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse' && e.target.closest('.decision.now')) takeOver() })
+$('cards').addEventListener('focusin', takeOver)
 
-new ResizeObserver(layout).observe($('canvas'))
 let started = false
+let stageWidth = 0
+const fit = () => { reserve(); if (started) play(current) }
+new ResizeObserver(([e]) => { if (e.contentRect.width !== stageWidth) { stageWidth = e.contentRect.width; fit() } else layout() }).observe($('stage'))
 new IntersectionObserver(([entry]) => {
   onScreen = entry.isIntersecting
-  if (onScreen && !started) { started = true; play(current) }
-}, { threshold: 0.15 }).observe($('app'))
+  // On a low screen a third of the run never fits, so most of the screen is enough.
+  const enough = Math.min(entry.boundingClientRect.height * 0.35, innerHeight * 0.6)
+  if (!started && entry.intersectionRect.height >= enough) play(current)
+}, { threshold: [0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.36] }).observe($('stage'))
 
-/* ---- the picture of what comes in and what goes out ---- */
+/* ---- the small pictures move once, when they come into view ---- */
 
-const flow = $('flow')
-const lanes = svg('svg', { class: 'lanes', 'aria-hidden': 'true' })
-flow.prepend(lanes)
-let paths = { in: [], out: [] }
+const seen = new IntersectionObserver((entries) => {
+  for (const e of entries) if (e.isIntersecting) { e.target.classList.add('seen'); seen.unobserve(e.target) }
+}, { threshold: 0.6 })
+for (const item of document.querySelectorAll('.cases > li')) seen.observe(item)
 
-function drawLanes() {
-  const box = flow.getBoundingClientRect()
-  const hub = flow.querySelector('.hub').getBoundingClientRect()
-  lanes.replaceChildren()
-  paths = { in: [], out: [] }
-  if (getComputedStyle(lanes).display === 'none') return
-  const y = hub.top - box.top + hub.height / 2
-  const lane = (x1, y1, x2, y2, side, item) => {
-    const bend = (x2 - x1) / 2
-    const d = `M${x1} ${y1}C${x1 + bend} ${y1} ${x2 - bend} ${y2} ${x2} ${y2}`
-    lanes.append(svg('path', { d }), svg('path', { class: 'tip', d: `M${x2 - 7} ${y2 - 5} ${x2} ${y2}l-7 5` }))
-    paths[side].push({ d, item })
-  }
-  const centre = (r) => r.top - box.top + r.height / 2
-  const spread = (i, n) => y + (i - (n - 1) / 2) * 26
-  const ins = [...flow.querySelectorAll('.in li')]
-  const outs = [...flow.querySelectorAll('.out li')]
-  ins.forEach((li, i) => { const r = li.getBoundingClientRect(); lane(r.right - box.left + 6, centre(r), hub.left - box.left - 5, spread(i, ins.length), 'in', li) })
-  outs.forEach((li, i) => { const r = li.getBoundingClientRect(); lane(hub.right - box.left + 6, spread(i, outs.length), r.left - box.left - 5, centre(r), 'out', li) })
+/* ---- the sentence ---- */
+
+const sentence = $('sentence')
+const write = (parts) => parts.map(([text, who]) => (who ? el('mark', { className: who, textContent: text }) : text))
+let which = 0
+let auto = !still
+
+function showSentence(i) {
+  which = i % SENTENCES.length
+  sentence.replaceChildren(...write(SENTENCES[which]))
+  if (still) return
+  sentence.querySelectorAll('mark').forEach((m, k) => m.animate([{ opacity: 0, translate: '0 0.5em' }, { opacity: 1, translate: '0 0' }], { duration: 480, delay: k * 170, easing: 'cubic-bezier(0.2, 0.85, 0.25, 1)', fill: 'backwards' }))
 }
-new ResizeObserver(drawLanes).observe(flow)
-document.fonts?.ready.then(drawLanes)
-
-const pause = (ms) => new Promise((r) => setTimeout(r, ms))
-async function send({ d }, person) {
-  const sheet = el('i', { className: person ? 'sheet person' : 'sheet' })
-  sheet.style.offsetPath = `path('${d}')`
-  flow.append(sheet)
-  await sheet.animate([{ offsetDistance: '0%' }, { offsetDistance: '100%' }], { duration: 1300, easing: TRAVEL, fill: 'forwards' }).finished
-  sheet.remove()
+// The longest sentence decides the height, so that the page does not move when the words change.
+function keepHeight() {
+  const now = [...sentence.childNodes]
+  sentence.style.minHeight = ''
+  const most = Math.max(...SENTENCES.map((s) => { sentence.replaceChildren(...write(s)); return sentence.offsetHeight }))
+  sentence.replaceChildren(...now)
+  sentence.style.minHeight = `${most}px`
 }
-let flowing = false
-async function oneThrough(n) {
-  if (!paths.in.length) return
-  const [ai, code, you] = flow.querySelectorAll('.hub li')
-  const person = n % 3 === 2 // some of the work needs a decision
-  await send(paths.in[(n * 2) % 5])
-  for (const step of person ? [ai, code, you] : [ai, code]) {
-    step.classList.add('lit')
-    await pause(step === you ? 900 : 420)
-    step.classList.remove('lit')
-  }
-  if (!paths.out.length) return
-  const out = paths.out[(n * 3 + 1) % 5]
-  await send(out, person)
-  out.item.classList.add('lit')
-  await pause(900)
-  out.item.classList.remove('lit')
-}
-if (!still.matches) {
-  let n = 0
-  new IntersectionObserver(async ([entry]) => {
-    const start = entry.isIntersecting && !flowing
-    flowing = entry.isIntersecting
-    if (!start) return
-    // twelve go through each time it comes into view, then the picture stands still
-    for (let i = 0; i < 12 && flowing; i++) {
-      if (!document.hidden) oneThrough(n++)
-      await pause(1250)
-    }
-  }, { threshold: 0.4 }).observe(flow)
-
-  /* ---- the sentence that types itself, once ---- */
-  const typed = $('typed')
-  const words = typed.textContent
-  new IntersectionObserver(async ([entry], observer) => {
-    if (!entry.isIntersecting) return
-    observer.disconnect()
-    const rest = el('span', { className: 'untyped', textContent: words })
-    const done = document.createTextNode('')
-    typed.replaceChildren(done, rest)
-    for (let i = 0; i <= words.length; i += 2) {
-      done.data = words.slice(0, i)
-      rest.textContent = words.slice(i)
-      await pause(26)
-    }
-    typed.textContent = words
-  }, { threshold: 1 }).observe(typed)
+let width = 0
+new ResizeObserver(([e]) => { if (e.contentRect.width !== width) { width = e.contentRect.width; keepHeight() } }).observe(sentence.parentElement)
+document.fonts?.ready.then(() => { keepHeight(); if (stageWidth) fit() })
+$('other').hidden = false
+$('other').addEventListener('click', () => { auto = false; showSentence(which + 1) })
+if (!still) {
+  let inView = false
+  new IntersectionObserver(([e]) => { inView = e.isIntersecting }, { threshold: 0.8 }).observe(sentence)
+  setInterval(() => { if (auto && inView && !document.hidden) showSentence(which + 1) }, 5200)
 }
 
-/* ---- copy the commands ---- */
+// A Mac cannot start the Windows app, so it sees the commands first.
+if (/^mac/i.test(navigator.userAgentData?.platform ?? navigator.platform)) {
+  document.documentElement.classList.add('mac')
+  $('mac').open = true
+}
 
+/* ---- send the page to a computer, copy the commands ---- */
+
+function tell(button, text) {
+  const before = button.dataset.text ??= button.textContent
+  button.textContent = text
+  setTimeout(() => { button.textContent = before }, 2500)
+}
+for (const link of document.querySelectorAll('.share')) {
+  link.addEventListener('click', async (event) => {
+    if (!navigator.share) return // the link itself opens an email
+    event.preventDefault()
+    try { await navigator.share({ title: 'Code Hands AI', url: 'https://codehandsai.com/' }) } catch { /* closed without sending */ }
+  })
+}
+for (const link of document.querySelectorAll('a[href="#start"]')) link.addEventListener('click', () => { $('mac').open = true })
 if (navigator.clipboard) {
-  const copy = $('copy')
-  copy.hidden = false
-  copy.addEventListener('click', async () => {
-    try {
-      await navigator.clipboard.writeText($('commands').textContent)
-      copy.textContent = 'Copied'
-    } catch {
-      copy.textContent = 'Select the text and copy it'
-    }
-    setTimeout(() => { copy.textContent = 'Copy the commands' }, 2500)
+  $('copy').hidden = false
+  $('copy').addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText($('commands').textContent); tell($('copy'), 'Copied') } catch { tell($('copy'), 'Select the text and copy it') }
   })
 }
