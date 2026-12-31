@@ -14,3 +14,5 @@ cd site
 cf deploy ./public --dry-run
 cf deploy ./public
 ```
+
+The start page is sent with `no-transform`, so that Cloudflare does not add its counting script to it. This also turns off compression, so the rule is only for the page and not for the styles and scripts.
