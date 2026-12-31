@@ -1,0 +1,10 @@
+.splash { max-width: 26rem; margin: 22vh auto 0; padding: 0 1.25rem; font: 15px/1.5 system-ui, sans-serif; color: #1b1e23; text-align: center; }
+.splash h1 { font-size: 1.25rem; margin: 0 0 .5rem; }
+.splash p { margin: 0 0 1rem; color: #555b66; }
+.splash button { font: inherit; padding: .5rem 1rem; border: 1px solid #1b1e23; border-radius: 8px; background: #1b1e23; color: #fff; cursor: pointer; }
+@media (prefers-color-scheme: dark) {
+  html:has(.splash) { background: #14161a; }
+  .splash { color: #eceef1; }
+  .splash p { color: #a3a9b4; }
+  .splash button { background: #eceef1; color: #14161a; }
+}

@@ -1,0 +1,10 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ES2023", "DOM", "DOM.Iterable", "DOM.AsyncIterable"],
+    "jsx": "react-jsx",
+    "rootDir": "../..",
+    "types": ["node"]
+  },
+  "include": ["*.ts", "node", "worker", "page", "test"]
+}

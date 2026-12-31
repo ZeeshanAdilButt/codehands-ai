@@ -10,7 +10,7 @@
   },
   "scripts": {
     "test": "vitest run",
-    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p apps/console/web/tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p apps/console/web/tsconfig.json && tsc --noEmit -p apps/web/tsconfig.json",
     "lint:layers": "tsx tools/check-layers.ts",
     "verify:models": "tsx tools/verify-live-models.ts",
     "verify:mcp": "tsx tools/verify-live-mcp.ts",
