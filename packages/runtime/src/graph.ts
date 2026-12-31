@@ -1,4 +1,5 @@
-import { Annotation, END, START, StateGraph } from '@langchain/langgraph'
+import { AsyncLocalStorageProviderSingleton } from '@langchain/core/singletons'
+import { Annotation, END, START, StateGraph, interrupt } from '@langchain/langgraph'
 import { getPath, type ComponentRegistry, type NodeIR } from '@ap/core'
 import { hasRedaction, workingValue } from '@ap/ports'
 import type { CompiledWorkflow } from './compile.ts'
@@ -14,6 +15,12 @@ interface LoopState {
   results: any[]
   base?: Record<string, number>
 }
+
+/**
+ * LangGraph finds the run a pause belongs to in the async context of Node, which a browser does not have. Every box is
+ * given its run's settings, so they are put back for the moment of the pause.
+ */
+const pausing = (config: any) => (value: unknown): unknown => AsyncLocalStorageProviderSingleton.runWithConfig(config, () => interrupt(value))
 
 /** Run state: everything the run has produced so far, saved as a checkpoint after every box. */
 export const RunState = Annotation.Root({
@@ -131,7 +138,7 @@ export function buildGraph(compiled: CompiledWorkflow, registry: ComponentRegist
         }
       })
     } else {
-      g.addNode(id, async (s: any) => {
+      g.addNode(id, async (s: any, config: any) => {
         const visit = (s.visits?.[id] ?? 0) + 1
         // a cycle must end: ten visits, or the box's max_visits. Inside a for-each the ten are per item (a max_visits
         // written on the box still counts over the whole run)
@@ -141,7 +148,7 @@ export function buildGraph(compiled: CompiledWorkflow, registry: ComponentRegist
         // boxes had no limit then, so it is not given one half way
         if (!state || state.base) harness.checkVisits(id, node, visit - (state?.base?.[id] ?? 0))
         const place = loop ? `${loop}#${(s.visits?.[loop] ?? 0) + 1}:${s.index}` : undefined
-        const res = await harness.runBox(env, id, node, visit, rootOf(s), compiled.configs[id], place)
+        const res = await harness.runBox({ ...env, pause: pausing(config) }, id, node, visit, rootOf(s), compiled.configs[id], place)
         return {
           nodes: { [id]: res.output }, ports: { [id]: res.port }, visits: { [id]: visit },
           ...(id === compiled.triggerId ? { trigger: res.output } : {}),
