@@ -6,7 +6,7 @@ import {
   createJiffyMcpServer, DbCursorStore, GmailClient, GmailMailbox, inMemoryMcpTransport,
   type FetchFn, type McpVaultSourceConfig,
 } from '@ap/connectors'
-import { ReaderChain, DocumentStore, applyDocumentMigrations, createDocumentTools, type DocumentReader } from '@ap/documents'
+import { ReaderChain, DocumentStore, KnowledgeStore, type Embedder, applyDocumentMigrations, createDocumentTools, type DocumentReader } from '@ap/documents'
 import type { Clock, Database, DatabaseRoot, Documents, Http, Logger, Mailbox, Mailer, ModelProvider, Tool, Sealer, Vault } from '@ap/ports'
 import {
   AnthropicProvider, createSealer, EnvVault, mailerFromEnv, FakeProvider, FetchHttp, LocalFolderDocuments, MemoryDocuments, ModelGateway, PgQueue,
@@ -24,6 +24,7 @@ import { answerLinks, slackSender } from './human-routes.ts'
 import { NewerDatabaseError, schemaState } from './schema.ts'
 import { ACCEPT_NEW_KEY, checkExecutionKey, keyFromFile } from './execution-key.ts'
 import { DeployedComponents } from './deployed-components.ts'
+import { embedderFrom } from './embeddings.ts'
 import { chatApis, type ChatApiId, type SavedChatKey } from './chat-apis.ts'
 
 export interface PlatformOptions {
@@ -84,6 +85,8 @@ export interface PlatformOptions {
   connectorFetch?: FetchFn
   /** Document reader. Default: Docling when DOCLING_PYTHON is set, else the pure JavaScript reader. */
   reader?: DocumentReader
+  /** Makes the vectors for search by meaning. Default: the OpenAI or compatible server of AI settings. */
+  embedder?: Embedder
   /** Extra tools, for example from MCP servers. */
   extraTools?: Tool[]
   /** External MCP server sources (e.g. Email, Slack) connected on startup with Vault secret resolution. */
@@ -212,7 +215,9 @@ export async function createPlatform(o: PlatformOptions = {}) {
   const model = new ModelGateway(providers, (name, tenantId) => (tenantId ? admin.modelInfo(tenantId, name) : Promise.resolve(undefined)), o.modelRetries ?? {})
 
   // documents: convert-to-text now reads PDF, Word, Excel (and scans with Docling) and keeps the pages
-  const documentStore = new DocumentStore({ root, documents, reader: o.reader ?? ReaderChain.fromEnv(env) })
+  const reader = o.reader ?? ReaderChain.fromEnv(env)
+  const documentStore = new DocumentStore({ root, documents, reader })
+  const knowledge = new KnowledgeStore({ root, documents, reader, embedder: o.embedder ?? embedderFrom(chatProviders, o.modelFetch) })
   const mcp = o.mcpSources?.length ? await connectMcpSources(o.mcpSources, vault) : undefined
   const ALLOWED_STDIO_ENV = new Set(['SLACK_BOT_TOKEN', 'SLACK_TEAM_ID'])
   const mcpConnector: McpConnector =
@@ -278,7 +283,7 @@ export async function createPlatform(o: PlatformOptions = {}) {
     root, registry, prompts, model, documents, tools: toolMap, connections, budgets, policy,
     tenantTools: (tenantId, name) => mcpService.resolveTool(tenantId, name),
     // what tools may use besides files: one line per capability (see ToolServices in ports)
-    toolServices: { memory: (scope) => memory.reader(scope), tables: (scope) => clientTables.rows(scope.tenantId, scope.environment === 'live' ? 'live' : 'staging') },
+    toolServices: { memory: (scope) => memory.reader(scope), tables: (scope) => clientTables.rows(scope.tenantId, scope.environment === 'live' ? 'live' : 'staging'), knowledge: (scope) => knowledge.reader(scope) },
     bundles: deployments,
     // the queue is made below, after the engine it reports to
     jobs: { start: (tenantId, runId) => queue.enqueue(startJob(tenantId, runId)), wake: (tenantId, runId, waitId) => queue.enqueue(wakeUp(tenantId, runId, waitId)) },
@@ -377,7 +382,7 @@ export async function createPlatform(o: PlatformOptions = {}) {
   const startMailboxPolling = (intervalMs = 60_000, onPass?: () => unknown) => ingress.loop(mailboxFactory, intervalMs, mailboxFailed, mailStuck, onPass)
 
   return {
-    root, registry, engine, engineDeps, queue, worker, documents, vault, fake, chatProviders, accounts, oauth, mailer, consoleUrl, publicUrl, quality, documentStore, tools: toolMap,
+    root, registry, engine, engineDeps, queue, worker, documents, vault, fake, chatProviders, accounts, oauth, mailer, consoleUrl, publicUrl, quality, documentStore, knowledge, tools: toolMap,
     checkExecutionKey: checkKey,
     /** Whether this program can use Claude Code or Codex of the computer it runs on for runs. */
     runsLocal: (name: string) => providers.some((x) => x.supports(name)),
