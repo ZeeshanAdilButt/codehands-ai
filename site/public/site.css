@@ -212,7 +212,7 @@ figcaption { color: var(--muted); font-size: 0.95rem; margin-top: 0.8rem; }
 .start h2 { font-size: clamp(2.6rem, 7.4vw, 5.9rem); font-weight: 800; letter-spacing: -0.042em; line-height: 0.98; }
 .ways { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3rem clamp(2rem, 6vw, 5rem); margin-top: clamp(2rem, 4vw, 3.25rem); }
 .ways h3 { font-size: 1.5rem; margin-bottom: 0.9rem; }
-.ways ol { padding-left: 1.3rem; }
+.ways ol { padding-left: 1.6rem; }
 .ways li + li { margin-top: 0.5rem; }
 .ways p { margin-top: 1rem; }
 .ways h3 + p { margin-top: 0; }
