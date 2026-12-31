@@ -12,6 +12,26 @@ const place = (n: number) => `${n}${n % 100 > 10 && n % 100 < 14 ? 'th' : ({ 1: 
 /** Whether this is what a search of documents gave, to draw it as passages and not as fields. */
 export const isAnswer = (v: unknown): v is Answer => isObj(v) && Array.isArray(v.passages) && Array.isArray(v.searched) && typeof v.found === 'boolean' && v.passages.every((p) => isObj(p) && typeof p.text === 'string' && isObj(p.by))
 
+/** The text of a passage; lines of a Markdown table are drawn as a table. */
+export function PassageText({ text, cut }: { text: string; cut?: boolean }) {
+  const parts: (string | string[][])[] = []
+  for (const line of text.split('\n')) {
+    const row = /^\s*\|.*\|\s*$/.test(line) ? line.trim().slice(1, -1).split('|').map((c) => c.trim()) : undefined
+    const last = parts[parts.length - 1]
+    if (row?.every((c) => /^:?-{2,}:?$/.test(c))) continue
+    if (row) { if (Array.isArray(last)) last.push(row); else parts.push([row]) } else if (typeof last === 'string') parts[parts.length - 1] = `${last}\n${line}`; else parts.push(line)
+  }
+  return (
+    <div className={`kn-text${cut ? ' kn-cut' : ''}`}>
+      {parts.map((x, i) => typeof x === 'string' ? x.trim() && <p key={i}>{x.trim()}</p> : (
+        <div key={i} className="op-scroll"><table className="op-table"><thead><tr>{x[0]!.map((c, j) => <th key={j}>{c}</th>)}</tr></thead><tbody>{x.slice(1).map((r, k) => <tr key={k}>{r.map((c, j) => <td key={j}>{c}</td>)}</tr>)}</tbody></table></div>
+      ))}
+    </div>
+  )
+}
+/** The headings above a passage, without the first when it only says the title again. */
+export const under = (title: string, heading = '') => { const h = heading.split(' > '); return (h[0] === title ? h.slice(1) : h).join(' > ') }
+
 function One({ p, base }: { p: Passage; base?: string }) {
   const long = p.text.length > 600
   const [all, setAll] = useState(false)
@@ -19,10 +39,10 @@ function One({ p, base }: { p: Passage; base?: string }) {
   return (
     <li>
       <div className="kn-head">
-        <span>{base ? <a href={`#/knowledge/${encodeURIComponent(base)}/${encodeURIComponent(p.document)}`}>{title}</a> : title}{p.heading && p.heading !== p.title && <span className="muted"> {p.heading}</span>}</span>
+        <span>{base ? <a href={`#/knowledge/${encodeURIComponent(base)}/${encodeURIComponent(p.document)}`}>{title}</a> : title}{under(p.title, p.heading) && <span className="muted"> {under(p.title, p.heading)}</span>}</span>
         <span className="small muted">{pct(p.match)} match, {p.id}{p.page > 1 ? `, page ${p.page}` : ''}</span>
       </div>
-      <p className={`kn-text${long && !all ? ' kn-cut' : ''}`}>{p.text}</p>
+      <PassageText text={p.text} cut={long && !all} />
       {long && <div><button type="button" className="linklike small" onClick={() => setAll(!all)}>{all ? 'Show less' : 'Show all of it'}</button></div>}
       <span className="small muted">{Object.entries(p.by).map(([m, f]) => `${WAY[m] ?? m}: ${place(f.rank)}`).join(', ')}</span>
     </li>

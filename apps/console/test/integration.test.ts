@@ -123,7 +123,7 @@ describe('Ask AI from a blueprint, with connectors and documents, in a client wo
 
     const dep = await call('owner', 'POST', '/api/clients/acme-support/deploy')
     expect(dep.status).toBe(201)
-    expect(dep.body.sampleSystems).toEqual(expect.arrayContaining(['knowledge', 'helpdesk']))
+    expect(dep.body.sampleSystems).toEqual(['helpdesk'])
     const samples = (await call('owner', 'GET', '/api/clients/acme-support/samples')).body
     expect(samples[0].label).toMatch(/Blueprint sample/)
     const run = await call('owner', 'POST', '/api/clients/acme-support/run', { input: samples[0].input })
@@ -153,9 +153,9 @@ describe('Ask AI from a blueprint, with connectors and documents, in a client wo
     const r = await call('owner', 'POST', '/v1/connections/hubspot-crm/test', {})
     expect(r.body.ok).toBe(false)
     expect(r.body.detail).toMatch(/AP_CONNECTION_HUBSPOT_TEST/)
-    const sample = await call('owner', 'POST', '/v1/connections/knowledge/test', { env: 'live' })
+    const sample = await call('owner', 'POST', '/v1/connections/helpdesk/test', { env: 'live' })
     expect(sample.body.ok).toBe(true)
-    expect((await call('client', 'POST', '/v1/connections/knowledge/test', {})).status).toBe(403)
+    expect((await call('client', 'POST', '/v1/connections/helpdesk/test', {})).status).toBe(403)
   })
 
   it('writes a second conversation with the same name to a folder of its own', async () => {

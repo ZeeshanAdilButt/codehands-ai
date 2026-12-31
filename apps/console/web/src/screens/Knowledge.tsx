@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { DEL, PATCH, POST, go, useGet } from '../api'
-import { Passages, WAY, type Answer } from '../Passages'
+import { PassageText, Passages, WAY, under, type Answer } from '../Passages'
 import { Async, EmptyState, ScrollTable, Section, ago, exact, num, plural, useAct } from '../operate-ui'
-import { Button, Chip, DataTable, Dialog, Fact, Facts, Field, IconButton, Input, Menu, Notice, PageHeader, Select, Tabs, Textarea, confirmDialog, toast } from '../ui'
+import { Button, Chip, DataTable, Dialog, Fact, Facts, Field, Icon, IconButton, Input, Menu, Notice, PageHeader, Select, Tabs, Textarea, confirmDialog, toast } from '../ui'
 import { useWorkflowNames } from '../workflow-names'
 
 type Cut = 'headings' | 'paragraphs' | 'sentences' | 'size' | 'document'
@@ -111,7 +111,7 @@ export function KnowledgeBase({ name }: { name: string }) {
         for (let j = 0; j < bytes.length; j += 0x8000) raw += String.fromCharCode(...bytes.subarray(j, j + 0x8000))
         await POST(at(name, '/documents'), { filename: f.name, contentType: f.type || undefined, encoding: 'base64', data: btoa(raw) })
         done++
-      } catch (e) { wrong.push(`${f.name}: ${(e as Error).message}`) }
+      } catch (e) { const why = (e as Error).message; wrong.push(why.startsWith(f.name) ? why : `${f.name}: ${why}`) }
     }
     try { if (done && d.settings.embedding) await vectors() } catch (e) { wrong.push((e as Error).message) }
     setSending(undefined)
@@ -132,7 +132,7 @@ export function KnowledgeBase({ name }: { name: string }) {
         actions={<>
           <Button variant="primary" loading={!!sending} onClick={() => picker.current?.click()}>Add files</Button>
           <Button disabled={!!sending} onClick={() => setWriting(true)}>Write a text</Button>
-          <Menu label="More" align="end" trigger="More" items={[{ id: 'delete', label: 'Delete this knowledge base', icon: 'trash', danger: true, onSelect: () => void remove() }]} />
+          <Menu label="More" align="end" triggerClass="btn" trigger={<Icon name="more" size={16} />} items={[{ id: 'delete', label: 'Delete this knowledge base', icon: 'trash', danger: true, onSelect: () => void remove() }]} />
         </>} />
       <input ref={picker} type="file" multiple accept={ACCEPT} hidden aria-label="Files to add" onChange={(e) => void upload(e.target.files)} />
       {sending && <Notice><span role="status">{sending}</span></Notice>}
@@ -226,6 +226,8 @@ function Compare({ d }: { d: Full }) {
   const add = async () => { if (question.trim() && doc && (await act('add', () => POST(at(d.name, '/questions'), { question, documents: doc === '-' ? [] : [doc] })))) { setQuestion(''); setDoc('') } }
   const run = async () => { try { setResult(await POST<Compared>(at(d.name, '/compare'))) } catch (e) { toast((e as Error).message, true) } }
   const best = Math.max(0, ...(result?.ways ?? []).map((w) => w.right))
+  const now = result?.ways.find((w) => w.current)
+  const missed = now ? result!.questions.filter((_, i) => !now.places[i]) : []
   return (
     <>
       <Section title="Questions with a known answer" hint="Write what customers really ask, and choose the document that answers it. Then see which way of cutting and searching finds the right one most often.">
@@ -251,10 +253,11 @@ function Compare({ d }: { d: Full }) {
               <thead><tr><th>Cut</th><th>Searched by</th><th>Passages</th><th>Right</th><th>Average place</th></tr></thead>
               <tbody>{result.ways.map((w, i) => {
                 const placed = w.places.filter((p, j) => p && result.questions[j]!.documents.length)
-                return <tr key={i} className={w.right === best ? 'kn-now' : undefined}><td>{CUTS[w.chunk.by][0]}{w.current && <> <Chip>in use</Chip></>}</td><td>{wayNames(w.methods)}</td><td>{num(w.passages)}</td><td>{w.right} of {w.places.length}</td><td>{placed.length ? (placed.reduce((a, b) => a + b, 0) / placed.length).toFixed(1) : '-'}</td></tr>
+                return <tr key={i}><td>{CUTS[w.chunk.by][0]}{w.current && <> <Chip>in use</Chip></>}{w.right === best && now && best > now.right && <> <Chip tone="g">better</Chip></>}</td><td>{wayNames(w.methods)}</td><td>{num(w.passages)}</td><td>{w.right} of {w.places.length}</td><td>{placed.length ? (placed.reduce((a, b) => a + b, 0) / placed.length).toFixed(1) : '-'}</td></tr>
               })}</tbody>
             </table>
           </ScrollTable>
+          {missed.length > 0 && <div className="kn-missed"><p>What is in use now got {missed.length === 1 ? 'this one' : 'these'} wrong:</p><ul>{missed.map((q) => <li key={q.id}>{q.question} <span className="muted">{q.documents.length ? `did not find ${q.documents.map(title).join(', ')}` : 'found something, and no document answers it'}</span></li>)}</ul></div>}
         </Section>
       )}
     </>
@@ -297,7 +300,7 @@ function SettingsForm({ d, saved }: { d: Full; saved: (s: { embedding: boolean; 
             {(['keyword', 'fuzzy', 'meaning'] as const).map((m) => <label key={m} className="check-row"><input type="checkbox" checked={s.search.methods.includes(m)} disabled={m === 'meaning' && !s.embedding} onChange={(e) => search({ methods: e.target.checked ? [...s.search.methods, m] : s.search.methods.filter((x) => x !== m) })} /><span>{WAY[m]}<br /><span className="small muted">{METHODS[m]}</span></span></label>)}
           </div>
         </Fact>
-        <Fact title="Model for meaning" hint="Claude has no such model">
+        <Fact title="Model for meaning" hint="Claude does not offer one">
           <div className="kn-set">
             <Field label="Embedding model" help={s.embedding && !own ? `Your documents and every question are sent to OpenAI. About $${((tokens * (price ?? 0)) / 1e6).toFixed(4)} to prepare these documents once.` : own ? 'Any server that speaks the OpenAI language, such as Ollama on this computer. Its address is in AI settings.' : 'Off. Nothing is sent anywhere, and search by words is free.'}>
               <Select value={model} onChange={(e) => pick(e.target.value)}><option value="">None</option>{d.embeddings.openai.map((m) => <option key={m.model} value={m.model}>OpenAI {m.model}</option>)}<option value="own">Your own server</option></Select>
@@ -334,7 +337,7 @@ export function KnowledgeDocument({ base, id }: { base: string; id: string }) {
       {d.warnings.map((w) => <Notice key={w} tone="warn">{w}</Notice>)}
       <Section title="How it is cut" hint="Each of these is found by itself. The way of cutting is in the settings of the knowledge base.">
         <ol className="kn-list">{d.chunks.map((c, i) => (
-          <li key={i}><div className="kn-head"><b>{c.heading || `Passage ${i + 1}`}</b><span className="small muted">{num(c.text.length)} characters{c.page > 1 ? `, page ${c.page}` : ''}</span></div><p className="kn-text">{c.lead && <span className="muted">{c.lead}{'\n'}</span>}{c.text}</p></li>
+          <li key={i}><div className="kn-head"><b>{under(d.title, c.heading) || (c.heading ? d.title : `Passage ${i + 1}`)}</b><span className="small muted">{num(c.text.length)} characters{c.page > 1 ? `, page ${c.page}` : ''}</span></div><PassageText text={[c.lead, c.text].filter(Boolean).join('\n')} /></li>
         ))}</ol>
       </Section>
       {editing && <EditDocument base={base} d={d} onClose={() => setEditing(false)} done={() => { setEditing(false); x.reload() }} />}
