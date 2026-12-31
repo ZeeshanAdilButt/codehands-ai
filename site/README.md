@@ -7,6 +7,7 @@ Plain HTML, CSS and one script in `public/`. There is no build step, no tracking
 - Design for a phone first. A phone gets a button that sends the page to a computer, because it cannot run the app.
 - Look at it at 1366 x 650 too. The download button and the question of the example have to be seen there without scrolling.
 - Say only what works today. The note under the download follows "An honest status" in the main README.
+- The browser version on `app.codehandsai.com` is a Worker of its own, so that people's keys are kept apart from this site. It is built from `apps/web`.
 - `public/og.png` is the picture that is shown when somebody shares the link.
 
 To look at it, serve the folder `public` with any static server. To publish it (needs `cf` 1.4 or newer, signed in to the Cloudflare account of the domain):

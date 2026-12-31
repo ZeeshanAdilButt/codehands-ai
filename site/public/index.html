@@ -45,7 +45,7 @@
   <div class="wrap say">
     <h1>AI workflows that run <span>on your own computer</span></h1>
     <p class="lead">Describe an office job in plain words. Code Hands AI builds the workflow, runs it, and asks you when something is not right.</p>
-    <p class="actions for-pc"><a class="btn not-mac" href="https://github.com/ZeeshanAdilButt/codehands-ai/releases/latest/download/CodeHandsAI-win-x64.zip">Download for Windows</a><a class="btn on-mac" href="#start">Run it on a Mac</a><a class="btn light" href="https://github.com/ZeeshanAdilButt/codehands-ai">View the code</a></p>
+    <p class="actions for-pc"><a class="btn not-mac" href="https://github.com/ZeeshanAdilButt/codehands-ai/releases/latest/download/CodeHandsAI-win-x64.zip">Download for Windows</a><a class="btn on-mac" href="#start">Run it on a Mac</a><a class="btn light" href="https://app.codehandsai.com">Use it in your browser</a></p>
     <p class="actions for-phone"><a class="btn share" href="mailto:?subject=Code%20Hands%20AI&amp;body=https%3A%2F%2Fcodehandsai.com">Send the link to my computer</a></p>
     <p class="fine">Free and open source. An early version.</p>
   </div>
@@ -176,8 +176,9 @@
 <section class="questions wrap" id="questions" aria-labelledby="questions-title">
   <h2 id="questions-title">Questions</h2>
   <dl>
-    <div><dt>Where does my data go?</dt><dd>It stays on your computer. We run no servers. Text leaves only for the AI model and the systems you connect.</dd></div>
-    <div><dt>Which AI does it use?</dt><dd>The Claude Code or Codex plan you already pay for, or an API key.</dd></div>
+    <div><dt>Where does my data go?</dt><dd>It stays on your computer. We do not receive it. Text leaves only for the AI model and the systems you connect.</dd></div>
+    <div><dt>Can it answer from my own documents?</dt><dd>Yes. Add PDF, Word, Excel or text files. A workflow finds the passages that fit and shows which ones it used.</dd></div>
+    <div><dt>Which AI does it use?</dt><dd>The Claude Code or Codex plan you already pay for, or an API key. The browser version takes an API key only.</dd></div>
     <div><dt>Can I change a workflow myself?</dt><dd>Yes. Each workflow is a folder of plain files you can read, edit and keep in Git. The app is open source under Apache 2.0 and free for commercial use.</dd></div>
   </dl>
 </section>
@@ -195,6 +196,7 @@
     <div class="notes">
       <p class="not-mac">This is an early version for 64-bit Windows, 188 MB. It is not signed yet. If Windows shows a warning, press More info and then Run anyway. <a href="https://github.com/ZeeshanAdilButt/codehands-ai/releases/latest">Release notes and checksum</a></p>
       <p>The examples work with practice systems. Connections to Gmail, HubSpot, Odoo and Business Central are written, but not yet proven with real accounts. <a href="https://github.com/ZeeshanAdilButt/codehands-ai#an-honest-status">See what is proven</a></p>
+      <p class="for-pc">There is also a <a href="https://app.codehandsai.com">version for your browser</a>. It uses your own API key and practice systems. Claude Code, Codex, your own code and connections to real systems need the app.</p>
     <details id="mac" class="for-pc">
       <summary>Mac, Linux, or from the code</summary>
       <p>You need <a href="https://nodejs.org/">Node.js 22.14</a> or newer, <a href="https://pnpm.io/installation">pnpm</a> and Git.</p>
