@@ -9,6 +9,7 @@ import { Client } from './screens/Client'
 import { Blueprints } from './screens/Library'
 import { Connectors } from './screens/Connectors'
 import { Data } from './screens/Data'
+import { KnowledgeBase, KnowledgeDocument, KnowledgeList } from './screens/Knowledge'
 import { Database } from './screens/Database'
 import { Alerts, Cost, Judges, Proposals, Schedules } from './screens/Ops'
 import { Feedback } from './screens/Feedback'
@@ -33,7 +34,7 @@ const decoded = (part: string) => { try { return decodeURIComponent(part) } catc
 /** The agency console's screens. `key` says which navigation item is current, `el` is the screen. */
 export function agencyRoute(path: string, role: RouteRole): { key: string; el: ReactNode } {
   const [p] = path.split('?')
-  const [a, b] = p.split('/').filter(Boolean)
+  const [a, b, d] = p.split('/').filter(Boolean)
   if (a === 'projects' && role.projects) return { key: '/projects', el: <Projects info={role.projects.info} reload={role.projects.reload} /> }
   if (!a) return { key: '/', el: <Home projects={role.projects?.info} owner={role.owner} /> }
   if (a === 'design') return { key: '/design', el: <Design /> }
@@ -54,6 +55,7 @@ export function agencyRoute(path: string, role: RouteRole): { key: string; el: R
   if (a === 'proposals') return { key: '/judges', el: <Proposals /> }
   if (a === 'playground') return { key: '/workflows', el: <PlaygroundMoved /> }
   if (a === 'prompts') return { key: '/prompts', el: <Prompts k={b && decoded(b)} /> }
+  if (a === 'knowledge') return { key: '/knowledge', el: d ? <KnowledgeDocument key={`${b} ${d}`} base={decoded(b!)} id={decoded(d)} /> : b ? <KnowledgeBase key={b} name={decoded(b)} /> : <KnowledgeList /> }
   if (a === 'data') return { key: '/data', el: <Data /> }
   if (a === 'customers') return { key: '/customers', el: b ? <Customer key={b} id={decoded(b)} /> : <Customers /> }
   if (a === 'setup') return { key: '/setup', el: <Setup owner={role.owner} projects={role.projects?.info} /> }

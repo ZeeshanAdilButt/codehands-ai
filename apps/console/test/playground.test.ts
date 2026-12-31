@@ -86,8 +86,10 @@ describe('the Playground', () => {
   it('runs with a changed prompt and model, and leaves no version behind', async () => {
     const before = await versions()
     const v = await tried({ run: first, prompts: { 'triage-ticket.main': TEXT }, models: { triage: 'fake-reader' } })
-    // the stand-in reads little from this short prompt, so the workflow asks a person: the changed text was really used
-    expect(v.run).toMatchObject({ status: 'waiting', parentRunId: first })
+    expect(v.run).toMatchObject({ parentRunId: first })
+    // the stand-in reads less from this short prompt: the changed text was really used
+    const read = (x: any) => x.nodes.find((n: any) => n.nodeId === 'triage').output
+    expect(read(v)).not.toEqual(read((await call('GET', `/v1/runs/${first}`)).body))
     expect(v.nodes.find((n: any) => n.nodeId === 'triage').model).toBe('fake-reader')
     expect(await versions()).toEqual(before)
     const [latest] = (await call('GET', `${WF}/tries`)).body

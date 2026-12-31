@@ -58,6 +58,7 @@ Short version. Each row links to the full explanation in [docs/why.md](docs/why.
 | **Prompts as versioned data** | An unexplained quality drop and no way back | [8](docs/why.md#8-prompts-are-data-with-versions) |
 | **Bundles and labels**: frozen deploys, undo by moving a label | Deploy means overwrite, rollback means panic | [9](docs/why.md#9-bundles-and-labels-ship-and-undo) |
 | **A model gateway with prices and budgets** | Surprise bills, one provider outage stops everything | [10](docs/why.md#10-many-models-one-gateway-a-budget) |
+| **[Knowledge](docs/knowledge.md)**: your documents, searched by words and by meaning | The model answers from what it remembers, not from your policy | [guide](docs/knowledge.md) |
 | **Memory a person approves** | The system teaches itself wrong things | [11](docs/why.md#11-memory-that-a-person-approves) |
 | **Least power**: declared tools, vault secrets, per-client data walls | One bad email reaches the whole database | [12](docs/why.md#12-tools-connections-and-secrets-least-power) |
 | **Monitoring and alerts** | The client tells you first | [13](docs/why.md#13-monitoring-that-tells-you-before-the-client-does) |

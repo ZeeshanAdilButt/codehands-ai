@@ -65,7 +65,7 @@ export async function platformFor(bp: Blueprint, o: PlatformOptions = {}): Promi
 }
 
 /**
- * Gives a workspace what a blueprint needs to run its sample cases: the models it uses, run budgets, and its stand-in
+ * Gives a workspace what a blueprint needs to run its sample cases: the models it uses, run budgets, its documents, and its stand-in
  * systems (fake databases and web services that live in this process). Safe to call again: it does nothing when the
  * workspace already has the blueprint's connections, except for a blueprint that shares them with another one and adds
  * only what is missing (`setupAgain`). `dataDir` is where the stand-ins may keep what was written to them.
@@ -74,6 +74,7 @@ export async function prepareWorkspaceForBlueprint(p: Platform, bp: Blueprint, t
   const s = p.services
   for (const m of bp.models) await s.admin.upsertModel(tenantId, m)
   if (!(await s.budgets.list(tenantId)).length) await s.budgets.set(tenantId, 'run', { maxCostUsd: 0.5, maxSteps: 400, maxSeconds: 300 })
+  for (const k of bp.knowledge) await p.knowledge.ensure(tenantId, k)
   const have = new Set((await s.connections.list(tenantId)).map((c) => c.name))
   const wanted = bp.meta.systems.map((x) => x.name)
   if (!bp.setupAgain && wanted.length && wanted.every((n) => have.has(n))) return { systems: wanted }
@@ -91,10 +92,10 @@ export function restoreStandIns(p: Platform, blueprints: Blueprint[]): void {
     const cut = instance.lastIndexOf(':')
     const [tenantId, name] = [instance.slice(0, cut), instance.slice(cut + 1)]
     // a blueprint with a `restore` keeps its stand-ins on disk and was restored on start
-    const bp = cut > 0 ? blueprints.find((b) => b.setup && !b.restore && b.meta.systems.some((s) => s.name === name)) : undefined
+    const bp = cut > 0 ? blueprints.find((b) => b.setup && !b.restore && (b.meta.systems.some((s) => s.name === name) || b.oldSystems?.includes(name))) : undefined
     if (!bp) return
     const key = `${tenantId}|${bp.meta.name}`
-    const only = { ...p, services: { ...p.services, connections: { upsert: async () => undefined } } } as unknown as Platform
+    const only = { ...p, services: { ...p.services, connections: { upsert: async () => undefined, list: (t: string) => p.services.connections.list(t) } } } as unknown as Platform
     if (!busy.has(key)) busy.set(key, Promise.resolve(bp.setup!(only, tenantId)).then(() => undefined).finally(() => busy.delete(key)))
     await busy.get(key)
   })
@@ -111,6 +112,7 @@ export async function seedBlueprint(p: Platform, bp: Blueprint, tenantId = 'demo
   for (const m of bp.models) await s.admin.upsertModel(tenantId, m)
   await s.budgets.set(tenantId, 'run', { maxCostUsd: 0.5, maxSteps: 400, maxSeconds: 300 })
   await s.budgets.set(tenantId, 'tenant-day', { maxCostUsd: 5 })
+  for (const k of bp.knowledge) await p.knowledge.ensure(tenantId, k)
   const fakes = (await bp.setup?.(p, tenantId, o)) ?? {}
   const ir = parseWorkflowYaml(bp.workflowYaml)
   const bundle = await s.deployments.createBundle(tenantId, { workflow: ir.workflow, ir, codeRef: `blueprint:${bp.meta.name}`, by: 'seed' })

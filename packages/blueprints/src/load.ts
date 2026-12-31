@@ -17,6 +17,7 @@ export interface BlueprintParts {
   models?: ModelSeed[]
   setup?: Blueprint['setup']
   setupAgain?: boolean
+  oldSystems?: string[]
   restore?: Blueprint['restore']
   start?: Blueprint['start']
 }
@@ -40,13 +41,20 @@ export function defineBlueprint(from: string, parts: BlueprintParts): Blueprint 
   const casesFile = join(dir, 'tests', 'cases.yaml')
   const cases = existsSync(casesFile) ? z.object({ cases: z.array(caseSchema) }).parse(parseYaml(readFileSync(casesFile, 'utf8'))).cases : []
   const componentsUsed = [...new Set(Object.values(ir.nodes).map((n) => n.use))].sort()
+  const knowledge = meta.knowledge.map(({ name, title }) => ({
+    name, title,
+    documents: readdirSync(join(dir, 'knowledge', name)).filter((f) => /\.(md|txt|csv|html)$/.test(f)).sort()
+      .map((f) => ({ id: f.replace(/\.\w+$/, ''), filename: f, data: readFileSync(join(dir, 'knowledge', name, f), 'utf8').replace(/\r\n/g, '\n') })),
+  }))
   return {
+    knowledge,
     meta, dir, workflowYaml, ir, prompts, cases, componentsUsed,
     components: parts.components ?? [],
     models: parts.models ?? defaultModels,
     fakeModel: parts.fakeModel,
     setup: parts.setup,
     setupAgain: parts.setupAgain,
+    oldSystems: parts.oldSystems,
     restore: parts.restore,
     start: parts.start,
   }

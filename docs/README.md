@@ -25,6 +25,7 @@ Everything in this folder, grouped by what you want to do. If you are new, read 
 | Read | You get |
 | --- | --- |
 | [quality.md](quality.md) | Test sets, judges, calibration, prompt proposals, failure clusters, alerts |
+| [knowledge.md](knowledge.md) | Answering from your own documents: how they are cut, searched by words and by meaning, and compared |
 | [connectors.md](connectors.md) | Connections: Gmail, SMTP for sending, REST, SQL, HubSpot, Odoo, Business Central, MCP, answering reviews from email or Slack |
 | [long-running.md](long-running.md) | The long-running agent: plan, checkpoint, hand off, stop on a budget |
 | [accounts.md](accounts.md) | People, roles, client workspaces, invitations |

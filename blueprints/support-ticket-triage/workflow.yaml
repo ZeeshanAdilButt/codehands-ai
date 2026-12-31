@@ -1,5 +1,5 @@
 workflow: support-ticket-triage
-description: A support email arrives. It is sorted, matched to help articles, and a suggested reply is put on the ticket. Urgent or unsure tickets go to senior support first.
+description: A support email arrives. It is sorted, matched to your own documents, and a suggested reply is put on the ticket. Urgent or unsure tickets go to senior support first.
 nodes:
   ticket:
     use: triggers/email
@@ -11,15 +11,15 @@ nodes:
     config: { model: fake-fast, prompt: triage-ticket.main }
     in: { subject: $.trigger.subject, body: $.trigger.body }
   find:
-    use: code/find-answers
-    label: Find help articles
-    config: { connection: knowledge, max: 3 }
-    in: { category: $.nodes.triage.category, summary: $.nodes.triage.summary }
+    use: code/search-knowledge
+    label: Search your documents
+    config: { base: help-center, max: 4 }
+    in: { question: $.nodes.triage.summary, more: $.trigger.body }
   draft:
     use: agents/draft-reply
     label: Draft a reply
     config: { model: fake-reader, prompt: draft-reply.main, tries: 3 }
-    in: { subject: $.trigger.subject, body: $.trigger.body, triage: $.nodes.triage, articles: $.nodes.find.articles }
+    in: { subject: $.trigger.subject, body: $.trigger.body, triage: $.nodes.triage, articles: $.nodes.find.passages }
   safe:
     use: decisions/rules
     label: Safe to suggest as is?

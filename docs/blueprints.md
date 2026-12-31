@@ -10,7 +10,7 @@ Everything here runs in the demo engine with fakes. No blueprint calls a paid mo
 | --- | --- | --- | --- | --- |
 | `order-intake` | wholesale, distribution, manufacturing | Emailed purchase orders are read, checked against the ERP and created, or sent to the order desk. The same order in a second email goes to the order desk too | order desk | 10 cases, passing |
 | `invoice-matching` | wholesale, manufacturing, construction, retail | Supplier invoices are read and matched to the purchase order and goods received, then posted, or sent to accounts payable (duplicates always held) | accounts payable | 7 cases, passing |
-| `support-ticket-triage` | software, e-commerce, services | Support email is sorted, matched to help articles, and a suggested reply is put on the ticket (never sent). Urgent or unsure goes to senior support first | senior support | 7 cases, passing |
+| `support-ticket-triage` | software, e-commerce, services | Support email is sorted, matched to your own documents, and a suggested reply is put on the ticket (never sent). Urgent or unsure goes to senior support first | senior support | 7 cases, passing |
 | `lead-qualifying` | software, agencies, b2b services | A web form is checked against the CRM, scored against the ideal customer, filed hot (sales told), nurture, or dropped | none (sales acts on the message) | 6 cases, passing |
 | `document-intake` | legal, property, insurance, hr, finance | Contracts and forms become typed records; missing required fields go to the back office | back office | 7 cases, passing |
 | `nordline-intake` | wholesale, distribution | The mixed mailbox of a made-up wholesaler. Orders as sheets, PDFs or typed into the email are read, checked line by line against the ERP and booked once. Packing lists are checked too | order desk | 15 cases, passing |
@@ -35,6 +35,7 @@ blueprints/invoice-matching/
   README.md           for a business owner: problem, what it does, where a person is asked, what to connect, what to tune
   components/         boxes this blueprint adds beside the shared library (a blueprint may have none)
   prompts/            first version of each prompt, as <key>.md
+  knowledge/<base>/   first documents of a knowledge base (.md, .txt, .csv, .html); the file name is the id that answers cite
   fixtures/           synthetic inputs (emails, invoices, documents)
   tests/cases.yaml    the test set: input, answers to reviews, what must have happened
   index.ts            code parts: the fake model, the fake outside systems, the components list
@@ -56,6 +57,8 @@ business_types: [wholesale, ...]  # search by kind of business
 tags: [invoices, ...]
 systems:                          # what the client must connect, by connection name
   - { name: purchasing, kind: database (read only), why: ... }
+knowledge:                        # optional: documents it answers from, see knowledge.md
+  - { name: help-center, title: Help center, why: ... }
 people_in_the_loop: [...]
 interview: [...]                  # questions the builder asks to tune this blueprint
 ```

@@ -322,6 +322,32 @@ export interface MemoryReader {
   search(query: string, opts?: { limit?: number }): Promise<{ id: string; text: string; scope: string; score: number }[]>
 }
 
+export interface KnowledgePassage {
+  /** What a reply cites: the document's id, with `#` and a number when the document has several passages. */
+  id: string
+  document: string
+  title: string
+  /** The headings above it. */
+  heading?: string
+  page: number
+  text: string
+  /** 0 to 1: how well it fits, from the share of the question's words it has or from its closeness in meaning. */
+  match: number
+  /** Its place and score in each way of searching that found it. */
+  by: Record<string, { rank: number; score: number }>
+}
+export interface KnowledgeAnswer {
+  found: boolean
+  passages: KnowledgePassage[]
+  /** The ways of searching that were used. */
+  searched: string[]
+  warnings: string[]
+}
+/** Searches the documents of the workspace (see packages/documents/src/knowledge). */
+export interface KnowledgeReader {
+  search(base: string, question: string, opts?: { take?: number; tags?: string[]; signal?: AbortSignal }): Promise<KnowledgeAnswer>
+}
+
 /**
  * The services a tool may use besides the file store. To give tools a new capability: add its interface here,
  * implement it in `services`, and add one line to `toolServices` in `apps/control-api/src/platform.ts`.
@@ -330,6 +356,7 @@ export interface MemoryReader {
 export interface ToolServices {
   memory?: MemoryReader
   tables?: ClientTables
+  knowledge?: KnowledgeReader
 }
 export type ToolServiceFactories = { [K in keyof ToolServices]: (scope: ToolScope) => NonNullable<ToolServices[K]> }
 

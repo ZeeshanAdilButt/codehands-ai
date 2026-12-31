@@ -11,7 +11,8 @@ export const Triage = z.object({
 })
 export type Triage = z.infer<typeof Triage>
 
-export const Article = z.object({ id: z.string(), title: z.string(), body: z.string() })
+/** A passage of a document, as the search gives it. `id` is what a reply cites. */
+export const Article = z.object({ id: z.string(), title: z.string(), heading: z.string().optional(), text: z.string() })
 export type Article = z.infer<typeof Article>
 
 export const Draft = z.object({
