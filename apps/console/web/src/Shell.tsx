@@ -36,7 +36,7 @@ function getTheme(): Theme {
 
 /** The version that runs in one browser tab: there is nobody to sign out, and everything it holds can be deleted at once. */
 const startOver = async () => {
-  if (await confirmDialog({ title: 'Delete everything and start over?', body: <p>Your workflows, runs, answers, settings and API keys are deleted from this browser. They are stored nowhere else, so they cannot be brought back.</p>, confirmLabel: 'Delete everything', tone: 'danger' })) browserShell()!.startOver()
+  if (await confirmDialog({ title: 'Delete everything and start over?', body: <p>Your workflows, runs, documents, answers, settings and API keys are deleted from this browser. They are stored nowhere else, so they cannot be brought back.</p>, confirmLabel: 'Delete everything', tone: 'danger' })) browserShell()!.startOver()
 }
 
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 39)

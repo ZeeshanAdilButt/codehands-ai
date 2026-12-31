@@ -27,7 +27,7 @@ export interface Step { id: string; title: string; why: string; done: boolean; h
 
 export function checklist(f: HomeFacts): Step[] {
   return [
-    { id: 'ai', title: 'Connect an AI provider', why: f.browser ? 'Ask AI needs an API key of your own. It stays in this browser. The sample workflow runs without one.' : 'Ask AI needs one to talk to. You also see which login is billed: your API key or your Claude or Codex subscription.', done: f.aiReady, href: '#/settings', cta: 'Open AI settings' },
+    { id: 'ai', title: 'Connect an AI provider', why: f.browser ? 'Ask AI needs an API key of your own. It stays in this browser. The sample workflows run without one.' : 'Ask AI needs one to talk to. You also see which login is billed: your API key or your Claude or Codex subscription.', done: f.aiReady, href: '#/settings', cta: 'Open AI settings' },
     f.desktop
       ? { id: 'project', title: 'Create or open a project', why: 'A project is a folder with its own git history. Everything you build is saved in it.', done: f.hasProject, href: '#/projects', cta: 'Open projects' }
       : { id: 'project', title: 'Pick a client workspace', why: 'One workspace per client keeps their data, runs and costs apart. The Demo workspace is sample data: make one for your client, or choose it in the sidebar.', done: f.hasProject, href: '#/', cta: 'New client workspace', event: 'jiffy:new-workspace' },
