@@ -28,6 +28,7 @@
     "console": "tsx apps/console/src/main.ts",
     "console:walk": "tsx tools/console-walk.ts",
     "desktop:package": "node apps/desktop/scripts/package.mjs",
+    "desktop:store": "node apps/desktop/scripts/store.mjs",
     "desktop:verify": "tsx apps/desktop/scripts/verify.ts --exe \"apps/desktop/.build/out/Code Hands AI-win32-x64/Code Hands AI.exe\""
   },
   "devDependencies": {

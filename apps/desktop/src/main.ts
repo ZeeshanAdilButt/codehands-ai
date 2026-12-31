@@ -1,8 +1,8 @@
 import { randomBytes } from 'node:crypto'
 import { appendFileSync, existsSync as fileExists, mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, session, shell, Tray, type IpcMainInvokeEvent, type MessageBoxOptions } from 'electron'
-import { backupData, findFreePort, healthy, LOGIN_ITEM, loginItemOn as isLoginItem, mintSession, rotate, ServerProcess, setLoginItem, SettingsFile, useBuiltInDatabase } from './shell-lib.ts'
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, session, shell, Tray, type IpcMainInvokeEvent, type MenuItemConstructorOptions, type MessageBoxOptions } from 'electron'
+import { backupData, findFreePort, healthy, LOGIN_ITEM, loginItemOn as isLoginItem, mintSession, rotate, ServerProcess, setLoginItem, SettingsFile, storeDataDir, useBuiltInDatabase } from './shell-lib.ts'
 import { toggleVoiceTyping } from './voice-typing.ts'
 
 /**
@@ -11,9 +11,11 @@ import { toggleVoiceTyping } from './voice-typing.ts'
  * or registry unless the owner turns "Start with Windows" on and confirms the dialog that says exactly what changes.
  */
 app.setName('Code Hands AI')
+/** Installed from the Microsoft Store: Windows gives the app its id, its data folder and its startup entry. */
+const fromStore = process.windowsStore === true
 // the startup entry is found again by this id
-app.setAppUserModelId(LOGIN_ITEM)
-const userData = process.env.JIFFY_USER_DATA || join(app.getPath('appData'), 'Code Hands AI')
+if (!fromStore) app.setAppUserModelId(LOGIN_ITEM)
+const userData = process.env.JIFFY_USER_DATA || (fromStore && storeDataDir(process.execPath, process.env.LOCALAPPDATA)) || join(app.getPath('appData'), 'Code Hands AI')
 app.setPath('userData', userData)
 
 const dataDir = join(userData, 'data')
@@ -173,6 +175,12 @@ function showStep(step: string) {
   void win.webContents.executeJavaScript(`{ const e = document.getElementById('step'); if (e) e.textContent = ${JSON.stringify(step)} }`).catch(() => {})
 }
 
+/** A Store app is turned on and off in the Windows settings; the page that opens lists it by name. */
+const startWithWindows = (): MenuItemConstructorOptions =>
+  fromStore
+    ? { label: 'Start with Windows (opens Settings)', click: () => void shell.openExternal('ms-settings:startupapps') }
+    : { label: 'Start with Windows', type: 'checkbox', checked: loginItemOn(), click: () => void toggleStartOnLogin() }
+
 // ---- tray and menu -------------------------------------------------------------------------------------------
 function trayMenu() {
   const running = server?.state === 'running'
@@ -184,7 +192,7 @@ function trayMenu() {
     { label: 'Start', enabled: !running && !busy, click: () => void startServer().then(() => showWindow()) },
     { label: 'Stop', enabled: running, click: () => void stopServer().then(() => showStatus('stopped')) },
     { type: 'separator' },
-    { label: 'Start with Windows', type: 'checkbox', checked: loginItemOn(), click: () => void toggleStartOnLogin() },
+    startWithWindows(),
     { label: 'Open data folder', click: () => void shell.openPath(userData) },
     { label: 'Back up data', enabled: !busy, click: () => void backUp() },
     { type: 'separator' },
@@ -322,7 +330,7 @@ void app.whenReady().then(async () => {
   updateTray()
   Menu.setApplicationMenu(
     Menu.buildFromTemplate([
-      { label: 'Code Hands AI', submenu: [{ label: 'Start with Windows', type: 'checkbox', checked: loginItemOn(), click: () => void toggleStartOnLogin() }, { label: 'Open data folder', click: () => void shell.openPath(userData) }, { type: 'separator' }, { label: 'Back up data', click: () => void backUp() }, { type: 'separator' }, { label: 'Quit', accelerator: 'Ctrl+Q', click: () => void quit() }] },
+      { label: 'Code Hands AI', submenu: [startWithWindows(), { label: 'Open data folder', click: () => void shell.openPath(userData) }, { type: 'separator' }, { label: 'Back up data', click: () => void backUp() }, { type: 'separator' }, { label: 'Quit', accelerator: 'Ctrl+Q', click: () => void quit() }] },
       { label: 'View', submenu: [{ role: 'reload' }, { role: 'toggleDevTools' }, { type: 'separator' }, { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }] },
     ]),
   )

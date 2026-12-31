@@ -11,7 +11,7 @@ Run `Code Hands AI.exe` from the app folder (on this machine: `C:\CodeHandsAI\Co
 | Open Code Hands AI | Shows the window |
 | Start, Stop | Starts or stops the server (the database is closed cleanly on Stop) |
 | Start with Windows | Off by default. Asks first and says what changes (see below) |
-| Open data folder | Opens `%APPDATA%\Code Hands AI` |
+| Open data folder | Opens `%APPDATA%\Code Hands AI` (the Store version has [its own](#the-microsoft-store-version)) |
 | Back up data | Stops the server, copies the data folder to a folder you choose, starts again (see below) |
 | Quit | Stops the server and exits. Asks first when a run is working |
 
@@ -141,9 +141,30 @@ pnpm desktop:verify         # drives the packaged app (see below)
 
 `apps/desktop/scripts/verify.ts` launches the packaged exe with a temporary data folder, stand-in models and a stand-in `claude` on the PATH (nothing paid or real is called), drives the real window through the DevTools protocol and checks: health, the window loads, no password page, the origin and host checks, a new project is scaffolded and committed, an interview with a scripted model generates files into the project, Build it produces a diff that Accept writes and Commit commits, a sample run finishes, a second launch is refused, and a second app start on an empty data folder does the job the owner could not: New project, an interview from the order intake blueprint, Generate files (10 cases and 9 fixtures must be there), Run a test pressed on the workflow page in the window (finished, and the unknown product waits for a person), a finished run in Runs, then the same on a copy of the Northwind folder through "Add the blueprint's sample cases", Quit stops the server and frees the lock, a second start reuses the data. It saves screenshots at desktop width and 375 px.
 
-## Installer, signing and updates: what is needed
+## The Microsoft Store version
 
-None of these is built. The app is an unsigned folder.
+The Store signs the package itself, so people who install from the Store see no SmartScreen warning and it costs nothing. The version for the Store is built and not published yet.
+
+```bash
+pnpm desktop:package
+pnpm desktop:store --name <identity name> --publisher "CN=..." --publisher-name "<shown name>"
+```
+
+The three values are in Partner Center under your app, Product identity, and have to match it exactly. The result is `apps/desktop/.build/store/CodeHandsAI-store.msix`, unsigned, ready to upload. It needs the Windows SDK (`makeappx.exe`, `makepri.exe`).
+
+What differs from the zip:
+
+| | Zip | Store |
+| --- | --- | --- |
+| Data folder | `%APPDATA%\Code Hands AI` | `%LOCALAPPDATA%\Packages\<package>\LocalState`. The two versions do not share data |
+| Uninstalling | You delete the folders yourself | **Windows deletes the data folder too.** Use Back up data first. Project folders in Documents stay |
+| Start with Windows | A tick in the tray menu | The tray item opens the Windows settings, where the app is in the startup list |
+| Updates | Download the new zip | The Store installs them |
+| Version number | `0.1.0` | `1.1.0.0`: the Store refuses a first number of 0 and keeps the last one for itself |
+
+## Installer, signing and updates outside the Store: what is needed
+
+None of these is built. The zip is an unsigned folder.
 
 **Unsigned installer** (needs no certificate)
 

@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createPlatform } from '@ap/control-api'
 import { DatabaseSetting, DatabaseStartError, openOnChosenDatabase } from '@ap/console'
-import { ServerProcess, lockFolder, loginItemOn, rotate, setLoginItem, useBuiltInDatabase, type LoginApp, type ServerOptions } from '../src/shell-lib.ts'
+import { ServerProcess, lockFolder, loginItemOn, rotate, setLoginItem, storeDataDir, useBuiltInDatabase, type LoginApp, type ServerOptions } from '../src/shell-lib.ts'
 
 let dir: string
 beforeAll(() => {
@@ -152,6 +152,17 @@ describe('Start with Windows', () => {
     expect(loginItemOn(app)).toBe(true)
     setLoginItem(app, false)
     expect(run.size).toBe(0)
+  })
+})
+
+describe('the Microsoft Store version', () => {
+  const local = join('C:', 'Users', 'a', 'AppData', 'Local')
+  it('keeps its data in the package folder', () => {
+    const exe = 'C:\\Program Files\\WindowsApps\\12345Someone.CodeHandsAI_1.1.0.0_x64__8wekyb3d8bbwe\\app\\Code Hands AI.exe'
+    expect(storeDataDir(exe, local)).toBe(join(local, 'Packages', '12345Someone.CodeHandsAI_8wekyb3d8bbwe', 'LocalState'))
+  })
+  it('an unpacked folder is not a package', () => {
+    expect(storeDataDir('C:\\Apps\\Code Hands AI-win32-x64\\Code Hands AI.exe', local)).toBeUndefined()
   })
 })
 

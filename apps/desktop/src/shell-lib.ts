@@ -305,6 +305,15 @@ export function setLoginItem(app: LoginApp, on: boolean): void {
   app.setLoginItemSettings({ openAtLogin: on, name: LOGIN_ITEM, args: LOGIN_ARGS })
 }
 
+/**
+ * The data folder of the Microsoft Store version: the package's own folder, by its real path. Under %APPDATA% Windows
+ * would keep new files apart and write existing ones in place, so a database made by the zip version would end up split.
+ */
+export function storeDataDir(execPath: string, localAppData: string | undefined): string | undefined {
+  const pkg = execPath.split(/[\\/]/).map((p) => /^([A-Za-z0-9.-]+)_[\d.]+_[a-z0-9]+_[^_]*_([a-z0-9]{13})$/.exec(p)).find(Boolean)
+  return pkg && localAppData ? join(localAppData, 'Packages', `${pkg[1]}_${pkg[2]}`, 'LocalState') : undefined
+}
+
 /** Leaves a database that cannot be reached: the saved choice is renamed, not deleted, and DATABASE_URL is dropped for this run. */
 export function useBuiltInDatabase(dataDir: string, env: NodeJS.ProcessEnv): void {
   delete env.DATABASE_URL
