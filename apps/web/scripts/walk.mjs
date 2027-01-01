@@ -17,7 +17,8 @@ const SAMPLE = 'Blueprint sample: unknown product goes to the order desk and wai
 
 const file = (path, mimeType) => ({ name: basename(path), mimeType, buffer: readFileSync(new URL(`../../../${path}`, import.meta.url)) })
 
-const site = await serve()
+// a host that sends no headers of ours has to work too: node walk.mjs <folder> plain
+const site = await serve({ headers: process.argv[3] !== 'plain' })
 const browser = await chromium.launch({ channel: 'chrome' })
 const wrong = []
 const asked = []
@@ -50,6 +51,21 @@ async function visitor(viewport = { width: 1440, height: 900 }) {
 }
 async function tab(context) {
   const page = await context.newPage()
+  // the answers of the server in the worker are messages, not requests, so they are looked at here
+  await page.exposeFunction('refused', (what, status) => { console.log(`    ${status} for ${what}`); if (status >= 500) wrong.push(`${status} for ${what}`) })
+  await page.addInitScript(() => {
+    const asked = new Map()
+    globalThis.Worker = class extends Worker {
+      constructor(...a) {
+        super(...a)
+        this.addEventListener('message', ({ data: d }) => { if (d.kind === 'answer' && d.status >= 400) refused(`${asked.get(d.id)}: ${new TextDecoder().decode(d.body).slice(0, 200)}`, d.status); if (d.kind === 'trouble') refused(d.message, 500) })
+      }
+      postMessage(m, ...more) {
+        if (m?.id !== undefined) asked.set(m.id, `${m.method} ${m.url}`)
+        super.postMessage(m, ...more)
+      }
+    }
+  })
   page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') wrong.push(`console ${m.type()}: ${m.text()}`) })
   page.on('pageerror', (e) => wrong.push(`page error: ${e.message}`))
   // the check of a key reads the status and drops the rest of the answer, which Chrome reports as aborted
@@ -121,8 +137,9 @@ try {
     { name: 'parking.md', mimeType: 'text/markdown', buffer: Buffer.from('# Visitor parking\n\nVisitors park in garage B. The gate code is on the invitation.\n') },
     file('blueprints/nordline-intake/fixtures/hartmann-hh-8907.pdf', 'application/pdf'),
     file('fixtures/documents/po-3107.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'),
+    { ...file('fixtures/documents/po-3107.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'), name: 'sheet-of-3107.xlsx' },
   ])
-  for (const name of ['Visitor parking', /hartmann/i, /po-3107/i]) await sees(page, name)
+  for (const name of ['Visitor parking', /hartmann/i, /po-3107/i, /sheet.of.3107/i]) await sees(page, name)
   await picture(page, 'knowledge')
   await main(page).getByRole('tab', { name: 'Try a question' }).click()
   for (const [question, answer] of [['Where do visitors park?', 'garage B'], ['Hartmann HH-8907', 'HH-KAB-15'], ['PO-3107', /PO-3107/]]) {
@@ -131,7 +148,7 @@ try {
     await sees(page, answer)
   }
   await picture(page, 'knowledge-question')
-  step('a text, a PDF and a Word file are read and found again in Knowledge')
+  step('a text, a PDF, a Word file and an Excel file are read and found again in Knowledge')
 
   await open(page, '/workflow/support-ticket-triage?test=1')
   await page.getByLabel('Sample').selectOption({ label: 'Blueprint sample: a password question gets a suggested reply' })

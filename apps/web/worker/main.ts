@@ -19,6 +19,8 @@ started.then(() => say({ kind: 'ready' }), (e) => {
   say({ kind: 'failed', message: String((e as Error)?.message ?? e) })
 })
 
+addEventListener('unhandledrejection', (e) => console.error('nobody handled this', e.reason))
+
 addEventListener('message', async ({ data }: MessageEvent<ToWorker>) => {
   const { id, url, ...init } = data
   try {
