@@ -165,10 +165,6 @@ describe('ready checklists and what the form sends', () => {
     expect(read).toMatchObject({ kind: 'checklist', model: 'fake-judge', settings: { text: 'output.reply', about: 'input', as: 'a new customer', votes: 3 } })
     expect(read.checks.map((c) => c.question)).toEqual(READY_LISTS[1]!.checks.map((c) => c.question))
   })
-  it('keeps a question that needs a quote as it was made', () => {
-    const f = { ...emptyForm(), model: 'fake-judge', checks: [{ id: 'q1', question: 'Does it name the fee?', must: true, needsQuote: true }, { id: 'q2', question: 'Is it polite?', must: true }] }
-    expect(readVersion(versionBody(f) as VersionInput, 'other').checks).toEqual([{ id: 'q1', question: 'Does it name the fee?', must: true, needsQuote: true, origin: 'person' }, { id: 'q2', question: 'Is it polite?', must: true, origin: 'person' }])
-  })
   it('takes over what the form does not show, and leaves empty questions out', () => {
     const was = version({ checks: [{ id: 'q1', question: 'Is it polite?', must: true, origin: 'model' }, { id: 'q2', question: 'Is it short?', must: false, origin: 'model' }], settings: { ...version().settings, otherModels: ['fake-two'], votes: 4, minConfidence: 0.75 } })
     const f = formOf(was)

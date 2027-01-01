@@ -95,8 +95,7 @@ export function versionBody(f: Form, from?: Version): Record<string, unknown> {
   const checks = f.checks.filter((c) => c.question.trim()).map((c) => {
     const question = c.question.trim()
     const was = old.get(c.id)
-    // the form has no field for it yet, so a question keeps what it was made with
-    return { id: c.id, question, must: c.must, ...(c.needsQuote ? { needsQuote: true } : {}), origin: was && was.question === question ? was.origin ?? 'person' : 'person' }
+    return { id: c.id, question, must: c.must, origin: was && was.question === question ? was.origin ?? 'person' : 'person' }
   })
   return { ...shared, checks, text: f.text, about: f.about, ...(f.as.trim() ? { as: f.as.trim() } : {}) }
 }
