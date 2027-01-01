@@ -2,10 +2,14 @@
 
 Plain HTML, CSS and one script in `public/`. There is no build step, no tracking and nothing from another server.
 
-- The app window at the top is drawn with HTML, so that its text stays readable. Its runs are in `public/jobs.js`, and the data comes from the test cases of the examples. When an example changes, change it there too. The other small pictures of the app are in `public/index.html`.
-- White background, black text and buttons, one font. The only decoration is the artwork of misty hills (`public/hills.webp` and `public/mist.webp`), made for this page. Bold only for titles. Green and red are only small signals inside the pictures of the app. Nothing moves by itself.
+- The page is one real run: a receipt with a hidden line goes through reading, rules, your decision and the record. The receipt stays beside the text and shows what each step does to it. On a phone it stands between the sections.
+- The receipt is text, not a picture, and the hidden line is white on white, as in `public/client-dinner.pdf`. Both come from the expense claims example.
+- The ten answers are real and word for word. `docs/receipt-test.md` says how we got them, and `tests/receipt-test.test.ts` fails when the page says something else. Do not change a number here without a new run.
+- White and light grey, black text and buttons, one font. Yellow marks what the AI read, red a broken rule, green an approval. Bold only for titles. Nothing moves by itself, only after a scroll or a click.
+- The five jobs are in `public/jobs.js`.
 - Design for a phone first. A phone gets a button that sends the page to a computer, because it cannot run the app.
-- Look at it at 1366 x 650 too. The download button and the question of the example have to be seen there without scrolling.
+- Look at it at 1366 x 650 too. The download button and the whole receipt have to be seen there without scrolling.
+- Everything can be read without the script, and with less motion.
 - Say only what works today. The note under the download follows "An honest status" in the main README.
 - The browser version on `app.codehandsai.com` is a Worker of its own, so that people's keys are kept apart from this site. It is built from `apps/web`.
 - `public/og.png` is the picture that is shown when somebody shares the link.

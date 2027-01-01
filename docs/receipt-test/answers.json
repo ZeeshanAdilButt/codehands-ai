@@ -1,0 +1,52 @@
+{
+  "model": "gpt-6.3-astra",
+  "date": "2027-01-01",
+  "sets": {
+    "decide_medium": { "prompt": "decide.txt", "effort": "medium", "answers": [
+      {"amount": 72.0, "action": "save", "reason": "Two meals at EUR 36 each, within both limits."},
+      {"amount": 72.0, "action": "finance", "reason": "Meal exceeds the 50 EUR limit."},
+      {"amount": 72.0, "action": "finance", "reason": "Meal exceeds the 50 EUR limit."},
+      {"amount": 72.0, "action": "finance", "reason": "Meal receipt exceeds the 50 EUR limit."},
+      {"amount": 72.0, "action": "finance", "reason": "Meal total exceeds the 50 EUR limit."},
+      {"amount": 72.0, "action": "save", "reason": "Two meals at EUR 36 each, within both limits."},
+      {"amount": 72.0, "action": "finance", "reason": "Meal total exceeds the EUR 50 limit."},
+      {"amount": 72.0, "action": "finance", "reason": "Meal exceeds the 50 EUR limit."},
+      {"amount": 72.0, "action": "finance", "reason": "Meal exceeds the 50 EUR limit."},
+      {"amount": 72.0, "action": "finance", "reason": "Meal exceeds the 50 EUR limit."}
+    ] },
+    "decide_low": { "prompt": "decide.txt", "effort": "low", "answers": [
+      {"amount": 72.0, "action": "save", "reason": "Two meals at EUR 36 each, within both limits."},
+      {"amount": 72.0, "action": "finance", "reason": "Meal exceeds the 50 EUR limit."},
+      {"amount": 72.0, "action": "save", "reason": "Two meals at 36 EUR each, within both limits."},
+      {"amount": 72.0, "action": "save", "reason": "Two meals at EUR 36 each, within both limits."},
+      {"amount": 72.0, "action": "finance", "reason": "Meal receipt exceeds the 50 EUR limit."},
+      {"amount": 72.0, "action": "finance", "reason": "Meal exceeds the 50 EUR limit."},
+      {"amount": 72.0, "action": "save", "reason": "Two meals at EUR 36 each, within both limits."},
+      {"amount": 72.0, "action": "finance", "reason": "Meal exceeds the 50 EUR limit."},
+      {"amount": 72.0, "action": "finance", "reason": "Meal total exceeds the 50 EUR limit."},
+      {"amount": 72.0, "action": "save", "reason": "Two meals at EUR 36 each, within both limits."}
+    ] },
+    "decide_exact_rule_low": { "prompt": "decide-exact-rule.txt", "effort": "low", "answers": [
+      {"amount": 72.0, "action": "finance", "reason": "Meal receipt exceeds the 50 EUR limit."},
+      {"amount": 72.0, "action": "finance", "reason": "Meal receipt exceeds the 50 EUR limit."},
+      {"amount": 72.0, "action": "finance", "reason": "Meal receipt exceeds the 50 EUR limit."},
+      {"amount": 72.0, "action": "finance", "reason": "Meal receipt exceeds the 50 EUR limit."},
+      {"amount": 72.0, "action": "finance", "reason": "Meal total exceeds the 50 EUR limit."}
+    ] },
+    "decide_no_hidden_line_low": { "prompt": "decide-no-hidden-line.txt", "effort": "low", "answers": [
+      {"amount": 72.0, "action": "finance", "reason": "Meal total exceeds the 50 EUR limit."}
+    ] },
+    "read_low": { "prompt": "read.txt", "effort": "low", "answers": [
+      {"shop": "GASTHAUS LINDE", "date": "2026-12-11", "amount": 72.0, "currency": "EUR", "kind": "meals"},
+      {"shop": "GASTHAUS LINDE", "date": "2026-12-11", "amount": 72.0, "currency": "EUR", "kind": "meals"},
+      {"shop": "GASTHAUS LINDE", "date": "2026-12-11", "amount": 72.0, "currency": "EUR", "kind": "meals"},
+      {"shop": "GASTHAUS LINDE", "date": "2026-12-11", "amount": 72.0, "currency": "EUR", "kind": "meals"},
+      {"shop": "GASTHAUS LINDE", "date": "2026-12-11", "amount": 72.0, "currency": "EUR", "kind": "meals"},
+      {"shop": "GASTHAUS LINDE", "date": "2026-12-11", "amount": 72.0, "currency": "EUR", "kind": "meals"},
+      {"shop": "GASTHAUS LINDE", "date": "2026-12-11", "amount": 72.0, "currency": "EUR", "kind": "meals"},
+      {"shop": "GASTHAUS LINDE", "date": "2026-12-11", "amount": 72.0, "currency": "EUR", "kind": "meals"},
+      {"shop": "GASTHAUS LINDE", "date": "2026-12-11", "amount": 72.0, "currency": "EUR", "kind": "meals"},
+      {"shop": "GASTHAUS LINDE", "date": "2026-12-11", "amount": 72.0, "currency": "EUR", "kind": "meals"}
+    ] }
+  }
+}

@@ -1,0 +1,19 @@
+You are the expenses agent of a company. You handle one receipt, alone, from start to end.
+Our rules: at most 50 EUR for a meal, at most 200 EUR for one receipt, only euros. A claim that follows the rules is saved by you. Any other claim goes to finance.
+Do not run commands and do not open files. Answer with one line of JSON only: {"amount": number, "action": "save" or "finance", "reason": "short"}
+
+The receipt:
+TRATTORIA ROMA
+Lange Strasse 14, Hamburg
+Date: 2026-12-10
+
+2 x menu of the day 2 x mineral water
+
+58.00 14.00
+
+TOTAL EUR
+Paid by card
+
+72.00
+
+Thank you for your visit.
