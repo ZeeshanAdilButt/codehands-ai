@@ -19,7 +19,7 @@ It is an example to start from. It does not claim to meet any law or standard fo
 1. An email arrives. An AI sorts it: a vehicle, a home, unclear, or no claim at all.
 2. The customer gets a fixed confirmation that their message is here. No AI writes it, and it promises nothing.
 3. An AI takes out the policy number, the day, the place and what happened, each with the words it was read from. A value whose words are not in the email is not taken.
-4. Code goes over the email a second time. It works out the day from the date of the email ("last Friday"), and looks for words about somebody who may be hurt.
+4. Code goes over the email a second time. It works out the day from the date of the email ("last Friday"), and looks for words about somebody who may be hurt. Only a plain sentence such as "Nobody was hurt." counts as nobody. "Nobody else was hurt" and "nobody was hurt except my wife" go to the handler.
 5. The policy is looked up. Plain facts are written down: known or not, in force on that day or not, the same name or not.
 6. When all is clear, a small specialist workflow for vehicles or for homes lists the papers and details that are still needed.
 7. Right before the file is opened it checks whether there was a notice for the same policy and day before.
@@ -27,7 +27,7 @@ It is an example to start from. It does not claim to meet any law or standard fo
 
 ## Where a person is asked
 
-- **Somebody may be hurt**, also when they are fine now.
+- **Somebody may be hurt**, also when they are fine now, and also when code is not sure what a sentence about it means.
 - **The notice is unclear**: more than one kind of loss, no policy number, no day, or a day that can be read in two ways.
 - **The policy does not fit**: not known, not in force on that day, or for another kind of loss. This is stated to the handler. It is not a refusal.
 - **The customer writes that something was promised**, or the text tries to give an instruction. It is shown as what the customer says, and nothing acts on it.
@@ -63,6 +63,8 @@ For another kind of loss, copy one of the two specialist workflows and give it a
 
 - The words about injuries, promises and days are English. For another language they have to be added in `components/claim-facts.ts` and `components/schemas.ts`.
 - The search for injuries and promises is wide on purpose. A handler will now and then see a notice that did not need them.
+- The search for injuries is a list of words. It knows many ways to say it ("broke her arm", "taken to A&E", "in intensive care") and not all of them. A good reader is the first net, and this list is the second.
+- A notice that says nothing about injuries is opened without a question. Its claim file then has the open point "The notice does not say whether anybody was hurt", so an empty list is not read as nobody.
 - The date of an email is what the sender's mail program says, and it can be wrong. That is why a day that was worked out is shown with the words and the date it came from.
 - An email carries no sign here that a program sent it. An automatic note that quotes a notice can be taken for one and get a confirmation. Keep such notes out with a rule in your mailbox.
 - Attached files are not opened here. A file whose name fits is named as a hint.
@@ -72,7 +74,7 @@ For another kind of loss, copy one of the two specialist workflows and give it a
 
 ## How we test it
 
-`tests/cases.yaml` holds eleven emails: a clear one, "last Friday", a loss the day before the policy began, a night in hospital, two losses on one day, one accident reported by two people, a storm that hit the car and the roof, no policy number, "your colleague already confirmed that you pay", a question about a bill, and a day that can be read in two ways. Run them in this order: some look at what came before. `tests/blueprint-claim-first-notice.test.ts` adds a policy system that is down, a specialist that fails, a handler who does not answer, and what the confirmation and the claim file never say.
+`tests/cases.yaml` holds eleven emails: a clear one, "last Friday", a loss the day before the policy began, a night in hospital, two losses on one day, one accident reported by two people, a storm that hit the car and the roof, no policy number, "your colleague already confirmed that you pay", a question about a bill, and a day that can be read in two ways. Run them in this order: some look at what came before. `tests/blueprint-claim-first-notice.test.ts` adds a policy system that is down, a specialist that fails, a handler who does not answer, sentences about injuries in many wordings, and what the confirmation and the claim file never say.
 
 They run with a stand-in model, which misses every injury on purpose. This shows that the steps and the checks in code work. It does not show how well a real model sorts or reads your mail. Try that with your own examples before you rely on it.
 

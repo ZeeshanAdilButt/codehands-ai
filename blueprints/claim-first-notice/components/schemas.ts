@@ -20,6 +20,8 @@ export const Facts = z.object({
   reportedBy: z.string(),
   /** Sentences about somebody who may be hurt. */
   hurt: z.array(z.string()),
+  /** Plain sentences that say nobody is hurt. Empty with an empty `hurt` means that the notice says nothing about it. */
+  nobodyHurt: z.array(z.string()),
   /** Sentences in which the customer says what somebody promised, or tells us what to do. */
   customerSays: z.array(z.string()),
   sources: z.record(z.string(), z.string()),

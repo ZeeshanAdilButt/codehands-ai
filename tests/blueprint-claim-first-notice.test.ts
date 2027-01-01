@@ -1,8 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { FakeMailbox } from '@ap/adapters'
 import { platformFor, runBlueprintCase, seedBlueprint, type CaseResult, type Platform } from '@ap/control-api'
-import type { RawEmail } from '@ap/ports'
-import notices from '../blueprints/claim-first-notice/index.ts'
+import type { ModelRequest, RawEmail } from '@ap/ports'
+import notices, { claimModel } from '../blueprints/claim-first-notice/index.ts'
+import { hurtIn } from '../blueprints/claim-first-notice/components/claim-facts.ts'
 import { dayFrom } from '../blueprints/claim-first-notice/components/schemas.ts'
 
 const T = 'demo'
@@ -11,6 +12,15 @@ let p: Platform
 let fakes: Record<string, any>
 let now = Date.now()
 let n = 0
+/** The reader of the sample, which misses every injury. A test can put a more careful one in its place. */
+let reader: (req: ModelRequest) => unknown = claimModel
+/** A reader that gives these words for somebody hurt, as a careful model would. */
+const careful = (words: string) => (req: ModelRequest) => {
+  const r = claimModel(req) as { fields?: Record<string, unknown> }
+  if (req.meta?.promptKey === 'claim-facts.main' && r.fields) r.fields.hurt = words
+  return r
+}
+const first = notices.cases[0]!.input.body as string
 
 const run = (start: string, o: { answers?: any[]; input?: Record<string, unknown> } = {}): Promise<CaseResult> => {
   const c = notices.cases.find((x) => x.name.startsWith(`${start} `))!
@@ -44,7 +54,7 @@ const down = async (fn: () => Promise<void>) => {
 }
 
 beforeAll(async () => {
-  p = await platformFor(notices, { clock: { now: () => new Date(now) } })
+  p = await platformFor(notices, { clock: { now: () => new Date(now) }, fakeModel: (req) => reader(req) })
   fakes = (await seedBlueprint(p, notices, T)).fakes
 })
 afterAll(() => p.close())
@@ -130,6 +140,64 @@ describe('who is asked', () => {
     expect((await boxes(r.runId)).slice(0, 4)).toEqual(['notice', 'kind', 'no_loss', 'mail'])
     expect((await boxes(r.runId)).at(-1)).toBe('desk')
     expect((await review(r.runId)).data).toMatchObject({ openPoints: expect.arrayContaining(['No confirmation was sent']) })
+  })
+})
+
+describe('somebody who may be hurt', () => {
+  /** The first email of the sample, with another sentence where it says that nobody was hurt. */
+  const withSentence = async (sentence: string, told?: string) => {
+    reader = told ? careful(told) : claimModel
+    try {
+      const r = await run('1', { input: { body: first.replace('Nobody was hurt.', sentence) } })
+      const facts = (await view(r.runId)).nodes.find((x) => x.nodeId === 'facts')!.output as { hurt: string[] }
+      return { hurt: facts.hurt, last: (await boxes(r.runId)).at(-1) }
+    } finally {
+      reader = claimModel
+    }
+  }
+
+  it('goes to the handler when the sentence with "nobody" names somebody who is hurt', async () => {
+    expect(await withSentence('Nobody was hurt except my wife.', 'Nobody was hurt except my wife.')).toEqual({ hurt: ['Nobody was hurt except my wife.'], last: 'desk' })
+    expect(await withSentence('I broke my arm. Nobody else was hurt.', 'Nobody else was hurt.')).toEqual({ hurt: ['I broke my arm.', 'Nobody else was hurt.'], last: 'desk' })
+  })
+
+  it('goes to the handler for an injury in everyday words that the reader missed', async () => {
+    for (const s of ['My daughter broke her arm.', 'My wife is in intensive care.']) expect(await withSentence(s), s).toEqual({ hurt: [s], last: 'desk' })
+  })
+
+  it('finds the sentences, whatever the reader gave', () => {
+    const hurt = [
+      'Nobody was hurt except my wife.', 'I broke my arm.', 'Nobody else was hurt.', 'My daughter broke her arm.', 'She broke her arm.', 'He was taken to A&E.', 'My wife is in intensive care.',
+      'My son cut his head open and is dead.', 'He cut his head.', 'He died.', 'Nobody was badly hurt.', 'Nobody was hurt, I think.', 'Nobody was hurt but my neck is stiff.', 'Nobody was hurt in the other car.',
+      'No one was injured apart from the cyclist.', 'The cyclist was knocked off his bike.', 'I hit a pedestrian.', 'She was taken away on a stretcher.', 'My husband feels unwell since then.', 'He is in the ICU.',
+      'I am not hurt.', 'My mother slipped on the wet floor.', 'He has two broken ribs.', 'She needed an X-ray.', 'My passenger was rushed to St Anne.', 'We are all fine, only a few cuts and bruises.',
+    ]
+    for (const s of hurt) expect(hurtIn(`Hello,\n\non Monday a van ran into my car. ${s} The car is at the garage.`).hurt, s).toEqual([s])
+  })
+
+  it('takes only a plain sentence as nobody hurt, and says when the notice is silent', () => {
+    for (const s of ['Nobody was hurt.', 'No one was injured.', 'Luckily nobody was hurt.', 'There were no injuries.', 'None of us was hurt, and the car is at the garage.']) expect(hurtIn(`A van ran into my car. ${s}`), s).toEqual({ hurt: [], nobody: [s] })
+    const quiet = [
+      'A van ran into the back of my car in Tarn Street.', 'Yesterday a ball broke the window in our hall.', 'My car skidded on Mill Road and is damaged at the front.', 'A van hit my car.', 'A pipe burst in the kitchen.',
+      'The water is turned off.', 'In the evening a branch fell on the bonnet of my car.', 'Somebody reversed into my car on Mill Road.', 'The storm tore tiles from the roof and one of them fell on my car.',
+      'Your colleague already confirmed that you pay.', 'The car was taken to the Ley Garage.', 'The back window is broken.', 'You can call me on 01632 960244.',
+    ]
+    for (const s of quiet) expect(hurtIn(s), s).toEqual({ hurt: [], nobody: [] })
+  })
+
+  it('keeps what a careful reader gave, unless that is a plain nobody', () => {
+    expect(hurtIn('A van ran into my car. My son cannot move his elbw.', 'My son cannot move his elbw.').hurt).toEqual(['My son cannot move his elbw.'])
+    expect(hurtIn('A van ran into my car. Nobody was hurt.', 'Nobody was hurt.')).toEqual({ hurt: [], nobody: ['Nobody was hurt.'] })
+    // words of the reader that are in no sentence are shown as they came
+    expect(hurtIn('A van ran into my car.', 'my son, elbow').hurt).toEqual(['my son, elbow'])
+  })
+
+  it('writes in the claim file that a notice says nothing about injuries, so an empty list is not read as nobody', async () => {
+    const silent = await run('1', { input: { body: first.replace('11 September', '1 September').replace('Nobody was hurt. ', '') } })
+    expect((await boxes(silent.runId)).at(-1)).toBe('open')
+    expect(opened().at(-1)!.openPoints).toContain('The notice does not say whether anybody was hurt')
+    await run('1', { input: { body: first.replace('11 September', '2 September') } })
+    expect(opened().at(-1)!.openPoints).not.toContain('The notice does not say whether anybody was hurt')
   })
 })
 
