@@ -1,3 +1,5 @@
+import { readFileSync, readdirSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { combinedFakeModel, platformFor, seedBlueprint, runBlueprintCase, type Platform } from '@ap/control-api'
 import type { ModelRequest } from '@ap/ports'
@@ -21,6 +23,13 @@ async function withModel(name: string, answers: unknown[], answer: (req: ModelRe
   } finally { await p.close() }
 }
 const yes = { decision: 'approved' as const, by: 'Ines' }
+const FACTS = "Does what it says agree with the school's own documents?"
+/** The stand-in, with the answers of the judges changed. */
+const judgesSay = (change: (answer: any, eyes: string) => any) => (req: ModelRequest) => {
+  const a = lessonModel(req) as any
+  const eyes = ['teacher', 'learner', 'expert'].find((e) => req.system?.includes(` ${e} `))!
+  return req.meta?.promptKey === 'judge.checklist' ? { answers: a.answers.map((x: any) => change(x, eyes)) } : a
+}
 
 describe('lesson review blueprint', () => {
   let p: Platform
@@ -118,10 +127,79 @@ describe('three judges with different eyes', () => {
     const said = open.points.flatMap((x: any) => x.judges).concat(outputOf(view, 'points').agreed.flatMap((x: any) => x.judges)).filter((j: any) => j.judge === 'teacher')
     expect(JSON.stringify(said)).not.toContain('cheese')
     expect(said.every((j: any) => j.answer === 'cannot tell' && /does not count/.test(j.reason))).toBe(true)
+    // what the judge meant is not lost with the words it made up
+    expect(said.find((j: any) => /Its own reason was: New words are explained\./.test(j.reason))).toBeTruthy()
     // only the expert can tell about the facts now, and one voice is no agreement
     expect(open.points.map((x: any) => x.id)).toContain('facts')
     expect(openCount).toBeGreaterThan(0)
     expect(view.reviews[0]!.question).toMatch(/Only one judge could tell/)
+  }))
+})
+
+describe('an answer that does not count', () => {
+  it('is never a yes without words in the stand-in, so the samples do not depend on how such a yes is taken', () => {
+    const ids = ((bp.ir.nodes.teacher!.config as any).checks as { id: string }[]).map((c) => c.id)
+    for (const f of readdirSync(join(bp.dir, 'fixtures')).filter((x) => x.endsWith('.txt'))) {
+      const text = readFileSync(join(bp.dir, 'fixtures', f), 'utf8').replace(/\r\n/g, '\n')
+      for (const as of ['a teacher who has to give this lesson tomorrow', 'a learner who is new to the topic', 'an expert on the topic who checks every fact']) {
+        const { answers } = lessonModel({ prompt: `${ids.map((id) => `- ${id}: ?`).join('\n')}\n\n<text>\n${text}\n</text>`, system: `Read the text as ${as} would.`, meta: { promptKey: 'judge.checklist' } } as ModelRequest) as any
+        expect([f, as, answers.filter((a: any) => a.answer === 'yes' && !a.quote).map((a: any) => a.id)]).toEqual([f, as, []])
+      }
+    }
+  })
+
+  it('does not make "all saw it the same way" out of two answers and one "cannot tell"', () => withModel('1 ', [], lessonModel, (view) => {
+    // the good lesson as it is shipped: the learner cannot tell about the facts
+    expect(outputOf(view, 'compare').rows.find((r: any) => r.question === FACTS)).toMatchObject({ status: 'agree', silent: ['learner'] })
+    const { feedback, why } = outputOf(view, 'notes')
+    expect(why[0]).toMatch(/^All 3 judges saw 5 of 6 points the same way\. That is no proof/)
+    expect(why[1]).toBe(`Only 2 of 3 judges answered "${FACTS}", and they said yes (learner could not tell)`)
+    expect(feedback.partly).toEqual([{ question: FACTS, answer: 'yes', judges: expect.arrayContaining([expect.objectContaining({ judge: 'learner', answer: 'cannot tell' })]) }])
+    expect(feedback.differed).toEqual([])
+    expect(view.reviews.at(-1)!.question).toContain('learner could not tell')
+  }))
+
+  it('shows the editor a no that was not proven, with the reason the judge gave', () => withModel('1 ', [], judgesSay((x, eyes) => (
+    eyes === 'learner' && x.id === 'example' ? { ...x, answer: 'no', quote: 'The Moon is made of cheese.', reason: 'The example comes before the idea it shows.' } : x
+  )), (view) => {
+    expect(outputOf(view, 'learner').answers.find((a: any) => a.id === 'example')).toMatchObject({ answer: 'cannot tell', proof: 'not in the text' })
+    const { feedback, why } = outputOf(view, 'notes')
+    expect(why[0]).toMatch(/^All 3 judges saw 4 of 6 points the same way/)
+    expect(why.join('\n')).toMatch(/Only 2 of 3 judges answered "Is there an example that shows the idea at work\?", and they said yes \(learner: It quoted words that are not in the lesson, so its answer does not count\. Its own reason was: The example comes before the idea it shows\.\)/)
+    expect(JSON.stringify([feedback, why])).not.toContain('cheese')
+  }))
+
+  it('takes a yes without words of the lesson for not shown, and builds no praise on it', () => withModel('4 ', [], judgesSay((x) => ({ ...x, answer: 'yes', quote: '' })), (view, asked) => {
+    // the judge step lets it through, and all three "agree"
+    expect(outputOf(view, 'teacher')).toMatchObject({ result: 'pass' })
+    expect(outputOf(view, 'compare')).toMatchObject({ agreeCount: 6, differCount: 0 })
+    const { feedback, why } = outputOf(view, 'notes')
+    expect(feedback).toMatchObject({ works: [], suggestions: [] })
+    expect(feedback.leftOpen).toHaveLength(6)
+    expect(why[0]).toMatch(/^All 3 judges saw 0 of 6 points the same way/)
+    expect(why[1]).toBe('No judge gave an answer that counts to "Does it teach the goal that it states?" (expert, learner and teacher said yes without words of the lesson), so it is not settled and the feedback does not mention it')
+    expect(view.reviews.at(-1)!.question).toContain('said yes without words of the lesson')
+    // nothing was decided, so no model was asked to write about it
+    expect(asked.filter((r) => r.meta?.promptKey === 'write-feedback.main')).toEqual([])
+  }))
+
+  it('lets a point stand on the judges who showed words, and names the one who did not', () => withModel('1 ', [], judgesSay((x, eyes) => (
+    eyes === 'teacher' && x.id === 'goal' ? { ...x, quote: '' } : eyes !== 'expert' && x.id === 'practice' ? { ...x, quote: '' } : x
+  )), (view, asked) => {
+    const { feedback, why } = outputOf(view, 'notes')
+    expect(why.join('\n')).toContain('Only 2 of 3 judges answered "Does it teach the goal that it states?", and they said yes (teacher said yes without words of the lesson)')
+    // one voice is no agreement
+    expect(why.join('\n')).toContain('Only expert gave an answer that counts to "Does the learner get something to do with the idea?" (learner and teacher said yes without words of the lesson), so it is not settled and the feedback does not mention it')
+    expect(feedback.leftOpen).toEqual(['Does the learner get something to do with the idea?'])
+    const points = JSON.parse(/<points>\n([\s\S]*)\n<\/points>/.exec(asked.find((r) => r.meta?.promptKey === 'write-feedback.main')!.prompt)![1]!)
+    expect(points.find((x: any) => x.point === 'goal').judges.map((j: any) => j.judge)).toEqual(['expert', 'learner'])
+    expect(points.map((x: any) => x.point)).not.toContain('practice')
+  }))
+
+  it('marks a yes without words where the editor settles a difference', () => withModel('2 ', [], judgesSay((x, eyes) => (
+    eyes === 'teacher' && x.id === 'facts' ? { ...x, quote: '' } : x
+  )), (view) => {
+    expect(view.reviews[0]!.question).toContain('expert says no, learner says cannot tell, teacher says yes without words of the lesson')
   }))
 })
 

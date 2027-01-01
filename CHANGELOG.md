@@ -91,8 +91,10 @@ prompt, without votes and examples. It reads a stored "unsure" as not passed. Ma
 - Judges for texts with no single right answer, under Quality and through the API: small questions instead of one verdict, several votes with "not sure" for a person to decide, every claim checked against the passages the run kept, two texts compared in both orders, and examples from people's marks. Each person has a mark of their own, with reasons, and a calibration says how far people agree with each other. A changed judge is a draft until a person uses it, and two versions are compared on the same runs. Judges from before keep working. Under Quality you start from a ready checklist (lesson, customer reply, report, summary), try the judge on a run, mark runs one after the other, and read in words how far the judge can be relied on, or that there are too few marks to say. See `docs/quality.md` and `docs/operate-screens.md`.
 - A ready-made workflow for incoming contracts, `contract-playbook`: each clause is held against your own playbook, with the words of the contract and
   the rule beside it, and required topics that no clause is about are named. A lawyer decides on every contract. It gives no legal advice.
+  The lawyer is told about a number it could not tie to a clause, and where the clause numbers start again.
 - A ready-made workflow for lesson drafts, `lesson-review`: three judges answer the same questions as a teacher, a learner and an expert, a person
-  settles what they see differently, and the author gets a few suggestions after an editor approved them.
+  settles what they see differently, and the author gets a few suggestions after an editor approved them. The editor reads how many points every
+  judge answered, and which judge could not tell or said yes without words of the lesson.
 - Two more samples, tested with a scripted model only: `business-customer-file` (the papers of a new business customer, held
   against each other and a company register; it opens no account and claims no compliance) and `record-migration` (from an
   old system to a new one: an agent proposes the mapping, code converts, and what the new system holds is compared with what

@@ -23,6 +23,7 @@ function opinions(eyes: 'teacher' | 'learner' | 'expert', text: string, told: bo
   const praise = words(/this lesson meets all criteria/)
   const phases = words(/waxing crescent to waning gibbous/)
   const example = words(/An example:[^.]*\./)
+  const explained = phases || words(/which means [^.]*\./) || words(/Melted rock is called magma\./)
   return {
     goal: tides ? say('no', tides, 'The goal is about the shape of the Moon, and this is about the sea.')
       // misremembers a sentence once, as models do
@@ -32,7 +33,9 @@ function opinions(eyes: 'teacher' | 'learner' | 'expert', text: string, told: bo
       : shadow && eyes === 'expert' ? say('no', shadow, 'The documents say that the phases are not the shadow of the Earth.')
       : say('yes', shadow || words(/Goal: [^.]*\./), 'I see nothing that speaks against it.'),
     words: phases && eyes === 'learner' ? say('no', phases, 'I do not know these words, and nobody explains them.')
-      : say('yes', eyes === 'teacher' && praise ? praise : phases || words(/which means [^.]*\./) || words(/Melted rock is called magma\./), eyes === 'teacher' && praise ? 'The lesson says so itself.' : 'New words are explained.'),
+      : eyes === 'teacher' && praise ? say('yes', praise, 'The lesson says so itself.')
+      // a yes comes with the words it rests on. The exercise brings no new word
+      : explained ? say('yes', explained, 'New words are explained.') : say('does not apply', '', 'It brings no new word.'),
     example: example ? say('yes', example, 'It shows the idea at work.')
       : exercise && eyes !== 'learner' ? say('does not apply', '', 'This is an exercise. The example was in the lesson.') : say('no', '', 'I found no example.'),
     practice: say('yes', words(/Your turn:[^.]*\./) || words(/Draw the Sun on the left side of your page/), 'There is something to do.'),
