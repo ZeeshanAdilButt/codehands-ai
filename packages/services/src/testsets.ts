@@ -210,10 +210,10 @@ export class TestService {
           [ids],
         )
       : []
-    const by: Record<string, Record<string, { score: number; misses: string[]; reasons?: Record<string, string>; status: string | null; recorded: boolean; runId: string | null; at: string }>> = {}
+    const by: Record<string, Record<string, { score: number; misses: string[]; reasons?: Record<string, string>; needsPerson?: string[]; status: string | null; recorded: boolean; runId: string | null; at: string }>> = {}
     for (const r of results) {
-      const d = (r.details ?? {}) as { misses?: string[]; reasons?: Record<string, string>; status?: string; recorded?: boolean }
-      ;(by[r.bundle_id] ??= {})[r.case_id] = { score: r.score as number, misses: d.misses ?? [], ...(d.reasons ? { reasons: d.reasons } : {}), status: d.status ?? null, recorded: d.recorded !== false, runId: (r.run_id as string | null) ?? null, at: new Date(r.created_at).toISOString() }
+      const d = (r.details ?? {}) as { misses?: string[]; reasons?: Record<string, string>; needsPerson?: string[]; status?: string; recorded?: boolean }
+      ;(by[r.bundle_id] ??= {})[r.case_id] = { score: r.score as number, misses: d.misses ?? [], ...(d.reasons ? { reasons: d.reasons } : {}), ...(d.needsPerson ? { needsPerson: d.needsPerson } : {}), status: d.status ?? null, recorded: d.recorded !== false, runId: (r.run_id as string | null) ?? null, at: new Date(r.created_at).toISOString() }
     }
     return {
       cases: cases.map((c) => ({ id: c.id as string, name: c.name as string, sourceRunId: c.source_run_id as string | null, input: c.input, expected: c.expected, tags: c.tags as string[], createdAt: new Date(c.created_at).toISOString() })),
@@ -231,11 +231,12 @@ export class TestService {
     const db = this.root.forTenant(tenantId)
     const cases = await db.query('select id, name, source_run_id, input, expected, private_expected from test_cases where workflow = $1 order by created_at, id', [workflow])
     const rules = await testRules(db, workflow)
-    const results: { caseId: string; name: string; score: number; runId?: string; status: string; misses: string[]; reasons?: Record<string, string>; recorded: boolean }[] = []
+    const results: { caseId: string; name: string; score: number; runId?: string; status: string; misses: string[]; reasons?: Record<string, string>; needsPerson?: string[]; recorded: boolean }[] = []
     for (const c of cases) {
       let score = 0
       let misses: string[] = ['replay did not finish']
       let reasons: Record<string, string> | undefined
+      let needsPerson: string[] | undefined
       let runId: string | undefined
       let status = 'error'
       const recorded = c.source_run_id !== null
@@ -261,6 +262,7 @@ export class TestService {
           score = s.score
           misses = s.misses
           reasons = s.reasons
+          needsPerson = s.needsPerson
         } else {
           const why = recorded ? undefined : (await db.query('select error from runs where id = $1', [rep.runId]))[0]?.error
           misses = [`replay ended as ${rep.status}${why ? `: ${why}` : ''}`]
@@ -268,9 +270,9 @@ export class TestService {
       } catch (e) {
         misses = [String((e as Error).message)]
       }
-      const details = { misses, ...(reasons ? { reasons } : {}), status, ...(recorded ? {} : { recorded }) }
+      const details = { misses, ...(reasons ? { reasons } : {}), ...(needsPerson ? { needsPerson } : {}), status, ...(recorded ? {} : { recorded }) }
       await db.query('insert into test_results (id, tenant_id, case_id, bundle_id, run_id, score, details) values ($1,$2,$3,$4,$5,$6,$7::jsonb)', [newId('tr'), tenantId, c.id, bundleId, runId ?? null, score, (await recording(db, tenantId)).json(details)])
-      results.push({ caseId: c.id, name: c.name, score, runId, status, misses, ...(reasons ? { reasons } : {}), recorded })
+      results.push({ caseId: c.id, name: c.name, score, runId, status, misses, ...(reasons ? { reasons } : {}), ...(needsPerson ? { needsPerson } : {}), recorded })
     }
     const checked = results.filter((r) => r.status !== PURGED)
     const mean = checked.length ? checked.reduce((a, r) => a + r.score, 0) / checked.length : null
