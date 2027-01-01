@@ -1,6 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { Hono } from 'hono'
 import { createApp, createPlatform, type Platform } from '@ap/control-api'
-import { mayOpen } from '../apps/control-api/src/knowledge-routes.ts'
+import { PlatformError } from '@ap/core'
+import { HttpError } from '../apps/control-api/src/context.ts'
+import { mayOpen, mountKnowledge } from '../apps/control-api/src/knowledge-routes.ts'
 
 /** The routes for versions, access and the test bench, called as the console calls them. No model is asked. */
 const T = 'office'
@@ -136,5 +139,35 @@ describe('a collection over the API', () => {
     ] as const) expect([path, (await call(method, path, body)).status]).toEqual([path, 200])
     // a base that is not there is still "not found", not "not for you"
     expect((await call('GET', '/v1/knowledge/nothing/bench')).status).toBe(404)
+  })
+
+  it('has that rule in every route that reads a collection', async () => {
+    // The same routes without the gate in front of them, so that a role that may not build reaches the handlers. No such
+    // role passes the gate today. This shows that each read route asks the rule itself, for the day one does.
+    type E = { Variables: { tenant: string; role: string; actor: string } }
+    const bare = new Hono<E>()
+    bare.use('*', async (c, next) => { c.set('tenant', T); c.set('role', c.req.header('x-role')!); c.set('actor', 'test'); await next() })
+    bare.onError((e, c) => c.json({ error: e.message }, e instanceof HttpError ? e.status : e instanceof PlatformError ? ({ not_found: 404, conflict: 409, bad_request: 400 } as const)[e.kind] : 500))
+    mountKnowledge(bare, p, { t: (c) => c.get('tenant'), json: async (c, schema) => schema.parse(await c.req.json().catch(() => ({}))) })
+    const ask = async (method: string, path: string, role: string, body?: unknown) => {
+      const res = await bare.request(path, { method, headers: { 'x-role': role, 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) })
+      return { status: res.status, body: await res.json() }
+    }
+    const reads = [
+      ['GET', at], ['GET', `${at}/documents/hours`], ['POST', `${at}/documents/hours/preview`, { by: 'size', size: 400, overlap: 0 }], ['GET', `${at}/questions`],
+      ['GET', `${at}/documents/hours/versions`], ['GET', `${at}/documents/hours/versions/1`], ['GET', `${at}/bench`],
+    ] as const
+    expect((await call('GET', at)).body.access.readers).toBe('builders')
+    for (const [method, path, body] of reads) {
+      for (const role of ['client-staff', 'client-admin']) {
+        const r = await ask(method, path, role, body)
+        // the refusal is the same sentence for each route, with nothing of the collection in it
+        expect([path, r.status, r.body]).toEqual([path, 403, { error: 'This collection of documents is open to builders only.' }])
+      }
+      expect([path, (await ask(method, path, 'agency-builder', body)).status]).toEqual([path, 200])
+    }
+    expect((await ask('GET', '/v1/knowledge/nothing', 'client-staff')).status).toBe(404)
+    await call('PATCH', at, { access: { readers: 'everyone' } })
+    for (const [method, path, body] of reads) expect([path, (await ask(method, path, 'client-staff', body)).status]).toEqual([path, 200])
   })
 })

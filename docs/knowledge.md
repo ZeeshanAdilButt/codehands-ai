@@ -251,7 +251,7 @@ Tried only with stand-in models:
 
 Not built, or not checked:
 
-- "Builders only" cannot refuse anyone yet, because every role that may read the knowledge base may also build. The rule is tested on its own.
+- "Builders only" cannot refuse anyone yet, because every role that may read the knowledge base may also build. The rule is tested on its own, and in each read route with the permission check in front of it taken away.
 - The customer of a collection is not checked against the list of customers.
 - The list of collections (`GET /v1/knowledge`) is not filtered by who may open a collection. It shows titles and settings, not documents.
 - The file of an earlier version is not kept, only its text.
