@@ -5,6 +5,8 @@ import staff from '../blueprints/staff-policy-assistant/index.ts'
 let p: Platform
 const T = 'demo'
 const run = (name: string) => runBlueprintCase(p, staff, T, staff.cases.find((c) => c.name.startsWith(name))!)
+/** Searching the way a run of one workflow would. */
+const search = (question: string, workflow = 'staff-policy-assistant') => p.knowledge.reader({ tenantId: T, workflow, nodeId: 'answer' }).search('staff-policies', question)
 
 beforeAll(async () => {
   p = await platformFor(staff)
@@ -24,13 +26,12 @@ describe('staff policy assistant blueprint', () => {
     expect(r.a).toMatchObject({ answerable: 8, unanswerable: 2, recall: 1 })
     const none = staff.knowledge[0]!.questions.filter((q) => !q.documents.length)
     for (const q of none) {
-      const found = await p.knowledge.reader({ tenantId: T, workflow: 'staff-policy-assistant' }).search('staff-policies', q.question)
-      expect(found.passages, q.question).toEqual([])
+      expect((await search(q.question)).passages, q.question).toEqual([])
     }
   })
 
   it('finds a quoted clause by its exact words', async () => {
-    const found = await p.knowledge.reader({ tenantId: T, workflow: 'staff-policy-assistant' }).search('staff-policies', 'What does "WT-3" say?')
+    const found = await search('What does "WT-3" say?')
     expect(found.passages[0]!.heading).toBe('Work trips > WT-3 Meals on a trip')
     expect(Object.keys(found.passages[0]!.by)).toContain('exact')
   })
@@ -39,7 +40,7 @@ describe('staff policy assistant blueprint', () => {
     const base = await p.knowledge.get(T, 'staff-policies')
     expect(base).toMatchObject({ api: false, access: { workflows: ['staff-policy-assistant'] } })
     expect((await p.assistants.get(T, 'policy-desk')).settings).toMatchObject({ api: false, show: { customer: 'none', admin: 'full' } })
-    await expect(p.knowledge.reader({ tenantId: T, workflow: 'another-workflow' }).search('staff-policies', 'leave')).rejects.toThrow()
+    await expect(search('leave', 'another-workflow')).rejects.toThrow()
   })
 
   it('shows the asker no source, mark or score, while the admin view of the same turn has them', async () => {
