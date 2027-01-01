@@ -244,7 +244,7 @@ try {
   await sees(page, /^(Finished|Waiting for a person at)/)
   step('Ask AI writes the workflow, and it runs')
 
-  for (const at of ['/', '/runs', '/review', '/workflows', '/blueprints', '/playground', '/prompts', '/data', '/knowledge', '/customers', '/deployments', '/tests', '/judges', '/feedback', '/proposals', '/schedules', '/alerts', '/cost', '/setup', '/models', '/memory', '/retention', '/connections', '/database', '/people', '/security', '/projects']) {
+  for (const at of ['/', '/runs', '/review', '/workflows', '/blueprints', '/playground', '/prompts', '/data', '/knowledge', '/assistants', '/customers', '/api-keys', '/deployments', '/tests', '/judges', '/feedback', '/proposals', '/schedules', '/alerts', '/cost', '/setup', '/models', '/memory', '/retention', '/connections', '/database', '/people', '/security', '/projects']) {
     await open(page, at)
     await page.waitForTimeout(700)
     const text = await main(page).innerText()
