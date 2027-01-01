@@ -4,7 +4,7 @@ import { z } from 'zod'
 import { ConflictError, NotFoundError } from '@ap/core'
 import type { KnowledgeBase, KnowledgeDocument } from '@ap/documents'
 import { hasRedaction, recording, type Assistant, type AssistantStep, type Audience, type ConversationTurn, type KnowledgeAnswer, type KnowledgePassage, type StepView } from '@ap/ports'
-import { AssistantService, NO_ZERO, STILL_ANSWERING, conversationFor, stepFor, viewFor } from '@ap/services'
+import { AssistantService, STILL_ANSWERING, cannotKeep, conversationFor, stepFor, viewFor } from '@ap/services'
 import { HttpError, keyOf, type KeyCaller } from './context.ts'
 import { Chunk, Details, NewDocument, Search, Tags, documentData } from './knowledge-routes.ts'
 import type { Platform } from './platform.ts'
@@ -103,12 +103,14 @@ export function liveStep(e: { type: string; data?: unknown }): AssistantStep | u
  */
 export function mountExternal<E extends { Variables: { tenant: string; role: string; actor: string } }>(app: Hono<E>, p: Platform, k: Pick<RouteKit<E>, 't' | 'json'>): void {
   const s = p.knowledge
-  // A zero character cannot be kept in a text of the database, and the database says so in its own words. A name or an
-  // id in the address of a call, a value of its query or a text of its body that holds one is refused here in plain
-  // words, before anything is read, written or counted. `%00` in an address is a zero character by the time it is read.
+  // A zero character cannot be kept in a text of the database, and neither can half of a character pair (`\ud800`
+  // with no other half next to it), and the database says so in its own words. A name or an id in the address of a
+  // call, a value of its query or a text of its body that holds one is refused here in plain words, before anything
+  // is read, written or counted. `%00` in an address is a zero character by the time it is read.
   const q = (c: Context<E>, name: string) => {
     const address = [...Object.values(c.req.param() as Record<string, string>), ...Object.values(c.req.query())]
-    if (address.some((v) => typeof v === 'string' && v.includes('\u0000'))) throw new HttpError(400, NO_ZERO)
+    const why = unkept(address)
+    if (why) throw new HttpError(400, why)
     return c.req.param(name)!
   }
   const viewOf = (key: KeyCaller): Audience => (key.view === 'admin' ? 'admin' : 'customer')
@@ -123,7 +125,8 @@ export function mountExternal<E extends { Variables: { tenant: string; role: str
         : { name: b.name, title: b.title, customer: b.customer, updatedAt: b.updatedAt }
   const body = async <T>(c: Context<E>, schema: z.ZodType<T>): Promise<T> => {
     const b = await k.json<T>(c, schema)
-    if (holdsZero(b)) throw new HttpError(400, NO_ZERO)
+    const why = unkept(b)
+    if (why) throw new HttpError(400, why)
     return b
   }
 
@@ -498,14 +501,24 @@ export function mountExternal<E extends { Variables: { tenant: string; role: str
 }
 
 /**
- * Whether a body holds a zero character in a name or a text, at any depth. The content of a document (`data`) is
- * passed over: the knowledge store takes zero characters out of the text of a document itself.
+ * Why a body cannot be kept, in plain words, or nothing when it can: a name or a text of it, at any depth, holds a
+ * zero character or half of a character pair. The content of a document (`data`) is passed over: it is kept as plain
+ * text, the knowledge store takes zero characters out of it itself, and half of a pair in it does no harm there.
  */
-function holdsZero(v: unknown, top = true): boolean {
-  if (typeof v === 'string') return v.includes('\u0000')
-  if (Array.isArray(v)) return v.some((x) => holdsZero(x, false))
-  if (v && typeof v === 'object') return Object.entries(v).some(([name, x]) => name.includes('\u0000') || (!(top && name === 'data') && holdsZero(x, false)))
-  return false
+function unkept(v: unknown, top = true): string | undefined {
+  if (typeof v === 'string') return cannotKeep(v)
+  if (Array.isArray(v)) {
+    for (const x of v) {
+      const why = unkept(x, false)
+      if (why) return why
+    }
+  } else if (v && typeof v === 'object') {
+    for (const [name, x] of Object.entries(v)) {
+      const why = cannotKeep(name) ?? (top && name === 'data' ? undefined : unkept(x, false))
+      if (why) return why
+    }
+  }
+  return undefined
 }
 
 /** A step of a run that is still going has no detail yet: the whole step is in the turn of the `answer` event. */

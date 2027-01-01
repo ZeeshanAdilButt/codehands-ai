@@ -76,6 +76,18 @@ export const STILL_ANSWERING = 'The assistant is still answering the last messag
 const PENDING = STILL_ANSWERING
 /** What a call is told when a text of it holds a zero character. */
 export const NO_ZERO = 'A text of this call holds a zero character (\\u0000), which cannot be kept. Take it out and send the call again.'
+/** What a call is told when a text of it holds one half of a character pair with no other half next to it. */
+export const NO_HALF = 'A text of this call holds half of a character (one half of a surrogate pair, such as \\ud800, with no other half next to it), which cannot be kept. A text that was cut in the middle of an emoji ends like this. Take it out and send the call again.'
+/** One half of a character pair that stands alone: a first half with no second half after it, or a second half with no first half before it. */
+const HALF = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/
+
+/**
+ * Why a text cannot be kept by the database, in plain words, or nothing when it can: it holds a zero character, or
+ * half of a character pair. The database refuses both in its own words, so a caller asks here first.
+ */
+export function cannotKeep(text: string): string | undefined {
+  return text.includes('\u0000') ? NO_ZERO : HALF.test(text) ? NO_HALF : undefined
+}
 
 const nameFrom = (title: string): string =>
   title.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, MAX_NAME).replace(/-+$/, '')
@@ -251,8 +263,11 @@ export class AssistantService {
     const assistant = await this.get(tenantId, name)
     if (typeof a.message !== 'string' || a.message.trim() === '') throw new BadRequestError('Write a message.')
     if (a.message.length > MAX_MESSAGE) throw new BadRequestError(`The message is longer than ${MAX_MESSAGE.toLocaleString('en-US')} characters.`)
-    // the database keeps no text with a zero character in it: said here, before anything is written
-    if ([a.message, a.customer, a.conversation, a.by].some((t) => typeof t === 'string' && t.includes('\u0000'))) throw new BadRequestError(NO_ZERO)
+    // the database keeps no text with a zero character or half of a character pair in it: said here, before anything is written
+    for (const t of [a.message, a.customer, a.conversation, a.by]) {
+      const why = typeof t === 'string' ? cannotKeep(t) : undefined
+      if (why) throw new BadRequestError(why)
+    }
     const db = this.db(tenantId)
     // as a run does it: what the workspace never records is not kept in a conversation either
     const safe = await recording(db, tenantId)

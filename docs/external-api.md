@@ -53,7 +53,7 @@ The other refusals:
 
 | Status | When |
 | --- | --- |
-| `400` | the body is not what the route takes (a field it does not know is refused, not ignored). Also a text of the body, or a name or an id in the address, that holds a zero character (`\u0000`), which cannot be kept. Also a name for a new collection that cannot be used |
+| `400` | the body is not what the route takes (a field it does not know is refused, not ignored). Also a text of the body, or a name or an id in the address, that holds a zero character (`\u0000`) or half of a character pair (`\ud800` alone), which cannot be kept. Also a name for a new collection that cannot be used |
 | `401` | no key, an unknown, revoked or expired key, or anything that is not a key. One message for all of them |
 | `403` | a good key without the scope of the route; a key that speaks for one customer and names another, or tries to change a collection that is not that customer's, or an assistant; a change to an assistant that no key may make; a workspace that is suspended |
 | `404` | see above |
@@ -110,6 +110,12 @@ curl -X POST https://flows.example.test/v1/x/collections/help-center/documents \
   name, a title, a tag, a detail, a message, a customer key or a question, and a name, an id or `?customer=` in the
   address of the call too (`%00`). The content of a document (`data`) is the one exception: zero characters are
   taken out of it when it is read.
+- The same goes for half of a character pair. JSON writes a character outside the basic plane (an emoji, say) as two
+  halves, `\ud83d\ude00`. One half with no other half next to it (`\ud800`) is what a text that was cut in the middle
+  of an emoji ends in. A text of the body that holds one is refused with `400` in plain words before anything is
+  written or counted, also in a title or a customer key, where the database would have kept it as a replacement
+  character. The content of a document (`data`) is again the exception: it is kept, with the half as the database
+  leaves it.
 - A document is text (`data`), or a file: `{ "filename": "terms.pdf", "encoding": "base64", "data": "<base64>" }`.
   The kinds of file that can be read are listed in [knowledge.md](knowledge.md).
 - The `id` of a document is at most 80 letters, digits, dots, dashes and underscores, and not dots alone. Left out,
@@ -348,9 +354,11 @@ workspace, within its lists.
   conversations of another; collections and assistants with `api` off; the lists of the key; the day limit; the
   customer view of an answer, a turn and the event stream, checked field by field.
 - A turn that somebody else started, read by a key that does not reach a collection the turn read. A text with a
-  zero character in each field and in the address of a call. A name for a new collection that is taken by a
-  collection the key sees and by one it does not see. The answer to a key that may change settings and not read
-  them.
+  zero character in each field and in the address of a call, and a text with half of a character pair in a message,
+  in the instructions of an assistant, in a title and in the details of a collection and of a document. A message
+  that fails before a run exists for it, and the turn of the day it gets back. A name for a new collection that is
+  taken by a collection the key sees and by one it does not see. The answer to a key that may change settings and
+  not read them.
 - A stream that fails on the way, made to fail in the test by a stand-in for the part that reads the events of a
   run. Other ways a stream can fail were not tried one by one: they all pass the same catch.
 - The rows of one customer in the tables of an assistant are tested in `tests/assistant-customer-rows.test.ts`,

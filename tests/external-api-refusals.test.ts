@@ -6,7 +6,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { createApp, createPlatform, type Platform } from '@ap/control-api'
 import type { ModelProvider } from '@ap/ports'
-import { KEY_SCOPES, NO_ZERO } from '@ap/services'
+import { KEY_SCOPES, NO_HALF, NO_ZERO } from '@ap/services'
 
 let p: Platform
 let app: ReturnType<typeof createApp>
@@ -116,6 +116,58 @@ describe('a text with a zero character in it', () => {
     for (const asked of [{ message: `Hello${Z}` }, { message: 'Hello', customer: `c${Z}` }]) {
       await expect(p.assistants.ask(W, 'desk', { ...asked, by: 'staff' })).rejects.toMatchObject({ message: NO_ZERO })
     }
+    expect(await state()).toBe(before)
+  })
+})
+
+describe('a text with half of a character pair in it', () => {
+  // one half alone, and the two halves the wrong way round
+  const HALF = String.fromCharCode(0xd800)
+  const TURNED = String.fromCharCode(0xdc00, 0xd800)
+  /** The body as it is written on the wire, with the half as an escape: not every runtime writes it this way by itself. */
+  const raw = async (who: string, method: string, path: string, body: unknown) => {
+    const written = JSON.stringify(body).replace(/[\ud800-\udfff]/g, (h) => `\\u${h.charCodeAt(0).toString(16)}`)
+    const r = await app.request(path, { method, body: written, headers: { authorization: `Bearer ${keys[who]}`, 'content-type': 'application/json' } })
+    const text = await r.text()
+    return { status: r.status, text, body: (text.startsWith('{') ? JSON.parse(text) : undefined) as any }
+  }
+
+  it('is refused with 400 in plain words wherever it is kept, and nothing is written or counted', async () => {
+    const before = await state()
+    const calls: [string, string, unknown][] = [
+      ['POST', '/v1/x/collections', { title: `New${HALF}` }],
+      ['POST', '/v1/x/collections', { title: 'New', customer: `c${HALF}` }],
+      ['POST', '/v1/x/collections', { title: 'New', details: { note: `a${HALF}b` } }],
+      ['POST', '/v1/x/collections', { title: 'New', details: { [`a${HALF}b`]: 'note' } }],
+      ['POST', '/v1/x/collections', { title: 'New', details: { note: `a${TURNED}b` } }],
+      ['PATCH', '/v1/x/collections/shared', { title: `Shared${HALF}` }],
+      ['POST', '/v1/x/collections/shared/documents', { id: 'half', title: 'Half', data: 'A note.', details: { note: HALF } }],
+      ['PATCH', '/v1/x/assistants/desk', { settings: { instructions: `Be kind ${HALF}` } }],
+      ['POST', '/v1/x/assistants/desk/ask', { message: `What is in the safe ${HALF}` }],
+      ['POST', '/v1/x/assistants/desk/ask', { message: 'What is in the safe?', customer: `c${HALF}` }],
+    ]
+    for (const [method, path, body] of calls) {
+      const r = await raw('counted', method, path, body)
+      expect(r.status, `${method} ${path} ${r.text}`).toBe(400)
+      expect(r.body.error, `${method} ${path} ${JSON.stringify(body)}`).toBe(NO_HALF)
+    }
+    expect(NO_HALF).not.toMatch(/byte sequence|invalid input|insert into|syntax/i)
+    expect(await state()).toBe(before)
+  })
+
+  it('is not seen in a whole pair, so a text with an emoji in it is kept', async () => {
+    const r = await raw('admin', 'POST', '/v1/x/collections/shared/documents', { id: 'smile', title: 'Smile \ud83d\ude00', data: 'A note.', details: { note: '\ud83d\ude00' } })
+    expect(r.status, r.text).toBe(201)
+  })
+
+  it('does no harm in the content of a document, which is kept as plain text', async () => {
+    const r = await raw('admin', 'POST', '/v1/x/collections/shared/documents', { id: 'cut', title: 'Cut', data: `The broom is kept in the hall ${HALF}` })
+    expect(r.status, r.text).toBe(201)
+  })
+
+  it('is refused by the assistant service itself, so a message from the console is told the same', async () => {
+    const before = await state()
+    await expect(p.assistants.ask(W, 'desk', { message: `Hello ${HALF}`, by: 'staff' })).rejects.toMatchObject({ message: NO_HALF })
     expect(await state()).toBe(before)
   })
 })
