@@ -129,7 +129,8 @@ A patch adds, changes and removes a collection or an assistant by `name`, like t
 | The decision, every collection and every assistant has a `why` | `needsProblems` |
 | Settings hold only values the knowledge store accepts (the way of cutting, the ways of searching, the limits of every number, an overlap of at most half the size) | the patch schema and `needsProblems` |
 | Settings come with `settingsWhy`, what a customer sees with `showWhy`, an open route with `apiWhy` | `needsProblems` |
-| An assistant names only collections the spec has, and may read something | `needsProblems` |
+| An assistant names only collections the spec has, and may read something: a collection or a table. A tool is not something to read | `needsProblems` |
+| The `tools` of an assistant hold nothing but `search-knowledge` and `table-find`, which an assistant has anyway for its collections and tables and which only read. Any other name is refused: the assistant box would pass it on, and the platform has tools that change rows (`table-insert`, `table-update`, `table-claim`). A person hands those out under Assistants | `needsProblems` |
 | An assistant names only tables the workspace has | `workspaceProblems` |
 | A customer is shown sources only when every shared collection of the assistant has `audience: customers` | `needsProblems` |
 | `meaning` only when the workspace has an embedding model, and the reason says so | `workspaceProblems` |

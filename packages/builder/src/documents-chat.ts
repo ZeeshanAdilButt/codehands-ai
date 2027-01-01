@@ -109,6 +109,11 @@ export const CHAT_TRIGGER = 'triggers/chat'
 export const SEARCH_BOX = 'code/search-knowledge'
 /** The library box that answers one turn of a conversation. */
 export const ASSISTANT_BOX = 'agents/assistant'
+/**
+ * The only names the `tools` of an assistant may hold when the builder writes it: the tools an assistant has anyway,
+ * for its collections and for its tables. Both only read. Every other tool is a person's to hand out, under Assistants.
+ */
+export const ASSISTANT_TOOLS = ['search-knowledge', 'table-find'] as const
 
 /**
  * The workflow of the folder is one turn of a conversation: it starts with the chat trigger. The trigger says so by
@@ -165,7 +170,12 @@ export function needsProblems(spec: ProcessSpec): string[] {
     if (unknown.length) out.push(`${what} names ${unknown.map((x) => `"${x}"`).join(', ')} under "knowledge", and the spec has no collection of that name${knowledge.length ? ` (it has ${knowledge.map((k) => k.name).join(', ')})` : ''}. Add the collection under "knowledge", or take the name out.`)
     const own = named.some((x) => byName.get(x)?.perCustomer)
     if (a.customerKnowledge && !own && !knowledge.some((k) => k.perCustomer)) out.push(`${what} has customerKnowledge on and the spec has no collection with "perCustomer": true. Add that collection, or turn customerKnowledge off.`)
-    if (!named.length && !a.customerKnowledge && !a.tables?.length && !a.tools?.length) out.push(`${what} may read nothing: give it a collection under "knowledge", a table under "tables" or a tool under "tools".`)
+    // A tool is not something to read, and the builder hands out none: the tools that search the collections and find
+    // rows in the tables come with those. Any other name would be passed on to the assistant box as it is, and the
+    // platform has tools that change rows.
+    const tools = (a.tools ?? []).filter((t) => !(ASSISTANT_TOOLS as readonly string[]).includes(t))
+    if (tools.length) out.push(`${what} names ${tools.map((t) => `"${t}"`).join(', ')} under "tools". The builder gives an assistant no tool of its own: it searches its collections and finds rows in its tables, and the tools for those come with them. Take ${tools.length === 1 ? 'it' : 'them'} out of "tools" and leave the list empty. A person can give an assistant another tool under Assistants.`)
+    if (!named.length && !a.customerKnowledge && !a.tables?.length) out.push(`${what} may read nothing: give it a collection under "knowledge" or a table under "tables".`)
     if (!a.show?.customer || !a.show?.admin) out.push(`${what} does not say what each audience sees. Send "show" with customer (none, titles or quotes) and admin (full or none).`)
     else {
       if (!said(a.showWhy)) out.push(`${what} has no "showWhy". Say why customers see ${a.show.customer === 'none' ? 'no sources' : a.show.customer}.`)
@@ -282,16 +292,29 @@ export function assistantEntries(spec: ProcessSpec): Record<string, unknown>[] {
   })
 }
 
+/** What an assistant may read, as the README says it. An assistant the builder writes only reads: it has no tool that changes anything. */
+function readsText(a: AssistantSpec, own: Set<string>): string {
+  const tick = (x: string) => `\`${x}\``
+  const named = (a.knowledge ?? []).filter((x) => !own.has(x))
+  const parts = [
+    ...(named.length ? [`the collection${named.length === 1 ? '' : 's'} ${named.map(tick).join(', ')}`] : []),
+    ...(a.customerKnowledge || (a.knowledge ?? []).some((x) => own.has(x)) ? ['the collection of the customer it talks to'] : []),
+    ...(a.tables?.length ? [`rows of the table${a.tables.length === 1 ? '' : 's'} ${a.tables.map(tick).join(', ')}`] : []),
+  ]
+  return parts.length ? ` It reads ${parts.join(', ')}, and changes nothing.` : ''
+}
+
 /** The part of the folder's README about documents and chat. Empty for a system that needs neither. */
 export function documentsChatReadme(spec: ProcessSpec): string[] {
   if (!needsSomething(spec)) return []
+  const own = new Set((spec.knowledge ?? []).filter((k) => k.perCustomer).map((k) => k.name))
   const lines: string[] = ['## Documents and chat']
   if (spec.needs) lines.push(`Decided: ${needsText(spec.needs)}. ${spec.needs.why.trim()}`, '')
   for (const k of spec.knowledge ?? []) {
     lines.push(`- Collection of documents \`${k.name}\` (${k.title?.trim() || k.name}): ${k.why?.trim() ?? ''}${k.holds?.trim() ? ` It holds: ${k.holds.trim()}` : ''}${k.settingsWhy?.trim() ? ` Settings: ${k.settingsWhy.trim()}` : ''}${k.perCustomer ? ' Each customer has one of their own.' : ''}${k.api ? ' Other products may reach it with a key.' : ''}`)
   }
   for (const a of spec.assistants ?? []) {
-    lines.push(`- Assistant \`${a.name}\` (${a.title?.trim() || a.name}): ${a.why?.trim() ?? ''} Customers see ${a.show?.customer === 'quotes' ? 'the quoted passages' : a.show?.customer === 'titles' ? 'the titles of the sources' : 'no sources'}.${a.showWhy?.trim() ? ` ${a.showWhy.trim()}` : ''}${a.api ? ` Other products may reach it with a key.${a.apiWhy?.trim() ? ` ${a.apiWhy.trim()}` : ''}` : ''} It runs the workflow \`${assistantWorkflowName(spec, a.name)}\`.`)
+    lines.push(`- Assistant \`${a.name}\` (${a.title?.trim() || a.name}): ${a.why?.trim() ?? ''} Customers see ${a.show?.customer === 'quotes' ? 'the quoted passages' : a.show?.customer === 'titles' ? 'the titles of the sources' : 'no sources'}.${a.showWhy?.trim() ? ` ${a.showWhy.trim()}` : ''}${a.api ? ` Other products may reach it with a key.${a.apiWhy?.trim() ? ` ${a.apiWhy.trim()}` : ''}` : ''} It runs the workflow \`${assistantWorkflowName(spec, a.name)}\`.${readsText(a, own)}`)
   }
   if (spec.knowledge?.some((k) => !k.perCustomer)) lines.push('', 'Deploy makes each collection empty. Add its documents under Knowledge.')
   if (spec.assistants?.length) lines.push('', isChat(spec)

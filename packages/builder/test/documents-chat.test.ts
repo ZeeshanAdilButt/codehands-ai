@@ -12,7 +12,7 @@ import { SOURCE_DETAILS } from '@ap/ports'
 import { compileWorkflow } from '@ap/runtime'
 import { parseWorkflowYaml } from '@ap/core'
 import {
-  ADMIN_SEES, CUSTOMER_SEES, CUT_WAYS, DEFAULT_CUT, KNOWLEDGE_TOOLS, ProcessSpecSchema, RERANK_WAYS, SEARCH_WAYS, STRICT_LEVELS, SYSTEM_PROMPT, TRIGGER_KINDS, WHEN_TO_USE,
+  ADMIN_SEES, ASSISTANT_TOOLS, CUSTOMER_SEES, CUT_WAYS, DEFAULT_CUT, KNOWLEDGE_TOOLS, ProcessSpecSchema, RERANK_WAYS, SEARCH_WAYS, STRICT_LEVELS, SYSTEM_PROMPT, TRIGGER_KINDS, WHEN_TO_USE,
   applyPatch, applyReply, buildTurnPrompt, catalogOf, catalogText, diffSpecs, emptySpec, explainFile, generateClientFiles, madeUpInput, needsProblems, newInterview, parseReply, takeTurn, workspaceProblems, writeClientFiles,
   type InterviewState, type ProcessSpec, type WorkspaceFacts,
 } from '../src/index.ts'
@@ -521,6 +521,16 @@ describe('each check in code', () => {
 
   it('an assistant may read something', () => {
     expect(broken({ ...assistant({ knowledge: [] }) })).toThrow(/may read nothing/)
+  })
+
+  it('the tools of an assistant hold only what it has anyway, and a tool is not something to read', () => {
+    expect([...ASSISTANT_TOOLS]).toEqual(['search-knowledge', 'table-find'])
+    expect(broken(assistant({ tools: ['table-update'] }))).toThrow(/names "table-update" under "tools"\. The builder gives an assistant no tool of its own/)
+    expect(broken(assistant({ knowledge: [], tools: ['search-knowledge'] }))).toThrow(/may read nothing/)
+    expect(broken(assistant({ tools: ['search-knowledge', 'table-find'] }))).not.toThrow()
+    // the README says what the assistant reads, and that it changes nothing
+    expect(filesOf(ok)['README.md']).toContain('It reads the collection `help-articles`, and changes nothing.')
+    expect(filesOf(applyPatch(emptySpec(), ORDER_DESK.spec_patch))['README.md']).toContain('It reads rows of the table `orders`, and changes nothing.')
   })
 
   it('a collection of one customer is read through customerKnowledge, never by name', () => {
