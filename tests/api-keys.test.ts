@@ -58,6 +58,8 @@ describe('making a key', () => {
 
   it('keeps every scope the design names, and narrows a key to assistants and collections', async () => {
     expect(KEY_SCOPES).toEqual(['documents.read', 'documents.write', 'settings.read', 'settings.write', 'chat'])
+    // a later minute than the first key, so "the newest first" below does not hang on two random ids
+    minutes(1)
     const made = await p.apiKeys.create(T, { name: 'Back office', scopes: [...KEY_SCOPES], view: 'admin', assistants: ['help', 'help'], bases: [] }, 'me')
     expect(made).toMatchObject({ scopes: [...KEY_SCOPES], view: 'admin', assistants: ['help'], bases: [], customer: null, turnsPerDay: null })
   })
