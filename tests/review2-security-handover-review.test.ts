@@ -33,6 +33,7 @@ const as = async (role: string, method: string, path: string, body?: unknown) =>
 
 let runId: string
 let reviewId: string
+let conversationId: string
 
 beforeAll(async () => {
   p = await createPlatform({ extraProviders: [script], worker: { retryInMs: 0 } })
@@ -43,6 +44,7 @@ beforeAll(async () => {
   const handed = await p.assistants.ask(W, 'desk', { message: 'I want to talk to a person.', conversation: first.conversation.id, by: 'test' })
   expect(handed.turn.handover).toBe('open')
   runId = handed.turn.runId!
+  conversationId = first.conversation.id
   reviewId = (await p.services.runs.openReviews(W)).find((v) => v.runId === runId)!.id
 }, 180000)
 afterAll(() => p.close())
@@ -51,6 +53,8 @@ describe('the review of a handed-over turn, read by client staff', () => {
   it('control: the routes of the assistant give this role no settings and no conversation', async () => {
     expect((await as('client-staff', 'GET', '/v1/assistants/desk')).status).toBe(403)
     expect((await as('client-staff', 'GET', '/v1/assistants')).status).toBe(403)
+    expect((await as('client-staff', 'GET', '/v1/assistants/desk/conversations')).status).toBe(403)
+    expect((await as('client-staff', 'GET', `/v1/conversations/${conversationId}`)).status).toBe(403)
   })
 
   it('control: the data of the review is the question, what the customer was told and the titles', async () => {
