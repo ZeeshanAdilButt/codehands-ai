@@ -1,4 +1,4 @@
-import { BudgetExceeded } from '@ap/core'
+import { BudgetExceeded, paidOf } from '@ap/core'
 import { errorMessage, type KnowledgePassage, type Model, type ModelResponse } from '@ap/ports'
 
 /** A model is shown no more passages than this, and no more text: one search must not become an expensive one. */
@@ -61,6 +61,8 @@ export async function sortAgain(model: Model, name: string, question: string, pa
   } catch (e) {
     signal?.throwIfAborted()
     if (e instanceof BudgetExceeded) throw e
-    return { problem: errorMessage(e), spent: { tokens: 0, costUsd: 0 } }
+    // a call that was paid and then failed still cost money
+    const paid = paidOf(e)
+    return { problem: errorMessage(e), spent: { tokens: (paid?.tokensIn ?? 0) + (paid?.tokensOut ?? 0), costUsd: paid?.costUsd ?? 0 } }
   }
 }

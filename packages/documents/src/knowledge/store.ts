@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { BadRequestError, BudgetExceeded, ConflictError, NotFoundError } from '@ap/core'
+import { BadRequestError, BudgetExceeded, ConflictError, NotFoundError, paidOf } from '@ap/core'
 import type { Database, DatabaseRoot, Documents, KnowledgeAnswer, KnowledgePassage, KnowledgeReader, Model, ToolScope } from '@ap/ports'
 import type { DocumentReader } from '../types.ts'
 import { chunkText, type SourceText } from './chunk.ts'
@@ -361,7 +361,12 @@ export class KnowledgeStore {
     const documents = new Map((await db.query<{ id: string; title: string; text: string }>('select id, title, text from knowledge_documents where base = $1 and id = any($2::text[])', [base, [...new Set(rows.map((r) => r.document_id))]])).map((d) => [d.id, d]))
     const sum = { done: 0, empty: 0, tokens: 0, costUsd: 0 }
     const write = async (r: (typeof rows)[number]) => {
-      const a = await placeInWords(model, name, documents.get(r.document_id)!, { start_at: r.start_at, text: [r.lead, r.text].filter(Boolean).join('\n') }, signal)
+      const a = await placeInWords(model, name, documents.get(r.document_id)!, { start_at: r.start_at, text: [r.lead, r.text].filter(Boolean).join('\n') }, signal).catch(async (e) => {
+        // a call that was paid and then failed still cost money. The error of the call goes on, whatever happens to this note
+        const paid = paidOf(e)
+        if (paid) await db.query('update knowledge_bases set context_tokens = context_tokens + $2, context_usd = context_usd + $3 where name = $1', [base, paid.tokensIn + paid.tokensOut, paid.costUsd]).catch(() => undefined)
+        throw e
+      })
       await db.transaction(async (tx) => {
         // a passage that was cut again in the meantime has another text, and stays without a line
         const kept = await tx.query(

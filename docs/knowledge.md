@@ -144,7 +144,7 @@ that writes the answer must be allowed to say "not in the documents", and "Very 
 - Documents are added by hand or through the API. There is no sync with a website, Drive or SharePoint yet.
 - The model that sorts again and the one that writes the lines of context were tried only with a scripted stand-in. Our tests show
   what happens with an answer: the order, the cut, the cost, the record. They do not show that a real model sorts well. Try yours on your questions.
-- The prices on the screen are estimates at four characters a token. `contextUsd` and the cost of a run are what the calls really cost.
+- The prices on the screen are estimates at four characters a token. `contextUsd` and the cost of a run are what the calls really cost. A call that was paid and then failed is counted too, in `contextUsd` and in `asked` of a comparison.
 
 ## Where the ideas come from
 
