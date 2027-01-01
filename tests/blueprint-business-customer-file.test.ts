@@ -86,6 +86,47 @@ describe('the file of a new business customer', () => {
   })
 })
 
+describe('a file without an owner', () => {
+  // the reader of case 1, with fields taken away: it is the shareholder list that gives no shareholder
+  const without: [string, string[], string[]][] = [
+    ['an empty list of shareholders', [], ['alone: owners from 25 percent', 'owners', 'shares: shareholders-two.pdf']],
+    ['no shareholders at all', ['owners'], ['alone: owners from 25 percent', 'owners', 'shares: shareholders-two.pdf']],
+    ['no shareholders, and nobody named on the application', ['owners', 'declared'], ['owners', 'shares: shareholders-two.pdf']],
+  ]
+  let taken: string[] | undefined
+  let other: Platform
+  let own: Record<string, any>
+
+  beforeAll(async () => {
+    other = await platformFor(blueprint, {
+      fakeModel: (req) => {
+        const a = blueprint.fakeModel(req) as { fields?: Record<string, unknown>; quotes?: Record<string, unknown> }
+        if (!taken || !a.fields || !a.quotes) return a
+        for (const part of [a.fields, a.quotes]) {
+          if ('owners' in part) part.owners = []
+          for (const name of taken) delete part[name]
+        }
+        return a
+      },
+    })
+    own = (await seedBlueprint(other, blueprint, T)).fakes
+  })
+  afterAll(() => other.close())
+
+  for (const [name, fields, points] of without) {
+    it(`is not stored after one yes when the reader gave ${name}`, async () => {
+      taken = fields
+      const r = await runBlueprintCase(other, blueprint, T, { ...caseOf('1 '), name: `no owner: ${name}` })
+      expect(r.path).not.toContain('store')
+      expect(r.path.at(-1)).toBe('analyst')
+      expect(own.customers.at('/business-customer-files')).toEqual([])
+      const open = (await other.services.runs.openReviews(T)).find((x) => x.runId === r.runId)!
+      expect(open.data.owners).toEqual([])
+      expect(open.data.open.map((o: any) => o.point).sort()).toEqual(points)
+    })
+  }
+})
+
 describe('what counts as the same', () => {
   it('two ways to write one thing are one, and two things are two', () => {
     expect(addressKey('14 Quay St., Tarnwick')).toBe(addressKey('14 Quay Street, Tarnwick'))
@@ -121,7 +162,7 @@ describe('who owns the company', () => {
   it('a company or a trust that nobody explains is a gap and not an owner', async () => {
     const r = await work(list('A Ltd', ['B Ltd: 40', 'The Example Trust: 60']))
     expect(r.file.owners).toEqual([])
-    expect(r.points.map((x: any) => x.point)).toEqual(['owner: B Ltd', 'trust: The Example Trust'])
+    expect(r.points.map((x: any) => x.point)).toEqual(['owner: B Ltd', 'trust: The Example Trust', 'owners'])
   })
 
   it('a number the quoted words do not hold is not used', async () => {

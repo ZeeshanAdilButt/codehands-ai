@@ -1,4 +1,5 @@
-# The documents are in `fixtures/`, made by packages/documents/scripts/make-customer-file-documents.ts. All of it is invented.
+# The documents are in `fixtures/`. The PDFs are made by packages/documents/scripts/make-customer-file-documents.ts, and the
+# text files were written by hand. All of it is invented.
 cases:
   - name: 1 complete and plain
     description: Two owners with 60 and 40 percent. The electricity bill shortens "Street" and the register writes "LIMITED", which is no contradiction. The analyst alone is enough.
@@ -92,7 +93,12 @@ cases:
     expect:
       status: waiting
       path: [application, documents, text, readable, read, text, readable, read, text, readable, read, company, register, line_up, compare, open_points, analyst]
-      outputs: { open_points.file.owners: [], "open_points.file.open.0.what": There is no shareholder list for Quillmere Trading Ltd, "open_points.file.open.1.point": "differs: company" }
+      outputs:
+        open_points.file.owners: []
+        open_points.file.open.0.what: There is no shareholder list for Quillmere Trading Ltd
+        open_points.file.open.1.what: No document leads to a person who owns a part of Quillmere Trading Ltd, so this file names no owner
+        open_points.file.open.2.point: "differs: company"
+        open_points.file.open.3.what: "owners from 25 percent: only application.pdf says Mara Ostrel, Jonas Verrin, and nothing else confirms it"
 
   - name: 6 a scan turns an 8 into a 3
     description: The register answers with another company that exists. The analyst corrects the number, the register is asked again, and then two people approve.
@@ -210,3 +216,25 @@ cases:
       status: waiting
       path: [application, documents, text, readable, read, text, readable, read, company, register, line_up, compare, open_points, analyst, register, line_up, compare, open_points, analyst]
       outputs: { register.status: 404, open_points.file.open.1.what: The register has no company with the number 99999999, open_points.file.open.0.resolved: The customer sent a bill by post. }
+
+  - name: 12 a list of shareholders that names nobody
+    description: The paper is there, and it only points to a share book. A file that names no owner is never complete, and what the application says about its owners has nothing beside it.
+    input:
+      messageId: <f12@quillmere.example>
+      from: Petra Lundh <petra@quillmere.example>
+      to: business-accounts@tarnwick.example
+      subject: Application for a business account
+      body: Hello, our documents are attached. Petra Lundh
+      attachments:
+        - { $file: fixtures/application.pdf, contentType: application/pdf }
+        - { $file: fixtures/shareholders-no-rows.txt, contentType: text/plain }
+        - { $file: fixtures/electricity-bill.pdf, contentType: application/pdf }
+    expect:
+      status: waiting
+      path: [application, documents, text, readable, read, text, readable, read, text, readable, read, company, register, line_up, compare, open_points, analyst]
+      outputs:
+        open_points.file.owners: []
+        open_points.why:
+          - shareholders-no-rows.txt is a list of shareholders, and no shareholder could be read from it
+          - No document leads to a person who owns a part of Quillmere Trading Ltd, so this file names no owner
+          - "owners from 25 percent: only application.pdf says Mara Ostrel, Jonas Verrin, and nothing else confirms it"

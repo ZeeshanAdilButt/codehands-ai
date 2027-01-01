@@ -24,7 +24,7 @@ It opens no account and moves no money. It approves or refuses no customer, give
 
 - **Nothing is open:** the analyst approves the file alone.
 - **The file is unusual:** a company or a trust is among the owners, or a paper was a scan that a model copied. Two people approve it.
-- **Something is open:** a paper is missing or old, the parts do not add up to 100 percent, two sources differ, or the register does not know the number. The analyst corrects the file and writes a note beside each point. A point without a note comes back, also when a correction made it go away or somebody took it out of the list. If the number of the company was corrected, the register is asked again. Then two people approve it.
+- **Something is open:** a paper is missing or old, the parts do not add up to 100 percent, two sources differ, or the register does not know the number. A file that names no owner is always open, and so is a list of shareholders that no shareholder could be read from. The owners, the directors and the address are also open when only one source gives them and nothing else confirms it. The analyst corrects the file and writes a note beside each point. A point without a note comes back, also when a correction made it go away or somebody took it out of the list. If the number of the company was corrected, the register is asked again. Then two people approve it.
 - **Nothing is attached:** the analyst asks for the documents.
 
 Two people means two accounts. The analyst who cleared up the points may be one of them, so there is always at least one other person. If that is not enough for you, ask for three (`need` on the `two` step), or give this step to people who are not analysts.

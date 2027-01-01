@@ -65,6 +65,8 @@ export default defineComponent({
         if (m && shown) holdings.push({ name: m[1]!, percent: Number(m[2]) })
         else point(`shares: ${file}`, `The line "${entry}" of ${file} could not be read with certainty`)
       }
+      // a list that gave nobody looks like a paper that is there, and says nothing about who owns the company
+      if (text(f.kind).toLowerCase() === 'shareholder list' && !holdings.length) point(`shares: ${file}`, `${file} is a list of shareholders, and no shareholder could be read from it`)
       if (t.readByAi) special.push(`${file} is a scan that AI copied, so compare its numbers with the picture`)
       docs.push({ file, kind: text(f.kind).toLowerCase(), company: text(f.company), number: text(f.number), address: text(f.address), issued: text(f.issued), directors: list(f.directors), holdings, trustees: list(f.trustees), declared: list(f.declared), scan: t.readByAi })
     }
@@ -111,6 +113,8 @@ export default defineComponent({
     }
     if (applicant) walk(applicant, 100, [])
     const named = [...owners.values()].sort((a, b) => b.percent - a.percent || (a.name < b.name ? -1 : 1))
+    // the file is there to name the people behind the company, so one that names nobody is never complete
+    const nobody = applicant && !named.length ? [{ point: 'owners', what: `No document leads to a person who owns a part of ${applicant}, so this file names no owner` }] : []
 
     for (const { kind, days } of config.papers) {
       // the shareholders of another company are no answer to who owns this one
@@ -149,7 +153,7 @@ export default defineComponent({
         open: [],
         not_covered: 'No check against sanctions lists or of identity papers, and no judgement of risk. This file opens no account.',
       },
-      sources, points, special: [...new Set(special)],
+      sources, points: [...points, ...nobody], special: [...new Set(special)],
     }
   },
 })
