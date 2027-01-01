@@ -449,6 +449,11 @@ describe('a key with a list of collections and a list of assistants', () => {
       expect(r.text, who).not.toContain(MARKER)
       const kept = await p.assistants.conversation(A, r.body.conversation.id)
       expect(JSON.stringify(kept.turns[1]), who).not.toContain(MARKER)
+      // the turn did not fail: it was answered, from the customer's open collection and the client's, and not from the closed one
+      expect(kept.turns[1]!.status, who).toBe('done')
+      const searched = (await p.services.runs.eventsAfter(A, kept.turns[1]!.runId!, 0)).filter((e) => e.type === 'call.tool').map((e) => (e.data as { input: { base: string } }).input.base)
+      expect(searched, who).toEqual(expect.arrayContaining(['shared', 'of-a']))
+      expect(searched, who).not.toContain('closed-of-a')
     }
     // the same question asked in the console reads it: the checks above are not empty
     const own = await p.assistants.ask(A, 'desk', { message: 'What does customer a keep in the safe?', customer: 'cust-a', by: 'staff' })
