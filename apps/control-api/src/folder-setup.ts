@@ -76,6 +76,7 @@ export async function embeddingReady(p: Platform): Promise<boolean> {
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [])
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 const same = (a: unknown, b: unknown) => stableStringify(a) === stableStringify(b)
+const quoted = (names: string[]) => names.map((n) => `"${n}"`).join(', ')
 const shown = (v: unknown) => {
   const text = JSON.stringify(v) ?? 'nothing'
   return text.length > 80 ? `${text.slice(0, 77)}...` : text
@@ -172,12 +173,31 @@ const soft = (e: unknown) => ['bad_request', 'conflict', 'not_found'].includes((
  * `folder` names the folder in what is written down, `workflow` is the workflow of the folder, and `assistantBox`
  * says that this workflow has the assistant box, so its prompts have to be there before the workflow is deployed.
  */
-export async function applyDocumentsChat(p: Platform, tenantId: string, o: { folder: string; files: DocumentsChatFiles; assistantBox?: boolean; by?: string }): Promise<DocumentsChatSetup> {
+export interface DocumentsChatOptions {
+  folder: string
+  files: DocumentsChatFiles
+  assistantBox?: boolean
+  by?: string
+  /** Collections that are the folder's own though this setup did not make them: the ones its blueprint brings. */
+  known?: string[]
+  /** Collections that were in the workspace before, which a person now says the assistants of this folder may read. */
+  confirm?: string[]
+}
+
+export async function applyDocumentsChat(p: Platform, tenantId: string, o: DocumentsChatOptions): Promise<DocumentsChatSetup> {
   const by = o.by ?? 'console'
   const { knowledge, assistants } = readDocumentsChat(o.files)
   const out: DocumentsChatSetup = { collections: { made: [], there: [], notMade: [] }, assistants: { made: [], there: [], waiting: [] }, notes: [] }
   const named = { meta: { name: o.folder } }
   const mine = { collections: await setUpBy(p, tenantId, 'collection', o.folder), assistants: await setUpBy(p, tenantId, 'assistant', o.folder) }
+  const known = new Set(o.known ?? [])
+  const confirm = new Set(o.confirm ?? [])
+  /**
+   * Collections of the file that somebody else made under the same name and no person has confirmed for this folder.
+   * Their documents and their readers are what somebody else chose (staff documents, say), so no assistant of this
+   * folder is put on one of them until a person has looked.
+   */
+  const strange = new Set<string>()
 
   for (const k of knowledge) {
     if (k.perCustomer) {
@@ -197,7 +217,19 @@ export async function applyDocumentsChat(p: Platform, tenantId: string, o: { fol
       await writeDown(p, tenantId, 'collection', o.folder, k.name, by)
       out.collections.made.push(k.name)
       out.notes.push(`The collection "${k.name}" is made and empty. Add its documents under Knowledge.`)
-    } else out.collections.there.push(k.name)
+    } else {
+      out.collections.there.push(k.name)
+      if (!mine.collections.has(k.name) && !known.has(k.name)) {
+        if (confirm.has(k.name)) {
+          await writeDown(p, tenantId, 'collection', o.folder, k.name, by, { confirmed: true })
+          out.notes.push(`The collection "${k.name}" was in the workspace before this folder was set up. It is confirmed for this folder now, so its assistants may read it.`)
+        } else {
+          strange.add(k.name)
+          const title = (await p.knowledge.get(tenantId, k.name)).title
+          out.notes.push(`The collection "${k.name}" was in the workspace before this folder was set up${title && title !== k.title ? `, under the title "${title}"` : ''}. It was left as it is: its documents and who may read them are what somebody else chose, not what knowledge.yaml says. Look at it under Knowledge. If it is the collection this system is meant to read, confirm it for this folder. If it is not, give the collection of this system another name in Ask AI and generate again.`)
+        }
+      }
+    }
     if (k.meaning) {
       const chosen = (await p.knowledge.get(tenantId, k.name)).settings.embedding
       if (!chosen) out.notes.push(`The collection "${k.name}" is meant to be searched by meaning too. That needs an embedding model, which only a person can choose: open it under Knowledge, choose the model and add "meaning" to the ways it is searched.`)
@@ -210,6 +242,11 @@ export async function applyDocumentsChat(p: Platform, tenantId: string, o: { fol
   const tables = new Set((await p.services.clientTables.applied(tenantId)).map((t) => t.name))
   const entryOf = (a: (typeof assistants)[number]): Entry => ({ title: a.title, workflow: a.workflow ?? `assistant-${a.name}`, settings: a.settings })
   const ready: typeof assistants = []
+  /** An assistant that is not made now. The sentence after the reason says when it will be. */
+  const wait = (name: string, why: string, then = 'It is made the next time this folder is set up after that.') => {
+    out.assistants.waiting.push({ name, why })
+    out.notes.push(`The assistant "${name}" is not made yet: ${why}. ${then}`)
+  }
   for (const a of assistants) {
     const cur = have.get(a.name)
     if (cur) {
@@ -217,9 +254,14 @@ export async function applyDocumentsChat(p: Platform, tenantId: string, o: { fol
       await follow(cur, entryOf(a))
       continue
     }
+    const unsure = strings(a.settings.knowledge).filter((k) => strange.has(k))
+    if (unsure.length) {
+      wait(a.name, `it would read the collection ${quoted(unsure)}, which was in the workspace before this folder was set up`, 'It is made once a person has confirmed that collection for this folder, or once the collection of this system has another name.')
+      continue
+    }
     const missing = strings(a.settings.tables).filter((t) => !tables.has(t))
     if (missing.length) {
-      out.assistants.waiting.push({ name: a.name, why: `the workspace does not have the table ${missing.map((t) => `"${t}"`).join(', ')} yet` })
+      wait(a.name, `the workspace does not have the table ${quoted(missing)} yet`)
       continue
     }
     ready.push(a)
@@ -227,8 +269,7 @@ export async function applyDocumentsChat(p: Platform, tenantId: string, o: { fol
   const seeded = await seedBlueprintAssistants(p, { assistants: ready.map((a) => ({ name: a.name, ...entryOf(a) })) }, tenantId, { by, soft: true })
   for (const name of seeded.made) await writeDown(p, tenantId, 'assistant', o.folder, name, by, { entry: entryOf(assistants.find((a) => a.name === name)!) })
   out.assistants.made.push(...seeded.made)
-  out.assistants.waiting.push(...seeded.waiting)
-  for (const w of out.assistants.waiting) out.notes.push(`The assistant "${w.name}" is not made yet: ${w.why}. It is made the next time this folder is set up after that.`)
+  for (const w of seeded.waiting) wait(w.name, w.why)
 
   // what this folder made earlier and its files no longer have: nothing is removed here, because removing an
   // assistant takes its conversations with it and a collection its documents, so a person is told and decides
@@ -239,8 +280,9 @@ export async function applyDocumentsChat(p: Platform, tenantId: string, o: { fol
     out.notes.push(`The assistant "${name}" was made by this folder, and assistants.yaml no longer has it. It is still in the workspace, with its conversations${left.settings.api ? ', and other products can still reach it with a key' : ''}. Remove it under Assistants if it is not wanted any more.`)
   }
   const collections = mine.collections.size ? new Set((await p.knowledge.list(tenantId)).map((k) => k.name)) : new Set<string>()
-  for (const name of mine.collections.keys()) {
-    if (!collections.has(name) || inFile.collections.has(name)) continue
+  for (const [name, detail] of mine.collections) {
+    // one a person confirmed was never this folder's to speak of
+    if (detail.confirmed || !collections.has(name) || inFile.collections.has(name)) continue
     out.notes.push(`The collection "${name}" was made by this folder, and knowledge.yaml no longer has it. It is still in the workspace, with the documents that were added to it. Remove it under Knowledge if it is not wanted any more.`)
   }
   return out
@@ -255,6 +297,11 @@ export async function applyDocumentsChat(p: Platform, tenantId: string, o: { fol
     }
     if (same(last, want)) return
     const { change, places } = changeSince(last, want, cur)
+    const unsure = strings(change.settings?.knowledge).filter((k) => strange.has(k) && !cur.settings.knowledge.includes(k))
+    if (unsure.length) {
+      out.notes.push(`The assistant "${cur.name}" was not changed to what assistants.yaml now says: it would read the collection ${quoted(unsure)}, which was in the workspace before this folder was set up. It is still as it was. It is changed once a person has confirmed that collection for this folder.`)
+      return
+    }
     if (places.length) {
       try {
         await p.assistants.update(tenantId, cur.name, change, by)

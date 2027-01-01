@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { applyDocumentsChat, createPlatform, hasSetUp, setUpBy, type Platform } from '@ap/control-api'
+import { workspaceFacts } from '../apps/console/src/documents-chat.ts'
 
 /**
  * What the setup of a folder does to things that are in the workspace already.
@@ -120,6 +121,65 @@ describe('what this folder made and its files no longer have', () => {
     expect(note).toContain('was in the workspace before this folder set it up, so it was left as it is')
     expect(note).toContain('show.customer is "titles" (the file says "none")')
     expect(note).toContain('title is "Made by hand" (the file says "Desk help")')
+  })
+})
+
+describe('a collection of the file that somebody else made under the same name', () => {
+  const lists = { name: 'rate-lists', title: 'Public rate lists', why: 'Every rate a customer is told comes from them.' }
+  const help = { assistants: [{ name: 'rate-help', title: 'Rate help', why: 'Customers ask it.', workflow: 'assistant-rate-help', settings: { knowledge: ['rate-lists'], show: { customer: 'quotes', admin: 'full' } } }] }
+  const made = async () => (await p.assistants.list(T)).some((a) => a.name === 'rate-help')
+
+  it('is left as it is, no assistant of this folder is put on it, and the setup says both', async () => {
+    await p.knowledge.create(T, { name: 'rate-lists', title: 'Internal rate lists', access: { readers: 'builders' } }, 'dana')
+    const r = await setUp('rates', help, [lists])
+    expect(r.collections).toEqual({ made: [], there: ['rate-lists'], notMade: [] })
+    expect(r.assistants.waiting).toEqual([{ name: 'rate-help', why: 'it would read the collection "rate-lists", which was in the workspace before this folder was set up' }])
+    expect(await made()).toBe(false)
+    expect(r.notes[0]).toContain('The collection "rate-lists" was in the workspace before this folder was set up, under the title "Internal rate lists". It was left as it is')
+    expect(r.notes[1]).toBe('The assistant "rate-help" is not made yet: it would read the collection "rate-lists", which was in the workspace before this folder was set up. It is made once a person has confirmed that collection for this folder, or once the collection of this system has another name.')
+    // and it stays so, however often the folder is set up
+    expect((await setUp('rates', help, [lists])).assistants.waiting).toHaveLength(1)
+    expect((await p.knowledge.get(T, 'rate-lists')).title).toBe('Internal rate lists')
+  })
+
+  it('an assistant the folder made earlier is not moved onto it either', async () => {
+    const other = { name: 'rate-notes', title: 'Rate notes', why: 'x' }
+    const before = { assistants: [{ ...help.assistants[0]!, name: 'rate-notes-help', workflow: 'assistant-rate-notes-help', settings: { knowledge: ['rate-notes'] } }] }
+    expect((await setUp('rates-2', before, [other])).assistants.made).toEqual(['rate-notes-help'])
+    const after = { assistants: [{ ...before.assistants[0]!, settings: { knowledge: ['rate-notes', 'rate-lists'] } }] }
+    const r = await setUp('rates-2', after, [other, lists])
+    expect(r.assistants.changed).toBeUndefined()
+    expect((await p.assistants.get(T, 'rate-notes-help')).settings.knowledge).toEqual(['rate-notes'])
+    expect(r.notes.find((n) => n.includes('"rate-notes-help"'))).toContain('was not changed to what assistants.yaml now says: it would read the collection "rate-lists"')
+  })
+
+  it('once a person has confirmed it for this folder the assistant is made, and the other folder still waits', async () => {
+    const r = await applyDocumentsChat(p, T, { folder: 'rates', files: { knowledge: { knowledge: [lists] }, assistants: help }, confirm: ['rate-lists', 'not-in-the-file'] })
+    expect(r.assistants.made).toEqual(['rate-help'])
+    expect(r.notes[0]).toBe('The collection "rate-lists" was in the workspace before this folder was set up. It is confirmed for this folder now, so its assistants may read it.')
+    expect((await p.knowledge.get(T, 'rate-lists')).title).toBe('Internal rate lists')
+    // it holds without being said again
+    expect(await setUp('rates', help, [lists])).toEqual({ collections: { made: [], there: ['rate-lists'], notMade: [] }, assistants: { made: [], there: ['rate-help'], waiting: [] }, notes: [] })
+    expect((await setUp('rates-2', undefined, [lists])).notes[0]).toContain('was in the workspace before this folder was set up')
+    // a confirmed collection was never this folder's, so nothing is said of it when the file lets it go
+    expect((await setUp('rates', help, [])).notes.join(' ')).not.toContain('was made by this folder, and knowledge.yaml no longer has it')
+  })
+
+  it('Ask AI is told the names that are taken, without the ones the folder made, confirmed or has from its blueprint', async () => {
+    expect((await workspaceFacts(p, T)).collections).toEqual(expect.arrayContaining(['rate-lists', 'rate-notes']))
+    const second = (await workspaceFacts(p, T, { name: 'rates-2' })).collections
+    expect(second).toContain('rate-lists')
+    expect(second).not.toContain('rate-notes')
+    expect((await workspaceFacts(p, T, { name: 'rates' })).collections).not.toContain('rate-lists')
+    expect((await workspaceFacts(p, T, { name: 'new-folder', known: ['rate-lists'] })).collections).not.toContain('rate-lists')
+  })
+
+  it('a collection the blueprint of the folder brings is the folder\'s own', async () => {
+    await p.knowledge.create(T, { name: 'bp-articles', title: 'Articles of the blueprint' }, 'seed')
+    const file = { assistants: [{ name: 'bp-help', title: 'Help', why: 'x', workflow: 'assistant-bp-help', settings: { knowledge: ['bp-articles'] } }] }
+    const r = await applyDocumentsChat(p, T, { folder: 'from-blueprint', files: { knowledge: { knowledge: [{ name: 'bp-articles', title: 'Articles', why: 'x' }] }, assistants: file }, known: ['bp-articles'] })
+    expect(r.assistants.made).toEqual(['bp-help'])
+    expect(r.notes).toEqual([])
   })
 })
 

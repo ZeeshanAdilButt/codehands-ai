@@ -210,6 +210,21 @@ export interface WorkspaceFacts {
   tables?: string[]
   /** Whether a model that turns text into vectors can be used, which search by meaning needs. */
   embedding?: boolean
+  /**
+   * The names of collections the workspace has already that this system did not make: a person made them, or another
+   * system did. A collection of the spec under one of these names is not made, the one that is there stays, and no
+   * assistant is put on it until a person has confirmed it. Left out: not known.
+   */
+  collections?: string[]
+}
+
+/**
+ * The collections of the spec whose name is taken in the workspace, one plain sentence each, written for the owner.
+ * Whether the builder means that very collection cannot be known here, so nothing is refused and the owner is told.
+ */
+export function collectionsTaken(spec: ProcessSpec, facts: WorkspaceFacts = {}): string[] {
+  const taken = new Set(facts.collections ?? [])
+  return (spec.knowledge ?? []).filter((k) => !k.perCustomer && taken.has(k.name)).map((k) => `This workspace already has a collection with the name "${k.name}", which this system did not make. Deploy leaves it as it is and puts no assistant on it until a person has confirmed that it is the one meant. If your documents are others, tell me and I give the collection another name.`)
 }
 
 /**

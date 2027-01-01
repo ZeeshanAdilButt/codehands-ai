@@ -3,7 +3,7 @@ import { z, ZodError } from 'zod'
 import { SessionLostError, tryParseJson, type AiProvider, type ProviderId } from '@ap/ai-providers'
 import { applyPatch, emptySpec, SpecPatchSchema, type ProcessSpec } from './spec.ts'
 import { catalogText, knowledgeToolsText, type CatalogEntry } from './catalog.ts'
-import { asksTheDecision, needsSentence, tablesToMake, withoutDecisionQuestions, workspaceProblems, type WorkspaceFacts } from './documents-chat.ts'
+import { asksTheDecision, collectionsTaken, needsSentence, tablesToMake, withoutDecisionQuestions, workspaceProblems, type WorkspaceFacts } from './documents-chat.ts'
 import { blueprintPromptText, type BlueprintRef } from './blueprint.ts'
 import { diffSpecs, holdLocked, type SpecChange } from './spec-diff.ts'
 
@@ -262,7 +262,9 @@ export function applyReply(state: InterviewState, reply: TurnReply, now = new Da
   const decision = spec.needs && changes.some((c) => c.area === 'needs') ? [needsSentence(spec.needs)] : []
   // a table an assistant names that is not there yet is the owner's to make, so the owner reads it whenever a reply touches the assistants
   const tables = reply.spec_patch.assistants ? tablesToMake(spec, facts) : []
-  const say = [said, ...decision, ...tables].join('\n\n')
+  // and a collection whose name is taken in the workspace is the owner's to know of, whenever a reply touches the collections
+  const taken = reply.spec_patch.knowledge ? collectionsTaken(spec, facts) : []
+  const say = [said, ...decision, ...tables, ...taken].join('\n\n')
   const msg: Message = { id: `m${state.messages.length + 1}`, role: 'builder', text: say, at, questionIds: nextQ.map((q) => q.id), ...(changes.length ? { changes } : {}), ...(held.length ? { held } : {}) }
   const next: InterviewState = { ...state, spec, topics, questions: [...questions, ...nextQ], messages: [...state.messages, msg], updatedAt: at, turn: state.turn + 1, title: spec.title ?? state.title }
   next.phase = reply.ready && canGenerate(next).ok && !next.questions.some((q) => q.status === 'open') ? 'review' : 'asking'
@@ -328,7 +330,12 @@ const lockedText = (locked: string[]) => (locked.length ? `LOCKED BOXES (the own
 
 /** What the workspace has for documents and chat, as one line of the prompt. */
 const factsText = (f: WorkspaceFacts) =>
-  `WORKSPACE: tables an assistant may read: ${f.tables?.length ? f.tables.join(', ') : 'none yet'}. Embedding model for search by meaning: ${f.embedding ? 'yes' : 'no'}.`
+  `WORKSPACE: tables an assistant may read: ${f.tables?.length ? f.tables.join(', ') : 'none yet'}. Embedding model for search by meaning: ${f.embedding ? 'yes' : 'no'}.` +
+  (f.collections?.length
+    ? ` Collections of documents the workspace has already, which this system did not make: ${f.collections.slice(0, MOST_COLLECTIONS).join(', ')}${f.collections.length > MOST_COLLECTIONS ? ` and ${f.collections.length - MOST_COLLECTIONS} more` : ''}. Give a new collection a name that is not among them. Name one of them only when this system is meant to read those very documents: it is left as it is, and a person has to confirm it before an assistant reads it.`
+    : '')
+/** How many names of collections the prompt lists. */
+const MOST_COLLECTIONS = 40
 
 export function buildTurnPrompt(state: InterviewState, catalog: CatalogEntry[], extra?: string, models: string[] = [], connectors?: string, locked: string[] = lockedBoxes(state), facts: WorkspaceFacts = {}): { system: string; prompt: string } {
   const topics = TOPICS.map((t) => `- ${t.id}: ${state.topics[t.id].status}${state.topics[t.id].note ? ` (${state.topics[t.id].note})` : ''}`).join('\n')

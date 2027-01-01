@@ -2,9 +2,10 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { Hono } from 'hono'
 import { parse as parseYaml } from 'yaml'
+import { z } from 'zod'
 import { parseWorkflowYaml } from '@ap/core'
 import { ASSISTANTS_FILE, KNOWLEDGE_FILE, clientSlug, type WorkspaceFacts } from '@ap/builder'
-import { applyDocumentsChat, embeddingReady, hasSetUp, type DocumentsChatSetup, type Env, type Platform } from '@ap/control-api'
+import { applyDocumentsChat, embeddingReady, hasSetUp, setUpBy, type DocumentsChatSetup, type Env, type Platform } from '@ap/control-api'
 import type { FolderTools } from './code-routes.ts'
 import type { ConsoleContext } from './context.ts'
 import { HttpError } from './errors.ts'
@@ -15,9 +16,24 @@ import { HttpError } from './errors.ts'
  * applied to the workspace, and the interview is told what the workspace has.
  */
 
-/** What Ask AI is told about the workspace: its own tables, and whether search by meaning can work at all. */
-export async function workspaceFacts(p: Platform, tenant: string): Promise<WorkspaceFacts> {
-  return { tables: (await p.services.clientTables.applied(tenant)).map((t) => t.name).sort(), embedding: await embeddingReady(p) }
+/** The folder a setup is for, and the collections that are its own though no setup made them: the ones its blueprint brings. */
+export interface FolderOfSetup {
+  name: string
+  known?: string[]
+}
+
+/**
+ * What Ask AI is told about the workspace: its own tables, whether search by meaning can work at all, and the names
+ * of the collections that are there already and that this folder did not make. A collection that belongs to one
+ * customer is left out: it is never reached by its name.
+ */
+export async function workspaceFacts(p: Platform, tenant: string, folder?: FolderOfSetup): Promise<WorkspaceFacts> {
+  const own = new Set([...(folder ? (await setUpBy(p, tenant, 'collection', folder.name)).keys() : []), ...(folder?.known ?? [])])
+  return {
+    tables: (await p.services.clientTables.applied(tenant)).map((t) => t.name).sort(),
+    embedding: await embeddingReady(p),
+    collections: (await p.knowledge.list(tenant)).filter((k) => !k.customer && !own.has(k.name)).map((k) => k.name).sort(),
+  }
 }
 
 function read(dir: string, file: string): unknown {
@@ -30,13 +46,20 @@ function read(dir: string, file: string): unknown {
   }
 }
 
+export interface SetUpChoices {
+  /** Collections the folder's blueprint brings. They are there before the setup and are the folder's own. */
+  known?: string[]
+  /** Collections that were in the workspace before, which a person now says the assistants of this folder may read. */
+  confirm?: string[]
+}
+
 /**
  * Makes the collections and assistants a client folder asks for, through the same services a blueprint is set up
  * with. Nothing is made twice, so it runs on every deploy. An assistant this folder made earlier is brought to what
  * its file now says. A folder with neither file that never set anything up gets nothing back, and nothing in the
  * workspace is touched.
  */
-export async function setUpDocumentsChat(p: Platform, tenant: string, folder: string, dir: string): Promise<DocumentsChatSetup | undefined> {
+export async function setUpDocumentsChat(p: Platform, tenant: string, folder: string, dir: string, o: SetUpChoices = {}): Promise<DocumentsChatSetup | undefined> {
   const files = { knowledge: read(dir, KNOWLEDGE_FILE), assistants: read(dir, ASSISTANTS_FILE) }
   const neither = files.knowledge === undefined && files.assistants === undefined
   // a folder that set something up earlier is still looked at when both files are gone: what it made is still in the workspace
@@ -48,17 +71,23 @@ export async function setUpDocumentsChat(p: Platform, tenant: string, folder: st
   } catch {
     assistantBox = false
   }
-  const done = await applyDocumentsChat(p, tenant, { folder, files, assistantBox, by: 'console' })
+  const done = await applyDocumentsChat(p, tenant, { folder, files, assistantBox, by: 'console', ...o })
   return neither && !done.notes.length ? undefined : done
 }
 
-/** Setting the two files up again without a deploy: after the workflow went live, or after a table was applied. */
-export function documentsChatRoutes(c: ConsoleContext, h: Pick<FolderTools, 'tenant' | 'clientDir' | 'needClient'>) {
+/**
+ * Setting the two files up again without a deploy: after the workflow went live, or after a table was applied. With
+ * `confirm` a person says that a collection which was in the workspace before this folder is the one its system is
+ * meant to read, so the assistants that wait for that are made.
+ */
+export function documentsChatRoutes(c: ConsoleContext, h: Pick<FolderTools, 'tenant' | 'clientDir' | 'needClient'> & { known: (name: string) => string[] }) {
   const api = new Hono<Env>()
   api.post('/clients/:name/documents-chat', async (ctx) => {
     const name = ctx.req.param('name')
     h.needClient(name)
-    const done = await setUpDocumentsChat(c.p, h.tenant(), clientSlug(name), h.clientDir(name))
+    const b = z.object({ confirm: z.array(z.string()).max(50).optional() }).safeParse(await ctx.req.json().catch(() => ({})))
+    if (!b.success) throw new HttpError(400, '"confirm" is a list of the names of collections.')
+    const done = await setUpDocumentsChat(c.p, h.tenant(), clientSlug(name), h.clientDir(name), { known: h.known(name), confirm: b.data.confirm })
     return ctx.json(done ?? { collections: { made: [], there: [], notMade: [] }, assistants: { made: [], there: [], waiting: [] }, notes: [] })
   })
   return api

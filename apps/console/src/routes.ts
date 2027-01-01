@@ -310,7 +310,7 @@ export function builderRoutes(c: ConsoleContext) {
       if (prog.events.length > 40) prog.events.splice(0, prog.events.length - 40)
     }
     try {
-      const next = await takeTurn(s, input, { provider: forPhase(provider, phase, choice, s.client), catalog: c.catalog(TT()), models: await models(), facts: await workspaceFacts(c.p, TT()), connectors: connectorLibraryText(), sessionDir: join(c.projectData, 'scratch', s.id, provider), onProgress: note, built: builtOf(s) }, instruction)
+      const next = await takeTurn(s, input, { provider: forPhase(provider, phase, choice, s.client), catalog: c.catalog(TT()), models: await models(), facts: await workspaceFacts(c.p, TT(), { name: clientSlug(s.client), known: blueprintCollections(s.client, s.blueprint?.name) }), connectors: connectorLibraryText(), sessionDir: join(c.projectData, 'scratch', s.id, provider), onProgress: note, built: builtOf(s) }, instruction)
       c.interviews.save(next)
       c.providers.remember(provider)
       return ctx.json(viewOf(next))
@@ -476,6 +476,11 @@ export function builderRoutes(c: ConsoleContext) {
       return undefined
     }
   }
+  /** The collections a folder's blueprint brings. They are in the workspace before the folder is set up, and they are its own. */
+  const blueprintCollections = (name: string, started?: string): string[] => {
+    const bp = blueprintOf(name) ?? started
+    return (bp ? c.blueprints.get(bp)?.knowledge.map((k) => k.name) : undefined) ?? []
+  }
   const connectionsOf = async (name: string) => {
     const f = join(clientDir(name), 'connections.yaml')
     const wanted = existsSync(f) ? (((parseYaml(readFileSync(f, 'utf8')) as any)?.connections ?? []) as { name: string; kind: string; purpose?: string; readOnly?: boolean }[]) : []
@@ -522,7 +527,7 @@ export function builderRoutes(c: ConsoleContext) {
     tenant: TT, workspaceDir: cdir, clientDir, needClient, componentsOf, loadOwn,
     folderOf: (workflow) => { const s = sourceOf(workflow); return s.kind === 'folder' ? s.name : undefined },
   }))
-  api.route('/', documentsChatRoutes(c, { tenant: TT, clientDir, needClient }))
+  api.route('/', documentsChatRoutes(c, { tenant: TT, clientDir, needClient, known: blueprintCollections }))
 
   /** Makes the folder's files again from spec.json and the inputs of the last Generate, and says whether they come out the same. */
   /**
@@ -805,7 +810,7 @@ export function builderRoutes(c: ConsoleContext) {
     }
     needsStaging.push(...(await missingSystems(ir)).filter((x) => !needsStaging.includes(x)))
     // the folder's collections of documents and chat assistants (knowledge.yaml, assistants.yaml); nothing for a folder with neither
-    const documentsAndChat = await setUpDocumentsChat(c.p, TT(), clientSlug(name), dir)
+    const documentsAndChat = await setUpDocumentsChat(c.p, TT(), clientSlug(name), dir, { known: bp?.knowledge.map((k) => k.name) })
     const bundle = await c.p.services.deployments.createBundle(TT(), { workflow: ir.workflow, ir, codeRef: c.projects.codeRef(TT(), clientSlug(name)), code, by: 'console', promptLabel: 'draft' })
     await c.p.services.deployments.setLabel(TT(), ir.workflow, 'draft', bundle.id, { by: 'console' })
     c.projects.recordRun({ kind: 'deploy', client: clientSlug(name), workspace: TT(), workflow: ir.workflow, bundleId: bundle.id })

@@ -13,7 +13,7 @@ import { compileWorkflow } from '@ap/runtime'
 import { parseWorkflowYaml } from '@ap/core'
 import {
   ADMIN_SEES, ASSISTANT_TOOLS, CUSTOMER_SEES, CUT_WAYS, DEFAULT_CUT, KNOWLEDGE_TOOLS, ProcessSpecSchema, RERANK_WAYS, SEARCH_WAYS, STRICT_LEVELS, SYSTEM_PROMPT, TRIGGER_KINDS, WHEN_TO_USE,
-  applyPatch, applyReply, buildTurnPrompt, catalogOf, catalogText, diffSpecs, emptySpec, explainError, explainFile, generateClientFiles, madeUpInput, needsProblems, newInterview, parseReply, tablesToMake, takeTurn, workspaceProblems, writeClientFiles,
+  applyPatch, applyReply, buildTurnPrompt, catalogOf, catalogText, collectionsTaken, diffSpecs, emptySpec, explainError, explainFile, generateClientFiles, madeUpInput, needsProblems, newInterview, parseReply, tablesToMake, takeTurn, workspaceProblems, writeClientFiles,
   type InterviewState, type ProcessSpec, type WorkspaceFacts,
 } from '../src/index.ts'
 import { SCRIPT_REPLIES } from './fixture.ts'
@@ -212,6 +212,26 @@ describe('the decision: an assistant with a table and no documents', () => {
   it('is told which tables the workspace has', () => {
     expect(buildTurnPrompt(fresh(), catalog, undefined, [], undefined, [], facts).prompt).toContain('WORKSPACE: tables an assistant may read: orders. Embedding model for search by meaning: no.')
     expect(buildTurnPrompt(fresh(), catalog).prompt).toContain('WORKSPACE: tables an assistant may read: none yet.')
+  })
+
+  it('is told which names of collections are taken, and the owner reads when the spec has one of them', () => {
+    const prompt = (f: WorkspaceFacts) => buildTurnPrompt(fresh(), catalog, undefined, [], undefined, [], f).prompt
+    expect(prompt({ ...facts, collections: ['price-lists', 'staff-handbook'] })).toContain('Embedding model for search by meaning: no. Collections of documents the workspace has already, which this system did not make: price-lists, staff-handbook. Give a new collection a name that is not among them.')
+    expect(prompt({ ...facts, collections: [] })).not.toContain('Collections of documents the workspace has already')
+    expect(prompt(facts)).not.toContain('Collections of documents the workspace has already')
+    expect(prompt({ collections: Array.from({ length: 45 }, (_, i) => `c${i}`) })).toContain('c39 and 5 more.')
+
+    const reply = parseReply(JSON.stringify(HELP_CHAT))
+    const free = applyReply(fresh(), reply, at(), [], { collections: ['price-lists'] })
+    expect(lastMessage(free).text).not.toContain('already has a collection')
+    const taken = applyReply(fresh(), reply, at(), [], { collections: ['help-articles'] })
+    // nothing is refused: whether that very collection is meant is not known here, so the owner is told
+    expect(taken.spec.knowledge?.[0]?.name).toBe('help-articles')
+    expect(lastMessage(taken).text).toContain('This workspace already has a collection with the name "help-articles", which this system did not make. Deploy leaves it as it is and puts no assistant on it until a person has confirmed that it is the one meant.')
+    expect(collectionsTaken(taken.spec, {})).toEqual([])
+    // a later turn that does not touch the collections does not repeat it
+    const later = applyReply(taken, parseReply(JSON.stringify({ say: 'Noted.', spec_patch: { title: 'Help' } })), at(), [], { collections: ['help-articles'] })
+    expect(lastMessage(later).text).toBe('Noted.')
   })
 })
 
