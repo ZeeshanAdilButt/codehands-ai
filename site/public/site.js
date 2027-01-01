@@ -1143,22 +1143,3 @@ var SHOTS_AUTOPLAY = true
     menu.querySelector('summary').focus()
   })
 })()
-
-// A screenshot opens over the page at a size where its words can be read.
-;(function () {
-  'use strict'
-  var box = document.getElementById('zoom'), big = document.getElementById('zoom-img')
-  if (!box || !big || !box.showModal) return
-  Array.prototype.slice.call(document.querySelectorAll('.shot-zoom')).forEach(function (a) {
-    a.addEventListener('click', function (e) {
-      var small = a.querySelector('img')
-      e.preventDefault()
-      big.src = small.currentSrc || small.src
-      big.alt = small.alt
-      box.showModal()
-      document.documentElement.classList.add('zoom-open')
-      big.parentNode.scrollTo(0, 0)
-    })
-  })
-  box.addEventListener('close', function () { document.documentElement.classList.remove('zoom-open') })
-})()

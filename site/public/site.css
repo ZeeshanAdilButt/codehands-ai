@@ -1141,6 +1141,8 @@ html:not(.js) .lp-panel { display: block; }
 .lp-card-t { font-size: 16px; font-weight: 600; }
 .lp-card-why { margin-top: 8px; padding: 8px 11px; border-radius: 9px; background: var(--ink); color: #d6d6dc; font-size: 14px; line-height: 1.4; }
 .lp-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+.lp-btns .ask-btn[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--text); }
+.lp-btns .ask-btn[aria-pressed="false"] { opacity: .45; }
 .lp-state { margin-top: 10px; font-size: 14.5px; }
 .ls { display: none; align-items: center; gap: 7px; }
 [data-ask="wait"] .ls-wait, [data-ask="ok"] .ls-ok, [data-ask="no"] .ls-no { display: inline-flex; }
