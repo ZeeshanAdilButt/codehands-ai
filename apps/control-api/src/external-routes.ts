@@ -146,6 +146,8 @@ export function mountExternal<E extends { Variables: { tenant: string; role: str
    * collection of the customer of the turn, also one that is closed to other products or not on the list of the key:
    * the answer would read it out. When there is such a collection, the turn is told to read the customer's other ones
    * by name and to look for no more. Undefined: nothing of the customer is closed to this key, and the settings stand.
+   * `customer` is the customer the turn will run for: the one the call names or, for a later message that names none,
+   * the one of the conversation.
    */
   const readsFor = async (tenant: string, key: KeyCaller, a: Assistant, customer: string | undefined) => {
     if (!a.settings.customerKnowledge || customer === undefined) return undefined
@@ -319,14 +321,17 @@ export function mountExternal<E extends { Variables: { tenant: string; role: str
     const b = await k.json(c, Ask)
     const customer = customerOf(key, b.customer)
     await recordable(tenant, customer)
+    const kept = b.conversation ? await conversation(tenant, key, b.conversation, customer, a.name) : undefined
     // said here, before a turn of the day is taken for a message that cannot be answered
-    if (b.conversation && (await conversation(tenant, key, b.conversation, customer, a.name)).status === 'closed') throw new HttpError(409, 'This conversation is closed.')
+    if (kept?.status === 'closed') throw new HttpError(409, 'This conversation is closed.')
+    // a later message may leave the customer out: the turn is then for the customer the conversation was started with
+    const readFor = customer ?? kept?.customer ?? undefined
     // counted before the turn starts, so that two calls at once cannot both take the last turn of the day
     if (!(await p.apiKeys.take(tenant, key.id))) throw new HttpError(429, 'This key has used its chat turns for today. The count starts again at midnight UTC.')
     const streamed = (c.req.header('accept') ?? '').includes('text/event-stream')
     // for a stream the turn is only started here, and the loop below waits for it: `ask` itself says nothing until it is done
     const service = streamed ? new AssistantService({ ...p.assistants.deps, kick: undefined, waitMs: 0 }) : p.assistants
-    const asked = { message: b.message, conversation: b.conversation, customer, by: c.get('actor'), reads: await readsFor(tenant, key, a, customer) }
+    const asked = { message: b.message, conversation: b.conversation, customer, by: c.get('actor'), reads: await readsFor(tenant, key, a, readFor) }
     // refused because the turn before is still being answered: nothing was started, so the turn of the day is given back
     const r = await service.ask(tenant, a.name, asked).catch(async (e) => {
       if (e instanceof ConflictError) await p.apiKeys.untake(tenant, key.id)
