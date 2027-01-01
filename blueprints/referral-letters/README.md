@@ -19,7 +19,7 @@ It is an example to start from. It does not claim to meet any law or standard fo
 1. A letter arrives as a file. Each letter is its own run, so one that waits never holds up another.
 2. The text is taken out. A PDF with text is read exactly. Only a scanned page goes to an AI, which copies it.
 3. An AI takes out who it is about, who sent it, what is asked, and the letter's own words about how soon. Each value comes with the words it was read from. A value whose words are not in the letter is not taken.
-4. Code compares this with the letter: two patients in one file, two dates of birth, "page 1 of 3" when one page came.
+4. Code compares this with the letter: two patients in one file, two dates of birth, "page 1 of 3" when one page came. For two things it also looks in the text itself, so a reader that left one out does not hide it: a date right after "born", "DOB" or "date of birth", and a second line "Re:" or "Patient:" with another name.
 5. When something is missing, a fixed question is filled in. It names the letter by its reference, and not the patient. The address comes from your own list of practices.
 6. The secretary looks at the letter and the question. Only after a yes is it sent, and the run waits up to three days for the answer.
 7. A person gets the letter on one page, with its own sentences about how soon and the answer. They fill in the queue and the priority.
@@ -51,6 +51,8 @@ Your list of referring practices is a data table, `referring_practices`, with a 
 ## Good to know
 
 - A reader can miss things, above all a note by hand on a scan. The page says when a scan was read by AI. Look at the original too.
+- What code finds in the text by itself is little: a date right after "born", "DOB" or "date of birth", and another name in a line that starts with "Re:" or "Patient:". Two greetings or two "page 1" in one file give a hint and change nothing else. A second patient or a second date of birth that is written in another way is only noticed when the reader names both.
+- A date of birth that code found and the reader did not give is put on the page, with a note that says so. "03/05/1961" can be two days. It is named as such, and beside another date none is chosen.
 - It looks for the patient's name and date of birth in the question before it is sent, as far as they were read from the letter. Other details are for the secretary to see.
 - The answer of a practice will often hold details of the patient. Use a mailbox that is meant for that.
 - Files that come with an answer are named and not read. Hand them in as letters of their own.
@@ -59,7 +61,7 @@ Your list of referring practices is a data table, `referring_practices`, with a 
 
 ## How we test it
 
-`tests/cases.yaml` holds eleven letters: a complete one, "not urgent at present", a missing date of birth, two patients in one file, two dates of birth, a missing page, a scan with a note by hand, a practice nobody knows, and a fax too faint to read. `tests/blueprint-referral-letters.test.ts` checks what is sent and filed, the waiting, and the mail from other people.
+`tests/cases.yaml` holds eleven letters: a complete one, "not urgent at present", a missing date of birth, two patients in one file, two dates of birth, a missing page, a scan with a note by hand, a practice nobody knows, and a fax too faint to read. `tests/blueprint-referral-letters.test.ts` checks what is sent and filed, the waiting, the mail from other people, and what code finds in the text when a reader names only one of two patients or dates of birth.
 
 They run with a stand-in model that plays a reader. This shows that the steps, the checks and the questions to people work. It does not show how well a real model reads your letters. Try that with letters you are allowed to use before you rely on it.
 
