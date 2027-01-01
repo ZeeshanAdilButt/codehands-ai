@@ -286,3 +286,24 @@ the screen in `apps/console/web/src/screens/Knowledge.tsx` and
 Versions, access and the test bench are in `store.ts`, their tables in `packages/documents/src/store.ts` (migrations 314 to 317), their
 permissions in `apps/control-api/src/gates/knowledge.ts`, and their tests in `tests/knowledge-search-settings.test.ts`,
 `knowledge-versions.test.ts`, `knowledge-access.test.ts`, `knowledge-bench.test.ts` and `knowledge-routes.test.ts`.
+
+## The screens
+
+The **Knowledge** screen lists the collections with whose each one is. A collection has these tabs:
+
+| Tab | What it is for |
+| --- | --- |
+| Documents | Every document with its state (ready, off, empty, waits for lines of context, waits for search by meaning) and its version. |
+| Try a question | One question, searched in the ways you tick, with exact wording and share of words among them. |
+| Compare ways to search | The saved questions under each way of searching, as before. |
+| Test bench | Side A and side B, each with its own cutting and search settings. The numbers are the ones the server measured in the run: right, found, order, time, model calls and cost, and for each question which side did better. A side can be saved as the settings. |
+| Settings | Cutting, the ways to search, the lowest match that counts, the model that sorts and whether it sorts or picks. |
+| Who may search it | The customer it belongs to, the workflows that may search it, who may open it, whether other products may reach it, and its details. |
+
+The page of a document shows its details, its versions with "Bring back", and "Index again". "Index everything again" is in the
+menu of the collection. Both ask first, because a model may be asked.
+
+The screens are in `apps/console/web/src/screens/Knowledge.tsx`, `KnowledgeDocument.tsx`, `KnowledgeBench.tsx` and `KnowledgeCompare.tsx`.
+Their words and what they send are in `knowledge.ts`, `bench-words.ts` and `knowledge-index.ts` next to them, tested in
+`apps/console/test/knowledge-screen.test.ts`. The screens themselves were checked by the type check and through those tests, and
+were not yet clicked through in a browser.
