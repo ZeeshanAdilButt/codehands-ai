@@ -17,11 +17,13 @@ export type NewKey = ApiKey & { key: string }
 /** Each scope: a short name and a sentence that says what a product may do with it. */
 const SCOPES: Record<string, [string, string]> = {
   'documents.read': ['Read and search documents', 'List the collections that are open to other products, read their documents and search them.'],
-  'documents.write': ['Change documents', 'Add, replace and delete documents in those collections, and index a collection again.'],
+  'documents.write': ['Change documents', 'Add, replace and delete documents in those collections, and index a collection again. A key kept to one customer changes only the collections of that customer.'],
   'settings.read': ['Read settings', 'Read how a collection is cut and searched.'],
-  'settings.write': ['Change settings', 'Make a collection and change how one is cut and searched. With the view of your own people, also change an assistant.'],
-  chat: ['Chat', 'List the assistants that are open to other products, send them messages and read the conversations.'],
+  'settings.write': ['Change settings', 'Make a collection, which is open to other products from the start, and change its title and how it is cut and searched. With the view of your own people and no customer chosen, also change the title of an assistant, how it speaks and what it shows.'],
+  chat: ['Chat', 'List the assistants this key reaches, send them messages and read the conversations. An assistant is reached when it is open to other products and so is every collection it is set to read.'],
 }
+/** What else the list of collections and the switches of collections decide, beyond what may be read and changed. */
+export const COLLECTIONS_AND_CHAT = 'This also decides what the key can chat with. An assistant that is set to read a collection which is switched off for other products is hidden from every key, and one that reads a collection off the list of this key is hidden from this key. Of the collections that belong to the customer of a conversation, an answer for a key reads only those that are open to other products and, when the key has a list, on it.'
 /** A scope the server names and this screen has no words for is still shown and can still be chosen. */
 export const scopeWords = (scope: string): [string, string] => SCOPES[scope] ?? [scope, 'A newer scope that this page has no sentence for yet. The page about the routes for other products says what it opens.']
 

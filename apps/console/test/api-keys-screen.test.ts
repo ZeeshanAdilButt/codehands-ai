@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { KEY_SCOPES, KEY_VIEWS } from '@ap/services'
-import { STATE, emptyForm, expiryOf, formWrong, keptTo, keyBody, keyState, scopeWords, turnsOf, turnsWords, viewWords, type KeyForm } from '../web/src/api-keys.ts'
+import { COLLECTIONS_AND_CHAT, STATE, emptyForm, expiryOf, formWrong, keptTo, keyBody, keyState, scopeWords, turnsOf, turnsWords, viewWords, type KeyForm } from '../web/src/api-keys.ts'
 
 const NOW = new Date('2027-01-01T12:00:00.000Z')
 const form = (o: Partial<KeyForm> = {}): KeyForm => ({ ...emptyForm(), name: 'Shop', scopes: ['chat'], ...o })
@@ -9,6 +9,14 @@ describe('the words for a key', () => {
   it('has a name and a sentence for every scope and every view the server has', () => {
     for (const s of KEY_SCOPES) { const [name, says] = scopeWords(s); expect(name).not.toBe(s); expect(says).toMatch(/\.$/) }
     for (const v of KEY_VIEWS) { const [name, says] = viewWords(v); expect(name).not.toBe(v); expect(says).toMatch(/\.$/) }
+  })
+  it('says what the routes do beyond the scope: assistants follow the collections, and a customer key changes less', () => {
+    expect(scopeWords('chat')[1]).toContain('every collection it is set to read')
+    expect(scopeWords('documents.write')[1]).toContain('changes only the collections of that customer')
+    expect(scopeWords('settings.write')[1]).toContain('no customer chosen')
+    expect(COLLECTIONS_AND_CHAT).toContain('hidden from every key')
+    expect(COLLECTIONS_AND_CHAT).toContain('one that reads a collection off the list of this key is hidden from this key')
+    expect(COLLECTIONS_AND_CHAT).toContain('only those that are open to other products and, when the key has a list, on it')
   })
   it('still shows a scope or a view it has no words for', () => {
     expect(scopeWords('tables.read')[0]).toBe('tables.read')

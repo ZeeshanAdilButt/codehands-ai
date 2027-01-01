@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { DEL, POST, useGet } from '../api'
-import { STATE, emptyForm, formWrong, keptTo, keyBody, keyState, scopeWords, turnsWords, viewWords, type ApiKey, type KeyForm, type KeyList, type NewKey } from '../api-keys'
+import { COLLECTIONS_AND_CHAT, STATE, emptyForm, formWrong, keptTo, keyBody, keyState, scopeWords, turnsWords, viewWords, type ApiKey, type KeyForm, type KeyList, type NewKey } from '../api-keys'
 import type { Assistant } from '../assistants'
 import { browserShell } from '../browser-shell'
 import { desktopShell } from '../desktop-shell'
@@ -111,6 +111,7 @@ function MakeKey({ scopes, views, onClose, done }: { scopes: string[]; views: st
         </Field>
         <fieldset className="ak-group">
           <legend>Collections of documents</legend>
+          <span className="small muted">{COLLECTIONS_AND_CHAT}</span>
           <label className="check-row"><input type="radio" name="ak-bases" checked={!f.someBases} onChange={() => set({ someBases: false })} /><span>Every collection that is open to other products, also ones made later</span></label>
           <label className="check-row"><input type="radio" name="ak-bases" checked={f.someBases} onChange={() => set({ someBases: true })} /><span>Only the ones chosen here</span></label>
           {f.someBases && <div className="ak-checks in" role="group" aria-label="Collections this key reaches">
@@ -121,6 +122,7 @@ function MakeKey({ scopes, views, onClose, done }: { scopes: string[]; views: st
         </fieldset>
         <fieldset className="ak-group">
           <legend>Assistants</legend>
+          <span className="small muted">An assistant that reads a collection this key cannot reach stays hidden from it, also when it is chosen here.</span>
           <label className="check-row"><input type="radio" name="ak-assistants" checked={!f.someAssistants} onChange={() => set({ someAssistants: false })} /><span>Every assistant that is open to other products, also ones made later</span></label>
           <label className="check-row"><input type="radio" name="ak-assistants" checked={f.someAssistants} onChange={() => set({ someAssistants: true })} /><span>Only the ones chosen here</span></label>
           {f.someAssistants && <div className="ak-checks in" role="group" aria-label="Assistants this key reaches">
