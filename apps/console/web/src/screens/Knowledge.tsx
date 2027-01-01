@@ -14,6 +14,8 @@ const METHODS: Record<Way, string> = {
   keyword: 'Ranks by the words of the question, and rare words count more (BM25). Best for names, codes and exact terms.',
   fuzzy: 'The same, and a mistyped word counts as the closest word in your documents.',
   meaning: 'Finds passages that say the same in other words (embeddings). Needs a model below.',
+  exact: 'The question, or the parts of it between quotation marks, must stand in the passage word for word. Best for clause numbers, product codes and fixed wording.',
+  terms: 'The plain share of the words of the question that the passage has. Every word counts the same, so it is a number you can read and set a limit on.',
 }
 const link = (base: string, doc?: string) => `#/knowledge/${encodeURIComponent(base)}${doc ? `/${encodeURIComponent(doc)}` : ''}`
 const ACCEPT = '.pdf,.docx,.xlsx,.md,.txt,.csv,.html,.htm'
