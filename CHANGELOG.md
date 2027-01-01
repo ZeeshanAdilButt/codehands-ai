@@ -6,7 +6,8 @@ from the library, or makes bundles that an older version cannot run, says so.
 
 ## [Unreleased]
 
-Rollback: a workflow with a `flow/wait`, `agents/read-file` or `flow/run-workflow` box does not run on an older version. Cancel its waiting runs first. An
+Rollback: a workflow with a `flow/wait`, `agents/read-file` or `flow/run-workflow` box does not run on an older version. Nor does one with `code/gather`,
+`code/compare-answers`, `agents/judge`, `code/reconcile`, or the quotes, lists and subject of `agents/extract-fields` and `code/fill-letter`. Cancel its waiting runs first. An
 older version does not know `due_in` and `need` of `reviews/person`: it waits without an end, and takes one yes where two
 are asked for, so answer those reviews first. The database change only adds, so an older version can use the database.
 
@@ -23,6 +24,8 @@ before runs has no number after the next upgrade: it is used, but the screen say
 - The support example answers from documents under Knowledge instead of a table of articles. A workflow that was deployed before keeps its table.
 - A website, codehandsai.com, in the folder `site`, and the first Windows app to download from the releases page.
 - `agents/read-file` reads any attachment, scans and photos too: files with text are read as before, and only pages without text go to a Claude model such as Haiku.
+- Two blueprints: `referral-letters` for medical practices (a letter is checked for gaps, the sender is asked once after a person agreed, and a person sets every queue and priority) and `claim-first-notice` for insurers (a loss reported by email is confirmed, compared with the policy and opened as a claim file, with a motor and a home specialist workflow). Tested with stand-in models and systems only.
+- `triggers/email` gives the `date` of the mail when it has one.
 - A second sample in `clients/demo-shop`: expense claims, from an emailed receipt to a row on the Data screen, with a script to show it to people.
 - The file of a sample, such as a PDF order, opens from Review and from its run. Before, it said that the run has no such document.
 - Every prompt that Ask AI writes says that what comes in is data, as the prompts of the examples do, so a note hidden in a document or an email is not followed.
@@ -80,9 +83,12 @@ before runs has no number after the next upgrade: it is used, but the screen say
   what is live are marked. Versions shows the files each version runs with.
 - Workflows can run with the Claude Code or Codex on your own computer, without an API key: **Run workflows with** in AI
   settings, or one click on Home. A run says who answered. Existing deployments keep practice answers until you change them.
+- Steps for any trade: `code/gather` (one list out of a loop, and what is missing from it), `code/compare-answers` (where sources agree and differ), `agents/judge` (rates a text against your questions; the cases it cannot tell go to a person) and `code/reconcile` (what should be there against what is there). `agents/extract-fields` and `code/fill-letter` moved from two blueprints into the library. Extract fields can check in code that the words of each value are in the text, and take lists. A client folder with a component of its own under one of the four new names has to rename it. See "Parts for any trade" in `docs/extending.md`.
+- The settings of these steps are fields on the canvas, such as the questions of a judge, instead of JSON.
 
 ### Fixed
 
+- `code/claim-once` named a changed line without a quantity as "undefined of ...". It now says only what the line is.
 - Try and change runs the sample that the list shows. On a slow computer, Run could start the one that was chosen before; it now waits until the new one is there.
 - A computer that is too busy to say who is signed in to Claude Code or Codex gets more time, and the message says that. Before, it said that you are not signed in.
 - An app that is already installed offers the newer version of an example, in Try and change and under Run a test. The button makes it the draft, with your prompts and models. Before, the old steps stayed and nothing said so.

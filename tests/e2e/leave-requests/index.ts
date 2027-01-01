@@ -1,7 +1,6 @@
 import type { Http, HttpRequest, HttpResponse, ModelRequest } from '@ap/ports'
 import { defineBlueprint } from '@ap/blueprints'
 import { addFakeApi } from '../../../blueprints/_kit.ts'
-import extractFields from '../../../blueprints/document-intake/components/extract-fields.ts'
 import checkBalance from './components/check-balance.ts'
 import recordLeave from './components/record-leave.ts'
 
@@ -57,7 +56,7 @@ export function leaveReader(req: ModelRequest): unknown {
 }
 
 export default defineBlueprint(import.meta.url, {
-  components: [extractFields, checkBalance, recordLeave],
+  components: [checkBalance, recordLeave],
   fakeModel: leaveReader,
   async setup(p, tenantId) {
     const bamboo = new FakeBambooHR()

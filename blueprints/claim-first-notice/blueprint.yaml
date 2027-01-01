@@ -1,0 +1,20 @@
+name: claim-first-notice
+title: First notice of a claim for an insurer
+summary: Somebody reports a loss to their insurer in their own words. They get a confirmation at once, the facts are laid beside the policy, and the papers still needed are listed. Injuries, doubts and possible repeats go to a claims handler before the claim file is opened.
+problem: People report a loss in their own words, often without a policy number. Each kind of loss needs other papers, and the clock for a first answer is already running.
+business_types: [insurance, insurance-broker]
+tags: [insurance, insurer, loss, policy, accident, damage, motor, home, claims handler]
+systems:
+  - { name: claims-policies, kind: database (read only), why: to look up whether the policy is known and was in force on the day }
+  - { name: claims-system, kind: http, why: to open the claim file }
+  - { name: claims-mail, kind: http, why: to confirm that the message has arrived }
+people_in_the_loop:
+  - A claims handler, for injuries, unclear notices, statements about promises and possible repeats
+  - The team lead, who is named when the time for an answer is up
+interview:
+  - How do people report a loss to you (email, form, phone)?
+  - Which kinds of loss do you take, and which papers does each need?
+  - Where are your policies kept, and can we read them?
+  - Who looks at injuries and unclear notices, and how fast?
+  - Where is a claim file opened today?
+  - What may your first confirmation say?

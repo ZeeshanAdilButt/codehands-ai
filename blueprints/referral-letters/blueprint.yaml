@@ -1,0 +1,19 @@
+name: referral-letters
+title: Incoming referral letters for a medical practice
+summary: Each referral letter is read on the day it comes, and the practice that sent it is asked once for what is missing. A person gives every letter its queue and its priority. It is office work only and never judges how urgent a patient is.
+problem: Referral letters arrive as scans and PDFs. Some lack a date of birth, a question or a page. Staff find out late, and the patient waits.
+business_types: [healthcare, medical-practice, clinic]
+tags: [referrals, letters, patients, practice, scans, secretary, outpatient]
+systems:
+  - { name: referral-list, kind: http, why: to put the decided letter on the referral list of the practice }
+  - { name: referral-mail, kind: http, why: to ask the referring practice for what is missing }
+people_in_the_loop:
+  - The practice secretary, before any question goes out, within four hours
+  - A person in the practice, who decides the queue and the priority of every letter
+interview:
+  - How do referral letters reach you (scan, fax, PDF, upload)?
+  - Which details must a letter have before you can plan it?
+  - Where is your list of referring practices and their addresses?
+  - Who checks a question before it goes out, and how fast?
+  - Which queues and priorities do you use, and who may set them?
+  - Where is the referral list kept today?

@@ -15,6 +15,8 @@ export default defineComponent({
     subject: z.string(),
     body: z.string(),
     attachments: z.array(AttachmentRef).default([]),
+    /** When it was sent, as its sender's mail program says. Not every mail has it. */
+    date: z.string().optional(),
   }),
   output: z.object({
     messageId: z.string(),
@@ -25,8 +27,9 @@ export default defineComponent({
     subject: z.string(),
     body: z.string(),
     attachments: z.array(AttachmentRef),
+    date: z.string().optional(),
   }),
   async run({ input }) {
-    return { messageId: input.messageId, from: input.from, fromDomain: domainOf(input.from), ...(input.to ? { to: input.to } : {}), subject: input.subject, body: input.body, attachments: input.attachments }
+    return { messageId: input.messageId, from: input.from, fromDomain: domainOf(input.from), ...(input.to ? { to: input.to } : {}), subject: input.subject, body: input.body, attachments: input.attachments, ...(input.date ? { date: input.date } : {}) }
   },
 })

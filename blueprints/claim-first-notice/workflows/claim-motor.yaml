@@ -1,0 +1,34 @@
+workflow: claim-motor
+description: The motor specialist of the first notice. It reads the details that only matter for a vehicle and lists the papers and details that are still needed. It writes to nobody.
+nodes:
+  notice:
+    use: triggers/email
+    label: Gets the notice
+    config: { mailbox: claims }
+  details:
+    use: agents/extract-fields
+    label: Read the vehicle details
+    config:
+      model: fake-reader
+      prompt: claim-details.main
+      docType: damage to a vehicle
+      quotes: true
+      tries: 1
+      fields:
+        - { name: plate, label: Registration number of the customer's vehicle, type: string }
+        - { name: otherDriver, label: Name or registration number of the other driver, type: string }
+        - { name: whereIsTheVehicle, label: Where the vehicle is now, type: string }
+    in: { text: $.trigger.body }
+  papers:
+    use: code/papers-needed
+    label: List what is still needed
+    config:
+      papers:
+        - { name: photos of the damage, files: [photo, picture, img] }
+        - { name: an estimate for the repair, files: [estimate, quote, garage] }
+        - { name: the police report or its number, files: [police] }
+      details: { plate: the registration number of the vehicle, otherDriver: name and registration number of the other driver, whereIsTheVehicle: where the vehicle can be looked at }
+    in: { read: $.nodes.details, attachments: $.trigger.attachments }
+edges:
+  - notice -> details
+  - details -> papers

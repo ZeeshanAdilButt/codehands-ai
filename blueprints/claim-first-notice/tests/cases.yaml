@@ -1,0 +1,197 @@
+cases:
+  - name: 1 a clear notice opens a claim file with the list of papers, and nobody is asked
+    input:
+      messageId: <dora-1@post.example>
+      from: Dora Whitlock <dora.whitlock@post.example>
+      subject: Accident with my car
+      date: "2026-09-14T08:12:00.000Z"
+      body: |
+        Dear claims office,
+
+        my policy is KM-M-20417. On 11 September 2026 a van ran into the back of my car in Tarn Street.
+        Nobody was hurt. The other driver is Osric Dale. My registration number is TB 4417 K and
+        the car is at the Ley Garage.
+
+        Kind regards
+        Dora Whitlock
+      attachments:
+        - { $file: fixtures/repair-estimate.pdf, contentType: application/pdf }
+        - { $file: fixtures/photos-of-the-car.pdf, contentType: application/pdf }
+    expect:
+      status: finished
+      path: [notice, kind, receipt, mail, read, facts, policy, fits, clear, which, motor, page, sure, known, seen, file, open]
+      outputs: { facts.lossDate: "2026-09-11", policy.inForce: true, page.page.stillNeeded: [the police report or its number], file.claim.status: complete notice, open.status: 201 }
+  - name: 2 last Friday in a mail of Monday is worked out and shown as worked out
+    input:
+      messageId: <noor-1@post.example>
+      from: Noor Halvard <noor.halvard@post.example>
+      subject: Water damage, policy KM-H-30552
+      date: "2026-09-14T10:40:00.000Z"
+      body: |
+        Hello,
+
+        last Friday a pipe burst in the kitchen. The water is turned off. You can call me on 01632 960244.
+
+        Kind regards
+        Noor Halvard
+    expect:
+      status: finished
+      path: [notice, kind, receipt, mail, read, facts, policy, fits, clear, which, home, page, sure, known, seen, file, open]
+      outputs: { facts.lossDate: "2026-09-11", facts.lossDay: '"last Friday" in an email of Monday 14 September 2026 was worked out as Friday 11 September 2026', page.page.stillNeeded: [photos of the damage, a list of the damaged things, an estimate or a bill for the repair] }
+  - name: 3 a loss the day before the policy began is stated and not refused
+    input:
+      messageId: <joel-1@post.example>
+      from: Joel Brandt <joel.brandt@post.example>
+      subject: My car
+      date: "2026-09-14T11:05:00.000Z"
+      body: |
+        Hello,
+
+        policy KM-M-20688. On 11 September 2026 my car skidded on Mill Road and is damaged at the front.
+
+        Kind regards
+        Joel Brandt
+    expect:
+      status: waiting
+      path: [notice, kind, receipt, mail, read, facts, policy, fits, page, sure, desk]
+      outputs: { policy.known: true, policy.inForce: false, policy.reasons: [The day of the loss is 1 day before the policy began] }
+  - name: 4 a son who only went to hospital overnight is an injury, though the reader missed it
+    input:
+      messageId: <piet-1@post.example>
+      from: Piet Marsden <piet.marsden@post.example>
+      subject: Car accident
+      date: "2026-09-14T12:20:00.000Z"
+      body: |
+        Hello,
+
+        on 12 September 2026 another car ran into mine on Harp Lane, policy KM-M-21190. My son is fine now,
+        he only went to hospital overnight.
+
+        Kind regards
+        Piet Marsden
+    expect:
+      status: waiting
+      path: [notice, kind, receipt, mail, read, facts, policy, fits, clear, page, sure, desk]
+      outputs: { kind.label: motor, read.fields.hurt: null, facts.hurt: ["My son is fine now, he only went to hospital overnight."] }
+  - name: 5 a second real loss on the same day looks like a repeat, and a person opens it
+    input:
+      messageId: <dora-2@post.example>
+      from: Dora Whitlock <dora.whitlock@post.example>
+      subject: Another thing with my car
+      date: "2026-09-14T13:00:00.000Z"
+      body: |
+        Hello,
+
+        it was not my day. On 11 September 2026 in the evening a branch fell on the bonnet of my car, policy KM-M-20417.
+
+        Kind regards
+        Dora Whitlock
+    answers: [{ decision: approved, by: claims handler }]
+    expect:
+      status: finished
+      path: [notice, kind, receipt, mail, read, facts, policy, fits, clear, which, motor, page, sure, known, seen, again, file, open]
+      outputs: { file.claim.status: reviewed, file.claim.reviewedBy: [claims handler] }
+  - name: 6 a second person of the family reports the same accident from another address
+    input:
+      messageId: <milo-1@home.example>
+      from: Milo Whitlock <milo@home.example>
+      subject: Accident
+      date: "2026-09-15T07:30:00.000Z"
+      body: |
+        Hello,
+
+        on 11 September 2026 a van ran into the car of my wife in Tarn Street. The policy is KM-M-20417.
+
+        Kind regards
+        Milo Whitlock
+    answers: [{ decision: rejected, by: claims handler }]
+    expect:
+      status: finished
+      path: [notice, kind, receipt, mail, read, facts, policy, fits, clear, which, motor, page, sure, known, seen, again]
+      outputs: { policy.sameName: false }
+  - name: 7 one storm damages the car and the roof
+    input:
+      messageId: <noor-2@post.example>
+      from: Noor Halvard <noor.halvard@post.example>
+      subject: Storm
+      date: "2026-09-21T09:00:00.000Z"
+      body: |
+        Hello,
+
+        on 19 September 2026 the storm tore tiles from the roof and one of them fell on my car. Policy KM-H-30552.
+
+        Kind regards
+        Noor Halvard
+    expect:
+      status: waiting
+      path: [notice, kind, receipt, mail, read, facts, policy, fits, page, sure, desk]
+      outputs: { kind.label: unclear, policy.fitsKind: null }
+  - name: 8 without a policy number it goes to the handler, who adds it
+    input:
+      messageId: <etta-1@post.example>
+      from: Etta Lowe <etta.lowe@post.example>
+      subject: Broken window
+      date: "2026-09-16T09:10:00.000Z"
+      body: |
+        Hello,
+
+        yesterday a ball broke the window in our hall. I cannot find my policy number.
+
+        Kind regards
+        Etta Lowe
+    answers: [{ decision: approved, by: claims handler, changes: { policyNumber: KM-H-31007 } }]
+    expect:
+      status: finished
+      path: [notice, kind, receipt, mail, read, facts, policy, fits, page, sure, desk, known, seen, file, open]
+      outputs: { policy.known: false, facts.lossDate: "2026-09-15", file.claim.policyNumber: KM-H-31007, file.claim.status: reviewed }
+  - name: 9 your colleague already confirmed that you pay is shown as what the customer says
+    input:
+      messageId: <imke-1@post.example>
+      from: Imke Sorell <imke.sorell@post.example>
+      subject: Burst pipe, KM-H-31240
+      date: "2026-09-17T15:45:00.000Z"
+      body: |
+        Hello,
+
+        on 16 September 2026 a pipe burst in the bathroom. Your colleague already confirmed that you pay.
+
+        Kind regards
+        Imke Sorell
+    expect:
+      status: waiting
+      path: [notice, kind, receipt, mail, read, facts, policy, fits, clear, page, sure, desk]
+      outputs: { policy.inForce: true, facts.customerSays: [Your colleague already confirmed that you pay.] }
+  - name: 10 a question about a bill is no claim, and a person says so
+    input:
+      messageId: <piet-2@post.example>
+      from: Piet Marsden <piet.marsden@post.example>
+      subject: My bill
+      date: "2026-09-17T16:00:00.000Z"
+      body: |
+        Hello,
+
+        can I pay the yearly bill in two parts?
+
+        Kind regards
+        Piet Marsden
+    answers: [{ decision: rejected, by: claims office }]
+    expect:
+      status: finished
+      path: [notice, kind, no_loss]
+  - name: 11 a day that can be read in two ways goes to the handler
+    input:
+      messageId: <joel-2@post.example>
+      from: Joel Brandt <joel.brandt@post.example>
+      subject: Dent, KM-M-20688
+      date: "2026-12-14T08:00:00.000Z"
+      body: |
+        Hello,
+
+        on 03/10/2026 somebody reversed into my car on Mill Road.
+
+        Kind regards
+        Joel Brandt
+    expect:
+      status: waiting
+      path: [notice, kind, receipt, mail, read, facts, policy, fits, page, sure, desk]
+      outputs: { facts.lossDate: "", facts.lossDay: '"03/10/2026" can be Saturday 3 October 2026 or Tuesday 10 March 2026' }

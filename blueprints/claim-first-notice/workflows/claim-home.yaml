@@ -1,0 +1,34 @@
+workflow: claim-home
+description: The home specialist of the first notice. It reads the details that only matter for a home and lists the papers and details that are still needed. It writes to nobody.
+nodes:
+  notice:
+    use: triggers/email
+    label: Gets the notice
+    config: { mailbox: claims }
+  details:
+    use: agents/extract-fields
+    label: Read the details of the home
+    config:
+      model: fake-reader
+      prompt: claim-details.main
+      docType: damage to a home
+      quotes: true
+      tries: 1
+      fields:
+        - { name: rooms, label: Which rooms or parts of the home, type: string }
+        - { name: stopped, label: Whether the cause has been stopped, type: string }
+        - { name: phone, label: A telephone number for a visit, type: string }
+    in: { text: $.trigger.body }
+  papers:
+    use: code/papers-needed
+    label: List what is still needed
+    config:
+      papers:
+        - { name: photos of the damage, files: [photo, picture, img] }
+        - { name: a list of the damaged things, files: [list, inventory] }
+        - { name: an estimate or a bill for the repair, files: [estimate, quote, bill, invoice] }
+      details: { rooms: which rooms are damaged, stopped: whether the cause has been stopped, phone: a telephone number for a visit }
+    in: { read: $.nodes.details, attachments: $.trigger.attachments }
+edges:
+  - notice -> details
+  - details -> papers

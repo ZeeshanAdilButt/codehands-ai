@@ -1,0 +1,198 @@
+workflow: claim-first-notice
+description: Somebody reports a loss by email. They get a fixed confirmation, the facts are read and compared with the policy, a specialist workflow lists the papers still needed, and a claim file is opened. Everything doubtful goes to a claims handler first.
+nodes:
+  notice:
+    use: triggers/email
+    label: Notice arrives
+    config: { mailbox: claims }
+  kind:
+    use: routes/classify
+    label: What was lost
+    config: { prompt: claim-kind.main, model: fake-fast, classes: [motor, home, unclear, no_claim] }
+    in: { subject: $.trigger.subject, body: $.trigger.body }
+  no_loss:
+    use: reviews/person
+    label: Really no claim
+    config: { who: claims office, question: "This mail does not seem to report a loss. Is it a claim after all? Yes takes it in as a notice. No leaves the answer to you.", due_in: 4h, remind: true, escalate_to: the team lead }
+    in: { data: $.trigger }
+
+  # a fixed text: no model writes to a customer, and it promises nothing
+  receipt:
+    use: actions/send-email
+    label: Confirm we have it
+    config: { connection: claims-mail, retry_for: 10m, retry_every: 1m, on_fail: skip }
+    in:
+      to: $.trigger.from
+      inReplyTo: $.trigger.messageId
+      subject: We have your message
+      text: |
+        Hello,
+
+        your message has reached the claims office of Keelmark Insurance. We will write to you
+        with what we need next.
+
+        If anybody is in danger, please call the emergency number first. If you have photos of
+        the damage, please keep them.
+
+        This email only confirms that your message is here.
+
+        Kind regards
+        The claims office, Keelmark Insurance
+
+  mail:
+    use: code/fill-letter
+    label: Subject and text together
+    config: { subject: "{{subject}}", text: "{{subject}}\n\n{{body}}" }
+    in: { data: $.trigger }
+  read:
+    use: agents/extract-fields
+    label: Read the facts
+    config:
+      model: fake-reader
+      prompt: claim-facts.main
+      docType: first notice
+      quotes: true
+      tries: 2
+      fields:
+        - { name: policyNumber, label: Policy number, type: string, required: false }
+        - { name: lossDay, label: When it happened, type: string }
+        - { name: place, label: Where it happened, type: string, required: false }
+        - { name: whatHappened, label: What happened, type: string }
+        - { name: reportedBy, label: Name of the person who writes, type: string, required: false }
+        - { name: hurt, label: Words about anybody hurt or seen by a doctor, type: string, required: false }
+    in: { text: $.nodes.mail.text }
+  facts:
+    use: code/claim-facts
+    label: Work out the day, look for injuries
+    config: { timezone: Europe/London }
+    in: { notice: $.nodes.read, text: $.nodes.mail.text, kind: $.nodes.kind.label, date: $.trigger.date }
+  policy:
+    use: code/policy-facts
+    label: Look up the policy
+    config: { connection: claims-policies, tries: 1, retry_for: 1h, retry_every: 5m, on_fail: skip }
+    in: { claim: $.nodes.facts, kind: $.nodes.kind.label, from: $.trigger.from }
+  fits:
+    use: decisions/rules
+    label: Does the policy fit
+    config: { rules: [data.known == true, data.inForce == true, data.fitsKind == true] }
+    in: { data: $.nodes.policy }
+  clear:
+    use: decisions/rules
+    label: Is the notice clear
+    config: { rules: [data.reasonCount == 0] }
+    in: { data: $.nodes.facts }
+
+  # each specialist is a workflow of its own, with its own page, cost and tests
+  which:
+    use: decisions/rules
+    label: Motor or home
+    config: { rules: [data.label == motor] }
+    in: { data: $.nodes.kind }
+  motor:
+    use: flow/run-workflow
+    label: Motor specialist
+    config: { workflow: claim-motor }
+    in: { messageId: $.trigger.messageId, from: $.trigger.from, subject: $.trigger.subject, body: $.nodes.mail.text, attachments: $.trigger.attachments }
+  home:
+    use: flow/run-workflow
+    label: Home specialist
+    config: { workflow: claim-home }
+    in: { messageId: $.trigger.messageId, from: $.trigger.from, subject: $.trigger.subject, body: $.nodes.mail.text, attachments: $.trigger.attachments }
+
+  page:
+    use: code/claim-page
+    label: Put it on one page
+    in:
+      kind: $.nodes.kind.label
+      from: $.trigger.from
+      attachments: $.trigger.attachments
+      facts: $.nodes.facts
+      policy: $.nodes.policy
+      specialist: { first: [$.nodes.motor.output, $.nodes.home.output] }
+      error: { first: [$.nodes.motor.error, $.nodes.home.error] }
+      receipt: $.nodes.receipt.sent
+  sure:
+    use: decisions/rules
+    label: Anything for a person
+    config: { rules: [data.reasonCount == 0] }
+    in: { data: $.nodes.page }
+  desk:
+    use: reviews/person
+    label: Handler decides
+    config: { who: claims handler, question: "Please look at this notice and correct it. Yes opens the claim file. No opens none: only when you deal with it in another way.", due_in: 4h, remind: true, escalate_to: the team lead }
+    in: { data: $.nodes.page.page, why: $.nodes.page.reasons }
+
+  # right before the file is opened, so that one a handler worked on is remembered too
+  known:
+    use: decisions/rules
+    label: Policy and day known
+    config: { rules: [data.policyNumber exists, data.lossDate exists] }
+    in: { data: { first: [$.nodes.desk.data, $.nodes.page.page] } }
+  seen:
+    use: code/claim-once
+    label: Reported before
+    config: { table: claim_notices_seen }
+    in:
+      who: { first: [$.nodes.desk.data.policyNumber, $.nodes.page.page.policyNumber] }
+      number: { first: [$.nodes.desk.data.lossDate, $.nodes.page.page.lossDate] }
+      about: $.nodes.page.about
+      message: $.trigger.messageId
+  again:
+    use: reviews/person
+    label: Repeat or a second loss
+    config: { who: claims handler, question: "There is a notice for this policy and this day already. Is this another loss? Yes opens a second claim file. No opens none, because it is the same one.", due_in: 4h, remind: true, escalate_to: the team lead }
+    in: { data: { first: [$.nodes.desk.data, $.nodes.page.page] }, why: $.nodes.seen.why }
+  file:
+    use: code/claim-file
+    label: Write down who looked
+    in:
+      page: { first: [$.nodes.again.data, $.nodes.desk.data, $.nodes.page.page] }
+      lookedUp: $.nodes.facts.policyNumber
+      reasons: $.nodes.page.reasons
+      desk: $.nodes.desk.decision
+      deskBy: $.nodes.desk.by
+      again: $.nodes.again.decision
+      againBy: $.nodes.again.by
+      repeat: $.nodes.seen.why
+  open:
+    use: actions/http-request
+    label: Open the claim file
+    config: { connection: claims-system, method: POST, path: /claims }
+    in: { body: $.nodes.file.claim }
+edges:
+  - notice -> kind
+  - kind.motor -> receipt
+  - kind.home -> receipt
+  - kind.unclear -> receipt
+  - kind.no_claim -> no_loss
+  - no_loss.approved -> receipt
+  # no confirmation here: two mail programs could answer each other for days
+  - no_loss.expired -> mail
+  - receipt -> mail
+  - mail -> read
+  - read -> facts
+  - facts -> policy
+  - policy -> fits
+  - fits.yes -> clear
+  - fits.no -> page
+  - clear.yes -> which
+  - clear.no -> page
+  - which.yes -> motor
+  - which.no -> home
+  - motor.finished -> page
+  - motor.failed -> page
+  - home.finished -> page
+  - home.failed -> page
+  - page -> sure
+  - sure.yes -> known
+  - sure.no -> desk
+  - desk.approved -> known
+  - desk.expired -> known
+  - known.yes -> seen
+  - known.no -> file
+  - seen.new -> file
+  - seen.same -> again
+  - seen.changed -> again
+  - again.approved -> file
+  - again.expired -> file
+  - file -> open
