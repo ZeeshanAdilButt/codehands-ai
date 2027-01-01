@@ -56,6 +56,8 @@ export interface RunEnv {
   checkCancelled?: () => Promise<void>
   /** Set inside a for-each that runs items at once: nothing there can pause the run. */
   noPause?: boolean
+  /** Lets go of the run until it is answered. The graph gives it, so a pause belongs to its own run where no async context exists (a browser). */
+  pause?: (value: unknown) => unknown
   /** Ids of review boxes, to tell whether a person looked at this run. */
   reviewIds: string[]
   /** Boxes that send an email whose reply a later box waits for. */
@@ -68,6 +70,8 @@ export interface BoxResult {
   output: unknown
   port: string
 }
+
+const pause = (env: RunEnv, value: unknown) => (env.pause ?? interrupt)(value)
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
@@ -701,7 +705,7 @@ export class Harness {
       // what is waited for is started after the wait is written down, so its end always finds the wait. It is asked for
       // again when the box starts again, and may be over by the time the row is read once more
       if (o.begin && !begun) { begun = true; await o.begin(id); continue }
-      interrupt({ waitId: id, nodeId, kind: w.kind, until: w.dueAt?.toISOString() })
+      pause(env, { waitId: id, nodeId, kind: w.kind, until: w.dueAt?.toISOString() })
     }
   }
 
@@ -776,7 +780,7 @@ export class Harness {
       })
       await this.deps.sink.write({ ...ids, type: 'review.asked', nodeId, key: `review:${nodeId}:${visit}:asked`, data: { reviewId, visit, question: payload.question, data: payload.data, options: payload.options } })
     }
-    const answer = interrupt({ reviewId, nodeId, question: payload.question }) as HumanAnswer
+    const answer = pause(env, { reviewId, nodeId, question: payload.question }) as HumanAnswer
     // only reached after resume
     await env.db.query(`update reviews set status = 'answered', answer = $2::jsonb, answered_by = $3, answered_at = coalesce(answered_at, now()) where id = $1`, [reviewId, safe.json(answer), answer.by ?? null])
     // over already when the answer came through `answerReview`; not when a caller handed it straight to the engine

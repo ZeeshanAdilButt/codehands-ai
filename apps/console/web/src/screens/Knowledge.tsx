@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { DEL, PATCH, POST, go, useGet } from '../api'
+import { browserShell } from '../browser-shell'
 import { PassageText, Passages, WAY, under, type Answer } from '../Passages'
 import { Async, EmptyState, ScrollTable, Section, ago, exact, num, plural, useAct } from '../operate-ui'
 import { Button, Chip, DataTable, Dialog, Fact, Facts, Field, Icon, IconButton, Input, Menu, Notice, PageHeader, Select, Tabs, Textarea, confirmDialog, toast } from '../ui'
@@ -303,7 +304,7 @@ function SettingsForm({ d, saved }: { d: Full; saved: (s: { embedding: boolean; 
         <Fact title="Model for meaning" hint="Claude does not offer one">
           <div className="kn-set">
             <Field label="Embedding model" help={s.embedding && !own ? `Your documents and every question are sent to OpenAI. About $${((tokens * (price ?? 0)) / 1e6).toFixed(4)} to prepare these documents once.` : own ? 'Any server that speaks the OpenAI language, such as Ollama on this computer. Its address is in AI settings.' : 'Off. Nothing is sent anywhere, and search by words is free.'}>
-              <Select value={model} onChange={(e) => pick(e.target.value)}><option value="">None</option>{d.embeddings.openai.map((m) => <option key={m.model} value={m.model}>OpenAI {m.model}</option>)}<option value="own">Your own server</option></Select>
+              <Select value={model} onChange={(e) => pick(e.target.value)}><option value="">None</option>{d.embeddings.openai.map((m) => <option key={m.model} value={m.model}>OpenAI {m.model}</option>)}{!browserShell() && <option value="own">Your own server</option>}</Select>
             </Field>
             {own && <Field label="Name of the model" help="For example nomic-embed-text"><Input value={s.embedding!.model} onChange={(e) => setS({ ...s, embedding: { provider: 'compatible', model: e.target.value } })} /></Field>}
             {s.embedding && !d.embeddings.ready[s.embedding.provider] && <Notice tone="warn">{own ? 'No address is saved for your own server.' : 'No OpenAI key is saved.'} <a href="#/settings">Open AI settings</a></Notice>}

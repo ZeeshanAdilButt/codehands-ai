@@ -2,6 +2,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { Guest, Hosted, POST, getTenant, setTenant, useGet, useHash } from './api'
 import { useAttention } from './attention'
 import { ChangePassword, FirstPasswordBanner } from './Account'
+import { browserShell, notInBrowser } from './browser-shell'
 import { ClientHome } from './ClientView'
 import { SecurityDialog } from './Security'
 import { workflowRows } from './screens/Workflows'
@@ -9,7 +10,7 @@ import { CLIENT_NAV, GROUPS, TABS, activeItem, navFor, needsBuilder, worksWithou
 import { Palette, navCommands, type Command } from './Palette'
 import { agencyRoute } from './Routes'
 import { Projects, ProjectHeader, type ProjectsInfo } from './screens/Projects'
-import { Avatar, Button, ConfirmHost, Dialog, EmptyState, Card, ErrorBox, Field, Icon, IconButton, Loading, Input, KeyHint, Menu, ScreenError, Toaster, Tooltip, toast, useMedia, usePersisted, useScrollHints, type IconName, type MenuItem } from './ui'
+import { Avatar, Button, ConfirmHost, confirmDialog, Dialog, EmptyState, Card, ErrorBox, Field, Icon, IconButton, Loading, Input, KeyHint, Menu, ScreenError, Toaster, Tooltip, toast, useMedia, usePersisted, useScrollHints, type IconName, type MenuItem } from './ui'
 import { WorkflowFolders } from './workflow-names'
 
 interface Me {
@@ -31,6 +32,11 @@ function getTheme(): Theme {
   } catch {
     return 'auto'
   }
+}
+
+/** The version that runs in one browser tab: there is nobody to sign out, and everything it holds can be deleted at once. */
+const startOver = async () => {
+  if (await confirmDialog({ title: 'Delete everything and start over?', body: <p>Your workflows, runs, documents, answers, settings and API keys are deleted from this browser. They are stored nowhere else, so they cannot be brought back.</p>, confirmLabel: 'Delete everything', tone: 'danger' })) browserShell()!.startOver()
 }
 
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 39)
@@ -210,7 +216,7 @@ export function Shell({ me, reloadMe }: { me: Me; reloadMe: () => Promise<void> 
   }
   const cycleTheme = () => setTheme(theme === 'auto' ? 'dark' : theme === 'dark' ? 'light' : 'auto')
 
-  const items = useMemo(() => (isAgency ? navFor({ owner: isOwner, desktop, hosted }) : CLIENT_NAV.filter((n) => n.who === 'agency' || me.memberships.some((m) => m.role === 'client-admin' && m.tenantId === tenant))), [isAgency, isOwner, desktop, hosted, me.memberships, tenant])
+  const items = useMemo(() => (isAgency ? navFor({ owner: isOwner, desktop, hosted }).filter((n) => !notInBrowser(n.path)) : CLIENT_NAV.filter((n) => n.who === 'agency' || me.memberships.some((m) => m.role === 'client-admin' && m.tenantId === tenant))), [isAgency, isOwner, desktop, hosted, me.memberships, tenant])
   const [first, second] = hash.split('?')[0].split('/').filter(Boolean)
   const needProject = desktop && !projectsGet.data!.current && !worksWithoutProject(hash)
   const routed = isAgency && !needProject ? agencyRoute(hash, { owner: isOwner, tenant, projects }) : undefined
@@ -222,7 +228,7 @@ export function Shell({ me, reloadMe }: { me: Me; reloadMe: () => Promise<void> 
     <Card flush><EmptyState icon="users" title="Another workspace">{options.some((o) => o.id === wanted) ? 'Opening it...' : 'This link is for a workspace your account has no seat in.'}</EmptyState></Card>
   ) : !tenant ? (
     <Card flush><EmptyState icon="users" title="No workspace yet">{isAgency ? 'Create the first client workspace with the New client workspace button in the sidebar.' : 'Your account has no workspace yet. Ask your agency.'}</EmptyState></Card>
-  ) : isAgency ? (hosted && needsBuilder(hash) ? <Card flush><EmptyState icon="monitor" title="This is done on your own machine">Building happens in the console on your own machine. This server runs the workflows and takes the reviews. Start the console there to open this screen.</EmptyState></Card> : routed!.el) : <ClientHome tab={first ?? 'overview'} id={second} admin={me.memberships.some((m) => m.role === 'client-admin' && m.tenantId === tenant)} workspace={tenant} />
+  ) : isAgency ? (notInBrowser(hash) ? <Card flush><EmptyState icon="monitor" title="Not in the browser version">This part needs the desktop app or your own server.</EmptyState></Card> : hosted && needsBuilder(hash) ? <Card flush><EmptyState icon="monitor" title="This is done on your own machine">Building happens in the console on your own machine. This server runs the workflows and takes the reviews. Start the console there to open this screen.</EmptyState></Card> : routed!.el) : <ClientHome tab={first ?? 'overview'} id={second} admin={me.memberships.some((m) => m.role === 'client-admin' && m.tenantId === tenant)} workspace={tenant} />
   const wide = /^\/ask\/.+/.test(hash.split('?')[0])
 
   const currentSpace = options.find((o) => o.id === tenant)
@@ -250,7 +256,8 @@ export function Shell({ me, reloadMe }: { me: Me; reloadMe: () => Promise<void> 
       { id: 'a:theme', label: `Change the theme (now ${theme})`, group: 'Actions', icon: 'moon', keywords: 'dark light auto', run: cycleTheme },
       { id: 'a:keys', label: 'Show keyboard shortcuts', group: 'Actions', icon: 'keyboard', hint: '?', run: () => setHelp(true) },
     )
-    if (!desktop) acts.push({ id: 'a:out', label: 'Sign out', group: 'Actions', icon: 'logout', run: () => void signOut() })
+    if (browserShell()) acts.push({ id: 'a:over', label: 'Start over', group: 'Actions', icon: 'trash', keywords: 'delete clear reset everything', run: () => void startOver() })
+    else if (!desktop) acts.push({ id: 'a:out', label: 'Sign out', group: 'Actions', icon: 'logout', run: () => void signOut() })
     const tabs: Command[] = isAgency ? TABS.map((t) => ({ id: `t:${t.path}`, label: t.label, group: 'Go to', icon: 'gauge', keywords: t.keywords, run: () => { location.hash = t.path } })) : []
     return [...navCommands(items), ...tabs, ...acts]
   }, [items, isAgency, isOwner, desktop, hosted, theme, palette])
@@ -301,7 +308,7 @@ export function Shell({ me, reloadMe }: { me: Me; reloadMe: () => Promise<void> 
     ...(['auto', 'light', 'dark'] as Theme[]).map((t) => ({ id: t, label: t === 'auto' ? 'Match my system' : t === 'light' ? 'Light' : 'Dark', icon: (t === 'auto' ? 'monitor' : t === 'light' ? 'sun' : 'moon') as 'monitor', checked: theme === t, onSelect: () => setTheme(t) })),
     { label: '', separator: true },
     { label: 'Keyboard shortcuts', icon: 'keyboard', hint: '?', onSelect: () => setHelp(true) },
-    ...(me.guest ? [{ label: 'Leave the guest visit', icon: 'logout' as const, onSelect: () => void signOut() }] : !desktop ? [{ label: 'Sign-in and security', icon: 'lock' as const, onSelect: () => setSecurity(true) }, { label: 'Change password', icon: 'key' as const, onSelect: () => setChanging(true) }, { label: 'Sign out', icon: 'logout' as const, danger: true, onSelect: () => void signOut() }] : []),
+    ...(me.guest ? [{ label: 'Leave the guest visit', icon: 'logout' as const, onSelect: () => void signOut() }] : browserShell() ? [{ label: 'Start over', icon: 'trash' as const, danger: true, onSelect: () => void startOver() }] : !desktop ? [{ label: 'Sign-in and security', icon: 'lock' as const, onSelect: () => setSecurity(true) }, { label: 'Change password', icon: 'key' as const, onSelect: () => setChanging(true) }, { label: 'Sign out', icon: 'logout' as const, danger: true, onSelect: () => void signOut() }] : []),
     ...(me.version ? [{ label: `Version ${me.version}`, heading: true } as MenuItem] : []),
     ...(about.data?.boxIsolation === false ? [{ label: 'Step isolation is off', heading: true } as MenuItem] : []),
   ]
@@ -384,7 +391,7 @@ export function Shell({ me, reloadMe }: { me: Me; reloadMe: () => Promise<void> 
         <div className="side-foot">
           {settings.length > 0 && <nav className="nav" aria-label="Set-up">{settingsLink}</nav>}
           <Menu label="Account and theme" items={themeItems} triggerClass="userbtn" align="start" width={248}
-            trigger={<><Avatar name={me.user.name || me.user.email} /><span className="who"><b>{me.user.name || me.user.email}</b><span>{desktop ? 'This computer' : me.guest ? 'Sample data' : me.user.email}</span></span><Icon name="more" size={16} /></>} />
+            trigger={<><Avatar name={me.user.name || me.user.email} /><span className="who"><b>{me.user.name || me.user.email}</b><span>{desktop ? 'This computer' : browserShell() ? 'Stored in this browser' : me.guest ? 'Sample data' : me.user.email}</span></span><Icon name="more" size={16} /></>} />
         </div>
       </aside>
 

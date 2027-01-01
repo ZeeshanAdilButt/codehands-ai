@@ -67,7 +67,9 @@ Short version. Each row links to the full explanation in [docs/why.md](docs/why.
 
 ## Try it in five minutes
 
-You need Node.js and `pnpm`. Nothing below calls a paid service or leaves your machine.
+With nothing to install: open [app.codehandsai.com](https://app.codehandsai.com). The whole app runs in that one browser tab, with practice systems and, if you want, an API key of your own. [apps/web](apps/web/README.md) says what it leaves out.
+
+On your computer you need Node.js and `pnpm`. Nothing below calls a paid service or leaves your machine.
 
 ```bash
 pnpm install
@@ -163,6 +165,7 @@ Use **Run it again** only when you want one more execution. Real models can char
 | `apps/console` | The web console and its server |
 | `apps/control-api` | The control API and the server wiring |
 | `apps/desktop` | The Windows app |
+| `apps/web` | The same app in one browser tab, without a server |
 | `site` | The website codehandsai.com, plain files with no build |
 | `blueprints/` | The ready-made workflows |
 | `clients/` | Client workflows and components, written by the builder. Git ignores everything here except the samples `demo-shop/northwind-supplies` and `demo-shop/expense-claims` |

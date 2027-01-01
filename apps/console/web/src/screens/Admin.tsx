@@ -2,6 +2,8 @@ import { useState } from 'react'
 import { PUT, POST, useGet, when } from '../api'
 import { nudgeAttention } from '../attention'
 import { LoginNote, useAi, type Readiness } from '../AskWith'
+import { BrowserAi } from '../BrowserAi'
+import { browserShell } from '../browser-shell'
 import { FreeAiCard } from '../FreeAi'
 import { RunWithCard } from '../RunWith'
 import { Button, ErrorBox, Fact, Facts, Field, Input, Loading, PageHeader, Select, StatusText, confirmDialog, toast } from '../ui'
@@ -90,6 +92,7 @@ export function Settings() {
     if (!(await confirmDialog({ title: 'Remove the saved API key?', body: <p>The key is deleted from the encrypted store in this app’s data folder. Features that need it stop working until you paste a key again, or set <code>ANTHROPIC_API_KEY</code> in the environment. Your Claude Code and Codex logins are not affected.</p>, confirmLabel: 'Remove the key', tone: 'danger' }))) return
     await save({ anthropicApiKey: null })
   }
+  if (browserShell()) return <BrowserAi save={save} />
   const keyOk = key.trim() === '' || key.trim().startsWith('sk-')
   return (
     <>

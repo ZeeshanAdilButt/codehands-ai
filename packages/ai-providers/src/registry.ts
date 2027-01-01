@@ -11,6 +11,8 @@ export interface RegistryOptions {
   /** Tests and the scripted walk-through add providers or replace the real ones. */
   extra?: AiProvider[]
   overrides?: Partial<Record<ProviderId, AiProvider>>
+  /** Offers these and no others (a browser has no programs to start, and may call few services). Default: all. */
+  only?: ProviderId[]
   anthropicBaseUrl?: string
   anthropicFetch?: typeof fetch
   /** The Anthropic key saved by the owner, from wherever it is kept encrypted. */
@@ -56,7 +58,7 @@ export class ProviderRegistry {
     }
     for (const provider of o.extra ?? []) real[provider.id] = provider
     for (const [k, v] of Object.entries(o.overrides ?? {})) if (v) real[k] = v
-    this.providers = Object.values(real)
+    this.providers = Object.values(real).filter((p) => !o.only || o.only.includes(p.id))
     for (const p of this.providers) if (p.keyState) p.keyState.onChange = () => (this.cache = undefined)
   }
 

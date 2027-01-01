@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { ApiError, GET, POST, PUT, getTenant, go, useGet, when } from '../api'
+import { browserShell } from '../browser-shell'
 import { readDraft, writeDraft } from '../session-draft'
 import { AskWith } from '../AskWith'
 import { PhaseModels, usePhaseModels, type InterviewPhase } from '../PhaseModels'
@@ -167,7 +168,7 @@ export function AskList() {
             {!busy && why && <span className="small muted">{why}</span>}
           </div>
           {busy && <TurnProgress id={id} provider={provider} continued={!!before} what={into ? 'Reading your change' : 'Reading your description'} />}
-          <p className="small muted">It can work with Gmail and other mail, web APIs, SQL databases, HubSpot, Odoo and Business Central, and read PDF, Word and Excel files.</p>
+          <p className="small muted">{browserShell() ? 'Here a workflow runs with pretend systems. In the desktop app or on your own server it' : 'It'} can work with Gmail and other mail, web APIs, SQL databases, HubSpot, Odoo and Business Central, and read PDF, Word and Excel files.</p>
         </form>
         <section className="ask-list" aria-labelledby="ask-list-t">
           <h2 id="ask-list-t">Pick up where you left off</h2>

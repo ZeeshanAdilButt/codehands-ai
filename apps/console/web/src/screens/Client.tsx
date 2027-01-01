@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { POST, getTenant, useGet } from '../api'
+import { browserShell } from '../browser-shell'
 import { AskWith } from '../AskWith'
 import { PhaseModels, usePhaseModels } from '../PhaseModels'
 import { usageText } from '../usage'
@@ -87,6 +88,9 @@ export function BuildSteps({ d, proj, onChange }: { d: any; proj?: ProjectsInfo;
       setBusy(null)
     }
   }
+
+  // writing and checking code needs a compiler and a program of its own
+  if (browserShell()) return check.needsCode.length ? <Notice>{check.needsCode.length === 1 ? 'One step has' : `${check.needsCode.length} steps have`} no code yet: {check.needsCode.map((n: any) => n.label ?? n.nodeId).join(', ')}. Writing code needs the desktop app or your own server.</Notice> : null
 
   return <>
     {d.files?.includes('spec.json') && <TeamHandoff key={`${proj?.current?.key}/${tenantOf()}/${name}`} tenant={tenantOf()} name={name} project={proj?.current} />}
