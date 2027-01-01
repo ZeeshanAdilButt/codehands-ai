@@ -88,3 +88,53 @@ describe('a number that the sources do not have', () => {
     expect(await judges().grade(T, id, r)).toMatchObject({ verdict: 'pass', warnings: [] })
   })
 })
+
+describe('a question of a person that caught a bad run', () => {
+  it('cannot go together with the other question that caught the same run', async () => {
+    const id = await checklist({ checks: [AA, BB, CC] })
+    const bad = await run('no-aa no-bb')
+    await judges().setHumanLabel(T, bad, 'fail')
+    await judges().calibrate(T, id)
+    await judges().addVersion(T, id, { checks: [CC], ...same })
+    await expect(judges().useVersion(T, id, 2)).rejects.toThrow(new RegExp(`questions "aa" and "bb", the only ones that caught ${bad}`))
+    expect((await judges().get(T, id)).currentVersion).toBe(1)
+    // one of the two is enough to keep the run caught
+    await judges().addVersion(T, id, { checks: [BB, CC], ...same })
+    expect((await judges().useVersion(T, id, 3)).version).toBe(3)
+  })
+
+  it('stays protected after a change to a version that was not tried', async () => {
+    const id = await checklist()
+    const bad = await run('no-bb')
+    await judges().setHumanLabel(T, bad, 'fail')
+    await judges().calibrate(T, id)
+    // the same questions with another model: nothing is lost, and nothing was tried
+    await judges().addVersion(T, id, { checks: [AA, BB], ...same, model: 'fake-other' })
+    expect(await judges().useVersion(T, id, 2)).toMatchObject({ version: 2, previous: 1, warnings: ['This version was not tried on any marked run yet.'] })
+    await judges().addVersion(T, id, { checks: [AA], ...same })
+    await expect(judges().useVersion(T, id, 3)).rejects.toThrow(new RegExp(`question "bb", the only one that caught ${bad}`))
+    expect((await judges().get(T, id)).currentVersion).toBe(2)
+    await judges().useVersion(T, id, 3, { reason: 'tone is checked by a person' })
+    expect((await row(`select detail from audit_log where action = 'judge.version.used' order by id desc limit 1`))[0]!.detail).toMatchObject({ reason: 'tone is checked by a person', lost: [{ id: 'bb', runs: [bad] }] })
+  })
+
+  it('needs a reason when no version with it has read a marked bad run', async () => {
+    const id = await checklist()
+    const bad = await run('no-bb')
+    await judges().setHumanLabel(T, bad, 'fail')
+    await judges().addVersion(T, id, { checks: [AA], ...same })
+    await expect(judges().useVersion(T, id, 2)).rejects.toThrow(/question "bb", which no version was tried with on the one marked bad run.*Check the judge against the marks/)
+    // a version that was seen to fail the run loses nothing
+    await judges().addVersion(T, id, { checks: [AA, { id: 'tone', question: 'Is the tone friendly?' }], ...same })
+    script = (req) => ({ answers: idsOf(req).map((q) => ({ id: q, answer: q === 'tone' ? 'no' : 'yes', quote: '', reason: '' })) })
+    await judges().grade(T, id, bad, { version: 3 })
+    expect((await judges().useVersion(T, id, 3)).version).toBe(3)
+  })
+
+  it('without a marked bad run there is nothing to lose', async () => {
+    const id = await checklist()
+    await judges().setHumanLabel(T, await run('fine'), 'pass')
+    await judges().addVersion(T, id, { checks: [AA], ...same })
+    expect((await judges().useVersion(T, id, 2)).version).toBe(2)
+  })
+})
