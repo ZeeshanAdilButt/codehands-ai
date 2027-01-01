@@ -476,7 +476,7 @@
           x.setAttribute('aria-pressed', x === o ? 'true' : 'false')
           x.classList.toggle('right', k === right)
         })
-        said.textContent = 'The answer is shown below.'
+        said.textContent = 'See the answer below.'
         p.classList.add('answered')
       })
     })
@@ -553,30 +553,30 @@
   }
   function group(id, sel) { return Array.prototype.slice.call(document.getElementById(id).querySelectorAll(sel)) }
   var P = {
-    rp4: ['Returns policy, Who pays for sending goods back', 'We pay when the goods are damaged, wrong or faulty. In all other cases the customer pays the postage.', 'returns-policy#4'],
-    rp3: ['Returns policy, Goods that arrive damaged', 'Send a photo of the damage and of the packaging within 7 days.', 'returns-policy#3'],
+    rp4: ['Returns policy on return shipping', 'We pay for returns if the item is damaged, wrong or faulty. Otherwise, you pay.', 'returns-policy#4'],
+    rp3: ['Returns policy on damaged goods', 'Send a photo of the damage and packaging within 7 days.', 'returns-policy#3'],
     k401: ['Where is my order', '', 'KB-401'],
     k201: ['Reset your password', '', 'KB-201'],
     k102: ['How to get a refund', '', 'KB-102'],
     k501: ['Warranty terms', 'Hardware has a 2 year warranty.', 'KB-501'],
     k301: ['Export fails with a timeout', 'Large exports time out.', 'KB-301'],
   }
-  var damaged = { hits: [['rp4', 85, 1], ['rp3', 57, 1], ['k401', 19, 0]], note: 'The first two passages go to the step that writes the answer, with their source. Three more articles cover less than a fifth of the question and are left out.' }
-  var locked = { hits: [['k301', 20, 1], ['rp3', 20, 1]], note: 'Both passages share only the word \u201Cout\u201D with the question, and neither answers it. The article \u201CReset your password\u201D has none of these words.' }
+  var damaged = { hits: [['rp4', 85, 1], ['rp3', 57, 1], ['k401', 19, 0]], note: 'The AI gets the first two passages and their sources. Three more articles match less than a fifth of the question each, so the app skips them.' }
+  var locked = { hits: [['k301', 20, 1], ['rp3', 20, 1]], note: 'Both results share only “out” with the question. Neither answers it. “Reset your password” has no matching words.' }
   var DATA = [
     [damaged, damaged],
-    [{ hits: [], note: 'No article has the words \u201Cwaranty\u201D or \u201Chardwre\u201D. Nothing is found, the step says so, and a person can take over.' }, { hits: [['k501', 75, 1]], note: 'A word that no article has counts as the closest one, by groups of three letters.' }],
+    [{ hits: [], note: 'No article contains “waranty” or “hardwre”. The app reports no match. A person can take over.' }, { hits: [['k501', 75, 1]], note: 'Groups of three letters help match an unknown word to the closest one.' }],
     [locked, locked],
   ]
-  var WAY = ['Search by words, BM25.', 'Search by words, with typing mistakes allowed.']
+  var WAY = ['Word search (BM25).', 'Word search with spelling help.']
   var qs = group('rs-qs', '.rs-q'), ways = group('rs-ways', '.seg-b'), q = 0, w = 0
 
   function render() {
     out.textContent = ''
     if (w > 1) {
       out.appendChild(el('p', 'rs-none', w === 2
-        ? 'Search by meaning needs an embedding model, and none ran for this page. So there is no order to show here, only what was measured: the right document for 7 of 8 questions.'
-        : 'All ways together are joined by rank, not by score. This also needs the model, so there is no order to show here, only what was measured: the right document for 7 of 8 questions.'))
+        ? 'Search by meaning needs a model that didn’t run on this page. In tests it found the right document for 7 of 8 questions.'
+        : 'Combined search uses each result’s rank. The model didn’t run here. Tests found the right document for 7 of 8 questions.'))
       return
     }
     var d = DATA[q][w]
@@ -597,7 +597,7 @@
       })
       out.appendChild(list)
     }
-    out.appendChild(el('p', 'rs-say', WAY[w] + ' ' + d.note + ' The bar shows how much of the question a passage covers.'))
+    out.appendChild(el('p', 'rs-say', WAY[w] + ' ' + d.note + ' Each bar shows how much of the question matches.'))
   }
   function pick(list, chosen) { list.forEach(function (b) { b.setAttribute('aria-pressed', b === chosen ? 'true' : 'false') }) }
   qs.forEach(function (b, i) { b.addEventListener('click', function () { q = i; pick(qs, b); render() }) })
@@ -605,8 +605,8 @@
   render()
 
   var cuts = group('rs-cut', '.seg-b'), doc = document.getElementById('rs-cutdoc'), say = document.getElementById('rs-cut-say')
-  var whole = 'Each of these seven articles is shorter than the longest passage, 1,200 characters. So each stays whole: 7 passages.'
-  var SAY = ['The seven help articles become 11 passages. The returns policy is cut at its headings into five, and each passage keeps the headings above it.', whole, whole, whole, 'One passage for each document: 7 passages.']
+  var whole = 'Each of the seven articles is under 1,200 characters, so they stay whole as 7 passages.'
+  var SAY = ['The seven articles make 11 passages. The returns policy splits into five parts, each with its headings.', whole, whole, whole, 'One per document gives 7 passages.']
   cuts.forEach(function (b, i) {
     b.addEventListener('click', function () { pick(cuts, b); doc.setAttribute('data-cut', String(i)); say.textContent = SAY[i] })
   })
@@ -817,14 +817,14 @@
       if (next) { chosen(g).setAttribute('aria-pressed', 'false'); next.setAttribute('aria-pressed', 'true') }
     })
     var agent = chosen(groups[0]), model = chosen(groups[1])
-    line.textContent = (agent.disabled ? 'Described in a chat' : 'Built with ' + agent.getAttribute('data-say')) + '. Answered by ' + model.getAttribute('data-say') + '. It runs ' + where.getAttribute('data-say') + '.'
+    line.textContent = (agent.disabled ? 'Describe in chat' : 'Build with ' + agent.getAttribute('data-say')) + '. Use ' + model.getAttribute('data-say') + '. Run ' + where.getAttribute('data-say') + '.'
     var plan = model.hasAttribute('data-plan')
     var text
-    if (place === 'server') text = 'Running on your own server is early. Nobody has started this version from its Docker image yet.'
-    else if (place === 'browser') text = 'Good for a first try. Coding agents and real connections need the Windows app.'
-    else if (model.hasAttribute('data-local')) text = 'The AI runs on your computer too. A small model is fine for short steps.'
-    else if (plan) text = 'Each step counts toward the limit of your plan. You need no API key.'
-    else text = 'Your key is stored encrypted on your computer. You pay the provider for each call.'
+    if (place === 'server') text = 'Server support is early. Nobody has started this version from its Docker image yet.'
+    else if (place === 'browser') text = 'Use an API key. Coding agents and real connections need the Windows app.'
+    else if (model.hasAttribute('data-local')) text = 'The AI runs on your PC. Small models can handle short steps.'
+    else if (plan) text = 'Each step uses part of your plan’s limit. No API key needed.'
+    else text = 'Your key is encrypted on your computer. You pay the provider per request.'
     note.textContent = text
   }
   groups.forEach(function (g) {
@@ -862,15 +862,15 @@
     var ps = all(box, '[data-p]')
     var reply = $('try-reply'), meta = $('try-meta'), saved = $('try-saved'), save = $('try-save'), run = $('try-run')
     var who = $('try-who'), count = $('try-n'), dots = all($('try-d5'), 'i'), theCase = $('try-case')
-    var BASE = 'Hello Mara, you can change the delivery address until the parcel is packed. Open the order and choose Change address.'
+    var BASE = 'Hi Mara, you can change the address until we pack your order. Open it and choose Change address.'
     var stale = function () {
       window.clearTimeout(timer)
       box.setAttribute('data-p', String(p))
       box.setAttribute('data-state', 'stale')
-      who.textContent = p ? 'Your change' : 'Prompt version 3 again'
+      who.textContent = p ? 'Your change' : 'Prompt version 3'
       count.textContent = 'Not run yet'
       dots.forEach(function (d) { d.className = 'wait' })
-      meta.textContent = 'Press Run to score it.'
+      meta.textContent = 'Run tests for a score.'
       saved.textContent = ''
       save.disabled = true
     }
@@ -884,20 +884,20 @@
         if (p) {
           var add = document.createElement('span')
           add.className = 'chg-text'
-          add.textContent = 'This is from the help article \u201CChange a delivery address\u201D.'
+          add.textContent = 'See the help article “Change a delivery address”.'
           reply.appendChild(document.createTextNode(' '))
           reply.appendChild(add)
         }
         dots.forEach(function (d, i) { d.className = !p && i === 4 ? 'off' : '' })
         count.textContent = p ? '5 of 5' : '4 of 5'
         meta.textContent = p ? 'Passed: the article is named' : 'Failed again: the same prompt gives the same answer'
-        theCase.textContent = p ? 'The case that changed: the reply must name the help article it used.' : 'Nothing changed. The same case fails: the reply must name the help article it used.'
+        theCase.textContent = p ? 'The reply must name the help article it used.' : 'The same test failed. The reply must name the help article it used.'
         box.setAttribute('data-state', 'done')
         save.disabled = !p
       }, 650)
     })
     save.addEventListener('click', function () {
-      saved.textContent = 'Saved. The prompt is now version 4, and the new workflow version is on Draft.'
+      saved.textContent = 'Saved as prompt version 4. The new workflow version is a draft.'
       save.disabled = true
     })
     stale()
@@ -918,7 +918,7 @@
       tr.className = 'new'
       var th = document.createElement('th')
       th.scope = 'row'
-      th.textContent = 'Run of today, 09:12'
+      th.textContent = 'Today at 09:12'
       tr.appendChild(th)
       for (var i = 0; i < 3; i++) {
         var td = document.createElement('td'), s = document.createElement('span')
@@ -951,9 +951,9 @@
     }
     go.addEventListener('click', function () { set('ask'); msg.textContent = ''; tick.focus() })
     tick.addEventListener('change', function () { yes.disabled = !tick.checked })
-    no.addEventListener('click', function () { set('idle'); msg.textContent = 'Nothing changed. Version 4 stays live.'; go.focus() })
-    yes.addEventListener('click', function () { set('moved'); msg.textContent = 'Version 5 is live. Version 4 is kept, so you can roll back.'; back.focus() })
-    back.addEventListener('click', function () { set('idle'); msg.textContent = 'Rolled back. Version 4 is live again.'; go.focus() })
+    no.addEventListener('click', function () { set('idle'); msg.textContent = 'Version 4 stays live.'; go.focus() })
+    yes.addEventListener('click', function () { set('moved'); msg.textContent = 'Version 5 is live. You can go back to version 4.'; back.focus() })
+    back.addEventListener('click', function () { set('idle'); msg.textContent = 'Version 4 is live again.'; go.focus() })
     set('ask')
   }
 

@@ -5,14 +5,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
 <title>Code Hands AI: the open source engine for AI agents in production</title>
-<meta name="description" content="Build any AI backend on it: agents, workflows, tests, prompts and versions in one place. Every run is recorded, and a person decides where it matters.">
+<meta name="description" content="Build and run AI agents and workflows on your own computer, with your Claude Code or Codex plan or an API key. You approve risky steps. Every step is recorded.">
 <meta name="theme-color" content="#0b0b0c">
 <link rel="canonical" href="https://codehandsai.com/">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://codehandsai.com/">
 <meta property="og:site_name" content="Code Hands AI">
 <meta property="og:title" content="Code Hands AI: the open source engine for AI agents in production">
-<meta property="og:description" content="Build any AI backend on it: agents, workflows, tests, prompts and versions in one place. Every run is recorded, and a person decides where it matters.">
+<meta property="og:description" content="Build and run AI agents and workflows on your own computer, with your Claude Code or Codex plan or an API key. You approve risky steps. Every step is recorded.">
 <meta property="og:image" content="https://codehandsai.com/og.png?v=9">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
@@ -83,7 +83,7 @@
     </nav>
     <details class="menu">
       <summary>Menu</summary>
-      <nav class="menu-list" aria-label="Main, on a phone">
+      <nav class="menu-list" aria-label="Mobile menu">
         <a href="#connect">Connections</a>
         <a href="#what-you-can-build">What you can build</a>
         <a href="#how-it-works">How it works</a>
@@ -101,7 +101,7 @@
 <section class="hero" aria-labelledby="h">
   <div class="copy">
     <h1 id="h">The open source engine for AI agents <span class="hl">in production.</span></h1>
-    <p class="sub">Build any AI backend on it<span class="sub-x">: agents, workflows, tests, prompts and versions in one place</span>. Every run is recorded, and a person decides where it matters.</p>
+    <p class="sub">Build any AI agent or workflow on it<span class="sub-x"> : with tests, prompts and versions in one place</span>. A person approves risky steps, and every run is recorded.</p>
     <div class="cta">
       <a class="btn btn-main for-desk" href="https://github.com/ZeeshanAdilButt/codehands-ai/releases/latest/download/CodeHandsAI-win-x64.zip">
         <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M10 3v9m0 0 3.5-3.5M10 12 6.5 8.5M4 15.5h12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -110,12 +110,12 @@
       <a class="btn btn-side for-desk" href="https://app.codehandsai.com">Use it in your browser</a>
       <a class="btn btn-main for-phone" href="https://app.codehandsai.com">Try it in your browser</a>
       <a class="win-link for-phone" id="win-link" href="mailto:?subject=Code%20Hands%20AI&amp;body=https%3A%2F%2Fcodehandsai.com">Get the Windows app</a>
-      <p class="win-hint for-phone" id="win-hint" role="status" hidden>This opens an email with the link, so you can send it to your computer.</p>
+      <p class="win-hint for-phone" id="win-hint" role="status" hidden>An email opens with a link you can send to yourself.</p>
     </div>
   </div>
 
   <div class="shots" id="shots">
-    <div class="shot-tabs" role="group" aria-label="Three screens of the app">
+    <div class="shot-tabs" role="group" aria-label="Three app screens">
       <button type="button" class="shot-tab" aria-pressed="true">Build</button>
       <button type="button" class="shot-tab" aria-pressed="false">Decide</button>
       <button type="button" class="shot-tab" aria-pressed="false">Record</button>
@@ -123,28 +123,28 @@
     </div>
     <div class="shot-frame">
       <figure class="shot is-on">
-        <div class="shot-pic"><picture><source media="(max-width: 699px)" srcset="shots/app-wf-steps-main.webp" width="1464" height="972"><img src="shots/app-wf-steps.webp" width="2000" height="1125" alt="The Code Hands AI app with the workflow order-intake open on its Steps tab. Twelve steps are joined by arrows, from Email arrives through Read the order, Check against the ERP and Order desk looks at it to Create the order." fetchpriority="high" decoding="async"></picture><p class="pin pin-south pin-build-1"><span>Every box is a step</span></p><p class="pin pin-north pin-end pin-build-2"><span>A person reviews here</span></p></div>
-        <figcaption>The real app, in its dark theme. This workflow is one of the ready-made examples.</figcaption>
+        <div class="shot-pic"><picture><source media="(max-width: 699px)" srcset="shots/app-wf-steps-main.webp" width="1464" height="972"><img src="shots/app-wf-steps.webp" width="2000" height="1125" alt="Code Hands AI shows the twelve steps of order-intake. An email arrives, the app reads the order, checks company records and shows it to staff before creating it." fetchpriority="high" decoding="async"></picture><p class="pin pin-south pin-build-1"><span>Each box is a step</span></p><p class="pin pin-north pin-end pin-build-2"><span>A person reviews here</span></p></div>
+        <figcaption>The real app. This workflow is one of its ready-made examples.</figcaption>
       </figure>
       <figure class="shot">
-        <div class="shot-pic"><picture><source media="(max-width: 699px)" srcset="shots/app-review-main.webp" width="1464" height="972"><img src="shots/app-review.webp" width="2000" height="1125" alt="The Review screen of the app. An order waits for a person. It says why it stopped: the product WIDGET-9 is not known. Below are the path so far, the email, the fields that were read, and the buttons Approve and Reject." loading="lazy" decoding="async"></picture><p class="pin pin-east pin-decide-1"><span>Why the run stopped</span></p><p class="pin pin-north pin-decide-2"><span>You approve or reject</span></p></div>
-        <figcaption>The real app. A run stopped here, and a person approves or rejects it.</figcaption>
+        <div class="shot-pic"><picture><source media="(max-width: 699px)" srcset="shots/app-review-main.webp" width="1464" height="972"><img src="shots/app-review.webp" width="2000" height="1125" alt="The Review screen shows the unknown product WIDGET-9, the steps so far, the email and order details. A person can choose Approve or Reject." loading="lazy" decoding="async"></picture><p class="pin pin-east pin-decide-1"><span>Why it paused</span></p><p class="pin pin-north pin-decide-2"><span>Approve or reject</span></p></div>
+        <figcaption>The real app. This run waits for a person to approve or reject it.</figcaption>
       </figure>
       <figure class="shot">
-        <div class="shot-pic"><picture><source media="(max-width: 699px)" srcset="shots/app-finished-main.webp" width="1464" height="972"><img src="shots/app-finished.webp" width="2000" height="1125" alt="A finished run in the app. Its ten steps stand in a row, from Email arrives to Create the order, with the time, the cost, the email and what each step read from it." loading="lazy" decoding="async"></picture><p class="pin pin-east pin-record-1"><span>Every step, in order</span></p><p class="pin pin-east pin-record-2"><span>What it wrote</span></p></div>
-        <figcaption>The real app. Every finished run keeps its steps, its time and its cost.</figcaption>
+        <div class="shot-pic"><picture><source media="(max-width: 699px)" srcset="shots/app-finished-main.webp" width="1464" height="972"><img src="shots/app-finished.webp" width="2000" height="1125" alt="A finished run shows ten steps from email to order, with time, cost, the email and the details each step read." loading="lazy" decoding="async"></picture><p class="pin pin-east pin-record-1"><span>Steps in order</span></p><p class="pin pin-east pin-record-2"><span>Step result</span></p></div>
+        <figcaption>The real app. Every run keeps its steps, time and cost.</figcaption>
       </figure>
     </div>
   </div>
-    <p class="fine"><span>It runs with your own Claude Code or Codex plan.</span> <a href="https://github.com/ZeeshanAdilButt/codehands-ai">See the code on GitHub</a></p>
+    <p class="fine"><span>Use your Claude Code or Codex plan or API key.</span> <a href="https://github.com/ZeeshanAdilButt/codehands-ai">See the code on GitHub</a></p>
 </section>
 
 <!-- Decide one yourself -->
 <section class="sec play" id="decide" aria-labelledby="play-h">
   <div class="wrap play-in">
     <div class="play-head">
-      <h2 id="play-h">Now decide one yourself</h2>
-      <p>A real test case runs and stops where a person must decide. Here, that is you.</p>
+      <h2 id="play-h">Try a sample workflow</h2>
+      <p>Choose a test case and see where a person needs to decide.</p>
     </div>
   <div class="stage">
     <div class="app" id="demo" data-state="idle">
@@ -155,8 +155,8 @@
       <div class="app-body sys" id="body">
         <section class="pane pane-map" aria-labelledby="cap2">
           <div class="map-head">
-            <h2 class="cap" id="cap2">Its steps, as they stand in the code</h2>
-            <ul class="legend" id="legend" aria-label="The kinds of steps in this system"></ul>
+            <h2 class="cap" id="cap2">Steps in this workflow</h2>
+            <ul class="legend" id="legend" aria-label="Types of steps"></ul>
           </div>
           <div class="map" id="map"><svg id="map-svg" role="group" aria-labelledby="cap2" focusable="false"></svg></div>
           <p class="map-tip" id="map-tip" aria-live="polite">Point at a step to see its kind.</p>
@@ -174,7 +174,7 @@
                 <button type="button" class="job" aria-pressed="false">Contracts into data<small>8 steps, 7 tests</small></button>
               </div>
             </div>
-            <p class="ch-cap" id="cap3">Hard cases from its tests</p>
+            <p class="ch-cap" id="cap3">Choose a test case</p>
             <div class="cases-list" id="cases" role="group" aria-labelledby="cap3"><button type="button" class="case" aria-pressed="true" disabled>A cell that gives orders to the system</button><button type="button" class="case" aria-pressed="false" disabled>The same number with 300 instead of 200</button><button type="button" class="case" aria-pressed="false" disabled>A scan without any text</button></div>
           </div>
           <div class="runout" id="runout" aria-live="polite">
@@ -194,7 +194,7 @@
         </section>
       </div>
     </div>
-    <p class="note">The steps, the paths and the cases are the ones in the repository.</p>
+    <p class="note">The steps, paths and cases come from the project files.</p>
   </div>
   </div>
 </section>
@@ -206,14 +206,14 @@
       <h2 id="connect-h">Connect your systems. Bring any AI.</h2>
       <p>In the code today. Tested against stand-ins, not yet with real accounts.</p>
     </div>
-    <h3 class="tiles-cap">A run starts with</h3>
+    <h3 class="tiles-cap">What starts a run</h3>
     <ul class="starts">
       <li class="start"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-mail"/></svg><span>An email <small>in the ready-made systems</small></span></li>
       <li class="start"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-calendar"/></svg><span>A schedule <small>tested on its own</small></span></li>
       <li class="start"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-hook"/></svg><span>A webhook <small>tested on its own</small></span></li>
       <li class="start"><img src="logos/slack.svg" alt="" width="18" height="18"><span>A Slack message <small>tested on its own</small></span></li>
     </ul>
-    <h3 class="tiles-cap">It reads from and writes to</h3>
+    <h3 class="tiles-cap">Apps and data sources</h3>
     <ul class="tiles" id="tiles-now">
       <li class="tile"><img src="logos/gmail.svg" alt="" width="24" height="24"><span>Gmail</span></li>
       <li class="tile"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-mail"/></svg><span>SMTP mail <small>sending</small></span></li>
@@ -264,7 +264,7 @@
     <div class="anyai">
       <div class="anyai-head">
         <h3 id="anyai-h">Bring any AI</h3>
-        <p>Each step of a workflow can use a different model.</p>
+        <p>You can use a different AI model for each step.</p>
       </div>
       <ul class="tiles tiles-ai" aria-labelledby="anyai-h">
       <li class="tile"><img src="logos/claude.svg" alt="" width="24" height="24"><span>Claude Code <small>your plan</small></span></li>
@@ -286,35 +286,35 @@
   <div class="wrap">
     <div class="sec-head">
       <h2 id="can-h">What you can build</h2>
-      <p>Each one says honestly where it stands.</p>
+      <p>See what’s in the app and what’s next.</p>
     </div>
     <ul class="fts-key" aria-hidden="true"><li data-mark="now">In the app today</li><li data-mark="works">In the works</li><li data-mark="soon">Coming soon</li></ul>
     <ul class="fts">
-      <li class="ft" data-mark="now"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-doc"/></svg><span class="ft-t">Read documents into data</span><span class="ft-mark">In the app today</span></li>
+      <li class="ft" data-mark="now"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-doc"/></svg><span class="ft-t">Get data from documents</span><span class="ft-mark">In the app today</span></li>
       <li class="ft" data-mark="now"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-route"/></svg><span class="ft-t">Sort and route messages</span><span class="ft-mark">In the app today</span></li>
       <li class="ft" data-mark="now"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-search"/></svg><span class="ft-t">Search your own documents</span><span class="ft-mark">In the app today</span></li>
-      <li class="ft" data-mark="now"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-say"/></svg><span class="ft-t">Answer from your own documents</span><span class="ft-mark">In the app today</span></li>
-      <li class="ft" data-mark="now"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-db"/></svg><span class="ft-t">Check against your systems, then act</span><span class="ft-mark">In the app today</span></li>
-      <li class="ft" data-mark="now"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-gauge"/></svg><span class="ft-t">Score and decide</span><span class="ft-mark">In the app today</span></li>
+      <li class="ft" data-mark="now"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-say"/></svg><span class="ft-t">Answer using your documents</span><span class="ft-mark">In the app today</span></li>
+      <li class="ft" data-mark="now"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-db"/></svg><span class="ft-t">Check records before taking action</span><span class="ft-mark">In the app today</span></li>
+      <li class="ft" data-mark="now"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-gauge"/></svg><span class="ft-t">Decide by score</span><span class="ft-mark">In the app today</span></li>
       <li class="ft ft-you" data-mark="now"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-person"/></svg><span class="ft-t">Ask a person</span><span class="ft-mark">In the app today</span></li>
       <li class="ft" data-mark="now"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-wait"/></svg><span class="ft-t">Wait days for a reply</span><span class="ft-mark">In the app today</span></li>
-      <li class="ft" data-mark="now"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-loop"/></svg><span class="ft-t">Work through a list of items</span><span class="ft-mark">In the app today</span></li>
-      <li class="ft" data-mark="now"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-long"/></svg><span class="ft-t">Long tasks with a plan, checks and sub-agents</span><span class="ft-mark">In the app today</span></li>
-      <li class="ft" data-mark="now"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-models"/></svg><span class="ft-t">Models that back each other up, or vote</span><span class="ft-mark">In the app today</span></li>
+      <li class="ft" data-mark="now"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-loop"/></svg><span class="ft-t">Repeat a step for each item</span><span class="ft-mark">In the app today</span></li>
+      <li class="ft" data-mark="now"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-long"/></svg><span class="ft-t">Plan and check long tasks with AI helpers</span><span class="ft-mark">In the app today</span></li>
+      <li class="ft" data-mark="now"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-models"/></svg><span class="ft-t">Use backup models or let models vote</span><span class="ft-mark">In the app today</span></li>
       <li class="ft" data-mark="now"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-plug"/></svg><span class="ft-t">Tools from MCP servers</span><span class="ft-mark">In the app today</span></li>
       <li class="ft" data-mark="works"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-say"/></svg><span class="ft-t">Chat assistants that answer from your documents and tools, with sources</span><span class="ft-mark">In the works</span></li>
-      <li class="ft" data-mark="works"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-folder"/></svg><span class="ft-t">Document management: collections, versions and a test bench</span><span class="ft-mark">In the works</span></li>
-      <li class="ft" data-mark="works"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-flag"/></svg><span class="ft-t">Judges for open texts</span><span class="ft-mark">In the works</span></li>
+      <li class="ft" data-mark="works"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-folder"/></svg><span class="ft-t">Document management: collections, versions and search tests</span><span class="ft-mark">In the works</span></li>
+      <li class="ft" data-mark="works"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-flag"/></svg><span class="ft-t">AI judges that rate open texts</span><span class="ft-mark">In the works</span></li>
       <li class="ft" data-mark="works"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-grid"/></svg><span class="ft-t">Ready-made systems for more industries</span><span class="ft-mark">In the works</span></li>
       <li class="ft" data-mark="soon"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-branch"/></svg><span class="ft-t">Coding agents that open pull requests</span><span class="ft-mark">Coming soon</span></li>
-      <li class="ft" data-mark="soon"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-stream"/></svg><span class="ft-t">Answers that stream word by word</span><span class="ft-mark">Coming soon</span></li>
-      <li class="ft" data-mark="soon"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-parallel"/></svg><span class="ft-t">Steps that run side by side outside a list</span><span class="ft-mark">Coming soon</span></li>
+      <li class="ft" data-mark="soon"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-stream"/></svg><span class="ft-t">Show answers word by word</span><span class="ft-mark">Coming soon</span></li>
+      <li class="ft" data-mark="soon"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-parallel"/></svg><span class="ft-t">Run steps together outside a list</span><span class="ft-mark">Coming soon</span></li>
     </ul>
     <details class="more fts-more">
       <summary>What the three marks mean</summary>
-      <p><b>In the app today</b> is in the code and tested. Long tasks, several models and MCP tools are tested on their own and are in no ready-made system yet. The same holds for a start by schedule, webhook or Slack message. <b>In the works</b> is being built now and is not in the app. <b>Coming soon</b> is planned and not built.</p>
+      <p><b>In the app today</b> means built and tested. Long tasks, multiple models, MCP tools and starts by schedule, webhook or Slack message were tested separately. No ready-made system uses them yet. <b>In the works</b> means being built and not in the app. <b>Coming soon</b> is planned and not built.</p>
     </details>
-    <p class="can-truth">And the plain truth: nothing has run with the systems of a real customer yet.</p>
+    <p class="can-truth">Nothing has run with the systems of a real customer yet.</p>
   </div>
 </section>
 
@@ -322,16 +322,16 @@
 <section class="g-warm sec day2" id="day-two" aria-labelledby="day2-h">
   <div class="wrap">
     <div class="sec-head">
-      <h2 id="day2-h">The demo worked. What happens on day two?</h2>
-      <p>Say what you think happens, then see what the engine does.</p>
+      <h2 id="day2-h">What happens when something goes wrong?</h2>
+      <p>Pick a problem, guess what happens, then see what the engine does.</p>
     </div>
     <div class="d2" id="d2">
       <div class="d2-list" role="group" aria-label="Pick a situation">
-        <button type="button" class="d2-tab" aria-pressed="true"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-server"/></svg><span>The server dies</span></button>
-        <button type="button" class="d2-tab" aria-pressed="false"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-loop"/></svg><span>The AI decides ten times</span></button>
-        <button type="button" class="d2-tab" aria-pressed="false"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-shape"/></svg><span>The AI answers in the wrong shape</span></button>
-        <button type="button" class="d2-tab" aria-pressed="false"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-mail"/></svg><span>The customer replies days later</span></button>
-        <button type="button" class="d2-tab" aria-pressed="false"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-up"/></svg><span>Somebody improves a prompt</span></button>
+        <button type="button" class="d2-tab" aria-pressed="true"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-server"/></svg><span>Server failure</span></button>
+        <button type="button" class="d2-tab" aria-pressed="false"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-loop"/></svg><span>The same task ten times</span></button>
+        <button type="button" class="d2-tab" aria-pressed="false"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-shape"/></svg><span>Wrong answer format</span></button>
+        <button type="button" class="d2-tab" aria-pressed="false"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-mail"/></svg><span>A reply days later</span></button>
+        <button type="button" class="d2-tab" aria-pressed="false"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-up"/></svg><span>A changed prompt</span></button>
       </div>
       <div class="d2-panels">
         <article class="d2-p on" data-right="2">
@@ -343,21 +343,21 @@
             <p class="d2-big"><strong>It is created once.</strong></p>
             <ol class="flow" aria-label="What the engine does">
               <li class="flow-n"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-action"/></svg><span>Order created</span></li>
-              <li class="flow-n"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-stop"/></svg><span>Server dies</span></li>
-              <li class="flow-n"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-loop"/></svg><span>The step runs again, with the same key</span></li>
+              <li class="flow-n"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-stop"/></svg><span>Server down</span></li>
+              <li class="flow-n"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-loop"/></svg><span>The step retries with the same key</span></li>
               <li class="flow-n"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-ok"/></svg><span>One order</span></li>
             </ol>
-            <p class="d2-one">The run goes on from its last saved step.</p>
+            <p class="d2-one">The run resumes at the last saved step.</p>
             <details class="more d2-more">
-              <summary>More about this</summary>
-              <p>The step that was cut off runs again with the same key, so the other system knows that it has seen this order before.</p>
+              <summary>How it works</summary>
+              <p>The app uses the same key when it tries again. That tells the other system it already has the order.</p>
               <ul class="d2-links"><li><a href="https://github.com/ZeeshanAdilButt/codehands-ai/blob/main/tests/harness.test.ts">Test: tests/harness.test.ts</a></li><li><a href="https://github.com/ZeeshanAdilButt/codehands-ai/blob/main/tests/load.test.ts">Test: tests/load.test.ts</a></li></ul>
             </details>
           </div>
         </article>
         <article class="d2-p" data-right="1">
-          <h3>The AI decides the same thing ten times.</h3>
-          <p class="d2-q">We gave GPT 6.3 Astra the same receipt and the same rule, 10 times. How many different answers came back?</p>
+          <h3>AI checks the same receipt ten times</h3>
+          <p class="d2-q">How many different decisions did GPT 6.3 Astra make in 10 tries with the same rule?</p>
           <div class="d2-opts"><button type="button" class="d2-o">One</button><button type="button" class="d2-o">Two</button><button type="button" class="d2-o">Ten</button></div>
           <div class="d2-a">
             <p class="d2-said" role="status"></p>
@@ -366,12 +366,12 @@
               <p><b>8</b><span class="tally-bar tally-8"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><span class="tally-l">to finance</span></p>
               <p><b>2</b><span class="tally-bar tally-2"><i></i><i></i></span><span class="tally-l">approved</span></p>
             </div>
-            <p class="d2-one">Here the AI reads the receipt and code checks the limit, so all ten went to finance.</p>
+            <p class="d2-one">Here the AI reads the receipt and code checks the limit. All ten went to finance.</p>
             <details class="more d2-more">
-              <summary>More about this</summary>
-              <p>The meal cost 72.00, and the most for a meal is 50.00. But two people ate, and the model read the rule in two ways. Nothing in an answer tells you that another run would say something else.</p>
+              <summary>See the results</summary>
+              <p>The meal cost 72.00, and the most for a meal is 50.00. But two people ate, and the AI read the rule in two ways. Nothing in one answer tells you that another run would say something else.</p>
               <p>To be fair: with a more exact rule the model gave the same answer 5 of 5 times. So a clear rule helps, and code makes you write it.</p>
-              <p class="ten-cap">The ten answers, in their order</p>
+              <p class="ten-cap">The ten answers in order</p>
               <ol class="answers">
                 <li class="ap"><span class="why">Two meals at EUR 36 each, within both limits.</span><b>Approved</b></li>
                 <li class="fin"><span class="why">Meal exceeds the 50 EUR limit.</span><b>To finance</b></li>
@@ -390,64 +390,64 @@
           </div>
         </article>
         <article class="d2-p" data-right="2">
-          <h3>The AI answers in the wrong shape.</h3>
+          <h3>AI uses the wrong format</h3>
           <p class="d2-q">A step needs a date and an amount. The model sends back a sentence. What happens?</p>
-          <div class="d2-opts"><button type="button" class="d2-o">The run crashes</button><button type="button" class="d2-o">Wrong data goes on</button><button type="button" class="d2-o">It tries again</button></div>
+          <div class="d2-opts"><button type="button" class="d2-o">The run crashes</button><button type="button" class="d2-o">Bad data gets used</button><button type="button" class="d2-o">It tries again</button></div>
           <div class="d2-a">
             <p class="d2-said" role="status"></p>
             <p class="d2-big"><strong>It tries again.</strong></p>
             <ol class="flow" aria-label="What the engine does">
-              <li class="flow-n"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-ai"/></svg><span>The model answers</span></li>
-              <li class="flow-n"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-shape"/></svg><span>Checked against the contract</span></li>
-              <li class="flow-n"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-loop"/></svg><span>Told what was wrong, it tries again</span></li>
-              <li class="flow-n"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-stop"/></svg><span>No tries left: the run stops and says why</span></li>
+              <li class="flow-n"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-ai"/></svg><span>The AI replies</span></li>
+              <li class="flow-n"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-shape"/></svg><span>The app checks the format</span></li>
+              <li class="flow-n"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-loop"/></svg><span>The AI sees the error and retries</span></li>
+              <li class="flow-n"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-stop"/></svg><span>If all tries fail, the app explains why</span></li>
             </ol>
-            <p class="d2-one">Every answer is checked against the contract of the step before it goes on.</p>
+            <p class="d2-one">The app checks each answer before the next step.</p>
             <details class="more d2-more">
-              <summary>More about this</summary>
-              <p>The model is told exactly what was wrong and tries again. When its tries are used up, the run stops and says why.</p>
+              <summary>How it works</summary>
+              <p>The app tells the AI what to fix. If all tries fail, the run stops and shows the error.</p>
               <ul class="d2-links"><li><a href="https://github.com/ZeeshanAdilButt/codehands-ai/blob/main/tests/harness.test.ts">Test: tests/harness.test.ts</a></li></ul>
             </details>
           </div>
         </article>
         <article class="d2-p" data-right="2">
-          <h3>The customer replies days later.</h3>
+          <h3>A customer replies days later</h3>
           <p class="d2-q">The run asked the customer a question by email. What happens to the run?</p>
-          <div class="d2-opts"><button type="button" class="d2-o">It gives up after a time</button><button type="button" class="d2-o">The reply starts a new run</button><button type="button" class="d2-o">The same run goes on</button></div>
+          <div class="d2-opts"><button type="button" class="d2-o">The run stops</button><button type="button" class="d2-o">A new run starts</button><button type="button" class="d2-o">The same run resumes</button></div>
           <div class="d2-a">
             <p class="d2-said" role="status"></p>
-            <p class="d2-big"><strong>The same run goes on.</strong></p>
+            <p class="d2-big"><strong>The same run resumes.</strong></p>
             <ol class="flow" aria-label="What the engine does">
-              <li class="flow-n"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-mail"/></svg><span>The run asks by email</span></li>
-              <li class="flow-n"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-wait"/></svg><span>It waits, and the worker is free</span></li>
-              <li class="flow-n"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-mail"/></svg><span>The reply arrives</span></li>
-              <li class="flow-n"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-play"/></svg><span>The same run goes on</span></li>
+              <li class="flow-n"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-mail"/></svg><span>Email sent</span></li>
+              <li class="flow-n"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-wait"/></svg><span>Other work can run while waiting</span></li>
+              <li class="flow-n"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-mail"/></svg><span>Reply received</span></li>
+              <li class="flow-n"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-play"/></svg><span>The same run resumes</span></li>
             </ol>
             <p class="d2-one">The reply wakes the same run, and an automatic <q>out of office</q> note does not.</p>
             <details class="more d2-more">
-              <summary>More about this</summary>
-              <p>A reply that comes after the deadline starts a run of its own, linked to the first one.</p>
+              <summary>Late replies</summary>
+              <p>After the deadline, a reply starts a new run linked to the first one.</p>
               <ul class="d2-links"><li><a href="https://github.com/ZeeshanAdilButt/codehands-ai/blob/main/tests/wait-for-reply.test.ts">Test: tests/wait-for-reply.test.ts</a></li></ul>
             </details>
           </div>
         </article>
         <article class="d2-p" data-right="2">
-          <h3>Somebody improves a prompt.</h3>
-          <p class="d2-q">How do you know if it is better or worse?</p>
-          <div class="d2-opts"><button type="button" class="d2-o">A customer tells you</button><button type="button" class="d2-o">You try two examples by hand</button><button type="button" class="d2-o">Every saved case is scored again</button></div>
+          <h3>Somebody changes a prompt.</h3>
+          <p class="d2-q">How can you tell if the change helps?</p>
+          <div class="d2-opts"><button type="button" class="d2-o">A customer tells you</button><button type="button" class="d2-o">You try two examples by hand</button><button type="button" class="d2-o">The app scores every test again</button></div>
           <div class="d2-a">
             <p class="d2-said" role="status"></p>
-            <p class="d2-big"><strong>Every saved case is scored again.</strong></p>
+            <p class="d2-big"><strong>The app scores every test again.</strong></p>
             <ol class="flow" aria-label="What the engine does">
-              <li class="flow-n"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-up"/></svg><span>A new prompt</span></li>
-              <li class="flow-n"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-folder"/></svg><span>It runs on the saved cases</span></li>
-              <li class="flow-n"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-gauge"/></svg><span>You see both scores</span></li>
-              <li class="flow-n"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-lock"/></svg><span>Nothing is live yet</span></li>
+              <li class="flow-n"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-up"/></svg><span>New prompt</span></li>
+              <li class="flow-n"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-folder"/></svg><span>Test on saved cases</span></li>
+              <li class="flow-n"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-gauge"/></svg><span>Compare scores</span></li>
+              <li class="flow-n"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-lock"/></svg><span>No change yet</span></li>
             </ol>
-            <p class="d2-one">The new prompt runs on the saved cases beside the live one, before anything goes live.</p>
+            <p class="d2-one">The app tests the new prompt and the live one on the same saved cases.</p>
             <details class="more d2-more">
-              <summary>More about this</summary>
-              <ul class="d2-links"><li><a href="https://github.com/ZeeshanAdilButt/codehands-ai/blob/main/tests/quality-proposals-clusters.test.ts">Test: tests/quality-proposals-clusters.test.ts</a></li><li><a href="#engine">Try these screens further down</a></li></ul>
+              <summary>View the test</summary>
+              <ul class="d2-links"><li><a href="https://github.com/ZeeshanAdilButt/codehands-ai/blob/main/tests/quality-proposals-clusters.test.ts">Test: tests/quality-proposals-clusters.test.ts</a></li><li><a href="#engine">Try the app screens</a></li></ul>
             </details>
           </div>
         </article>
@@ -460,8 +460,8 @@
 <section class="sec kinds" id="proof" aria-labelledby="kinds-h">
   <div class="wrap">
     <div class="sec-head">
-      <h2 id="kinds-h">Ten kinds of parts. Very different systems.</h2>
-      <p>Every system is put together from the same parts. One mark is one part.</p>
+      <h2 id="kinds-h">Ten kinds of steps. Seven different systems.</h2>
+      <p>Each row shows one system and each mark shows one step.</p>
     </div>
     <div class="kinds-scroll" tabindex="0" role="region" aria-labelledby="kinds-h">
       <ul class="legend kt-legend" aria-hidden="true">
@@ -494,11 +494,11 @@
       <div class="kinds-proof">
         <p class="kinds-num"><strong><span class="n59">59</span> of 59</strong> test cases passed on 1 January 2027.</p>
         <div class="dots59" role="img" aria-label="59 of 59 test cases passed."><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
-        <p class="kinds-sub">Seven ready-made systems, with practice systems in place of the real ones. The long agent is tested on its own and is in none of the seven.</p>
+        <p class="kinds-sub">Seven ready-made systems were tested against stand-ins. The long agent is tested on its own. None of the seven use it.</p>
       </div>
       <div class="kinds-more">
         <a class="text-link" href="https://github.com/ZeeshanAdilButt/codehands-ai/tree/main/blueprints">See the systems and their tests</a>
-        <p>Missing a part? It is one file, and we show you how. <a href="https://github.com/ZeeshanAdilButt/codehands-ai/blob/main/docs/extending.md">How to add a part</a></p>
+        <p>Each new step type needs one file. <a href="https://github.com/ZeeshanAdilButt/codehands-ai/blob/main/docs/extending.md">Add a step type</a></p>
       </div>
     </div>
   </div>
@@ -509,7 +509,7 @@
   <div class="wrap lp-wrap">
     <div class="sec-head">
       <h2 id="loop-h">From a request to a finished job</h2>
-      <p>Describe it once. Every run then takes the same path, and waits where a person must decide.</p>
+      <p>Describe the job once. Every run then follows the same steps and waits where a person must decide.</p>
     </div>
     <div class="lp" id="lp">
       <ol class="lp-steps">
@@ -522,15 +522,15 @@
       </ol>
       <div class="lp-panel" aria-live="polite">
         <div class="lp-p on">
-          <p class="lp-k">You say it in your own words</p>
-          <p class="lp-type"><span id="lp-typed">Orders arrive by email. Someone types them into our ERP.</span><i class="caret"></i></p>
+          <p class="lp-k">Describe the job</p>
+          <p class="lp-type"><span id="lp-typed">We enter email orders in our order system by hand.</span><i class="caret"></i></p>
         </div>
         <div class="lp-p">
-          <p class="lp-k">The steps are written as plain files. You read them and accept them.</p>
+          <p class="lp-k">Review and accept the steps saved in plain files.</p>
           <ol class="sts sts-in"><li class="st st-trigger"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-trigger"/></svg><span>Email arrives</span></li><li class="st st-ai"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-ai"/></svg><span>Read the order</span></li><li class="st st-code"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-code"/></svg><span>Check against the ERP</span></li><li class="st st-person"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-person"/></svg><span>Order desk looks at it</span></li><li class="st st-action"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-action"/></svg><span>Create the order</span></li></ol>
         </div>
         <div class="lp-p">
-          <p class="lp-k">A run goes through the steps. Here it is answered by Codex on this computer.</p>
+          <p class="lp-k">In this example, Codex reads the order on this computer.</p>
           <ol class="sts sts-run"><li class="st st-trigger"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-trigger"/></svg><span>Email arrives</span></li><li class="st st-ai"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-ai"/></svg><span>Read the order</span></li><li class="st st-code"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-code"/></svg><span>Check against the ERP</span></li><li class="st st-person"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-person"/></svg><span>Order desk looks at it</span></li><li class="st st-action"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-action"/></svg><span>Create the order</span></li></ol>
         </div>
         <div class="lp-p" id="lp-ask" data-ask="wait">
@@ -540,10 +540,10 @@
             <p class="lp-card-why"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-flag"/></svg><span>The product WIDGET-9 is not known.</span></p>
             <div class="lp-btns"><button type="button" class="ask-btn ask-yes" id="lp-yes">Approve</button><button type="button" class="ask-btn ask-no" id="lp-no">Reject</button></div>
           </div>
-          <p class="lp-state" role="status"><span class="ls ls-wait"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-stop"/></svg>The run waits for a person.</span><span class="ls ls-ok"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-ok"/></svg>Approved. The run goes on.</span><span class="ls ls-no"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-no"/></svg>Rejected. The run ends, and nothing is created.</span></p>
+          <p class="lp-state" role="status"><span class="ls ls-wait"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-stop"/></svg>Waiting for your decision.</span><span class="ls ls-ok"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-ok"/></svg>Approved. The run resumes.</span><span class="ls ls-no"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-no"/></svg>Rejected. The run ends. Nothing is created.</span></p>
         </div>
         <div class="lp-p">
-          <p class="lp-k">Every step, every call and every cost is written down.</p>
+          <p class="lp-k">The app records each step, call and cost.</p>
           <ul class="lp-rec">
             <li><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-ai"/></svg><span>Read the order</span><b>2.9 s</b><b>$0.009</b></li>
             <li><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-code"/></svg><span>Check against the ERP</span><b>1.2 s</b><b>$0</b></li>
@@ -551,7 +551,7 @@
           </ul>
         </div>
         <div class="lp-p">
-          <p class="lp-k">A change is scored on past runs before it goes live. Rolling back is one click.</p>
+          <p class="lp-k">Test changes on past runs before you switch. Undo with one click.</p>
           <div class="lp-ver">
             <p><span>Version 1</span><span class="rate"><i></i><i></i><i></i><i></i><i class="no"></i></span><b>4 of 5</b></p>
             <p class="lp-v2"><span>Version 2</span><span class="rate"><i></i><i></i><i></i><i></i><i></i></span><b>5 of 5</b><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-ok"/></svg></p>
@@ -559,7 +559,7 @@
         </div>
       </div>
       <div class="lp-foot">
-        <p>Describe and Build happen once. The rest repeats for every run.</p>
+        <p>Describe and build once. The other steps repeat each run.</p>
         <button type="button" class="pause" id="lp-pause" aria-pressed="false">Pause</button>
       </div>
     </div>
@@ -570,8 +570,8 @@
 <section class="sec caps" id="engine" aria-labelledby="caps-h">
   <div class="wrap">
     <div class="sec-head">
-      <h2 id="caps-h">Change it, test it, ship it. And see every run.</h2>
-      <p>Five screens of the app, redrawn here with sample data so you can try them.</p>
+      <h2 id="caps-h">Test changes and review runs</h2>
+      <p>Try five app screens recreated with sample data.</p>
     </div>
 
     <div class="cap-tabs" id="cap-tabs" role="group" aria-label="Pick a screen">
@@ -585,8 +585,8 @@
     <!-- 1. Prompts -->
     <article class="scr cap-try on" aria-labelledby="cap1-h">
       <div class="cap-text">
-        <h3 id="cap1-h">Change a prompt, and see what it changes</h3>
-        <p>Change the prompt of one step and run its saved cases again. You see the count before and after, and nothing outside is touched.</p>
+        <h3 id="cap1-h">Change a prompt and test it</h3>
+        <p>Change the prompt of one step and run its saved cases again. You see the count before and after. Nothing live changes.</p>
       </div>
       <div class="surf try" id="try" data-state="done">
         <div class="try-edit">
@@ -596,12 +596,12 @@
             <button type="button" class="seg-b" data-p="1" aria-pressed="true">Your change</button>
           </div>
           <div class="prompt" id="try-prompt">
-            <p>Write a short, friendly reply to this customer. Use only the help articles below.</p>
-            <p class="prompt-new" id="try-new"><span class="chg">Added</span> End the reply with the name of the help article you used.</p>
+            <p>Write a short, friendly reply using only the help articles below.</p>
+            <p class="prompt-new" id="try-new"><span class="chg">Added</span> End with the name of the help article you used.</p>
           </div>
           <button type="button" class="run try-run" id="try-run">
             <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M4 2.5v11l9-5.5z" fill="currentColor"/></svg>
-            <span>Run the five saved cases</span>
+            <span>Run five saved tests</span>
           </button>
         </div>
         <div class="try-out" aria-live="polite">
@@ -609,19 +609,19 @@
             <p class="ts"><span>Prompt version 3</span><span class="d5" aria-hidden="true"><i></i><i></i><i></i><i></i><i class="off"></i></span><b>4 of 5</b></p>
             <p class="ts ts-new"><span id="try-who">Your change</span><span class="d5" id="try-d5" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><b id="try-n">5 of 5</b></p>
           </div>
-          <p class="try-case" id="try-case">The case that changed: the reply must name the help article it used.</p>
+          <p class="try-case" id="try-case">The reply must name the help article it used.</p>
           <div class="try-col">
             <p class="surf-cap">Prompt version 3</p>
             <p class="reply">Hello Mara, you can change the delivery address until the parcel is packed. Open the order and choose Change address.</p>
-            <p class="meta"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-no"/></svg>Failed: no article named</p>
+            <p class="meta"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-no"/></svg>Failed. No article named</p>
           </div>
           <div class="try-col try-new-col">
             <p class="surf-cap">With your change</p>
-            <p class="reply" id="try-reply">Hello Mara, you can change the delivery address until the parcel is packed. Open the order and choose Change address. <span class="chg-text">This is from the help article <q>Change a delivery address</q>.</span></p>
+            <p class="reply" id="try-reply">Hello Mara, you can change the delivery address until the parcel is packed. Open the order and choose Change address. <span class="chg-text">See the help article <q>Change a delivery address</q>.</span></p>
             <p class="meta" id="try-meta">Passed</p>
           </div>
           <div class="try-save">
-            <button type="button" class="quiet" id="try-save">Save as a new version</button>
+            <button type="button" class="quiet" id="try-save">Save new version</button>
             <span id="try-saved" class="saved" role="status"></span>
           </div>
         </div>
@@ -631,9 +631,9 @@
     <!-- 2. Tests -->
     <article class="scr cap-side cap-tests" aria-labelledby="cap2-h">
       <div class="cap-text">
-        <h3 id="cap2-h">Know if a change made it better</h3>
-        <p>A row for each case, a column for each version. A failed cell opens the reason, and any real run becomes a test case in one click.</p>
-        <button type="button" class="quiet" id="tm-add">Add a case from a real run</button>
+        <h3 id="cap2-h">Compare test results by version</h3>
+        <p>A row for each test, a column for each version. Open a failed cell to see why. Any real run can become a test in one click.</p>
+        <button type="button" class="quiet" id="tm-add">Add a test from a run</button>
       </div>
       <div class="surf tm-box">
         <p class="surf-cap">Lead scoring agent, test cases</p>
@@ -648,9 +648,9 @@
           </thead>
           <tbody>
             <tr><th scope="row">Demo request, 400 people</th><td><span class="ok">Passed</span></td><td><span class="ok">Passed</span></td><td><span class="ok">Passed</span></td></tr>
-            <tr><th scope="row">Student, free mail address</th><td><span class="ok">Passed</span></td><td><span class="ok">Passed</span></td><td><span class="ok">Passed</span></td></tr>
-            <tr><th scope="row">Known customer asks again</th><td><span class="ok">Passed</span></td><td><button type="button" class="fail" id="tm-fail" aria-expanded="true" aria-controls="tm-why">Failed</button></td><td><span class="ok">Passed</span></td></tr>
-            <tr class="why" id="tm-why"><td colspan="4"><p><strong>Why it failed in version 5.</strong> Field <q>fit</q>: expected <b>hot</b>, produced <b>nurture</b>.</p></td></tr>
+            <tr><th scope="row">Student with free email</th><td><span class="ok">Passed</span></td><td><span class="ok">Passed</span></td><td><span class="ok">Passed</span></td></tr>
+            <tr><th scope="row">Repeat customer request</th><td><span class="ok">Passed</span></td><td><button type="button" class="fail" id="tm-fail" aria-expanded="true" aria-controls="tm-why">Failed</button></td><td><span class="ok">Passed</span></td></tr>
+            <tr class="why" id="tm-why"><td colspan="4"><p><strong>Why version 5 failed.</strong> For <q>fit</q> it needed <b>hot</b> but got <b>nurture</b>.</p></td></tr>
             <tr><th scope="row">Advertising message</th><td><span class="ok">Passed</span></td><td><span class="ok">Passed</span></td><td><span class="ok">Passed</span></td></tr>
             <tr><th scope="row">Form with no company name</th><td><span class="ok">Passed</span></td><td><span class="ok">Passed</span></td><td><span class="ok">Passed</span></td></tr>
           </tbody>
@@ -661,11 +661,11 @@
     <!-- 3. Versions -->
     <article class="scr cap-ver" aria-labelledby="cap3-h">
       <div class="cap-text">
-        <h3 id="cap3-h">Ship a version, and undo it</h3>
-        <p>Every change is a version on Draft, Staging or Live, and you can roll back. A version that scores lower than the live one goes live only after you tick a box.</p>
+        <h3 id="cap3-h">Switch versions or go back</h3>
+        <p>Every change is a version you can put live or roll back. A version that passes fewer tests goes live only after you tick a box.</p>
       </div>
       <div class="surf ver" id="ver" data-state="ask">
-        <p class="surf-cap">Contract reading agent, versions</p>
+        <p class="surf-cap">Contract reader versions</p>
         <ol class="ver-flow">
           <li class="ver-st"><span class="ver-l">Draft</span><b>Version 6</b><span class="ver-s">not scored yet</span></li>
           <li class="ver-st" id="ver-staging"><span class="ver-l">Staging</span><b id="ver-stage-v">Version 5</b><span class="ver-s" id="ver-stage-s">4 of 5 cases pass</span>
@@ -675,14 +675,14 @@
         </ol>
         <div class="ver-under">
           <div class="ver-diff">
-            <p class="surf-cap">What changed from version 4 to version 5</p>
+            <p class="surf-cap">Changes from version 4 to version 5</p>
             <ul class="diff">
               <li><span class="chg chg-out">Removed</span><code>data.confidence &gt;= 0.8</code></li>
               <li><span class="chg">Added</span><code>data.confidence &gt;= 0.7</code></li>
             </ul>
           </div>
           <div class="ver-confirm" id="ver-confirm">
-            <p><strong>Version 5 passes fewer cases than the live one.</strong> New runs will use version 5. Runs that have started finish on version 4. Nothing is deleted.</p>
+            <p><strong>Version 5 passes fewer tests than the live one.</strong> New runs use version 5. Current runs finish on version 4. Nothing is deleted.</p>
             <label class="tick"><input type="checkbox" id="ver-tick"><span>Put it live anyway</span></label>
             <div class="ver-btns">
               <button type="button" class="quiet quiet-strong" id="ver-yes">Make version 5 live</button>
@@ -697,12 +697,12 @@
     <!-- 4. Runs -->
     <article class="scr cap-runs" aria-labelledby="cap4-h">
       <div class="cap-text">
-        <h3 id="cap4-h">See every run, step by step</h3>
-        <p>The steps over time, each with its time and its cost. For a step that a model did, you read exactly what was sent and what came back.</p>
+        <h3 id="cap4-h">Review each step of a run</h3>
+        <p>Every step with its time and cost. For an AI step, you read exactly what was sent and what came back.</p>
       </div>
       <div class="surf tl" id="tl">
         <div class="tl-list">
-          <p class="tl-head"><b>Complaint about a wrong delivery</b><span>Finished. Worked 9.2 s, waited 2 days, cost $0.021.</span></p>
+          <p class="tl-head"><b>Wrong delivery complaint</b><span>Done. Work 9.2 s, wait 2 days, cost $0.021.</span></p>
           <ol class="tl-rows">
             <li><button type="button" class="tl-row" data-d="0" aria-pressed="true"><span class="tl-n"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-ai"/></svg>What does it say</span><span class="tl-bar"><i class="tb tb1"></i></span><span class="tl-t">2.9 s</span><span class="tl-c">$0.009</span></button></li>
             <li><div class="tl-row"><span class="tl-n"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-decision"/></svg>Do we know enough</span><span class="tl-bar"><i class="tb tb2"></i></span><span class="tl-t">0.1 s</span><span class="tl-c">$0</span></div></li>
@@ -717,10 +717,10 @@
           <div class="tl-d on">
             <p class="surf-cap">What does it say: sent to the model</p>
             <dl class="talk">
-              <dt>Prompt</dt><dd>Read this complaint. Give the order number, the problem, the product code and the quantity.</dd>
+              <dt>Prompt</dt><dd>Find the order number, problem, product code and quantity in this complaint.</dd>
               <dt>Customer text</dt><dd>Two of the lamps in our last delivery arrived broken. Please send a credit note.</dd>
             </dl>
-            <p class="surf-cap">What came back</p>
+            <p class="surf-cap">AI reply</p>
             <dl class="talk talk-back">
               <dt>problem</dt><dd>damaged</dd>
               <dt>qty</dt><dd>2</dd>
@@ -730,18 +730,18 @@
           <div class="tl-d">
             <p class="surf-cap">Wait for the answer</p>
             <dl class="talk">
-              <dt>Waiting for</dt><dd>a reply by email from the customer</dd>
-              <dt>Question sent</dt><dd>Which order was it, and which product?</dd>
-              <dt>Answer came</dt><dd>after 2 days. The run went on from the saved place.</dd>
+              <dt>Waiting for</dt><dd>the customer’s email</dd>
+              <dt>Question sent</dt><dd>Which order and product?</dd>
+              <dt>Reply came</dt><dd>after 2 days. The same run resumed.</dd>
             </dl>
           </div>
           <div class="tl-d">
             <p class="surf-cap">What does the answer say: sent to the model</p>
             <dl class="talk">
-              <dt>Prompt</dt><dd>Read the answer of the customer and fill in what was missing.</dd>
+              <dt>Prompt</dt><dd>Find the missing details in the customer’s reply.</dd>
               <dt>Customer text</dt><dd>It was order 20418, the lamp LMP-30.</dd>
             </dl>
-            <p class="surf-cap">What came back</p>
+            <p class="surf-cap">AI reply</p>
             <dl class="talk talk-back">
               <dt>orderNumber</dt><dd>20418</dd>
               <dt>code</dt><dd>LMP-30</dd>
@@ -763,13 +763,13 @@
           <p class="tree-top"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-folder"/></svg><span>blueprints/order-intake</span></p>
           <ul>
             <li><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-doc"/></svg><span>workflow.yaml</span><small>the steps</small></li>
-            <li><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-folder"/></svg><span>prompts</span><small>what the AI is told</small></li>
-            <li><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-folder"/></svg><span>tests</span><small>the hard cases</small></li>
+            <li><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-folder"/></svg><span>prompts</span><small>AI instructions</small></li>
+            <li><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-folder"/></svg><span>tests</span><small>test cases</small></li>
             <li><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-folder"/></svg><span>fixtures</span><small>sample orders</small></li>
           </ul>
         </div>
         <div class="tree-eq" aria-hidden="true"></div>
-        <ol class="sts sts-col" aria-label="Five of the steps in workflow.yaml, as a picture"><li class="st st-ai"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-ai"/></svg><span>Read the order</span></li><li class="st st-code"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-code"/></svg><span>Check against the ERP</span></li><li class="st st-decision"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-decision"/></svg><span>Safe to create?</span></li><li class="st st-person"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-person"/></svg><span>Order desk looks at it</span></li><li class="st st-action"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-action"/></svg><span>Create the order</span></li></ol>
+        <ol class="sts sts-col" aria-label="Five steps from workflow.yaml"><li class="st st-ai"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-ai"/></svg><span>Read the order</span></li><li class="st st-code"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-code"/></svg><span>Check against the ERP</span></li><li class="st st-decision"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-decision"/></svg><span>Safe to create?</span></li><li class="st st-person"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-person"/></svg><span>Order desk looks at it</span></li><li class="st st-action"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-action"/></svg><span>Create the order</span></li></ol>
       </div>
     </article>
 
@@ -793,12 +793,12 @@
 <section class="g-warm sec control-sec" id="control" aria-labelledby="control-h">
   <div class="wrap">
     <div class="control-text">
-      <h2 id="control-h">AI works inside limits you set.</h2>
-      <p class="lead">Every request passes three limits. A risky one waits for a person.</p>
+      <h2 id="control-h">Set limits on AI actions</h2>
+      <p class="lead">Each request gets three checks for access, cost and risk.</p>
       <ul class="facts">
-        <li><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-plug"/></svg>A step can only reach the connections it declares.</li>
-        <li><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-coin"/></svg>A budget stops a run that spends too much.</li>
-        <li class="fact-you"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-person"/></svg>A person approves what is risky.</li>
+        <li><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-plug"/></svg>Each step can use only the connections it lists.</li>
+        <li><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-coin"/></svg>The run stops if it goes over budget.</li>
+        <li class="fact-you"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-person"/></svg>Risky steps need your approval.</li>
       </ul>
       <button type="button" class="pause" id="gate-pause" aria-pressed="false">Pause</button>
     </div>
@@ -813,74 +813,74 @@
   <div class="wrap">
     <div class="sec-head">
       <h2 id="rs-h">Search your own documents</h2>
-      <p>You choose how they are cut and searched. Try it.</p>
+      <p>You choose how they are split and searched. Try it.</p>
     </div>
     <div class="rs-grid">
       <div class="surf rs-try" id="rs">
-        <p class="surf-cap">A customer writes</p>
+        <p class="surf-cap">Customer question</p>
         <div class="rs-qs" id="rs-qs" role="group" aria-label="Pick a question">
           <button type="button" class="rs-q" aria-pressed="true">My parcel arrived damaged, who pays for sending it back</button>
           <button type="button" class="rs-q" aria-pressed="false">Is there a waranty on hardwre</button>
           <button type="button" class="rs-q" aria-pressed="false">I am locked out of my account</button>
         </div>
         <p class="surf-cap">Search the seven help articles by</p>
-        <div class="seg rs-ways" id="rs-ways" role="group" aria-label="Way of searching">
+        <div class="seg rs-ways" id="rs-ways" role="group" aria-label="Search method">
           <button type="button" class="seg-b" aria-pressed="true">Words</button>
-          <button type="button" class="seg-b" aria-pressed="false">Words with typing mistakes</button>
+          <button type="button" class="seg-b" aria-pressed="false">Allow spelling mistakes</button>
           <button type="button" class="seg-b" aria-pressed="false">Meaning</button>
           <button type="button" class="seg-b" aria-pressed="false">All together</button>
         </div>
         <div class="rs-out" id="rs-out" aria-live="polite">
           <ol class="rs-list">
-            <li class="rs-hit used"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-ok"/></svg><div><p class="rs-t">Returns policy, Who pays for sending goods back</p><p class="rs-x">We pay when the goods are damaged, wrong or faulty. In all other cases the customer pays the postage.</p><p class="rs-src">returns-policy#4</p></div><span class="rs-m"><i class="m85"></i><b>85%</b></span></li>
-            <li class="rs-hit used"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-ok"/></svg><div><p class="rs-t">Returns policy, Goods that arrive damaged</p><p class="rs-src">returns-policy#3</p></div><span class="rs-m"><i class="m57"></i><b>57%</b></span></li>
+            <li class="rs-hit used"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-ok"/></svg><div><p class="rs-t">Returns policy on return shipping</p><p class="rs-x">We pay for returns if the item is damaged, wrong or faulty. Otherwise, you pay.</p><p class="rs-src">returns-policy#4</p></div><span class="rs-m"><i class="m85"></i><b>85%</b></span></li>
+            <li class="rs-hit used"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-ok"/></svg><div><p class="rs-t">Returns policy on damaged goods</p><p class="rs-src">returns-policy#3</p></div><span class="rs-m"><i class="m57"></i><b>57%</b></span></li>
             <li class="rs-hit out"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-no"/></svg><div><p class="rs-t">Where is my order</p><p class="rs-src">KB-401, left out</p></div><span class="rs-m"><i class="m19"></i><b>19%</b></span></li>
           </ol>
-          <p class="rs-say">Search by words, BM25. The first two passages go to the step that writes the answer, with their source. Three more articles cover less than a fifth of the question and are left out. The bar shows how much of the question a passage covers.</p>
+          <p class="rs-say">Word search (BM25). The AI gets the first two passages and their sources. Three more articles match less than a fifth of the question each, so the app skips them. Each bar shows how much of the question matches.</p>
         </div>
       </div>
       <div class="rs-side">
         <details class="rs-card more rs-measured">
-          <summary>Measured, in a small test on seven documents</summary>
-          <p class="rs-lead">Eight questions in a customer’s own words. Right document found:</p>
+          <summary>A small search test on seven documents</summary>
+          <p class="rs-lead">How often did eight questions lead to the right article?</p>
           <div class="bars8" role="img" aria-label="Words found the right document for 4 of 8 questions, meaning for 7 of 8, all together for 7 of 8.">
             <p><span>Words</span><span class="b8"><i></i><i></i><i></i><i></i><i class="off"></i><i class="off"></i><i class="off"></i><i class="off"></i></span><b>4 of 8</b></p>
             <p><span>Meaning</span><span class="b8"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i class="off"></i></span><b>7 of 8</b></p>
             <p><span>All together</span><span class="b8"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i class="off"></i></span><b>7 of 8</b></p>
           </div>
-          <p class="rs-fair">To be fair: for eight questions that no document answers, each way still gave a passage for three or four.</p>
+          <p class="rs-fair">Eight other questions had no answer. Each method still found text for three or four.</p>
         </details>
         <details class="rs-card more" id="rs-cut">
-          <summary>Five ways to cut a document</summary>
-          <div class="seg rs-cuts" role="group" aria-label="Way of cutting">
+          <summary>Five ways to split a document</summary>
+          <div class="seg rs-cuts" role="group" aria-label="How to split">
             <button type="button" class="seg-b" aria-pressed="true">By heading</button>
             <button type="button" class="seg-b" aria-pressed="false">By paragraph</button>
             <button type="button" class="seg-b" aria-pressed="false">By sentence</button>
             <button type="button" class="seg-b" aria-pressed="false">By size</button>
-            <button type="button" class="seg-b" aria-pressed="false">Not at all</button>
+            <button type="button" class="seg-b" aria-pressed="false">Keep whole</button>
           </div>
           <div class="cutdoc" id="rs-cutdoc" data-cut="0" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
-          <p class="rs-cut-say" id="rs-cut-say" role="status">The seven help articles become 11 passages. The returns policy is cut at its headings into five, and each passage keeps the headings above it.</p>
+          <p class="rs-cut-say" id="rs-cut-say" role="status">The seven articles make 11 passages. The returns policy splits into five parts, each with its headings.</p>
         </details>
       </div>
     </div>
     <details class="more rs-more">
-    <summary>The research behind it, and its part in the engine</summary>
+    <summary>The research behind it</summary>
     <div class="rs-table">
       <table class="rs-t2">
-        <thead><tr><th scope="col">Based on</th><th scope="col">The part in the engine</th></tr></thead>
+        <thead><tr><th scope="col">Based on</th><th scope="col">How the app uses it</th></tr></thead>
         <tbody>
-          <tr><th scope="row"><a href="https://doi.org/10.1561/1500000019">BM25</a><small>Robertson and Zaragoza, 2009</small></th><td>Search by words, where rare words count more.<small><a href="https://github.com/ZeeshanAdilButt/codehands-ai/blob/main/packages/documents/src/knowledge/search.ts" aria-label="See the code: packages/documents/src/knowledge/search.ts">See the code</a></small></td></tr>
-          <tr><th scope="row"><a href="https://doi.org/10.1145/1571941.1572114">Reciprocal rank fusion</a><small>Cormack, Clarke and Buettcher, 2009</small></th><td>Several ways of searching, joined by rank.<small><a href="https://github.com/ZeeshanAdilButt/codehands-ai/blob/main/packages/documents/src/knowledge/search.ts" aria-label="See the code: packages/documents/src/knowledge/search.ts">See the code</a></small></td></tr>
-          <tr><th scope="row"><a href="https://arxiv.org/abs/2303.11366">Reflexion</a><small>Shinn and others, 2023</small></th><td>A failed step gets the exact complaint back.<small><a href="https://github.com/ZeeshanAdilButt/codehands-ai/blob/main/packages/runtime/src/harness.ts" aria-label="See the code: packages/runtime/src/harness.ts">See the code</a></small></td></tr>
+          <tr><th scope="row"><a href="https://doi.org/10.1561/1500000019">BM25</a><small>Robertson and Zaragoza, 2009</small></th><td>Rare words count more in word searches.<small><a href="https://github.com/ZeeshanAdilButt/codehands-ai/blob/main/packages/documents/src/knowledge/search.ts" aria-label="See the code: packages/documents/src/knowledge/search.ts">See the code</a></small></td></tr>
+          <tr><th scope="row"><a href="https://doi.org/10.1145/1571941.1572114">Reciprocal rank fusion</a><small>Cormack, Clarke and Buettcher, 2009</small></th><td>Combine results by rank.<small><a href="https://github.com/ZeeshanAdilButt/codehands-ai/blob/main/packages/documents/src/knowledge/search.ts" aria-label="See the code: packages/documents/src/knowledge/search.ts">See the code</a></small></td></tr>
+          <tr><th scope="row"><a href="https://arxiv.org/abs/2303.11366">Reflexion</a><small>Shinn and others, 2023</small></th><td>A failed step gets the exact error.<small><a href="https://github.com/ZeeshanAdilButt/codehands-ai/blob/main/packages/runtime/src/harness.ts" aria-label="See the code: packages/runtime/src/harness.ts">See the code</a></small></td></tr>
           <tr><th scope="row"><a href="https://hamel.dev/blog/posts/llm-judge/">Using LLM-as-a-judge for evaluation</a><small>Hamel Husain</small></th><td>An AI judge is checked against people first.<small><a href="https://github.com/ZeeshanAdilButt/codehands-ai/blob/main/packages/quality/src/judges.ts" aria-label="See the code: packages/quality/src/judges.ts">See the code</a></small></td></tr>
-          <tr><th scope="row"><a href="https://arxiv.org/abs/2404.12272">Who validates the validators?</a><small>Shankar and others, 2024</small></th><td>Each judge text is a version with its verdicts.<small><a href="https://github.com/ZeeshanAdilButt/codehands-ai/blob/main/packages/quality/src/judges.ts" aria-label="See the code: packages/quality/src/judges.ts">See the code</a></small></td></tr>
-          <tr><th scope="row"><a href="https://www.anthropic.com/engineering/effective-harnesses-for-long-running-agents">Effective harnesses for long-running agents</a><small>Anthropic, 2025</small></th><td>A written plan, a progress log, checked steps.<small><a href="https://github.com/ZeeshanAdilButt/codehands-ai/tree/main/packages/components/src/long-run" aria-label="See the code: packages/components/src/long-run">See the code</a></small></td></tr>
+          <tr><th scope="row"><a href="https://arxiv.org/abs/2404.12272">Who validates the validators?</a><small>Shankar and others, 2024</small></th><td>Each judge version keeps its results.<small><a href="https://github.com/ZeeshanAdilButt/codehands-ai/blob/main/packages/quality/src/judges.ts" aria-label="See the code: packages/quality/src/judges.ts">See the code</a></small></td></tr>
+          <tr><th scope="row"><a href="https://www.anthropic.com/engineering/effective-harnesses-for-long-running-agents">Effective harnesses for long-running agents</a><small>Anthropic, 2025</small></th><td>Plan, log progress and check each step.<small><a href="https://github.com/ZeeshanAdilButt/codehands-ai/tree/main/packages/components/src/long-run" aria-label="See the code: packages/components/src/long-run">See the code</a></small></td></tr>
         </tbody>
       </table>
     </div>
     </details>
-    <a class="text-link" href="https://github.com/ZeeshanAdilButt/codehands-ai/blob/main/docs/knowledge.md">How the search works and what it does not do</a>
+    <a class="text-link" href="https://github.com/ZeeshanAdilButt/codehands-ai/blob/main/docs/knowledge.md">How search works and its limits</a>
   </div>
 </section>
 
@@ -890,10 +890,10 @@
     <div class="setup">
       <div class="setup-text">
         <h2 id="setup-h">Your agent. Your model. Your computer.</h2>
-        <p class="lead">You build with the coding agent you already have. You choose who answers and where it runs.</p>
+        <p class="lead">Pick the AI that builds your workflow, the model it uses and where it runs.</p>
         <div class="pick-out" aria-live="polite">
-          <p id="pick-line">Built with Claude Code. Answered by your own Claude Code or Codex plan. It runs on your Windows computer.</p>
-          <p id="pick-note" class="pick-note">Each step counts toward the limit of your plan. You need no API key.</p>
+          <p id="pick-line">Build with Claude Code. Use your own Claude Code or Codex plan. Run on your Windows computer.</p>
+          <p id="pick-note" class="pick-note">Each step uses part of your plan’s limit. No API key needed.</p>
         </div>
       </div>
       <div class="picker" id="picker">
@@ -916,7 +916,7 @@
           </div>
         </div>
         <div class="pick-group" role="group" aria-labelledby="pg3">
-          <p class="pick-cap" id="pg3">It runs on</p>
+          <p class="pick-cap" id="pg3">Run it on</p>
           <div class="pick-row">
             <button type="button" class="pick" data-say="on your Windows computer" data-where="pc" aria-pressed="true"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-laptop"/></svg><span>Your Windows computer</span></button>
             <button type="button" class="pick" data-say="in your browser" data-where="browser" aria-pressed="false"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-browser"/></svg><span>Your browser</span></button>
@@ -933,8 +933,8 @@
   <div class="wrap">
     <div class="open">
       <div>
-        <h2 id="open-h">Open source, and yours to change</h2>
-        <p class="lead">Apache-2.0, free for commercial use. Each workflow is a folder of plain files you can keep in Git.</p>
+        <h2 id="open-h">Open source and free to use</h2>
+        <p class="lead">Use the app for business under Apache-2.0 and keep your workflow files in Git.</p>
       </div>
       <div class="open-links">
         <a class="btn btn-side" href="https://github.com/ZeeshanAdilButt/codehands-ai">See the code on GitHub</a>
@@ -949,10 +949,10 @@
     <div class="qa">
       <h2 id="questions-h">Questions</h2>
       <div class="qa-list">
-        <details><summary><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-lock"/></svg>Where does my data go?</summary><p>It stays on your computer. We do not receive it. Text leaves only for the AI model and the systems you connect.</p></details>
-        <details><summary><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-doc"/></svg>Can it answer from my own documents?</summary><p>Yes. Add PDF, Word, Excel or text files. A workflow finds the passages that fit and shows which ones it used.</p></details>
-        <details><summary><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-ai"/></svg>Which AI does it use?</summary><p>The Claude Code or Codex plan you already pay for, or an API key. The browser version takes an API key only.</p></details>
-        <details><summary><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-code"/></svg>Can I change a workflow myself?</summary><p>Yes. Each workflow is a folder of plain files you can read, edit and keep in Git. The app is open source under Apache 2.0 and free for commercial use.</p></details>
+        <details><summary><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-lock"/></svg>Where does my data go?</summary><p>Your data stays on your computer. Text goes only to your AI and connected systems. We get none.</p></details>
+        <details><summary><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-doc"/></svg>Can it use my documents?</summary><p>Yes. Add PDF, Word, Excel or text files. The workflow shows which passages it used.</p></details>
+        <details><summary><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-ai"/></svg>Which AI does it use?</summary><p>Use the Claude Code or Codex plan you already pay for, or an API key. The browser version takes an API key only.</p></details>
+        <details><summary><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-code"/></svg>Can I edit a workflow?</summary><p>Yes. Edit the files and keep them in Git. Apache 2.0 lets you use the open source app for business at no cost.</p></details>
       </div>
     </div>
   </div>
@@ -960,8 +960,8 @@
 
 <section class="sec last g-yellow" aria-labelledby="last-h">
   <div class="wrap">
-    <h2 id="last-h">Build your first agent.</h2>
-    <p class="lead">Describe it, run it once, and see where it asks you.</p>
+    <h2 id="last-h">Build your first agent</h2>
+    <p class="lead">Run a task once to see when it needs your approval.</p>
     <div class="cta">
       <a class="btn btn-main for-desk" href="https://github.com/ZeeshanAdilButt/codehands-ai/releases/latest/download/CodeHandsAI-win-x64.zip">
         <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M10 3v9m0 0 3.5-3.5M10 12 6.5 8.5M4 15.5h12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -969,7 +969,7 @@
       </a>
       <a class="btn btn-main for-phone" href="mailto:?subject=Code%20Hands%20AI&amp;body=https%3A%2F%2Fcodehandsai.com">
         <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M3 5.5h14v9H3zm0 .5 7 5 7-5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        <span>Send the link to my computer</span>
+        <span>Email myself the link</span>
       </a>
       <a class="btn btn-side" href="https://app.codehandsai.com">Use it in your browser</a>
     </div>
