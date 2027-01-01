@@ -4,6 +4,7 @@ import type { CatalogEntry } from './catalog.ts'
 import { madeUpCase, type BlueprintSamples, blueprintSampleFiles } from './samples.ts'
 import { caseCoverage, checkableCases, fitExampleCases } from './cases.ts'
 import { edgePort, missingStartEdge, triggerId, type Field, type ProcessSpec, type Shape, type Step } from './spec.ts'
+import { ASSISTANTS_FILE, ASSISTANTS_NOTE, KNOWLEDGE_FILE, KNOWLEDGE_NOTE, assistantEntries, documentsChatReadme, isChat, knowledgeEntries } from './documents-chat.ts'
 
 export interface GeneratedFile {
   /** Relative to the client folder, with forward slashes. */
@@ -99,6 +100,22 @@ function loopList(s: Step): { over?: string; inputs?: Record<string, unknown> } 
   return { over: path as string, inputs: rest }
 }
 
+/** What a chat trigger gives the assistant box: the message, the turns before it, the settings of the assistant and how often nothing was found. */
+export const CHAT_INPUTS = { message: '$.trigger.message', history: '$.trigger.history', settings: '$.trigger.settings', misses: '$.trigger.misses' } as const
+
+/**
+ * In a workflow that starts with the chat trigger, the assistant box takes its four inputs from the trigger. The
+ * settings of an assistant are saved with the assistant and travel with every message, so a box that did not read
+ * them would answer with the defaults. Whatever the spec left out is filled in, the same way every time, and
+ * settings that are not a path into the run are put back to the trigger's.
+ */
+function chatInputs(spec: ProcessSpec, use: string, inputs: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
+  if (!isChat(spec) || use !== 'agents/assistant') return inputs
+  const out: Record<string, unknown> = { ...CHAT_INPUTS, ...(inputs ?? {}) }
+  if (typeof out.settings !== 'string' || !out.settings.startsWith('$.')) out.settings = CHAT_INPUTS.settings
+  return out
+}
+
 export function specToIr(spec: ProcessSpec, catalog: CatalogEntry[]): { ir: GeneratedIr; boxes: BoxInfo[] } {
   const boxes: BoxInfo[] = []
   const nodes: Record<string, NodeIr> = {}
@@ -118,7 +135,9 @@ export function specToIr(spec: ProcessSpec, catalog: CatalogEntry[]): { ir: Gene
     if (prompt?.text && (c.needsCode || entry?.configFields.includes('prompt'))) config.prompt = promptKey = prompt.key
     if (s.connection && (c.needsCode || entry?.configFields.includes('connection')) && config.connection === undefined) config.connection = s.connection
     if (s.exits?.length && s.kind === 'route' && config.classes === undefined && (c.needsCode || entry?.portsFromConfig)) config.classes = s.exits
-    const { over, inputs } = loopList(s)
+    const list = loopList(s)
+    const over = list.over
+    const inputs = chatInputs(spec, c.use, list.inputs)
     nodes[s.id] = {
       use: c.use,
       label: s.label,
@@ -278,6 +297,17 @@ export function renderConnections(spec: ProcessSpec): string {
   )
 }
 
+/** `knowledge.yaml` and `assistants.yaml` from lists of entries. A list that is empty writes no file. */
+export function renderDocumentsChat(knowledge: Record<string, unknown>[], assistants: Record<string, unknown>[]): GeneratedFile[] {
+  return [
+    ...(knowledge.length ? [{ path: KNOWLEDGE_FILE, content: stringify({ note: KNOWLEDGE_NOTE, knowledge }, { lineWidth: 0 }) }] : []),
+    ...(assistants.length ? [{ path: ASSISTANTS_FILE, content: stringify({ note: ASSISTANTS_NOTE, assistants }, { lineWidth: 0 }) }] : []),
+  ]
+}
+
+/** The two files of a spec: the collections of documents and the chat assistants. None for a system that needs neither. */
+export const documentsChatFiles = (spec: ProcessSpec): GeneratedFile[] => renderDocumentsChat(knowledgeEntries(spec), assistantEntries(spec))
+
 /** Where a run can end, and which endings a test case checks. Plain words, for the owner. */
 function coverageSection(spec: ProcessSpec): string[] {
   const { cases } = checkableCases(spec)
@@ -313,6 +343,7 @@ export function renderReadme(spec: ProcessSpec, boxes: BoxInfo[], openNotes: str
     ...rows,
     '',
     ...(spec.connections.length ? ['## Connections', ...spec.connections.map((c) => `- \`${c.name}\` (${c.kind}${c.readOnly === false ? ', can write' : ', read only'}): ${c.purpose ?? ''}`), ''] : []),
+    ...documentsChatReadme(spec),
     ...(spec.facts.volumes ? ['## Volumes', spec.facts.volumes, ''] : []),
     ...(spec.facts.failureHandling ? ['## When something fails', spec.facts.failureHandling, ''] : []),
     ...(openNotes.length || caseNotes.length ? ['## Open points', ...[...openNotes, ...caseNotes].map((n) => `- ${n}`), ''] : []),
@@ -324,6 +355,8 @@ export function renderReadme(spec: ProcessSpec, boxes: BoxInfo[], openNotes: str
     '- `tests/cases.yaml`: workflow level test cases.',
     '- `prompts/`: first versions of the prompts. The live text is kept in the prompt store.',
     '- `connections.yaml`: connection names only.',
+    ...(spec.knowledge?.length ? [`- \`${KNOWLEDGE_FILE}\`: the collections of documents, with how they are cut and searched. They are made empty when the workflow is deployed.`] : []),
+    ...(spec.assistants?.length ? [`- \`${ASSISTANTS_FILE}\`: the chat assistants and their settings. Deploy makes each one whose workflow is live.`] : []),
     '- `spec.json`: what the interview learned. Everything above is generated from it.',
     '',
   ].join('\n')
@@ -378,6 +411,7 @@ export function generateClientFiles(spec: ProcessSpec, catalog: CatalogEntry[], 
     if (box.promptKey && text) files.push({ path: `prompts/${box.promptKey}.md`, content: text + '\n' })
   }
   files.push({ path: 'connections.yaml', content: renderConnections(spec) })
+  files.push(...documentsChatFiles(spec))
   files.push({ path: 'README.md', content: renderReadme(spec, boxes, loose.length ? [...openNotes, `${loose.length === 1 ? 'One test case of the example expects' : `${loose.length} test cases of the example expect`} something this workflow does not do any more, so only the input was kept: ${loose.map((n) => `"${n}"`).join(', ')}. Run ${loose.length === 1 ? 'it' : 'them'} and write down what you expect.`] : openNotes) })
   files.push({ path: 'spec.json', content: JSON.stringify(spec, null, 2) + '\n' })
   return { files, ir, yaml, boxes }

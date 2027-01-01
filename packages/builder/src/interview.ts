@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto'
 import { z, ZodError } from 'zod'
 import { SessionLostError, tryParseJson, type AiProvider, type ProviderId } from '@ap/ai-providers'
 import { applyPatch, emptySpec, SpecPatchSchema, type ProcessSpec } from './spec.ts'
-import { catalogText, type CatalogEntry } from './catalog.ts'
+import { catalogText, knowledgeToolsText, type CatalogEntry } from './catalog.ts'
+import { asksTheDecision, collectionsTaken, needsSentence, tablesToMake, withoutDecisionQuestions, workspaceProblems, type WorkspaceFacts } from './documents-chat.ts'
 import { blueprintPromptText, type BlueprintRef } from './blueprint.ts'
 import { diffSpecs, holdLocked, type SpecChange } from './spec-diff.ts'
 
@@ -213,11 +214,19 @@ export function canGenerate(state: InterviewState): { ok: boolean; blockers: str
   return { ok: blockers.length === 0, blockers, gaps: required('missing'), partial: required('partial') }
 }
 
-/** Applies a validated model reply: spec patch, checklist (checked against the spec), questions (deduplicated). */
-export function applyReply(state: InterviewState, reply: TurnReply, now = new Date(), locked: Iterable<string> = lockedBoxes(state)): InterviewState {
+/**
+ * Applies a validated model reply: spec patch, checklist (checked against the spec), questions (deduplicated).
+ * `facts` is what the workspace has. A reply that changes a collection or an assistant is held against it, so search
+ * by meaning is asked for only where it can work, and the owner is told which table of an assistant has to be made first.
+ */
+export function applyReply(state: InterviewState, reply: TurnReply, now = new Date(), locked: Iterable<string> = lockedBoxes(state), facts: WorkspaceFacts = {}): InterviewState {
   const at = now.toISOString()
   const { patch, held } = holdLocked(state.spec, reply.spec_patch, locked)
   const spec = applyPatch(state.spec, patch)
+  if (reply.spec_patch.knowledge || reply.spec_patch.assistants) {
+    const problems = workspaceProblems(spec, facts)
+    if (problems.length) throw new Error(problems.join(' ').replace(/\.$/, ''))
+  }
   const changes = diffSpecs(state.spec, spec)
 
   const questions = state.questions.map((q) =>
@@ -240,12 +249,22 @@ export function applyReply(state: InterviewState, reply: TurnReply, now = new Da
   for (const q of reply.questions) {
     if (nextQ.length >= MAX_QUESTIONS_PER_TURN) break
     if (topics[q.topic].status === 'known' || topics[q.topic].status === 'skipped') continue
+    // whether the owner wants a chat or documents is the builder's to decide and to say, each for itself
+    if (asksTheDecision(q.text, spec.needs)) continue
     const key = norm(q.text)
     if (asked.has(key)) continue
     asked.add(key)
     nextQ.push({ id: `q${state.questions.length + nextQ.length + 1}`, topic: q.topic, text: q.text.trim(), why: q.why?.trim(), status: 'open' })
   }
-  const say = reply.say.trim() || (nextQ.length ? 'A few questions.' : 'Nothing more to ask right now.')
+  // the same question is not put to the owner in the message either
+  const said = withoutDecisionQuestions(reply.say.trim(), spec.needs) || (nextQ.length ? 'A few questions.' : 'Nothing more to ask right now.')
+  // a new or changed decision about documents and chat is said in full with its reason, whatever the builder wrote itself
+  const decision = spec.needs && changes.some((c) => c.area === 'needs') ? [needsSentence(spec.needs)] : []
+  // a table an assistant names that is not there yet is the owner's to make, so the owner reads it whenever a reply touches the assistants
+  const tables = reply.spec_patch.assistants ? tablesToMake(spec, facts) : []
+  // and a collection whose name is taken in the workspace is the owner's to know of, whenever a reply touches the collections
+  const taken = reply.spec_patch.knowledge ? collectionsTaken(spec, facts) : []
+  const say = [said, ...decision, ...tables, ...taken].join('\n\n')
   const msg: Message = { id: `m${state.messages.length + 1}`, role: 'builder', text: say, at, questionIds: nextQ.map((q) => q.id), ...(changes.length ? { changes } : {}), ...(held.length ? { held } : {}) }
   const next: InterviewState = { ...state, spec, topics, questions: [...questions, ...nextQ], messages: [...state.messages, msg], updatedAt: at, turn: state.turn + 1, title: spec.title ?? state.title }
   next.phase = reply.ready && canGenerate(next).ok && !next.questions.some((q) => q.status === 'open') ? 'review' : 'asking'
@@ -279,30 +298,54 @@ How you build:
 - Documents (PDF, Word, Excel) can be inputs; the CONNECTOR LIBRARY says how scans are read. Say so when the process reads them: the trigger hands over the attachments, the library box code/attachment-text (agents/read-file where scans or photos can come in) reads them into text, and the next box works on that text.
 - When the owner started from a blueprint, begin from its workflow and tune it with them.
 
+Documents, chat assistants and routes for other products. Most processes need none of these, and "none" is a decision too:
+- Decide it yourself from what the owner described. Never ask the owner whether they want a chatbot, a chat assistant or a collection of documents. As soon as the process is clear, write the decision into spec_patch.needs as {"documents": true or false, "assistant": true or false, "api": true or false, "why": "one or two plain sentences"}, and say the decision and its reason in "say", so the owner can correct you. When the owner corrects it, change needs and the lists in the same patch.
+- Documents are needed when answers or decisions must rest on texts the owner keeps (policies, help articles, contracts, manuals) and those texts are too many or change too often to write into a prompt. A short fixed list of rules belongs in a prompt or in a decision box. Rows of data (orders, customers, prices) are a table, not documents.
+- A chat assistant is needed when a person asks in their own words and expects the answer in the same conversation. A process that starts from an event (an email, a form, a webhook, a schedule) and ends in an action needs none, even when it reads documents: then a box looks the passages up (the library box code/search-knowledge, with config.base set to the name of the collection) and the next box works with them.
+- Each collection of documents goes under spec_patch.knowledge: {"name": "help-articles", "title": "...", "holds": "which documents go in", "why": "what rests on them", "audience": "customers or staff: who the documents were written for", "chunk": {}, "search": {}, "settingsWhy": "why they are cut and searched this way", "perCustomer": true when each customer has a collection of their own, "api": false, "apiWhy": "which product reads it, when api is true"}. The collection is made empty. The owner adds the documents under Knowledge.
+- How documents are cut and searched, always with the reason in settingsWhy. chunk.by is one of headings, paragraphs, sentences, size, document. chunk.size is the longest passage in characters (100 to 8000) and chunk.overlap at most half of it. search.methods come from keyword, fuzzy, exact, terms, meaning. search.take is how many passages come back (1 to 20). search.least is the lowest match that counts, from 0 to 1. search.strictness is loose, normal or strict. Leave out what stays at the default (cut by headings, size 1200, overlap 150, keyword and fuzzy, 4 passages). Short articles with headings: cut by headings. Long running text: cut by paragraphs with a size limit. Rule books and contracts that are quoted by clause: exact and terms beside keyword. Questions asked in other words than the documents use: add meaning, but only when WORKSPACE below says it has an embedding model, and say so in settingsWhy. Set least (for example 0.5) when a wrong answer is worse than none.
+- Each assistant goes under spec_patch.assistants: {"name": "help-chat", "title": "...", "why": "who asks it and what for", "instructions": "what it is for and how it speaks", "knowledge": ["help-articles"], "customerKnowledge": false, "tables": [], "tools": [], "grounded": true, "nothingFound": "what it says when nothing covers the question", "show": {"customer": "none or titles or quotes", "admin": "full or none"}, "showWhy": "...", "handover": {"whenAsked": true, "afterMisses": 2, "topics": [], "to": "who takes over"}, "api": false, "apiWhy": "..."}. It may name only collections of this spec. Under "tables" name the tables whose rows it reads, from the ones WORKSPACE below lists. When the rows are in a table the workspace does not have yet, name that table all the same: you make no tables, Code Hands AI tells the owner to make it first, and the assistant is made once the table is there. Leave "tools" empty: an assistant searches its collections and finds rows in its tables, the tools for those come with them, and you hand out no other tool. A collection with perCustomer is read in the conversations of that customer only.
+- What each audience sees. show.customer may be titles or quotes only when every collection the assistant names has "audience": "customers". Documents written for staff give the customer none. show.admin is full unless the owner says otherwise. The reason goes in showWhy.
+- Routes for other products. Set "api": true on a collection or an assistant only when the owner says that another product, site or app will call in, and name that product in apiWhy and in needs.why. A system used only in the console or by email has every api off. needs.api is true exactly when something has api on.
+- A workflow that is the chat itself has the trigger kind "chat" and these boxes: answer (use agents/assistant), then a decision (use decisions/rules, config {"rules": ["data.handover exists"]}, inputs {"data": "$.nodes.answer"}), whose yes exit goes to a person review (use reviews/person, inputs {"data": "$.nodes.answer", "why": "$.nodes.answer.handover.reason"}). The settings of the assistant travel with every message, and Code Hands AI wires message, history, settings and misses from the trigger into the answer box. Send the chat trigger and the assistant in the same patch. When the process is about something else and only has an assistant beside it, keep its own trigger: the assistant then gets a workflow of its own.
+- Once you decided that documents or a chat are needed, ask only what the owner alone knows about them: where the documents live and who keeps them current, what customers may see, who takes over from the assistant.
+- Code Hands AI checks all of this and tells you what does not fit: needs must agree with the two lists, every collection and assistant has a why, settings have a reason and only values from the lists above, an assistant names only collections that exist and has no tool of its own, a box that uses code/search-knowledge names a collection of this spec in config.base, a chat trigger goes with an assistant and with a box that uses agents/assistant, and that box stands in no workflow but a chat.
+
 Answer with one JSON object and nothing else:
 {
   "say": "one to three plain sentences to the owner: what you understood and decided",
-  "spec_patch": { "name": "workflow-name", "title": "...", "summary": "...", "trigger": { "kind": "email|webhook|api|schedule|manual", "description": "...", "outputFields": [{"name":"subject","type":"string"}] }, "steps": [ { "id": "read", "label": "Read the order", "kind": "agent", "purpose": "...", "use": "agents/read-order", "config": {}, "inputs": {"text": "$.nodes.text.text"}, "over": "(for-each only) $.trigger.attachments", "inputFields": [], "outputFields": [], "exits": [], "prompt": "...", "connection": "..." } ], "edges": ["start -> read"], "shapes": [], "connections": [ { "name": "erp", "kind": "database", "purpose": "...", "readOnly": true } ], "tests": [ { "name": "...", "input": {}, "expect": { "status": "finished", "path": ["start", "read"], "text": "..." } } ], "facts": { "volumes": "...", "failureHandling": "...", "reviewPoints": "...", "outputs": "...", "notes": [] } },
+  "spec_patch": { "name": "workflow-name", "title": "...", "summary": "...", "trigger": { "kind": "email|webhook|api|schedule|manual|chat", "description": "...", "outputFields": [{"name":"subject","type":"string"}] }, "steps": [ { "id": "read", "label": "Read the order", "kind": "agent", "purpose": "...", "use": "agents/read-order", "config": {}, "inputs": {"text": "$.nodes.text.text"}, "over": "(for-each only) $.trigger.attachments", "inputFields": [], "outputFields": [], "exits": [], "prompt": "...", "connection": "..." } ], "edges": ["start -> read"], "shapes": [], "connections": [ { "name": "erp", "kind": "database", "purpose": "...", "readOnly": true } ], "tests": [ { "name": "...", "input": {}, "expect": { "status": "finished", "path": ["start", "read"], "text": "..." } } ], "facts": { "volumes": "...", "failureHandling": "...", "reviewPoints": "...", "outputs": "...", "notes": [] }, "needs": { "documents": false, "assistant": false, "api": false, "why": "..." }, "knowledge": [], "assistants": [] },
   "checklist": { "trigger": { "status": "known", "note": "optional" } },
   "questions": [ { "topic": "decisions", "text": "...", "why": "why only the owner can answer" } ],
   "ready": false,
   "answered": ["q1"]
 }
 "answered" lists the ids of open questions that the owner's message answered, or that are no longer needed. Leave out any question that still needs an answer.
-spec_patch is a patch: send only what changed. A step or shape or connection or test is changed by its id or name; add "remove": true to delete one. Inside "config" too, a setting you leave out stays as it is; send it as null to take it away. If you send "edges", send the full list. Field types are string, number, boolean, date, list, object, any. Set "ready" to true only when every required topic is known and you have no question left.`
+spec_patch is a patch: send only what changed. A step or shape or connection or test or collection or assistant is changed by its id or name; add "remove": true to delete one. Of "needs", and of "chunk", "search", "show" and "handover", send only the values that change. Inside "config" too, a setting you leave out stays as it is; send it as null to take it away. If you send "edges", send the full list. Field types are string, number, boolean, date, list, object, any. Set "ready" to true only when every required topic is known and you have no question left.`
 
 const compactSpec = (s: ProcessSpec) => JSON.stringify({ ...s, tests: s.tests.map((t) => ({ name: t.name, step: t.step })) })
 
 /** The prompt for one turn. Includes the whole question log, so nothing is asked twice. */
 const lockedText = (locked: string[]) => (locked.length ? `LOCKED BOXES (the owner locked these, or their code is built: do not change, remove or rewire them; any change you send to them is dropped): ${locked.join(', ')}` : '')
 
-export function buildTurnPrompt(state: InterviewState, catalog: CatalogEntry[], extra?: string, models: string[] = [], connectors?: string, locked: string[] = lockedBoxes(state)): { system: string; prompt: string } {
+/** What the workspace has for documents and chat, as one line of the prompt. */
+const factsText = (f: WorkspaceFacts) =>
+  `WORKSPACE: tables an assistant may read: ${f.tables?.length ? f.tables.join(', ') : 'none yet'}. Embedding model for search by meaning: ${f.embedding ? 'yes' : 'no'}.` +
+  (f.collections?.length
+    ? ` Collections of documents the workspace has already, which this system did not make: ${f.collections.slice(0, MOST_COLLECTIONS).join(', ')}${f.collections.length > MOST_COLLECTIONS ? ` and ${f.collections.length - MOST_COLLECTIONS} more` : ''}. Give a new collection a name that is not among them. Name one of them only when this system is meant to read those very documents: it is left as it is, and a person has to confirm it before an assistant reads it.`
+    : '')
+/** How many names of collections the prompt lists. */
+const MOST_COLLECTIONS = 40
+
+export function buildTurnPrompt(state: InterviewState, catalog: CatalogEntry[], extra?: string, models: string[] = [], connectors?: string, locked: string[] = lockedBoxes(state), facts: WorkspaceFacts = {}): { system: string; prompt: string } {
   const topics = TOPICS.map((t) => `- ${t.id}: ${state.topics[t.id].status}${state.topics[t.id].note ? ` (${state.topics[t.id].note})` : ''}`).join('\n')
   const log = state.questions.map((q) => `- ${q.id} [${q.topic}] ${q.text} -> ${q.status === 'open' ? 'not answered yet' : q.status === 'skipped' ? 'SKIPPED by the owner' : q.answer}`).join('\n') || '(none yet)'
   const recent = state.messages.slice(-6).map((m) => `${m.role === 'owner' ? 'OWNER' : 'YOU'}: ${m.text}`).join('\n\n')
   const prompt = [
     state.blueprint ? blueprintPromptText(state.blueprint) : '',
     `LIBRARY COMPONENTS (use these when they fit):\n${catalogText(catalog)}`,
+    knowledgeToolsText(),
+    factsText(facts),
     ...(connectors ? [connectors] : []),
     ...(models.length ? [`MODEL NAMES the platform can run (use one of these in config.model): ${models.join(', ')}`] : []),
     `CURRENT SPEC:\n${compactSpec(state.spec)}`,
@@ -331,6 +374,8 @@ export interface TurnContext {
   onProgress?: (text: string) => void
   /** Boxes whose code is built, by box id. They are locked unless the owner unlocked them. */
   built?: string[]
+  /** What the workspace has: its own tables, and whether search by meaning can work. Left out, it counts as having neither. */
+  facts?: WorkspaceFacts
 }
 
 const specHash = (spec: ProcessSpec) => createHash('sha1').update(JSON.stringify(spec)).digest('hex').slice(0, 12)
@@ -376,7 +421,7 @@ export async function takeTurn(state: InterviewState, input: OwnerInput, ctx: Tu
   let lastMode: 'new session' | 'continued' | 'one-off' = 'one-off'
   const locked = lockedBoxes(withInput, ctx.built)
   for (let attempt = 0; attempt < 2; attempt++) {
-    const full = buildTurnPrompt(withInput, ctx.catalog, note, ctx.models, ctx.connectors, locked)
+    const full = buildTurnPrompt(withInput, ctx.catalog, note, ctx.models, ctx.connectors, locked, ctx.facts)
     const ask = async (resumeId: string | undefined) => {
       // a continued session gets only what changed; a fresh one (or a one-off call) gets everything
       const prompt = resumeId ? (attempt > 0 ? (note ?? '') + String.fromCharCode(10, 10) + 'Reply with the JSON object now.' : buildDeltaPrompt(withInput, note, spec, locked)) : full.prompt
@@ -397,7 +442,7 @@ export async function takeTurn(state: InterviewState, input: OwnerInput, ctx: Tu
     sessionId = r.sessionId
     lastMode = r.sessionId ? (r.resumed ? 'continued' : 'new session') : 'one-off'
     try {
-      const next = { ...applyReply(withInput, parseReply(r.text), now, locked), provider: ctx.provider.id }
+      const next = { ...applyReply(withInput, parseReply(r.text), now, locked, ctx.facts), provider: ctx.provider.id }
       return {
         ...next,
         session: r.sessionId ? { provider: ctx.provider.id, model, id: r.sessionId, specHash: specHash(next.spec), turns: priorTurns + 1 } : undefined,

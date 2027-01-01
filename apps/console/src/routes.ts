@@ -3,7 +3,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { Hono } from 'hono'
-import { CHAT_APIS, chatBaseUrl, requestFields, type Env } from '@ap/control-api'
+import { CHAT_APIS, chatBaseUrl, requestFields, type DocumentsChatSetup, type Env } from '@ap/control-api'
 import { z, ZodError } from 'zod'
 import { parse as parseYaml } from 'yaml'
 import type { ProviderId } from '@ap/ai-providers'
@@ -31,6 +31,7 @@ import { codeRoutes } from './code-routes.ts'
 import { blueprintUnder } from './blueprint-assistants.ts'
 import { platformStep, STEP_NAME } from './step-source.ts'
 import { databaseRoutes } from './database-routes.ts'
+import { documentsChatRoutes, setUpDocumentsChat, workspaceFacts } from './documents-chat.ts'
 import { licenceRoutes } from './licence-routes.ts'
 import { clientReport } from './report.ts'
 import { playgroundRoutes } from './playground-routes.ts'
@@ -310,7 +311,7 @@ export function builderRoutes(c: ConsoleContext) {
       if (prog.events.length > 40) prog.events.splice(0, prog.events.length - 40)
     }
     try {
-      const next = await takeTurn(s, input, { provider: forPhase(provider, phase, choice, s.client), catalog: c.catalog(TT()), models: await models(), connectors: connectorLibraryText(), sessionDir: join(c.projectData, 'scratch', s.id, provider), onProgress: note, built: builtOf(s) }, instruction)
+      const next = await takeTurn(s, input, { provider: forPhase(provider, phase, choice, s.client), catalog: c.catalog(TT()), models: await models(), facts: await workspaceFacts(c.p, TT(), { name: clientSlug(s.client), known: blueprintCollections(s.client, s.blueprint?.name) }), connectors: connectorLibraryText(), sessionDir: join(c.projectData, 'scratch', s.id, provider), onProgress: note, built: builtOf(s) }, instruction)
       c.interviews.save(next)
       c.providers.remember(provider)
       return ctx.json(viewOf(next))
@@ -452,7 +453,7 @@ export function builderRoutes(c: ConsoleContext) {
     await loadOwn(s.client)
     c.interviews.save({ ...s, phase: 'generated', generatedAt: new Date().toISOString(), spec,
       ...(s.handoffRevision ? { handoffRevision: handoffRevision(clientDir(s.client)) } : {}) })
-    return ctx.json({ report: { dir: `clients/${TT()}/${clientSlug(s.client)}`, written: report.written, kept: report.kept }, changes, rebuild: hits.map((h) => ({ id: h.id, label: h.label })), check: checkClient(cdir(), s.client, componentsOf(s.client)), boxes: g.boxes })
+    return ctx.json({ report: { dir: `clients/${TT()}/${clientSlug(s.client)}`, written: report.written, kept: report.kept, ...(report.removed ? { removed: report.removed } : {}) }, changes, rebuild: hits.map((h) => ({ id: h.id, label: h.label })), check: checkClient(cdir(), s.client, componentsOf(s.client)), boxes: g.boxes })
   })
 
   api.delete('/interviews/:id', (ctx) => {
@@ -475,6 +476,11 @@ export function builderRoutes(c: ConsoleContext) {
     } catch {
       return undefined
     }
+  }
+  /** The collections a folder's blueprint brings. They are in the workspace before the folder is set up, and they are its own. */
+  const blueprintCollections = (name: string, started?: string): string[] => {
+    const bp = blueprintOf(name) ?? started
+    return (bp ? c.blueprints.get(bp)?.knowledge.map((k) => k.name) : undefined) ?? []
   }
   const connectionsOf = async (name: string) => {
     const f = join(clientDir(name), 'connections.yaml')
@@ -522,6 +528,7 @@ export function builderRoutes(c: ConsoleContext) {
     tenant: TT, workspaceDir: cdir, clientDir, needClient, componentsOf, loadOwn,
     folderOf: (workflow) => { const s = sourceOf(workflow); return s.kind === 'folder' ? s.name : undefined },
   }))
+  api.route('/', documentsChatRoutes(c, { tenant: TT, clientDir, needClient, known: blueprintCollections }))
 
   /** Makes the folder's files again from spec.json and the inputs of the last Generate, and says whether they come out the same. */
   /**
@@ -784,8 +791,12 @@ export function builderRoutes(c: ConsoleContext) {
     prepareWorkspaceForBlueprint(c.p, blueprintUnder(bp, workflow), TT(), { dataDir: c.standInsDir })
   const stillWaiting = (x: Pick<Awaited<ReturnType<typeof prepareFor>>, 'assistants'> | undefined) => (x?.assistants.waiting.length ? { assistantsWaiting: x.assistants.waiting } : {})
 
-  /** Deploys a client folder as the draft: the check, the prompts, the stand-in systems and a bundle labelled draft. Used by Deploy and by a test run that finds no draft. */
-  const deployFolder = async (name: string, choices: PromptChoices = {}) => {
+  /**
+   * Deploys a client folder as the draft: the check, the prompts, the stand-in systems and a bundle labelled draft. Used by Deploy and by a test run that finds no draft.
+   * `forTest` is that second use: the collections of the folder are set up, because the run needs them, and no
+   * assistant is made or changed, because pressing "test" asks for none.
+   */
+  const deployFolder = async (name: string, choices: PromptChoices = {}, o: { forTest?: boolean } = {}) => {
     needClient(name)
     await loadOwn(name)
     const check = checkClient(cdir(), name, componentsOf(name))
@@ -812,10 +823,12 @@ export function builderRoutes(c: ConsoleContext) {
       else needsStaging.push(x.name)
     }
     needsStaging.push(...(await missingSystems(ir)).filter((x) => !needsStaging.includes(x)))
+    // the folder's collections of documents and chat assistants (knowledge.yaml, assistants.yaml); nothing for a folder with neither
+    const documentsAndChat = await setUpDocumentsChat(c.p, TT(), clientSlug(name), dir, { known: bp?.knowledge.map((k) => k.name), ...(o.forTest ? { assistants: 'leave' as const } : {}) })
     const bundle = await c.p.services.deployments.createBundle(TT(), { workflow: ir.workflow, ir, codeRef: c.projects.codeRef(TT(), clientSlug(name)), code, by: 'console', promptLabel: 'draft' })
     await c.p.services.deployments.setLabel(TT(), ir.workflow, 'draft', bundle.id, { by: 'console' })
     c.projects.recordRun({ kind: 'deploy', client: clientSlug(name), workspace: TT(), workflow: ir.workflow, bundleId: bundle.id })
-    return { workflow: ir.workflow, bundleId: bundle.id, promptsSeeded: seeded, promptsKept: kept, promptsReplaced: replaced, needsStaging, ...(samples ? { sampleSystems: samples.systems } : {}), ...stillWaiting(samples) }
+    return { workflow: ir.workflow, bundleId: bundle.id, promptsSeeded: seeded, promptsKept: kept, promptsReplaced: replaced, needsStaging, ...(samples ? { sampleSystems: samples.systems } : {}), ...stillWaiting(samples), ...(documentsAndChat ? { documentsAndChat } : {}) }
   }
   api.post('/clients/:name/deploy', async (ctx) => {
     const b = await body(ctx, z.object({ promptChoices: z.record(z.string(), z.object({ take: z.enum(['screen', 'file']), seen: z.string() })).optional() }))
@@ -1099,12 +1112,15 @@ export function builderRoutes(c: ConsoleContext) {
     return (await c.p.services.connections.list(TT())).filter((x: any) => x.env === env && !['pglite', 'fake'].includes(x.kind) && text.includes(JSON.stringify(x.name))).map((x: any) => x.name as string)
   }
 
-  /** Deploys a draft of a workflow that has none, from its folder or its blueprint. */
-  const makeDraft = async (src: Source): Promise<{ bundleId: string; promptsSeeded: string[]; assistantsWaiting?: { name: string; why: string }[] }> => {
+  /**
+   * Deploys a draft of a workflow that has none, from its folder or its blueprint, for a test. From a folder it
+   * sets up the folder's collections and makes no assistant; `documentsAndChat` says what it did and what waits.
+   */
+  const makeDraft = async (src: Source): Promise<{ bundleId: string; promptsSeeded: string[]; assistantsWaiting?: { name: string; why: string }[]; documentsAndChat?: DocumentsChatSetup }> => {
     if (src.kind === 'blueprint') return deployBlueprintDraft(src.bp)
     if (src.kind === 'deployed') throw new HttpError(409, 'This workflow has no draft and Code Hands AI has no files to deploy one from.', { refusal: 'cannot-deploy' })
     try {
-      return await deployFolder(src.name)
+      return await deployFolder(src.name, {}, { forTest: true })
     } catch (e) {
       if (e instanceof HttpError) throw new HttpError(409, `The test could not deploy a draft first. ${e.message}`, { ...e.extra, refusal: 'cannot-deploy' })
       throw e
@@ -1161,7 +1177,8 @@ export function builderRoutes(c: ConsoleContext) {
         ? `A test run never calls a real system, and this workflow is connected to ${real.join(', ')}. Run the test on the draft instead.`
         : `A test run does not call a real system unless you say so. This workflow's test connections are real: ${real.join(', ')}.`, { refusal: 'real-system', systems: real })
     const r = await startRun(name, input, label, src.kind === 'folder' ? src.name : undefined, true)
-    return ctx.json({ runId: r.runId, label, deployedNow: !!deployed, promptsSeeded: deployed?.promptsSeeded ?? [], sample: picked ? { id: picked.id, label: picked.label, expectedStatus: picked.expectedStatus ?? null, expected: picked.expected, madeUp: picked.madeUp } : null, ...(prepared ? stillWaiting(prepared) : deployed?.assistantsWaiting ? { assistantsWaiting: deployed.assistantsWaiting } : {}) }, 202)
+    // what the deploy of this test set up besides the workflow, so nothing appears in the workspace without a word
+    return ctx.json({ runId: r.runId, label, deployedNow: !!deployed, promptsSeeded: deployed?.promptsSeeded ?? [], ...(deployed?.documentsAndChat ? { documentsAndChat: deployed.documentsAndChat } : {}), sample: picked ? { id: picked.id, label: picked.label, expectedStatus: picked.expectedStatus ?? null, expected: picked.expected, madeUp: picked.madeUp } : null, ...(prepared ? stillWaiting(prepared) : deployed?.assistantsWaiting ? { assistantsWaiting: deployed.assistantsWaiting } : {}) }, 202)
   })
 
   /**

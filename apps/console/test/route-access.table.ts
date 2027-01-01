@@ -485,6 +485,8 @@ export const TABLE: Record<string, Entry> = {
   'GET /api/clients/:name/tables': w({ params: client }),
   'PUT /api/clients/:name/tables': w({ params: client, body: () => ({ content: 'tables: {}\n' }) }),
   'POST /api/clients/:name/tables/apply': w({ params: client, body: () => ({ hash: 'none' }), control: [200, 400, 409], reads: true }),
+  // the folder of the fixtures has neither knowledge.yaml nor assistants.yaml, so nothing is made
+  'POST /api/clients/:name/documents-chat': w({ params: client, reads: true }),
   'GET /api/clients/:name/rebuild-check': w({ params: client }),
   'POST /api/clients/:name/edit': w({ params: client, body: (f) => ({ edit: { op: 'set-model', id: f.box, model: 'fake-reader' } }) }),
   'POST /api/clients/:name/builds': w({ params: client, body: () => ({ provider: 'scripted', boxes: ['no-such-box'] }), control: [400], reads: true }),

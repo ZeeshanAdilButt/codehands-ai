@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { ComponentDef, ComponentRegistry, WorkflowIR } from '@ap/core'
@@ -8,6 +8,7 @@ import { analyzeWorkflow } from '@ap/runtime'
 import type { Generated, GeneratedFile } from './generate.ts'
 import { contractStubs, withStubs } from './contracts.ts'
 import { asGenerated } from './case-file.ts'
+import { ASSISTANTS_FILE, KNOWLEDGE_FILE } from './documents-chat.ts'
 import { readFileText, writeFileText } from './file-text.ts'
 import type { ProcessSpec } from './spec.ts'
 
@@ -21,7 +22,16 @@ export interface WriteReport {
   written: string[]
   /** Files the owner edited by hand since the last generation. They are left alone. */
   kept: string[]
+  /** Files this Generate took away, because the spec no longer asks for them. Left out when there is none. */
+  removed?: string[]
 }
+
+/**
+ * Files Generate writes only when the spec asks for them. Deploy sets a workspace up from them because they are
+ * there, so one the spec no longer asks for is taken away again: else the next Deploy would make the assistant the
+ * owner just took out.
+ */
+const ONLY_WHEN_NEEDED = [KNOWLEDGE_FILE, ASSISTANTS_FILE]
 
 export type WriteStatus = 'new' | 'changed' | 'same' | 'kept'
 
@@ -44,7 +54,9 @@ export function planWrite(dir: string, files: GeneratedFile[]): { path: string; 
 
 /**
  * Writes generated files into `clients/<name>/`. Files the owner has edited by hand since we last wrote them
- * are kept as they are. Nothing outside the generated list is ever touched (component.ts is never written here).
+ * are kept as they are. Nothing outside the generated list is ever touched (component.ts is never written here),
+ * with one exception: `knowledge.yaml` and `assistants.yaml` are removed when the spec no longer asks for them and
+ * they are still as Generate wrote them. One the owner changed by hand stays and is named as kept.
  */
 export function writeClientFiles(clientsDir: string, client: string, files: GeneratedFile[]): WriteReport {
   const dir = join(clientsDir, clientSlug(client))
@@ -63,9 +75,19 @@ export function writeClientFiles(clientsDir: string, client: string, files: Gene
     writeFileText(full, f.content)
     written.push(f.path)
   })
+  const removed: string[] = []
+  for (const path of ONLY_WHEN_NEEDED) {
+    const full = join(dir, path)
+    if (files.some((f) => f.path === path) || !existsSync(full)) continue
+    if (manifest[path] && matchesManifest(readFileText(full), manifest[path])) {
+      rmSync(full)
+      delete manifest[path]
+      removed.push(path)
+    } else kept.push(path)
+  }
   mkdirSync(dirname(manifestFile), { recursive: true })
   writeFileSync(manifestFile, JSON.stringify(manifest, null, 2) + '\n')
-  return { dir, written, kept }
+  return { dir, written, kept, ...(removed.length ? { removed } : {}) }
 }
 
 export function listClientFiles(dir: string): string[] {

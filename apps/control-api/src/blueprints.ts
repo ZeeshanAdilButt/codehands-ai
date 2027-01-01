@@ -93,6 +93,9 @@ export async function platformFor(bp: Blueprint, o: PlatformOptions = {}): Promi
 
 // ---- what a blueprint sets up besides its workflow: collections of documents and chat assistants ----
 
+/** What these functions read of a blueprint besides its lists: its name. A client folder with `knowledge.yaml` and `assistants.yaml` is set up through them too (folder-setup.ts). */
+type Named = { meta: { name: string } }
+
 const ChunkShape = z.object({ by: z.enum(CHUNK_WAYS), size: z.number().int().min(100).max(8000), overlap: z.number().int().min(0).max(2000) }).partial().strict()
 const SearchShape = z.object({
   methods: z.array(z.enum(SEARCH_METHODS)).min(1), take: z.number().int().min(1).max(20), candidates: z.number().int().min(1).max(200), perDocument: z.number().int().min(1).max(20),
@@ -102,7 +105,7 @@ const SearchShape = z.object({
 const KnowledgeShape = z.object({ chunk: ChunkShape.optional(), search: SearchShape.optional() }).strict()
 
 /** The settings of one knowledge entry of a blueprint, checked. A wrong name or value stops the setup with words that name the place. */
-export function blueprintKnowledgeSettings(bp: Pick<Blueprint, 'meta'>, k: Blueprint['knowledge'][number]): z.infer<typeof KnowledgeShape> | undefined {
+export function blueprintKnowledgeSettings(bp: Named, k: Blueprint['knowledge'][number]): z.infer<typeof KnowledgeShape> | undefined {
   if (!k.settings) return undefined
   const r = KnowledgeShape.safeParse(k.settings)
   if (!r.success) throw new BadRequestError(`blueprint ${bp.meta.name}: the settings of the collection "${k.name}" are not right: ${r.error.issues.map((i) => `${i.path.join('.') || 'settings'}: ${i.message}`).join('; ')}`)
@@ -116,7 +119,7 @@ export function blueprintKnowledgeSettings(bp: Pick<Blueprint, 'meta'>, k: Bluep
  * its access, its documents and its questions for the test bench. One that is there is left as it is: a person may
  * have changed it. Gives the names of the ones it made.
  */
-export async function seedBlueprintKnowledge(p: Platform, bp: Blueprint, tenantId: string): Promise<string[]> {
+export async function seedBlueprintKnowledge(p: Platform, bp: Named & Pick<Blueprint, 'knowledge'>, tenantId: string): Promise<string[]> {
   const made: string[] = []
   for (const k of bp.knowledge) {
     // checked also when the collection is there already, so a wrong blueprint.yaml is told every time
@@ -138,7 +141,7 @@ const usesAssistantBox = (bp: Blueprint) => bp.assistants.length > 0 || bp.compo
  * The first version of each prompt of the assistant box, for a workspace that has none: the text the blueprint
  * brings in its `prompts/` folder, else the one of the platform. A key that has versions is left alone.
  */
-async function seedAssistantPrompts(p: Platform, bp: Blueprint, tenantId: string, by: string) {
+export async function seedAssistantPrompts(p: Platform, bp: Named & Pick<Blueprint, 'prompts'>, tenantId: string, by: string) {
   for (const [key, text] of Object.entries(assistantPrompts)) {
     if (!(await p.services.prompts.versions(tenantId, key)).length) await p.services.prompts.addVersion(tenantId, key, bp.prompts[key] ?? text, { by, note: bp.prompts[key] ? `from the ${bp.meta.name} blueprint` : 'first version', label: 'live' })
   }
@@ -165,7 +168,7 @@ export interface SeededAssistants {
  * name that answered with this workflow) is not made again: it is named in `removed`, and it does not wait for
  * anything. Making an assistant of that name by hand ends that.
  */
-export async function seedBlueprintAssistants(p: Platform, bp: Blueprint, tenantId: string, o: { update?: boolean; by?: string; soft?: boolean; keepRemoved?: boolean } = {}): Promise<SeededAssistants> {
+export async function seedBlueprintAssistants(p: Platform, bp: Pick<Blueprint, 'assistants'>, tenantId: string, o: { update?: boolean; by?: string; soft?: boolean; keepRemoved?: boolean } = {}): Promise<SeededAssistants> {
   const out: SeededAssistants = { made: [], updated: [], waiting: [] }
   if (!bp.assistants.length) return out
   const by = o.by ?? 'seed'

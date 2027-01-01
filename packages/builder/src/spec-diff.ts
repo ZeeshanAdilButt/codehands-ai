@@ -1,9 +1,10 @@
 import type { ProcessSpec, Step } from './spec.ts'
 import { SpecPatchSchema } from './spec.ts'
+import { needsText } from './documents-chat.ts'
 
 // ---- What changed between two specs, in plain words ----------------------------------------------------------
 
-export type ChangeArea = 'workflow' | 'trigger' | 'box' | 'arrow' | 'test' | 'shape' | 'connection' | 'facts'
+export type ChangeArea = 'workflow' | 'trigger' | 'box' | 'arrow' | 'test' | 'shape' | 'connection' | 'facts' | 'needs' | 'collection' | 'assistant'
 
 export interface SpecChange {
   area: ChangeArea
@@ -68,6 +69,18 @@ export function diffSpecs(before: ProcessSpec, after: ProcessSpec): SpecChange[]
   out.push(...byKey('connection', before.connections, after.connections, 'name', (c) => `the connection ${c.name}`))
   const facts = fieldsThatDiffer(before.facts ?? {}, after.facts ?? {})
   if (facts.length) out.push({ area: 'facts', change: 'changed', id: 'facts', fields: facts, text: `Changed what is known about ${facts.join(', ')}` })
+  // the decision about documents and chat; the message itself says it in full with its reason (applyReply)
+  if (after.needs && stableJson(before.needs) !== stableJson(after.needs)) out.push({ area: 'needs', change: before.needs ? 'changed' : 'added', id: 'needs', ...(before.needs ? { fields: fieldsThatDiffer(before.needs, after.needs) } : {}), text: `${before.needs ? 'Decided again' : 'Decided'}: ${needsText(after.needs)}` })
+  else if (before.needs && !after.needs) out.push({ area: 'needs', change: 'removed', id: 'needs', text: 'Removed the decision about documents and chat' })
+  const because = (why: string | undefined) => (why?.trim() ? `: ${why.trim()}` : '')
+  out.push(...byKey('collection', before.knowledge ?? [], after.knowledge ?? [], 'name', (k) => `the collection of documents "${k.title?.trim() || k.name}" (${k.name})`).map((c) => {
+    const k = (after.knowledge ?? []).find((x) => x.name === c.id)
+    return c.change === 'added' && k ? { ...c, text: `${c.text}${because(k.why)}${k.settingsWhy?.trim() ? ` Settings: ${k.settingsWhy.trim()}` : ''}` } : c
+  }))
+  out.push(...byKey('assistant', before.assistants ?? [], after.assistants ?? [], 'name', (a) => `the assistant "${a.title?.trim() || a.name}" (${a.name})`).map((c) => {
+    const a = (after.assistants ?? []).find((x) => x.name === c.id)
+    return c.change === 'added' && a ? { ...c, text: `${c.text}${because(a.why)}` } : c
+  }))
   return out
 }
 
