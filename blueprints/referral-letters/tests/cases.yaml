@@ -1,0 +1,78 @@
+cases:
+  - name: 1 a complete letter gets its queue and priority from a person
+    input: { $file: fixtures/fr-2207-complete.pdf, contentType: application/pdf }
+    answers:
+      - { decision: approved, by: planning desk, changes: { queue: knee clinic, priority: routine } }
+    expect:
+      status: finished
+      path: [letter, text, readable, read, check, complete, entry, desk, chosen, file]
+      outputs: { entry.entry.patient: Ines Farrow, entry.entry.birthDate: "1961-05-03", entry.entry.queue: "", entry.entry.priority: "", file.status: 201 }
+  - name: 2 not urgent at present is shown as the whole sentence
+    input: { $file: fixtures/fr-2209-not-urgent.txt }
+    expect:
+      status: waiting
+      path: [letter, text, readable, read, check, complete, entry, desk]
+      outputs: { check.priorityWords: [It is not urgent at present.], entry.entry.priority: "" }
+  - name: 3 without a date of birth the practice is asked, after the secretary said yes
+    input: { $file: fixtures/fr-2211-no-birth-date.txt }
+    answers: [{ decision: approved, by: practice secretary }]
+    expect:
+      status: waiting
+      path: [letter, text, readable, read, check, complete, question, sender, may_ask, safe, ask, reply]
+      outputs: { check.ask: [the date of birth of the patient], check.which: your referral letter with the reference FR-2211 of 16 September 2026, sender.known: true, ask.sent: true }
+  - name: 4 the secretary says no and the letter goes straight to the decision
+    input: { $file: fixtures/fr-2211-no-birth-date.txt }
+    answers: [{ decision: rejected, by: practice secretary }]
+    expect:
+      status: waiting
+      path: [letter, text, readable, read, check, complete, question, sender, may_ask, entry, desk]
+      outputs: { entry.entry.birthDate: "", entry.entry.open: [the date of birth of the patient] }
+  - name: 5 two patients in one file go to a person and nobody is asked
+    input: { $file: fixtures/two-letters-one-scan.txt }
+    expect:
+      status: waiting
+      path: [letter, text, readable, read, check, complete, entry, desk]
+      outputs: { check.patients: [Owen Strake, Ines Farrow], check.askCount: 0, entry.entry.patient: "", entry.entry.birthDate: "" }
+  - name: 6 two dates of birth are both shown and none is chosen
+    input: { $file: fixtures/ofp-118-two-birth-dates.txt }
+    answers: [{ decision: rejected, by: practice secretary }]
+    expect:
+      status: waiting
+      path: [letter, text, readable, read, check, complete, question, sender, may_ask, entry, desk]
+      outputs: { check.birthDates: ["1990-06-09", "1990-09-06"], check.ask: ["the right date of birth of the patient, because the letter gives two"], entry.entry.birthDate: "" }
+  - name: 7 page 1 of 3 came alone, with every field on it
+    input: { $file: fixtures/ofp-121-page-1-of-3.txt }
+    expect:
+      status: waiting
+      path: [letter, text, readable, read, check, complete, question, sender, may_ask]
+      outputs: { read.missing: [], check.ask: ["page 2 and 3 of 3, which did not reach us"] }
+  - name: 8 a scan with a note by hand that the reader misses is seen by a person before any waiting
+    input: { $file: fixtures/fr-2218-scan-with-note.pdf, contentType: application/pdf }
+    expect:
+      status: waiting
+      path: [letter, text, readable, read, check, complete, question, sender, may_ask]
+      outputs: { text.readByAi: true, check.priorityWords: [], check.notes: ["This is a scan or a photo and was read by AI. Look at the original: a note by hand may be missing here"] }
+  - name: 9 a practice that is not in the list, and the secretary enters the address
+    input: { $file: fixtures/unknown-practice.txt }
+    answers:
+      - { decision: approved, by: practice secretary }
+      - { decision: approved, by: practice secretary, changes: { to: office@saltmarsh-lane.example } }
+    expect:
+      status: waiting
+      path: [letter, text, readable, read, check, complete, question, sender, may_ask, safe, may_ask, safe, ask, reply]
+      outputs: { sender.known: false, sender.message.to: "", ask.sent: true }
+  - name: 10 approved without a queue comes back to the person
+    input: { $file: fixtures/fr-2209-not-urgent.txt }
+    answers:
+      - { decision: approved, by: planning desk, changes: { queue: shoulder clinic } }
+      - { decision: approved, by: planning desk, changes: { priority: after the harvest } }
+    expect:
+      status: finished
+      path: [letter, text, readable, read, check, complete, entry, desk, chosen, desk, chosen, file]
+      outputs: { file.status: 201 }
+  - name: 11 a fax that is too faint to read goes to the person as it is
+    input: { $file: fixtures/faint-fax.pdf, contentType: application/pdf }
+    expect:
+      status: waiting
+      path: [letter, text, readable, entry, desk]
+      outputs: { entry.entry.patient: "", entry.entry.file: faint-fax.pdf }
