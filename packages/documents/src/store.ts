@@ -74,6 +74,44 @@ alter table knowledge_chunks add column context text, add column context_model t
 alter table knowledge_bases add column context_tokens bigint not null default 0, add column context_usd double precision not null default 0;
 `,
   },
+  {
+    id: 314,
+    name: 'whose a knowledge base is, who may search it, and free details',
+    tables: [],
+    // access null: every workflow may search it and everyone who sees knowledge may open it, as before
+    sql: `alter table knowledge_bases add column customer text, add column access jsonb, add column details jsonb not null default '{}', add column api boolean not null default false;`,
+  },
+  {
+    id: 315,
+    name: 'the version, the details and the hash of a document of a knowledge base',
+    tables: [],
+    // sha256 null: a document kept before this. It is worked out from the text the first time it is needed
+    sql: `alter table knowledge_documents add column version int not null default 1, add column details jsonb not null default '{}', add column sha256 text;`,
+  },
+  {
+    id: 316,
+    name: 'earlier versions of a document of a knowledge base',
+    tables: ['knowledge_document_versions'],
+    sql: `
+create table knowledge_document_versions (
+  tenant_id text not null, base text not null, document_id text not null, version int not null, title text not null, filename text,
+  text text not null, pages jsonb not null, headings jsonb not null default '[]', warnings jsonb not null default '[]', sha256 text not null,
+  added_by text, added_at timestamptz not null, created_at timestamptz not null default now(),
+  primary key (tenant_id, base, document_id, version)
+);
+`,
+  },
+  {
+    id: 317,
+    name: 'saved runs of the test bench of a knowledge base',
+    tables: ['knowledge_bench_runs'],
+    sql: `
+create table knowledge_bench_runs (
+  tenant_id text not null, base text not null, n int not null, by text, result jsonb not null, created_at timestamptz not null default now(),
+  primary key (tenant_id, base, n)
+);
+`,
+  },
 ]
 export const applyDocumentMigrations = (root: DatabaseRoot) => applyExtraMigrations(root, DOCUMENT_MIGRATIONS)
 

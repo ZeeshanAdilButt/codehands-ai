@@ -13,14 +13,19 @@ export interface ChunkSettings {
   overlap: number
 }
 
-export const SEARCH_METHODS = ['keyword', 'fuzzy', 'meaning'] as const
+export const SEARCH_METHODS = ['keyword', 'fuzzy', 'meaning', 'exact', 'terms'] as const
 export type SearchMethod = (typeof SEARCH_METHODS)[number]
 export const STRICTNESS = ['loose', 'normal', 'strict'] as const
 export type Strictness = (typeof STRICTNESS)[number]
+export const RERANK_MODES = ['sort', 'pick'] as const
+export type RerankMode = (typeof RERANK_MODES)[number]
 export interface SearchSettings {
   /**
    * `keyword`: BM25. `fuzzy`: BM25 where a word nobody wrote counts as the nearest word that somebody did, for typing
-   * mistakes. `meaning`: embeddings. Several are put together by rank.
+   * mistakes. `meaning`: embeddings. `exact`: the phrases of the question that stand in quotation marks, or the whole
+   * question when nothing is quoted, are in the passage word for word; capital letters and the amount of white space
+   * do not count. `terms`: the plain share of the question's words that the passage has, with no weights. Several are
+   * put together by rank.
    */
   methods: SearchMethod[]
   /** Passages in an answer. */
@@ -33,6 +38,16 @@ export interface SearchSettings {
   strictness: Strictness
   /** The model that sorts the best passages again and may say that none of them answers. Null: the search decides alone, for free. */
   rerank: string | null
+  /**
+   * The lowest match that counts, from 0 to 1. When it is set it is used in place of the levels of `strictness`, for
+   * every way of searching. Settings saved before it was there do not have it, and keep their level.
+   */
+  least?: number | null
+  /**
+   * What the model of `rerank` does. `sort`, which is also what a missing value means: it puts the best first, and the
+   * passages it did not name follow. `pick`: only the passages it names are kept, in its order.
+   */
+  rerankMode?: RerankMode
 }
 
 export const EMBEDDING_PROVIDERS = ['openai', 'compatible'] as const
