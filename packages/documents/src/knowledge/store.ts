@@ -254,7 +254,7 @@ const asFound = (title: string, c: Pick<Chunk, 'heading' | 'lead' | 'text'> & { 
 
 interface Held { revision: number; index: PassageIndex; rows: PassageRow[] }
 interface DocumentRow { key: string | null; title: string; filename: string | null; text: string; pages: unknown; headings: unknown; warnings: unknown; version: number; added_by: string | null; updated_at: string; sha256: string }
-interface PassageRow { document_id: string; n: number; heading: string; lead: string; text: string; page: number; title: string; tags: string[]; of: number; embedding: number[] | null; context: string | null }
+interface PassageRow { document_id: string; n: number; heading: string; lead: string; text: string; page: number; title: string; tags: string[]; of: number; embedding: number[] | null; context: string | null; /** The detail `url` of its document, as it was written. */ url?: string | null }
 
 /** The documents a workspace answers from: kept, cut into passages, and searched. */
 export class KnowledgeStore {
@@ -714,7 +714,8 @@ export class KnowledgeStore {
     }
     const rows = await db.query<PassageRow>(
       `select c.document_id, c.n, c.heading, c.lead, c.text, c.page, d.title, d.tags, count(*) over (partition by c.document_id)::int as of,
-         case when c.embedding_model = $2 then c.embedding end as embedding, case when c.context_model = $3 then nullif(c.context, '') end as context
+         case when c.embedding_model = $2 then c.embedding end as embedding, case when c.context_model = $3 then nullif(c.context, '') end as context,
+         d.details->>'url' as url
        from knowledge_chunks c join knowledge_documents d on d.tenant_id = c.tenant_id and d.base = c.base and d.id = c.document_id
        where c.base = $1 and d.enabled order by c.document_id, c.n`, [base, model, settings.context])
     const [b] = model ? await db.query(`select strangers->'vectors' as vectors from knowledge_bases where name = $1 and strangers->>'model' = $2`, [base, model]) : []
@@ -1108,11 +1109,27 @@ function scoresOf(held: Pick<Held, 'index' | 'rows'>, right: RightSource[][], li
   }
 }
 
+/**
+ * The detail `url` of a document as a link that may be shown to a customer: an http or https address and nothing
+ * else. A detail is free text that a person typed, so an address such as `javascript:` is never handed on.
+ */
+export function linkOf(url: string | null | undefined): string | undefined {
+  const u = url?.trim()
+  if (!u || !/^https?:\/\/[^\s/]/i.test(u) || /\s/.test(u)) return undefined
+  try {
+    return ['http:', 'https:'].includes(new URL(u).protocol) ? u : undefined
+  } catch {
+    return undefined
+  }
+}
+
 function passageOf(r: PassageRow, f: Ranked): KnowledgePassage {
   const round = (n: number) => Math.round(n * 1000) / 1000
+  const link = linkOf(r.url)
   return {
     id: passageId(r), document: r.document_id, title: r.title, ...(r.heading ? { heading: r.heading } : {}), page: r.page,
     text: textOf(r), match: round(f.match),
     by: Object.fromEntries(SEARCH_METHODS.flatMap((m) => (f.by[m] ? [[m, { rank: f.by[m]!.rank, score: round(f.by[m]!.score) }]] : []))),
+    ...(link ? { link } : {}),
   }
 }

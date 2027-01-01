@@ -335,6 +335,8 @@ export interface KnowledgePassage {
   match: number
   /** Its place and score in each way of searching that found it. */
   by: Record<string, { rank: number; score: number }>
+  /** The web address of its document, from the document's detail `url`. Only an http or https address is given. */
+  link?: string
 }
 export interface KnowledgeAnswer {
   found: boolean
