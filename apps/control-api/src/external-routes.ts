@@ -90,9 +90,10 @@ export function liveStep(e: { type: string; data?: unknown }): AssistantStep | u
  * for assistants (`assistant`) and one for conversations (`conversation`):
  *
  * - `bases` and `assistants` of the key, when set, are the only ones it reaches;
- * - a collection or an assistant with `api` off is not there;
+ * - a collection or an assistant with `api` off is not there, and neither is an assistant that is set to read a
+ *   collection the key may not reach;
  * - a key that speaks for one customer reads that customer's collections and the client's own ones, changes only that
- *   customer's, and reaches only that customer's conversations;
+ *   customer's (and no assistant), and reaches only that customer's conversations;
  * - the view of the key (`customer` unless it says `admin`) says how much of a reply leaves: every turn goes through `viewFor`.
  *
  * What a key may not reach answers 404 in the words of what does not exist, so a key learns nothing from the difference.
