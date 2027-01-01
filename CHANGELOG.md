@@ -9,17 +9,18 @@ from the library, or makes bundles that an older version cannot run, says so.
 Rollback: a workflow with a `flow/wait`, `agents/read-file` or `flow/run-workflow` box does not run on an older version. Nor does one with `code/gather`,
 `code/compare-answers`, `agents/judge`, `code/reconcile`, or the quotes, lists and subject of `agents/extract-fields` and `code/fill-letter`. Cancel its waiting runs first. An
 older version does not know `due_in` and `need` of `reviews/person`: it waits without an end, and takes one yes where two
-are asked for, so answer those reviews first. A judge with questions or passages is asked with one plain prompt there, without votes and examples, and
-marks of several people show as the one they decided. The database change only adds, so an older version can use the database.
+are asked for, so answer those reviews first. The database change only adds, so an older version can use the database.
 
 The Customers part of it: the version before is meant to read this database (not tried with an old build). It ignores customers, drafts and
 `replace`, and adds any live text. Two things to know: a message that went to a customer's own workflow is not found again by
 the version before, so if it is delivered a second time it starts a second run; and a customer text saved while the version
 before runs has no number after the next upgrade: it is used, but the screen says "not in use" until it is saved again.
 
+The judges part of it (not tried with an old build): the version before asks a judge with questions or passages with one plain
+prompt, without votes and examples. It reads a stored "unsure" as not passed. Marks of several people show as the one they decided.
+
 ### Added
 
-- Judges for texts with no single right answer, through the API: small questions instead of one verdict, several votes with "not sure" for a person to decide, every claim checked against the passages the run kept, two texts compared in both orders, and examples from people's marks. Each person has a mark of their own, with reasons, and a calibration says how far people agree with each other. A changed judge is a draft until a person uses it, and two versions are compared on the same runs. Judges from before keep working. See `docs/quality.md`.
 - **In your browser**: app.codehandsai.com runs the console and the engine in one browser tab, without a server. Workflows, runs, documents and your own API key are stored in that browser. It uses practice systems; real connections, your own code, Claude Code and Codex need the desktop app or a server. See `apps/web/README.md`.
 - **Knowledge**: documents that workflows answer from. Add PDF, Word, Excel, Markdown, text, CSV or web page files, see how they are cut into passages, try a question, and compare ways to search on your own questions. Search by words (BM25), words with typing mistakes, and meaning (embeddings from OpenAI or a server of your own such as Ollama). The step is `code/search-knowledge`; the run page shows the passages it found. See `docs/knowledge.md`.
 - The support example answers from documents under Knowledge instead of a table of articles. A workflow that was deployed before keeps its table.
@@ -84,6 +85,7 @@ before runs has no number after the next upgrade: it is used, but the screen say
   settings, or one click on Home. A run says who answered. Existing deployments keep practice answers until you change them.
 - Steps for any trade: `code/gather` (one list out of a loop, and what is missing from it), `code/compare-answers` (where sources agree and differ), `agents/judge` (rates a text against your questions; the cases it cannot tell go to a person) and `code/reconcile` (what should be there against what is there). `agents/extract-fields` and `code/fill-letter` moved from two blueprints into the library. Extract fields can check in code that the words of each value are in the text, and take lists. A client folder with a component of its own under one of the four new names has to rename it. See "Parts for any trade" in `docs/extending.md`.
 - The settings of these steps are fields on the canvas, such as the questions of a judge, instead of JSON.
+- Judges for texts with no single right answer, through the API: small questions instead of one verdict, several votes with "not sure" for a person to decide, every claim checked against the passages the run kept, two texts compared in both orders, and examples from people's marks. Each person has a mark of their own, with reasons, and a calibration says how far people agree with each other. A changed judge is a draft until a person uses it, and two versions are compared on the same runs. Judges from before keep working. See `docs/quality.md`.
 
 ### Fixed
 
