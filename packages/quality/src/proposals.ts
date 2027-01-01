@@ -3,7 +3,7 @@ import { NotFoundError, newId } from '@ap/core'
 import type { Clock, DatabaseRoot, Model, Replayer } from '@ap/ports'
 import { scoreRun, testRules, type BoxJudge, type DeploymentService, type FieldRule, type PromptService } from '@ap/services'
 import type { JudgeService } from './judges.ts'
-import { summarizePairs, type PairSummary } from './pairwise.ts'
+import { joinOrders, summarizePairs, type PairSummary } from './pairwise.ts'
 import { QualityError, iso, parseModelJson, pickPath } from './util.ts'
 
 /** The new texts of a box beside the old ones, for a field that a judge with questions scores. */
@@ -85,7 +85,9 @@ export class ProposalService {
       for (const c of cases) {
         const [a, b] = [before.get(c.id)?.runId, after.get(c.id)?.runId]
         const got = a && b ? await this.texts.compare(tenantId, r.judgeId, a, b).catch(() => undefined) : undefined
-        if (got) pairs.push({ result: got.result === 'tie' ? 'tie' as const : got.result === 'b' ? 'better' as const : 'worse' as const, oldLength: got.lengthA, newLength: got.lengthB })
+        // two answers with the same place: the order decided. Equal texts are not asked about and have no answers
+        const order = got?.answers.length === 2 && joinOrders(got.answers[0]!.better, got.answers[1]!.better).order
+        if (got) pairs.push({ result: got.result === 'tie' ? 'tie' as const : got.result === 'b' ? 'better' as const : 'worse' as const, oldLength: got.lengthA, newLength: got.lengthB, order })
       }
       out.push({ path: r.path, judgeId: r.judgeId, ...summarizePairs(pairs), notCompared: cases.length - pairs.length })
     }

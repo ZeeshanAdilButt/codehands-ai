@@ -4,7 +4,7 @@ import { readVersion, type VersionInput } from '../../../packages/quality/src/ju
 import { readable } from '../../../packages/quality/src/judge-run.ts'
 import { MARK_REASONS } from '../../../packages/quality/src/marks.ts'
 import { trustThreshold } from '../../../packages/quality/src/agreement.ts'
-import { REASONS, answerLook, asRead, atPlace, changedWords, claimLook, longestText, needsReason, peopleWords, placeWords, placesIn, quoteSpot, reasonWords, runsMissing, runsNamed, shown, trustOf, type Calibration, type Version } from '../web/src/judge-words.ts'
+import { REASONS, answerLook, asRead, atPlace, changedWords, claimLook, longestText, kappaWords, needsReason, peopleWords, placeWords, proofNote, placesIn, quoteSpot, reasonWords, refusedUse, runsMissing, runsNamed, shown, trustOf, type Calibration, type Version } from '../web/src/judge-words.ts'
 import { READY_LISTS, emptyForm, formOf, nextId, problemsOf, versionBody, withIds } from '../web/src/judge-lists.ts'
 
 const cal = (passes: [right: number, wrong: number], bads: [caught: number, missed: number], o: Partial<Calibration> = {}): Calibration => {
@@ -54,6 +54,32 @@ describe('how far to trust a judge, in words', () => {
   it('does not take the numbers of an earlier version for the one in use', () => {
     expect(trustOf({ ...judge(cal([20, 0], [5, 0], { olderCriteria: true })), currentVersion: 2 })).toMatchObject({ level: 'few', word: 'Check it again' })
   })
+  it('says how many runs it was not sure about, and does not call that agreement when it decided few of them', () => {
+    const t = trustOf(judge(cal([10, 0], [4, 0], { unsure: 200, coverage: 14 / 214 })))
+    expect(t).toMatchObject({ level: 'few', word: 'Decides too few runs', says: 'It agreed with people on 14 of the 14 marked runs it decided. It was not sure about 200 more.' })
+    expect(t.next).toContain('fewer than half')
+    // most are decided: the unsure ones are still in the sentence
+    expect(trustOf(judge(cal([8, 0], [4, 0], { unsure: 2, coverage: 12 / 14 })))).toMatchObject({ level: 'yes', word: 'Agrees with people', says: 'It agreed with people on 12 of the 12 marked runs it decided. It was not sure about 2 more.' })
+    expect(trustOf(judge(cal([8, 0], [4, 0], { unsure: 1, coverage: 12 / 13 }))).says).toContain('It was not sure about one more.')
+  })
+  it('does not say that no marked run is bad when it was not sure about the bad ones', () => {
+    const details = { unsureRuns: Array.from({ length: 9 }, (_, i) => ({ runId: `run_${i}`, human: 'fail' as const, reason: null })), unreadRuns: [], examplesLeftOut: 0, askWhy: 0, questions: [], people: { alpha: null, people: 1, sharedRuns: 0, sameMark: 0, cannotTell: 0, note: '' }, trust: null }
+    const t = trustOf(judge(cal([14, 0], [0, 0], { unsure: 9, coverage: 14 / 23, details })))
+    expect(t).toMatchObject({ level: 'few', word: 'Too few bad runs' })
+    expect(t.says).toBe('It agreed with people on 14 of the 14 marked runs it decided. It was not sure about 9 more. None of the runs it decided is bad: people marked 9 bad runs, and it was not sure about any of them.')
+    expect(t.next).toContain('not sure about')
+    // one bad run decided, one left open
+    const one = trustOf(judge(cal([14, 0], [1, 0], { unsure: 1, coverage: 15 / 16, details: { ...details, unsureRuns: details.unsureRuns.slice(0, 1) } })))
+    expect(one.says).toContain('Only one of the runs it decided is bad, and it was not sure about one more bad run.')
+  })
+  it('gives no number with luck taken out when all marks and all verdicts are of one kind', () => {
+    expect(kappaWords(cal([12, 0], [0, 0], { kappa: null }))).toBeUndefined()
+    // a check that was stored before the number was left out in that case
+    expect(kappaWords(cal([12, 0], [0, 0], { kappa: 1 }))).toBeUndefined()
+    expect(kappaWords(cal([0, 0], [7, 0], { kappa: 1 }))).toBeUndefined()
+    expect(kappaWords(cal([8, 0], [4, 0], { kappa: 1 }))).toBe('With luck taken out (kappa) its agreement is 1.00. 1 is perfect, 0 is guessing.')
+    expect(kappaWords(cal([8, 1], [3, 1], { kappa: 0.64 }))).toContain('is 0.64.')
+  })
   it('handles a check in which nothing was decided', () => {
     expect(trustOf(judge(cal([0, 0], [0, 0], { unsure: 4 }))).says).toBe('It could not decide on any of 4 marked runs.')
     expect(trustOf(judge(cal([0, 0], [0, 0]))).word).toBe('No marked runs')
@@ -84,11 +110,23 @@ describe('the answers of a judge', () => {
     expect(answerLook({ ...a, answer: 'cannot tell' }, true).word).toBe('Not sure')
   })
   it('does not count an answer whose quote is not in the text', () => expect(answerLook({ ...a, proof: 'not in the text' }, true).word).toBe('Not sure'))
+  it('says when a yes rests on no words of the text, and when that is why it does not count', () => {
+    expect(proofNote(a)).toBeUndefined()
+    expect(proofNote({ ...a, quote: '', proof: 'none' })).toBe('It quoted no words of the text for this yes, so nothing shows it.')
+    expect(proofNote({ ...a, answer: 'no', quote: '', proof: 'none' })).toBeUndefined()
+    expect(proofNote({ ...a, proof: 'not in the text' })).toBe('These words are not in the text, so the answer does not count.')
+    // the server stores what the answer counts as
+    const bare = { ...a, answer: 'cannot tell' as const, quote: '', proof: 'not shown' as const }
+    expect(answerLook(bare, true).word).toBe('Not sure')
+    expect(proofNote(bare)).toBe('It said yes without words of the text that show it, and this question needs them, so the answer does not count.')
+  })
   it('says what the sources say of a claim', () => {
     const c = { id: 'c1', claim: '', from: '', answer: 'supported' as const, passage: '', quote: '', reason: '', proof: 'found' as const, supported: true }
     expect(claimLook(c).word).toBe('In the sources')
     expect(claimLook({ ...c, supported: false, proof: 'not in the passage' }).word).toBe('Not sure')
     expect(claimLook({ ...c, supported: false, answer: 'not mentioned', proof: 'none' }).word).toBe('Not in the sources')
+    expect(proofNote({ ...c, supported: false, proof: 'not in the passage' })).toBe('These words are not in the source, so the answer does not count.')
+    expect(proofNote(c)).toBeUndefined()
   })
 })
 
@@ -166,4 +204,11 @@ describe('versions in words', () => {
   })
   it('writes the answers in a reason like the ones in the list', () => expect(reasonWords('Is it short? no. It is long. Is it kind? cannot tell.')).toBe('Is it short? No. It is long. Is it kind? Not sure.'))
   it('finds the runs a refusal names', () => expect(runsNamed('question "q2", the only one that caught run_ab12, run_cd34. Nothing shows that it still fails run_ab12')).toEqual(['run_ab12', 'run_cd34']))
+  it('tells a question that lost its catch from one that was never tried on a bad run', () => {
+    const lost = 'version 2 no longer has questions "aa" and "bb", the only ones that caught run_ab12. Nothing shows that it still fails that run. Compare the versions, or give a reason to use it anyway.'
+    const untried = 'version 3 no longer has question "bb", which no version was tried with on the one marked bad run, so nothing shows what it catches. Check the judge against the marks first, or give a reason to use it anyway.'
+    expect(refusedUse(lost)).toEqual({ runs: ['run_ab12'], untried: false })
+    expect(refusedUse(untried)).toEqual({ runs: [], untried: true })
+    expect(refusedUse('judge j1 is being changed by somebody else')).toBeUndefined()
+  })
 })

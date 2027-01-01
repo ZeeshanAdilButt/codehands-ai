@@ -18,7 +18,7 @@ export interface JudgeCheck extends Check {
 /** What a new version can say. Exactly one of `prompt`, `checks` and `passages`, which also decides the kind. */
 export interface VersionInput {
   prompt?: string
-  checks?: { id: string; question: string; must?: boolean; origin?: 'person' | 'model' }[]
+  checks?: { id: string; question: string; must?: boolean; needsQuote?: boolean; origin?: 'person' | 'model' }[]
   /** Where the run keeps the passages the text was written from, such as `input.articles` or `nodes.find.passages`. */
   passages?: string
   /** The text to judge: `output` or a place in it, such as `output.body`. */

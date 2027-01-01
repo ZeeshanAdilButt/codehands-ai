@@ -20,8 +20,8 @@ export const SAID: Record<Verdict | Mark, Look> = {
 export const REASONS = ['wrong fact', 'missing point', 'tone', 'unsafe', 'only my taste'] as const
 export type Reason = (typeof REASONS)[number]
 
-export interface Question { id: string; question: string; must: boolean; origin?: 'person' | 'model' }
-export interface Answer { id: string; answer: 'yes' | 'no' | 'does not apply' | 'cannot tell'; quote: string; reason: string; proof: 'found' | 'none' | 'not in the text'; agree?: number }
+export interface Question { id: string; question: string; must: boolean; origin?: 'person' | 'model'; needsQuote?: boolean }
+export interface Answer { id: string; answer: 'yes' | 'no' | 'does not apply' | 'cannot tell'; quote: string; reason: string; proof: 'found' | 'none' | 'not in the text' | 'not shown'; agree?: number }
 export interface Claim { id: string; claim: string; from: string; answer: 'supported' | 'contradicted' | 'not mentioned'; passage: string; quote: string; reason: string; proof: 'found' | 'none' | 'not in the passage'; supported: boolean }
 export const isClaim = (a: Answer | Claim): a is Claim => 'claim' in a
 export interface Graded {
@@ -29,9 +29,9 @@ export interface Graded {
   decidedBy: string[]; warnings: string[]; answers: (Answer | Claim)[] | null
 }
 
-/** How one answer looks. An answer whose quote is not in the text does not count, whatever it says. */
+/** How one answer looks. An answer whose quote is not in the text does not count, whatever it says, and neither does a yes that had to be shown and was not. */
 export function answerLook(a: Answer, must: boolean): Look {
-  if (a.proof === 'not in the text' || a.answer === 'cannot tell') return { word: 'Not sure', icon: 'help', tone: 'warn' }
+  if (a.proof === 'not in the text' || a.proof === 'not shown' || a.answer === 'cannot tell') return { word: 'Not sure', icon: 'help', tone: 'warn' }
   if (a.answer === 'yes') return { word: 'Yes', icon: 'checkCircle' }
   if (a.answer === 'does not apply') return { word: 'Does not apply', icon: 'minus' }
   return must ? { word: 'No', icon: 'xCircle', tone: 'bad' } : { word: 'No, a warning', icon: 'alertTriangle', tone: 'warn' }
@@ -40,6 +40,14 @@ export const claimLook = (c: Claim): Look => (c.supported ? { word: 'In the sour
   : c.answer === 'contradicted' && c.proof === 'found' ? { word: 'The sources say otherwise', icon: 'xCircle', tone: 'bad' }
   : c.answer === 'not mentioned' ? { word: 'Not in the sources', icon: 'xCircle', tone: 'bad' }
   : { word: 'Not sure', icon: 'help', tone: 'warn' })
+
+/** What to say about the words an answer rests on, when they are missing or not where it says. */
+export function proofNote(a: Answer | Claim): string | undefined {
+  if (isClaim(a)) return a.proof === 'not in the passage' ? 'These words are not in the source, so the answer does not count.' : undefined
+  if (a.proof === 'not in the text') return 'These words are not in the text, so the answer does not count.'
+  if (a.proof === 'not shown') return 'It said yes without words of the text that show it, and this question needs them, so the answer does not count.'
+  return a.proof === 'none' && a.answer === 'yes' ? 'It quoted no words of the text for this yes, so nothing shows it.' : undefined
+}
 
 /** Whether the reason has to stand above the answers: nothing below it says why. Split votes are such a case, a question nobody can tell is not. */
 export const needsReason = (g: Pick<Graded, 'verdict' | 'answers' | 'decidedBy'>) =>
@@ -65,6 +73,8 @@ export interface Judged { minAgreement: number; minSamples: number; currentVersi
 export const FEWEST_BAD = 3
 /** The chance we accept of trusting a judge that is not good enough, as in `trustThreshold` of packages/quality. */
 const RISK = 0.1
+/** A judge that decides fewer than this share of the marked runs is not said to agree with people: the rest is not known. */
+export const LEAST_DECIDED = 0.5
 
 /** Whether `wrong` mistakes in `n` runs show an agreement of `need` or more: the exact binomial bound, not the plain share. */
 export function shown(wrong: number, n: number, need: number): boolean {
@@ -99,13 +109,33 @@ export function trustOf(j: Judged): TrustWords {
   }
   const wrong = c.confusion.pass_fail + c.confusion.fail_pass
   const bad = c.confusion.fail_pass + c.confusion.fail_fail
-  const says = `It agreed with people on ${c.samples - wrong} of ${runs(c.samples, 'marked')}.`
+  // the runs it was not sure about are no agreement, so they stand in the same sentence
+  const says = c.unsure ? `It agreed with people on ${c.samples - wrong} of the ${runs(c.samples, 'marked')} it decided. It was not sure about ${c.unsure === 1 ? 'one' : c.unsure.toLocaleString()} more.` : `It agreed with people on ${c.samples - wrong} of ${runs(c.samples, 'marked')}.`
+  const openBad = c.details?.unsureRuns.filter((u) => u.human === 'fail').length ?? 0
   if (c.warning) return no('Do not rely on it', says, `It has to agree on ${Math.round(j.minAgreement * 100)}% or more. Look at the runs where it differs, then change the questions.`)
   if (bad >= FEWEST_BAD && c.confusion.fail_fail * 2 < bad) return no('Misses bad work', `${says} But it caught only ${c.confusion.fail_fail} of ${runs(bad, 'bad')}.`, 'Look at the bad runs it let through, then add a question that catches them.')
   const more = runsMissing(wrong, c.samples, j)
   if (more) return few('Too few marks', says, `That is too few to trust it. It needs at least ${more} more marked ${more === 1 ? 'run' : 'runs'} that it gets right.`)
-  if (bad < FEWEST_BAD) return few('Too few bad runs', `${says} ${bad ? `Only ${bad === 1 ? 'one of them is' : `${bad} of them are`} bad.` : 'None of them is bad.'}`, 'Mark a few bad runs too, or nobody knows whether it would catch one.')
+  if (c.samples < (c.samples + c.unsure) * LEAST_DECIDED) return few('Decides too few runs', says, 'It decided fewer than half of the marked runs, so its agreement says little about the rest. Look at the runs it was not sure about, then word the questions more clearly.')
+  if (bad < FEWEST_BAD) {
+    if (openBad) {
+      const open = bad
+        ? `Only ${bad === 1 ? 'one of the runs it decided is' : `${bad} of the runs it decided are`} bad, and it was not sure about ${openBad === 1 ? 'one more bad run' : `${openBad} more bad runs`}.`
+        : `None of the runs it decided is bad: people marked ${runs(openBad, 'bad')}, and it was not sure about ${openBad === 1 ? 'it' : 'any of them'}.`
+      return few('Too few bad runs', `${says} ${open}`, 'Look at the bad runs it was not sure about and word the questions so that it can decide, or nobody knows whether it would catch one.')
+    }
+    return few('Too few bad runs', `${says} ${bad ? `Only ${bad === 1 ? 'one of them is' : `${bad} of them are`} bad.` : 'None of them is bad.'}`, 'Mark a few bad runs too, or nobody knows whether it would catch one.')
+  }
   return { level: 'yes', word: 'Agrees with people', icon: 'checkCircle', says }
+}
+
+/**
+ * The agreement with luck taken out, in a sentence. There is none when every mark and every verdict is of one kind: luck
+ * alone gives full agreement then, and nothing is left to measure. Older checks stored 1 for that case.
+ */
+export function kappaWords(c: Calibration): string | undefined {
+  const oneKind = c.samples > 0 && (c.confusion.pass_pass === c.samples || c.confusion.fail_fail === c.samples)
+  return c.kappa === null || oneKind ? undefined : `With luck taken out (kappa) its agreement is ${c.kappa.toFixed(2)}. 1 is perfect, 0 is guessing.`
 }
 
 /** Below this, people agree too little for anything to be built on their marks. The usual lowest limit for Krippendorff's alpha. */
@@ -218,3 +248,12 @@ export const reasonWords = (reason: string) => reason.replace(/\? (yes|no|does n
 
 /** The runs an answer of the server names, so a screen can link to them. */
 export const runsNamed = (message: string): string[] => [...new Set(message.match(/\brun_[A-Za-z0-9]+/g) ?? [])]
+
+/**
+ * Why the server would not put a version in use: the bad runs that lose every question that caught them, and whether a
+ * question goes that no version was tried with on a bad run. Undefined when it refused for another reason.
+ */
+export function refusedUse(message: string): { runs: string[]; untried: boolean } | undefined {
+  const [runs, untried] = [runsNamed(message), /no version was tried with/.test(message)]
+  return runs.length || untried ? { runs, untried } : undefined
+}

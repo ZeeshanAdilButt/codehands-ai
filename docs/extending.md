@@ -227,10 +227,15 @@ difference; any other character does, so "Ltd" and "Limited" differ.
 model answers, with a quote and a reason, and code works out the exit: `fail` when a question that must be met gets a no,
 `unsure` when one cannot be told, its quote is not in the text or the votes differ, else `pass`. Send `unsure` to a person, and `why`
 back to the step that wrote the text. `votes` asks up to five times; each is a paid call, and one model asked three times
-can be wrong three times. The same checklist (`packages/core/src/checklist.ts`) is there for other code.
+can be wrong three times. A yes counts without a quote, and `warnings` then holds a sentence that says nothing shows it. With
+`needsQuote: true` on a question its yes counts only with words of the text: a yes without them, or with words that are not
+in the text, is "cannot tell", so a question that must be met sends the text to `unsure`. Use it for what the text has to
+hold, not for what it has to be free of, where there is nothing to quote. A judge whose quote was not in the text is asked
+again, and on that try its yes to that question needs a quote as well. The same checklist
+(`packages/core/src/checklist.ts`) is there for other code.
 
 ```yaml
-  check: { use: agents/judge, in: { text: $.nodes.write.text, about: $.trigger.body }, config: { model: claude-haiku-5-5, votes: 3, checks: [{ id: q1, question: "Does it answer what was asked?" }, { id: q2, question: "Is it free of jargon?", must: false }] } }
+  check: { use: agents/judge, in: { text: $.nodes.write.text, about: $.trigger.body }, config: { model: claude-haiku-5-5, votes: 3, checks: [{ id: q1, question: "Does it answer what was asked?", needsQuote: true }, { id: q2, question: "Is it free of jargon?", must: false }] } }
 ```
 
 **`code/reconcile`** holds what should be there against what is there, by a key: every record once, the compared fields the

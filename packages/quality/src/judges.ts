@@ -4,7 +4,7 @@ import { questionTable, trustThreshold, type QuestionRow, type Trust } from './a
 import type { CheckedClaim } from './claims.ts'
 import { pickExamples } from './examples.ts'
 import { JudgeAsker, readBox, readText } from './judge-run.ts'
-import { isOnlyPrompt, readVersion, toVersion, wasOnlyPrompt, type JudgeVersion, type VersionInput } from './judge-version.ts'
+import { isOnlyPrompt, readVersion, toVersion, wasOnlyPrompt, type JudgeCheck, type JudgeVersion, type VersionInput } from './judge-version.ts'
 import { markedRuns, peopleAgreement, readMarks, setMark, type Mark, type MarkInput, type MarkedRun, type PeopleAgreement, type RunMarks } from './marks.ts'
 import { comparePrompt, joinOrders, longerWins, readBetter, type Better } from './pairwise.ts'
 import { QualityError, iso } from './util.ts'
@@ -115,7 +115,8 @@ export function confusionStats(c: Confusion): { samples: number; agreement: numb
   const humanPass = (c.pass_pass + c.pass_fail) / n
   const judgePass = (c.pass_pass + c.fail_pass) / n
   const chance = humanPass * judgePass + (1 - humanPass) * (1 - judgePass)
-  const kappa = chance === 1 ? 1 : (agreement - chance) / (1 - chance)
+  // with every mark and every verdict of one kind, chance alone agrees fully: there is nothing to take out, so no number
+  const kappa = chance === 1 ? null : (agreement - chance) / (1 - chance)
   return { samples: n, agreement, kappa }
 }
 
@@ -184,9 +185,10 @@ export class JudgeService {
   }
 
   /**
-   * Puts a version in use: a person's decision, so it is written to the audit log. Refused without a reason when it drops,
-   * softens or rewords a question of a person that was the only one to catch a bad run, and nothing shows that the new
-   * version still fails that run.
+   * Puts a version in use: a person's decision, so it is written to the audit log. Refused without a reason when a marked
+   * bad run that a question of a person caught is left with no question that caught it, because those were dropped,
+   * softened or reworded, and nothing shows that the new version still fails that run. Also refused without a reason when
+   * such a question goes and no version with it has read a marked bad run: then nobody knows what it catches.
    */
   async useVersion(tenantId: string, judgeId: string, version: number, o: { by?: string; reason?: string } = {}): Promise<{ version: number; previous: number; warnings: string[] }> {
     return this.root.forTenant(tenantId).transaction(async (tx) => {
@@ -195,20 +197,13 @@ export class JudgeService {
       const [now, next] = [await this.version(tx, judge, previous), await this.version(tx, judge, version)]
       if (version === previous) return { version, previous, warnings: [] }
       const { runs } = await markedRuns(tx, { workflow: judge.workflow, nodeId: judge.node_id, limit: 1000, open: next.kind !== 'plain' || now.kind !== 'plain' })
-      const [was, is] = [await this.stored(tx, judgeId, previous), await this.stored(tx, judgeId, version)]
+      const is = await this.stored(tx, judgeId, version)
       const reason = o.reason?.trim()
-      const lost = questionTable(now.checks, tableRows(runs, was)).flatMap((q) => {
-        const old = now.checks.find((c) => c.id === q.id)!
-        const kept = next.checks.some((c) => c.id === q.id && c.must && c.question === old.question)
-        const gone = kept || old.origin !== 'person' ? [] : q.onlyCatch.filter((r) => is.get(r)?.verdict !== 'fail')
-        return gone.length ? [{ id: q.id, runs: gone }] : []
-      })
-      if (lost.length && !reason) {
-        throw new QualityError(409, `version ${version} no longer has ${lost.map((l) => `question "${l.id}", the only one that caught ${l.runs.join(', ')}`).join('; ')}. Nothing shows that it still fails ${lost.length === 1 && lost[0]!.runs.length === 1 ? 'that run' : 'those runs'}. Compare the versions, or give a reason to use it anyway.`)
-      }
+      const { lost, untried, why } = await this.whatGoes(tx, judgeId, now, next, runs.filter((r) => r.label === 'fail' && is.get(r.runId)?.verdict !== 'fail').map((r) => r.runId))
+      if (why.length && !reason) throw new QualityError(409, `version ${version} no longer has ${why.join('. It also no longer has ')}, or give a reason to use it anyway.`)
       await tx.query('update judge_versions set draft = false, used_by = $3, used_at = $4 where judge_id = $1 and version = $2', [judgeId, version, o.by ?? null, this.clock.now().toISOString()])
       await tx.query('update judges set current_version = $2 where id = $1', [judgeId, version])
-      await tx.query(`insert into audit_log (tenant_id, actor, action, target, detail) values ($1,$2,'judge.version.used',$3,$4::jsonb)`, [tenantId, o.by ?? 'system', judgeId, JSON.stringify({ version, previous, ...(reason ? { reason } : {}), ...(lost.length ? { lost } : {}) })])
+      await tx.query(`insert into audit_log (tenant_id, actor, action, target, detail) values ($1,$2,'judge.version.used',$3,$4::jsonb)`, [tenantId, o.by ?? 'system', judgeId, JSON.stringify({ version, previous, ...(reason ? { reason } : {}), ...(lost.length ? { lost } : {}), ...(untried.length ? { untried } : {}) })])
       const inTests = (await tx.query('select 1 from test_rules where workflow = $1 and rules @> $2::jsonb', [judge.workflow, JSON.stringify([{ type: 'judge', judgeId }])])).length > 0
       return {
         version, previous,
@@ -218,6 +213,58 @@ export class JudgeService {
         ],
       }
     })
+  }
+
+  /**
+   * What putting `next` in use takes away on the marked bad runs that nothing shows it still fails. A question caught a run
+   * when a version that asked it, in the same words and as a must, stored a no for that run: the version in use first, then
+   * the others from the newest down, so a version that was never tried hides nothing. A run is safe while one question that
+   * caught it is kept.
+   */
+  private async whatGoes(db: Database, judgeId: string, now: JudgeVersion, next: JudgeVersion, bad: string[]): Promise<{ lost: { id: string; runs: string[] }[]; untried: string[]; why: string[] }> {
+    const same = (c: JudgeCheck) => (x: JudgeCheck) => x.id === c.id && x.must && x.question === c.question
+    const kept = (c: JudgeCheck) => next.checks.some(same(c))
+    const ofPerson = (c: JudgeCheck) => c.origin !== 'model'
+    const musts = now.checks.filter((c) => c.must)
+    const gone = musts.filter((c) => ofPerson(c) && !kept(c))
+    if (!bad.length || !gone.length) return { lost: [], untried: [], why: [] }
+
+    const versions = await db.query('select version, checks from judge_versions where judge_id = $1 and version <> $2 order by (version = $3) desc, version desc', [judgeId, next.version, now.version])
+    const verdicts = await db.query('select version, run_id, answers from judge_verdicts where judge_id = $1 and version <> $2 and run_id = any($3::text[]) and answers is not null', [judgeId, next.version, bad])
+    const answers = new Map(verdicts.map((r) => [`${r.version} ${r.run_id}`, r.answers as { id: string; answer: CheckAnswerValue }[]]))
+    /** Whether the question said no on the run. Undefined when no version with it has read the run. */
+    const saidNo = (c: JudgeCheck, runId: string): boolean | undefined => {
+      for (const v of versions) {
+        if (!((v.checks ?? []) as JudgeCheck[]).some(same(c))) continue
+        const a = answers.get(`${v.version} ${runId}`)?.find((x) => x.id === c.id)
+        if (a) return a.answer === 'no'
+      }
+      return undefined
+    }
+
+    const groups = new Map<string, { ids: string[]; runs: string[] }>()
+    for (const runId of bad) {
+      const caught = musts.filter((c) => saidNo(c, runId))
+      const ids = caught.filter(ofPerson).map((c) => c.id)
+      if (!ids.length || caught.some(kept)) continue
+      const g = groups.get(ids.join(' ')) ?? { ids, runs: [] }
+      groups.set(ids.join(' '), g)
+      g.runs.push(runId)
+    }
+    const untried = gone.filter((c) => bad.every((r) => saidNo(c, r) === undefined)).map((c) => c.id)
+
+    const quoted = (ids: string[]) => `${ids.length === 1 ? 'question' : 'questions'} ${ids.map((id) => `"${id}"`).join(', ').replace(/, ([^,]*)$/, ' and $1')}`
+    const some = (runs: string[]) => `${runs.slice(0, 5).join(', ')}${runs.length > 5 ? ` and ${runs.length - 5} more` : ''}`
+    const all = [...groups.values()]
+    const one = all.length === 1 && all[0]!.runs.length === 1
+    return {
+      lost: gone.flatMap((c) => { const runs = all.filter((g) => g.ids.includes(c.id)).flatMap((g) => g.runs); return runs.length ? [{ id: c.id, runs }] : [] }),
+      untried,
+      why: [
+        ...(all.length ? [`${all.map((g) => `${quoted(g.ids)}, the only ${g.ids.length === 1 ? 'one' : 'ones'} that caught ${some(g.runs)}`).join('; ')}. Nothing shows that it still fails ${one ? 'that run' : 'those runs'}. Compare the versions`] : []),
+        ...(untried.length ? [`${quoted(untried)}, which no version was tried with on ${bad.length === 1 ? 'the one marked bad run' : `the ${bad.length} marked bad runs`}, so nothing shows what ${untried.length === 1 ? 'it catches' : 'they catch'}. Check the judge against the marks first`] : []),
+      ],
+    }
   }
 
   private async judge(db: Database, judgeId: string, lock = false): Promise<Record<string, any>> {
@@ -474,6 +521,8 @@ export class JudgeService {
       if (joined.order) row.warnings.push('the judge chose the same place both times, so the order decided and not the text')
       if (joined.result !== 'tie' && longerWins(winner.text.length, loser.text.length)) row.warnings.push('the better text is also clearly longer, which many judges like for its own sake')
       if ([boxA.model, boxB.model].includes(v.model)) row.warnings.push(`${v.model} judges a text it wrote itself`)
+      // without a place for what a text is about, the input of the two boxes is all that can say whether they answer the same thing
+      if (a.about === undefined && JSON.stringify(boxA.input) !== JSON.stringify(boxB.input)) row.warnings.push('the two runs did not get the same input, and this judge has no place that says what a text is about, so the two texts may answer different things')
     }
     await db.query(
       `insert into judge_comparisons (tenant_id, judge_id, version, run_a, run_b, result, answers, length_a, length_b, warnings, cost_usd) values ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10::jsonb,$11) on conflict do nothing`,

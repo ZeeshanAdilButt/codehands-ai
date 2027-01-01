@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { ApiError, POST } from '../api'
 import { Button, Chip, LinkButton, Notice, Textarea, toast } from '../ui'
 import { Confirm, ago, exact, plural, short, useAct } from '../operate-ui'
-import { SAID, changedWords, placeWords, runsNamed, type Verdict, type Version } from '../judge-words'
+import { SAID, changedWords, placeWords, refusedUse, type Verdict, type Version } from '../judge-words'
 import { judgeHref, runTitle, useJudgeRuns, type Judge } from './JudgeBits'
 import { EditJudge } from './JudgeForm'
 import { Said } from './RunMark'
@@ -32,7 +32,7 @@ function Content({ v }: { v: Version }) {
   return (
     <>
       {v.kind === 'checklist' ? (
-        <ul className="jd-questions">{v.checks.map((c) => <li key={c.id}><span>{c.question}</span><span className="small muted">{c.must ? 'Must be met' : 'Only warns'}</span></li>)}</ul>
+        <ul className="jd-questions">{v.checks.map((c) => <li key={c.id}><span>{c.question}</span><span className="small muted">{c.must ? 'Must be met' : 'Only warns'}{c.needsQuote ? ', a yes needs a quote' : ''}</span></li>)}</ul>
       ) : v.kind === 'sources' ? <p>Takes every claim of the text and looks for it in the {placeWords(s.passages ?? '') || 'sources'} the run kept. A claim that is not there makes the text bad.</p>
         : <pre className="jd-text">{v.prompt}</pre>}
       <p className="small muted">{reads}Asks {v.model}{s.otherModels.length ? ` and ${s.otherModels.join(', ')}` : ''}{s.votes > 1 ? `, ${s.votes} times` : ''}{v.examples.length ? `, with ${plural(v.examples.length, 'example')}` : ''}.</p>
@@ -94,10 +94,10 @@ function Compare({ j, a, b }: { j: Judge; a: number; b: number }) {
   )
 }
 
-/** Puts a version in use. When it drops the only question that caught a bad run, the server asks for a reason. */
+/** Puts a version in use. When it drops what caught a bad run, or a question nobody tried on one, the server asks for a reason. */
 function UseIt({ j, v, title, confirm, onDone }: { j: Judge; v: Version; title: string; confirm: string; onDone: (ok: boolean) => void }) {
   const [busy, setBusy] = useState(false)
-  const [lost, setLost] = useState<string[]>()
+  const [lost, setLost] = useState<{ runs: string[]; untried: boolean }>()
   const [reason, setReason] = useState('')
   const use = async () => {
     setBusy(true)
@@ -106,7 +106,8 @@ function UseIt({ j, v, title, confirm, onDone }: { j: Judge; v: Version; title: 
       toast([`Version ${v.version} is in use.`, ...r.warnings].join(' '))
       onDone(true)
     } catch (e) {
-      if (e instanceof ApiError && e.status === 409) setLost(runsNamed(e.message))
+      const why = e instanceof ApiError && e.status === 409 ? refusedUse(e.message) : undefined
+      if (why) setLost(why)
       else toast((e as Error).message, true)
       setBusy(false)
     }
@@ -115,9 +116,12 @@ function UseIt({ j, v, title, confirm, onDone }: { j: Judge; v: Version; title: 
     <Confirm title={title} confirm={lost ? 'Use it anyway' : confirm} busy={busy} disabled={!!lost && !reason.trim()} onConfirm={use} onCancel={() => onDone(false)}>
       {!lost ? <p>From now on the judge works with version {v.version}. Nothing is lost: version {j.currentVersion} stays in the list, and you can go back to it.</p> : (
         <>
-          <Notice tone="warn">A question this version drops or changes was the only one that caught {lost.length === 1 ? 'a bad run' : `${lost.length} bad runs`}: {lost.map((id, i) => <span key={id}>{i > 0 && ', '}<a href={`#/runs/${id}`}>run {short(id)}</a></span>)}. Nothing shows that version {v.version} would catch {lost.length === 1 ? 'it' : 'them'}.</Notice>
+          <Notice tone="warn">
+            {lost.runs.length > 0 && <>What this version drops or changes was all that caught {lost.runs.length === 1 ? 'a bad run' : `${lost.runs.length} bad runs`}: {lost.runs.map((id, i) => <span key={id}>{i > 0 && ', '}<a href={`#/runs/${id}`}>run {short(id)}</a></span>)}. Nothing shows that version {v.version} would catch {lost.runs.length === 1 ? 'it' : 'them'}. </>}
+            {lost.untried && <>{lost.runs.length > 0 ? 'It also drops or changes a question' : 'This version drops or changes a question'} that no version was tried with on a marked bad run, so nobody knows what it catches.</>}
+          </Notice>
           <label className="field">Why is that all right?<Textarea rows={2} autoFocus value={reason} onChange={(e) => setReason(e.target.value)} placeholder="The new question covers it" /></label>
-          <p className="small muted">Your reason is written down. To be sure instead, close this and compare the versions first.</p>
+          <p className="small muted">Your reason is written down. To be sure instead, close this and {lost.runs.length > 0 ? 'compare the versions' : 'check the judge against the marks'} first.</p>
         </>
       )}
     </Confirm>

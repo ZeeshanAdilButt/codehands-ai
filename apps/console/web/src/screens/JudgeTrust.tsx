@@ -1,7 +1,7 @@
 import { POST, useGet } from '../api'
 import { Button, LinkButton, Icon, Notice } from '../ui'
 import { ago, exact, plural, useAct } from '../operate-ui'
-import { SAID, peopleWords, reasonWords, trustOf, type People, type TrustWords } from '../judge-words'
+import { SAID, kappaWords, peopleWords, reasonWords, trustOf, type People, type TrustWords } from '../judge-words'
 import { judgeHref, runTitle, useJudgeRuns, type Judge } from './JudgeBits'
 import { Said } from './RunMark'
 
@@ -93,7 +93,7 @@ export function JudgeTrust({ j, reload }: { j: Judge; reload: () => void }) {
             {!!c.details?.askWhy && <p className="small">{plural(c.details.askWhy, 'run was', 'runs were')} approved with changes and not counted: a change can be a mistake or a matter of taste. Mark them to count them.</p>}
             {!!c.details?.examplesLeftOut && <p className="small">{plural(c.details.examplesLeftOut, 'marked run is', 'marked runs are')} left out, because the judge sees them as examples.</p>}
             {c.details?.trust && <p className="small">{c.details.trust.note[0]!.toUpperCase() + c.details.trust.note.slice(1)}.</p>}
-            {c.kappa !== null && <p className="small">With luck taken out (kappa) its agreement is {c.kappa.toFixed(2)}. 1 is perfect, 0 is guessing.</p>}
+            {kappaWords(c) && <p className="small">{kappaWords(c)}</p>}
             {people.data?.alpha != null && <p className="small">Between people the same kind of number (alpha) is {people.data.alpha.toFixed(2)}.</p>}
             {(c.details?.unreadRuns ?? []).map((u) => <p key={u.runId} className="small muted">{u.why}</p>)}
             <p className="small muted">All of this is about runs like the marked ones. It is a measurement, not a promise about other runs.</p>
