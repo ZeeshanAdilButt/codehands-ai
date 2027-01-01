@@ -256,8 +256,20 @@ describe('two texts in both orders', () => {
     const t = await triagePlatform({ fakeModel: (req) => (req.meta?.promptKey === 'sort.main' ? { label: /refund/.test(req.prompt.split('Message:')[1]!) ? 'refund' : 'other' } : { reason: 'r', better: 'same' }) })
     const judge = (model: string) => t.quality.judges.create(T, { workflow: 'triage', nodeId: 'sort', name: model, model, checks: [ANSWERS], text: 'output.label', about: null })
     const [a, b] = [await runMsg(t, 'refund me'), await runMsg(t, 'hello')]
-    expect((await t.quality.judges.compare(T, await judge('fake-sort'), a, b)).warnings).toEqual(['fake-sort judges a text it wrote itself'])
-    expect((await t.quality.judges.compare(T, await judge('fake-other'), a, b)).warnings).toEqual([])
+    // this judge has no place for what a text is about, and the two messages differ
+    const apart = 'the two runs did not get the same input, and this judge has no place that says what a text is about, so the two texts may answer different things'
+    expect((await t.quality.judges.compare(T, await judge('fake-sort'), a, b)).warnings).toEqual(['fake-sort judges a text it wrote itself', apart])
+    expect((await t.quality.judges.compare(T, await judge('fake-other'), a, b)).warnings).toEqual([apart])
+    await t.close()
+  })
+
+  it('does not warn about the input when both runs got the same one', async () => {
+    // scripted: the label changes from call to call, so the same message gets two texts
+    let n = 0
+    const t = await triagePlatform({ fakeModel: (req) => (req.meta?.promptKey === 'sort.main' ? { label: n++ % 2 ? 'other' : 'refund' } : { reason: 'r', better: 'same' }) })
+    const id = await t.quality.judges.create(T, { workflow: 'triage', nodeId: 'sort', name: 'no about', model: 'fake-other', checks: [ANSWERS], text: 'output.label', about: null })
+    const [a, b] = [await runMsg(t, 'hello'), await runMsg(t, 'hello')]
+    expect(await t.quality.judges.compare(T, id, a, b)).toMatchObject({ result: 'tie', answers: [{ better: 'same' }, { better: 'same' }], warnings: [] })
     await t.close()
   })
 

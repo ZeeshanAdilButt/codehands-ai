@@ -49,19 +49,26 @@ export interface PairSummary {
   losses: number
   /** The median change in length from old to new, as a share: 0.5 is half as long again. */
   lengthChange: number | null
+  /** In how many pairs the judge chose the same place both times. Each is a tie, so the ties alone do not show it. */
+  orderDecided: number
   warnings: string[]
 }
 
 /** The new texts of a set against the old ones. */
-export function summarizePairs(pairs: { result: 'better' | 'worse' | 'tie'; oldLength: number; newLength: number }[]): PairSummary {
+export function summarizePairs(pairs: { result: 'better' | 'worse' | 'tie'; oldLength: number; newLength: number; order?: boolean }[]): PairSummary {
   const count = (r: string) => pairs.filter((p) => p.result === r).length
   const changes = pairs.filter((p) => p.oldLength > 0).map((p) => p.newLength / p.oldLength - 1).sort((a, b) => a - b)
   const mid = changes.length >> 1
   const won = pairs.filter((p) => p.result !== 'tie')
   const longer = won.filter((p) => (p.result === 'better' ? longerWins(p.newLength, p.oldLength) : longerWins(p.oldLength, p.newLength)))
+  const orderDecided = pairs.filter((p) => p.order).length
   return {
     wins: count('better'), ties: count('tie'), losses: count('worse'),
     lengthChange: !changes.length ? null : changes.length % 2 ? changes[mid]! : (changes[mid - 1]! + changes[mid]!) / 2,
-    warnings: longer.length * 2 > won.length ? [`the better text was clearly longer in ${longer.length} of ${won.length}: the judge may like length more than quality`] : [],
+    orderDecided,
+    warnings: [
+      ...(longer.length * 2 > won.length ? [`the better text was clearly longer in ${longer.length} of ${won.length}: the judge may like length more than quality`] : []),
+      ...(orderDecided ? [`in ${orderDecided} of ${pairs.length} the judge chose the same place both times, so the order decided and not the text`] : []),
+    ],
   }
 }

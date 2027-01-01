@@ -570,7 +570,7 @@ What these routes do is explained in [quality.md](quality.md). Who may call them
 | `POST /v1/judges/:id/grade` | admin | `runId, version?, force?` | `{verdict, reason, cached, version, confidence, votes[], decidedBy[], warnings[], answers[]}`. `verdict` is `pass`, `fail` or `unsure`; `confidence` is the share of the votes, `null` with one vote; `answers` is `null` for a plain judge. Costs the version's votes in model calls |
 | `POST /v1/judges/:id/calibrate` | admin | `version?, limit?` | `{samples, agreement, kappa, confusion, warning, disagreements, unsure, coverage, unread, details}`. `samples` and the agreement are the decided runs. `details`: `unsureRuns, unreadRuns, examplesLeftOut, askWhy, questions, people, trust` |
 | `POST /v1/judges/:id/compare-versions` | admin | `a?, b?, limit?` (the version in use and the newest) | `{runs, examplesLeftOut, a, b, flips[], unreadRuns[]}` on the same marked runs; only verdicts that are missing cost a call |
-| `POST /v1/judges/:id/compare-runs` | admin | `runA, runB, version?` | `{result: "a", "b" or "tie", answers, lengthA, lengthB, warnings[], cached}`; two model calls; needs a version with `checks`, and runs that answer the same thing |
+| `POST /v1/judges/:id/compare-runs` | admin | `runA, runB, version?` | `{result: "a", "b" or "tie", answers, lengthA, lengthB, warnings[], cached}`; two model calls; needs a version with `checks`, and runs that answer the same thing: 400 when what the two texts are about differs. With `about: null` nothing says what a text is about, so it only warns when the two runs did not get the same input |
 | `GET /v1/judges/:id/verdicts?runId=&version=&limit=` | any | | stored verdicts with their answers, newest first; no model call |
 | `GET /v1/judges/:id/people` | any | | `{alpha, people, sharedRuns, sameMark, cannotTell, note}`: how far people agree with each other |
 | `GET /v1/judges/:id/calibrations` | any | | history, newest first |
@@ -593,7 +593,7 @@ A person is told apart by who is signed in. With an API key, send `x-actor`; wit
 
 | Route | Role | Body or query | Result |
 | --- | --- | --- | --- |
-| `POST /v1/workflows/:name/prompt-proposals` | admin | `key, model, bundleId?, maxFailures?, pick?` | `201` the proposal: `candidateText, baselineScore, candidateScore, scoreDiff, details[], comparison[]` (replays the test set twice). `comparison` has wins, ties, losses and the change in length for each field scored by a judge with `checks`, at two more calls per case |
+| `POST /v1/workflows/:name/prompt-proposals` | admin | `key, model, bundleId?, maxFailures?, pick?` | `201` the proposal: `candidateText, baselineScore, candidateScore, scoreDiff, details[], comparison[]` (replays the test set twice). `comparison` has wins, ties, losses, the change in length and `orderDecided` for each field scored by a judge with `checks`, at two more calls per case. `orderDecided` counts the ties in which the judge chose the same place both times, and `warnings` says so |
 | `GET /v1/prompt-proposals?workflow=&status=` | any | | list |
 | `GET /v1/prompt-proposals/:id` | any | | one proposal |
 | `POST /v1/prompt-proposals/:id/approve` | admin | `note?` | `{version, versionId, label: "proposed"}`; no label other than `proposed` moves; 409 if already decided |

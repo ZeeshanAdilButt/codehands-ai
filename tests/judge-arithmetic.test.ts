@@ -183,7 +183,12 @@ describe('two texts in both orders', () => {
     expect(s).toMatchObject({ wins: 1, ties: 1, losses: 1, warnings: [expect.stringContaining('2 of 2')] })
     expect(s.lengthChange).toBeCloseTo(0.1)
     expect(summarizePairs([{ result: 'better', oldLength: 100, newLength: 105 }]).warnings).toEqual([])
-    expect(summarizePairs([])).toEqual({ wins: 0, ties: 0, losses: 0, lengthChange: null, warnings: [] })
+    expect(summarizePairs([])).toEqual({ wins: 0, ties: 0, losses: 0, lengthChange: null, orderDecided: 0, warnings: [] })
+    // a judge that takes the same place both times gives a tie each time: the ties alone would hide it
+    const tie = { result: 'tie' as const, oldLength: 100, newLength: 100 }
+    expect(summarizePairs([{ ...tie, order: true }, { ...tie, order: true }, tie, { result: 'better', oldLength: 100, newLength: 100 }])).toMatchObject({
+      wins: 1, ties: 3, orderDecided: 2, warnings: ['in 2 of 4 the judge chose the same place both times, so the order decided and not the text'],
+    })
   })
 })
 

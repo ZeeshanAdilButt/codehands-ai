@@ -521,6 +521,8 @@ export class JudgeService {
       if (joined.order) row.warnings.push('the judge chose the same place both times, so the order decided and not the text')
       if (joined.result !== 'tie' && longerWins(winner.text.length, loser.text.length)) row.warnings.push('the better text is also clearly longer, which many judges like for its own sake')
       if ([boxA.model, boxB.model].includes(v.model)) row.warnings.push(`${v.model} judges a text it wrote itself`)
+      // without a place for what a text is about, the input of the two boxes is all that can say whether they answer the same thing
+      if (a.about === undefined && JSON.stringify(boxA.input) !== JSON.stringify(boxB.input)) row.warnings.push('the two runs did not get the same input, and this judge has no place that says what a text is about, so the two texts may answer different things')
     }
     await db.query(
       `insert into judge_comparisons (tenant_id, judge_id, version, run_a, run_b, result, answers, length_a, length_b, warnings, cost_usd) values ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10::jsonb,$11) on conflict do nothing`,
