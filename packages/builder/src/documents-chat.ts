@@ -104,8 +104,14 @@ export function needsSentence(n: Needs): string {
 /** Whether a spec asks for a collection of documents or an assistant. */
 export const needsSomething = (s: Pick<ProcessSpec, 'knowledge' | 'assistants'>) => !!s.knowledge?.length || !!s.assistants?.length
 
-/** The trigger is the chat trigger: the workflow of the folder is one turn of a conversation. */
-export const isChat = (s: Pick<ProcessSpec, 'trigger'>) => s.trigger?.kind === 'chat'
+export const CHAT_TRIGGER = 'triggers/chat'
+
+/**
+ * The workflow of the folder is one turn of a conversation: it starts with the chat trigger. The trigger says so by
+ * the component it names, and by its kind where it names none, which is how the workflow is generated. A system that
+ * started from a ready-made chat has the kind "api" and `use: triggers/chat`, and is a chat all the same.
+ */
+export const isChat = (s: Pick<ProcessSpec, 'trigger'>) => (s.trigger?.use ? s.trigger.use === CHAT_TRIGGER : s.trigger?.kind === 'chat')
 
 /**
  * What is wrong with the decision and the two lists, one plain sentence each, written for the model that sent them.
@@ -157,7 +163,10 @@ export function needsProblems(spec: ProcessSpec): string[] {
     if (a.api && !said(a.apiWhy)) out.push(`${what} has "api": true and no "apiWhy". Name the product, site or app that calls it, or turn api off.`)
   }
 
-  if (isChat(spec) && !assistants.length) out.push('The trigger kind is "chat" and the spec has no assistant. A chat trigger goes with an assistant: add it under "assistants" in the same patch, or use another trigger.')
+  // A system that started from a ready-made chat has the chat trigger and no decision yet: its assistant comes with the
+  // ready-made system. Once there is a decision, the chat has to have its assistant here, whatever the kind is called.
+  const byKind = spec.trigger?.kind === 'chat'
+  if (isChat(spec) && !assistants.length && (byKind || n)) out.push(`The trigger ${byKind ? 'kind is "chat"' : `uses "${CHAT_TRIGGER}"`} and the spec has no assistant. A chat trigger goes with an assistant: add it under "assistants" in the same patch, or use another trigger.`)
   return out
 }
 
