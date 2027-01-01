@@ -82,7 +82,7 @@ nodes:
   open_points:
     use: decisions/open-points
     label: Is anything open
-    in: { file: $.nodes.company.file, points: $.nodes.company.points, register: $.nodes.line_up.points, compared: $.nodes.compare, special: $.nodes.company.special, before: $.nodes.analyst.data }
+    in: { file: $.nodes.company.file, points: $.nodes.company.points, register: $.nodes.line_up.points, compared: $.nodes.compare, special: $.nodes.company.special, before: $.nodes.analyst.data, shown: $.nodes.open_points.file }
     max_visits: 5
 
   # people decide

@@ -188,3 +188,25 @@ cases:
     expect:
       status: waiting
       path: [application, documents, nothing]
+
+  - name: 11 a number the register does not know
+    description: The analyst mistypes the number. "No such company" is a result and one more point, not a failed run.
+    input:
+      messageId: <f11@quillmere.example>
+      from: Petra Lundh <petra@quillmere.example>
+      to: business-accounts@tarnwick.example
+      subject: Application for a business account
+      body: Hello, our documents are attached. Petra Lundh
+      attachments:
+        - { $file: fixtures/application.pdf, contentType: application/pdf }
+        - { $file: fixtures/shareholders-two.pdf, contentType: application/pdf }
+    answers:
+      - decision: approved
+        by: analyst
+        changes:
+          register: { number: "99999999" }
+          open: [{ point: "paper: proof of address", what: There is no proof of address for Quillmere Trading Ltd, resolved: The customer sent a bill by post. }]
+    expect:
+      status: waiting
+      path: [application, documents, text, readable, read, text, readable, read, company, register, line_up, compare, open_points, analyst, register, line_up, compare, open_points, analyst]
+      outputs: { register.status: 404, open_points.file.open.1.what: The register has no company with the number 99999999, open_points.file.open.0.resolved: The customer sent a bill by post. }

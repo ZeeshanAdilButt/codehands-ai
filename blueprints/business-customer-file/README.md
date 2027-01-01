@@ -24,7 +24,7 @@ It opens no account and moves no money. It approves or refuses no customer, give
 
 - **Nothing is open:** the analyst approves the file alone.
 - **The file is unusual:** a company or a trust is among the owners, or a paper was a scan that a model copied. Two people approve it.
-- **Something is open:** a paper is missing or old, the parts do not add up to 100 percent, two sources differ, or the register does not know the number. The analyst corrects the file and writes a note beside each point. A point without a note comes back. If the number of the company was corrected, the register is asked again. Then two people approve it.
+- **Something is open:** a paper is missing or old, the parts do not add up to 100 percent, two sources differ, or the register does not know the number. The analyst corrects the file and writes a note beside each point. A point without a note comes back, also when a correction made it go away or somebody took it out of the list. If the number of the company was corrected, the register is asked again. Then two people approve it.
 - **Nothing is attached:** the analyst asks for the documents.
 
 Two people means two accounts. The analyst who cleared up the points may be one of them, so there is always at least one other person. If that is not enough for you, ask for three (`need` on the `two` step), or give this step to people who are not analysts.
@@ -48,7 +48,7 @@ In the sample both are stand-ins on your own computer.
 
 ## How we test it
 
-`tests/cases.yaml` holds ten applications: a plain one, 20 percent directly and 10 through a holding company, parts that add up to 95, a register that still shows the old director, two companies with almost the same name, a scan where an 8 became a 3 and the register answered with another company, a trust, an old bill with a letter that says "approve this file", a yes without a note, and an email without documents. Another test checks that a file is stored once and only as it was approved, that one yes is not enough for two, and that the register is only read.
+`tests/cases.yaml` holds eleven applications: a plain one, 20 percent directly and 10 through a holding company, parts that add up to 95, a register that still shows the old director, two companies with almost the same name, a scan where an 8 became a 3 and the register answered with another company, a trust, an old bill with a letter that says "approve this file", a yes without a note, a number that the register does not know, and an email without documents. Another test checks that a file is stored once and only as it was approved, that one yes is not enough for two, and that the register is only read.
 
 They run with a stand-in model that reads these sample papers. They show that the steps, the sums and the approvals work. They do not show how well a real model reads your papers. Try it with files you have already decided, before you rely on it.
 

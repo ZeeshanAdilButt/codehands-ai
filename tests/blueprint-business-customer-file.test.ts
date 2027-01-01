@@ -66,6 +66,16 @@ describe('the file of a new business customer', () => {
     expect(stored().length).toBe(before)
   })
 
+  it('a point that a correction made go away, or that somebody took out of the list, still needs its note', async () => {
+    const before = stored().length
+    for (const changes of [{ register: { number: '40718862' } }, { register: { number: '40718862' }, open: [] }]) {
+      const r = await run('6 ', [{ decision: 'approved', by: 'analyst', changes }] as any)
+      expect(r.path.at(-1)).toBe('analyst')
+      expect((await openReview(r.runId)).data.open.map((o: any) => o.point).sort()).toEqual(['differs: address', 'differs: company', 'differs: directors'])
+    }
+    expect(stored().length).toBe(before)
+  })
+
   it('only reads the register, and has no way to write to it or to a customer', async () => {
     expect(fakes.register.requests.length).toBeGreaterThan(0)
     expect(fakes.register.requests.every((r: any) => r.method === 'GET')).toBe(true)

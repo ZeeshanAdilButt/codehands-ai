@@ -21,17 +21,19 @@ export default defineComponent({
     special: z.array(z.string()),
     /** The file as the analyst gave it back. */
     before: CustomerFile.nullish(),
+    /** What this box showed the analyst, so that a point taken out of the list is not forgotten. */
+    shown: CustomerFile.nullish(),
   }),
   output: z.object({ file: CustomerFile, why: z.array(z.string()) }),
   async run({ input }) {
     const differ = input.compared.rows.filter((r) => r.status === 'differ').map((r, i) => ({ point: `differs: ${r.question}`, what: input.compared.why[i] ?? r.question }))
-    const earlier = input.before?.open ?? []
-    // one name can stand for two things, such as two lines of one list: both are shown, and a note belongs to the sentence
-    const now = [...input.points, ...input.register, ...differ].map((p) => ({ ...p, resolved: earlier.find((e) => e.point === p.point && e.what === p.what)?.resolved.trim() ?? '' }))
-    // a point that is gone, such as a number that was read wrong, stays with its note: that is how it was cleared up
-    const gone = earlier.filter((e) => e.resolved.trim() && !now.some((p) => p.point === e.point && p.what === e.what))
-    const file = { ...(input.before ?? input.file), open: [...now, ...gone] }
-    const left = now.filter((p) => !p.resolved)
+    const found = [...input.points, ...input.register, ...differ]
+    // a point that is gone, such as a number that was read wrong, stays and needs its note too: that is how it was cleared up
+    const gone = (input.shown?.open ?? []).filter((e) => !found.some((p) => p.point === e.point && p.what === e.what))
+    // one name can stand for two things, such as two lines of one list, so a note belongs to the whole sentence
+    const open = [...found, ...gone].map(({ point, what }) => ({ point, what, resolved: input.before?.open.find((e) => e.point === point && e.what === what)?.resolved.trim() ?? '' }))
+    const file = { ...(input.before ?? input.file), open }
+    const left = open.filter((p) => !p.resolved)
     if (left.length) return exit('open', { file, why: [...left.map((p) => p.what), ...(input.before ? ['These points have no note yet on how they were cleared up'] : [])] })
     const why = [...(file.open.length ? [`${file.open.length === 1 ? 'One point was' : `${file.open.length} points were`} cleared up by the analyst, see "open"`] : []), ...input.special]
     return exit(why.length ? 'hard' : 'clean', { file, why })
