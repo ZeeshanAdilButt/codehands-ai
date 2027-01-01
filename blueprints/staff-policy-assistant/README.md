@@ -48,6 +48,7 @@ Only the workflow `staff-policy-assistant` may search the collection. The switch
 - **Cut by headings.** Each clause has its own heading and number (`LV-1`, `WT-3`), so a passage is one clause and carries that number.
 - **Two ways to search.** The usual word search (`keyword`) and `exact`, which finds words in quotation marks exactly as written. `exact` helps only with a quoted question: without quotes it looks for the whole question word for word.
 - **Typing mistakes are left out.** With them a bench question that no document answers got a passage.
+- **No lowest match.** A lowest match of 0.5 handed over 11 passages instead of 24 with the same scores. It is not set, because with it a follow-up question in the cases of this blueprint found nothing.
 - **Measured:** on the eleven bench questions, the nine with an answer find the right document first, and the two without one find nothing. Without `exact` the question about "stays with them" gets another document first. The share of the question's words (`terms`) changed no score and handed over 26 passages instead of 24, so it is left out. The cut changes no score on these questions. This is a small made-up set, not proof for other documents: a word shared by chance can bring in passages for a question nothing answers.
 
 ## What you connect

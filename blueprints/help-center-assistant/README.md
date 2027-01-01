@@ -40,7 +40,7 @@ What a customer sees of the sources is the setting `show.customer` of the assist
 
 ## What a workspace gets
 
-- The collection **Help articles** (`help-articles`) with seven sample articles, a web address for each, and ten questions for the test bench. Replace the articles with yours on the Knowledge screen.
+- The collection **Help articles** (`help-articles`) with seven sample articles, a web address for each, and eleven questions for the test bench. Replace the articles with yours on the Knowledge screen.
 - The assistant **Help center chat** (`help-chat`), which may read that collection and nothing else.
 - The workflow `help-center-assistant`: one message in, one answer out, and a person when the rules above say so.
 - Both the collection and the assistant have the switch for other products on. Nothing can call them until one of your own people makes a key.

@@ -11,7 +11,7 @@ knowledge:
     settings:
       chunk: { by: headings, size: 900, overlap: 0 }
       search: { methods: [keyword, exact], take: 4 }
-    settings_why: Each clause of a policy has its own heading and number, so a passage is one clause. Besides the usual word search there is one that finds quoted words exactly as written, and the bench question about "stays with them" gets the right clause first only with it. Typing mistakes are left out, because with them a bench question that no document answers got a passage. The share of words was tried too. It changed no score on the bench questions and handed over more passages, so it is left out.
+    settings_why: Each clause of a policy has its own heading and number, so a passage is one clause. Besides the usual word search there is one that finds quoted words exactly as written, and the bench question about "stays with them" gets the right clause first only with it. Typing mistakes are left out, because with them a bench question that no document answers got a passage. The share of words was tried too. It changed no score on the bench questions and handed over more passages, so it is left out. A lowest match of 0.5 was tried as well. It handed over fewer passages, but then a follow-up question in the cases of this blueprint found nothing, so there is none.
     access: { workflows: [staff-policy-assistant] }
     # internal documents: no other product reaches them
     api: false

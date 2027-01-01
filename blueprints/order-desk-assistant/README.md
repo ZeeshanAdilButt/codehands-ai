@@ -64,7 +64,7 @@ In a real workspace your own system fills this table, for example a workflow tha
 
 ## What a workspace gets
 
-- The collection **Shipping and returns pages** (`shipping-returns`) with seven sample pages and ten questions for the test bench.
+- The collection **Shipping and returns pages** (`shipping-returns`) with seven sample pages and eleven questions for the test bench.
 - The collection **Agreed terms for Harbor Cafe** (`harbor-cafe-terms`) with one page, for the customer `harbor-cafe`.
 - The data table `desk_orders` with four sample orders.
 - The assistant **Order desk chat** (`order-desk`), which may read the pages, the collections of the customer of the conversation, and the order list.
