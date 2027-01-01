@@ -25,7 +25,7 @@ export default defineComponent({
   config: z.object({
     model: modelSpecSchema,
     checks: Questions.meta({ title: 'Questions', description: 'Ask each one so that yes is the good answer. Only a question that must be met can fail the text.' }),
-    as: z.string().max(300).optional().meta({ title: 'Read it as', description: 'Whose eyes to read it with, such as "a customer who is new to this". Can stay empty.' }),
+    as: z.string().max(300).optional().meta({ title: 'Read it as', description: 'Whose eyes to read it with, such as "a customer who is new to this".' }),
     votes: z.number().int().min(1).max(5).default(1).meta({ title: 'Times to ask', description: 'With 3, the answer that at least two of them give counts. Each one is a paid call.' }),
     tries: z.number().int().min(1).default(2),
     timeout: z.number().default(300),
