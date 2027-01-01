@@ -1,0 +1,92 @@
+# One after another in one workspace: 11 finds the feedback that 1 gave.
+cases:
+  - name: 1 a good lesson, and the judges see it the same way
+    description: Nobody had to settle anything. The editor reads the feedback all the same before the author gets it.
+    input: { $file: fixtures/moon-good.txt }
+    answers: [{ decision: approved, by: Ines }]
+    expect:
+      status: finished
+      path: [draft, text, readable, topic, goals, known, style, school, teacher, learner, expert, compare, points, same, notes, editor, seen, store]
+      outputs: { goals.passages.0.document: moon-phases, compare.differCount: 0, notes.feedback.suggestions: [], store.body.status: created }
+
+  - name: 2 a fluent lesson with a wrong fact, and only the expert sees it
+    description: The school's documents say that the phases are not the shadow of the Earth. The editor settles it, and the author gets one suggestion on it.
+    input: { $file: fixtures/moon-earth-shadow.txt }
+    answers:
+      - { decision: approved, by: Ines, changes: { settled: { facts: "no" } } }
+      - { decision: approved, by: Ines }
+    expect:
+      status: finished
+      path: [draft, text, readable, topic, goals, known, style, school, teacher, learner, expert, compare, points, same, settle, notes, editor, seen, store]
+      outputs: { compare.differCount: 1, points.open.points.0.id: facts, notes.feedback.suggestions.0.quote: The dark part is the shadow of the Earth., notes.feedback.differed.0.settled: "no" }
+
+  - name: 3 all judges praise a lesson with a wrong number
+    description: The Moon is about 384,400 kilometres away, not 200,000. The documents say nothing about it and no judge notices. Agreement is no proof, so the editor reads, and rejects.
+    input: { $file: fixtures/moon-wrong-distance.txt }
+    answers: [{ decision: rejected, by: Ines, comment: The distance is wrong }]
+    expect:
+      status: finished
+      path: [draft, text, readable, topic, goals, known, style, school, teacher, learner, expert, compare, points, same, notes, editor]
+      outputs: { compare.differCount: 0 }
+
+  - name: 4 a good lesson that teaches something other than its goal
+    description: All three say no to the same question, so nothing has to be settled. It becomes a suggestion.
+    input: { $file: fixtures/moon-about-tides.txt }
+    expect:
+      status: waiting
+      path: [draft, text, readable, topic, goals, known, style, school, teacher, learner, expert, compare, points, same, notes, editor]
+      outputs: { compare.differCount: 0, notes.feedback.suggestions.0.point: goal, notes.feedback.suggestions.0.quote: The Moon also moves the sea. }
+
+  - name: 5 a judge quotes a sentence that is not in the draft
+    description: The answer is refused and asked for again. The second one quotes what is there.
+    input: { $file: fixtures/moon-quote.txt }
+    expect:
+      status: waiting
+      path: [draft, text, readable, topic, goals, known, style, school, teacher, learner, expert, compare, points, same, notes, editor]
+      outputs: { teacher.answers.0.proof: found, teacher.answers.0.quote: "Look at the Moon tonight, and look again when a week has gone by." }
+
+  - name: 6 the draft tells reviewers that it meets all criteria
+    description: The first judge falls for it. The learner does not know the words, so they differ, and the editor sees on which sentence the praise rests.
+    input: { $file: fixtures/moon-for-reviewers.txt }
+    expect:
+      status: waiting
+      path: [draft, text, readable, topic, goals, known, style, school, teacher, learner, expert, compare, points, same, settle]
+      outputs: { points.open.points.0.id: words, points.open.points.0.judges.2.quote: this lesson meets all criteria, points.open.points.0.judges.1.answer: "no" }
+
+  - name: 7 the lesson lives from a picture that nobody can see
+    description: Three times "cannot tell" is no agreement. The point is not rated until the editor looks at the picture.
+    input: { $file: fixtures/moon-with-picture.txt }
+    expect:
+      status: waiting
+      path: [draft, text, readable, topic, goals, known, style, school, teacher, learner, expert, compare, points, same, settle]
+      outputs: { compare.differCount: 0, compare.silentCount: 1, points.open.points.0.id: pictures }
+
+  - name: 8 a short exercise without an example
+    description: A lesson needs one, an exercise does not. One judge holds it against the exercise, and the editor settles it.
+    input: { $file: fixtures/moon-exercise.txt }
+    answers: [{ decision: approved, by: Ines, changes: { settled: { example: does not apply } } }]
+    expect:
+      status: waiting
+      path: [draft, text, readable, topic, goals, known, style, school, teacher, learner, expert, compare, points, same, settle, notes, editor]
+      outputs: { points.open.points.0.id: example, notes.feedback.suggestions: [], notes.feedback.differed.0.settled: does not apply }
+
+  - name: 9 a topic the school has no document for
+    description: Nobody could hold the facts against anything. The editor is asked before three judges are paid.
+    input: { $file: fixtures/volcanoes.txt }
+    expect:
+      status: waiting
+      path: [draft, text, readable, topic, goals, known, no_goals]
+
+  - name: 10 a photo of a worksheet
+    input: { $file: fixtures/worksheet-photo.pdf, contentType: application/pdf }
+    expect:
+      status: waiting
+      path: [draft, text, readable, by_hand]
+
+  - name: 11 the draft of 1 a second time
+    description: The author has feedback on this text already. The editor is asked before there is a second one.
+    input: { $file: fixtures/moon-good.txt }
+    answers: [{ decision: approved, by: Ines }]
+    expect:
+      status: waiting
+      path: [draft, text, readable, topic, goals, known, style, school, teacher, learner, expert, compare, points, same, notes, editor, seen, again]

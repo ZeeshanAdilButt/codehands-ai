@@ -1,0 +1,106 @@
+workflow: contract-playbook
+description: A contract arrives as a file. Each clause is held against the company's own playbook, topics that no clause is about are named, and a lawyer decides on all of it before the review is filed.
+nodes:
+  contract:
+    use: triggers/document
+    label: Contract arrives
+    config: { source: contracts }
+  text:
+    use: code/attachment-text
+    label: Get the text
+    in: { ref: $.trigger.ref, filename: $.trigger.filename, contentType: $.trigger.contentType }
+  readable:
+    use: decisions/rules
+    label: Is there text in it
+    config: { rules: [data.readable == true] }
+    in: { data: $.nodes.text }
+  clauses:
+    use: code/split-clauses
+    label: Split into clauses
+    in: { text: $.nodes.text.text }
+  by_hand:
+    use: reviews/person
+    label: Lawyer reads it alone
+    config: { who: Lawyer, question: "This file has no text with numbered clauses, as in a scan, so nothing in it was compared. Please read it yourself, or ask for a file with text." }
+    in: { data: $.trigger, why: $.nodes.text.warnings }
+
+  # one clause after another. For long contracts set parallel: 4 on this step
+  each_clause:
+    use: flow/for-each
+    label: For each clause
+    over: $.nodes.clauses.clauses
+  rule:
+    use: code/search-knowledge
+    label: Find our rules
+    config: { base: contract-playbook, max: 6 }
+    in: { question: $.item.title, more: $.item.text }
+  compare:
+    use: agents/compare-clause
+    label: Compare with our rules
+    config: { model: fake-reader, prompt: compare-clause.main, tries: 3 }
+    in: { clause: $.item, rules: $.nodes.rule.passages }
+
+  gather:
+    use: code/gather
+    label: Collect the findings
+    config:
+      from: [compare]
+      path: findings
+      apart: [compare.unproven]
+      sort: rating
+      order: [not accepted, not covered, accepted fallback, standard]
+      # the titles of the playbook rules that every contract has to have a clause for
+      name: topic
+      expected: [Instructions, Confidentiality, Security, Breach notice, Subprocessors, Requests from people, Audit, Deletion and return, Liability]
+    in: { results: $.nodes.each_clause.items }
+  findings:
+    use: code/contract-findings
+    label: Lay it out for the lawyer
+    config: { base: contract-playbook }
+    in:
+      contract: $.trigger.filename
+      file: $.trigger.ref
+      findings: $.nodes.gather.list
+      unproven: $.nodes.gather.apart
+      missing: $.nodes.gather.missing
+      warnings: $.nodes.clauses.warnings
+      toTheReader: $.nodes.clauses.toTheReader
+  lawyer:
+    use: reviews/person
+    label: Lawyer decides
+    config: { who: Lawyer, question: "Is this review of the contract right? Change or remove findings, then approve to file it. This does not approve the contract." }
+    in: { data: $.nodes.findings.review, why: $.nodes.findings.attention }
+
+  # last look before something is written
+  seen:
+    use: code/claim-once
+    label: Was it filed before
+    config: { table: contract_reviews_done }
+    in: { who: the same text, number: $.nodes.clauses.mark, about: {} }
+  again:
+    use: reviews/person
+    label: Again, or a repeat
+    config: { who: Lawyer, question: There is a review of this very text already. Approve only when a second one is right. }
+    in: { data: $.nodes.lawyer.data, why: $.nodes.seen.why }
+  file:
+    use: actions/http-request
+    label: File the review
+    config: { connection: contracts, method: POST, path: /contract-reviews }
+    in: { body: { first: [$.nodes.again.data, $.nodes.lawyer.data] } }
+edges:
+  - contract -> text
+  - text -> readable
+  - readable.yes -> clauses
+  - readable.no -> by_hand
+  - clauses.clauses -> each_clause
+  - clauses.none -> by_hand
+  - each_clause -> rule
+  - rule -> compare
+  - each_clause.done -> gather
+  - gather -> findings
+  - findings -> lawyer
+  - lawyer.approved -> seen
+  - seen.new -> file
+  - seen.same -> again
+  - seen.changed -> again
+  - again.approved -> file
