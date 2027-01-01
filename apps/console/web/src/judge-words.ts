@@ -73,6 +73,8 @@ export interface Judged { minAgreement: number; minSamples: number; currentVersi
 export const FEWEST_BAD = 3
 /** The chance we accept of trusting a judge that is not good enough, as in `trustThreshold` of packages/quality. */
 const RISK = 0.1
+/** A judge that decides fewer than this share of the marked runs is not said to agree with people: the rest is not known. */
+export const LEAST_DECIDED = 0.5
 
 /** Whether `wrong` mistakes in `n` runs show an agreement of `need` or more: the exact binomial bound, not the plain share. */
 export function shown(wrong: number, n: number, need: number): boolean {
@@ -107,13 +109,33 @@ export function trustOf(j: Judged): TrustWords {
   }
   const wrong = c.confusion.pass_fail + c.confusion.fail_pass
   const bad = c.confusion.fail_pass + c.confusion.fail_fail
-  const says = `It agreed with people on ${c.samples - wrong} of ${runs(c.samples, 'marked')}.`
+  // the runs it was not sure about are no agreement, so they stand in the same sentence
+  const says = c.unsure ? `It agreed with people on ${c.samples - wrong} of the ${runs(c.samples, 'marked')} it decided. It was not sure about ${c.unsure === 1 ? 'one' : c.unsure.toLocaleString()} more.` : `It agreed with people on ${c.samples - wrong} of ${runs(c.samples, 'marked')}.`
+  const openBad = c.details?.unsureRuns.filter((u) => u.human === 'fail').length ?? 0
   if (c.warning) return no('Do not rely on it', says, `It has to agree on ${Math.round(j.minAgreement * 100)}% or more. Look at the runs where it differs, then change the questions.`)
   if (bad >= FEWEST_BAD && c.confusion.fail_fail * 2 < bad) return no('Misses bad work', `${says} But it caught only ${c.confusion.fail_fail} of ${runs(bad, 'bad')}.`, 'Look at the bad runs it let through, then add a question that catches them.')
   const more = runsMissing(wrong, c.samples, j)
   if (more) return few('Too few marks', says, `That is too few to trust it. It needs at least ${more} more marked ${more === 1 ? 'run' : 'runs'} that it gets right.`)
-  if (bad < FEWEST_BAD) return few('Too few bad runs', `${says} ${bad ? `Only ${bad === 1 ? 'one of them is' : `${bad} of them are`} bad.` : 'None of them is bad.'}`, 'Mark a few bad runs too, or nobody knows whether it would catch one.')
+  if (c.samples < (c.samples + c.unsure) * LEAST_DECIDED) return few('Decides too few runs', says, 'It decided fewer than half of the marked runs, so its agreement says little about the rest. Look at the runs it was not sure about, then word the questions more clearly.')
+  if (bad < FEWEST_BAD) {
+    if (openBad) {
+      const open = bad
+        ? `Only ${bad === 1 ? 'one of the runs it decided is' : `${bad} of the runs it decided are`} bad, and it was not sure about ${openBad === 1 ? 'one more bad run' : `${openBad} more bad runs`}.`
+        : `None of the runs it decided is bad: people marked ${runs(openBad, 'bad')}, and it was not sure about ${openBad === 1 ? 'it' : 'any of them'}.`
+      return few('Too few bad runs', `${says} ${open}`, 'Look at the bad runs it was not sure about and word the questions so that it can decide, or nobody knows whether it would catch one.')
+    }
+    return few('Too few bad runs', `${says} ${bad ? `Only ${bad === 1 ? 'one of them is' : `${bad} of them are`} bad.` : 'None of them is bad.'}`, 'Mark a few bad runs too, or nobody knows whether it would catch one.')
+  }
   return { level: 'yes', word: 'Agrees with people', icon: 'checkCircle', says }
+}
+
+/**
+ * The agreement with luck taken out, in a sentence. There is none when every mark and every verdict is of one kind: luck
+ * alone gives full agreement then, and nothing is left to measure. Older checks stored 1 for that case.
+ */
+export function kappaWords(c: Calibration): string | undefined {
+  const oneKind = c.samples > 0 && (c.confusion.pass_pass === c.samples || c.confusion.fail_fail === c.samples)
+  return c.kappa === null || oneKind ? undefined : `With luck taken out (kappa) its agreement is ${c.kappa.toFixed(2)}. 1 is perfect, 0 is guessing.`
 }
 
 /** Below this, people agree too little for anything to be built on their marks. The usual lowest limit for Krippendorff's alpha. */

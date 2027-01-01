@@ -4,7 +4,7 @@ import { readVersion, type VersionInput } from '../../../packages/quality/src/ju
 import { readable } from '../../../packages/quality/src/judge-run.ts'
 import { MARK_REASONS } from '../../../packages/quality/src/marks.ts'
 import { trustThreshold } from '../../../packages/quality/src/agreement.ts'
-import { REASONS, answerLook, asRead, atPlace, changedWords, claimLook, longestText, needsReason, peopleWords, placeWords, proofNote, placesIn, quoteSpot, reasonWords, runsMissing, runsNamed, shown, trustOf, type Calibration, type Version } from '../web/src/judge-words.ts'
+import { REASONS, answerLook, asRead, atPlace, changedWords, claimLook, longestText, kappaWords, needsReason, peopleWords, placeWords, proofNote, placesIn, quoteSpot, reasonWords, runsMissing, runsNamed, shown, trustOf, type Calibration, type Version } from '../web/src/judge-words.ts'
 import { READY_LISTS, emptyForm, formOf, nextId, problemsOf, versionBody, withIds } from '../web/src/judge-lists.ts'
 
 const cal = (passes: [right: number, wrong: number], bads: [caught: number, missed: number], o: Partial<Calibration> = {}): Calibration => {
@@ -53,6 +53,32 @@ describe('how far to trust a judge, in words', () => {
   })
   it('does not take the numbers of an earlier version for the one in use', () => {
     expect(trustOf({ ...judge(cal([20, 0], [5, 0], { olderCriteria: true })), currentVersion: 2 })).toMatchObject({ level: 'few', word: 'Check it again' })
+  })
+  it('says how many runs it was not sure about, and does not call that agreement when it decided few of them', () => {
+    const t = trustOf(judge(cal([10, 0], [4, 0], { unsure: 200, coverage: 14 / 214 })))
+    expect(t).toMatchObject({ level: 'few', word: 'Decides too few runs', says: 'It agreed with people on 14 of the 14 marked runs it decided. It was not sure about 200 more.' })
+    expect(t.next).toContain('fewer than half')
+    // most are decided: the unsure ones are still in the sentence
+    expect(trustOf(judge(cal([8, 0], [4, 0], { unsure: 2, coverage: 12 / 14 })))).toMatchObject({ level: 'yes', word: 'Agrees with people', says: 'It agreed with people on 12 of the 12 marked runs it decided. It was not sure about 2 more.' })
+    expect(trustOf(judge(cal([8, 0], [4, 0], { unsure: 1, coverage: 12 / 13 }))).says).toContain('It was not sure about one more.')
+  })
+  it('does not say that no marked run is bad when it was not sure about the bad ones', () => {
+    const details = { unsureRuns: Array.from({ length: 9 }, (_, i) => ({ runId: `run_${i}`, human: 'fail' as const, reason: null })), unreadRuns: [], examplesLeftOut: 0, askWhy: 0, questions: [], people: { alpha: null, people: 1, sharedRuns: 0, sameMark: 0, cannotTell: 0, note: '' }, trust: null }
+    const t = trustOf(judge(cal([14, 0], [0, 0], { unsure: 9, coverage: 14 / 23, details })))
+    expect(t).toMatchObject({ level: 'few', word: 'Too few bad runs' })
+    expect(t.says).toBe('It agreed with people on 14 of the 14 marked runs it decided. It was not sure about 9 more. None of the runs it decided is bad: people marked 9 bad runs, and it was not sure about any of them.')
+    expect(t.next).toContain('not sure about')
+    // one bad run decided, one left open
+    const one = trustOf(judge(cal([14, 0], [1, 0], { unsure: 1, coverage: 15 / 16, details: { ...details, unsureRuns: details.unsureRuns.slice(0, 1) } })))
+    expect(one.says).toContain('Only one of the runs it decided is bad, and it was not sure about one more bad run.')
+  })
+  it('gives no number with luck taken out when all marks and all verdicts are of one kind', () => {
+    expect(kappaWords(cal([12, 0], [0, 0], { kappa: null }))).toBeUndefined()
+    // a check that was stored before the number was left out in that case
+    expect(kappaWords(cal([12, 0], [0, 0], { kappa: 1 }))).toBeUndefined()
+    expect(kappaWords(cal([0, 0], [7, 0], { kappa: 1 }))).toBeUndefined()
+    expect(kappaWords(cal([8, 0], [4, 0], { kappa: 1 }))).toBe('With luck taken out (kappa) its agreement is 1.00. 1 is perfect, 0 is guessing.')
+    expect(kappaWords(cal([8, 1], [3, 1], { kappa: 0.64 }))).toContain('is 0.64.')
   })
   it('handles a check in which nothing was decided', () => {
     expect(trustOf(judge(cal([0, 0], [0, 0], { unsure: 4 }))).says).toBe('It could not decide on any of 4 marked runs.')

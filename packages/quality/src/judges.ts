@@ -115,7 +115,8 @@ export function confusionStats(c: Confusion): { samples: number; agreement: numb
   const humanPass = (c.pass_pass + c.pass_fail) / n
   const judgePass = (c.pass_pass + c.fail_pass) / n
   const chance = humanPass * judgePass + (1 - humanPass) * (1 - judgePass)
-  const kappa = chance === 1 ? 1 : (agreement - chance) / (1 - chance)
+  // with every mark and every verdict of one kind, chance alone agrees fully: there is nothing to take out, so no number
+  const kappa = chance === 1 ? null : (agreement - chance) / (1 - chance)
   return { samples: n, agreement, kappa }
 }
 
