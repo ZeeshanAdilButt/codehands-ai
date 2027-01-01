@@ -182,7 +182,7 @@ export async function walkOperate(browser: Browser, combo: Combo, creds: { owner
   await step('schedules: remove confirmation', async () => { await go('/schedules'); await confirmOpens('button[aria-label^="Remove "]', 'the confirmation') })
   await step('alerts: rule limits', async () => { await go('/alerts'); await page.locator('button:has-text("Change limits")').first().click(); await page.waitForTimeout(300) })
   await step('cost: filter by workflow', async () => { await go('/cost'); await page.selectOption('select >> nth=1', { index: 1 }); await page.waitForTimeout(500) })
-  const judge = (name: string, tab: string) => async () => { await go('/judges'); await page.click(`.main a:text-is("${name}")`); await page.click(`[role=tab]:has-text("${tab}")`); await page.waitForTimeout(500) }
+  const judge = (name: string, tab: string) => async () => { await go('/judges'); await page.click(`.ql a:has-text("${name}")`); await page.click(`[role=tab]:has-text("${tab}")`); await page.waitForTimeout(500) }
   await step('judges: a judge and its versions', async () => { await judge('Customer reply', 'Questions')(); await page.locator('.jd-rows button:has-text("Compare")').first().click(); await page.click('button:has-text("on the marked runs")'); await page.waitForSelector('text=agreed with people on') })
   await step('judges: use another version', async () => { await confirmOpens('.jd-rows button:has-text("Use it")', 'the confirmation') })
   await step('judges: change the questions', async () => { await confirmOpens('button:has-text("Change the questions")', 'the questions') })
