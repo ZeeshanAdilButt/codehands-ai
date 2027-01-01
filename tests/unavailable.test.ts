@@ -41,7 +41,8 @@ describe('message queues', () => {
 
   it('are not offered in the interview', () => {
     const { system } = buildTurnPrompt(newInterview({ id: 'i', client: 'acme' }), [])
-    expect(system).toContain('"kind": "email|webhook|api|schedule|manual"')
+    // chat came in with the assistants; a queue is still not one of the kinds
+    expect(system).toContain('"kind": "email|webhook|api|schedule|manual|chat"')
     expect(system).toContain('Message queues are not available.')
   })
 
