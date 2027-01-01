@@ -1,0 +1,18 @@
+name: business-customer-file
+title: New business customer file
+summary: The documents of a new business customer are read, held against each other and against the company register, and the owners are worked out through other companies. An analyst clears up what is missing or contradicts itself, and the unusual files need a second person.
+problem: A new business customer sends a pile of documents. One is out of date, two name different owners, and somebody has to notice before the account is opened.
+business_types: [banking, payments, leasing]
+tags: [onboarding, beneficial owners, company register, contradictions, two approvals]
+systems:
+  - { name: company-register, kind: http (read only), why: "the entry of the company: name, status, address and directors" }
+  - { name: customer-file-store, kind: http, why: "to store the approved file, with a key so a step that is tried again stores one" }
+people_in_the_loop:
+  - Analyst, for every file, and to clear up each open point with a note
+  - A second person beside the analyst, when a point was open, when a company or a trust is among the owners, or when a paper was a scan
+interview:
+  - Which papers do you ask a new business customer for, and how old may each be?
+  - From which percentage on do you name an owner?
+  - Which files need two people, and may the analyst be one of them?
+  - Which company register do you look in, and how do you reach it?
+  - Where is the approved file kept?
