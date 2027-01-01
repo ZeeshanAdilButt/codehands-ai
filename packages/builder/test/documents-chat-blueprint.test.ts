@@ -16,6 +16,33 @@ const catalog = catalogOf(registry)
 const started = (name: string) => specFromBlueprint(blueprints.find((b) => b.meta.name === name) as never, catalog)
 const filesOf = (spec: ProcessSpec) => Object.fromEntries(generateClientFiles(spec, catalog).files.map((f) => [f.path, f.content]))
 
+describe('a system that started from a ready-made one that searches documents', () => {
+  const searching = ['claim-check', 'support-ticket-triage']
+  const baseOf = (spec: ProcessSpec) => spec.steps.find((s) => s.use === 'code/search-knowledge')!.config!.base as string
+
+  it('takes a patch while it has no decision: its collection comes with the ready-made system', () => {
+    for (const name of searching) {
+      const spec = started(name)
+      expect(spec.knowledge, name).toBeUndefined()
+      expect(applyPatch(spec, { title: 'Another title' }).title, name).toBe('Another title')
+    }
+  })
+
+  it('cannot be decided to need no documents: the decision is held against the box that searches', () => {
+    for (const name of searching) {
+      const spec = started(name)
+      expect(() => applyPatch(spec, { needs: { documents: false, assistant: false, api: false, why: 'It starts from an event and ends in an action.' } }), name)
+        .toThrow(new RegExp(`searches the collection "${baseOf(spec)}", and the spec has no collection of that name`))
+    }
+  })
+
+  it('takes the decision with the collection the box searches', () => {
+    const spec = started('claim-check')
+    const next = applyPatch(spec, { needs: { documents: true, assistant: false, api: false, why: 'A claim is checked against the rules, which are kept as documents.' }, knowledge: [{ name: baseOf(spec), title: 'Claim rules', why: 'A claim is checked against them.', audience: 'staff' }] })
+    expect(next.knowledge?.map((k) => k.name)).toEqual([baseOf(spec)])
+  })
+})
+
 describe('a system that started from a ready-made chat', () => {
   const ARTICLES = { name: 'help-articles', title: 'Help articles', why: 'Every answer comes from them.', audience: 'customers' }
   const HELP_DESK = { name: 'help-desk', title: 'Help desk', why: 'Customers ask it how the product works.', knowledge: ['help-articles'], show: { customer: 'quotes', admin: 'full' }, showWhy: 'The articles are written for customers.' }

@@ -105,6 +105,8 @@ export function needsSentence(n: Needs): string {
 export const needsSomething = (s: Pick<ProcessSpec, 'knowledge' | 'assistants'>) => !!s.knowledge?.length || !!s.assistants?.length
 
 export const CHAT_TRIGGER = 'triggers/chat'
+/** The library box that looks passages up in one collection, named in its `config.base`. */
+export const SEARCH_BOX = 'code/search-knowledge'
 
 /**
  * The workflow of the folder is one turn of a conversation: it starts with the chat trigger. The trigger says so by
@@ -131,6 +133,15 @@ export function needsProblems(spec: ProcessSpec): string[] {
     if (n.documents !== knowledge.length > 0) out.push(n.documents ? 'needs.documents is true and "knowledge" has no collection. Add the collection, or set needs.documents to false.' : `needs.documents is false and "knowledge" has ${knowledge.length === 1 ? 'a collection' : 'collections'} (${knowledge.map((k) => k.name).join(', ')}). Set needs.documents to true, or remove ${knowledge.length === 1 ? 'it' : 'them'} with "remove": true.`)
     if (n.assistant !== assistants.length > 0) out.push(n.assistant ? 'needs.assistant is true and "assistants" is empty. Add the assistant, or set needs.assistant to false.' : `needs.assistant is false and "assistants" has ${assistants.map((a) => a.name).join(', ')}. Set needs.assistant to true, or remove ${assistants.length === 1 ? 'it' : 'them'} with "remove": true.`)
     if (n.api !== apiOn.length > 0) out.push(n.api ? 'needs.api is true and nothing has "api": true. Turn it on for the collection or assistant that another product calls, or set needs.api to false.' : `needs.api is false and ${apiOn.join(' and ')} ${apiOn.length === 1 ? 'has' : 'have'} "api": true. needs.api is true exactly when something has api on.`)
+    // The decision is also held against the boxes: a workflow that searches a collection needs that collection, whatever
+    // "needs" says. Only a collection of the spec is made when the folder is set up, so a box on another name finds nothing to search.
+    for (const s of spec.steps.filter((x) => x.use === SEARCH_BOX)) {
+      const base = s.config?.base
+      const has = knowledge.length ? ` (it has ${knowledge.map((k) => k.name).join(', ')})` : ''
+      if (typeof base !== 'string' || !base) out.push(`The box "${s.id}" uses ${SEARCH_BOX} and names no collection. Set its config.base to the name of a collection under "knowledge"${has}.`)
+      else if (!byName.has(base)) out.push(`The box "${s.id}" searches the collection "${base}", and the spec has no collection of that name${has}. A workflow that searches documents needs them: add the collection under "knowledge" and set needs.documents to true, or take the box out.`)
+      else if (byName.get(base)!.perCustomer) out.push(`The box "${s.id}" searches the collection "${base}", which each customer has for themselves, so no collection of that name is made. Point the box at a collection without "perCustomer".`)
+    }
   }
 
   for (const k of knowledge) {

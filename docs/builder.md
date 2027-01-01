@@ -125,6 +125,7 @@ A patch adds, changes and removes a collection or an assistant by `name`, like t
 | --- | --- |
 | `needs` agrees with the two lists, and `needs.api` with what has `api` on | `needsProblems` |
 | A list is not there without a decision | `needsProblems` |
+| Once the spec has a decision, every box that uses `code/search-knowledge` names a collection of the spec in `config.base`, and not one that each customer has for themselves. So "no documents" cannot be said about a workflow that searches some | `needsProblems` |
 | The decision, every collection and every assistant has a `why` | `needsProblems` |
 | Settings hold only values the knowledge store accepts (the way of cutting, the ways of searching, the limits of every number, an overlap of at most half the size) | the patch schema and `needsProblems` |
 | Settings come with `settingsWhy`, what a customer sees with `showWhy`, an open route with `apiWhy` | `needsProblems` |
