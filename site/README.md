@@ -1,6 +1,6 @@
 # The website, codehandsai.com
 
-Plain HTML, CSS and two scripts in `public/`. There is no build step, no tracking and nothing from another server.
+The plain HTML, CSS and scripts in `public/` work without a build or analytics. For the separate opt-in PostHog build, see [analytics setup](../docs/posthog.md). That version is served from `site/dist/`.
 
 ## What the page says
 
