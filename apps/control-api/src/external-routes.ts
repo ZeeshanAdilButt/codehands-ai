@@ -4,7 +4,7 @@ import { z } from 'zod'
 import { ConflictError, NotFoundError } from '@ap/core'
 import type { KnowledgeBase, KnowledgeDocument } from '@ap/documents'
 import { hasRedaction, recording, type Assistant, type AssistantStep, type Audience, type ConversationTurn, type KnowledgeAnswer, type KnowledgePassage, type StepView } from '@ap/ports'
-import { AssistantService, conversationFor, stepFor, viewFor } from '@ap/services'
+import { AssistantService, STILL_ANSWERING, cannotKeep, conversationFor, stepFor, viewFor } from '@ap/services'
 import { HttpError, keyOf, type KeyCaller } from './context.ts'
 import { Chunk, Details, NewDocument, Search, Tags, documentData } from './knowledge-routes.ts'
 import type { Platform } from './platform.ts'
@@ -96,13 +96,39 @@ export function liveStep(e: { type: string; data?: unknown }): AssistantStep | u
  *   customer's (and no assistant), and reaches only that customer's conversations;
  * - the view of the key (`customer` unless it says `admin`) says how much of a reply leaves: every turn goes through `viewFor`.
  *
- * What a key may not reach answers 404 in the words of what does not exist, so a key learns nothing from the difference.
- * See docs/external-api.md.
+ * What a key may not reach answers 404 in the words of what does not exist, so a key that reads learns nothing from
+ * the difference. One thing it can still learn: names of collections are one per workspace, so a key with
+ * `settings.write` that tries to make a collection finds out that a name is taken (not by whom, and not what is in
+ * it). See "What a key reaches" in docs/external-api.md.
  */
 export function mountExternal<E extends { Variables: { tenant: string; role: string; actor: string } }>(app: Hono<E>, p: Platform, k: Pick<RouteKit<E>, 't' | 'json'>): void {
   const s = p.knowledge
-  const q = (c: Context<E>, name: string) => c.req.param(name)!
+  // A zero character cannot be kept in a text of the database, and neither can half of a character pair (`\ud800`
+  // with no other half next to it), and the database says so in its own words. A name or an id in the address of a
+  // call, a value of its query or a text of its body that holds one is refused here in plain words, before anything
+  // is read, written or counted. `%00` in an address is a zero character by the time it is read.
+  const q = (c: Context<E>, name: string) => {
+    const address = [...Object.values(c.req.param() as Record<string, string>), ...Object.values(c.req.query())]
+    const why = unkept(address)
+    if (why) throw new HttpError(400, why)
+    return c.req.param(name)!
+  }
   const viewOf = (key: KeyCaller): Audience => (key.view === 'admin' ? 'admin' : 'customer')
+  /**
+   * What a key that made or changed a collection is told of it. The scope to change settings is not the scope to read
+   * them: the settings are in the answer only for a key that could also read them, and the counts of documents only
+   * for a key that could list the collections.
+   */
+  const changedFor = (key: KeyCaller, b: KnowledgeBase) =>
+    key.scopes.includes('settings.read') ? collectionFor(viewOf(key), b, true)
+      : key.scopes.includes('documents.read') ? collectionFor(viewOf(key), b, false)
+        : { name: b.name, title: b.title, customer: b.customer, updatedAt: b.updatedAt }
+  const body = async <T>(c: Context<E>, schema: z.ZodType<T>): Promise<T> => {
+    const b = await k.json<T>(c, schema)
+    const why = unkept(b)
+    if (why) throw new HttpError(400, why)
+    return b
+  }
 
   // ---- who may reach what ----
 
@@ -202,6 +228,38 @@ export function mountExternal<E extends { Variables: { tenant: string; role: str
     return row
   }
 
+  /**
+   * Turns as they may be given to this key. A turn that somebody else started (in the console, or with a wider key)
+   * may have read a collection this key does not reach: one off its list, one that is closed to other products, or
+   * one that is gone by now. Of such a turn the key is given no source of that collection, no step that searched it
+   * and no detail of any other step, because a detail can repeat what was read. The text of the answer stays: it is
+   * what the customer was told. Asked once for a call, so a collection is looked up once.
+   */
+  const turnsFor = (tenant: string, key: KeyCaller) => {
+    const known = new Map<string, Promise<boolean>>()
+    const reached = (name: string): Promise<boolean> => {
+      if (!known.has(name)) known.set(name, s.ownership(tenant, name).then((b) => sees(key, b), (e) => { if (e instanceof NotFoundError) return false; throw e }))
+      return known.get(name)!
+    }
+    const narrowed = async (turn: ConversationTurn): Promise<ConversationTurn> => {
+      const reply = turn.reply
+      if (!reply) return turn
+      const searched = (reply.steps ?? []).filter((x) => x.kind === 'search').map((x) => x.name)
+      const names = [...new Set([...(reply.sources ?? []).map((x) => x.base), ...searched])]
+      const closed = new Set<string>()
+      for (const name of names) if (!(await reached(name))) closed.add(name)
+      if (!closed.size) return turn
+      const sources = (reply.sources ?? []).filter((x) => !closed.has(x.base))
+      const left = new Set(sources.map((x) => x.n))
+      const steps = (reply.steps ?? [])
+        // the step that lists the collections of the customer names them all
+        .filter((x) => !(x.kind === 'search' && closed.has(x.name)) && !(x.kind === 'tool' && x.name === 'list-knowledge'))
+        .map((x) => ({ ...x, detail: '' }))
+      return { ...turn, reply: { ...reply, sources, cites: (reply.cites ?? []).filter((n) => left.has(n)), steps } }
+    }
+    return { reached, narrowed }
+  }
+
   // ---- collections of documents ----
 
   app.get('/v1/x/collections', async (c: Context<E>) => {
@@ -211,7 +269,7 @@ export function mountExternal<E extends { Variables: { tenant: string; role: str
 
   app.post('/v1/x/collections', async (c: Context<E>) => {
     const key = keyOf(c)
-    const b = await k.json(c, NewCollection)
+    const b = await body(c, NewCollection)
     const named = b.customer?.trim() || null
     if (key.customer !== null && b.customer !== undefined && named !== key.customer) throw new HttpError(403, 'This key speaks for one customer. Leave "customer" out, or send that customer.')
     const customer = key.customer ?? named
@@ -219,8 +277,16 @@ export function mountExternal<E extends { Variables: { tenant: string; role: str
     // a key with a list of collections reaches nothing else, so it cannot make what it could not open afterwards
     if (key.bases !== null && (!b.name || !key.bases.includes(b.name))) throw new HttpError(403, 'This key reaches only the collections on its list. Send the "name" of one of them that does not exist yet.')
     // open to other products from the start: the key that made it has to reach it
-    const made = await s.create(k.t(c), { title: b.title, name: b.name, customer, details: b.details, api: true }, c.get('actor'))
-    return c.json(collectionFor(viewOf(key), made, true), 201)
+    const made = await s.create(k.t(c), { title: b.title, name: b.name, customer, details: b.details, api: true }, c.get('actor')).catch(async (e) => {
+      if (!(e instanceof ConflictError)) throw e
+      // The name is taken: names are one per workspace. That a collection has it is said only to a key that sees that
+      // collection. Any other key is told that the name cannot be used, in words that are the same whoever has it.
+      const name = b.name ?? /"([^"]+)"/.exec(e.message)?.[1]
+      const taker = name ? await s.ownership(k.t(c), name).catch(() => undefined) : undefined
+      if (taker && sees(key, taker)) throw e
+      throw new HttpError(400, b.name ? `A collection cannot be called "${b.name}" in this workspace. Choose another name.` : 'The name that is made from this title cannot be used in this workspace. Send a "name" of your own with the title.')
+    })
+    return c.json(changedFor(key, made), 201)
   })
 
   app.get('/v1/x/collections/:name', async (c: Context<E>) => {
@@ -230,9 +296,9 @@ export function mountExternal<E extends { Variables: { tenant: string; role: str
 
   // the title, and how it is cut and searched. Whose it is, who may search it and the switch for other products stay with the console
   app.patch('/v1/x/collections/:name', async (c: Context<E>) => {
-    const { name, view } = await collection(c, 'write')
-    const b = await k.json(c, CollectionChange)
-    return c.json(collectionFor(view, await s.configure(k.t(c), name, { title: b.title, settings: b.settings }, c.get('actor')), true))
+    const { name } = await collection(c, 'write')
+    const b = await body(c, CollectionChange)
+    return c.json(changedFor(keyOf(c), await s.configure(k.t(c), name, { title: b.title, settings: b.settings }, c.get('actor'))))
   })
 
   app.get('/v1/x/collections/:name/documents', async (c: Context<E>) => {
@@ -242,7 +308,7 @@ export function mountExternal<E extends { Variables: { tenant: string; role: str
 
   app.post('/v1/x/collections/:name/documents', async (c: Context<E>) => {
     const { name, view } = await collection(c, 'write')
-    const { encoding, data, ...b } = await k.json(c, AddDocument)
+    const { encoding, data, ...b } = await body(c, AddDocument)
     return c.json(documentFor(view, await s.add(k.t(c), name, { ...b, data: documentData({ data, encoding }) }, c.get('actor'))), 201)
   })
 
@@ -260,7 +326,7 @@ export function mountExternal<E extends { Variables: { tenant: string; role: str
   app.put('/v1/x/collections/:name/documents/:id', async (c: Context<E>) => {
     const { name, view } = await collection(c, 'write')
     const id = DocumentId.parse(q(c, 'id'))
-    const { encoding, data, ...b } = await k.json(c, ReplaceDocument)
+    const { encoding, data, ...b } = await body(c, ReplaceDocument)
     if (!(await s.documents(k.t(c), name)).some((d) => d.id === id)) throw new HttpError(404, `There is no document "${id}" in this collection.`)
     return c.json(documentFor(view, await s.add(k.t(c), name, { ...b, id, data: documentData({ data, encoding }) }, c.get('actor'))))
   })
@@ -273,13 +339,13 @@ export function mountExternal<E extends { Variables: { tenant: string; role: str
 
   app.post('/v1/x/collections/:name/reindex', async (c: Context<E>) => {
     const { name } = await collection(c, 'write')
-    const { document } = await k.json(c, z.object({ document: z.string().min(1).max(80).optional() }).strict())
+    const { document } = await body(c, z.object({ document: z.string().min(1).max(80).optional() }).strict())
     return c.json(await s.reindex(k.t(c), name, { document, signal: c.req.raw.signal }, c.get('actor')))
   })
 
   app.post('/v1/x/collections/:name/search', async (c: Context<E>) => {
     const { name, view } = await collection(c, 'read')
-    const b = await k.json(c, Question)
+    const b = await body(c, Question)
     return c.json(foundFor(view, await s.search(k.t(c), name, b.question, { tags: b.tags, take: b.take, signal: c.req.raw.signal })))
   })
 
@@ -302,12 +368,14 @@ export function mountExternal<E extends { Variables: { tenant: string; role: str
     if (view !== 'admin') throw new HttpError(403, 'Changing an assistant needs a key with the admin view.')
     // an assistant is the client's own and talks to every customer, as a collection with no customer is read by all
     if (key.customer !== null) throw new HttpError(403, 'This key speaks for one customer. It cannot change an assistant, which answers every customer.')
-    const b = await k.json(c, AssistantChange)
+    const b = await body(c, AssistantChange)
     const given = b.settings ?? {}
     const handover = given.handover && typeof given.handover === 'object' && !Array.isArray(given.handover) ? Object.keys(given.handover) : []
     const refused = [...Object.keys(given).filter((x) => !SETTINGS_FROM_OUTSIDE.includes(x)), ...handover.filter((x) => !HANDOVER_FROM_OUTSIDE.includes(x)).map((x) => `handover.${x}`)]
     if (refused.length) throw new HttpError(403, `A key cannot change: ${refused.join(', ')}. What an assistant may read and call, its model, who takes over and the switch for other products are set in the console.`)
-    return c.json(assistantFor(view, await p.assistants.update(k.t(c), a.name, { title: b.title, settings: b.settings }, c.get('actor'))))
+    const changed = await p.assistants.update(k.t(c), a.name, { title: b.title, settings: b.settings }, c.get('actor'))
+    // reading an assistant takes the scope `chat`: a key that may only change settings is not given them back
+    return c.json(key.scopes.includes('chat') ? assistantFor(view, changed) : { name: changed.name, title: changed.title })
   })
 
   /**
@@ -318,7 +386,7 @@ export function mountExternal<E extends { Variables: { tenant: string; role: str
   app.post('/v1/x/assistants/:name/ask', async (c: Context<E>) => {
     const { key, a, view } = await assistant(c)
     const tenant = k.t(c)
-    const b = await k.json(c, Ask)
+    const b = await body(c, Ask)
     // what `ask` of the assistant service refuses of a message is said here first, in its words, before a turn of the
     // day is taken: a message that cannot be answered takes none
     if (b.message.trim() === '') throw new HttpError(400, 'Write a message.')
@@ -330,57 +398,78 @@ export function mountExternal<E extends { Variables: { tenant: string; role: str
     if (customer === undefined && kept?.customer && hasRedaction(kept.customer)) throw new HttpError(400, 'Name the customer of this conversation.')
     // a later message may leave the customer out: the turn is then for the customer the conversation was started with
     const readFor = customer ?? kept?.customer ?? undefined
-    // counted before the turn starts, so that two calls at once cannot both take the last turn of the day
-    if (!(await p.apiKeys.take(tenant, key.id))) throw new HttpError(429, 'This key has used its chat turns for today. The count starts again at midnight UTC.')
+    // the answer to the message before is still being written: refused here, before a turn of the day is taken. Many
+    // such messages at once would else each take a turn for a moment, and a message of the same moment that could be
+    // answered would be told that the day is used up
+    if (b.conversation && (await p.assistants.answering(tenant, b.conversation))) throw new ConflictError(STILL_ANSWERING)
+    // counted before the turn starts, so that two calls at once cannot both take the last turn of the day. The day is
+    // read once: a turn that is given back goes to the day it was counted on, also when midnight passes in between
+    const reads = await readsFor(tenant, key, a, readFor)
+    const day = p.apiKeys.day()
+    if (!(await p.apiKeys.take(tenant, key.id, day))) throw new HttpError(429, 'This key has used its chat turns for today. The count starts again at midnight UTC.')
     const streamed = (c.req.header('accept') ?? '').includes('text/event-stream')
     // for a stream the turn is only started here, and the loop below waits for it: `ask` itself says nothing until it is done
     const service = streamed ? new AssistantService({ ...p.assistants.deps, kick: undefined, waitMs: 0 }) : p.assistants
-    const asked = { message: b.message, conversation: b.conversation, customer, by: c.get('actor'), reads: await readsFor(tenant, key, a, readFor) }
-    // refused because the turn before is still being answered: nothing was started, so the turn of the day is given back
+    let started = false
+    const asked = { message: b.message, conversation: b.conversation, customer, by: c.get('actor'), reads, started: () => { started = true } }
+    // A message that fails before a run exists for it leaves nothing behind, so its turn of the day is given back,
+    // whatever the failure was: two messages that passed the look above at the same moment and this one lost, a
+    // workflow that is not live, a text that cannot be kept. Once a run exists the turn stays counted.
     const r = await service.ask(tenant, a.name, asked).catch(async (e) => {
-      if (e instanceof ConflictError) await p.apiKeys.untake(tenant, key.id)
+      if (!started) await p.apiKeys.untake(tenant, key.id, day)
       throw e
     })
-    const answer = (conv: typeof r.conversation, settings: typeof r.settings, turn: ConversationTurn) => ({ conversation: conversationFor(view, conv), turn: viewFor(settings, view, turn) })
+    const mine = turnsFor(tenant, key)
+    const answer = async (conv: typeof r.conversation, settings: typeof r.settings, turn: ConversationTurn) => ({ conversation: conversationFor(view, conv), turn: viewFor(settings, view, await mine.narrowed(turn)) })
     // 202: the run took longer than a call waits. The turn is pending, and reading it later finishes it
-    if (!streamed) return c.json(answer(r.conversation, r.settings, r.turn), r.turn.status === 'pending' ? 202 : 200)
+    if (!streamed) return c.json(await answer(r.conversation, r.settings, r.turn), r.turn.status === 'pending' ? 202 : 200)
 
     const { kick, waitMs } = p.assistants.deps
     const runId = r.turn.runId
     return streamSSE(c, async (stream) => {
       // no id on an event: the number of a run event says how much the run did, which a customer key is not told
       const send = (event: string, data: unknown) => stream.writeSSE({ event, data: JSON.stringify(data) })
-      await send('started', answer(r.conversation, r.settings, r.turn))
-      const until = Date.now() + (waitMs ?? 60_000)
-      let turn = r.turn
-      let after = 0
-      let ended = false
-      let working = false
-      while (turn.status === 'pending' && runId && !stream.aborted) {
-        // with the worker in this process, a pass of it goes on while this loop reads what the run has done so far
-        if (kick && !working) {
-          working = true
-          void kick().catch(() => false).finally(() => { working = false })
+      // What goes wrong while the stream is open is caught here and not left to the stream itself, which would send
+      // the words of the error (they can name a run, a table or a statement) to whoever holds the key.
+      try {
+        await send('started', await answer(r.conversation, r.settings, r.turn))
+        const until = Date.now() + (waitMs ?? 60_000)
+        let turn = r.turn
+        let after = 0
+        let ended = false
+        let working = false
+        while (turn.status === 'pending' && runId && !stream.aborted) {
+          // with the worker in this process, a pass of it goes on while this loop reads what the run has done so far
+          if (kick && !working) {
+            working = true
+            void kick().catch(() => false).finally(() => { working = false })
+          }
+          for (const e of await p.services.runs.eventsAfter(tenant, runId, after)) {
+            after = e.seq
+            ended ||= STOPS.includes(e.type)
+            const step = liveStep(e)
+            // the name of a search step is the collection it searched
+            if (step?.kind === 'search' && step.name && !(await mine.reached(step.name))) continue
+            if (step) await send('step', withoutEmptyDetail(stepFor(r.settings, view, step)))
+          }
+          const late = Date.now() >= until
+          // a run that waits may wait for something other than a person: then the turn stays pending and this looks again
+          if (ended || late) turn = await p.assistants.settle(tenant, runId)
+          if (late || turn.status !== 'pending') break
+          await stream.sleep(LOOK_EVERY_MS)
         }
-        for (const e of await p.services.runs.eventsAfter(tenant, runId, after)) {
-          after = e.seq
-          ended ||= STOPS.includes(e.type)
-          const step = liveStep(e)
-          if (step) await send('step', withoutEmptyDetail(stepFor(r.settings, view, step)))
-        }
-        const late = Date.now() >= until
-        // a run that waits may wait for something other than a person: then the turn stays pending and this looks again
-        if (ended || late) turn = await p.assistants.settle(tenant, runId)
-        if (late || turn.status !== 'pending') break
-        await stream.sleep(LOOK_EVERY_MS)
+        if (stream.aborted) return
+        // read again: the conversation may wait for a person now, and the settings of now say what is shown
+        const now = await p.assistants.conversation(tenant, r.conversation.id)
+        turn = now.turns.find((t) => t.id === r.turn.id) ?? turn
+        await send('answer', await answer(now.conversation, now.settings, turn))
+        // `pending`: the time limit passed first. The turn is read later with GET /v1/x/conversations/:id/turns/:turn
+        await send('done', { status: turn.status })
+      } catch (error) {
+        p.log.error('a streamed answer failed', { workspace: tenant, run: runId, error })
+        // the same words whatever went wrong. The turn is kept: it is read with GET /v1/x/conversations/:id/turns/:turn
+        await send('error', { status: 'failed' }).catch(() => undefined)
       }
-      if (stream.aborted) return
-      // read again: the conversation may wait for a person now, and the settings of now say what is shown
-      const now = await p.assistants.conversation(tenant, r.conversation.id)
-      turn = now.turns.find((t) => t.id === r.turn.id) ?? turn
-      await send('answer', answer(now.conversation, now.settings, turn))
-      // `pending`: the time limit passed first. The turn is read later with GET /v1/x/conversations/:id/turns/:turn
-      await send('done', { status: turn.status })
     }, async (error) => p.log.error('a streamed answer failed', { workspace: tenant, run: runId, error }))
   })
 
@@ -391,22 +480,45 @@ export function mountExternal<E extends { Variables: { tenant: string; role: str
     const key = keyOf(c)
     const tenant = k.t(c)
     await conversation(tenant, key, q(c, 'id'), customerOf(key, c.req.query('customer')))
-    return { view: viewOf(key), r: await p.assistants.conversation(tenant, q(c, 'id')) }
+    return { view: viewOf(key), r: await p.assistants.conversation(tenant, q(c, 'id')), mine: turnsFor(tenant, key) }
   }
 
   app.get('/v1/x/conversations/:id', async (c: Context<E>) => {
-    const { view, r } = await read(c)
-    return c.json({ conversation: conversationFor(view, r.conversation), turns: r.turns.map((t) => viewFor(r.settings, view, t)) })
+    const { view, r, mine } = await read(c)
+    const turns: ConversationTurn[] = []
+    for (const t of r.turns) turns.push(await mine.narrowed(t))
+    return c.json({ conversation: conversationFor(view, r.conversation), turns: turns.map((t) => viewFor(r.settings, view, t)) })
   })
 
   // one turn, by its id or its number. This is how a turn that was still pending is read when it is done
   app.get('/v1/x/conversations/:id/turns/:turn', async (c: Context<E>) => {
-    const { view, r } = await read(c)
+    const { view, r, mine } = await read(c)
     const wanted = q(c, 'turn')
     const turn = r.turns.find((t) => t.id === wanted || String(t.n) === wanted)
     if (!turn) throw new HttpError(404, `no turn "${wanted}" in this conversation`)
-    return c.json({ conversation: conversationFor(view, r.conversation), turn: viewFor(r.settings, view, turn) })
+    return c.json({ conversation: conversationFor(view, r.conversation), turn: viewFor(r.settings, view, await mine.narrowed(turn)) })
   })
+}
+
+/**
+ * Why a body cannot be kept, in plain words, or nothing when it can: a name or a text of it, at any depth, holds a
+ * zero character or half of a character pair. The content of a document (`data`) is passed over: it is kept as plain
+ * text, the knowledge store takes zero characters out of it itself, and half of a pair in it does no harm there.
+ */
+function unkept(v: unknown, top = true): string | undefined {
+  if (typeof v === 'string') return cannotKeep(v)
+  if (Array.isArray(v)) {
+    for (const x of v) {
+      const why = unkept(x, false)
+      if (why) return why
+    }
+  } else if (v && typeof v === 'object') {
+    for (const [name, x] of Object.entries(v)) {
+      const why = cannotKeep(name) ?? (top && name === 'data' ? undefined : unkept(x, false))
+      if (why) return why
+    }
+  }
+  return undefined
 }
 
 /** A step of a run that is still going has no detail yet: the whole step is in the turn of the `answer` event. */

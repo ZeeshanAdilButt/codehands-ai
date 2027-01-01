@@ -11,7 +11,8 @@ export const ownWorkflow = (name: string): string => `assistant-${name}`
 
 /**
  * The workflow of one assistant: a message starts it, the assistant box answers, and when the box says that a person
- * should take over, a person is asked. The settings travel with every message, so only two things are fixed here:
+ * should take over, a person is asked, with `forPerson` of the reply as the data of the review. The settings travel
+ * with every message, so only two things are fixed here:
  * who is asked (`handover.to`), and the model the box falls back to when the settings name none (the stand-in, which
  * a deployment answers with what the workspace runs with).
  */
@@ -34,7 +35,9 @@ export function assistantWorkflow(name: string, settings: Pick<AssistantSettings
           who: settings.handover.to.trim() || 'a person',
           question: 'This conversation was passed to a person. Write what the customer should be told in the field "answer", or as your comment, and approve.',
         },
-        in: { data: '$.nodes.answer', why: '$.nodes.answer.handover.reason' },
+        // not the whole reply: the review is read by everybody who may read reviews, so it holds the question, what the
+        // customer was told and the titles of the documents that were found, and no passage, step or setting
+        in: { data: '$.nodes.answer.forPerson', why: '$.nodes.answer.handover.reason' },
       },
     },
     edges: ['message -> answer', 'answer -> handover', 'handover.yes -> person'],

@@ -262,6 +262,43 @@ describe('a handover', () => {
     expect(d.conversation.status).toBe('open')
     expect(d.turns.filter((t) => t.handover).map((t) => t.handover)).toEqual(['closed', 'closed'])
   })
+
+  it('gives the person the question, what the customer was told and the titles of the documents, and nothing of how the answer was made', async () => {
+    play = () => answer('It takes 5 days [1].', { cites: [1] })
+    const r = keep(await ask('help', 'I want to talk to a person about the refund of a card fee'))
+    const reply = r.turn.reply!
+    // the turn itself keeps everything, behind its own views
+    expect(reply.sources.length).toBeGreaterThan(0)
+    expect(reply.sources[0]!.text).toContain('refund of a card fee')
+    expect(reply.steps.length).toBeGreaterThan(0)
+    const told = 'I have passed this to a person. They will answer here.'
+    expect(reply.forPerson).toEqual({ question: 'I want to talk to a person about the refund of a card fee', answer: told, sources: [...new Set(reply.sources.map((s) => s.title))] })
+    // the review, as the queue gives it to everybody who may read reviews
+    const review = (await p.services.runs.openReviews(T)).find((v) => v.runId === r.turn.runId)!
+    expect(review.data).toEqual(reply.forPerson)
+    const data = JSON.stringify(review.data)
+    for (const kept of [reply.sources[0]!.text, 'zq-doc-card', '"steps"', '"settings"', '"handover"', '"match"', 'script']) expect(data, kept).not.toContain(kept)
+    // the person still writes the words for the customer into the field "answer"
+    await p.services.runs.answerReview(T, review.id, { decision: 'approved', changes: { answer: 'This is Ana. The fee is back on your card.' }, by: 'ana' })
+    await p.worker.drain()
+    const c = await p.assistants.conversation(T, r.conversation.id)
+    expect(c.turns.at(-1)).toMatchObject({ role: 'person', text: 'This is Ana. The fee is back on your card.' })
+    // and the box of the person ends with the data of the review, not with the whole reply
+    const person = ((await run(r.turn.runId!)).run.output as { nodes: { person: { data: Record<string, unknown> } } }).nodes.person
+    expect(Object.keys(person.data).sort()).toEqual(['answer', 'question', 'sources'])
+    expect(person).toMatchObject({ decision: 'approved', data: { question: reply.forPerson!.question, answer: 'This is Ana. The fee is back on your card.', sources: reply.forPerson!.sources } })
+  })
+
+  it('asks nobody when the turn stays with the assistant, and that data is in no view of the turn', async () => {
+    play = () => answer('It takes 5 days [1].', { cites: [1] })
+    const r = keep(await ask('help', 'How long does the refund of a card fee take?'))
+    expect(r.turn.reply!.handover).toBeNull()
+    expect((await p.services.runs.openReviews(T)).filter((v) => v.runId === r.turn.runId)).toEqual([])
+    // the box writes the field in every reply. It is data for a review, and a view of a turn never shows it
+    expect(r.turn.reply!.forPerson).toEqual({ question: 'How long does the refund of a card fee take?', answer: 'It takes 5 days [1].', sources: [...new Set(r.turn.reply!.sources.map((s) => s.title))] })
+    const settings = (await p.assistants.get(T, 'help')).settings
+    for (const audience of ['customer', 'admin'] as const) expect(JSON.stringify(viewFor(settings, audience, r.turn)), audience).not.toContain('forPerson')
+  })
 })
 
 describe('waiting for the run', () => {

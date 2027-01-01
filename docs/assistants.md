@@ -51,6 +51,7 @@ with the default of that field.
 | `knowledge` | none | The collections it may search. It searches every one of them with the full question before the model is asked. |
 | `customerKnowledge` | off | Also search the collections that belong to the customer of the conversation. Which those are is asked from the knowledge service for the customer of the run, never taken from the message. |
 | `tables` | none | The client's own tables it may look rows up in (`table-find`). |
+| `tableCustomer` | none | For a table, the column that holds the customer key of a row, or `null` for a table that all customers share. A table that is not named here is held to its column `customer`. See "The rows of one customer". |
 | `tools` | none | Other tools it may call, by name. A tool that writes is called only when it is named here. `GET /v1/assistants/tools` lists the names, and the Assistants screen offers them to tick. No assistant can be called `tools`. |
 | `grounded` | on | Answer only from what was found. With nothing found the answer is `nothingFound`. Off, the model may answer from what it knows where the sources say nothing. |
 | `nothingFound` | "I could not find this in what I am allowed to read." | What it says when nothing it may read covers the question. |
@@ -70,6 +71,40 @@ What the settings allow is checked in code on every call, whatever the model ask
 is not on the list is never searched, a tool that is not named is never called, and the model is told so in its
 next step. A source the model cites that is not among the found ones is dropped. Whether anything was found and
 whether a person takes over are decided by code, not by the model.
+
+### The rows of one customer
+
+In a turn that has a customer, the table tools of the assistant see and write only the rows of that customer. The
+box does this in code on every call, whatever the model asks for.
+
+| The table | In a turn that has a customer |
+| --- | --- |
+| has a column `customer`, and `tableCustomer` does not name it | held to the rows whose `customer` is the customer of the turn |
+| is named in `tableCustomer` with a column, for example `{ "orders": "buyer" }` | held to the rows whose `buyer` is the customer of the turn |
+| is named in `tableCustomer` with `null` | shared by all customers: every row is read, and nothing is added to a row |
+| has no column `customer` and is not named in `tableCustomer` | not read and not written. The model is told in plain words that the table is not set up for customers, and the step says so |
+
+What "held" means for each tool:
+
+- `table-find`: the column with the customer of the turn is added to the condition. What the model sent for that
+  column is replaced.
+- `table-insert`: the column is set to the customer of the turn, whatever the model sent for it.
+- `table-update`: the row is changed only when it is a row of that customer, and the column itself is never changed.
+  The tool looks at the row first and then changes it, in two statements: a row that moves to another customer
+  between the two is still changed.
+- `table-claim`: the row is written as a row of that customer. A key that another customer has taken is answered as
+  taken, and nothing of that row is given.
+- Any other tool whose name starts with `table-` is not called for such a table in a turn that has a customer.
+
+The customer of a turn is the customer of its run: the one a key speaks for, or the one that whoever starts the
+conversation names. A turn with no customer is not narrowed: a person of the team who asks in the console with no
+customer, or an assistant for the client's own people, reads every row of its tables. So an assistant that other
+products reach with a key that names no customer reads every row too. Give such a product a key that speaks for one
+customer, or have it send the customer with every conversation.
+
+The box learns that a table has no such column from the refusal of the table itself: the call is made with the
+column, and the table answers that it has none. Nothing is read in that call. There is no field for `tableCustomer`
+on the Assistants screen yet: it is set through the API (`PATCH /v1/assistants/:name`).
 
 ### Which collections an assistant can be saved with
 
@@ -173,12 +208,14 @@ nodes:
   person:
     use: reviews/person
     config: { who: a person, question: "This conversation was passed to a person. ..." }
-    in: { data: $.nodes.answer, why: $.nodes.answer.handover.reason }
+    in: { data: $.nodes.answer.forPerson, why: $.nodes.answer.handover.reason }
 edges:
   - message -> answer
   - answer -> handover
   - handover.yes -> person
 ```
+
+The person box is given `forPerson` of the reply and not the whole reply: see "What the person is given" below.
 
 The settings travel with every message, so a change of settings needs no new deployment. Two things are written
 in the workflow itself: who is asked (`handover.to`), so the workflow is deployed again when that changes, and the
@@ -217,6 +254,34 @@ through the review box. From there on:
 
 The person's words are stored as the review keeps them, so the recording rules of the workspace apply to them too.
 
+### What the person is given
+
+A review is read by everybody in the workspace who may read reviews, and not all of them may have the admin view
+of a turn. So the data of the review of a handover is cut down to three things, which the box writes into every
+reply as `forPerson`:
+
+| Field | What it is |
+| --- | --- |
+| `question` | The full question of the turn: the message as typed, or the follow-up as it was rewritten. |
+| `answer` | What the customer was told (the handover message). The person writes the words for the customer here. |
+| `sources` | The titles of the documents the search found. |
+
+It holds no passage, no step, no score and no setting. A person who needs those opens the conversation on the
+Assistants screen, which shows the admin view of the turn to those who may have it.
+
+What this does not cover yet:
+
+- **The workflow an assistant gets by itself** (above) is wired this way, and that is tested
+  (`tests/assistant-chat.test.ts`). An assistant that was made before this change keeps the workflow it was deployed
+  with, which gives the person the whole reply, until it is deployed again: `PATCH /v1/assistants/:name` with
+  `{ "workflow": null }`.
+- **The blueprints** `help-center-assistant`, `order-desk-assistant` and `staff-policy-assistant`, and a chat
+  workflow that the builder writes, still map the whole reply (`data: $.nodes.answer`) to the person box. Their
+  reviews hold the passages, the steps and the searched question as before. In a workflow of your own, map
+  `$.nodes.answer.forPerson`.
+- **The field `source` of a review** in the review queue is the input of the run. For a turn of a conversation that
+  is the message, the earlier turns and the settings of the assistant (its instructions and its model among them).
+  That was not changed here.
 ## The two views
 
 A stored turn holds everything: the passages, their scores, the steps, the cost. It never leaves the server as it
@@ -275,6 +340,10 @@ The service and the routes are the same server code everywhere, and they use not
   conversation with no customer. Each reads its own and nothing of the other.
 - Assistants that a blueprint sets up, and chat turns as test cases of a blueprint (see
   [blueprints.md](blueprints.md)).
+- The rows of one customer in the tables of an assistant, for the four table tools, a table with another column, a
+  shared table and a table with no column for the customer (`tests/assistant-customer-rows.test.ts`).
+- The data of the review of a handover, for the workflow an assistant gets by itself
+  (`tests/assistant-chat.test.ts`).
 
 **Practice answers**
 
@@ -312,6 +381,9 @@ answer and says nothing about how a real model would do.
 - A turn in which a tool call failed cannot be replayed: the engine keeps no failed calls for a replay.
 - The check of the collections of an assistant runs when it is saved, not when a collection changes. Nothing tells
   the owner of an assistant that a collection it names was removed or shut since; the next turn fails with the reason.
+- The cut data of a handover review in the blueprints and in a chat workflow that the builder writes, and a cut of
+  the field `source` of a review (see "What the person is given").
+- A field for `tableCustomer` on the Assistants screen and in the builder. It is set through the API.
 - The handover rule `model` is in the type and is never given.
 - The phrases that mean "I want a person" and the match of topics are plain English words only.
 - The messages of the test chat in the console are live runs: they count in the numbers and the cost of the

@@ -53,11 +53,11 @@ The other refusals:
 
 | Status | When |
 | --- | --- |
-| `400` | the body is not what the route takes (a field it does not know is refused, not ignored) |
+| `400` | the body is not what the route takes (a field it does not know is refused, not ignored). Also a text of the body, or a name or an id in the address, that holds a zero character (`\u0000`) or half of a character pair (`\ud800` alone), which cannot be kept. Also a name for a new collection that cannot be used |
 | `401` | no key, an unknown, revoked or expired key, or anything that is not a key. One message for all of them |
 | `403` | a good key without the scope of the route; a key that speaks for one customer and names another, or tries to change a collection that is not that customer's, or an assistant; a change to an assistant that no key may make; a workspace that is suspended |
 | `404` | see above |
-| `409` | a name that is taken; a second message while the first is still being answered; a conversation that is closed |
+| `409` | a name that is taken by a collection the key can see, a second message while the first is still being answered, or a conversation that is closed |
 | `413` | a body over 25 MB |
 | `429` | the key has used its chat turns for today |
 
@@ -95,8 +95,27 @@ curl -X POST https://flows.example.test/v1/x/collections/help-center/documents \
 ```
 
 - A collection made here is open to other products from the start (its `api` switch is on). `name` is made from the
-  title when it is left out. `409` when the name is taken, also by a collection the key cannot see: names are one per
-  workspace.
+  title when it is left out.
+- Names are one per workspace, whoever a collection belongs to. When the name is taken by a collection the key can
+  see, the answer is `409` and says so. When it is taken by one the key cannot see (of another customer, off the
+  list of the key, or closed to other products), the answer is `400` and says only that the name cannot be used,
+  not that a collection has it. This does not hide that the name is taken: a name that is free would have been
+  made. So a key with `settings.write` can find out, one try at a time, which names are in use in the workspace. It
+  learns nothing else of such a collection: not whose it is, and nothing of what is in it. Do not put anything
+  secret into the name of a collection.
+- The answer to `POST` and `PATCH` of a collection holds its settings only when the key also has `settings.read`.
+  With `documents.read` and not `settings.read` it holds what the list of collections holds. With neither it holds
+  the `name`, `title`, `customer` and `updatedAt`.
+- A text of a call that holds a zero character (`\u0000`) is refused with `400` before anything is written: a
+  name, a title, a tag, a detail, a message, a customer key or a question, and a name, an id or `?customer=` in the
+  address of the call too (`%00`). The content of a document (`data`) is the one exception: zero characters are
+  taken out of it when it is read.
+- The same goes for half of a character pair. JSON writes a character outside the basic plane (an emoji, say) as two
+  halves, `\ud83d\ude00`. One half with no other half next to it (`\ud800`) is what a text that was cut in the middle
+  of an emoji ends in. A text of the body that holds one is refused with `400` in plain words before anything is
+  written or counted, also in a title or a customer key, where the database would have kept it as a replacement
+  character. The content of a document (`data`) is again the exception: it is kept, with the half as the database
+  leaves it.
 - A document is text (`data`), or a file: `{ "filename": "terms.pdf", "encoding": "base64", "data": "<base64>" }`.
   The kinds of file that can be read are listed in [knowledge.md](knowledge.md).
 - The `id` of a document is at most 80 letters, digits, dots, dashes and underscores, and not dots alone. Left out,
@@ -144,7 +163,8 @@ for vectors or for lines of context, this asks it for what is missing, which cos
 | `GET /v1/x/conversations/:id/turns/:turn` | `chat` | one turn, by its id or its number |
 
 A key with the `customer` view is told the `name` and `title` of an assistant and nothing else. A key with the
-`admin` view gets the assistant with its settings.
+`admin` view gets the assistant with its settings. Reading an assistant takes the scope `chat`, so the answer to
+`PATCH` holds the settings only when the key has `chat` too. Without it the answer is the `name` and the `title`.
 
 `PATCH` takes `{ title?, settings? }`, and of the settings only these: `instructions`, `nothingFound`, `grounded`,
 `followUps`, `history`, `maxSteps`, `show`, and of `handover` the fields `whenAsked`, `afterMisses`, `topics` and
@@ -204,8 +224,13 @@ While a turn is pending, a second message to the same conversation is refused wi
 **The turns of a day.** With `turnsPerDay` on the key, every call to `ask` that passes the checks above takes one
 turn, and the call after the last one answers `429` until midnight UTC. A message that is refused with `400`, `403`
 or `404` before the turn starts takes none, and neither does one refused with `409` (a closed conversation, or the
-message before it is still being answered). A turn that could not be started (the workflow of the assistant is
-not live, for example) does take one.
+message before it is still being answered). Both are looked at before a turn is taken. Two messages that reach the
+same conversation at the same moment can both pass that look: the one that loses is refused with `409`, and the turn
+it took is given back to the day it was counted on, also when midnight UTC passed in between. For that moment the
+count of the day is one too high, so with one turn left, a third message of the same moment can be answered `429`
+and is right to be sent again. The same holds for every message that fails before a run exists for it (the run
+could not be started, for example): nothing of the message is kept, the call answers with the error, and the turn it
+took is given back. Once a run exists for the message the turn stays counted, also when that run fails later.
 
 ### The answer as a stream of events
 
@@ -244,8 +269,12 @@ data: {"status":"done"}
   piece in `answer`. The steps are there so a page can show that something is happening.
 - What is wrong with the call (`400`, `403`, `404`, `409`, `429`) is answered as plain JSON with that status, before
   any event.
-- A stream that ends without `done` was cut (the connection, or an error on the server). The turn is not lost: read
-  it later with the ids from `started`.
+- When something goes wrong on the server after the stream has begun, the last event is `error` with
+  `{ "status": "failed" }` and nothing else. The words of the error are written to the log of the server and are
+  sent to no key. The turn is not lost: read it later with the ids from `started`. If the failure came before
+  `started` could be sent, there are no ids and `error` is the only event.
+- A stream that ends without `done` and without `error` was cut (the connection). Read the turn later in the same
+  way.
 - Where the API and the worker are one process (the desktop app, a server with no `DATABASE_URL`), the steps of a
   short turn can arrive close together, just before the answer.
 
@@ -268,6 +297,8 @@ an account of their own on the other side.
   one of the client's own collections answer `403`.
 - A collection it makes is that customer's own. A body that names another customer is refused with `403`.
 - Every chat turn is for that customer. A body that names another one is refused with `403`.
+- In such a turn an assistant that looks rows up in tables is given only the rows of that customer. A table that
+  has no column for the customer, and that the assistant's settings do not call shared, is not read at all.
 - It cannot change an assistant (`403`), whatever its view and scopes.
 - It reads and continues only the conversations of that customer. Those of another customer, and those that were
   started for no customer, answer `404`.
@@ -287,12 +318,22 @@ workspace, within its lists.
   would read out what the collection routes refuse.
 - An assistant with `customerKnowledge` also searches the collections of the customer of a turn. A turn that a
   key starts searches only those of them that are open to other products and, when the key has `bases`, on the
-  key's list. The others are left out of that turn; the assistant stays reachable. The same conversation read or
-  continued in the console is not narrowed, so an answer given there can rest on a collection the key does not
-  reach, and the key can read that answer in the conversation.
+  key's list. The others are left out of that turn, and the assistant stays reachable.
+- The same conversation continued in the console, or with a key that reaches more, is not narrowed there, so a turn
+  of it can rest on a collection this key does not reach. When this key reads such a turn, it gets the text of the
+  answer, which is what the customer was told, and that text can say what the collection holds. It gets no source of
+  that collection, no step that searched it, and no detail of the other steps of that turn. A collection that is
+  closed to other products or removed by now counts as one the key does not reach.
 - This narrowing is sent to the run with the settings of the turn. An assistant on a workflow of its own that
   does not hand `settings` of the trigger to the assistant box is not narrowed (and ignores its other settings
-  too). What an assistant looks up in tables or through tools is set in the console and is not narrowed by a key.
+  too).
+- Tables follow the customer of the turn, not the lists of the key. In a turn that has a customer, the table tools
+  of an assistant see and write only the rows of that customer, whatever the message asks for (see "The rows of one
+  customer" in [assistants.md](assistants.md)). So a key that speaks for one customer is given no row of another.
+  A turn that a key with no customer starts without naming one has no customer: it is not narrowed and reads every
+  row of the assistant's tables. Which tables an assistant has is set in the console, and `bases` and `assistants`
+  of a key do not change it.
+- What an assistant does through its other tools is set in the console and is not narrowed by a key.
 
 ## Where it works
 
@@ -305,13 +346,23 @@ workspace, within its lists.
 ## What is built, what was only tried with stand-ins, what is not built
 
 **Built and tested** (`tests/external-api.test.ts`, `tests/external-api-isolation.test.ts`,
-`apps/console/test/route-access.test.ts`)
+`tests/external-api-refusals.test.ts`, `apps/console/test/route-access.test.ts`)
 
 - The seventeen routes above, each with its scope, and the refusal of every other scope, of a session and of
   `AP_API_KEY`.
 - A key of one workspace with the names and ids of another; a key for one customer on the collections and
   conversations of another; collections and assistants with `api` off; the lists of the key; the day limit; the
   customer view of an answer, a turn and the event stream, checked field by field.
+- A turn that somebody else started, read by a key that does not reach a collection the turn read. A text with a
+  zero character in each field and in the address of a call, and a text with half of a character pair in a message,
+  in the instructions of an assistant, in a title and in the details of a collection and of a document. A message
+  that fails before a run exists for it, and the turn of the day it gets back. A name for a new collection that is
+  taken by a collection the key sees and by one it does not see. The answer to a key that may change settings and
+  not read them.
+- A stream that fails on the way, made to fail in the test by a stand-in for the part that reads the events of a
+  run. Other ways a stream can fail were not tried one by one: they all pass the same catch.
+- The rows of one customer in the tables of an assistant are tested in `tests/assistant-customer-rows.test.ts`,
+  through the assistant service and not through these routes.
 - The tests run the API inside the test process on the embedded database.
 
 **Tried only with stand-in models**

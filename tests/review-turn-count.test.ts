@@ -76,7 +76,7 @@ describe('the turns of a day', () => {
     expect(await p.apiKeys.take(T, made.id)).toBe(true)
     expect(await used(made.id)).toBe(1)
     // now the refusal of the first message gives its turn back
-    await p.apiKeys.untake(T, made.id)
+    await p.apiKeys.untake(T, made.id, '2027-03-01')
     // the turn of the answered message is still counted
     expect(await used(made.id)).toBe(1)
     at = '2027-03-01T10:00:00Z'

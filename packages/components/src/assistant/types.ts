@@ -28,6 +28,8 @@ export const AssistantSettingsSchema = z.object({
   knowledge: z.array(z.string()).default(D.knowledge),
   customerKnowledge: z.boolean().default(D.customerKnowledge),
   tables: z.array(z.string()).default(D.tables),
+  // a table name with the column that holds the customer key, or null for a table that all customers share
+  tableCustomer: z.record(z.string(), z.string().min(1).nullable()).default(D.tableCustomer),
   tools: z.array(z.string()).default(D.tools),
   grounded: z.boolean().default(D.grounded),
   nothingFound: z.string().default(D.nothingFound),
@@ -84,4 +86,7 @@ export const AssistantReplySchema = z.object({
   cites: z.array(z.number().int()),
   steps: z.array(AssistantStepSchema),
   handover: z.object({ rule: z.enum(HANDOVER_RULES), reason: z.string() }).nullable(),
+  // The data of the review of a handover: titles of documents, and nothing of what was read in them. Always there,
+  // because a workflow may only map a value to the review box that cannot be missing.
+  forPerson: z.object({ question: z.string(), answer: z.string(), sources: z.array(z.string()) }),
 }) satisfies z.ZodType<AssistantReply>

@@ -460,6 +460,32 @@ describe('a key with a list of collections and a list of assistants', () => {
     expect(JSON.stringify(own.turn)).toContain(MARKER)
   })
 
+  it('reads a turn that somebody else started without what that turn read off its list', async () => {
+    // asked in the console for customer b: that turn reads "of-b", which is right there
+    const own = await p.assistants.ask(A, 'desk', { message: 'What does the paper say, and what does customer b keep in the safe?', customer: 'cust-b', by: 'staff' })
+    expect(JSON.stringify(own.turn)).toContain(MARKER)
+    const id = own.conversation.id
+    // "a-narrow" has the admin view and "shared" alone on its list
+    for (const path of [`/v1/x/conversations/${id}`, `/v1/x/conversations/${id}/turns/2`]) {
+      const r = await call('a-narrow', 'GET', path)
+      expect(r.status, path).toBe(200)
+      expect(r.text, path).not.toContain(MARKER)
+      const turn = r.body.turn ?? r.body.turns[1]
+      // the answer stays, with the source in the collection the key reaches
+      expect(turn.text).toBe('The answer is in the paper [1].')
+      expect(turn.sources.map((s: { base: string }) => s.base)).toEqual(['shared'])
+      expect(turn.cites).toEqual([1])
+      // no step that searched the other collection, no list of the customer's collections, and no detail of a step
+      const steps = turn.steps as { kind: string; name: string; detail: string }[]
+      expect(steps.map((s) => s.name)).toEqual(['shared', 'answer'])
+      expect(steps.every((s) => s.detail === '')).toBe(true)
+    }
+    // a key with no list reaches "of-b", and is given the turn as it is
+    const wide = await call('a-admin', 'GET', `/v1/x/conversations/${id}/turns/2`)
+    expect(wide.body.turn.sources.map((s: { base: string }) => s.base)).toEqual(['shared', 'of-b'])
+    expect(wide.body.turn.steps.some((s: { detail: string }) => s.detail !== '')).toBe(true)
+  })
+
   it('cannot give an assistant a collection the key may not read, and read it through a chat turn', async () => {
     const before = (await p.assistants.get(A, 'desk')).settings
     for (const settings of [{ knowledge: ['shared', 'other'] }, { knowledge: ['closed'] }, { customerKnowledge: false }, { tables: ['anything'] }, { tools: ['anything'] }, { model: 'other' }]) {

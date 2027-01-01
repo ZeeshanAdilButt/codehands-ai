@@ -33,6 +33,13 @@ export interface AssistantSettings {
   customerKnowledge: boolean
   /** The client's own tables it may look things up in. */
   tables: string[]
+  /**
+   * For a table, the column that holds the customer key of a row. In a turn that has a customer, the table tools see
+   * and write only the rows of that customer, whatever the model asks for. A table that is not named here is held to
+   * its column `customer`. `null` says that the table is shared by all customers and has no such column. A table with
+   * no such column and no entry here is not read or written in a turn that has a customer.
+   */
+  tableCustomer: Record<string, string | null>
   /** Other tools it may call, by name. */
   tools: string[]
   /** Answer only from what was found. With nothing found it says `nothingFound`. */
@@ -58,6 +65,7 @@ export const DEFAULT_ASSISTANT_SETTINGS: AssistantSettings = {
   knowledge: [],
   customerKnowledge: false,
   tables: [],
+  tableCustomer: {},
   tools: [],
   grounded: true,
   nothingFound: 'I could not find this in what I am allowed to read.',
@@ -133,6 +141,14 @@ export interface AssistantReply {
   steps: AssistantStep[]
   /** null, never left out, when the turn stays with the assistant. The reason is for the client's own people. */
   handover: null | { rule: HandoverRule; reason: string }
+  /**
+   * What the person who takes over is given in the review: the full question, what the customer was told, and the
+   * titles of the documents the search found. No passage, no step and no setting: a review is read by everybody who
+   * may read reviews, and they are not all allowed the admin view of a turn. The box puts it in every reply, and it is
+   * used only when `handover` is not null. A reply that was kept before this field was added has none. The person
+   * writes the words for the customer into `answer`.
+   */
+  forPerson?: { question: string; answer: string; sources: string[] }
 }
 
 /** An earlier turn, as the model is shown it. */

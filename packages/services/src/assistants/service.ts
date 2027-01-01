@@ -55,6 +55,11 @@ export interface AskInput {
    * of a customer's collections names them here, and the turn then reads no others of that customer.
    */
   reads?: { knowledge: string[]; customerKnowledge: boolean }
+  /**
+   * Called once, at the moment a run exists for the turn. A caller that counts messages learns from it whether a
+   * call that failed had started anything: when it was never called, nothing of the message is kept.
+   */
+  started?: (runId: string) => void
 }
 /** `turn` is the turn of the assistant: still `pending` when the run took longer than `ask` waits. */
 export interface AskResult { conversation: Conversation; turn: ConversationTurn; settings: AssistantSettings }
@@ -66,7 +71,23 @@ const MAX_MESSAGE = 20_000
 /** A turn that was stored but whose run was never started (the program stopped in between) is given up after this long. */
 const NEVER_STARTED_MS = 30_000
 const ENDED = ['finished', 'failed', 'cancelled']
-const PENDING = 'The assistant is still answering the last message of this conversation. Send the next one when that answer is there.'
+/** What a second message is told while the first is still being answered. */
+export const STILL_ANSWERING = 'The assistant is still answering the last message of this conversation. Send the next one when that answer is there.'
+const PENDING = STILL_ANSWERING
+/** What a call is told when a text of it holds a zero character. */
+export const NO_ZERO = 'A text of this call holds a zero character (\\u0000), which cannot be kept. Take it out and send the call again.'
+/** What a call is told when a text of it holds one half of a character pair with no other half next to it. */
+export const NO_HALF = 'A text of this call holds half of a character (one half of a surrogate pair, such as \\ud800, with no other half next to it), which cannot be kept. A text that was cut in the middle of an emoji ends like this. Take it out and send the call again.'
+/** One half of a character pair that stands alone: a first half with no second half after it, or a second half with no first half before it. */
+const HALF = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/
+
+/**
+ * Why a text cannot be kept by the database, in plain words, or nothing when it can: it holds a zero character, or
+ * half of a character pair. The database refuses both in its own words, so a caller asks here first.
+ */
+export function cannotKeep(text: string): string | undefined {
+  return text.includes('\u0000') ? NO_ZERO : HALF.test(text) ? NO_HALF : undefined
+}
 
 const nameFrom = (title: string): string =>
   title.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, MAX_NAME).replace(/-+$/, '')
@@ -242,6 +263,11 @@ export class AssistantService {
     const assistant = await this.get(tenantId, name)
     if (typeof a.message !== 'string' || a.message.trim() === '') throw new BadRequestError('Write a message.')
     if (a.message.length > MAX_MESSAGE) throw new BadRequestError(`The message is longer than ${MAX_MESSAGE.toLocaleString('en-US')} characters.`)
+    // the database keeps no text with a zero character or half of a character pair in it: said here, before anything is written
+    for (const t of [a.message, a.customer, a.conversation, a.by]) {
+      const why = typeof t === 'string' ? cannotKeep(t) : undefined
+      if (why) throw new BadRequestError(why)
+    }
     const db = this.db(tenantId)
     // as a run does it: what the workspace never records is not kept in a conversation either
     const safe = await recording(db, tenantId)
@@ -265,13 +291,14 @@ export class AssistantService {
       await this.settleOpen(tenantId, conversation)
     } else {
       conversation = newId('conv')
-      await db.query('insert into conversations (tenant_id, id, assistant, customer, started_by) values ($1,$2,$3,$4,$5)', [tenantId, conversation, name, given ? safe.text(given) || null : null, a.by])
     }
     const turnId = newId('turn')
     const askedId = newId('turn')
     let before: ConversationTurn[]
     try {
       before = await db.transaction(async (tx) => {
+        // a new conversation is written with its first turns or not at all: a message that cannot be kept leaves no empty conversation
+        if (made) await tx.query('insert into conversations (tenant_id, id, assistant, customer, started_by) values ($1,$2,$3,$4,$5)', [tenantId, conversation, name, given ? safe.text(given) || null : null, a.by])
         // one message of a conversation at a time: the row is held while the two turns are written
         await tx.query('select id from conversations where id = $1 for update', [conversation])
         const turns = (await tx.query('select * from conversation_turns where conversation = $1 order by n', [conversation])).map(turnOf)
@@ -306,9 +333,20 @@ export class AssistantService {
       }
       runId = started
     }
+    a.started?.(runId)
     await db.query('update conversation_turns set run_id = $2 where id = $1', [turnId, runId])
     const turn = (await this.waitFor(tenantId, runId)) ? await this.settle(tenantId, runId) : await this.turn(db, turnId)
     return { conversation: await this.conversationRow(db, conversation), turn, settings: assistant.settings }
+  }
+
+  /**
+   * Whether the assistant is still answering the last message of a conversation, after every run that has ended
+   * since is written down. `ask` refuses the next message while this is so. A route that counts messages asks it
+   * first, so that a message it will refuse is not counted.
+   */
+  async answering(tenantId: string, conversation: string): Promise<boolean> {
+    await this.settleOpen(tenantId, conversation)
+    return (await this.db(tenantId).query(`select 1 from conversation_turns where conversation = $1 and status = 'pending' limit 1`, [conversation])).length > 0
   }
 
   /** The run that the request id of a turn started, if there is one. */
