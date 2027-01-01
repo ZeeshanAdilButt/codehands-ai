@@ -10,7 +10,7 @@ export const dist = fileURLToPath(new URL('../dist', import.meta.url))
 function headerRules() {
   const rules = []
   for (const line of readFileSync(join(dist, '_headers'), 'utf8').split('\n')) {
-    if (line.startsWith('/')) rules.push({ start: line.trim().replace(/\*$/, ''), headers: [] })
+    if (line.startsWith('/')) rules.push({ parts: line.trim().split('*'), headers: [] })
     else if (line.trim()) rules.at(-1).headers.push(line.trim().split(/: (.*)/).slice(0, 2))
   }
   return rules
@@ -23,8 +23,11 @@ export async function serve({ port = 0, headers = true } = {}) {
     const path = normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname)).replaceAll('\\', '/')
     const file = join(dist, path === '/' ? 'index.html' : path)
     if (!file.startsWith(dist) || !existsSync(file) || !statSync(file).isFile()) return res.writeHead(404).end('Not found')
-    for (const r of rules) if (path.startsWith(r.start)) for (const [k, v] of r.headers) res.setHeader(k, v)
     res.setHeader('content-type', TYPES[extname(file)] ?? 'application/octet-stream')
+    for (const { parts: [start, end], headers } of rules) {
+      const fits = end === undefined ? path === start : path.startsWith(start) && path.endsWith(end)
+      if (fits) for (const [k, v] of headers) res.setHeader(k, v)
+    }
     createReadStream(file).pipe(res)
   })
   await new Promise((ok) => srv.listen(port, '127.0.0.1', ok))

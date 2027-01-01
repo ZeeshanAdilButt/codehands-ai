@@ -18,7 +18,9 @@ const SAMPLE = 'Blueprint sample: unknown product goes to the order desk and wai
 const file = (path, mimeType) => ({ name: basename(path), mimeType, buffer: readFileSync(new URL(`../../../${path}`, import.meta.url)) })
 
 // a host that sends no headers of ours has to work too: node walk.mjs <folder> plain
-const site = await serve({ headers: process.argv[3] !== 'plain' })
+// and the published one is walked with its address: node walk.mjs <folder> https://app.codehandsai.com/
+const live = process.argv[3]?.startsWith('https://')
+const site = live ? { url: process.argv[3], close: async () => {} } : await serve({ headers: process.argv[3] !== 'plain' })
 const browser = await chromium.launch({ channel: 'chrome' })
 const wrong = []
 const asked = []

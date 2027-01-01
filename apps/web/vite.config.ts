@@ -82,13 +82,13 @@ const alias = [
   { find: '@ap/control-api', replacement: here('../control-api/src/index.ts') },
 ]
 
-/** The page carries the policy itself, for a host that sends no headers. Workers take theirs from the header alone (dist/_headers). */
+/** The page carries the policy itself, for a host that sends no headers. Workers take theirs from the header alone (dist/_headers). Cloudflare compresses text only, and the database's files are 11 MB: so they are sent as text. */
 const policy: Plugin = {
   name: 'policy',
   apply: 'build',
   transformIndexHtml: () => [{ tag: 'meta', attrs: { 'http-equiv': 'Content-Security-Policy', content: csp({ meta: true }) }, injectTo: 'head-prepend' }],
   generateBundle() {
-    this.emitFile({ type: 'asset', fileName: '_headers', source: `/*\n  Content-Security-Policy: ${csp()}\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: no-referrer\n  Permissions-Policy: camera=(), geolocation=()\n  Strict-Transport-Security: max-age=31536000\n/\n  Cache-Control: public, max-age=0, must-revalidate, no-transform\n/assets/*\n  Cache-Control: public, max-age=31536000, immutable\n` })
+    this.emitFile({ type: 'asset', fileName: '_headers', source: `/*\n  Content-Security-Policy: ${csp()}\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: no-referrer\n  Permissions-Policy: camera=(), geolocation=()\n  Strict-Transport-Security: max-age=31536000\n/\n  Cache-Control: public, max-age=0, must-revalidate, no-transform\n/assets/*\n  Cache-Control: public, max-age=31536000, immutable\n/assets/*.data\n  Content-Type: text/plain\n` })
   },
 }
 
