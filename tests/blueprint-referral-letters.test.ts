@@ -6,7 +6,7 @@ import { platformFor, runBlueprintCase, seedBlueprint, type CaseResult, type Pla
 import type { ModelRequest, RawEmail } from '@ap/ports'
 import letters, { referralModel } from '../blueprints/referral-letters/index.ts'
 import checkReferral from '../blueprints/referral-letters/components/check-referral.ts'
-import { namesPatient, people, type Checked } from '../blueprints/referral-letters/components/schemas.ts'
+import { foundOfPatient, namesPatient, people, type Checked } from '../blueprints/referral-letters/components/schemas.ts'
 
 const T = 'demo'
 const HOUR = 3_600_000
@@ -83,6 +83,17 @@ describe('the question to the practice', () => {
     await p.services.runs.answerReview(T, asked.id, { decision: 'approved', by: 'practice secretary', changes: { text: 'Please send the date of birth that is missing in FR-2211.' } }, { voter: 'practice secretary' })
     await p.worker.drain()
     expect(sent().at(-1)!.text).toBe('Please send the date of birth that is missing in FR-2211.')
+  })
+
+  it('is stopped too when the name is in capitals or small letters, with an initial, or the year has two digits', async () => {
+    const before = sent().length
+    const r = await run('3', [{ decision: 'approved', by: 'practice secretary', changes: { text: 'Birth date of Mrs ELLERY?' } }])
+    expect(sent()).toHaveLength(before)
+    expect((await review(r.runId)).question).toContain('it holds the name or the date of birth of the patient ("ELLERY")')
+    for (const t of ['Birth date of Mrs ELLERY?', 'about ellery', 'about Maud E.', 'about maud e', 'born 4 July 50', "born July 4, '50", 'born 4/7/50']) expect(namesPatient(t, ['Maud Ellery'], ['1950-07-04']), t).toBe(true)
+    for (const t of ['about Maud Evans', 'born 4 July 1951', 'the celery in FR-2211']) expect(namesPatient(t, ['Maud Ellery'], ['1950-07-04']), t).toBe(false)
+    // a reference with the name in it is not put in the question either
+    expect((await check('Re: Maud Ellery', { patientName: ['Maud Ellery'], reference: 'ELLERY/22' }, { missing: ['birthDate'] })).which).toBe('your referral letter')
   })
 
   it('never uses the address that stands in the letter, and shows it', async () => {
@@ -313,6 +324,13 @@ describe('names and days', () => {
   })
   it('finds a patient in a text however the day is written, and not in ordinary words', () => {
     for (const t of ['born 3 May 1961', 'born 03.05.1961', 'born 3/5/61', 'born 1961-05-03', 'born May 3rd, 1961', 'for Farrow, Ines']) expect(namesPatient(t, ['Ines Farrow'], ['1961-05-03']), t).toBe(true)
-    expect(namesPatient('Please send page 2 of 3 of FR-2207', ['Ada Page'], ['1961-05-03'])).toBe(false)
+  })
+  it('lets a family name that is also a word through in small letters only where the fixed question has that word', () => {
+    const fixed = 'we received your referral letter. Before we can go on with it we need:\n- page 2 and 3 of 3, which did not reach us'
+    expect(namesPatient('Please send page 2 of 3 of FR-2207', ['Ada Page'], ['1961-05-03'], fixed)).toBe(false)
+    expect(foundOfPatient(`${fixed}\nIt is about Mrs Page.`, ['Ada Page'], [], fixed)).toEqual(['Page'])
+    expect(foundOfPatient(`${fixed}\nIt is about ADA PAGE.`, ['Ada Page'], [], fixed)).toEqual(['ADA PAGE'])
+    // without such a question the word is stopped, and the message names it
+    expect(foundOfPatient('Please send page 2 of 3 of FR-2207', ['Ada Page'], ['1961-05-03'])).toEqual(['page'])
   })
 })

@@ -124,24 +124,45 @@ export function writings(iso: string): RegExp[] {
   const [y, m, d] = iso.split('-').map(Number) as [number, number, number]
   const month = `${MONTHS[m - 1]!.slice(0, 3)}[a-z]*\\.?`
   const n = (x: number) => `0?${x}`
-  const year = `(?:${y}|${String(y).slice(2)})`
+  const year = `(?:${y}|'?${String(y).slice(2)})`
   return [
     new RegExp(`\\b${y}-${n(m)}-${n(d)}\\b`),
     new RegExp(`\\b${n(d)}[./ -]${n(m)}[./ -]${year}\\b`),
     new RegExp(`\\b${n(m)}[./ -]${n(d)}[./ -]${year}\\b`),
-    new RegExp(`\\b${n(d)}(?:st|nd|rd|th)?(?: of)? ${month},? ${y}\\b`, 'i'),
-    new RegExp(`\\b${month} ${n(d)}(?:st|nd|rd|th)?,? ${y}\\b`, 'i'),
+    new RegExp(`\\b${n(d)}(?:st|nd|rd|th)?(?: of)? ${month},? ${year}\\b`, 'i'),
+    new RegExp(`\\b${month} ${n(d)}(?:st|nd|rd|th)?,? ${year}\\b`, 'i'),
   ]
 }
 
-/** Whether a text names one of these people, by the full name or the family name, or holds one of these days. */
-export function namesPatient(text: string, patients: string[], birthDates: string[]): boolean {
+/**
+ * What a text holds of these people: the full name, the first name with the initial of the family name, the family name, or one
+ * of these days. The family name counts as it is written in the letter and in capitals. In another case it can be an ordinary
+ * word, such as "page" for Mrs Page: then it passes only where `own`, the office's own fixed text, has that word too.
+ */
+export function foundOfPatient(text: string, patients: string[], birthDates: string[], own = ''): string[] {
   const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   const whole = (w: string, flags: string) => new RegExp(`(?<![\\p{L}\\p{N}])${w}(?![\\p{L}\\p{N}])`, flags)
   const flat = text.replace(/\s+/g, ' ')
-  return patients.some((p) => {
+  const found: string[] = []
+  const take = (re: RegExp) => {
+    const m = re.exec(flat)
+    if (m) found.push(m[0])
+    return !!m
+  }
+  for (const p of patients) {
     const parts = p.replace(/^([^,]+),\s*(.+)$/, '$2 $1').split(/\s+/).filter((w) => !TITLES.test(w.toLowerCase().replace(/\.$/, '')))
     const family = parts.at(-1)
-    return !!family && (whole(parts.map(escape).join(' '), 'iu').test(flat) || (family.length > 2 && whole(escape(family), 'u').test(flat)))
-  }) || birthDates.some((d) => writings(d).some((r) => r.test(flat)))
+    if (!family) continue
+    if (take(whole(parts.map(escape).join(' '), 'iu'))) continue
+    if (parts.length > 1 && take(whole(`${escape(parts[0]!)} ${escape(family[0]!)}\\.?`, 'iu'))) continue
+    if (family.length < 3) continue
+    if (take(whole(escape(family), 'u')) || take(whole(escape(family.toUpperCase()), 'u'))) continue
+    const anyCase = whole(escape(family), 'iu')
+    if (!anyCase.test(own.replace(/\s+/g, ' '))) take(anyCase)
+  }
+  for (const d of birthDates) writings(d).some(take)
+  return found
 }
+
+/** Whether a text names one of these people or holds one of these days. See `foundOfPatient`. */
+export const namesPatient = (text: string, patients: string[], birthDates: string[], own = ''): boolean => foundOfPatient(text, patients, birthDates, own).length > 0
