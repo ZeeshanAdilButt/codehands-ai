@@ -16,8 +16,12 @@ const LIST = String.raw`\d+(?:\.\d+)*(?:\s*(?:,|and|or|to)\s*(?:${WORD}\s*)?\d+(
 const TO_CLAUSES = new RegExp(String.raw`${WORD}\s*(${LIST})`, 'giu')
 /** A line that ends in the middle of such a reference: "... as set out in Clause" or "... Sections 2.1 and". */
 const OPEN_AT_END = new RegExp(String.raw`(?:${WORD}|${WORD}\s*${LIST}\s*(?:,|and|or|to))\s*$`, 'iu')
-/** "Article 28(3) of the GDPR" is about another text. "Section 3 of this agreement" is not. */
-const ELSEWHERE = /^(?:\s*\([^)\n]{1,8}\))*\s+of\s+(?!this\b|these\b)(?![^.;]{0,80}\b(?:agreement|contract|addendum|dpa|terms|deed|document)\b)/i
+/**
+ * "Article 28(3) of the GDPR" and "Article 28 GDPR" are about another text. "Section 3 of this agreement" is not, and any
+ * "of ... agreement" is taken for this one, because a contract often calls itself by a name. Too much beside a clause
+ * costs the lawyer a look. An exception that is missed costs more.
+ */
+const ELSEWHERE = /^(?:\s*\([^)\n]{1,8}\))*\s+(?:(?:(?:UK|EU)\s+)?GDPR\b|of\s+(?!this\b|these\b)(?![^.;]{0,80}\b(?:agreement|contract|addendum|dpa|terms|deed|document)\b))/i
 /** A number with a dot in the middle of a sentence. */
 const DOTTED = /(?<![\p{L}\p{N}.,])\d{1,3}(?:\.\d{1,3})+(?![\p{L}\p{N}]|[.,]\d)/gu
 const AMOUNT_BEFORE = /(?:EUR|USD|GBP|CHF|[\u20AC$\u00A3])\s*$/i

@@ -89,6 +89,20 @@ describe('contract playbook blueprint', () => {
     expect(view.reviews[0]!.question).toContain('Clause 3, Security: not accepted, because of Annex B')
   })
 
+  it('tells the lawyer about a number it could not tie to a clause, and rates the clause without it', async () => {
+    const text = fixture('dpa-annex-exception.txt').replace('Clause 3.1 does not', 'Item 3.1 does not')
+    const [filename, contentType] = ['dpa-annex-item.txt', 'text/plain']
+    const ref = `${T}/blueprints/${bp.meta.name}/${filename}`
+    await p.documents.put(ref, Buffer.from(text), { contentType })
+    await p.root.forTenant(T).query('insert into documents (tenant_id, key, filename, content_type, size) values ($1,$2,$3,$4,$5) on conflict do nothing', [T, ref, filename, contentType, Buffer.byteLength(text)])
+    const r = await runBlueprintCase(p, bp, T, { ...caseOf('4 '), name: 'the exception names an item', input: { filename, contentType, ref }, expect: { status: 'waiting', outputs: {} } })
+    const view = await viewOf(p, r.runId)
+    // "Item" is no word this step knows, so the exception is not beside clause 3. The lawyer has to hear of it
+    expect(outputOf(view, 'gather').list.find((f: any) => f.topic === 'Security')).toMatchObject({ clause: '3', rating: 'standard' })
+    expect(outputOf(view, 'clauses').warnings).toEqual([expect.stringMatching(/^Annex B names 3\.1 /)])
+    expect(view.reviews[0]!.question).toMatch(/Annex B names 3\.1 without a word such as "clause" before it: ".*Item 3\.1 does not apply to the test systems\.".*Please check whether it is one/)
+  })
+
   it('asks for every required topic by the title of a rule that exists and is found', async () => {
     const expected = (bp.ir.nodes.gather!.config as any).expected as string[]
     const dir = join(bp.dir, 'knowledge', 'contract-playbook')
@@ -259,7 +273,11 @@ describe('what another part of the contract says about a clause', () => {
     const law = read(exception.replace('Clause 3.1 does not', 'Article 3 of the GDPR and Section 3.1 of the Data Protection Act do not'))
     expect(clause(law, '3').attached.map((a) => a.from)).not.toContain('Annex B')
     expect(law.warnings).toEqual([])
-    for (const own of ['Section 3.1 of this agreement', 'Article 3.1 of the Agreement', 'Clause 3.1 of the Data Processing Agreement']) {
+    const short = named('Article 3(1) GDPR and Article 3.1 UK GDPR')
+    expect(clause(short, '3').attached.map((a) => a.from)).not.toContain('Annex B')
+    expect(short.warnings).toEqual([])
+    // every agreement counts as this one, because a contract often calls itself by a name
+    for (const own of ['Section 3.1 of this agreement', 'Article 3.1 of the Agreement', 'Clause 3.1 of the Data Processing Agreement', 'Clause 3.1 of the Main Agreement']) {
       expect(clause(named(own), '3').attached.map((a) => a.from)).toContain('Annex B')
     }
   })
