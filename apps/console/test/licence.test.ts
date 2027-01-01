@@ -136,7 +136,7 @@ describe('what is sold', () => {
   })
   it('sees a pasted link and a shortened key without asking Polar', async () => {
     await expect(open().activate('https://sandbox-api.polar.sh/v1/checkout-links/x')).rejects.toMatchObject({ status: 400, message: expect.stringMatching(/a link, not a licence key/) })
-    await expect(open().activate('****-6EAD09')).rejects.toMatchObject({ status: 400, message: expect.stringMatching(/whole key/) })
+    await expect(open().activate('****-ABC123')).rejects.toMatchObject({ status: 400, message: expect.stringMatching(/whole key/) })
     expect(polar.calls).toEqual([])
   })
   it('takes the product and the checkout from the settings, and only an address of Polar', () => {
