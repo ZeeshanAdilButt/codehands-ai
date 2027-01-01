@@ -87,10 +87,12 @@ export class JudgeAsker {
 
   async verdict(v: JudgeVersion, runId: string): Promise<Outcome> {
     const box = await readBox(this.db, runId, this.o.nodeId)
+    // the examples that are shown depend on the run
+    this.shown = undefined
     const out = v.kind === 'plain' ? await this.plain(v, runId, box) : v.kind === 'checklist' ? await this.checklist(v, runId, box) : await this.sources(v, runId, box)
     const min = v.settings.minConfidence
     const unsure = min !== null && out.verdict !== 'unsure' && out.confidence !== null && out.confidence < min
-    const hidden = this.shown ? v.examples.length - this.shown.length : 0
+    const hidden = this.hiddenExamples(v)
     return {
       ...out, costUsd: this.cost,
       warnings: [...out.warnings, ...(hidden ? [`${hidden} ${hidden === 1 ? 'example was' : 'examples were'} not shown for this run, because it repeats one of them`] : [])],
@@ -99,6 +101,10 @@ export class JudgeAsker {
   }
 
   private shown?: (JudgeExample & { text: string; about?: string })[]
+  /** How many examples of the version were not shown for the run. */
+  private hiddenExamples(v: JudgeVersion): number {
+    return this.shown ? v.examples.length - this.shown.length : 0
+  }
   /**
    * The examples of a version, read from their runs each time, so that a run the retention policy cleared is never shown.
    * An example that the run repeats is left out: the run is a replay of it, or has the same text. Its label would give the
