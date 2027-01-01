@@ -152,6 +152,24 @@ describe('table-update in a turn of a customer', () => {
     expect(asked.told).toContain('tool table-update answered: {"updated":true}')
     expect(await rows('cr_orders', { order_no: 'A-1' })).toEqual([{ order_no: 'A-1', customer: 'cust-a', status: 'returned' }])
   })
+
+  it('cannot reach the rows of other customers with a key that fits many rows, or with the column written in another case', async () => {
+    const live = p.services.clientTables.rows(W, 'live')
+    await live.insert('cr_orders', { order_no: 'A-9', customer: 'cust-a', status: 'open' })
+    await live.insert('cr_orders', { order_no: 'B-9', customer: 'cust-b', status: 'open' })
+    const before = await rows('cr_orders')
+    // "every open order": one of them is the customer's own, so the look before the change finds a row. The table
+    // itself changes a row only by its whole key, so no row is changed, and the model is told why
+    const many = await turn('table-update', { table: 'cr_orders', key: { status: 'open' }, set: { status: 'cancelled' } }, 'cust-a')
+    expect(many.told).toContain('the key to update is exactly order_no')
+    // the key names the other customer outright
+    const named = await turn('table-update', { table: 'cr_orders', key: { order_no: 'B-9', customer: 'cust-b' }, set: { status: 'cancelled' } }, 'cust-a')
+    expect(named.told).toContain('tool table-update answered: {"updated":false}')
+    // a column of another name is no column of the table: nothing is changed, and the owner stays
+    const cased = await turn('table-update', { table: 'cr_orders', key: { order_no: 'A-9' }, set: { Customer: 'cust-b' } }, 'cust-a')
+    expect(cased.told).toMatch(/has no column \\?"Customer\\?"/)
+    expect(await rows('cr_orders')).toEqual(before)
+  })
 })
 
 describe('table-claim in a turn of a customer', () => {

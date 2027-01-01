@@ -53,11 +53,11 @@ The other refusals:
 
 | Status | When |
 | --- | --- |
-| `400` | the body is not what the route takes (a field it does not know is refused, not ignored); a text of the body or a name or an id in the address holds a zero character (`\u0000`), which cannot be kept; a name for a new collection that cannot be used |
+| `400` | the body is not what the route takes (a field it does not know is refused, not ignored). Also a text of the body, or a name or an id in the address, that holds a zero character (`\u0000`), which cannot be kept. Also a name for a new collection that cannot be used |
 | `401` | no key, an unknown, revoked or expired key, or anything that is not a key. One message for all of them |
 | `403` | a good key without the scope of the route; a key that speaks for one customer and names another, or tries to change a collection that is not that customer's, or an assistant; a change to an assistant that no key may make; a workspace that is suspended |
 | `404` | see above |
-| `409` | a name that is taken by a collection the key can see; a second message while the first is still being answered; a conversation that is closed |
+| `409` | a name that is taken by a collection the key can see, a second message while the first is still being answered, or a conversation that is closed |
 | `413` | a body over 25 MB |
 | `429` | the key has used its chat turns for today |
 
@@ -311,7 +311,7 @@ workspace, within its lists.
   would read out what the collection routes refuse.
 - An assistant with `customerKnowledge` also searches the collections of the customer of a turn. A turn that a
   key starts searches only those of them that are open to other products and, when the key has `bases`, on the
-  key's list. The others are left out of that turn; the assistant stays reachable.
+  key's list. The others are left out of that turn, and the assistant stays reachable.
 - The same conversation continued in the console, or with a key that reaches more, is not narrowed there, so a turn
   of it can rest on a collection this key does not reach. When this key reads such a turn, it gets the text of the
   answer, which is what the customer was told, and that text can say what the collection holds. It gets no source of
