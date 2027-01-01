@@ -12,6 +12,8 @@ type About = z.infer<typeof About>
 
 const money = (n: number) => n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 const named = (l: About['lines'][number]) => l.item ?? l.sku ?? l.description
+/** "3 of AB-1", or only what it is when it has no quantity, such as an event. */
+const counted = (l: About['lines'][number]) => (l.qty === undefined || l.qty === null ? String(named(l)) : `${l.qty} of ${named(l)}`)
 const plain = (s: string) => s.trim().toLowerCase().replace(/\s+/g, ' ')
 const day = (iso: string) => new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', timeZone: 'UTC' })
 
@@ -20,9 +22,9 @@ export function differences(was: About, now: About): string[] {
   const out: string[] = []
   for (let i = 0; i < Math.max(was.lines.length, now.lines.length); i++) {
     const [a, b] = [was.lines[i], now.lines[i]]
-    if (!a) out.push(`Line ${i + 1} is new: ${b!.qty} of ${named(b!)}`)
-    else if (!b) out.push(`Line ${i + 1} is gone: it was ${a.qty} of ${named(a)}`)
-    else if (named(a) !== named(b)) out.push(`Line ${i + 1}: ${a.qty} of ${named(a)} before, ${b.qty} of ${named(b)} now`)
+    if (!a) out.push(`Line ${i + 1} is new: ${counted(b!)}`)
+    else if (!b) out.push(`Line ${i + 1} is gone: it was ${counted(a)}`)
+    else if (named(a) !== named(b)) out.push(`Line ${i + 1}: ${counted(a)} before, ${counted(b)} now`)
     else if (a.qty !== b.qty) out.push(`Line ${i + 1}, ${named(a)}: ${a.qty} before, ${b.qty} now`)
   }
   if (typeof was.total === 'number' && typeof now.total === 'number' && was.total !== now.total) out.push(`The total: ${money(was.total)} before, ${money(now.total)} now`)
