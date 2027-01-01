@@ -1,10 +1,13 @@
 import type { Hono, Context } from 'hono'
 import { getCookie } from 'hono/cookie'
-import { PERMISSIONS, can, isAgencyRole, isRole, higherRole, safeEqual, type AccountService, type Membership, type Role } from '@ap/services'
-import { HttpError, type Caller, type Env } from './context.ts'
-import { ROUTES } from './permissions.ts'
+import { KEY_PREFIX, PERMISSIONS, can, isAgencyRole, isRole, higherRole, safeEqual, type AccountService, type ApiKey, type Membership, type Role } from '@ap/services'
+import { HttpError, type Caller, type Env, type KeyCaller } from './context.ts'
+import { ROUTES, isKeyGate } from './permissions.ts'
 
 export const SESSION_COOKIE = 'jiffy_session'
+
+/** The record of a key for other products (`chk_...`) when it is good, else nothing. */
+export type KeyCheck = (key: string) => Promise<ApiKey | undefined>
 
 export interface AuthOptions {
   /** Shared key for machines (AP_API_KEY). It acts as a client-staff member unless the caller names a role in `x-role`. */
@@ -13,6 +16,17 @@ export interface AuthOptions {
   trustedOrigins?: string[]
   /** Whether this is the token of that workspace's webhook source (`jfw_...`). It opens that one source and nothing else. */
   sourceToken?: (tenantId: string, source: string, token: string) => Promise<boolean>
+  /** Checks a key for other products. Without one (and without `acceptKeys`), no key opens anything. */
+  key?: KeyCheck
+}
+
+/** One answer for a key route, whatever was wrong: no key, a session, the shared API key, or a key that is unknown, revoked or expired. */
+export const KEY_REFUSED = 'send a key made for other products that is still valid: Authorization: Bearer chk_...'
+
+const keyChecks = new WeakMap<object, KeyCheck>()
+/** Tells the guard of this app how to check a key for other products. The key routes call it when they are mounted. */
+export function acceptKeys(app: object, check: KeyCheck): void {
+  keyChecks.set(app, check)
 }
 
 const LEGACY_ROLES: Record<string, Role> = { owner: 'agency-owner' }
@@ -52,7 +66,27 @@ export function installAuth(app: Hono<Env>, accounts: AccountService, o: AuthOpt
     if (gate === 'public') return next()
 
     const { bearer, cookie } = tokenOf(c)
-    if (bearer?.startsWith('jfw_') && `${c.req.method} ${route.path}` === 'POST /v1/ingress/:source') {
+    if (isKeyGate(gate)) {
+      // a route for other products: the key made for them and nothing else. A cookie is not read, and the workspace is
+      // the one in the key, so an x-tenant-id header changes nothing.
+      const check = o.key ?? keyChecks.get(app)
+      const key = bearer?.startsWith(KEY_PREFIX) && check ? await check(bearer) : undefined
+      const workspace = key && (await accounts.workspace(key.tenantId))
+      if (!key || !workspace) throw new HttpError(401, KEY_REFUSED)
+      if (workspace.status !== 'active') throw new HttpError(403, 'this workspace is suspended')
+      if (!key.scopes.includes(gate.key)) throw new HttpError(403, `this key does not have the scope ${gate.key}`)
+      // the least role and no seat: should a handler look at roles after all, a key has none to show
+      const caller: KeyCaller = { kind: 'key', role: 'client-staff', memberships: [], id: key.id, scopes: key.scopes, customer: key.customer, view: key.view, assistants: key.assistants, bases: key.bases }
+      c.set('caller', caller)
+      c.set('role', caller.role)
+      c.set('actor', `key:${key.id}`)
+      c.set('tenant', key.tenantId)
+      c.set('allowPrompts', false)
+      return next()
+    }
+    // on every other route such a key is refused as it is, also when a session cookie comes with it
+    if (bearer?.startsWith(KEY_PREFIX) && !(o.apiKey && safeEqual(bearer, o.apiKey))) throw new HttpError(401, 'a key for other products (chk_...) opens only the routes made for them, under /v1/x')
+    if (bearer?.startsWith('jfw_') &&`${c.req.method} ${route.path}` === 'POST /v1/ingress/:source') {
       const tenant = c.req.header('x-tenant-id')?.trim() ?? ''
       let source = c.req.path.slice(c.req.path.lastIndexOf('/') + 1)
       try {

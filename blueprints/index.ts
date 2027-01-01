@@ -13,13 +13,18 @@ import contractPlaybook from './contract-playbook/index.ts'
 import lessonReview from './lesson-review/index.ts'
 import businessCustomerFile from './business-customer-file/index.ts'
 import recordMigration from './record-migration/index.ts'
+import helpCenterAssistant from './help-center-assistant/index.ts'
+import orderDeskAssistant from './order-desk-assistant/index.ts'
+import staffPolicyAssistant from './staff-policy-assistant/index.ts'
+import claimCheck from './claim-check/index.ts'
 
 /**
  * Every blueprint in the library. Add a new folder, then add it here.
  * `code-change` is not listed: no process starts a code runner, so it could not run.
  */
 export const blueprints = [orderIntake, invoiceMatching, supportTicketTriage, leadQualifying, documentIntake, nordlineIntake, wrongDelivery,
-  referralLetters, claimFirstNotice, contractPlaybook, lessonReview, businessCustomerFile, recordMigration]
+  referralLetters, claimFirstNotice, contractPlaybook, lessonReview, businessCustomerFile, recordMigration,
+  helpCenterAssistant, orderDeskAssistant, staffPolicyAssistant, claimCheck]
 
 /** The boxes of every blueprint, each once. The console, the API and the workers load the same ones, so a workflow runs on all of them. */
 export function blueprintComponents(): ComponentDef[] {

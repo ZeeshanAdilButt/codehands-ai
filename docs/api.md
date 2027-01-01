@@ -250,13 +250,14 @@ Sign-in problems also carry a `code`. This part covers accounts, workspaces and 
 
 ### Calling it
 
-Three ways in:
+Four ways in:
 
 | Who | How | Workspace |
 | --- | --- | --- |
 | A person in a browser | the `jiffy_session` cookie set by sign-in (HttpOnly, SameSite=Lax) | from their seat; agency people send `x-tenant-id` |
 | A person in a script, or the console as an app | `Authorization: Bearer jfs_...` (the `token` from sign-in) | same |
 | A machine | `Authorization: Bearer <AP_API_KEY>`, `x-tenant-id`, optional `x-role` (`client-staff` when absent; `owner` is accepted as `agency-owner`), optional `x-actor` for the audit log | `x-tenant-id` always |
+| Another product's server | `Authorization: Bearer chk_...`, a key made under "API keys" below. It opens the routes under `/v1/x` and no other route, and those routes take nothing but such a key | the one in the key; `x-tenant-id`, `x-role` and `x-actor` are ignored |
 
 The workspace is the tenant. A client user has one seat in one workspace (or a few); the header is optional for them and must match a seat if sent, else `403`. An agency person must send `x-tenant-id`; an unknown workspace is `404`. Cross-workspace routes (workspaces, members, invitations, users) need no header.
 
@@ -553,6 +554,24 @@ Three rules sit on top: only an owner may put a bundle on the `live` or `canary`
 | `POST /v1/schedules/tick` | `schedules.tick` | owner |
 | `GET /v1/cost/dashboard`, `GET /v1/cost/budgets`, `POST /v1/workflows/:name/cost-estimate` | `quality.read` | owner, builder, client admin |
 | `PUT /v1/cost/budgets`, `DELETE /v1/cost/budgets/:id` | `budgets.write` | owner |
+| `GET /v1/knowledge/:base/documents/:id/versions`, `GET /v1/knowledge/:base/documents/:id/versions/:n`, `GET /v1/knowledge/:base/bench` | `platform.read` | owner, builder |
+| `POST /v1/knowledge/:base/documents/:id/versions/:n/restore`, `POST /v1/knowledge/:base/reindex`, `POST /v1/knowledge/:base/bench` | `build.write` | owner, builder |
+| `GET /v1/assistants`, `GET /v1/assistants/tools`, `GET /v1/assistants/:name`, `GET /v1/assistants/:name/conversations`, `GET /v1/conversations/:id` | `platform.read` | owner, builder |
+| `POST /v1/assistants`, `PATCH /v1/assistants/:name`, `DELETE /v1/assistants/:name`, `POST /v1/assistants/:name/ask` | `build.write` | owner, builder |
+| `GET /v1/api-keys`, `DELETE /v1/api-keys/:id` | `members.manage` | owner, client admin |
+| `POST /v1/api-keys` | `members.manage`, and for each scope of the new key what the console asks for the same thing (`platform.read` to read, `build.write` to change or to chat) | owner |
+
+The routes for other products are not for a role. Each takes a key of the workspace that has the scope named here, and no
+session and no `AP_API_KEY` opens them (`401`). What a key reaches beyond its scope is in "Routes for other products" below.
+
+| Route | Scope of the key | Who |
+| --- | --- | --- |
+| `GET /v1/x/collections`, `GET /v1/x/collections/:name/documents`, `GET /v1/x/collections/:name/documents/:id`, `POST /v1/x/collections/:name/search` | `documents.read` | a key |
+| `POST /v1/x/collections/:name/documents`, `PUT /v1/x/collections/:name/documents/:id`, `DELETE /v1/x/collections/:name/documents/:id`, `POST /v1/x/collections/:name/reindex` | `documents.write` | a key |
+| `GET /v1/x/collections/:name` | `settings.read` | a key |
+| `POST /v1/x/collections`, `PATCH /v1/x/collections/:name` | `settings.write` | a key |
+| `PATCH /v1/x/assistants/:name` | `settings.write` | a key with the `admin` view that speaks for no one customer |
+| `GET /v1/x/assistants`, `GET /v1/x/assistants/:name`, `POST /v1/x/assistants/:name/ask`, `GET /v1/x/conversations/:id`, `GET /v1/x/conversations/:id/turns/:turn` | `chat` | a key |
 
 ## Quality, schedules and cost
 
@@ -659,6 +678,145 @@ Who is told, per workspace, when a run waits for a person. Test runs are not ann
 | `PUT /v1/cost/budgets` | owner | `scope: tenant, workflow or client; scopeRef?; period: day or month; maxCostUsd; warnPercent?` | `{id}`; the same scope and period is updated, not duplicated |
 | `DELETE /v1/cost/budgets/:id` | owner | | `{ok}` |
 | `POST /v1/workflows/:name/cost-estimate` | any | `runsPerDay?, model?, prices?, caseIds?` | `{perRunUsd, p90PerRunUsd, perBox, perDayUsd, perMonthUsd, note}`; 400 when there are no test cases |
+
+## Knowledge: versions, access, bench
+
+These add to the calls under [Knowledge](#knowledge) above. What the parts mean: [knowledge.md](knowledge.md). For people a knowledge base is "a collection of documents".
+
+| Call | Role | What it does |
+| --- | --- | --- |
+| `GET /v1/knowledge/:base/documents/:id/versions` | agency | the contents this document has had, the newest first: `[{ version, current, title, filename, characters, sha256, addedBy, addedAt }]`. The one in use has `current: true`. The last 20 earlier ones are kept |
+| `GET /v1/knowledge/:base/documents/:id/versions/:n` | agency | one of them with its `text`. 404 when that version is not kept |
+| `POST /v1/knowledge/:base/documents/:id/versions/:n/restore` | agency | makes version `n` the content that is searched again. It becomes a new version, and the content it takes the place of is kept. Gives the document. 400 when `n` is the one in use |
+| `POST /v1/knowledge/:base/reindex` | agency | `{ document? }`: cuts one document, or every document, again and makes the lines of context and the vectors that are missing. Gives `{ documents, passages, changed, context, vectors, warnings }`; `context` and `vectors` are `null` when the collection has no model for them, else they say what was `done`, what is `left` and the `tokens`. A passage that did not change keeps its line and its vector. This can cost money. Call again while a `left` is above 0 |
+| `POST /v1/knowledge/:base/bench` | agency | `{ a, b, save? }`: asks the saved questions under two settings. A side is `{ chunk?, search? }`, and what it does not set is as the collection has it. Gives `{ id, at, by, a, b, questions, better }`. For each side: the complete `chunk` and `search` it ran with, `passages`, `recall`, `mrr`, `ndcg`, `nothing` (the share of questions that got no passage), `silent`, `ms: { average, slowest }` as measured, `modelCalls`, `modelFailed`, `modelTokens`, `costUsd`, `embeddedTokens`, `warnings`. For each question: `a.rank` and `b.rank` (the place of the first right passage among the ones handed over, 0 when none was, `null` when no document answers it) and `better` (`a`, `b` or `same`). Nothing of the collection is changed. A side with `search.rerank` asks that model once for each question, and a side that searches by meaning asks the embedding model; both can cost money. 400 when a side asks for meaning and the collection has no embedding model, and when there are no questions. With `save: true` the run is kept and has an `id`; the last 50 are kept |
+| `GET /v1/knowledge/:base/bench` | agency | the runs that were kept, the newest first |
+
+New fields on the calls above:
+
+- `POST /v1/knowledge` and `PATCH /v1/knowledge/:base` also take `customer` (the key of one customer of the client, or `null` for the client itself), `access: { workflows?, readers? }`, `details` (up to 30 short facts, each a name and a text) and `api` (whether other products may read it through the routes for other products). Each can be sent alone. `GET /v1/knowledge` and `GET /v1/knowledge/:base` give them back.
+- `access.workflows` is `null` for every workflow, or the list of workflows whose runs may search the collection. A collection with a `customer` is searched only by runs for that customer. A run that may not search it fails with a message that says why, and gets no content. This is checked where a run reads, not in these routes.
+- `access.readers` is `everyone` or `builders`. With `builders`, the calls that read the collection (`GET /v1/knowledge/:base`, a document, a preview, the questions, the versions, the kept bench runs) answer 403 to a role that may not build. With the roles of today every role that may read these routes may also build, so this refuses nobody yet.
+- `settings.search` also takes `least` (a number from 0 to 1: the lowest match that still counts; `null` takes it away and `strictness` decides again), `rerankMode` (`sort`, or `pick` to keep only the passages the model names), and the methods `exact` and `terms` beside `keyword`, `fuzzy` and `meaning`. The same goes for `settings` in `POST /v1/knowledge/:base/search`.
+- `POST /v1/knowledge/:base/documents` and `PATCH /v1/knowledge/:base/documents/:id` also take `details`. A document comes back with `version`, `details`, `sha256` (of its text as read) and `status`: `ready`, `off`, `empty`, `needs-context` or `needs-vectors`. Sending the same `id` with other content makes a new version; with the same content it makes none.
+
+## Assistants
+
+Chat assistants and their conversations, for the console. What an assistant is, its settings and how a turn
+becomes a run: [assistants.md](assistants.md). Reading needs `platform.read`, everything else `build.write`
+(the agency owner and the agency builder hold both). These routes take a session or `AP_API_KEY`; the routes
+another product calls with a key of its own are under `/v1/x`.
+
+A turn is never sent as it is stored. `admin` below is the turn as the client's own people see it, `customer`
+is the same turn as a customer would see it; both are built on the server from a list of allowed fields, and
+what is in them follows the `show` settings of the assistant as they are now.
+
+| Endpoint | Role | Body | Returns |
+|---|---|---|---|
+| `GET /v1/assistants` | agency | | `{ assistants }`: each `{ name, title, settings, workflow, revision, createdAt, updatedAt }` |
+| `POST /v1/assistants` | agency | `{ title, name?, settings?, workflow? }`. `name` is made from the title when left out: lowercase letters, digits and dashes, at most 40. `settings` may name only what differs from the defaults. `workflow` names another live workflow that starts with `triggers/chat`; left out, the assistant gets its own, `assistant-<name>`, deployed as live | 201 with the assistant; 409 when the name is taken; 400 when a setting is wrong or the named workflow is not live or does not start with the chat trigger |
+| `GET /v1/assistants/tools` | agency | | `{ tools, unlisted }`: the names `settings.tools` can hold, each `{ name, description, reads }`. `reads` is true when the tool itself says that it only reads (of the platform's tools on this list, `search-memory`); false says nothing either way, and it is false for every tool of a connection. The tools of the platform are listed, and those a connection of the workspace names in its list, as `mcp.<connection>.<tool>`. A connection with no list is named in `unlisted`, because its tools are not looked up here. `search-knowledge`, `list-knowledge` and `table-find` are left out: `knowledge` and `tables` are settings of their own. No assistant can be called `tools` |
+| `GET /v1/assistants/:name` | agency | | the assistant; 404 when there is none |
+| `PATCH /v1/assistants/:name` | agency | `{ title?, settings?, workflow? }`. Settings are laid over the saved ones, so a change names only what it changes (`show` and `handover` field by field). `workflow: null` goes back to the assistant's own | the assistant, with `revision` one higher. Another `handover.to` deploys the assistant's own workflow again |
+| `DELETE /v1/assistants/:name` | agency | | `{ conversations }`: how many conversations went with it. Their runs stay in the run record, and the workflow stays deployed |
+| `POST /v1/assistants/:name/ask` | agency | `{ message, conversation?, customer? }`. Without `conversation` a new one starts. `customer` is a customer key; on a conversation that exists it has to be the key the conversation started with | `{ conversation, admin, customer }`: the conversation (`{ id, assistant, customer?, status, turns, startedBy, createdAt, updatedAt }`, `status` is `open`, `waiting-person` or `closed`) and the two views of the assistant's turn. 200 when the turn is `done` or `failed`. 202 when the run took longer than a call waits: the turn is `pending`, and reading the conversation later finishes it. 409 while the turn before is still `pending`. 404 for a conversation of another assistant or another customer |
+| `GET /v1/assistants/:name/conversations` | agency | query `limit` (1 to 200, default 50), `offset`, `customer` | `{ conversations }`, the newest first. `status` is as it was last written: reading one conversation brings it up to date |
+| `GET /v1/conversations/:id` | agency | query `as=customer` for the customer view | `{ conversation, turns }`. It first writes down what has happened since: a run that has ended, a person who has answered. With `as=customer` the turns are customer views and the conversation is `{ id, assistant, status, turns, updatedAt }` |
+
+The customer view of a turn: `{ id, n, role, text, at, status, handedOver, sources? }`. `role` is `customer`,
+`assistant` or `person`, `status` is `pending`, `done` or `failed`. `sources` is there on a finished turn of the
+assistant when `show.customer` is `titles` (`{ n, title, link? }`) or `quotes` (adds `heading?`, `page`,
+`quote`), and holds only the sources the answer cites. With `none` the marks such as `[1]` are taken out of
+`text`.
+
+The admin view adds `runId`, `found`, `question`, `steps`, `cost` (`{ usd, tokensIn, tokensOut }`), `handover`
+(`{ rule, reason }` or null), `handoverState` (`open` or `closed`), `cites`, `by`, `error` and, when
+`show.admin` is `full`, `sources` with the passages, their scores and which search found them. Its `text` is
+the stored text, with the marks. With `show.admin` `none` the steps come as `{ kind, name, found? }`, without
+their `detail`. The run of a turn is read through the run routes (`GET /v1/runs/:id`), with their permissions.
+
+## API keys
+
+Keys for other products. A key lets another product (a shop, a portal, a help widget's server) call the routes under
+`/v1/x` for one workspace. These three routes are for people: they need the permission `members.manage`, which the
+agency owner and the client's admin hold (the same one that guards members and invitations), and the workspace comes
+from `x-tenant-id` as on every other route. Making a key asks for more: a key hands to another product only what its
+maker may do in the console, so each scope of the new key needs the permission the console asks for the same thing
+(`platform.read` for `documents.read` and `settings.read`, `build.write` for `documents.write`, `settings.write` and
+`chat`). Today that leaves the agency owner: a client's admin lists and revokes the keys of the workspace, and a
+`POST` from one is answered `403`. The console has the page "API keys" under Settings, for the agency owner.
+
+| Call | Body | Answer |
+| --- | --- | --- |
+| `GET /v1/api-keys` | | `{ keys, scopes, views }`. Each key: `{ id, name, start, scopes, customer, view, assistants, bases, turnsPerDay, turnsToday, createdBy, createdAt, lastUsedAt, expiresAt, revokedAt }`, the newest first, revoked ones included. Never the key and never its hash. `scopes` and `views` are the values a key may have |
+| `POST /v1/api-keys` | `{ name, scopes, customer?, view?, assistants?, bases?, turnsPerDay?, expiresAt? }` | `201`, the same fields plus `key`: the whole key. This is the only time it is given; it cannot be read again. `400` with a plain message for a missing name, no scope, an unknown scope or a date that has passed |
+| `DELETE /v1/api-keys/:id` | | revokes the key and answers it with `revokedAt`. From then on it opens nothing. A second call changes nothing; `404` for a key that is not in this workspace |
+
+**The key.** `chk_<workspace>.<id>.<secret>`. The workspace in the key says which workspace's rows are read. Only a SHA-256
+hash of the key is stored, and it is compared in constant time. `start` is the key up to the first four characters of
+the secret, so that people can tell their keys apart. A key is a secret of the other product's server: a key that is
+safe to put in a browser page is not built.
+
+**What a key may do.**
+
+| Field | Meaning |
+| --- | --- |
+| `scopes` | one or more of `documents.read`, `documents.write`, `settings.read`, `settings.write`, `chat`. Each route under `/v1/x` names the one it needs |
+| `customer` | the id of one customer. The key then sees and changes only what belongs to that customer. Left out: the other product names the customer itself |
+| `view` | `customer` (the default) or `admin`: how much of an assistant's reply leaves the server. It is taken from the key, never from the request |
+| `assistants`, `bases` | lists of names that narrow the key. Left out: every assistant or collection that is open to other products |
+| `turnsPerDay` | chat turns the key may take in one day. The day is the date in UTC. Left out: no limit. `turnsToday` in the list is today's count |
+| `expiresAt` | a date and time after which the key stops working. Left out: it works until it is revoked |
+
+**How the guard treats a key.**
+
+- A key is sent as `Authorization: Bearer chk_...`. It is accepted only on routes made for other products (all under
+  `/v1/x`). On every other route it is refused with `401`, also when a session cookie comes with it.
+- Those routes accept nothing else: no session, no cookie and not `AP_API_KEY`.
+- The workspace is the one in the key. An `x-tenant-id` header is ignored, and so are `x-role` and `x-actor`: in the
+  audit log the caller is `key:<id>`.
+- An unknown, revoked, expired or badly written key gets `401` with one and the same message. The right key without
+  the scope of the route gets `403`. The key of a suspended workspace gets `403`.
+- `lastUsedAt` is written when a key is accepted, at most once a minute for each key.
+
+Making and revoking a key is written to the audit log (`api_key.created`, `api_key.revoked`) with who did it and what the
+key may do, and nothing of the key itself.
+
+Not built: changing a key after it is made (make a new one and revoke the old one), deleting a revoked key from the
+list, and limits other than chat turns per day. `POST /v1/x/assistants/:name/ask` takes one turn of the day for each
+message it accepts and answers `429` when the key has none left for today. A message that is refused gives its turn
+back (see [external-api.md](external-api.md)). No other route counts against the limit.
+
+## Routes for other products
+
+What another product's server calls with a key (`Authorization: Bearer chk_...`, see "API keys" above): the
+collections of documents of a workspace and its chat assistants. All are under `/v1/x`. The guide with examples, the
+rules in full and what is not built: [external-api.md](external-api.md).
+
+| Call | Scope | Body | Answer |
+| --- | --- | --- | --- |
+| `GET /v1/x/collections` | `documents.read` | | `{ collections }`: each `{ name, title, customer, documents, passages, updatedAt }` |
+| `POST /v1/x/collections` | `settings.write` | `{ title, name?, customer?, details? }` | `201` with the collection. It is open to other products. Made with a key that speaks for one customer, it is that customer's own. `409` when the name is taken |
+| `GET /v1/x/collections/:name` | `settings.read` | | the collection with `details`, `settings: { chunk, search }` and `meaning` (whether it has a model for search by meaning). An `admin` key also gets `access`, the models and what they took so far |
+| `PATCH /v1/x/collections/:name` | `settings.write` | `{ title?, settings?: { chunk?, search? } }`, as in `PATCH /v1/knowledge/:base`, without `rerank` | the collection. Another way of cutting cuts every document again |
+| `GET /v1/x/collections/:name/documents` | `documents.read` | | `{ documents }`: each `{ id, title, filename, tags, enabled, status, version, details, characters, passages, sha256, updatedAt }`; an `admin` key also gets `addedBy` and `warnings` |
+| `POST /v1/x/collections/:name/documents` | `documents.write` | `{ id?, title?, tags?, details?, filename?, contentType?, data, encoding?: 'base64' }` | `201` with the document. The same `id` with other content makes a new version |
+| `GET /v1/x/collections/:name/documents/:id` | `documents.read` | | the document with its `text` and `passages: [{ n, heading, page, text }]` |
+| `PUT /v1/x/collections/:name/documents/:id` | `documents.write` | the same as for a new document, without `id` | the document with `version` one higher. The content it takes the place of is kept. `404` when there is no such document |
+| `DELETE /v1/x/collections/:name/documents/:id` | `documents.write` | | `{ ok }` |
+| `POST /v1/x/collections/:name/reindex` | `documents.write` | `{ document? }` | as `POST /v1/knowledge/:base/reindex`. Can cost money when the collection has a model for vectors or for lines of context |
+| `POST /v1/x/collections/:name/search` | `documents.read` | `{ question, tags?, take? }` | `{ found, passages }`, each passage `{ id, document, title, heading?, page, text, link? }`. An `admin` key also gets `match` and `by` for each passage, `searched`, `warnings` and `sorted` |
+| `GET /v1/x/assistants` | `chat` | | `{ assistants }`: each `{ name, title }`; for an `admin` key the whole assistant |
+| `GET /v1/x/assistants/:name` | `chat` | | `{ name, title }`; for an `admin` key the whole assistant with its settings |
+| `PATCH /v1/x/assistants/:name` | `settings.write`, the `admin` view and no `customer` on the key | `{ title?, settings? }`. Only `instructions`, `nothingFound`, `grounded`, `followUps`, `history`, `maxSteps`, `show` and, of `handover`, `whenAsked`, `afterMisses`, `topics` and `message` | the assistant. `403` for any other setting: what an assistant may read and call, its model, who takes over and the switch `api` are set in the console |
+| `POST /v1/x/assistants/:name/ask` | `chat` | `{ message, conversation?, customer? }` | `{ conversation, turn }`, as the view of the key allows; `202` when the turn is still `pending`; `429` when the key has used its turns of the day. With `Accept: text/event-stream` the answer is a stream of events |
+| `GET /v1/x/conversations/:id` | `chat` | query `customer` | `{ conversation, turns }` |
+| `GET /v1/x/conversations/:id/turns/:turn` | `chat` | query `customer`. `:turn` is the id of a turn or its number | `{ conversation, turn }`. This is how a turn that was `pending` is read when it is done |
+
+A collection or an assistant whose switch `api` is off, one that is not on the key's list, an assistant that is set
+to read a collection the key may not reach, and a collection or a conversation of another customer all answer `404`
+in the words of something that does not exist. A turn and a
+conversation have the two views described under "Assistants" above; which one a key gets is a field of the key.
 
 ## Gaps (not built, on purpose)
 

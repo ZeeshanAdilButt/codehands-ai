@@ -41,13 +41,29 @@ export function defineBlueprint(from: string, parts: BlueprintParts): Blueprint 
   const casesFile = join(dir, 'tests', 'cases.yaml')
   const cases = existsSync(casesFile) ? z.object({ cases: z.array(caseSchema) }).parse(parseYaml(readFileSync(casesFile, 'utf8'))).cases : []
   const componentsUsed = [...new Set(Object.values(ir.nodes).map((n) => n.use))].sort()
-  const knowledge = meta.knowledge.map(({ name, title }) => ({
-    name, title,
-    documents: readdirSync(join(dir, 'knowledge', name)).filter((f) => /\.(md|txt|csv|html)$/.test(f)).sort()
-      .map((f) => ({ id: f.replace(/\.\w+$/, ''), filename: f, data: readFileSync(join(dir, 'knowledge', name, f), 'utf8').replace(/\r\n/g, '\n') })),
-  }))
+  const knowledge = meta.knowledge.map(({ name, title, settings, questions, access, customer, api, document_details }) => {
+    const documents = readdirSync(join(dir, 'knowledge', name)).filter((f) => /\.(md|txt|csv|html)$/.test(f)).sort()
+      .map((f) => {
+        const id = f.replace(/\.\w+$/, '')
+        return { id, filename: f, data: readFileSync(join(dir, 'knowledge', name, f), 'utf8').replace(/\r\n/g, '\n'), ...(document_details[id] ? { details: document_details[id] } : {}) }
+      })
+    // a name that is typed wrong is told here, not found out when a link is missing
+    const ids = new Set(documents.map((d) => d.id))
+    const unknown = [...Object.keys(document_details), ...questions.flatMap((q) => [...(q.document ? [q.document] : []), ...(q.documents ?? [])])].filter((id) => !ids.has(id))
+    if (unknown.length) throw new Error(`blueprint ${meta.name}: knowledge/${name}/ has no document ${[...new Set(unknown)].join(', ')} (named under document_details or questions)`)
+    return {
+      name, title, documents,
+      questions: questions.map((q) => ({ question: q.question, documents: [...new Set([...(q.document ? [q.document] : []), ...(q.documents ?? [])])] })),
+      ...(settings ? { settings } : {}),
+      ...(access ? { access } : {}),
+      ...(customer ? { customer } : {}),
+      ...(api === undefined ? {} : { api }),
+    }
+  })
+  const assistants = meta.assistants.map((a) => ({ name: a.name, title: a.title, workflow: a.workflow ?? meta.name, settings: a.settings }))
   return {
     knowledge,
+    assistants,
     meta, dir, workflowYaml, ir, prompts, cases, componentsUsed,
     components: parts.components ?? [],
     models: parts.models ?? defaultModels,

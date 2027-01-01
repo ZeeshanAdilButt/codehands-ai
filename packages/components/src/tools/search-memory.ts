@@ -7,6 +7,7 @@ import type { Tool } from '@ap/ports'
 export const searchMemory: Tool = {
   name: 'search-memory',
   description: 'Looks up approved memories by words. Returns the best matches with a score (how many words matched).',
+  readOnly: true,
   async call(input, { memory }) {
     if (!memory) throw new Error('search-memory needs the memory service, and this platform did not provide one')
     const { query, limit } = input as { query: string; limit?: number }

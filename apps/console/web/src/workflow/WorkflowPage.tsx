@@ -1,6 +1,9 @@
 import { tookFromFiles } from '../draft-behind'
 import { Suspense, lazy, useContext, useEffect, useMemo, useState } from 'react'
 import { ApiError, Hosted, POST, getTenant, useGet } from '../api'
+import type { WaitingAssistant } from '../assistants'
+import { ConfirmRefusal, SetupReport, refusedFor, type Refused } from '../SetupReport'
+import type { DocumentsChat } from '../setup-report'
 import { cannotChange, type RebuildCheck } from '../ask-start'
 import { boxStats } from '../canvas-stats'
 import { Canvas, type Graph } from '../Canvas'
@@ -57,6 +60,9 @@ export function WorkflowPage({ folder, workflow, owner }: { folder?: string; wor
   const [deploys, setDeploys] = useState(0)
   // what the last deploy still needs, shown until the page is left
   const [needsStaging, setNeedsStaging] = useState<string[]>()
+  // what the last deploy set up besides the workflow, and a refusal that a button can mend
+  const [setup, setSetup] = useState<{ setup?: DocumentsChat; waiting?: WaitingAssistant[] }>()
+  const [refused, setRefused] = useState<Refused>()
   // prompts that changed on screen and in the file, and what was already answered for earlier ones
   const [conflicts, setConflicts] = useState<PromptConflict[]>([])
   const [answers, setAnswers] = useState<PromptChoices>({})
@@ -79,6 +85,8 @@ export function WorkflowPage({ folder, workflow, owner }: { folder?: string; wor
       setConflicts([])
       setAnswers({})
       toast(`Deployed as draft. ${tookFromFiles(r)}`.trim())
+      setRefused(undefined)
+      setSetup({ setup: r.documentsAndChat, waiting: r.assistantsWaiting })
       c.reload()
       wf.reload()
       setDeploys((n) => n + 1)
@@ -88,7 +96,8 @@ export function WorkflowPage({ folder, workflow, owner }: { folder?: string; wor
       if (found) {
         setAnswers(promptChoices)
         setConflicts(found)
-      } else toast((e as Error).message, true)
+      } else if (refusedFor(e)) setRefused(refusedFor(e))
+      else toast((e as Error).message, true)
     } finally {
       setBusy(false)
     }
@@ -118,6 +127,9 @@ export function WorkflowPage({ folder, workflow, owner }: { folder?: string; wor
           <b>Deployed as draft.</b>{needsStaging.length > 0 && <> Drafts use test connections. Set these up on <a href="#/connections">Connections</a>: {needsStaging.join(', ')}.</>}
         </Notice>
       )}
+
+      {refused && <ConfirmRefusal refused={refused} onDone={() => { setRefused(undefined); toast('Confirmed. Deploy as draft again.') }} />}
+      {setup && <SetupReport setup={setup.setup} waiting={setup.waiting} folder={folder ?? undefined} />}
 
       {tab === 'try' && (blocked ? <EmptyState icon="flask" title="It can be tried once the problems above are fixed" /> : name ? <Bench key={name} workflow={name} owner={owner} onSteps={() => goTo('canvas')} onVersions={() => wf.reload()} /> : <Skeleton h={320} />)}
       {tab === 'canvas' && <CanvasTab key={folder ?? name} folder={folder} d={d} name={name} labels={labels} known={wf.status === 404 || !!wf.data} reload={c.reload} onCode={hosted ? undefined : (id) => goTo('code', { step: id })} step={Q.get('step')} />}

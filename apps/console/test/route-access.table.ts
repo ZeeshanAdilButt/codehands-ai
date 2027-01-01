@@ -9,6 +9,10 @@
  * - workspace: one workspace's data. It is called with workspace B's ids under workspace A's header, and must give
  *   nothing of B away and change nothing of B's. `control` is what the same call answers under B's own header, which
  *   shows the ids in it are real.
+ * - key: a route for other products (/v1/x). It opens to a key of a workspace and to nothing else, and the workspace
+ *   comes from the key, so there is no header to ask for another one with. It is called by a signed-in person (401),
+ *   by a key of workspace A with workspace B's names and ids (nothing of B, nothing of B changed), and by a key of B
+ *   (`control`). What one key may reach inside its own workspace is checked in tests/external-api-isolation.test.ts.
  */
 
 /** What was made in workspace B (the same names exist in workspace A, with other content). */
@@ -37,10 +41,27 @@ export interface Fixtures {
   user: string
   interview: string
   build: string
+  /** A conversation with the assistant `shared-assistant`. */
+  conversation: string
+  /** A key for other products, made through the console. */
+  apiKey: string
+  /** A conversation with `open-assistant`, the one that is open to other products. */
+  openConversation: string
 }
 
 export type Entry =
   | { kind: 'public' | 'self' | 'global' | 'local'; why: string }
+  | {
+      kind: 'key'
+      /** The scope a key needs, as the permission table has it. */
+      scope: string
+      params?: Record<string, (f: Fixtures) => string>
+      body?: (f: Fixtures) => unknown
+      /** Statuses expected from a key of B. Default 200, 201, 202. */
+      control?: number[]
+      /** A write (not GET) that changes nothing. */
+      reads?: true
+    }
   | {
       kind: 'workspace'
       params?: Record<string, (f: Fixtures) => string>
@@ -62,6 +83,7 @@ const pub = (why: string): Entry => ({ kind: 'public', why })
 const self = (why: string): Entry => ({ kind: 'self', why })
 const global = (why: string): Entry => ({ kind: 'global', why })
 const local = (why: string): Entry => ({ kind: 'local', why })
+const x = (scope: string, o: Omit<Extract<Entry, { kind: 'key' }>, 'kind' | 'scope'> = {}): Entry => ({ kind: 'key', scope, ...o })
 
 const run = { id: (f: Fixtures) => f.run }
 const wf = { name: (f: Fixtures) => f.wf }
@@ -71,6 +93,13 @@ const key = { key: () => 'shared-prompt' }
 const customer = { id: () => 'shared-customer' }
 const judge = { id: (f: Fixtures) => f.judge }
 const base = { base: () => 'shared-base' }
+const doc = { ...base, id: () => 'shared-document' }
+const assistant = { name: () => 'shared-assistant' }
+// what the routes for other products are called with: a collection and an assistant that are open to them
+const open = { name: () => 'open-base' }
+const openDoc = { ...open, id: () => 'open-document' }
+const openAssistant = { name: () => 'open-assistant' }
+const openTalk = { id: (f: Fixtures) => f.openConversation }
 const memory = { id: (f: Fixtures) => f.memory }
 const rule = { id: (f: Fixtures) => f.rule }
 const sched = { id: (f: Fixtures) => f.schedule }
@@ -247,9 +276,54 @@ export const TABLE: Record<string, Entry> = {
   'GET /v1/knowledge/:base/questions': w({ params: base }),
   'POST /v1/knowledge/:base/questions': w({ params: base, body: () => ({ question: 'another', documents: [] }) }),
   'POST /v1/knowledge/:base/compare': w({ params: base, reads: true }),
+  // the seeded document was replaced once, so version 1 is an earlier content that can be read and brought back
+  'GET /v1/knowledge/:base/documents/:id/versions': w({ params: doc }),
+  'GET /v1/knowledge/:base/documents/:id/versions/:n': w({ params: { ...doc, n: () => '1' } }),
+  'POST /v1/knowledge/:base/documents/:id/versions/:n/restore': w({ params: { ...doc, n: () => '1' } }),
+  // nothing is missing from the index, so nothing is written
+  'POST /v1/knowledge/:base/reindex': w({ params: base, body: () => ({}), reads: true }),
+  'POST /v1/knowledge/:base/bench': w({ params: base, body: () => ({ a: {}, b: { search: { take: 2 } }, save: true }) }),
+  'GET /v1/knowledge/:base/bench': w({ params: base }),
   'DELETE /v1/knowledge/:base/questions/:id': w({ params: { ...base, id: () => '1' } }),
   'DELETE /v1/knowledge/:base/documents/:id': w({ params: { ...base, id: () => 'shared-document' } }),
   'DELETE /v1/knowledge/:base': w({ params: base }),
+
+  // ---- chat assistants and their conversations ----
+  'GET /v1/assistants': w(),
+  'POST /v1/assistants': w({ body: () => ({ title: 'Another assistant' }) }),
+  'GET /v1/assistants/tools': w({ same: 'the tools of the platform, and no connection of either workspace names a tool' }),
+  'GET /v1/assistants/:name': w({ params: assistant }),
+  'PATCH /v1/assistants/:name': w({ params: assistant, body: () => ({ title: 'changed' }) }),
+  // a message that carries a conversation of B: under A's header there is no such conversation
+  'POST /v1/assistants/:name/ask': w({ params: assistant, body: (f) => ({ message: 'And then?', conversation: f.conversation }) }),
+  'GET /v1/assistants/:name/conversations': w({ params: assistant }),
+  'GET /v1/conversations/:id': w({ params: { id: (f) => f.conversation } }),
+  'DELETE /v1/assistants/:name': w({ params: assistant }),
+
+  // ---- keys for other products ----
+  'GET /v1/api-keys': w(),
+  'POST /v1/api-keys': w({ body: () => ({ name: 'another key', scopes: ['chat'] }) }),
+  'DELETE /v1/api-keys/:id': w({ params: { id: (f) => f.apiKey } }),
+
+  // ---- what another product calls with a key ----
+  'GET /v1/x/collections': x('documents.read'),
+  'POST /v1/x/collections': x('settings.write', { body: () => ({ title: 'Another open base' }) }),
+  'GET /v1/x/collections/:name': x('settings.read', { params: open }),
+  'PATCH /v1/x/collections/:name': x('settings.write', { params: open, body: () => ({ title: 'changed' }) }),
+  'GET /v1/x/collections/:name/documents': x('documents.read', { params: open }),
+  'POST /v1/x/collections/:name/documents': x('documents.write', { params: open, body: () => ({ title: 'New', data: 'Some text.' }) }),
+  'GET /v1/x/collections/:name/documents/:id': x('documents.read', { params: openDoc }),
+  'PUT /v1/x/collections/:name/documents/:id': x('documents.write', { params: openDoc, body: () => ({ data: 'Other words under the same id.' }) }),
+  'POST /v1/x/collections/:name/reindex': x('documents.write', { params: open, body: () => ({}), reads: true }),
+  'POST /v1/x/collections/:name/search': x('documents.read', { params: open, body: () => ({ question: 'what does the document say' }), reads: true }),
+  'GET /v1/x/assistants': x('chat'),
+  'GET /v1/x/assistants/:name': x('chat', { params: openAssistant }),
+  'PATCH /v1/x/assistants/:name': x('settings.write', { params: openAssistant, body: () => ({ title: 'changed' }) }),
+  // a message that carries a conversation of B, and the two routes that read one
+  'POST /v1/x/assistants/:name/ask': x('chat', { params: openAssistant, body: (f) => ({ message: 'And then?', conversation: f.openConversation }) }),
+  'GET /v1/x/conversations/:id': x('chat', { params: openTalk }),
+  'GET /v1/x/conversations/:id/turns/:turn': x('chat', { params: { ...openTalk, turn: () => '1' } }),
+  'DELETE /v1/x/collections/:name/documents/:id': x('documents.write', { params: openDoc }),
 
   // ---- customers of a client ----
   'GET /v1/customers': w(),
@@ -400,6 +474,7 @@ export const TABLE: Record<string, Entry> = {
   'GET /api/workflows/:name/folder': w({ params: wf, same: 'only the name of the folder, which is the same in both; code-tab.test.ts checks that a folder of the other is not found' }),
   'POST /api/workflows/:name/folder': w({ params: { name: () => 'no-such-workflow' }, control: [404], reads: true }),
   'POST /api/workflows/:name/example': w({ params: { name: () => 'no-such-workflow' }, control: [404], reads: true }),
+  'POST /api/workflows/:name/assistants': w({ params: wf, reads: true, same: 'the seeded workflow came from a blueprint with no assistant, so there is none to make or to wait for' }),
   'GET /api/clients/:name/file': w({ params: client, query: () => 'path=notes.md' }),
   'PUT /api/clients/:name/file': w({ params: client, body: () => ({ path: 'no-such-file.md', content: 'x', hash: 'x' }), control: [404], reads: true }),
   'GET /api/clients/:name/changes': w({ params: client }),
@@ -410,6 +485,8 @@ export const TABLE: Record<string, Entry> = {
   'GET /api/clients/:name/tables': w({ params: client }),
   'PUT /api/clients/:name/tables': w({ params: client, body: () => ({ content: 'tables: {}\n' }) }),
   'POST /api/clients/:name/tables/apply': w({ params: client, body: () => ({ hash: 'none' }), control: [200, 400, 409], reads: true }),
+  // the folder of the fixtures has neither knowledge.yaml nor assistants.yaml, so nothing is made
+  'POST /api/clients/:name/documents-chat': w({ params: client, reads: true }),
   'GET /api/clients/:name/rebuild-check': w({ params: client }),
   'POST /api/clients/:name/edit': w({ params: client, body: (f) => ({ edit: { op: 'set-model', id: f.box, model: 'fake-reader' } }) }),
   'POST /api/clients/:name/builds': w({ params: client, body: () => ({ provider: 'scripted', boxes: ['no-such-box'] }), control: [400], reads: true }),

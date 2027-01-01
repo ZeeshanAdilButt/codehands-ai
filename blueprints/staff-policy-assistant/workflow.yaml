@@ -1,0 +1,24 @@
+workflow: staff-policy-assistant
+description: One question of a member of staff. The assistant answers from the policies, and the office manager takes over when the answer says so.
+nodes:
+  message:
+    use: triggers/chat
+    label: A question arrives
+  answer:
+    use: agents/assistant
+    label: Answer from the policies
+    in: { message: $.trigger.message, history: $.trigger.history, settings: $.trigger.settings, misses: $.trigger.misses }
+  handover:
+    use: decisions/rules
+    label: Does a person take over?
+    config: { rules: [data.handover exists] }
+    in: { data: $.nodes.answer }
+  manager:
+    use: reviews/person
+    label: The office manager answers
+    config: { who: the office manager, question: "This question was passed to you. Write the reply for the person who asked in the field \"answer\", or as your comment, and approve." }
+    in: { data: $.nodes.answer.forPerson, why: $.nodes.answer.handover.reason }
+edges:
+  - message -> answer
+  - answer -> handover
+  - handover.yes -> manager

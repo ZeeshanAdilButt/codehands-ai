@@ -1,4 +1,8 @@
-import type { Permission } from '@ap/services'
+import type { KeyScope, Permission } from '@ap/services'
+import { ASSISTANT_GATES } from './gates/assistants.ts'
+import { EXTERNAL_GATES } from './gates/external.ts'
+import { KEY_GATES } from './gates/keys.ts'
+import { KNOWLEDGE_GATES } from './gates/knowledge.ts'
 
 /**
  * What each route needs. The guard in `auth.ts` reads this table before any handler runs, and a route with no
@@ -10,8 +14,18 @@ import type { Permission } from '@ap/services'
  * - a permission: the role in the chosen workspace must hold it (see packages/services/src/accounts/roles.ts).
  *   `tenantless` marks routes that work across workspaces (lists of workspaces, members, invitations); their
  *   handlers narrow the answer to what the person may see.
+ * - `{ key: scope }`: a route for other products (all under /v1/x). Only a key made for them (`chk_...`) that holds
+ *   the scope opens it: no session, no cookie and not the shared API key. The workspace comes from the key.
  */
-export type Gate = 'public' | 'session' | { perm: Permission; tenantless?: boolean }
+export type Gate = 'public' | 'session' | { perm: Permission; tenantless?: boolean } | KeyGate
+
+/** `perm` and `tenantless` are named so that code which reads them off any gate still compiles; a key gate never has them. */
+export type KeyGate = { key: KeyScope; perm?: undefined; tenantless?: undefined }
+
+export const isKeyGate = (g: Gate | undefined): g is KeyGate => typeof g === 'object' && 'key' in g && g.key !== undefined
+
+// the caller of a key route, for the handlers behind such a gate
+export { keyOf, type KeyCaller } from './context.ts'
 
 const P = (perm: Permission, tenantless = false): Gate => ({ perm, tenantless })
 
@@ -275,6 +289,11 @@ export const ROUTES: Record<string, Gate> = {
   'PUT /v1/retention': P('retention.purge'),
   'POST /v1/retention/purge': P('retention.purge'),
 
+  // ---- documents and chat assistants: each list is in its own file under gates/ ----
+  ...KNOWLEDGE_GATES,
+  ...ASSISTANT_GATES,
+  ...KEY_GATES,
+  ...EXTERNAL_GATES,
   // ---- judges for open texts ----
   'POST /v1/judges/:id/versions/:version/use': P('quality.write'),
   'POST /v1/judges/:id/compare-versions': P('quality.write'),

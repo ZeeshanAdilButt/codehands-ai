@@ -19,6 +19,7 @@ export const SDK_SOURCES: { from: string; to: string }[] = [
   { from: 'packages/ports/src/index.ts', to: 'ports/index.ts' },
   { from: 'packages/ports/src/documents.ts', to: 'ports/documents.ts' },
   { from: 'packages/ports/src/mail.ts', to: 'ports/mail.ts' },
+  // the ports' index exports the shapes of a chat assistant, so the copy needs the file
   { from: 'packages/components/src/define.ts', to: 'components/define.ts' },
   { from: 'packages/components/src/schemas.ts', to: 'components/schemas.ts' },
 ]
@@ -110,7 +111,7 @@ export function vendorSdk(projectRoot: string, src: SdkSources) {
     if (!existsSync(from)) throw new Error(`The SDK source ${f.from} is missing from ${src.root}.`)
     mkdirSync(dirname(join(dir, f.to)), { recursive: true })
     let text = readFileSync(from, 'utf8').replace(/\r\n/g, '\n')
-    if (f.to === 'ports/index.ts') text = text.replace(/^export \* from '\.\/(?:recording|state|child-env|waits|messages|called-runs|model-files)\.ts'\n?/gm, '')
+    if (f.to === 'ports/index.ts') text = text.replace(/^export \* from '\.\/(?:recording|state|child-env|waits|messages|called-runs|model-files|assistants)\.ts'\n?/gm, '')
     writeFileSync(join(dir, f.to), text)
   }
   writeFileSync(join(dir, 'core', 'index.ts'), CORE_INDEX)

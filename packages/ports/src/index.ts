@@ -223,6 +223,12 @@ export interface ComponentContext {
   feedback: string[]
   customer?: string
   /**
+   * True when the run is a turn of a conversation that the assistant service started, or a replay of such a run.
+   * The engine sets it from how the run was started, never from the input, so a caller of the route that starts
+   * runs cannot claim it. Only then does the assistant box take the settings that came with the message.
+   */
+  chatTurn?: boolean
+  /**
    * Fires when this try is over: it took longer than the box's `timeout`, or the pass stopped. Every other member here
    * already refuses from then on; a box that waits on something of its own should watch it too.
    */
@@ -335,6 +341,8 @@ export interface KnowledgePassage {
   match: number
   /** Its place and score in each way of searching that found it. */
   by: Record<string, { rank: number; score: number }>
+  /** The web address of its document, from the document's detail `url`. Only an http or https address is given. */
+  link?: string
 }
 export interface KnowledgeAnswer {
   found: boolean
@@ -348,6 +356,8 @@ export interface KnowledgeAnswer {
 /** Searches the documents of the workspace (see packages/documents/src/knowledge). */
 export interface KnowledgeReader {
   search(base: string, question: string, opts?: { take?: number; tags?: string[]; signal?: AbortSignal; /** The model of the box that asks, so that its run counts and keeps the call. */ model?: Model }): Promise<KnowledgeAnswer>
+  /** The collections this scope may read. */
+  bases?(): Promise<{ name: string; title: string; customer?: string }[]>
 }
 
 /**
@@ -385,6 +395,11 @@ export interface Tool {
    * doing it. `read` marks a call that asks for data: with no recorded run at all it stays a miss.
    */
   standIn?: { answer: unknown; read?: boolean; /** Also in a box that is not an Action. */ anyBox?: boolean }
+  /**
+   * The tool only looks data up: a call stores and changes nothing. The list of tools an assistant may be given says
+   * so to the person who ticks it. It changes nothing about how a run or a replay goes (that is `standIn`).
+   */
+  readOnly?: boolean
   call(input: unknown, deps: ToolDeps): Promise<unknown>
 }
 
@@ -557,3 +572,4 @@ export * from './waits.ts'
 export * from './messages.ts'
 export * from './called-runs.ts'
 export * from './model-files.ts'
+export * from './assistants.ts'

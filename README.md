@@ -59,6 +59,8 @@ Short version. Each row links to the full explanation in [docs/why.md](docs/why.
 | **Bundles and labels**: frozen deploys, undo by moving a label | Deploy means overwrite, rollback means panic | [9](docs/why.md#9-bundles-and-labels-ship-and-undo) |
 | **A model gateway with prices and budgets** | Surprise bills, one provider outage stops everything | [10](docs/why.md#10-many-models-one-gateway-a-budget) |
 | **[Knowledge](docs/knowledge.md)**: your documents, searched by words and by meaning | The model answers from what it remembers, not from your policy | [guide](docs/knowledge.md) |
+| **[Assistants](docs/assistants.md)**: a chat that answers from the documents, tables and tools it was given, names its sources and hands over to a person by rules in code | A chatbot that answers beyond what it was given, and nobody can see why | [guide](docs/assistants.md) |
+| **[Keys for other products](docs/external-api.md)**: a shop, a portal or a help widget's server keeps documents up to date and talks to an assistant, with scopes and a customer per key | Another product needs the whole admin key to ask one question | [guide](docs/external-api.md) |
 | **Memory a person approves** | The system teaches itself wrong things | [11](docs/why.md#11-memory-that-a-person-approves) |
 | **Least power**: declared tools, vault secrets, per-client data walls | One bad email reaches the whole database | [12](docs/why.md#12-tools-connections-and-secrets-least-power) |
 | **Monitoring and alerts** | The client tells you first | [13](docs/why.md#13-monitoring-that-tells-you-before-the-client-does) |

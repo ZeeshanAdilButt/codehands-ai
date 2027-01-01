@@ -1,0 +1,68 @@
+name: order-desk-assistant
+title: Order desk chat for order status, shipping and returns
+summary: Business customers ask in a chat where an order is and how shipping and returns work. The assistant reads the status from your order list, answers from your shipping and returns pages, and uses what was agreed with that one customer. The order desk lead takes over for damaged goods, complaints, or when the customer asks for a person.
+problem: The order desk spends the day on "where is my order" and on the same questions about pallets and returns, and the terms agreed with single customers live in the heads of two people.
+business_types: [wholesale, distribution, office supply, b2b services]
+tags: [chat, assistant, order status, shipping, returns, order list, customer terms, handover]
+knowledge:
+  - name: shipping-returns
+    title: Shipping and returns pages
+    why: the rules for shipping, delivery, returns and damaged goods that every customer gets
+    # how the pages are cut and searched, where that differs from the defaults
+    settings:
+      chunk: { by: headings, size: 900, overlap: 0 }
+      search: { methods: [keyword, fuzzy], take: 3, strictness: strict }
+    settings_why: Every page has a heading for each rule, so a passage is one rule under its heading and never mixes two rules. The pages are searched by their words, and a word with a typing mistake or another ending (cancelled, cancel) still counts. The bench question with "parsel" is found only because typing mistakes are allowed. Strict hands over a passage only when it covers almost half of the question or more, because an answer made from the wrong rule costs more than saying that nothing was found. On the bench questions strict is what keeps the two questions with no answer silent. The cut and the limit of 3 passages change no number there.
+    # only the workflow of this blueprint may search it
+    access: { workflows: [order-desk-assistant] }
+    # for the test bench: each question with the page that answers it. The last two are answered by no page.
+    questions:
+      - { question: How much does it cost to ship a pallet?, document: shipping }
+      - { question: How long does a parcel take?, document: shipping }
+      # a typing mistake on purpose
+      - { question: How long does a parsel take?, document: shipping }
+      - { question: What does the status packed mean?, document: order-status }
+      - { question: How long do I have to return goods?, document: returns }
+      - { question: Do I need a return number?, document: returns }
+      - { question: What should I check before I sign for the delivery?, document: delivery-day }
+      - { question: What do I do when goods are missing?, document: damaged-goods }
+      - { question: Can I still cancel my order?, document: order-changes }
+      - { question: Do you rent out forklifts? }
+      - { question: Do you deliver on a public holiday? }
+  - name: harbor-cafe-terms
+    title: Agreed terms for Harbor Cafe
+    why: what was agreed with one customer. It is read in the conversations of that customer only, and is one short page, so it keeps the default settings.
+    customer: harbor-cafe
+assistants:
+  - name: order-desk
+    title: Order desk chat
+    why: answers where an order is and how shipping and returns work, so the order desk reads only what needs a person
+    # workflow is left out: the assistant runs the workflow of this blueprint, which starts with triggers/chat
+    settings:
+      instructions: You are the order desk of Quillmere Office Supply and answer business customers. Be short and exact. Look an order up only when the customer gave the order number and the postcode of the delivery address, and search the order list with both. Never read out an order that was found without the postcode.
+      knowledge: [shipping-returns]
+      # also the collections that belong to the customer of the conversation, such as harbor-cafe-terms
+      customerKnowledge: true
+      # the order list: a data table of the workspace, read with table-find
+      tables: [desk_orders]
+      # a customer sees the title of each page the answer rests on. The pages are rules for customers, the order list is not shown.
+      show: { customer: titles, admin: full }
+      nothingFound: "I could not find this in our shipping and returns pages or in the order list. To look an order up I need the order number and the postcode of the delivery address. You can also ask for a person."
+      handover:
+        whenAsked: true
+        # these always go to a person, whatever the pages say
+        topics: [damaged, complaint]
+        to: the order desk lead
+        message: "I have passed this to the order desk. A colleague will answer here."
+      # no other product calls it
+      api: false
+people_in_the_loop:
+  - The order desk lead, when a customer writes about damaged goods or a complaint
+  - The order desk lead, when a customer asks for a person
+interview:
+  - Where is your order list kept, and which system knows the status and the tracking number?
+  - What must a customer give before an order is read out (order number and postcode, or something else)?
+  - Which terms differ for single customers, and where are they written down?
+  - Which subjects must always go to a person?
+  - Who answers when the chat hands over, and during which hours?
+  - Will customers reach the chat from your own site, or only your own people in this console?

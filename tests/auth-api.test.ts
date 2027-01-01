@@ -3,7 +3,7 @@ import { MemoryMailer } from '@ap/adapters'
 import { parseWorkflowYaml } from '@ap/core'
 import { createApp, type Platform } from '@ap/control-api'
 import { can, ROLES, type Role } from '@ap/services'
-import { ROUTES, registerRoutes } from '../apps/control-api/src/permissions.ts'
+import { ROUTES, isKeyGate, registerRoutes } from '../apps/control-api/src/permissions.ts'
 import { T, basicLib, deploy, miniPlatform, runOnce } from './helpers.ts'
 
 const PW = 'correct horse battery'
@@ -155,6 +155,8 @@ describe('routes', () => {
       // no credentials at all
       const anon = await req(undefined, method, path, method === 'GET' ? undefined : {}, { 'x-tenant-id': T })
       if (anon.status !== 401) wrong.push(`${key} with no sign-in gave ${anon.status}`)
+      // a route for other products takes a key with a scope and no role: tests/api-keys-guard.test.ts checks those
+      if (isKeyGate(gate)) continue
       // the machine key, in each role it may claim
       for (const role of ROLES) {
         if (gate === 'session') continue

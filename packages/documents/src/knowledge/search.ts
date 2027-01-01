@@ -1,8 +1,31 @@
+import { flat } from './scores.ts'
 import type { SearchMethod, SearchSettings, Strictness } from './types.ts'
 
 const STOP = new Set('a an and are as at be been but by can could did do does for from had has have he her his how i if in into is it its me my no not of on or our she so than that the their them then there these they this to us was we were what when where which who why will with would you your please hi hello thanks thank dear regards'.split(' '))
 /** Scripts written without spaces: every two characters are a word. */
 const NO_SPACES = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]/u
+
+/**
+ * Where `exact` does not ask for the edge of a word: scripts written without spaces, and Korean, which joins small words
+ * to the one before.
+ */
+const JOINED = /[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Thai}\p{scx=Lao}\p{scx=Khmer}\p{scx=Myanmar}\p{scx=Hangul}]/u
+const inWord = (c: string) => /[\p{L}\p{M}\p{N}]/u.test(c) && !JOINED.test(c)
+
+/** Whether what stands from `from` to `to` is there as a whole: not a piece of a longer word or number. */
+function whole(text: string, from: number, to: number): boolean {
+  const first = String.fromCodePoint(text.codePointAt(from)!)
+  const last = [...text.slice(Math.max(from, to - 2), to)].at(-1)!
+  const before = [...text.slice(Math.max(0, from - 2), from)].at(-1) ?? ''
+  const after = text.codePointAt(to) === undefined ? '' : String.fromCodePoint(text.codePointAt(to)!)
+  if ((inWord(first) && inWord(before)) || (inWord(last) && inWord(after))) return false
+  // 4.1 is not a piece of 4.1.2, of 3.4.1 or of 4,10
+  if (/\p{N}/u.test(first) && /\p{N}[.,/-]$/u.test(text.slice(Math.max(0, from - 3), from))) return false
+  return !(/\p{N}/u.test(last) && /^[.,/-]\p{N}/u.test(text.slice(to, to + 3)))
+}
+
+/** One apostrophe and one quotation mark for all the ways they are typed, then as `flat`. */
+const plainOf = (s: string) => flat(s.replace(/[\u2018\u2019\u201a\u201b\u2032\u00b4\u02bc\uff07`]/g, "'").replace(/[\u201c\u201d\u201e\u201f\u00ab\u00bb\u300c\u300d\u300e\u300f\uff02]/g, '"'))
 
 /** Word endings are taken off the same way in documents and questions, so `charged` finds `charges`. */
 function stem(w: string): string {
@@ -17,13 +40,15 @@ function stem(w: string): string {
   return s.length > 3 && s.endsWith('e') ? s.slice(0, -1) : s
 }
 
-export function wordsOf(text: string): string[] {
+/** `codes`: a name that ends in a number, such as WT-1, is one word and not also its parts. */
+export function wordsOf(text: string, codes = false): string[] {
   const out: string[] = []
   const plain = text.normalize('NFKD').replace(/(?<=\p{Script=Latin})\p{M}+/gu, '').toLowerCase()
   for (const [w] of plain.matchAll(/[\p{L}\p{N}][\p{L}\p{M}\p{N}]*(?:[-_./][\p{L}\p{M}\p{N}]+)*/gu)) {
     const parts = w.split(/[-_./]/)
     // a number such as SKU-1042 is found as it is written and without the dash
     if (parts.length > 1 && /\d/.test(w)) out.push(parts.join(''))
+    if (codes && parts.length > 1 && /\d$/.test(w)) continue
     for (const p of parts) {
       if (NO_SPACES.test(p) && [...p].length > 1) { const c = [...p]; for (let i = 0; i + 1 < c.length; i++) out.push(c[i]! + c[i + 1]!) }
       else if (p.length > 1 || /\d/.test(p) ? !STOP.has(p) : false) out.push(stem(p))
@@ -42,6 +67,8 @@ export interface IndexedPassage {
   /** Title and headings: a word in them counts twice. */
   head: string
   body: string
+  /** The words of the document alone, without what a model wrote about the passage. `exact` looks only here and in the head. Missing: the body. */
+  own?: string
   /** Of length 1, so that a product of two is their cosine. */
   vector?: number[] | null
 }
@@ -66,6 +93,7 @@ export class PassageIndex {
   private lengths: number[] = []
   private mean = 1
   private shapes: [string, Set<string>][] | undefined
+  private plain: string[] | undefined
   /** The best score of questions that have nothing to do with the documents. */
   readonly noise: { middle: number; spread: number } | undefined
   /** `strangers`: the vectors of `STRANGERS` by the same model. With them the index knows what an unrelated question scores here. */
@@ -128,6 +156,46 @@ export class PassageIndex {
     return [...score].map(([at, s]) => ({ at, score: s.score, match: Math.min(1, s.got / need) })).sort((a, b) => b.score - a.score || a.at - b.at)
   }
 
+  /**
+   * `exact`: the passages that hold the phrases of the question word for word. The score is how often they stand there,
+   * the match the share of the phrases that do.
+   */
+  phrases(question: string, may: (at: number) => boolean): Found[] {
+    const asked = phrasesOf(question)
+    if (!asked.length) return []
+    // a line break between the head and the words, which no phrase has, so that none is found across the two
+    this.plain ??= this.passages.map((p) => `${plainOf(p.head)}\n${plainOf(p.own ?? p.body)}`)
+    const out: Found[] = []
+    for (const [at, text] of this.plain.entries()) {
+      if (!may(at)) continue
+      let got = 0
+      let times = 0
+      for (const phrase of asked) {
+        let n = 0
+        for (let i = text.indexOf(phrase); i >= 0;) {
+          const here = whole(text, i, i + phrase.length)
+          if (here) n++
+          i = text.indexOf(phrase, i + (here ? phrase.length : 1))
+        }
+        if (n) { got++; times += n }
+      }
+      if (got) out.push({ at, score: times, match: got / asked.length })
+    }
+    return out.sort((a, b) => b.match - a.match || b.score - a.score || a.at - b.at)
+  }
+
+  /**
+   * `terms`: the share of the question's words that a passage has. Every word counts the same, however rare it is. Of
+   * two with the same share, the one the word search puts first comes first.
+   */
+  share(question: string, may: (at: number) => boolean): Found[] {
+    const asked = [...new Set(wordsOf(question, true))]
+    const got = new Map<number, number>()
+    for (const w of asked) for (const [i] of this.terms.get(w) ?? []) if (may(i)) got.set(i, (got.get(i) ?? 0) + 1)
+    const tie = new Map(this.words(question, false, may).map((f) => [f.at, f.score]))
+    return [...got].map(([at, n]) => ({ at, score: n / asked.length, match: n / asked.length })).sort((a, b) => b.score - a.score || (tie.get(b.at) ?? 0) - (tie.get(a.at) ?? 0) || a.at - b.at)
+  }
+
   meaning(vector: number[], may: (at: number) => boolean): Found[] {
     const out: Found[] = []
     for (const [at, p] of this.passages.entries()) {
@@ -138,6 +206,25 @@ export class PassageIndex {
     }
     return out.sort((a, b) => b.score - a.score || a.at - b.at)
   }
+}
+
+/**
+ * The pairs of quotation marks. A straight one after a digit opens nothing, as it is the mark for inches. A single curly
+ * one closes only where no letter follows, as the same mark is the apostrophe.
+ */
+const QUOTED = /(?<!\p{N})"([^"]+)"|\u201e([^\u201c\u201d"]+)[\u201c\u201d"]|\u201c([^\u201d]+)\u201d|\u00ab([^\u00bb]+)\u00bb|\u2039([^\u203a]+)\u203a|\u2018(.+?)\u2019(?![\p{L}\p{N}])|\u201a(.+?)[\u2018\u2019](?![\p{L}\p{N}])|\u300c([^\u300d]+)\u300d|\u300e([^\u300f]+)\u300f/gu
+const trimmed = (s: string) => plainOf(s).replace(/^[\s.,;:!?"]+|[\s.,;:!?"]+$/g, '')
+
+/**
+ * What `exact` looks for: the parts of a question between quotation marks, or all of it when it has none. Capital
+ * letters, the amount of white space, the kind of apostrophe or quotation mark, a mark at either end (`fee?`) and
+ * brackets around all of it do not count.
+ */
+export function phrasesOf(question: string): string[] {
+  const quoted = [...question.matchAll(QUOTED)].map((m) => trimmed(m.slice(1).find((g) => g !== undefined)!)).filter(Boolean)
+  if (quoted.length) return [...new Set(quoted)]
+  const all = trimmed(trimmed(question).replace(/^\(([^()]*)\)$|^\[([^[\]]*)\]$/, '$1$2'))
+  return all ? [all] : []
 }
 
 export function unit(v: number[]): number[] {
@@ -181,8 +268,9 @@ export function order(index: PassageIndex, question: string, o: SearchSettings &
   const all = new Map<number, Ranked>()
   for (const method of new Set(o.methods)) {
     if (method === 'meaning' && !o.vector) continue
-    const found = method === 'meaning' ? index.meaning(o.vector!, may) : index.words(question, method === 'fuzzy', may)
-    const least = method !== 'meaning' ? LEAST[o.strictness].words : index.noise ? index.noise.middle + ABOVE[o.strictness] * index.noise.spread : LEAST[o.strictness].meaning
+    const found = method === 'meaning' ? index.meaning(o.vector!, may) : method === 'exact' ? index.phrases(question, may) : method === 'terms' ? index.share(question, may) : index.words(question, method === 'fuzzy', may)
+    // a number that a person set counts for every method; without one, the level does, as it always did
+    const least = typeof o.least === 'number' ? o.least : method !== 'meaning' ? LEAST[o.strictness].words : index.noise ? index.noise.middle + ABOVE[o.strictness] * index.noise.spread : LEAST[o.strictness].meaning
     for (const [i, f] of found.filter((x) => x.match >= least && x.score > 0).slice(0, o.candidates).entries()) {
       const r = all.get(f.at) ?? { at: f.at, score: 0, match: 0, by: {} }
       r.score += 1 / (RRF + i + 1)

@@ -23,7 +23,7 @@ export default defineComponent({
   output: z.object({
     found: z.boolean(),
     passages: z.array(z.object({
-      id: z.string(), document: z.string(), title: z.string(), heading: z.string().optional(), page: z.number(), text: z.string(), match: z.number(),
+      id: z.string(), document: z.string(), title: z.string(), heading: z.string().optional(), page: z.number(), text: z.string(), match: z.number(), link: z.string().optional(),
       by: z.record(z.string(), z.object({ rank: z.number(), score: z.number() })),
     })),
     searched: z.array(z.string()),

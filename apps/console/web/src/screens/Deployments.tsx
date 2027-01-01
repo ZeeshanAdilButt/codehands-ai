@@ -9,6 +9,7 @@ import { StarterList, toggleStarter, useStarters } from '../StarterList'
 import { scoreGate, tally } from '../score-gate'
 import { Async, Confirm, EmptyState, ErrorState, Meter, ScrollTable, RunStrip, Section, Skeleton, Tag, TextDiff, ago, dur, exact, num, pct, plural, short, statusLabel, usd, useAct, useQuery, verOf } from '../operate-ui'
 import { useWorkflowNames } from '../workflow-names'
+import { liveWords, type WaitingAssistant } from '../assistants'
 
 interface Bundle { id: string; createdAt: string; createdBy: string | null; codeRef: string | null; testScore: number | null; labels: string[]; promptVersions: Record<string, string> }
 interface Dep { labels: Record<string, { bundleId: string; splitPercent?: number }>; bundles: Bundle[]; history: { label: string; bundle_id: string | null; previous_bundle_id: string | null; by: string | null; at: string; kind: string }[] }
@@ -46,6 +47,8 @@ export function Deployments({ name }: { name?: string }) {
   const [sure, setSure] = useState(false)
   const [compare, setCompare] = useState<{ from: string; to: string }>()
   const [runLabel, setRunLabel] = useState<'draft' | 'staging' | 'live'>()
+  // what the last move to live did for the chat assistants of the workflow's blueprint
+  const [assistants, setAssistants] = useState<{ workflow: string; text: string }>()
   const agency = !!me.data?.memberships?.some((m: any) => m.role === 'agency-owner' || m.role === 'agency-builder')
   const importer = agency ? <ImportWorkflow onDone={(w) => { wfs.reload(); Q.set({ workflow: w }); d.reload() }} /> : null
 
@@ -85,6 +88,14 @@ export function Deployments({ name }: { name?: string }) {
       return POST(`/v1/workflows/${wf}/labels`, { label: move.label, bundleId: move.bundle.id, })
     }, move.kind === 'rollback' ? `${ver(move.to.id)} is live again.` : `${ver(move.bundle.id)} is ${move.label === 'live' ? 'live' : 'on staging'}.`)
     if (ok) { setMove(undefined); setSure(false) }
+    // an assistant of the blueprint can only be made once its workflow is live; a hosted server has no such route
+    if (ok && !hosted && move.kind === 'label' && move.label === 'live') {
+      const workflow = wf!
+      setAssistants(undefined)
+      await POST<{ made: string[]; waiting: WaitingAssistant[]; removed?: string[] }>(`/api/workflows/${encodeURIComponent(workflow)}/assistants`)
+        .then((r) => { const text = liveWords(r); if (text) setAssistants({ workflow, text }) })
+        .catch((e) => setAssistants({ workflow, text: `The assistants of the blueprint could not be made: ${(e as Error).message}` }))
+    }
   }
 
   return (
@@ -97,6 +108,7 @@ export function Deployments({ name }: { name?: string }) {
       {wfs.error && !wfs.data ? <section className="card"><ErrorState what="workflows" error={wfs.error} retry={wfs.reload} /></section> : !wfs.data ? <section className="card"><Skeleton rows={5} /></section> : !wf ? <section className="card"><EmptyState title="No workflow yet" action={hosted ? undefined : <a href="#/ask"><button>Ask AI to build one</button></a>}>{hosted ? 'A workflow appears here once it has been deployed to this server.' : 'Build a workflow with Ask AI, then deploy it as a draft from its client folder.'}</EmptyState></section> : d.error && !d.data ? <section className="card"><ErrorState what="the deployments" error={d.error} retry={d.reload} /></section> : !d.data ? <section className="card"><Skeleton rows={6} label="Loading the deployments" /></section> : (
         <>
           {recent.data && recent.data.items.length > 4 && <RunStrip runs={recent.data.items} max={60} say={(r) => `${ago(r.createdAt)}. ${statusLabel(r.status)}${r.error ? `: ${r.error}` : ''}`} />}
+          {assistants && assistants.workflow === wf && <p className="notice" role="status">{assistants.text}</p>}
           <section aria-label="Where each version is" className="col">
             <ol className="dp-flow">
               {FLOW.map(([label, title, hint], i) => {

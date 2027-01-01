@@ -5,9 +5,15 @@ describe('navigation', () => {
   it('groups every item under one of the four task groups', () => {
     for (const n of NAV) expect(GROUPS).toContain(n.group)
     expect(NAV.filter((n) => n.group === 'Home').map((n) => n.label)).toEqual(['Home', 'Runs', 'Review'])
-    expect(NAV.filter((n) => n.group === 'Build').map((n) => n.label)).toEqual(['Projects', 'Ask AI', 'Blueprints', 'Workflows', 'Playground', 'Prompts', 'Data', 'Knowledge', 'Customers'])
+    expect(NAV.filter((n) => n.group === 'Build').map((n) => n.label)).toEqual(['Projects', 'Ask AI', 'Blueprints', 'Workflows', 'Playground', 'Prompts', 'Data', 'Knowledge', 'Assistants', 'Customers'])
     expect(NAV.filter((n) => n.group === 'Operate').map((n) => n.label)).toEqual(['Deployments', 'Tests', 'Quality', 'Schedules', 'Alerts', 'Cost'])
-    expect(NAV.filter((n) => n.group === 'Settings').map((n) => n.label)).toEqual(['Setup', 'Connections', 'Models', 'Memory', 'People', 'Security', 'Data retention', 'AI settings', 'Database', 'Licence'])
+    expect(NAV.filter((n) => n.group === 'Settings').map((n) => n.label)).toEqual(['Setup', 'Connections', 'Models', 'Memory', 'People', 'API keys', 'Security', 'Data retention', 'AI settings', 'Database', 'Licence'])
+  })
+  it('shows API keys to the owner only, also in the desktop app and on a hosted server', () => {
+    const labels = (o: { owner: boolean; desktop: boolean; hosted?: boolean }) => navFor(o).map((n) => n.label)
+    expect(labels({ owner: false, desktop: false })).not.toContain('API keys')
+    for (const o of [{ owner: true, desktop: false }, { owner: true, desktop: true }, { owner: true, desktop: false, hosted: true }]) expect(labels(o)).toContain('API keys')
+    expect(rankCommands(NAV, 'revoke')[0]?.label).toBe('API keys')
   })
   it('hides owner and desktop items from people who cannot use them', () => {
     const labels = (o: { owner: boolean; desktop: boolean }) => navFor(o).map((n) => n.label)
@@ -49,6 +55,7 @@ describe('navigation', () => {
     expect(activeItem(items, '/proposals')?.label).toBe('Quality')
     expect(activeItem(items, '/prompts/reply.draft?for=contoso')?.label).toBe('Prompts')
     expect(activeItem(items, '/customers/contoso')?.label).toBe('Customers')
+    expect(activeItem(items, '/assistants/help-desk')?.label).toBe('Assistants')
     expect(activeItem(items, '/feedback')?.label).toBe('Quality')
     expect(activeItem(items, '/runs/abc')?.label).toBe('Runs')
     expect(activeItem(items, '/nowhere')).toBeUndefined()

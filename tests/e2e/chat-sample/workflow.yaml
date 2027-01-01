@@ -1,0 +1,24 @@
+workflow: chat-sample
+description: One turn of a chat with the shop desk. The assistant answers from what it may read, and a person takes over when the answer says so.
+nodes:
+  message:
+    use: triggers/chat
+    label: A message arrives
+  answer:
+    use: agents/assistant
+    label: Answer from the help pages
+    in: { message: $.trigger.message, history: $.trigger.history, settings: $.trigger.settings, misses: $.trigger.misses }
+  handover:
+    use: decisions/rules
+    label: Does a person take over?
+    config: { rules: [data.handover exists] }
+    in: { data: $.nodes.answer }
+  person:
+    use: reviews/person
+    label: The shop lead answers
+    config: { who: the shop lead, question: "This conversation was passed to a person. Write what the customer should be told in the field \"answer\", or as your comment, and approve." }
+    in: { data: $.nodes.answer.forPerson, why: $.nodes.answer.handover.reason }
+edges:
+  - message -> answer
+  - answer -> handover
+  - handover.yes -> person

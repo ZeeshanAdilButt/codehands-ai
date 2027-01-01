@@ -269,6 +269,8 @@ and in its cost. It is optional, because a tool can also be called outside a run
 
 The built-in `table-insert`, `table-find`, `table-update` and `table-claim` tools are the only way a box reaches a client's [data tables](console.md#data-tables).
 
+The built-in `list-knowledge` tool lists the collections of documents the run may read (its scope decides, never its input); `agents/assistant` calls it to find the collections of the customer of a conversation.
+
 **A tool that needs a new service** (reading memory was the first): add the interface to `ToolServices` in
 `packages/ports/src/index.ts`, implement it in `packages/services/src`, and add one line to `toolServices` in
 `apps/control-api/src/platform.ts`. Nothing in the harness changes, and the tool is replay-exact.
@@ -310,6 +312,10 @@ A trigger has two halves: the **component** that shapes the payload, and the **i
    source that polls or listens, add a method next to `webhook`, `pollMailbox` and `consume`; large payloads go to the
    tenant's storage first and the payload holds a reference. The kind is a free string; no type changes.
 3. A tenant adds a source with `PUT /v1/sources/:name` `{ kind, workflow, settings }`.
+
+`triggers/chat` is the trigger of a conversation with an [assistant](assistants.md): it has no source of its own, the assistant service starts one run for each message.
+
+`agents/assistant` is the box that answers such a message from the collections, tables and tools its settings allow; put it after `triggers/chat` in a workflow of your own when a turn needs more steps than the standard one.
 
 ## 7. A new workflow
 

@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { AssistantSpecSchema, KnowledgeSpecSchema, NeedsSchema, needsProblems, withoutNulls } from './documents-chat.ts'
 
 /**
  * The process spec: everything the interview learns, in one plain document. The generators turn it into
@@ -31,7 +32,8 @@ export const FieldSchema: z.ZodType<Field, unknown> = z.lazy(() =>
 ) as z.ZodType<Field, unknown>
 
 export const STEP_KINDS = ['agent', 'route', 'decision', 'code', 'review', 'action', 'for-each'] as const
-export const TRIGGER_KINDS = ['email', 'webhook', 'api', 'schedule', 'queue', 'manual'] as const
+/** `chat`: a message in a conversation with an assistant (`triggers/chat`). */
+export const TRIGGER_KINDS = ['email', 'webhook', 'api', 'schedule', 'queue', 'manual', 'chat'] as const
 
 /** Names the run state already uses. A box with one of these ids would clash with it inside the engine. */
 export const RESERVED_IDS = ['request', 'trigger', 'run', 'nodes', 'ports', 'visits', 'each', 'item', 'index']
@@ -128,6 +130,13 @@ export const ProcessSpecSchema = z.object({
   connections: z.array(ConnectionSchema).default([]),
   tests: z.array(TestCaseSchema).default([]),
   facts: FactsSchema.default({}),
+  // The three below are left out of a spec that needs none of them, so such a spec is written as it always was.
+  /** The decision, in one place: does the system need documents, a chat assistant, routes for other products, and why. */
+  needs: NeedsSchema.optional(),
+  /** Collections of documents the system answers from. */
+  knowledge: z.array(KnowledgeSpecSchema).optional(),
+  /** Chat assistants. */
+  assistants: z.array(AssistantSpecSchema).optional(),
 })
 export type ProcessSpec = z.infer<typeof ProcessSpecSchema>
 
@@ -135,6 +144,27 @@ export const emptySpec = (): ProcessSpec => ProcessSpecSchema.parse({})
 
 /** A patch: each array item says which one it changes by its key; `remove: true` deletes it. */
 const removable = <T extends z.ZodRawShape>(shape: T) => z.object({ ...shape, remove: z.boolean().optional() })
+
+/** What to send in place of a setting the builder does not know, where the model most likely meant something it does know. */
+const INSTEAD: Record<string, string> = {
+  customer: 'for a collection that each customer has for themselves send "perCustomer": true. A collection of one named customer is made by a person under Knowledge',
+  access: 'who may open a collection is set by a person under Knowledge',
+}
+
+/**
+ * A patch entry of a list that decides who reads what (collections, assistants). A setting the builder does not know
+ * is refused by its name and goes back to the model, where the other lists drop it: a dropped "customer" would make
+ * for every customer a collection that was meant for one.
+ */
+const removableKnown = <T extends z.ZodRawShape>(shape: T, what: string) =>
+  z.strictObject({ ...shape, remove: z.boolean().optional() }, {
+    error: (issue) => {
+      if (issue.code !== 'unrecognized_keys') return undefined
+      const keys = (issue as { keys?: string[] }).keys ?? []
+      const instead = keys.filter((k) => INSTEAD[k]).map((k) => ` For "${k}": ${INSTEAD[k]}.`).join('')
+      return `${keys.map((k) => `"${k}"`).join(', ')} ${keys.length === 1 ? 'is' : 'are'} not a setting of ${what} that the builder knows, so ${keys.length === 1 ? 'it' : 'they'} would be lost.${instead} It knows: ${Object.keys(shape).join(', ')}`
+    },
+  })
 export const SpecPatchSchema = z.object({
   name: ProcessSpecSchema.shape.name,
   title: z.string().optional(),
@@ -147,6 +177,10 @@ export const SpecPatchSchema = z.object({
   connections: z.array(removable({ ...ConnectionSchema.partial().shape, name: ConnectionSchema.shape.name })).optional(),
   tests: z.array(removable({ ...TestCaseSchema.partial().shape, name: z.string() })).optional(),
   facts: FactsSchema.optional(),
+  /** Only what changed of the decision. */
+  needs: NeedsSchema.partial().optional(),
+  knowledge: z.array(removableKnown({ ...KnowledgeSpecSchema.shape }, 'a collection')).optional(),
+  assistants: z.array(removableKnown({ ...AssistantSpecSchema.shape }, 'an assistant')).optional(),
 })
 export type SpecPatch = z.infer<typeof SpecPatchSchema>
 
@@ -167,6 +201,25 @@ const stripUndefined = (o: Record<string, unknown>) => Object.fromEntries(Object
 type Settings = Record<string, unknown>
 /** The settings of a box after a patch: one that is left out stays, and null takes one away. */
 const settingsOf = (was: Settings | undefined, patch: Settings): Settings => Object.fromEntries(Object.entries({ ...was, ...patch }).filter(([, v]) => v !== null))
+
+/**
+ * The entries of a patch for a list whose items have parts of their own (the settings of a collection, what an
+ * assistant shows). A part is laid over the one that is there, so a patch names only the setting it changes, and a
+ * setting sent as null is taken away.
+ */
+function withParts<T extends { name: string; remove?: boolean }>(was: { name: string }[] | undefined, items: T[], parts: string[]): T[] {
+  return items.map((item) => {
+    if (item.remove) return item
+    const old = was?.find((x) => x.name === item.name) as Record<string, unknown> | undefined
+    const out: Record<string, unknown> = { ...item }
+    for (const part of parts) {
+      const sent = (item as Record<string, unknown>)[part]
+      if (sent === undefined) continue
+      out[part] = withoutNulls({ ...((old?.[part] as Record<string, unknown> | undefined) ?? {}), ...(sent as Record<string, unknown>) })
+    }
+    return out as T
+  })
+}
 
 /** Applies a model's patch to the spec. Pure: returns a new spec and checks the result. */
 export function applyPatch(spec: ProcessSpec, patchIn: unknown): ProcessSpec {
@@ -203,7 +256,19 @@ export function applyPatch(spec: ProcessSpec, patchIn: unknown): ProcessSpec {
   const ids = new Set<string>([...(next.steps as Step[]).map((s) => s.id), trigger])
   next.edges = (next.edges as EdgeSpec[]).filter((e) => ids.has(e.from) && ids.has(e.to))
   if (patch.facts) next.facts = { ...spec.facts, ...stripUndefined(patch.facts), notes: [...new Set([...(spec.facts.notes ?? []), ...(patch.facts.notes ?? [])])] }
-  return ProcessSpecSchema.parse(next)
+  if (patch.needs) next.needs = { documents: false, assistant: false, api: false, why: '', ...(spec.needs ?? {}), ...stripUndefined(patch.needs) }
+  if (patch.knowledge) next.knowledge = upsert(spec.knowledge ?? [], withParts(spec.knowledge, patch.knowledge, ['chunk', 'search']) as any, 'name')
+  if (patch.assistants) next.assistants = upsert(spec.assistants ?? [], withParts(spec.assistants, patch.assistants, ['show', 'handover']) as any, 'name')
+  // a collection that this patch takes away leaves the lists of the assistants with it, as an arrow leaves with its box
+  const gone = new Set((patch.knowledge ?? []).filter((k) => k.remove).map((k) => k.name))
+  if (gone.size && next.assistants) next.assistants = (next.assistants as { knowledge?: string[] }[]).map((a) => (a.knowledge?.some((k) => gone.has(k)) ? { ...a, knowledge: a.knowledge.filter((k) => !gone.has(k)) } : a))
+  // an empty list is left out, so a spec that needs none of this reads as it always did
+  for (const list of ['knowledge', 'assistants'] as const) if (!next[list]?.length) delete next[list]
+  const out = ProcessSpecSchema.parse(next)
+  const problems = needsProblems(out)
+  // the sentence that carries this to the model ends it with a full stop of its own
+  if (problems.length) throw new Error(problems.join(' ').replace(/\.$/, ''))
+  return out
 }
 
 export const triggerId = (s: ProcessSpec) => s.trigger?.id ?? 'start'

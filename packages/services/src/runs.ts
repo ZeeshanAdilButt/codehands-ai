@@ -84,6 +84,14 @@ const exampleOf = (error: string | null | undefined): string => (error ?? '').re
 const ESCAPE_LIKE = /[\\%_]/g
 
 /** Read views for the Runs and Review screens, and the review answer that resumes a paused run. */
+/**
+ * What a review shows of the input of its run. For a turn of a conversation (the condition is the engine's own, see
+ * `chatTurn` there) that is the message alone: the input of such a run also carries the settings of the assistant
+ * (instructions, model, collections, tables) and the earlier turns, and everybody who may read reviews would read them.
+ */
+const sourceFor = (r: { trigger_kind?: string | null; mode?: string | null; meta?: { replay?: { chatTurn?: boolean } } | null }, input: unknown): unknown =>
+  (r.trigger_kind === 'chat' || (r.mode === 'replay' && r.meta?.replay?.chatTurn === true)) && input && typeof input === 'object' ? { message: (input as { message?: unknown }).message } : input
+
 export class RunsService {
   constructor(private root: DatabaseRoot, private queue: Queue, private executionKey?: Buffer) {}
 
@@ -315,7 +323,7 @@ export class RunsService {
       `with corrections as materialized (
          select fr.workflow, f.node_id, count(*)::int as n from feedback f join runs fr on fr.id = f.run_id group by fr.workflow, f.node_id
        )
-       select r.id, r.run_id, r.node_id, r.workflow, r.question, r.data, r.private_data, r.options, r.asked_at, r.due_at, r.escalated_at, r.escalate_to, r.need, u.customer, u.trigger_kind, u.input as run_input, u.private_input,
+       select r.id, r.run_id, r.node_id, r.workflow, r.question, r.data, r.private_data, r.options, r.asked_at, r.due_at, r.escalated_at, r.escalate_to, r.need, u.customer, u.trigger_kind, u.mode, u.meta, u.input as run_input, u.private_input,
          coalesce(c.n, 0) as corrections_before
        from reviews r join runs u on u.id = r.run_id left join corrections c on c.workflow = r.workflow and c.node_id = r.node_id
        where r.status = 'asked' and ($1::boolean is not true or u.mode = 'live') order by r.asked_at`,
@@ -326,7 +334,7 @@ export class RunsService {
       id: r.id, runId: r.run_id, nodeId: r.node_id, workflow: r.workflow, question: r.question,
       data: workingValue([tenantId, r.id, 'data'], r.data, r.private_data, this.executionKey),
       options: r.options, askedAt: iso(r.asked_at), customer: r.customer, trigger: r.trigger_kind as string | null,
-      source: workingValue([tenantId, r.run_id, 'input'], { input: r.run_input }, r.private_input, this.executionKey).input,
+      source: sourceFor(r, workingValue([tenantId, r.run_id, 'input'], { input: r.run_input }, r.private_input, this.executionKey).input),
       correctionsBefore: r.corrections_before as number,
       ...reviewTerms(r, votes),
     }))
@@ -338,7 +346,7 @@ export class RunsService {
    */
   async reviewHistory(tenantId: string, o: { limit?: number; offset?: number; workflow?: string; show?: 'corrected' | 'rejected'; liveOnly?: boolean } = {}) {
     const rows = await this.root.forTenant(tenantId).query(
-      `select v.id, v.run_id, v.node_id, v.workflow, v.question, v.data, v.answer, v.answered_by, v.asked_at, v.answered_at, u.customer, u.trigger_kind, u.input as run_input,
+      `select v.id, v.run_id, v.node_id, v.workflow, v.question, v.data, v.answer, v.answered_by, v.asked_at, v.answered_at, u.customer, u.trigger_kind, u.mode, u.meta, u.input as run_input,
          f.before as fb_before, f.after as fb_after, f.used_later,
          (select count(*)::int from memories m where ((m.evidence is null and m.source_run_id = v.run_id) or m.evidence @> jsonb_build_array(jsonb_build_object('id', f.id))) and m.status <> 'rejected') as memories_made,
          (select coalesce(sum(m.uses),0)::int from memories m where ((m.evidence is null and m.source_run_id = v.run_id) or m.evidence @> jsonb_build_array(jsonb_build_object('id', f.id))) and m.status = 'approved') as memory_uses,
@@ -353,7 +361,7 @@ export class RunsService {
       const a = (r.answer ?? {}) as { decision?: string; changes?: Record<string, unknown>; comment?: string }
       return {
         id: r.id as string, runId: r.run_id as string, nodeId: r.node_id as string, workflow: r.workflow as string, question: r.question as string, customer: r.customer as string | null, trigger: r.trigger_kind as string | null,
-        data: r.data, source: r.run_input, decision: a.decision ?? null, changes: a.changes ?? null, comment: a.comment ?? null, answeredBy: r.answered_by as string | null,
+        data: r.data, source: sourceFor(r, r.run_input), decision: a.decision ?? null, changes: a.changes ?? null, comment: a.comment ?? null, answeredBy: r.answered_by as string | null,
         askedAt: iso(r.asked_at), answeredAt: iso(r.answered_at), waitedMs: r.asked_at && r.answered_at ? new Date(r.answered_at).getTime() - new Date(r.asked_at).getTime() : null,
         corrected: !!(a.changes && Object.keys(a.changes).length),
         reuse: { usedLater: (r.used_later as number | null) ?? 0, memoriesMade: r.memories_made as number, memoriesApproved: r.memories_approved as number, memoryUses: r.memory_uses as number },

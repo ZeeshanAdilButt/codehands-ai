@@ -18,6 +18,9 @@ import { mountQuality } from './quality-routes.ts'
 import { mountReviewNotices } from './notice-routes.ts'
 import { mountCustomers } from './customer-routes.ts'
 import { mountKnowledge } from './knowledge-routes.ts'
+import { mountAssistants } from './assistant-routes.ts'
+import { mountKeys } from './key-routes.ts'
+import { mountExternal } from './external-routes.ts'
 import { mountData } from './data-routes.ts'
 import { mountConnectionSetup } from './connections-routes.ts'
 import { ImportBody, importYaml } from './workflow-import.ts'
@@ -140,6 +143,8 @@ export function createApp(p: Platform, o: AppOptions = {}) {
     const msg = String((e as Error).message ?? e)
     c.set('logged', true)
     p.log.error('request failed', requestFields(c, e, 500))
+    // another product's key is not told the words of an error of the server: they are in the log under this id
+    if (new URL(c.req.url).pathname.startsWith('/v1/x/')) return c.json({ error: 'The server could not do this. Give the request id to the people who run it.', requestId: c.get('requestId') }, 500)
     return c.json({ error: msg, requestId: c.get('requestId') }, 500)
   })
 
@@ -817,6 +822,9 @@ export function createApp(p: Platform, o: AppOptions = {}) {
   mountKnowledge(app, p, { t, json })
   mountData(app, p, { t })
   mountConnectionSetup(app, p, { t, builder: !!o.mount })
+  mountAssistants(app, p, { t, json })
+  mountKeys(app, p, { t, json })
+  mountExternal(app, p, { t, json })
 
   o.mount?.(app)
   return app

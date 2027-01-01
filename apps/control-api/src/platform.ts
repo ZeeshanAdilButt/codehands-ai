@@ -2,7 +2,7 @@ import { errorMessage, executionKey } from '@ap/ports'
 import { BadRequestError, ComponentRegistry, parseWorkflowYaml, type BundleCode, type ComponentDef } from '@ap/core'
 import type { CodeLoader } from '@ap/builder'
 import {
-  applyConnectorMigrations, connectMcp, connectMcpSources, connectorDrivers, createGmailHttp, createGmailMcpTools,
+  applyConnectorMigrations, applyExtraMigrations, connectMcp, connectMcpSources, connectorDrivers, createGmailHttp, createGmailMcpTools,
   createJiffyMcpServer, DbCursorStore, GmailClient, GmailMailbox, inMemoryMcpTransport,
   type FetchFn, type McpVaultSourceConfig,
 } from '@ap/connectors'
@@ -16,10 +16,11 @@ import { RunEngine, analyzeWorkflow, validateTuning, type EngineDeps } from '@ap
 import {
   AdminService, BudgetService, ConnectionService, CustomerService, DeploymentService, IngressService, McpService, MemoryService, MonitoringService, PolicyService,
   PromptService, RetentionService, RunsService, WaitsService, RecoveryService, HousekeepingService, positiveInt, startJob, wakeUp, TestService, Worker, type BundleLabel, type BundleRecord, type BundleValidator, type Drivers,
-  AccountService, ClientTableService, ClientViewService, HeartbeatService, OAuthService, ReviewAnswers, ReviewNoticeService, type FetchLike, type McpConnector, type ScryptCost,
+  AccountService, ApiKeyService, AssistantService, ASSISTANT_MIGRATIONS, KEY_MIGRATIONS, ClientTableService, ClientViewService, HeartbeatService, OAuthService, ReviewAnswers, ReviewNoticeService, type FetchLike, type McpConnector, type ScryptCost,
 } from '@ap/services'
 import { createQuality, migrateQuality, type Mailer as AlertMailer } from '@ap/quality'
 import { createRegistry, tools as libraryTools, orderIntakeModel } from '@ap/components'
+import { assistantPrompts, AssistantSettingsSchema } from '@ap/components'
 import { answerLinks, slackSender } from './human-routes.ts'
 import { NewerDatabaseError, schemaState } from './schema.ts'
 import { ACCEPT_NEW_KEY, checkExecutionKey, keyFromFile } from './execution-key.ts'
@@ -110,6 +111,7 @@ export async function migrateAll(root: DatabaseRoot): Promise<number[]> {
   const done = await migrate(root)
   await migrateQuality(root)
   done.push(...(await applyConnectorMigrations(root)), ...(await applyDocumentMigrations(root)))
+  done.push(...(await applyExtraMigrations(root, [...ASSISTANT_MIGRATIONS, ...KEY_MIGRATIONS])))
   return done
 }
 
@@ -354,6 +356,31 @@ export async function createPlatform(o: PlatformOptions = {}) {
   }
   const worker = new Worker(queue, engine, { executionKey: key, retryInMs: o.worker?.retryInMs, workerId: o.worker?.workerId, drainMs: positiveInt(env.AP_WORKER_DRAIN_MS, 20_000), log })
   const heartbeats = new HeartbeatService(root)
+
+  // ---- assistants: begin (this block belongs to the assistants lane) ----
+  const assistants = new AssistantService({
+    root, deployments, prompts, starter: ingress,
+    settings: (value) => AssistantSettingsSchema.parse(value),
+    promptTexts: assistantPrompts,
+    // the service does not know the documents package: this is all it learns of a collection, to refuse a list that cannot work
+    collection: async (tenantId, name) => {
+      const c = await knowledge.ownership(tenantId, name).catch((e) => {
+        if ((e as { kind?: string })?.kind === 'not_found') return undefined
+        throw e
+      })
+      return c && { customer: c.customer, workflows: c.access.workflows }
+    },
+    // with the embedded database the worker is this process, so a message that waits for its answer runs one pass of
+    // it; with DATABASE_URL set the worker process does the work and the message only waits
+    kick: o.databaseUrl ?? env.DATABASE_URL ? undefined : () => worker.safeTick(),
+    waitMs: positiveInt(env.AP_ASSISTANT_WAIT_MS, 60_000),
+  })
+  // ---- assistants: end ----
+
+  // ---- api keys: begin (this block belongs to the keys lane) ----
+  const apiKeys = new ApiKeyService({ root, clock: o.clock })
+  // ---- api keys: end ----
+
   const defaultMailboxFactory = async (tenantId: string, src: { name: string; settings: Record<string, any> }): Promise<Mailbox | undefined> => {
     const secretRef = `mcp:${tenantId}:email`
     const secret = await vault.get(secretRef)
@@ -384,6 +411,8 @@ export async function createPlatform(o: PlatformOptions = {}) {
 
   return {
     root, registry, engine, engineDeps, queue, worker, documents, vault, fake, chatProviders, accounts, oauth, mailer, consoleUrl, publicUrl, quality, documentStore, knowledge, tools: toolMap,
+    assistants,
+    apiKeys,
     checkExecutionKey: checkKey,
     /** Whether this program can use Claude Code or Codex of the computer it runs on for runs. */
     runsLocal: (name: string) => providers.some((x) => x.supports(name)),

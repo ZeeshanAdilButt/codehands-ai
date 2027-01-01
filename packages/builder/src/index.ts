@@ -1,4 +1,5 @@
 export * from './spec.ts'
+export * from './documents-chat.ts'
 export * from './catalog.ts'
 export * from './interview.ts'
 export * from './generate.ts'

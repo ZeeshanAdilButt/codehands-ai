@@ -1,0 +1,27 @@
+/* Assistants and API keys: the test chat shows one turn twice, side by side, and a new key is shown once. */
+.as-chat { display: flex; flex-direction: column; }
+.as-heads, .as-turn { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 var(--s5); }
+.as-heads h3 { margin: 0; padding-bottom: var(--s2); border-bottom: 1px solid var(--line); font: 600 var(--t-sm)/1.4 var(--fb); }
+.as-turn { padding: var(--s4) 0; border-bottom: 1px solid var(--line-soft); }
+.as-side { display: flex; flex-direction: column; gap: var(--s2); min-width: 0; overflow-wrap: anywhere; }
+.as-side + .as-side { border-left: 1px solid var(--line-soft); padding-left: var(--s5); }
+.as-side p { margin: 0; max-width: none; }
+.as-which { display: none; font-size: var(--t-xs); font-weight: 600; color: var(--muted); }
+.as-who { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s1) var(--s3); }
+.as-who b { font-weight: 600; }
+.as-text { white-space: pre-wrap; font-size: var(--t-sm); line-height: 1.6; }
+.as-sources { margin: 0; padding-left: 1.6em; display: flex; flex-direction: column; gap: var(--s2); font-size: var(--t-sm); }
+.as-sources li > * + * { margin-top: var(--s1); }
+.as-side details > summary { cursor: pointer; font-size: var(--t-sm); font-weight: 500; }
+.as-side details > :not(summary) { margin-top: var(--s2); }
+.as-steps { margin: 0; padding-left: 1.6em; display: flex; flex-direction: column; gap: var(--s2); font-size: var(--t-sm); }
+.as-detail { margin: var(--s1) 0 0; padding: var(--s2) var(--s3); background: var(--sunk); border-radius: var(--r1); font: var(--t-xs)/1.6 var(--fm); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 14em; overflow: auto; }
+.as-held { grid-column: 1 / -1; margin: var(--s3) 0 0; padding: var(--s2) var(--s3); background: var(--sunk); border-radius: var(--r1); max-width: none; }
+.as-send { display: flex; flex-direction: column; gap: var(--s3); max-width: 78ch; }
+.as-checks { display: flex; flex-direction: column; gap: var(--s2); }
+@media (max-width: 860px) {
+  .as-heads { display: none; }
+  .as-turn { grid-template-columns: minmax(0, 1fr); gap: var(--s3); }
+  .as-side + .as-side { border-left: 0; padding-left: 0; border-top: 1px dashed var(--line); padding-top: var(--s3); }
+  .as-which { display: block; }
+}

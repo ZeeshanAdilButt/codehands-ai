@@ -38,6 +38,8 @@ export interface RunEnv {
   workflow: string
   db: Database
   customer?: string
+  /** The assistant service started this run as a turn of a conversation, or it replays such a run. */
+  chatTurn?: boolean
   /** The versions of the customer's texts and the values this run started with. */
   customerPin?: CustomerPin
   /** Not a live run: a missing customer value stops the box in old prompt texts too (see `PromptStore.resolve`). */
@@ -581,7 +583,7 @@ export class Harness {
     }
 
     const ctx: ComponentContext = {
-      runId: env.runId, tenantId: env.tenantId, nodeId, attempt, feedback: [...feedback], customer: env.customer, signal,
+      runId: env.runId, tenantId: env.tenantId, nodeId, attempt, feedback: [...feedback], customer: env.customer, chatTurn: !!env.chatTurn, signal,
       idempotencyKey: step,
       dryRun: !!replay,
       model,

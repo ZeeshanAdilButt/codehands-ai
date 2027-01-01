@@ -1,0 +1,24 @@
+workflow: help-center-assistant
+description: One turn of the help center chat. The assistant answers from the help articles with the passage and the link of each article it used, and the support team takes over when the customer asks for a person or when two answers in a row found nothing.
+nodes:
+  message:
+    use: triggers/chat
+    label: A message arrives
+  answer:
+    use: agents/assistant
+    label: Answer from the help articles
+    in: { message: $.trigger.message, history: $.trigger.history, settings: $.trigger.settings, misses: $.trigger.misses }
+  handover:
+    use: decisions/rules
+    label: Does a person take over?
+    config: { rules: [data.handover exists] }
+    in: { data: $.nodes.answer }
+  person:
+    use: reviews/person
+    label: The support team answers
+    config: { who: the support team, question: "This conversation was passed to a person. Write what the customer should be told in the field \"answer\", or as your comment, and approve." }
+    in: { data: $.nodes.answer.forPerson, why: $.nodes.answer.handover.reason }
+edges:
+  - message -> answer
+  - answer -> handover
+  - handover.yes -> person

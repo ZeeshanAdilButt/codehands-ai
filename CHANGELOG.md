@@ -19,8 +19,18 @@ before runs has no number after the next upgrade: it is used, but the screen say
 The judges part of it (not tried with an old build): the version before asks a judge with questions or passages with one plain
 prompt, without votes and examples. It reads a stored "unsure" as not passed. Marks of several people show as the one they decided.
 
+The assistants part of it: a workflow with an `agents/assistant` or `triggers/chat` box does not run on an older version,
+and the keys for other products open nothing there (not tried with an old build).
+
 ### Added
 
+- **Ask AI decides what a system needs**: from a plain description it writes down whether the system needs documents, a chat assistant, both or neither, says the decision and its reason in one sentence, picks how documents are cut and searched with a reason, sets what each audience sees, and opens routes for other products only when the owner named another product. Deploy sets the collections and assistants up and says what it made, what was there and what waits. Tried with scripted models only: how well a real model follows these rules is not known.
+- **Rows of one customer**: in a conversation that has a customer, the table tools of an assistant read and write only the rows of that customer. The column is `customer` unless the setting `tableCustomer` names another. The setting has no field on a screen yet.
+- Assistants, keys for other products, rows of one customer and the Ask AI decisions in this list are not in the 0.3.0 download.
+- **Assistants**: a chat that answers from collections of documents, tables and tools, names its sources, says when nothing covers the question and passes the conversation to a person by rules checked in code. A screen to set one up, tick its tools and try it. The box is `agents/assistant`. See `docs/assistants.md`.
+- **Keys for other products** and the routes under `/v1/x`: keep documents up to date, search them and talk to assistants from another server, with scopes, a customer, lists and a limit of chat turns a day. The API keys page is in the agency console, not in the client view. See `docs/external-api.md`.
+- **Knowledge, documents over time**: earlier versions of a document, who may search a collection, and a test bench that compares two settings.
+- Four blueprints: `help-center-assistant`, `order-desk-assistant`, `staff-policy-assistant` and `claim-check`. A blueprint can set up collections and assistants; in the console an assistant on the blueprint's own workflow is made when the workflow is moved to live. Tried with stand-in models only.
 - A Licence screen in the desktop app for a key sold through Polar: activate, check and remove. A licence adds the client report on the Cost screen: one page with your company name and the runs, results and decisions of a workspace. Everything else stays free. Both are off until the app is built with `JIFFY_POLAR_ORGANIZATION`. See `docs/desktop.md`.
 - **In your browser**: app.codehandsai.com runs the console and the engine in one browser tab, without a server. Workflows, runs, documents and your own API key are stored in that browser. It uses practice systems; real connections, your own code, Claude Code and Codex need the desktop app or a server. See `apps/web/README.md`.
 - **Knowledge**: documents that workflows answer from. Add PDF, Word, Excel, Markdown, text, CSV or web page files, see how they are cut into passages, try a question, and compare ways to search on your own questions. Search by words (BM25), words with typing mistakes, and meaning (embeddings from OpenAI or a server of your own such as Ollama). The step is `code/search-knowledge`; the run page shows the passages it found. See `docs/knowledge.md`.

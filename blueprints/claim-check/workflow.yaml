@@ -1,0 +1,25 @@
+workflow: claim-check
+description: An expense claim arrives. The rules that bear on it are looked up and listed next to it, and the finance lead decides.
+nodes:
+  claim:
+    use: triggers/expense-claim
+    label: An expense claim arrives
+  find:
+    use: code/search-knowledge
+    label: Search the expense rules
+    config: { base: claim-rules, max: 4 }
+    in: { question: $.trigger.category, more: $.trigger.item }
+  check:
+    use: agents/check-claim
+    label: Lay the rules next to the claim
+    config: { model: fake-reader, prompt: check-claim.main, tries: 3 }
+    in: { claim: $.trigger, passages: $.nodes.find.passages }
+  decide:
+    use: reviews/person
+    label: The finance lead decides
+    config: { who: the finance lead, question: "Read the claim next to the rules found and approve or reject it. Nothing is paid by this step." }
+    in: { data: $.nodes.check, why: $.nodes.check.look }
+edges:
+  - claim -> find
+  - find -> check
+  - check -> decide

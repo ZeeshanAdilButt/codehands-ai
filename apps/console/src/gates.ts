@@ -42,6 +42,7 @@ export const CONSOLE_ROUTES: Record<string, Gate> = {
   'GET /api/workflows/:name/folder': { perm: 'builder.use' },
   'POST /api/workflows/:name/folder': { perm: 'build.write' },
   'POST /api/workflows/:name/example': { perm: 'build.write' },
+  'POST /api/workflows/:name/assistants': { perm: 'build.write' },
   'GET /api/clients/:name/files': { perm: 'builder.use' },
   'GET /api/clients/:name/file': { perm: 'builder.use' },
   'PUT /api/clients/:name/file': { perm: 'build.write' },
@@ -55,6 +56,8 @@ export const CONSOLE_ROUTES: Record<string, Gate> = {
   'GET /api/clients/:name/tables': { perm: 'builder.use' },
   'PUT /api/clients/:name/tables': { perm: 'build.write' },
   'POST /api/clients/:name/tables/apply': { perm: 'tables.apply' },
+  // the folder's collections of documents and chat assistants, set up again without a deploy
+  'POST /api/clients/:name/documents-chat': { perm: 'build.write' },
   'GET /api/clients/:name/rebuild-check': { perm: 'builder.use' },
   'POST /api/clients/:name/continue': { perm: 'builder.use' },
   'POST /api/clients/:name/edit': { perm: 'build.write' },

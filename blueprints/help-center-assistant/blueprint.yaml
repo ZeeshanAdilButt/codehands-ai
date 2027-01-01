@@ -1,0 +1,72 @@
+name: help-center-assistant
+title: Help center chat that answers from your help articles
+summary: Customers ask in a chat and get an answer from your own help articles, with the passage it rests on and a link to the article. The support team takes over when a customer asks for a person, or when two answers in a row found nothing. Another product, such as your shop site, can call it with a key.
+problem: The same questions about delivery, returns and accounts come in all day. The answers are already written in the help center, but customers do not find them and write to the team instead.
+business_types: [e-commerce, retail, software, services]
+tags: [chat, assistant, help center, help articles, customer questions, sources, handover]
+knowledge:
+  - name: help-articles
+    title: Help articles
+    why: the articles the chat answers from, and the only thing it may read
+    # how the articles are cut and searched, where that differs from the defaults
+    settings:
+      chunk: { by: headings, size: 800, overlap: 0 }
+      search: { methods: [keyword, fuzzy], take: 3, strictness: strict }
+    settings_why: Each article is short and has a heading for every question it answers, so a passage is one section under its heading and never mixes two subjects. Customers type fast, so words are searched with typing mistakes allowed. The bench question "pasword", one word typed wrong, is found only that way. Strict hands over a passage only when it covers almost half of the question or more, because an answer from the wrong article is worse than saying that nothing was found. On the bench questions strict is what keeps the two questions with no answer silent. The cut changes no number there.
+    # only the workflow of this blueprint may search it
+    access: { workflows: [help-center-assistant] }
+    # other products may read it with a key. The assistant below is reached by a key only when this is on too.
+    api: true
+    # for the test bench: each question with the article that answers it. "pasword" is a typing mistake on purpose. In
+    # the sentence the word "forgot" finds the article too, and the word alone is found only with typing mistakes allowed.
+    # The last two share words with the articles, and no article answers them: the right result is nothing.
+    questions:
+      - { question: How long does standard delivery take?, document: delivery }
+      - { question: How much does express delivery cost?, document: delivery }
+      - { question: How many days do I have to send an item back?, document: returns }
+      - { question: When is the money paid back?, document: refunds }
+      - { question: How long is the guarantee on a grinder?, document: guarantee }
+      - { question: Can I still change my order?, document: order-changes }
+      - { question: I forgot my pasword, document: account }
+      - { question: pasword, document: account }
+      - { question: How do I pause my coffee subscription?, document: subscription }
+      - { question: Do you deliver on a Saturday? }
+      - { question: Do you sell gift cards? }
+    # the link a customer is shown with a source, by the id of the article (its file name without the ending)
+    document_details:
+      delivery: { url: "https://help.fernhollow.example/delivery" }
+      returns: { url: "https://help.fernhollow.example/returns" }
+      refunds: { url: "https://help.fernhollow.example/refunds" }
+      guarantee: { url: "https://help.fernhollow.example/guarantee" }
+      order-changes: { url: "https://help.fernhollow.example/order-changes" }
+      account: { url: "https://help.fernhollow.example/account" }
+      subscription: { url: "https://help.fernhollow.example/subscription" }
+assistants:
+  - name: help-chat
+    title: Help center chat
+    why: answers the questions of customers from the help articles, so the team reads only what the articles do not cover
+    # workflow is left out: the assistant runs the workflow of this blueprint, which starts with triggers/chat
+    settings:
+      instructions: You answer customers of the Fernhollow online shop from the help articles. Be short and friendly. Give steps in the order the customer does them.
+      knowledge: [help-articles]
+      # a customer sees the passage and the link of each article the answer rests on
+      show: { customer: quotes, admin: full }
+      nothingFound: "I could not find this in our help articles. You can ask for a person, and the support team will answer here."
+      handover:
+        whenAsked: true
+        # two answers in a row that found nothing
+        afterMisses: 2
+        to: the support team
+        message: "I have passed this to the support team. They will answer here."
+      # the routes for other products may reach it
+      api: true
+people_in_the_loop:
+  - The support team, when a customer asks for a person
+  - The support team, when two answers in a row found nothing in the articles
+interview:
+  - Where do your help articles live, and who keeps them up to date?
+  - Does every article have a web address that a customer may open?
+  - Should customers see the passage an answer rests on, only the title of the article, or no source at all?
+  - After how many answers that found nothing should a person take over?
+  - Who answers when the chat hands over, and during which hours?
+  - Will your own site or app show the chat, or only the people in this console?

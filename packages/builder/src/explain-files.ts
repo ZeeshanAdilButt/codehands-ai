@@ -28,6 +28,8 @@ const EXACT: Record<string, string> = {
   'README.md': 'What this workflow does, in words.',
   'connections.yaml': 'The outside systems it needs, by name. No password is in here.',
   'tables.yaml': 'The data tables this workflow keeps for itself.',
+  'knowledge.yaml': 'The collections of documents it answers from, and how they are cut and searched. No document is in here.',
+  'assistants.yaml': 'The chat assistants it sets up, with their settings.',
   'blueprint.json': 'The blueprint it started from.',
   'spec.json': 'What you told Ask AI. The other files were made from it.',
   'tests/cases.yaml': 'Examples the whole workflow is tested with.',

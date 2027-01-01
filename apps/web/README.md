@@ -39,3 +39,5 @@ A new provider goes in `hosts.ts` (which also changes the security policy) and i
 ## Left out
 
 Sign-in and other people, projects and Git, writing and testing custom code, Claude Code and Codex, models on this computer or on a server of your own, real connections (mail, databases, web APIs), incoming webhooks and mail, and another database. Those need the desktop app or a server. Schedules run only while the tab is open.
+
+Calls from other products are left out too. The Assistants and API keys screens work in the tab, and a key can be made there, but the routes a key opens (`/v1/x`) exist inside the tab only, so no other product can call them. The API keys screen says so.

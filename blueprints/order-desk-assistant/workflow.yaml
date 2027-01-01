@@ -1,0 +1,24 @@
+workflow: order-desk-assistant
+description: One turn of the order desk chat. The assistant answers from the shipping and returns pages, from what was agreed with the customer of the conversation, and from the order list, and the order desk lead takes over when the customer asks for a person or writes about damaged goods or a complaint.
+nodes:
+  message:
+    use: triggers/chat
+    label: A message arrives
+  answer:
+    use: agents/assistant
+    label: Answer from the pages and the order list
+    in: { message: $.trigger.message, history: $.trigger.history, settings: $.trigger.settings, misses: $.trigger.misses }
+  handover:
+    use: decisions/rules
+    label: Does a person take over?
+    config: { rules: [data.handover exists] }
+    in: { data: $.nodes.answer }
+  person:
+    use: reviews/person
+    label: The order desk lead answers
+    config: { who: the order desk lead, question: "This conversation was passed to a person. Write what the customer should be told in the field \"answer\", or as your comment, and approve." }
+    in: { data: $.nodes.answer.forPerson, why: $.nodes.answer.handover.reason }
+edges:
+  - message -> answer
+  - answer -> handover
+  - handover.yes -> person
