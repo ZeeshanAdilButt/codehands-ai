@@ -12,12 +12,13 @@ knowledge:
     settings:
       chunk: { by: headings, size: 800, overlap: 0 }
       search: { methods: [keyword, fuzzy], take: 3, strictness: strict }
-    settings_why: Each article is short and has a heading for every question it answers, so a passage is one section under its heading and never mixes two subjects. Customers type fast and make typing mistakes, so words are searched with typing mistakes allowed. Only passages that cover most of the question count, because an answer from the wrong article is worse than saying that nothing was found.
+    settings_why: Each article is short and has a heading for every question it answers, so a passage is one section under its heading and never mixes two subjects. Customers type fast, so words are searched with typing mistakes allowed. The bench question "pasword", one word typed wrong, is found only that way. Strict hands over a passage only when it covers almost half of the question or more, because an answer from the wrong article is worse than saying that nothing was found. On the bench questions strict is what keeps the two questions with no answer silent. The cut changes no number there.
     # only the workflow of this blueprint may search it
     access: { workflows: [help-center-assistant] }
     # other products may read it with a key. The assistant below is reached by a key only when this is on too.
     api: true
-    # for the test bench: each question with the article that answers it. "pasword" is a typing mistake on purpose.
+    # for the test bench: each question with the article that answers it. "pasword" is a typing mistake on purpose. In
+    # the sentence the word "forgot" finds the article too, and the word alone is found only with typing mistakes allowed.
     # The last two share words with the articles, and no article answers them: the right result is nothing.
     questions:
       - { question: How long does standard delivery take?, document: delivery }
@@ -27,6 +28,7 @@ knowledge:
       - { question: How long is the guarantee on a grinder?, document: guarantee }
       - { question: Can I still change my order?, document: order-changes }
       - { question: I forgot my pasword, document: account }
+      - { question: pasword, document: account }
       - { question: How do I pause my coffee subscription?, document: subscription }
       - { question: Do you deliver on a Saturday? }
       - { question: Do you sell gift cards? }

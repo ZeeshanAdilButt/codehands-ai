@@ -98,17 +98,19 @@ With no real model chosen, a question the script does not know gets a practice a
 | Setting | Value | Why |
 | --- | --- | --- |
 | Cut | by heading, passages up to 900 characters, no overlap | Every page has a heading for each rule. A passage is one rule under its heading and never mixes two. The rules are short, so nothing is cut in the middle and no overlap is needed |
-| Ways to search | words, and words with typing mistakes | "palet" still finds the rule for a pallet |
-| What counts as found | strict | A passage has to cover most of the question. An answer made from the wrong rule costs more than saying that nothing was found |
+| Ways to search | words, and words with typing mistakes | "How long does a parsel take?" finds the rule for parcels only with typing mistakes allowed |
+| What counts as found | strict | A passage has to cover almost half of the question or more. An answer made from the wrong rule costs more than saying that nothing was found |
 | Passages handed over | at most 3 | One answer rests on one or two rules |
 
-Measured on the ten bench questions of this folder, with the test bench (`tests/blueprint-order-desk-assistant.test.ts` holds these numbers):
+What the bench questions show for each: the gain over the defaults comes from `strict`. Typing mistakes decide one question, the one with "parsel". The cut and the limit of 3 change no number on these questions.
+
+Measured on the eleven bench questions of this folder, with the test bench (`tests/blueprint-order-desk-assistant.test.ts` holds these numbers):
 
 | | These settings | The defaults (passages up to 1,200, normal, 4 passages) |
 | --- | --- | --- |
-| Right page first, of the 8 questions with an answer | 8 | 8 |
+| Right page first, of the 9 questions with an answer | 9 | 8 |
 | Nothing handed over, of the 2 questions that no page answers | 2 | 0 |
-| Passages handed over for all ten questions | 13 | 27 |
+| Passages handed over for all eleven questions | 14 | 29 |
 
 This is a small made-up set, and the pages and the questions were written by the same hand. It shows the direction, not how your pages will do. Put twenty real questions of your customers on the test bench before you change a setting.
 

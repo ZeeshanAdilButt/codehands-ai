@@ -41,7 +41,7 @@ describe('order desk assistant blueprint: what a workspace gets', () => {
     // every rule under a heading is one passage. Sorted here: the pages were all added in the same moment.
     const docs = await p.knowledge.documents(T, PAGES)
     expect(docs.map((d) => [d.id, d.passages] as const).sort(([a], [b]) => a.localeCompare(b))).toEqual([['damaged-goods', 2], ['delivery-day', 2], ['invoices', 2], ['order-changes', 2], ['order-status', 2], ['returns', 4], ['shipping', 3]])
-    expect(await p.knowledge.questions(T, PAGES)).toHaveLength(10)
+    expect(await p.knowledge.questions(T, PAGES)).toHaveLength(11)
   })
 
   it('makes the collection of one customer, with the default settings', async () => {
@@ -102,15 +102,16 @@ describe('order desk assistant blueprint: what a workspace gets', () => {
 })
 
 describe('order desk assistant blueprint: why the settings', () => {
-  it('finds the right page for all eight bench questions and stays silent on the two that no page answers, where the defaults do not', async () => {
+  it('finds the right page for all nine bench questions and stays silent on the two that no page answers, where the defaults do not', async () => {
     const defaults = { chunk: { by: 'headings' as const, size: 1200, overlap: 150 }, search: { methods: ['keyword' as const, 'fuzzy' as const], take: 4, strictness: 'normal' as const } }
     const r = await p.knowledge.bench(T, PAGES, { a: {}, b: defaults, by: 'test' })
-    expect(r.a).toMatchObject({ answerable: 8, unanswerable: 2, recall: 1, mrr: 1, silent: 1, passages: 17 })
-    // the defaults find the pages too, and hand over a passage for both questions that nothing answers
-    expect(r.b).toMatchObject({ recall: 1, mrr: 1, silent: 0 })
+    expect(r.a).toMatchObject({ answerable: 9, unanswerable: 2, recall: 1, mrr: 1, silent: 1, passages: 17 })
+    // the defaults find the pages too, one of them not first, and hand over a passage for both questions that nothing answers
+    expect(r.b).toMatchObject({ recall: 1, silent: 0 })
+    expect(r.b.mrr).toBeCloseTo(8.5 / 9, 12)
     const handed = (side: 'a' | 'b') => r.questions.reduce((n, q) => n + q[side].passages, 0)
     // fewer rules of other pages reach the model: less that a wrong answer could be made of
-    expect([handed('a'), handed('b')]).toEqual([13, 27])
+    expect([handed('a'), handed('b')]).toEqual([14, 29])
   })
 
   it('counts a word with a typing mistake as the word it is closest to', async () => {

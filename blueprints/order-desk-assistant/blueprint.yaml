@@ -12,13 +12,15 @@ knowledge:
     settings:
       chunk: { by: headings, size: 900, overlap: 0 }
       search: { methods: [keyword, fuzzy], take: 3, strictness: strict }
-    settings_why: Every page has a heading for each rule, so a passage is one rule under its heading and never mixes two rules. The pages are searched by their words, and a word with a typing mistake or another ending (cancelled, cancel) still counts. Only passages that cover most of the question are handed over, because an answer made from the wrong rule costs more than saying that nothing was found.
+    settings_why: Every page has a heading for each rule, so a passage is one rule under its heading and never mixes two rules. The pages are searched by their words, and a word with a typing mistake or another ending (cancelled, cancel) still counts. The bench question with "parsel" is found only because typing mistakes are allowed. Strict hands over a passage only when it covers almost half of the question or more, because an answer made from the wrong rule costs more than saying that nothing was found. On the bench questions strict is what keeps the two questions with no answer silent. The cut and the limit of 3 passages change no number there.
     # only the workflow of this blueprint may search it
     access: { workflows: [order-desk-assistant] }
     # for the test bench: each question with the page that answers it. The last two are answered by no page.
     questions:
       - { question: How much does it cost to ship a pallet?, document: shipping }
       - { question: How long does a parcel take?, document: shipping }
+      # a typing mistake on purpose
+      - { question: How long does a parsel take?, document: shipping }
       - { question: What does the status packed mean?, document: order-status }
       - { question: How long do I have to return goods?, document: returns }
       - { question: Do I need a return number?, document: returns }
