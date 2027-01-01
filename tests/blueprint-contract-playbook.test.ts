@@ -1,8 +1,9 @@
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
-import { platformFor, seedBlueprint, runBlueprintCase, type Platform } from '@ap/control-api'
+import { combinedFakeModel, platformFor, seedBlueprint, runBlueprintCase, type Platform } from '@ap/control-api'
 import type { ModelRequest } from '@ap/ports'
+import { blueprints } from '../blueprints/index.ts'
 import bp, { playbookModel } from '../blueprints/contract-playbook/index.ts'
 import { clausesOf, partsOf } from '../blueprints/contract-playbook/components/split-clauses.ts'
 
@@ -44,6 +45,18 @@ describe('contract playbook blueprint', () => {
     expect(fakes.contracts.records).toHaveLength(before)
   })
 
+  it('files a second review when the lawyer wants one, and none when they do not', async () => {
+    const yes = { decision: 'approved' as const, by: 'Ada' }
+    const before = fakes.contracts.records.length
+    const again = (name: string, last: 'approved' | 'rejected') => runBlueprintCase(p, bp, T, { ...caseOf('1 '), name, answers: [yes, { ...yes, decision: last }] })
+    const no = await again('a repeat', 'rejected')
+    expect([no.status, no.path.at(-1)]).toEqual(['finished', 'again'])
+    expect(fakes.contracts.records).toHaveLength(before)
+    expect((await again('a second one', 'approved')).path.slice(-3)).toEqual(['seen', 'again', 'file'])
+    expect(fakes.contracts.records).toHaveLength(before + 1)
+    expect(fakes.contracts.records.at(-1).body).toEqual(fakes.contracts.records[0].body)
+  })
+
   it('shows every part of the contract with words from it, and a rule beside each rating', async () => {
     const { view } = await run('7 ')
     const { findings } = view.reviews[0]!.data as any
@@ -62,11 +75,12 @@ describe('contract playbook blueprint', () => {
     expect((view.reviews[0]!.data as any).missingTopics).toEqual([{ topic: 'Audit', rules: [expect.objectContaining({ id: 'audit', text: expect.stringContaining('audit the processor once a year') })] }])
   })
 
-  it('asks for every required topic by the title of a rule that exists', () => {
+  it('asks for every required topic by the title of a rule that exists and is found', async () => {
     const expected = (bp.ir.nodes.gather!.config as any).expected as string[]
     const dir = join(bp.dir, 'knowledge', 'contract-playbook')
     const titles = readdirSync(dir).map((f) => readFileSync(join(dir, f), 'utf8')).filter((t) => /^tags: required$/m.test(t)).map((t) => /^title: (.*)$/m.exec(t)![1])
     expect([...expected].sort()).toEqual(titles.sort())
+    for (const topic of expected) expect((await p.knowledge.search(T, 'contract-playbook', topic, { take: 20 })).passages.map((x: any) => x.title)).toContain(topic)
   })
 
   it('leaves prompts of other workflows to their own stand-in', () => {
@@ -106,6 +120,14 @@ describe('a workflow that somebody changed', () => {
       expect(missing).toEqual([])
     },
   ))
+})
+
+it('gets its own stand-in also where all blueprints run together, as in the console', async () => {
+  const p = await platformFor({ ...bp, fakeModel: combinedFakeModel(blueprints.map((b) => b.fakeModel)) })
+  try {
+    await seedBlueprint(p, bp, T)
+    expect((await runBlueprintCase(p, bp, T, caseOf('2 '))).problems).toEqual([])
+  } finally { await p.close() }
 })
 
 describe('a model that does not keep to the rules', () => {
@@ -166,7 +188,17 @@ describe('cutting a contract into clauses', () => {
     const text = `Agreement\n\n1. Scope\n2. Fees\n3. End\n\n1. Scope\nThe work has steps:\n1. plan\n2. build\n\n2. Fees\nThe fee is fixed and is paid once.\n\n3. End\nEither side can end it.\n`
     const { parts } = partsOf(text)
     expect(parts.map((x) => x.text).join('')).toBe(text)
-    expect(parts.filter((x) => x.kind === 'clause').map((x) => [x.number, x.title])).toEqual([['1', 'Scope'], ['2', 'Fees'], ['3', 'End']])
+    expect(parts.map((x) => [x.number, x.text])).toEqual([
+      ['Opening', 'Agreement\n\n1. Scope\n2. Fees\n3. End\n\n'],
+      ['1', '1. Scope\nThe work has steps:\n1. plan\n2. build\n\n'],
+      ['2', '2. Fees\nThe fee is fixed and is paid once.\n\n'],
+      ['3', '3. End\nEither side can end it.\n'],
+    ])
+  })
+
+  it('does not take a page number for a clause', () => {
+    const { parts } = partsOf('Agreement\n1\n\n1. Scope\nText that goes on\n2\non the next page.\n\n2. Fees\nText.\n')
+    expect(parts.map((x) => [x.number, x.title])).toEqual([['Opening', 'Before clause 1'], ['1', 'Scope'], ['2', 'Fees']])
   })
 
   it('says so when a number is left out, and finds nothing in a text without clauses', () => {

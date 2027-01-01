@@ -4,7 +4,7 @@ import { defineComponent, steeringIn } from '@ap/components'
 import { Clause, type Attached } from './schemas.ts'
 
 /** "7. Payment", "7 Payment", "ARTICLE 7". The number may not be part of a longer one, such as 7.1. */
-const CLAUSE = /^[ \t]*(?:(?:Clause|CLAUSE|Section|SECTION|Article|ARTICLE)[ \t]+)?(\d{1,3})([.):]?)(?:[ \t]+(\p{Lu}.*))?[ \t]*$/u
+const CLAUSE = /^[ \t]*(?:(?<word>Clause|CLAUSE|Section|SECTION|Article|ARTICLE)[ \t]+)?(?<n>\d{1,3})(?<dot>[.):]?)(?:[ \t]+(?<title>\p{Lu}.*))?[ \t]*$/u
 const ANNEX = /^[ \t]*(?:ANNEX|Annex|SCHEDULE|Schedule|APPENDIX|Appendix|EXHIBIT|Exhibit)[ \t]+([A-Z]|\d{1,2})(?:[ \t]*[:.\u2013-]?[ \t]+(\p{Lu}.{0,80}))?[ \t]*$/u
 /** Where a smaller piece of a clause begins: 7.1, (a) or a term in quotation marks. */
 const PIECE = /^[ \t]*(?:\d+(?:\.\d+)+\.?[ \t]|\([a-z0-9]{1,4}\)[ \t]|["\u201C])/
@@ -19,18 +19,24 @@ interface Head { line: number; n: number }
 
 const linesOf = (text: string): Line[] => [...text.matchAll(/[^\n\f]*(?:[\n\f]|$)/g)].filter((m) => m[0]).map((m) => ({ start: m.index, text: m[0].replace(/[\n\f\r]+$/, '') }))
 
+/** A number alone on its line is a page number and no heading. */
+function headingOf(line: Line): { n: number; numbered: boolean; title?: string } | undefined {
+  const m = CLAUSE.exec(line.text)?.groups
+  const numbered = !!(m?.word || m?.dot)
+  return m && (numbered || m.title) ? { n: Number(m.n), numbered, title: m.title } : undefined
+}
+
 /** The clause headings that follow each other from line `from` on. A number that is not next belongs to the clause it stands in. */
-function runFrom(lines: Line[], from: number): { heads: Head[]; end: number } {
+function runFrom(lines: Line[], from: number): Head[] {
   const heads: Head[] = [{ line: from, n: 1 }]
   for (let i = from + 1; i < lines.length; i++) {
-    if (isAnnex(lines, i)) return { heads, end: lines[i]!.start }
-    const m = CLAUSE.exec(lines[i]!.text)
-    const step = m ? Number(m[1]) - heads.at(-1)!.n : 0
-    // a jump is only believed when it is written like a heading
-    if (m && (step === 1 || (step > 1 && step <= 3 && m[2] && m[3]))) heads.push({ line: i, n: Number(m[1]) })
+    if (isAnnex(lines, i)) break
+    const h = headingOf(lines[i]!)
+    const step = h ? h.n - heads.at(-1)!.n : 0
+    // a jump is only believed with a dot and a title
+    if (h && (step === 1 || (step > 1 && step <= 3 && h.numbered && h.title))) heads.push({ line: i, n: h.n })
   }
-  const last = lines.at(-1)!
-  return { heads, end: last.start + last.text.length }
+  return heads
 }
 
 /** "Annex B" at the start of a line can also be the end of a sentence that wraps. */
@@ -41,15 +47,15 @@ function isAnnex(lines: Line[], i: number): boolean {
 /** Cuts the whole text, so that the parts put together are the text again. Nothing is left out without a word. */
 export function partsOf(text: string): { parts: Part[]; warnings: string[] } {
   const lines = linesOf(text)
-  const runs = lines.flatMap((l, i) => (Number(CLAUSE.exec(l.text)?.[1]) === 1 ? [runFrom(lines, i)] : []))
-  // a table of contents and a list inside a clause count from 1 too, but hold less text
-  const size = (r: (typeof runs)[number]) => r.end - lines[r.heads[0]!.line]!.start
-  const best = runs.filter((r) => r.heads.length > 1).sort((a, b) => size(b) - size(a))[0]
+  const runs = lines.flatMap((l, i) => (headingOf(l)?.n === 1 ? [runFrom(lines, i)] : []))
+  // a table of contents and a list inside a clause count from 1 too, but there is less text between their numbers
+  const size = (heads: Head[]) => lines[heads.at(-1)!.line]!.start - lines[heads[0]!.line]!.start
+  const best = runs.filter((heads) => heads.length > 1).sort((a, b) => size(b) - size(a))[0]
   if (!best) return { parts: [], warnings: [] }
 
-  const last = best.heads.at(-1)!.line
+  const last = best.at(-1)!.line
   const starts = [
-    ...best.heads.map((h) => ({ kind: 'clause' as const, number: String(h.n), line: h.line, title: CLAUSE.exec(lines[h.line]!.text)![3] })),
+    ...best.map((h) => ({ kind: 'clause' as const, number: String(h.n), line: h.line, title: headingOf(lines[h.line]!)!.title })),
     ...lines.flatMap((l, i) => (i > last && isAnnex(lines, i) ? [{ kind: 'annex' as const, number: `Annex ${ANNEX.exec(l.text)![1]}`, line: i, title: ANNEX.exec(l.text)![2] }] : [])),
   ]
   const parts: Part[] = starts.map((s, i) => {
@@ -58,7 +64,7 @@ export function partsOf(text: string): { parts: Part[]; warnings: string[] } {
   })
   const opening = text.slice(0, lines[starts[0]!.line]!.start)
   if (opening.trim()) parts.unshift({ kind: 'opening', number: 'Opening', title: 'Before clause 1', text: opening })
-  const warnings = best.heads.flatMap((h, i) => (i && h.n - best.heads[i - 1]!.n > 1 ? [`The numbers go from clause ${best.heads[i - 1]!.n} to clause ${h.n}`] : []))
+  const warnings = best.flatMap((h, i) => (i && h.n - best[i - 1]!.n > 1 ? [`The numbers go from clause ${best[i - 1]!.n} to clause ${h.n}`] : []))
   return { parts, warnings }
 }
 

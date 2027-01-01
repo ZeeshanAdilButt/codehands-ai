@@ -44,14 +44,14 @@ Approving files the **review**. It does not approve the contract.
 | --- | --- | --- |
 | `contracts` | filing the approved review beside the contract | write, once for each run |
 
-Your rules go into the knowledge base **Contract playbook** on the Knowledge screen. It starts with eleven made-up rules. Their topics follow the list in [Article 28(3) of the GDPR](https://gdpr-info.eu/art-28-gdpr/), which says what a contract with a data processor must have; the limits in them are invented. Write one document for each rule, and **give it the topic as its title**: the title is how a rule and a topic are matched. Two rules with the same title are both shown, and the lawyer is asked which one counts.
+Your rules go into the knowledge base **Contract playbook** on the Knowledge screen. It starts with eleven made-up rules. Their topics follow the list in [Article 28(3) of the GDPR](https://gdpr-info.eu/art-28-GDPR/), which says what a contract with a data processor must have; the limits in them are invented. Write one document for each rule, and **give it the topic as its title**: the title is how a rule and a topic are matched. Two rules with the same title are both shown, and the lawyer is asked which one counts.
 
 ## What you can tune
 
 - The topics every contract must have a clause for: `expected` on the `gather` step. They must be the titles of your rules.
 - The order of the list: `order` on the same step.
 - The prompt (`prompts/compare-clause.main.md`), changed in the Prompts screen with no deploy.
-- Speed: a long contract takes a while, because the clauses go one after another. Set `parallel: 4` on the `each_clause` step. The findings are the same. Look at the time and cost limit of a run too.
+- Speed: a long contract takes a while, because the clauses go one after another. Set `parallel: 4` on the `each_clause` step. The findings come out in the same order, but the steps of a run do not, so take the long paths out of the test cases then. Look at the time and cost limit of a run too.
 
 ## What to know
 
