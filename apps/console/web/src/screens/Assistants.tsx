@@ -154,7 +154,7 @@ function SettingsForm({ d, saved }: { d: Assistant; saved: () => void }) {
             <div className="col" style={{ gap: 'var(--s2)' }}>
               <span className="field-label">Tables</span>
               <Checks label="Tables" items={tables} value={s.tables} onChange={(t) => set({ tables: t })} empty="This workspace has no tables of its own. They are made under Data." />
-              <span className="field-help">It looks rows up in these and never writes to them.</span>
+              <span className="field-help">It looks rows up in these. It writes to them only when a table tool that writes is ticked under Other tools.</span>
             </div>
             <div className="col" style={{ gap: 'var(--s2)' }}>
               <span className="field-label">Other tools</span>

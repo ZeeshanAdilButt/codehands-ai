@@ -23,11 +23,12 @@ const BY_SETTING = ['search-knowledge', 'list-knowledge', 'table-find']
 
 /**
  * The names `tools` of an assistant can hold here: the tools of the platform, and the tools a connection of the
- * workspace names in its list. `reads` is true when the tool itself says that it only asks for data. A connection with
- * no list of tools is named in `unlisted`: its tools are not looked up here, because that would mean calling it.
+ * workspace names in its list. `reads` is true when the tool itself says that it only reads (`Tool.readOnly`). A
+ * connection with no list of tools is named in `unlisted`: its tools are not looked up here, because that would mean
+ * calling it.
  */
 async function assistantTools(p: Platform, tenantId: string): Promise<{ tools: { name: string; description: string; reads: boolean }[]; unlisted: string[] }> {
-  const own = [...p.tools.values()].filter((t) => !BY_SETTING.includes(t.name)).map((t) => ({ name: t.name, description: t.description ?? '', reads: t.standIn?.read === true }))
+  const own = [...p.tools.values()].filter((t) => !BY_SETTING.includes(t.name)).map((t) => ({ name: t.name, description: t.description ?? '', reads: t.readOnly === true }))
   const sources = (await p.services.mcp.listSources(tenantId)).filter((s) => s.enabled)
   const connected = sources.flatMap((s) => s.allowTools.map((tool) => ({ name: `mcp.${s.name}.${tool}`, description: `A tool of the connection "${s.name}".`, reads: false })))
   const byName = new Map([...own, ...connected].map((t) => [t.name, t]))

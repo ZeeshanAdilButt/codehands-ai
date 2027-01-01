@@ -395,6 +395,11 @@ export interface Tool {
    * doing it. `read` marks a call that asks for data: with no recorded run at all it stays a miss.
    */
   standIn?: { answer: unknown; read?: boolean; /** Also in a box that is not an Action. */ anyBox?: boolean }
+  /**
+   * The tool only looks data up: a call stores and changes nothing. The list of tools an assistant may be given says
+   * so to the person who ticks it. It changes nothing about how a run or a replay goes (that is `standIn`).
+   */
+  readOnly?: boolean
   call(input: unknown, deps: ToolDeps): Promise<unknown>
 }
 
