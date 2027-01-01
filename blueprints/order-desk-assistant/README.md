@@ -60,7 +60,11 @@ Who the customer of a conversation is comes from whoever starts the conversation
 
 In a real workspace your own system fills this table, for example a workflow that copies the orders every hour. That workflow is not part of this blueprint.
 
-**What protects an order, and what does not.** The assistant may read this one table and no other, and it can only read: that is checked in code. That the order list is asked with the order number and the postcode together is an instruction to the model and the way the script of this folder plays it. Nothing in code forces it, and nothing ties a row to the customer of the conversation: a model that ignores the instruction could read any row of the table. Do not put anything in this table that a stranger with an order number must not learn until that is built, or keep the chat for your own people.
+**What protects an order, and what does not.** The assistant may read this one table and no other, and it can only read: that is checked in code. That the order list is asked with the order number and the postcode together is an instruction to the model and the way the script of this folder plays it. Nothing in code forces the postcode.
+
+In a conversation that has a customer, code ties the rows to that customer. The column `customer` holds the customer key of the buyer, and the assistant is given only the rows whose `customer` is the customer of the conversation, whatever the model asks for. In the conversation of `harbor-cafe` an order of `birch-studio` is not found, with or without its postcode. The table needs no setting for this: a table is held to its column `customer` unless the setting `tableCustomer` of the assistant names another column (see "The rows of one customer" in `docs/assistants.md`).
+
+In a conversation with no customer nothing is narrowed: a model that ignores the instruction could read any row of the table. So start the conversation of a customer with the key of that customer. While people who are nobody's customer can reach the chat, do not put anything in this table that a stranger with an order number must not learn, or keep the chat for your own people.
 
 ## What a workspace gets
 
@@ -144,7 +148,8 @@ The collection of Harbor Cafe is one short page and keeps the default settings.
 
 **Not built, or not checked**
 
-- Nothing in code ties an order to the customer of the conversation, or demands the postcode (see "The order list").
+- Nothing in code demands the postcode, and in a conversation with no customer nothing ties an order to who asks (see "The order list").
+- The test set of this folder has no case in which a customer asks for the order of another customer. The rule that holds the rows to the customer of a conversation is tested on other tables, in `tests/assistant-customer-rows.test.ts`.
 - Nothing checks who the customer of a conversation is.
 - No workflow fills the order list from a real system.
 - Nothing of it was tried through the console or in a browser. A test run that the console starts for this workflow is a plain run of the workflow, not a turn of a conversation with the assistant.

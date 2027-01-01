@@ -268,6 +268,8 @@ an account of their own on the other side.
   one of the client's own collections answer `403`.
 - A collection it makes is that customer's own. A body that names another customer is refused with `403`.
 - Every chat turn is for that customer. A body that names another one is refused with `403`.
+- In such a turn an assistant that looks rows up in tables is given only the rows of that customer. A table that
+  has no column for the customer, and that the assistant's settings do not call shared, is not read at all.
 - It cannot change an assistant (`403`), whatever its view and scopes.
 - It reads and continues only the conversations of that customer. Those of another customer, and those that were
   started for no customer, answer `404`.
@@ -292,7 +294,14 @@ workspace, within its lists.
   reach, and the key can read that answer in the conversation.
 - This narrowing is sent to the run with the settings of the turn. An assistant on a workflow of its own that
   does not hand `settings` of the trigger to the assistant box is not narrowed (and ignores its other settings
-  too). What an assistant looks up in tables or through tools is set in the console and is not narrowed by a key.
+  too).
+- Tables follow the customer of the turn, not the lists of the key. In a turn that has a customer, the table tools
+  of an assistant see and write only the rows of that customer, whatever the message asks for (see "The rows of one
+  customer" in [assistants.md](assistants.md)). So a key that speaks for one customer is given no row of another.
+  A turn that a key with no customer starts without naming one has no customer: it is not narrowed and reads every
+  row of the assistant's tables. Which tables an assistant has is set in the console, and `bases` and `assistants`
+  of a key do not change it.
+- What an assistant does through its other tools is set in the console and is not narrowed by a key.
 
 ## Where it works
 

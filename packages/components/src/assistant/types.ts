@@ -28,6 +28,8 @@ export const AssistantSettingsSchema = z.object({
   knowledge: z.array(z.string()).default(D.knowledge),
   customerKnowledge: z.boolean().default(D.customerKnowledge),
   tables: z.array(z.string()).default(D.tables),
+  // a table name with the column that holds the customer key, or null for a table that all customers share
+  tableCustomer: z.record(z.string(), z.string().min(1).nullable()).default(D.tableCustomer),
   tools: z.array(z.string()).default(D.tools),
   grounded: z.boolean().default(D.grounded),
   nothingFound: z.string().default(D.nothingFound),

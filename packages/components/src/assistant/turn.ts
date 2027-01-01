@@ -10,7 +10,8 @@ import { MAX_ASSISTANT_STEPS } from './types.ts'
  *
  * The model names a tool the way the long-running agent does (`{"action":"tool","tool":...,"input":...}`), and what it
  * may not do is told to it in its next step. What it may reach is decided here on every call, whatever it asks for:
- * the box itself may call any tool, so this file is the only gate.
+ * the box itself may call any tool, so this file is the only gate. In a turn that has a customer, a table tool sees
+ * and writes only the rows of that customer (`customerColumn` and `tableCall` below).
  */
 
 /** The model's answer for one step. Only `action` and `answer` are required: the rest is read with care below. */
@@ -26,6 +27,9 @@ const MAX_SOURCES = 20
 
 const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n - 3) + '...' : s)
 const list = (names: string[]) => names.join(', ') || 'none'
+/** What the model is told of a table that has no column which says whose a row is. Such a table is not read in a turn of a customer. */
+const notForCustomers = (table: string, column: string) =>
+  `the table "${table}" is not set up for customers: it has no column "${column}" that says whose a row is, so it is not read or written in a conversation of a customer`
 
 // ---- rules on words: plain English only, and meant to be read by a person ----
 
@@ -190,10 +194,57 @@ class Turn {
   private toolList(): string {
     const lines = this.allowed().map((t) => {
       if (t === 'search-knowledge') return `search-knowledge, input {"base":"<collection>","question":"<what to look for>"}, on the collections: ${list(this.bases)}`
-      if (t === 'table-find') return `table-find, input {"table":"<table>","where":{"<column>":"<equal value>"},"limit":10}, on the tables: ${list(this.s.tables)}`
-      return t.startsWith('table-') ? `${t}, on the tables: ${list(this.s.tables)}` : t
+      // the names of the tables end the line: the stand-in model of the demo engine reads them from there
+      if (t === 'table-find') return `table-find, input {"table":"<table>","where":{"<column>":"<equal value>"},"limit":10}${this.heldNote()}, on the tables: ${list(this.s.tables)}`
+      return t.startsWith('table-') ? `${t}${this.heldNote()}, on the tables: ${list(this.s.tables)}` : t
     })
     return lines.join('\n') || '(none)'
+  }
+
+  // ---- the rows of one customer ----
+
+  /**
+   * The column of a table that holds the customer key, when the calls of this turn are held to the rows of one
+   * customer: `customer`, or the column the settings name for the table. Undefined when the turn has no customer (a
+   * person of the team in the console, or an assistant for the client's own people), and when the settings say that
+   * all customers share the table.
+   */
+  private customerColumn(table: string): string | undefined {
+    if (!this.o.ctx.customer) return undefined
+    const named = this.s.tableCustomer ?? {}
+    return Object.hasOwn(named, table) ? named[table] ?? undefined : 'customer'
+  }
+
+  /** What the model is told of the table tools in a turn of a customer: it gets only that customer's rows. Empty when no table is held to a customer. */
+  private heldNote(): string {
+    const shared = this.s.tables.filter((t) => !this.customerColumn(t))
+    if (shared.length === this.s.tables.length) return ''
+    return `, only the rows of the customer of this conversation${shared.length ? ` (every row of: ${list(shared)})` : ''}`
+  }
+
+  /**
+   * What a table tool is called with, put together from the fields the tool knows, so nothing else the model wrote
+   * reaches it. With `held`, the call sees and writes only the rows of the customer of the turn: the column is set
+   * here, whatever the model sent for it. A string says why the call is refused. Undefined: a tool this file does not
+   * know, which is called with what the model wrote.
+   */
+  private tableCall(tool: string, table: string, given: Record<string, unknown>, held: string | undefined): Record<string, unknown> | string | undefined {
+    const own = held ? { [held]: this.o.ctx.customer } : undefined
+    const object = (v: unknown) => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined)
+    if (tool === 'table-find') {
+      const where = object(given.where)
+      const limit = given.limit
+      return { table, ...(where || own ? { where: { ...where, ...own } } : {}), limit: Number.isInteger(limit) && (limit as number) > 0 ? Math.min(limit as number, 50) : 10 }
+    }
+    if (tool === 'table-insert') return { table, row: own ? { ...object(given.row), ...own } : given.row }
+    if (tool === 'table-update') {
+      if (!held) return { table, key: given.key, set: given.set }
+      // whose a row is does not change in a turn of that customer
+      const { [held]: _whose, ...set } = object(given.set) ?? {}
+      return { table, key: given.key, set, where: own }
+    }
+    if (tool === 'table-claim') return { table, key: given.key, about: given.about, ...(own ? { where: own } : {}) }
+    return held ? `the tool "${tool}" cannot be held to the rows of one customer, so it is not called in a conversation of a customer` : undefined
   }
 
   private async loop(vars: { message: string; question: string; history: string }): Promise<Answer | undefined> {
@@ -252,11 +303,16 @@ class Turn {
       return [`search-knowledge found in "${base}":`, ...(again.length ? [`sources you already have: ${again.map((n) => `[${n}]`).join(', ')}`] : []), ...(fresh.length ? [this.renderSources(fresh)] : [])].join('\n')
     }
     let payload: unknown = input ?? {}
+    // the column that says whose a row is, when this call is held to the rows of the customer of the turn
+    let held: string | undefined
     if (tool.startsWith('table-')) {
-      const { table, where, limit } = given
+      const { table } = given
       if (typeof table !== 'string') return refuse(`${tool} needs a "table" in its input; allowed: ${list(this.s.tables)}`)
       if (!this.s.tables.includes(table)) return refuse(`the table "${table}" is not one you may use; allowed: ${list(this.s.tables)}`)
-      if (tool === 'table-find') payload = { table, ...(where && typeof where === 'object' && !Array.isArray(where) ? { where } : {}), limit: Number.isInteger(limit) && (limit as number) > 0 ? Math.min(limit as number, 50) : 10 }
+      held = this.customerColumn(table)
+      const built = this.tableCall(tool, table, given, held)
+      if (typeof built === 'string') return refuse(built)
+      if (built) payload = built
     }
 
     let out: unknown
@@ -264,6 +320,8 @@ class Turn {
       out = await this.o.ctx.tools.call(tool, payload)
     } catch (e) {
       const error = this.failed(e)
+      // the table has no such column: it was never read, and the model is told why in plain words
+      if (held && error.includes(`has no column "${held}"`)) return refuse(notForCustomers(given.table as string, held))
       this.steps.push({ kind: 'tool', name: tool, detail: error })
       return `tool ${tool} ${error}`
     }
