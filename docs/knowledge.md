@@ -110,7 +110,7 @@ number of the passage, because numbers change when a document is cut again.
 | --- | --- | --- |
 | Right | at least one right passage was handed over, or nothing where no document answers | all |
 | Found (recall at k) | the share of the right sources that is among the passages handed over | those with an answer |
-| Near the top (nDCG at k) | 100% when the best passages come first, less for each place they come later. A source that only helps (grade 1, through the API) counts half of one that answers (grade 2) | those with an answer |
+| Near the top (nDCG at k) | 100% when the passages with the most of the answer come first, less for each place they come later, and less when a right source is not handed over. A passage that holds several of the sentences counts for all of them, in the one place it has. A source that only helps (grade 1, through the API) counts half of one that answers (grade 2) | those with an answer |
 | Silent | how often nothing was given | those without an answer |
 
 `k` is the number of passages you want at most. The screen shows the number of questions behind each score, and "-" where there is

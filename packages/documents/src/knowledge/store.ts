@@ -69,7 +69,7 @@ export interface WayScore {
   unanswerable: number
   /** Of the right sources of a question, the share that was handed over. */
   recall: number | null
-  /** 1 when the best sources come first, less for each place they come later. */
+  /** 1 when the passages with the most of the answer come first, less for each place they come later or when a source is missing. */
   ndcg: number | null
   /** Of the questions that no document answers, the share that got nothing. */
   silent: number | null
