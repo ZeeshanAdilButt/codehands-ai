@@ -1,7 +1,7 @@
 import type { Context, Hono } from 'hono'
 import { z } from 'zod'
 import { BadRequestError } from '@ap/core'
-import { CHUNK_WAYS, EMBEDDING_PROVIDERS, SEARCH_METHODS, STRICTNESS } from '@ap/documents'
+import { contextWork, CHUNK_WAYS, EMBEDDING_PROVIDERS, SEARCH_METHODS, STRICTNESS } from '@ap/documents'
 import { OPENAI_EMBEDDINGS } from './embeddings.ts'
 import type { Platform } from './platform.ts'
 import type { RouteKit } from './quality-routes.ts'
@@ -46,10 +46,11 @@ export function mountKnowledge<E extends { Variables: { tenant: string; role: st
   app.post('/v1/knowledge', async (c: Context<E>) => c.json(await s.create(k.t(c), await k.json(c, z.object({ title: z.string().max(200), name: z.string().max(60).optional() })), c.get('actor')), 201))
   app.get(at, async (c: Context<E>) => {
     const ready = Object.fromEntries(await Promise.all(p.chatProviders.filter((x) => x.id !== 'deepseek').map(async (x) => { const v = await x.configuration(); return [x.id, !!v.baseUrl && (x.id !== 'openai' || !!v.apiKey)] as const })))
-    return c.json({ ...(await s.get(k.t(c), q(c, 'base'))), documentList: await s.documents(k.t(c), q(c, 'base')), usedBy: await usedBy(k.t(c), q(c, 'base')), embeddings: { ready, openai: OPENAI_EMBEDDINGS } })
+    const documentList = await s.documents(k.t(c), q(c, 'base'))
+    return c.json({ ...(await s.get(k.t(c), q(c, 'base'))), documentList, contextWork: contextWork(documentList.filter((d) => d.enabled)), usedBy: await usedBy(k.t(c), q(c, 'base')), embeddings: { ready, openai: OPENAI_EMBEDDINGS } })
   })
   app.patch(at, async (c: Context<E>) => {
-    const b = await k.json(c, z.object({ title: z.string().max(200).optional(), settings: z.object({ chunk: Chunk.partial().optional(), search: Search.partial().optional(), embedding: Embedding.nullable().optional() }).optional() }))
+    const b = await k.json(c, z.object({ title: z.string().max(200).optional(), settings: z.object({ chunk: Chunk.partial().optional(), search: Search.partial().optional(), embedding: Embedding.nullable().optional(), context: ModelName.nullable().optional() }).optional() }))
     return c.json(await s.configure(k.t(c), q(c, 'base'), b, c.get('actor')))
   })
   app.delete(at, async (c: Context<E>) => { await s.remove(k.t(c), q(c, 'base'), c.get('actor')); return c.json({ ok: true }) })
@@ -69,6 +70,8 @@ export function mountKnowledge<E extends { Variables: { tenant: string; role: st
   })
   app.delete(`${at}/documents/:id`, async (c: Context<E>) => { await s.drop(k.t(c), q(c, 'base'), q(c, 'id'), c.get('actor')); return c.json({ ok: true }) })
   app.post(`${at}/vectors`, async (c: Context<E>) => c.json(await s.embed(k.t(c), q(c, 'base'), c.req.raw.signal)))
+
+  app.post(`${at}/context`, async (c: Context<E>) => c.json(await s.describe(k.t(c), q(c, 'base'), { signal: c.req.raw.signal })))
 
   app.post(`${at}/search`, async (c: Context<E>) => {
     const { question, tags, settings } = await k.json(c, z.object({ question: z.string().min(1).max(10_000), tags: Tags.optional(), settings: Search.partial().optional() }))

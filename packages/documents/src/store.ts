@@ -65,6 +65,15 @@ create table knowledge_questions (
     tables: [],
     sql: `alter table knowledge_questions add column quotes jsonb not null default '[]';`,
   },
+  {
+    id: 313,
+    name: 'a line of context for each passage of a knowledge base',
+    tables: [],
+    sql: `
+alter table knowledge_chunks add column context text, add column context_model text;
+alter table knowledge_bases add column context_tokens bigint not null default 0, add column context_usd double precision not null default 0;
+`,
+  },
 ]
 export const applyDocumentMigrations = (root: DatabaseRoot) => applyExtraMigrations(root, DOCUMENT_MIGRATIONS)
 

@@ -3,6 +3,7 @@ import { BadRequestError, BudgetExceeded, ConflictError, NotFoundError } from '@
 import type { Database, DatabaseRoot, Documents, KnowledgeAnswer, KnowledgePassage, KnowledgeReader, Model, ToolScope } from '@ap/ports'
 import type { DocumentReader } from '../types.ts'
 import { chunkText, type SourceText } from './chunk.ts'
+import { placeInWords, stretchOf } from './context.ts'
 import { readForKnowledge } from './read.ts'
 import { sortAgain, type Sorted } from './rerank.ts'
 import { flat, mean, ndcgAt, placeOf, recallAt, type RightSource } from './scores.ts'
@@ -33,6 +34,11 @@ export interface KnowledgeBase {
   withoutVector: number
   /** Tokens sent to the embedding model so far. */
   embeddedTokens: number
+  /** Passages that the chosen model has not written a line of context for. A document in one passage needs none. */
+  withoutContext: number
+  /** What the lines of context took so far. */
+  contextTokens: number
+  contextUsd: number
   updatedAt: string
 }
 export interface NewDocument {
@@ -51,6 +57,8 @@ export interface WayScore {
   methods: SearchMethod[]
   /** The model that sorted the passages again, when one was asked. */
   rerank: string | null
+  /** Whether the lines of context were searched too. */
+  context: boolean
   /** The way the knowledge base is set to now. */
   current: boolean
   passages: number
@@ -92,6 +100,8 @@ const AT_ONCE = 64
 const MOST_QUOTES = 10
 /** Questions a model is asked about at the same time. */
 const TOGETHER = 4
+/** Lines of context written in one request, so that it ends in time. */
+const LINES = 12
 /** How far down the list a right passage is looked for to say whether sorting again could help. */
 export const REACH = 30
 
@@ -99,11 +109,14 @@ const slug = (s: string) => s.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCa
 const modelOf = (c: EmbeddingChoice | null) => (c ? `${c.provider}/${c.model}` : null)
 const iso = (d: unknown) => new Date(d as string).toISOString()
 const headOf = (title: string, heading: string) => [title, heading].filter(Boolean).join(' > ')
+/** A passage whose document has others, and is searched. Only such a one gets a line of context. */
+const PLACED = `exists (select 1 from knowledge_documents d where d.tenant_id = c.tenant_id and d.base = c.base and d.id = c.document_id and d.enabled)
+  and exists (select 1 from knowledge_chunks o where o.tenant_id = c.tenant_id and o.base = c.base and o.document_id = c.document_id and o.n <> c.n)`
 /** What is searched and embedded: a passage out of its place says too little without its title and headings. */
-const asFound = (title: string, c: Pick<Chunk, 'heading' | 'lead' | 'text'>) => [headOf(title, c.heading), c.lead, c.text].filter(Boolean).join('\n')
+const asFound = (title: string, c: Pick<Chunk, 'heading' | 'lead' | 'text'> & { context?: string | null }) => [headOf(title, c.heading), c.context, c.lead, c.text].filter(Boolean).join('\n')
 
 interface Held { revision: number; index: PassageIndex; rows: PassageRow[] }
-interface PassageRow { document_id: string; n: number; heading: string; lead: string; text: string; page: number; title: string; tags: string[]; of: number; embedding: number[] | null }
+interface PassageRow { document_id: string; n: number; heading: string; lead: string; text: string; page: number; title: string; tags: string[]; of: number; embedding: number[] | null; context: string | null }
 
 /** The documents a workspace answers from: kept, cut into passages, and searched. */
 export class KnowledgeStore {
@@ -117,7 +130,7 @@ export class KnowledgeStore {
     const [b] = await db.query('select * from knowledge_bases where name = $1', [name])
     if (!b) throw new NotFoundError(`There is no knowledge base called "${name}". Make it under Knowledge.`)
     const s = b.settings as Partial<KnowledgeSettings>
-    return { ...b, settings: { chunk: { ...DEFAULT_SETTINGS.chunk, ...s.chunk }, search: { ...DEFAULT_SETTINGS.search, ...s.search }, embedding: s.embedding ?? null } } as never
+    return { ...b, settings: { chunk: { ...DEFAULT_SETTINGS.chunk, ...s.chunk }, search: { ...DEFAULT_SETTINGS.search, ...s.search }, embedding: s.embedding ?? null, context: s.context ?? null } } as never
   }
   private async changed(db: Database, base: string, by: string, action: string, detail: unknown = {}) {
     await db.query('update knowledge_bases set revision = revision + 1, updated_at = now() where name = $1', [base])
@@ -127,13 +140,14 @@ export class KnowledgeStore {
   async list(tenantId: string, only?: string): Promise<KnowledgeBase[]> {
     const db = this.db(tenantId)
     const rows = await db.query(
-      `select b.name, b.settings, b.title, b.embedded_tokens, b.updated_at,
+      `select b.name, b.settings, b.title, b.embedded_tokens, b.context_tokens, b.context_usd, b.updated_at,
          (select count(*) from knowledge_documents d where d.base = b.name)::int as documents,
          (select count(*) from knowledge_chunks c where c.base = b.name)::int as passages,
          (select count(*) from knowledge_chunks c where c.base = b.name and b.settings->'embedding'->>'model' is not null
-            and c.embedding_model is distinct from (b.settings->'embedding'->>'provider') || '/' || (b.settings->'embedding'->>'model'))::int as without_vector
+            and c.embedding_model is distinct from (b.settings->'embedding'->>'provider') || '/' || (b.settings->'embedding'->>'model'))::int as without_vector,
+         (select count(*) from knowledge_chunks c where c.base = b.name and b.settings->>'context' is not null and c.context_model is distinct from b.settings->>'context' and ${PLACED})::int as without_context
        from knowledge_bases b where $1::text is null or b.name = $1 order by b.title, b.name`, [only ?? null])
-    return Promise.all(rows.map(async (r) => ({ name: r.name, title: r.title, settings: (await this.base(db, r.name)).settings, documents: r.documents, passages: r.passages, withoutVector: r.without_vector, embeddedTokens: Number(r.embedded_tokens), updatedAt: iso(r.updated_at) })))
+    return Promise.all(rows.map(async (r) => ({ name: r.name, title: r.title, settings: (await this.base(db, r.name)).settings, documents: r.documents, passages: r.passages, withoutVector: r.without_vector, embeddedTokens: Number(r.embedded_tokens), withoutContext: r.without_context, contextTokens: Number(r.context_tokens), contextUsd: Number(r.context_usd), updatedAt: iso(r.updated_at) })))
   }
   async get(tenantId: string, name: string): Promise<KnowledgeBase> {
     const [b] = await this.list(tenantId, name)
@@ -176,16 +190,18 @@ export class KnowledgeStore {
   }
 
   /** New settings. A new way of cutting cuts every document again; a new embedding model needs `embed` afterwards. */
-  async configure(tenantId: string, name: string, a: { title?: string; settings?: { chunk?: Partial<ChunkSettings>; search?: Partial<SearchSettings>; embedding?: EmbeddingChoice | null } }, by: string): Promise<KnowledgeBase> {
+  async configure(tenantId: string, name: string, a: { title?: string; settings?: { chunk?: Partial<ChunkSettings>; search?: Partial<SearchSettings>; embedding?: EmbeddingChoice | null; context?: string | null } }, by: string): Promise<KnowledgeBase> {
     const db = this.db(tenantId)
     const b = await this.base(db, name)
-    const s: KnowledgeSettings = { chunk: { ...b.settings.chunk, ...a.settings?.chunk }, search: { ...b.settings.search, ...a.settings?.search }, embedding: a.settings?.embedding === undefined ? b.settings.embedding : a.settings.embedding }
+    const s: KnowledgeSettings = { chunk: { ...b.settings.chunk, ...a.settings?.chunk }, search: { ...b.settings.search, ...a.settings?.search }, embedding: a.settings?.embedding === undefined ? b.settings.embedding : a.settings.embedding, context: a.settings?.context === undefined ? b.settings.context : a.settings.context }
     if (s.chunk.overlap > s.chunk.size / 2) throw new BadRequestError('Passages may repeat at most half of their size.')
     if (!s.embedding) s.search.methods = s.search.methods.filter((m) => m !== 'meaning')
     if (!s.search.methods.length) throw new BadRequestError('Choose at least one way to search.')
     await db.transaction(async (tx) => {
       await tx.query('update knowledge_bases set title = $2, settings = $3::jsonb where name = $1', [name, a.title?.trim() || b.title, JSON.stringify(s)])
       if (JSON.stringify(s.chunk) !== JSON.stringify(b.settings.chunk)) for (const d of await this.sources(tx, name)) await this.cut(tx, tenantId, name, d.id, d.source, s.chunk)
+      // the line is part of what was embedded. It is kept, so that switching back costs nothing
+      if (s.context !== b.settings.context) await tx.query(`update knowledge_chunks set embedding = null, embedding_model = null where base = $1 and context <> ''`, [name])
       await this.changed(tx, name, by, 'knowledge.settings', s)
     })
     return this.get(tenantId, name)
@@ -221,14 +237,16 @@ export class KnowledgeStore {
     return rows.map((r) => ({ id: r.id, title: r.title, filename: r.filename, tags: r.tags, enabled: r.enabled, characters: r.characters, passages: r.passages, withoutVector: r.without_vector, warnings: r.warnings, addedBy: r.added_by, updatedAt: iso(r.updated_at) }))
   }
 
-  /** One document with its passages, or with the passages other settings would give. */
-  async document(tenantId: string, base: string, id: string, tryChunk?: ChunkSettings): Promise<KnowledgeDocument & { text: string; chunks: Chunk[] }> {
+  /** One document with its passages, or with the passages other settings would give. `context` is what a model wrote, not the document. */
+  async document(tenantId: string, base: string, id: string, tryChunk?: ChunkSettings): Promise<KnowledgeDocument & { text: string; chunks: (Chunk & { context?: string })[] }> {
     const db = this.db(tenantId)
     const b = await this.base(db, base)
     const d = (await this.documents(tenantId, base)).find((x) => x.id === id)
     if (!d) throw new NotFoundError(`There is no document "${id}" in this knowledge base.`)
     const [r] = await db.query('select text, pages, headings from knowledge_documents where base = $1 and id = $2', [base, id])
-    return { ...d, text: r!.text, chunks: chunkText(r as never, tryChunk ?? b.settings.chunk) }
+    const lines = tryChunk || !b.settings.context ? [] : await db.query<{ n: number; context: string }>(`select n, context from knowledge_chunks where base = $1 and document_id = $2 and context_model = $3 and context <> ''`, [base, id, b.settings.context])
+    const context = new Map(lines.map((x) => [x.n, x.context]))
+    return { ...d, text: r!.text, chunks: chunkText(r as never, tryChunk ?? b.settings.chunk).map((c, i) => (context.has(i + 1) ? { ...c, context: context.get(i + 1)! } : c)) }
   }
 
   /** Reads, cuts and keeps a document. The same id again replaces it. */
@@ -310,25 +328,69 @@ export class KnowledgeStore {
       await db.query('update knowledge_bases set revision = revision + 1, embedded_tokens = embedded_tokens + $2, strangers = $3::jsonb where name = $1', [base, extra, JSON.stringify({ model, vectors: r.vectors.map((v) => unit(v).map((x) => Math.round(x * 1e5) / 1e5)) })])
     }
     const rows = await db.query(
-      `select c.document_id, c.n, c.heading, c.lead, c.text, d.title from knowledge_chunks c join knowledge_documents d on d.tenant_id = c.tenant_id and d.base = c.base and d.id = c.document_id
+      `select c.document_id, c.n, c.heading, c.lead, c.text, c.context, c.context_model, d.title from knowledge_chunks c join knowledge_documents d on d.tenant_id = c.tenant_id and d.base = c.base and d.id = c.document_id
        where c.base = $1 and c.embedding_model is distinct from $2 order by c.document_id, c.n limit $3`, [base, model, AT_ONCE])
     if (!rows.length) return { done: 0, left: 0, tokens: extra }
-    const { vectors, tokens } = await this.o.embedder.embed(choice, rows.map((r) => asFound(r.title, r as never)), signal)
+    const { vectors, tokens } = await this.o.embedder.embed(choice, rows.map((r) => asFound(r.title, { ...(r as Chunk), context: settings.context && r.context_model === settings.context ? r.context : null })), signal)
     if (!good(vectors, rows.length)) throw new Error('The embedding model did not answer with one vector for each passage.')
     await db.transaction(async (tx) => {
-      // a passage that was cut again in the meantime has another text, and stays without a vector
+      // a passage that was cut again or got another line in the meantime is not what was embedded, and stays without a vector
       await tx.query(
         `update knowledge_chunks c set embedding = array(select e::real from jsonb_array_elements_text(x.v) with ordinality t(e, o) order by o), embedding_model = $2
-         from jsonb_to_recordset($3::jsonb) as x(d text, n int, t text, v jsonb) where c.base = $1 and c.document_id = x.d and c.n = x.n and c.text = x.t`,
-        [base, model, JSON.stringify(rows.map((r, i) => ({ d: r.document_id, n: r.n, t: r.text, v: unit(vectors[i]!) })))])
+         from jsonb_to_recordset($3::jsonb) as x(d text, n int, t text, c text, m text, v jsonb) where c.base = $1 and c.document_id = x.d and c.n = x.n and c.text = x.t
+           and c.context is not distinct from x.c and c.context_model is not distinct from x.m and exists (select 1 from knowledge_bases b where b.tenant_id = c.tenant_id and b.name = $1 and b.settings->>'context' is not distinct from $4::text)`,
+        [base, model, JSON.stringify(rows.map((r, i) => ({ d: r.document_id, n: r.n, t: r.text, c: r.context, m: r.context_model, v: unit(vectors[i]!) }))), settings.context])
       await tx.query('update knowledge_bases set revision = revision + 1, embedded_tokens = embedded_tokens + $2 where name = $1', [base, tokens])
     })
     const [left] = await db.query('select count(*)::int as n from knowledge_chunks where base = $1 and embedding_model is distinct from $2', [base, model])
     return { done: rows.length, left: left!.n, tokens: tokens + extra }
   }
 
+  /**
+   * Has the chosen model write a line of context for passages that have none of it, some at a time. Call again while `left`
+   * is above 0, and make vectors afterwards: the line is part of what is embedded. Each line is kept as soon as it is there,
+   * so a stop or an error half way loses nothing that was paid for. `empty` ones got no usable line and are not asked again.
+   */
+  async describe(tenantId: string, base: string, { signal, model = this.o.model?.(tenantId) }: { signal?: AbortSignal; model?: Model } = {}): Promise<{ done: number; empty: number; left: number; tokens: number; costUsd: number }> {
+    const db = this.db(tenantId)
+    const name = (await this.base(db, base)).settings.context
+    if (!name || !model) throw new BadRequestError('Choose a model for the lines of context first.')
+    const waiting = `c.base = $1 and c.context_model is distinct from $2 and ${PLACED}`
+    const rows = await db.query<{ document_id: string; n: number; start_at: number; lead: string; text: string }>(
+      `select c.document_id, c.n, c.start_at, c.lead, c.text from knowledge_chunks c where ${waiting} order by c.document_id, c.n limit $3`, [base, name, LINES])
+    const documents = new Map((await db.query<{ id: string; title: string; text: string }>('select id, title, text from knowledge_documents where base = $1 and id = any($2::text[])', [base, [...new Set(rows.map((r) => r.document_id))]])).map((d) => [d.id, d]))
+    const sum = { done: 0, empty: 0, tokens: 0, costUsd: 0 }
+    const write = async (r: (typeof rows)[number]) => {
+      const a = await placeInWords(model, name, documents.get(r.document_id)!, { start_at: r.start_at, text: [r.lead, r.text].filter(Boolean).join('\n') }, signal)
+      await db.transaction(async (tx) => {
+        // a passage that was cut again in the meantime has another text, and stays without a line
+        const kept = await tx.query(
+          `update knowledge_chunks set context = $4, context_model = $5, embedding = case when $4 = '' then embedding end, embedding_model = case when $4 = '' then embedding_model end
+           where base = $1 and document_id = $2 and n = $3 and text = $6 returning n`, [base, r.document_id, r.n, a.context, name, r.text])
+        await tx.query('update knowledge_bases set revision = revision + 1, context_tokens = context_tokens + $2, context_usd = context_usd + $3 where name = $1', [base, a.tokens, a.costUsd])
+        if (kept.length) { sum.done++; if (!a.context) sum.empty++ }
+      })
+      sum.tokens += a.tokens
+      sum.costUsd += a.costUsd
+    }
+    const stretches = new Map<string, typeof rows>()
+    for (const r of rows) { const key = `${r.document_id} ${stretchOf(r.start_at)}`; stretches.set(key, [...(stretches.get(key) ?? []), r]) }
+    for (const [first, ...others] of stretches.values()) {
+      // alone, so that the provider has the document in its cache for the others
+      await write(first!)
+      for (let i = 0; i < others.length; i += TOGETHER) {
+        const r = await Promise.allSettled(others.slice(i, i + TOGETHER).map(write))
+        const failed = r.find((x) => x.status === 'rejected')
+        if (failed) throw failed.reason
+      }
+    }
+    const [left] = await db.query(`select count(*)::int as n from knowledge_chunks c where ${waiting}`, [base, name])
+    return { ...sum, left: left!.n }
+  }
+
   /** The passages in memory, read again only when the base changed. */
-  private async index(tenantId: string, db: Database, base: string, revision: number, model: string | null): Promise<Held> {
+  private async index(tenantId: string, db: Database, base: string, { revision, settings }: { revision: number; settings: KnowledgeSettings }): Promise<Held> {
+    const model = modelOf(settings.embedding)
     const key = `${tenantId}/${base}`
     const had = this.held.get(key)
     if (had?.revision === revision) {
@@ -338,9 +400,9 @@ export class KnowledgeStore {
     }
     const rows = await db.query<PassageRow>(
       `select c.document_id, c.n, c.heading, c.lead, c.text, c.page, d.title, d.tags, count(*) over (partition by c.document_id)::int as of,
-         case when c.embedding_model = $2 then c.embedding end as embedding
+         case when c.embedding_model = $2 then c.embedding end as embedding, case when c.context_model = $3 then nullif(c.context, '') end as context
        from knowledge_chunks c join knowledge_documents d on d.tenant_id = c.tenant_id and d.base = c.base and d.id = c.document_id
-       where c.base = $1 and d.enabled order by c.document_id, c.n`, [base, model])
+       where c.base = $1 and d.enabled order by c.document_id, c.n`, [base, model, settings.context])
     const [b] = model ? await db.query(`select strangers->'vectors' as vectors from knowledge_bases where name = $1 and strangers->>'model' = $2`, [base, model]) : []
     const now = { revision, rows, index: indexOf(rows, b?.vectors as number[][] | undefined) }
     this.held.set(key, now)
@@ -371,7 +433,7 @@ export class KnowledgeStore {
     const q = question.trim().slice(0, LONGEST_QUESTION)
     const warnings: string[] = []
     if (!q) return { found: false, passages: [], searched: s.methods, warnings: ['There was no question to search for.'] }
-    const held = await this.index(tenantId, db, base, b.revision, modelOf(b.settings.embedding))
+    const held = await this.index(tenantId, db, base, b)
     let methods = [...new Set(s.methods)]
     let vector: number[] | undefined
     if (methods.includes('meaning')) {
@@ -455,7 +517,7 @@ export class KnowledgeStore {
     if (!questions.length) throw new BadRequestError('Write a few questions first, each with the document that answers it.')
     const s = b.settings
     const warnings: string[] = []
-    const held = await this.index(tenantId, db, base, b.revision, modelOf(s.embedding))
+    const held = await this.index(tenantId, db, base, b)
     let vectors: number[][] | undefined
     if (s.embedding && held.rows.some((r) => r.embedding)) {
       try {
@@ -479,16 +541,22 @@ export class KnowledgeStore {
     if (gone) warnings.push(`${gone === 1 ? 'A sentence that answers a question is' : `${gone} sentences that answer a question are`} no longer in the document. Any passage of it counted instead.`)
     const listsOf = (held: Pick<Held, 'index'>, methods: SearchMethod[]) => questions.map((q, i) => order(held.index, q.question, { ...s.search, methods, vector: vectors?.[i] }))
     const score = (held: Pick<Held, 'index' | 'rows'>, chunk: ChunkSettings, methods: SearchMethod[], current: boolean): WayScore =>
-      ({ chunk, methods, rerank: null, current, passages: held.rows.length, ...scoresOf(held, right, listsOf(held, methods), s.search) })
+      ({ chunk, methods, rerank: null, context: held.rows.some((r) => r.context), current, passages: held.rows.length, ...scoresOf(held, right, listsOf(held, methods), s.search) })
     const same = (a: SearchMethod[]) => [...a].sort().join() === [...s.search.methods].sort().join()
     const wordWays: SearchMethod[][] = [['keyword'], ['keyword', 'fuzzy']]
     const allWays: SearchMethod[][] = [...wordWays, ...(vectors ? ([['meaning'], ['keyword', 'fuzzy', 'meaning']] as SearchMethod[][]) : [])]
     if (!allWays.some(same) && (vectors || !s.search.methods.includes('meaning'))) allWays.unshift(s.search.methods)
     const ways = allWays.map((m) => score(held, s.chunk, m, same(m)))
     const words = s.search.methods.filter((m) => m !== 'meaning')
+    if (held.rows.some((r) => r.context)) {
+      // what the lines are worth, for search by words. The vectors were made with them, so for meaning it cannot be told
+      const rows = held.rows.map((r) => ({ ...r, context: null, embedding: null }))
+      ways.push(score({ rows, index: indexOf(rows) }, s.chunk, words.length ? words : ['keyword', 'fuzzy'], false))
+      warnings.push('Other ways of cutting were tried without the lines of context, because those belong to the passages as they are cut now.')
+    }
     for (const by of CHUNK_WAYS.filter((w) => w !== s.chunk.by)) {
       const chunk = { ...s.chunk, by }
-      const rows = docs.flatMap((d) => chunkText(d.source, chunk).map((c, i) => ({ ...c, document_id: d.id, n: i + 1, title: d.title, tags: d.tags, of: 1, embedding: null })))
+      const rows = docs.flatMap((d) => chunkText(d.source, chunk).map((c, i) => ({ ...c, document_id: d.id, n: i + 1, title: d.title, tags: d.tags, of: 1, embedding: null, context: null })))
       if (rows.length <= MOST_PASSAGES) ways.push(score({ rows, index: indexOf(rows) }, chunk, words.length ? words : ['keyword', 'fuzzy'], false))
     }
     if (!rerank) {
@@ -505,7 +573,7 @@ export class KnowledgeStore {
       const mine = rerank === s.search.rerank
       if (mine && now) now.current = false
       const { reach, reachable } = scoresOf(held, right, lists, s.search)
-      ways.push({ chunk: s.chunk, methods, rerank, current: mine, passages: held.rows.length, ...scoresOf(held, right, again, s.search), reach, reachable })
+      ways.push({ chunk: s.chunk, methods, rerank, context: held.rows.some((r) => r.context), current: mine, passages: held.rows.length, ...scoresOf(held, right, again, s.search), reach, reachable })
     }
     return { questions, ways, warnings, asked }
   }
@@ -536,12 +604,13 @@ export class KnowledgeStore {
 }
 
 const passageId = (r: Pick<PassageRow, 'document_id' | 'n' | 'of'>) => (r.of > 1 ? `${r.document_id}#${r.n}` : r.document_id)
-const indexOf = (rows: PassageRow[], strangers?: number[][]) => new PassageIndex(rows.map((r) => ({ id: passageId(r), document: r.document_id, tags: r.tags, head: headOf(r.title, r.heading), body: textOf(r), vector: r.embedding })), strangers)
+const indexOf = (rows: PassageRow[], strangers?: number[][]) => new PassageIndex(rows.map((r) => ({ id: passageId(r), document: r.document_id, tags: r.tags, head: headOf(r.title, r.heading), body: [r.context, textOf(r)].filter(Boolean).join('\n'), vector: r.embedding })), strangers)
 
+/** What is handed over and cited: the words of the document, never the line of context. */
 const textOf = (r: PassageRow) => [r.lead, r.text].filter(Boolean).join('\n')
 
 /** What the lists a way of searching gave are worth, one list for each question. */
-function scoresOf(held: Pick<Held, 'index' | 'rows'>, right: RightSource[][], lists: Ranked[][], o: SearchSettings): Omit<WayScore, 'chunk' | 'methods' | 'rerank' | 'current' | 'passages'> {
+function scoresOf(held: Pick<Held, 'index' | 'rows'>, right: RightSource[][], lists: Ranked[][], o: SearchSettings): Omit<WayScore, 'chunk' | 'methods' | 'rerank' | 'context' | 'current' | 'passages'> {
   const handed = (list: Ranked[]) => list.map((r) => ({ document: held.rows[r.at]!.document_id, text: textOf(held.rows[r.at]!) }))
   const each = lists.map((list, i) => {
     const sources = right[i]!
