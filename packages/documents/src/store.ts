@@ -59,6 +59,12 @@ create table knowledge_questions (
 );
 `,
   },
+  {
+    id: 312,
+    name: 'the sentences that answer a test question of a knowledge base',
+    tables: [],
+    sql: `alter table knowledge_questions add column quotes jsonb not null default '[]';`,
+  },
 ]
 export const applyDocumentMigrations = (root: DatabaseRoot) => applyExtraMigrations(root, DOCUMENT_MIGRATIONS)
 

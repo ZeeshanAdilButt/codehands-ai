@@ -4,7 +4,8 @@ import type { Database, DatabaseRoot, Documents, KnowledgeAnswer, KnowledgePassa
 import type { DocumentReader } from '../types.ts'
 import { chunkText, type SourceText } from './chunk.ts'
 import { readForKnowledge } from './read.ts'
-import { STRANGERS, PassageIndex, rank, unit, type Ranked } from './search.ts'
+import { flat, mean, ndcgAt, placeOf, recallAt, type RightSource } from './scores.ts'
+import { STRANGERS, PassageIndex, order, pick, rank, unit, type Ranked } from './search.ts'
 import { CHUNK_WAYS, DEFAULT_SETTINGS, SEARCH_METHODS, type Chunk, type ChunkSettings, type Embedder, type EmbeddingChoice, type KnowledgeSettings, type SearchMethod, type SearchSettings } from './types.ts'
 
 export interface KnowledgeDocument {
@@ -41,7 +42,9 @@ export interface NewDocument {
   contentType?: string
   data: Uint8Array | string
 }
-export interface KnowledgeQuestion { id: number; question: string; documents: string[] }
+/** The words of a document that answer a question, and not the number of a passage: that changes when the document is cut again. */
+export interface KnowledgeQuote { document: string; text: string; /** 2 answers it, 1 helps. */ grade: 1 | 2 }
+export interface KnowledgeQuestion { id: number; question: string; documents: string[]; quotes: KnowledgeQuote[] }
 export interface WayScore {
   chunk: ChunkSettings
   methods: SearchMethod[]
@@ -50,10 +53,23 @@ export interface WayScore {
   passages: number
   /** Questions answered from the right document, or with nothing where nothing was right. */
   right: number
-  /** Mean of 1 / place of the first right passage. */
-  mrr: number
-  /** Per question: the place of the first right passage, 0 when none was. */
+  /** How many questions a document answers, and how many none does. A score of no question is null. */
+  answerable: number
+  unanswerable: number
+  /** Of the right sources of a question, the share that was handed over. */
+  recall: number | null
+  /** 1 when the best sources come first, less for each place they come later. */
+  ndcg: number | null
+  /** Of the questions that no document answers, the share that got nothing. */
+  silent: number | null
+  /** Recall among the first `REACH` passages, before the list is cut: the most that sorting them again could give. */
+  reach: number | null
+  /** Mean of 1 / place of the first right passage, of the questions that have an answer. */
+  mrr: number | null
+  /** Per question: the place of the first right passage, 0 when none was. Where nothing is right: 1 for nothing found, else 0. */
   places: number[]
+  /** The same among the first `REACH` passages, and 0 where nothing is right. */
+  reachable: number[]
 }
 
 const NAME = /^[a-z0-9][a-z0-9-]{0,59}$/
@@ -63,6 +79,9 @@ const MOST_PASSAGES = 20_000
 const MOST_QUESTIONS = 200
 const LONGEST_QUESTION = 4000
 const AT_ONCE = 64
+const MOST_QUOTES = 10
+/** How far down the list a right passage is looked for to say whether sorting again could help. */
+export const REACH = 30
 
 const slug = (s: string) => s.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60).replace(/-+$/, '')
 const modelOf = (c: EmbeddingChoice | null) => (c ? `${c.provider}/${c.model}` : null)
@@ -364,19 +383,26 @@ export class KnowledgeStore {
   async questions(tenantId: string, base: string): Promise<KnowledgeQuestion[]> {
     const db = this.db(tenantId)
     await this.base(db, base)
-    return (await db.query('select n, question, documents from knowledge_questions where base = $1 order by n', [base])).map((r) => ({ id: r.n, question: r.question, documents: r.documents }))
+    return (await db.query('select n, question, documents, quotes from knowledge_questions where base = $1 order by n', [base])).map((r) => ({ id: r.n, question: r.question, documents: r.documents, quotes: r.quotes }))
   }
-  async addQuestion(tenantId: string, base: string, a: { question: string; documents: string[] }): Promise<KnowledgeQuestion[]> {
+  async addQuestion(tenantId: string, base: string, a: { question: string; documents: string[]; quotes?: { document: string; text: string; grade?: 1 | 2 }[] }): Promise<KnowledgeQuestion[]> {
     const db = this.db(tenantId)
     await this.base(db, base)
     const question = a.question.trim()
     if (!question) throw new BadRequestError('Write the question.')
     const known = new Set((await this.documents(tenantId, base)).map((d) => d.id))
-    const unknown = a.documents.filter((d) => !known.has(d))
+    const quotes = (a.quotes ?? []).map((x) => ({ document: x.document, text: x.text.trim(), grade: x.grade ?? 2 }))
+    const documents = [...new Set([...a.documents, ...quotes.map((x) => x.document)])]
+    const unknown = documents.filter((d) => !known.has(d))
     if (unknown.length) throw new BadRequestError(`There is no document ${unknown.join(', ')} in this knowledge base.`)
     const have = await this.questions(tenantId, base)
     if (have.length >= MOST_QUESTIONS) throw new BadRequestError(`At most ${MOST_QUESTIONS} questions.`)
-    await db.query('insert into knowledge_questions (tenant_id, base, n, question, documents) values ($1,$2,(select coalesce(max(n),0)+1 from knowledge_questions where base = $2),$3,$4::jsonb)', [tenantId, base, question.slice(0, LONGEST_QUESTION), JSON.stringify([...new Set(a.documents)])])
+    if (quotes.length > MOST_QUOTES) throw new BadRequestError(`At most ${MOST_QUOTES} sentences for one question.`)
+    for (const x of quotes) {
+      const [d] = await db.query('select text from knowledge_documents where base = $1 and id = $2', [base, x.document])
+      if (!x.text || !flat(d!.text).includes(flat(x.text))) throw new BadRequestError(`"${x.text.slice(0, 80)}" is not in ${x.document}. Copy the sentence as it is written there.`)
+    }
+    await db.query('insert into knowledge_questions (tenant_id, base, n, question, documents, quotes) values ($1,$2,(select coalesce(max(n),0)+1 from knowledge_questions where base = $2),$3,$4::jsonb,$5::jsonb)', [tenantId, base, question.slice(0, LONGEST_QUESTION), JSON.stringify(documents), JSON.stringify(quotes)])
     return this.questions(tenantId, base)
   }
   async dropQuestion(tenantId: string, base: string, id: number): Promise<KnowledgeQuestion[]> {
@@ -407,38 +433,63 @@ export class KnowledgeStore {
         warnings.push(`Search by meaning was not compared: ${(e as Error).message}`)
       }
     }
-    const score = (index: PassageIndex, chunk: ChunkSettings, methods: SearchMethod[], current: boolean): WayScore => {
-      const places = questions.map((q, i) => {
-        const found = rank(index, q.question, { ...s.search, methods, vector: vectors?.[i] })
-        if (!q.documents.length) return found.length ? 0 : 1
-        return found.findIndex((r) => q.documents.includes(index.passages[r.at]!.document)) + 1
-      })
-      return { chunk, methods, current, passages: index.passages.length, places, right: places.filter(Boolean).length, mrr: places.reduce((n, p) => n + (p ? 1 / p : 0), 0) / places.length }
+    const docs = (await this.sources(db, base)).filter((d) => d.enabled)
+    const texts = new Map(docs.map((d) => [d.id, flat(d.source.text)]))
+    let gone = 0
+    const right = questions.map((q) => q.documents.flatMap((document): RightSource[] => {
+      const quotes = q.quotes.filter((x) => x.document === document)
+      const there = quotes.filter((x) => texts.get(document)?.includes(flat(x.text)) ?? true)
+      gone += quotes.length - there.length
+      return there.length ? there.map((x) => ({ document, quote: x.text, grade: x.grade })) : [{ document, grade: 2 }]
+    }))
+    if (gone) warnings.push(`${gone === 1 ? 'A sentence that answers a question is' : `${gone} sentences that answer a question are`} no longer in the document. Any passage of it counted instead.`)
+    const score = (held: Pick<Held, 'index' | 'rows'>, chunk: ChunkSettings, methods: SearchMethod[], current: boolean): WayScore => {
+      const lists = questions.map((q, i) => order(held.index, q.question, { ...s.search, methods, vector: vectors?.[i] }))
+      return { chunk, methods, current, passages: held.rows.length, ...scoresOf(held, right, lists, s.search) }
     }
     const same = (a: SearchMethod[]) => [...a].sort().join() === [...s.search.methods].sort().join()
     const wordWays: SearchMethod[][] = [['keyword'], ['keyword', 'fuzzy']]
     const allWays: SearchMethod[][] = [...wordWays, ...(vectors ? ([['meaning'], ['keyword', 'fuzzy', 'meaning']] as SearchMethod[][]) : [])]
     if (!allWays.some(same) && (vectors || !s.search.methods.includes('meaning'))) allWays.unshift(s.search.methods)
-    const ways = allWays.map((m) => score(held.index, s.chunk, m, same(m)))
+    const ways = allWays.map((m) => score(held, s.chunk, m, same(m)))
     const words = s.search.methods.filter((m) => m !== 'meaning')
-    const docs = (await this.sources(db, base)).filter((d) => d.enabled)
     for (const by of CHUNK_WAYS.filter((w) => w !== s.chunk.by)) {
       const chunk = { ...s.chunk, by }
       const rows = docs.flatMap((d) => chunkText(d.source, chunk).map((c, i) => ({ ...c, document_id: d.id, n: i + 1, title: d.title, tags: d.tags, of: 1, embedding: null })))
-      if (rows.length <= MOST_PASSAGES) ways.push(score(indexOf(rows), chunk, words.length ? words : ['keyword', 'fuzzy'], false))
+      if (rows.length <= MOST_PASSAGES) ways.push(score({ rows, index: indexOf(rows) }, chunk, words.length ? words : ['keyword', 'fuzzy'], false))
     }
     return { questions, ways, warnings }
   }
 }
 
 const passageId = (r: Pick<PassageRow, 'document_id' | 'n' | 'of'>) => (r.of > 1 ? `${r.document_id}#${r.n}` : r.document_id)
-const indexOf = (rows: PassageRow[], strangers?: number[][]) => new PassageIndex(rows.map((r) => ({ id: passageId(r), document: r.document_id, tags: r.tags, head: headOf(r.title, r.heading), body: [r.lead, r.text].filter(Boolean).join('\n'), vector: r.embedding })), strangers)
+const indexOf = (rows: PassageRow[], strangers?: number[][]) => new PassageIndex(rows.map((r) => ({ id: passageId(r), document: r.document_id, tags: r.tags, head: headOf(r.title, r.heading), body: textOf(r), vector: r.embedding })), strangers)
+
+const textOf = (r: PassageRow) => [r.lead, r.text].filter(Boolean).join('\n')
+
+/** What the lists a way of searching gave are worth, one list for each question. */
+function scoresOf(held: Pick<Held, 'index' | 'rows'>, right: RightSource[][], lists: Ranked[][], o: SearchSettings): Omit<WayScore, 'chunk' | 'methods' | 'current' | 'passages'> {
+  const handed = (list: Ranked[]) => list.map((r) => ({ document: held.rows[r.at]!.document_id, text: textOf(held.rows[r.at]!) }))
+  const each = lists.map((list, i) => {
+    const sources = right[i]!
+    const far = handed(list.slice(0, REACH))
+    const near = handed(pick(held.index, list, o))
+    return { answer: sources.length > 0, place: sources.length ? placeOf(sources, near) : near.length ? 0 : 1, reachable: placeOf(sources, far), recall: recallAt(sources, near, o.take), ndcg: ndcgAt(sources, near, o.take), reach: recallAt(sources, far, REACH) }
+  })
+  const answered = each.filter((x) => x.answer)
+  const open = each.filter((x) => !x.answer)
+  return {
+    right: each.filter((x) => x.place).length, answerable: answered.length, unanswerable: open.length,
+    recall: mean(answered.map((x) => x.recall)), ndcg: mean(answered.map((x) => x.ndcg)), silent: mean(open.map((x) => x.place)), reach: mean(answered.map((x) => x.reach)),
+    mrr: mean(answered.map((x) => (x.place ? 1 / x.place : 0))), places: each.map((x) => x.place), reachable: each.map((x) => x.reachable),
+  }
+}
 
 function passageOf(r: PassageRow, f: Ranked): KnowledgePassage {
   const round = (n: number) => Math.round(n * 1000) / 1000
   return {
     id: passageId(r), document: r.document_id, title: r.title, ...(r.heading ? { heading: r.heading } : {}), page: r.page,
-    text: [r.lead, r.text].filter(Boolean).join('\n'), match: round(f.match),
+    text: textOf(r), match: round(f.match),
     by: Object.fromEntries(SEARCH_METHODS.flatMap((m) => (f.by[m] ? [[m, { rank: f.by[m]!.rank, score: round(f.by[m]!.score) }]] : []))),
   }
 }
