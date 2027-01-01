@@ -1,2 +1,5 @@
 export * from './migrations.ts'
 export * from './service.ts'
+export * from './view.ts'
+export * from './template.ts'
+export { historyOf, missesInARow, personWords } from './turns.ts'

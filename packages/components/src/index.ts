@@ -23,6 +23,8 @@ import rules from './decisions/rules.ts'
 import documentTrigger from './triggers/document.ts'
 import slackTrigger from './triggers/slack.ts'
 import longRun from './agents/long-run.ts'
+import chatTrigger from './triggers/chat.ts'
+import assistant from './agents/assistant.ts'
 
 export * from './define.ts'
 export * from './schemas.ts'
@@ -37,8 +39,11 @@ export * from './long-run/store.ts'
 export * from './long-run/runner.ts'
 export * from './long-run/context.ts'
 export * from './long-run/prompts.ts'
+export * from './assistant/types.ts'
+export * from './assistant/turn.ts'
+export * from './assistant/prompts.ts'
 
-export const library = [emailTrigger, slackTrigger, classify, readOrder, readFile, pickDocuments, attachmentText, searchKnowledge, claimOnce, verifyErp, checks, person, erpCreateOrder, forEach, wait, runWorkflow, factCheck, sendEmail, httpRequest, callTool, linkFields, rules, documentTrigger, longRun]
+export const library = [emailTrigger, slackTrigger, classify, readOrder, readFile, pickDocuments, attachmentText, searchKnowledge, claimOnce, verifyErp, checks, person, erpCreateOrder, forEach, wait, runWorkflow, factCheck, sendEmail, httpRequest, callTool, linkFields, rules, documentTrigger, longRun, chatTrigger, assistant]
 
 /** The component library, plus any components a client repo adds. */
 export function createRegistry(extra: ComponentDef[] = []): ComponentRegistry {

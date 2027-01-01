@@ -20,6 +20,7 @@ import {
 } from '@ap/services'
 import { createQuality, migrateQuality, type Mailer as AlertMailer } from '@ap/quality'
 import { createRegistry, tools as libraryTools, orderIntakeModel } from '@ap/components'
+import { assistantPrompts, AssistantSettingsSchema } from '@ap/components'
 import { answerLinks, slackSender } from './human-routes.ts'
 import { NewerDatabaseError, schemaState } from './schema.ts'
 import { ACCEPT_NEW_KEY, checkExecutionKey, keyFromFile } from './execution-key.ts'
@@ -357,7 +358,15 @@ export async function createPlatform(o: PlatformOptions = {}) {
   const heartbeats = new HeartbeatService(root)
 
   // ---- assistants: begin (this block belongs to the assistants lane) ----
-  const assistants = new AssistantService({ root })
+  const assistants = new AssistantService({
+    root, deployments, prompts, starter: ingress,
+    settings: (value) => AssistantSettingsSchema.parse(value),
+    promptTexts: assistantPrompts,
+    // with the embedded database the worker is this process, so a message that waits for its answer runs one pass of
+    // it; with DATABASE_URL set the worker process does the work and the message only waits
+    kick: o.databaseUrl ?? env.DATABASE_URL ? undefined : () => worker.safeTick(),
+    waitMs: positiveInt(env.AP_ASSISTANT_WAIT_MS, 60_000),
+  })
   // ---- assistants: end ----
 
   // ---- api keys: begin (this block belongs to the keys lane) ----

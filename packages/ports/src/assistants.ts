@@ -109,20 +109,29 @@ export interface AssistantStep {
   found?: number
 }
 
+/**
+ * Why a turn went to a person. `asked`: the customer asked for one. `misses`: too many answers in a row found nothing.
+ * `topic`: the question is about a topic on the list. `model` is kept for a rule that is not built: the box never gives it.
+ */
 export const HANDOVER_RULES = ['asked', 'misses', 'topic', 'model'] as const
 export type HandoverRule = (typeof HANDOVER_RULES)[number]
 
 /** What the assistant box gives back for one turn. */
 export interface AssistantReply {
+  /**
+   * What the customer is told. With nothing found it is `nothingFound` of the settings. When the turn goes to a person it
+   * is the handover message of the settings (what the model wrote is then in its step, which only the admin view shows).
+   */
   answer: string
   /** False when nothing it may read covered the question. */
   found: boolean
   /** The full question that was searched (a follow-up rewritten, or the message as typed). */
   question: string
   sources: AssistantSource[]
-  /** The `n` of the sources the answer rests on. */
+  /** The `n` of the sources the answer rests on. Empty when the answer is not the model's own. */
   cites: number[]
   steps: AssistantStep[]
+  /** null, never left out, when the turn stays with the assistant. The reason is for the client's own people. */
   handover: null | { rule: HandoverRule; reason: string }
 }
 
@@ -167,6 +176,10 @@ export interface ConversationTurn {
   cost?: TurnCost
   /** Who wrote it: the person who answered a handover, or who asked from the console. */
   by?: string
+  /** On the turn of an assistant that went to a person: `open` while the person has not answered, then `closed`. */
+  handover?: 'open' | 'closed'
+  /** Why a turn failed, as the run says it. Only the admin view may carry it. */
+  error?: string
 }
 
 export type ConversationStatus = 'open' | 'waiting-person' | 'closed'
@@ -204,17 +217,31 @@ export interface CustomerTurnView {
   sources?: CustomerSourceView[]
 }
 
-/** A turn as the client's own people see it. `sources` is there only when `show.admin` is `full`. */
+/** A step as it leaves the server. `detail` can repeat the text of passages, so it is there only for an admin with `show.admin` `full`. */
+export interface StepView {
+  kind: AssistantStep['kind']
+  name?: string
+  detail?: string
+  found?: number
+}
+
+/**
+ * A turn as the client's own people see it. `text` is the text as it is stored, with its source marks. `sources` and the
+ * `detail` of the steps are there only when `show.admin` is `full`.
+ */
 export interface AdminTurnView extends Omit<CustomerTurnView, 'sources'> {
   runId?: string
   found?: boolean
   question?: string
-  steps?: AssistantStep[]
+  steps?: StepView[]
   cost?: TurnCost
   handover?: AssistantReply['handover']
+  /** Whether the person who was asked has answered yet. */
+  handoverState?: 'open' | 'closed'
   cites?: number[]
   sources?: AssistantSource[]
   by?: string
+  error?: string
 }
 
 export type Audience = 'customer' | 'admin'

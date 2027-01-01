@@ -666,7 +666,37 @@ New fields on the calls above:
 
 ## Assistants
 
-See [assistants.md](assistants.md).
+Chat assistants and their conversations, for the console. What an assistant is, its settings and how a turn
+becomes a run: [assistants.md](assistants.md). Reading needs `platform.read`, everything else `build.write`
+(the agency owner and the agency builder hold both). These routes take a session or `AP_API_KEY`; the routes
+another product calls with a key of its own are under `/v1/x`.
+
+A turn is never sent as it is stored. `admin` below is the turn as the client's own people see it, `customer`
+is the same turn as a customer would see it; both are built on the server from a list of allowed fields, and
+what is in them follows the `show` settings of the assistant as they are now.
+
+| Endpoint | Role | Body | Returns |
+|---|---|---|---|
+| `GET /v1/assistants` | agency | | `{ assistants }`: each `{ name, title, settings, workflow, revision, createdAt, updatedAt }` |
+| `POST /v1/assistants` | agency | `{ title, name?, settings?, workflow? }`. `name` is made from the title when left out: lowercase letters, digits and dashes, at most 40. `settings` may name only what differs from the defaults. `workflow` names another live workflow that starts with `triggers/chat`; left out, the assistant gets its own, `assistant-<name>`, deployed as live | 201 with the assistant; 409 when the name is taken; 400 when a setting is wrong or the named workflow is not live or does not start with the chat trigger |
+| `GET /v1/assistants/:name` | agency | | the assistant; 404 when there is none |
+| `PATCH /v1/assistants/:name` | agency | `{ title?, settings?, workflow? }`. Settings are laid over the saved ones, so a change names only what it changes (`show` and `handover` field by field). `workflow: null` goes back to the assistant's own | the assistant, with `revision` one higher. Another `handover.to` deploys the assistant's own workflow again |
+| `DELETE /v1/assistants/:name` | agency | | `{ conversations }`: how many conversations went with it. Their runs stay in the run record, and the workflow stays deployed |
+| `POST /v1/assistants/:name/ask` | agency | `{ message, conversation?, customer? }`. Without `conversation` a new one starts. `customer` is a customer key; on a conversation that exists it has to be the key the conversation started with | `{ conversation, admin, customer }`: the conversation (`{ id, assistant, customer?, status, turns, startedBy, createdAt, updatedAt }`, `status` is `open`, `waiting-person` or `closed`) and the two views of the assistant's turn. 200 when the turn is `done` or `failed`. 202 when the run took longer than a call waits: the turn is `pending`, and reading the conversation later finishes it. 409 while the turn before is still `pending`. 404 for a conversation of another assistant or another customer |
+| `GET /v1/assistants/:name/conversations` | agency | query `limit` (1 to 200, default 50), `offset`, `customer` | `{ conversations }`, the newest first. `status` is as it was last written: reading one conversation brings it up to date |
+| `GET /v1/conversations/:id` | agency | query `as=customer` for the customer view | `{ conversation, turns }`. It first writes down what has happened since: a run that has ended, a person who has answered. With `as=customer` the turns are customer views and the conversation is `{ id, assistant, status, turns, updatedAt }` |
+
+The customer view of a turn: `{ id, n, role, text, at, status, handedOver, sources? }`. `role` is `customer`,
+`assistant` or `person`, `status` is `pending`, `done` or `failed`. `sources` is there on a finished turn of the
+assistant when `show.customer` is `titles` (`{ n, title, link? }`) or `quotes` (adds `heading?`, `page`,
+`quote`), and holds only the sources the answer cites. With `none` the marks such as `[1]` are taken out of
+`text`.
+
+The admin view adds `runId`, `found`, `question`, `steps`, `cost` (`{ usd, tokensIn, tokensOut }`), `handover`
+(`{ rule, reason }` or null), `handoverState` (`open` or `closed`), `cites`, `by`, `error` and, when
+`show.admin` is `full`, `sources` with the passages, their scores and which search found them. Its `text` is
+the stored text, with the marks. With `show.admin` `none` the steps come as `{ kind, name, found? }`, without
+their `detail`. The run of a turn is read through the run routes (`GET /v1/runs/:id`), with their permissions.
 
 ## API keys
 
