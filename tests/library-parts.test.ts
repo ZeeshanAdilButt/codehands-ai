@@ -76,6 +76,24 @@ describe('agents/extract-fields', () => {
     expect(r.output.missing).toEqual(['company'])
   })
 
+  it('with quotes, does not take a date that is another day than the words it was read from', async () => {
+    const founded = async (value: string, quote: string, more = ', quotes: true') => {
+      answer({ ...good, fields: { ...good.fields, founded: value }, quotes: { ...good.quotes, founded: quote } })
+      return (await one('quotes', box(more), { text: `${text}\nEntered 03/05/2019, 13.05.2019 and May 3rd, 2019. In the spring of 2019.` })).output
+    }
+    // the model turned the day round or mistyped it, with the right words behind it
+    const wrong = await founded('2019-05-13', 'Founded on 3 May 2019')
+    expect(wrong.fields.founded).toBeNull()
+    expect(wrong.doubts).toEqual([{ field: 'founded', value: '2019-05-13', quote: 'Founded on 3 May 2019', why: 'the words it was read from give another day: 2019-05-03' }])
+    expect(asked[1].prompt).toContain('founded: "2019-05-13" was not taken, the words it was read from give another day: 2019-05-03')
+    expect((await founded('2019-03-05', '13.05.2019')).doubts.map((d: any) => d.why)).toEqual(['the words it was read from give another day: 2019-05-13'])
+    // every way the words can be read counts, and words that code cannot work out are not judged
+    for (const [value, quote] of [['2019-05-03', 'Founded on 3 May 2019'], ['2019-05-03', '03/05/2019'], ['2019-03-05', '03/05/2019'], ['2019-05-13', '13.05.2019'], ['2019-05-03', 'May 3rd, 2019'], ['2019-04-01', 'In the spring of 2019']] as const) {
+      expect((await founded(value, quote)).fields.founded, `${value} from ${quote}`).toBe(value)
+    }
+    expect((await founded('2019-07-04', '03/05/2019')).doubts.map((d: any) => d.why)).toEqual(['the words it was read from give another day: 2019-05-03 or 2019-03-05'])
+  })
+
   it('takes one value or none for a list, without quotes too', async () => {
     answer({ fields: { company: 'X', owners: 'Mara Venn' } })
     expect((await one('lists', box(), { text })).output).toMatchObject({ fields: { owners: ['Mara Venn'] }, missing: [], doubts: [] })
