@@ -6,15 +6,15 @@ Open [Launch and usage](https://us.posthog.com/project/861914/dashboard/2589713)
 
 1. Set `VITE_PUBLIC_POSTHOG_TOKEN` in `apps/web/.env.local` or the build environment to the US project's public `phc_` token. Never use a personal key. The token is visible in the built JavaScript. Without a configured token no prompt or collection starts.
 2. Run `pnpm --filter @ap/web build:site` to prepare `site/dist` and `pnpm --filter @ap/web build` for `apps/web/dist`. The original `site/public` works independently without analytics.
-3. Run `node apps/web/scripts/check-analytics.mjs` with Chrome installed. It tests consent, a sample and Review, a mock Knowledge document and search, receipt decisions and outbound links. Chrome requests to PostHog are intercepted locally. Only the intercepted test bundle enables the SDK's automated browser option.
+3. Run `node apps/web/scripts/check-analytics.mjs` with Chrome installed. It tests consent, a sample and Review, a mock Knowledge document and search, demo decisions and outbound links. Chrome requests to PostHog are intercepted locally. Only the intercepted test bundle enables the SDK's automated browser option.
 4. For a release, serve the two **dist** folders on their respective hosts with their generated `_headers`. Publishing only `site/public` will omit the website integration. Verify the first visit before opting in, then check page views and actions in PostHog. Revoking consent should stop new events.
 
 ## Reading the numbers
 
 | Surface | Actions | Meaning |
 | --- | --- | --- |
-| Website | `receipt_line_revealed`, `receipt_guess_clicked`, `example_selected` | Demo interactions |
-| Website | `receipt_approved`, `receipt_rejected` | Completed decisions on the example receipt. Amounts are excluded. |
+| Website | `demo_started`, `demo_replayed`, `example_selected` | Starting a demo or hard case, replaying a case, or clicking a system. |
+| Website | `demo_approved`, `demo_rejected` | Completed decisions in the public sample run. No workflow data is sent. |
 | Website | `browser_app_clicked`, `windows_download_clicked` | Clicks only. They cannot confirm an installation or successful download. |
 | Browser | `sample_clicked`, `workflow_test_started`, `review_answered` | The Home sample link, successful test requests and successful review submissions. The latter two cover all workflows. |
 | Browser | `knowledge_base_created`, `knowledge_document_added`, `knowledge_searched` | Successful operations. A search can have zero results. |

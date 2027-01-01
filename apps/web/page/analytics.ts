@@ -5,8 +5,8 @@ import './analytics.css'
 const token = import.meta.env.VITE_PUBLIC_POSTHOG_TOKEN
 const preference = 'codehands-usage-analytics'
 const actions = [
-  '$pageview', '$pageleave', 'receipt_line_revealed', 'receipt_guess_clicked',
-  'receipt_approved', 'receipt_rejected', 'example_selected', 'browser_app_clicked',
+  '$pageview', '$pageleave', 'demo_started', 'demo_replayed',
+  'demo_approved', 'demo_rejected', 'example_selected', 'browser_app_clicked',
   'windows_download_clicked', 'sample_clicked', 'workflow_test_started', 'review_answered',
   'knowledge_base_created', 'knowledge_document_added', 'knowledge_searched',
 ] as const

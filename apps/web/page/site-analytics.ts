@@ -6,22 +6,21 @@ if (usage) {
   button.className = 'usage-settings'
   button.textContent = 'Analytics choices'
   button.onclick = usage.show
-  document.querySelector('footer p:last-child')?.append(button)
+  document.querySelector('footer nav')?.append(button)
 }
 
 document.addEventListener('click', e => {
   if (!(e.target instanceof Element)) return
   const el = e.target.closest('a, button')
   if (!el) return
-  if (el.matches('#show[aria-expanded="true"]')) capture('receipt_line_revealed')
-  if (el.matches('.guess button[aria-pressed="true"]')) capture('receipt_guess_clicked')
-  if (el.matches('#picks button')) capture('example_selected')
-  if (el.matches('#reject') && document.querySelector('#status.no')) capture('receipt_rejected')
+  if (el.matches('#jobs .job')) capture('example_selected')
+  if (el.matches('#runout .go, #cases button')) capture('demo_started')
+  // Replay and decision buttons are replaced during the click handler.
+  if (el.matches('.again')) capture('demo_replayed')
+  if (el.matches('.dc-yes') && document.querySelector('#demo[data-state="approved"]')) capture('demo_approved')
+  if (el.matches('.dc-no') && document.querySelector('#demo[data-state="rejected"]')) capture('demo_rejected')
   if (el instanceof HTMLAnchorElement) {
     if (el.origin === 'https://app.codehandsai.com') capture('browser_app_clicked')
     if (el.hostname === 'github.com' && el.pathname.endsWith('/CodeHandsAI-win-x64.zip')) capture('windows_download_clicked')
   }
-})
-document.addEventListener('submit', e => {
-  if (e.target instanceof Element && e.target.id === 'review' && document.querySelector('#status.ok')) capture('receipt_approved')
 })
