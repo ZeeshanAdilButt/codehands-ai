@@ -33,7 +33,7 @@ export default defineComponent({
   name: 'code/company-file',
   description: 'Puts the documents of a new business customer together: missing and outdated papers, what each document says, and everybody who owns a part, worked out through holding companies and trusts. `points` holds what a person has to clear up, `special` why a second person should look.',
   config: z.object({
-    /** The papers that have to be there, and how old one may be on the day of the application. */
+    /** The papers that have to be there, and how old one may be on the day of the application. The day is the date written on the application. */
     papers: z.array(z.object({ kind: z.string(), days: z.number().int().positive().optional() })).min(1),
     /** From which part on an owner is named. */
     owner_from: z.number().positive().max(100).default(25).meta({ title: 'Name owners from this percentage' }),
@@ -121,10 +121,14 @@ export default defineComponent({
       const found = docs.filter((d) => d.kind === kind && (!d.company || about(d) === key))
       if (!found.length) { point(`paper: ${kind}`, `There is no ${kind}${applicant ? ` for ${applicant}` : ''}`); continue }
       if (days === undefined || !application) continue
-      const age = (d: Doc) => Math.round((Date.parse(application.issued) - Date.parse(d.issued)) / 86_400_000)
-      const best = Math.min(...found.map(age).filter(Number.isFinite))
-      if (!Number.isFinite(best)) point(`paper: ${kind}`, `The age of the ${kind} is not known, because it or the application has no date`)
-      else if (best > days) point(`paper: ${kind}`, `The ${kind} was ${best} days old on the day of the application, and ${days} are allowed`)
+      const dated = found.map((d) => ({ d, age: Math.round((Date.parse(application.issued) - Date.parse(d.issued)) / 86_400_000) })).filter((a) => Number.isFinite(a.age))
+      // a paper dated after the application has no age on that day: it is not fresh, it is a question
+      const before = dated.filter((a) => a.age >= 0)
+      if (!dated.length) point(`paper: ${kind}`, `The age of the ${kind} is not known, because it or the application has no date`)
+      else if (!before.some((a) => a.age <= days)) {
+        if (before.length) point(`paper: ${kind}`, `The ${kind} was ${Math.min(...before.map((a) => a.age))} days old on the day of the application, and ${days} are allowed`)
+        for (const { d } of dated.filter((a) => a.age < 0)) point(`paper: ${kind}`, `${d.file} is dated ${d.issued}, which is after the application of ${application.issued}, so its age cannot be checked`)
+      }
     }
 
     // the applicant's own papers, and papers of a company nobody mentioned, which then shows as another name

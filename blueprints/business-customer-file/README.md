@@ -42,7 +42,7 @@ In the sample both are stand-ins on your own computer.
 
 ## What you can tune
 
-- Which papers must be there and how old each may be (`papers` on the `company` step), and from which percentage on an owner is named (`owner_from`).
+- Which papers must be there and how old each may be (`papers` on the `company` step), and from which percentage on an owner is named (`owner_from`). The age is counted back from the date written on the application. A paper dated after it is a point. The day the email came is not used, so an old application with papers of the same age is not noticed.
 - How many people approve an unusual file (`need` on the `two` step).
 - What is read from a document (`fields` on the `read` step, and `prompts/customer-document.main.md`).
 

@@ -179,6 +179,18 @@ describe('who owns the company', () => {
     expect((await work(list('A Ltd', thirds), list('A Ltd', ['Jo Example: 100'], 'newer.pdf'))).points.map((x: any) => x.point)).toEqual(['lists: A Ltd'])
   })
 
+  it('a paper dated after the application does not pass as fresh', async () => {
+    const aged = async (applied: string, ...bills: string[]) => ((await box.run({
+      input: { documents: [paper('application.pdf', { kind: 'application', company: 'A Ltd', number: '1', issued: applied }), list('A Ltd', ['Jo Example: 100']), ...bills.map((issued, i) => paper(`bill-${i + 1}.pdf`, { kind: 'proof of address', company: 'A Ltd', issued }))] },
+      config: box.config.parse({ papers: [{ kind: 'proof of address', days: 90 }] }), ctx: {} as any,
+    } as any)) as any).points.map((x: any) => x.what)
+    expect(await aged('2024-01-07', '2026-11-07')).toEqual(['bill-1.pdf is dated 2026-11-07, which is after the application of 2024-01-07, so its age cannot be checked'])
+    // one that is in time is enough, and an old one beside a later one is still old
+    expect(await aged('2026-12-07', '2026-12-20', '2026-11-18')).toEqual([])
+    expect(await aged('2026-12-07', '2026-12-20', '2026-03-02')).toEqual(['The proof of address was 280 days old on the day of the application, and 90 are allowed', 'bill-1.pdf is dated 2026-12-20, which is after the application of 2026-12-07, so its age cannot be checked'])
+    expect(await aged('2026-12-07', '2026-12-07')).toEqual([])
+  })
+
   it('a document that could not be read is a point, so nobody thinks it was looked at', async () => {
     const r = await work(list('A Ltd', ['Jo Example: 100']), { nodes: { text: { filename: 'photo.jpg', text: '' }, read: null } })
     expect(r.points.map((x: any) => x.point)).toEqual(['unreadable: photo.jpg'])
