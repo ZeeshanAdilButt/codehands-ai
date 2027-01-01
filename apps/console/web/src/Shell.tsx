@@ -155,6 +155,7 @@ export function Shell({ me, reloadMe }: { me: Me; reloadMe: () => Promise<void> 
   const about = useGet<any>(tenant && builder ? '/api/about' : null)
   const projectsGet = useGet<ProjectsInfo>(builder ? '/api/projects' : null)
   const desktop = !!projectsGet.data?.enabled
+  const licence = !!about.data?.licence
   const projects = desktop ? { info: projectsGet.data!, reload: () => { projectsGet.reload(); about.reload() } } : undefined
   const mainRef = useRef<HTMLElement>(null)
   useScrollHints()
@@ -216,7 +217,7 @@ export function Shell({ me, reloadMe }: { me: Me; reloadMe: () => Promise<void> 
   }
   const cycleTheme = () => setTheme(theme === 'auto' ? 'dark' : theme === 'dark' ? 'light' : 'auto')
 
-  const items = useMemo(() => (isAgency ? navFor({ owner: isOwner, desktop, hosted }).filter((n) => !notInBrowser(n.path)) : CLIENT_NAV.filter((n) => n.who === 'agency' || me.memberships.some((m) => m.role === 'client-admin' && m.tenantId === tenant))), [isAgency, isOwner, desktop, hosted, me.memberships, tenant])
+  const items = useMemo(() => (isAgency ? navFor({ owner: isOwner, desktop, hosted, licence }).filter((n) => !notInBrowser(n.path)) : CLIENT_NAV.filter((n) => n.who === 'agency' || me.memberships.some((m) => m.role === 'client-admin' && m.tenantId === tenant))), [isAgency, isOwner, desktop, hosted, licence, me.memberships, tenant])
   const [first, second] = hash.split('?')[0].split('/').filter(Boolean)
   const needProject = desktop && !projectsGet.data!.current && !worksWithoutProject(hash)
   const routed = isAgency && !needProject ? agencyRoute(hash, { owner: isOwner, tenant, projects }) : undefined

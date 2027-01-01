@@ -30,6 +30,7 @@ import { focus, ModelChoice, phaseProvider, PlanningPhase, readTotals, reviewReq
 import { codeRoutes } from './code-routes.ts'
 import { platformStep, STEP_NAME } from './step-source.ts'
 import { databaseRoutes } from './database-routes.ts'
+import { licenceRoutes } from './licence-routes.ts'
 import { playgroundRoutes } from './playground-routes.ts'
 import { chooseRunWith, chosenModel, runWithView } from './run-with.ts'
 import { freeAiView, useFreeAi } from './free-ai.ts'
@@ -1455,10 +1456,11 @@ export function builderRoutes(c: ConsoleContext) {
 
   api.get('/about', async (ctx) => {
     const fl = await firstLoginPending(c)
-    return ctx.json({ name: 'Code Hands AI', firstLoginPending: fl.pending && fl.email === ctx.get('caller').user?.email, tenant: TT(), workspace: (await c.p.accounts.workspace(TT()))?.name ?? TT(), demo: TT() === c.tenant, boxIsolation: c.boxIsolation, clientsDir: `clients/${TT()}`, desktop: c.projects.enabled, project: c.projects.current ? { name: c.projects.current.name, root: c.projects.current.root } : null })
+    return ctx.json({ name: 'Code Hands AI', firstLoginPending: fl.pending && fl.email === ctx.get('caller').user?.email, tenant: TT(), workspace: (await c.p.accounts.workspace(TT()))?.name ?? TT(), demo: TT() === c.tenant, boxIsolation: c.boxIsolation, clientsDir: `clients/${TT()}`, desktop: c.projects.enabled, licence: !!c.licence, project: c.projects.current ? { name: c.projects.current.name, root: c.projects.current.root } : null })
   })
 
   api.route('/projects', projectRoutes(c))
   api.route('/database', databaseRoutes(c))
+  api.route('/licence', licenceRoutes(c))
   return api
 }

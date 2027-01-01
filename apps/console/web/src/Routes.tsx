@@ -11,6 +11,7 @@ import { Connectors } from './screens/Connectors'
 import { Data } from './screens/Data'
 import { KnowledgeBase, KnowledgeDocument, KnowledgeList } from './screens/Knowledge'
 import { Database } from './screens/Database'
+import { Licence } from './screens/Licence'
 import { Alerts, Cost, Judges, Proposals, Schedules } from './screens/Ops'
 import { Feedback } from './screens/Feedback'
 import { Retention } from './screens/Retention'
@@ -67,5 +68,6 @@ export function agencyRoute(path: string, role: RouteRole): { key: string; el: R
   if (a === 'retention') return { key: '/retention', el: role.owner ? <Retention key={role.tenant} /> : <OwnerOnly what="Only the agency owner decides how long run data is kept." /> }
   if (a === 'settings') return { key: '/settings', el: role.owner ? <Settings /> : <OwnerOnly what="Only the agency owner changes the AI settings and the saved key." /> }
   if (a === 'database') return { key: '/database', el: role.owner ? <Database /> : <OwnerOnly what="Only the agency owner changes the database." /> }
+  if (a === 'licence' && role.projects) return { key: '/licence', el: role.owner ? <Licence /> : <OwnerOnly what="Only the agency owner changes the licence." /> }
   return { key: '', el: <Card flush><EmptyState icon="search" title="There is no screen here" action={<LinkButton variant="primary" href="#/">Go to Home</LinkButton>}>The address may be old or mistyped.</EmptyState></Card> }
 }

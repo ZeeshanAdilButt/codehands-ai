@@ -116,6 +116,45 @@ Check **Codex CLI** in AI settings. The app checks PATH, then the registered VS 
 
 **Switching while something runs**: work that was started in a project, such as an answer of Ask AI, is saved in that project, also when you open another one meanwhile. Open the first project again to see it.
 
+## Licence (a test version, off by default)
+
+The app can hold a licence key sold through [Polar](https://polar.sh). **No part of the app needs one yet**, and the Licence screen is not there until the app is told who sells it:
+
+| Variable | Value |
+| --- | --- |
+| `JIFFY_POLAR_ORGANIZATION` | The organization id from Polar, Settings, General. It is not a secret |
+| `JIFFY_POLAR_SERVER` | `sandbox` (the default, nothing costs money) or `production` |
+
+A wrong value leaves the screen out and is named in `server.log`.
+
+**Set up the sandbox once**
+
+1. In [sandbox.polar.sh](https://sandbox.polar.sh/start) open your organization and make a product with any price.
+2. Give the product the benefit **License Keys** and turn on **Limit Activations**, for example 2 computers. Without that limit a key works on any number of computers.
+3. Make a checkout link under Catalog, Checkout Links, open it and pay with the test card `4242 4242 4242 4242`, any future date and any CVC.
+4. Copy the key from the order page. The sandbox sends email only to members of the organization.
+
+**Try it.** Quit the app in the tray first, because a running app keeps the settings it started with. Then in PowerShell:
+
+```powershell
+$env:JIFFY_POLAR_ORGANIZATION = "<organization id>"
+& "apps\desktop\.build\out\Code Hands AI-win32-x64\Code Hands AI.exe"
+```
+
+Open Settings, Licence, paste the key and press **Activate**.
+
+**How it works**
+
+- The app calls only the three addresses of Polar that need no access token (`activate`, `validate`, `deactivate`). Never put an access token in the app.
+- Polar gets the key, the name shown on the screen for this computer and the organization id. Later checks send the key, the organization id and the number Polar gave this computer.
+- The app asks again about once a day. Without internet the licence stays active for 14 days after the last yes, but not past the day it runs out.
+- Only Polar's own "no" ends a licence. No internet, a proxy or a fault at Polar does not.
+- **Remove the licence** gives the place back to the key, so it needs the internet.
+- The licence is in `licence.enc.json` in the data folder, encrypted with `licence.key` next to it. A backup holds both.
+- A licence of the sandbox does not count once the app is set to `production`.
+
+**Before it is sold:** decide what a licence gives, put the real organization id in the release, and check the benefit as well if the organization sells other products with keys. Anyone can build this app without the check, because the source is open.
+
 ## How it is built
 
 | Part | Choice |
