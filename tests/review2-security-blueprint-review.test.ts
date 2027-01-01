@@ -30,7 +30,7 @@ afterAll(() => p.close())
 
 describe('the review of a handed-over turn of the order desk blueprint, read by client staff', () => {
   it('holds the question, what the customer was told and the titles of the documents, and no passage or step', async () => {
-    const r = await p.assistants.ask(T, 'order-desk', { message: 'I want to make a complaint about the returns of pallets', customer: 'harbor-cafe', by: 'test' })
+    const r = await p.assistants.ask(T, 'order-desk', { message: 'I want to make a complaint. How long do I have to return goods?', customer: 'harbor-cafe', by: 'test' })
     expect(r.turn.reply?.handover).toBeTruthy()
     const open = await app.request('/v1/reviews', { headers: { authorization: 'Bearer k-test', 'x-tenant-id': T, 'x-role': 'client-staff' } })
     expect(open.status).toBe(200)
@@ -41,6 +41,8 @@ describe('the review of a handed-over turn of the order desk blueprint, read by 
     expect.soft([...fields]).not.toContain('steps')
     // the passages that the search read out, with their text
     expect.soft([...fields]).not.toContain('text')
+    // among them what was agreed with this one customer
+    expect.soft(JSON.stringify(mine.data)).not.toContain('"base":"harbor-cafe-terms"')
     expect.soft([...fields].sort()).toEqual(['answer', 'question', 'sources'])
   })
 })
