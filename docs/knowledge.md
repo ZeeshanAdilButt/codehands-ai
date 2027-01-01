@@ -31,7 +31,7 @@ In the code and the API it is a "knowledge base". For people it is a collection 
 ## Versions, details and the state of a document
 
 **Versions.** A document starts at version 1. Sending other content under the same id makes the next version, and the content before
-it is kept: its text, title and file name, who added it and when. The last 20 earlier contents are kept, and the oldest goes when there are more.
+it is kept: its text, title and file name, who added it and when. Who and when belong to the content: a new tag, a switch off or on, or the same content sent again changes neither. The last 20 earlier contents are kept, and the oldest goes when there are more.
 Sending the same content again makes no version. "The same" means the same text as read from the file (its SHA-256, `sha256` in the API), so a file
 saved again without a change is not a new version, and a new title alone is none either.
 

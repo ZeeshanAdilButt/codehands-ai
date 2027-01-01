@@ -259,7 +259,14 @@ interface BenchPlan { label: string; chunk: ChunkSettings; search: SearchSetting
 /** What the two sides of a run share: the tokens sent to the embedding model so far, and the measured everyday sentences. */
 interface BenchSpent { tokens: number; strangers: number[][] | undefined }
 interface Held { revision: number; index: PassageIndex; rows: PassageRow[] }
-interface DocumentRow { key: string | null; title: string; filename: string | null; text: string; pages: unknown; headings: unknown; warnings: unknown; version: number; added_by: string | null; updated_at: string; sha256: string }
+interface DocumentRow { key: string | null; title: string; filename: string | null; text: string; pages: unknown; headings: unknown; warnings: unknown; version: number; content_by: string | null; content_at: string; sha256: string }
+/**
+ * Who added the content a document has, and when: not changed by a new tag or by the same content sent again. A document
+ * kept before these columns has its `added_by` and `updated_at` in them, and every statement that changes one of those
+ * two copies them over first.
+ */
+const CONTENT_BY = (d = '') => `coalesce(${d}content_by, ${d}added_by)`
+const CONTENT_AT = (d = '') => `coalesce(${d}content_at, ${d}updated_at)`
 interface PassageRow { document_id: string; n: number; heading: string; lead: string; text: string; page: number; title: string; tags: string[]; of: number; embedding: number[] | null; context: string | null; /** The detail `url` of its document, as it was written. */ url?: string | null }
 
 /** The documents a workspace answers from: kept, cut into passages, and searched. */
@@ -478,12 +485,15 @@ export class KnowledgeStore {
       const same = old?.sha256 === sha
       if (old && !same) await this.keepVersion(tx, tenantId, base, id, old)
       await tx.query(
-        `insert into knowledge_documents (tenant_id, base, id, title, filename, content_type, key, tags, text, pages, headings, warnings, added_by, sha256, version, details)
-         values ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10::jsonb,$11::jsonb,$12::jsonb,$13,$14,$15,coalesce($16::jsonb, '{}'))
+        `insert into knowledge_documents (tenant_id, base, id, title, filename, content_type, key, tags, text, pages, headings, warnings, added_by, sha256, version, details, content_by, content_at)
+         values ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10::jsonb,$11::jsonb,$12::jsonb,$13,$14,$15,coalesce($16::jsonb, '{}'),$13,now())
          on conflict (tenant_id, base, id) do update set title = excluded.title, filename = excluded.filename, content_type = excluded.content_type, key = excluded.key, tags = excluded.tags,
-           text = excluded.text, pages = excluded.pages, headings = excluded.headings, warnings = excluded.warnings, added_by = excluded.added_by, updated_at = now(),
+           text = excluded.text, pages = excluded.pages, headings = excluded.headings, warnings = excluded.warnings, updated_at = now(),
+           added_by = case when $17 then knowledge_documents.added_by else excluded.added_by end,
+           content_by = case when $17 then ${CONTENT_BY('knowledge_documents.')} else excluded.content_by end,
+           content_at = case when $17 then ${CONTENT_AT('knowledge_documents.')} else excluded.content_at end,
            sha256 = excluded.sha256, version = excluded.version, details = coalesce($16::jsonb, knowledge_documents.details)`,
-        [tenantId, base, id, title, filename ?? null, a.contentType ?? null, key, JSON.stringify(tags), source.text, JSON.stringify(source.pages), JSON.stringify(source.headings), JSON.stringify(read.warnings), by, sha, old ? old.version + (same ? 0 : 1) : 1, details])
+        [tenantId, base, id, title, filename ?? null, a.contentType ?? null, key, JSON.stringify(tags), source.text, JSON.stringify(source.pages), JSON.stringify(source.headings), JSON.stringify(read.warnings), by, sha, old ? old.version + (same ? 0 : 1) : 1, details, same])
       // the same content again: what was made for its passages is still right, and the vectors too while the title is
       await this.cut(tx, tenantId, base, id, source, b.settings.chunk, same ? { vectors: old!.title === title } : undefined)
       await this.changed(tx, base, by, old ? 'knowledge.replace' : 'knowledge.add', { document: id })
@@ -496,7 +506,7 @@ export class KnowledgeStore {
   /** The row of a document as it is now. Nobody else changes it until the transaction ends. */
   private async rowOf(tx: Database, base: string, id: string): Promise<DocumentRow | undefined> {
     const [d] = await tx.query<DocumentRow>(
-      `select key, title, filename, text, pages, headings, warnings, version, added_by, updated_at, ${SHA()} as sha256 from knowledge_documents where base = $1 and id = $2 for update`, [base, id])
+      `select key, title, filename, text, pages, headings, warnings, version, ${CONTENT_BY()} as content_by, ${CONTENT_AT()} as content_at, ${SHA()} as sha256 from knowledge_documents where base = $1 and id = $2 for update`, [base, id])
     return d
   }
 
@@ -505,7 +515,7 @@ export class KnowledgeStore {
     await tx.query(
       `insert into knowledge_document_versions (tenant_id, base, document_id, version, title, filename, text, pages, headings, warnings, sha256, added_by, added_at)
        values ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9::jsonb,$10::jsonb,$11,$12,$13) on conflict do nothing`,
-      [tenantId, base, id, d.version, d.title, d.filename, d.text, JSON.stringify(d.pages), JSON.stringify(d.headings), JSON.stringify(d.warnings), d.sha256, d.added_by, d.updated_at])
+      [tenantId, base, id, d.version, d.title, d.filename, d.text, JSON.stringify(d.pages), JSON.stringify(d.headings), JSON.stringify(d.warnings), d.sha256, d.content_by, d.content_at])
     await tx.query(
       `delete from knowledge_document_versions where base = $1 and document_id = $2
          and version not in (select version from knowledge_document_versions where base = $1 and document_id = $2 order by version desc limit ${MOST_VERSIONS})`, [base, id])
@@ -516,7 +526,7 @@ export class KnowledgeStore {
     const db = this.db(tenantId)
     await this.base(db, base)
     const rows = await db.query(
-      `select version, true as current, title, filename, length(text)::int as characters, ${SHA()} as sha256, added_by, updated_at as added_at from knowledge_documents where base = $1 and id = $2
+      `select version, true as current, title, filename, length(text)::int as characters, ${SHA()} as sha256, ${CONTENT_BY()} as added_by, ${CONTENT_AT()} as added_at from knowledge_documents where base = $1 and id = $2
        union all
        select version, false, title, filename, length(text)::int, sha256, added_by, added_at from knowledge_document_versions where base = $1 and document_id = $2
        order by version desc`, [base, id])
@@ -551,7 +561,7 @@ export class KnowledgeStore {
       await this.keepVersion(tx, tenantId, base, id, now)
       await tx.query(
         `update knowledge_documents set title = $3, filename = $4, content_type = null, key = null, text = $5, pages = $6::jsonb, headings = $7::jsonb, warnings = $8::jsonb, sha256 = $9,
-           version = $10, added_by = $11, updated_at = now() where base = $1 and id = $2`,
+           version = $10, added_by = $11, content_by = $11, content_at = now(), updated_at = now() where base = $1 and id = $2`,
         [base, id, v.title, v.filename, v.text, JSON.stringify(v.pages), JSON.stringify(v.headings), JSON.stringify(v.warnings), v.sha256, now.version + 1, by])
       await this.cut(tx, tenantId, base, id, { text: v.text, pages: v.pages, headings: v.headings }, b.settings.chunk)
       await this.changed(tx, base, by, 'knowledge.restore', { document: id, from: n, version: now.version + 1 })
@@ -619,7 +629,7 @@ export class KnowledgeStore {
   async change(tenantId: string, base: string, id: string, a: { title?: string; tags?: string[]; enabled?: boolean; details?: Record<string, string> }, by: string): Promise<void> {
     const db = this.db(tenantId)
     const done = await db.query(
-      `update knowledge_documents set title = coalesce($3, title), tags = coalesce($4::jsonb, tags), enabled = coalesce($5, enabled), details = coalesce($6::jsonb, details), updated_at = now() where base = $1 and id = $2 returning id`,
+      `update knowledge_documents set title = coalesce($3, title), tags = coalesce($4::jsonb, tags), enabled = coalesce($5, enabled), details = coalesce($6::jsonb, details), content_by = ${CONTENT_BY()}, content_at = ${CONTENT_AT()}, updated_at = now() where base = $1 and id = $2 returning id`,
       [base, id, a.title?.trim() || null, a.tags ? JSON.stringify([...new Set(a.tags.map((t) => t.trim().toLowerCase()).filter(Boolean))].slice(0, 20)) : null, a.enabled ?? null, a.details ? JSON.stringify(detailsOf(a.details)) : null])
     if (!done.length) throw new NotFoundError(`There is no document "${id}" in this knowledge base.`)
     // the title is part of what was embedded
