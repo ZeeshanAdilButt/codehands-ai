@@ -213,3 +213,46 @@ describe('a message while the one before is still being answered', () => {
     expect(await p.assistants.answering(W, 'conv_nobody')).toBe(false)
   })
 })
+
+describe('a message that fails after its turn of the day was taken', () => {
+  const taken = async () => (await p.apiKeys.list(W)).find((k) => k.name === 'counted')!.turnsToday
+  /** Puts another starter of runs in place for one call, and the real one back after it. */
+  const withStarter = async <T>(api: (real: typeof p.assistants.deps.starter.api) => typeof p.assistants.deps.starter.api, f: () => Promise<T>): Promise<T> => {
+    const deps = p.assistants.deps as { starter: typeof p.assistants.deps.starter }
+    const real = deps.starter
+    deps.starter = { api: api(real.api.bind(real)) }
+    try { return await f() } finally { deps.starter = real }
+  }
+
+  it('gets the turn back when no run was started for it, whatever the failure was', async () => {
+    const before = await state()
+    const r = await withStarter(() => async () => { throw new Error('the queue is away') }, () => call('counted', 'POST', '/v1/x/assistants/desk/ask', { message: 'What is in the safe?' }))
+    expect(r.status).toBe(500)
+    // no conversation, no turn, no run, and the count of the day as it was
+    expect(await state()).toBe(before)
+  })
+
+  it('gets it back as a stream too', async () => {
+    const before = await taken()
+    const r = await withStarter(() => async () => { throw new Error('the queue is away') }, () => request(app, 'counted', 'POST', '/v1/x/assistants/desk/ask', { message: 'What is in the safe?' }, { accept: 'text/event-stream' }))
+    await r.text()
+    expect(r.status).toBe(500)
+    expect(await taken()).toBe(before)
+  })
+
+  it('keeps the turn counted once a run exists for it, also when the start then fails', async () => {
+    const before = await taken()
+    const r = await withStarter((real) => async (...a) => { await real(...a); throw new Error('the answer of the queue was lost') }, () => call('counted', 'POST', '/v1/x/assistants/desk/ask', { message: 'What is in the safe?' }))
+    expect(r.status, r.text).toBe(200)
+    expect(await taken()).toBe(before + 1)
+  })
+
+  it('is told by the assistant service when a run exists, and never before', async () => {
+    const runs: string[] = []
+    const down = new (p.assistants.constructor as new (d: unknown) => typeof p.assistants)({ ...p.assistants.deps, starter: { api: async () => { throw new Error('the queue is away') } } })
+    await expect(down.ask(W, 'desk', { message: 'What is in the safe?', by: 'staff', started: (id) => runs.push(id) })).rejects.toThrow('the queue is away')
+    expect(runs).toEqual([])
+    const ok = await p.assistants.ask(W, 'desk', { message: 'What is in the safe?', by: 'staff', started: (id) => runs.push(id) })
+    expect(runs).toEqual([ok.turn.runId])
+  })
+})

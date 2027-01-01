@@ -401,15 +401,19 @@ export function mountExternal<E extends { Variables: { tenant: string; role: str
     if (b.conversation && (await p.assistants.answering(tenant, b.conversation))) throw new ConflictError(STILL_ANSWERING)
     // counted before the turn starts, so that two calls at once cannot both take the last turn of the day. The day is
     // read once: a turn that is given back goes to the day it was counted on, also when midnight passes in between
+    const reads = await readsFor(tenant, key, a, readFor)
     const day = p.apiKeys.day()
     if (!(await p.apiKeys.take(tenant, key.id, day))) throw new HttpError(429, 'This key has used its chat turns for today. The count starts again at midnight UTC.')
     const streamed = (c.req.header('accept') ?? '').includes('text/event-stream')
     // for a stream the turn is only started here, and the loop below waits for it: `ask` itself says nothing until it is done
     const service = streamed ? new AssistantService({ ...p.assistants.deps, kick: undefined, waitMs: 0 }) : p.assistants
-    const asked = { message: b.message, conversation: b.conversation, customer, by: c.get('actor'), reads: await readsFor(tenant, key, a, readFor) }
-    // two messages passed the look above at the same moment and this one lost: nothing was started, so its turn is given back
+    let started = false
+    const asked = { message: b.message, conversation: b.conversation, customer, by: c.get('actor'), reads, started: () => { started = true } }
+    // A message that fails before a run exists for it leaves nothing behind, so its turn of the day is given back,
+    // whatever the failure was: two messages that passed the look above at the same moment and this one lost, a
+    // workflow that is not live, a text that cannot be kept. Once a run exists the turn stays counted.
     const r = await service.ask(tenant, a.name, asked).catch(async (e) => {
-      if (e instanceof ConflictError) await p.apiKeys.untake(tenant, key.id, day)
+      if (!started) await p.apiKeys.untake(tenant, key.id, day)
       throw e
     })
     const mine = turnsFor(tenant, key)

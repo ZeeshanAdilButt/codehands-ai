@@ -222,8 +222,9 @@ message before it is still being answered). Both are looked at before a turn is 
 same conversation at the same moment can both pass that look: the one that loses is refused with `409`, and the turn
 it took is given back to the day it was counted on, also when midnight UTC passed in between. For that moment the
 count of the day is one too high, so with one turn left, a third message of the same moment can be answered `429`
-and is right to be sent again. A turn that could not be started (the workflow of the assistant is not live, for
-example) does take one.
+and is right to be sent again. The same holds for every message that fails before a run exists for it (the run
+could not be started, for example): nothing of the message is kept, the call answers with the error, and the turn it
+took is given back. Once a run exists for the message the turn stays counted, also when that run fails later.
 
 ### The answer as a stream of events
 

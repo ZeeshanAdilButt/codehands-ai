@@ -55,6 +55,11 @@ export interface AskInput {
    * of a customer's collections names them here, and the turn then reads no others of that customer.
    */
   reads?: { knowledge: string[]; customerKnowledge: boolean }
+  /**
+   * Called once, at the moment a run exists for the turn. A caller that counts messages learns from it whether a
+   * call that failed had started anything: when it was never called, nothing of the message is kept.
+   */
+  started?: (runId: string) => void
 }
 /** `turn` is the turn of the assistant: still `pending` when the run took longer than `ask` waits. */
 export interface AskResult { conversation: Conversation; turn: ConversationTurn; settings: AssistantSettings }
@@ -313,6 +318,7 @@ export class AssistantService {
       }
       runId = started
     }
+    a.started?.(runId)
     await db.query('update conversation_turns set run_id = $2 where id = $1', [turnId, runId])
     const turn = (await this.waitFor(tenantId, runId)) ? await this.settle(tenantId, runId) : await this.turn(db, turnId)
     return { conversation: await this.conversationRow(db, conversation), turn, settings: assistant.settings }
