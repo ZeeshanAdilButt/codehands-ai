@@ -203,9 +203,9 @@ While a turn is pending, a second message to the same conversation is refused wi
 
 **The turns of a day.** With `turnsPerDay` on the key, every call to `ask` that passes the checks above takes one
 turn, and the call after the last one answers `429` until midnight UTC. A message that is refused with `400`, `403`
-or `404`, or sent to a closed conversation, takes none. A message refused with `409` because the earlier one is
-still being answered does take one, and so does a turn that could not be started (the workflow of the assistant is
-not live, for example).
+or `404` before the turn starts takes none, and neither does one refused with `409` (a closed conversation, or the
+message before it is still being answered). A turn that could not be started (the workflow of the assistant is
+not live, for example) does take one.
 
 ### The answer as a stream of events
 

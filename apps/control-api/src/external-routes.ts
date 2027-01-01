@@ -1,7 +1,7 @@
 import type { Context, Hono } from 'hono'
 import { streamSSE } from 'hono/streaming'
 import { z } from 'zod'
-import { NotFoundError } from '@ap/core'
+import { ConflictError, NotFoundError } from '@ap/core'
 import type { KnowledgeBase, KnowledgeDocument } from '@ap/documents'
 import { hasRedaction, recording, type Assistant, type AssistantStep, type Audience, type ConversationTurn, type KnowledgeAnswer, type KnowledgePassage, type StepView } from '@ap/ports'
 import { AssistantService, conversationFor, stepFor, viewFor } from '@ap/services'
@@ -326,7 +326,12 @@ export function mountExternal<E extends { Variables: { tenant: string; role: str
     const streamed = (c.req.header('accept') ?? '').includes('text/event-stream')
     // for a stream the turn is only started here, and the loop below waits for it: `ask` itself says nothing until it is done
     const service = streamed ? new AssistantService({ ...p.assistants.deps, kick: undefined, waitMs: 0 }) : p.assistants
-    const r = await service.ask(tenant, a.name, { message: b.message, conversation: b.conversation, customer, by: c.get('actor'), reads: await readsFor(tenant, key, a, customer) })
+    const asked = { message: b.message, conversation: b.conversation, customer, by: c.get('actor'), reads: await readsFor(tenant, key, a, customer) }
+    // refused because the turn before is still being answered: nothing was started, so the turn of the day is given back
+    const r = await service.ask(tenant, a.name, asked).catch(async (e) => {
+      if (e instanceof ConflictError) await p.apiKeys.untake(tenant, key.id)
+      throw e
+    })
     const answer = (conv: typeof r.conversation, settings: typeof r.settings, turn: ConversationTurn) => ({ conversation: conversationFor(view, conv), turn: viewFor(settings, view, turn) })
     // 202: the run took longer than a call waits. The turn is pending, and reading it later finishes it
     if (!streamed) return c.json(answer(r.conversation, r.settings, r.turn), r.turn.status === 'pending' ? 202 : 200)

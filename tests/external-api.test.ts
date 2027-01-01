@@ -362,6 +362,33 @@ describe('the turns of a day', () => {
     expect((await call('none-a-day', 'POST', '/v1/x/assistants/help/ask', { message: 'Hi' })).status).toBe(429)
   })
 
+  it('are given back when a message is refused because the one before is still being answered', async () => {
+    const made = await key('two-and-a-wait', { scopes: ['chat'], turnsPerDay: 2 })
+    const used = async () => (await p.apiKeys.list(T)).find((x) => x.id === made.id)!.turnsToday
+    // the app that does not wait: the turn is counted and stays pending
+    const first = await call('two-and-a-wait', 'POST', '/v1/x/assistants/help/ask', { message: 'How long does the refund of a card fee take?' }, slow)
+    expect(first.status).toBe(202)
+    const again = { message: 'And now?', conversation: first.body.conversation.id }
+    expect((await call('two-and-a-wait', 'POST', '/v1/x/assistants/help/ask', again)).status).toBe(409)
+    expect((await stream('two-and-a-wait', '/v1/x/assistants/help/ask', again)).status).toBe(409)
+    expect(await used()).toBe(1)
+    // so the second turn of the day is still there for a message that is answered
+    await p.worker.drain()
+    expect((await call('two-and-a-wait', 'POST', '/v1/x/assistants/help/ask', again)).status).toBe(200)
+    expect(await used()).toBe(2)
+  })
+
+  it('are never counted below nothing', async () => {
+    const made = await key('none-taken', { scopes: ['chat'], turnsPerDay: 1 })
+    await p.apiKeys.untake(T, made.id)
+    expect(await p.apiKeys.take(T, made.id)).toBe(true)
+    await p.apiKeys.untake(T, made.id)
+    await p.apiKeys.untake(T, made.id)
+    expect((await p.apiKeys.list(T)).find((x) => x.id === made.id)!.turnsToday).toBe(0)
+    expect(await p.apiKeys.take(T, made.id)).toBe(true)
+    expect(await p.apiKeys.take(T, made.id)).toBe(false)
+  })
+
   it('are not taken for a message to a conversation that is closed', async () => {
     const made = await key('three-a-day', { scopes: ['chat'], turnsPerDay: 3 })
     const first = await call('three-a-day', 'POST', '/v1/x/assistants/help/ask', { message: 'How long does the refund of a card fee take?' })

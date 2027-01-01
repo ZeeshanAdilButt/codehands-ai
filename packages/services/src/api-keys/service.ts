@@ -219,6 +219,11 @@ export class ApiKeyService {
     return true
   }
 
+  /** Gives back a turn that `take` counted for a message that was then refused. The count of the day never goes below nothing. */
+  async untake(tenantId: string, keyId: string): Promise<void> {
+    await this.d.root.forTenant(tenantId).query('update api_key_days set turns = turns - 1 where tenant_id = $1 and key_id = $2 and day = $3::date and turns > 0', [tenantId, keyId, this.day()])
+  }
+
   /** The day a turn counts for: the date in UTC. */
   private day(): string {
     return this.now().toISOString().slice(0, 10)
