@@ -36,10 +36,32 @@ describe('the routes of assistants', () => {
   it('each have a rule for who may call them', () => {
     const mine = app.routes.filter((r) => r.method !== 'ALL' && /^\/v1\/(assistants|conversations)/.test(r.path)).map((r) => `${r.method} ${r.path}`).sort()
     expect(mine).toEqual([
-      'DELETE /v1/assistants/:name', 'GET /v1/assistants', 'GET /v1/assistants/:name', 'GET /v1/assistants/:name/conversations', 'GET /v1/conversations/:id',
+      'DELETE /v1/assistants/:name', 'GET /v1/assistants', 'GET /v1/assistants/:name', 'GET /v1/assistants/:name/conversations', 'GET /v1/assistants/tools', 'GET /v1/conversations/:id',
       'PATCH /v1/assistants/:name', 'POST /v1/assistants', 'POST /v1/assistants/:name/ask',
     ])
     for (const r of mine) expect(ROUTES[r], r).toEqual({ perm: r.startsWith('GET') ? 'platform.read' : 'build.write' })
+  })
+
+  it('list the tool names an assistant may be given, with what each says of itself', async () => {
+    await p.services.mcp.upsertSource(T, { name: 'crm', transportType: 'http', url: 'https://crm.example.test/mcp', allowTools: ['find_customer'] })
+    await p.services.mcp.upsertSource(T, { name: 'open', transportType: 'http', url: 'https://open.example.test/mcp' })
+    const r = await call('GET', '/v1/assistants/tools')
+    expect(r.status).toBe(200)
+    const names = r.body.tools.map((t: { name: string }) => t.name) as string[]
+    expect(names).toEqual([...names].sort((a, b) => a.localeCompare(b)))
+    expect(names).toEqual(expect.arrayContaining(['search-memory', 'table-update', 'mcp.crm.find_customer']))
+    // what an assistant gets by its own settings is not offered by name
+    for (const own of ['search-knowledge', 'list-knowledge', 'table-find']) expect(names).not.toContain(own)
+    expect(r.body.tools.every((t: { reads: boolean }) => typeof t.reads === 'boolean')).toBe(true)
+    expect(r.body.tools.find((t: { name: string }) => t.name === 'table-update').reads).toBe(false)
+    expect(r.body.unlisted).toEqual(['open'])
+    // another workspace has its own connections
+    const other = (await call('GET', '/v1/assistants/tools', undefined, { tenant: 't2' })).body
+    expect(other.unlisted).toEqual([])
+    expect(other.tools.map((t: { name: string }) => t.name)).not.toContain('mcp.crm.find_customer')
+    expect(await call('POST', '/v1/assistants', { title: 'Tools' })).toMatchObject({ status: 400, body: { error: 'An assistant cannot be called "tools". Choose another name.' } })
+    await p.services.mcp.removeSource(T, 'crm')
+    await p.services.mcp.removeSource(T, 'open')
   })
 
   it('make, list, read and change an assistant', async () => {

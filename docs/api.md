@@ -556,7 +556,7 @@ Three rules sit on top: only an owner may put a bundle on the `live` or `canary`
 | `PUT /v1/cost/budgets`, `DELETE /v1/cost/budgets/:id` | `budgets.write` | owner |
 | `GET /v1/knowledge/:base/documents/:id/versions`, `GET /v1/knowledge/:base/documents/:id/versions/:n`, `GET /v1/knowledge/:base/bench` | `platform.read` | owner, builder |
 | `POST /v1/knowledge/:base/documents/:id/versions/:n/restore`, `POST /v1/knowledge/:base/reindex`, `POST /v1/knowledge/:base/bench` | `build.write` | owner, builder |
-| `GET /v1/assistants`, `GET /v1/assistants/:name`, `GET /v1/assistants/:name/conversations`, `GET /v1/conversations/:id` | `platform.read` | owner, builder |
+| `GET /v1/assistants`, `GET /v1/assistants/tools`, `GET /v1/assistants/:name`, `GET /v1/assistants/:name/conversations`, `GET /v1/conversations/:id` | `platform.read` | owner, builder |
 | `POST /v1/assistants`, `PATCH /v1/assistants/:name`, `DELETE /v1/assistants/:name`, `POST /v1/assistants/:name/ask` | `build.write` | owner, builder |
 | `GET /v1/api-keys`, `POST /v1/api-keys`, `DELETE /v1/api-keys/:id` | `members.manage` | owner, client admin |
 
@@ -714,6 +714,7 @@ what is in them follows the `show` settings of the assistant as they are now.
 |---|---|---|---|
 | `GET /v1/assistants` | agency | | `{ assistants }`: each `{ name, title, settings, workflow, revision, createdAt, updatedAt }` |
 | `POST /v1/assistants` | agency | `{ title, name?, settings?, workflow? }`. `name` is made from the title when left out: lowercase letters, digits and dashes, at most 40. `settings` may name only what differs from the defaults. `workflow` names another live workflow that starts with `triggers/chat`; left out, the assistant gets its own, `assistant-<name>`, deployed as live | 201 with the assistant; 409 when the name is taken; 400 when a setting is wrong or the named workflow is not live or does not start with the chat trigger |
+| `GET /v1/assistants/tools` | agency | | `{ tools, unlisted }`: the names `settings.tools` can hold, each `{ name, description, reads }`. `reads` is true when the tool itself says that it only asks for data; false says nothing either way. The tools of the platform are listed, and those a connection of the workspace names in its list, as `mcp.<connection>.<tool>`. A connection with no list is named in `unlisted`, because its tools are not looked up here. `search-knowledge`, `list-knowledge` and `table-find` are left out: `knowledge` and `tables` are settings of their own. No assistant can be called `tools` |
 | `GET /v1/assistants/:name` | agency | | the assistant; 404 when there is none |
 | `PATCH /v1/assistants/:name` | agency | `{ title?, settings?, workflow? }`. Settings are laid over the saved ones, so a change names only what it changes (`show` and `handover` field by field). `workflow: null` goes back to the assistant's own | the assistant, with `revision` one higher. Another `handover.to` deploys the assistant's own workflow again |
 | `DELETE /v1/assistants/:name` | agency | | `{ conversations }`: how many conversations went with it. Their runs stay in the run record, and the workflow stays deployed |

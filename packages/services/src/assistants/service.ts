@@ -108,6 +108,8 @@ export class AssistantService {
     const title = cleanTitle(a.title)
     const name = (a.name ?? nameFrom(title)).trim()
     if (!NAME.test(name) || name.length > MAX_NAME) throw new BadRequestError(`"${name}" cannot be the name of an assistant. Use lowercase letters, digits and dashes, at most ${MAX_NAME} characters.`)
+    // GET /v1/assistants/tools is the list of tool names, so an assistant of that name could not be read
+    if (name === 'tools') throw new BadRequestError('An assistant cannot be called "tools". Choose another name.')
     const db = this.db(tenantId)
     if ((await db.query('select 1 from assistants where name = $1', [name])).length) throw new ConflictError(`there is already an assistant "${name}"`)
     const settings = this.deps.settings(a.settings ?? {})

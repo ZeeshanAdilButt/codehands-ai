@@ -291,6 +291,7 @@ export const TABLE: Record<string, Entry> = {
   // ---- chat assistants and their conversations ----
   'GET /v1/assistants': w(),
   'POST /v1/assistants': w({ body: () => ({ title: 'Another assistant' }) }),
+  'GET /v1/assistants/tools': w({ same: 'the tools of the platform, and no connection of either workspace names a tool' }),
   'GET /v1/assistants/:name': w({ params: assistant }),
   'PATCH /v1/assistants/:name': w({ params: assistant, body: () => ({ title: 'changed' }) }),
   // a message that carries a conversation of B: under A's header there is no such conversation
