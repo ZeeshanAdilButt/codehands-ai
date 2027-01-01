@@ -220,6 +220,9 @@ A tool is a function boxes call as `ctx.tools.call('name', input)`. It is record
 2. Add it to the array in `packages/components/src/tools/index.ts`. A client repo passes `createPlatform({ tools: [...] })`.
 3. A component lists it in its `tools: [...]`.
 
+A tool that needs a model uses `deps.model`, the model of the box that calls it: the call is in the run's record, under its limits
+and in its cost. It is optional, because a tool can also be called outside a run.
+
 The built-in `table-insert`, `table-find`, `table-update` and `table-claim` tools are the only way a box reaches a client's [data tables](console.md#data-tables).
 
 **A tool that needs a new service** (reading memory was the first): add the interface to `ToolServices` in

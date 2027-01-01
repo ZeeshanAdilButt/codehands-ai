@@ -73,16 +73,17 @@ Documents that workflows answer from. What the settings mean: [knowledge.md](kno
 
 | Call | Role | What it does |
 | --- | --- | --- |
-| `GET /v1/knowledge`, `GET /v1/knowledge/:base` | agency | the knowledge bases; one with its settings, documents, the steps that search it (`usedBy`) and which embedding providers are ready |
+| `GET /v1/knowledge`, `GET /v1/knowledge/:base` | agency | the knowledge bases; one with its settings, documents, the steps that search it (`usedBy`) and which embedding providers are ready. `withoutContext`, `contextTokens` and `contextUsd` are about the lines of context, `contextWork` estimates writing all of them |
 | `POST /v1/knowledge` | agency | `{ title, name? }`. The `name` is what a step gives as `base` |
-| `PATCH /v1/knowledge/:base`, `DELETE ...` | agency | `{ title?, settings?: { chunk?, search?, embedding? } }`. Another `chunk` cuts every document again. Deleting takes the documents and files with it |
+| `PATCH /v1/knowledge/:base`, `DELETE ...` | agency | `{ title?, settings?: { chunk?, search?, embedding?, context? } }`. `search.rerank` names the model that sorts again, `context` the one that writes the lines of context; `null` is off. Another `chunk` cuts every document again. Deleting takes the documents and files with it |
 | `POST /v1/knowledge/:base/documents` | agency | `{ id?, title?, tags?, filename?, contentType?, data, encoding?: 'base64' }`. The same `id` replaces the document |
 | `GET /v1/knowledge/:base/documents/:id`, `PATCH`, `DELETE` | agency | the text and its passages; `{ title?, tags?, enabled? }`; remove it |
 | `POST /v1/knowledge/:base/documents/:id/preview` | agency | `{ by, size, overlap }`: the passages another way of cutting would give. Nothing is changed |
 | `POST /v1/knowledge/:base/vectors` | agency | makes vectors for up to 64 passages with the chosen model: `{ done, left, tokens }`. Call again while `left` is above 0. This can cost money |
-| `POST /v1/knowledge/:base/search` | agency | `{ question, tags?, settings? }`: what a step would get, `{ found, passages, searched, warnings }` |
-| `GET /v1/knowledge/:base/questions`, `POST`, `DELETE /v1/knowledge/:base/questions/:id` | agency | questions with the documents that answer them; an empty list means that none does |
-| `POST /v1/knowledge/:base/compare` | agency | how each way of cutting and searching does on those questions |
+| `POST /v1/knowledge/:base/context` | agency | has the chosen model write a line of context for up to 12 passages: `{ done, empty, left, tokens, costUsd }`. Call again while `left` is above 0, and make vectors afterwards. This can cost money |
+| `POST /v1/knowledge/:base/search` | agency | `{ question, tags?, settings? }`: what a step would get, `{ found, passages, searched, warnings, sorted? }`. With `rerank` set it asks that model, which can cost money; `settings: { rerank: null }` does without |
+| `GET /v1/knowledge/:base/questions`, `POST`, `DELETE /v1/knowledge/:base/questions/:id` | agency | `{ question, documents, quotes?: [{ document, text, grade? }] }`: questions with the documents that answer them, and the sentences if you like (grade 2 answers, 1 helps); an empty list means that none does |
+| `POST /v1/knowledge/:base/compare` | agency | `{ rerank? }`: how each way of cutting and searching does on those questions: `recall`, `ndcg` and `mrr` over the `answerable` ones, `silent` over the `unanswerable` ones, `reach` among the first 30. Only with `rerank` a model is asked, once for each question, and `asked` says what it took |
 
 ### Customers
 
