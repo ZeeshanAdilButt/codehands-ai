@@ -32,6 +32,7 @@ COPY apps/cli/package.json apps/cli/
 COPY apps/mcp/package.json apps/mcp/
 COPY apps/console/package.json apps/console/
 COPY apps/desktop/package.json apps/desktop/
+COPY apps/web/package.json apps/web/
 # tsx is a dev dependency and is what runs the code, so install everything
 RUN pnpm install --frozen-lockfile --prod=false
 
