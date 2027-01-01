@@ -119,6 +119,9 @@ none. They are kept apart on purpose: a change can find more and at the same tim
 API also gives `mrr` (1 divided by the place of the first right passage, on average, over questions with an answer) and
 `reach` (recall among the first 30 passages, before the cut).
 
+For "Near the top", the best order is worked out one place at a time from the passages that were handed over. Where two
+passages hold the same sentence, as with an overlap, that is close and not always exact, so 100% can then be a little too kind.
+
 **What is better.** One question more or less is no winner: the screen names another way only when it got at least two more right.
 With 20 questions, one question is 5 points, and below 20 it says that the result is a hint. Twenty real questions tell more
 than any advice, this page included.
