@@ -141,6 +141,19 @@ export function mountExternal<E extends { Variables: { tenant: string; role: str
     const a = await p.assistants.get(tenant, name).catch((e) => { if (e instanceof NotFoundError) return undefined; throw e })
     return a && (await reaches(tenant, key, a)) ? a : undefined
   }
+  /**
+   * What a turn for this key reads of the customer's own collections. An assistant with `customerKnowledge` reads every
+   * collection of the customer of the turn, also one that is closed to other products or not on the list of the key:
+   * the answer would read it out. When there is such a collection, the turn is told to read the customer's other ones
+   * by name and to look for no more. Undefined: nothing of the customer is closed to this key, and the settings stand.
+   */
+  const readsFor = async (tenant: string, key: KeyCaller, a: Assistant, customer: string | undefined) => {
+    if (!a.settings.customerKnowledge || customer === undefined) return undefined
+    const own = (await s.list(tenant)).filter((b) => b.customer === customer)
+    const open = own.filter((b) => b.api && (key.bases === null || key.bases.includes(b.name)))
+    return open.length === own.length ? undefined : { knowledge: [...a.settings.knowledge, ...open.map((b) => b.name)], customerKnowledge: false }
+  }
+
   /** The assistant in the path, when it is open to other products and this key may reach it. */
   const assistant = async (c: Context<E>) => {
     const key = keyOf(c)
@@ -313,7 +326,7 @@ export function mountExternal<E extends { Variables: { tenant: string; role: str
     const streamed = (c.req.header('accept') ?? '').includes('text/event-stream')
     // for a stream the turn is only started here, and the loop below waits for it: `ask` itself says nothing until it is done
     const service = streamed ? new AssistantService({ ...p.assistants.deps, kick: undefined, waitMs: 0 }) : p.assistants
-    const r = await service.ask(tenant, a.name, { message: b.message, conversation: b.conversation, customer, by: c.get('actor') })
+    const r = await service.ask(tenant, a.name, { message: b.message, conversation: b.conversation, customer, by: c.get('actor'), reads: await readsFor(tenant, key, a, customer) })
     const answer = (conv: typeof r.conversation, settings: typeof r.settings, turn: ConversationTurn) => ({ conversation: conversationFor(view, conv), turn: viewFor(settings, view, turn) })
     // 202: the run took longer than a call waits. The turn is pending, and reading it later finishes it
     if (!streamed) return c.json(answer(r.conversation, r.settings, r.turn), r.turn.status === 'pending' ? 202 : 200)

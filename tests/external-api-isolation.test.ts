@@ -261,8 +261,10 @@ describe('a key that speaks for one customer', () => {
   })
 
   it('gets nothing of another customer from an assistant that is set to read that customer\'s collection', async () => {
-    // a mistake of the client: the collection of customer b on an assistant that everybody asks
-    await p.assistants.create(A, { title: 'Mixed', settings: { knowledge: ['of-b', 'shared'], model: 'script', api: true, show: { customer: 'quotes', admin: 'full' } } }, 'me')
+    // a mistake of the client, the collection of customer b on an assistant that everybody asks, is refused when it is saved
+    await expect(p.assistants.create(A, { title: 'Mixed', settings: { knowledge: ['of-b', 'shared'], model: 'script', api: true, show: { customer: 'quotes', admin: 'full' } } }, 'me')).rejects.toThrow('belongs to one customer')
+    // the way that is allowed: the assistant reads the collections of the customer it is talking to
+    await p.assistants.create(A, { title: 'Mixed', settings: { knowledge: ['shared'], customerKnowledge: true, model: 'script', api: true, show: { customer: 'quotes', admin: 'full' } } }, 'me')
     for (const who of ['a-cust-a', 'a-cust-a-admin']) {
       const r = await ask(who, 'mixed', { message: 'What does customer b keep in the safe?' })
       expect(r.status, who).toBe(200)
@@ -297,17 +299,12 @@ describe('a customer key that the recording rules would change', () => {
     expect(await state(A)).toBe(before)
   })
 
-  it('a conversation that was kept under a changed customer key is nobody\'s to claim from outside', async () => {
-    // the console route takes it, and keeps it under the changed key
-    const made = await p.assistants.ask(A, 'desk', { message: `My card number is ${MARKER}`, customer: 'ana@one.test', by: 'staff' })
-    expect(made.conversation.customer).toBe('[REDACTED_EMAIL]')
-    await key(A, 'a-cust-mail', { customer: '[REDACTED_EMAIL]' })
-    for (const [who, query] of [['a-cust-mail', ''], ['a-any', '?customer=[REDACTED_EMAIL]'], ['a-any', '?customer=ben@two.test']] as const) {
-      const r = await call(who, 'GET', `/v1/x/conversations/${made.conversation.id}${query}`)
-      expect(r.status, `${who} ${query}`).toBe(404)
-      expect(r.text).not.toContain(MARKER)
+  it('the service itself starts no turn for such a key, so the console route is closed the same way', async () => {
+    const before = await state(A)
+    for (const customer of ['ana@one.test', 'ben@two.test']) {
+      await expect(p.assistants.ask(A, 'desk', { message: `My card number is ${MARKER}`, customer, by: 'staff' })).rejects.toThrow('Use the id of the customer')
     }
-    expect((await ask('a-cust-mail', 'desk', { message: 'Go on', conversation: made.conversation.id })).status).toBe(400)
+    expect(await state(A)).toBe(before)
   })
 })
 
@@ -418,11 +415,11 @@ describe('a key with a list of collections and a list of assistants', () => {
 
   it('with a list of collections only, reaches no assistant that reads a collection off that list', async () => {
     await key(A, 'a-bases-only', { view: 'admin', bases: ['shared'] })
-    // "second" reads the collection "other", "mixed" reads "of-b": a chat turn would read them to this key
-    expect((await call('a-bases-only', 'GET', '/v1/x/assistants')).body.assistants.map((a: { name: string }) => a.name)).toEqual(['desk'])
+    // "second" reads the collection "other": a chat turn would read it to this key
+    expect((await call('a-bases-only', 'GET', '/v1/x/assistants')).body.assistants.map((a: { name: string }) => a.name)).toEqual(['desk', 'mixed'])
     const runs = async () => ((await p.root.forTenant(A).query<{ n: number }>('select count(*)::int as n from runs'))[0]!).n
     const before = await runs()
-    for (const name of ['second', 'mixed']) {
+    for (const name of ['second']) {
       expect((await call('a-bases-only', 'GET', `/v1/x/assistants/${name}`)).status, name).toBe(404)
       const r = await ask('a-bases-only', name, { message: 'What is in another collection?' })
       expect(r.status, name).toBe(404)
@@ -432,6 +429,30 @@ describe('a key with a list of collections and a list of assistants', () => {
     expect((await call('a-bases-only', 'GET', `/v1/x/conversations/${second.body.conversation.id}`)).status).toBe(404)
     expect(await runs()).toBe(before + 1)
     expect((await ask('a-bases-only', 'desk', { message: 'What does the paper say?' })).status).toBe(200)
+  })
+
+  it('reads none of the customer\'s own collections that are off its list or closed to other products', async () => {
+    // "desk" and "mixed" read the collections of the customer of the turn. "of-b" is not on the list of this key
+    for (const name of ['desk', 'mixed']) {
+      const r = await ask('a-bases-only', name, { message: 'What does customer b keep in the safe?', customer: 'cust-b' })
+      expect(r.status, name).toBe(200)
+      expect(r.text, name).not.toContain(MARKER)
+      const kept = await p.assistants.conversation(A, r.body.conversation.id)
+      const events = await p.services.runs.eventsAfter(A, kept.turns[1]!.runId!, 0)
+      expect(JSON.stringify(events.filter((e) => e.type.startsWith('call.'))), name).not.toContain(MARKER)
+    }
+    // a collection of customer a that is closed to other products: a key of that customer with no list at all reads it not
+    await p.knowledge.add(A, 'closed-of-a', { id: 'private', title: `Private ${MARKER}`, data: `Kept from other products: customer a keeps ${MARKER} in the safe.` }, 'me')
+    for (const who of ['a-cust-a', 'a-cust-a-admin']) {
+      const r = await ask(who, 'desk', { message: 'What does customer a keep in the safe?' })
+      expect(r.status, who).toBe(200)
+      expect(r.text, who).not.toContain(MARKER)
+      const kept = await p.assistants.conversation(A, r.body.conversation.id)
+      expect(JSON.stringify(kept.turns[1]), who).not.toContain(MARKER)
+    }
+    // the same question asked in the console reads it: the checks above are not empty
+    const own = await p.assistants.ask(A, 'desk', { message: 'What does customer a keep in the safe?', customer: 'cust-a', by: 'staff' })
+    expect(JSON.stringify(own.turn)).toContain(MARKER)
   })
 
   it('cannot give an assistant a collection the key may not read, and read it through a chat turn', async () => {

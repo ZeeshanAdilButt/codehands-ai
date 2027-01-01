@@ -285,10 +285,14 @@ workspace, within its lists.
   collection in the assistant's `knowledge` setting is open to other products and, when the key has `bases`, is on
   the key's list. This holds also for an assistant that the key's `assistants` list names. Otherwise a chat turn
   would read out what the collection routes refuse.
-- This check looks at the `knowledge` setting only. The collections of the customer of a turn, which an assistant
-  with `customerKnowledge` also searches, follow the customer: they are searched whatever their own switch and the
-  key's list say. What an assistant looks up in tables or through tools, and what a workflow of its own does when
-  the assistant names one, is set in the console and is not narrowed by a key.
+- An assistant with `customerKnowledge` also searches the collections of the customer of a turn. A turn that a
+  key starts searches only those of them that are open to other products and, when the key has `bases`, on the
+  key's list. The others are left out of that turn; the assistant stays reachable. The same conversation read or
+  continued in the console is not narrowed, so an answer given there can rest on a collection the key does not
+  reach, and the key can read that answer in the conversation.
+- This narrowing is sent to the run with the settings of the turn. An assistant on a workflow of its own that
+  does not hand `settings` of the trigger to the assistant box is not narrowed (and ignores its other settings
+  too). What an assistant looks up in tables or through tools is set in the console and is not narrowed by a key.
 
 ## Where it works
 
@@ -333,7 +337,5 @@ workspace, within its lists.
 - Removing a collection, switching a document off, the versions of a document, the saved questions and the test
   bench, for a key. These are in the console.
 - Making or removing an assistant, and changing what it may read, with a key.
-- Keeping a customer's own collection whose switch is off, or that is not on the key's list, out of a chat turn of
-  an assistant with `customerKnowledge`. A turn searches every collection of its customer.
 - Giving a turn back to the day's count when the message is refused because the earlier one is still being answered.
 - Rate limits other than chat turns per day, and a count of what a key stored or searched.
