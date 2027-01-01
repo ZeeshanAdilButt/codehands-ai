@@ -84,8 +84,10 @@ before runs has no number after the next upgrade: it is used, but the screen say
 - The settings of these steps are fields on the canvas, such as the questions of a judge, instead of JSON.
 - A ready-made workflow for incoming contracts, `contract-playbook`: each clause is held against your own playbook, with the words of the contract and
   the rule beside it, and required topics that no clause is about are named. A lawyer decides on every contract. It gives no legal advice.
+  The lawyer is told about a number it could not tie to a clause, and where the clause numbers start again.
 - A ready-made workflow for lesson drafts, `lesson-review`: three judges answer the same questions as a teacher, a learner and an expert, a person
-  settles what they see differently, and the author gets a few suggestions after an editor approved them.
+  settles what they see differently, and the author gets a few suggestions after an editor approved them. The editor reads how many points every
+  judge answered, and which judge could not tell or said yes without words of the lesson.
 
 ### Fixed
 
