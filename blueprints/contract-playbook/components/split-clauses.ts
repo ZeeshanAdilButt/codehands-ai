@@ -77,7 +77,34 @@ export function partsOf(text: string): { parts: Part[]; warnings: string[] } {
   const opening = text.slice(0, lines[starts[0]!.line]!.start)
   if (opening.trim()) parts.unshift({ kind: 'opening', number: 'Opening', title: 'Before clause 1', text: opening })
   const warnings = best.flatMap((h, i) => (i && h.n - best[i - 1]!.n > 1 ? [`The numbers go from clause ${best[i - 1]!.n} to clause ${h.n}`] : []))
-  return { parts, warnings }
+  return { parts, warnings: [...warnings, ...startsAgain(lines, best)] }
+}
+
+/**
+ * A heading with number 1 after the first clause, with a 2 after it. It can be a list, or an attached part that is not headed
+ * "Annex" or "Schedule" and counts its own clauses. The numbers alone do not tell, so the text is cut as before and the
+ * lawyer is told where the cut is not sure.
+ */
+function startsAgain(lines: Line[], best: Head[]): string[] {
+  const annex = lines.findIndex((_, i) => i > best.at(-1)!.line && isAnnex(lines, i))
+  const out: string[] = []
+  for (let i = best[0]!.line + 1; i < (annex < 0 ? lines.length : annex); i++) {
+    const h = headingOf(lines[i]!)
+    if (h?.n !== 1 || !h.numbered || !h.title) continue
+    // the headings that count on from this one without a gap
+    const chain = [i]
+    for (let j = i + 1; j < lines.length && !isAnnex(lines, j); j++) if (headingOf(lines[j]!)?.n === chain.length + 1) chain.push(j)
+    if (chain.length < 2) continue
+    const taken = best.filter((b) => b.line > i && chain.includes(b.line)).map((b) => b.n)
+    // a clause has text under its heading, and an item of a list is one line
+    const hasText = !!lines[i + 1]?.text.trim() && !headingOf(lines[i + 1]!)
+    if (!taken.length && !hasText) continue
+    const inside = best.filter((b) => b.line < i).at(-1)!.n
+    out.push(`The numbers start again at 1 in clause ${inside}, at "${lines[i]!.text.trim().slice(0, 60)}". This can be a list, or an attached part with numbers of its own. ${taken.length
+      ? `The text was cut as if clause ${inside} went on, so ${taken.length > 1 ? `clauses ${taken[0]} to ${taken.at(-1)}` : `clause ${taken[0]}`} may belong to it`
+      : `If it is an attached part, all of it is inside clause ${inside}`}. Please check the cut, and where a reference to one of these numbers points`)
+  }
+  return out
 }
 
 /** The pieces of a part, each with the number it is known by. */
@@ -172,7 +199,7 @@ export function untiedNumbers(parts: Part[]): string[] {
 export default defineComponent({
   kind: 'code',
   name: 'code/split-clauses',
-  description: 'Cuts a contract at its clause numbers and annexes, and attaches to each clause the definitions it uses, the clauses and annexes it refers to, and those that refer to it. A reference is read as clause, section, article, paragraph, cl. or the paragraph sign with a number. `warnings` names what it could not tie to a clause. Exit `none` when the text has no numbered clauses.',
+  description: 'Cuts a contract at its clause numbers and annexes, and attaches to each clause the definitions it uses, the clauses and annexes it refers to, and those that refer to it. A reference is read as clause, section, article, paragraph, cl. or the paragraph sign with a number. `warnings` names what it could not tie to a clause and where the cut is not sure. Exit `none` when the text has no numbered clauses.',
   config: z.object({}),
   ports: ['clauses', 'none'],
   input: z.object({ text: z.string() }),

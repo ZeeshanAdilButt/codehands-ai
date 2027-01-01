@@ -283,3 +283,29 @@ describe('what another part of the contract says about a clause', () => {
     for (const f of readdirSync(join(bp.dir, 'fixtures')).filter((x) => x.endsWith('.txt'))) expect([f, read(fixture(f)).warnings]).toEqual([f, []])
   })
 })
+
+describe('a contract whose numbers start again', () => {
+  const main = '1. Scope\nThe Provider hosts the payroll system.\n\n2. Liability\nThe liability is limited as clause 4 says.\n\n3. Term\nThis agreement runs for one year.\n\n'
+
+  it('tells the lawyer that the cut is not sure when a part without "Annex" or "Schedule" counts from 1 again', () => {
+    const terms = 'Terms of service\n\n1. Hours\nThe service runs on working days.\n\n2. Help\nHelp comes by email.\n\n3. Changes\nChanges come with 30 days of notice.\n\n4. Fees\nThe fees are paid each month.\n\n5. Data\nData stays in one country.\n\n6. End\nEither side can end the service.\n'
+    const { parts, warnings } = partsOf(main + terms)
+    expect(parts.map((x) => x.text).join('')).toBe(main + terms)
+    expect(warnings).toEqual([expect.stringMatching(/^The numbers start again at 1 in clause 3, at "1\. Hours".*clauses 4 to 6 may belong to it/)])
+    // a shorter one ends up in the last clause as a whole
+    const short = partsOf(main + 'Terms of service\n\n1. Hours\nThe service runs on working days.\n\n2. Help\nHelp comes by email.\n')
+    expect(short.parts.map((x) => x.number)).toEqual(['1', '2', '3'])
+    expect(short.warnings).toEqual([expect.stringMatching(/^The numbers start again at 1 in clause 3, at "1\. Hours"/)])
+  })
+
+  it('says nothing about a table of contents or a list that cannot be taken for clauses', () => {
+    expect(partsOf(`Agreement\n\n1. Scope\n2. Liability\n3. Term\n\n${main}`).warnings).toEqual([])
+    expect(partsOf(main.replace('runs for one year.', 'has two parts:\n1. The first year;\n2. Each year after it.') + '4. End\nEither side can end it.\n').warnings).toEqual([])
+    expect(partsOf(main.replace('hosts the payroll system.', 'does two things:\n1. it hosts the system\n2. it helps by email')).warnings).toEqual([])
+  })
+
+  it('says it too when a list could be taken for the clauses that follow, because the numbers alone do not tell', () => {
+    const { warnings } = partsOf(main.replace('hosts the payroll system.', 'does two things:\n1. Hosting;\n2. Help by email.'))
+    expect(warnings).toEqual([expect.stringMatching(/^The numbers start again at 1 in clause 1, at "1\. Hosting;".*clauses 2 to 3 may belong to it/)])
+  })
+})
