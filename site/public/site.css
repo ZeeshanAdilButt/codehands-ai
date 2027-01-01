@@ -1932,3 +1932,36 @@ html:not(.js) .sys-btn .ic { display: none; }
 }
 .js .d2-a { margin-top: 10px; }
 @media (max-width: 699px) { .d2-more { margin-top: 0; } }
+
+/* Chat example under "What you can build", the API line and the bench table */
+.chat-sec { margin-top: clamp(32px, 4vw, 52px); padding-top: 26px; border-top: 1px solid var(--line); }
+.chat-ex { max-width: 620px; margin: 0; padding: 16px; }
+.chat-ex-head { display: grid; gap: 10px; }
+.chat-ex-log { display: grid; gap: 10px; margin: 14px 0 0; padding: 0; list-style: none; }
+.chat-ex-msg { padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px 14px 14px 4px; background: var(--bg); }
+.chat-ex-msg.is-asked { margin-left: 44px; border-radius: 14px 14px 4px 14px; background: var(--s3); border-color: transparent; }
+.chat-ex-msg.is-handover { border-left: 3px solid var(--yellow); }
+.chat-ex-msg .rs-t { display: flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 500; color: var(--text-2); }
+.chat-ex-msg.is-handover .rs-t { color: var(--text); }
+.chat-ex-msg.is-handover .ic { color: var(--yellow); }
+.chat-ex-msg .rs-x { margin-top: 4px; font-size: 15px; line-height: 1.45; color: var(--text); }
+.chat-ex-src { display: flex; align-items: flex-start; gap: 8px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 13.5px; line-height: 1.4; color: #d6d6dc; }
+.chat-ex-src .ic { flex: none; width: 16px; height: 16px; margin-top: 1px; }
+.chat-ex-team { display: none; margin-top: 8px; padding: 8px 10px; border-radius: 8px; background: var(--s1); font-size: 13px; line-height: 1.45; }
+.chat-ex.is-team .chat-ex-team { display: block; }
+.chat-ex-foot { margin-top: 14px; font-size: 13px; line-height: 1.4; color: var(--text-2); }
+.api-note { margin-top: 14px; max-width: 46em; font-size: 15px; line-height: 1.5; color: var(--text-2); }
+.api-note a { color: var(--text); text-underline-offset: 4px; white-space: nowrap; }
+.bench-t { width: 100%; margin-top: 12px; border-collapse: collapse; font-size: 14px; line-height: 1.35; }
+.bench-t th, .bench-t td { padding: 9px 0; border-top: 1px solid var(--line); text-align: right; vertical-align: top; font-weight: 450; }
+.bench-t thead th, .bench-t thead td { border-top: 0; padding-top: 0; font-size: 12.5px; color: var(--text-2); }
+.bench-t tbody th { padding-right: 12px; text-align: left; color: #d6d6dc; }
+.bench-t td { width: 4.6em; font-variant-numeric: tabular-nums; color: var(--text); }
+.chat-copy h3 { font-size: clamp(22px, 2.2vw, 28px); line-height: 1.15; letter-spacing: -0.02em; font-weight: 560; }
+.chat-copy > p { margin-top: 8px; font-size: 16px; line-height: 1.45; color: var(--text-2); }
+.chat-points { display: grid; gap: 10px; margin: 16px 0 20px; padding: 0; list-style: none; font-size: 15px; line-height: 1.35; }
+.chat-points li { display: flex; align-items: center; gap: 10px; }
+.chat-points .ic { flex: none; width: 18px; height: 18px; color: #d6d6dc; }
+.chat-points li:nth-child(2) .ic { color: var(--yellow); }
+@media (min-width: 720px) { .chat-ex { padding: 20px; } .chat-ex-head { grid-template-columns: 1fr auto; align-items: center; } .chat-ex-msg.is-asked { margin-left: 96px; } }
+@media (min-width: 960px) { .chat-sec { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 7fr); gap: 56px; align-items: start; } .chat-ex { max-width: none; } .chat-points { margin-bottom: 0; } }
