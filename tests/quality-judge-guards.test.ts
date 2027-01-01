@@ -138,3 +138,56 @@ describe('a question of a person that caught a bad run', () => {
     expect((await judges().useVersion(T, id, 2)).version).toBe(2)
   })
 })
+
+describe('an example that comes back as the text to judge', () => {
+  const marked = async () => {
+    const [a, b] = [await run('GOODTEXT one'), await run('BADTEXT two no-bb')]
+    await judges().setHumanLabel(T, a, 'pass', { by: 'ana' })
+    await judges().setHumanLabel(T, b, 'fail', { by: 'ana', note: 'rude' })
+    return [a, b] as const
+  }
+  const shownIn = (req: ModelRequest) => [...req.prompt.matchAll(/<example>\n(?:About: .*\n)?Text: (.*)\n/g)].map((m) => m[1]!)
+
+  it('is not shown with its label when a replay of it is judged', async () => {
+    const [, b] = await marked()
+    const id = await checklist({ examples: 2 })
+    await expect(judges().grade(T, id, b)).rejects.toThrow(/is an example of version 1/)
+    const replay = await p.engine.replay({ tenantId: T, sourceRunId: b })
+    expect(replay.status).toBe('finished')
+    const g = await judges().grade(T, id, replay.runId)
+    expect(textOf(asked.at(-1)!)).toBe('BADTEXT two no-bb')
+    expect(asked.at(-1)!.prompt).not.toContain('The person said')
+    expect(shownIn(asked.at(-1)!)).toEqual([])
+    expect(g).toMatchObject({ verdict: 'fail', warnings: ['2 examples were not shown for this run, because it repeats one of them'] })
+    // a replay of the replay is the same text of the same run
+    const again = await p.engine.replay({ tenantId: T, sourceRunId: replay.runId })
+    await judges().grade(T, id, again.runId)
+    expect(shownIn(asked.at(-1)!)).toEqual([])
+  })
+
+  it('is not shown for another run with the same text, and the ones that stay are as many good as bad', async () => {
+    await marked()
+    const [c, d] = [await run('GOODTEXT three'), await run('BADTEXT four no-bb')]
+    await judges().setHumanLabel(T, c, 'pass', { by: 'ana' })
+    await judges().setHumanLabel(T, d, 'fail', { by: 'ana' })
+    const id = await checklist({ examples: 4 })
+    const twin = await run('BADTEXT two no-bb')
+    const g = await judges().grade(T, id, twin)
+    expect(shownIn(asked.at(-1)!).sort()).toEqual(['BADTEXT four no-bb', 'GOODTEXT three'])
+    expect(g.warnings).toEqual(['2 examples were not shown for this run, because it repeats one of them'])
+    // a run that repeats nothing sees them all
+    await judges().grade(T, id, await run('something new'))
+    expect(shownIn(asked.at(-1)!)).toHaveLength(4)
+  })
+
+  it('scores a test case that was made from an example without showing the judge its label', async () => {
+    const [, b] = await marked()
+    const id = await checklist({ examples: 2 })
+    await p.services.tests.setRules(T, 'reply', [{ path: 'nodes.write.body', type: 'judge', judgeId: id }])
+    await p.services.tests.createCaseFromRun(T, b, { name: 'rude', expected: { nodes: { write: { body: 'a polite reply' } } } })
+    const live = (await p.services.deployments.labels(T, 'reply')).live!.bundleId
+    const r = await p.services.tests.scoreBundle(T, 'reply', live)
+    expect(r.results[0]!.reasons!['nodes.write.body']).toMatch(/^the judge said no: Is it polite\?/)
+    expect(asked.every((req) => !req.prompt.includes('The person said'))).toBe(true)
+  })
+})
