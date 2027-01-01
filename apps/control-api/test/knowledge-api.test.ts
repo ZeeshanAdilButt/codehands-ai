@@ -8,8 +8,16 @@ let sent: { url: string; authorization: string | null; model: string; input: str
 
 /** A stand-in for an embedding model: every text is a vector of the ideas in it, so "money back" is close to "refund". */
 const IDEAS = [/refund|money back|reimburse/i, /password|sign in|log ?in|locked out/i, /deliver|parcel|ship|arrive/i, /warranty|broken|repair/i]
+let answer: unknown
+let asked: string[] = []
+/** A stand-in for a chat model, which gives what the test tells it to. */
+const chat = (b: { model: string; messages: { content: string }[] }) => {
+  asked.push(b.messages.map((m) => m.content).join('\n'))
+  return Response.json({ model: b.model, choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: JSON.stringify(answer) } }], usage: { prompt_tokens: 1000, completion_tokens: 100 } })
+}
 const embeddings: typeof fetch = async (url, init) => {
   const body = JSON.parse(String(init!.body)) as { model: string; input: string[] }
+  if (String(url).endsWith('/chat/completions')) return chat(JSON.parse(String(init!.body)))
   sent.push({ url: String(url), authorization: new Headers(init!.headers).get('authorization'), ...body })
   if (body.model === 'nothing-like-it') return new Response('{"error":"no such model sekret"}', { status: 404 })
   return Response.json({ data: body.input.map((t, index) => ({ index, embedding: [...IDEAS.map((i) => (i.test(t) ? 1 : 0)), 0.1] })), usage: { total_tokens: body.input.join(' ').split(' ').length } })
@@ -76,6 +84,43 @@ describe('knowledge over HTTP', () => {
     const r = (await call('POST', `${at}/search`, { question: 'refund' })).body
     expect(r.passages[0].document).toBe('refunds')
     expect(r.warnings.length).toBeGreaterThan(0)
+  })
+
+  it('has a model sort again only when one is chosen, and its cost counts for the day', async () => {
+    await call('PUT', '/v1/models/gpt-example', { provider: 'openai', inputPerMTok: 1, outputPerMTok: 10, enabled: true })
+    await call('PATCH', at, { settings: { embedding: null, search: { methods: ['keyword'] } } })
+    await call('POST', `${at}/questions`, { question: 'parcel', documents: [], quotes: [{ document: 'delivery', text: 'A parcel arrives in 6 days.' }] })
+    expect((await call('POST', `${at}/questions`, { question: 'x', documents: [], quotes: [{ document: 'delivery', text: 'It never arrives.' }] })).status).toBe(400)
+    const free = (await call('POST', `${at}/compare`)).body
+    expect([asked, free.asked]).toEqual([[], undefined])
+    expect(free.ways[0]).toMatchObject({ answerable: 3, unanswerable: 0, silent: null, rerank: null })
+
+    const before = (await p.services.budgets.usageToday(T)).costUsd
+    answer = { none: false, order: ['delivery#2'] }
+    const paid = (await call('POST', `${at}/compare`, { rerank: 'gpt-example' })).body
+    expect(paid.asked.calls).toBe(asked.length)
+    expect(paid.asked.costUsd).toBeCloseTo(0.002 * asked.length, 10)
+    expect((await p.services.budgets.usageToday(T)).costUsd - before).toBeCloseTo(paid.asked.costUsd, 10)
+    expect(paid.ways.find((w: any) => w.rerank)).toMatchObject({ rerank: 'gpt-example', current: false })
+
+    await call('PATCH', at, { settings: { search: { rerank: 'gpt-example' } } })
+    expect((await call('POST', `${at}/search`, { question: 'parcel' })).body).toMatchObject({ passages: [{ id: 'delivery#2' }, { id: 'delivery#1' }], sorted: { model: 'gpt-example', read: 2, chosen: 1 } })
+    answer = { none: true, order: [] }
+    expect((await call('POST', `${at}/search`, { question: 'parcel' })).body).toMatchObject({ found: false, passages: [] })
+    await call('PATCH', at, { settings: { search: { rerank: null } } })
+  })
+
+  it('writes the lines of context when it is asked to, and no answer shows them', async () => {
+    expect((await call('POST', `${at}/context`)).status).toBe(400)
+    const saved = (await call('PATCH', at, { settings: { context: 'gpt-example' } })).body
+    expect(saved.withoutContext).toBe(2)
+    expect((await call('GET', at)).body.contextWork).toMatchObject({ calls: 2 })
+    answer = { context: 'About courier trips.' }
+    expect((await call('POST', `${at}/context`)).body).toMatchObject({ done: 2, left: 0, empty: 0 })
+    const r = (await call('POST', `${at}/search`, { question: 'courier' })).body
+    expect(r.passages).toHaveLength(2)
+    expect(JSON.stringify(r)).not.toMatch(/courier/)
+    expect((await call('POST', `${at}/context`, undefined, 'client-staff')).status).toBe(403)
   })
 
   it('refuses a change from a role that only looks, and an unknown base', async () => {
