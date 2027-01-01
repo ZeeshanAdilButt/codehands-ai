@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ScriptedProvider } from '@ap/ai-providers'
-import { createApp, ROUTES } from '@ap/control-api'
+import { createApp, isKeyGate, ROUTES } from '@ap/control-api'
 import { createHostedApp } from '../../cli/src/web.ts'
 import { createConsoleApp, createConsoleContext, ensureFirstOwner, type ConsoleContext } from '../src/index.ts'
 import { TABLE, type Entry, type Fixtures } from './route-access.table.ts'
@@ -82,8 +82,21 @@ async function seed(tenant: string, said: string) {
   await must(tenant, 'PUT', '/v1/prompts/shared-prompt/layers/shared-customer', { text: said })
   await must(tenant, 'POST', '/v1/customers', { id: 'shared-customer', name: 'Shared customer', note: said, values: { tone: said }, match: [{ kind: 'domain', value: 'shared.example' }] })
   await must(tenant, 'POST', '/v1/knowledge', { name: 'shared-base', title: said })
+  // sent twice with other words, so there is an earlier content to read and to bring back
+  await must(tenant, 'POST', '/v1/knowledge/shared-base/documents', { id: 'shared-document', title: 'Shared', data: `The document said ${said} at first.` })
   await must(tenant, 'POST', '/v1/knowledge/shared-base/documents', { id: 'shared-document', title: 'Shared', data: `The document says ${said}.` })
   await must(tenant, 'POST', '/v1/knowledge/shared-base/questions', { question: said, documents: ['shared-document'] })
+  await must(tenant, 'POST', '/v1/knowledge/shared-base/bench', { a: {}, b: { search: { take: 3 } }, save: true })
+  // an assistant with a conversation, and a key for other products
+  await must(tenant, 'POST', '/v1/assistants', { name: 'shared-assistant', title: said, settings: { instructions: said, knowledge: ['shared-base'], model: 'fake-fast' } })
+  const conversation = (await must(tenant, 'POST', '/v1/assistants/shared-assistant/ask', { message: `What does the document say? ${said}` })).conversation.id as string
+  const apiKey = (await must(tenant, 'POST', '/v1/api-keys', { name: said, scopes: ['chat'] })).id as string
+  // and what the routes for other products are called with: a collection and an assistant that are open to them
+  await must(tenant, 'POST', '/v1/knowledge', { name: 'open-base', title: said, api: true })
+  await must(tenant, 'POST', '/v1/knowledge/open-base/documents', { id: 'open-document', title: 'Open', data: `The open document says ${said}.` })
+  await must(tenant, 'POST', '/v1/assistants', { name: 'open-assistant', title: said, settings: { instructions: said, knowledge: ['open-base'], model: 'fake-fast', api: true } })
+  const openConversation = (await must(tenant, 'POST', '/v1/assistants/open-assistant/ask', { message: `What does the open document say? ${said}` })).conversation.id as string
+  await c.p.worker.drain()
   const memory = (await must(tenant, 'POST', '/v1/memories', { scope: 'workflow', scopeRef: wf, text: said })).id
   const testCase = (await must(tenant, 'POST', `/v1/workflows/${wf}/tests`, { name: 'shared-case', input: { subject: said }, expected: { nodes: { [box]: { note: said } } } })).caseId
   const judge = (await must(tenant, 'POST', '/v1/judges', { workflow: wf, nodeId: box, name: 'shared-judge', model: 'fake-fast', prompt: `${said} {{input}} {{output}}` })).id
@@ -120,7 +133,7 @@ async function seed(tenant: string, said: string) {
   const build = `b${tenant.replace('-', '')}build`
   c.buildsFor(tenant)
   writeFileSync(join(c.projectData, 'tenants', tenant, 'builds', `${build}.json`), JSON.stringify({ id: build, client: 'acme', status: 'failed', startedAt: new Date().toISOString(), boxes: [], note: said, log: [said], files: [], checks: [] }))
-  return { wf, run: started.runId as string, liveRun: (live as { runId: string }).runId, review, bundle, box, testCase, folderCase, memory, judge, rule, schedule, budget, interview, build, alert, document, proposal: await proposal(`approve-${tenant}`), otherProposal: await proposal(`reject-${tenant}`) }
+  return { wf, run: started.runId as string, liveRun: (live as { runId: string }).runId, review, bundle, box, testCase, folderCase, memory, judge, rule, schedule, budget, interview, build, alert, document, conversation, apiKey, openConversation, proposal: await proposal(`approve-${tenant}`), otherProposal: await proposal(`reject-${tenant}`) }
 }
 
 const folderHash = (dir: string): string => {
@@ -138,9 +151,9 @@ const folderHash = (dir: string): string => {
 }
 let tenantTables: string[] = []
 /** Everything that is workspace B's: its rows in every table that has a workspace column, and its files. */
-async function snapshot(): Promise<string> {
+async function snapshot(without: string[] = []): Promise<string> {
   const out: string[] = []
-  for (const t of tenantTables) {
+  for (const t of tenantTables.filter((x) => !without.includes(x))) {
     const rows = await c.p.root.query(`select * from "${t}" where tenant_id = $1`, [B])
     out.push(`${t}:${rows.map((r) => JSON.stringify(r)).sort().join('\n')}`)
   }
@@ -151,12 +164,15 @@ async function snapshot(): Promise<string> {
 }
 
 /** The address of a route with every id filled from the fixtures. */
-function fill(path: string, e: Extract<Entry, { kind: 'workspace' }>, over: Record<string, string> = {}) {
+function fill(path: string, e: { params?: Record<string, (f: Fixtures) => string>; query?: (f: Fixtures) => string }, over: Record<string, string> = {}) {
   const url = path.replace(/:(\w+)/g, (_, name) => over[name] ?? encodeURIComponent(e.params![name](fx)).replace(/%2F/g, '/'))
   return e.query ? `${url}?${e.query(fx)}` : url
 }
 const workspaceRoutes = () =>
   Object.entries(TABLE).flatMap(([k, e]) => (e.kind === 'workspace' ? [{ key: k, method: k.split(' ')[0], path: k.split(' ')[1], e }] : []))
+/** The routes for other products: they open to a key and to nothing else. */
+const keyRoutes = () =>
+  Object.entries(TABLE).flatMap(([k, e]) => (e.kind === 'key' ? [{ key: k, method: k.split(' ')[0], path: k.split(' ')[1], e }] : []))
 
 beforeAll(async () => {
   mkdirSync(join(repoRoot, '.data'), { recursive: true })
@@ -215,7 +231,11 @@ describe('every route has a rule', () => {
       if ((gate === 'public') !== (e.kind === 'public')) wrong.push(`${k}: public in one table only`)
       if (gate === 'session' && e.kind !== 'self') wrong.push(`${k}: a session route is the person's own`)
       if (typeof gate === 'object' && !gate.tenantless && e.kind === 'self') wrong.push(`${k}: has a permission, so it is not a person's own`)
-      if (e.kind === 'workspace') for (const [, name] of path.matchAll(/:(\w+)/g)) if (!e.params?.[name]) wrong.push(`${k}: nothing fills :${name}`)
+      // a route that takes a key for other products is one in both tables, with the same scope, and it is under /v1/x
+      if (isKeyGate(gate) !== (e.kind === 'key')) wrong.push(`${k}: a route for other products in one table only`)
+      if (isKeyGate(gate) && e.kind === 'key' && gate.key !== e.scope) wrong.push(`${k}: asks for the scope ${gate.key}, and this table says ${e.scope}`)
+      if (isKeyGate(gate) !== path.startsWith('/v1/x/')) wrong.push(`${k}: the routes under /v1/x, and only they, take a key`)
+      if (e.kind === 'workspace' || e.kind === 'key') for (const [, name] of path.matchAll(/:(\w+)/g)) if (!e.params?.[name]) wrong.push(`${k}: nothing fills :${name}`)
     }
     expect(wrong).toEqual([])
   })
@@ -277,6 +297,69 @@ describe('workspaces stay apart on every route', () => {
       if (!want.includes(r.status)) failed.push(`${method} ${url}: ${r.status} ${r.text.slice(0, 160)}`)
       else if (method === 'GET' && !e.same && !r.text.includes(MARKER) && r.text === (await call('owner', A, method, fill(path, e), e.body?.(fx))).text) failed.push(`${method} ${url}: answers B and A the same, so it shows nothing was kept apart`)
       else if (before && r.status < 300 && (await snapshot()) === before) failed.push(`${method} ${url}: answered ${r.status} and changed nothing of B`)
+      await c.p.worker.drain()
+    }
+    expect(failed).toEqual([])
+  }, 300000)
+})
+
+describe('the routes for other products open to a key, and to nothing else', () => {
+  const keys: Record<string, string> = {}
+  const withKey = async (key: string, header: string, method: string, path: string, body?: unknown) => {
+    const res = await app.request(path, { method, headers: { 'content-type': 'application/json', authorization: `Bearer ${key}`, 'x-tenant-id': header }, body: body === undefined ? undefined : JSON.stringify(body) })
+    return { status: res.status, text: await res.text() }
+  }
+
+  beforeAll(async () => {
+    const scopes = [...new Set(keyRoutes().map((r) => r.e.scope))]
+    // the admin view, which is given the most: what leaks would show here first
+    for (const [name, tenant] of [['a', A], ['b', B]] as const) keys[name] = (await c.p.apiKeys.create(tenant, { name: 'walks every route', scopes, view: 'admin' }, 'test')).key
+  })
+
+  it('refuses a signed-in person, whoever it is and whichever workspace is named', async () => {
+    const before = await snapshot()
+    const opened: string[] = []
+    for (const { method, path, e } of keyRoutes()) {
+      for (const [who, tenant] of [['owner', A], ['owner', B], ['clientA', A]] as const) {
+        const r = await call(who, tenant, method, fill(path, e), e.body?.(fx))
+        if (r.status !== 401) opened.push(`${method} ${path} as ${who} under ${tenant}: ${r.status}`)
+        if (r.text.includes(MARKER)) opened.push(`${method} ${path} as ${who} under ${tenant}: the answer carries B's content`)
+      }
+    }
+    expect(opened).toEqual([])
+    expect(await snapshot()).toBe(before)
+  }, 120000)
+
+  it('gives a key of A nothing of B when it carries B names and ids and asks for B in the header, and changes nothing of B', async () => {
+    const before = await snapshot()
+    const problems: string[] = []
+    for (const { method, path, e } of keyRoutes()) {
+      const url = fill(path, e)
+      const body = e.body?.(fx)
+      const r = await withKey(keys.a, B, method, url, body)
+      if (r.status >= 500) problems.push(`${method} ${url}: ${r.status} ${r.text.slice(0, 160)}`)
+      if (r.text.includes(MARKER)) problems.push(`${method} ${url}: the answer carries B's content`)
+      // a conversation has an id of its own, which A has none of: it is not there
+      if (JSON.stringify([url, body]).includes(fx.openConversation) && r.status !== 404) problems.push(`${method} ${url}: ${r.status} for a conversation of B`)
+    }
+    expect(problems).toEqual([])
+    expect(await snapshot()).toBe(before)
+  }, 300000)
+
+  it('answers the same calls to a key of B, so the refusals above are not wrong addresses', async () => {
+    const failed: string[] = []
+    // when a key was last used is written by the guard, whatever the route does: it is no sign that a route changed something
+    const kept = () => snapshot(['api_keys'])
+    const order = (m: string) => (m === 'GET' ? 0 : m === 'DELETE' ? 2 : 1)
+    for (const { method, path, e } of keyRoutes().sort((x, y) => order(x.method) - order(y.method))) {
+      const url = fill(path, e)
+      const before = method === 'GET' || e.reads ? '' : await kept()
+      // the header names A: the workspace is the one of the key
+      const r = await withKey(keys.b, A, method, url, e.body?.(fx))
+      const want = e.control ?? [200, 201, 202]
+      if (!want.includes(r.status)) failed.push(`${method} ${url}: ${r.status} ${r.text.slice(0, 160)}`)
+      else if (method === 'GET' && !r.text.includes(MARKER) && r.text === (await withKey(keys.a, A, method, url)).text) failed.push(`${method} ${url}: answers B and A the same, so it shows nothing was kept apart`)
+      else if (before && r.status < 300 && (await kept()) === before) failed.push(`${method} ${url}: answered ${r.status} and changed nothing of B`)
       await c.p.worker.drain()
     }
     expect(failed).toEqual([])

@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { GUEST_EMAIL, GUEST_WORKSPACE, visitorNetwork } from '@ap/services'
 import { createApp, createPlatform, prepareGuest, refreshGuestSamples, type Platform } from '@ap/control-api'
 import { GUEST_MAY } from '../apps/control-api/src/auth.ts'
-import { ROUTES } from '../apps/control-api/src/permissions.ts'
+import { ROUTES, isKeyGate } from '../apps/control-api/src/permissions.ts'
 
 /** "Continue as guest": a look at sample data without an account, that cannot change anything or see anything else. */
 const cost = { N: 16, r: 8, p: 1 }
@@ -153,7 +153,8 @@ describe('with AP_GUEST_LOGIN=1', () => {
       const [method, path] = route.split(' ') as [string, string]
       if (!path.startsWith('/v1/')) continue
       const r = await g.call(method, path.replace(/:[a-zA-Z]+(\{[^}]*\})?/g, 'x'), method === 'GET' ? undefined : {})
-      if (r.status !== 403) open.push(`${route}: ${r.status}`)
+      // a route for other products takes a key and no session at all, so a visitor is not even asked who they are
+      if (r.status !== (isKeyGate(gate) ? 401 : 403)) open.push(`${route}: ${r.status}`)
     }
     expect(open).toEqual([])
   })

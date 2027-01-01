@@ -8,9 +8,10 @@ import { OPENAI_EMBEDDINGS } from './embeddings.ts'
 import type { Platform } from './platform.ts'
 import type { RouteKit } from './quality-routes.ts'
 
-const Chunk = z.object({ by: z.enum(CHUNK_WAYS), size: z.number().int().min(100).max(8000), overlap: z.number().int().min(0).max(2000) })
+// the schemas below that are exported are shared with the routes for other products (external-routes.ts)
+export const Chunk = z.object({ by: z.enum(CHUNK_WAYS), size: z.number().int().min(100).max(8000), overlap: z.number().int().min(0).max(2000) })
 const ModelName = z.string().trim().min(1).max(200)
-const Search = z.object({
+export const Search = z.object({
   methods: z.array(z.enum(SEARCH_METHODS)).min(1), take: z.number().int().min(1).max(20), candidates: z.number().int().min(1).max(200), perDocument: z.number().int().min(1).max(20), strictness: z.enum(STRICTNESS), rerank: ModelName.nullable(),
   // the lowest match that still counts, from 0 to 1. null takes it away, and the strictness decides again
   least: z.number().min(0).max(1).nullable(),
@@ -18,14 +19,20 @@ const Search = z.object({
 })
 const Embedding = z.object({ provider: z.enum(EMBEDDING_PROVIDERS), model: z.string().trim().min(1).max(200) })
 const Quote = z.object({ document: z.string().max(80), text: z.string().min(1).max(2000), grade: z.union([z.literal(1), z.literal(2)]).optional() })
-const Tags = z.array(z.string().max(60)).max(20)
+export const Tags = z.array(z.string().max(60)).max(20)
 /** Short facts about a base or a document, such as its owner or the date it is valid from. The store checks how many and how long. */
-const Details = z.record(z.string(), z.string())
-const NewDocument = z.object({
+export const Details = z.record(z.string(), z.string())
+export const NewDocument = z.object({
   id: z.string().max(80).optional(), title: z.string().max(200).optional(), tags: Tags.optional(),
   filename: z.string().max(255).optional(), contentType: z.string().max(200).optional(),
   data: z.string().min(1), encoding: z.literal('base64').optional(), details: Details.optional(),
 })
+/** What a document was sent as: its text as it is, or the bytes of a file that came in base64. */
+export function documentData(sent: { data: string; encoding?: 'base64' }): Uint8Array | string {
+  const bytes = sent.encoding ? new Uint8Array(Buffer.from(sent.data, 'base64')) : sent.data
+  if (!bytes.length) throw new BadRequestError('The file is empty.')
+  return bytes
+}
 /** Whose a base is and who may reach it. Each part can be sent alone. */
 const Ownership = {
   customer: z.string().max(120).nullable().optional(),
@@ -91,9 +98,7 @@ export function mountKnowledge<E extends { Variables: { tenant: string; role: st
 
   app.post(`${at}/documents`, async (c: Context<E>) => {
     const { encoding, data, ...b } = await k.json(c, NewDocument)
-    const bytes = encoding ? new Uint8Array(Buffer.from(data, 'base64')) : data
-    if (!bytes.length) throw new BadRequestError('The file is empty.')
-    return c.json(await s.add(k.t(c), q(c, 'base'), { ...b, data: bytes }, c.get('actor')), 201)
+    return c.json(await s.add(k.t(c), q(c, 'base'), { ...b, data: documentData({ data, encoding }) }, c.get('actor')), 201)
   })
   app.get(`${at}/documents/:id`, async (c: Context<E>) => { await open(c); return c.json(await s.document(k.t(c), q(c, 'base'), q(c, 'id'))) })
   // what other settings would give, before they are used
