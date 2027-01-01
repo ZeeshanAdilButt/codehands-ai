@@ -558,7 +558,8 @@ Three rules sit on top: only an owner may put a bundle on the `live` or `canary`
 | `POST /v1/knowledge/:base/documents/:id/versions/:n/restore`, `POST /v1/knowledge/:base/reindex`, `POST /v1/knowledge/:base/bench` | `build.write` | owner, builder |
 | `GET /v1/assistants`, `GET /v1/assistants/:name`, `GET /v1/assistants/:name/conversations`, `GET /v1/conversations/:id` | `platform.read` | owner, builder |
 | `POST /v1/assistants`, `PATCH /v1/assistants/:name`, `DELETE /v1/assistants/:name`, `POST /v1/assistants/:name/ask` | `build.write` | owner, builder |
-| `GET /v1/api-keys`, `POST /v1/api-keys`, `DELETE /v1/api-keys/:id` | `members.manage` | owner, client admin |
+| `GET /v1/api-keys`, `DELETE /v1/api-keys/:id` | `members.manage` | owner, client admin |
+| `POST /v1/api-keys` | `members.manage`, and for each scope of the new key what the console asks for the same thing (`platform.read` to read, `build.write` to change or to chat) | owner |
 
 The routes for other products are not for a role. Each takes a key of the workspace that has the scope named here, and no
 session and no `AP_API_KEY` opens them (`401`). What a key reaches beyond its scope is in "Routes for other products" below.
@@ -735,10 +736,14 @@ their `detail`. The run of a turn is read through the run routes (`GET /v1/runs/
 
 ## API keys
 
-Keys for other products, made and revoked by the client's own people. A key lets another product (a shop, a portal, a
-help widget's server) call the routes under `/v1/x` for one workspace. These three routes are for people: they need the
-permission `members.manage`, which the agency owner and the client's admin hold (the same one that guards members and
-invitations), and the workspace comes from `x-tenant-id` as on every other route.
+Keys for other products. A key lets another product (a shop, a portal, a help widget's server) call the routes under
+`/v1/x` for one workspace. These three routes are for people: they need the permission `members.manage`, which the
+agency owner and the client's admin hold (the same one that guards members and invitations), and the workspace comes
+from `x-tenant-id` as on every other route. Making a key asks for more: a key hands to another product only what its
+maker may do in the console, so each scope of the new key needs the permission the console asks for the same thing
+(`platform.read` for `documents.read` and `settings.read`, `build.write` for `documents.write`, `settings.write` and
+`chat`). Today that leaves the agency owner: a client's admin lists and revokes the keys of the workspace, and a
+`POST` from one is answered `403`. The console has the page "API keys" under Settings, for the agency owner.
 
 | Call | Body | Answer |
 | --- | --- | --- |

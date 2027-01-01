@@ -204,9 +204,16 @@ describe('making, listing and revoking keys (the routes for people)', () => {
   })
 
   it('answers the whole key once; the list never has it, and the key works', async () => {
-    const made = await call('POST', '/v1/api-keys', as('admin@acme.test'), { name: 'Help widget', scopes: ['chat', 'documents.read'], customer: 'cust-2', turnsPerDay: 100, expiresAt: '2027-06-01T00:00:00Z' })
+    // a key hands on only what its maker may do in the console: a client's admin reads no documents and changes no assistant there
+    for (const scopes of [['chat'], ['documents.read'], ['settings.read'], ['documents.write', 'settings.write']]) {
+      const no = await call('POST', '/v1/api-keys', as('admin@acme.test'), { name: 'Help widget', scopes })
+      expect(no.status, scopes.join()).toBe(403)
+      expect(no.body.error, scopes.join()).toContain('Ask the agency owner to make the key')
+    }
+    expect((await call('GET', '/v1/api-keys', as('owner@agency.test'))).body.keys.filter((k: { name: string }) => k.name === 'Help widget')).toEqual([])
+    const made = await call('POST', '/v1/api-keys', as('owner@agency.test'), { name: 'Help widget', scopes: ['chat', 'documents.read'], customer: 'cust-2', turnsPerDay: 100, expiresAt: '2027-06-01T00:00:00Z' })
     expect(made.status).toBe(201)
-    expect(made.body).toMatchObject({ name: 'Help widget', scopes: ['documents.read', 'chat'], customer: 'cust-2', view: 'customer', turnsPerDay: 100, expiresAt: '2027-06-01T00:00:00.000Z', createdBy: 'admin@acme.test', revokedAt: null })
+    expect(made.body).toMatchObject({ name: 'Help widget', scopes: ['documents.read', 'chat'], customer: 'cust-2', view: 'customer', turnsPerDay: 100, expiresAt: '2027-06-01T00:00:00.000Z', createdBy: 'owner@agency.test', revokedAt: null })
     expect(made.body.key).toMatch(new RegExp(`^chk_${T}\\.${made.body.id}\\.`))
     expect(made.body.hash).toBeUndefined()
     const secret = made.body.key.split('.')[2] as string
