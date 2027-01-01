@@ -252,6 +252,8 @@ const PLACED = `exists (select 1 from knowledge_documents d where d.tenant_id = 
 /** What is searched and embedded: a passage out of its place says too little without its title and headings. */
 const asFound = (title: string, c: Pick<Chunk, 'heading' | 'lead' | 'text'> & { context?: string | null }) => [headOf(title, c.heading), c.context, c.lead, c.text].filter(Boolean).join('\n')
 
+/** What writing lines of context did and cost. */
+interface Written { done: number; empty: number; tokens: number; costUsd: number }
 interface Held { revision: number; index: PassageIndex; rows: PassageRow[] }
 interface DocumentRow { key: string | null; title: string; filename: string | null; text: string; pages: unknown; headings: unknown; warnings: unknown; version: number; added_by: string | null; updated_at: string; sha256: string }
 interface PassageRow { document_id: string; n: number; heading: string; lead: string; text: string; page: number; title: string; tags: string[]; of: number; embedding: number[] | null; context: string | null; /** The detail `url` of its document, as it was written. */ url?: string | null }
@@ -581,9 +583,10 @@ export class KnowledgeStore {
       const sum = { done: 0, empty: 0, left: 0, tokens: 0, costUsd: 0 }
       try {
         for (let round = 0; round < MOST_ROUNDS; round++) {
-          const r = await this.describe(tenantId, base, { signal: o.signal, document: o.document })
-          sum.done += r.done; sum.empty += r.empty; sum.tokens += r.tokens; sum.costUsd += r.costUsd; sum.left = r.left
-          if (!r.left || !r.done) break
+          const before = sum.done
+          const r = await this.describe(tenantId, base, { signal: o.signal, document: o.document, sum })
+          sum.left = r.left
+          if (!r.left || sum.done === before) break
         }
       } catch (e) {
         told('The lines of context were not all written', e)
@@ -595,9 +598,10 @@ export class KnowledgeStore {
       const sum = { done: 0, left: 0, tokens: 0 }
       try {
         for (let round = 0; round < MOST_ROUNDS; round++) {
-          const r = await this.embed(tenantId, base, o.signal, o.document)
-          sum.done += r.done; sum.tokens += r.tokens; sum.left = r.left
-          if (!r.left || !r.done) break
+          const before = sum.done
+          const r = await this.embed(tenantId, base, o.signal, o.document, { tally: sum })
+          sum.left = r.left
+          if (!r.left || sum.done === before) break
         }
       } catch (e) {
         told('The vectors were not all made', e)
@@ -633,7 +637,7 @@ export class KnowledgeStore {
   }
 
   /** Makes vectors for passages that have none of the chosen model, some at a time. Call again while `left` is above 0. `only`: the passages of that document. */
-  async embed(tenantId: string, base: string, signal?: AbortSignal, only?: string): Promise<{ done: number; left: number; tokens: number }> {
+  async embed(tenantId: string, base: string, signal?: AbortSignal, only?: string, { tally }: { /** Counted up as the work is done, so that it also holds what was done when a later part fails. */ tally?: { done: number; tokens: number } } = {}): Promise<{ done: number; left: number; tokens: number }> {
     const db = this.db(tenantId)
     const { settings } = await this.base(db, base)
     const choice = settings.embedding
@@ -646,6 +650,7 @@ export class KnowledgeStore {
       const r = await this.o.embedder.embed(choice, STRANGERS, signal)
       if (!good(r.vectors, STRANGERS.length)) throw new Error('The embedding model did not answer with one vector for each text.')
       extra = r.tokens
+      if (tally) tally.tokens += extra
       await db.query('update knowledge_bases set revision = revision + 1, embedded_tokens = embedded_tokens + $2, strangers = $3::jsonb where name = $1', [base, extra, JSON.stringify({ model, vectors: r.vectors.map((v) => unit(v).map((x) => Math.round(x * 1e5) / 1e5)) })])
     }
     const rows = await db.query(
@@ -663,6 +668,7 @@ export class KnowledgeStore {
         [base, model, JSON.stringify(rows.map((r, i) => ({ d: r.document_id, n: r.n, t: r.text, c: r.context, m: r.context_model, v: unit(vectors[i]!) }))), settings.context])
       await tx.query('update knowledge_bases set revision = revision + 1, embedded_tokens = embedded_tokens + $2 where name = $1', [base, tokens])
     })
+    if (tally) { tally.done += rows.length; tally.tokens += tokens }
     const [left] = await db.query('select count(*)::int as n from knowledge_chunks where base = $1 and embedding_model is distinct from $2 and ($3::text is null or document_id = $3)', [base, model, only ?? null])
     return { done: rows.length, left: left!.n, tokens: tokens + extra }
   }
@@ -673,7 +679,7 @@ export class KnowledgeStore {
    * so a stop or an error half way loses nothing that was paid for. `empty` ones got no usable line and are not asked again.
    * Nothing claims the passages: two requests at the same time both ask the model for the same ones, and both are paid.
    */
-  async describe(tenantId: string, base: string, { signal, model = this.o.model?.(tenantId), document }: { signal?: AbortSignal; model?: Model; /** Only the passages of this document. */ document?: string } = {}): Promise<{ done: number; empty: number; left: number; tokens: number; costUsd: number }> {
+  async describe(tenantId: string, base: string, { signal, model = this.o.model?.(tenantId), document, sum = { done: 0, empty: 0, tokens: 0, costUsd: 0 } }: { signal?: AbortSignal; model?: Model; /** Only the passages of this document. */ document?: string; /** Counted up as the calls end, so that it also holds what was done when one fails. */ sum?: Written } = {}): Promise<Written & { left: number }> {
     const db = this.db(tenantId)
     const name = (await this.base(db, base)).settings.context
     if (!name || !model) throw new BadRequestError('Choose a model for the lines of context first.')
@@ -681,12 +687,15 @@ export class KnowledgeStore {
     const rows = await db.query<{ document_id: string; n: number; start_at: number; lead: string; text: string }>(
       `select c.document_id, c.n, c.start_at, c.lead, c.text from knowledge_chunks c where ${waiting} order by c.document_id, c.n limit $4`, [base, name, document ?? null, LINES])
     const documents = new Map((await db.query<{ id: string; title: string; text: string }>('select id, title, text from knowledge_documents where base = $1 and id = any($2::text[])', [base, [...new Set(rows.map((r) => r.document_id))]])).map((d) => [d.id, d]))
-    const sum = { done: 0, empty: 0, tokens: 0, costUsd: 0 }
     const write = async (r: (typeof rows)[number]) => {
       const a = await placeInWords(model, name, documents.get(r.document_id)!, { start_at: r.start_at, text: [r.lead, r.text].filter(Boolean).join('\n') }, signal).catch(async (e) => {
         // a call that was paid and then failed still cost money. The error of the call goes on, whatever happens to this note
         const paid = paidOf(e)
-        if (paid) await db.query('update knowledge_bases set context_tokens = context_tokens + $2, context_usd = context_usd + $3 where name = $1', [base, paid.tokensIn + paid.tokensOut, paid.costUsd]).catch(() => undefined)
+        if (paid) {
+          sum.tokens += paid.tokensIn + paid.tokensOut
+          sum.costUsd += paid.costUsd
+          await db.query('update knowledge_bases set context_tokens = context_tokens + $2, context_usd = context_usd + $3 where name = $1', [base, paid.tokensIn + paid.tokensOut, paid.costUsd]).catch(() => undefined)
+        }
         throw e
       })
       await db.transaction(async (tx) => {

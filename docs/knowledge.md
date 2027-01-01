@@ -54,7 +54,7 @@ Up to 30, a name up to 60 characters and a text up to 2,000. They are kept and g
 **Index again** (`POST /v1/knowledge/:base/reindex`) cuts one document or every document again and then makes the lines of context
 and the vectors that are missing. A passage that comes out the same keeps its line and its vector, so doing it twice asks no model the second
 time. One call does a limited amount of work (up to 480 lines and 2,560 vectors) and says what is `left`; call again until nothing is.
-When a model cannot be reached, the call still answers, with what went wrong in `warnings`.
+When a model cannot be reached, the call still answers, with what went wrong in `warnings`, and it counts what was written and paid before the failure.
 
 ## Whose a collection is, and who may search it
 
