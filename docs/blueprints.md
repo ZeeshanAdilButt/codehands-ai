@@ -15,6 +15,12 @@ Everything here runs in the demo engine with fakes. No blueprint calls a paid mo
 | `document-intake` | legal, property, insurance, hr, finance | Contracts and forms become typed records; missing required fields go to the back office | back office | 7 cases, passing |
 | `nordline-intake` | wholesale, distribution | The mixed mailbox of a made-up wholesaler. Orders as sheets, PDFs or typed into the email are read, checked line by line against the ERP and booked once. Packing lists are checked too | order desk | 15 cases, passing |
 | `wrong-delivery` | wholesale, distribution | From a complaint to a credit note. It asks the customer once for what is missing, waits days for the reply, works out the credit in code | one person, two above 500 | 7 cases, passing |
+| `referral-letters` | healthcare | Referral letters are read and compared with themselves, and the sending practice is asked once for what is missing. Office work only: no diagnosis, no medical advice, and no AI says how urgent something is | secretary before a question goes out; a person for the queue and priority of every letter | 11 cases, passing |
+| `claim-first-notice` | insurance | A loss reported by email is confirmed, read, laid beside the policy and handed to a motor or home specialist workflow that lists the papers still needed. Then a claim file is opened. It never says anything about cover, fault or money | claims handler for injuries, doubts and repeats | 11 cases, passing |
+| `contract-playbook` | legal, insurance, finance, services | Each clause of an incoming contract is held against your own playbook, with the words and the rule beside it. Required topics that no clause is about are named. No legal advice | a lawyer, for every contract | 12 cases, passing |
+| `lesson-review` | education, training, publishing | A lesson draft is judged by three judges with the same questions and different eyes. Where they differ is shown and settled by a person, then the author gets a few suggestions | an editor, for every draft | 11 cases, passing |
+| `business-customer-file` | banking, payments, leasing | The papers of a new business customer are read, held against each other and the company register, and the owners worked out through other companies and trusts. It opens no account, gives no risk score and is not a compliance product | analyst, and a second person for the unusual files | 14 cases, passing |
+| `record-migration` | modernization, software, wholesale | An export of an old system moves to a new one. A long-running agent only proposes what the old fields mean, code converts, and the new system is read back and compared with what was written. The old system is only read | owner of the data, and two people sign | 9 cases, passing |
 
 Run them:
 
@@ -35,6 +41,7 @@ blueprints/invoice-matching/
   README.md           for a business owner: problem, what it does, where a person is asked, what to connect, what to tune
   components/         boxes this blueprint adds beside the shared library (a blueprint may have none)
   prompts/            first version of each prompt, as <key>.md
+  workflows/          optional: small workflows it starts, or that take mail which belongs to no run (see below)
   knowledge/<base>/   first documents of a knowledge base (.md, .txt, .csv, .html); the file name is the id that answers cite
   fixtures/           synthetic inputs (emails, invoices, documents)
   tests/cases.yaml    the test set: input, answers to reviews, what must have happened
@@ -45,6 +52,8 @@ Shared files:
 
 - `blueprints/index.ts` lists every blueprint. Add yours there.
 - `blueprints/_kit.ts` builds fake outside systems: an embedded database seeded with SQL, and a fake REST system that stores what is posted, honours idempotency keys and treats PUT as an upsert. It also has the helpers of a chat blueprint: `chatStart`, `chatModel`, `chatAnswer`, `chatNothing` and `chatTool` (see "A case that is one turn of a chat").
+- `blueprints/_sent-mail.ts` is a stand-in mailbox whose answer has the message id that `flow/wait` needs to find a reply.
+- `blueprints/_companions.ts` deploys the workflows in `workflows/`. Call `addCompanions` in `setup`. It puts each one on draft, staging and live, because a workflow starts another one on its own label, and it leaves a label alone that has a deployment. The test set runs them only as part of the blueprint's own workflow.
 
 ### blueprint.yaml
 
@@ -251,6 +260,8 @@ The control API serves it: `GET /v1/blueprints?q=&businessType=&uses=a,b` and `G
 | `decisions/rules` | decision | Plain-form rules over any data: `data.total < 5000`, `data.tests.passed == true`, `data.tags contains vip`, `data.reply exists`. All pass: exit `yes`, otherwise `no`, and the output lists which failed |
 | `triggers/document` | trigger | A stored file arrives: name, type, reference |
 | `agents/long-run` | long-agent | The long-task agent, see [long-running.md](long-running.md) |
+| `agents/extract-fields`, `code/fill-letter` | agent, code | First made for the document and wrong delivery blueprints, now in the library for all |
+| `code/gather`, `code/compare-answers`, `agents/judge`, `code/reconcile` | code, agent | For any trade, see [Parts for any trade](extending.md#parts-for-any-trade) |
 
 ## The code change blueprint and the local runner (Code Hands)
 
@@ -331,7 +342,7 @@ Nothing else changes: the blueprint calls the tool by name. On Windows a `claude
 
 ## Test status
 
-`pnpm test` runs every blueprint's test set plus a side-effect test file for each:
+`pnpm test` runs every blueprint's test set plus a side-effect test file for each. The models are played by stand-ins, so the tests show that the steps and checks work, not how well a real model reads or judges:
 
 | File | What it covers |
 | --- | --- |
@@ -341,5 +352,12 @@ Nothing else changes: the blueprint calls the tool by name. On Windows a `claude
 | `tests/blueprint-seeding-chat.test.ts` | the sample in `tests/e2e/chat-sample`: settings, access, customer and questions of a collection applied; set up twice; wrong settings refused; an assistant on the blueprint's workflow and on one of its own; chat cases with both views; practice answers; two chat models combined; the console path |
 | `tests/blueprint-lead-qualifying.test.ts` | hot lead message names the owner, one record per email, spam files nothing, label corrected |
 | `tests/blueprint-document-intake.test.ts` | typed fields stored with the original kept, nothing stored with a gap, footer date found on the second look |
+| `tests/blueprint-referral-letters.test.ts` | nothing sent before a yes, the address only from the list, no patient in the question, out of office and a colleague's mail do not end the wait, queue and priority always start empty, one entry per letter |
+| `tests/blueprint-claim-first-notice.test.ts` | one fixed confirmation, also while the policy system is down, injuries the reader missed, repeats, a failing specialist, opened as not yet reviewed when nobody answers, how a day is worked out |
+| `tests/blueprint-companions.test.ts` | a draft run with every blueprint loaded finds the draft of its specialist workflow |
 | `tests/blueprint-code-change.test.ts` | events streamed into the log, source repository untouched, one pull request with the patch, failure fed to the second try, replay starts no agent, copies removed |
+| `tests/blueprint-contract-playbook.test.ts` | nothing filed until the lawyer approves, also when the lawyer step is removed, no text filed twice, a missing topic with its rule, invented quotes and rules refused, no word lost when the contract is cut |
+| `tests/blueprint-lesson-review.test.ts` | nothing reaches the author until the editor approves, the three judges get the same questions and do not see each other, differences are kept, unsettled points stay out, praise and suggestions fit what was decided |
 | `tests/runner.test.ts` | the runner against the fake executable: both flag sets, private copy, diff, tests, timeout, crash, env, event cap, parsers |
+| `tests/blueprint-business-customer-file.test.ts` | stored once and as approved, one yes is not enough for two, a no stores nothing, a point never goes without a note, the register is only read, parts worked out through companies and trusts. The model is scripted, so nothing is said about how well a real one reads |
+| `tests/blueprint-record-migration.test.ts` | nothing written before the mapping is agreed, the same export twice doubles nothing, the agent cannot write, no model converts a record, two people sign, the old system is only read. The model is scripted, so nothing is said about how well a real one understands old fields |

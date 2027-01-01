@@ -50,6 +50,6 @@ In the sample all three are stand-ins on your own computer, so no email is sent.
 | --- | --- |
 | `blueprint.yaml` | title, business types, systems needed, interview questions |
 | `workflow.yaml` | the steps, the arrows and the two letters |
-| `components/` | reading a complaint, checking the claim, filling in a letter, writing the credit note |
+| `components/` | reading a complaint, checking the claim, writing the credit note (filling in a letter is in the shared library) |
 | `prompts/` | first version of the reading prompt |
 | `tests/cases.yaml` | the test set |

@@ -1,0 +1,203 @@
+#EXPORT;KUNDEN;2026-12-05 18:00
+KNR;NAME1;STAT;STATDT;ERFDAT;SALDO;ZKNR;KZ3
+7001;Brookford Tools;1;;18/04/2005;-120,81;;
+7002;Cinderford Tools;1;;23/07/2012;-41,62;;
+7003;Dornford Tools;1;;13/10/2019;37,57;;
+7004;Elmford Tools;1;;01/18/2000;116,76;;
+7005;Fallowford Tools;1;;23/04/2007;195,95;;
+7006;Galeford Tools;1;;13/07/2014;275,14;;
+7007;Heronford Tools;1;;18/10/2021;354,33;;
+7008;Ironford Tools;1;;01/23/2002;433,52;;
+7009;Juniperford Tools;1;;13/04/2009;512,71;;X
+7010;Kestrelford Tools;1;;18/07/2016;591,90;;
+7011;Larkford Tools;1;;23/10/2023;671,09;;
+7012;Mossford Tools;1;;01/13/2004;750,28;;
+7013;Nettleford Tools;9;18.04.2011;18/04/2011;829,47;;
+7014;Otterford Tools;1;;23/07/2018;908,66;;
+7015;Pikeford Tools;1;;13/10/1999;987,85;;
+7016;Quillford Tools;1;;01/18/2006;1.067,04;;
+7017;Rowanford Tools;1;;23/04/2013;1.146,23;;
+7018;Sedgeford Tools;1;;13/07/2020;1.225,42;;X
+7019;Tarnford Tools;1;;18/10/2001;1.304,61;;
+7020;Aldergate Joinery;1;;01/23/2008;1.383,80;;
+7021;Brookgate Joinery;1;;13/04/2015;1.462,99;;
+7022;Cindergate Joinery;1;;18/07/2022;1.542,18;;
+7023;Dorngate Joinery;1;;23/10/2003;1.621,37;;
+7024;Elmgate Joinery;1;;01/13/2010;1.700,56;;
+7025;Fallowgate Joinery;1;;18/04/2017;1.779,75;7024;
+7026;Galegate Joinery;9;23.07.2019;23/07/1998;1.858,94;;
+7027;Herongate Joinery;1;;13/10/2005;1.938,13;;X
+7028;Irongate Joinery;1;;01/18/2012;2.017,32;;
+7029;Junipergate Joinery;1;;23/04/2019;2.096,51;;
+7030;Kestrelgate Joinery;1;;13/07/2000;2.175,70;;
+7031;Larkgate Joinery;1;;18/10/2007;2.254,89;;
+7032;Mossgate Joinery;1;;01/23/2014;-165,92;;
+7033;Nettlegate Joinery;1;;13/04/2021;-86,73;;
+7034;Ottergate Joinery;1;;18/07/2002;-7,54;;
+7035;Pikegate Joinery;1;;23/10/2009;71,65;;
+7036;Quillgate Joinery;1;;01/13/2016;150,84;;X
+7037;Rowangate Joinery;1;;18/04/2023;230,03;;
+7038;Sedgegate Joinery;1;;23/07/2004;309,22;;
+7039;Tarngate Joinery;9;13.10.2011;13/10/2011;388,41;;
+7040;Aldermere Supplies;1;;01/18/2018;467,60;;
+7041;Brookmere Supplies;1;;23/04/1999;546,79;;
+7042;Cindermere Supplies;1;;13/07/2006;625,98;;
+7043;Dornmere Supplies;1;;18/10/2013;705,17;;
+7044;Elmmere Supplies;1;;01/23/2020;784,36;;
+7045;Fallowmere Supplies;1;;13/04/2001;863,55;;X
+7046;Galemere Supplies;1;;18/07/2008;942,74;;
+7047;Heronmere Supplies;1;;23/10/2015;1.021,93;;
+7048;Ironmere Supplies;1;;01/13/2022;1.101,12;;
+7049;Junipermere Supplies;1;;18/04/2003;1.180,31;;
+7050;Kestrelmere Supplies;1;;23/07/2010;1.259,50;7049;
+7051;Larkmere Supplies;1;;13/10/2017;1.338,69;;
+7052;Mossmere Supplies;9;18.01.2019;01/18/1998;1.417,88;;
+7053;Nettlemere Supplies;1;;23/04/2005;1.497,07;;
+7054;Ottermere Supplies;1;;13/07/2012;1.576,26;;X
+7055;Pikemere Supplies;1;;18/10/2019;1.655,45;;
+7056;Quillmere Supplies;1;;01/23/2000;1.734,64;;
+7057;Rowanmere Supplies;1;;13/04/2007;1.813,83;;
+7058;Sedgemere Supplies;1;;18/07/2014;1.893,02;;
+7059;Tarnmere Supplies;1;;23/10/2021;1.972,21;;
+7060;Alderwick Metalwork;1;;01/13/2002;2.051,40;;
+7061;Brookwick Metalwork;1;;18/04/2009;2.130,59;;
+7062;Cinderwick Metalwork;1;;23/07/2016;2.209,78;;
+7063;Dornwick Metalwork;1;;13/10/2023;2.288,97;;X
+7064;Elmwick Metalwork;1;;01/18/2004;-131,84;;
+7065;Fallowwick Metalwork;9;23.04.2011;23/04/2011;-52,65;;
+7066;Galewick Metalwork;1;;13/07/2018;26,54;;
+7067;Heronwick Metalwork;1;;18/10/1999;105,73;;
+7068;Ironwick Metalwork;1;;01/23/2006;184,92;;
+7069;Juniperwick Metalwork;1;;13/04/2013;264,11;;
+7070;Kestrelwick Metalwork;1;;18/07/2020;343,30;;
+7071;Larkwick Metalwork;1;;23/10/2001;422,49;;
+7072;Mosswick Metalwork;1;;01/13/2008;501,68;;X
+7073;Nettlewick Metalwork;1;;18/04/2015;580,87;;
+7074;Otterwick Metalwork;1;;23/07/2022;660,06;;
+7075;Pikewick Metalwork;1;;13/10/2003;739,25;7074;
+7076;Quillwick Metalwork;1;;01/18/2010;818,44;;
+7077;Rowanwick Metalwork;1;;23/04/2017;897,63;;
+7078;Sedgewick Metalwork;9;13.07.2019;13/07/1998;976,82;;
+7079;Tarnwick Metalwork;1;;18/10/2005;1.056,01;;
+7080;Alderley Interiors;1;;01/23/2012;1.135,20;;
+7081;Brookley Interiors;1;;13/04/2019;1.214,39;;X
+7082;Cinderley Interiors;1;;18/07/2000;1.293,58;;
+7083;Dornley Interiors;1;;23/10/2007;1.372,77;;
+7084;Elmley Interiors;1;;01/13/2014;1.451,96;;
+7085;Fallowley Interiors;1;;18/04/2021;1.531,15;;
+7086;Galeley Interiors;1;;23/07/2002;1.610,34;;
+7087;Heronley Interiors;1;;13/10/2009;1.689,53;;
+7088;Ironley Interiors;1;;01/18/2016;1.768,72;;
+7089;Juniperley Interiors;1;;23/04/2023;1.847,91;;
+7090;Kestrelley Interiors;1;;13/07/2004;1.927,10;;X
+7091;Larkley Interiors;9;18.10.2011;18/10/2011;2.006,29;;
+7092;Mossley Interiors;1;;01/23/2018;2.085,48;;
+7093;Nettleley Interiors;1;;13/04/1999;2.164,67;;
+7094;Otterley Interiors;1;;18/07/2006;2.243,86;;
+7095;Pikeley Interiors;1;;23/10/2013;-176,95;;
+7096;Quillley Interiors;1;;01/13/2020;-97,76;;
+7097;Rowanley Interiors;1;;18/04/2001;-18,57;;
+7098;Sedgeley Interiors;1;;23/07/2008;60,62;;
+7099;Tarnley Interiors;1;;13/10/2015;139,81;;X
+7100;Alderholm Boats;1;;01/18/2022;219,00;7099;
+7101;Brookholm Boats;1;;23/04/2003;298,19;;
+7102;Cinderholm Boats;1;;13/07/2010;377,38;;
+7103;Dornholm Boats;1;;18/10/2017;456,57;;
+7104;Elmholm Boats;9;23.01.2019;01/23/1998;535,76;;
+7105;Fallowholm Boats;1;;13/04/2005;614,95;;
+7106;Galeholm Boats;1;;18/07/2012;694,14;;
+7107;Heronholm Boats;1;;23/10/2019;773,33;;
+7108;Ironholm Boats;1;;01/13/2000;852,52;;X
+7109;Juniperholm Boats;1;;18/04/2007;931,71;;
+7110;Kestrelholm Boats;1;;23/07/2014;1.010,90;;
+7111;Larkholm Boats;1;;13/10/2021;1.090,09;;
+7112;Mossholm Boats;1;;01/18/2002;1.169,28;;
+7113;Nettleholm Boats;1;;23/04/2009;1.248,47;;
+7114;Otterholm Boats;1;;13/07/2016;1.327,66;;
+7115;Pikeholm Boats;1;;18/10/2023;1.406,85;;
+7116;Quillholm Boats;1;;01/23/2004;1.486,04;;
+7117;Rowanholm Boats;9;13.04.2011;13/04/2011;1.565,23;;X
+7118;Sedgeholm Boats;1;;18/07/2018;1.644,42;;
+7119;Tarnholm Boats;1;;23/10/1999;1.723,61;;
+7120;Alderstead Garden Centre;1;;01/13/2006;1.802,80;;
+7121;Brookstead Garden Centre;1;;18/04/2013;1.881,99;;
+7122;Cinderstead Garden Centre;1;;23/07/2020;1.961,18;;
+7123;Dornstead Garden Centre;1;;13/10/2001;2.040,37;;
+7124;Elmstead Garden Centre;1;;01/18/2008;2.119,56;;
+7125;Fallowstead Garden Centre;1;;23/04/2015;2.198,75;7124;
+7126;Galestead Garden Centre;1;;13/07/2022;2.277,94;;X
+7127;Heronstead Garden Centre;1;;18/10/2003;-142,87;;
+7128;Ironstead Garden Centre;1;;01/23/2010;-63,68;;
+7129;Juniperstead Garden Centre;1;;13/04/2017;15,51;;
+7130;Kestrelstead Garden Centre;9;18.07.2019;18/07/1998;94,70;;
+7131;Larkstead Garden Centre;1;;23/10/2005;173,89;;
+7132;Mossstead Garden Centre;1;;01/13/2012;253,08;;
+7133;Nettlestead Garden Centre;1;;18/04/2019;332,27;;
+7134;Otterstead Garden Centre;1;;23/07/2000;411,46;;
+7135;Pikestead Garden Centre;1;;13/10/2007;490,65;;X
+7136;Quillstead Garden Centre;1;;01/18/2014;569,84;;
+7137;Rowanstead Garden Centre;1;;23/04/2021;649,03;;
+7138;Sedgestead Garden Centre;1;;13/07/2002;728,22;;
+7139;Tarnstead Garden Centre;1;;18/10/2009;807,41;;
+7140;Aldermoor Electrics;1;;01/23/2016;886,60;;
+7141;Brookmoor Electrics;1;;13/04/2023;965,79;;
+7142;Cindermoor Electrics;1;;18/07/2004;1.044,98;;
+7143;Dornmoor Electrics;9;23.10.2011;23/10/2011;1.124,17;;
+7144;Elmmoor Electrics;1;;01/13/2018;1.203,36;;X
+7145;Fallowmoor Electrics;1;;18/04/1999;1.282,55;;
+7146;Galemoor Electrics;1;;23/07/2006;1.361,74;;
+7147;Heronmoor Electrics;1;;13/10/2013;1.440,93;;
+7148;Ironmoor Electrics;1;;01/18/2020;1.520,12;;
+7149;Junipermoor Electrics;1;;23/04/2001;1.599,31;;
+7150;Kestrelmoor Electrics;1;;13/07/2008;1.678,50;7149;
+7151;Larkmoor Electrics;1;;18/10/2015;1.757,69;;
+7152;Mossmoor Electrics;1;;01/23/2022;1.836,88;;
+7153;Nettlemoor Electrics;1;;13/04/2003;1.916,07;;X
+7154;Ottermoor Electrics;1;;18/07/2010;1.995,26;;
+7155;Pikemoor Electrics;1;;23/10/2017;2.074,45;;
+7156;Quillmoor Electrics;9;13.01.2019;01/13/1998;2.153,64;;
+7157;Rowanmoor Electrics;1;;18/04/2005;2.232,83;;
+7158;Sedgemoor Electrics;1;;23/07/2012;-187,98;;
+7159;Tarnmoor Electrics;1;;13/10/2019;-108,79;;
+7160;Alderby Roofing;1;;01/18/2000;-29,60;;
+7161;Brookby Roofing;1;;23/04/2007;49,59;;
+7162;Cinderby Roofing;1;;13/07/2014;128,78;;X
+7163;Dornby Roofing;1;;18/10/2021;207,97;;
+7164;Elmby Roofing;1;;01/23/2002;287,16;;
+7165;Fallowby Roofing;1;;13/04/2009;366,35;;
+7166;Galeby Roofing;1;;18/07/2016;445,54;;
+7167;Heronby Roofing;1;;23/10/2023;524,73;;
+7168;Ironby Roofing;1;;01/13/2004;603,92;;
+7169;Juniperby Roofing;9;18.04.2011;18/04/2011;683,11;;
+7170;Kestrelby Roofing;1;;23/07/2018;762,30;;
+7171;Larkby Roofing;1;;13/10/1999;841,49;;X
+7172;Mossby Roofing;1;;01/18/2006;920,68;;
+7173;Nettleby Roofing;1;;23/04/2013;999,87;;
+7174;Otterby Roofing;1;;13/07/2020;1.079,06;;
+7175;Pikeby Roofing;1;;18/10/2001;1.158,25;7174;
+7176;Quillby Roofing;1;;01/23/2008;1.237,44;;
+7177;Rowanby Roofing;1;;13/04/2015;1.316,63;;
+7178;Sedgeby Roofing;1;;18/07/2022;1.395,82;;
+7179;Tarnby Roofing;1;;23/10/2003;1.475,01;;
+7180;Alderfield Workshop;1;;01/13/2010;1.554,20;;X
+7181;Brookfield Workshop;1;;18/04/2017;1.633,39;;
+7182;Cinderfield Workshop;9;23.07.2019;23/07/1998;1.712,58;;
+7183;Dornfield Workshop;1;;13/10/2005;1.791,77;;
+7184;Elmfield Workshop;1;;01/18/2012;1.870,96;;
+7185;Fallowfield Workshop;1;;23/04/2019;1.950,15;;
+7186;Galefield Workshop;1;;13/07/2000;2.029,34;;
+7187;Heronfield Workshop;1;;18/10/2007;2.108,53;;
+7188;Ironfield Workshop;1;;01/23/2014;2.187,72;;
+7189;Juniperfield Workshop;1;;13/04/2021;2.266,91;;X
+7190;Kestrelfield Workshop;1;;18/07/2002;-153,90;;
+7191;Larkfield Workshop;1;;23/10/2009;-74,71;;
+7192;Mossfield Workshop;1;;01/13/2016;4,48;;
+7193;Nettlefield Workshop;1;;18/04/2023;83,67;;
+7194;Otterfield Workshop;1;;23/07/2004;162,86;;
+7195;Pikefield Workshop;9;13.10.2011;13/10/2011;242,05;;
+7196;Quillfield Workshop;1;;01/18/2018;321,24;;
+7197;Rowanfield Workshop;1;;23/04/1999;400,43;;
+7198;Sedgefield Workshop;1;;13/07/2006;479,62;;X
+7199;Tarnfield Workshop;1;;18/10/2013;558,81;;
+7200;Alderford Tools;1;;01/23/2020;638,00;7199;
+#END;200;201719,00

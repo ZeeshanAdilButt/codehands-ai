@@ -46,6 +46,39 @@ describe('quality API: judges', () => {
     expect((await GET('/v1/judges/nope')).status).toBe(404)
   })
 
+  it('keeps a judge with questions as a draft until somebody uses it', async () => {
+    const at = { workflow: 'triage', nodeId: 'sort', model: 'fake-judge' }
+    const checks = [{ id: 'right', question: 'Is the label right?' }]
+    expect((await POST('/v1/judges', { ...at, name: 'nothing to ask' })).status).toBe(400)
+    expect((await POST('/v1/judges', { ...at, name: 'two kinds', checks, prompt: '{{output}}' })).status).toBe(400)
+    expect((await POST('/v1/judges', { ...at, name: 'odd', checks: [{ id: 'right' }] })).status).toBe(400)
+    const { id } = (await POST('/v1/judges', { ...at, name: 'questions', checks, text: 'output.label' })).body
+    expect((await GET(`/v1/judges/${id}`)).body).toMatchObject({ kind: 'checklist', versions: [{ checks: [{ id: 'right', must: true, origin: 'person' }], draft: false }] })
+    expect(await POST(`/v1/judges/${id}/versions`, { checks: [...checks, { id: 'lower', question: 'Is it in small letters?', must: false }], text: 'output.label' })).toEqual({ status: 201, body: { version: 2, draft: true } })
+    expect((await GET(`/v1/judges/${id}`)).body.currentVersion).toBe(1)
+    expect((await POST(`/v1/judges/${id}/versions/2/use`, {}, staff)).status).toBe(403)
+    expect((await POST(`/v1/judges/${id}/versions/two/use`)).status).toBe(400)
+    expect((await POST(`/v1/judges/${id}/versions/2/use`)).body).toMatchObject({ version: 2, previous: 1 })
+    expect((await GET(`/v1/judges/${id}`)).body.currentVersion).toBe(2)
+    expect((await POST(`/v1/judges/${id}/compare-versions`, { a: 2, b: 2 })).status).toBe(400)
+    expect((await POST(`/v1/judges/${id}/compare-runs`, { runA: runs.r1, runB: runs.r1 })).status).toBe(400)
+    expect((await GET(`/v1/judges/${id}/verdicts`)).body).toEqual([])
+    expect((await GET(`/v1/judges/${id}/verdicts?limit=x`)).status).toBe(400)
+    expect((await GET(`/v1/judges/${id}/people`)).body).toMatchObject({ alpha: null, people: 1, sharedRuns: 0 })
+  })
+
+  it('takes a mark from each person, and shows the others only to somebody who has marked', async () => {
+    const runId = await runMsg(p, 'hello')
+    const at = `/v1/runs/${runId}/human-label`
+    const [ana, ben] = [{ 'x-actor': 'ana' }, { 'x-actor': 'ben' }]
+    expect((await call('PUT', at, { label: 'maybe' }, ana)).status).toBe(400)
+    expect((await call('PUT', at, { label: 'fail', reasons: ['ugly'] }, ana)).status).toBe(400)
+    expect((await call('PUT', at, { label: 'fail', reasons: ['tone'], note: 'too short' }, ana)).status).toBe(200)
+    expect((await GET(at, ben)).body).toMatchObject({ label: 'fail', mine: null, people: 1, others: null })
+    await call('PUT', at, { label: 'cannot tell' }, ben)
+    expect((await GET(at, ben)).body).toMatchObject({ label: 'fail', mine: { label: 'cannot tell' }, people: 2, others: [{ label: 'fail', reasons: ['tone'], note: 'too short' }] })
+  })
+
   it('lets anyone who reviews give a hand label', async () => {
     const r = await runMsg(p, 'refund too')
     expect((await GET(`/v1/runs/${r}/human-label`)).body).toMatchObject({ label: null })

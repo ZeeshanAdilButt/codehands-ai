@@ -98,7 +98,13 @@ jobs:
         with:
           node-version: 22
       - run: pnpm install --frozen-lockfile
+      # public values from the repository variables. While they are empty, the app sells no licence
       - run: pnpm desktop:package
+        env:
+          JIFFY_POLAR_ORGANIZATION: ${{ vars.JIFFY_POLAR_ORGANIZATION }}
+          JIFFY_POLAR_SERVER: ${{ vars.JIFFY_POLAR_SERVER }}
+          JIFFY_POLAR_BENEFIT: ${{ vars.JIFFY_POLAR_BENEFIT }}
+          JIFFY_POLAR_CHECKOUT: ${{ vars.JIFFY_POLAR_CHECKOUT }}
       # starts the packaged app and drives its window with stand-in models: a package that does not work is not released
       - run: pnpm desktop:verify
       - shell: pwsh

@@ -1,5 +1,6 @@
 import './splash.css'
 import { bridge } from './bridge.ts'
+import { startAnalytics } from './analytics.ts'
 import { askStartOver, startOverIfAsked } from './start-over.ts'
 import type { FromWorker } from '../worker/messages.ts'
 
@@ -66,9 +67,9 @@ async function begin(): Promise<void> {
     worker.addEventListener('error', (e) => no(new Error(e.message || 'The program could not be loaded.')))
   })
   await ready
-  // Chrome turns speech into text on its maker's servers, and here nothing leaves the browser but calls to the chosen AI provider
+  // Keep speech off outside servers.
   for (const name of ['SpeechRecognition', 'webkitSpeechRecognition']) Object.defineProperty(window, name, { value: undefined, configurable: true })
-  ;(window as unknown as { codehandsBrowser: unknown }).codehandsBrowser = { startOver: askStartOver }
+  ;(window as unknown as { codehandsBrowser: unknown }).codehandsBrowser = { startOver: askStartOver, usage: startAnalytics('browser') }
   root.replaceChildren()
   await import('../../console/web/src/main.tsx')
   performance.mark('codehands-ready')

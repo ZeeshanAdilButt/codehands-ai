@@ -1,0 +1,19 @@
+name: lesson-review
+title: Lesson draft judged by three readers and an editor
+summary: A lesson draft is judged three times with the same questions, as a teacher, as a learner and as an expert, and none sees what the others said. You see where they differ and why, an editor settles those points, and the author gets a few clear suggestions after the editor approved them.
+problem: Feedback on a lesson draft depends on who reads it. There is no single right answer, so one score from one reader hides the real questions.
+business_types: [education, training, publishing, e-learning]
+tags: [lessons, rubric, feedback, judges, second opinion, editing]
+systems:
+  - { name: courses, kind: http, why: to put the approved feedback beside the draft }
+knowledge:
+  - { name: school-guide, title: School guide, why: "the goal and the facts of each topic, and how you write a lesson or an exercise" }
+people_in_the_loop:
+  - An editor, for every draft. Nothing reaches the author without them
+  - The same editor before that, for each question the judges saw differently or could not answer
+interview:
+  - What do you look at when you read a draft, as five to ten questions with yes or no?
+  - Through whose eyes should it be read?
+  - Where are the goals and facts of your topics written down?
+  - Who settles it when two readers do not agree?
+  - How should feedback to your authors sound, and where do they read it?

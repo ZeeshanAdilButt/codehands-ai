@@ -1,6 +1,6 @@
 # Code Hands AI in one browser tab
 
-The same console and the same engine as the desktop app, without a server. `pnpm --filter @ap/web build` writes plain files to `dist/`, for any static host. Everything a visitor does stays in the storage of their own browser.
+The same console and the same engine as the desktop app, without a server. `pnpm --filter @ap/web build` writes plain files to `dist/`, for any static host. The workspace stays in the browser. [Optional PostHog analytics](../../docs/posthog.md) requires a configured build and visitor opt-in.
 
 ## How it works
 

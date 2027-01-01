@@ -429,6 +429,11 @@ export const TABLE: Record<string, Entry> = {
   'POST /api/database/test': local('the database of this machine'),
   'PUT /api/database': local('the database of this machine'),
   'DELETE /api/database': local('the database of this machine'),
+  'GET /api/licence': local('the licence of this machine'),
+  'POST /api/licence': local('the licence of this machine'),
+  'POST /api/licence/check': local('the licence of this machine'),
+  'DELETE /api/licence': local('the licence of this machine'),
+  'GET /api/report': local('closed here, as no licence is sold; licence.test.ts checks that it holds one workspace only'),
   'GET /api/vault': local('how secrets are stored on this machine, and how many; no names'),
   'GET /api/projects': local(projects),
   'POST /api/projects/inspect': local(projects),
@@ -518,4 +523,11 @@ export const TABLE: Record<string, Entry> = {
   'GET /api/workflows/:name/graph': w({ params: wf }),
   'GET /api/components/source': w({ query: () => 'name=code/own-box' }),
   'PUT /api/components/source': w({ body: () => ({ name: 'code/own-box', content: 'export default {}\n' }), control: [200, 400], reads: true }),
+
+  // ---- judges for open texts ----
+  'GET /v1/judges/:id/verdicts': w({ params: judge, same: 'no verdict without a model call' }),
+  'GET /v1/judges/:id/people': w({ params: judge, same: 'nobody has marked a run of the judge' }),
+  'POST /v1/judges/:id/versions/:version/use': w({ params: { ...judge, version: () => '1' }, body: () => ({}), reads: true }),
+  'POST /v1/judges/:id/compare-versions': w({ params: judge, body: () => ({}), control: [200, 400], reads: true }),
+  'POST /v1/judges/:id/compare-runs': w({ params: judge, body: (f) => ({ runA: f.run, runB: f.liveRun }), control: [400], reads: true }),
 }

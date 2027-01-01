@@ -1,6 +1,6 @@
 /** One run: the way it took through the workflow, and under it the email with the result, or the step that was chosen. */
 import { useContext, useEffect, useMemo, useRef, useState } from 'react'
-import { GET, POST, PUT, useGet, Hosted } from '../api'
+import { GET, POST, useGet, Hosted } from '../api'
 import { Canvas, type Graph, type GNode } from '../Canvas'
 import { Icon, PageHead, Spinner, Tabs, toast, useDialog } from '../ui'
 import { Confirm, EmptyState, ErrorState, Skeleton, StatusPill, ago, dur, exact, num, plural, short, usd, useNarrow, useQuery } from '../operate-ui'
@@ -16,6 +16,7 @@ import { envOfLabel } from '../practice'
 import { runCustomerLine } from '../customer-view'
 import { findSpan, firstSpan, nameOf, openFor, walk, withChildren, type Span, type Trace } from '../waterfall'
 import { BoxPane, CallPane, ItemPane, LoopPane, PausePane, RunPane, stepUrl, type Ctx, type RunSummary, type Step } from './RunPanes'
+import { RunMark } from './RunMark'
 import { Waterfall } from './RunWaterfall'
 import { playgroundLink } from './Playground'
 import { useWorkflowNames } from '../workflow-names'
@@ -124,8 +125,10 @@ export function RunDetail({ id }: { id: string }) {
     <section className="rp-detail" aria-label={span?.kind === 'run' ? 'What came in and what came out' : 'Details of the chosen step'} ref={detail}>
       {span?.kind !== 'run' && <Crumbs parents={chosen?.parents.length ? chosen.parents : [root]} label={label} onPick={select} />}
       <DataBoxes.Provider value={boxes}><RunDocuments runId={id}><Detail key={span?.id ?? `${box}:${visit}`} ctx={ctx} span={span} parents={chosen?.parents ?? []} box={box} visit={visit ?? 1} tab={Q.get('tab')} onTab={(x) => Q.set({ tab: x })}>
-        {!live && <RunVerdict id={id} />}
+        {!live && <RunMark id={id} onRun />}
       </Detail></RunDocuments></DataBoxes.Provider>
+      {/* a judge reads one step, so a mark on that step is the one it is compared with */}
+      {!live && span?.kind === 'box' && span.model && span.state === 'ok' && <RunMark key={span.id} id={id} node={span.node} ask="Was this step good?" onRun />}
     </section>
   )
 
@@ -281,34 +284,5 @@ function NameCaseDialog({ id, suggested, onClose }: { id: string; suggested: str
         <div className="row"><button type="submit" className="pri" disabled={busy || !name.trim()}>{busy ? <Spinner /> : 'Save the test case'}</button><button type="button" onClick={onClose}>Cancel</button></div>
       </form>
     </div>
-  )
-}
-
-/** Lets a person mark a finished run as good (pass) or bad (fail). Saved through the existing human-label API. */
-function RunVerdict({ id }: { id: string }) {
-  const earlier = useGet<{ label: 'pass' | 'fail' | null; note: string | null }>(`/v1/runs/${id}/human-label`)
-  const [saved, setSaved] = useState<'pass' | 'fail'>()
-  const [note, setNote] = useState('')
-  const [busy, setBusy] = useState<string>()
-  const save = async (label: 'pass' | 'fail') => {
-    setBusy(label)
-    try {
-      await PUT(`/v1/runs/${id}/human-label`, { label, ...(note.trim() ? { note: note.trim() } : {}) })
-      setSaved(label)
-      toast(label === 'pass' ? 'Marked as good.' : 'Marked as bad.')
-    } catch (e) {
-      toast((e as Error).message, true)
-    } finally {
-      setBusy(undefined)
-    }
-  }
-  const now = saved ?? earlier.data?.label
-  return (
-    <section className="rp-verdict" aria-label="Rate this run">
-      <span>Was this run good?</span>
-      <button className="sm" aria-pressed={now === 'pass'} disabled={!!busy} onClick={() => save('pass')}>{busy === 'pass' ? <Spinner /> : 'Yes'}</button>
-      <button className="sm" aria-pressed={now === 'fail'} disabled={!!busy} onClick={() => save('fail')}>{busy === 'fail' ? <Spinner /> : 'No'}</button>
-      <input type="text" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Note" aria-label="Note" />
-    </section>
   )
 }

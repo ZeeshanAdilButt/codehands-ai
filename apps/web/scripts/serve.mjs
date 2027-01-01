@@ -7,7 +7,7 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 
 export const dist = fileURLToPath(new URL('../dist', import.meta.url))
 
 /** The rules of dist/_headers as Cloudflare and Netlify read them: a path, then its headers, each on a line that starts with spaces. */
-function headerRules() {
+function headerRules(dist) {
   const rules = []
   for (const line of readFileSync(join(dist, '_headers'), 'utf8').split('\n')) {
     if (line.startsWith('/')) rules.push({ parts: line.trim().split('*'), headers: [] })
@@ -17,12 +17,12 @@ function headerRules() {
 }
 
 /** A plain file server for the built folder, on this computer only. `headers: false` is a host that knows nothing about _headers. */
-export async function serve({ port = 0, headers = true } = {}) {
-  const rules = headers ? headerRules() : []
+export async function serve({ port = 0, headers = true, directory = dist } = {}) {
+  const rules = headers ? headerRules(directory) : []
   const srv = http.createServer((req, res) => {
     const path = normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname)).replaceAll('\\', '/')
-    const file = join(dist, path === '/' ? 'index.html' : path)
-    if (!file.startsWith(dist) || !existsSync(file) || !statSync(file).isFile()) return res.writeHead(404).end('Not found')
+    const file = join(directory, path === '/' ? 'index.html' : path)
+    if (!file.startsWith(directory) || !existsSync(file) || !statSync(file).isFile()) return res.writeHead(404).end('Not found')
     res.setHeader('content-type', TYPES[extname(file)] ?? 'application/octet-stream')
     for (const { parts: [start, end], headers } of rules) {
       const fits = end === undefined ? path === start : path.startsWith(start) && path.endsWith(end)

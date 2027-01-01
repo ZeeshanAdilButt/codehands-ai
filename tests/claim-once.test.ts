@@ -52,6 +52,15 @@ describe('claim once', () => {
     expect(second.why.slice(1)).toEqual(['Line 1, NW-CAB-3C15: 200 before, 300 now', 'The total: 400.00 before, 600.00 now'])
   })
 
+  it('names a line without a quantity by what it is', async () => {
+    const line = async (item: string) => {
+      await deploy(p, FLOW.replace('ABOUT', `{ lines: [{ item: ${item} }] }`))
+      return (await runOnce(p, 'claims', mail('BE-2b'))).nodes.find((n) => n.nodeId === 'seen')!.output as { why: string[] }
+    }
+    await line('a broken window')
+    expect((await line('water in the hall')).why.slice(1)).toEqual(['Line 1: a broken window before, water in the hall now'])
+  })
+
   it('gives it to one of two that come at the same moment', async () => {
     await deploy(p, FLOW.replace('ABOUT', about(1)))
     const both = await Promise.all([runOnce(p, 'claims', mail('BE-3')), runOnce(p, 'claims', mail('BE-3'))])

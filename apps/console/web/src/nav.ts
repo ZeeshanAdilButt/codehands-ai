@@ -16,6 +16,8 @@ export interface NavItem {
   desktop?: boolean
   /** Only where people sign in: the desktop app has no sign-in of its own. */
   web?: boolean
+  /** Only in an app that was told who sells its licence. */
+  licence?: boolean
   /** Needs the builder, which only the console on the owner's machine has. */
   builder?: boolean
   /** Found by search and by the screens that need it, and not in the side menu. */
@@ -60,6 +62,7 @@ export const NAV: NavItem[] = [
   { path: '/retention', label: 'Data retention', icon: 'trash', group: 'Settings', who: 'owner', keywords: 'keep delete remove purge old data days privacy' },
   { path: '/settings', label: 'AI settings', icon: 'settings', group: 'Settings', who: 'owner', builder: true, keywords: 'provider key claude codex billing login' },
   { path: '/database', label: 'Database', icon: 'server', group: 'Settings', who: 'owner', builder: true, keywords: 'postgres connection string storage' },
+  { path: '/licence', label: 'Licence', icon: 'key', group: 'Settings', who: 'owner', desktop: true, licence: true, builder: true, keywords: 'license key activate pro polar buy' },
 ]
 
 /** Views that are a tab of another screen, so the command palette still finds them by their own name. */
@@ -77,8 +80,8 @@ export const CLIENT_NAV: NavItem[] = [
   { path: '/people', label: 'People', icon: 'users', group: 'Settings', who: 'owner' },
 ]
 
-export function navFor(o: { owner: boolean; desktop: boolean; hosted?: boolean }): NavItem[] {
-  return NAV.filter((n) => (n.who === 'agency' || o.owner) && (!n.desktop || o.desktop) && !(n.web && o.desktop) && !(o.hosted && n.builder))
+export function navFor(o: { owner: boolean; desktop: boolean; hosted?: boolean; licence?: boolean }): NavItem[] {
+  return NAV.filter((n) => (n.who === 'agency' || o.owner) && (!n.desktop || o.desktop) && (!n.licence || o.licence) && !(n.web && o.desktop) && !(o.hosted && n.builder))
 }
 
 /** A screen address that cannot work on a hosted server, which has no builder. */

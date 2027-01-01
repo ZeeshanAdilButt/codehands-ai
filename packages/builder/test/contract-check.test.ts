@@ -2,8 +2,6 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { z } from 'zod'
-import { defineComponent } from '@ap/core'
 import { createRegistry } from '@ap/components'
 import { catalogOf, checkClient, contractStubs, generateClientFiles, plainIssues, writeClientFiles, type ProcessSpec } from '../src/index.ts'
 
@@ -15,18 +13,8 @@ const here = dirname(fileURLToPath(import.meta.url))
 const repoRoot = join(here, '..', '..', '..')
 const spec = JSON.parse(readFileSync(join(here, 'fixtures', 'leave-requests.spec.json'), 'utf8')) as ProcessSpec
 
-// the same contract as the document-intake blueprint's extract-fields: `fields` is a free-form record
-const extractFields = defineComponent({
-  kind: 'agent',
-  name: 'agents/extract-fields',
-  config: z.object({ model: z.string(), docType: z.string(), fields: z.array(z.any()), tries: z.number().default(2) }),
-  input: z.object({ text: z.string() }),
-  output: z.object({ docType: z.string(), fields: z.record(z.string(), z.any()), missing: z.array(z.string()), missingCount: z.number(), confidence: z.number() }),
-  async run() {
-    throw new Error('not run in this test')
-  },
-})
-const registry = createRegistry([extractFields])
+// the workflow reads with agents/extract-fields, whose `fields` is a free-form record
+const registry = createRegistry()
 const catalog = catalogOf(registry)
 let clients: string
 

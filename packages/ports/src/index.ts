@@ -500,6 +500,8 @@ export interface RawEmail {
   threadId?: string
   /** Written by a program: an out of office note, a delivery report. */
   automatic?: boolean
+  /** When the sender's mail program says it was sent, as a date with a time. Anybody can write a wrong one there. */
+  date?: string
 }
 export interface Broker {
   subscribe(queue: string, handler: (msg: { id: string; body: unknown }) => Promise<void>): Promise<() => void>

@@ -1,0 +1,135 @@
+workflow: referral-letters
+description: A referral letter arrives as a file. It is read and compared with itself, the sender is asked once for what is missing, and a person gives it a queue and a priority. Office work only, no medical judgement.
+nodes:
+  letter:
+    use: triggers/document
+    label: Letter arrives
+    config: { source: referral-letters }
+  text:
+    use: agents/read-file
+    label: Get the text
+    config: { model: fake-reader, tries: 2 }
+    in: { ref: $.trigger.ref, filename: $.trigger.filename, contentType: $.trigger.contentType }
+  readable:
+    use: decisions/rules
+    label: Is there any text
+    config: { rules: [data.readable == true] }
+    in: { data: $.nodes.text }
+  read:
+    use: agents/extract-fields
+    label: Read the letter
+    config:
+      model: fake-reader
+      prompt: referral-letter.main
+      docType: referral letter
+      quotes: true
+      tries: 2
+      fields:
+        - { name: patientName, label: Patient, type: string, list: true }
+        - { name: birthDate, label: Date of birth, type: date, list: true }
+        - { name: practice, label: Practice that sends the letter, type: string }
+        - { name: question, label: What the sender asks for, type: string }
+        - { name: howSoon, label: What the letter itself says about how soon, type: string, list: true, required: false }
+        - { name: reference, label: The sender's reference, type: string, required: false }
+        - { name: letterDate, label: Date of the letter, type: date, required: false }
+    in: { text: $.nodes.text.text, filename: $.trigger.filename }
+  check:
+    use: code/check-referral
+    label: Compare it with the letter
+    in: { letter: $.nodes.read, text: $.nodes.text.text, pages: $.nodes.text.pages, readByAi: $.nodes.text.readByAi, warnings: $.nodes.text.warnings, runId: $.run.id }
+  complete:
+    use: decisions/rules
+    label: Is it complete
+    config: { rules: [data.askCount == 0] }
+    in: { data: $.nodes.check }
+
+  # ask once, with a letter that a person wrote, after a person has seen it
+  question:
+    use: code/fill-letter
+    label: Fill in the question
+    config:
+      subject: A question about your referral letter
+      text: |
+        Hello,
+
+        we received {{which}}. Before we can go on with it we need:
+        {{ask}}
+
+        Please answer this email. Our number for the letter is {{ours}}. We leave out who the
+        letter is about, to keep that out of this email.
+
+        Kind regards
+        The outpatient office, Tallow Bridge Clinic
+    in: { data: $.nodes.check }
+  sender:
+    use: code/address-question
+    label: Find the sender
+    config: { table: referring_practices }
+    in: { practice: $.nodes.check.practice, subject: $.nodes.question.subject, text: $.nodes.question.text, letter: $.nodes.text.text, ask: $.nodes.check.ask, notes: $.nodes.check.notes, priorityWords: $.nodes.check.priorityWords }
+  may_ask:
+    use: reviews/person
+    label: Secretary checks it
+    config: { who: practice secretary, question: "Please look at the letter first. Shall we send this question and wait for the answer? Say no when the letter cannot wait.", due_in: 4h, remind: true }
+    in: { data: { first: [$.nodes.may_ask.data, $.nodes.sender.message] }, why: { first: [$.nodes.safe.why, $.nodes.sender.why] } }
+    max_visits: 20
+  safe:
+    use: decisions/question-safe
+    label: No patient in the email
+    in: { message: $.nodes.may_ask.data, patients: $.nodes.check.patients, birthDates: $.nodes.check.birthDates, draft: $.nodes.sender.message }
+    max_visits: 20
+  ask:
+    use: actions/send-email
+    label: Ask the sender
+    config: { connection: referral-mail }
+    in: { to: $.nodes.may_ask.data.to, subject: $.nodes.may_ask.data.subject, text: $.nodes.may_ask.data.text }
+  reply:
+    use: flow/wait
+    label: Wait for the reply
+    config: { for: 3d }
+    in: { sent: $.nodes.ask.messageId }
+
+  # the decision is always made by a person
+  entry:
+    use: code/referral-entry
+    label: Put it on one page
+    in: { filename: $.trigger.filename, ref: $.trigger.ref, checked: $.nodes.check, warnings: $.nodes.text.warnings, decision: $.nodes.may_ask.decision, sent: $.nodes.ask.messageId, reply: $.nodes.reply.body, replyFiles: $.nodes.reply.attachments }
+  desk:
+    use: reviews/person
+    label: Person decides
+    config: { who: the person who plans the referrals, question: "Please read the letter and fill in the queue and the priority. Nothing here suggests either." }
+    in: { data: { first: [$.nodes.desk.data, $.nodes.entry.entry] }, why: { first: [$.nodes.chosen.failed, $.nodes.entry.why] } }
+    max_visits: 20
+  chosen:
+    use: decisions/rules
+    label: Was it decided
+    config: { rules: [data.queue exists, data.priority exists] }
+    in: { data: $.nodes.desk.data }
+    max_visits: 20
+  file:
+    use: actions/http-request
+    label: Put it on the list
+    config: { connection: referral-list, method: POST, path: /referrals }
+    in: { params: { decided_by: a person }, body: $.nodes.desk.data }
+edges:
+  - letter -> text
+  - text -> readable
+  - readable.yes -> read
+  - readable.no -> entry
+  - read -> check
+  - check -> complete
+  - complete.yes -> entry
+  - complete.no -> question
+  - question -> sender
+  - sender -> may_ask
+  - may_ask.approved -> safe
+  - may_ask.rejected -> entry
+  - may_ask.expired -> entry
+  - safe.yes -> ask
+  - safe.no -> may_ask
+  - ask -> reply
+  - reply.message -> entry
+  - reply.expired -> entry
+  - entry -> desk
+  - desk.approved -> chosen
+  - chosen.yes -> file
+  - chosen.no -> desk

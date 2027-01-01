@@ -294,4 +294,10 @@ export const ROUTES: Record<string, Gate> = {
   ...ASSISTANT_GATES,
   ...KEY_GATES,
   ...EXTERNAL_GATES,
+  // ---- judges for open texts ----
+  'POST /v1/judges/:id/versions/:version/use': P('quality.write'),
+  'POST /v1/judges/:id/compare-versions': P('quality.write'),
+  'POST /v1/judges/:id/compare-runs': P('quality.write'),
+  'GET /v1/judges/:id/verdicts': P('quality.read'),
+  'GET /v1/judges/:id/people': P('quality.read'),
 }

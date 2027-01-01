@@ -276,9 +276,6 @@ kbd { font: 600 11.5px var(--fm); padding: 1px 6px; border: 1px solid var(--line
 .rp-fixes del .rd-text { text-decoration: line-through; text-decoration-thickness: 1px; }
 .rp-boxes { padding-top: var(--s3); gap: var(--s5); }
 .rp summary { cursor: pointer; min-height: 24px; }
-.rp-verdict { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); padding-top: var(--s4); border-top: 1px solid var(--line-soft); }
-.rp-verdict button[aria-pressed='true'] { background: var(--accent-soft); font-weight: 600; }
-.rp-verdict input { flex: 1 1 140px; max-width: 320px; min-height: 32px; font-size: 13px; }
 .rp-parts, .rp-calls, .rp-items, .rp-path { margin: 0; padding: 0; list-style: none; }
 .rp-parts { color: var(--muted); }
 .rp-talks { display: flex; flex-direction: column; gap: var(--s5); }
@@ -516,18 +513,6 @@ button.sm.quiet.rd-more { min-height: 26px; padding: 0; text-decoration: underli
 @media (max-width: 760px) { .rv-actions kbd { display: none; } }
 /* above the menu at the bottom of a phone */
 @media (max-width: 860px) { .rv-actions { bottom: var(--bottom); } }
-
-/* ---- judges ---- */
-.jg-table { display: grid; gap: var(--s2); max-width: 640px; }
-.jg-table > div { display: grid; grid-template-columns: 110px minmax(0, 1fr) minmax(0, 1fr); gap: var(--s2); }
-.jg-head { font-size: 12px; font-weight: 600; color: var(--muted); }
-.jg-rowh { font-size: 12.5px; font-weight: 600; color: var(--muted); align-self: center; }
-.jg-cell { display: flex; flex-direction: column; gap: 2px; padding: var(--s3); border: 1px solid var(--line); border-radius: var(--r1); background: var(--surface); }
-.jg-cell b { font: 600 24px var(--fd); }
-.jg-cell[data-good='true'] { background: var(--good-soft); border-color: transparent; }
-.jg-cell[data-good='false'][data-zero='false'] { background: var(--warn-soft); border-color: transparent; }
-.jg-cell[data-zero='true'] b { opacity: 0.5; }
-@media (max-width: 520px) { .jg-table > div { grid-template-columns: 70px minmax(0, 1fr) minmax(0, 1fr); } .jg-cell { padding: var(--s2); } }
 
 /* ---- prompt proposals and blueprints ---- */
 .bp-card { gap: var(--s3); }

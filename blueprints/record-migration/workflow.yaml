@@ -1,0 +1,164 @@
+workflow: record-migration
+description: Moves one export of an old system into a new one. An agent only proposes the mapping, code converts, and what the new system holds is compared with what was written, record by record, and with the count and the total of the export. The old system is only read.
+nodes:
+  export:
+    use: triggers/document
+    label: Export arrives
+    config: { source: old-system }
+  file:
+    use: code/attachment-text
+    label: Open the file
+    in: { ref: $.trigger.ref, filename: $.trigger.filename, contentType: $.trigger.contentType }
+  load:
+    use: code/load-rows
+    label: Load and count
+    config:
+      number: KNR
+      total: SALDO
+      decimal: ","
+      targets:
+        - { name: old_number, kind: text, required: true, what: the number the customer had in the old system }
+        - { name: name, kind: text, required: true, what: the name of the customer }
+        - { name: status, kind: codes, required: true, values: [active, on hold, closed], what: whether the customer may order }
+        - { name: status_since, kind: date, what: the day the status was set }
+        - { name: customer_since, kind: date, required: true, what: the day the customer was entered }
+        - { name: balance, kind: number, required: true, what: the open balance }
+        - { name: pays_through, kind: link, what: the number of the customer that pays for this one }
+        - { name: phone, kind: text, what: telephone number }
+        - { name: town, kind: text, what: town }
+        - { name: sales_area, kind: text, what: sales area }
+    in: { text: $.nodes.file.text, filename: $.nodes.file.filename }
+  not_whole:
+    use: reviews/person
+    label: The export is not whole
+    config: { who: Migration lead, question: This export cannot be used. Nothing was moved. Please make a new one and start again. }
+    in: { data: $.trigger, why: $.nodes.load.why }
+
+  # the agent can read a manual and two tables, and nothing else
+  map:
+    use: agents/long-run
+    label: Work out the mapping
+    config:
+      model: fake-reader
+      prompt: map-fields.step
+      planPrompt: map-fields.plan
+      subagentPrompt: map-fields.subagent
+      compactPrompt: map-fields.compact
+      replanPrompt: map-fields.replan
+      maxPlanSteps: 40
+      tools: [search-knowledge, table-find]
+      budget: { maxTurns: 30, maxCostUsd: 0.3, maxSeconds: 240, maxTurnsPerStep: 6, maxSubagents: 2 }
+    in: { goal: "Find out what each field of the old system means, and propose where it goes in the new system", context: $.nodes.load.brief }
+  sheet:
+    use: code/mapping-sheet
+    label: Make the mapping table
+    in: { facts: $.nodes.map.facts, agent: $.nodes.map, fields: $.nodes.load.fields, records: $.nodes.load.records, targets: $.nodes.load.targets }
+  agree:
+    use: reviews/person
+    label: Agree the mapping
+    config: { who: Owner of the data, question: "Is this what the old fields mean, and where they should go? Look at what each code would become: nothing after this step can tell that a code was mapped wrongly. Please correct it and fill in what is open. Your yes starts the move, and after a change you are asked once more. Reject it to end here with nothing moved." }
+    in: { data: { first: [$.nodes.convert.sheet, $.nodes.sheet.sheet] }, why: { first: [$.nodes.convert.why, $.nodes.sheet.why] } }
+  convert:
+    use: code/apply-mapping
+    label: Convert the records
+    in:
+      sheet: $.nodes.agree.data
+      fields: $.nodes.load.fields
+      records: $.nodes.load.records
+      targets: $.nodes.load.targets
+      # what the owner saw with its trial: the proposal, or the table as it came back from here
+      shown: { first: [$.nodes.convert.sheet, $.nodes.sheet.sheet] }
+
+  # one question for the whole list of groups, so that 40 records with one cause are one line
+  odd:
+    use: reviews/person
+    label: Decide the odd records
+    config: { who: Owner of the data, question: "Each line is one problem with all the records that have it. Write a decision for all of them, such as day first, on hold or leave out, or one for each, such as 7003 = 2011-04-03; 7007 = leave out. Leaving out needs a reason. Reject it to end here with nothing moved." }
+    in: { data: { first: [$.nodes.final.ask, $.nodes.convert.ask] }, why: $.nodes.final.notes }
+  final:
+    use: code/final-list
+    label: Make the final list
+    in:
+      load: $.nodes.load.load
+      loaded: $.nodes.load.records
+      targets: $.nodes.load.targets
+      rows: $.nodes.convert.rows
+      issues: $.nodes.convert.issues
+      answer: $.nodes.odd.data
+      by: $.nodes.odd.by
+      before: $.nodes.final.ask
+
+  write:
+    use: actions/http-request
+    label: Write the records
+    config: { connection: new-system, method: PUT, path: /customers }
+    in: { body: $.nodes.final.batch }
+  read_back:
+    use: actions/http-request
+    label: Read them back
+    config: { connection: new-system, path: "/customers/of-load/{load}" }
+    in: { params: $.nodes.load.place_in_new }
+  reconcile:
+    use: code/reconcile
+    label: Compare what was written with what is there
+    config: { key: [old_number], totals: [balance], within: 0.005 }
+    in: { expected: $.nodes.final.expected, actual: $.nodes.read_back.body.records, left_out: $.nodes.final.left_out }
+  difference:
+    use: reviews/person
+    label: Look at the differences
+    config: { who: Migration lead, question: "The new system does not hold what it should, so the move is not complete. Correct it in the new system and approve to compare again. Reject to end here as not complete." }
+    in: { data: $.nodes.reconcile, why: $.nodes.reconcile.why }
+
+  # people went on working in the old system
+  changes:
+    use: actions/http-request
+    label: Ask what changed since
+    config: { connection: old-system, path: "/changes/{list}/{since}" }
+    in: { params: $.nodes.load.place }
+  unchanged:
+    use: decisions/rules
+    label: Is the export still current
+    config: { rules: [data.count == 0] }
+    in: { data: $.nodes.changes.body }
+  changed:
+    use: reviews/person
+    label: Records changed since
+    config: { who: Migration lead, question: "These records changed in the old system after the export, so the move is not complete. Please make a new export and start again. The records keep their numbers, so nothing is doubled." }
+    in: { data: $.nodes.changes.body, why: $.nodes.unchanged.failed }
+  # the comparison cannot know whether the mapping was right, so the signers see what a person can judge
+  summary:
+    use: code/move-summary
+    label: Lay out what moved
+    in: { loaded: $.nodes.load.records, sheet: $.nodes.convert.sheet, actual: $.nodes.read_back.body.records, result: $.nodes.reconcile, left_out: $.nodes.final.left_out }
+  sign:
+    use: reviews/person
+    label: Two people sign
+    config: { who: Owner of the data and migration lead, question: "The new system holds what was written to it, record by record, and the count and the total amount are those of the old export, together with what was left out. This does not show that the mapping is right: look at what each code became and at the records side by side. Is the move complete, with what was left out? This says nothing about switching the old system off.", need: 2 }
+    in: { data: $.nodes.summary, why: $.nodes.final.notes }
+edges:
+  - export -> file
+  - file -> load
+  - load -> map
+  - load.broken -> not_whole
+  - map.done -> sheet
+  # the budget ran out, or it got stuck: what it did not finish is open, and a person fills it in
+  - map.stopped -> sheet
+  - sheet -> agree
+  - agree.approved -> convert
+  - convert.refused -> agree
+  # a mapping the owner changed is shown once more, with what it would do
+  - convert.changed -> agree
+  - convert -> final
+  - convert.odd -> odd
+  - odd.approved -> final
+  - final.again -> odd
+  - final -> write
+  - write -> read_back
+  - read_back -> reconcile
+  - reconcile.off -> difference
+  - difference.approved -> read_back
+  - reconcile.balanced -> changes
+  - changes -> unchanged
+  - unchanged.no -> changed
+  - unchanged.yes -> summary
+  - summary -> sign
