@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { dirname, isAbsolute, join } from 'node:path'
-import { findCodex, findExecutable, runProcess } from '@ap/ai-providers'
+import { findCodex, findExecutable, findVSCodeCodex, runProcess } from '@ap/ai-providers'
 import { childEnv } from '@ap/ports'
 import { HttpError } from './errors.ts'
 
@@ -50,9 +50,19 @@ export const systemLauncher: Launcher = {
     const given = childEnv(env, [/^OPENAI_/i, /^CODEX_/i])
     const shell = inWindows(given, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
     if (process.platform !== 'win32' || !shell) throw new HttpError(409, 'Open a terminal in the project folder and run codex.')
-    // both paths stay out of the script
+    // Some VS Code bundles lack the background server package. Older CLIs
+    // don't understand --no-daemon, so check this executable's own help.
+    const bundled = findVSCodeCodex(named(given, 'USERPROFILE'))
+    let args = ''
+    if (bundled && bundled.toLowerCase() === exe.toLowerCase()) {
+      const help = await runProcess(exe, ['--help'], { env: given, timeoutMs: 5_000 })
+      if (help.code === 0 && /^\s*--no-daemon(?:\s|$)/m.test(help.stdout)) args = " -ArgumentList '--no-daemon'"
+    }
+    // Only fixed flags enter the script. Keep both paths in the environment.
+    // Start-Process itself succeeds even if the CLI immediately exits with an error.
     const result = await runProcess(shell, ['-NoProfile', '-NonInteractive', '-Command',
-      'Start-Process -FilePath $env:CODEHANDS_CLI -WorkingDirectory $env:CODEHANDS_PROJECT -ErrorAction Stop',
+      '$p = Start-Process -FilePath $env:CODEHANDS_CLI -WorkingDirectory $env:CODEHANDS_PROJECT -PassThru -ErrorAction Stop' + args +
+      '; if ($p.WaitForExit(2000) -and $p.ExitCode) { exit 1 }',
     ], { env: { ...given, CODEHANDS_CLI: exe, CODEHANDS_PROJECT: root }, timeoutMs: 15_000 })
     if (result.code !== 0) throw new HttpError(409, 'Could not open Codex. Check the project folder and test Codex CLI in AI settings.')
   },
