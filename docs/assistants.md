@@ -278,7 +278,8 @@ What this does not cover yet:
   with, which gives the person the whole reply, until it is deployed again: `PATCH /v1/assistants/:name` with
   `{ "workflow": null }`.
 - **The blueprints** `help-center-assistant`, `order-desk-assistant` and `staff-policy-assistant`, and a chat
-  workflow that the builder writes, map `forPerson` to the person box too. A workspace that was set up from one of
+  workflow that the builder writes, map `forPerson` to the person box too. The builder is told to, and a check refuses
+  a review that is given the whole reply of the assistant. A workspace that was set up from one of
   them before this change keeps the workflow it was deployed with until it is deployed again. In a workflow of your
   own, map `$.nodes.answer.forPerson`: nothing stops a workflow from mapping the whole reply.
 - **The field `source` of a review** in the review queue is the input of the run. For a turn of a conversation it is
