@@ -1,6 +1,9 @@
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { orderIntakeModel } from '@ap/components'
-import { combinedFakeModel, platformFor, prepareWorkspaceForBlueprint, runBlueprintCase, seedBlueprint, type Platform } from '@ap/control-api'
+import { assistantPrompts, orderIntakeModel } from '@ap/components'
+import { combinedFakeModel, platformFor, prepareWorkspaceForBlueprint, registryFor, runBlueprintCase, runBlueprintTests, seedBlueprint, type Platform } from '@ap/control-api'
+import { compileWorkflow } from '@ap/runtime'
 import type { Blueprint } from '@ap/blueprints'
 import type { ModelRequest } from '@ap/ports'
 import { chatAnswer, chatModel, chatStart } from '../blueprints/_kit.ts'
@@ -24,6 +27,42 @@ beforeAll(async () => {
   await seedBlueprint(p, sample, T)
 }, 120000)
 afterAll(() => p.close())
+
+describe('the sample, held to what tests/blueprints.test.ts asks of every blueprint of the library', () => {
+  // a chat blueprint that is copied from the sample into blueprints/ goes through that file. These are its checks.
+  it('compiles, has a README, at least three cases, and brings every prompt its boxes use', () => {
+    const registry = registryFor(sample)
+    expect(() => compileWorkflow(sample.ir, registry)).not.toThrow()
+    expect(existsSync(join(sample.dir, 'README.md'))).toBe(true)
+    expect(sample.cases.length).toBeGreaterThanOrEqual(3)
+    for (const node of Object.values(sample.ir.nodes)) {
+      const comp = registry.get(node.use)!
+      const key = (node.config as { prompt?: unknown }).prompt
+      for (const k of typeof key === 'string' ? [key] : comp.prompts ?? []) expect(Object.keys(sample.prompts), `prompt ${k}`).toContain(k)
+    }
+    // the assistant box is the one that asks for prompts here: the three of the platform, by the same names
+    expect(Object.keys(sample.prompts).sort()).toEqual(Object.keys(assistantPrompts).sort())
+  })
+
+  it('tells the model in every prompt that what came in is data', () => {
+    for (const [key, text] of Object.entries(sample.prompts)) expect(text, key).toMatch(/\bis data\./)
+  })
+
+  it('keeps in its own prompts the lines a scripted model reads a turn by, and every value the box fills in', () => {
+    const lines = (text: string) => text.split('\n').filter((l) => /:$|^Topics that go to a person:/.test(l))
+    const values = (text: string) => [...text.matchAll(/\{\{(\w+)\}\}/g)].map((m) => m[1]).sort()
+    for (const [key, text] of Object.entries(assistantPrompts)) {
+      expect(lines(sample.prompts[key]!), key).toEqual(lines(text))
+      expect(values(sample.prompts[key]!), key).toEqual(values(text))
+    }
+  })
+
+  it('passes its own cases in a fresh engine, the way the suite of all blueprints runs them', async () => {
+    const r = await runBlueprintTests(sample)
+    expect(r.results.filter((x) => !x.ok).map((x) => `${x.name}: ${x.problems.join('; ')}`)).toEqual([])
+    expect(r).toMatchObject({ score: 1, total: sample.cases.length })
+  })
+})
 
 describe('a blueprint with documents and an assistant, set up in a workspace', () => {
   it('makes each collection with its settings over the defaults, its access, its customer and its questions', async () => {
@@ -55,7 +94,8 @@ describe('a blueprint with documents and an assistant, set up in a workspace', (
     expect(a.settings).toMatchObject({ knowledge: ['shop-help'], customerKnowledge: true, model: '', grounded: true, show: { customer: 'quotes', admin: 'full' }, handover: { whenAsked: true, to: 'the shop lead', afterMisses: 0 } })
     // no workflow of its own: it runs the one of the blueprint
     expect(await p.services.deployments.labels(T, 'assistant-shop-desk')).toEqual({})
-    for (const key of ['assistant.answer', 'assistant.open', 'assistant.rewrite']) expect((await p.services.prompts.versions(T, key)).map((v) => v.labels), key).toEqual([['live']])
+    // the prompts of the box are the ones the blueprint brings, once each
+    for (const key of ['assistant.answer', 'assistant.open', 'assistant.rewrite']) expect((await p.services.prompts.versions(T, key)).map((v) => [v.labels, v.text]), key).toEqual([[['live'], sample.prompts[key]]])
   })
 
   it('can be set up a second time: nothing is made twice, a collection stays as a person left it, and the assistant is put back where it differs', async () => {
@@ -73,7 +113,8 @@ describe('a blueprint with documents and an assistant, set up in a workspace', (
     expect(await p.knowledge.questions(T, 'shop-help')).toHaveLength(3)
     expect((await p.knowledge.list(T)).map((b) => b.name).sort()).toEqual(['acme-notes', 'shop-help'])
     expect((await p.assistants.list(T)).map((a) => [a.name, a.revision])).toEqual([['shop-desk', 2]])
-    expect(await p.root.forTenant(T).query(`select count(*)::int as n from prompt_versions where key like 'assistant.%'`)).toEqual([{ n: 3 }])
+    // as for every blueprint, each prompt it brings got a new version with the second setup, and no more than that
+    expect(await p.root.forTenant(T).query(`select key, count(*)::int as n from prompt_versions group by key order by key`)).toEqual([{ key: 'assistant.answer', n: 2 }, { key: 'assistant.open', n: 2 }, { key: 'assistant.rewrite', n: 2 }])
 
     // a setting the blueprint names was changed: it is put back, and the one it does not name stays
     await p.assistants.update(T, 'shop-desk', { settings: { show: { customer: 'none' } } }, 'dana')
@@ -174,9 +215,10 @@ describe('a case that is one turn of a chat', () => {
 
 describe('an assistant of a blueprint on a workflow of its own', () => {
   it('is deployed as assistant-<name>, and the scripted model of the blueprint answers its turns too', async () => {
-    // the same sample, said the other way: `workflow: assistant-side-desk` in blueprint.yaml
+    // the same sample, said the other way: `workflow: assistant-side-desk` in blueprint.yaml, and with no prompts of its own
     const own: Blueprint = {
       ...sample,
+      prompts: {},
       knowledge: sample.knowledge.map((k) => (k.name === 'shop-help' ? { ...k, access: { workflows: ['assistant-side-desk'] } } : k)),
       assistants: [{ ...sample.assistants[0]!, name: 'side-desk', workflow: 'assistant-side-desk' }],
       start: chatStart('side-desk'),
@@ -184,6 +226,8 @@ describe('an assistant of a blueprint on a workflow of its own', () => {
     const seeded = await seedBlueprint(p, own, 't-own')
     expect(seeded.assistants).toEqual({ made: ['side-desk'], updated: [], waiting: [] })
     expect((await p.services.deployments.labels('t-own', 'assistant-side-desk')).live).toBeDefined()
+    // a blueprint that brings no prompts for the box gets the ones of the platform
+    for (const [key, text] of Object.entries(assistantPrompts)) expect((await p.services.prompts.versions('t-own', key)).map((v) => v.text), key).toEqual([text])
     const r = await runBlueprintCase(p, own, 't-own', kase('a question the help pages answer'))
     expect(r.problems).toEqual([])
     expect((await p.services.runs.get('t-own', r.runId))!.run.workflow).toBe('assistant-side-desk')
@@ -199,20 +243,46 @@ describe('a workspace that is prepared for a blueprint, as the console does it',
   it('gets the collections at once, and the assistant with the first call after the workflow is live', async () => {
     const W = 't-prep'
     await p.services.admin.ensureTenant(W)
-    await prepareWorkspaceForBlueprint(p, sample, W)
+    const first = await prepareWorkspaceForBlueprint(p, sample, W)
     expect((await p.knowledge.get(W, 'shop-help')).settings.chunk.by).toBe('paragraphs')
     expect(await p.knowledge.questions(W, 'shop-help')).toHaveLength(3)
-    expect((await p.services.prompts.versions(W, 'assistant.answer')).length).toBe(1)
-    // the workflow is not live here yet, so the assistant that names it cannot be made
+    expect((await p.services.prompts.versions(W, 'assistant.answer')).map((v) => v.text)).toEqual([sample.prompts['assistant.answer']])
+    // the workflow is not live here yet, so the assistant that names it cannot be made, and the call says so
+    expect(first.assistants).toEqual({ made: [], updated: [], waiting: [{ name: 'shop-desk', why: 'the workflow "chat-sample" is not live in this workspace yet' }] })
     expect(await p.assistants.list(W)).toEqual([])
     await p.deployWorkflow(W, sample.workflowYaml)
-    await prepareWorkspaceForBlueprint(p, sample, W)
+    expect((await prepareWorkspaceForBlueprint(p, sample, W)).assistants).toEqual({ made: ['shop-desk'], updated: [], waiting: [] })
     expect((await p.assistants.list(W)).map((a) => [a.name, a.workflow, a.revision])).toEqual([['shop-desk', 'chat-sample', 1]])
     // what a person changed is left alone by the next call
     await p.assistants.update(W, 'shop-desk', { settings: { show: { customer: 'none' } } }, 'dana')
-    await prepareWorkspaceForBlueprint(p, sample, W)
+    expect((await prepareWorkspaceForBlueprint(p, sample, W)).assistants).toEqual({ made: [], updated: [], waiting: [] })
     expect((await p.assistants.get(W, 'shop-desk'))).toMatchObject({ revision: 2, settings: { show: { customer: 'none' } } })
     expect(await p.knowledge.questions(W, 'shop-help')).toHaveLength(3)
+  })
+
+  it('makes an assistant on a workflow of its own at once, with no workflow of the blueprint live', async () => {
+    const W = 't-prep-own'
+    await p.services.admin.ensureTenant(W)
+    const own: Blueprint = {
+      ...sample,
+      knowledge: sample.knowledge.map((k) => (k.name === 'shop-help' ? { ...k, access: { workflows: ['assistant-shop-desk'] } } : k)),
+      assistants: [{ ...sample.assistants[0]!, workflow: 'assistant-shop-desk' }],
+    }
+    expect((await prepareWorkspaceForBlueprint(p, own, W)).assistants).toEqual({ made: ['shop-desk'], updated: [], waiting: [] })
+    expect(await p.services.deployments.labels(W, 'chat-sample')).toEqual({})
+    const r = await p.assistants.ask(W, 'shop-desk', { message: 'How long may I take to send a parcel back?', by: 'me' })
+    expect(r.turn).toMatchObject({ status: 'done', text: 'You can send it back within 30 days [1].' })
+  })
+
+  it('does not stop when the assistant service refuses an assistant: it says which one and why', async () => {
+    const W = 't-prep-shut'
+    await p.services.admin.ensureTenant(W)
+    // the collection lets only the workflow of the blueprint in, and this assistant runs on one of its own
+    const shut: Blueprint = { ...sample, assistants: [{ ...sample.assistants[0]!, workflow: 'assistant-shop-desk' }] }
+    const r = await prepareWorkspaceForBlueprint(p, shut, W)
+    expect(r.assistants).toEqual({ made: [], updated: [], waiting: [{ name: 'shop-desk', why: expect.stringMatching(/"assistant-shop-desk" is not one of them/) }] })
+    expect(await p.assistants.list(W)).toEqual([])
+    expect((await p.knowledge.list(W)).map((b) => b.name).sort()).toEqual(['acme-notes', 'shop-help'])
   })
 })
 
