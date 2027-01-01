@@ -643,6 +643,22 @@ Who is told, per workspace, when a run waits for a person. Test runs are not ann
 | `DELETE /v1/cost/budgets/:id` | owner | | `{ok}` |
 | `POST /v1/workflows/:name/cost-estimate` | any | `runsPerDay?, model?, prices?, caseIds?` | `{perRunUsd, p90PerRunUsd, perBox, perDayUsd, perMonthUsd, note}`; 400 when there are no test cases |
 
+## Knowledge: versions, access, bench
+
+See [knowledge.md](knowledge.md).
+
+## Assistants
+
+See [assistants.md](assistants.md).
+
+## API keys
+
+Keys for other products, made and revoked by the client's own people.
+
+## Routes for other products
+
+See [external-api.md](external-api.md).
+
 ## Gaps (not built, on purpose)
 
 - SSO with a client's own identity provider.

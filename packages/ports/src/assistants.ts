@@ -1,0 +1,220 @@
+/**
+ * Chat assistants: an agent with its own settings that answers questions from the documents, the tables and the
+ * tools it was given. Every turn of a conversation is one recorded run. These are the shapes that the box, the
+ * service, the routes and the screens share. See docs/assistants.md.
+ */
+
+/** How much of a source a customer is shown: nothing, its title, or the title with the quoted passage. */
+export const SOURCE_DETAILS = ['none', 'titles', 'quotes'] as const
+export type SourceDetail = (typeof SOURCE_DETAILS)[number]
+
+/** When a conversation goes to a person. The rules are decided in code, not left to the model. */
+export interface AssistantHandover {
+  /** Hand over when the customer asks for a person. */
+  whenAsked: boolean
+  /** Hand over after this many answers in a row that found nothing. 0 means never. */
+  afterMisses: number
+  /** Hand over when the question is about one of these topics, in plain words. */
+  topics: string[]
+  /** Who is asked: a role or a person, as the person review box takes it. Empty means whoever may answer reviews. */
+  to: string
+  /** What the customer is told when the conversation goes to a person. */
+  message: string
+}
+
+export interface AssistantSettings {
+  /** What the assistant is for and how it speaks. */
+  instructions: string
+  /** The model that answers. Empty means the default model of the workspace. */
+  model: string
+  /** The collections of documents (knowledge bases) it may search. */
+  knowledge: string[]
+  /** Also search the collections that belong to the customer of the conversation. */
+  customerKnowledge: boolean
+  /** The client's own tables it may look things up in. */
+  tables: string[]
+  /** Other tools it may call, by name. */
+  tools: string[]
+  /** Answer only from what was found. With nothing found it says `nothingFound`. */
+  grounded: boolean
+  /** What it says when nothing it may read covers the question. */
+  nothingFound: string
+  /** Whether a follow-up is rewritten into a full question before it is searched. */
+  followUps: 'rewrite' | 'as-is'
+  /** How many earlier turns the model sees. */
+  history: number
+  /** How many model steps one turn may take. */
+  maxSteps: number
+  /** What each audience is shown of the sources. Enforced where the answer leaves the server. */
+  show: { customer: SourceDetail; admin: 'none' | 'full' }
+  handover: AssistantHandover
+  /** Whether the routes for other products may reach this assistant. */
+  api: boolean
+}
+
+export const DEFAULT_ASSISTANT_SETTINGS: AssistantSettings = {
+  instructions: '',
+  model: '',
+  knowledge: [],
+  customerKnowledge: false,
+  tables: [],
+  tools: [],
+  grounded: true,
+  nothingFound: 'I could not find this in what I am allowed to read.',
+  followUps: 'rewrite',
+  history: 6,
+  maxSteps: 4,
+  show: { customer: 'titles', admin: 'full' },
+  handover: { whenAsked: true, afterMisses: 0, topics: [], to: '', message: 'I have passed this to a person. They will answer here.' },
+  api: false,
+}
+
+export interface Assistant {
+  name: string
+  title: string
+  settings: AssistantSettings
+  /** The workflow that runs one turn. Its name is what a collection lists when it limits who may search it. */
+  workflow: string
+  revision: number
+  createdAt: string
+  updatedAt: string
+}
+
+/** One passage an answer may rest on, as the box found it. Only the admin view may carry all of it. */
+export interface AssistantSource {
+  /** The number the answer cites, from 1. */
+  n: number
+  /** The passage. */
+  id: string
+  /** The collection it is in. */
+  base: string
+  document: string
+  title: string
+  heading?: string
+  page: number
+  text: string
+  /** How well it matched, between 0 and 1. */
+  match: number
+  /** Which searches found it. */
+  by: string[]
+  /** The `url` detail of the document, when it has one. */
+  link?: string
+}
+
+/** One thing the box did in a turn, for the admin view. */
+export interface AssistantStep {
+  kind: 'rewrite' | 'search' | 'tool' | 'model' | 'check'
+  name: string
+  detail: string
+  found?: number
+}
+
+export const HANDOVER_RULES = ['asked', 'misses', 'topic', 'model'] as const
+export type HandoverRule = (typeof HANDOVER_RULES)[number]
+
+/** What the assistant box gives back for one turn. */
+export interface AssistantReply {
+  answer: string
+  /** False when nothing it may read covered the question. */
+  found: boolean
+  /** The full question that was searched (a follow-up rewritten, or the message as typed). */
+  question: string
+  sources: AssistantSource[]
+  /** The `n` of the sources the answer rests on. */
+  cites: number[]
+  steps: AssistantStep[]
+  handover: null | { rule: HandoverRule; reason: string }
+}
+
+/** An earlier turn, as the model is shown it. */
+export interface AssistantHistoryTurn {
+  role: 'customer' | 'assistant' | 'person'
+  text: string
+}
+
+/** What a run of an assistant's workflow starts with (the output of the chat trigger). */
+export interface AssistantTurnInput {
+  assistant: string
+  /** The settings as they were when the turn was asked, so that a replay uses the same ones. */
+  settings: AssistantSettings
+  conversation: string
+  message: string
+  history: AssistantHistoryTurn[]
+  /** How many answers in a row before this one found nothing. */
+  misses: number
+}
+
+export type TurnRole = 'customer' | 'assistant' | 'person'
+export type TurnStatus = 'pending' | 'done' | 'failed'
+
+export interface TurnCost {
+  usd: number
+  tokensIn: number
+  tokensOut: number
+}
+
+/** A stored turn, with everything. It never leaves the server as it is: see the two views below. */
+export interface ConversationTurn {
+  id: string
+  conversation: string
+  n: number
+  role: TurnRole
+  text: string
+  status: TurnStatus
+  at: string
+  runId?: string
+  reply?: AssistantReply
+  cost?: TurnCost
+  /** Who wrote it: the person who answered a handover, or who asked from the console. */
+  by?: string
+}
+
+export type ConversationStatus = 'open' | 'waiting-person' | 'closed'
+
+export interface Conversation {
+  id: string
+  assistant: string
+  customer?: string
+  status: ConversationStatus
+  turns: number
+  startedBy: string
+  createdAt: string
+  updatedAt: string
+}
+
+/** A source as a customer may see it. Which fields are there depends on `show.customer`. */
+export interface CustomerSourceView {
+  n: number
+  title: string
+  link?: string
+  heading?: string
+  page?: number
+  quote?: string
+}
+
+/** A turn as the customer sees it. Built from an allow list: nothing else of the turn is in it. */
+export interface CustomerTurnView {
+  id: string
+  n: number
+  role: TurnRole
+  text: string
+  at: string
+  status: TurnStatus
+  handedOver: boolean
+  sources?: CustomerSourceView[]
+}
+
+/** A turn as the client's own people see it. `sources` is there only when `show.admin` is `full`. */
+export interface AdminTurnView extends Omit<CustomerTurnView, 'sources'> {
+  runId?: string
+  found?: boolean
+  question?: string
+  steps?: AssistantStep[]
+  cost?: TurnCost
+  handover?: AssistantReply['handover']
+  cites?: number[]
+  sources?: AssistantSource[]
+  by?: string
+}
+
+export type Audience = 'customer' | 'admin'

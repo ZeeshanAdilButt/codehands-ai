@@ -348,6 +348,8 @@ export interface KnowledgeAnswer {
 /** Searches the documents of the workspace (see packages/documents/src/knowledge). */
 export interface KnowledgeReader {
   search(base: string, question: string, opts?: { take?: number; tags?: string[]; signal?: AbortSignal; /** The model of the box that asks, so that its run counts and keeps the call. */ model?: Model }): Promise<KnowledgeAnswer>
+  /** The collections this scope may read. */
+  bases?(): Promise<{ name: string; title: string; customer?: string }[]>
 }
 
 /**
@@ -555,3 +557,4 @@ export * from './waits.ts'
 export * from './messages.ts'
 export * from './called-runs.ts'
 export * from './model-files.ts'
+export * from './assistants.ts'
