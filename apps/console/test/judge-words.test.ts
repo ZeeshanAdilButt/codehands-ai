@@ -4,7 +4,7 @@ import { readVersion, type VersionInput } from '../../../packages/quality/src/ju
 import { readable } from '../../../packages/quality/src/judge-run.ts'
 import { MARK_REASONS } from '../../../packages/quality/src/marks.ts'
 import { trustThreshold } from '../../../packages/quality/src/agreement.ts'
-import { REASONS, answerLook, asRead, atPlace, changedWords, claimLook, longestText, peopleWords, placeWords, placesIn, quoteSpot, reasonWords, runsMissing, runsNamed, shown, trustOf, type Calibration, type Version } from '../web/src/judge-words.ts'
+import { REASONS, answerLook, asRead, atPlace, changedWords, claimLook, longestText, needsReason, peopleWords, placeWords, placesIn, quoteSpot, reasonWords, runsMissing, runsNamed, shown, trustOf, type Calibration, type Version } from '../web/src/judge-words.ts'
 import { READY_LISTS, emptyForm, formOf, nextId, problemsOf, versionBody, withIds } from '../web/src/judge-lists.ts'
 
 const cal = (passes: [right: number, wrong: number], bads: [caught: number, missed: number], o: Partial<Calibration> = {}): Calibration => {
@@ -154,6 +154,15 @@ describe('versions in words', () => {
     expect(changedWords(was, version({ checks: [{ id: 'q1', question: 'Is it friendly?', must: false }, { id: 'q2', question: 'Is it short?', must: true }], settings: { ...was.settings, votes: 3 } })))
       .toBe('1 question added, 1 question reworded, 1 question counts differently, asks 3 times')
     expect(changedWords(was, version())).toBe('Nothing changed')
+  })
+  it('puts the reason above the answers only when no answer explains it', () => {
+    const a = { id: 'q1', answer: 'yes' as const, quote: '', reason: '', proof: 'none' as const }
+    const g = { verdict: 'unsure' as const, decidedBy: ['q1'], answers: [a] }
+    expect(needsReason({ ...g, answers: null }), 'a judge with one question').toBe(true)
+    expect(needsReason(g), 'split votes: the answer itself looks clear').toBe(true)
+    expect(needsReason({ ...g, answers: [{ ...a, answer: 'cannot tell' }] })).toBe(false)
+    expect(needsReason({ ...g, answers: [a, { ...a, id: 'q2', answer: 'cannot tell' }] }), 'a question that did not decide').toBe(true)
+    expect(needsReason({ ...g, verdict: 'fail', answers: [{ ...a, answer: 'no' }] })).toBe(false)
   })
   it('writes the answers in a reason like the ones in the list', () => expect(reasonWords('Is it short? no. It is long. Is it kind? cannot tell.')).toBe('Is it short? No. It is long. Is it kind? Not sure.'))
   it('finds the runs a refusal names', () => expect(runsNamed('question "q2", the only one that caught run_ab12, run_cd34. Nothing shows that it still fails run_ab12')).toEqual(['run_ab12', 'run_cd34']))

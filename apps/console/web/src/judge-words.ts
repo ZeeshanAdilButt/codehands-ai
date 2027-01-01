@@ -41,6 +41,10 @@ export const claimLook = (c: Claim): Look => (c.supported ? { word: 'In the sour
   : c.answer === 'not mentioned' ? { word: 'Not in the sources', icon: 'xCircle', tone: 'bad' }
   : { word: 'Not sure', icon: 'help', tone: 'warn' })
 
+/** Whether the reason has to stand above the answers: nothing below it says why. Split votes are such a case, a question nobody can tell is not. */
+export const needsReason = (g: Pick<Graded, 'verdict' | 'answers' | 'decidedBy'>) =>
+  !g.answers || (g.verdict === 'unsure' && !g.answers.some((a) => (isClaim(a) ? claimLook(a) : g.decidedBy.includes(a.id) ? answerLook(a, true) : undefined)?.word === 'Not sure'))
+
 // ---- how far to trust a judge ----------------------------------------------------------------------------------
 
 export interface People { alpha: number | null; people: number; sharedRuns: number; sameMark: number; cannotTell: number; note: string }

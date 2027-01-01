@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { ApiError, GET, POST } from '../api'
 import { Button, Field, LinkButton, Notice, Select, toast } from '../ui'
 import { EmptyState, plural, useQuery } from '../operate-ui'
-import { SAID, reasonWords, type Graded, type Version } from '../judge-words'
+import { SAID, needsReason, reasonWords, type Graded, type Version } from '../judge-words'
 import { Answers, ReadText, RunSelect, Waiting, useJudgeRuns, useStepBox, type Judge } from './JudgeBits'
 import { Said } from './RunMark'
 
@@ -65,7 +65,7 @@ function OneRun({ j, v, run }: { j: Judge; v: Version; run: string }) {
           <>
             <div className="jd-head"><h2><Said look={SAID[graded.verdict]} /></h2><span className="row"><Button size="sm" loading={busy} onClick={ask}>Ask again</Button>{open}</span></div>
             {graded.votes.length > 1 && <p className="small muted">{votes} of {graded.votes.length} times it said {SAID[graded.verdict].word.toLowerCase()}.</p>}
-            {(!graded.answers || graded.verdict === 'unsure') && graded.reason && <p>{reasonWords(graded.reason)}</p>}
+            {needsReason(graded) && graded.reason && <p>{reasonWords(graded.reason)}</p>}
             <Answers v={v} graded={graded} />
             {warned.map((w) => <Notice key={w} tone="warn">{w}</Notice>)}
           </>
