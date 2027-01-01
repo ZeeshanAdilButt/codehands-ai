@@ -244,7 +244,11 @@ describe('what code finds in the text when the reader gave less', () => {
     expect(c).toMatchObject({ patients: ['Owen Strake', 'Ines Farrow'], birthDates: ['1988-02-02', '1961-05-03'], ask: [] })
     expect(c.notes).toContain('The text has a line for somebody the reader did not name: "Re: Ines Farrow, date of birth 3 May 1961"')
     expect(c.notes).toContain('2 patients are named in this file: Owen Strake and Ines Farrow. It may hold more than one letter, and each needs a line of its own')
-    // a line about something else is no patient, and one name written in two ways is one person
+    // the family name first, or only a title and the family name
+    for (const line of ['Re: Farrow, Ines', 'RE: FARROW, INES, DOB 3 May 1961', 'Patient: Mrs Farrow']) {
+      expect((await check(`Re: Owen Strake\n\nDear colleagues,\n\nWe ask for an appointment.\n\n${line}\n`, { patientName: ['Owen Strake'], birthDate: ['1988-02-02'] })).patients, line).toHaveLength(2)
+    }
+    // a line about something else is no patient, and one name written in three ways is one person
     const one = await check('Saltmarsh Lane Surgery\n\nRe: Your Letter\nPatient: Kelde, Tomas\nRe: Mr T. Kelde, born 21/11/1974\n\nDear colleagues,\n\nWe ask for an appointment.', { patientName: ['Tomas Kelde'], birthDate: ['1974-11-21'] })
     expect(one).toMatchObject({ patients: ['Tomas Kelde'], birthDates: ['1974-11-21'], notes: [] })
   })
@@ -270,6 +274,10 @@ describe('what code finds in the text when the reader gave less', () => {
     const c = await check('Re: Ines Farrow, DOB 2 February 1988\n\nRe: Ines Farrow, DOB 03/05/1961\n', { patientName: ['Ines Farrow'], birthDate: ['1988-02-02'] })
     expect(c.birthDates).toEqual(['1988-02-02', '1961-05-03', '1961-03-05'])
     expect(c.notes).toContain('"03/05/1961" can be 3 May 1961 or 5 March 1961')
+    // alone it is one date and not two: the practice is asked to write it out, and the digits stay out of the mail
+    const alone = await check('Re: Ines Farrow, DOB 03/05/1961\n', { patientName: ['Ines Farrow'] }, { missing: ['birthDate'] })
+    expect(alone).toMatchObject({ birthDates: [], ask: ['the date of birth of the patient with the month written as a word, because the one in the letter can be read in two ways'] })
+    expect(alone.notes).toEqual(['The text gives "03/05/1961" as a date of birth, and the reader did not give it', '"03/05/1961" can be 3 May 1961 or 5 March 1961'])
     const read = await check('Re: Ines Farrow, DOB 03/05/1961\n', { patientName: ['Ines Farrow'], birthDate: ['1961-05-03'] }, { quotes: { birthDate: ['DOB 03/05/1961'] } })
     expect(read).toMatchObject({ birthDates: ['1961-05-03'], notes: ['The date of birth 3 May 1961 was read from "DOB 03/05/1961", which can also be 5 March 1961'] })
   })
