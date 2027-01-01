@@ -32,7 +32,7 @@ function Content({ v }: { v: Version }) {
   return (
     <>
       {v.kind === 'checklist' ? (
-        <ul className="jd-questions">{v.checks.map((c) => <li key={c.id}><span>{c.question}</span><span className="small muted">{c.must ? 'Must be met' : 'Only warns'}</span></li>)}</ul>
+        <ul className="jd-questions">{v.checks.map((c) => <li key={c.id}><span>{c.question}</span><span className="small muted">{c.must ? 'Must be met' : 'Only warns'}{c.needsQuote ? ', a yes needs a quote' : ''}</span></li>)}</ul>
       ) : v.kind === 'sources' ? <p>Takes every claim of the text and looks for it in the {placeWords(s.passages ?? '') || 'sources'} the run kept. A claim that is not there makes the text bad.</p>
         : <pre className="jd-text">{v.prompt}</pre>}
       <p className="small muted">{reads}Asks {v.model}{s.otherModels.length ? ` and ${s.otherModels.join(', ')}` : ''}{s.votes > 1 ? `, ${s.votes} times` : ''}{v.examples.length ? `, with ${plural(v.examples.length, 'example')}` : ''}.</p>

@@ -192,6 +192,22 @@ describe('an example that comes back as the text to judge', () => {
   })
 })
 
+describe('a yes that has to be shown', () => {
+  it('counts as cannot tell without words of the text', async () => {
+    const id = await checklist({ checks: [{ ...AA, needsQuote: true }, BB] })
+    const r = await run('Yes, within 30 days.')
+    const g = await judges().grade(T, id, r)
+    expect(asked[0]!.prompt).toContain('- aa: Does it answer the question? (a yes needs words of the text in "quote")')
+    expect(g).toMatchObject({
+      verdict: 'unsure', decidedBy: ['aa'], reason: 'Does it answer the question? cannot tell. It said yes without words of the text that show it.',
+      answers: [{ id: 'aa', answer: 'cannot tell', proof: 'not shown' }, { id: 'bb', answer: 'yes', proof: 'none' }],
+    })
+    script = (req) => ({ answers: idsOf(req).map((q) => ({ id: q, answer: 'yes', quote: q === 'aa' ? 'within 30 days' : '', reason: '' })) })
+    expect(await judges().grade(T, id, r, { force: true })).toMatchObject({ verdict: 'pass', answers: [{ id: 'aa', answer: 'yes', proof: 'found' }, {}] })
+    expect((await judges().get(T, id)).versions[0]!.checks).toMatchObject([{ id: 'aa', needsQuote: true }, { id: 'bb' }])
+  })
+})
+
 describe('a text that tries to end its tag', () => {
   it('stays inside it, in what the judge is asked', async () => {
     const id = await checklist()

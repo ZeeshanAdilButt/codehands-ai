@@ -20,8 +20,8 @@ export const SAID: Record<Verdict | Mark, Look> = {
 export const REASONS = ['wrong fact', 'missing point', 'tone', 'unsafe', 'only my taste'] as const
 export type Reason = (typeof REASONS)[number]
 
-export interface Question { id: string; question: string; must: boolean; origin?: 'person' | 'model' }
-export interface Answer { id: string; answer: 'yes' | 'no' | 'does not apply' | 'cannot tell'; quote: string; reason: string; proof: 'found' | 'none' | 'not in the text'; agree?: number }
+export interface Question { id: string; question: string; must: boolean; origin?: 'person' | 'model'; needsQuote?: boolean }
+export interface Answer { id: string; answer: 'yes' | 'no' | 'does not apply' | 'cannot tell'; quote: string; reason: string; proof: 'found' | 'none' | 'not in the text' | 'not shown'; agree?: number }
 export interface Claim { id: string; claim: string; from: string; answer: 'supported' | 'contradicted' | 'not mentioned'; passage: string; quote: string; reason: string; proof: 'found' | 'none' | 'not in the passage'; supported: boolean }
 export const isClaim = (a: Answer | Claim): a is Claim => 'claim' in a
 export interface Graded {
@@ -29,9 +29,9 @@ export interface Graded {
   decidedBy: string[]; warnings: string[]; answers: (Answer | Claim)[] | null
 }
 
-/** How one answer looks. An answer whose quote is not in the text does not count, whatever it says. */
+/** How one answer looks. An answer whose quote is not in the text does not count, whatever it says, and neither does a yes that had to be shown and was not. */
 export function answerLook(a: Answer, must: boolean): Look {
-  if (a.proof === 'not in the text' || a.answer === 'cannot tell') return { word: 'Not sure', icon: 'help', tone: 'warn' }
+  if (a.proof === 'not in the text' || a.proof === 'not shown' || a.answer === 'cannot tell') return { word: 'Not sure', icon: 'help', tone: 'warn' }
   if (a.answer === 'yes') return { word: 'Yes', icon: 'checkCircle' }
   if (a.answer === 'does not apply') return { word: 'Does not apply', icon: 'minus' }
   return must ? { word: 'No', icon: 'xCircle', tone: 'bad' } : { word: 'No, a warning', icon: 'alertTriangle', tone: 'warn' }
@@ -40,6 +40,14 @@ export const claimLook = (c: Claim): Look => (c.supported ? { word: 'In the sour
   : c.answer === 'contradicted' && c.proof === 'found' ? { word: 'The sources say otherwise', icon: 'xCircle', tone: 'bad' }
   : c.answer === 'not mentioned' ? { word: 'Not in the sources', icon: 'xCircle', tone: 'bad' }
   : { word: 'Not sure', icon: 'help', tone: 'warn' })
+
+/** What to say about the words an answer rests on, when they are missing or not where it says. */
+export function proofNote(a: Answer | Claim): string | undefined {
+  if (isClaim(a)) return a.proof === 'not in the passage' ? 'These words are not in the source, so the answer does not count.' : undefined
+  if (a.proof === 'not in the text') return 'These words are not in the text, so the answer does not count.'
+  if (a.proof === 'not shown') return 'It said yes without words of the text that show it, and this question needs them, so the answer does not count.'
+  return a.proof === 'none' && a.answer === 'yes' ? 'It quoted no words of the text for this yes, so nothing shows it.' : undefined
+}
 
 /** Whether the reason has to stand above the answers: nothing below it says why. Split votes are such a case, a question nobody can tell is not. */
 export const needsReason = (g: Pick<Graded, 'verdict' | 'answers' | 'decidedBy'>) =>

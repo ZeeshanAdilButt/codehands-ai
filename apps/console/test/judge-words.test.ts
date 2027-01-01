@@ -4,7 +4,7 @@ import { readVersion, type VersionInput } from '../../../packages/quality/src/ju
 import { readable } from '../../../packages/quality/src/judge-run.ts'
 import { MARK_REASONS } from '../../../packages/quality/src/marks.ts'
 import { trustThreshold } from '../../../packages/quality/src/agreement.ts'
-import { REASONS, answerLook, asRead, atPlace, changedWords, claimLook, longestText, needsReason, peopleWords, placeWords, placesIn, quoteSpot, reasonWords, runsMissing, runsNamed, shown, trustOf, type Calibration, type Version } from '../web/src/judge-words.ts'
+import { REASONS, answerLook, asRead, atPlace, changedWords, claimLook, longestText, needsReason, peopleWords, placeWords, proofNote, placesIn, quoteSpot, reasonWords, runsMissing, runsNamed, shown, trustOf, type Calibration, type Version } from '../web/src/judge-words.ts'
 import { READY_LISTS, emptyForm, formOf, nextId, problemsOf, versionBody, withIds } from '../web/src/judge-lists.ts'
 
 const cal = (passes: [right: number, wrong: number], bads: [caught: number, missed: number], o: Partial<Calibration> = {}): Calibration => {
@@ -84,11 +84,23 @@ describe('the answers of a judge', () => {
     expect(answerLook({ ...a, answer: 'cannot tell' }, true).word).toBe('Not sure')
   })
   it('does not count an answer whose quote is not in the text', () => expect(answerLook({ ...a, proof: 'not in the text' }, true).word).toBe('Not sure'))
+  it('says when a yes rests on no words of the text, and when that is why it does not count', () => {
+    expect(proofNote(a)).toBeUndefined()
+    expect(proofNote({ ...a, quote: '', proof: 'none' })).toBe('It quoted no words of the text for this yes, so nothing shows it.')
+    expect(proofNote({ ...a, answer: 'no', quote: '', proof: 'none' })).toBeUndefined()
+    expect(proofNote({ ...a, proof: 'not in the text' })).toBe('These words are not in the text, so the answer does not count.')
+    // the server stores what the answer counts as
+    const bare = { ...a, answer: 'cannot tell' as const, quote: '', proof: 'not shown' as const }
+    expect(answerLook(bare, true).word).toBe('Not sure')
+    expect(proofNote(bare)).toBe('It said yes without words of the text that show it, and this question needs them, so the answer does not count.')
+  })
   it('says what the sources say of a claim', () => {
     const c = { id: 'c1', claim: '', from: '', answer: 'supported' as const, passage: '', quote: '', reason: '', proof: 'found' as const, supported: true }
     expect(claimLook(c).word).toBe('In the sources')
     expect(claimLook({ ...c, supported: false, proof: 'not in the passage' }).word).toBe('Not sure')
     expect(claimLook({ ...c, supported: false, answer: 'not mentioned', proof: 'none' }).word).toBe('Not in the sources')
+    expect(proofNote({ ...c, supported: false, proof: 'not in the passage' })).toBe('These words are not in the source, so the answer does not count.')
+    expect(proofNote(c)).toBeUndefined()
   })
 })
 
@@ -126,6 +138,10 @@ describe('ready checklists and what the form sends', () => {
     const read = readVersion(versionBody(f) as VersionInput, 'other')
     expect(read).toMatchObject({ kind: 'checklist', model: 'fake-judge', settings: { text: 'output.reply', about: 'input', as: 'a new customer', votes: 3 } })
     expect(read.checks.map((c) => c.question)).toEqual(READY_LISTS[1]!.checks.map((c) => c.question))
+  })
+  it('keeps a question that needs a quote as it was made', () => {
+    const f = { ...emptyForm(), model: 'fake-judge', checks: [{ id: 'q1', question: 'Does it name the fee?', must: true, needsQuote: true }, { id: 'q2', question: 'Is it polite?', must: true }] }
+    expect(readVersion(versionBody(f) as VersionInput, 'other').checks).toEqual([{ id: 'q1', question: 'Does it name the fee?', must: true, needsQuote: true, origin: 'person' }, { id: 'q2', question: 'Is it polite?', must: true, origin: 'person' }])
   })
   it('takes over what the form does not show, and leaves empty questions out', () => {
     const was = version({ checks: [{ id: 'q1', question: 'Is it polite?', must: true, origin: 'model' }, { id: 'q2', question: 'Is it short?', must: false, origin: 'model' }], settings: { ...version().settings, otherModels: ['fake-two'], votes: 4, minConfidence: 0.75 } })

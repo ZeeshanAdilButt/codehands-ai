@@ -3,7 +3,7 @@ import { useGet } from '../api'
 import { Field, Icon, Select } from '../ui'
 import { ErrorState, Skeleton, ago, short } from '../operate-ui'
 import { piecesOf } from '../review-fields'
-import { answerLook, asRead, atPlace, claimLook, isClaim, placeWords, quoteSpot, type Calibration, type Graded, type Judged, type Look, type Version } from '../judge-words'
+import { answerLook, asRead, atPlace, claimLook, isClaim, placeWords, proofNote, quoteSpot, type Calibration, type Graded, type Judged, type Look, type Version } from '../judge-words'
 import '../judges.css'
 
 /** What the views of one judge share: its data, the choice of a run, the text that is read and the answers about it. */
@@ -86,7 +86,7 @@ export function Answers({ v, graded }: { v: Version; graded: Graded }) {
               <span>{isClaim(a) ? a.claim : v.checks.find((c) => c.id === a.id)?.question ?? a.id}</span>
               <span className="jd-word">{look.word}{!isClaim(a) && a.agree !== undefined && a.agree < 1 && <span className="muted"> ({Math.round(a.agree * graded.votes.length)} of {graded.votes.length} times)</span>}</span>
               {a.quote && <blockquote className="jd-quote">{isClaim(a) && a.passage ? `${a.passage}: ` : ''}{`\u201C${a.quote}\u201D`}</blockquote>}
-              {a.proof !== 'found' && a.proof !== 'none' && <span className="small muted">These words are not in the {isClaim(a) ? 'source' : 'text'}, so the answer does not count.</span>}
+              {proofNote(a) && <span className="small muted">{proofNote(a)}</span>}
               {a.reason && <span className="small muted">{a.reason}</span>}
             </div>
           </li>

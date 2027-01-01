@@ -175,7 +175,7 @@ export class JudgeAsker {
     const joined = joinVotes(v.checks, given)
     const say = (id: string) => {
       const a = joined.answers.find((x) => x.id === id)!
-      const why = a.proof === 'not in the text' ? 'It quotes words that are not in the text.' : a.reason
+      const why = a.proof === 'not in the text' ? 'It quotes words that are not in the text.' : a.proof === 'not shown' ? 'It said yes without words of the text that show it.' : a.reason
       return `${v.checks.find((c) => c.id === id)!.question} ${countedAnswer(a)}.${why ? ` ${why}` : ''}`
     }
     const reason = joined.result === 'pass' ? (joined.warnings.length ? `Passed, with a warning: ${joined.warnings.map(say).join(' ')}` : null) : joined.decidedBy.map(say).join(' ') || 'The votes differ.'

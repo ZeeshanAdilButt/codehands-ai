@@ -12,7 +12,7 @@ describe('the settings of a step without JSON', () => {
     const fields = fieldsOf('agents/judge')
     expect(fields.map((f) => [f.key, f.label, f.kind])).toEqual([['checks', 'Questions', 'rows'], ['as', 'Read it as', 'text'], ['votes', 'Times to ask', 'number']])
     const checks = fields[0]!
-    expect(checks.of!.map((f) => [f.label, f.kind, f.fallback])).toEqual([['Question', 'long', undefined], ['Must be met', 'yes', true]])
+    expect(checks.of!.map((f) => [f.label, f.kind, f.fallback])).toEqual([['Question', 'long', undefined], ['Must be met', 'yes', true], ['A yes needs a quote', 'yes', undefined]])
     const one: Record<string, unknown> = { ...newRow(checks, []), question: 'Does it answer the question?' }
     const two: Record<string, unknown> = { ...newRow(checks, [one]), question: 'Is it short?', must: false }
     // the first one is deleted and another added: the id of the second is not used twice

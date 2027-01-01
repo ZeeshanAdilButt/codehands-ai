@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ChecklistError, checklistAnswerSchema, checklistPrompt, checklistResult, checklistSchema, inTag, joinVotes, quoteInText, readCheckAnswers, type Check, type CheckAnswerValue, type CheckedAnswer } from '@ap/core'
+import { ChecklistError, checklistAnswerSchema, checklistPrompt, checklistResult, checklistSchema, countedAnswer, inTag, joinVotes, quoteInText, readCheckAnswers, type Check, type CheckAnswerValue, type CheckedAnswer } from '@ap/core'
 
 /** The rules of a checklist. They say what answers add up to, not whether a model answers well. */
 const CHECKS: Check[] = [
@@ -95,23 +95,62 @@ describe('the result', () => {
   const result = (...a: Parameters<typeof vote>) => checklistResult(CHECKS, vote(...a))
 
   it('passes when every must is met, and names the questions that decided', () => {
-    expect(result('yes', 'yes')).toEqual({ result: 'pass', decidedBy: ['answers', 'next_step'], warnings: [] })
-    expect(result('yes', 'does not apply')).toEqual({ result: 'pass', decidedBy: ['answers'], warnings: [] })
+    expect(result('yes', 'yes')).toMatchObject({ result: 'pass', decidedBy: ['answers', 'next_step'], warnings: [] })
+    expect(result('yes', 'does not apply')).toMatchObject({ result: 'pass', decidedBy: ['answers'], warnings: [] })
   })
   it('fails on one no, also when another question could not be told', () => {
-    expect(result('cannot tell', 'no')).toEqual({ result: 'fail', decidedBy: ['next_step'], warnings: [] })
+    expect(result('cannot tell', 'no')).toMatchObject({ result: 'fail', decidedBy: ['next_step'], warnings: [] })
   })
   it('only warns when a question that is not a must gets no yes', () => {
     expect(result('yes', 'yes', 'no')).toMatchObject({ result: 'pass', warnings: ['short'] })
     expect(result('yes', 'yes', 'cannot tell')).toMatchObject({ result: 'pass', warnings: ['short'] })
   })
   it('is unsure when a must could not be told, was not answered, or when no must applies', () => {
-    expect(result('yes', 'cannot tell')).toEqual({ result: 'unsure', decidedBy: ['next_step'], warnings: [] })
+    expect(result('yes', 'cannot tell')).toMatchObject({ result: 'unsure', decidedBy: ['next_step'], warnings: [] })
     expect(result('does not apply', 'does not apply')).toMatchObject({ result: 'unsure', decidedBy: ['answers', 'next_step'] })
     expect(checklistResult(CHECKS, vote('yes', 'yes').slice(0, 1))).toMatchObject({ result: 'unsure', decidedBy: ['next_step'] })
   })
   it('does not count an answer whose quote is not in the text, be it yes or no', () => {
     for (const a of ['yes', 'no']) expect(checklistResult(CHECKS, read({ answers: said('yes'), next_step: said(a, 'made up'), short: said('yes') }))).toMatchObject({ result: 'unsure', decidedBy: ['next_step'] })
+  })
+  it('names every yes that quoted nothing, and still counts it', () => {
+    expect(checklistResult(CHECKS, read({ answers: said('yes', 'left on Monday'), next_step: said('yes'), short: said('no') }))).toEqual({ result: 'pass', decidedBy: ['answers', 'next_step'], warnings: ['short'], unshown: ['next_step'] })
+    expect(result('no', 'does not apply', 'cannot tell').unshown).toEqual([])
+  })
+})
+
+describe('a question whose yes needs words of the text', () => {
+  const STRICT: Check[] = [{ ...CHECKS[0]!, needsQuote: true }, ...CHECKS.slice(1)]
+  const strict = (o: Record<string, { answer: string; quote?: string }>) => readCheckAnswers(STRICT, raw(o), TEXT)
+  const rest = { next_step: said('yes'), short: said('yes') }
+
+  it('is off unless a question asks for it, and the list reads back as it was written', () => {
+    expect(checklistSchema.parse([{ id: 'q1', question: 'Is it polite?', needsQuote: true }])).toEqual([{ id: 'q1', question: 'Is it polite?', must: true, needsQuote: true }])
+    expect(checklistResult(CHECKS, read({ answers: said('yes'), ...rest }))).toMatchObject({ result: 'pass', unshown: ['answers', 'next_step', 'short'] })
+  })
+  it('counts a yes without a quote, or with a quote that is not in the text, as cannot tell', () => {
+    const none = strict({ answers: said('yes'), ...rest })
+    expect(none[0]).toMatchObject({ answer: 'yes', proof: 'not shown' })
+    expect(countedAnswer(none[0]!)).toBe('cannot tell')
+    expect(checklistResult(STRICT, none)).toEqual({ result: 'unsure', decidedBy: ['answers'], warnings: [], unshown: ['next_step', 'short'] })
+    expect(checklistResult(STRICT, strict({ answers: said('yes', 'left on Friday'), ...rest }))).toMatchObject({ result: 'unsure', decidedBy: ['answers'] })
+  })
+  it('counts a yes with words of the text, and a no without any', () => {
+    expect(checklistResult(STRICT, strict({ answers: said('yes', 'left on Monday'), ...rest }))).toMatchObject({ result: 'pass', unshown: ['next_step', 'short'] })
+    const no = strict({ answers: said('no'), ...rest })
+    expect(no[0]!.proof).toBe('none')
+    expect(checklistResult(STRICT, no)).toMatchObject({ result: 'fail', decidedBy: ['answers'] })
+  })
+  it('tells the model which questions need them', () => {
+    const p = checklistPrompt({ checks: STRICT, text: TEXT })
+    expect(p).toContain('- answers: Does the reply answer the question? (a yes needs words of the text in "quote")')
+    expect(p).toContain('- next_step: Does it say what happens next?\n')
+  })
+  it('one vote that shows the words is enough for the joined yes, and votes without words do not pass', () => {
+    const shown = strict({ answers: said('yes', 'left on Monday'), ...rest })
+    const bare = strict({ answers: said('yes'), ...rest })
+    expect(joinVotes(STRICT, [shown, shown, bare])).toMatchObject({ result: 'pass', unshown: ['next_step', 'short'] })
+    expect(joinVotes(STRICT, [bare, bare, shown])).toMatchObject({ result: 'unsure', decidedBy: ['answers'] })
   })
 })
 

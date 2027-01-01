@@ -247,7 +247,8 @@ edges:
 
   it('leaves through pass, fail and unsure, and unsure waits for a person', async () => {
     answer(says('yes', 'yes', 'no'))
-    expect(await run('')).toMatchObject({ status: 'finished', ran: ['start', 'box', 'good'], output: { result: 'pass', why: [], warnings: ['Is it short? No. It goes on and on.'] } })
+    // q2 said yes and quoted nothing: it counts, and a person is told that nothing shows it
+    expect(await run('')).toMatchObject({ status: 'finished', ran: ['start', 'box', 'good'], output: { result: 'pass', why: [], warnings: ['Is it short? No. It goes on and on.', 'Does it say what comes next? Yes, but it quoted no words of the text that show it.'] } })
     expect(asked[0].prompt).toContain('"subject": "Where is it?"')
     answer(says('no', 'yes'))
     expect(await run('')).toMatchObject({ status: 'finished', ran: ['start', 'box', 'bad'], output: { result: 'fail', why: ['Does it answer the question? No. It names the day.'] } })
@@ -266,6 +267,35 @@ edges:
     // what the text is about is no proof
     answer(says('yes', 'yes', 'yes', 'Where is it?'))
     expect((await run('')).output.result).toBe('unsure')
+  })
+
+  it('does not let a judge that made up a quote pass on the next try by quoting nothing', async () => {
+    const fee = (quote: string) => ({ answers: [{ id: 'q1', answer: 'yes', quote, reason: 'It names it.' }, { id: 'q2', answer: 'yes', quote: 'Hello', reason: '' }, { id: 'q3', answer: 'yes', quote: 'Hello', reason: '' }] })
+    answer(fee('The fee is 5'), fee(''))
+    const r = await run('', { text: 'Hello there.' })
+    expect(asked).toHaveLength(2)
+    expect(asked[1].prompt).toContain('- q1: Does it answer the question? (a yes needs words of the text in "quote")')
+    expect(r).toMatchObject({ status: 'waiting', output: { result: 'unsure', answers: [{ id: 'q1', answer: 'cannot tell', proof: 'not shown' }, { answer: 'yes' }, { answer: 'yes' }], why: ['Does it answer the question? Cannot tell. It said yes without words of the text that show it.'], warnings: [] } })
+    // the same try with words that are in the text is a yes
+    answer(fee('The fee is 5'), fee('Hello there'))
+    expect((await run('', { text: 'Hello there.' })).output).toMatchObject({ result: 'pass', warnings: [] })
+  })
+
+  it('a question can ask for words of the text: a yes without them is asked for again, and then counts as cannot tell', async () => {
+    const strict = flow().replace('{ id: q2, question: "Does it say what comes next?" }', '{ id: q2, question: "Does it say what comes next?", needsQuote: true }')
+    const go = async () => { await deploy(p, strict); const v = await runOnce(p, 'judged', { text }); return { status: v.run.status, output: [...v.nodes].reverse().find((n) => n.nodeId === 'box')!.output as any } }
+    answer(says('yes', 'yes'))
+    const r = await go()
+    expect(asked).toHaveLength(2)
+    expect(asked[0].prompt).toContain('- q2: Does it say what comes next? (a yes needs words of the text in "quote")')
+    expect(asked[1].prompt).toContain('the yes to "q2" needs words of the text')
+    expect(r).toMatchObject({ status: 'waiting', output: { result: 'unsure', answers: [{}, { id: 'q2', answer: 'cannot tell', proof: 'not shown' }, {}], why: ['Does it say what comes next? Cannot tell. It said yes without words of the text that show it.'] } })
+    // with the words it is a yes, and a no needs none
+    answer({ answers: [says('yes', 'yes').answers[0], { id: 'q2', answer: 'yes', quote: 'You will get a mail', reason: '' }, says('yes', 'yes').answers[2]] })
+    expect((await go()).output.result).toBe('pass')
+    answer(says('yes', 'no'))
+    expect((await go()).output).toMatchObject({ result: 'fail', why: ['Does it say what comes next? No. r2'] })
+    expect(asked).toHaveLength(1)
   })
 
   it('does not take an answer that leaves a question out', async () => {
