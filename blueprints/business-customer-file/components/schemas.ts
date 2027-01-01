@@ -22,8 +22,11 @@ export const CustomerFile = z.object({
   address: z.string(),
   directors: z.string(),
   applied: z.string(),
-  /** Everybody the lists of shareholders lead to, the largest part first. */
-  owners: z.array(z.object({ name: z.string(), percent: z.number(), how: z.string() })),
+  /**
+   * Everybody the lists of shareholders lead to, the largest part first. `person` says why this holder was taken for a person:
+   * the paper says so, by the name only, or named as trustee in a deed. It is empty for an owner the analyst added.
+   */
+  owners: z.array(z.object({ name: z.string(), percent: z.number(), how: z.string(), person: z.string().default('') })),
   papers: z.array(z.object({ file: z.string(), kind: z.string(), about: z.string(), dated: z.string(), read: z.string() })),
   /** What was found, and the note of the analyst on how it was cleared up. */
   open: z.array(z.object({ point: z.string(), what: z.string(), resolved: z.string() })),

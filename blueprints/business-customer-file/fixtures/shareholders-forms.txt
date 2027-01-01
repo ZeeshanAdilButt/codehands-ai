@@ -1,0 +1,9 @@
+Quillmere Trading Ltd
+List of shareholders
+Company name            Quillmere Trading Ltd
+Date                    1 December 2026
+
+Shareholder             Shares    Part
+Mara Ostrel             600       60 %
+Vantor B.V.             250       25 %
+Vantor Capital          150       15 %

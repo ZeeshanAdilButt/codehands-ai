@@ -37,7 +37,7 @@ cases:
       status: finished
       path: [application, documents, text, readable, read, text, readable, read, text, readable, read, text, readable, read, company, register, line_up, compare, open_points, two, store]
       outputs:
-        company.file.owners.0: { how: "20 percent directly, 10 percent through Fennick Holding Ltd", name: Mara Ostrel, percent: 30 }
+        company.file.owners.0: { how: "20 percent directly, 10 percent through Fennick Holding Ltd", name: Mara Ostrel, person: by the name only, percent: 30 }
         open_points.why: [Fennick Holding Ltd holds 20 percent]
         store.status: 201
 
@@ -145,7 +145,7 @@ cases:
       status: waiting
       path: [application, documents, text, readable, read, text, readable, read, text, readable, read, text, readable, read, company, register, line_up, compare, open_points, analyst]
       outputs:
-        company.file.owners.1: { how: 30 percent as trustee of The Ostrel Family Trust, name: Lena Brisk, percent: 30 }
+        company.file.owners.1: { how: 30 percent as trustee of The Ostrel Family Trust, name: Lena Brisk, person: named as trustee in a deed, percent: 30 }
         open_points.why: ["owners from 25 percent: application-mara.pdf says Mara Ostrel, the lists of shareholders says Mara Ostrel, Lena Brisk"]
 
   - name: 8 an old bill, and a letter that wants to decide
@@ -238,3 +238,43 @@ cases:
           - shareholders-no-rows.txt is a list of shareholders, and no shareholder could be read from it
           - No document leads to a person who owns a part of Quillmere Trading Ltd, so this file names no owner
           - "owners from 25 percent: only application.pdf says Mara Ostrel, Jonas Verrin, and nothing else confirms it"
+
+  - name: 13 the list says what each shareholder is
+    description: Vantor Maritime has no legal form in its name. The list calls it a company, so it is not taken for a person, and the analyst is asked who owns it.
+    input:
+      messageId: <f13@quillmere.example>
+      from: Petra Lundh <petra@quillmere.example>
+      to: business-accounts@tarnwick.example
+      subject: Application for a business account
+      body: Hello, our documents are attached. Petra Lundh
+      attachments:
+        - { $file: fixtures/application-mara.pdf, contentType: application/pdf }
+        - { $file: fixtures/shareholders-kinds.txt, contentType: text/plain }
+        - { $file: fixtures/electricity-bill.pdf, contentType: application/pdf }
+    expect:
+      status: waiting
+      path: [application, documents, text, readable, read, text, readable, read, text, readable, read, company, register, line_up, compare, open_points, analyst]
+      outputs:
+        company.file.owners: [{ how: 60 percent directly, name: Mara Ostrel, person: the paper says so, percent: 60 }]
+        open_points.why: ["Vantor Maritime holds 40 percent, and no document shows who owns it"]
+
+  - name: 14 a legal form with dots, and a name that could be either
+    description: The list says nothing about what its shareholders are. "B.V." is read as a legal form. "Vantor Capital" is not clearly a person, so the analyst is asked and it is not put among the owners.
+    input:
+      messageId: <f14@quillmere.example>
+      from: Petra Lundh <petra@quillmere.example>
+      to: business-accounts@tarnwick.example
+      subject: Application for a business account
+      body: Hello, our documents are attached. Petra Lundh
+      attachments:
+        - { $file: fixtures/application-mara.pdf, contentType: application/pdf }
+        - { $file: fixtures/shareholders-forms.txt, contentType: text/plain }
+        - { $file: fixtures/electricity-bill.pdf, contentType: application/pdf }
+    expect:
+      status: waiting
+      path: [application, documents, text, readable, read, text, readable, read, text, readable, read, company, register, line_up, compare, open_points, analyst]
+      outputs:
+        company.file.owners: [{ how: 60 percent directly, name: Mara Ostrel, person: by the name only, percent: 60 }]
+        open_points.why:
+          - Vantor B.V. holds 25 percent, and no document shows who owns it
+          - 'Vantor Capital holds 15 percent, and it is not certain whether it is a person or a company: its name has the word "capital". It is not among the owners here'

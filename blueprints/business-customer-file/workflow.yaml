@@ -47,6 +47,7 @@ nodes:
         - { name: issued, label: The day it was made, type: date, required: false }
         - { name: directors, label: Directors of that company, list: true, required: false }
         - { name: owners, label: "Shareholders, each as name: percent", list: true, required: false }
+        - { name: owner_kinds, label: "What the paper itself calls a shareholder, each as name: person, company or trust", list: true, required: false }
         - { name: declared, label: Who an application names as owners or controllers, list: true, required: false }
         - { name: trustees, label: Trustees of a trust, list: true, required: false }
     in: { text: $.nodes.text.text, filename: $.nodes.text.filename }

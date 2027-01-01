@@ -11,6 +11,8 @@ const KINDS: [RegExp, string][] = [
   [/^Electricity bill$/m, 'proof of address'], [/^Resolution of the shareholders$/m, 'resolution'], [/^Trust deed$/m, 'trust deed'], [/^Cover letter$/m, 'other'],
 ]
 
+const KINDS_OF_HOLDER: [RegExp, string][] = [[/trust/i, 'trust'], [/company|entity|legal person/i, 'company'], [/person|individual/i, 'person']]
+
 /** The scan in `fixtures/`, as a model copies it: one 8 of the company number became a 3. */
 const MISREAD = `Business accounts desk
 Application for a business account
@@ -44,8 +46,11 @@ export function customerDocumentModel(req: ModelRequest): unknown {
   several('trustees', 'Trustee')
   const date = /^(\d+) (\w+) (\d{4})$/.exec(line('Date') ?? '')
   if (date) take('issued', `${date[3]}-${String(MONTHS.indexOf(date[2]!.toLowerCase()) + 1).padStart(2, '0')}-${date[1]!.padStart(2, '0')}`, date[0])
-  const rows = [...doc.matchAll(/^ *(\S.*?) {2,}\d+ {2,}(\d+(?:\.\d+)?) %$/gm)]
-  if (rows.length) take('owners', rows.map((r) => `${r[1]}: ${r[2]}`), rows.map((r) => r[0].trim()))
+  // a list can have a column that says what each shareholder is. Where it has none, nothing is said about it
+  const rows = [...doc.matchAll(/^ *(\S.*?) {2,}(?:(\S.*?) {2,})?\d+ {2,}(\d+(?:\.\d+)?) %$/gm)]
+  if (rows.length) take('owners', rows.map((r) => `${r[1]}: ${r[3]}`), rows.map((r) => r[0].trim()))
+  const kinds = rows.flatMap((r) => { const k = KINDS_OF_HOLDER.find(([word]) => word.test(r[2] ?? '')); return k ? [{ entry: `${r[1]}: ${k[1]}`, words: r[0].trim() }] : [] })
+  if (kinds.length) take('owner_kinds', kinds.map((k) => k.entry), kinds.map((k) => k.words))
   return { fields, quotes, confidence: 0.95 }
 }
 

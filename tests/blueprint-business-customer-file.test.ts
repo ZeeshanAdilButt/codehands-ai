@@ -140,9 +140,9 @@ describe('what counts as the same', () => {
 describe('who owns the company', () => {
   const box = blueprint.components.find((c) => c.name === 'code/company-file')!
   const paper = (filename: string, fields: Record<string, unknown>) => ({
-    nodes: { text: { filename, text: '', readByAi: false }, read: { fields, quotes: { owners: ((fields.owners ?? []) as string[]).map((o) => o.replace(':', '')) }, doubts: [] } },
+    nodes: { text: { filename, text: '', readByAi: false }, read: { fields, quotes: Object.fromEntries(['owners', 'owner_kinds'].map((f) => [f, ((fields[f] ?? []) as string[]).map((o) => o.replace(':', ''))])), doubts: [] } },
   })
-  const list = (company: string, owners: string[], file = `${company}.pdf`) => paper(file, { kind: 'shareholder list', company, issued: '2026-12-01', owners })
+  const list = (company: string, owners: string[], file = `${company}.pdf`, owner_kinds: string[] = []) => paper(file, { kind: 'shareholder list', company, issued: '2026-12-01', owners, owner_kinds })
   const work = async (...documents: unknown[]) => box.run({
     input: { documents: [paper('application.pdf', { kind: 'application', company: 'A Ltd', number: '1', issued: '2026-12-07' }), ...documents] },
     config: box.config.parse({ papers: [{ kind: 'application' }] }), ctx: {} as any,
@@ -177,6 +177,51 @@ describe('who owns the company', () => {
     const thirds = ['Jo Example: 33.3', 'Kim Sample: 33.3', 'Lou Muster: 33.3']
     expect((await work(list('A Ltd', thirds))).points).toEqual([])
     expect((await work(list('A Ltd', thirds), list('A Ltd', ['Jo Example: 100'], 'newer.pdf'))).points.map((x: any) => x.point)).toEqual(['lists: A Ltd'])
+  })
+
+  it('takes no company for a person who owns, whatever its legal form and however it is written', async () => {
+    const names = ['Vantor B.V.', 'Vantor S.A.', 'Vantor S.p.A.', 'Vantor Partners LP', 'Vantor Group', 'Vantor Foundation', 'Stichting Vantor', 'Vantor Corp.', 'Vantor Co', 'Vantor Capital', 'Vantor Pty', 'Vantor UG', 'Vantor GmbH & Co. KG', 'Vantor Holding', 'Vantor, Inc.', 'Vantor Sp. z o.o.']
+    for (const name of names) {
+      const r = await work(list('A Ltd', ['Mara Ostrel: 60', `${name}: 40`]))
+      expect(r.file.owners.map((o: any) => o.name), name).toEqual(['Mara Ostrel'])
+      expect(r.points.map((x: any) => x.what), name).toEqual([expect.stringContaining(`${name} holds 40 percent`)])
+      expect(r.points[0].point, name).toMatch(/^(owner|kind): /)
+    }
+  })
+
+  it('goes by what the paper says a holder is, before it looks at the name', async () => {
+    const holders = ['Mara Ostrel: 60', 'Vantor Maritime: 40']
+    const told = await work(list('A Ltd', holders, 'list.pdf', ['Mara Ostrel: person', 'Vantor Maritime: company']))
+    expect(told.file.owners).toEqual([{ name: 'Mara Ostrel', percent: 60, how: '60 percent directly', person: 'the paper says so' }])
+    expect(told.points).toEqual([{ point: 'owner: Vantor Maritime', what: 'Vantor Maritime holds 40 percent, and no document shows who owns it' }])
+    expect(told.special).toEqual(['Vantor Maritime holds 40 percent'])
+    // the limit of a rule that is this simple: a company named like a person, on a paper that says nothing
+    const silent = await work(list('A Ltd', holders))
+    expect(silent.file.owners.map((o: any) => [o.name, o.person])).toEqual([['Mara Ostrel', 'by the name only'], ['Vantor Maritime', 'by the name only']])
+    // "person" ends a question, so the quoted words have to say it
+    const claimed = list('A Ltd', holders, 'list.pdf', ['Mara Ostrel: person'])
+    claimed.nodes.read.quotes.owner_kinds = ['Mara Ostrel 600 60 %']
+    expect((await work(claimed)).file.owners[0].person).toBe('by the name only')
+    const legal = list('A Ltd', holders, 'list.pdf', ['Vantor Maritime: person'])
+    legal.nodes.read.quotes.owner_kinds = ['Vantor Maritime legal person 40 %']
+    expect((await work(legal)).file.owners[1].person).toBe('by the name only')
+    // words that do not hold the name are not used, and the analyst sees the line
+    const elsewhere = list('A Ltd', holders, 'list.pdf', ['Vantor Maritime: company'])
+    elsewhere.nodes.read.quotes.owner_kinds = ['company']
+    expect((await work(elsewhere)).points.map((x: any) => x.point)).toEqual(['kind: list.pdf'])
+  })
+
+  it('asks a person about every holder that is not clearly a person', async () => {
+    const unsure = async (name: string, kinds: string[] = []) => {
+      const r = await work(list('A Ltd', ['Mara Ostrel: 60', `${name}: 40`], 'list.pdf', kinds))
+      expect(r.file.owners.map((o: any) => o.name), name).toEqual(['Mara Ostrel'])
+      return r.points.map((x: any) => `${x.point} | ${x.what}`)
+    }
+    expect(await unsure('Vantor')).toEqual(['kind: Vantor | Vantor holds 40 percent, and it is not certain whether it is a person or a company: its name is one word. It is not among the owners here'])
+    expect(await unsure('Unit 7 Traders')).toEqual([expect.stringMatching(/^kind: Unit 7 Traders \| .*its name has a number or a sign in it/)])
+    expect(await unsure('Ostrel & Verrin')).toEqual([expect.stringMatching(/^kind: Ostrel & Verrin \| /)])
+    expect(await unsure('Vantor Group')).toEqual([expect.stringMatching(/^kind: Vantor Group \| .*its name has the word "group"/)])
+    expect(await unsure('Jo Example Ltd', ['Jo Example Ltd: person'])).toEqual([expect.stringMatching(/^kind: Jo Example Ltd \| .*the paper calls it a person, and its name ends like the name of a company/)])
   })
 
   it('a paper dated after the application does not pass as fresh', async () => {
