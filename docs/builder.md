@@ -94,6 +94,72 @@ State lives in `.data/console/interviews/ID.json`, so an interview can be stoppe
 
 `packages/builder/src/spec.ts`. One document: trigger, steps (kind, label, library component or none, config, input mapping, contract fields, exits, prompt, connection), edges, shapes, connections, tests and facts (volumes, failure handling, review points, notes). The model sends patches; arrays are updated by `id` or `name`, `remove: true` deletes. Box ids may not be `request`, `trigger`, `run`, `nodes`, `ports`, `visits`, `each`, `item` or `index`: the engine uses those names for run state and a box with one of them cannot be built into a graph.
 
+A spec may also hold `needs`, `knowledge` and `assistants` (next section). They are left out of a spec that has none of them, so a spec written before they existed reads and writes exactly as it did.
+
+## Documents, chat assistants and routes for other products
+
+Most processes need none of these. Ask AI decides it from what the owner described, and never asks "do you want a chatbot". The code is in `packages/builder/src/documents-chat.ts`.
+
+**What it decides.** `needs: { documents, assistant, api, why }` is the decision, and two lists hold what follows from it:
+
+- `knowledge`: a collection of documents, with `name`, `title`, `holds` (which documents go in), `why`, `audience` (`customers` or `staff`: who the documents were written for), `chunk` and `search` (how they are cut and searched, where that differs from the defaults), `settingsWhy`, `perCustomer` and `api`.
+- `assistants`: a chat assistant, with `name`, `title`, `why`, `instructions`, the collections (`knowledge`, `customerKnowledge`) and `tables` it may read, `tools`, `grounded`, `nothingFound`, `show: { customer, admin }` with `showWhy`, `handover`, and `api` with `apiWhy`.
+
+A patch adds, changes and removes a collection or an assistant by `name`, like the other lists. Of `needs`, `chunk`, `search`, `show` and `handover` a patch sends only the values that change, and a value sent as `null` is taken away. A list that becomes empty leaves the spec again. A collection that is removed leaves the lists of the assistants with it.
+
+**The rules it decides by** are in the prompt in plain words (`SYSTEM_PROMPT` in `interview.ts`):
+
+- Documents are needed when answers or decisions rest on texts the owner keeps (policies, help articles, contracts, manuals) that are too many or change too often for a prompt. A short fixed list of rules goes into a prompt or a decision box. Rows of data are a table, not documents.
+- An assistant is needed when a person asks in their own words and expects the answer in the same conversation. A process that starts from an event and ends in an action needs none, even when it reads documents: then a box looks the passages up (`code/search-knowledge`).
+- Settings: short articles with headings are cut by headings; long running text by paragraphs with a size limit; rule books and contracts that are quoted by clause get `exact` and `terms` beside `keyword`; questions asked in other words than the documents use get `meaning`, only when the workspace has an embedding model; `least` is set when a wrong answer is worse than none. Every choice comes with its reason.
+- What each audience sees: a customer sees `quotes` or `titles` only of documents written for customers, and `none` of staff documents. An admin sees `full` unless told otherwise.
+- Routes for other products: `api` is on only when the owner says that another product, site or app calls in. `needs.api` is true exactly when something has it on.
+
+**It says what it decided.** Whenever the decision is made or changed, code adds one sentence to the builder's message, whatever the model wrote: what the system needs, the reason, and "Tell me if that is not right." The list of changes under the message names the decision and each collection and assistant that was added, changed or removed. When the owner corrects it, the next patch changes `needs` and the lists together.
+
+**It does not ask.** A question that mentions a chatbot, a chat assistant, a knowledge base or a collection of documents is dropped by code unless the builder already decided that documents or a chat are needed. This is a check on the words of the question, so a question that asks the same thing in other words gets through; the prompt is what tells the model not to ask.
+
+**What is checked in code.** A reply that breaks one of these goes back to the model once with the reason in a plain sentence, the same way as any reply that cannot be used:
+
+| Check | Where |
+| --- | --- |
+| `needs` agrees with the two lists, and `needs.api` with what has `api` on | `needsProblems` |
+| A list is not there without a decision | `needsProblems` |
+| The decision, every collection and every assistant has a `why` | `needsProblems` |
+| Settings hold only values the knowledge store accepts (the way of cutting, the ways of searching, the limits of every number, an overlap of at most half the size) | the patch schema and `needsProblems` |
+| Settings come with `settingsWhy`, what a customer sees with `showWhy`, an open route with `apiWhy` | `needsProblems` |
+| An assistant names only collections the spec has, and may read something | `needsProblems` |
+| An assistant names only tables the workspace has | `workspaceProblems` |
+| A customer is shown sources only when every shared collection of the assistant has `audience: customers` | `needsProblems` |
+| `meaning` only when the workspace has an embedding model, and the reason says so | `workspaceProblems` |
+| A `chat` trigger goes with an assistant | `needsProblems` |
+
+The console tells each turn what the workspace has (`WORKSPACE:` in the prompt): the names of its own tables, and whether a provider that can make embeddings is set up. The lists of accepted values are written again in the builder, which may not import the documents package; `packages/builder/test/documents-chat.test.ts` holds them against the real ones.
+
+**What is built.** Generate writes `knowledge.yaml` when the spec has a collection and `assistants.yaml` when it has an assistant, with the entries a blueprint.yaml has (`name`, `title`, `why`, `settings`, `settings_why`, `api`; `name`, `title`, `why`, `workflow`, `settings`). A system that needs neither gets neither file, and every other file is byte for byte what it was. With the decision "neither" written down, `spec.json` differs by that one `needs` key and nothing else does.
+
+- A workflow whose trigger kind is `chat` is one turn of a conversation: `triggers/chat`, then `agents/assistant`, then a decision on `data.handover exists`, then a person. Generate wires `message`, `history`, `settings` and `misses` from the trigger into the assistant box where the spec left them out, and puts `settings` that are not a path back to the trigger's, because the settings of an assistant are saved with the assistant and travel with every message. The assistant of such a folder runs the folder's workflow.
+- A process with another trigger keeps it, and an assistant beside it gets the workflow every assistant gets when it is made by hand (`assistant-NAME`).
+- A collection with `perCustomer` is read through `customerKnowledge`, never by name, and is marked `per_customer` in the file.
+- `meaning` is never written into the settings of the file. It is marked beside them (`search_by_meaning`), because the embedding model it needs is chosen per collection by a person.
+
+**Setting it up.** Deploy applies the two files to the workspace before the bundle is made (`applyDocumentsChat` in `apps/control-api/src/folder-setup.ts`, called from `apps/console/src/documents-chat.ts`), through the functions a blueprint is set up with. Nothing is made twice, and what is there is left as a person set it.
+
+- Each collection is made once, empty, with its settings. The owner adds the documents under Knowledge.
+- Each assistant is made through the assistant service, so every rule of that service holds. One with its own workflow is made at once. One that runs the folder's workflow is made only when that workflow is live, and Deploy makes a draft, so on the first deploy it waits. One that names a table the workspace does not have waits too.
+- The answer of Deploy carries `documentsAndChat`: what was made, what was there, what waits and why, and `notes`, plain sentences about what a person still has to do (add the documents, make the workflow live, choose an embedding model, make a per customer collection for a customer).
+- `POST /api/clients/NAME/documents-chat` does the same without a deploy, for after the workflow went live or a table was applied. The next deploy does it too.
+
+**What is not built.**
+
+- No screen shows `documentsAndChat` yet, and no screen calls the route above. A person who makes the workflow live has to deploy once more for the assistant to be made.
+- The builder does not make tables. An assistant may name only tables the workspace has already.
+- Search by meaning is never turned on by the setup. The note says how a person does it.
+- A per customer collection is not made by the setup, because no customer is known there.
+- "Get the code" of a ready-made system writes neither file: a blueprint sets its own documents and assistants up through `blueprint.json`.
+
+**How this was tried.** With a scripted provider only, as every test of the builder is. The replies in the tests are what a model that follows the rules would send, or one that breaks a rule. So the tests show what the builder does with a decision, that it says it, that code stops a decision that breaks a rule, that the files are right and that a workspace is set up from them. No real model was asked. How well a real model follows these rules (whether it decides "neither" for an invoice process, picks good settings, or keeps `api` off) is not known.
+
 ## What gets written
 
 Into `clients/NAME/` (the folder name is the client name in lower case):
@@ -108,7 +174,9 @@ Into `clients/NAME/` (the folder name is the client name in lower case):
 | `tests/cases.yaml` | Workflow level test cases. When the interview started from a blueprint these are the blueprint's cases, copied as written, and its `fixtures/` folder comes along so every `start: { email: fixtures/x.json }` resolves inside the folder. Without a blueprint it holds the one real example the owner gave (the interview asks once, one tap skips it) or, when skipped, a case marked `madeUp` that is built from the trigger's fields and labelled "Made up sample" |
 | `prompts/KEY.md` | First version of each prompt. The live text lives in the prompt store; Deploy adds it as a new version |
 | `connections.yaml` | Connection names and kinds only. No secret is ever written |
-| `README.md` | The boxes, connections, volumes, failure handling, open points, and test coverage: every place a run can end and which ones a test case reaches |
+| `knowledge.yaml` | Only when the system needs documents: the collections, how each is cut and searched, and why. No document is in it |
+| `assistants.yaml` | Only when the system needs a chat assistant: the assistants, their settings and the workflow each one runs |
+| `README.md` | The boxes, connections, volumes, failure handling, open points, and test coverage: every place a run can end and which ones a test case reaches. With documents or a chat, also what was decided and why |
 | `spec.json` | What the interview learned. Everything above is generated from it |
 | `.jiffy/manifest.json` | Hashes of the generated files |
 
@@ -240,10 +308,15 @@ To read the numbers: the AI is shown the fixed test cases, so passing them does 
 
 Deploy as draft takes the prompt files that changed since they were last taken as new prompt versions (an unchanged file never replaces a screen edit, and when both changed it asks which to keep), creates a bundle and points the `draft` label at it. The bundle holds the workflow's custom components and the local files they import, so a worker runs it without the client folder, and a run that waits for a person finishes on the code it started with. That code runs as it does here: each box in a process of its own, with nothing to import but its own files, zod and the platform packages. A deployment made before this holds only a path: a run of it that needs custom code fails with "Deploy this workflow again", except on a server that has the folder ([client boxes](deploy.md#client-boxes)). Run a test (on the workflow page, the client folder page and Deployments) deploys the draft first when there is none and says so, then runs a sample with a result in plain words: finished, waiting for a person (with a link to the Review queue), failed (the box and the cause) or refused (budget, input that does not fit, a rule, a missing connection). A folder from a blueprint that has no usable case offers "Add the blueprint's sample cases" (`POST /api/clients/:name/add-samples`, which never overwrites a case the owner wrote and does nothing the second time). A test calls no real system by itself: when a draft or staging connection is a real one, it is refused until the owner presses "Run once against your test system" and confirms, each time. A live connection is never called by a test. The run runs the draft in the demo workspace: the model and the ERP are the stand-ins that ship with the backend, so nothing outside the machine is called.
 
+A folder with `knowledge.yaml` or `assistants.yaml` gets its collections of documents and chat assistants set up by the same Deploy, before the bundle is made. See [Documents, chat assistants and routes for other products](#documents-chat-assistants-and-routes-for-other-products) for what is made at once and what waits.
+
 ## Tests
 
 - `packages/builder/test/interview.test.ts`: state machine, patches, question rules.
 - `packages/builder/test/generate-build.test.ts`: golden files, folder writes, compiler errors, build with a scripted provider (type check really runs), accept, reject, stray files.
+- `packages/builder/test/documents-chat.test.ts`: the decisions about documents, chat assistants and routes for other products with a scripted provider, named by the decision (documents only, an assistant with documents, an assistant with a table and no documents, neither, routes on and off, settings for two kinds of documents, a correction by the owner), each check in code, patches, old specs, and that a system that needs neither is byte for byte what it was.
+- `tests/folder-documents-chat.test.ts`: the two files set up on a real platform with a stand-in model: collections empty with their settings, nothing twice, an assistant that waits until its workflow is live or its table is there, and one message answered through the generated chat workflow.
+- `apps/console/test/documents-chat.test.ts`: the same path through the routes of the console: interview, Generate, Deploy, and the setup again once the workflow is live.
 - `packages/builder/test/repair.test.ts`: repair after failed checks with a scripted provider (passes on the second attempt, stops at the cap, stops on a provider error, cannot pass by changing a test).
 - `packages/builder/test/ai-cases.test.ts`: the extra test cases with a scripted provider (asked before the code, added without changing the owner's cases, must pass, cannot be weakened, frozen with accepted code).
 - `packages/builder/test/case-runner.test.ts`: bad input cases, who wrote a case, and cases that did not run.
