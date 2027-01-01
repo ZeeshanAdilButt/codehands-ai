@@ -365,7 +365,8 @@ export class AssistantService {
         const [{ n }] = await tx.query('select coalesce(max(n), 0)::int + 1 as n from conversation_turns where conversation = $1', [row.conversation])
         await tx.query(
           `insert into conversation_turns (tenant_id, id, conversation, n, role, text, status, run_id, by) values ($1,$2,$3,$4,'person',$5,'done',$6,$7) on conflict do nothing`,
-          [row.tenant_id, newId('turn'), row.conversation, n, words, run.id, answered?.answer?.by ?? answered?.answered_by ?? null],
+          // the name as the review has it in its own column, as the customer's turn has the name of who sent it
+          [row.tenant_id, newId('turn'), row.conversation, n, words, run.id, answered?.answered_by ?? answered?.answer?.by ?? null],
         )
       }
       await tx.query(
