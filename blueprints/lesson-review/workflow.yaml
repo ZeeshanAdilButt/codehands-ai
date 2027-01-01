@@ -1,0 +1,165 @@
+workflow: lesson-review
+description: A lesson draft arrives as a file. Three judges answer the same questions about it without seeing each other. Where they differ an editor settles it, and nothing reaches the author before the editor approves it.
+nodes:
+  draft:
+    use: triggers/document
+    label: Draft arrives
+    config: { source: lessons }
+  text:
+    use: code/attachment-text
+    label: Get the text
+    in: { ref: $.trigger.ref, filename: $.trigger.filename, contentType: $.trigger.contentType }
+  readable:
+    use: decisions/rules
+    label: Is there text in it
+    config: { rules: [data.readable == true] }
+    in: { data: $.nodes.text }
+  by_hand:
+    use: reviews/person
+    label: Editor reads it alone
+    config: { who: Editor, question: "There is no text in this file, so nobody judged it. Please read it yourself, or ask for a file with text." }
+    in: { data: $.trigger, why: $.nodes.text.warnings }
+
+  # what the school itself says about this topic, and about writing
+  topic:
+    use: code/draft-topic
+    label: Title and goal
+    in: { text: $.nodes.text.text }
+  goals:
+    use: code/search-knowledge
+    label: Find goal and facts
+    config: { base: school-guide, tags: [goals], max: 2 }
+    in: { question: $.nodes.topic.topic }
+  known:
+    use: decisions/rules
+    label: Is the topic in our documents
+    config: { rules: [data.found == true] }
+    in: { data: $.nodes.goals }
+  no_goals:
+    use: reviews/person
+    label: Judge it without them
+    config: { who: Editor, question: "The school's documents say nothing about this topic, so no judge can hold the facts against them. Approve to have it judged all the same, or reject and add a document first." }
+    in: { data: $.trigger }
+  style:
+    use: code/search-knowledge
+    label: Find our rules for writing
+    config: { base: school-guide, tags: [style], max: 2 }
+    in: { question: How do we write a lesson or an exercise }
+  school:
+    use: code/gather
+    label: Put both together
+    in: { results: $.nodes.goals.passages, more: $.nodes.style.passages }
+
+  # the same questions for all three, and none sees what the others said
+  teacher:
+    use: agents/judge
+    label: Judge as a teacher
+    config:
+      model: fake-fast
+      as: a teacher who has to give this lesson tomorrow
+      checks: &rubric
+        - { id: goal, question: Does it teach the goal that it states? }
+        - { id: facts, question: "Does what it says agree with the school's own documents?" }
+        - { id: words, question: Is every new word explained where it is first used? }
+        - { id: example, question: Is there an example that shows the idea at work? }
+        - { id: practice, question: Does the learner get something to do with the idea?, must: false }
+        - { id: pictures, question: Do the pictures or videos it needs show what the text says they show?, must: false }
+    in: { text: $.nodes.text.text, about: $.nodes.school.list }
+  learner:
+    use: agents/judge
+    label: Judge as a learner
+    config: { model: fake-fast, as: a learner who is new to the topic, checks: *rubric }
+    in: { text: $.nodes.text.text, about: $.nodes.school.list }
+  expert:
+    use: agents/judge
+    label: Judge as an expert
+    config: { model: fake-reader, as: an expert on the topic who checks every fact, checks: *rubric }
+    in: { text: $.nodes.text.text, about: $.nodes.school.list }
+
+  compare:
+    use: code/compare-answers
+    label: Where do they differ
+    in: { teacher: $.nodes.teacher.answers, learner: $.nodes.learner.answers, expert: $.nodes.expert.answers }
+  points:
+    use: code/rubric-points
+    label: Put the reasons beside it
+    in: { rows: $.nodes.compare.rows, teacher: $.nodes.teacher.answers, learner: $.nodes.learner.answers, expert: $.nodes.expert.answers }
+  same:
+    use: decisions/rules
+    label: Do they agree
+    config: { rules: [data.differCount == 0, data.aloneCount == 0, data.silentCount == 0] }
+    in: { data: $.nodes.compare }
+  settle:
+    use: reviews/person
+    label: Editor settles it
+    config: { who: Editor, question: "The judges did not see these points the same way. Write yes, no or does not apply for each one under settled. What you leave empty stays out of the feedback." }
+    in: { data: $.nodes.points.open, why: $.nodes.points.why }
+
+  notes:
+    use: agents/write-feedback
+    label: Write the feedback
+    config: { model: fake-reader, prompt: write-feedback.main, suggestions: 5, tries: 3 }
+    in:
+      draft: $.trigger.filename
+      file: $.trigger.ref
+      text: $.nodes.text.text
+      agreed: $.nodes.points.agreed
+      settled: { first: [$.nodes.settle.data, $.nodes.points.open] }
+      school: $.nodes.school.list
+  editor:
+    use: reviews/person
+    label: Editor approves
+    config: { who: Editor, question: "Should the author get this feedback? Change it, approve it or reject it." }
+    in: { data: $.nodes.notes.feedback, why: $.nodes.notes.why }
+
+  # last look before something is written
+  seen:
+    use: code/claim-once
+    label: Was it given before
+    config: { table: lesson_feedback_done }
+    in: { who: the same text, number: $.nodes.notes.mark, about: {} }
+  again:
+    use: reviews/person
+    label: Again, or a repeat
+    config: { who: Editor, question: There is feedback on this very text already. Approve only when the author should get a second one. }
+    in: { data: $.nodes.editor.data, why: $.nodes.seen.why }
+  store:
+    use: actions/http-request
+    label: Add it to the draft
+    config: { connection: courses, method: POST, path: /draft-feedback }
+    in: { body: { first: [$.nodes.again.data, $.nodes.editor.data] } }
+edges:
+  - draft -> text
+  - text -> readable
+  - readable.yes -> topic
+  - topic -> goals
+  - readable.no -> by_hand
+  - goals -> known
+  - known.yes -> style
+  - known.no -> no_goals
+  - no_goals.approved -> style
+  - style -> school
+  - school -> teacher
+
+  # a judge only gives answers here. What they add up to is for the editor, so every exit goes on
+  - teacher.pass -> learner
+  - teacher.fail -> learner
+  - teacher.unsure -> learner
+  - learner.pass -> expert
+  - learner.fail -> expert
+  - learner.unsure -> expert
+  - expert.pass -> compare
+  - expert.fail -> compare
+  - expert.unsure -> compare
+
+  - compare -> points
+  - points -> same
+  - same.yes -> notes
+  - same.no -> settle
+  - settle.approved -> notes
+  - notes -> editor
+  - editor.approved -> seen
+  - seen.new -> store
+  - seen.same -> again
+  - seen.changed -> again
+  - again.approved -> store
