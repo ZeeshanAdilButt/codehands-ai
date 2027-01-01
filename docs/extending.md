@@ -230,7 +230,7 @@ back to the step that wrote the text. `votes` asks up to five times; each is a p
 can be wrong three times. The same checklist (`packages/core/src/checklist.ts`) is there for other code.
 
 ```yaml
-  check: { use: agents/judge, in: { text: $.nodes.write.text, about: $.trigger.body }, config: { model: claude-haiku-4-5, votes: 3, checks: [{ id: q1, question: "Does it answer what was asked?" }, { id: q2, question: "Is it free of jargon?", must: false }] } }
+  check: { use: agents/judge, in: { text: $.nodes.write.text, about: $.trigger.body }, config: { model: claude-haiku-5-5, votes: 3, checks: [{ id: q1, question: "Does it answer what was asked?" }, { id: q2, question: "Is it free of jargon?", must: false }] } }
 ```
 
 **`code/reconcile`** holds what should be there against what is there, by a key: every record once, the compared fields the
