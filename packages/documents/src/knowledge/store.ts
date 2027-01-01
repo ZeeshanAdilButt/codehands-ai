@@ -544,6 +544,13 @@ export class KnowledgeStore {
       return there.length ? there.map((x) => ({ document, quote: x.text, grade: x.grade })) : [{ document, grade: 2 }]
     }))
     if (gone) warnings.push(`${gone === 1 ? 'A sentence that answers a question is' : `${gone} sentences that answer a question are`} no longer in the document. Any passage of it counted instead.`)
+    // a sentence that runs over the border of two passages is in the document, and no passage can be found for it
+    const quoted = right.flat().filter((x) => x.quote !== undefined)
+    const asCut = new Map<string, string[]>(quoted.map((x) => [x.document, []]))
+    for (const r of held.rows) asCut.get(r.document_id)?.push(flat(textOf(r)))
+    // a document that is off has no passages here, and that is not what this is about
+    const apart = quoted.filter((x) => asCut.get(x.document)!.length && !asCut.get(x.document)!.some((t) => t.includes(flat(x.quote!)))).length
+    if (apart) warnings.push(`${apart === 1 ? 'A sentence that answers a question is' : `${apart} sentences that answer a question are`} in no single passage as the documents are cut now, so no search can find ${apart === 1 ? 'it' : 'them'} and the scores count ${apart === 1 ? 'it' : 'them'} as not found. Give a shorter sentence, or look at another way of cutting.`)
     const listsOf = (held: Pick<Held, 'index'>, methods: SearchMethod[]) => questions.map((q, i) => order(held.index, q.question, { ...s.search, methods, vector: vectors?.[i] }))
     const score = (held: Pick<Held, 'index' | 'rows'>, chunk: ChunkSettings, methods: SearchMethod[], current: boolean): WayScore =>
       ({ chunk, methods, rerank: null, context: held.rows.some((r) => r.context), current, passages: held.rows.length, ...scoresOf(held, right, listsOf(held, methods), s.search) })

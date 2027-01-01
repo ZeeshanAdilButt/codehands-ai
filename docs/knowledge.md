@@ -104,7 +104,8 @@ headings gains less. Look at the scores first: it can only help with passages th
 **Compare ways to search** takes questions with a known answer, also some that no document answers, and says in words if another way
 of cutting or searching is clearly better. Nothing is changed by it. A question can also have the sentence that answers it;
 then only a passage with that sentence counts as right, and not any passage of the document. The sentence is kept and not the
-number of the passage, because numbers change when a document is cut again.
+number of the passage, because numbers change when a document is cut again. A sentence that runs over the border of two
+passages is in no passage as the documents are cut now: it counts as not found, and the comparison says so in `warnings`.
 
 | Score | What it says | Over which questions |
 | --- | --- | --- |
