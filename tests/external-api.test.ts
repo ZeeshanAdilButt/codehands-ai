@@ -380,10 +380,11 @@ describe('the turns of a day', () => {
 
   it('are never counted below nothing', async () => {
     const made = await key('none-taken', { scopes: ['chat'], turnsPerDay: 1 })
-    await p.apiKeys.untake(T, made.id)
-    expect(await p.apiKeys.take(T, made.id)).toBe(true)
-    await p.apiKeys.untake(T, made.id)
-    await p.apiKeys.untake(T, made.id)
+    const day = p.apiKeys.day()
+    await p.apiKeys.untake(T, made.id, day)
+    expect(await p.apiKeys.take(T, made.id, day)).toBe(true)
+    await p.apiKeys.untake(T, made.id, day)
+    await p.apiKeys.untake(T, made.id, day)
     expect((await p.apiKeys.list(T)).find((x) => x.id === made.id)!.turnsToday).toBe(0)
     expect(await p.apiKeys.take(T, made.id)).toBe(true)
     expect(await p.apiKeys.take(T, made.id)).toBe(false)

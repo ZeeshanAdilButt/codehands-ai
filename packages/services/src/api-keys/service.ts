@@ -61,6 +61,8 @@ const COLUMNS = 'id, tenant_id, name, start, scopes, customer, view, assistants,
 const WORKSPACE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$/
 const KEY_ID = /^key_[A-Za-z0-9_-]{1,40}$/
 const SECRET = /^[A-Za-z0-9_-]{20,200}$/
+/** A day as the turn count keeps it. */
+const DAY = /^\d{4}-\d{2}-\d{2}$/
 /** What an unknown key is compared with, so that it takes the same steps as a known one. */
 const NO_HASH = hashToken('no such key')
 /** A busy key writes its last use once in this time, not on every call. */
@@ -199,12 +201,14 @@ export class ApiKeyService {
   }
 
   /**
-   * Counts one chat turn for the key today. False when today's turns are used up (or the key does not exist): the
-   * caller then refuses the turn. One statement, so two calls at once cannot both take the last turn.
+   * Counts one chat turn for the key on a day. False when the turns of that day are used up (or the key does not
+   * exist): the caller then refuses the turn. One statement, so two calls at once cannot both take the last turn.
+   * A caller that may give the turn back reads `day()` first and passes it here and to `untake`, so the turn goes
+   * back to the day it was counted on, also when midnight passes in between.
    */
-  async take(tenantId: string, keyId: string): Promise<boolean> {
+  async take(tenantId: string, keyId: string, day: string = this.day()): Promise<boolean> {
+    if (!DAY.test(day)) throw bad('the day of a turn is a date such as 2027-01-31')
     const db = this.d.root.forTenant(tenantId)
-    const day = this.day()
     const [r] = await db.query(
       `insert into api_key_days (tenant_id, key_id, day, turns)
        select k.tenant_id, k.id, $3::date, 1 from api_keys k where k.tenant_id = $1 and k.id = $2 and (k.turns_per_day is null or k.turns_per_day > 0)
@@ -219,13 +223,18 @@ export class ApiKeyService {
     return true
   }
 
-  /** Gives back a turn that `take` counted for a message that was then refused. The count of the day never goes below nothing. */
-  async untake(tenantId: string, keyId: string): Promise<void> {
-    await this.d.root.forTenant(tenantId).query('update api_key_days set turns = turns - 1 where tenant_id = $1 and key_id = $2 and day = $3::date and turns > 0', [tenantId, keyId, this.day()])
+  /**
+   * Gives back a turn that `take` counted for a message that was then refused. `day` is the day it was counted on,
+   * which is not always the day of the refusal: a turn taken a moment before midnight is given back to the day
+   * before. The count of a day never goes below nothing.
+   */
+  async untake(tenantId: string, keyId: string, day: string): Promise<void> {
+    if (!DAY.test(day)) throw bad('the day of a turn is a date such as 2027-01-31')
+    await this.d.root.forTenant(tenantId).query('update api_key_days set turns = turns - 1 where tenant_id = $1 and key_id = $2 and day = $3::date and turns > 0', [tenantId, keyId, day])
   }
 
-  /** The day a turn counts for: the date in UTC. */
-  private day(): string {
+  /** The day a turn counts for when it is taken now: the date in UTC. */
+  day(): string {
     return this.now().toISOString().slice(0, 10)
   }
 }

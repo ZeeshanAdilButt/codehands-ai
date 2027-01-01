@@ -53,11 +53,11 @@ The other refusals:
 
 | Status | When |
 | --- | --- |
-| `400` | the body is not what the route takes (a field it does not know is refused, not ignored) |
+| `400` | the body is not what the route takes (a field it does not know is refused, not ignored); a text of the body or a name or an id in the address holds a zero character (`\u0000`), which cannot be kept; a name for a new collection that cannot be used |
 | `401` | no key, an unknown, revoked or expired key, or anything that is not a key. One message for all of them |
 | `403` | a good key without the scope of the route; a key that speaks for one customer and names another, or tries to change a collection that is not that customer's, or an assistant; a change to an assistant that no key may make; a workspace that is suspended |
 | `404` | see above |
-| `409` | a name that is taken; a second message while the first is still being answered; a conversation that is closed |
+| `409` | a name that is taken by a collection the key can see; a second message while the first is still being answered; a conversation that is closed |
 | `413` | a body over 25 MB |
 | `429` | the key has used its chat turns for today |
 
@@ -95,8 +95,21 @@ curl -X POST https://flows.example.test/v1/x/collections/help-center/documents \
 ```
 
 - A collection made here is open to other products from the start (its `api` switch is on). `name` is made from the
-  title when it is left out. `409` when the name is taken, also by a collection the key cannot see: names are one per
-  workspace.
+  title when it is left out.
+- Names are one per workspace, whoever a collection belongs to. When the name is taken by a collection the key can
+  see, the answer is `409` and says so. When it is taken by one the key cannot see (of another customer, off the
+  list of the key, or closed to other products), the answer is `400` and says only that the name cannot be used,
+  not that a collection has it. This does not hide that the name is taken: a name that is free would have been
+  made. So a key with `settings.write` can find out, one try at a time, which names are in use in the workspace. It
+  learns nothing else of such a collection: not whose it is, and nothing of what is in it. Do not put anything
+  secret into the name of a collection.
+- The answer to `POST` and `PATCH` of a collection holds its settings only when the key also has `settings.read`.
+  With `documents.read` and not `settings.read` it holds what the list of collections holds. With neither it holds
+  the `name`, `title`, `customer` and `updatedAt`.
+- A text of a call that holds a zero character (`\u0000`) is refused with `400` before anything is written: a
+  name, a title, a tag, a detail, a message, a customer key or a question, and a name, an id or `?customer=` in the
+  address of the call too (`%00`). The content of a document (`data`) is the one exception: zero characters are
+  taken out of it when it is read.
 - A document is text (`data`), or a file: `{ "filename": "terms.pdf", "encoding": "base64", "data": "<base64>" }`.
   The kinds of file that can be read are listed in [knowledge.md](knowledge.md).
 - The `id` of a document is at most 80 letters, digits, dots, dashes and underscores, and not dots alone. Left out,
@@ -144,7 +157,8 @@ for vectors or for lines of context, this asks it for what is missing, which cos
 | `GET /v1/x/conversations/:id/turns/:turn` | `chat` | one turn, by its id or its number |
 
 A key with the `customer` view is told the `name` and `title` of an assistant and nothing else. A key with the
-`admin` view gets the assistant with its settings.
+`admin` view gets the assistant with its settings. Reading an assistant takes the scope `chat`, so the answer to
+`PATCH` holds the settings only when the key has `chat` too. Without it the answer is the `name` and the `title`.
 
 `PATCH` takes `{ title?, settings? }`, and of the settings only these: `instructions`, `nothingFound`, `grounded`,
 `followUps`, `history`, `maxSteps`, `show`, and of `handover` the fields `whenAsked`, `afterMisses`, `topics` and
@@ -204,8 +218,12 @@ While a turn is pending, a second message to the same conversation is refused wi
 **The turns of a day.** With `turnsPerDay` on the key, every call to `ask` that passes the checks above takes one
 turn, and the call after the last one answers `429` until midnight UTC. A message that is refused with `400`, `403`
 or `404` before the turn starts takes none, and neither does one refused with `409` (a closed conversation, or the
-message before it is still being answered). A turn that could not be started (the workflow of the assistant is
-not live, for example) does take one.
+message before it is still being answered). Both are looked at before a turn is taken. Two messages that reach the
+same conversation at the same moment can both pass that look: the one that loses is refused with `409`, and the turn
+it took is given back to the day it was counted on, also when midnight UTC passed in between. For that moment the
+count of the day is one too high, so with one turn left, a third message of the same moment can be answered `429`
+and is right to be sent again. A turn that could not be started (the workflow of the assistant is not live, for
+example) does take one.
 
 ### The answer as a stream of events
 
@@ -244,8 +262,12 @@ data: {"status":"done"}
   piece in `answer`. The steps are there so a page can show that something is happening.
 - What is wrong with the call (`400`, `403`, `404`, `409`, `429`) is answered as plain JSON with that status, before
   any event.
-- A stream that ends without `done` was cut (the connection, or an error on the server). The turn is not lost: read
-  it later with the ids from `started`.
+- When something goes wrong on the server after the stream has begun, the last event is `error` with
+  `{ "status": "failed" }` and nothing else. The words of the error are written to the log of the server and are
+  sent to no key. The turn is not lost: read it later with the ids from `started`. If the failure came before
+  `started` could be sent, there are no ids and `error` is the only event.
+- A stream that ends without `done` and without `error` was cut (the connection). Read the turn later in the same
+  way.
 - Where the API and the worker are one process (the desktop app, a server with no `DATABASE_URL`), the steps of a
   short turn can arrive close together, just before the answer.
 
@@ -317,13 +339,21 @@ workspace, within its lists.
 ## What is built, what was only tried with stand-ins, what is not built
 
 **Built and tested** (`tests/external-api.test.ts`, `tests/external-api-isolation.test.ts`,
-`apps/console/test/route-access.test.ts`)
+`tests/external-api-refusals.test.ts`, `apps/console/test/route-access.test.ts`)
 
 - The seventeen routes above, each with its scope, and the refusal of every other scope, of a session and of
   `AP_API_KEY`.
 - A key of one workspace with the names and ids of another; a key for one customer on the collections and
   conversations of another; collections and assistants with `api` off; the lists of the key; the day limit; the
   customer view of an answer, a turn and the event stream, checked field by field.
+- A turn that somebody else started, read by a key that does not reach a collection the turn read. A text with a
+  zero character in each field and in the address of a call. A name for a new collection that is taken by a
+  collection the key sees and by one it does not see. The answer to a key that may change settings and not read
+  them.
+- A stream that fails on the way, made to fail in the test by a stand-in for the part that reads the events of a
+  run. Other ways a stream can fail were not tried one by one: they all pass the same catch.
+- The rows of one customer in the tables of an assistant are tested in `tests/assistant-customer-rows.test.ts`,
+  through the assistant service and not through these routes.
 - The tests run the API inside the test process on the embedded database.
 
 **Tried only with stand-in models**
