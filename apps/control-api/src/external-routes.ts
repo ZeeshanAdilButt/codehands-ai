@@ -202,6 +202,38 @@ export function mountExternal<E extends { Variables: { tenant: string; role: str
     return row
   }
 
+  /**
+   * Turns as they may be given to this key. A turn that somebody else started (in the console, or with a wider key)
+   * may have read a collection this key does not reach: one off its list, one that is closed to other products, or
+   * one that is gone by now. Of such a turn the key is given no source of that collection, no step that searched it
+   * and no detail of any other step, because a detail can repeat what was read. The text of the answer stays: it is
+   * what the customer was told. Asked once for a call, so a collection is looked up once.
+   */
+  const turnsFor = (tenant: string, key: KeyCaller) => {
+    const known = new Map<string, Promise<boolean>>()
+    const reached = (name: string): Promise<boolean> => {
+      if (!known.has(name)) known.set(name, s.ownership(tenant, name).then((b) => sees(key, b), (e) => { if (e instanceof NotFoundError) return false; throw e }))
+      return known.get(name)!
+    }
+    const narrowed = async (turn: ConversationTurn): Promise<ConversationTurn> => {
+      const reply = turn.reply
+      if (!reply) return turn
+      const searched = (reply.steps ?? []).filter((x) => x.kind === 'search').map((x) => x.name)
+      const names = [...new Set([...(reply.sources ?? []).map((x) => x.base), ...searched])]
+      const closed = new Set<string>()
+      for (const name of names) if (!(await reached(name))) closed.add(name)
+      if (!closed.size) return turn
+      const sources = (reply.sources ?? []).filter((x) => !closed.has(x.base))
+      const left = new Set(sources.map((x) => x.n))
+      const steps = (reply.steps ?? [])
+        // the step that lists the collections of the customer names them all
+        .filter((x) => !(x.kind === 'search' && closed.has(x.name)) && !(x.kind === 'tool' && x.name === 'list-knowledge'))
+        .map((x) => ({ ...x, detail: '' }))
+      return { ...turn, reply: { ...reply, sources, cites: (reply.cites ?? []).filter((n) => left.has(n)), steps } }
+    }
+    return { reached, narrowed }
+  }
+
   // ---- collections of documents ----
 
   app.get('/v1/x/collections', async (c: Context<E>) => {
@@ -341,16 +373,17 @@ export function mountExternal<E extends { Variables: { tenant: string; role: str
       if (e instanceof ConflictError) await p.apiKeys.untake(tenant, key.id)
       throw e
     })
-    const answer = (conv: typeof r.conversation, settings: typeof r.settings, turn: ConversationTurn) => ({ conversation: conversationFor(view, conv), turn: viewFor(settings, view, turn) })
+    const mine = turnsFor(tenant, key)
+    const answer = async (conv: typeof r.conversation, settings: typeof r.settings, turn: ConversationTurn) => ({ conversation: conversationFor(view, conv), turn: viewFor(settings, view, await mine.narrowed(turn)) })
     // 202: the run took longer than a call waits. The turn is pending, and reading it later finishes it
-    if (!streamed) return c.json(answer(r.conversation, r.settings, r.turn), r.turn.status === 'pending' ? 202 : 200)
+    if (!streamed) return c.json(await answer(r.conversation, r.settings, r.turn), r.turn.status === 'pending' ? 202 : 200)
 
     const { kick, waitMs } = p.assistants.deps
     const runId = r.turn.runId
     return streamSSE(c, async (stream) => {
       // no id on an event: the number of a run event says how much the run did, which a customer key is not told
       const send = (event: string, data: unknown) => stream.writeSSE({ event, data: JSON.stringify(data) })
-      await send('started', answer(r.conversation, r.settings, r.turn))
+      await send('started', await answer(r.conversation, r.settings, r.turn))
       const until = Date.now() + (waitMs ?? 60_000)
       let turn = r.turn
       let after = 0
@@ -366,6 +399,8 @@ export function mountExternal<E extends { Variables: { tenant: string; role: str
           after = e.seq
           ended ||= STOPS.includes(e.type)
           const step = liveStep(e)
+          // the name of a search step is the collection it searched
+          if (step?.kind === 'search' && step.name && !(await mine.reached(step.name))) continue
           if (step) await send('step', withoutEmptyDetail(stepFor(r.settings, view, step)))
         }
         const late = Date.now() >= until
@@ -378,7 +413,7 @@ export function mountExternal<E extends { Variables: { tenant: string; role: str
       // read again: the conversation may wait for a person now, and the settings of now say what is shown
       const now = await p.assistants.conversation(tenant, r.conversation.id)
       turn = now.turns.find((t) => t.id === r.turn.id) ?? turn
-      await send('answer', answer(now.conversation, now.settings, turn))
+      await send('answer', await answer(now.conversation, now.settings, turn))
       // `pending`: the time limit passed first. The turn is read later with GET /v1/x/conversations/:id/turns/:turn
       await send('done', { status: turn.status })
     }, async (error) => p.log.error('a streamed answer failed', { workspace: tenant, run: runId, error }))
@@ -391,21 +426,23 @@ export function mountExternal<E extends { Variables: { tenant: string; role: str
     const key = keyOf(c)
     const tenant = k.t(c)
     await conversation(tenant, key, q(c, 'id'), customerOf(key, c.req.query('customer')))
-    return { view: viewOf(key), r: await p.assistants.conversation(tenant, q(c, 'id')) }
+    return { view: viewOf(key), r: await p.assistants.conversation(tenant, q(c, 'id')), mine: turnsFor(tenant, key) }
   }
 
   app.get('/v1/x/conversations/:id', async (c: Context<E>) => {
-    const { view, r } = await read(c)
-    return c.json({ conversation: conversationFor(view, r.conversation), turns: r.turns.map((t) => viewFor(r.settings, view, t)) })
+    const { view, r, mine } = await read(c)
+    const turns: ConversationTurn[] = []
+    for (const t of r.turns) turns.push(await mine.narrowed(t))
+    return c.json({ conversation: conversationFor(view, r.conversation), turns: turns.map((t) => viewFor(r.settings, view, t)) })
   })
 
   // one turn, by its id or its number. This is how a turn that was still pending is read when it is done
   app.get('/v1/x/conversations/:id/turns/:turn', async (c: Context<E>) => {
-    const { view, r } = await read(c)
+    const { view, r, mine } = await read(c)
     const wanted = q(c, 'turn')
     const turn = r.turns.find((t) => t.id === wanted || String(t.n) === wanted)
     if (!turn) throw new HttpError(404, `no turn "${wanted}" in this conversation`)
-    return c.json({ conversation: conversationFor(view, r.conversation), turn: viewFor(r.settings, view, turn) })
+    return c.json({ conversation: conversationFor(view, r.conversation), turn: viewFor(r.settings, view, await mine.narrowed(turn)) })
   })
 }
 

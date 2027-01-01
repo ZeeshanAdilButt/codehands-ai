@@ -289,9 +289,12 @@ workspace, within its lists.
   would read out what the collection routes refuse.
 - An assistant with `customerKnowledge` also searches the collections of the customer of a turn. A turn that a
   key starts searches only those of them that are open to other products and, when the key has `bases`, on the
-  key's list. The others are left out of that turn; the assistant stays reachable. The same conversation read or
-  continued in the console is not narrowed, so an answer given there can rest on a collection the key does not
-  reach, and the key can read that answer in the conversation.
+  key's list. The others are left out of that turn; the assistant stays reachable.
+- The same conversation continued in the console, or with a key that reaches more, is not narrowed there, so a turn
+  of it can rest on a collection this key does not reach. When this key reads such a turn, it gets the text of the
+  answer, which is what the customer was told, and that text can say what the collection holds. It gets no source of
+  that collection, no step that searched it, and no detail of the other steps of that turn. A collection that is
+  closed to other products or removed by now counts as one the key does not reach.
 - This narrowing is sent to the run with the settings of the turn. An assistant on a workflow of its own that
   does not hand `settings` of the trigger to the assistant box is not narrowed (and ignores its other settings
   too).
