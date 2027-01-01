@@ -176,6 +176,10 @@ export interface ConversationTurn {
   cost?: TurnCost
   /** Who wrote it: the person who answered a handover, or who asked from the console. */
   by?: string
+  /** On the turn of an assistant that went to a person: `open` while the person has not answered, then `closed`. */
+  handover?: 'open' | 'closed'
+  /** Why a turn failed, as the run says it. Only the admin view may carry it. */
+  error?: string
 }
 
 export type ConversationStatus = 'open' | 'waiting-person' | 'closed'
@@ -213,17 +217,31 @@ export interface CustomerTurnView {
   sources?: CustomerSourceView[]
 }
 
-/** A turn as the client's own people see it. `sources` is there only when `show.admin` is `full`. */
+/** A step as it leaves the server. `detail` can repeat the text of passages, so it is there only for an admin with `show.admin` `full`. */
+export interface StepView {
+  kind: AssistantStep['kind']
+  name?: string
+  detail?: string
+  found?: number
+}
+
+/**
+ * A turn as the client's own people see it. `text` is the text as it is stored, with its source marks. `sources` and the
+ * `detail` of the steps are there only when `show.admin` is `full`.
+ */
 export interface AdminTurnView extends Omit<CustomerTurnView, 'sources'> {
   runId?: string
   found?: boolean
   question?: string
-  steps?: AssistantStep[]
+  steps?: StepView[]
   cost?: TurnCost
   handover?: AssistantReply['handover']
+  /** Whether the person who was asked has answered yet. */
+  handoverState?: 'open' | 'closed'
   cites?: number[]
   sources?: AssistantSource[]
   by?: string
+  error?: string
 }
 
 export type Audience = 'customer' | 'admin'
