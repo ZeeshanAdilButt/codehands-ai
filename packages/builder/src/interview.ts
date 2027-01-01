@@ -3,7 +3,7 @@ import { z, ZodError } from 'zod'
 import { SessionLostError, tryParseJson, type AiProvider, type ProviderId } from '@ap/ai-providers'
 import { applyPatch, emptySpec, SpecPatchSchema, type ProcessSpec } from './spec.ts'
 import { catalogText, knowledgeToolsText, type CatalogEntry } from './catalog.ts'
-import { asksTheDecision, needsSentence, tablesToMake, workspaceProblems, type WorkspaceFacts } from './documents-chat.ts'
+import { asksTheDecision, needsSentence, tablesToMake, withoutDecisionQuestions, workspaceProblems, type WorkspaceFacts } from './documents-chat.ts'
 import { blueprintPromptText, type BlueprintRef } from './blueprint.ts'
 import { diffSpecs, holdLocked, type SpecChange } from './spec-diff.ts'
 
@@ -228,8 +228,6 @@ export function applyReply(state: InterviewState, reply: TurnReply, now = new Da
     if (problems.length) throw new Error(problems.join(' ').replace(/\.$/, ''))
   }
   const changes = diffSpecs(state.spec, spec)
-  // whether the owner wants a chat or documents is the builder's to decide and to say; it is asked about only once it is needed
-  const decided = !!spec.needs && (spec.needs.documents || spec.needs.assistant)
 
   const questions = state.questions.map((q) =>
     q.status === 'open' && reply.answered.includes(q.id) ? { ...q, status: 'answered' as const, answer: '(answered in a message)' } : q)
@@ -251,13 +249,15 @@ export function applyReply(state: InterviewState, reply: TurnReply, now = new Da
   for (const q of reply.questions) {
     if (nextQ.length >= MAX_QUESTIONS_PER_TURN) break
     if (topics[q.topic].status === 'known' || topics[q.topic].status === 'skipped') continue
-    if (!decided && asksTheDecision(q.text)) continue
+    // whether the owner wants a chat or documents is the builder's to decide and to say, each for itself
+    if (asksTheDecision(q.text, spec.needs)) continue
     const key = norm(q.text)
     if (asked.has(key)) continue
     asked.add(key)
     nextQ.push({ id: `q${state.questions.length + nextQ.length + 1}`, topic: q.topic, text: q.text.trim(), why: q.why?.trim(), status: 'open' })
   }
-  const said = reply.say.trim() || (nextQ.length ? 'A few questions.' : 'Nothing more to ask right now.')
+  // the same question is not put to the owner in the message either
+  const said = withoutDecisionQuestions(reply.say.trim(), spec.needs) || (nextQ.length ? 'A few questions.' : 'Nothing more to ask right now.')
   // a new or changed decision about documents and chat is said in full with its reason, whatever the builder wrote itself
   const decision = spec.needs && changes.some((c) => c.area === 'needs') ? [needsSentence(spec.needs)] : []
   // a table an assistant names that is not there yet is the owner's to make, so the owner reads it whenever a reply touches the assistants

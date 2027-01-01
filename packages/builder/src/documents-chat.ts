@@ -237,9 +237,48 @@ export function workspaceProblems(spec: ProcessSpec, facts: WorkspaceFacts = {})
   return out
 }
 
-/** A question that asks the owner whether they want a chat or a collection of documents. The builder decides that itself. */
-const ASKS_THE_DECISION = /\bchat ?bots?\b|\b(chat|ai) assistants?\b|\bknowledge base\b|\bcollections? of documents\b/i
-export const asksTheDecision = (question: string) => ASKS_THE_DECISION.test(question)
+// ---- questions the builder may not put to the owner ----
+
+/** Words for a chat, and words for a collection of documents. */
+const A_CHAT = /\bchat ?bots?\b|\b(chat|ai|virtual) assistants?\b|\bchat (with|to) (an?|the|your|our) (\w+ )?(assistant|bot)\b|\bassistants? (that|which|who|whom) [\w ]{0,40}\bchat\b|\bchat (window|widget)\b|\blive chat\b/i
+const SOME_DOCUMENTS = /\bknowledge ?bases?\b|\b(collection|library|libraries|repository|repositories|archive)s? of (your |the |our |all |these |those )?(\w+ )?(documents|texts|articles|files)\b|\bdocument (collection|library|libraries|repository|repositories)s?\b/i
+/** Words that ask whether the owner wants something, as against asking about something they have. */
+const DO_YOU_WANT = /\bwould you\b.{0,40}\b(like|want|prefer|need|wish)\b|\bdo you\b.{0,20}\b(want|need|wish)\b|\bwould\b.{0,80}\b(help|be useful|be of use|make sense)\b|\bshould\b.{0,80}\b(be able to|have|get|offer|add|build|set up|make)\b|\b(shall|can|could|may) (we|i)\b.{0,20}\b(add|build|set up|make|give|offer)\b|\b(how|what) about\b|\binterested in\b|\bwant (me|us) to\b|\bwhether you (want|need|would like)\b/i
+
+export type DecisionAsked = 'assistant' | 'documents'
+
+/**
+ * Which of the builder's own decisions a sentence asks the owner to make: whether they want a chat, or a collection
+ * of documents. It goes by the words, so the same question in other words gets through; the prompt is what tells the
+ * model not to ask. A sentence that only speaks of a chat the owner already has ("Which system keeps the transcripts
+ * of your chatbot?") asks for neither.
+ */
+export function decisionsAsked(sentence: string): DecisionAsked[] {
+  if (!DO_YOU_WANT.test(sentence)) return []
+  return [...(A_CHAT.test(sentence) ? ['assistant' as const] : []), ...(SOME_DOCUMENTS.test(sentence) ? ['documents' as const] : [])]
+}
+
+const sentencesOf = (text: string) => text.split(/((?<=[.!?])\s+)/)
+
+/**
+ * A question that asks the owner whether they want a chat or a collection of documents. The builder decides that
+ * itself, so the question is dropped, each half by its own decision: one about a chat unless the builder decided
+ * that an assistant is needed, one about documents unless it decided that documents are needed.
+ */
+export const asksTheDecision = (question: string, needs?: Pick<Needs, 'assistant' | 'documents'>) =>
+  sentencesOf(question).some((s) => decisionsAsked(s).some((d) => !needs?.[d]))
+
+/** The builder's message without the questions of that kind. Only a sentence that ends as a question is taken out. */
+export function withoutDecisionQuestions(say: string, needs?: Pick<Needs, 'assistant' | 'documents'>): string {
+  const parts = sentencesOf(say)
+  const kept: string[] = []
+  for (let i = 0; i < parts.length; i += 2) {
+    const sentence = parts[i]!
+    if (/\?\s*$/.test(sentence) && asksTheDecision(sentence, needs)) continue
+    kept.push(sentence, parts[i + 1] ?? '')
+  }
+  return kept.join('').trim()
+}
 
 // ---- knowledge.yaml and assistants.yaml: the entries, in the shapes blueprint.yaml has ----
 
