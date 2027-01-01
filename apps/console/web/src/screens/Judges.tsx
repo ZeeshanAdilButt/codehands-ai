@@ -47,7 +47,7 @@ function JudgeList() {
             return (
               <li key={j.id} className="ql-row">
                 <span className="ql-what">
-                  <a href={judgeHref(j.id)}><b>{j.name}</b></a>
+                  <a className="jd-name" href={judgeHref(j.id)}><b>{j.name}</b></a>
                   <span className="small muted">{steps(j.workflow, j.nodeId)}, in {nameOf(j.workflow)}</span>
                 </span>
                 <span className="ql-num" data-bad={t.level === 'no'}>

@@ -75,7 +75,7 @@
   .jd-text { max-height: none; }
 }
 /* where the list has one column: the name is the link, a button under it would only take room */
-@media (max-width: 760px) { .jd-open { display: none; } }
+@media (max-width: 760px) { .jd-open { display: none; } .jd-name { display: flex; align-items: center; min-height: 36px; } }
 @media (max-width: 560px) {
   .jd-facts { grid-template-columns: minmax(0, 1fr); gap: 0; } .jd-facts dd { margin-bottom: var(--s3); }
   .jd-mark-row > span:first-child { flex: 1 1 100%; }
