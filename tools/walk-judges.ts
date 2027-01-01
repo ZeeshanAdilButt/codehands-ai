@@ -50,6 +50,7 @@ const LESSONS: Item[] = [
   { subject: 'What a percentage is', body: 'For adults who want to refresh it.', text: 'A percentage is a part of one hundred.\n\nTo work out 20 percent of 50, divide 50 by 100 and multiply by 20. That gives 10.', no: [{ about: 'near the start', quote: '', reason: 'It never says what the reader will be able to do.' }, { about: 'for the reader to do', quote: '', reason: 'There is no exercise.' }], people: ['fail'], reasons: ['missing point'] },
   { subject: 'How to read a bus timetable', body: 'For newcomers to the city.', text: 'With this page you can find the next bus on your own.\n\nLook for the name of your stop, then go down to the hour it is now. The small numbers behind the hour are the minutes.\n\nExample: 14 and 05 25 45 means 14:05, 14:25 and 14:45.', people: ['pass'] },
   { subject: 'Saving a file', body: 'For beginners.', text: 'Use the persistence layer of your editor to serialise the buffer.', no: [{ about: 'new word', quote: 'persistence layer', reason: 'A beginner does not know this word, and it is not explained.' }, { about: 'worked example', quote: '', reason: 'There is no example.' }], people: [] },
+  { subject: 'Changing a bike tube', body: 'For somebody who has the tools at home.', text: 'After this page you can change a tube yourself.\n\nTake the wheel out, lift the tyre off with a lever and pull the old tube out. Put the new one in the same way.\n\nExample: on a city bike this takes about twenty minutes. Try it on a day without rain.', no: [{ about: 'can each step be followed', answer: 'cannot tell', quote: '', reason: 'The text does not say how the wheel comes out, and that differs from bike to bike.' }], people: [] },
 ]
 
 const wordOf = (question: string, item: Item) => item.no?.find((n) => question.toLowerCase().includes(n.about))
@@ -125,5 +126,5 @@ export async function seedJudges(c: ConsoleContext): Promise<Record<string, stri
   for (const [n, i] of LESSONS.entries()) { const run = await start('course-lessons', i, 'Course desk', n * 20 + 3); lessons.push(run); await mark(run, i) }
   const lesson = await q.create(T, { workflow: 'course-lessons', nodeId: 'write', name: 'Lesson is clear', by: 'dana@demo.example', ...versionBody({ ...emptyForm(READY_LISTS[0]), model: 'fake-reader', text: 'output.reply' }) } as never)
   await q.calibrate(T, lesson)
-  return { judge, lesson, reply: replies[0]!, marked: replies[4]!, flawed: replies[8]!, shorter: again.runId }
+  return { judge, lesson, reply: replies[0]!, marked: replies[4]!, flawed: replies[8]!, unsure: lessons.at(-1)!, shorter: again.runId }
 }
