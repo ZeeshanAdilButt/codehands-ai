@@ -15,8 +15,8 @@ export interface PlaygroundDeps {
   samples: (workflow: string) => Promise<Sample[]>
   /** What the menu calls a workflow. */
   titleOf: (workflow: string) => string
-  /** Deploys a draft of a workflow that has none. */
-  makeDraft: (workflow: string) => Promise<{ bundleId: string }>
+  /** Deploys a draft of a workflow that has none. `documentsAndChat` is what that set up besides the workflow, when it did. */
+  makeDraft: (workflow: string) => Promise<{ bundleId: string; documentsAndChat?: unknown }>
   /** Gives the test systems of the workflow what a run needs. */
   prepare: (workflow: string) => Promise<void>
   realSystemsUsed: (ir: unknown, label: string) => Promise<string[]>
@@ -185,7 +185,9 @@ export function playgroundRoutes(api: Hono<Env>, c: ConsoleContext, d: Playgroun
   api.post('/workflows/:name/playground/draft', async (ctx) => {
     const name = ctx.req.param('name')
     const bundle = await versionOf(name)
-    return bundle ? ctx.json({ bundleId: bundle.id }) : ctx.json({ bundleId: (await d.makeDraft(name)).bundleId }, 201)
+    if (bundle) return ctx.json({ bundleId: bundle.id })
+    const made = await d.makeDraft(name)
+    return ctx.json({ bundleId: made.bundleId, ...(made.documentsAndChat ? { documentsAndChat: made.documentsAndChat } : {}) }, 201)
   })
 
   /** The latest tries of a workflow, with what each of them changed. */

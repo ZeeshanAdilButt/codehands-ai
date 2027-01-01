@@ -3,7 +3,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { Hono } from 'hono'
-import { CHAT_APIS, chatBaseUrl, requestFields, type Env } from '@ap/control-api'
+import { CHAT_APIS, chatBaseUrl, requestFields, type DocumentsChatSetup, type Env } from '@ap/control-api'
 import { z, ZodError } from 'zod'
 import { parse as parseYaml } from 'yaml'
 import type { ProviderId } from '@ap/ai-providers'
@@ -781,8 +781,12 @@ export function builderRoutes(c: ConsoleContext) {
     return [...new Set(named)].filter((x) => !there.has(x))
   }
 
-  /** Deploys a client folder as the draft: the check, the prompts, the stand-in systems and a bundle labelled draft. Used by Deploy and by a test run that finds no draft. */
-  const deployFolder = async (name: string, choices: PromptChoices = {}) => {
+  /**
+   * Deploys a client folder as the draft: the check, the prompts, the stand-in systems and a bundle labelled draft. Used by Deploy and by a test run that finds no draft.
+   * `forTest` is that second use: the collections of the folder are set up, because the run needs them, and no
+   * assistant is made or changed, because pressing "test" asks for none.
+   */
+  const deployFolder = async (name: string, choices: PromptChoices = {}, o: { forTest?: boolean } = {}) => {
     needClient(name)
     await loadOwn(name)
     const check = checkClient(cdir(), name, componentsOf(name))
@@ -810,7 +814,7 @@ export function builderRoutes(c: ConsoleContext) {
     }
     needsStaging.push(...(await missingSystems(ir)).filter((x) => !needsStaging.includes(x)))
     // the folder's collections of documents and chat assistants (knowledge.yaml, assistants.yaml); nothing for a folder with neither
-    const documentsAndChat = await setUpDocumentsChat(c.p, TT(), clientSlug(name), dir, { known: bp?.knowledge.map((k) => k.name) })
+    const documentsAndChat = await setUpDocumentsChat(c.p, TT(), clientSlug(name), dir, { known: bp?.knowledge.map((k) => k.name), ...(o.forTest ? { assistants: 'leave' as const } : {}) })
     const bundle = await c.p.services.deployments.createBundle(TT(), { workflow: ir.workflow, ir, codeRef: c.projects.codeRef(TT(), clientSlug(name)), code, by: 'console', promptLabel: 'draft' })
     await c.p.services.deployments.setLabel(TT(), ir.workflow, 'draft', bundle.id, { by: 'console' })
     c.projects.recordRun({ kind: 'deploy', client: clientSlug(name), workspace: TT(), workflow: ir.workflow, bundleId: bundle.id })
@@ -1087,12 +1091,15 @@ export function builderRoutes(c: ConsoleContext) {
     return (await c.p.services.connections.list(TT())).filter((x: any) => x.env === env && !['pglite', 'fake'].includes(x.kind) && text.includes(JSON.stringify(x.name))).map((x: any) => x.name as string)
   }
 
-  /** Deploys a draft of a workflow that has none, from its folder or its blueprint. */
-  const makeDraft = async (src: Source): Promise<{ bundleId: string; promptsSeeded: string[] }> => {
+  /**
+   * Deploys a draft of a workflow that has none, from its folder or its blueprint, for a test. From a folder it
+   * sets up the folder's collections and makes no assistant; `documentsAndChat` says what it did and what waits.
+   */
+  const makeDraft = async (src: Source): Promise<{ bundleId: string; promptsSeeded: string[]; documentsAndChat?: DocumentsChatSetup }> => {
     if (src.kind === 'blueprint') return deployBlueprintDraft(src.bp)
     if (src.kind === 'deployed') throw new HttpError(409, 'This workflow has no draft and Code Hands AI has no files to deploy one from.', { refusal: 'cannot-deploy' })
     try {
-      return await deployFolder(src.name)
+      return await deployFolder(src.name, {}, { forTest: true })
     } catch (e) {
       if (e instanceof HttpError) throw new HttpError(409, `The test could not deploy a draft first. ${e.message}`, { ...e.extra, refusal: 'cannot-deploy' })
       throw e
@@ -1133,7 +1140,7 @@ export function builderRoutes(c: ConsoleContext) {
     if (!input) throw new HttpError(409, src.kind === 'folder' && src.blueprint ? 'This folder has no sample to run yet. Use "Add the blueprint\'s sample cases".' : 'There is no sample input for this workflow yet. Add a test case with a real input, or start an interview and give one real example.', { refusal: 'no-sample' })
     const labels = await c.p.services.deployments.labels(TT(), name)
     const label = b.label ?? 'draft'
-    let deployed: { bundleId: string; promptsSeeded: string[] } | undefined
+    let deployed: { bundleId: string; promptsSeeded: string[]; documentsAndChat?: DocumentsChatSetup } | undefined
     if (!labels[label]) {
       if (label !== 'draft') throw new HttpError(409, `There is no ${label} deployment of this workflow yet. Run the test on the draft, or move the draft to ${label} on the Deployments screen first.`, { refusal: 'not-deployed' })
       deployed = await makeDraft(src)
@@ -1149,7 +1156,8 @@ export function builderRoutes(c: ConsoleContext) {
         ? `A test run never calls a real system, and this workflow is connected to ${real.join(', ')}. Run the test on the draft instead.`
         : `A test run does not call a real system unless you say so. This workflow's test connections are real: ${real.join(', ')}.`, { refusal: 'real-system', systems: real })
     const r = await startRun(name, input, label, src.kind === 'folder' ? src.name : undefined, true)
-    return ctx.json({ runId: r.runId, label, deployedNow: !!deployed, promptsSeeded: deployed?.promptsSeeded ?? [], sample: picked ? { id: picked.id, label: picked.label, expectedStatus: picked.expectedStatus ?? null, expected: picked.expected, madeUp: picked.madeUp } : null }, 202)
+    // what the deploy of this test set up besides the workflow, so nothing appears in the workspace without a word
+    return ctx.json({ runId: r.runId, label, deployedNow: !!deployed, promptsSeeded: deployed?.promptsSeeded ?? [], ...(deployed?.documentsAndChat ? { documentsAndChat: deployed.documentsAndChat } : {}), sample: picked ? { id: picked.id, label: picked.label, expectedStatus: picked.expectedStatus ?? null, expected: picked.expected, madeUp: picked.madeUp } : null }, 202)
   })
 
   /** What a run did, in plain words (the test result panel polls this). */

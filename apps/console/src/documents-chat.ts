@@ -66,6 +66,8 @@ export interface SetUpChoices {
   known?: string[]
   /** Collections that were in the workspace before, which a person now says the assistants of this folder may read. */
   confirm?: string[]
+  /** `leave` for the deploy a test run makes: the collections are set up, and no assistant is made or changed. */
+  assistants?: 'set-up' | 'leave'
 }
 
 /**

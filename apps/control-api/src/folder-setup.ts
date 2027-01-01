@@ -188,6 +188,12 @@ export interface DocumentsChatOptions {
    * folder has no spec.json, and then every entry counts.
    */
   spec?: { collections: string[]; assistants: string[] }
+  /**
+   * `leave`: no assistant is made or changed. For the deploy a test run makes when a folder has no draft yet: the
+   * test needs the collections and the prompts, and somebody who pressed "test" did not ask for an assistant that
+   * customers or other products can reach.
+   */
+  assistants?: 'set-up' | 'leave'
 }
 
 export async function applyDocumentsChat(p: Platform, tenantId: string, o: DocumentsChatOptions): Promise<DocumentsChatSetup> {
@@ -269,6 +275,11 @@ export async function applyDocumentsChat(p: Platform, tenantId: string, o: Docum
       if (cur && mine.assistants.has(a.name)) continue
       out.assistants.waiting.push({ name: a.name, why: NOT_ASKED })
       out.notes.push(`assistants.yaml has the assistant "${a.name}", and the spec of this folder has no assistant of that name, so it was ${cur ? 'not looked at' : 'not made'}. The file was changed by hand, or the owner took the assistant out after that and the file was kept because of the change by hand. Add the assistant in Ask AI if it is wanted, or take it out of the file.`)
+      continue
+    }
+    if (o.assistants === 'leave') {
+      if (cur) out.assistants.there.push(a.name)
+      else wait(a.name, 'a test run sets up the collections of the folder and makes no assistant', 'It is made when the folder is deployed.')
       continue
     }
     if (cur) {
