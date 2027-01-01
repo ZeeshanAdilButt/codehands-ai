@@ -200,7 +200,7 @@ A workflow test the interview gives with a path (`expect: { status, path, text }
 
 The compiler check also checks a box that still needs code against its generated contract (`packages/builder/src/contracts.ts`), so a mapping its code could never accept shows up at Generate, not at deploy. A `contract.ts` edited by hand is trusted and skipped.
 
-Regenerating overwrites a file only if it still matches what was written last time. A file you edited is kept and listed. Generate removes nothing, with one exception: `knowledge.yaml` and `assistants.yaml` are taken away when the spec no longer asks for them and they are still as Generate wrote them (the answer lists them under `removed`), because Deploy sets a workspace up from them when they are there. One that was edited by hand stays and is listed as kept.
+Regenerating overwrites a file only if it still matches what was written last time. A file you edited is kept and listed. Generate removes nothing, with one exception: `knowledge.yaml` and `assistants.yaml` are taken away when the spec no longer asks for them and they are still as Generate wrote them (the answer lists them under `removed`), because Deploy sets a workspace up from them when they are there. One that was edited by hand stays and is listed as kept. The preview on the Ask AI screen says the same before Generate: which of the two it would take away.
 
 ## Choose models by phase
 

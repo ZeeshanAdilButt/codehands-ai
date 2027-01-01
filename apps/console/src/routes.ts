@@ -31,7 +31,7 @@ import { codeRoutes } from './code-routes.ts'
 import { blueprintUnder } from './blueprint-assistants.ts'
 import { platformStep, STEP_NAME } from './step-source.ts'
 import { databaseRoutes } from './database-routes.ts'
-import { assistantsOfFolderNotMade, documentsChatRoutes, searchedWithoutConfirmation, setUpDocumentsChat, workspaceFacts } from './documents-chat.ts'
+import { assistantsOfFolderNotMade, documentsChatRoutes, searchedWithoutConfirmation, setUpDocumentsChat, takenAway, workspaceFacts } from './documents-chat.ts'
 import { licenceRoutes } from './licence-routes.ts'
 import { clientReport } from './report.ts'
 import { playgroundRoutes } from './playground-routes.ts'
@@ -399,7 +399,8 @@ export function builderRoutes(c: ConsoleContext) {
     const before = lastGenerated(s)
     const changes = diffSpecs(before ?? emptySpec(), ProcessSpecSchema.parse(spec))
     const plan = planWrite(clientDir(s.client), g.files)
-    return { generatedBefore: !!before, changes, files: plan.filter((f) => f.status !== 'same'), rebuild: frozenHits(s, plan), stale: staleOf(s) }
+    const files = [...plan.filter((f) => f.status !== 'same'), ...takenAway(clientDir(s.client), g.files)]
+    return { generatedBefore: !!before, changes, files, rebuild: frozenHits(s, plan), stale: staleOf(s) }
   }
 
   api.get('/interviews/:id/changes', (ctx) => ctx.json(changesOf(interview(ctx.req.param('id')))))

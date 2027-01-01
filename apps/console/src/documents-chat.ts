@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { Hono } from 'hono'
@@ -94,6 +95,23 @@ export async function searchedWithoutConfirmation(p: Platform, tenant: string, f
   if (!searched.size) return []
   const asked = [...readDocumentsChat({ knowledge: read(dir, KNOWLEDGE_FILE) }).knowledge.map((k) => k.name), ...(askedBySpec(dir)?.collections ?? [])]
   return collectionsNotOfFolder(p, tenant, folder, asked.filter((n) => searched.has(n)), known)
+}
+
+/**
+ * What Generate would do to the two files it writes only when the spec asks for them, and that are in the folder while
+ * these new files have none: taken away when nobody edited it since the last Generate, else kept. The plan of the other
+ * files does not list them, so the preview asks here. It follows the rule of `writeClientFiles`.
+ */
+export function takenAway(dir: string, files: { path: string }[]): { path: string; status: 'removed' | 'kept' }[] {
+  const textOf = (file: string) => (existsSync(join(dir, file)) ? readFileSync(join(dir, file), 'utf8') : undefined)
+  const manifest: Record<string, string> = JSON.parse(textOf('.jiffy/manifest.json') ?? '{}')
+  const sha = (s: string) => createHash('sha256').update(s).digest('hex')
+  return [KNOWLEDGE_FILE, ASSISTANTS_FILE].flatMap((path) => {
+    const text = files.some((f) => f.path === path) ? undefined : textOf(path)
+    if (text === undefined) return []
+    const own = !!manifest[path] && [text, text.replace(/\r\n/g, '\n')].some((t) => sha(t) === manifest[path])
+    return [{ path, status: own ? ('removed' as const) : ('kept' as const) }]
+  })
 }
 
 export interface SetUpChoices {

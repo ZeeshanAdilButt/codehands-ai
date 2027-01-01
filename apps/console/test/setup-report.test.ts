@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { canMakeNow, needsLooking, otherWaiting, setupLines, testWaitingWords, type DocumentsChat } from '../web/src/setup-report.ts'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { writeClientFiles } from '@ap/builder'
+import { takenAway } from '../src/documents-chat.ts'
+import { canMakeNow, needsLooking, otherWaiting, planWords, setupLines, testWaitingWords, type DocumentsChat } from '../web/src/setup-report.ts'
 
 /** What the screens say about the documents and chat of a folder after a deploy, a test that deployed and a first draft. */
 const nothing: DocumentsChat = { collections: { made: [], there: [], notMade: [] }, assistants: { made: [], there: [], waiting: [] }, notes: [] }
@@ -30,6 +35,26 @@ describe('what a setup made, left and changed', () => {
     const s = { ...nothing, assistants: { made: [], there: [], waiting: [{ name: 'help', why: 'a' }] } }
     expect(otherWaiting([{ name: 'help', why: 'b' }, { name: 'desk', why: 'c' }], s)).toEqual([{ name: 'desk', why: 'c' }])
     expect(otherWaiting(undefined, undefined)).toEqual([])
+  })
+})
+
+describe('what writing the workflow again would do', () => {
+  it('names a file it takes away, and one it keeps because it was edited, as Generate then does', () => {
+    const root = mkdtempSync(join(tmpdir(), 'preview-'))
+    try {
+      const both = [{ path: 'spec.json', content: '{}\n' }, { path: 'knowledge.yaml', content: 'a\n' }, { path: 'assistants.yaml', content: 'b\n' }]
+      const dir = writeClientFiles(root, 'desk', both).dir
+      writeFileSync(join(dir, 'knowledge.yaml'), 'mine\n')
+      const without = both.slice(0, 1)
+      expect(takenAway(dir, both)).toEqual([])
+      const said = takenAway(dir, without)
+      expect(said).toEqual([{ path: 'knowledge.yaml', status: 'kept' }, { path: 'assistants.yaml', status: 'removed' }])
+      expect(planWords(said)).toBe('This would write nothing, take away assistants.yaml, and keep your edits in knowledge.yaml. No other file changes.')
+      const did = writeClientFiles(root, 'desk', without)
+      expect(did).toMatchObject({ removed: ['assistants.yaml'], kept: ['knowledge.yaml'] })
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 })
 

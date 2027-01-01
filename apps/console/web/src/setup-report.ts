@@ -17,6 +17,13 @@ const named = (kind: 'collection' | 'assistant', names: string[]) => `${kind}${n
 const both = (collections: string[], assistants: string[]) => [collections.length ? `the ${named('collection', collections)}` : '', assistants.length ? `the chat ${named('assistant', assistants)}` : ''].filter(Boolean).join(' and ')
 const ended = (why: string) => `${why.replace(/[.\s]+$/, '')}.`
 
+/** What writing the workflow again would do to the files of the folder. */
+export function planWords(files: { path: string; status: 'new' | 'changed' | 'kept' | 'removed' }[]): string {
+  const of = (...wanted: string[]) => files.filter((f) => wanted.includes(f.status)).map((f) => f.path).join(', ')
+  const [write, away, kept] = [of('new', 'changed'), of('removed'), of('kept')]
+  return `This would write ${write || 'nothing'}${away ? `, take away ${away}` : ''}${kept ? `, and keep your edits in ${kept}` : ''}. No other file changes.`
+}
+
 /** One line for each thing the setup did or left, without its notes. Empty when it did and left nothing. */
 export function setupLines(s: DocumentsChat): string[] {
   const changed = s.assistants.changed ?? []
