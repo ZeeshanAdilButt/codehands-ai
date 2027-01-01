@@ -171,6 +171,23 @@ describe('a turn of a conversation is a run', () => {
     expect(asked).toBe(1)
   })
 
+  it('passes a message with braces in it on as it was typed, and replays it', async () => {
+    const message = 'What does {{customer.name}} or {{sources}} mean in the refund of a card fee?'
+    play = () => answer('It takes 5 days [1].')
+    asked = 0
+    const v = await runOnce(p, 'assistant-help', turn(message, { instructions: 'Greet with {{customer.greeting}}.' }))
+    expect(v.run.status).toBe('finished')
+    expect(reply(v)).toMatchObject({ question: message, answer: 'It takes 5 days [1].', found: true })
+    const prompt = v.events.find((e) => e.type === 'call.model')!.data.input.prompt as string
+    expect(prompt).toContain(`The message of the customer:\n${message}\n`)
+    expect(prompt).toContain('Greet with {{customer.greeting}}.')
+    expect(prompt).toContain('Sources:\n[1] Card\n')
+    const again = await p.engine.replay({ tenantId: T, sourceRunId: v.run.id })
+    expect(again.status).toBe('finished')
+    expect(reply((await p.services.runs.get(T, again.runId))!)).toEqual(reply(v))
+    expect(asked).toBe(1)
+  })
+
   it('says what the settings say when the documents do not cover the question', async () => {
     play = () => answer('The moon is about 384,000 km away.')
     const v = await runOnce(p, 'assistant-help', turn('xylophone zeppelin', { nothingFound: 'That is not in our help pages.' }))
