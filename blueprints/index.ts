@@ -8,6 +8,7 @@ import documentIntake from './document-intake/index.ts'
 import nordlineIntake from './nordline-intake/index.ts'
 import wrongDelivery from './wrong-delivery/index.ts'
 import helpCenterAssistant from './help-center-assistant/index.ts'
+import orderDeskAssistant from './order-desk-assistant/index.ts'
 
 /**
  * Every blueprint in the library. Add a new folder, then add it here.
@@ -15,6 +16,7 @@ import helpCenterAssistant from './help-center-assistant/index.ts'
  */
 export const blueprints = [orderIntake, invoiceMatching, supportTicketTriage, leadQualifying, documentIntake, nordlineIntake, wrongDelivery,
   helpCenterAssistant,
+  orderDeskAssistant,
 ]
 
 /** The boxes of every blueprint, each once. The console, the API and the workers load the same ones, so a workflow runs on all of them. */
