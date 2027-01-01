@@ -23,3 +23,16 @@
 .kn-try .input { max-width: 320px; }
 .kn-ways-table th:first-child { min-width: 150px; }
 .kn-legend { margin: 0; padding: var(--s3) var(--s4); max-width: 78ch; }
+/* the test bench: two settings next to each other, and under them the same rows for both */
+.kn-bench { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s5); align-items: start; }
+.kn-side { margin: 0; padding: var(--s3) var(--s4) var(--s4); border: 1px solid var(--line); border-radius: var(--r1); display: flex; flex-direction: column; gap: var(--s3); min-width: 0; }
+.kn-side legend { padding: 0 var(--s2); font-weight: 600; font-size: var(--t-sm); }
+.kn-side .kn-two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.kn-bench-table th[scope='row'] { text-align: left; font-weight: 500; white-space: normal; min-width: 220px; max-width: 46ch; position: static; }
+.kn-bench-table td { white-space: nowrap; }
+.kn-checks { display: flex; flex-direction: column; gap: var(--s2); }
+.cu-rows.kn-versions .what b { font-weight: 600; }
+.kn-old { margin: 0; max-height: 60vh; overflow: auto; padding: var(--s3); background: var(--sunk); border-radius: var(--r1); font: var(--t-xs)/1.6 var(--fm); white-space: pre-wrap; overflow-wrap: anywhere; }
+.kn-details { margin: 0; display: grid; grid-template-columns: minmax(80px, max-content) minmax(0, 1fr); gap: var(--s1) var(--s4); font-size: var(--t-sm); }
+.kn-details dt { color: var(--muted); } .kn-details dd { margin: 0; overflow-wrap: anywhere; }
+@media (max-width: 860px) { .kn-bench { grid-template-columns: minmax(0, 1fr); } }

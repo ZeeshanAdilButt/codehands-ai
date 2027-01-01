@@ -5,6 +5,8 @@ import { Home } from './Home'
 import { People } from './People'
 import { AskInterview, AskList } from './screens/AskAI'
 import { Deployments, Memory, Models, Settings } from './screens/Admin'
+import { ApiKeys } from './screens/ApiKeys'
+import { AssistantList, AssistantPage } from './screens/Assistants'
 import { Client } from './screens/Client'
 import { Blueprints } from './screens/Library'
 import { Connectors } from './screens/Connectors'
@@ -56,6 +58,7 @@ export function agencyRoute(path: string, role: RouteRole): { key: string; el: R
   if (a === 'playground') return { key: '/workflows', el: <PlaygroundMoved /> }
   if (a === 'prompts') return { key: '/prompts', el: <Prompts k={b && decoded(b)} /> }
   if (a === 'knowledge') return { key: '/knowledge', el: d ? <KnowledgeDocument key={`${b} ${d}`} base={decoded(b!)} id={decoded(d)} /> : b ? <KnowledgeBase key={b} name={decoded(b)} /> : <KnowledgeList /> }
+  if (a === 'assistants') return { key: '/assistants', el: b ? <AssistantPage key={b} name={decoded(b)} /> : <AssistantList /> }
   if (a === 'data') return { key: '/data', el: <Data /> }
   if (a === 'customers') return { key: '/customers', el: b ? <Customer key={b} id={decoded(b)} /> : <Customers /> }
   if (a === 'setup') return { key: '/setup', el: <Setup owner={role.owner} projects={role.projects?.info} /> }
@@ -63,6 +66,7 @@ export function agencyRoute(path: string, role: RouteRole): { key: string; el: R
   if (a === 'models') return { key: '/models', el: <Models /> }
   if (a === 'memory') return { key: '/memory', el: <Memory /> }
   if (a === 'people') return { key: '/people', el: role.owner ? <People key={role.tenant} workspace={role.tenant} mine="agency-owner" /> : <OwnerOnly what="Only the agency owner invites people to the agency and to every workspace." /> }
+  if (a === 'api-keys') return { key: '/api-keys', el: role.owner ? <ApiKeys key={role.tenant} /> : <OwnerOnly what="Only the agency owner makes and revokes the keys of other products." /> }
   if (a === 'security' && !role.projects) return { key: '/security', el: role.owner ? <Security /> : <OwnerOnly what="Only the agency owner sees who signed in and decides who needs two-step sign-in." /> }
   if (a === 'retention') return { key: '/retention', el: role.owner ? <Retention key={role.tenant} /> : <OwnerOnly what="Only the agency owner decides how long run data is kept." /> }
   if (a === 'settings') return { key: '/settings', el: role.owner ? <Settings /> : <OwnerOnly what="Only the agency owner changes the AI settings and the saved key." /> }
