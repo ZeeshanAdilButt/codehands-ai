@@ -77,6 +77,61 @@ export interface Reindexed {
   vectors: { done: number; left: number; tokens: number } | null
   warnings: string[]
 }
+/** One side of the test bench: what it sets other than the base does. The rest is as the base has it. */
+export interface BenchSettings { chunk?: Partial<ChunkSettings>; search?: Partial<SearchSettings> }
+export interface BenchSide {
+  /** The complete settings this side ran with. */
+  chunk: ChunkSettings
+  search: SearchSettings
+  /** Passages this way of cutting makes of the documents that are on. */
+  passages: number
+  /** Questions that a document answers, and questions that none answers. A score of no question is null. */
+  answerable: number
+  unanswerable: number
+  /** Questions answered from the right document, or with nothing where nothing is right. */
+  right: number
+  /** Recall at `take`, over the answerable questions: the share of the right sources among the passages handed over. */
+  recall: number | null
+  /** Mean of 1 / place of the first right passage among the ones handed over, over the answerable questions. */
+  mrr: number | null
+  /** nDCG at `take`, over the answerable questions. */
+  ndcg: number | null
+  /** The share of all questions that got no passage at all. */
+  nothing: number
+  /** The same over the questions that no document answers, where nothing is the right answer. */
+  silent: number | null
+  /** Measured here, on this computer, from the question to the passages: the vector of the question, the search, the model that sorts. */
+  ms: { average: number; slowest: number }
+  /** Calls of the model that sorts, how many of them gave no usable answer, and what they took. */
+  modelCalls: number
+  modelFailed: number
+  modelTokens: number
+  costUsd: number
+  /** Tokens the embedding model was sent for this side: the questions, and passages that had no vector. */
+  embeddedTokens: number
+  warnings: string[]
+}
+export interface BenchQuestion {
+  id: number
+  question: string
+  answerable: boolean
+  /** `rank`: the place of the first right passage among the ones handed over, 0 when none was, null when no document answers. */
+  a: { rank: number | null; passages: number }
+  b: { rank: number | null; passages: number }
+  /** The side with the right passage nearer the top, or the one that gave nothing where nothing is right. */
+  better: 'a' | 'b' | 'same'
+}
+export interface BenchRun {
+  /** Its number when it was saved, else null. */
+  id: number | null
+  at: string
+  by: string
+  a: BenchSide
+  b: BenchSide
+  questions: BenchQuestion[]
+  /** For how many questions each side did better. */
+  better: { a: number; b: number; same: number }
+}
 export interface KnowledgeBase {
   name: string
   title: string
@@ -164,6 +219,8 @@ const LINES = 12
 export const REACH = 30
 /** Earlier contents kept for one document. The oldest goes when there are more. */
 export const MOST_VERSIONS = 20
+/** Saved runs of the test bench kept for one base. */
+export const MOST_BENCH_RUNS = 50
 /** Rounds of lines and of vectors in one call of `reindex`, so that it ends in time. What is left is told. */
 const MOST_ROUNDS = 40
 const MOST_DETAILS = 30
@@ -793,15 +850,8 @@ export class KnowledgeStore {
       }
     }
     const docs = (await this.sources(db, base)).filter((d) => d.enabled)
-    const texts = new Map(docs.map((d) => [d.id, flat(d.source.text)]))
-    let gone = 0
-    const right = questions.map((q) => q.documents.flatMap((document): RightSource[] => {
-      const quotes = q.quotes.filter((x) => x.document === document)
-      const there = quotes.filter((x) => texts.get(document)?.includes(flat(x.text)) ?? true)
-      gone += quotes.length - there.length
-      return there.length ? there.map((x) => ({ document, quote: x.text, grade: x.grade })) : [{ document, grade: 2 }]
-    }))
-    if (gone) warnings.push(`${gone === 1 ? 'A sentence that answers a question is' : `${gone} sentences that answer a question are`} no longer in the document. Any passage of it counted instead.`)
+    const { right, gone } = rightOf(questions, docs)
+    if (gone) warnings.push(goneWords(gone))
     const listsOf = (held: Pick<Held, 'index'>, methods: SearchMethod[]) => questions.map((q, i) => order(held.index, q.question, { ...s.search, methods, vector: vectors?.[i] }))
     const score = (held: Pick<Held, 'index' | 'rows'>, chunk: ChunkSettings, methods: SearchMethod[], current: boolean): WayScore =>
       ({ chunk, methods, rerank: null, context: held.rows.some((r) => r.context), current, passages: held.rows.length, ...scoresOf(held, right, listsOf(held, methods), s.search) })
@@ -864,7 +914,147 @@ export class KnowledgeStore {
     }
     return { again, asked, why }
   }
+
+  // ---- the test bench: two complete settings side by side, with what each one found, took and cost ----
+
+  /**
+   * Asks the saved questions under two settings and says what each one found. A side may cut another way: the documents
+   * are then cut in memory, and the passages that are kept stay as they are. Nothing of the base is changed. Unlike
+   * `compare`, a side that names a model to sort is asked once for each question, and a side that searches by meaning has
+   * the embedding model make what it lacks (the vectors of the questions, and of passages that have none), for this run
+   * only. Both can cost money, and the result says how much. With `save` the result is kept, the last ones of a base.
+   */
+  async bench(tenantId: string, base: string, o: { a: BenchSettings; b: BenchSettings; save?: boolean; by: string; signal?: AbortSignal }): Promise<BenchRun> {
+    const db = this.db(tenantId)
+    const b = await this.base(db, base)
+    const questions = await this.questions(tenantId, base)
+    if (!questions.length) throw new BadRequestError('Write a few questions first, each with the document that answers it.')
+    const held = await this.index(tenantId, db, base, b)
+    const docs = (await this.sources(db, base)).filter((d) => d.enabled)
+    const { right, gone } = rightOf(questions, docs)
+    const model = modelOf(b.settings.embedding)
+    const [known] = model ? await db.query(`select strangers->'vectors' as vectors from knowledge_bases where name = $1 and strangers->>'model' = $2`, [base, model]) : []
+    const run = (label: string, given: BenchSettings) => this.benchSide(tenantId, b.settings, held, docs, questions, right, label, given, known?.vectors as number[][] | undefined, o.signal)
+    // one after the other, so that the time of one side is not the waiting for the other
+    const a = await run('A', o.a)
+    const bb = await run('B', o.b)
+    if (gone) for (const s of [a, bb]) s.side.warnings.push(goneWords(gone))
+    const tokens = a.side.embeddedTokens + bb.side.embeddedTokens
+    // what was sent to the embedding model was sent, whether the vectors are kept or not
+    if (tokens) await db.query('update knowledge_bases set embedded_tokens = embedded_tokens + $2 where name = $1', [base, tokens])
+    const each = questions.map((q, i): BenchQuestion => {
+      const answerable = right[i]!.length > 0
+      const [pa, pb] = [a.handed[i]!, bb.handed[i]!]
+      const [ra, rb] = [a.places[i]!, bb.places[i]!]
+      // with an answer: the nearer the top the better, and not handed over at all is the worst. Without one: nothing is right
+      const better = answerable ? (ra === rb ? 'same' : !ra ? 'b' : !rb ? 'a' : ra < rb ? 'a' : 'b') : (pa === 0) === (pb === 0) ? 'same' : pa === 0 ? 'a' : 'b'
+      return { id: q.id, question: q.question, answerable, a: { rank: answerable ? ra : null, passages: pa }, b: { rank: answerable ? rb : null, passages: pb }, better }
+    })
+    const result = { a: a.side, b: bb.side, questions: each, better: { a: each.filter((x) => x.better === 'a').length, b: each.filter((x) => x.better === 'b').length, same: each.filter((x) => x.better === 'same').length } }
+    if (!o.save) return { id: null, at: new Date().toISOString(), by: o.by, ...result }
+    const [kept] = await db.query<{ n: number; created_at: string }>(
+      `insert into knowledge_bench_runs (tenant_id, base, n, by, result) values ($1,$2,(select coalesce(max(n),0)+1 from knowledge_bench_runs where base = $2),$3,$4::jsonb) returning n, created_at`, [tenantId, base, o.by, JSON.stringify(result)])
+    await db.query(`delete from knowledge_bench_runs where base = $1 and n not in (select n from knowledge_bench_runs where base = $1 order by n desc limit ${MOST_BENCH_RUNS})`, [base])
+    return { id: kept!.n, at: iso(kept!.created_at), by: o.by, ...result }
+  }
+
+  /** The saved runs of the test bench, the newest first. */
+  async benchRuns(tenantId: string, base: string): Promise<BenchRun[]> {
+    const db = this.db(tenantId)
+    await this.base(db, base)
+    return (await db.query('select n, by, result, created_at from knowledge_bench_runs where base = $1 order by n desc', [base])).map((r) => ({ id: r.n, at: iso(r.created_at), by: r.by ?? '', ...(r.result as Omit<BenchRun, 'id' | 'at' | 'by'>) }))
+  }
+
+  private async benchSide(tenantId: string, now: KnowledgeSettings, held: Held, docs: { id: string; title: string; tags: string[]; source: SourceText }[], questions: KnowledgeQuestion[], right: RightSource[][], label: string, given: BenchSettings, strangers: number[][] | undefined, signal?: AbortSignal): Promise<{ side: BenchSide; places: number[]; handed: number[] }> {
+    const set = <V extends object>(v: V | undefined) => Object.fromEntries(Object.entries(v ?? {}).filter(([, x]) => x !== undefined)) as Partial<V>
+    const chunk: ChunkSettings = { ...now.chunk, ...set(given.chunk) }
+    const search: SearchSettings = { ...now.search, ...set(given.search) }
+    search.methods = [...new Set(search.methods)]
+    if (search.least === null) delete search.least
+    if (chunk.overlap > chunk.size / 2) throw new BadRequestError(`Side ${label}: passages may repeat at most half of their size.`)
+    if (!search.methods.length) throw new BadRequestError(`Side ${label}: choose at least one way to search.`)
+    const meaning = search.methods.includes('meaning')
+    const choice = now.embedding
+    const embedder = this.o.embedder
+    if (meaning && (!choice || !embedder)) throw new BadRequestError(`Side ${label} asks for search by meaning, and this collection has no embedding model. Choose one in its settings first, or take "meaning" out of this side.`)
+    const warnings: string[] = []
+    const sameCut = JSON.stringify(chunk) === JSON.stringify(now.chunk)
+    let rows: PassageRow[] = held.rows
+    if (!sameCut) {
+      rows = docs.flatMap((d) => { const c = chunkText(d.source, chunk); return c.map((x, i) => ({ ...x, document_id: d.id, n: i + 1, title: d.title, tags: d.tags, of: c.length, embedding: null, context: null })) })
+      if (rows.length > MOST_PASSAGES) throw new BadRequestError(`Side ${label} makes more than ${MOST_PASSAGES.toLocaleString('en-US')} passages. Use longer passages.`)
+      if (held.rows.some((r) => r.context)) warnings.push('This side cuts another way, so it was tried without the lines of context: those belong to the passages as they are cut now.')
+    }
+    let embeddedTokens = 0
+    const lacking = meaning ? rows.filter((r) => !r.embedding) : []
+    if (lacking.length) {
+      // for this run only: nothing is kept, and the tokens are counted
+      const made = new Map<PassageRow, number[]>()
+      for (let i = 0; i < lacking.length; i += AT_ONCE) {
+        const part = lacking.slice(i, i + AT_ONCE)
+        const r = await embedder!.embed(choice!, part.map((x) => asFound(x.title, x)), signal)
+        if (r.vectors.length !== part.length || r.vectors.some((v) => !v?.length)) throw new Error('The embedding model did not answer with one vector for each passage.')
+        embeddedTokens += r.tokens
+        for (const [j, x] of part.entries()) made.set(x, unit(r.vectors[j]!))
+      }
+      rows = rows.map((r) => (made.has(r) ? { ...r, embedding: made.get(r)! } : r))
+      if (sameCut) warnings.push(`${lacking.length === 1 ? 'One passage had' : `${lacking.length} passages had`} no vector. ${lacking.length === 1 ? 'It got one' : 'They got one each'} for this run only.`)
+    }
+    const index = rows === held.rows ? held.index : indexOf(rows, strangers)
+    const sorter = search.rerank ? this.o.model?.(tenantId) : undefined
+    const asked = { calls: 0, failed: 0, tokens: 0, costUsd: 0, why: '' }
+    const lists: Ranked[][] = []
+    const ms: number[] = []
+    for (const q of questions) {
+      const text = q.question.trim().slice(0, LONGEST_QUESTION)
+      const from = performance.now()
+      let vector: number[] | undefined
+      if (meaning) {
+        const r = await embedder!.embed(choice!, [text], signal)
+        if (!r.vectors[0]?.length) throw new Error('The embedding model gave no vector for a question.')
+        embeddedTokens += r.tokens
+        vector = unit(r.vectors[0])
+      }
+      let list = order(index, text, { ...search, vector })
+      if (search.rerank && list.length) {
+        asked.calls++
+        const r = await this.sorted({ rows }, list, sorter, search.rerank, text, signal, search.rerankMode)
+        asked.tokens += r.said.spent.tokens
+        asked.costUsd += r.said.spent.costUsd
+        if (r.said.problem !== undefined) { asked.failed++; asked.why = r.said.problem } else list = r.list
+      }
+      ms.push(performance.now() - from)
+      lists.push(list)
+    }
+    if (asked.failed) warnings.push(`For ${asked.failed} of ${asked.calls} questions ${search.rerank} gave no usable answer, and the order of the search was kept: ${asked.why}`)
+    const s = scoresOf({ index, rows }, right, lists, search)
+    const handed = lists.map((l) => pick(index, l, search).length)
+    return {
+      places: s.places, handed,
+      side: {
+        chunk, search, passages: rows.length, answerable: s.answerable, unanswerable: s.unanswerable, right: s.right, recall: s.recall, mrr: s.mrr, ndcg: s.ndcg,
+        nothing: handed.filter((n) => n === 0).length / handed.length, silent: s.silent,
+        ms: { average: round2(ms.reduce((x, y) => x + y, 0) / ms.length), slowest: round2(Math.max(...ms)) },
+        modelCalls: asked.calls, modelFailed: asked.failed, modelTokens: asked.tokens, costUsd: asked.costUsd, embeddedTokens, warnings,
+      },
+    }
+  }
 }
+
+/** What answers each question: the sentences where some were given and are still in the document, else any passage of it. */
+function rightOf(questions: KnowledgeQuestion[], docs: { id: string; source: SourceText }[]): { right: RightSource[][]; gone: number } {
+  const texts = new Map(docs.map((d) => [d.id, flat(d.source.text)]))
+  let gone = 0
+  const right = questions.map((q) => q.documents.flatMap((document): RightSource[] => {
+    const quotes = q.quotes.filter((x) => x.document === document)
+    const there = quotes.filter((x) => texts.get(document)?.includes(flat(x.text)) ?? true)
+    gone += quotes.length - there.length
+    return there.length ? there.map((x) => ({ document, quote: x.text, grade: x.grade })) : [{ document, grade: 2 }]
+  }))
+  return { right, gone }
+}
+const goneWords = (gone: number) => `${gone === 1 ? 'A sentence that answers a question is' : `${gone} sentences that answer a question are`} no longer in the document. Any passage of it counted instead.`
+const round2 = (n: number) => Math.round(n * 100) / 100
 
 /**
  * Why a run may not read a base, or undefined when it may. The words name the base as the box named it and nothing of
