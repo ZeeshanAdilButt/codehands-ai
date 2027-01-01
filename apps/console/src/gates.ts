@@ -55,6 +55,8 @@ export const CONSOLE_ROUTES: Record<string, Gate> = {
   'GET /api/clients/:name/tables': { perm: 'builder.use' },
   'PUT /api/clients/:name/tables': { perm: 'build.write' },
   'POST /api/clients/:name/tables/apply': { perm: 'tables.apply' },
+  // the folder's collections of documents and chat assistants, set up again without a deploy
+  'POST /api/clients/:name/documents-chat': { perm: 'build.write' },
   'GET /api/clients/:name/rebuild-check': { perm: 'builder.use' },
   'POST /api/clients/:name/continue': { perm: 'builder.use' },
   'POST /api/clients/:name/edit': { perm: 'build.write' },

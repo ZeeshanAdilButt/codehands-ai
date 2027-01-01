@@ -30,6 +30,7 @@ import { focus, ModelChoice, phaseProvider, PlanningPhase, readTotals, reviewReq
 import { codeRoutes } from './code-routes.ts'
 import { platformStep, STEP_NAME } from './step-source.ts'
 import { databaseRoutes } from './database-routes.ts'
+import { documentsChatRoutes, setUpDocumentsChat, workspaceFacts } from './documents-chat.ts'
 import { licenceRoutes } from './licence-routes.ts'
 import { clientReport } from './report.ts'
 import { playgroundRoutes } from './playground-routes.ts'
@@ -309,7 +310,7 @@ export function builderRoutes(c: ConsoleContext) {
       if (prog.events.length > 40) prog.events.splice(0, prog.events.length - 40)
     }
     try {
-      const next = await takeTurn(s, input, { provider: forPhase(provider, phase, choice, s.client), catalog: c.catalog(TT()), models: await models(), connectors: connectorLibraryText(), sessionDir: join(c.projectData, 'scratch', s.id, provider), onProgress: note, built: builtOf(s) }, instruction)
+      const next = await takeTurn(s, input, { provider: forPhase(provider, phase, choice, s.client), catalog: c.catalog(TT()), models: await models(), facts: await workspaceFacts(c.p, TT()), connectors: connectorLibraryText(), sessionDir: join(c.projectData, 'scratch', s.id, provider), onProgress: note, built: builtOf(s) }, instruction)
       c.interviews.save(next)
       c.providers.remember(provider)
       return ctx.json(viewOf(next))
@@ -521,6 +522,7 @@ export function builderRoutes(c: ConsoleContext) {
     tenant: TT, workspaceDir: cdir, clientDir, needClient, componentsOf, loadOwn,
     folderOf: (workflow) => { const s = sourceOf(workflow); return s.kind === 'folder' ? s.name : undefined },
   }))
+  api.route('/', documentsChatRoutes(c, { tenant: TT, clientDir, needClient }))
 
   /** Makes the folder's files again from spec.json and the inputs of the last Generate, and says whether they come out the same. */
   /**
@@ -802,10 +804,12 @@ export function builderRoutes(c: ConsoleContext) {
       else needsStaging.push(x.name)
     }
     needsStaging.push(...(await missingSystems(ir)).filter((x) => !needsStaging.includes(x)))
+    // the folder's collections of documents and chat assistants (knowledge.yaml, assistants.yaml); nothing for a folder with neither
+    const documentsAndChat = await setUpDocumentsChat(c.p, TT(), clientSlug(name), dir)
     const bundle = await c.p.services.deployments.createBundle(TT(), { workflow: ir.workflow, ir, codeRef: c.projects.codeRef(TT(), clientSlug(name)), code, by: 'console', promptLabel: 'draft' })
     await c.p.services.deployments.setLabel(TT(), ir.workflow, 'draft', bundle.id, { by: 'console' })
     c.projects.recordRun({ kind: 'deploy', client: clientSlug(name), workspace: TT(), workflow: ir.workflow, bundleId: bundle.id })
-    return { workflow: ir.workflow, bundleId: bundle.id, promptsSeeded: seeded, promptsKept: kept, promptsReplaced: replaced, needsStaging, ...(samples ? { sampleSystems: samples.systems } : {}) }
+    return { workflow: ir.workflow, bundleId: bundle.id, promptsSeeded: seeded, promptsKept: kept, promptsReplaced: replaced, needsStaging, ...(samples ? { sampleSystems: samples.systems } : {}), ...(documentsAndChat ? { documentsAndChat } : {}) }
   }
   api.post('/clients/:name/deploy', async (ctx) => {
     const b = await body(ctx, z.object({ promptChoices: z.record(z.string(), z.object({ take: z.enum(['screen', 'file']), seen: z.string() })).optional() }))
