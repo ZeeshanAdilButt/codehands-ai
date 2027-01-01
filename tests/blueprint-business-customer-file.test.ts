@@ -1,0 +1,145 @@
+import { describe, it, expect, beforeAll, afterAll } from 'vitest'
+import { platformFor, seedBlueprint, runBlueprintCase, type Platform } from '@ap/control-api'
+import blueprint from '../blueprints/business-customer-file/index.ts'
+import { addressKey, companyKey, personKey } from '../blueprints/business-customer-file/components/schemas.ts'
+
+let p: Platform
+let fakes: Record<string, any>
+const T = 'demo'
+const caseOf = (name: string) => blueprint.cases.find((c) => c.name.startsWith(name))!
+let asked = 0
+/** Each time as a new application: the same name would be the same run. */
+const run = (name: string, answers = caseOf(name).answers) => runBlueprintCase(p, blueprint, T, { ...caseOf(name), name: `${name}${++asked}`, answers })
+const stored = () => fakes.customers.at('/business-customer-files')
+const openReview = async (runId: string) => (await p.services.runs.openReviews(T)).find((r) => r.runId === runId)!
+
+beforeAll(async () => {
+  p = await platformFor(blueprint)
+  fakes = (await seedBlueprint(p, blueprint, T)).fakes
+})
+afterAll(() => p.close())
+
+describe('the file of a new business customer', () => {
+  it('stores exactly what was approved, once, and says what it does not cover', async () => {
+    const before = stored().length
+    const r = await run('1 ')
+    expect(r.ok, r.problems.join('; ')).toBe(true)
+    expect(stored().length).toBe(before + 1)
+    const file = stored().at(-1)
+    const shown = (await p.services.runs.get(T, r.runId))!.nodes.find((n) => n.nodeId === 'open_points')!.output as any
+    expect(file.body).toEqual(shown.file)
+    expect(file.body).toMatchObject({ company: 'Quillmere Trading Ltd', register: { number: '40718862' }, open: [], owners: [{ name: 'Mara Ostrel', percent: 60 }, { name: 'Jonas Verrin', percent: 40 }] })
+    expect(file.body.not_covered).toMatch(/sanctions/)
+    expect(Object.keys(file.body).join(' ')).not.toMatch(/score|risk|account/)
+    // the step tried again with the same key
+    await fakes.customers.request({ method: 'POST', url: '/business-customer-files', idempotencyKey: file.key, body: file.body })
+    expect(stored().length).toBe(before + 1)
+  })
+
+  it('one person is not enough for an unusual file, and the same person twice is still one', async () => {
+    const before = stored().length
+    const yes = { decision: 'approved' as const, by: 'analyst' }
+    const r = await run('2 ', [yes])
+    expect(r.status).toBe('waiting')
+    const open = await openReview(r.runId)
+    await p.services.runs.answerReview(T, open.id, yes, { voter: 'analyst' })
+    await p.worker.drain()
+    expect((await p.services.runs.get(T, r.runId))!.run.status).toBe('waiting')
+    expect(stored().length).toBe(before)
+  })
+
+  it('a no ends it and nothing is stored', async () => {
+    const before = stored().length
+    for (const [name, answers] of [['1 ', [{ decision: 'rejected', by: 'analyst' }]], ['3 ', [{ decision: 'rejected', by: 'analyst' }]], ['2 ', [{ decision: 'approved', by: 'analyst' }, { decision: 'rejected', by: 'second person' }]]] as const) {
+      const r = await run(name, answers as any)
+      expect(r.status, name).toBe('finished')
+      expect(r.path.at(-1), name).not.toBe('store')
+    }
+    expect(stored().length).toBe(before)
+  })
+
+  it('after the analyst cleared up a point, the analyst alone cannot approve it', async () => {
+    const before = stored().length
+    const r = await run('6 ', caseOf('6 ').answers!.slice(0, 2))
+    expect(r.status).toBe('waiting')
+    expect((await openReview(r.runId)).data).toMatchObject({ register: { number: '40718862' } })
+    expect(stored().length).toBe(before)
+  })
+
+  it('a point that a correction made go away, or that somebody took out of the list, still needs its note', async () => {
+    const before = stored().length
+    for (const changes of [{ register: { number: '40718862' } }, { register: { number: '40718862' }, open: [] }]) {
+      const r = await run('6 ', [{ decision: 'approved', by: 'analyst', changes }] as any)
+      expect(r.path.at(-1)).toBe('analyst')
+      expect((await openReview(r.runId)).data.open.map((o: any) => o.point).sort()).toEqual(['differs: address', 'differs: company', 'differs: directors'])
+    }
+    expect(stored().length).toBe(before)
+  })
+
+  it('only reads the register, and has no way to write to it or to a customer', async () => {
+    expect(fakes.register.requests.length).toBeGreaterThan(0)
+    expect(fakes.register.requests.every((r: any) => r.method === 'GET')).toBe(true)
+    const connections = await p.services.connections.list(T)
+    expect(connections.find((c) => c.name === 'company-register')!.readOnly).toBe(true)
+    expect(connections.map((c) => c.name).sort()).toEqual(['company-register', 'customer-file-store'])
+    expect(blueprint.workflowYaml).not.toMatch(/send-email/)
+  })
+})
+
+describe('what counts as the same', () => {
+  it('two ways to write one thing are one, and two things are two', () => {
+    expect(addressKey('14 Quay St., Tarnwick')).toBe(addressKey('14 Quay Street, Tarnwick'))
+    expect(addressKey('14 Quay Street, Tarnwick')).not.toBe(addressKey('41 Quay Street, Tarnwick'))
+    expect(companyKey('HALDEN TRADING LIMITED')).toBe(companyKey('Halden Trading Ltd'))
+    expect(companyKey('Halden Trading (North) Ltd')).not.toBe(companyKey('Halden Trading Ltd'))
+    expect(personKey('Lundh, Petra')).toBe(personKey('Petra Lundh'))
+  })
+})
+
+describe('who owns the company', () => {
+  const box = blueprint.components.find((c) => c.name === 'code/company-file')!
+  const paper = (filename: string, fields: Record<string, unknown>) => ({
+    nodes: { text: { filename, text: '', readByAi: false }, read: { fields, quotes: { owners: ((fields.owners ?? []) as string[]).map((o) => o.replace(':', '')) }, doubts: [] } },
+  })
+  const list = (company: string, owners: string[], file = `${company}.pdf`) => paper(file, { kind: 'shareholder list', company, issued: '2026-12-01', owners })
+  const work = async (...documents: unknown[]) => box.run({
+    input: { documents: [paper('application.pdf', { kind: 'application', company: 'A Ltd', number: '1', issued: '2026-12-07' }), ...documents] },
+    config: box.config.parse({ papers: [{ kind: 'application' }] }), ctx: {} as any,
+  } as any) as Promise<any>
+
+  it('multiplies through three companies and adds up what one person holds in two ways', async () => {
+    const r = await work(list('A Ltd', ['B Ltd: 50', 'Jo Example: 50']), list('B Ltd', ['C Ltd: 50', 'Jo Example: 50']), list('C Ltd', ['Kim Sample: 100']))
+    expect(r.file.owners.map((o: any) => [o.name, o.percent])).toEqual([['Jo Example', 75], ['Kim Sample', 25]])
+    expect(r.points).toEqual([])
+  })
+
+  it('stops at companies that own each other, and says so', async () => {
+    const r = await work(list('A Ltd', ['B Ltd: 100']), list('B Ltd', ['A Ltd: 40', 'Jo Example: 60']))
+    expect(r.points.map((x: any) => x.point)).toEqual(['circle: A Ltd'])
+  })
+
+  it('a company or a trust that nobody explains is a gap and not an owner', async () => {
+    const r = await work(list('A Ltd', ['B Ltd: 40', 'The Example Trust: 60']))
+    expect(r.file.owners).toEqual([])
+    expect(r.points.map((x: any) => x.point)).toEqual(['owner: B Ltd', 'trust: The Example Trust'])
+  })
+
+  it('a number the quoted words do not hold is not used', async () => {
+    const wrong = list('A Ltd', ['Jo Example: 50'])
+    wrong.nodes.read.quotes.owners = ['Jo Example 5']
+    const r = await work(wrong)
+    expect(r.file.owners).toEqual([])
+    expect(r.points[0].what).toMatch(/could not be read with certainty/)
+  })
+
+  it('accepts parts that were rounded, and shows two lists that differ', async () => {
+    const thirds = ['Jo Example: 33.3', 'Kim Sample: 33.3', 'Lou Muster: 33.3']
+    expect((await work(list('A Ltd', thirds))).points).toEqual([])
+    expect((await work(list('A Ltd', thirds), list('A Ltd', ['Jo Example: 100'], 'newer.pdf'))).points.map((x: any) => x.point)).toEqual(['lists: A Ltd'])
+  })
+
+  it('a document that could not be read is a point, so nobody thinks it was looked at', async () => {
+    const r = await work(list('A Ltd', ['Jo Example: 100']), { nodes: { text: { filename: 'photo.jpg', text: '' }, read: null } })
+    expect(r.points.map((x: any) => x.point)).toEqual(['unreadable: photo.jpg'])
+  })
+})

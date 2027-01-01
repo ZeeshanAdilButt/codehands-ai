@@ -1,0 +1,129 @@
+workflow: business-customer-file
+description: The documents of a new business customer are read and compared, and people approve the file. It opens no account and judges no customer.
+nodes:
+  application:
+    use: triggers/email
+    label: Documents arrive
+    config: { mailbox: business-accounts }
+  documents:
+    use: code/pick-documents
+    label: List the documents
+    in: { attachments: $.trigger.attachments }
+  nothing:
+    use: reviews/person
+    label: Nothing is attached
+    config: { who: Analyst, question: This application has no documents. Please ask for them. }
+    in: { data: $.trigger, why: $.nodes.documents.why }
+
+  # every document by itself: only what it says, with the words it was read from
+  each_document:
+    use: flow/for-each
+    label: For each document
+    over: $.nodes.documents.documents
+  text:
+    use: agents/read-file
+    label: Get the text
+    config: { model: fake-reader }
+    in: { ref: $.item.ref, filename: $.item.filename, contentType: $.item.contentType }
+  readable:
+    use: decisions/rules
+    label: Is there text in it
+    config: { rules: [data.readable == true] }
+    in: { data: $.nodes.text }
+  read:
+    use: agents/extract-fields
+    label: Read the document
+    config:
+      model: fake-reader
+      prompt: customer-document.main
+      docType: paper of a business customer
+      quotes: true
+      tries: 2
+      fields:
+        - { name: kind, label: What kind of document it is }
+        - { name: company, label: The company or trust it is about, required: false }
+        - { name: number, label: Number of that company in the register, required: false }
+        - { name: address, label: Address of that company, required: false }
+        - { name: issued, label: The day it was made, type: date, required: false }
+        - { name: directors, label: Directors of that company, list: true, required: false }
+        - { name: owners, label: "Shareholders, each as name: percent", list: true, required: false }
+        - { name: declared, label: Who an application names as owners or controllers, list: true, required: false }
+        - { name: trustees, label: Trustees of a trust, list: true, required: false }
+    in: { text: $.nodes.text.text, filename: $.nodes.text.filename }
+
+  # put together in code, and held against the register
+  company:
+    use: code/company-file
+    label: Build the file
+    config:
+      owner_from: 25
+      papers:
+        - { kind: application }
+        - { kind: shareholder list }
+        - { kind: proof of address, days: 90 }
+    in: { documents: $.nodes.each_document.items }
+  register:
+    use: actions/http-request
+    label: Ask the register
+    config: { connection: company-register, path: "/companies/{number}", okStatuses: [200, 404] }
+    in: { params: { first: [$.nodes.analyst.data.register, $.nodes.company.ask] } }
+    max_visits: 5
+  line_up:
+    use: code/line-up
+    label: Put the register beside it
+    in: { sources: $.nodes.company.sources, register: $.nodes.register, asked: $.nodes.company.ask, corrected: $.nodes.analyst.data.register }
+    max_visits: 5
+  compare:
+    use: code/compare-answers
+    label: Find contradictions
+    config: { name: name, path: answers }
+    in: { sources: $.nodes.line_up.sources }
+    max_visits: 5
+  open_points:
+    use: decisions/open-points
+    label: Is anything open
+    in: { file: $.nodes.company.file, points: $.nodes.company.points, register: $.nodes.line_up.points, compared: $.nodes.compare, special: $.nodes.company.special, before: $.nodes.analyst.data, shown: $.nodes.open_points.file }
+    max_visits: 5
+
+  # people decide
+  analyst:
+    use: reviews/person
+    label: Analyst clears it up
+    config: { who: Analyst, question: "Please clear up each point under open and write under resolved how you did it. Correct the file where it is wrong. Reject it to end here." }
+    in: { data: $.nodes.open_points.file, why: $.nodes.open_points.why }
+    max_visits: 5
+  one:
+    use: reviews/person
+    label: Analyst approves the file
+    config: { who: Analyst, question: Is this file complete and right? Your yes stores the file. It opens no account. }
+    in: { data: $.nodes.open_points.file }
+  two:
+    use: reviews/person
+    label: Two people approve the file
+    config: { who: Analyst and a second person, question: Is this file complete and right? It needs both of you. Your yes stores the file. It opens no account., need: 2 }
+    in: { data: $.nodes.open_points.file, why: $.nodes.open_points.why }
+  store:
+    use: actions/http-request
+    label: Store the file
+    config: { connection: customer-file-store, method: POST, path: /business-customer-files }
+    in: { body: { first: [$.nodes.two.data, $.nodes.one.data] } }
+edges:
+  - application -> documents
+  - documents -> each_document
+  - documents.none -> nothing
+  - each_document -> text
+  - text -> readable
+  - readable.yes -> read
+  # readable.no goes on to the next document, and the file says that this one could not be read
+  - each_document.done -> company
+  - company -> register
+  - register -> line_up
+  - line_up -> compare
+  - compare -> open_points
+  - open_points.clean -> one
+  - open_points.hard -> two
+  - open_points.open -> analyst
+  # the number may be corrected, so the register is asked again and everything is compared anew
+  - analyst.approved -> register
+  - one.approved -> store
+  - two.approved -> store

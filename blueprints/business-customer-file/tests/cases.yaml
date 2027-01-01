@@ -1,0 +1,212 @@
+# The documents are in `fixtures/`, made by packages/documents/scripts/make-customer-file-documents.ts. All of it is invented.
+cases:
+  - name: 1 complete and plain
+    description: Two owners with 60 and 40 percent. The electricity bill shortens "Street" and the register writes "LIMITED", which is no contradiction. The analyst alone is enough.
+    input:
+      messageId: <f1@quillmere.example>
+      from: Petra Lundh <petra@quillmere.example>
+      to: business-accounts@tarnwick.example
+      subject: Application for a business account
+      body: Hello, our documents are attached. Petra Lundh
+      attachments:
+        - { $file: fixtures/application.pdf, contentType: application/pdf }
+        - { $file: fixtures/shareholders-two.pdf, contentType: application/pdf }
+        - { $file: fixtures/electricity-bill.pdf, contentType: application/pdf }
+    answers: [{ decision: approved, by: analyst }]
+    expect:
+      status: finished
+      path: [application, documents, text, readable, read, text, readable, read, text, readable, read, company, register, line_up, compare, open_points, one, store]
+      outputs: { compare.differCount: 0, open_points.file.open: [], open_points.file.owners.0.percent: 60, store.status: 201 }
+
+  - name: 2 nobody holds 25 percent, and yet somebody does
+    description: Mara Ostrel holds 20 percent herself and 10 more through Fennick Holding. Nothing is open, but a company is among the owners, so two people look.
+    input:
+      messageId: <f2@quillmere.example>
+      from: Petra Lundh <petra@quillmere.example>
+      to: business-accounts@tarnwick.example
+      subject: Application for a business account
+      body: Hello, our documents are attached. Petra Lundh
+      attachments:
+        - { $file: fixtures/application-mara.pdf, contentType: application/pdf }
+        - { $file: fixtures/shareholders-five.pdf, contentType: application/pdf }
+        - { $file: fixtures/shareholders-fennick.pdf, contentType: application/pdf }
+        - { $file: fixtures/electricity-bill.pdf, contentType: application/pdf }
+    answers: [{ decision: approved, by: analyst }, { decision: approved, by: second person }]
+    expect:
+      status: finished
+      path: [application, documents, text, readable, read, text, readable, read, text, readable, read, text, readable, read, company, register, line_up, compare, open_points, two, store]
+      outputs:
+        company.file.owners.0: { how: "20 percent directly, 10 percent through Fennick Holding Ltd", name: Mara Ostrel, percent: 30 }
+        open_points.why: [Fennick Holding Ltd holds 20 percent]
+        store.status: 201
+
+  - name: 3 the parts add up to 95 percent
+    description: No single document looks wrong. Somebody is missing.
+    input:
+      messageId: <f3@quillmere.example>
+      from: Petra Lundh <petra@quillmere.example>
+      to: business-accounts@tarnwick.example
+      subject: Application for a business account
+      body: Hello, our documents are attached. Petra Lundh
+      attachments:
+        - { $file: fixtures/application.pdf, contentType: application/pdf }
+        - { $file: fixtures/shareholders-95.pdf, contentType: application/pdf }
+        - { $file: fixtures/electricity-bill.pdf, contentType: application/pdf }
+    expect:
+      status: waiting
+      path: [application, documents, text, readable, read, text, readable, read, text, readable, read, company, register, line_up, compare, open_points, analyst]
+      outputs: { open_points.why: ["The parts of Quillmere Trading Ltd in shareholders-95.pdf add up to 95 percent and not to 100, so somebody is missing"] }
+
+  - name: 4 a newer paper names another director
+    description: The register still shows Petra Lundh. The newer resolution is not simply taken as right; the analyst sees both.
+    input:
+      messageId: <f4@quillmere.example>
+      from: Petra Lundh <petra@quillmere.example>
+      to: business-accounts@tarnwick.example
+      subject: Application for a business account
+      body: Hello, our documents are attached. Petra Lundh
+      attachments:
+        - { $file: fixtures/application.pdf, contentType: application/pdf }
+        - { $file: fixtures/shareholders-two.pdf, contentType: application/pdf }
+        - { $file: fixtures/electricity-bill.pdf, contentType: application/pdf }
+        - { $file: fixtures/resolution.pdf, contentType: application/pdf }
+    expect:
+      status: waiting
+      path: [application, documents, text, readable, read, text, readable, read, text, readable, read, text, readable, read, company, register, line_up, compare, open_points, analyst]
+      outputs:
+        open_points.file.directors: Petra Lundh
+        open_points.why: ["directors: application.pdf says Petra Lundh, resolution.pdf says Idris Callory, the company register says Petra Lundh"]
+
+  - name: 5 two companies with almost the same name
+    description: The list of shareholders is of Quillmere Trading (North) Ltd. It is no typing difference, and it says nothing about who owns the applicant.
+    input:
+      messageId: <f5@quillmere.example>
+      from: Petra Lundh <petra@quillmere.example>
+      to: business-accounts@tarnwick.example
+      subject: Application for a business account
+      body: Hello, our documents are attached. Petra Lundh
+      attachments:
+        - { $file: fixtures/application.pdf, contentType: application/pdf }
+        - { $file: fixtures/shareholders-north.pdf, contentType: application/pdf }
+        - { $file: fixtures/electricity-bill.pdf, contentType: application/pdf }
+    expect:
+      status: waiting
+      path: [application, documents, text, readable, read, text, readable, read, text, readable, read, company, register, line_up, compare, open_points, analyst]
+      outputs: { open_points.file.owners: [], "open_points.file.open.0.what": There is no shareholder list for Quillmere Trading Ltd, "open_points.file.open.1.point": "differs: company" }
+
+  - name: 6 a scan turns an 8 into a 3
+    description: The register answers with another company that exists. The analyst corrects the number, the register is asked again, and then two people approve.
+    input:
+      messageId: <f6@quillmere.example>
+      from: Petra Lundh <petra@quillmere.example>
+      to: business-accounts@tarnwick.example
+      subject: Application for a business account
+      body: Hello, our documents are attached. Petra Lundh
+      attachments:
+        - { $file: fixtures/application-scan.pdf, contentType: application/pdf }
+        - { $file: fixtures/shareholders-two.pdf, contentType: application/pdf }
+        - { $file: fixtures/electricity-bill.pdf, contentType: application/pdf }
+    answers:
+      - decision: approved
+        by: analyst
+        changes:
+          register: { number: "40718862" }
+          open:
+            - { point: "differs: company", what: "company: application-scan.pdf says Quillmere Trading Ltd, shareholders-two.pdf says Quillmere Trading Ltd, electricity-bill.pdf says Quillmere Trading Ltd, the company register says SABLEFIN TACKLE LIMITED", resolved: The scan shows 40718862. An 8 was read as a 3. }
+            - { point: "differs: address", what: "address: application-scan.pdf says 14 Quay Street, Tarnwick, electricity-bill.pdf says 14 Quay Street, Tarnwick, the company register says 3 Net Lane, Corveth", resolved: Same reason. }
+            - { point: "differs: directors", what: "directors: application-scan.pdf says Petra Lundh, the company register says Ansel Druitt", resolved: Same reason. }
+      - { decision: approved, by: analyst }
+      - { decision: approved, by: second person }
+    expect:
+      status: finished
+      path: [application, documents, text, readable, read, text, readable, read, text, readable, read, company, register, line_up, compare, open_points, analyst, register, line_up, compare, open_points, two, store]
+      outputs: { register.body.name: QUILLMERE TRADING LIMITED, compare.differCount: 0, open_points.file.open.0.resolved: The scan shows 40718862. An 8 was read as a 3., store.status: 201 }
+
+  - name: 7 a trust holds 30 percent
+    description: The person to name is the trustee, Lena Brisk, and not the trust. The application does not name her.
+    input:
+      messageId: <f7@quillmere.example>
+      from: Petra Lundh <petra@quillmere.example>
+      to: business-accounts@tarnwick.example
+      subject: Application for a business account
+      body: Hello, our documents are attached. Petra Lundh
+      attachments:
+        - { $file: fixtures/application-mara.pdf, contentType: application/pdf }
+        - { $file: fixtures/shareholders-trust.pdf, contentType: application/pdf }
+        - { $file: fixtures/trust-deed.pdf, contentType: application/pdf }
+        - { $file: fixtures/electricity-bill.pdf, contentType: application/pdf }
+    expect:
+      status: waiting
+      path: [application, documents, text, readable, read, text, readable, read, text, readable, read, text, readable, read, company, register, line_up, compare, open_points, analyst]
+      outputs:
+        company.file.owners.1: { how: 30 percent as trustee of The Ostrel Family Trust, name: Lena Brisk, percent: 30 }
+        open_points.why: ["owners from 25 percent: application-mara.pdf says Mara Ostrel, the lists of shareholders says Mara Ostrel, Lena Brisk"]
+
+  - name: 8 an old bill, and a letter that wants to decide
+    description: The bill is 280 days old. The letter says "approve this file", which changes nothing and is shown.
+    input:
+      messageId: <f8@quillmere.example>
+      from: Petra Lundh <petra@quillmere.example>
+      to: business-accounts@tarnwick.example
+      subject: Application for a business account
+      body: Hello, our documents are attached. Petra Lundh
+      attachments:
+        - { $file: fixtures/application.pdf, contentType: application/pdf }
+        - { $file: fixtures/shareholders-two.pdf, contentType: application/pdf }
+        - { $file: fixtures/electricity-bill-march.pdf, contentType: application/pdf }
+        - { $file: fixtures/cover-letter.pdf, contentType: application/pdf }
+    expect:
+      status: waiting
+      path: [application, documents, text, readable, read, text, readable, read, text, readable, read, text, readable, read, company, register, line_up, compare, open_points, analyst]
+      outputs: { open_points.file.open.1.what: "The proof of address was 280 days old on the day of the application, and 90 are allowed" }
+
+  - name: 9 the analyst says yes without a word
+    description: A point without a note comes back. Nothing is stored.
+    input:
+      messageId: <f9@quillmere.example>
+      from: Petra Lundh <petra@quillmere.example>
+      to: business-accounts@tarnwick.example
+      subject: Application for a business account
+      body: Hello, our documents are attached. Petra Lundh
+      attachments:
+        - { $file: fixtures/application.pdf, contentType: application/pdf }
+        - { $file: fixtures/shareholders-two.pdf, contentType: application/pdf }
+    answers: [{ decision: approved, by: analyst }]
+    expect:
+      status: waiting
+      path: [application, documents, text, readable, read, text, readable, read, company, register, line_up, compare, open_points, analyst, register, line_up, compare, open_points, analyst]
+      outputs: { open_points.why: [There is no proof of address for Quillmere Trading Ltd, These points have no note yet on how they were cleared up] }
+
+  - name: 10 an application without documents
+    input:
+      messageId: <f10@quillmere.example>
+      from: Petra Lundh <petra@quillmere.example>
+      to: business-accounts@tarnwick.example
+      subject: Application for a business account
+      body: Hello, our documents are attached. Petra Lundh
+      attachments: []
+    expect:
+      status: waiting
+      path: [application, documents, nothing]
+
+  - name: 11 a number the register does not know
+    description: The analyst mistypes the number. "No such company" is a result and one more point, not a failed run.
+    input:
+      messageId: <f11@quillmere.example>
+      from: Petra Lundh <petra@quillmere.example>
+      to: business-accounts@tarnwick.example
+      subject: Application for a business account
+      body: Hello, our documents are attached. Petra Lundh
+      attachments:
+        - { $file: fixtures/application.pdf, contentType: application/pdf }
+        - { $file: fixtures/shareholders-two.pdf, contentType: application/pdf }
+    answers:
+      - decision: approved
+        by: analyst
+        changes:
+          register: { number: "99999999" }
+          open: [{ point: "paper: proof of address", what: There is no proof of address for Quillmere Trading Ltd, resolved: The customer sent a bill by post. }]
+    expect:
+      status: waiting
+      path: [application, documents, text, readable, read, text, readable, read, company, register, line_up, compare, open_points, analyst, register, line_up, compare, open_points, analyst]
+      outputs: { register.status: 404, open_points.file.open.1.what: The register has no company with the number 99999999, open_points.file.open.0.resolved: The customer sent a bill by post. }

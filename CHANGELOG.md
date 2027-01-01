@@ -93,6 +93,9 @@ prompt, without votes and examples. It reads a stored "unsure" as not passed. Ma
   the rule beside it, and required topics that no clause is about are named. A lawyer decides on every contract. It gives no legal advice.
 - A ready-made workflow for lesson drafts, `lesson-review`: three judges answer the same questions as a teacher, a learner and an expert, a person
   settles what they see differently, and the author gets a few suggestions after an editor approved them.
+- Two more samples, tested with a scripted model only: `business-customer-file` (the papers of a new business customer, held
+  against each other and a company register; it opens no account and claims no compliance) and `record-migration` (from an
+  old system to a new one: an agent proposes the mapping, code converts, and both sides are compared record by record).
 
 ### Fixed
 
