@@ -82,6 +82,9 @@ before runs has no number after the next upgrade: it is used, but the screen say
   settings, or one click on Home. A run says who answered. Existing deployments keep practice answers until you change them.
 - Steps for any trade: `code/gather` (one list out of a loop, and what is missing from it), `code/compare-answers` (where sources agree and differ), `agents/judge` (rates a text against your questions; the cases it cannot tell go to a person) and `code/reconcile` (what should be there against what is there). `agents/extract-fields` and `code/fill-letter` moved from two blueprints into the library. Extract fields can check in code that the words of each value are in the text, and take lists. A client folder with a component of its own under one of the four new names has to rename it. See "Parts for any trade" in `docs/extending.md`.
 - The settings of these steps are fields on the canvas, such as the questions of a judge, instead of JSON.
+- Two more samples, tested with a scripted model only: `business-customer-file` (the papers of a new business customer, held
+  against each other and a company register; it opens no account and claims no compliance) and `record-migration` (from an
+  old system to a new one: an agent proposes the mapping, code converts, and both sides are compared record by record).
 
 ### Fixed
 

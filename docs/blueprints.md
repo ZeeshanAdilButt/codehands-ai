@@ -15,6 +15,8 @@ Everything here runs in the demo engine with fakes. No blueprint calls a paid mo
 | `document-intake` | legal, property, insurance, hr, finance | Contracts and forms become typed records; missing required fields go to the back office | back office | 7 cases, passing |
 | `nordline-intake` | wholesale, distribution | The mixed mailbox of a made-up wholesaler. Orders as sheets, PDFs or typed into the email are read, checked line by line against the ERP and booked once. Packing lists are checked too | order desk | 15 cases, passing |
 | `wrong-delivery` | wholesale, distribution | From a complaint to a credit note. It asks the customer once for what is missing, waits days for the reply, works out the credit in code | one person, two above 500 | 7 cases, passing |
+| `business-customer-file` | banking, payments, leasing | The papers of a new business customer are read, held against each other and the company register, and the owners worked out through other companies and trusts. It opens no account, gives no risk score and is not a compliance product | analyst, and a second person for the unusual files | 10 cases, passing |
+| `record-migration` | modernization, software, wholesale | An export of an old system moves to a new one. A long-running agent only proposes what the old fields mean, code converts, and the new system is read back and compared record by record. The old system is only read | owner of the data, and two people sign | 9 cases, passing |
 
 Run them:
 
