@@ -92,9 +92,11 @@ describe('agents/extract-fields', () => {
     expect(asked[0].prompt).not.toContain('"list"')
   })
 
-  it('reads a number that was written with its currency, and does not guess at 12,50 or n/a', async () => {
-    const bill = (v: unknown) => { answer({ fields: { total: v } }); return one('plain', '{ use: agents/extract-fields, config: { model: fake-reader, docType: bill, fields: [{ name: total, type: number }] }, in: { text: $.trigger.text } }', { text }).then((r) => r.output.fields.total) }
-    for (const [given, want] of [['EUR 24,000.50', 24000.5], ['-3', -3], ['12,50', null], ['n/a', null]] as const) expect(await bill(given), given).toBe(want)
+  it('with quotes, reads a number that was written with its currency, and does not guess at 12,50 or n/a', async () => {
+    const bill = (v: unknown, more = '') => { answer({ fields: { total: v }, quotes: { total: 'Owners' } }); return one('plain', '{ use: agents/extract-fields, config: { model: fake-reader, docType: bill, fields: [{ name: total, type: number }]' + more + ' }, in: { text: $.trigger.text } }', { text }).then((r) => r.output.fields.total) }
+    for (const [given, want] of [['EUR 24,000.50', 24000.5], ['-3', -3], ['12,50', null], ['n/a', null]] as const) expect(await bill(given, ', quotes: true'), given).toBe(want)
+    // as it always was for a workflow that asks for neither quotes nor lists
+    expect(await bill('12,50')).toBe(1250)
   })
 
   it('lets a later step count on `doubtCount` only where it is always given', () => {

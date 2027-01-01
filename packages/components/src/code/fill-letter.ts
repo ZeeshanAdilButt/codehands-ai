@@ -23,7 +23,7 @@ export default defineComponent({
   check: ({ config, in: given }) => (given.re === undefined && !config.subject ? ['it needs a subject: map `re` to the subject of the email it answers, or set `subject`'] : []),
   async run({ input, config }) {
     const show = (name: string, v: unknown): string => {
-      if (Array.isArray(v)) return v.map((x) => `- ${show(name, x)}`).join('\n')
+      if (Array.isArray(v)) return v.map((x) => `- ${typeof x === 'number' ? x : show(name, x)}`).join('\n')
       if (typeof v === 'number') return config.money.includes(name) ? money(v) : v.toLocaleString('en-US')
       if (v !== null && typeof v === 'object') throw new InputError(`"${name}" holds several fields, and a letter can only show a text, a number or a list of them`)
       return String(v)

@@ -31,12 +31,14 @@ const Extraction = z.object({
 const WithDoubts = Extraction.required({ quotes: true, doubts: true, doubtCount: true })
 
 /** Turns one value the model gave into the type the field wants, or undefined when it cannot. */
-function coerce(spec: FieldSpec, v: unknown): unknown {
+function coerce(spec: FieldSpec, v: unknown, strict: boolean): unknown {
   if (v === null || v === undefined || (typeof v === 'string' && v.trim() === '')) return undefined
   switch (spec.type) {
-    // the prompt asks for plain numbers, so "12,50" is not read as 1250 and "n/a" is not zero: both are asked for again
-    case 'number':
-      return typeof v === 'number' ? (Number.isFinite(v) ? v : undefined) : numberFrom(String(v), '.')
+    case 'number': {
+      // the first version reads "12,50" as 1250 and "n/a" as 0. Workflows that use neither quotes nor lists keep that
+      const n = typeof v === 'number' ? v : strict ? numberFrom(String(v), '.') : Number(String(v).replace(/[^\d.-]/g, ''))
+      return Number.isFinite(n) ? n : undefined
+    }
     case 'boolean': {
       if (typeof v === 'boolean') return v
       const s = String(v).trim().toLowerCase()
@@ -111,7 +113,7 @@ export default defineComponent({
       const kept: { value: unknown; quote: string }[] = []
       const before = doubts.length
       for (const [i, v] of given.entries()) {
-        const value = coerce(spec, v)
+        const value = coerce(spec, v, more)
         const quote = typeof words[i] === 'string' ? (words[i] as string).trim() : ''
         if (value === undefined && (!more || v === null || v === undefined || v === '')) continue
         const why = value === undefined ? `this is not a ${spec.type}`

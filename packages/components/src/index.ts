@@ -44,7 +44,8 @@ export * from './long-run/runner.ts'
 export * from './long-run/context.ts'
 export * from './long-run/prompts.ts'
 
-export const library = [emailTrigger, slackTrigger, classify, readOrder, readFile, pickDocuments, attachmentText, searchKnowledge, claimOnce, verifyErp, checks, person, erpCreateOrder, forEach, wait, runWorkflow, factCheck, sendEmail, httpRequest, callTool, linkFields, rules, documentTrigger, longRun, extractFields, fillLetter, gather, compareAnswers, judge, reconcile]
+export const library = [emailTrigger, slackTrigger, classify, readOrder, readFile, pickDocuments, attachmentText, searchKnowledge, claimOnce, verifyErp, checks, person, erpCreateOrder, forEach, wait, runWorkflow, factCheck, sendEmail, httpRequest, callTool, linkFields, rules, documentTrigger, longRun,
+  extractFields, fillLetter, gather, compareAnswers, judge, reconcile]
 
 /** The component library, plus any components a client repo adds. */
 export function createRegistry(extra: ComponentDef[] = []): ComponentRegistry {

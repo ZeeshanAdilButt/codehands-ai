@@ -3,7 +3,7 @@ import { z } from 'zod'
 /**
  * Judging an open text, such as a reply or a report, with a list of small questions. A model answers each question and
  * copies the words it relied on. What the answers add up to is worked out here, in code, so the same answers always give
- * the same result. Used by the judges on the Quality screen and by the box `agents/judge`.
+ * the same result. Made for the box `agents/judge` and for the judges on the Quality screen.
  *
  * Every question is asked so that yes is the good answer: "Does the reply answer what was asked?".
  */

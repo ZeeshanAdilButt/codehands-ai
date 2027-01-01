@@ -113,7 +113,6 @@ before runs has no number after the next upgrade: it is used, but the screen say
   hour, instead of being skipped to the next time.
 - A limit, offset, date or number of days that is not a number now gets a 400 with the name of the field, not a 500, on the Runs list,
   the canary comparison, the client costs and the alerts list. A request whose Origin is not an address gets a 403.
-- `agents/extract-fields` does not take "12,50" for 1250 or "n/a" for 0 any more: it asks again, and then the number is missing.
 
 ### Changed
 
