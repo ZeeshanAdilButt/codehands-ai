@@ -160,8 +160,8 @@ class Turn {
     if (known) return known.n
     if (this.sources.length >= max) return undefined
     const n = this.sources.length + 1
-    // `link` (the `url` detail of the document) is not set: a passage does not carry its document's details yet
-    this.sources.push({ n, id: p.id, base, document: p.document, title: p.title, ...(p.heading ? { heading: p.heading } : {}), page: p.page, text: p.text, match: p.match, by: Object.keys(p.by ?? {}).sort() })
+    // `link` is the `url` detail of the document, which the knowledge store hands on only when it is a web address
+    this.sources.push({ n, id: p.id, base, document: p.document, title: p.title, ...(p.heading ? { heading: p.heading } : {}), page: p.page, text: p.text, match: p.match, by: Object.keys(p.by ?? {}).sort(), ...(typeof p.link === 'string' && p.link ? { link: p.link } : {}) })
     return n
   }
 

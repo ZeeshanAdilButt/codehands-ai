@@ -101,6 +101,12 @@ apps         console, control-api, worker, ingress, builder
 
 One rule: a layer may only import the layers above it in this list. `components` imports `core` and `ports`, never `adapters` or `runtime`. A lint check enforces it in CI. This is what keeps a component testable on its own and runnable on any plane.
 
+Three parts of the library make a chat that answers from documents (built after this design; see [assistants.md](assistants.md)):
+
+- `triggers/chat` (trigger): one message of a conversation starts a run, with the earlier turns and the settings of the assistant in its input, so the run is the turn.
+- `agents/assistant` (agent): answers from the collections, tables and tools its settings allow, with numbered sources, and says when nothing was found or a person should take over.
+- `list-knowledge` (tool): lists the collections of documents the run may read; the assistant uses it to find those of the customer of its conversation.
+
 ### The connection factory
 
 You mentioned a factory for databases. This is where it lives. A component asks `ctx.connections.database('orders_db')` and gets a `Database` port. The factory:

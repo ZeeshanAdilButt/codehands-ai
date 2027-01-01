@@ -362,6 +362,14 @@ export async function createPlatform(o: PlatformOptions = {}) {
     root, deployments, prompts, starter: ingress,
     settings: (value) => AssistantSettingsSchema.parse(value),
     promptTexts: assistantPrompts,
+    // the service does not know the documents package: this is all it learns of a collection, to refuse a list that cannot work
+    collection: async (tenantId, name) => {
+      const c = await knowledge.ownership(tenantId, name).catch((e) => {
+        if ((e as { kind?: string })?.kind === 'not_found') return undefined
+        throw e
+      })
+      return c && { customer: c.customer, workflows: c.access.workflows }
+    },
     // with the embedded database the worker is this process, so a message that waits for its answer runs one pass of
     // it; with DATABASE_URL set the worker process does the work and the message only waits
     kick: o.databaseUrl ?? env.DATABASE_URL ? undefined : () => worker.safeTick(),

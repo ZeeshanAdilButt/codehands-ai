@@ -1,0 +1,31 @@
+cases:
+  - name: a meal on a trip over the limit is laid next to the rule and waits for a person
+    input: { claimId: C-101, claimant: Rosa Imani, category: meal on a work trip, item: dinner on the way to the Dunmore site, amount: 52, spentOn: "2026-11-02", submittedOn: "2026-11-06", receipt: true }
+    expect:
+      status: waiting
+      path: [claim, find, check, decide]
+      # the first point names the rule on meals of a trip
+      outputs: { find.found: true, check.covered: true, check.points.0.passage: "meals#1" }
+
+  - name: a train fare with a receipt is approved by the finance lead
+    input: { claimId: C-102, claimant: Tomas Reid, category: train fare, item: standard class return to the Dunmore site, amount: 28, spentOn: "2026-11-03", submittedOn: "2026-11-04", receipt: true }
+    answers: [{ decision: approved, by: finance lead, comment: "Standard class, receipt seen." }]
+    expect:
+      status: finished
+      path: [claim, find, check, decide]
+      outputs: { decide.decision: approved, decide.by: finance lead }
+
+  - name: a claim with no rule says so and is rejected by the finance lead
+    input: { claimId: C-103, claimant: Jun Park, category: gym membership, item: yearly gym pass, amount: 300, spentOn: "2026-11-01", submittedOn: "2026-11-05", receipt: false }
+    answers: [{ decision: rejected, by: finance lead, comment: "The company does not cover this." }]
+    expect:
+      status: finished
+      path: [claim, find, check, decide]
+      outputs: { find.found: false, check.covered: false, check.points: [], check.look: ["No rule was found for this claim.", "No receipt is attached to this claim."], decide.decision: rejected }
+
+  - name: a quote that is not in the rules is sent back and listed correctly the second time
+    input: { claimId: C-104, claimant: Ada Nunez, category: client lunch, item: lunch with two people of a client, amount: 150, spentOn: "2026-11-09", submittedOn: "2026-11-10", receipt: true }
+    expect:
+      status: waiting
+      path: [claim, find, check, decide]
+      outputs: { check.covered: true }

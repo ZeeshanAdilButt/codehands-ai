@@ -1,0 +1,41 @@
+name: claim-check
+title: Expense claim check against your own rules
+summary: An expense claim of a made-up company comes in, the clauses of the expense rules that bear on it are looked up and laid next to it, and a person decides. There is no chat.
+problem: Whoever approves expenses opens the rule document for every claim, and small things such as a missing receipt or a limit are easy to miss.
+business_types: [services, agency, construction, consulting]
+tags: [expenses, claims, approvals, policies]
+knowledge:
+  - name: claim-rules
+    title: Expense claim rules
+    why: the rules that each claim is read against
+    settings:
+      chunk: { by: headings, size: 900, overlap: 0 }
+      search: { methods: [keyword, terms], take: 4 }
+    settings_why: Each rule has its own heading and number, so a passage is one rule and the person deciding can open it by that number. A claim is searched with its kind and what was bought, which are only a few words, so the search counts words and does not look for an exact sentence.
+    access: { workflows: [claim-check] }
+    api: false
+    # for the test bench: each question with the document that answers it; the last two are answered by none
+    questions:
+      - question: How much can be claimed for a meal on a work trip?
+        document: meals
+      - question: Is a receipt needed for a small claim?
+        document: receipts
+      - question: Can a first class train fare be claimed?
+        document: travel
+      - question: When can I take a taxi?
+        document: travel
+      - question: What is the limit for a client dinner?
+        document: client-hosting
+      - question: Can software be bought on a claim?
+        document: equipment
+      - question: How many days do I have to send a claim?
+        document: how-to-claim
+      - question: Is a gym membership covered?
+      - question: Are dog walkers covered?
+people_in_the_loop:
+  - The finance lead, who reads the claim next to the rules found and decides every claim
+interview:
+  - How do claims arrive today, and what is written on them?
+  - Who decides a claim, and does a large one need a second person?
+  - Where are your expense rules written, and are they up to date?
+  - What should happen after a claim is approved?

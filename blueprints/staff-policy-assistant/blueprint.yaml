@@ -1,0 +1,56 @@
+name: staff-policy-assistant
+title: Staff policy assistant
+summary: Staff of a made-up office supplies company ask about internal policies in a chat. The assistant answers from the policy documents, and the office manager takes over when a person is needed.
+problem: The same questions about leave, home working and work trips reach the office manager again and again, and the rules are written down already.
+business_types: [services, agency, retail, software]
+tags: [chat, assistant, policies, staff, internal]
+knowledge:
+  - name: staff-policies
+    title: Staff policies
+    why: the internal policies the assistant answers from
+    settings:
+      chunk: { by: headings, size: 900, overlap: 0 }
+      search: { methods: [keyword, exact, terms], take: 4 }
+    settings_why: Each clause of a policy has its own heading and number, so a passage is one clause. Staff quote clauses by number, so besides the usual word search there is one that finds quoted words exactly as written and one that counts how many of the words of a question are there.
+    access: { workflows: [staff-policy-assistant] }
+    # internal documents: no other product reaches them
+    api: false
+    # for the test bench: each question with the document that answers it; the last two are answered by none
+    questions:
+      - question: How much notice do I give before taking leave?
+        document: leave
+      - question: How many unused leave days may I carry over?
+        document: leave
+      - question: How many days a week may I work from home?
+        document: home-working
+      - question: What do I do when my laptop is stolen?
+        document: devices
+      - question: 'What does "WT-3" say?'
+        document: work-trips
+      - question: What is the hotel limit per night in the capital?
+        document: work-trips
+      - question: Who has to approve a new subscription?
+        document: purchasing
+      - question: Do visitors have to sign in at the desk?
+        document: visitors
+      - question: Is there a gym membership?
+      - question: Can I bring my dog?
+assistants:
+  - name: policy-desk
+    title: Policy desk
+    why: answers staff about the policies, so the office manager is asked only when a person is needed
+    settings:
+      instructions: You answer the staff of Larkmoor Office Supplies about the office policies. Be short and name the clause number. Do not give advice of your own.
+      knowledge: [staff-policies]
+      nothingFound: I could not find this in the staff policies. Please ask the office manager.
+      # the policies are for staff to use, not to hand out: no source is shown to the one who asks
+      show: { customer: none, admin: full }
+      handover: { whenAsked: true, afterMisses: 2, topics: [exception, complaint], to: the office manager, message: I have passed this to the office manager. They will answer here. }
+      api: false
+people_in_the_loop:
+  - The office manager, when someone asks for a person, asks for an exception, makes a complaint, or nothing was found twice in a row
+interview:
+  - Which policies do staff ask about most?
+  - Who should take over when the assistant cannot answer?
+  - Which questions must always reach a person?
+  - Are any of the documents only for some staff?

@@ -70,6 +70,31 @@ is not on the list is never searched, a tool that is not named is never called, 
 next step. A source the model cites that is not among the found ones is dropped. Whether anything was found and
 whether a person takes over are decided by code, not by the model.
 
+### Which collections an assistant can be saved with
+
+Making or changing an assistant is refused with 400 and a plain sentence when `knowledge` names:
+
+| The collection | What the sentence says to do |
+| --- | --- |
+| does not exist | make it under Knowledge first, or take it out of the list |
+| belongs to one customer | take it out of the list and turn on `customerKnowledge`: the assistant then reads it in the conversations of that customer only |
+| lists the workflows that may search it, and the workflow of the assistant is not one of them | add the workflow to that list under Knowledge, or take the collection out |
+
+A change is checked only when it names `knowledge` or moves the assistant to another workflow. A change of the title
+or of another setting is never held up by a collection that was removed since.
+
+This check happens when the assistant is saved. It cannot see what happens later: a collection can be removed, given
+to a customer or shut to the workflow after the assistant was saved. At the time of a turn nothing changed: the
+knowledge service refuses the search, nothing is read, and the turn is `failed` with that reason in the admin view.
+The customer sees no text.
+
+### The link of a source
+
+A document whose detail `url` is an `http` or `https` address gives that address to every passage of it, and the
+assistant box puts it on the source as `link`. Any other value (no scheme, `javascript:`, `ftp:`, spaces) gives no
+link. A customer gets the link only with `show.customer` `titles` or `quotes`, and only for a source the answer
+cites. The box `code/search-knowledge` does not hand the link on: its output has no field for it.
+
 ## How a turn becomes a run
 
 `ask` does this, in this order:
@@ -235,6 +260,20 @@ The service and the routes are the same server code everywhere, and they use not
   to turn, handover and the person's turn, the time limit, the refusal of a second message, the repair of a turn
   whose run was lost.
 - The two views and the console routes.
+- The refusals when an assistant is saved with a collection it cannot read, and the refusal at the time of a turn.
+- The link of a source, from the detail `url` of its document to the customer view.
+- A customer's own collections through `ask`: two customers with a collection each, a third with none and a
+  conversation with no customer. Each reads its own and nothing of the other.
+- Assistants that a blueprint sets up, and chat turns as test cases of a blueprint (see
+  [blueprints.md](blueprints.md)).
+
+**Practice answers**
+
+With no real model chosen, the stand-in model answers a turn so that a new assistant says something in a demo. The
+answer starts with "Practice answer, not from a real model." It repeats the start of the first source and cites it,
+or says that nothing covers the question when the search found nothing. A follow-up is searched as it was typed. A
+blueprint's scripted model comes first; the practice answer is only for a turn no script plays. It is not a real
+answer and says nothing about how a real model would do.
 
 **Tried only with stand-in models**
 
@@ -242,8 +281,8 @@ The service and the routes are the same server code everywhere, and they use not
   well a real model keeps to the JSON shape of the box, cites, and says that it found nothing is not measured.
 - Everything ran on the embedded database, in one process. Two calls at the very same moment on a real Postgres
   with several processes are guarded by a row lock and two unique keys, and were not run there.
-- The customer's own collections (`customerKnowledge`) were tried with a stand-in list of collections, and through
-  a conversation only for a customer who has none.
+- The customer's own collections (`customerKnowledge`) were tried on the embedded database only, with customer keys
+  that are not on the Customers screen.
 - The test chat was tried through the routes, not in a browser: there is no screen for it yet.
 
 **Not built**
@@ -260,7 +299,9 @@ The service and the routes are the same server code everywhere, and they use not
   opened after the person answered.
 - A replay of a turn's run is a run like any other. It writes nothing into the conversation.
 - A turn in which a tool call failed cannot be replayed: the engine keeps no failed calls for a replay.
-- The link of a source (`link`) is never set yet: a passage does not carry the `url` detail of its document.
+- The box `code/search-knowledge` does not give the link of a passage: only the assistant box does.
+- The check of the collections of an assistant runs when it is saved, not when a collection changes. Nothing tells
+  the owner of an assistant that a collection it names was removed or shut since; the next turn fails with the reason.
 - The handover rule `model` is in the type and is never given.
 - The phrases that mean "I want a person" and the match of topics are plain English words only.
 - The messages of the test chat in the console are live runs: they count in the numbers and the cost of the
