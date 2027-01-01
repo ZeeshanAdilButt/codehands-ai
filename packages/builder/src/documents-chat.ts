@@ -107,6 +107,8 @@ export const needsSomething = (s: Pick<ProcessSpec, 'knowledge' | 'assistants'>)
 export const CHAT_TRIGGER = 'triggers/chat'
 /** The library box that looks passages up in one collection, named in its `config.base`. */
 export const SEARCH_BOX = 'code/search-knowledge'
+/** The library box that answers one turn of a conversation. */
+export const ASSISTANT_BOX = 'agents/assistant'
 
 /**
  * The workflow of the folder is one turn of a conversation: it starts with the chat trigger. The trigger says so by
@@ -178,6 +180,14 @@ export function needsProblems(spec: ProcessSpec): string[] {
   // ready-made system. Once there is a decision, the chat has to have its assistant here, whatever the kind is called.
   const byKind = spec.trigger?.kind === 'chat'
   if (isChat(spec) && !assistants.length && (byKind || n)) out.push(`The trigger ${byKind ? 'kind is "chat"' : `uses "${CHAT_TRIGGER}"`} and the spec has no assistant. A chat trigger goes with an assistant: add it under "assistants" in the same patch, or use another trigger.`)
+
+  // The assistant box answers one turn with the settings of its assistant, which only the chat trigger hands it.
+  // Anywhere else it would answer with the default settings, and those show customers the titles of the sources.
+  const boxes = spec.steps.filter((s) => s.use === ASSISTANT_BOX).map((s) => `"${s.id}"`)
+  const box = `The box ${boxes.join(', ')} uses ${ASSISTANT_BOX}`
+  if (boxes.length && !isChat(spec)) out.push(`${box}, and the trigger is not the chat. That box answers one turn of a conversation with the settings the chat trigger hands it, and nowhere else. Take the box out (a process that reads documents uses ${SEARCH_BOX}), or make the workflow the chat itself with the trigger kind "chat" and its assistant under "assistants".`)
+  else if (boxes.length && n && !assistants.length) out.push(`${box}, and the spec has no assistant whose settings it would answer with. Add the assistant under "assistants" and set needs.assistant to true, or take the box out.`)
+  if (isChat(spec) && assistants.length && !boxes.length) out.push(`The trigger is the chat and no box uses ${ASSISTANT_BOX}, so nothing would answer a message. Add a box with "use": "${ASSISTANT_BOX}" right after the trigger, or use another trigger: the assistant then gets a workflow of its own.`)
   return out
 }
 

@@ -134,6 +134,8 @@ A patch adds, changes and removes a collection or an assistant by `name`, like t
 | A customer is shown sources only when every shared collection of the assistant has `audience: customers` | `needsProblems` |
 | `meaning` only when the workspace has an embedding model, and the reason says so | `workspaceProblems` |
 | A chat trigger goes with an assistant. For a trigger that names `triggers/chat` under another kind this holds once the spec has a decision: a system started from a ready-made chat has no decision yet, and its assistant comes with the ready-made system | `needsProblems` |
+| A box that uses `agents/assistant` stands only in a workflow that starts with the chat trigger (anywhere else it would answer with the default settings, which show customers the titles of the sources), and once the spec has a decision it needs an assistant in the list | `needsProblems` |
+| A chat with an assistant has a box that uses `agents/assistant`, or nothing would answer | `needsProblems` |
 
 The console tells each turn what the workspace has (`WORKSPACE:` in the prompt): the names of its own tables, and whether a provider that can make embeddings is set up. The lists of accepted values are written again in the builder, which may not import the documents package; `packages/builder/test/documents-chat.test.ts` holds them against the real ones.
 
