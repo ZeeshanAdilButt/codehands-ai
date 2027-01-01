@@ -5,7 +5,8 @@ Plain HTML, CSS and two scripts in `public/`. There is no build step, no trackin
 ## What the page says
 
 - Code Hands AI is the open source engine for AI agents in production. The page shows the engine, not one use of it.
-- The first screen is a run you can play. It stops at a person, shows the sentence that was found in the order sheet, and you approve or reject it. What it says after your answer is what the workflow does: read it from the arrows in `blueprints/nordline-intake/workflow.yaml` before you change the words.
+- The first screen shows the real app: three screenshots in `public/shots/` (the steps of a workflow, the Review screen, a finished run), taken from the app in its own dark theme with practice data. Take them again when those screens change, at the same sizes (2000x1125, and 1464x972 without the side menu for phones). Never recolour or edit them.
+- Right after it is a run you can play. It stops at a person, shows the sentence that was found in the order sheet, and you approve or reject it. What it says after your answer is what the workflow does: read it from the arrows in `blueprints/nordline-intake/workflow.yaml` before you change the words.
 - Every system, step count, test count and hard case on the page is in the repository. They are in `public/systems.js`, taken from `blueprints/*/workflow.yaml` and `blueprints/*/tests/cases.yaml`. When a blueprint changes, change that file too.
 - "59 of 59" is the number of test cases of the seven blueprints that passed on the date next to it. Run them again before you change the number or the date.
 - The ten answers of the receipt test are real and word for word. `docs/receipt-test.md` says how we got them, and `tests/receipt-test.test.ts` fails when the page says something else. Do not change a number there without a new run.
