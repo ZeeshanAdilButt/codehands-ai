@@ -31,7 +31,7 @@ import { codeRoutes } from './code-routes.ts'
 import { blueprintUnder } from './blueprint-assistants.ts'
 import { platformStep, STEP_NAME } from './step-source.ts'
 import { databaseRoutes } from './database-routes.ts'
-import { assistantsOfFolderNotMade, documentsChatRoutes, setUpDocumentsChat, workspaceFacts } from './documents-chat.ts'
+import { assistantsOfFolderNotMade, documentsChatRoutes, searchedWithoutConfirmation, setUpDocumentsChat, workspaceFacts } from './documents-chat.ts'
 import { licenceRoutes } from './licence-routes.ts'
 import { clientReport } from './report.ts'
 import { playgroundRoutes } from './playground-routes.ts'
@@ -818,9 +818,16 @@ export function builderRoutes(c: ConsoleContext) {
     const code = await packCode({ workspaceDir: cdir(), client: clientSlug(name), ir }).catch((e) => {
       throw new HttpError(409, `The custom code could not be packed into the deployment. ${(e as Error).message}`)
     })
-    const { seeded, kept, replaced } = await takePrompts(name, choices)
     const bpName = blueprintOf(name)
     const bp = bpName ? c.blueprints.get(bpName) : undefined
+    // before anything is written: a step may not search documents this folder did not make until a person has looked
+    const unsure = await searchedWithoutConfirmation(c.p, TT(), clientSlug(name), dir, Object.values(ir.nodes), bp?.knowledge.map((k) => k.name))
+    if (unsure.length) {
+      const named = unsure.map((n) => `"${n}"`).join(', ')
+      const one = unsure.length === 1
+      throw new HttpError(409, `This system searches the ${one ? 'collection' : 'collections'} ${named}, which ${one ? 'was' : 'were'} in the workspace before this folder was set up, so it is not deployed: ${one ? 'its' : 'their'} documents are what somebody else put there. Look under Knowledge. If this system is meant to search ${one ? 'it' : 'them'}, confirm that with the button, or by sending {"confirm": ${JSON.stringify(unsure)}} to POST /api/clients/${clientSlug(name)}/documents-chat, and deploy again. If not, give the ${one ? 'collection' : 'collections'} of this system another name in Ask AI and generate again.`, { confirm: unsure, folder: clientSlug(name) })
+    }
+    const { seeded, kept, replaced } = await takePrompts(name, choices)
     // the blueprint's stand-in systems (fake databases and web services) so a sample run can work; real connections replace them later
     const samples = bp ? await prepareFor(bp, ir.workflow, o) : undefined
     const waiting = oneEach([...(samples?.assistants.waiting ?? []), ...(bp ? await answeringElsewhere(bp, ir.workflow) : [])])

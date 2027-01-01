@@ -46,6 +46,8 @@ export interface DocumentsChatSetup {
   }
   /** What a person has to know or still has to do, in plain sentences. */
   notes: string[]
+  /** Collections of the file that were in the workspace before this folder, for a person to confirm. Left out when there is none. */
+  toConfirm?: string[]
 }
 
 const problems = (file: string, e: z.ZodError) => new BadRequestError(`${file} is not right: ${e.issues.map((i) => `${i.path.join('.') || 'file'}: ${i.message}`).join('; ')}`)
@@ -112,6 +114,18 @@ export async function hasSetUp(p: Platform, tenantId: string, folder: string): P
 
 async function writeDown(p: Platform, tenantId: string, kind: Kind, folder: string, name: string, by: string, detail: Record<string, unknown> = {}) {
   await p.root.forTenant(tenantId).query('insert into audit_log (tenant_id, actor, action, target, detail) values ($1,$2,$3,$4,$5::jsonb)', [tenantId, by, SET_UP[kind], name, JSON.stringify({ folder, ...detail })])
+}
+
+/**
+ * Which of these collection names belong to a collection that was in the workspace before this folder: one the folder
+ * did not make, that no person confirmed for it and that its blueprint does not bring. A collection of one customer is
+ * left out, because it is never reached by its name. Deploy asks this before a step of the workflow may search one.
+ */
+export async function collectionsNotOfFolder(p: Platform, tenantId: string, folder: string, names: string[], known: string[] = []): Promise<string[]> {
+  if (!names.length) return []
+  const own = new Set([...(await setUpBy(p, tenantId, 'collection', folder)).keys(), ...known])
+  const there = new Set((await p.knowledge.list(tenantId)).filter((k) => !k.customer).map((k) => k.name))
+  return [...new Set(names)].filter((n) => there.has(n) && !own.has(n))
 }
 
 // ---- an assistant and its entry in the file ----
@@ -320,6 +334,7 @@ export async function applyDocumentsChat(p: Platform, tenantId: string, o: Docum
     if (detail.confirmed || !collections.has(name) || inFile.collections.has(name)) continue
     out.notes.push(`The collection "${name}" was made by this folder, and ${gone('knowledge.yaml', name, 'collections')}. It is still in the workspace, with the documents that were added to it. Remove it under Knowledge if it is not wanted any more.`)
   }
+  if (strange.size) out.toConfirm = [...strange]
   return out
 
   /** An assistant that is there: brought to what the file now says when this folder made it, else left and told about. */
