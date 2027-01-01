@@ -145,6 +145,26 @@ describe('the turns of a day', () => {
   })
 })
 
+describe('the turns of a day, asked for at the same moment', () => {
+  it('are never more than the key has', async () => {
+    const made = await key('two-at-once', { scopes: ['chat'], turnsPerDay: 2 })
+    const all = await Promise.all([1, 2, 3, 4, 5, 6].map((n) => ask('two-at-once', 'desk', { message: `What is kept in the safe? (${n})` })))
+    expect(all.map((r) => r.status).sort()).toEqual([200, 200, 429, 429, 429, 429])
+    expect((await p.apiKeys.list(W)).find((x) => x.id === made.id)!.turnsToday).toBe(2)
+  })
+})
+
+describe('a message that the database cannot keep', () => {
+  it('is refused in plain words, with no error of the server and nothing left behind', async () => {
+    const before = (await p.root.forTenant(W).query<{ n: number }>('select count(*)::int as n from conversations'))[0]!.n
+    const r = await ask('any', 'desk', { message: 'What is kept in the safe?\u0000' })
+    // a zero byte cannot be kept in a text of the database: that is the caller's mistake (400), not the server's (500)
+    expect.soft(r.status).toBeLessThan(500)
+    expect.soft(r.text).not.toMatch(/byte sequence|0x00|insert into|syntax/i)
+    expect((await p.root.forTenant(W).query<{ n: number }>('select count(*)::int as n from conversations'))[0]!.n).toBe(before)
+  })
+})
+
 describe('a streamed answer that breaks', () => {
   it('tells a customer key nothing of the run: no run id and no words of the server\'s own error', async () => {
     const r = await request(app, 'any', 'POST', '/v1/x/assistants/temp/ask', { message: 'What is kept in the safe?' }, { accept: 'text/event-stream' })
