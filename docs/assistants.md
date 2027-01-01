@@ -16,7 +16,8 @@ This page says what is built, what was only tried with stand-in models, and what
 ## Use it
 
 1. Make a collection of documents on the **Knowledge** screen (see [knowledge.md](knowledge.md)).
-2. Make an assistant that may search it:
+2. Make an assistant that may search it, on the **Assistants** screen (Add an assistant, then try it under Test chat)
+   or by the route:
 
 ```
 POST /v1/assistants
@@ -50,7 +51,7 @@ with the default of that field.
 | `knowledge` | none | The collections it may search. It searches every one of them with the full question before the model is asked. |
 | `customerKnowledge` | off | Also search the collections that belong to the customer of the conversation. Which those are is asked from the knowledge service for the customer of the run, never taken from the message. |
 | `tables` | none | The client's own tables it may look rows up in (`table-find`). |
-| `tools` | none | Other tools it may call, by name. A tool that writes is called only when it is named here. |
+| `tools` | none | Other tools it may call, by name. A tool that writes is called only when it is named here. `GET /v1/assistants/tools` lists the names, and the Assistants screen offers them to tick. No assistant can be called `tools`. |
 | `grounded` | on | Answer only from what was found. With nothing found the answer is `nothingFound`. Off, the model may answer from what it knows where the sources say nothing. |
 | `nothingFound` | "I could not find this in what I am allowed to read." | What it says when nothing it may read covers the question. |
 | `followUps` | `rewrite` | `rewrite`: a follow-up such as "and for a loan?" is first made into a full question by one model call, and that question is searched. `as-is`: the message is searched as typed. |
@@ -93,7 +94,7 @@ The customer sees no text.
 A document whose detail `url` is an `http` or `https` address gives that address to every passage of it, and the
 assistant box puts it on the source as `link`. Any other value (no scheme, `javascript:`, `ftp:`, spaces) gives no
 link. A customer gets the link only with `show.customer` `titles` or `quotes`, and only for a source the answer
-cites. The box `code/search-knowledge` does not hand the link on: its output has no field for it.
+cites. The box `code/search-knowledge` hands the same link on, as `link` of a passage.
 
 ## How a turn becomes a run
 
@@ -283,7 +284,8 @@ answer and says nothing about how a real model would do.
   with several processes are guarded by a row lock and two unique keys, and were not run there.
 - The customer's own collections (`customerKnowledge`) were tried on the embedded database only, with customer keys
   that are not on the Customers screen.
-- The test chat was tried through the routes, not in a browser: there is no screen for it yet.
+- The Assistants screen with its test chat was checked by the type check and by tests of its words and of what it
+  sends (`apps/console/test/assistants-screen.test.ts`). It was not clicked through in a browser.
 
 **Not built**
 
@@ -294,12 +296,12 @@ answer and says nothing about how a real model would do.
 - The retention rules of a workspace do not reach conversations. Turns stay until their assistant is removed,
   also after the data of their runs was purged.
 - Removing an assistant removes its conversations and turns. It does not take away its workflow, and it does not
-  cancel runs that still wait for a person: their reviews stay in the queue.
+  cancel runs that still wait for a person: their reviews stay in the queue. An assistant that came with a blueprint
+  and was removed is not made again when the console sets the workspace up the next time (see docs/blueprints.md).
 - The list of conversations is not brought up to date: a conversation shows `waiting-person` there until it is
   opened after the person answered.
 - A replay of a turn's run is a run like any other. It writes nothing into the conversation.
 - A turn in which a tool call failed cannot be replayed: the engine keeps no failed calls for a replay.
-- The box `code/search-knowledge` does not give the link of a passage: only the assistant box does.
 - The check of the collections of an assistant runs when it is saved, not when a collection changes. Nothing tells
   the owner of an assistant that a collection it names was removed or shut since; the next turn fails with the reason.
 - The handover rule `model` is in the type and is never given.

@@ -291,6 +291,7 @@ export const TABLE: Record<string, Entry> = {
   // ---- chat assistants and their conversations ----
   'GET /v1/assistants': w(),
   'POST /v1/assistants': w({ body: () => ({ title: 'Another assistant' }) }),
+  'GET /v1/assistants/tools': w({ same: 'the tools of the platform, and no connection of either workspace names a tool' }),
   'GET /v1/assistants/:name': w({ params: assistant }),
   'PATCH /v1/assistants/:name': w({ params: assistant, body: () => ({ title: 'changed' }) }),
   // a message that carries a conversation of B: under A's header there is no such conversation
@@ -473,6 +474,7 @@ export const TABLE: Record<string, Entry> = {
   'GET /api/workflows/:name/folder': w({ params: wf, same: 'only the name of the folder, which is the same in both; code-tab.test.ts checks that a folder of the other is not found' }),
   'POST /api/workflows/:name/folder': w({ params: { name: () => 'no-such-workflow' }, control: [404], reads: true }),
   'POST /api/workflows/:name/example': w({ params: { name: () => 'no-such-workflow' }, control: [404], reads: true }),
+  'POST /api/workflows/:name/assistants': w({ params: wf, reads: true, same: 'the seeded workflow came from a blueprint with no assistant, so there is none to make or to wait for' }),
   'GET /api/clients/:name/file': w({ params: client, query: () => 'path=notes.md' }),
   'PUT /api/clients/:name/file': w({ params: client, body: () => ({ path: 'no-such-file.md', content: 'x', hash: 'x' }), control: [404], reads: true }),
   'GET /api/clients/:name/changes': w({ params: client }),

@@ -76,6 +76,40 @@ describe('help center assistant blueprint: what a workspace gets', () => {
     const r = await p.assistants.ask(W, CHAT, { message: 'When is the money paid back?', by: 'test' })
     expect(r.turn).toMatchObject({ status: 'done', text: 'We pay the money back within 5 working days after the item reached our warehouse [1].' })
   })
+
+  it('as the console prepares a workspace: an assistant that a person removed is not made again', async () => {
+    const W = 't-removed'
+    await p.services.admin.ensureTenant(W)
+    await prepareWorkspaceForBlueprint(p, helpCenter, W)
+    await p.deployWorkflow(W, helpCenter.workflowYaml)
+    expect((await prepareWorkspaceForBlueprint(p, helpCenter, W)).assistants).toEqual({ made: [CHAT], updated: [], waiting: [] })
+    await p.assistants.remove(W, CHAT, 'a-person')
+    // the console prepares the workspace again at every test run, deploy and move to live
+    for (let i = 0; i < 2; i++) expect((await prepareWorkspaceForBlueprint(p, helpCenter, W)).assistants).toEqual({ made: [], updated: [], waiting: [], removed: [CHAT] })
+    expect(await p.assistants.list(W)).toEqual([])
+    // what was removed answered with the workflow of the blueprint. The same name under another workflow is another
+    // assistant, as a folder made from this blueprint has it: it waits for its workflow like any other
+    const under = { ...helpCenter, assistants: helpCenter.assistants.map((a) => ({ ...a, workflow: 'shop-help' })) }
+    expect((await prepareWorkspaceForBlueprint(p, under, W)).assistants).toEqual({ made: [], updated: [], waiting: [{ name: CHAT, why: 'the workflow "shop-help" is not live in this workspace yet' }] })
+    // setting the workspace up because somebody asked for it does make it again, and then nothing is left to say
+    expect((await seedBlueprint(p, helpCenter, W)).assistants).toEqual({ made: [CHAT], updated: [], waiting: [] })
+    expect((await prepareWorkspaceForBlueprint(p, helpCenter, W)).assistants).toEqual({ made: [], updated: [], waiting: [] })
+  })
+
+  it('as the console prepares a workspace: a removed assistant that a person made again by hand, and removed again, stays removed', async () => {
+    const W = 't-removed-twice'
+    await p.services.admin.ensureTenant(W)
+    await prepareWorkspaceForBlueprint(p, helpCenter, W)
+    await p.deployWorkflow(W, helpCenter.workflowYaml)
+    await prepareWorkspaceForBlueprint(p, helpCenter, W)
+    await p.assistants.remove(W, CHAT, 'a-person')
+    await p.assistants.create(W, { name: CHAT, title: 'My own help chat', settings: { knowledge: [BASE] }, workflow: 'help-center-assistant' }, 'a-person')
+    // it is there, so it is left as the person made it
+    expect((await prepareWorkspaceForBlueprint(p, helpCenter, W)).assistants).toEqual({ made: [], updated: [], waiting: [] })
+    expect((await p.assistants.get(W, CHAT)).title).toBe('My own help chat')
+    await p.assistants.remove(W, CHAT, 'a-person')
+    expect((await prepareWorkspaceForBlueprint(p, helpCenter, W)).assistants.removed).toEqual([CHAT])
+  })
 })
 
 describe('help center assistant blueprint: why the settings', () => {

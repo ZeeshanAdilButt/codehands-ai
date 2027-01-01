@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { DEL, PATCH, POST, go, useGet } from '../api'
-import { CONVERSATION, SHOW_ADMIN, SHOW_CUSTOMER, STAND_IN, assistantAt, cannotName, changedSettings, listOf, ownWorkflow, readsWords, textOf, wrongIn, type Assistant, type AssistantSettings, type Conversation, type Handover, type SourceDetail } from '../assistants'
+import { CONVERSATION, SHOW_ADMIN, SHOW_CUSTOMER, STAND_IN, assistantAt, cannotName, changedSettings, listOf, ownWorkflow, readsWords, textOf, toolItems, wrongIn, type Assistant, type AssistantSettings, type Conversation, type Handover, type SourceDetail, type ToolList } from '../assistants'
 import { ModelSelect, useAskable } from '../KnowledgeModel'
 import type { Base } from '../knowledge'
 import { Async, EmptyState, Section, ago, exact, num, useAct } from '../operate-ui'
@@ -113,12 +113,14 @@ function SettingsForm({ d, saved }: { d: Assistant; saved: () => void }) {
   const [s, setS] = useState<AssistantSettings>(d.settings)
   const [title, setTitle] = useState(d.title)
   // lists a person types are kept as typed until they are saved, so a comma does not jump away under the cursor
-  const [tools, setTools] = useState(textOf(d.settings.tools))
+  const toolList = useGet<ToolList>('/v1/assistants/tools')
+  const [toolName, setToolName] = useState('')
   const [topics, setTopics] = useState(textOf(d.settings.handover.topics))
   const [busy, setBusy] = useState<string>()
   const set = (x: Partial<AssistantSettings>) => setS((now) => ({ ...now, ...x }))
   const hand = (x: Partial<Handover>) => setS((now) => ({ ...now, handover: { ...now.handover, ...x } }))
-  const next: AssistantSettings = { ...s, tools: listOf(tools), handover: { ...s.handover, topics: listOf(topics) } }
+  const addTool = () => { set({ tools: listOf([...s.tools, toolName].join(',')) }); setToolName('') }
+  const next: AssistantSettings = { ...s, handover: { ...s.handover, topics: listOf(topics) } }
   const change = changedSettings(d.settings, next)
   const dirty = Object.keys(change).length > 0 || title.trim() !== d.title
   const wrong = !title.trim() ? 'Give the assistant a name.' : wrongIn(next)
@@ -154,9 +156,17 @@ function SettingsForm({ d, saved }: { d: Assistant; saved: () => void }) {
               <Checks label="Tables" items={tables} value={s.tables} onChange={(t) => set({ tables: t })} empty="This workspace has no tables of its own. They are made under Data." />
               <span className="field-help">It looks rows up in these and never writes to them.</span>
             </div>
-            <Field label="Other tools" optional help="Names of tools with commas between them, for example a tool of a connection. A tool that writes is called only when it is named here. There is no list to choose from yet.">
-              <Input value={tools} onChange={(e) => setTools(e.target.value)} />
-            </Field>
+            <div className="col" style={{ gap: 'var(--s2)' }}>
+              <span className="field-label">Other tools</span>
+              <Checks label="Other tools" items={toolItems(toolList.data, s.tools)} value={s.tools} onChange={(t) => set({ tools: t })} empty={toolList.error ? `The list of tools could not be read: ${toolList.error}` : 'Loading the list of tools.'} />
+              <span className="field-help">It may call the ticked ones. A tool that writes is called only when it is ticked here.</span>
+              {!!toolList.data?.unlisted.length && (
+                <>
+                  <div className="row"><Input aria-label="A tool of a connection, by name" value={toolName} onChange={(e) => setToolName(e.target.value)} /><Button onClick={addTool} disabled={!toolName.trim()}>Add</Button></div>
+                  <span className="field-help">The tools of these connections are not listed here: {toolList.data.unlisted.join(', ')}. To give it one, write its name as mcp.connection.tool and add it.</span>
+                </>
+              )}
+            </div>
           </div>
         </Fact>
         <Fact title="How it answers" hint="Its words, its model and how far it may go">

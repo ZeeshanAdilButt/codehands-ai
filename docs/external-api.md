@@ -138,7 +138,7 @@ for vectors or for lines of context, this asks it for what is missing, which cos
 | --- | --- | --- |
 | `GET /v1/x/assistants` | `chat` | the assistants the key reaches |
 | `GET /v1/x/assistants/:name` | `chat` | one of them |
-| `PATCH /v1/x/assistants/:name` | `settings.write` and the `admin` view | how it speaks and what it shows |
+| `PATCH /v1/x/assistants/:name` | `settings.write` and the `admin` view | how it speaks and what it shows, whether it answers only from what was found, when a person takes over, how much of a conversation it reads, whether it rewrites a follow-up question and the model steps of a turn |
 | `POST /v1/x/assistants/:name/ask` | `chat` | one message of a customer |
 | `GET /v1/x/conversations/:id` | `chat` | a conversation with its turns |
 | `GET /v1/x/conversations/:id/turns/:turn` | `chat` | one turn, by its id or its number |
@@ -203,9 +203,9 @@ While a turn is pending, a second message to the same conversation is refused wi
 
 **The turns of a day.** With `turnsPerDay` on the key, every call to `ask` that passes the checks above takes one
 turn, and the call after the last one answers `429` until midnight UTC. A message that is refused with `400`, `403`
-or `404`, or sent to a closed conversation, takes none. A message refused with `409` because the earlier one is
-still being answered does take one, and so does a turn that could not be started (the workflow of the assistant is
-not live, for example).
+or `404` before the turn starts takes none, and neither does one refused with `409` (a closed conversation, or the
+message before it is still being answered). A turn that could not be started (the workflow of the assistant is
+not live, for example) does take one.
 
 ### The answer as a stream of events
 
@@ -337,5 +337,5 @@ workspace, within its lists.
 - Removing a collection, switching a document off, the versions of a document, the saved questions and the test
   bench, for a key. These are in the console.
 - Making or removing an assistant, and changing what it may read, with a key.
-- Giving a turn back to the day's count when the message is refused because the earlier one is still being answered.
+- An API keys page in the client view. The agency console has one.
 - Rate limits other than chat turns per day, and a count of what a key stored or searched.

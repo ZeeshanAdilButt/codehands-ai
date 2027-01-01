@@ -1,6 +1,7 @@
 import { tookFromFiles } from '../draft-behind'
 import { Suspense, lazy, useContext, useEffect, useMemo, useState } from 'react'
 import { ApiError, Hosted, POST, getTenant, useGet } from '../api'
+import { draftWaitingWords } from '../assistants'
 import { cannotChange, type RebuildCheck } from '../ask-start'
 import { boxStats } from '../canvas-stats'
 import { Canvas, type Graph } from '../Canvas'
@@ -79,6 +80,8 @@ export function WorkflowPage({ folder, workflow, owner }: { folder?: string; wor
       setConflicts([])
       setAnswers({})
       toast(`Deployed as draft. ${tookFromFiles(r)}`.trim())
+      const waiting = draftWaitingWords(r.assistantsWaiting)
+      if (waiting) toast(waiting, true)
       c.reload()
       wf.reload()
       setDeploys((n) => n + 1)

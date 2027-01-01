@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_ASSISTANT_SETTINGS, type AssistantSettings as ServerSettings, type ConversationTurn } from '@ap/ports'
 import { viewFor } from '@ap/services'
-import { answering, cannotName, changedSettings, costWords, heldBack, listOf, pairs, readsWords, stepWords, wrongIn, type AdminTurn, type AssistantSettings, type CustomerTurn } from '../web/src/assistants.ts'
+import { answering, cannotName, changedSettings, costWords, draftWaitingWords, heldBack, listOf, liveWords, pairs, readsWords, stepWords, toolItems, waitingWords, wrongIn, type AdminTurn, type AssistantSettings, type CustomerTurn } from '../web/src/assistants.ts'
 
 const saved: AssistantSettings = structuredClone(DEFAULT_ASSISTANT_SETTINGS)
 
@@ -72,6 +72,38 @@ describe('the two sides of the test chat', () => {
     expect(answering([{ status: 'done' }, { status: 'pending' }])).toBe(true)
     expect(answering([{ status: 'done' }, { status: 'failed' }])).toBe(false)
     expect(answering(undefined)).toBe(false)
+  })
+})
+
+describe('the tools that can be ticked', () => {
+  const list = { tools: [{ name: 'search-memory', description: 'Looks up memories. Returns the best matches.', reads: false }, { name: 'table-update', description: '', reads: false }, { name: 'list-things', description: 'Lists things.', reads: true }], unlisted: [] }
+
+  it('says what each tool says of itself, and nothing about writing where it says nothing', () => {
+    expect(toolItems(list, [])).toEqual([
+      { value: 'search-memory', label: 'search-memory', note: 'Looks up memories.' },
+      { value: 'table-update', label: 'table-update', note: 'Only on the tables ticked above.' },
+      { value: 'list-things', label: 'list-things', note: 'Only reads. Lists things.' },
+    ])
+  })
+  it('keeps a saved name that is not on the list, also before the list has come', () => {
+    expect(toolItems(list, ['mcp.crm.find', 'search-memory']).at(-1)).toEqual({ value: 'mcp.crm.find', label: 'mcp.crm.find', note: 'Saved for this assistant and not on the list of tools here.' })
+    expect(toolItems(undefined, ['mcp.crm.find'])).toEqual([{ value: 'mcp.crm.find', label: 'mcp.crm.find' }])
+  })
+})
+
+describe('what is said about the assistants of a blueprint', () => {
+  const waiting = [{ name: 'help-chat', why: 'the workflow "help" is not live in this workspace yet' }]
+
+  it('says which are waiting and why, and after a draft that the console tries again', () => {
+    expect(waitingWords([])).toBeUndefined()
+    expect(waitingWords(waiting)).toBe('The chat assistant "help-chat" was not made: the workflow "help" is not live in this workspace yet.')
+    expect(draftWaitingWords(waiting)).toContain('The console tries again when this workflow is made live.')
+    expect(draftWaitingWords(undefined)).toBeUndefined()
+  })
+  it('says what a move to live made', () => {
+    expect(liveWords({ made: [], waiting: [] })).toBeUndefined()
+    expect(liveWords({ made: ['help-chat'], waiting: [] })).toBe('Made the chat assistant "help-chat". See Assistants.')
+    expect(liveWords({ made: ['a'], waiting })).toContain('was not made')
   })
 })
 

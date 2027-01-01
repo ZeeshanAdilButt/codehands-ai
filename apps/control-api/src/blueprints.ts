@@ -150,6 +150,8 @@ export interface SeededAssistants {
   updated: string[]
   /** Not made, with the reason: the workflow it names is not live in this workspace yet, or (with `soft`) the assistant service refused it. */
   waiting: { name: string; why: string }[]
+  /** Only with `keepRemoved`, and only when there is one: the ones that were not made because a person removed them from this workspace. */
+  removed?: string[]
 }
 
 /**
@@ -159,14 +161,21 @@ export interface SeededAssistants {
  * settings the blueprint names; the others stay as a person set them). One whose workflow is not live yet is not
  * made and is named in `waiting`: the next call makes it. With `soft`, an assistant that the service refuses (a
  * collection of its list was removed or shut since) is named in `waiting` too and the call goes on; without it
- * the refusal is thrown.
+ * the refusal is thrown. With `keepRemoved`, an assistant that a person removed from the workspace (one of this
+ * name that answered with this workflow) is not made again: it is named in `removed`, and it does not wait for
+ * anything. Making an assistant of that name by hand ends that.
  */
-export async function seedBlueprintAssistants(p: Platform, bp: Blueprint, tenantId: string, o: { update?: boolean; by?: string; soft?: boolean } = {}): Promise<SeededAssistants> {
+export async function seedBlueprintAssistants(p: Platform, bp: Blueprint, tenantId: string, o: { update?: boolean; by?: string; soft?: boolean; keepRemoved?: boolean } = {}): Promise<SeededAssistants> {
   const out: SeededAssistants = { made: [], updated: [], waiting: [] }
   if (!bp.assistants.length) return out
   const by = o.by ?? 'seed'
   const have = new Map((await p.assistants.list(tenantId)).map((a) => [a.name, a]))
   for (const a of bp.assistants) {
+    // asked before anything else: a removed assistant whose workflow is not live either is not one that waits
+    if (o.keepRemoved && !have.has(a.name) && (await p.assistants.wasRemoved(tenantId, a.name, a.workflow))) {
+      ;(out.removed ??= []).push(a.name)
+      continue
+    }
     const own = a.workflow === `assistant-${a.name}`
     if (!own && !(await p.services.deployments.labels(tenantId, a.workflow)).live) {
       out.waiting.push({ name: a.name, why: `the workflow "${a.workflow}" is not live in this workspace yet` })
@@ -190,6 +199,16 @@ export async function seedBlueprintAssistants(p: Platform, bp: Blueprint, tenant
 }
 
 /**
+ * The chat assistants of a blueprint as the console makes them, by themselves: the ones the workspace does not have
+ * and whose workflow is live. One that the service refuses waits with the reason, and one that a person removed
+ * stays removed. `prepareWorkspaceForBlueprint` does this as its last step; a caller that must not set up anything
+ * else of the blueprint again asks for this alone.
+ */
+export function prepareBlueprintAssistants(p: Platform, bp: Blueprint, tenantId: string): Promise<SeededAssistants> {
+  return seedBlueprintAssistants(p, bp, tenantId, { by: 'blueprint', soft: true, keepRemoved: true })
+}
+
+/**
  * Gives a workspace what a blueprint needs to run its sample cases: the models it uses, run budgets, its documents, and its stand-in
  * systems (fake databases and web services that live in this process). Safe to call again: it does nothing when the
  * workspace already has the blueprint's connections, except for a blueprint that shares them with another one and adds
@@ -198,6 +217,10 @@ export async function seedBlueprintAssistants(p: Platform, bp: Blueprint, tenant
  * A collection of documents or a chat assistant that the workspace has already is left as it is. An assistant whose
  * workflow is not live yet is not made by this call: it is made by the first call after the workflow went live.
  * `assistants.waiting` names the ones that were not made, with the reason; nothing is thrown for them.
+ *
+ * This call runs again and again without a person asking for it (every test run, deploy and move to live in the
+ * console). So an assistant of the blueprint that a person removed from the workspace stays removed:
+ * `assistants.removed` names it. `seedBlueprint`, which sets a workspace up when somebody asks for that, makes it again.
  */
 export async function prepareWorkspaceForBlueprint(p: Platform, bp: Blueprint, tenantId: string, o: { dataDir?: string } = {}): Promise<{ systems: string[]; assistants: SeededAssistants }> {
   const s = p.services
@@ -205,7 +228,7 @@ export async function prepareWorkspaceForBlueprint(p: Platform, bp: Blueprint, t
   if (!(await s.budgets.list(tenantId)).length) await s.budgets.set(tenantId, 'run', { maxCostUsd: 0.5, maxSteps: 400, maxSeconds: 300 })
   await seedBlueprintKnowledge(p, bp, tenantId)
   if (usesAssistantBox(bp)) await seedAssistantPrompts(p, bp, tenantId, 'blueprint')
-  const assistants = await seedBlueprintAssistants(p, bp, tenantId, { by: 'blueprint', soft: true })
+  const assistants = await prepareBlueprintAssistants(p, bp, tenantId)
   const have = new Set((await s.connections.list(tenantId)).map((c) => c.name))
   const wanted = bp.meta.systems.map((x) => x.name)
   if (!bp.setupAgain && wanted.length && wanted.every((n) => have.has(n))) return { systems: wanted, assistants }

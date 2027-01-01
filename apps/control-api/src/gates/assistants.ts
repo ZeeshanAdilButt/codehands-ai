@@ -7,6 +7,7 @@ import type { Gate } from '../permissions.ts'
 export const ASSISTANT_GATES: Record<string, Gate> = {
   'GET /v1/assistants': { perm: 'platform.read' },
   'POST /v1/assistants': { perm: 'build.write' },
+  'GET /v1/assistants/tools': { perm: 'platform.read' },
   'GET /v1/assistants/:name': { perm: 'platform.read' },
   'PATCH /v1/assistants/:name': { perm: 'build.write' },
   'DELETE /v1/assistants/:name': { perm: 'build.write' },

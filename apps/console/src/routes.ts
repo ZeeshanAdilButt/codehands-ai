@@ -21,13 +21,14 @@ import { HARNESS_SETTINGS, isStandInModel, modelsInSpec, modelSpecSchema, parseC
 import { safeFileName } from '@ap/services'
 import { scopedDocuments, workingValue } from '@ap/ports'
 import { readEvents } from '@ap/runtime'
-import { loadEmails, prepareWorkspaceForBlueprint, resolveFiles, connectorLibraryText, kindOf, saveConnection, replaceConnectionSecret, removeConnectionSecret, needsOf, withFallbacks } from '@ap/control-api'
+import { loadEmails, prepareBlueprintAssistants, prepareWorkspaceForBlueprint, resolveFiles, connectorLibraryText, kindOf, saveConnection, replaceConnectionSecret, removeConnectionSecret, needsOf, withFallbacks } from '@ap/control-api'
 import { firstLoginPending, savedAnthropicKey, type ConsoleContext } from './context.ts'
 import { HttpError } from './errors.ts'
 import { NoProjectError } from './projects.ts'
 import { projectRoutes } from './project-routes.ts'
 import { focus, ModelChoice, phaseProvider, PlanningPhase, readTotals, reviewRequest, usageFile, type Choice, type Phase } from './phases.ts'
 import { codeRoutes } from './code-routes.ts'
+import { blueprintUnder } from './blueprint-assistants.ts'
 import { platformStep, STEP_NAME } from './step-source.ts'
 import { databaseRoutes } from './database-routes.ts'
 import { licenceRoutes } from './licence-routes.ts'
@@ -774,6 +775,15 @@ export function builderRoutes(c: ConsoleContext) {
     return [...new Set(named)].filter((x) => !there.has(x))
   }
 
+  /**
+   * Gives the workspace what a blueprint needs, for the workflow it runs under here. An assistant of the blueprint
+   * whose workflow is not live yet is not made: it is named in `assistants.waiting`, and the next call after the
+   * workflow went live makes it.
+   */
+  const prepareFor = (bp: NonNullable<ReturnType<ConsoleContext['blueprints']['get']>>, workflow = bp.ir.workflow) =>
+    prepareWorkspaceForBlueprint(c.p, blueprintUnder(bp, workflow), TT(), { dataDir: c.standInsDir })
+  const stillWaiting = (x: Pick<Awaited<ReturnType<typeof prepareFor>>, 'assistants'> | undefined) => (x?.assistants.waiting.length ? { assistantsWaiting: x.assistants.waiting } : {})
+
   /** Deploys a client folder as the draft: the check, the prompts, the stand-in systems and a bundle labelled draft. Used by Deploy and by a test run that finds no draft. */
   const deployFolder = async (name: string, choices: PromptChoices = {}) => {
     needClient(name)
@@ -791,7 +801,7 @@ export function builderRoutes(c: ConsoleContext) {
     const bpName = blueprintOf(name)
     const bp = bpName ? c.blueprints.get(bpName) : undefined
     // the blueprint's stand-in systems (fake databases and web services) so a sample run can work; real connections replace them later
-    const samples = bp ? await prepareWorkspaceForBlueprint(c.p, bp, TT(), { dataDir: c.standInsDir }) : undefined
+    const samples = bp ? await prepareFor(bp, ir.workflow) : undefined
     // a draft runs against staging connections. The stand-in systems are safe to share, so they get a staging copy;
     // a real system never does: its staging connection is the owner's to set up.
     const conns = await c.p.services.connections.list(TT())
@@ -805,7 +815,7 @@ export function builderRoutes(c: ConsoleContext) {
     const bundle = await c.p.services.deployments.createBundle(TT(), { workflow: ir.workflow, ir, codeRef: c.projects.codeRef(TT(), clientSlug(name)), code, by: 'console', promptLabel: 'draft' })
     await c.p.services.deployments.setLabel(TT(), ir.workflow, 'draft', bundle.id, { by: 'console' })
     c.projects.recordRun({ kind: 'deploy', client: clientSlug(name), workspace: TT(), workflow: ir.workflow, bundleId: bundle.id })
-    return { workflow: ir.workflow, bundleId: bundle.id, promptsSeeded: seeded, promptsKept: kept, promptsReplaced: replaced, needsStaging, ...(samples ? { sampleSystems: samples.systems } : {}) }
+    return { workflow: ir.workflow, bundleId: bundle.id, promptsSeeded: seeded, promptsKept: kept, promptsReplaced: replaced, needsStaging, ...(samples ? { sampleSystems: samples.systems } : {}), ...stillWaiting(samples) }
   }
   api.post('/clients/:name/deploy', async (ctx) => {
     const b = await body(ctx, z.object({ promptChoices: z.record(z.string(), z.object({ take: z.enum(['screen', 'file']), seen: z.string() })).optional() }))
@@ -868,6 +878,17 @@ export function builderRoutes(c: ConsoleContext) {
     }
     const bp = c.blueprints.get(workflow)
     return bp ? { kind: 'blueprint', bp, dir: bp.dir } : { kind: 'deployed' }
+  }
+  /**
+   * What a test of a workflow sets up before its run. The example of a blueprint gets everything the blueprint brings,
+   * each time. A folder that was made from a blueprint got that when it was deployed, and a person may have changed it
+   * since, so a test only asks again for the chat assistants of the blueprint that are not made yet: a workflow that
+   * went live without the console (the API, a script, a rollback) has its assistant from the next test on.
+   */
+  const prepareTest = async (src: Source, workflow: string): Promise<Pick<Awaited<ReturnType<typeof prepareFor>>, 'assistants'> | undefined> => {
+    if (src.kind === 'blueprint') return prepareFor(src.bp)
+    const bp = src.kind === 'folder' && src.blueprint ? c.blueprints.get(src.blueprint) : undefined
+    return bp?.assistants.length ? { assistants: await prepareBlueprintAssistants(c.p, blueprintUnder(bp, workflow), TT()) } : undefined
   }
   /** The version of an example that a test starts from, when it was made from the example that comes with Code Hands AI (`local` is the first start). */
   const exampleInUse = async (bp: Blueprint) => {
@@ -1052,7 +1073,7 @@ export function builderRoutes(c: ConsoleContext) {
     const s = c.p.services
     // a newer example keeps the prompts and the models that were chosen for the one in use
     const now = await exampleInUse(bp)
-    await prepareWorkspaceForBlueprint(c.p, bp, TT(), { dataDir: c.standInsDir })
+    const prepared = await prepareFor(bp)
     const seeded: string[] = []
     for (const [key, text] of Object.entries(bp.prompts)) {
       const have = await s.prompts.versions(TT(), key)
@@ -1063,7 +1084,7 @@ export function builderRoutes(c: ConsoleContext) {
     }
     const bundle = await s.deployments.createBundle(TT(), { workflow: bp.ir.workflow, ir: bp.ir, codeRef: `blueprint:${bp.meta.name}`, by: 'console', promptLabel: 'draft', ...(now ? { tuning: { prompts: { ...(await s.prompts.snapshot(TT(), 'draft')), ...now.tuning.prompts }, nodeConfig: Object.fromEntries(Object.entries(now.tuning.nodeConfig).filter(([id]) => bp.ir.nodes[id])), runWith: now.tuning.runWith ?? null } } : {}) })
     await s.deployments.setLabel(TT(), bp.ir.workflow, 'draft', bundle.id, { by: 'console' })
-    return { workflow: bp.ir.workflow, bundleId: bundle.id, promptsSeeded: seeded }
+    return { workflow: bp.ir.workflow, bundleId: bundle.id, promptsSeeded: seeded, ...stillWaiting(prepared) }
   }
   /** A draft and a staging run use staging connections. The stand-in systems are safe to share, so they get a staging copy. */
   const stagingCopies = async () => {
@@ -1079,7 +1100,7 @@ export function builderRoutes(c: ConsoleContext) {
   }
 
   /** Deploys a draft of a workflow that has none, from its folder or its blueprint. */
-  const makeDraft = async (src: Source): Promise<{ bundleId: string; promptsSeeded: string[] }> => {
+  const makeDraft = async (src: Source): Promise<{ bundleId: string; promptsSeeded: string[]; assistantsWaiting?: { name: string; why: string }[] }> => {
     if (src.kind === 'blueprint') return deployBlueprintDraft(src.bp)
     if (src.kind === 'deployed') throw new HttpError(409, 'This workflow has no draft and Code Hands AI has no files to deploy one from.', { refusal: 'cannot-deploy' })
     try {
@@ -1124,12 +1145,12 @@ export function builderRoutes(c: ConsoleContext) {
     if (!input) throw new HttpError(409, src.kind === 'folder' && src.blueprint ? 'This folder has no sample to run yet. Use "Add the blueprint\'s sample cases".' : 'There is no sample input for this workflow yet. Add a test case with a real input, or start an interview and give one real example.', { refusal: 'no-sample' })
     const labels = await c.p.services.deployments.labels(TT(), name)
     const label = b.label ?? 'draft'
-    let deployed: { bundleId: string; promptsSeeded: string[] } | undefined
+    let deployed: Awaited<ReturnType<typeof makeDraft>> | undefined
     if (!labels[label]) {
       if (label !== 'draft') throw new HttpError(409, `There is no ${label} deployment of this workflow yet. Run the test on the draft, or move the draft to ${label} on the Deployments screen first.`, { refusal: 'not-deployed' })
       deployed = await makeDraft(src)
     }
-    if (src.kind === 'blueprint') await prepareWorkspaceForBlueprint(c.p, src.bp, TT(), { dataDir: c.standInsDir })
+    const prepared = await prepareTest(src, name)
     if (label !== 'live') await stagingCopies()
     const bundleId = deployed?.bundleId ?? (await c.p.services.deployments.labels(TT(), name))[label]?.bundleId
     const bundle = bundleId ? await c.p.services.deployments.get(TT(), bundleId) : undefined
@@ -1140,7 +1161,30 @@ export function builderRoutes(c: ConsoleContext) {
         ? `A test run never calls a real system, and this workflow is connected to ${real.join(', ')}. Run the test on the draft instead.`
         : `A test run does not call a real system unless you say so. This workflow's test connections are real: ${real.join(', ')}.`, { refusal: 'real-system', systems: real })
     const r = await startRun(name, input, label, src.kind === 'folder' ? src.name : undefined, true)
-    return ctx.json({ runId: r.runId, label, deployedNow: !!deployed, promptsSeeded: deployed?.promptsSeeded ?? [], sample: picked ? { id: picked.id, label: picked.label, expectedStatus: picked.expectedStatus ?? null, expected: picked.expected, madeUp: picked.madeUp } : null }, 202)
+    return ctx.json({ runId: r.runId, label, deployedNow: !!deployed, promptsSeeded: deployed?.promptsSeeded ?? [], sample: picked ? { id: picked.id, label: picked.label, expectedStatus: picked.expectedStatus ?? null, expected: picked.expected, madeUp: picked.madeUp } : null, ...(prepared ? stillWaiting(prepared) : deployed?.assistantsWaiting ? { assistantsWaiting: deployed.assistantsWaiting } : {}) }, 202)
+  })
+
+  /**
+   * After a workflow went live: makes the chat assistants of its blueprint that were waiting for that, and says which
+   * are still waiting and why. The move itself is the API's route, and the screens call this one right after it.
+   * A workflow that came from no blueprint, or from one without assistants, has nothing to do here.
+   * An assistant that a person removed from this workspace is not made again, however often this is asked: it is
+   * named in `removed` (left out of the answer when there is none), and it is in neither of the other two lists.
+   */
+  api.post('/workflows/:name/assistants', async (ctx) => {
+    const name = ctx.req.param('name')
+    const src = sourceOf(name)
+    const from = src.kind === 'blueprint' ? src.bp.meta.name : src.kind === 'folder' ? src.blueprint : undefined
+    const bp = from ? c.blueprints.get(from) : undefined
+    if (!bp?.assistants.length) return ctx.json({ made: [], waiting: [] })
+    const { made, waiting, removed } = (await prepareFor(bp, name)).assistants
+    // an assistant of the same name that answers with another workflow is left as it is, and that is said too
+    const have = await c.p.assistants.list(TT())
+    const elsewhere = blueprintUnder(bp, name).assistants.flatMap((a) => {
+      const there = have.find((x) => x.name === a.name)
+      return there && there.workflow !== a.workflow ? [{ name: a.name, why: `an assistant of that name is there already and answers with the workflow "${there.workflow}", so it was left as it is` }] : []
+    })
+    return ctx.json({ made, waiting: [...waiting, ...elsewhere], ...(removed?.length ? { removed } : {}) })
   })
 
   /** What a run did, in plain words (the test result panel polls this). */
@@ -1211,8 +1255,7 @@ export function builderRoutes(c: ConsoleContext) {
     samples: async (name) => samplesOf(sourceOf(name)),
     makeDraft: async (name) => makeDraft(sourceOf(name)),
     prepare: async (name) => {
-      const src = sourceOf(name)
-      if (src.kind === 'blueprint') await prepareWorkspaceForBlueprint(c.p, src.bp, TT(), { dataDir: c.standInsDir })
+      await prepareTest(sourceOf(name), name)
       await stagingCopies()
     },
     fromFolder: (name) => sourceOf(name).kind === 'folder',

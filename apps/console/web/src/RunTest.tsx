@@ -5,6 +5,7 @@ import { RepeatScore } from './RepeatScore'
 import { PracticeNotice } from './PracticeNotice'
 import { envOfLabel } from './practice'
 import { DraftBehind } from './DraftBehind'
+import { draftWaitingWords, type WaitingAssistant } from './assistants'
 import type { Behind } from './draft-behind'
 import { POLL_RETRY_MS, actionFor, afterPollError } from './test-follow'
 
@@ -56,6 +57,7 @@ export function RunTest({ workflow, label: fixed, title = 'Run a test', onRan, c
   const label = fixed ?? (choose ? runOn : undefined)
   const [phase, setPhase] = useState<Phase>({ at: 'idle' })
   const [deployedNow, setDeployedNow] = useState(false)
+  const [waiting, setWaiting] = useState<WaitingAssistant[]>()
   const [sample, setSample] = useState<Sample>()
   const [adding, setAdding] = useState(false)
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
@@ -107,8 +109,9 @@ export function RunTest({ workflow, label: fixed, title = 'Run a test', onRan, c
     setPhase({ at: 'starting' })
     setSample(s)
     try {
-      const r = await POST<{ runId: string; deployedNow: boolean }>(`/api/workflows/${encodeURIComponent(workflow)}/test-run`, { ...(s ? { sample: s.id } : {}), ...(label ? { label } : {}), ...(allowStaging ? { allowStaging } : {}) })
+      const r = await POST<{ runId: string; deployedNow: boolean; assistantsWaiting?: WaitingAssistant[] }>(`/api/workflows/${encodeURIComponent(workflow)}/test-run`, { ...(s ? { sample: s.id } : {}), ...(label ? { label } : {}), ...(allowStaging ? { allowStaging } : {}) })
       setDeployedNow(r.deployedNow)
+      setWaiting(r.assistantsWaiting)
       info.reload()
       follow(r.runId, Date.now(), s?.id)
     } catch (e) {
@@ -171,6 +174,7 @@ export function RunTest({ workflow, label: fixed, title = 'Run a test', onRan, c
             {(label ?? 'draft') === 'draft' && <DraftBehind workflow={workflow} behind={info.data.behind} deploy={deploy?.run} busy={busy || deploy?.busy} onDeployed={() => { info.reload(); onRan?.() }} />}
             {!info.data.labels.includes(label ?? 'draft') && (label ?? 'draft') === 'draft' && <p className="small muted">There is no draft yet. Running a test deploys one first.</p>}
             {phase.at === 'done' && <PracticeNotice workflow={workflow} label={label ?? 'draft'} env={envOfLabel(label ?? 'draft')} />}
+            {phase.at !== 'idle' && draftWaitingWords(waiting) && <Notice tone="warn">{draftWaitingWords(waiting)}</Notice>}
             <Result phase={phase} deployedNow={deployedNow} sample={sample} again={() => void run()} keepWaiting={keepWaiting} onTestSystem={(label ?? 'draft') !== 'live' ? runOnTestSystem : undefined} />
           </div>
         )}

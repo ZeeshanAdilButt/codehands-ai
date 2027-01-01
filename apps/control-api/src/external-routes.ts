@@ -1,7 +1,7 @@
 import type { Context, Hono } from 'hono'
 import { streamSSE } from 'hono/streaming'
 import { z } from 'zod'
-import { NotFoundError } from '@ap/core'
+import { ConflictError, NotFoundError } from '@ap/core'
 import type { KnowledgeBase, KnowledgeDocument } from '@ap/documents'
 import { hasRedaction, recording, type Assistant, type AssistantStep, type Audience, type ConversationTurn, type KnowledgeAnswer, type KnowledgePassage, type StepView } from '@ap/ports'
 import { AssistantService, conversationFor, stepFor, viewFor } from '@ap/services'
@@ -146,6 +146,8 @@ export function mountExternal<E extends { Variables: { tenant: string; role: str
    * collection of the customer of the turn, also one that is closed to other products or not on the list of the key:
    * the answer would read it out. When there is such a collection, the turn is told to read the customer's other ones
    * by name and to look for no more. Undefined: nothing of the customer is closed to this key, and the settings stand.
+   * `customer` is the customer the turn will run for: the one the call names or, for a later message that names none,
+   * the one of the conversation.
    */
   const readsFor = async (tenant: string, key: KeyCaller, a: Assistant, customer: string | undefined) => {
     if (!a.settings.customerKnowledge || customer === undefined) return undefined
@@ -317,16 +319,28 @@ export function mountExternal<E extends { Variables: { tenant: string; role: str
     const { key, a, view } = await assistant(c)
     const tenant = k.t(c)
     const b = await k.json(c, Ask)
+    // what `ask` of the assistant service refuses of a message is said here first, in its words, before a turn of the
+    // day is taken: a message that cannot be answered takes none
+    if (b.message.trim() === '') throw new HttpError(400, 'Write a message.')
     const customer = customerOf(key, b.customer)
     await recordable(tenant, customer)
-    // said here, before a turn of the day is taken for a message that cannot be answered
-    if (b.conversation && (await conversation(tenant, key, b.conversation, customer, a.name)).status === 'closed') throw new HttpError(409, 'This conversation is closed.')
+    const kept = b.conversation ? await conversation(tenant, key, b.conversation, customer, a.name) : undefined
+    if (kept?.status === 'closed') throw new HttpError(409, 'This conversation is closed.')
+    // a conversation whose customer key the recording rules changed is nobody's to go on with (see `recordable`)
+    if (customer === undefined && kept?.customer && hasRedaction(kept.customer)) throw new HttpError(400, 'Name the customer of this conversation.')
+    // a later message may leave the customer out: the turn is then for the customer the conversation was started with
+    const readFor = customer ?? kept?.customer ?? undefined
     // counted before the turn starts, so that two calls at once cannot both take the last turn of the day
     if (!(await p.apiKeys.take(tenant, key.id))) throw new HttpError(429, 'This key has used its chat turns for today. The count starts again at midnight UTC.')
     const streamed = (c.req.header('accept') ?? '').includes('text/event-stream')
     // for a stream the turn is only started here, and the loop below waits for it: `ask` itself says nothing until it is done
     const service = streamed ? new AssistantService({ ...p.assistants.deps, kick: undefined, waitMs: 0 }) : p.assistants
-    const r = await service.ask(tenant, a.name, { message: b.message, conversation: b.conversation, customer, by: c.get('actor'), reads: await readsFor(tenant, key, a, customer) })
+    const asked = { message: b.message, conversation: b.conversation, customer, by: c.get('actor'), reads: await readsFor(tenant, key, a, readFor) }
+    // refused because the turn before is still being answered: nothing was started, so the turn of the day is given back
+    const r = await service.ask(tenant, a.name, asked).catch(async (e) => {
+      if (e instanceof ConflictError) await p.apiKeys.untake(tenant, key.id)
+      throw e
+    })
     const answer = (conv: typeof r.conversation, settings: typeof r.settings, turn: ConversationTurn) => ({ conversation: conversationFor(view, conv), turn: viewFor(settings, view, turn) })
     // 202: the run took longer than a call waits. The turn is pending, and reading it later finishes it
     if (!streamed) return c.json(answer(r.conversation, r.settings, r.turn), r.turn.status === 'pending' ? 202 : 200)

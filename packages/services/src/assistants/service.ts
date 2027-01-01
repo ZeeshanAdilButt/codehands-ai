@@ -108,6 +108,8 @@ export class AssistantService {
     const title = cleanTitle(a.title)
     const name = (a.name ?? nameFrom(title)).trim()
     if (!NAME.test(name) || name.length > MAX_NAME) throw new BadRequestError(`"${name}" cannot be the name of an assistant. Use lowercase letters, digits and dashes, at most ${MAX_NAME} characters.`)
+    // GET /v1/assistants/tools is the list of tool names, so an assistant of that name could not be read
+    if (name === 'tools') throw new BadRequestError('An assistant cannot be called "tools". Choose another name.')
     const db = this.db(tenantId)
     if ((await db.query('select 1 from assistants where name = $1', [name])).length) throw new ConflictError(`there is already an assistant "${name}"`)
     const settings = this.deps.settings(a.settings ?? {})
@@ -161,7 +163,7 @@ export class AssistantService {
    * the workflow stays deployed: nothing here takes a workflow away.
    */
   async remove(tenantId: string, name: string, by?: string): Promise<{ conversations: number }> {
-    await this.get(tenantId, name)
+    const { workflow } = await this.get(tenantId, name)
     const db = this.db(tenantId)
     const gone = await db.transaction(async (tx) => {
       await tx.query('delete from conversation_turns where conversation in (select id from conversations where assistant = $1)', [name])
@@ -169,8 +171,25 @@ export class AssistantService {
       await tx.query('delete from assistants where name = $1', [name])
       return rows.length
     })
-    await this.audit(db, tenantId, by, 'assistant.removed', name, { conversations: gone })
+    // with the workflow it answered with, so `wasRemoved` can tell which assistant of that name went
+    await this.audit(db, tenantId, by, 'assistant.removed', name, { conversations: gone, workflow })
     return { conversations: gone }
+  }
+
+  /**
+   * Whether the last thing that happened to the name in this workspace was that somebody removed an assistant which
+   * answered with this workflow. Read from the audit log, which nothing clears. Setting a workspace up from a
+   * blueprint asks this, so an assistant that a person removed is not made again without anybody asking for it. Making an
+   * assistant of that name again, by hand or otherwise, ends it: then the last entry is that one.
+   */
+  async wasRemoved(tenantId: string, name: string, workflow: string): Promise<boolean> {
+    const [last] = await this.db(tenantId).query<{ action: string; detail: unknown }>(
+      `select action, detail from audit_log where tenant_id = $1 and target = $2 and action in ('assistant.created', 'assistant.removed') order by id desc limit 1`,
+      [tenantId, name],
+    )
+    if (last?.action !== 'assistant.removed') return false
+    const detail = (typeof last.detail === 'string' ? JSON.parse(last.detail) : last.detail) as { workflow?: unknown } | null
+    return detail?.workflow === workflow
   }
 
   private async audit(db: Database, tenantId: string, by: string | undefined, action: string, target: string, detail: Record<string, unknown>) {

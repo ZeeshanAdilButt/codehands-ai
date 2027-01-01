@@ -151,6 +151,44 @@ export function costWords(c: TurnCost): string {
 /** Whether an answer is still being written, so the chat looks again and takes no second message. */
 export const answering = (turns: { status: Status }[] | undefined) => !!turns?.some((t) => t.status === 'pending')
 
+/** What `GET /v1/assistants/tools` gives: the tools that can be ticked, and the connections whose tools it does not know. */
+export interface ToolList { tools: { name: string; description: string; reads: boolean }[]; unlisted: string[] }
+
+/**
+ * The checkboxes of "Other tools". A name that is saved and not on the list stays one of them, so that saving the form
+ * does not drop it without a word.
+ */
+export function toolItems(list: ToolList | undefined, saved: string[]): { value: string; label: string; note?: string }[] {
+  const listed = (list?.tools ?? []).map((t) => {
+    // the first sentence is enough to know a tool by
+    const about = t.description.split(/(?<=\.)\s/)[0] ?? ''
+    const note = [t.reads ? 'Only reads.' : '', about, t.name.startsWith('table-') ? 'Only on the tables ticked above.' : ''].filter(Boolean).join(' ')
+    return { value: t.name, label: t.name, ...(note ? { note } : {}) }
+  })
+  const other = saved.filter((n) => !listed.some((t) => t.value === n)).map((n) => ({ value: n, label: n, ...(list ? { note: 'Saved for this assistant and not on the list of tools here.' } : {}) }))
+  return [...listed, ...other]
+}
+
+/** A chat assistant of a blueprint that was not made, and the reason the server gave. */
+export interface WaitingAssistant { name: string; why: string }
+
+/** What a person is told about the assistants of a blueprint that were not made, or nothing when none is waiting. */
+export function waitingWords(waiting: WaitingAssistant[] | undefined): string | undefined {
+  return waiting?.length ? waiting.map((w) => `The chat assistant "${w.name}" was not made: ${w.why.replace(/[.\s]+$/, '')}.`).join(' ') : undefined
+}
+
+/** The same right after a deploy of a draft, where waiting for the move to live is what is expected. */
+export function draftWaitingWords(waiting: WaitingAssistant[] | undefined): string | undefined {
+  const said = waitingWords(waiting)
+  return said && `${said} The console tries again when this workflow is made live.`
+}
+
+/** What a move to live did for the assistants of the blueprint the workflow came from. */
+export function liveWords(r: { made: string[]; waiting: WaitingAssistant[] }): string | undefined {
+  const made = r.made.length ? `Made the chat ${r.made.length === 1 ? 'assistant' : 'assistants'} ${r.made.map((n) => `"${n}"`).join(', ')}. See Assistants.` : undefined
+  return [made, waitingWords(r.waiting)].filter(Boolean).join(' ') || undefined
+}
+
 /** What an assistant may read, in a few words, for the list. */
 export function readsWords(s: Pick<AssistantSettings, 'knowledge' | 'customerKnowledge' | 'tables' | 'tools'>): string {
   const parts = [
