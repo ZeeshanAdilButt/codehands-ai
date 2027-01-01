@@ -3,8 +3,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import react from '@vitejs/plugin-react'
-import { defineConfig, type Plugin } from 'vite'
-import { csp } from './csp.ts'
+import { defineConfig, loadEnv, type Plugin } from 'vite'
+import { configured, csp } from './csp.ts'
 
 const here = (p: string) => fileURLToPath(new URL(p, import.meta.url)).split(sep).join('/')
 const repo = here('../../')
@@ -83,22 +83,22 @@ const alias = [
 ]
 
 /** The page carries the policy itself, for a host that sends no headers. Workers take theirs from the header alone (dist/_headers). Cloudflare compresses text only, and the database's files are 11 MB: so they are sent as text. */
-const policy: Plugin = {
+const policy = (analytics: boolean): Plugin => ({
   name: 'policy',
   apply: 'build',
-  transformIndexHtml: () => [{ tag: 'meta', attrs: { 'http-equiv': 'Content-Security-Policy', content: csp({ meta: true }) }, injectTo: 'head-prepend' }],
+  transformIndexHtml: () => [{ tag: 'meta', attrs: { 'http-equiv': 'Content-Security-Policy', content: csp({ meta: true, analytics }) }, injectTo: 'head-prepend' }],
   generateBundle() {
-    this.emitFile({ type: 'asset', fileName: '_headers', source: `/*\n  Content-Security-Policy: ${csp()}\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: no-referrer\n  Permissions-Policy: camera=(), geolocation=()\n  Strict-Transport-Security: max-age=31536000\n/\n  Cache-Control: public, max-age=0, must-revalidate, no-transform\n/assets/*\n  Cache-Control: public, max-age=31536000, immutable\n/assets/*.data\n  Content-Type: text/plain\n` })
+    this.emitFile({ type: 'asset', fileName: '_headers', source: `/*\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: no-referrer\n  Permissions-Policy: camera=(), geolocation=()\n  Strict-Transport-Security: max-age=31536000\n/index.html\n  Content-Security-Policy: ${csp({ analytics })}\n/\n  Content-Security-Policy: ${csp({ analytics })}\n  Cache-Control: public, max-age=0, must-revalidate, no-transform\n/assets/*\n  Content-Security-Policy: ${csp()}\n  Cache-Control: public, max-age=31536000, immutable\n/assets/*.data\n  Content-Type: text/plain\n` })
   },
-}
+})
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   root: here('.'),
   // so the folder can be served from any address
   base: './',
-  plugins: [serverInBrowser(), react(), policy],
+  plugins: [serverInBrowser(), react(), policy(configured(loadEnv(mode, here('.')).VITE_PUBLIC_POSTHOG_TOKEN))],
   resolve: { alias },
   worker: { format: 'es', plugins: () => [serverInBrowser()] },
   optimizeDeps: { exclude: ['@electric-sql/pglite'] },
   build: { target: 'es2022', outDir: 'dist', emptyOutDir: true, assetsInlineLimit: 0, chunkSizeWarningLimit: 4000 },
-})
+}))

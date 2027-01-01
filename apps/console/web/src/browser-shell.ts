@@ -2,6 +2,7 @@
 export interface BrowserShell {
   /** Deletes everything this browser keeps and loads the page again. */
   startOver: () => void
+  usage?: { show: () => void }
 }
 export const browserShell = (): BrowserShell | undefined => (window as unknown as { codehandsBrowser?: BrowserShell }).codehandsBrowser
 

@@ -6,13 +6,15 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "build": "vite build",
+    "build:site": "vite build --config site.config.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
     "@noble/ciphers": "^2.5.0",
     "@noble/hashes": "^2.5.1",
     "buffer": "^6.0.3",
-    "pdfjs-dist": "^6.5.438"
+    "pdfjs-dist": "^6.5.438",
+    "posthog-js": "^1.469.0"
   },
   "devDependencies": {
     "@vitejs/plugin-react": "^5.0.2",

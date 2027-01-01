@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { POST } from './api'
+import { browserShell } from './browser-shell'
 import { useAi, type Readiness } from './AskWith'
 import { RunWithCard } from './RunWith'
 import { Button, ErrorBox, Fact, Facts, Field, Input, Loading, PageHeader, Select, StatusText, confirmDialog } from './ui'
@@ -9,6 +10,7 @@ const NAMES: Record<string, string> = { anthropic: 'Anthropic', openai: 'OpenAI'
 /** AI settings of the version that runs in one browser tab: your own key, from a provider that answers a browser. */
 export function BrowserAi({ save }: { save: (patch: Record<string, unknown>) => Promise<boolean> }) {
   const ai = useAi()
+  const usage = browserShell()?.usage
   const [id, setId] = useState('anthropic')
   const [key, setKey] = useState('')
   const [model, setModel] = useState<string>()
@@ -77,6 +79,9 @@ export function BrowserAi({ save }: { save: (patch: Record<string, unknown>) => 
           </Fact>
         )}
         <RunWithCard save={save} />
+        {usage && <Fact title="Optional analytics">
+          <Button size="sm" onClick={usage.show}>Analytics choices</Button>
+        </Fact>}
       </Facts>
     </>
   )
