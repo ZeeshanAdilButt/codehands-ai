@@ -36,7 +36,7 @@ export function contextWork(documents: { characters: number; passages: number }[
 export async function placeInWords(model: Model, name: string, d: { title: string; text: string }, passage: { start_at: number; text: string }, signal?: AbortSignal): Promise<{ context: string; tokens: number; costUsd: number }> {
   const opening = `<document>\n${inTag(d.title)}\n\n${inTag(around(d.text, passage.start_at))}\n</document>\n\n`
   const r = await model.generate({
-    model: name, system: SYSTEM, schema: SCHEMA, temperature: 0, signal, cachePrefixChars: opening.length, meta: { promptKey: 'knowledge:context' },
+    model: name, system: SYSTEM, schema: SCHEMA, temperature: 0, timeoutMs: 60_000, signal, cachePrefixChars: opening.length, meta: { promptKey: 'knowledge:context' },
     prompt: `${opening}This is one passage of it:\n<passage>\n${inTag(passage.text)}\n</passage>\n\nWrite one short sentence that says what the passage is about and where in the document it belongs. Name what the passage leaves out and the words around it say, such as the product, the fee or the case. Use only what the document says, in its language.`,
   })
   const said = jsonOf(r)?.context
