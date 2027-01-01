@@ -18,6 +18,7 @@ import { COMPONENT_TS, SCRIPT_REPLIES } from '../packages/builder/test/fixture.t
 import { fakeFetch } from '../tests/connectors-helpers.ts'
 import { seedOperate } from './walk-operate.ts'
 import { seedRunPages } from './walk-runs.ts'
+import { seedJudges } from './walk-judges.ts'
 import { createConsoleApp, createConsoleContext, defaultRepoRoot, ensureFirstOwner } from '../apps/console/src/index.ts'
 
 const args = process.argv.slice(2)
@@ -60,6 +61,7 @@ const call = async (method: string, path: string, body?: unknown, tenant = T) =>
 }
 
 let runPages: unknown = 'the ones of the last time'
+let judges: unknown = runPages
 if (!kept) {
   if (desktop) await call('POST', '/api/projects', { name: 'Acme orders', location: join(data, 'projects'), identity: { name: 'Walk User', email: 'walk@example.com' } })
 
@@ -78,6 +80,7 @@ if (!kept) {
   await c.p.worker.drain()
   await seedOperate(c)
   runPages = await seedRunPages(c)
+  judges = await seedJudges(c)
   await c.p.accounts.createWorkspace({ id: 'acme-support', name: 'Acme Support' }, 'walk')
   await c.p.accounts.createUser({ email: 'client@jiffy.local', password: 'a long walkthrough phrase', role: 'client-admin', tenantId: 'acme-support' })
   // the client's own workspace has tickets too, so its Runs, Review and Playground are not empty
@@ -91,6 +94,7 @@ const loop = c.p.worker.loop(300)
 const server = serve({ fetch: app.fetch, port, hostname: '127.0.0.1' })
 console.log(`Walk server on http://127.0.0.1:${port}`)
 console.log(`Runs to look at: ${JSON.stringify(runPages)}`)
+console.log(`Judges to look at: ${JSON.stringify(judges)}`)
 if (!kept) console.log(`Owner: ${owner.email} / ${owner.password}   Client admin: client@jiffy.local / a long walkthrough phrase (workspace acme-support)`)
 const stop = async () => {
   await loop.stop()

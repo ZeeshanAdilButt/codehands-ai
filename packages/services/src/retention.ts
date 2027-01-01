@@ -129,6 +129,8 @@ export class RetentionService {
     await tx.query('update run_waits set result = null, private_result = null where run_id = any($1::text[])', [ids])
     await tx.query(`update feedback set before = null, after = null where run_id = any($1::text[])`, [ids])
     await tx.query('update test_cases set private_expected = null where source_run_id = any($1::text[])', [ids])
+    // the answers of a judge quote the text of the run; its verdict and reason stay
+    await tx.query('update judge_verdicts set answers = null where run_id = any($1::text[]) and answers is not null', [ids])
     await tx.query('delete from checkpoint_writes where thread_id = any($1::text[])', [ids])
     await tx.query('delete from checkpoints where thread_id = any($1::text[])', [ids])
     await tx.query(`update queue_messages set payload = case when payload->>'type' = 'sealedResume' then payload - 'state' else payload - 'answer' end where status in ('done','failed') and payload->>'runId' = any($1::text[])`, [ids])

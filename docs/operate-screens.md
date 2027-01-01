@@ -21,7 +21,7 @@ Two questions, one view: a shop owner asks what came in, what came out and why i
 - **Top:** the subject of the email or the name of the file, status, cancel, save as a test case, and one main action: Test a change, or Answer when the run waits for a person. One quiet line: workflow, customer, what started it and when, time worked, time waited (apart from the work), cost. The ids of the run and its version are under Details. A failed run says at which step, after how many tries and why.
 - **The pipeline, always in view:** the steps that ran, where the run stands and why ("Waiting for a person"), and what comes next with the answer that leads there. The rule is `runPath` in `run-path.ts`, the drawing `PipelineStrip.tsx`, the same as in Review. A step inside a for-each stands once with its count ("1 of 4 failed"). A click opens the step below; a second click, or "The whole run", goes back. The steps that did not run and do not come next are a number that opens.
 - **Steps:** what is open, over the full width. A failed run opens at the step that failed, any other at the whole run. The address keeps it: `?box=read&visit=2&tab=model`, or `?span=` for any other row (with `&step=` when it was opened from a step inside a for-each), and `?view=time` or `?view=flow` for the other tabs.
-  - The whole run: an open question first, then the email as an email (`Original.tsx`, shared with Review) beside the result. The result is what a model read or wrote and what the last step gave (`gaveOf`), not every step. Below: who decided what, the comparison with the original when it is a replay, and the verdict of a person.
+  - The whole run: an open question first, then the email as an email (`Original.tsx`, shared with Review) beside the result. The result is what a model read or wrote and what the last step gave (`gaveOf`), not every step. Below: who decided what, the comparison with the original when it is a replay, and "Was this run good?" (`RunMark.tsx`): Good, Bad or Cannot tell, saved with the first press, then a reason and a note. A finished step of a model asks the same about that step. What others said shows after your own mark.
   - A box: Data (input and output), Changes, Model, Calls and Log (everything written down about it). Input and output stand side by side, and under each other when one of them holds a table or a long text. The reason of a failure is said once: tries that failed in the same way are counted ("3 tries, same error"), others are listed.
   - An item that failed in a run that finished says why the run went on: the box is set to be skipped when it fails (`on_fail: skip`), and the steps after it got no result for this item.
   - Model reads as a conversation: system, prompt, customer text, memories, answer. Data inside a prompt is shown as fields or a table; Exact text shows every character that was sent. The customer text is the one this run used, also after it was changed. Its version is named.
@@ -130,7 +130,18 @@ The head says what was spent, for how many runs. Below: spend per day (a text ta
 
 ## Judges
 
-One line per judge under Quality: what it grades, how much it agrees with the person's marks against the share it needs, Check again, and "Show where it disagrees", which opens the table in words (you said pass, the judge said fail: too strict; you said fail, the judge said pass: too lenient and risky), what agreement and kappa mean, and the runs where it disagreed with the judge's reason. "Add a judge" opens the form.
+The list has one line per judge: what it reads and whether it can be relied on, in words. "Add a judge" starts from a ready checklist (lesson, customer reply, report, summary), an empty list or one question with your own prompt. The ready lists are in `judge-lists.ts`; they are starting points that nobody has measured.
+
+A judge has a page with four tabs:
+
+- **Questions**: what it asks, which ones must be met and which only warn, and below it the versions. Look at a version, try it, compare it with the one in use on the marked runs, use it, or go back to it. A change is a draft until somebody uses it. When a version drops a question that was the only one to catch a bad run, the screen names the runs and asks for a reason.
+- **Try it**: one run, every question with its answer, the reason and the quoted words, which are also marked in the text. Nothing is asked before the button is pressed, and the button says which model.
+- **Agreement**: how often the judge and people said the same and on how many runs, good and bad runs apart, how far people agree with each other, and the runs where the judge and people differ. What each question did and the two statistics (kappa, alpha) are under "More about this check".
+- **Compare**: two outputs for the same input, read in both orders. Only a win in both counts.
+
+**Mark runs** shows one run after the other with the text beside the question. What the judge and other people said comes after the mark, so that it is not steered by them.
+
+How much a judge can be relied on is worked out in `judge-words.ts`. "Agrees with people" needs enough marked runs that the share it has to reach is unlikely to be luck (a risk of 1 in 10), and at least three bad ones among them. Until then it says "Too few marks" and how many more it takes. It says something about runs like the marked ones, and nothing about others.
 
 ## Prompt proposals
 

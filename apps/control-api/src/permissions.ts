@@ -274,4 +274,11 @@ export const ROUTES: Record<string, Gate> = {
   'GET /v1/retention': P('retention.purge'),
   'PUT /v1/retention': P('retention.purge'),
   'POST /v1/retention/purge': P('retention.purge'),
+
+  // ---- judges for open texts ----
+  'POST /v1/judges/:id/versions/:version/use': P('quality.write'),
+  'POST /v1/judges/:id/compare-versions': P('quality.write'),
+  'POST /v1/judges/:id/compare-runs': P('quality.write'),
+  'GET /v1/judges/:id/verdicts': P('quality.read'),
+  'GET /v1/judges/:id/people': P('quality.read'),
 }

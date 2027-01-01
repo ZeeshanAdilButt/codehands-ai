@@ -489,7 +489,7 @@ A prompt edit alone never changes a running bundle. In the console:
 | Try another prompt text on one box of a finished run | Runs, a run, a box, **Rerun from here** |
 | Request, compare, approve or reject proposals | Quality, Prompt proposals |
 | Approve or reject memories, see where each applies and how often it was used | Memory |
-| Mark a finished run Pass or Fail (hand labels for judges and the learning loop) | Runs, a run |
+| Mark a finished run, or one step of it, good, bad or cannot tell, with a reason (marks for judges and the learning loop) | Runs, a run; Quality, a judge, Mark runs |
 | Not on any screen | Removing a customer's extra text, moving the `staging` label |
 
 ## 8. Models and multi-model
@@ -1025,7 +1025,7 @@ Status words: **Built and tested with fakes** (works in tests and the walk-throu
 | The key for hidden values | Built and tested with fakes | The start stops when the key is missing or is not the one the database was sealed with; `AP_ACCEPT_NEW_EXECUTION_KEY=1` goes on without the old values (`tests/execution-key.test.ts`). Not run against a real Postgres |
 | Client data tables | Built and tested with fakes | Declared in `tables.yaml`; only the agency owner applies the SQL that was shown; `tenant_id` and row level security; boxes use only `table-insert`, `table-find`, `table-update`. No removing, extra indexes or foreign keys; the console does not show the rows; Ask AI does not write the file |
 | Row-level security | Tried on real Postgres | `tests/rls.test.ts` passes on a real Postgres 18 under a normal login, and on the embedded one |
-| Prompt store, labels, customer layers, memories | Built and tested with fakes | Screens: version history with a comparison and going back, customer text (add and edit; it cannot be removed on screen), Pass or Fail on a finished run. Deploy as draft never replaces a screen edit with an unchanged file, and asks when both changed (section 7) |
+| Prompt store, labels, customer layers, memories | Built and tested with fakes | Screens: version history with a comparison and going back, customer text (add and edit; it cannot be removed on screen), Good or Bad on a finished run. Deploy as draft never replaces a screen edit with an unchanged file, and asks when both changed (section 7) |
 | Learning loop (corrections and fail marks to a proposed memory) | Built and tested with fakes | Feedback, **Learn from these**, then approve or reject on Memory. No rule has been written by a real model. The stand-in models cannot write one, so the request fails with a plain message and stores nothing |
 | Bundles, labels, score gate, promote, rollback, canary | Built and tested with fakes | Shadow mode: not built. Pinning library versions per workflow: not built |
 | Test sets, judges, proposals, clusters, alerts, schedules, cost dashboards | Built and tested with fakes | Cases from live runs, by hand or imported (JSON, CSV), with per-field scoring rules. A case with no recording that needs an outside answer or a person scores 0 as "cannot be checked". A case whose run was purged is left out of the score and of the go-live gate. Draft, staging and test runs never count in costs, success rates, alerts or client views. Proposals and cost estimates use only recorded cases. Hardness: not built; no paging service |

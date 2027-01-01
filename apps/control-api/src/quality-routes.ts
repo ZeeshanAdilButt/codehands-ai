@@ -1,6 +1,6 @@
 import type { Context, Hono } from 'hono'
 import { z } from 'zod'
-import { ALERT_TYPES } from '@ap/quality'
+import { ALERT_TYPES, MARKS, MARK_REASONS } from '@ap/quality'
 import type { Platform } from './platform.ts'
 import { HttpError } from './context.ts'
 
@@ -17,6 +17,15 @@ const Channel = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('slack'), url: z.string().optional() }),
 ])
 
+/** What a judge version is made of. `readVersion` in @ap/quality says which parts go together. */
+const JudgeVersionBody = z.object({
+  prompt: z.string().min(1).optional(),
+  checks: z.array(z.object({ id: z.string(), question: z.string(), must: z.boolean().optional(), origin: z.enum(['person', 'model']).optional() })).optional(),
+  passages: z.string().optional(), text: z.string().optional(), about: z.string().nullable().optional(), as: z.string().optional(),
+  model: z.string().min(1).optional(), otherModels: z.array(z.string().min(1)).optional(), votes: z.number().int().optional(), minConfidence: z.number().optional(),
+  examples: z.number().int().optional(), draft: z.boolean().optional(),
+})
+
 /**
  * Routes for judges, prompt proposals, failure clusters, alerts, schedules and cost. Documented in docs/api.md.
  * Who may call what: see `permissions.ts` (`quality.*`, `alerts.write`, `schedules.tick`, and the prompt permissions for proposals).
@@ -30,14 +39,33 @@ export function mountQuality<E extends { Variables: { tenant: string; role: stri
   app.get('/v1/judges', async (c) => c.json(await q.judges.list(t(c), c.req.query('workflow'))))
   app.get('/v1/judges/warnings', async (c) => c.json(await q.judges.warnings(t(c))))
   app.post('/v1/judges', async (c) => {
-    const b = await json(c, z.object({ workflow: z.string(), nodeId: z.string(), name: z.string().min(1), model: z.string(), prompt: z.string().min(1), minAgreement: z.number().min(0).max(1).optional(), minSamples: z.number().int().min(1).optional() }))
+    const b = await json(c, JudgeVersionBody.omit({ draft: true }).extend({ workflow: z.string(), nodeId: z.string(), name: z.string().min(1), model: z.string(), minAgreement: z.number().min(0).max(1).optional(), minSamples: z.number().int().min(1).optional() }))
     return c.json({ id: await q.judges.create(t(c), { ...b, by: c.get('actor') }) }, 201)
   })
   app.get('/v1/judges/:id', async (c) => c.json(await q.judges.get(t(c), c.req.param('id'))))
   app.post('/v1/judges/:id/versions', async (c) => {
-    const b = await json(c, z.object({ prompt: z.string().min(1) }))
-    return c.json({ version: await q.judges.addVersion(t(c), c.req.param('id'), b.prompt, c.get('actor')) }, 201)
+    return c.json(await q.judges.createVersion(t(c), c.req.param('id'), await json(c, JudgeVersionBody), c.get('actor')), 201)
   })
+  app.post('/v1/judges/:id/versions/:version/use', async (c) => {
+    const version = Number(c.req.param('version'))
+    if (!Number.isInteger(version)) throw new k.HttpError(400, 'the version must be a whole number')
+    const b = await json(c, z.object({ reason: z.string().optional() }))
+    return c.json(await q.judges.useVersion(t(c), c.req.param('id'), version, { ...b, by: c.get('actor') }))
+  })
+  app.post('/v1/judges/:id/compare-versions', async (c) => {
+    const b = await json(c, z.object({ a: z.number().int().optional(), b: z.number().int().optional(), limit: z.number().int().min(1).max(1000).optional() }))
+    return c.json(await q.judges.compareVersions(t(c), c.req.param('id'), b))
+  })
+  app.post('/v1/judges/:id/compare-runs', async (c) => {
+    const b = await json(c, z.object({ runA: z.string(), runB: z.string(), version: z.number().int().optional() }))
+    return c.json(await q.judges.compare(t(c), c.req.param('id'), b.runA, b.runB, b))
+  })
+  app.get('/v1/judges/:id/verdicts', async (c) => {
+    const [version, limit] = [c.req.query('version'), c.req.query('limit')].map((x) => (x === undefined ? undefined : Number(x)))
+    if ([version, limit].some((x) => x !== undefined && !Number.isInteger(x))) throw new k.HttpError(400, 'version and limit must be whole numbers')
+    return c.json(await q.judges.verdicts(t(c), c.req.param('id'), { runId: c.req.query('runId'), version, limit: Math.min(Math.max(limit ?? 50, 1), 500) }))
+  })
+  app.get('/v1/judges/:id/people', async (c) => c.json(await q.judges.peopleAgreement(t(c), c.req.param('id'))))
   app.post('/v1/judges/:id/grade', async (c) => {
     const b = await json(c, z.object({ runId: z.string(), version: z.number().int().optional(), force: z.boolean().optional() }))
     return c.json(await q.judges.grade(t(c), c.req.param('id'), b.runId, b))
@@ -47,10 +75,10 @@ export function mountQuality<E extends { Variables: { tenant: string; role: stri
     return c.json(await q.judges.calibrate(t(c), c.req.param('id'), b))
   })
   app.get('/v1/judges/:id/calibrations', async (c) => c.json(await q.judges.calibrations(t(c), c.req.param('id'))))
-  app.get('/v1/runs/:id/human-label', async (c) => c.json(await q.judges.getHumanLabel(t(c), c.req.param('id'))))
+  app.get('/v1/runs/:id/human-label', async (c) => c.json(await q.judges.getHumanLabel(t(c), c.req.param('id'), { nodeId: c.req.query('nodeId'), by: c.get('actor') })))
   app.put('/v1/runs/:id/human-label', async (c) => {
-    const b = await json(c, z.object({ label: z.enum(['pass', 'fail']), nodeId: z.string().optional(), note: z.string().optional() }))
-    await q.judges.setHumanLabel(t(c), c.req.param('id'), b.label, { nodeId: b.nodeId, note: b.note, by: c.get('actor') })
+    const b = await json(c, z.object({ label: z.enum(MARKS), nodeId: z.string().optional(), note: z.string().optional(), reasons: z.array(z.enum(MARK_REASONS)).optional() }))
+    await q.judges.setHumanLabel(t(c), c.req.param('id'), b.label, { nodeId: b.nodeId, note: b.note, reasons: b.reasons, by: c.get('actor') })
     return c.json({ ok: true })
   })
 

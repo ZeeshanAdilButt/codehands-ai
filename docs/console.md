@@ -64,7 +64,7 @@ When an account has two-step sign-in on, or the installation requires it, the si
 | Schedules | Cron or interval, preview of the next runs, pause, resume, remove | `/v1/schedules` |
 | Alerts | What happened, what is being watched (the owner edits the rules), check now, and who is told when a run waits for a person (email, Slack, a test message) | `/v1/alerts`, `/v1/alert-rules`, `/v1/review-notices` |
 | Cost | Totals, per day, workflow, customer, step and model, top runs, budgets that warn, and a daily limit that stops runs (the owner edits both) | `/v1/cost/*`, `/v1/budgets` |
-| Quality (Judges, Prompt proposals, Corrections) | One navigation item, three tabs. Create a judge and check it against your pass and fail marks; compare, approve or reject a proposed prompt | `/v1/judges` |
+| Quality (Judges, Prompt proposals, Corrections) | One navigation item, three tabs. Write a checklist for an open text, try it on a run, mark runs, see how far the judge and people agree, compare two outputs, use or go back to a version ([more](operate-screens.md#judges)); compare, approve or reject a proposed prompt | `/v1/judges` |
 | Prompt proposals | Compare, approve (saved under the label `proposed`) or reject | `/v1/prompt-proposals` |
 | Models, Memory | The models steps can call and their prices; the notes that go into prompts, with approval | `/v1/models`, `/v1/memories` |
 | Security | Owner only, not in the desktop app: who has to use two-step sign-in (nobody, the agency, everyone), who has it on, with Reset for a lost phone, and the last 100 sign-in events | `/v1/security/two-factor`, `/v1/users`, `/v1/account-events` |

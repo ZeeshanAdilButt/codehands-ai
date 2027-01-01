@@ -50,6 +50,22 @@ describe('prompt improvement proposals', () => {
     await p.close()
   })
 
+  it('says of an open text whether the new ones read better than the old ones', async () => {
+    // scripted: every text passes the questions, and of two texts the one with "refund" is better
+    const p = await triagePlatform({ fakeModel: (req) => {
+      if (!req.meta?.promptKey?.startsWith('judge:')) return qualityModel(req)
+      if (!req.prompt.includes('<first>')) return { answers: [{ id: 'clear', answer: 'yes', quote: '', reason: '' }] }
+      return { reason: 'r', better: /<first>\nrefund/.test(req.prompt) ? 'first' : 'second' }
+    } })
+    await withTestSet(p)
+    const judgeId = await p.quality.judges.create(T, { workflow: 'triage', nodeId: 'sort', name: 'clear', model: 'fake-judge', checks: [{ id: 'clear', question: 'Is it clear?' }], text: 'output.label' })
+    await p.services.tests.setRules(T, 'triage', [{ path: 'nodes.sort.label', type: 'judge', judgeId }])
+    const prop = await p.quality.proposals.propose(T, { workflow: 'triage', key: 'sort.main', model: 'fake-proposer' })
+    expect(prop).toMatchObject({ baselineScore: 1, candidateScore: 1, comparison: [{ path: 'nodes.sort.label', judgeId, wins: 2, ties: 4, losses: 0, notCompared: 0 }] })
+    expect((await p.quality.proposals.get(T, prop.id))!.comparison).toEqual(prop.comparison)
+    await p.close()
+  })
+
   it('rejects a proposal, and refuses ones that drop placeholders, repeat the prompt, or have no test set', async () => {
     const p = await triagePlatform()
     await expect(p.quality.proposals.propose(T, { workflow: 'triage', key: 'sort.main', model: 'fake-proposer' })).rejects.toThrow(/no test cases/)
