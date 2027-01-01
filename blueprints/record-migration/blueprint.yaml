@@ -1,0 +1,22 @@
+name: record-migration
+title: Move records to a new system
+summary: An export of an old system is loaded and counted. An agent studies the old fields and proposes where each one goes, the owner of the data agrees it, code converts the records, and the new system is read back and compared with the old one.
+problem: The old system has fields nobody remembers and codes that changed their meaning. A move that only counts records can look complete and still be wrong.
+business_types: [modernization, software, wholesale]
+tags: [migration, legacy system, field mapping, reconciliation, two signatures]
+systems:
+  - { name: old-system, kind: http (read only), why: to ask what changed after the export; nothing is ever written to it }
+  - { name: new-system, kind: http, why: "to write the records under their old numbers, and to read back what it really holds" }
+knowledge:
+  - { name: old-system-manual, title: Manual of the old system, why: what the old fields and codes mean }
+people_in_the_loop:
+  - Owner of the data, who agrees the mapping and decides the odd records by group
+  - Migration lead, when the new system does not hold what it should, or records changed after the export
+  - Two people, who sign that the move is complete
+interview:
+  - Which records move, and who owns them?
+  - How do you get an export of the old system, and does it give a count and a total?
+  - Is there a manual, or a person who remembers the old fields?
+  - Which fields does the new system have, and which of them are needed?
+  - Can the new system write a record again under the same number without doubling it, and can it be read back?
+  - Who signs that the move is complete?

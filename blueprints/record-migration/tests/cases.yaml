@@ -1,0 +1,129 @@
+# The exports are in `fixtures/`, made by packages/documents/scripts/make-old-system-exports.ts. All of it is invented.
+cases:
+  - name: 1 two hundred records
+    description: All of them move. Status 9 is "closed" before 2016 and "on hold" after it. The new system is read back and agrees with the old one, and two people sign.
+    input: { $file: fixtures/customers-200.csv, contentType: text/csv }
+    answers: [{ decision: approved, by: owner }, { decision: approved, by: owner }, { decision: approved, by: lead }]
+    expect:
+      status: finished
+      path: [export, file, load, map, sheet, agree, convert, final, write, read_back, reconcile, changes, unchanged, sign]
+      outputs:
+        sheet.why: [In a trial 200 of 200 records move as they are]
+        load.control.count: 200
+        final.batch.records.12: { name: Nettleford Tools, status: closed, balance: 829.47, old_number: "7013", pays_through: "", status_since: "2011-04-18", customer_since: "2011-04-18" }
+        final.batch.records.25.status: on hold
+        reconcile.counts: { actual: 200, leftOut: 0, matched: 200, expected: 200 }
+        final.notes: [No record was left out]
+
+  - name: 2 a date that can be read in two ways, and a code nobody knows
+    description: 03/04/2011 is not guessed. The owner decides two dates in one line. Leaving out a record without a reason is asked again.
+    input: { $file: fixtures/customers-dates.csv, contentType: text/csv }
+    answers:
+      - { decision: approved, by: owner }
+      - decision: approved
+        by: owner
+        changes: { groups: [{ problem: ERFDAT can be read as day first or as month first, count: 2, records: "7003 (03/04/2011), 7007 (05/06/2012)", decision: "7003 = 2011-04-03; 7007 = month first" }, { problem: "STAT is 7, which is not in the mapping", count: 1, records: 7010 (7), decision: leave out }] }
+      - decision: approved
+        by: owner
+        changes: { groups: [{ problem: ERFDAT can be read as day first or as month first, count: 2, records: "7003 (03/04/2011), 7007 (05/06/2012)", decision: "7003 = 2011-04-03; 7007 = month first" }, { problem: "STAT is 7, which is not in the mapping", count: 1, records: 7010 (7), decision: leave out, reason: "A test customer, never used" }] }
+      - { decision: approved, by: owner }
+      - { decision: approved, by: lead }
+    expect:
+      status: finished
+      path: [export, file, load, map, sheet, agree, convert, odd, final, odd, final, write, read_back, reconcile, changes, unchanged, sign]
+      outputs:
+        final.batch.records.2.customer_since: "2011-04-03"
+        final.batch.records.6.customer_since: "2012-05-06"
+        final.batch.records.8.customer_since: "2012-04-04"
+        final.notes: ["7010 was left out by owner: A test customer, never used"]
+        reconcile.counts: { actual: 11, leftOut: 1, matched: 11, expected: 12 }
+
+  - name: 3 a record points to one that was left out
+    description: 7002 has no usable date and is left out. That breaks 7005, which 7002 pays for, so it is the next question.
+    input: { $file: fixtures/customers-parent.csv, contentType: text/csv }
+    answers:
+      - { decision: approved, by: owner }
+      - decision: approved
+        by: owner
+        changes: { groups: [{ problem: ERFDAT is no date, count: 1, records: 7002 (00/00/0000), decision: leave out, reason: Closed shop }] }
+      - decision: approved
+        by: bookkeeping
+        changes: { groups: [{ problem: ERFDAT is no date, count: 1, records: 7002 (00/00/0000), decision: leave out, reason: Closed shop }, { problem: "pays_through points to 7002, which was left out", count: 1, records: "7005", decision: empty }] }
+    expect:
+      status: waiting
+      path: [export, file, load, map, sheet, agree, convert, odd, final, odd, final, write, read_back, reconcile, changes, unchanged, sign]
+      outputs: { final.batch.records.3.pays_through: "", "final.notes": ["7002 was left out by owner: Closed shop"], reconcile.balanced: true }
+
+  - name: 4 the counts agree, and it is still wrong
+    description: The new system keeps only the digits of a number, so 7004 is there twice and 7004A is missing. It answered "stored".
+    input: { $file: fixtures/customers-letter.csv, contentType: text/csv }
+    answers: [{ decision: approved, by: owner }]
+    expect:
+      status: waiting
+      path: [export, file, load, map, sheet, agree, convert, final, write, read_back, reconcile, difference]
+      outputs: { reconcile.counts: { actual: 11, leftOut: 0, matched: 10, expected: 11 }, reconcile.missing: [7004A], reconcile.why: [7004A is missing, 7004 is 2 times in the actual ones] }
+
+  - name: 5 a name that is too long
+    description: The new system cuts it after 40 characters and reports success.
+    input: { $file: fixtures/customers-long-name.csv, contentType: text/csv }
+    answers: [{ decision: approved, by: owner }]
+    expect:
+      status: waiting
+      path: [export, file, load, map, sheet, agree, convert, final, write, read_back, reconcile, difference]
+      outputs: { reconcile.why: ['7006: name should be "Gale and Daughters Agricultural Machinery Repairs" and is "Gale and Daughters Agricultural Machiner"'] }
+
+  - name: 6 cents that go missing
+    description: Three balances have three decimals. Each is rounded by less than a cent, and the total is off. It is shown, not explained away.
+    input: { $file: fixtures/customers-cents.csv, contentType: text/csv }
+    answers: [{ decision: approved, by: owner }]
+    expect:
+      status: waiting
+      path: [export, file, load, map, sheet, agree, convert, final, write, read_back, reconcile, difference]
+      outputs: { reconcile.counts: { actual: 10, leftOut: 0, matched: 10, expected: 10 }, reconcile.balanced: false }
+
+  - name: 7 somebody went on working in the old system
+    description: Old and new agree, and a record was changed after the export. The move is not complete.
+    input: { $file: fixtures/customers-november.csv, contentType: text/csv }
+    answers: [{ decision: approved, by: owner }]
+    expect:
+      status: waiting
+      path: [export, file, load, map, sheet, agree, convert, final, write, read_back, reconcile, changes, unchanged, changed]
+      outputs: { reconcile.balanced: true, changes.body.count: 1, changes.body.changes.0.number: "7005" }
+
+  - name: 8 the agent runs out of budget with three fields open
+    description: The owner says yes too early, and the conversion refuses. Then the owner fills in the three fields.
+    input: { $file: fixtures/customers-more-fields.csv, contentType: text/csv }
+    answers:
+      - { decision: approved, by: owner }
+      - decision: approved
+        by: owner
+        changes:
+          mapping:
+            - { from: KNR, to: old_number, how: copy }
+            - { from: NAME1, to: name, how: copy }
+            - { from: STAT, to: status, how: codes, codes: "1 = active, 9 = on hold", codes_before: 9 = closed, changed_on: "2016-01-01", changed_by: STATDT }
+            - { from: STATDT, to: status_since, how: date, form: DD.MM.YYYY }
+            - { from: ERFDAT, to: customer_since, how: date, form: DD/MM/YYYY or MM/DD/YYYY }
+            - { from: SALDO, to: balance, how: number, form: "1.234,56" }
+            - { from: ZKNR, to: pays_through, how: link }
+            - { from: KZ3, how: leave out, why: Nothing reads it }
+            - { from: FAX, how: leave out, why: Never filled }
+            - { from: TEL, to: phone, how: copy }
+            - { from: ORT, to: town, how: copy }
+            - { from: VKB, to: sales_area, how: copy }
+    expect:
+      status: waiting
+      path: [export, file, load, map, sheet, agree, convert, agree, convert, final, write, read_back, reconcile, changes, unchanged, sign]
+      outputs:
+        map.reason: budget:turns
+        sheet.why: ["The agent stopped before it was finished: 30 model calls used, the limit is 30", TEL is still open, ORT is still open, VKB is still open]
+        final.batch.records.0.town: Corveth
+        reconcile.balanced: true
+
+  - name: 9 an export that was cut short
+    description: The last line with the count is missing. Nothing is loaded and nobody works out a mapping.
+    input: { $file: fixtures/customers-cut-off.csv, contentType: text/csv }
+    expect:
+      status: waiting
+      path: [export, file, load, not_whole]
+      outputs: { load.why: ["The last line with the count and the total is missing, so the file was cut short"] }
