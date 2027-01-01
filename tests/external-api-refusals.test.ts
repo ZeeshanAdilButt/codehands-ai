@@ -147,7 +147,8 @@ describe('a text with half of a character pair in it', () => {
       ['POST', '/v1/x/assistants/desk/ask', { message: 'What is in the safe?', customer: `c${HALF}` }],
     ]
     for (const [method, path, body] of calls) {
-      const r = await raw('counted', method, path, body)
+      // the key with a day limit sends the messages, the key with the admin view everything else
+      const r = await raw(path.endsWith('/ask') ? 'counted' : 'admin', method, path, body)
       expect(r.status, `${method} ${path} ${r.text}`).toBe(400)
       expect(r.body.error, `${method} ${path} ${JSON.stringify(body)}`).toBe(NO_HALF)
     }
