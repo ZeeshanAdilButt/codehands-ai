@@ -254,6 +254,10 @@ const asFound = (title: string, c: Pick<Chunk, 'heading' | 'lead' | 'text'> & { 
 
 /** What writing lines of context did and cost. */
 interface Written { done: number; empty: number; tokens: number; costUsd: number }
+/** One side of the test bench before it is run. */
+interface BenchPlan { label: string; chunk: ChunkSettings; search: SearchSettings; meaning: boolean; sameCut: boolean; rows: PassageRow[]; warnings: string[] }
+/** What the two sides of a run share: the tokens sent to the embedding model so far, and the measured everyday sentences. */
+interface BenchSpent { tokens: number; strangers: number[][] | undefined }
 interface Held { revision: number; index: PassageIndex; rows: PassageRow[] }
 interface DocumentRow { key: string | null; title: string; filename: string | null; text: string; pages: unknown; headings: unknown; warnings: unknown; version: number; added_by: string | null; updated_at: string; sha256: string }
 interface PassageRow { document_id: string; n: number; heading: string; lead: string; text: string; page: number; title: string; tags: string[]; of: number; embedding: number[] | null; context: string | null; /** The detail `url` of its document, as it was written. */ url?: string | null }
@@ -884,15 +888,10 @@ export class KnowledgeStore {
       }
     }
     const docs = (await this.sources(db, base)).filter((d) => d.enabled)
-    const { right, gone } = rightOf(questions, docs)
+    const { right, gone, away } = rightOf(questions, docs)
     if (gone) warnings.push(goneWords(gone))
-    // a sentence that runs over the border of two passages is in the document, and no passage can be found for it
-    const quoted = right.flat().filter((x) => x.quote !== undefined)
-    const asCut = new Map<string, string[]>(quoted.map((x) => [x.document, []]))
-    for (const r of held.rows) asCut.get(r.document_id)?.push(flat(textOf(r)))
-    // a document that is off has no passages here, and that is not what this is about
-    const apart = quoted.filter((x) => asCut.get(x.document)!.length && !asCut.get(x.document)!.some((t) => t.includes(flat(x.quote!)))).length
-    if (apart) warnings.push(`${apart === 1 ? 'A sentence that answers a question is' : `${apart} sentences that answer a question are`} in no single passage as the documents are cut now, so no search can find ${apart === 1 ? 'it' : 'them'} and the scores count ${apart === 1 ? 'it' : 'them'} as not found. Give a shorter sentence, or look at another way of cutting.`)
+    if (away) warnings.push(awayWords(away))
+    warnings.push(...apartWords(held.rows, right, 'as the documents are cut now'))
     const listsOf = (held: Pick<Held, 'index'>, methods: SearchMethod[]) => questions.map((q, i) => order(held.index, q.question, { ...s.search, methods, vector: vectors?.[i] }))
     const score = (held: Pick<Held, 'index' | 'rows'>, chunk: ChunkSettings, methods: SearchMethod[], current: boolean): WayScore =>
       ({ chunk, methods, rerank: null, context: held.rows.some((r) => r.context), current, passages: held.rows.length, ...scoresOf(held, right, listsOf(held, methods), s.search) })
@@ -972,17 +971,28 @@ export class KnowledgeStore {
     if (!questions.length) throw new BadRequestError('Write a few questions first, each with the document that answers it.')
     const held = await this.index(tenantId, db, base, b)
     const docs = (await this.sources(db, base)).filter((d) => d.enabled)
-    const { right, gone } = rightOf(questions, docs)
+    const { right, gone, away } = rightOf(questions, docs)
     const model = modelOf(b.settings.embedding)
     const [known] = model ? await db.query(`select strangers->'vectors' as vectors from knowledge_bases where name = $1 and strangers->>'model' = $2`, [base, model]) : []
-    const run = (label: string, given: BenchSettings) => this.benchSide(tenantId, b.settings, held, docs, questions, right, label, given, known?.vectors as number[][] | undefined, o.signal)
-    // one after the other, so that the time of one side is not the waiting for the other
-    const a = await run('A', o.a)
-    const bb = await run('B', o.b)
-    if (gone) for (const s of [a, bb]) s.side.warnings.push(goneWords(gone))
-    const tokens = a.side.embeddedTokens + bb.side.embeddedTokens
-    // what was sent to the embedding model was sent, whether the vectors are kept or not
-    if (tokens) await db.query('update knowledge_bases set embedded_tokens = embedded_tokens + $2 where name = $1', [base, tokens])
+    // both sides are checked and cut before either is run, so that nothing is paid for a run that is then refused
+    const planA = this.benchPlan(b.settings, held, docs, 'A', o.a)
+    const planB = this.benchPlan(b.settings, held, docs, 'B', o.b)
+    const spent: BenchSpent = { tokens: 0, strangers: known?.vectors as number[][] | undefined }
+    const run = (plan: BenchPlan) => this.benchSide(tenantId, b.settings, held, questions, right, plan, spent, o.signal)
+    let a: Awaited<ReturnType<typeof run>>
+    let bb: typeof a
+    try {
+      // one after the other, so that the time of one side is not the waiting for the other
+      a = await run(planA)
+      bb = await run(planB)
+    } finally {
+      // what was sent to the embedding model was sent, whether the vectors are kept or not, and also when the run stopped
+      if (spent.tokens) await db.query('update knowledge_bases set embedded_tokens = embedded_tokens + $2 where name = $1', [base, spent.tokens])
+    }
+    for (const s of [a, bb]) {
+      if (gone) s.side.warnings.push(goneWords(gone))
+      if (away) s.side.warnings.push(awayWords(away))
+    }
     const each = questions.map((q, i): BenchQuestion => {
       const answerable = right[i]!.length > 0
       const [pa, pb] = [a.handed[i]!, bb.handed[i]!]
@@ -1006,7 +1016,8 @@ export class KnowledgeStore {
     return (await db.query('select n, by, result, created_at from knowledge_bench_runs where base = $1 order by n desc', [base])).map((r) => ({ id: r.n, at: iso(r.created_at), by: r.by ?? '', ...(r.result as Omit<BenchRun, 'id' | 'at' | 'by'>) }))
   }
 
-  private async benchSide(tenantId: string, now: KnowledgeSettings, held: Held, docs: { id: string; title: string; tags: string[]; source: SourceText }[], questions: KnowledgeQuestion[], right: RightSource[][], label: string, given: BenchSettings, strangers: number[][] | undefined, signal?: AbortSignal): Promise<{ side: BenchSide; places: number[]; handed: number[] }> {
+  /** The settings of one side, checked, and its passages. Asks no model. */
+  private benchPlan(now: KnowledgeSettings, held: Held, docs: { id: string; title: string; tags: string[]; source: SourceText }[], label: string, given: BenchSettings): BenchPlan {
     const set = <V extends object>(v: V | undefined) => Object.fromEntries(Object.entries(v ?? {}).filter(([, x]) => x !== undefined)) as Partial<V>
     const chunk: ChunkSettings = { ...now.chunk, ...set(given.chunk) }
     const search: SearchSettings = { ...now.search, ...set(given.search) }
@@ -1015,9 +1026,7 @@ export class KnowledgeStore {
     if (chunk.overlap > chunk.size / 2) throw new BadRequestError(`Side ${label}: passages may repeat at most half of their size.`)
     if (!search.methods.length) throw new BadRequestError(`Side ${label}: choose at least one way to search.`)
     const meaning = search.methods.includes('meaning')
-    const choice = now.embedding
-    const embedder = this.o.embedder
-    if (meaning && (!choice || !embedder)) throw new BadRequestError(`Side ${label} asks for search by meaning, and this collection has no embedding model. Choose one in its settings first, or take "meaning" out of this side.`)
+    if (meaning && (!now.embedding || !this.o.embedder)) throw new BadRequestError(`Side ${label} asks for search by meaning, and this collection has no embedding model. Choose one in its settings first, or take "meaning" out of this side.`)
     const warnings: string[] = []
     const sameCut = JSON.stringify(chunk) === JSON.stringify(now.chunk)
     let rows: PassageRow[] = held.rows
@@ -1026,23 +1035,47 @@ export class KnowledgeStore {
       if (rows.length > MOST_PASSAGES) throw new BadRequestError(`Side ${label} makes more than ${MOST_PASSAGES.toLocaleString('en-US')} passages. Use longer passages.`)
       if (held.rows.some((r) => r.context)) warnings.push('This side cuts another way, so it was tried without the lines of context: those belong to the passages as they are cut now.')
     }
+    return { label, chunk, search, meaning, sameCut, rows, warnings }
+  }
+
+  private async benchSide(tenantId: string, now: KnowledgeSettings, held: Held, questions: KnowledgeQuestion[], right: RightSource[][], plan: BenchPlan, spent: BenchSpent, signal?: AbortSignal): Promise<{ side: BenchSide; places: number[]; handed: number[] }> {
+    const { label, chunk, search, meaning, sameCut } = plan
+    const warnings = [...plan.warnings]
+    let rows = plan.rows
     let embeddedTokens = 0
+    const embed = async (texts: string[]): Promise<number[][]> => {
+      try {
+        const r = await this.o.embedder!.embed(now.embedding!, texts, signal)
+        spent.tokens += r.tokens
+        embeddedTokens += r.tokens
+        if (r.vectors.length !== texts.length || r.vectors.some((v) => !v?.length)) throw new Error('it did not answer with one vector for each text')
+        return r.vectors.map(unit)
+      } catch (e) {
+        signal?.throwIfAborted()
+        if (e instanceof BudgetExceeded) throw e
+        throw new BadRequestError(`Side ${label}: the embedding model could not be used, so the test was not run to its end: ${(e as Error).message}`)
+      }
+    }
+    // without these a side by meaning would count as found what the search will not count once the vectors are kept
+    const measure = meaning && !spent.strangers
+    if (measure) spent.strangers = await embed(STRANGERS)
     const lacking = meaning ? rows.filter((r) => !r.embedding) : []
     if (lacking.length) {
       // for this run only: nothing is kept, and the tokens are counted
       const made = new Map<PassageRow, number[]>()
       for (let i = 0; i < lacking.length; i += AT_ONCE) {
         const part = lacking.slice(i, i + AT_ONCE)
-        const r = await embedder!.embed(choice!, part.map((x) => asFound(x.title, x)), signal)
-        if (r.vectors.length !== part.length || r.vectors.some((v) => !v?.length)) throw new Error('The embedding model did not answer with one vector for each passage.')
-        embeddedTokens += r.tokens
-        for (const [j, x] of part.entries()) made.set(x, unit(r.vectors[j]!))
+        const vectors = await embed(part.map((x) => asFound(x.title, x)))
+        for (const [j, x] of part.entries()) made.set(x, vectors[j]!)
       }
       rows = rows.map((r) => (made.has(r) ? { ...r, embedding: made.get(r)! } : r))
       if (sameCut) warnings.push(`${lacking.length === 1 ? 'One passage had' : `${lacking.length} passages had`} no vector. ${lacking.length === 1 ? 'It got one' : 'They got one each'} for this run only.`)
     }
-    const index = rows === held.rows ? held.index : indexOf(rows, strangers)
+    warnings.push(...apartWords(rows, right, 'as this side cuts the documents'))
+    // the index in memory was made with the sentences that were measured before, when there were any
+    const index = rows === held.rows && !measure ? held.index : indexOf(rows, spent.strangers)
     const sorter = search.rerank ? this.o.model?.(tenantId) : undefined
+    if (search.rerank && !sorter) warnings.push(`${search.rerank} was not asked, and the order of the search was kept: this platform has no model`)
     const asked = { calls: 0, failed: 0, tokens: 0, costUsd: 0, why: '' }
     const lists: Ranked[][] = []
     const ms: number[] = []
@@ -1051,13 +1084,10 @@ export class KnowledgeStore {
       const from = performance.now()
       let vector: number[] | undefined
       if (meaning) {
-        const r = await embedder!.embed(choice!, [text], signal)
-        if (!r.vectors[0]?.length) throw new Error('The embedding model gave no vector for a question.')
-        embeddedTokens += r.tokens
-        vector = unit(r.vectors[0])
+        vector = (await embed([text]))[0]
       }
       let list = order(index, text, { ...search, vector })
-      if (search.rerank && list.length) {
+      if (search.rerank && sorter && list.length) {
         asked.calls++
         const r = await this.sorted({ rows }, list, sorter, search.rerank, text, signal, search.rerankMode)
         asked.tokens += r.said.spent.tokens
@@ -1086,13 +1116,26 @@ export class KnowledgeStore {
 function rightOf(questions: KnowledgeQuestion[], docs: { id: string; source: SourceText }[]): { right: RightSource[][]; gone: number } {
   const texts = new Map(docs.map((d) => [d.id, flat(d.source.text)]))
   let gone = 0
+  const away = questions.filter((q) => q.documents.some((d) => !texts.has(d))).length
   const right = questions.map((q) => q.documents.flatMap((document): RightSource[] => {
     const quotes = q.quotes.filter((x) => x.document === document)
     const there = quotes.filter((x) => texts.get(document)?.includes(flat(x.text)) ?? true)
     gone += quotes.length - there.length
     return there.length ? there.map((x) => ({ document, quote: x.text, grade: x.grade })) : [{ document, grade: 2 }]
   }))
-  return { right, gone }
+  return { right, gone, away }
+}
+const awayWords = (n: number) => `${n === 1 ? 'A question is' : `${n} questions are`} answered by a document that is switched off or was removed. It is not searched, so no setting can find it, and the scores count it as not found. Switch the document on, or change the question.`
+
+/** The warning for sentences that are in a document and in no one passage of it, which no search can then find. */
+function apartWords(rows: PassageRow[], right: RightSource[][], how: string): string[] {
+  const quoted = right.flat().filter((x) => x.quote !== undefined)
+  const asCut = new Map<string, string[]>(quoted.map((x) => [x.document, []]))
+  for (const r of rows) asCut.get(r.document_id)?.push(flat(textOf(r)))
+  // a document that is off has no passages here, and that is not what this is about
+  const n = quoted.filter((x) => asCut.get(x.document)!.length && !asCut.get(x.document)!.some((t) => t.includes(flat(x.quote!)))).length
+  const them = n === 1 ? 'it' : 'them'
+  return n ? [`${n === 1 ? 'A sentence that answers a question is' : `${n} sentences that answer a question are`} in no single passage ${how}, so no search can find ${them} and the scores count ${them} as not found. Give a shorter sentence, or look at another way of cutting.`] : []
 }
 const goneWords = (gone: number) => `${gone === 1 ? 'A sentence that answers a question is' : `${gone} sentences that answer a question are`} no longer in the document. Any passage of it counted instead.`
 const round2 = (n: number) => Math.round(n * 100) / 100

@@ -216,7 +216,13 @@ With a question that no document answers, the side that gave nothing did better.
 - A side that cuts another way is cut in memory for the run. It is tried without lines of context, and the result says so.
 - A side with a model that sorts asks that model once for each question that found something. That costs money, and the result says how much.
 - A side that searches by meaning has the vector of each question made, and a vector for each passage that has none, for this run only.
-  Those tokens are counted for the collection. A side that asks for meaning on a collection without an embedding model is refused with a message.
+  On a collection whose everyday sentences were not measured yet, those are made too, so that the numbers are the ones the search
+  will give once the vectors are kept. Those tokens are counted for the collection, also when the run stops half way.
+- Both sides are checked before either is run. A side that cannot run (a repeat of more than half of a passage, too many passages,
+  meaning without an embedding model) refuses the whole run with a message, and no model is asked.
+- Each side says when a sentence that answers a question is in no single passage as that side cuts the documents, and when the
+  document that answers a question is switched off or was removed.
+- A side that names a model to sort on a platform without one counts no call and says so.
 - The times are from one run on one computer, with everything in memory. They tell which side is slower, and little more. A model that sorts is most of the time where one is used.
 - With `save: true` the run is kept, with who ran it. The last 50 runs of a collection are kept (`GET /v1/knowledge/:base/bench`).
 
