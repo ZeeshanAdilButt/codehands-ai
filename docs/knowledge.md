@@ -55,6 +55,10 @@ Up to 30, a name up to 60 characters and a text up to 2,000. They are kept and g
 and the vectors that are missing. A passage that comes out the same keeps its line and its vector, so doing it twice asks no model the second
 time. One call does a limited amount of work (up to 480 lines and 2,560 vectors) and says what is `left`; call again until nothing is.
 When a model cannot be reached, the call still answers, with what went wrong in `warnings`, and it counts what was written and paid before the failure.
+A passage that still waits for its line gets no vector in this call, so that no vector is made twice. It is searched by
+words until then and is counted in what is `left`. If the model for the lines stays away, make the vectors with the call
+that only makes vectors (`POST /v1/knowledge/:base/vectors`).
+Calls to index one collection again run one after another on one server process, so a second click does not pay twice.
 
 ## Whose a collection is, and who may search it
 
@@ -244,7 +248,8 @@ that writes the answer must be allowed to say "not in the documents", and "Very 
   what happens with an answer: the order, the cut, the cost, the record. They do not show that a real model sorts well. Try yours on your questions.
 - Nothing claims the passages while their lines of context are written. Two requests for the same knowledge base at the same
   time, for example from a second tab or a retry while the first still runs, both ask the model for the same passages, and both
-  calls are paid. Start it once and wait until it ends.
+  calls are paid. Start it once and wait until it ends. Index again is the exception: two such calls for one collection
+  wait for each other on one server process. Several processes on one database do not.
 - The prices on the screen are estimates at four characters a token. `contextUsd` and the cost of a run are what the calls really cost. A call that was paid and then failed is counted too, in `contextUsd` and in `asked` of a comparison.
 
 ### Versions, access and the test bench: what is built

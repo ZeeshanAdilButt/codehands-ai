@@ -272,6 +272,8 @@ interface PassageRow { document_id: string; n: number; heading: string; lead: st
 /** The documents a workspace answers from: kept, cut into passages, and searched. */
 export class KnowledgeStore {
   private held = new Map<string, Held>()
+  /** The last `reindex` of each collection that has not ended. */
+  private reindexing = new Map<string, Promise<unknown>>()
   constructor(private o: { root: DatabaseRoot; documents: Documents; reader: DocumentReader; embedder?: Embedder; /** For calls that belong to no run. */ model?: (tenantId: string) => Model }) {}
 
   private db(tenantId: string) {
@@ -575,9 +577,25 @@ export class KnowledgeStore {
    * Cuts again from the text that is kept, one document or all of them. A passage that comes out as it was keeps its line
    * of context and its vector. Then, where the base uses them, the lines and the vectors that are missing are made, the
    * lines first because a line is part of what is embedded. That can cost money. A model that cannot be asked does not
-   * undo the cut: `warnings` says so and `left` says what still waits.
+   * undo the cut: `warnings` says so and `left` says what still waits. A passage that waits for its line gets no vector
+   * yet, because the line would empty it again. Calls for one collection run one after another in this process, or two at
+   * once would pay for the same lines.
    */
   async reindex(tenantId: string, base: string, o: { document?: string; signal?: AbortSignal } = {}, by = 'system'): Promise<Reindexed> {
+    const key = `${tenantId}/${base}`
+    const mine = (this.reindexing.get(key) ?? Promise.resolve()).catch(() => undefined).then(() => {
+      o.signal?.throwIfAborted()
+      return this.reindexNow(tenantId, base, o, by)
+    })
+    this.reindexing.set(key, mine)
+    try {
+      return await mine
+    } finally {
+      if (this.reindexing.get(key) === mine) this.reindexing.delete(key)
+    }
+  }
+
+  private async reindexNow(tenantId: string, base: string, o: { document?: string; signal?: AbortSignal }, by: string): Promise<Reindexed> {
     const db = this.db(tenantId)
     const b = await this.base(db, base)
     const out: Reindexed = { documents: 0, passages: 0, changed: 0, context: null, vectors: null, warnings: [] }
@@ -613,7 +631,7 @@ export class KnowledgeStore {
       try {
         for (let round = 0; round < MOST_ROUNDS; round++) {
           const before = sum.done
-          const r = await this.embed(tenantId, base, o.signal, o.document, { tally: sum })
+          const r = await this.embed(tenantId, base, o.signal, o.document, { tally: sum, notWaiting: true })
           sum.left = r.left
           if (!r.left || sum.done === before) break
         }
@@ -651,7 +669,7 @@ export class KnowledgeStore {
   }
 
   /** Makes vectors for passages that have none of the chosen model, some at a time. Call again while `left` is above 0. `only`: the passages of that document. */
-  async embed(tenantId: string, base: string, signal?: AbortSignal, only?: string, { tally }: { /** Counted up as the work is done, so that it also holds what was done when a later part fails. */ tally?: { done: number; tokens: number } } = {}): Promise<{ done: number; left: number; tokens: number }> {
+  async embed(tenantId: string, base: string, signal?: AbortSignal, only?: string, { tally, notWaiting }: { /** Counted up as the work is done, so that it also holds what was done when a later part fails. */ tally?: { done: number; tokens: number }; /** Leaves out passages that still wait for their line of context. They stay counted in `left`. */ notWaiting?: boolean } = {}): Promise<{ done: number; left: number; tokens: number }> {
     const db = this.db(tenantId)
     const { settings } = await this.base(db, base)
     const choice = settings.embedding
@@ -669,8 +687,10 @@ export class KnowledgeStore {
     }
     const rows = await db.query(
       `select c.document_id, c.n, c.heading, c.lead, c.text, c.context, c.context_model, d.title from knowledge_chunks c join knowledge_documents d on d.tenant_id = c.tenant_id and d.base = c.base and d.id = c.document_id
-       where c.base = $1 and c.embedding_model is distinct from $2 and ($4::text is null or c.document_id = $4) order by c.document_id, c.n limit $3`, [base, model, AT_ONCE, only ?? null])
-    if (!rows.length) return { done: 0, left: 0, tokens: extra }
+       where c.base = $1 and c.embedding_model is distinct from $2 and ($4::text is null or c.document_id = $4)
+         and ($5::text is null or c.context_model is not distinct from $5 or not (${PLACED})) order by c.document_id, c.n limit $3`, [base, model, AT_ONCE, only ?? null, (notWaiting && settings.context) || null])
+    const remaining = async () => (await db.query<{ n: number }>('select count(*)::int as n from knowledge_chunks where base = $1 and embedding_model is distinct from $2 and ($3::text is null or document_id = $3)', [base, model, only ?? null]))[0]!.n
+    if (!rows.length) return { done: 0, left: await remaining(), tokens: extra }
     const { vectors, tokens } = await this.o.embedder.embed(choice, rows.map((r) => asFound(r.title, { ...(r as Chunk), context: settings.context && r.context_model === settings.context ? r.context : null })), signal)
     if (!good(vectors, rows.length)) throw new Error('The embedding model did not answer with one vector for each passage.')
     await db.transaction(async (tx) => {
@@ -683,8 +703,7 @@ export class KnowledgeStore {
       await tx.query('update knowledge_bases set revision = revision + 1, embedded_tokens = embedded_tokens + $2 where name = $1', [base, tokens])
     })
     if (tally) { tally.done += rows.length; tally.tokens += tokens }
-    const [left] = await db.query('select count(*)::int as n from knowledge_chunks where base = $1 and embedding_model is distinct from $2 and ($3::text is null or document_id = $3)', [base, model, only ?? null])
-    return { done: rows.length, left: left!.n, tokens: tokens + extra }
+    return { done: rows.length, left: await remaining(), tokens: tokens + extra }
   }
 
   /**
