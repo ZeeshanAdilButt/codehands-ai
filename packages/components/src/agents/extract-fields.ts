@@ -53,6 +53,38 @@ function coerce(spec: FieldSpec, v: unknown, strict: boolean): unknown {
   }
 }
 
+const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december']
+/**
+ * The days that the dates written in a few words can mean, as 2019-05-03. "03/05/2019" gives two days, and a year with two
+ * digits gives both centuries. Empty when code cannot work a day out of the words, as for "last spring".
+ */
+function daysIn(words: string): string[] {
+  const t = words.toLowerCase().replace(/\s+/g, ' ')
+  const out = new Set<string>()
+  const add = (y: number, m: number, d: number) => {
+    const at = new Date(Date.UTC(y, m - 1, d))
+    if (m >= 1 && at.getUTCFullYear() === y && at.getUTCMonth() === m - 1 && at.getUTCDate() === d) out.add(at.toISOString().slice(0, 10))
+  }
+  const years = (y: string) => (y.length === 4 ? [Number(y)] : [1900 + Number(y), 2000 + Number(y)])
+  const month = (name: string) => MONTHS.findIndex((m) => m.startsWith(name)) + 1
+  for (const m of t.matchAll(/(?<![\d/.-])(\d{4})-(\d{1,2})-(\d{1,2})(?![\d/.-])/g)) add(+m[1]!, +m[2]!, +m[3]!)
+  for (const m of t.matchAll(/(?<![\d/.-])(\d{1,2})\.(\d{1,2})\.(\d{4}|\d{2})(?![\d/-])/g)) for (const y of years(m[3]!)) add(y, +m[2]!, +m[1]!)
+  for (const m of t.matchAll(/(?<![\d/.-])(\d{1,2})([/-])(\d{1,2})\2(\d{4}|\d{2})(?![\d/.-])/g)) {
+    for (const y of years(m[4]!)) {
+      add(y, +m[3]!, +m[1]!)
+      add(y, +m[1]!, +m[3]!)
+    }
+  }
+  for (const m of t.matchAll(/(?<!\d)(\d{1,2})(?:st|nd|rd|th)?(?: of)? ([a-z]{3,9})\.?,? (\d{4}|\d{2})(?!\d)/g)) for (const y of years(m[3]!)) add(y, month(m[2]!), +m[1]!)
+  for (const m of t.matchAll(/\b([a-z]{3,9})\.? (\d{1,2})(?:st|nd|rd|th)?,? (\d{4})(?!\d)/g)) add(+m[3]!, month(m[1]!), +m[2]!)
+  return [...out]
+}
+/** With `quotes`: a date that is another day than every date in the words it was read from. Words that give no day are not judged. */
+function otherDay(value: unknown, quote: string): string | undefined {
+  const days = daysIn(quote)
+  return days.length && !days.includes(String(value)) ? `the words it was read from give another day: ${days.join(' or ')}` : undefined
+}
+
 const LISTS = 'A field with "list": true can have several values. Give a list with one entry for each, in the order of the document, and an empty list when there are none.'
 const QUOTES =
   'Give "quotes" too: for each field with a value, the words of the document it was read from, copied exactly as they are written, with the whole number, date or name in them. ' +
@@ -68,12 +100,13 @@ const asksMore = (c: { quotes?: boolean; fields?: { list?: boolean }[] }) => !!c
  * Reads named fields out of a document's text. Missing required fields make the model look again, with the names
  * in the feedback. On the last try it returns what it has and lists what is missing, so a person can fill the gaps.
  * With `quotes`, a value only counts when the words it was read from are in the text. That shows that the words are there,
- * not that they mean what the value says.
+ * not that they mean what the value says. Only for a date does code compare the two: where it can work a day out of the
+ * words, a value that is another day is not taken. A date that can be read in two ways, such as 03/05/2019, passes as either.
  */
 export default defineComponent({
   kind: 'agent',
   name: 'agents/extract-fields',
-  description: 'Takes named fields out of a text, each with a type, and lists in `missing` the required ones it did not find. `fields` is a list of { name, label, type: string | number | date | boolean, list, required }; `list: true` takes several values. With `quotes: true` each value comes with the words it was read from, and one whose words are not in the text is left out of `fields` and put in `doubts` with the reason.',
+  description: 'Takes named fields out of a text, each with a type, and lists in `missing` the required ones it did not find. `fields` is a list of { name, label, type: string | number | date | boolean, list, required }; `list: true` takes several values. With `quotes: true` each value comes with the words it was read from, and one whose words are not in the text is left out of `fields` and put in `doubts` with the reason. So is a date that is another day than its words give.',
   config: z.object({
     model: modelSpecSchema,
     prompt: z.string().default('extract-fields.main'),
@@ -119,7 +152,8 @@ export default defineComponent({
         const why = value === undefined ? `this is not a ${spec.type}`
           : !config.quotes ? undefined
           : !quote ? 'it came without the words it was read from'
-          : !quoteInText(quote, input.text) ? 'the words it was read from are not in the text' : undefined
+          : !quoteInText(quote, input.text) ? 'the words it was read from are not in the text'
+          : spec.type === 'date' ? otherDay(value, quote) : undefined
         if (why) doubts.push({ field: spec.name, value: v, quote, why })
         else kept.push({ value, quote })
       }

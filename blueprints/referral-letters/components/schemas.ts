@@ -71,29 +71,98 @@ export function spoken(iso: string): string {
   const [y, m, d] = iso.split('-').map(Number)
   return `${d} ${MONTHS[m! - 1]} ${y}`
 }
+const day = (y: number, m: number, d: number): string | undefined => {
+  const at = new Date(Date.UTC(y, m - 1, d))
+  return at.getUTCFullYear() === y && at.getUTCMonth() === m - 1 && at.getUTCDate() === d ? at.toISOString().slice(0, 10) : undefined
+}
+/**
+ * The days that a written date can mean. "3 May 1961" and "03.05.1961" are one day. "03/05/1961" is two, and so is a year
+ * with two digits where both centuries are in the past. Empty when the words are no day of the calendar.
+ */
+export function readings(words: string): string[] {
+  const t = words.trim().toLowerCase().replace(/\s+/g, ' ')
+  const today = new Date().toISOString().slice(0, 10)
+  // a year with two digits is only a guess at the century, and nobody in a letter is born after today
+  const years = (y: string) => (y.length === 4 ? [Number(y)] : [1900 + Number(y), 2000 + Number(y)].filter((x) => `${x}` <= today.slice(0, 4)))
+  const month = (name: string) => MONTHS.findIndex((m) => name.length >= 3 && m.toLowerCase().startsWith(name)) + 1
+  let found: (string | undefined)[] = []
+  let m: RegExpExecArray | null
+  if ((m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(t))) found = [day(+m[1]!, +m[2]!, +m[3]!)]
+  else if ((m = /^(\d{1,2})\.(\d{1,2})\.(\d{4}|\d{2})$/.exec(t))) found = years(m[3]!).map((y) => day(y, +m![2]!, +m![1]!))
+  else if ((m = /^(\d{1,2})[/-](\d{1,2})[/-](\d{4}|\d{2})$/.exec(t))) found = years(m[3]!).flatMap((y) => [day(y, +m![2]!, +m![1]!), day(y, +m![1]!, +m![2]!)])
+  else if ((m = /^(\d{1,2})(?:st|nd|rd|th)?(?: of)? ([a-z]{3,9})\.?,? (\d{4}|\d{2})$/.exec(t))) found = years(m[3]!).map((y) => day(y, month(m![2]!), +m![1]!))
+  else if ((m = /^([a-z]{3,9})\.? (\d{1,2})(?:st|nd|rd|th)?,? (\d{4})$/.exec(t))) found = [day(+m[3]!, month(m[1]!), +m[2]!)]
+  return [...new Set(found.filter((d): d is string => !!d))]
+}
+
+const WRITTEN = String.raw`(\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[./-]\d{1,2}[./-](?:\d{4}|\d{2})(?!\d)|\d{1,2}(?:st|nd|rd|th)?(?: of)? [A-Za-z]{3,9}\.?,? (?:\d{4}|\d{2})(?!\d)|[A-Za-z]{3,9}\.? \d{1,2}(?:st|nd|rd|th)?,? \d{4})`
+export type Written = { words: string; days: string[] }
+const found = (text: string, re: RegExp): Written[] => [...text.replace(/\s+/g, ' ').matchAll(re)].map((m) => ({ words: m[1]!, days: readings(m[1]!) })).filter((w) => w.days.length)
+/** Every date that is written in a text, with the days it can mean. */
+export const datesIn = (text: string): Written[] => found(text, new RegExp(String.raw`(?<![\d/.-])${WRITTEN}`, 'g'))
+/** The dates that stand right after "born", "DOB" or "date of birth". Other ways to say whose birthday it is are not known here. */
+export const birthDatesIn = (text: string): Written[] => found(text, new RegExp(String.raw`\b(?:date of birth|birth ?date|d\.?o\.?b\.?|born)(?: \((?:dob|d\.o\.b\.?)\))?\s*[:.]?\s*(?:is |was |on |of )?${WRITTEN}`, 'gi'))
+
+const NOT_A_NAME = new Set(['referral', 'letter', 'appointment', 'your', 'our', 'my', 'the', 'clinic', 'request', 'urgent', 'routine', 'follow', 'review', 'report', 'results', 'result', 'discharge', 'summary', 'assessment', 'surgery', 'practice', 'hospital', 'patient', 'telephone', 'fax', 'page', 'pain', 'new', 'second', 'opinion'])
+/**
+ * The lines of a letter that say who it is about: "Re: Owen Strake, date of birth ..." and "Patient: Owen Strake". Only a line
+ * whose first part looks like a name is taken, so "Re: your letter of 3 May" is not a patient.
+ */
+export function patientLines(text: string): { re: boolean; name: string; line: string }[] {
+  const out: { re: boolean; name: string; line: string }[] = []
+  for (const m of text.matchAll(/^[ \t]*(re|patient(?: name)?|name of (?:the )?patient)[ \t]*:[ \t]*(.+)$/gim)) {
+    const name = m[2]!.split(/[,(;]| - | date of birth\b| dob\b| d\.o\.b| born\b| nhs\b/i)[0]!.trim()
+    const parts = name.split(/\s+/).filter((w, i) => !(i === 0 && TITLES.test(w.toLowerCase().replace(/\.$/, ''))))
+    const looksLikeOne = parts.length >= 2 && parts.length <= 4 && parts.every((w) => /^\p{Lu}[\p{L}'’-]*\.?$/u.test(w)) && !parts.some((w) => NOT_A_NAME.has(w.toLowerCase()))
+    if (looksLikeOne) out.push({ re: m[1]!.toLowerCase() === 're', name, line: m[0]!.replace(/\s+/g, ' ').trim() })
+  }
+  return out
+}
+
 /** The ways people write a day, to find it in a text. */
 export function writings(iso: string): RegExp[] {
   const [y, m, d] = iso.split('-').map(Number) as [number, number, number]
   const month = `${MONTHS[m - 1]!.slice(0, 3)}[a-z]*\\.?`
   const n = (x: number) => `0?${x}`
-  const year = `(?:${y}|${String(y).slice(2)})`
+  const year = `(?:${y}|'?${String(y).slice(2)})`
   return [
     new RegExp(`\\b${y}-${n(m)}-${n(d)}\\b`),
     new RegExp(`\\b${n(d)}[./ -]${n(m)}[./ -]${year}\\b`),
     new RegExp(`\\b${n(m)}[./ -]${n(d)}[./ -]${year}\\b`),
-    new RegExp(`\\b${n(d)}(?:st|nd|rd|th)?(?: of)? ${month},? ${y}\\b`, 'i'),
-    new RegExp(`\\b${month} ${n(d)}(?:st|nd|rd|th)?,? ${y}\\b`, 'i'),
+    new RegExp(`\\b${n(d)}(?:st|nd|rd|th)?(?: of)? ${month},? ${year}\\b`, 'i'),
+    new RegExp(`\\b${month} ${n(d)}(?:st|nd|rd|th)?,? ${year}\\b`, 'i'),
   ]
 }
 
-/** Whether a text names one of these people, by the full name or the family name, or holds one of these days. */
-export function namesPatient(text: string, patients: string[], birthDates: string[]): boolean {
+/**
+ * What a text holds of these people: the full name, the first name with the initial of the family name, the family name, or one
+ * of these days. The family name counts as it is written in the letter and in capitals. In another case it can be an ordinary
+ * word, such as "page" for Mrs Page: then it passes only where `own`, the office's own fixed text, has that word too.
+ */
+export function foundOfPatient(text: string, patients: string[], birthDates: string[], own = ''): string[] {
   const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   const whole = (w: string, flags: string) => new RegExp(`(?<![\\p{L}\\p{N}])${w}(?![\\p{L}\\p{N}])`, flags)
   const flat = text.replace(/\s+/g, ' ')
-  return patients.some((p) => {
+  const found: string[] = []
+  const take = (re: RegExp) => {
+    const m = re.exec(flat)
+    if (m) found.push(m[0])
+    return !!m
+  }
+  for (const p of patients) {
     const parts = p.replace(/^([^,]+),\s*(.+)$/, '$2 $1').split(/\s+/).filter((w) => !TITLES.test(w.toLowerCase().replace(/\.$/, '')))
     const family = parts.at(-1)
-    return !!family && (whole(parts.map(escape).join(' '), 'iu').test(flat) || (family.length > 2 && whole(escape(family), 'u').test(flat)))
-  }) || birthDates.some((d) => writings(d).some((r) => r.test(flat)))
+    if (!family) continue
+    if (take(whole(parts.map(escape).join(' '), 'iu'))) continue
+    if (parts.length > 1 && take(whole(`${escape(parts[0]!)} ${escape(family[0]!)}\\.?`, 'iu'))) continue
+    if (family.length < 3) continue
+    if (take(whole(escape(family), 'u')) || take(whole(escape(family.toUpperCase()), 'u'))) continue
+    const anyCase = whole(escape(family), 'iu')
+    if (!anyCase.test(own.replace(/\s+/g, ' '))) take(anyCase)
+  }
+  for (const d of birthDates) writings(d).some(take)
+  return found
 }
+
+/** Whether a text names one of these people or holds one of these days. See `foundOfPatient`. */
+export const namesPatient = (text: string, patients: string[], birthDates: string[], own = ''): boolean => foundOfPatient(text, patients, birthDates, own).length > 0

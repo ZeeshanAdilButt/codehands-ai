@@ -16,7 +16,7 @@ nodes:
     config: { who: claims office, question: "This mail does not seem to report a loss. Is it a claim after all? Yes takes it in as a notice. No leaves the answer to you.", due_in: 4h, remind: true, escalate_to: the team lead }
     in: { data: $.trigger }
 
-  # a fixed text: no model writes to a customer, and it promises nothing
+  # a fixed text: no model writes to a customer. It promises nothing, because no step here writes to them again
   receipt:
     use: actions/send-email
     label: Confirm we have it
@@ -28,13 +28,12 @@ nodes:
       text: |
         Hello,
 
-        your message has reached the claims office of Keelmark Insurance. We will write to you
-        with what we need next.
+        your message has reached the claims office of Keelmark Insurance.
 
         If anybody is in danger, please call the emergency number first. If you have photos of
         the damage, please keep them.
 
-        This email only confirms that your message is here.
+        This email only confirms that your message is here, and nothing more.
 
         Kind regards
         The claims office, Keelmark Insurance
@@ -148,6 +147,9 @@ nodes:
     in:
       page: { first: [$.nodes.again.data, $.nodes.desk.data, $.nodes.page.page] }
       lookedUp: $.nodes.facts.policyNumber
+      day: $.nodes.facts.lossDate
+      dayWords: $.nodes.facts.lossDay
+      policy: $.nodes.policy
       reasons: $.nodes.page.reasons
       desk: $.nodes.desk.decision
       deskBy: $.nodes.desk.by

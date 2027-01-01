@@ -20,6 +20,8 @@ export const Facts = z.object({
   reportedBy: z.string(),
   /** Sentences about somebody who may be hurt. */
   hurt: z.array(z.string()),
+  /** Plain sentences that say nobody is hurt. Empty with an empty `hurt` means that the notice says nothing about it. */
+  nobodyHurt: z.array(z.string()),
   /** Sentences in which the customer says what somebody promised, or tells us what to do. */
   customerSays: z.array(z.string()),
   sources: z.record(z.string(), z.string()),
@@ -38,6 +40,9 @@ export const PolicyFacts = z.object({
   /** The same in sentences. */
   facts: z.array(z.string()),
   reasons: z.array(z.string()),
+  /** The first and the last day of the policy, so the day of the loss can be compared again when a person corrects it. */
+  starts: z.string().nullish(),
+  ends: z.string().nullish(),
 })
 
 /** The claim file. A person can change every field of it. */
@@ -71,6 +76,19 @@ const before = (day: string, days: number) => iso(new Date(at(day).getTime() - d
 export const spoken = (day: string) => at(day).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }).replace(',', '')
 export const daysBetween = (a: string, b: string) => Math.round((at(b).getTime() - at(a).getTime()) / DAY)
 
+const days = (n: number) => `${n} day${n === 1 ? '' : 's'}`
+/** Whether a policy was in force on a day, and the sentence that says so. It states the days and nothing about the claim. */
+export function onTheDay(lossDate: string, starts: string, ends?: string | null): { inForce: boolean; fact: string } {
+  const inForce = lossDate >= starts && (!ends || lossDate <= ends)
+  const fact = lossDate < starts ? `The day of the loss is ${days(daysBetween(lossDate, starts))} before the policy began`
+    : inForce ? 'The policy was in force on the day of the loss' : `The day of the loss is ${days(daysBetween(ends!, lossDate))} after the policy ended`
+  return { inForce, fact }
+}
+/** A sentence that `onTheDay` wrote. */
+export const ABOUT_THE_DAY = /^The day of the loss is \d+ days? (before the policy began|after the policy ended)$|^The policy was in force on the day of the loss$/
+/** 2026-09-11 and a day of the calendar. */
+export const isDay = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s) && real(+s.slice(0, 4), +s.slice(5, 7), +s.slice(8)) === s
+
 /** Undefined for a day that is not in the calendar, such as 31 September. */
 function real(y: number, m: number, d: number): string | undefined {
   const day = new Date(Date.UTC(y, m - 1, d))
@@ -79,6 +97,29 @@ function real(y: number, m: number, d: number): string | undefined {
 
 /** Words of somebody who is not sure, or who means a stretch of time. */
 const UNSURE = /\b(around|about|roughly|approximately|maybe|perhaps|probably|possibly|or|between|since|until|not sure)\b|\b\d{1,2}(st|nd|rd|th)? ?(-|to|and) ?\d{1,2}(st|nd|rd|th)?( of)? [a-z]{3}/
+
+/** The same kind of word right before a date that the reader quoted alone: "around" 20 July, "I think it was" Friday. */
+const UNSURE_BEFORE = /\b(around|about|roughly|approximately|approx|circa|maybe|perhaps|probably|possibly|or|either|between|since|until|sometime|some time|i think|i believe|i guess|might have been|may have been|could have been)\W+(?:(?:it was|was|on|the|of)\W+){0,2}$/i
+/** Words elsewhere in the sentence of the date that say the writer is not sure. */
+const UNSURE_SENTENCE = /\b(not (?:\w+ )?(?:sure|certain)|unsure|uncertain|(?:do not|don't|cannot|can't|can not) (?:remember|recall)|if i remember|as far as i remember|or so|or thereabouts|give or take|or (?:the day|a day|maybe|perhaps|possibly)|i (?:think|believe|guess)|might have been|may have been|could have been|roughly|approximately|probably)\b/i
+
+/**
+ * A reader can quote only the date of "around 20 July, I am not sure of the day". This looks at the sentence of the email
+ * that the quoted words stand in: `before` is a word of doubt right before them, `sentence` is the sentence when the doubt
+ * is elsewhere in it. Other sentences are not looked at.
+ */
+export function unsureAround(words: string, text: string): { before: string } | { sentence: string } | undefined {
+  const flat = text.replace(/\s+/g, ' ')
+  const quoted = words.replace(/\s+/g, ' ').trim()
+  const at = quoted ? flat.toLowerCase().indexOf(quoted.toLowerCase()) : -1
+  if (at < 0) return undefined
+  const start = Math.max(0, ...['. ', '! ', '? '].map((end) => flat.lastIndexOf(end, at) + 1))
+  const rest = /[.!?](?= |$)/.exec(flat.slice(at + quoted.length))
+  const sentence = flat.slice(start, rest ? at + quoted.length + rest.index + 1 : flat.length).trim()
+  const before = UNSURE_BEFORE.exec(flat.slice(start, at))
+  if (before) return { before: before[1]!.toLowerCase() }
+  return UNSURE_SENTENCE.test(sentence) ? { sentence } : undefined
+}
 
 export type Day = { date: string; how: string } | { why: string }
 

@@ -1,10 +1,12 @@
+import { readFileSync } from 'node:fs'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { FakeMailbox } from '@ap/adapters'
 import { parseWorkflowYaml } from '@ap/core'
 import { platformFor, runBlueprintCase, seedBlueprint, type CaseResult, type Platform } from '@ap/control-api'
-import type { RawEmail } from '@ap/ports'
-import letters from '../blueprints/referral-letters/index.ts'
-import { namesPatient, people } from '../blueprints/referral-letters/components/schemas.ts'
+import type { ModelRequest, RawEmail } from '@ap/ports'
+import letters, { referralModel } from '../blueprints/referral-letters/index.ts'
+import checkReferral from '../blueprints/referral-letters/components/check-referral.ts'
+import { foundOfPatient, namesPatient, people, type Checked } from '../blueprints/referral-letters/components/schemas.ts'
 
 const T = 'demo'
 const HOUR = 3_600_000
@@ -12,6 +14,18 @@ let p: Platform
 let fakes: Record<string, any>
 let now = Date.now()
 let n = 0
+/** The reader of the sample. A test can put a worse one in its place. */
+let reader: (req: ModelRequest) => unknown = referralModel
+/** A reader that names only the first patient and the first date of birth of a file. */
+const firstOnly = (req: ModelRequest) => {
+  const r = referralModel(req) as { fields?: Record<string, unknown[]>; quotes?: Record<string, unknown[]> }
+  for (const part of [r.fields, r.quotes]) for (const name of ['patientName', 'birthDate']) if (Array.isArray(part?.[name])) part![name] = part![name]!.slice(0, 1)
+  return r
+}
+const fixture = (name: string) => readFileSync(new URL(`../blueprints/referral-letters/fixtures/${name}`, import.meta.url), 'utf8')
+/** The check alone, on a text and what a reader gave for it. */
+const check = async (text: string, fields: Record<string, unknown>, more: Record<string, unknown> = {}) =>
+  (await checkReferral.run({ input: { letter: { fields: { patientName: [], birthDate: [], practice: 'Fennick Road Surgery', question: 'We ask for an appointment.', ...fields }, missing: [], quotes: {}, doubts: [], ...more }, text, readByAi: false, runId: 'run_0000000012345678' }, config: {}, ctx: {} as never } as never)) as Checked
 
 /** A case of the blueprint as a run of its own, with other answers where they are given. */
 const run = (start: string, answers?: any[]): Promise<CaseResult> => {
@@ -36,7 +50,7 @@ const come = async (o: Partial<RawEmail>) => {
 }
 
 beforeAll(async () => {
-  p = await platformFor(letters, { clock: { now: () => new Date(now) } })
+  p = await platformFor(letters, { clock: { now: () => new Date(now) }, fakeModel: (req) => reader(req) })
   fakes = (await seedBlueprint(p, letters, T)).fakes
 })
 afterAll(() => p.close())
@@ -71,6 +85,17 @@ describe('the question to the practice', () => {
     expect(sent().at(-1)!.text).toBe('Please send the date of birth that is missing in FR-2211.')
   })
 
+  it('is stopped too when the name is in capitals or small letters, with an initial, or the year has two digits', async () => {
+    const before = sent().length
+    const r = await run('3', [{ decision: 'approved', by: 'practice secretary', changes: { text: 'Birth date of Mrs ELLERY?' } }])
+    expect(sent()).toHaveLength(before)
+    expect((await review(r.runId)).question).toContain('it holds the name or the date of birth of the patient ("ELLERY")')
+    for (const t of ['Birth date of Mrs ELLERY?', 'about ellery', 'about Maud E.', 'about maud e', 'born 4 July 50', "born July 4, '50", 'born 4/7/50']) expect(namesPatient(t, ['Maud Ellery'], ['1950-07-04']), t).toBe(true)
+    for (const t of ['about Maud Evans', 'born 4 July 1951', 'the celery in FR-2211']) expect(namesPatient(t, ['Maud Ellery'], ['1950-07-04']), t).toBe(false)
+    // a reference with the name in it is not put in the question either
+    expect((await check('Re: Maud Ellery', { patientName: ['Maud Ellery'], reference: 'ELLERY/22' }, { missing: ['birthDate'] })).which).toBe('your referral letter')
+  })
+
   it('never uses the address that stands in the letter, and shows it', async () => {
     const r = await run('9', [])
     const asked = await review(r.runId)
@@ -84,7 +109,10 @@ describe('the question to the practice', () => {
   it('shows a scan to the secretary with the hint that a note by hand may be missing', async () => {
     const before = sent().length
     const r = await run('8')
-    expect((await review(r.runId)).question).toContain('a note by hand may be missing')
+    const question = (await review(r.runId)).question
+    expect(question).toContain('a note by hand may be missing')
+    // nothing was found is not the same as the letter says nothing
+    expect(question).toContain('No words about how soon were found in the text that was read. Please look in the letter')
     expect(sent()).toHaveLength(before)
   })
 })
@@ -179,6 +207,106 @@ describe('the decision', () => {
   })
 })
 
+describe('what code finds in the text when the reader gave less', () => {
+  it('a second patient and a second date of birth, in a full run with a reader that names only the first', async () => {
+    reader = firstOnly
+    try {
+      const two = await run('5')
+      const asked = await review(two.runId)
+      expect(asked.question).toContain('Owen Strake and Ines Farrow')
+      expect(asked.data).toMatchObject({ patient: '', birthDate: '' })
+      const days = await run('6', [{ decision: 'rejected', by: 'practice secretary' }])
+      const entry = (await view(days.runId)).nodes.find((x) => x.nodeId === 'entry')!.output as any
+      expect(entry.entry).toMatchObject({ birthDate: '', open: ['the right date of birth of the patient, because the letter gives two', 'dates of birth in the letter: 9 June 1990 and 6 September 1990'] })
+    } finally {
+      reader = referralModel
+    }
+  })
+
+  it('a date of birth that the reader turned round is not put on the page, and the one in the text is', async () => {
+    reader = (req) => {
+      const r = referralModel(req) as { fields?: Record<string, unknown> }
+      if (Array.isArray(r.fields?.birthDate)) r.fields!.birthDate = ['1974-11-12']
+      return r
+    }
+    try {
+      const asked = await review((await run('2')).runId)
+      expect(asked.data).toMatchObject({ patient: 'Tomas Kelde', birthDate: '1974-11-21' })
+      expect(asked.question).toContain('For the date of birth the reader gave "1974-11-12" and it was not taken: the words it was read from give another day: 1974-11-21')
+      expect(asked.question).toContain('The text gives "21 November 1974" as a date of birth, and the reader did not give it')
+    } finally {
+      reader = referralModel
+    }
+  })
+
+  it('another name in a second line that says who it is about', async () => {
+    const c = await check(fixture('two-letters-one-scan.txt'), { patientName: ['Owen Strake'], birthDate: ['1988-02-02'] })
+    expect(c).toMatchObject({ patients: ['Owen Strake', 'Ines Farrow'], birthDates: ['1988-02-02', '1961-05-03'], ask: [] })
+    expect(c.notes).toContain('The text has a line for somebody the reader did not name: "Re: Ines Farrow, date of birth 3 May 1961"')
+    expect(c.notes).toContain('2 patients are named in this file: Owen Strake and Ines Farrow. It may hold more than one letter, and each needs a line of its own')
+    // a line about something else is no patient, and one name written in two ways is one person
+    const one = await check('Saltmarsh Lane Surgery\n\nRe: Your Letter\nPatient: Kelde, Tomas\nRe: Mr T. Kelde, born 21/11/1974\n\nDear colleagues,\n\nWe ask for an appointment.', { patientName: ['Tomas Kelde'], birthDate: ['1974-11-21'] })
+    expect(one).toMatchObject({ patients: ['Tomas Kelde'], birthDates: ['1974-11-21'], notes: [] })
+  })
+
+  it('a date of birth next to "born", "DOB" or "date of birth", however it is written', async () => {
+    const c = await check(fixture('ofp-118-two-birth-dates.txt'), { patientName: ['Callum Wray'], birthDate: ['1990-06-09'] })
+    expect(c).toMatchObject({ birthDates: ['1990-06-09', '1990-09-06'], ask: ['the right date of birth of the patient, because the letter gives two'] })
+    expect(c.notes).toContain('The text gives "6 September 1990" as a date of birth, and the reader did not give it')
+    expect(c.notes).toContain('The file gives more than one date of birth: 9 June 1990 and 6 September 1990. None was chosen')
+    for (const written of ['DOB: 03.05.1961', 'D.O.B. 1961-05-03', 'born on 3rd May 1961', 'Date of birth (DOB): May 3, 1961', 'date of\nbirth 3 May 61']) {
+      expect((await check(`Re: Ines Farrow\n${written}\n`, { patientName: ['Ines Farrow'], birthDate: ['1961-05-03'] })).notes, written).toEqual([])
+      expect((await check(`Re: Ines Farrow\n${written}\n`, { patientName: ['Ines Farrow'], birthDate: ['1961-05-13'] })).birthDates, written).toEqual(['1961-05-13', '1961-05-03'])
+    }
+  })
+
+  it('a date of birth that the reader did not give at all is taken from the text, and the practice is not asked for it', async () => {
+    const c = await check(fixture('fr-2209-not-urgent.txt'), { patientName: ['Tomas Kelde'] }, { missing: ['birthDate'], doubts: [{ field: 'birthDate', value: '1974-11-12', quote: '21 November 1974', why: 'the words it was read from say another day' }] })
+    expect(c).toMatchObject({ birthDates: ['1974-11-21'], ask: [] })
+    expect(c.notes).toContain('The text gives "21 November 1974" as a date of birth, and the reader did not give it')
+  })
+
+  it('a date that can be read in two ways is not chosen beside another one, and is named where it was read', async () => {
+    const c = await check('Re: Ines Farrow, DOB 2 February 1988\n\nRe: Ines Farrow, DOB 03/05/1961\n', { patientName: ['Ines Farrow'], birthDate: ['1988-02-02'] })
+    expect(c.birthDates).toEqual(['1988-02-02', '1961-05-03', '1961-03-05'])
+    expect(c.notes).toContain('"03/05/1961" can be 3 May 1961 or 5 March 1961')
+    const read = await check('Re: Ines Farrow, DOB 03/05/1961\n', { patientName: ['Ines Farrow'], birthDate: ['1961-05-03'] }, { quotes: { birthDate: ['DOB 03/05/1961'] } })
+    expect(read).toMatchObject({ birthDates: ['1961-05-03'], notes: ['The date of birth 3 May 1961 was read from "DOB 03/05/1961", which can also be 5 March 1961'] })
+  })
+
+  it('two greetings or two first pages, as a hint that the file may hold two letters', async () => {
+    const text = 'Re: Owen Strake\n\nDear colleagues,\n\nWe ask for an appointment.\n\nDear Dr Pellow,\n\nthank you.'
+    expect((await check(text, { patientName: ['Owen Strake'], birthDate: ['1988-02-02'] })).notes).toEqual(['The text has 2 greetings ("Dear ..."), so the file may hold more than one letter. Look whether all of it is about the same patient'])
+  })
+})
+
+describe('the words of a letter about how soon', () => {
+  const soon = async (sentence: string) => (await check(`Re: Owen Strake\n\nDear colleagues,\n\nMr Strake has a stiff wrist. ${sentence} We ask for an appointment.`, { patientName: ['Owen Strake'], birthDate: ['1988-02-02'] })).priorityWords
+
+  it('are found in more ways than "urgent" and "routine", and shown as whole sentences', async () => {
+    for (const s of ['Please see him today.', 'This cannot wait.', 'Two-week wait pathway, suspected cancer.', 'He must be seen this week.', 'Please see him as early as possible.', 'Referred under the 2WW rule.', 'There is no rush.', 'An appointment tomorrow would be best.']) expect(await soon(s), s).toEqual([s])
+    expect(await soon('He works as a driver.')).toEqual([])
+  })
+
+  it('are never called absent: the page says that none were found', async () => {
+    const r = await run('8', [{ decision: 'rejected', by: 'practice secretary' }])
+    const question = (await review(r.runId)).question
+    expect(question).toContain('No words about how soon were found in the text that was read. Please look in the letter')
+    expect(question).not.toContain('says nothing about how soon')
+  })
+})
+
+describe('pages that did not come', () => {
+  it('are noticed in the forms a fax writes them', async () => {
+    for (const mark of ['Page 1 of 3', 'page 1/3', 'Pages: 1 of 3', 'P. 01/03', 'Pg 1 of 3', 'Sheet 1 of 3', '1 of 3']) {
+      const c = await check(`Fennick Road Surgery\n${mark}\n\nRe: Owen Strake\n\nDear colleagues,\n\nWe ask for an appointment.`, { patientName: ['Owen Strake'], birthDate: ['1988-02-02'] })
+      expect(c.ask, mark).toEqual(['page 2 and 3 of 3, which did not reach us'])
+    }
+    // a count in a sentence is no page mark
+    expect((await check('Re: Owen Strake\n\nHe takes 1 of 3 tablets in the morning.', { patientName: ['Owen Strake'], birthDate: ['1988-02-02'] })).ask).toEqual([])
+  })
+})
+
 describe('the stand-ins after a restart', () => {
   it('come back without undoing what somebody changed', async () => {
     await p.services.policy.remove(T, 'referral-decided-by-a-person')
@@ -196,6 +324,13 @@ describe('names and days', () => {
   })
   it('finds a patient in a text however the day is written, and not in ordinary words', () => {
     for (const t of ['born 3 May 1961', 'born 03.05.1961', 'born 3/5/61', 'born 1961-05-03', 'born May 3rd, 1961', 'for Farrow, Ines']) expect(namesPatient(t, ['Ines Farrow'], ['1961-05-03']), t).toBe(true)
-    expect(namesPatient('Please send page 2 of 3 of FR-2207', ['Ada Page'], ['1961-05-03'])).toBe(false)
+  })
+  it('lets a family name that is also a word through in small letters only where the fixed question has that word', () => {
+    const fixed = 'we received your referral letter. Before we can go on with it we need:\n- page 2 and 3 of 3, which did not reach us'
+    expect(namesPatient('Please send page 2 of 3 of FR-2207', ['Ada Page'], ['1961-05-03'], fixed)).toBe(false)
+    expect(foundOfPatient(`${fixed}\nIt is about Mrs Page.`, ['Ada Page'], [], fixed)).toEqual(['Page'])
+    expect(foundOfPatient(`${fixed}\nIt is about ADA PAGE.`, ['Ada Page'], [], fixed)).toEqual(['ADA PAGE'])
+    // without such a question the word is stopped, and the message names it
+    expect(foundOfPatient('Please send page 2 of 3 of FR-2207', ['Ada Page'], ['1961-05-03'])).toEqual(['page'])
   })
 })

@@ -1,10 +1,9 @@
 import { z } from 'zod'
 import { defineComponent } from '@ap/components'
-import { daysBetween, Facts, PolicyFacts, spoken } from './schemas.ts'
+import { Facts, onTheDay, PolicyFacts, spoken } from './schemas.ts'
 
 const words = (s: string) => s.toLowerCase().normalize('NFC').split(/[^\p{L}\p{N}'-]+/u).filter((w) => w.length > 1 && !['mr', 'mrs', 'ms', 'miss', 'dr'].includes(w))
 const address = (from: string) => (/<([^>]+)>/.exec(from)?.[1] ?? from).trim().toLowerCase()
-const days = (n: number) => `${n} day${n === 1 ? '' : 's'}`
 
 /** States what the policy system knows. It never says what that means for the claim. */
 export default defineComponent({
@@ -33,9 +32,9 @@ export default defineComponent({
 
     let inForce: boolean | null = null
     if (lossDate) {
-      inForce = lossDate >= p.starts && (!p.ends || lossDate <= p.ends)
-      const fact = lossDate < p.starts ? `The day of the loss is ${days(daysBetween(lossDate, p.starts))} before the policy began`
-        : inForce ? 'The policy was in force on the day of the loss' : `The day of the loss is ${days(daysBetween(p.ends, lossDate))} after the policy ended`
+      const day = onTheDay(lossDate, p.starts, p.ends)
+      const fact = day.fact
+      inForce = day.inForce
       facts.push(fact)
       if (!inForce) reasons.push(fact)
     }
@@ -44,6 +43,6 @@ export default defineComponent({
     const name = words(reportedBy)
     const sameName = name.length ? name.every((w) => words(p.holder).includes(w)) : null
     facts.push(sameName === null ? 'The notice gives no name' : sameName ? 'The name in the notice is the name on the policy' : `${reportedBy} is not the name on the policy`)
-    return { known: true, inForce, fitsKind, sameName, facts, reasons }
+    return { known: true, inForce, fitsKind, sameName, facts, reasons, starts: p.starts, ends: p.ends ?? null }
   },
 })

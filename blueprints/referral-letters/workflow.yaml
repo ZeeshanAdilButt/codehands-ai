@@ -75,7 +75,7 @@ nodes:
   safe:
     use: decisions/question-safe
     label: No patient in the email
-    in: { message: $.nodes.may_ask.data, patients: $.nodes.check.patients, birthDates: $.nodes.check.birthDates }
+    in: { message: $.nodes.may_ask.data, patients: $.nodes.check.patients, birthDates: $.nodes.check.birthDates, draft: $.nodes.sender.message }
     max_visits: 20
   ask:
     use: actions/send-email

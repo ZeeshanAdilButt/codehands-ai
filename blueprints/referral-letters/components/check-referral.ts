@@ -1,8 +1,9 @@
 import { z } from 'zod'
 import { defineComponent, steeringIn } from '@ap/components'
-import { Checked, namesPatient, people, ReadLetter, spoken } from './schemas.ts'
+import { birthDatesIn, Checked, datesIn, namesPatient, patientLines, people, ReadLetter, sameName, spoken } from './schemas.ts'
 
-const HOW_SOON = /\b(urgent(ly)?|urgency|routine(ly)?|priority|emergency|immediate(ly)?|expedited?|soon(er|est)?|asap|promptly|without delay|within \S+ (hours?|days?|weeks?|months?)|next available|no (hurry|rush))\b/i
+/** Words about how soon. The list only picks the sentences to show, and it does not know every way to say it. */
+const HOW_SOON = /\b(urgent(ly)?|urgency|routine(ly)?|priority|emergency|immediate(ly)?|expedited?|soon(er|est)?|asap|promptly|at once|straight away|right away|without delay|can ?not wait|can't wait|(should|must) not wait|today|tonight|tomorrow|same day|this (week|month)|next (week|month)|within \S+ (hours?|days?|weeks?|months?)|in the next \S+ (hours?|days?|weeks?)|next available|earliest|as early as possible|no (hurry|rush)|not in a (hurry|rush)|two[- ]week[- ]wait|two[- ]week rule|2 ?ww|fast[- ]track|rapid access|red flag|suspected cancer|cancer pathway|(must|should|needs? to) be seen)\b/i
 const ASK: Record<string, string> = {
   patientName: 'the full name of the patient',
   birthDate: 'the date of birth of the patient',
@@ -19,9 +20,10 @@ function sentences(text: string): string[] {
     .filter(Boolean)
 }
 
-/** "page 1 of 3" in the text: the pages that are spoken of and did not come. */
+/** "page 1 of 3", "Pages: 1 of 3", "P. 01/03", or "1 of 3" alone on a line: the pages that are spoken of and did not come. */
 function pagesMissing(text: string, inFile?: number): { missing: number[]; of: number } | undefined {
-  const found = [...text.matchAll(/\bpage\s+(\d{1,2})\s*(?:of|\/)\s*(\d{1,2})\b/gi)].map((m) => [Number(m[1]), Number(m[2])] as const)
+  const marks = [/\b(?:pages?|pg|p|sheets?)\b\.?:?\s*(\d{1,2})\s*(?:of|\/)\s*(\d{1,2})\b/gi, /^[ \t]*(\d{1,2})\s+of\s+(\d{1,2})[ \t]*$/gim]
+  const found = marks.flatMap((re) => [...text.matchAll(re)]).map((m) => [Number(m[1]), Number(m[2])] as const)
   const of = Math.max(0, ...found.map(([, n]) => n))
   if (!of || (inFile ?? 0) >= of) return undefined
   const came = new Set(found.map(([n]) => n))
@@ -32,11 +34,15 @@ function pagesMissing(text: string, inFile?: number): { missing: number[]; of: n
 /**
  * Looks at what was read, next to the letter itself. It counts and compares, and it copies the letter's own words about
  * how soon. It never says how urgent something is.
+ *
+ * Code looks in the text itself for three things a reader can leave out: a date after "born", "DOB" or "date of birth",
+ * a second line "Re:" or "Patient:" with another name, and a second greeting or a second "page 1". A second patient who
+ * is written in another way is only noticed when the reader names both.
  */
 export default defineComponent({
   kind: 'code',
   name: 'code/check-referral',
-  description: 'Compares what was read from a referral letter with the letter: two patients in one file, two dates of birth, pages that did not come, what is missing. `ask` is what can be asked by email, `priorityWords` are the whole sentences of the letter about how soon, and `notes` is what a person has to look at.',
+  description: 'Compares what was read from a referral letter with the letter: two patients in one file, two dates of birth, pages that did not come, what is missing. It also looks in the text itself for a date after "born", "DOB" or "date of birth" and for a second line "Re:" or "Patient:" with another name, and adds what the reader left out. `ask` is what can be asked by email, `priorityWords` are the whole sentences of the letter about how soon, and `notes` is what a person has to look at.',
   config: z.object({}),
   input: z.object({
     letter: ReadLetter,
@@ -51,15 +57,39 @@ export default defineComponent({
   async run({ input }) {
     const { letter, text } = input
     const f = letter.fields
-    const patients = people(((f.patientName ?? []) as string[]).map((n) => n.trim()))
-    const birthDates = [...new Set((f.birthDate ?? []) as string[])]
     const notes: string[] = []
     const ask: string[] = []
+    const or = (days: string[]) => days.map(spoken).join(' or ')
+
+    // who it is about: what the reader named, and a line of the text that names somebody else
+    const named = people(((f.patientName ?? []) as string[]).map((n) => n.trim()))
+    const lines = patientLines(text)
+    const isNamed = (name: string) => named.some((p) => sameName(p, name))
+    // "Re:" is only taken as the line for the patient when the letter uses it so for one the reader named
+    const reIsPatient = lines.some((l) => l.re && isNamed(l.name))
+    const others = named.length ? lines.filter((l) => (!l.re || reIsPatient) && !isNamed(l.name)) : []
+    const patients = people([...named, ...others.map((l) => l.name)])
+    for (const name of patients.slice(named.length)) notes.push(`The text has a line for somebody the reader did not name: "${others.find((l) => l.name === name)!.line}"`)
+
+    // dates of birth: what the reader gave, and what stands after "born", "DOB" or "date of birth" in the text
+    const read = [...new Set((f.birthDate ?? []) as string[])]
+    const unread = birthDatesIn(text).filter((w) => !w.days.some((d) => read.includes(d)))
+    const birthDates = [...new Set([...read, ...unread.flatMap((w) => w.days)])]
+    const unreadWords = [...new Set(unread.map((w) => w.words))]
+    if (unreadWords.length) notes.push(`The text gives ${unreadWords.map((w) => `"${w}"`).join(' and ')} as a date of birth, and the reader did not give it`)
+    for (const w of unread) if (w.days.length > 1 && !notes.includes(`"${w.words}" can be ${or(w.days)}`)) notes.push(`"${w.words}" can be ${or(w.days)}`)
+    const readFrom = (letter.quotes?.birthDate ?? []) as unknown[]
+    for (const [i, d] of ((f.birthDate ?? []) as string[]).entries()) {
+      const quote = typeof readFrom[i] === 'string' ? (readFrom[i] as string) : ''
+      const two = datesIn(quote).find((w) => w.days.length > 1 && w.days.includes(d))
+      if (two) notes.push(`The date of birth ${spoken(d)} was read from "${quote}", which can also be ${or(two.days.filter((x) => x !== d))}`)
+    }
 
     const several = patients.length > 1
     if (several) notes.push(`${patients.length} patients are named in this file: ${patients.join(' and ')}. It may hold more than one letter, and each needs a line of its own`)
     else {
-      for (const name of letter.missing) if (ASK[name] && !(name === 'birthDate' && birthDates.length > 1)) ask.push(ASK[name]!)
+      // a date of birth that code found in the text is not asked for
+      for (const name of letter.missing) if (ASK[name] && !(name === 'birthDate' && birthDates.length)) ask.push(ASK[name]!)
       if (birthDates.length > 1) ask.push('the right date of birth of the patient, because the letter gives two')
       const pages = pagesMissing(text, input.pages)
       if (pages) {
@@ -68,7 +98,13 @@ export default defineComponent({
         notes.push(`The letter says it has ${pages.of} pages, and ${which} did not come`)
       }
     }
-    if (birthDates.length > 1) notes.push(`The file gives ${birthDates.length} dates of birth: ${birthDates.map(spoken).join(' and ')}. None was chosen`)
+    if (birthDates.length > 1) notes.push(`The file gives more than one date of birth: ${birthDates.map(spoken).join(' and ')}. None was chosen`)
+    if (!several) {
+      const greetings = (text.match(/^[ \t]*Dear\b/gim) ?? []).length
+      const firstPages = (text.match(/\bpage\s+0?1\s*(?:of|\/)\s*\d{1,2}\b/gi) ?? []).length
+      const twice = greetings > 1 ? `${greetings} greetings ("Dear ...")` : firstPages > 1 ? `"page 1" ${firstPages} times` : ''
+      if (twice) notes.push(`The text has ${twice}, so the file may hold more than one letter. Look whether all of it is about the same patient`)
+    }
     if (!f.practice) notes.push('The letter does not say which practice it is from')
 
     // the whole sentence, because "urgent" is also in "not urgent at present"

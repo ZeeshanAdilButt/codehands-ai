@@ -36,7 +36,7 @@ export default defineComponent({
     else if (input.decision === 'expired') why.push('Nobody looked at the question in time, so it was not sent')
     else if (input.decision === 'rejected') why.push('The question was not sent, because a person said no')
     if (c) {
-      why.push(c.priorityWords.length ? `The letter says: ${c.priorityWords.map((s) => `"${s}"`).join(' ')}` : 'The text that was read says nothing about how soon', ...c.notes)
+      why.push(c.priorityWords.length ? `The letter says: ${c.priorityWords.map((s) => `"${s}"`).join(' ')}` : 'No words about how soon were found in the text that was read. Please look in the letter', ...c.notes)
     }
     return {
       entry: {
