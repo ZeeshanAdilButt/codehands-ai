@@ -444,4 +444,11 @@ export const TABLE: Record<string, Entry> = {
   'GET /api/workflows/:name/graph': w({ params: wf }),
   'GET /api/components/source': w({ query: () => 'name=code/own-box' }),
   'PUT /api/components/source': w({ body: () => ({ name: 'code/own-box', content: 'export default {}\n' }), control: [200, 400], reads: true }),
+
+  // ---- judges for open texts ----
+  'GET /v1/judges/:id/verdicts': w({ params: judge, same: 'no verdict without a model call' }),
+  'GET /v1/judges/:id/people': w({ params: judge, same: 'nobody has marked a run of the judge' }),
+  'POST /v1/judges/:id/versions/:version/use': w({ params: { ...judge, version: () => '1' }, body: () => ({}), reads: true }),
+  'POST /v1/judges/:id/compare-versions': w({ params: judge, body: () => ({}), control: [200, 400], reads: true }),
+  'POST /v1/judges/:id/compare-runs': w({ params: judge, body: (f) => ({ runA: f.run, runB: f.liveRun }), control: [400], reads: true }),
 }
