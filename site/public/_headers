@@ -8,5 +8,5 @@
 /
   Cache-Control: public, max-age=0, must-revalidate, no-transform
 
-/inter.woff2
+/fonts/schibsted-grotesk-latin-wght-normal.woff2
   Cache-Control: public, max-age=31536000, immutable
