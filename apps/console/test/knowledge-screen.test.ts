@@ -1,9 +1,6 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { BETTER, asks, benchVerdict, leastOf, leastText, numberRows, placeWords, sideBody, sideName, sideOf, sideWrong, type BenchRun, type BenchSide } from '../web/src/bench-words.ts'
-import { indexAgain } from '../web/src/knowledge-index.ts'
 import { STATE, changedOwnership, detailsFrom, detailsText, reindexLeft, reindexWords, tidySettings, type Ownership, type Reindexed, type Settings } from '../web/src/knowledge.ts'
-
-afterEach(() => vi.unstubAllGlobals())
 
 /** Settings as a collection saved before the new search settings has them: no lowest match, nothing about picking. */
 const old: Settings = { chunk: { by: 'headings', size: 1200, overlap: 150 }, search: { methods: ['keyword', 'fuzzy'], take: 4, candidates: 30, perDocument: 2, strictness: 'normal', rerank: null }, embedding: null, context: null }
@@ -56,47 +53,16 @@ describe('whose a collection is and who may search it', () => {
 
 describe('indexing again', () => {
   const r: Reindexed = { documents: 3, passages: 41, changed: 5, context: { done: 5, empty: 0, left: 2, tokens: 900, costUsd: 0.01 }, vectors: { done: 5, left: 0, tokens: 700 }, warnings: [] }
-  /** A stand-in for the route: it answers with these, one after the other, and keeps what was asked. */
-  const answering = (answers: Reindexed[]) => {
-    const asked: { path: string; body: unknown }[] = []
-    vi.stubGlobal('fetch', async (path: string, init: { body?: string }) => {
-      asked.push({ path, body: init.body === undefined ? undefined : JSON.parse(init.body) })
-      return new Response(JSON.stringify(answers[Math.min(asked.length, answers.length) - 1]), { status: 200 })
-    })
-    return asked
-  }
-  const left = (n: number, done = 5, warnings: string[] = []): Reindexed => ({ ...r, context: { ...r.context!, left: n, done }, vectors: null, warnings })
-  it('asks again until nothing waits, and says how much is left in between', async () => {
-    const asked = answering([left(12), left(6), left(0)])
-    const told: number[] = []
-    const { first, last } = await indexAgain('help center', undefined, (n) => told.push(n))
-    expect(asked).toEqual([{ path: '/v1/knowledge/help%20center/reindex', body: {} }, { path: '/v1/knowledge/help%20center/reindex', body: {} }, { path: '/v1/knowledge/help%20center/reindex', body: {} }])
-    expect(told).toEqual([12, 6])
-    expect([reindexLeft(first).left, reindexLeft(last).left]).toEqual([12, 0])
-  })
-  it('names the document when only one is indexed again', async () => {
-    const asked = answering([left(0)])
-    await indexAgain('help-center', 'KB-201')
-    expect(asked).toEqual([{ path: '/v1/knowledge/help-center/reindex', body: { document: 'KB-201' } }])
-  })
-  it('stops when a call made nothing or a model could not be asked, and does not ask for ever', async () => {
-    const nothing = answering([left(4, 0), left(0)])
-    await indexAgain('b', undefined)
-    expect(nothing).toHaveLength(1)
-    const warned = answering([left(4, 5, ['No key is saved for the model.']), left(0)])
-    expect((await indexAgain('b', undefined)).last.warnings).toEqual(['No key is saved for the model.'])
-    expect(warned).toHaveLength(1)
-    const endless = answering([left(9)])
-    await indexAgain('b', undefined)
-    expect(endless).toHaveLength(60)
-  })
-  it('counts what still waits and whether the call made anything', () => {
+  it('counts what still waits and what the call made', () => {
     expect(reindexLeft(r)).toEqual({ left: 2, made: 10 })
+    expect(reindexLeft({ ...r, vectors: { done: 0, left: 7, tokens: 0 } })).toEqual({ left: 9, made: 5 })
     expect(reindexLeft({ ...r, context: null, vectors: null })).toEqual({ left: 0, made: 0 })
   })
-  it('says what was done, from the first answer, and what is left, from the last', () => {
+  it('says what was cut, and what still waits after the call or after the rest was prepared', () => {
     expect(reindexWords(r)).toBe('3 documents cut again into 41 passages, 5 passages new or changed. 2 passages still wait for a line of context or a vector.')
-    expect(reindexWords(r, { ...r, context: { ...r.context!, left: 0 } })).toBe('3 documents cut again into 41 passages, 5 passages new or changed.')
+    expect(reindexWords({ ...r, context: { ...r.context!, left: 1 } })).toBe('3 documents cut again into 41 passages, 5 passages new or changed. 1 passage still waits for a line of context or a vector.')
+    // the screen went on preparing the rest without cutting again
+    expect(reindexWords(r, 0)).toBe('3 documents cut again into 41 passages, 5 passages new or changed.')
     expect(reindexWords({ ...r, documents: 1, changed: 0, context: null, vectors: null })).toBe('1 document cut again into 41 passages, all of them as before.')
   })
 })

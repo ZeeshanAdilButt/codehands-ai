@@ -55,7 +55,7 @@ export const STATE: Record<DocState, [string, string]> = {
 
 /** One content a document has or had, as the list of versions gives it. */
 export interface DocVersion { version: number; current: boolean; title: string; filename: string | null; characters: number; sha256: string; addedBy: string | null; addedAt: string }
-/** What indexing again answers. `left` above 0: call again, or a model could not be asked (see `warnings`). */
+/** What indexing again answers. `left` above 0: the time of one call was up, or a model could not be asked (see `warnings`). */
 export interface Reindexed {
   documents: number; passages: number; changed: number
   context: { done: number; empty: number; left: number; tokens: number; costUsd: number } | null
@@ -63,12 +63,14 @@ export interface Reindexed {
   warnings: string[]
 }
 const things = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`
-/** Passages that still wait after a call, and whether that call made any: with none made, asking again changes nothing. */
+/** Passages that still wait after a call, and how many lines and vectors that call made. */
 export const reindexLeft = (r: Reindexed) => ({ left: (r.context?.left ?? 0) + (r.vectors?.left ?? 0), made: (r.context?.done ?? 0) + (r.vectors?.done ?? 0) })
-/** What indexing again did, in a sentence, from the first answer and the last one. */
-export function reindexWords(first: Reindexed, last: Reindexed = first): string {
-  const cut = `${things(first.documents, 'document')} cut again into ${things(first.passages, 'passage')}, ${first.changed ? `${things(first.changed, 'passage')} new or changed` : 'all of them as before'}.`
-  const { left } = reindexLeft(last)
+/**
+ * What indexing again did, in a sentence. One call cuts everything again and then has lines and vectors made for a
+ * limited time. `left` is what still waits after it, or after the screen went on preparing the rest without cutting again.
+ */
+export function reindexWords(r: Reindexed, left: number = reindexLeft(r).left): string {
+  const cut = `${things(r.documents, 'document')} cut again into ${things(r.passages, 'passage')}, ${r.changed ? `${things(r.changed, 'passage')} new or changed` : 'all of them as before'}.`
   return left ? `${cut} ${things(left, 'passage')} still ${left === 1 ? 'waits' : 'wait'} for a line of context or a vector.` : cut
 }
 

@@ -5,8 +5,7 @@ import { browserShell } from '../browser-shell'
 import { ModelSelect, useAskable } from '../KnowledgeModel'
 import { Passages, type Answer } from '../Passages'
 import { modelLabel } from '../RunWith'
-import { indexAgain } from '../knowledge-index'
-import { CUTS, STATE, WAY, WAYS, at, changedOwnership, detailsFrom, detailsText, reindexWords, sortWork, tidySettings, wayNames, type Base, type Chunking, type Cut, type Doc, type Full, type Ownership, type Settings, type Way } from '../knowledge'
+import { CUTS, STATE, WAY, WAYS, at, changedOwnership, detailsFrom, detailsText, reindexLeft, reindexWords, sortWork, tidySettings, wayNames, type Base, type Chunking, type Cut, type Doc, type Full, type Ownership, type Reindexed, type Settings, type Way } from '../knowledge'
 import { Async, EmptyState, Section, ago, exact, num, plural, useAct } from '../operate-ui'
 import { Button, Chip, DataTable, Dialog, Fact, Facts, Field, Icon, IconButton, Input, Menu, Notice, PageHeader, Select, Tabs, Textarea, confirmDialog, toast } from '../ui'
 import { useWorkflowNames } from '../workflow-names'
@@ -129,9 +128,14 @@ export function KnowledgeBase({ name }: { name: string }) {
     if (!(await confirmDialog({ title: 'Index everything again?', body: `All ${plural(d.documents, 'document')} are cut again from their stored text. A passage that comes out the same keeps its line of context and its vector. ${models.length ? `For the others ${models.join(' and ')}, which can cost money.` : 'No model is asked.'}`, confirmLabel: 'Index again' }))) return
     setSending('Indexing again')
     try {
-      const r = await indexAgain(name, undefined, (left) => setSending(`Indexing again, ${plural(left, 'passage')} to go`))
-      toast(reindexWords(r.first, r.last))
-      if (r.last.warnings.length) toast(r.last.warnings.join(' '), true)
+      // one call cuts everything again and has lines and vectors made for a limited time
+      const r = await POST<Reindexed>(at(name, '/reindex'))
+      if (r.warnings.length) toast(`${reindexWords(r)} ${r.warnings.join(' ')}`, true)
+      else {
+        // what is left is prepared some passages at a time, without cutting again. The notice above says what still waits after it
+        if (reindexLeft(r).left) await prepare(d.settings)
+        toast(reindexWords(r, 0))
+      }
     } catch (e) { toast((e as Error).message, true) }
     setSending(undefined)
     b.reload()
@@ -333,7 +337,9 @@ function AccessForm({ d, saved }: { d: Full; saved: () => void }) {
   const [api, setApi] = useState(d.api)
   const [details, setDetails] = useState(detailsText(d.details))
   const [busy, setBusy] = useState(false)
-  const read = detailsFrom(details)
+  // details that nobody touched are not read back and not sent: one that was set another way can have a colon in its name
+  const untouched = details === detailsText(d.details)
+  const read: ReturnType<typeof detailsFrom> = untouched ? { details: d.details } : detailsFrom(details)
   const was: Ownership = { customer: d.customer, access: d.access, details: d.details, api: d.api }
   const now: Ownership = { customer: customer || null, access: { workflows: limited ? list : null, readers }, details: read.details, api }
   const change = changedOwnership(was, now)

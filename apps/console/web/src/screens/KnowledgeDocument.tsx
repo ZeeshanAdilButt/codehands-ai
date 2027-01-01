@@ -1,8 +1,7 @@
 import { useState } from 'react'
 import { PATCH, POST, useGet } from '../api'
 import { PassageText, under } from '../Passages'
-import { indexAgain } from '../knowledge-index'
-import { STATE, at, detailsFrom, detailsText, reindexWords, type Base, type Doc, type DocVersion } from '../knowledge'
+import { STATE, at, detailsFrom, detailsText, reindexWords, type Base, type Doc, type DocVersion, type Reindexed } from '../knowledge'
 import { Async, Section, ago, exact, num, plural, useAct } from '../operate-ui'
 import { Button, Chip, Dialog, Field, Input, Notice, PageHeader, Textarea, confirmDialog, toast } from '../ui'
 import '../customers.css'
@@ -27,9 +26,9 @@ export function KnowledgeDocument({ base, id }: { base: string; id: string }) {
     if (!(await confirmDialog({ title: `Index ${d.title} again?`, body: `It is cut again from its stored text. A passage that comes out the same keeps what it has. ${models.length ? `For the others ${models.join(' and ')} ${models.length === 1 ? 'is' : 'are'} asked, which can cost money.` : 'No model is asked.'}`, confirmLabel: 'Index it again' }))) return
     setBusy('Indexing it again')
     try {
-      const r = await indexAgain(base, id, (left) => setBusy(`Indexing it again, ${plural(left, 'passage')} to go`))
-      toast(reindexWords(r.first, r.last))
-      if (r.last.warnings.length) toast(r.last.warnings.join(' '), true)
+      // one call cuts it again and has its lines and vectors made for a limited time. What still waits is said, and the button stays
+      const r = await POST<Reindexed>(at(base, '/reindex'), { document: id })
+      toast(r.warnings.length ? `${reindexWords(r)} ${r.warnings.join(' ')}` : reindexWords(r), r.warnings.length > 0)
     } catch (e) { toast((e as Error).message, true) }
     setBusy(undefined)
     reload()
@@ -93,11 +92,13 @@ function EditDocument({ base, d, onClose, done }: { base: string; d: Doc; onClos
   const [tags, setTags] = useState(d.tags.join(', '))
   const [details, setDetails] = useState(detailsText(d.details))
   const { busy, act } = useAct(done)
-  const read = detailsFrom(details)
+  // details that nobody touched are not read back and not sent: one that was set another way can have a colon in its name
+  const untouched = details === detailsText(d.details)
+  const read: ReturnType<typeof detailsFrom> = untouched ? { details: d.details } : detailsFrom(details)
   const save = () => {
     if (!title.trim() || read.wrong) return
     // the details are sent whole when they were changed, because the server takes them as they come
-    void act('save', () => PATCH(docAt(base, d.id), { ...(title.trim() !== d.title ? { title } : {}), tags: tags.split(',').map((t) => t.trim()).filter(Boolean), ...(JSON.stringify(read.details) !== JSON.stringify(d.details) ? { details: read.details } : {}) }), 'Saved.')
+    void act('save', () => PATCH(docAt(base, d.id), { ...(title.trim() !== d.title ? { title } : {}), tags: tags.split(',').map((t) => t.trim()).filter(Boolean), ...(!untouched && JSON.stringify(read.details) !== JSON.stringify(d.details) ? { details: read.details } : {}) }), 'Saved.')
   }
   return (
     <Dialog as="form" title={`Edit ${d.title}`} onClose={onClose} busy={!!busy} onSubmit={save}

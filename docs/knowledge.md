@@ -304,6 +304,6 @@ The page of a document shows its details, its versions with "Bring back", and "I
 menu of the collection. Both ask first, because a model may be asked.
 
 The screens are in `apps/console/web/src/screens/Knowledge.tsx`, `KnowledgeDocument.tsx`, `KnowledgeBench.tsx` and `KnowledgeCompare.tsx`.
-Their words and what they send are in `knowledge.ts`, `bench-words.ts` and `knowledge-index.ts` next to them, tested in
+Their words and what they send are in `knowledge.ts` and `bench-words.ts` next to them, tested in
 `apps/console/test/knowledge-screen.test.ts`. The screens themselves were checked by the type check and through those tests, and
 were not yet clicked through in a browser.
