@@ -1157,7 +1157,7 @@ export class KnowledgeStore {
 }
 
 /** What answers each question: the sentences where some were given and are still in the document, else any passage of it. */
-function rightOf(questions: KnowledgeQuestion[], docs: { id: string; source: SourceText }[]): { right: RightSource[][]; gone: number } {
+function rightOf(questions: KnowledgeQuestion[], docs: { id: string; source: SourceText }[]): { right: RightSource[][]; gone: number; away: number } {
   const texts = new Map(docs.map((d) => [d.id, flat(d.source.text)]))
   let gone = 0
   const away = questions.filter((q) => q.documents.some((d) => !texts.has(d))).length
