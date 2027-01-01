@@ -39,7 +39,7 @@ An earlier version can be made the content in use again. That is a new version t
 version is kept, not the file that was sent, so a document that was brought back has its text and no file.
 
 **Details** are short facts you give a document or a collection, each a name and a text: the owner, a date it is valid from, a department.
-Up to 30, a name up to 60 characters and a text up to 2,000. They are kept and given back, and they are not searched. One detail of a document is used: `url`, when it is an `http` or `https` address, goes with every passage of that document as its `link`. A workflow gets it from the search box, and an assistant shows it to the customer as the link of a source (with the views `titles` and `quotes`). So put no internal address into `url`. No other detail is handed to a workflow or shown to a customer.
+Up to 30, a name up to 60 characters and a text up to 2,000. They are kept and given back, and they are not searched. One detail of a document is used: `url`, when it is an `http` or `https` address, goes with every passage of that document as its `link`. The link is the address as a browser writes it (a quotation mark becomes `%22`), and an address with a control character or a mark that turns the reading direction is not handed on. A workflow gets it from the search box, and an assistant shows it to the customer as the link of a source (with the views `titles` and `quotes`). So put no internal address into `url`. No other detail is handed to a workflow or shown to a customer.
 
 **The state** of a document is worked out each time it is read, not stored:
 
@@ -102,12 +102,17 @@ one before, in whole sentences, so that an answer on a cut is not lost. Rows of 
 | Words | BM25: rare words count more, long passages less, the title and headings twice | names, codes, exact terms | other words for the same thing |
 | Words with typing mistakes | the same, and a word that no document has counts as the closest one, by groups of three letters | messages typed in a hurry | other words for the same thing |
 | Meaning | embeddings: a model turns text into numbers, and close numbers mean a close subject | a customer's own words | codes and numbers |
-| Exact (`exact`) | the question, or the parts of it between quotation marks, must stand in the passage letter for letter. Capital letters and the amount of white space do not count | a clause number, a product code, a fixed wording | any other wording, and a typing mistake |
+| Exact (`exact`) | the question, or the parts of it between quotation marks, must stand in the passage letter for letter, as whole words and numbers. Capital letters, the amount of white space and the kind of apostrophe or quotation mark do not count | a clause number, a product code, a fixed wording | any other wording, and a typing mistake |
 | Share of words (`terms`) | the share of the words of the question that the passage has. Every word counts the same, however rare | a number you can read and set a limit on | rare words do not count more, so long questions find less |
 
 Several ways together are joined by **rank**, not by score (reciprocal rank fusion), because a BM25 score and a cosine cannot be compared.
 
 Exact search looks at the title, the headings and the words of the document itself. It does not look at a line of context, because a model wrote that.
+
+"As whole words and numbers" means that `fee` is not found in "coffee", `WT-1` not in "WT-10", and `4.1` not in "14.1" or "4.1.2".
+Chinese, Japanese, Thai, Lao, Khmer, Burmese and Korean are matched anywhere, because their words are not set apart by spaces
+(Korean joins small words to the one before). In Arabic and Hebrew, where a small word can be written onto the next one, a word
+typed without it is not found by this way of searching. Share of words counts a name that ends in a number, such as `WT-1`, as one word.
 
 **What counts as found** keeps a weak passage out. For words it is the share of the question that the passage covers. For
 meaning there is no fixed number: an unrelated question scores about 0.1 with one model and 0.5 with another. So each base

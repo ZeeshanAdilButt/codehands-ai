@@ -1205,13 +1205,16 @@ function scoresOf(held: Pick<Held, 'index' | 'rows'>, right: RightSource[][], li
 
 /**
  * The detail `url` of a document as a link that may be shown to a customer: an http or https address and nothing
- * else. A detail is free text that a person typed, so an address such as `javascript:` is never handed on.
+ * else. A detail is free text that a person typed, so an address such as `javascript:` is never handed on, and what is
+ * handed on is the address as a browser writes it, with quotation marks and angle brackets encoded. One with a control
+ * character or a mark that turns the reading direction is not handed on.
  */
 export function linkOf(url: string | null | undefined): string | undefined {
   const u = url?.trim()
-  if (!u || !/^https?:\/\/[^\s/]/i.test(u) || /\s/.test(u)) return undefined
+  if (!u || !/^https?:\/\/[^\s/]/i.test(u) || /[\s\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/.test(u)) return undefined
   try {
-    return ['http:', 'https:'].includes(new URL(u).protocol) ? u : undefined
+    const parsed = new URL(u)
+    return ['http:', 'https:'].includes(parsed.protocol) && !/["<>]/.test(parsed.href) ? parsed.href : undefined
   } catch {
     return undefined
   }
