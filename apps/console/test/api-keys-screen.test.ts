@@ -14,6 +14,8 @@ describe('the words for a key', () => {
     expect(scopeWords('chat')[1]).toContain('every collection it is set to read')
     expect(scopeWords('documents.write')[1]).toContain('changes only the collections of that customer')
     expect(scopeWords('settings.write')[1]).toContain('no customer chosen')
+    // every setting of an assistant that PATCH /v1/x/assistants/:name takes from a key is named where the owner decides
+    for (const named of ['how it speaks and what it shows', 'answers only from what was found', 'when a person takes over', 'how much of a conversation it reads', 'how many model steps a turn may take']) expect(scopeWords('settings.write')[1]).toContain(named)
     expect(COLLECTIONS_AND_CHAT).toContain('hidden from every key')
     expect(COLLECTIONS_AND_CHAT).toContain('one that reads a collection off the list of this key is hidden from this key')
     expect(COLLECTIONS_AND_CHAT).toContain('only those that are open to other products and, when the key has a list, on it')

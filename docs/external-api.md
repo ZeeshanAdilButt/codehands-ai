@@ -138,7 +138,7 @@ for vectors or for lines of context, this asks it for what is missing, which cos
 | --- | --- | --- |
 | `GET /v1/x/assistants` | `chat` | the assistants the key reaches |
 | `GET /v1/x/assistants/:name` | `chat` | one of them |
-| `PATCH /v1/x/assistants/:name` | `settings.write` and the `admin` view | how it speaks and what it shows |
+| `PATCH /v1/x/assistants/:name` | `settings.write` and the `admin` view | how it speaks and what it shows, whether it answers only from what was found, when a person takes over, how much of a conversation it reads and the model steps of a turn |
 | `POST /v1/x/assistants/:name/ask` | `chat` | one message of a customer |
 | `GET /v1/x/conversations/:id` | `chat` | a conversation with its turns |
 | `GET /v1/x/conversations/:id/turns/:turn` | `chat` | one turn, by its id or its number |
