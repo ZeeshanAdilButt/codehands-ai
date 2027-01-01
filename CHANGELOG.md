@@ -176,6 +176,19 @@ and the keys for other products open nothing there (not tried with an old build)
   without a value before a text goes live. Prompts that run today keep running: every text saved before this upgrade goes on
   as it did, also after "Label live", until its text is saved as a new version. Tests and replays stop for those as before.
 
+## [0.3.0]
+
+The number of the Windows download of 1 January 2027. New in it since 0.2.0: judges for texts that have no single right
+answer, clearer scores when you compare ways to search your documents, six more ready-made systems (referral letters, first
+notice of a claim, a contract against your own playbook, a lesson draft, a new business customer file, moving records to a
+new system), Home opens a sample that waits for a person, and Open in Codex works with the Codex that comes with VS Code.
+It holds everything listed under Unreleased up to that day; that list is not split by release.
+
+Rollback: install the 0.2.0 download again, your projects and runs stay. Tried on 1 January 2027 with one project, one finished
+run and one run waiting for a person: 0.3.0 opened the data of 0.2.0 and of 0.1.0, and the old version opened it again afterwards. Not tried: going
+back after making a judge with questions (0.2.0 asks such a judge with one plain prompt and reads "unsure" as not passed), and
+a workflow with a box that 0.2.0 does not know, which does not run there. Back up your data before you upgrade.
+
 ## [0.2.0]
 
 The number of the Windows download of 31 December 2026, which added Knowledge: your own documents and the search over them.
