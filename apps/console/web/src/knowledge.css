@@ -31,7 +31,7 @@
 .kn-bench-table th[scope='row'] { text-align: left; font-weight: 500; white-space: normal; min-width: 220px; max-width: 46ch; position: static; }
 .kn-bench-table td { white-space: nowrap; }
 .kn-checks { display: flex; flex-direction: column; gap: var(--s2); }
-.kn-versions .what b { font-weight: 600; }
+.cu-rows.kn-versions .what b { font-weight: 600; }
 .kn-old { margin: 0; max-height: 60vh; overflow: auto; padding: var(--s3); background: var(--sunk); border-radius: var(--r1); font: var(--t-xs)/1.6 var(--fm); white-space: pre-wrap; overflow-wrap: anywhere; }
 .kn-details { margin: 0; display: grid; grid-template-columns: minmax(80px, max-content) minmax(0, 1fr); gap: var(--s1) var(--s4); font-size: var(--t-sm); }
 .kn-details dt { color: var(--muted); } .kn-details dd { margin: 0; overflow-wrap: anywhere; }
