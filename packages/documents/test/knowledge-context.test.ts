@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { MemoryDocuments, createPgliteDatabase, migrate } from '@ap/adapters'
 import { DEFAULT_SETTINGS, KnowledgeStore, PureJsReader, applyDocumentMigrations, contextWork, type Embedder } from '@ap/documents'
+import { withPaid } from '@ap/core'
 import type { DatabaseRoot, Model, ModelRequest } from '@ap/ports'
 import { around } from '../src/knowledge/context.ts'
 
@@ -128,5 +129,15 @@ describe('a line of context for each passage', () => {
     expect((await k.get('t1', 'help')).withoutContext).toBe(0)
     expect(await k.describe('t1', 'help')).toMatchObject({ done: 0, left: 0 })
     expect(asked).toEqual([])
+  })
+  it('counts the money of a call that was paid and then failed', async () => {
+    await k.create('t1', { title: 'Paid' }, 'me')
+    await k.add('t1', 'paid', { title: 'Fees', data: text }, 'me')
+    await k.configure('t1', 'paid', { settings: { context: 'writer' } }, 'me')
+    answer = (r) => { if (/<passage>\nIt is never/.test(r.prompt)) throw withPaid(new Error('the judge gave no answer'), { costUsd: 0.5, tokensIn: 700, tokensOut: 30 }); return overdraft(r) }
+    await expect(k.describe('t1', 'paid')).rejects.toThrow('the judge gave no answer')
+    const b = await k.get('t1', 'paid')
+    expect(b).toMatchObject({ withoutContext: 1, contextTokens: 110 + 730 })
+    expect(b.contextUsd).toBeCloseTo(0.501, 10)
   })
 })
