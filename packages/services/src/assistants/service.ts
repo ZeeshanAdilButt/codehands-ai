@@ -16,6 +16,12 @@ export interface AssistantDeps {
   /** The first version of each prompt of the assistant box, by key. Put in the prompt store of a workspace that has none yet. */
   promptTexts: Record<string, string>
   /**
+   * Whose a collection of documents is and which workflows may search it, or nothing when there is none of that name.
+   * With it, an assistant cannot be saved with a collection in its list that its turns would be refused. Without it
+   * nothing is checked when an assistant is saved, and a refusal shows only in the turn.
+   */
+  collection?: (tenantId: string, name: string) => Promise<{ customer: string | null; workflows: string[] | null } | undefined>
+  /**
    * Runs one pass of the worker, and says whether there was work. Given only when the worker lives in this process
    * (the embedded database). Without it `ask` only waits, and a worker process does the work.
    */
@@ -101,6 +107,8 @@ export class AssistantService {
     if ((await db.query('select 1 from assistants where name = $1', [name])).length) throw new ConflictError(`there is already an assistant "${name}"`)
     const settings = this.deps.settings(a.settings ?? {})
     const workflow = a.workflow?.trim() || ownWorkflow(name)
+    // before anything is deployed: an assistant that is refused leaves nothing behind
+    await this.checkCollections(tenantId, settings.knowledge, workflow)
     if (workflow === ownWorkflow(name)) await this.deployOwn(tenantId, name, settings, by)
     else await this.checkWorkflow(tenantId, workflow)
     try {
@@ -129,6 +137,8 @@ export class AssistantService {
     })
     const own = ownWorkflow(name)
     const workflow = change.workflow === undefined ? cur.workflow : change.workflow?.trim() || own
+    // only when the list or the workflow is part of the change: a new title is not held up by a collection that somebody took away since
+    if (given.knowledge !== undefined || workflow !== cur.workflow) await this.checkCollections(tenantId, settings.knowledge, workflow)
     if (workflow !== own) {
       if (workflow !== cur.workflow) await this.checkWorkflow(tenantId, workflow)
     } else if (cur.workflow !== own || change.workflow !== undefined || settings.handover.to.trim() !== cur.settings.handover.to.trim()) {
@@ -160,6 +170,21 @@ export class AssistantService {
 
   private async audit(db: Database, tenantId: string, by: string | undefined, action: string, target: string, detail: Record<string, unknown>) {
     await db.query('insert into audit_log (tenant_id, actor, action, target, detail) values ($1,$2,$3,$4,$5::jsonb)', [tenantId, by ?? 'system', action, target, JSON.stringify(detail)])
+  }
+
+  /**
+   * The collections an assistant names have to be ones its turns may search: each is there, is the client's own, and
+   * lets the workflow of the assistant in. This is a check for the person who saves the assistant. What a run may read
+   * is decided again at every search, by the knowledge store, whatever was true when the assistant was saved.
+   */
+  private async checkCollections(tenantId: string, names: string[], workflow: string) {
+    if (!this.deps.collection) return
+    for (const name of [...new Set(names)]) {
+      const c = await this.deps.collection(tenantId, name)
+      if (!c) throw new BadRequestError(`There is no collection of documents called "${name}". Make it under Knowledge first, or take it out of the list.`)
+      if (c.customer) throw new BadRequestError(`The collection "${name}" belongs to one customer, so it cannot be in the list of an assistant. Take it out of the list and turn on "customerKnowledge": the assistant then reads it in the conversations of that customer only.`)
+      if (c.workflows && !c.workflows.includes(workflow)) throw new BadRequestError(`The collection "${name}" lists the workflows that may search it, and "${workflow}" is not one of them. Add "${workflow}" to that list under Knowledge, or take the collection out of the list of the assistant.`)
+    }
   }
 
   /** A workflow an assistant names has to be live and start with the chat trigger. */
