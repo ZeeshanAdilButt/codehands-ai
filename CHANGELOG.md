@@ -6,7 +6,8 @@ from the library, or makes bundles that an older version cannot run, says so.
 
 ## [Unreleased]
 
-Rollback: a workflow with a `flow/wait`, `agents/read-file` or `flow/run-workflow` box does not run on an older version. Cancel its waiting runs first. An
+Rollback: a workflow with a `flow/wait`, `agents/read-file` or `flow/run-workflow` box does not run on an older version. Nor does one with `code/gather`,
+`code/compare-answers`, `agents/judge`, `code/reconcile`, or the quotes, lists and subject of `agents/extract-fields` and `code/fill-letter`. Cancel its waiting runs first. An
 older version does not know `due_in` and `need` of `reviews/person`: it waits without an end, and takes one yes where two
 are asked for, so answer those reviews first. The database change only adds, so an older version can use the database.
 
@@ -79,6 +80,8 @@ before runs has no number after the next upgrade: it is used, but the screen say
   what is live are marked. Versions shows the files each version runs with.
 - Workflows can run with the Claude Code or Codex on your own computer, without an API key: **Run workflows with** in AI
   settings, or one click on Home. A run says who answered. Existing deployments keep practice answers until you change them.
+- Steps for any trade: `code/gather` (one list out of a loop, and what is missing from it), `code/compare-answers` (where sources agree and differ), `agents/judge` (rates a text against your questions; the cases it cannot tell go to a person) and `code/reconcile` (what should be there against what is there). `agents/extract-fields` and `code/fill-letter` moved from two blueprints into the library. Extract fields can check in code that the words of each value are in the text, and take lists. A client folder with a component of its own under one of these six names has to rename it. See "Parts for any trade" in `docs/extending.md`.
+- The settings of these steps are fields on the canvas, such as the questions of a judge, instead of JSON.
 
 ### Fixed
 
@@ -110,6 +113,7 @@ before runs has no number after the next upgrade: it is used, but the screen say
   hour, instead of being skipped to the next time.
 - A limit, offset, date or number of days that is not a number now gets a 400 with the name of the field, not a 500, on the Runs list,
   the canary comparison, the client costs and the alerts list. A request whose Origin is not an address gets a 403.
+- `agents/extract-fields` does not take "12,50" for 1250 or "n/a" for 0 any more: it asks again, and then the number is missing.
 
 ### Changed
 

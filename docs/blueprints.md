@@ -119,6 +119,8 @@ The control API serves it: `GET /v1/blueprints?q=&businessType=&uses=a,b` and `G
 | `decisions/rules` | decision | Plain-form rules over any data: `data.total < 5000`, `data.tests.passed == true`, `data.tags contains vip`, `data.reply exists`. All pass: exit `yes`, otherwise `no`, and the output lists which failed |
 | `triggers/document` | trigger | A stored file arrives: name, type, reference |
 | `agents/long-run` | long-agent | The long-task agent, see [long-running.md](long-running.md) |
+| `agents/extract-fields`, `code/fill-letter` | agent, code | First made for the document and wrong delivery blueprints, now in the library for all |
+| `code/gather`, `code/compare-answers`, `agents/judge`, `code/reconcile` | code, agent | For any trade, see [Parts for any trade](extending.md#parts-for-any-trade) |
 
 ## The code change blueprint and the local runner (Code Hands)
 

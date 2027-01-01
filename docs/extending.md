@@ -36,9 +36,11 @@ A component is one file with a contract (config, input, output) and one function
    using `defineComponent` from `../define.ts`. The name must start with the folder; a test checks it.
 2. **Declare what it uses**: `tools: [...]` (tool names), `connections: [...]` (connection names, or `config.<key>` for a
    name the box's config holds), `prompts: [...]` (prompt keys, for the palette). A box can only use what it declares.
-3. **Exits**: for a route, decision or review add `ports: ['a', 'b']` (or a function of the config; a client folder's own box
+3. **Exits**: for a route, a decision, a review or any other step that leaves in several ways add `ports: ['a', 'b']` (or a function of the config; a client folder's own box
    may only take the list from its config, see "How a client folder's own box is run") and return
    `exit('a', output)` from `run`.
+   A setting with a title, `z.string().meta({ title: 'Read it as', description: '...' })`, gets a field of its own in the step's
+   settings in the console: texts, numbers, choices, yes or no, lists of texts and lists of small records. Others are JSON there.
 4. **Register**: in `packages/components/src/index.ts` add one `import` and add the component to the `library` array.
    A client repo does not edit this file: it passes `createPlatform({ components: [...] })`.
 5. **Test**: a component is tested through a workflow: `miniPlatform([...])` and `deploy`/`runOnce` from
@@ -198,6 +200,42 @@ edges:
 - Several of them run one after the other. A replay starts none: it takes the results from the record.
 
 A package made by `ops export-workflow` holds one workflow, so move the others too.
+
+### Parts for any trade
+
+Six library steps that do not know what a workflow is about. They run with a scripted model in `tests/library-parts.test.ts`:
+that proves what each step does with an answer, not how well a model reads or judges. Try yours on your own examples.
+
+**`agents/extract-fields`** takes named fields out of a text, each with a type, and names the required ones it did not find.
+A field with `list: true` takes several plain values (not records with fields of their own). With `quotes: true` each value
+comes with the words it was read from, and code looks for those words in the text: a value without them is asked for again,
+then left out and listed in `doubts`. That shows the words are there, not that the value reads them right.
+
+**`code/fill-letter`** puts values into a letter a person wrote, with `{{name}}` where a value goes. No model is asked, and a
+value that is missing stops the step, so no letter goes out with a gap. It answers the subject in `re`, or takes `subject`.
+
+**`code/gather`** makes one list out of a finished for-each: map its `items` to `results` and name in `from` the step whose
+result counts. What left through an exit named in `apart` is kept in a list of its own, turns that gave nothing are
+numbered in `empty`, and `missing` names the `expected` ones nobody gave. It can sort, for example the worst rating first.
+
+**`code/compare-answers`** lays the answers of several sources to the same questions side by side and says where they agree,
+differ, stand alone or are silent. Each source is an input with its name, or all come as a list in `sources`. It picks no
+winner and makes no average. Put a rule on `differCount`, and give `why` to the person. Spaces and capitals do not count as a
+difference; any other character does, so "Ltd" and "Limited" differ.
+
+**`agents/judge`** rates a text against a list of yes or no questions in its settings, each asked so that yes is good. The
+model answers, with a quote and a reason, and code works out the exit: `fail` when a question that must be met gets a no,
+`unsure` when one cannot be told, its quote is not in the text or the votes differ, else `pass`. Send `unsure` to a person, and `why`
+back to the step that wrote the text. `votes` asks up to five times; each is a paid call, and one model asked three times
+can be wrong three times. The same checklist (`packages/core/src/checklist.ts`) is there for other code.
+
+```yaml
+  check: { use: agents/judge, in: { text: $.nodes.write.text, about: $.trigger.body }, config: { model: claude-haiku-4-5, votes: 3, checks: [{ id: q1, question: "Does it answer what was asked?" }, { id: q2, question: "Is it free of jargon?", must: false }] } }
+```
+
+**`code/reconcile`** holds what should be there against what is there, by a key: every record once, the compared fields the
+same and the totals equal to the last digit. Exit `balanced`, or `off` with each record that is missing, extra, there
+twice or different. Records left out on purpose go into `left_out`. Two empty lists are `off`: nothing was compared.
 
 ## 2. A new component kind
 
