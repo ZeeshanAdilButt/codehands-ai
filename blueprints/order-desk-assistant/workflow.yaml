@@ -17,7 +17,7 @@ nodes:
     use: reviews/person
     label: The order desk lead answers
     config: { who: the order desk lead, question: "This conversation was passed to a person. Write what the customer should be told in the field \"answer\", or as your comment, and approve." }
-    in: { data: $.nodes.answer, why: $.nodes.answer.handover.reason }
+    in: { data: $.nodes.answer.forPerson, why: $.nodes.answer.handover.reason }
 edges:
   - message -> answer
   - answer -> handover
