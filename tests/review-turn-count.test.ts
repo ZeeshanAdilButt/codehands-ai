@@ -7,7 +7,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { createApp, createPlatform, type Platform } from '@ap/control-api'
 import type { ModelProvider } from '@ap/ports'
-import { ApiKeyService } from '@ap/services'
+import { ApiKeyService, AssistantService } from '@ap/services'
 
 let p: Platform
 let app: ReturnType<typeof createApp>
@@ -47,6 +47,23 @@ describe('the turns of a day', () => {
     // and two of them must not use up the day
     await ask(' \n ')
     expect((await ask('How long does the refund of a card fee take?')).status).toBe(200)
+  }, 60000)
+
+  it('are not said to be used up while the only turns taken are ones that will be given back', async () => {
+    const made = await p.apiKeys.create(T, { name: 'at-once', scopes: ['chat'], turnsPerDay: 3 }, 'test')
+    // the app that does not wait: the first turn is counted and stays pending
+    const slow = createApp({ ...p, assistants: new AssistantService({ ...p.assistants.deps, kick: undefined, waitMs: 0 }) }, { apiKey: 'k-test' })
+    const ask = (on: typeof app, body: unknown) => on.request('/v1/x/assistants/help/ask', { method: 'POST', body: JSON.stringify(body), headers: { authorization: `Bearer ${made.key}`, 'content-type': 'application/json' } })
+    const first = await ask(slow, { message: 'How long does the refund of a card fee take?' })
+    expect(first.status).toBe(202)
+    const conversation = ((await first.json()) as { conversation: { id: string } }).conversation.id
+    expect(await used(made.id)).toBe(1)
+    // four messages to the same conversation at the same moment: each is refused because the first is still being answered
+    const statuses = (await Promise.all([1, 2, 3, 4].map((n) => ask(slow, { message: `And now? ${n}`, conversation })))).map((r) => r.status)
+    // every turn they took was given back
+    expect(await used(made.id)).toBe(1)
+    // so none of them may be told that the day is used up: two turns of three are still there
+    expect(statuses).toEqual([409, 409, 409, 409])
   }, 60000)
 
   it('are given back to the day they were taken on, not to the day after', async () => {
