@@ -312,12 +312,24 @@ export class KnowledgeStore {
     return this.get(tenantId, name)
   }
 
-  /** Makes a base with its first documents, once. One that is there stays as it is, whatever a person did to it. */
-  async ensure(tenantId: string, a: { name: string; title: string; documents: NewDocument[] }, by = 'seed'): Promise<boolean> {
+  /**
+   * Makes a base with its first documents, once: whose it is and who may reach it, then how it cuts and searches,
+   * then the documents (each is cut once, the way the settings say), then the questions with a known answer. One that
+   * is there stays as it is, whatever a person did to it. One that could not be made whole is taken away again, so
+   * that the next try starts from nothing and the mistake is told every time.
+   */
+  async ensure(tenantId: string, a: { name: string; title: string; documents: NewDocument[]; settings?: { chunk?: Partial<ChunkSettings>; search?: Partial<SearchSettings> }; questions?: { question: string; documents: string[] }[] } & KnowledgeOwnership, by = 'seed'): Promise<boolean> {
     const [there] = await this.db(tenantId).query('select 1 from knowledge_bases where name = $1', [a.name])
     if (there) return false
-    await this.create(tenantId, a, by)
-    for (const d of a.documents) await this.add(tenantId, a.name, d, by)
+    await this.create(tenantId, { name: a.name, title: a.title, customer: a.customer, access: a.access, details: a.details, api: a.api }, by)
+    try {
+      if (a.settings) await this.configure(tenantId, a.name, { settings: a.settings }, by)
+      for (const d of a.documents) await this.add(tenantId, a.name, d, by)
+      for (const q of a.questions ?? []) await this.addQuestion(tenantId, a.name, q)
+    } catch (e) {
+      await this.remove(tenantId, a.name, by).catch(() => undefined)
+      throw e
+    }
     return true
   }
 
