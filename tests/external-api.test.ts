@@ -399,6 +399,22 @@ describe('the turns of a day', () => {
     // it can still be read
     expect((await call('three-a-day', 'GET', `/v1/x/conversations/${first.body.conversation.id}`)).body.conversation.status).toBe('closed')
   })
+
+  it('are not taken for a message that the assistant refuses before a turn starts', async () => {
+    const made = await key('blank-and-unnamed', { scopes: ['chat'], turnsPerDay: 3 })
+    const used = async () => (await p.apiKeys.list(T)).find((x) => x.id === made.id)!.turnsToday
+    // nothing but spaces
+    expect(await call('blank-and-unnamed', 'POST', '/v1/x/assistants/help/ask', { message: ' \n\t ' })).toEqual({ status: 400, body: { error: 'Write a message.' } })
+    expect((await stream('blank-and-unnamed', '/v1/x/assistants/help/ask', { message: '  ' })).status).toBe(400)
+    expect(await used()).toBe(0)
+    // a conversation whose customer key the recording rules changed since: nobody can go on with it
+    const first = await call('blank-and-unnamed', 'POST', '/v1/x/assistants/help/ask', { message: 'How long does the refund of a card fee take?', customer: 'cust-9' })
+    expect(first.status).toBe(200)
+    await p.root.forTenant(T).query(`update conversations set customer = '[REDACTED_EMAIL]' where id = $1`, [first.body.conversation.id])
+    const r = await call('blank-and-unnamed', 'POST', '/v1/x/assistants/help/ask', { message: 'And now?', conversation: first.body.conversation.id })
+    expect(r).toEqual({ status: 400, body: { error: 'Name the customer of this conversation.' } })
+    expect(await used()).toBe(1)
+  })
 })
 
 describe('an answer as a stream of events', () => {

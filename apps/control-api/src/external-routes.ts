@@ -319,11 +319,15 @@ export function mountExternal<E extends { Variables: { tenant: string; role: str
     const { key, a, view } = await assistant(c)
     const tenant = k.t(c)
     const b = await k.json(c, Ask)
+    // what `ask` of the assistant service refuses of a message is said here first, in its words, before a turn of the
+    // day is taken: a message that cannot be answered takes none
+    if (b.message.trim() === '') throw new HttpError(400, 'Write a message.')
     const customer = customerOf(key, b.customer)
     await recordable(tenant, customer)
     const kept = b.conversation ? await conversation(tenant, key, b.conversation, customer, a.name) : undefined
-    // said here, before a turn of the day is taken for a message that cannot be answered
     if (kept?.status === 'closed') throw new HttpError(409, 'This conversation is closed.')
+    // a conversation whose customer key the recording rules changed is nobody's to go on with (see `recordable`)
+    if (customer === undefined && kept?.customer && hasRedaction(kept.customer)) throw new HttpError(400, 'Name the customer of this conversation.')
     // a later message may leave the customer out: the turn is then for the customer the conversation was started with
     const readFor = customer ?? kept?.customer ?? undefined
     // counted before the turn starts, so that two calls at once cannot both take the last turn of the day
