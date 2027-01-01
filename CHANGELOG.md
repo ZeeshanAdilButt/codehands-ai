@@ -84,7 +84,8 @@ before runs has no number after the next upgrade: it is used, but the screen say
 - The settings of these steps are fields on the canvas, such as the questions of a judge, instead of JSON.
 - Two more samples, tested with a scripted model only: `business-customer-file` (the papers of a new business customer, held
   against each other and a company register; it opens no account and claims no compliance) and `record-migration` (from an
-  old system to a new one: an agent proposes the mapping, code converts, and both sides are compared record by record).
+  old system to a new one: an agent proposes the mapping, code converts, and what the new system holds is compared with what
+  was written and with the count and the total of the export; the people who agree and sign see what each old code became).
 
 ### Fixed
 
