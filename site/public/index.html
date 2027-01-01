@@ -100,15 +100,15 @@
     </div>
     <div class="shot-frame">
       <figure class="shot on">
-        <picture><source media="(max-width: 699px)" srcset="shots/app-wf-steps-main.webp" width="1464" height="972"><img src="shots/app-wf-steps.webp" width="2000" height="1125" alt="The Code Hands AI app with the workflow order-intake open on its Steps tab. Twelve steps are joined by arrows, from Email arrives through Read the order, Check against the ERP and Order desk looks at it to Create the order." fetchpriority="high" decoding="async"></picture>
+        <a class="shot-zoom" href="shots/app-wf-steps-main.webp"><picture><source media="(max-width: 699px)" srcset="shots/app-wf-steps-main.webp" width="1464" height="972"><img src="shots/app-wf-steps.webp" width="2000" height="1125" alt="The Code Hands AI app with the workflow order-intake open on its Steps tab. Twelve steps are joined by arrows, from Email arrives through Read the order, Check against the ERP and Order desk looks at it to Create the order." fetchpriority="high" decoding="async"></picture><span class="zoom-hint for-phone">Tap to enlarge</span></a>
         <figcaption>The real app, in its dark theme. This workflow is one of the ready-made examples.</figcaption>
       </figure>
       <figure class="shot">
-        <picture><source media="(max-width: 699px)" srcset="shots/app-review-main.webp" width="1464" height="972"><img src="shots/app-review.webp" width="2000" height="1125" alt="The Review screen of the app. An order waits for a person. It says why it stopped: the product WIDGET-9 is not known. Below are the path so far, the email, the fields that were read, and the buttons Approve and Reject." loading="lazy" decoding="async"></picture>
+        <a class="shot-zoom" href="shots/app-review-main.webp"><picture><source media="(max-width: 699px)" srcset="shots/app-review-main.webp" width="1464" height="972"><img src="shots/app-review.webp" width="2000" height="1125" alt="The Review screen of the app. An order waits for a person. It says why it stopped: the product WIDGET-9 is not known. Below are the path so far, the email, the fields that were read, and the buttons Approve and Reject." loading="lazy" decoding="async"></picture><span class="zoom-hint for-phone">Tap to enlarge</span></a>
         <figcaption>The real app. A run stopped here, and a person approves or rejects it.</figcaption>
       </figure>
       <figure class="shot">
-        <picture><source media="(max-width: 699px)" srcset="shots/app-finished-main.webp" width="1464" height="972"><img src="shots/app-finished.webp" width="2000" height="1125" alt="A finished run in the app. Its ten steps stand in a row, from Email arrives to Create the order, with the time, the cost, the email and what each step read from it." loading="lazy" decoding="async"></picture>
+        <a class="shot-zoom" href="shots/app-finished-main.webp"><picture><source media="(max-width: 699px)" srcset="shots/app-finished-main.webp" width="1464" height="972"><img src="shots/app-finished.webp" width="2000" height="1125" alt="A finished run in the app. Its ten steps stand in a row, from Email arrives to Create the order, with the time, the cost, the email and what each step read from it." loading="lazy" decoding="async"></picture><span class="zoom-hint for-phone">Tap to enlarge</span></a>
         <figcaption>The real app. Every finished run keeps its steps, its time and its cost.</figcaption>
       </figure>
     </div>
@@ -895,6 +895,11 @@
 </section>
 
 </main>
+
+<dialog class="zoom" id="zoom" aria-label="The screen, enlarged">
+  <form method="dialog" class="zoom-bar"><span>Drag to look around</span><button class="zoom-x">Close</button></form>
+  <div class="zoom-body"><img id="zoom-img" alt=""></div>
+</dialog>
 
 <footer class="foot">
   <div class="wrap foot-in">

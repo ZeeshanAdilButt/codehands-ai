@@ -1622,10 +1622,7 @@ html:not(.js) .shot + .shot { margin-top: 28px; }
 @media (max-width: 699px) {
   .hero .copy { display: block; }
   .shots { margin-top: 20px; }
-  .shot-frame { margin-right: calc(-1 * var(--pad)); padding-right: var(--pad); overflow-x: auto; scrollbar-width: none; }
-  .shot-frame::-webkit-scrollbar { display: none; }
-  .shot picture { width: 700px; aspect-ratio: 1464 / 972; border-radius: 14px; }
-  .shot figcaption { position: sticky; left: 0; max-width: calc(100vw - 2 * var(--pad)); }
+  .shot picture { aspect-ratio: 1464 / 972; border-radius: 12px; }
   .shot-tab { padding: 0 16px; }
 }
 @media (min-width: 700px) {
@@ -1659,3 +1656,19 @@ html:not(.js) .shot + .shot { margin-top: 28px; }
 @media (min-width: 700px) {
   .hero h1 { margin-left: auto; margin-right: auto; }
 }
+
+/* A screenshot opens large, so that its words can be read */
+.shot-zoom { display: block; position: relative; cursor: zoom-in; }
+.shot-zoom .zoom-hint { position: absolute; right: 8px; bottom: 8px; padding: 5px 10px; border-radius: 9px; background: var(--yellow); color: var(--ink); font-size: 13px; font-weight: 600; }
+.zoom { width: 100%; height: 100%; max-width: 100%; max-height: 100%; margin: 0; padding: 0; border: 0; background: var(--bg); color: var(--text); }
+.zoom[open] { display: flex; flex-direction: column; }
+.zoom-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px var(--pad); border-bottom: 1px solid var(--line); font-size: 14px; color: var(--text-2); }
+.zoom-x { min-height: 44px; padding: 0 18px; border: 1px solid var(--line-2); border-radius: 10px; background: var(--s2); color: var(--text); font-weight: 600; }
+.zoom-body { flex: 1; overflow: auto; overscroll-behavior: contain; }
+.zoom-body img { display: block; width: max(100%, 1100px); max-width: none; height: auto; }
+html.zoom-open { overflow: hidden; }
+
+/* The answer that was given stays marked */
+.lp-btns .ask-btn[aria-pressed="true"] { box-shadow: 0 0 0 3px var(--ink); }
+.lp-btns .ask-btn[aria-pressed="true"]::before { content: "\2713\00a0"; }
+.lp-btns .ask-btn[aria-pressed="false"] { opacity: .4; }
