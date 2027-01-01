@@ -47,7 +47,7 @@ Only the workflow `staff-policy-assistant` may search the collection. The switch
 
 - **Cut by headings.** Each clause has its own heading and number (`LV-1`, `WT-3`), so a passage is one clause and carries that number.
 - **Three ways to search.** The usual word search (`keyword`), the share of the question's words (`terms`), and `exact`, which finds words in quotation marks exactly as written. `exact` helps only with a quoted question: without quotes it looks for the whole question word for word.
-- **Measured:** on the ten bench questions, the eight with an answer find the right document among four passages, and the two without one find nothing. With `exact` and `terms` alone the right documents are still found, but not always in the first place, which is why `keyword` stays. This is a small made-up set, not proof for other documents: a word shared by chance can bring in passages for a question nothing answers.
+- **Measured:** on the ten bench questions, the eight with an answer find the right document among four passages, and the two without one find nothing. The three ways were measured together only, not `exact` and `terms` without `keyword`. This is a small made-up set, not proof for other documents: a word shared by chance can bring in passages for a question nothing answers.
 
 ## What you connect
 

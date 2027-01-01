@@ -28,4 +28,5 @@ cases:
     expect:
       status: waiting
       path: [claim, find, check, decide]
-      outputs: { check.covered: true }
+      # the first answer of the model put a sentence first that no rule says. It was sent back, so the first point is a real rule now
+      outputs: { check.covered: true, check.points.0.note: "The claim is for 150 dollars." }

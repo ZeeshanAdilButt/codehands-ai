@@ -12,9 +12,9 @@ Questions about delivery, returns and accounts come in all day. The answers are 
 
 1. A customer writes a message in a chat.
 2. The assistant searches the collection **Help articles** and gets the passages that fit the question.
-3. A model writes the answer from those passages only, and marks what each sentence rests on: `[1]`.
+3. A model is told to write the answer from those passages only, and to mark what each sentence rests on: `[1]`.
 4. The customer sees the answer, the passage behind each mark, and a link to the article.
-5. When no article covers the question, the customer is told exactly that. The assistant does not guess.
+5. When the search finds no passage, code gives the customer the sentence for "nothing found" and no model answer. When passages were found and none covers the question, the model is told to say so. How well a real model keeps to that is not measured here.
 6. The support team takes over in the same conversation when the customer asks for a person, or at the second answer in a row that found nothing.
 
 A follow-up such as "And express?" is first made into a full question ("How long does express delivery take?"), and that question is searched.
@@ -71,11 +71,11 @@ Your shop site or your app can show this chat. Its **server** calls the routes u
 
 These calls follow `docs/external-api.md`. They were not run against this blueprint: the tests of this folder ask the assistant through the console routes and through the service.
 
-One of your own people (the agency owner or the client's admin) makes the key once. It is shown one time only:
+The agency owner makes the key once. It is shown one time only:
 
 ```bash
 curl -X POST https://flows.example.test/v1/api-keys \
-  -H "Authorization: Bearer $AP_API_KEY" -H "x-tenant-id: demo" -H "x-role: owner" -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $AP_API_KEY" -H "x-tenant-id: demo" -H "x-role: agency-owner" -H "Content-Type: application/json" \
   -d '{ "name": "shop site", "scopes": ["chat"], "assistants": ["help-chat"], "view": "customer", "turnsPerDay": 2000 }'
 # 201 { "id": "...", "key": "chk_demo....", "scopes": ["chat"], "view": "customer", ... }
 ```
