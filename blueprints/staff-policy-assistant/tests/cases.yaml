@@ -1,0 +1,78 @@
+# One chat turn in each case. The input is what a member of staff writes: { message, history? }.
+cases:
+  - name: a question the policies answer shows no source to the asker and everything to the admin
+    input: { message: "How much notice do I give before taking leave?" }
+    expect:
+      status: finished
+      path: [message, answer, handover]
+      outputs: { answer.found: true, answer.handover: null }
+      customer_view:
+        text: "Ask at least 10 working days ahead, or 3 for a single day (LV-1)."
+        handedOver: false
+        sources: null
+        runId: null
+        found: null
+        steps: null
+        cost: null
+      admin_view:
+        found: true
+        question: "How much notice do I give before taking leave?"
+        sources.0.base: staff-policies
+        sources.0.document: leave
+      conversation: { status: open, turns: 2 }
+
+  - name: a clause asked for by its number is found by the exact words
+    input: { message: 'What does "WT-3" say?' }
+    expect:
+      status: finished
+      outputs: { answer.found: true }
+      customer_view: { text: "WT-3 covers lunch up to 18 dollars and the evening meal up to 35 dollars.", sources: null }
+      admin_view: { sources.0.document: work-trips, sources.0.heading: "Work trips > WT-3 Meals on a trip" }
+
+  - name: a follow-up is understood from the question before it
+    input: { message: "And for lunch?", history: ["How much can I spend on an evening meal on a work trip?"] }
+    expect:
+      status: finished
+      outputs: { answer.question: "How much can I spend on lunch on a work trip?", answer.found: true }
+      customer_view: { text: "Lunch is covered up to 18 dollars (WT-3)." }
+      conversation:
+        turns: 4
+        said.1.text: "The evening meal is covered up to 35 dollars (WT-3)."
+        said.2.text: "And for lunch?"
+
+  - name: a question no policy covers gets the words for that
+    input: { message: "Is there a gym membership?" }
+    expect:
+      status: finished
+      outputs: { answer.found: false, answer.cites: [], answer.handover: null }
+      customer_view: { text: "I could not find this in the staff policies. Please ask the office manager.", handedOver: false }
+      admin_view: { found: false }
+
+  - name: someone asks for a person, and the office manager answers in the conversation
+    input: { message: "Can I speak to the manager about my leave?" }
+    answers: [{ decision: approved, by: office manager, comment: "Hello, which dates are you asking about?" }]
+    expect:
+      status: finished
+      path: [message, answer, handover, manager]
+      outputs: { answer.handover.rule: asked }
+      customer_view: { text: "I have passed this to the office manager. They will answer here.", handedOver: true, handover: null }
+      admin_view: { handover.rule: asked, handoverState: closed }
+      conversation: { status: open, turns: 3, said.2.role: person, said.2.text: "Hello, which dates are you asking about?" }
+
+  - name: a request for an exception goes to a person
+    input: { message: "Can I get an exception to the hotel limit?" }
+    answers: [{ decision: approved, by: office manager, comment: "Send me the dates and the hotel." }]
+    expect:
+      status: finished
+      outputs: { answer.found: true, answer.handover.rule: topic }
+      admin_view: { handover.rule: topic }
+      conversation: { said.2.role: person }
+
+  - name: nothing found twice in a row goes to a person
+    input: { message: "Can I bring my dog?", history: ["Is there a gym membership?"] }
+    answers: [{ decision: approved, by: office manager, comment: "Dogs are a question for the building manager, I will ask." }]
+    expect:
+      status: finished
+      outputs: { answer.found: false, answer.handover.rule: misses }
+      customer_view: { handedOver: true }
+      conversation: { turns: 5 }
