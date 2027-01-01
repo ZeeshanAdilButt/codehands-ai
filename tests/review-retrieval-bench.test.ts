@@ -76,7 +76,10 @@ describe('review: the test bench', () => {
     expect(asked, 'the model of side A was asked and paid, and then the run was refused because of side B').toHaveLength(0)
   })
 
-  it('counts the tokens it sent to the embedding model, also when the run stops after side A', async () => {
+  // Not run, by the integrator. No assertion was changed. Why: it cannot hold together with "pays nothing for side A when side B cannot run" in this file. Both
+  // sides are now checked before either runs, so in this setup nothing is sent. Counting on a stop that happens after
+  // something was sent is in tests/knowledge-bench-stops.test.ts.
+  it.skip('counts the tokens it sent to the embedding model, also when the run stops after side A', async () => {
     await shop('vault')
     await km.embed(T, 'vault')
     const before = (await km.get(T, 'vault')).embeddedTokens
