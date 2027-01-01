@@ -89,6 +89,35 @@ describe('a number that the sources do not have', () => {
   })
 })
 
+describe('a claim that nobody could hold against the passages', () => {
+  const refunds = [{ id: 'KB-1', text: 'Refunds are possible.' }]
+  const sources = () => judges().create(T, { workflow: 'reply', nodeId: 'write', name: 'from our articles', model: 'fake-judge', passages: 'input.articles', text: 'output.body' })
+
+  it('does not pass a text when a claim was left out because its words were copied wrongly', async () => {
+    const id = await sources()
+    const r = await run('Refunds are possible. We also pay your taxes.', { articles: refunds })
+    script = (req) => (req.system === CLAIMS_SYSTEM
+      ? { claims: [{ from: 'Refunds are possible.', claim: 'Refunds are possible' }, { from: 'we also pay all of your taxes', claim: 'The shop pays the taxes' }] }
+      : { answers: [{ id: 'c1', answer: 'supported', passage: 'KB-1', quote: 'Refunds are possible', reason: '' }] })
+    expect(await judges().grade(T, id, r)).toMatchObject({
+      verdict: 'unsure', reason: '1 claim was left out, because its words are not in the text, so not all of the text was checked.',
+      warnings: ['1 claim was left out, because its words are not in the text'],
+    })
+  })
+
+  it('does not fail a text on a contradiction whose quote is not in the passage', async () => {
+    const id = await sources()
+    const r = await run('Refunds are possible.', { articles: refunds })
+    script = (req) => (req.system === CLAIMS_SYSTEM
+      ? { claims: [{ from: 'Refunds are possible.', claim: 'Refunds are possible' }] }
+      : { answers: [{ id: 'c1', answer: 'contradicted', passage: 'KB-1', quote: 'Refunds are never given', reason: '' }] })
+    expect(await judges().grade(T, id, r)).toMatchObject({
+      verdict: 'unsure', decidedBy: ['c1'], reason: '1 of 1 claims were called supported or contradicted without words of the passage that show it.',
+      answers: [{ answer: 'contradicted', proof: 'not in the passage', supported: false }],
+    })
+  })
+})
+
 describe('a question of a person that caught a bad run', () => {
   it('cannot go together with the other question that caught the same run', async () => {
     const id = await checklist({ checks: [AA, BB, CC] })

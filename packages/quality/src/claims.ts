@@ -133,22 +133,31 @@ export interface ClaimsResult {
   reason: string
 }
 
+/** Said of claims that were left out because their words are not in the text. */
+export const leftOut = (n: number) => `${n} ${n === 1 ? 'claim was' : 'claims were'} left out, because ${n === 1 ? 'its' : 'their'} words are not in the text`
+
 /**
- * A claim the passages contradict or do not mention fails the text. "Supported" without words that prove it, a number
- * nobody claimed and a text without claims are unsure: something was not checked, so a person looks.
+ * A claim the passages do not mention fails the text, and so does one they contradict, with the words that show it.
+ * "Supported" or "contradicted" without words of the passage that prove it, a claim that was left out because its words are
+ * not in the text, a number nobody claimed and a text without claims are unsure: something was not checked, so a person
+ * looks. A quote that was made up never decides, for the text or against it.
  */
-export function claimsResult(claims: CheckedClaim[], unclaimed: number): ClaimsResult {
+export function claimsResult(claims: CheckedClaim[], unclaimed: number, madeUp = 0): ClaimsResult {
   const n = claims.length
-  if (!n) return { verdict: 'unsure', share: null, decidedBy: [], reason: unclaimed ? `No claim was found, but ${unclaimed} of its sentences hold a number.` : 'There was no claim to check.' }
+  if (!n) {
+    const reason = madeUp ? `No claim could be checked: ${leftOut(madeUp)}.` : unclaimed ? `No claim was found, but ${unclaimed} of its sentences hold a number.` : 'There was no claim to check.'
+    return { verdict: 'unsure', share: null, decidedBy: [], reason }
+  }
   const share = claims.filter((c) => c.supported).length / n
-  const against = claims.filter((c) => c.answer !== 'supported')
+  const against = claims.filter((c) => c.answer === 'not mentioned' || (c.answer === 'contradicted' && c.proof === 'found'))
   if (against.length) {
     const wrong = against.filter((c) => c.answer === 'contradicted').length
     const parts = [wrong && `${wrong} contradicted`, against.length - wrong && `${against.length - wrong} not mentioned`].filter(Boolean)
     return { verdict: 'fail', share, decidedBy: against.map((c) => c.id), reason: `${against.length} of ${n} claims are not in the passages: ${parts.join(', ')}.` }
   }
   const unproven = claims.filter((c) => !c.supported)
-  if (unproven.length) return { verdict: 'unsure', share, decidedBy: unproven.map((c) => c.id), reason: `${unproven.length} of ${n} claims were called supported without words of the passage that show it.` }
+  if (unproven.length) return { verdict: 'unsure', share, decidedBy: unproven.map((c) => c.id), reason: `${unproven.length} of ${n} claims were called supported or contradicted without words of the passage that show it.` }
+  if (madeUp) return { verdict: 'unsure', share, decidedBy: [], reason: `${leftOut(madeUp)}, so not all of the text was checked.` }
   if (unclaimed) return { verdict: 'unsure', share, decidedBy: [], reason: `${unclaimed} ${unclaimed === 1 ? 'sentence' : 'sentences'} with a number ${unclaimed === 1 ? 'was' : 'were'} not checked.` }
   return { verdict: 'pass', share, decidedBy: claims.map((c) => c.id), reason: `All ${n} claims are supported.` }
 }

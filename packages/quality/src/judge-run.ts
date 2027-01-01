@@ -1,7 +1,7 @@
 import { ChecklistError, checklistPrompt, countedAnswer, joinVotes, readCheckAnswers, renderTemplate, type CheckedAnswer, type ChecklistVerdict, type JoinedAnswer } from '@ap/core'
 import type { Database, Model } from '@ap/ports'
 import { valueAt } from '@ap/services'
-import { claimsPrompt, claimsResult, noPassages, readClaims, readPassages, readSupport, supportPrompt, unclaimedNumbers, type CheckedClaim } from './claims.ts'
+import { claimsPrompt, claimsResult, leftOut, noPassages, readClaims, readPassages, readSupport, supportPrompt, unclaimedNumbers, type CheckedClaim } from './claims.ts'
 import { examplesPrompt, type JudgeExample } from './examples.ts'
 import type { JudgeVersion } from './judge-version.ts'
 import { QualityError, parseModelJson } from './util.ts'
@@ -192,10 +192,10 @@ export class JudgeAsker {
     const { claims, madeUp } = readClaims(await this.ask(v, 'claims', claimsPrompt(text)), text)
     const checked = !claims.length || !passages.length ? noPassages(claims) : readSupport(claims, passages, await this.ask(v, 'judge', supportPrompt(claims, passages)))
     const open = unclaimedNumbers(text, claims).length
-    const r = claimsResult(checked, open)
+    const r = claimsResult(checked, open, madeUp)
     const warnings = [
       ...(open ? [`${open} of its sentences ${open === 1 ? 'holds' : 'hold'} a number that no claim repeats, so nobody held it against the passages`] : []),
-      ...(madeUp ? [`${madeUp} claims were left out, because their words are not in the text`] : []),
+      ...(madeUp ? [leftOut(madeUp)] : []),
     ]
     return { verdict: r.verdict, reason: r.reason, confidence: null, votes: [r.verdict], decidedBy: r.decidedBy, warnings, answers: checked }
   }

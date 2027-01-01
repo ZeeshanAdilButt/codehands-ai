@@ -99,6 +99,18 @@ describe('claims against passages', () => {
     expect(claimsResult(read(answer({}), other({ answer: 'contradicted' })), 0)).toMatchObject({ verdict: 'fail', share: 0.5, decidedBy: ['c2'], reason: '1 of 2 claims are not in the passages: 1 contradicted.' })
     expect(claimsResult(noPassages(claims), 0)).toMatchObject({ verdict: 'fail', share: 0 })
   })
+  it('is not sure about a contradiction that shows no words of the passage, and still fails on one that does', () => {
+    for (const o of [{ quote: 'never within 10 days' }, { quote: '' }, { passage: 'KB-1' }]) {
+      expect(claimsResult(read(answer({}), other({ answer: 'contradicted', ...o })), 0), JSON.stringify(o)).toMatchObject({ verdict: 'unsure', share: 0.5, decidedBy: ['c2'], reason: '1 of 2 claims were called supported or contradicted without words of the passage that show it.' })
+    }
+    // a real fault beside it still fails the text, and is the only one named
+    expect(claimsResult(read(answer({ answer: 'not mentioned', passage: '', quote: '' }), other({ answer: 'contradicted', quote: '' })), 0)).toMatchObject({ verdict: 'fail', decidedBy: ['c1'], reason: '1 of 2 claims are not in the passages: 1 not mentioned.' })
+  })
+  it('is not sure when a claim was left out, whatever the others say, unless one fails', () => {
+    expect(claimsResult(read(answer({}), other()), 0, 2)).toMatchObject({ verdict: 'unsure', share: 1, decidedBy: [], reason: '2 claims were left out, because their words are not in the text, so not all of the text was checked.' })
+    expect(claimsResult([], 0, 1)).toMatchObject({ verdict: 'unsure', share: null, reason: 'No claim could be checked: 1 claim was left out, because its words are not in the text.' })
+    expect(claimsResult(read(answer({}), other({ answer: 'not mentioned', passage: '', quote: '' })), 0, 1).verdict).toBe('fail')
+  })
   it('refuses an unknown passage, an unknown claim, a repeated and a missing one', () => {
     expect(() => read(answer({ passage: 'KB-9' }), other())).toThrow(/no passage "KB-9"/)
     expect(() => read(answer({}), other(), other({ id: 'c7' }))).toThrow(/no claim "c7"/)
