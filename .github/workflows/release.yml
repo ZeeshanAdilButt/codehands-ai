@@ -98,7 +98,7 @@ jobs:
         with:
           node-version: 22
       - run: pnpm install --frozen-lockfile
-      # not secrets. While they are not set in the repository variables, the app sells no licence
+      # public values from the repository variables. While they are empty, the app sells no licence
       - run: pnpm desktop:package
         env:
           JIFFY_POLAR_ORGANIZATION: ${{ vars.JIFFY_POLAR_ORGANIZATION }}
