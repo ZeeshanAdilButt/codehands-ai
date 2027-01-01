@@ -22,7 +22,11 @@ Plain HTML, CSS and two scripts in `public/`. There is no build step, no trackin
 - One icon for each kind of part (trigger, AI step, code, decision, loop, wait, person, action), used the same way everywhere.
 - Few lines. Parts are set apart by their surface and by space. An outline only marks what is chosen.
 - Each section has one sentence under its title and one thing to press. More detail opens on request.
-- Nothing moves by itself, except the loop, the limits picture and the row of planned connections. They move only while they are in view, each has a Pause button, and they stand still when the visitor asks for less motion.
+- Little moves by itself: the three tabs of the first screen (two rounds, then they stop, and they stop for good when the visitor picks one), the loop, the limits picture and the row of coming connections. They move only while they are in view, each has a Pause button, and they stand still when the visitor asks for less motion. Other movement plays once when a section comes into view.
+- The page shows its finished state without scripts: all dots filled, all text there, the first picture shown. Script only adds the movement.
+- No red and no green. Right, wrong, passed and failed are told by an icon and a word, in white, grey and a little yellow.
+- Every feature tile in "What you can build" has one mark in `data-mark`: `now` (in the app today), `works` (being built, not in main) or `soon`. Change the mark when the code lands, never before.
+- The pins on the app pictures are placed in percent by classes in `site.css` (`pin-build-1` and so on), once for the wide picture and once for the phone crop. Check them again when a screenshot is taken again.
 - No code blocks on the page.
 - Design for a phone first. A phone gets a link that sends the page to a computer, because it cannot run the app.
 - Everything can be read without the scripts.
