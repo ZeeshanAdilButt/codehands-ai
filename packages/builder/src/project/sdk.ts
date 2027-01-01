@@ -19,6 +19,8 @@ export const SDK_SOURCES: { from: string; to: string }[] = [
   { from: 'packages/ports/src/index.ts', to: 'ports/index.ts' },
   { from: 'packages/ports/src/documents.ts', to: 'ports/documents.ts' },
   { from: 'packages/ports/src/mail.ts', to: 'ports/mail.ts' },
+  // the ports' index exports the shapes of a chat assistant, so the copy needs the file
+  { from: 'packages/ports/src/assistants.ts', to: 'ports/assistants.ts' },
   { from: 'packages/components/src/define.ts', to: 'components/define.ts' },
   { from: 'packages/components/src/schemas.ts', to: 'components/schemas.ts' },
 ]
