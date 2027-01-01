@@ -76,8 +76,10 @@ whether a person takes over are decided by code, not by the model.
 
 1. It stores the customer's message as a turn, and after it a turn of the assistant with the status `pending`.
    The text is stored as the workspace records things (see [recording-privacy.md](recording-privacy.md)): an
-   address or a card number that a run would show as a marker is a marker in the conversation too. The run itself
-   works with the message as typed.
+   address or a card number that a run would show as a marker is a marker in the conversation too. The run of
+   this message works with the message as typed. The earlier turns of a later message are the stored ones, so
+   from the next message on the model sees the marker and not the value: an assistant cannot look up an order by
+   an address the customer gave two messages ago when the workspace does not record addresses.
 2. It starts a run of the assistant's workflow. The run starts with the name of the assistant, a copy of its
    settings as they are at that moment, the conversation, the message, the earlier turns the model may see, and how
    many answers in a row found nothing. Because the settings travel with the run, a replay of the run answers with
@@ -171,8 +173,9 @@ When the box decides that a person takes over, its answer is the handover messag
 through the review box. From there on:
 
 - The turn is `done` with the handover message. Both views say `handedOver: true`. Only the admin view says why.
-- The conversation is `waiting-person`. The question is in the review queue like any other review, and the people
-  who are told about reviews are told about this one ([review.md](review.md)).
+- The conversation is `waiting-person`. The question is in the review queue like any other review
+  ([review.md](review.md)). Whether somebody is told about it by mail or in a chat follows the review notices of
+  the workspace; that was not tried for a handover.
 - The conversation still takes messages. Each is its own turn and its own run, and the open handover stays open.
 - The person answers the review. What the customer is told is the field `answer` when the person changed it, else
   the person's comment.

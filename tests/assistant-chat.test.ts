@@ -184,6 +184,21 @@ describe('a message', () => {
     expect(c.turns[0]!.text).toBe('My address is [REDACTED_EMAIL]. How long does the refund of a card fee take?')
     expect(JSON.stringify(c)).not.toContain('lena@home.example')
     expect(shown).toContain('lena@home.example')
+    // the earlier turns of the next message are the stored ones: from here on the model sees the marker, not the address
+    play = (req) => (rewrites(req) ? { question: 'How many days until a card fee refund arrives?' } : answer('5 days [1].', { cites: [1] }))
+    const next = await ask('help', 'Which address did I give you?', { conversation: r.conversation.id })
+    expect((await inputOf(next.turn)).history[0]).toEqual({ role: 'customer', text: 'My address is [REDACTED_EMAIL]. How long does the refund of a card fee take?' })
+  })
+
+  it('is kept in tables that one workspace cannot read of another', async () => {
+    const guarded = await p.root.query(`select relname, relrowsecurity, relforcerowsecurity from pg_class where relname in ('assistants', 'conversations', 'conversation_turns') order by relname`)
+    expect(guarded.map((t) => [t.relname, t.relrowsecurity])).toEqual([['assistants', true], ['conversation_turns', true], ['conversations', true]])
+    // the queries of the service name no workspace: the rule of the table is what keeps them apart
+    for (const table of ['assistants', 'conversations', 'conversation_turns']) {
+      expect((await p.root.forTenant(T).query(`select count(*)::int as n from ${table}`))[0].n, table).toBeGreaterThan(0)
+      expect((await p.root.forTenant('t2').query(`select count(*)::int as n from ${table}`))[0].n, table).toBe(0)
+    }
+    await expect(p.root.forTenant('t2').query(`insert into conversation_turns (tenant_id, id, conversation, n, role, status) values ($1, 'turn_other', 'conv_x', 1, 'customer', 'done')`, [T])).rejects.toThrow()
   })
 })
 
@@ -372,6 +387,10 @@ describe('the customer of a conversation', () => {
     await expect(ask('help', 'And a loan?', { conversation: r.conversation.id, customer: 'walk-in-78' })).rejects.toMatchObject({ kind: 'not_found' })
     await expect(p.assistants.conversation('t2', r.conversation.id)).rejects.toMatchObject({ kind: 'not_found' })
     expect((await p.assistants.conversations(T, 'help', { customer: 'walk-in-77' })).map((c) => c.id)).toEqual([r.conversation.id])
+    // the workspace still has no customer of that name: the key is reported as one that runs use with nobody behind it
+    const listed = await p.services.customers.list(T)
+    expect(listed.customers).toEqual([])
+    expect(listed.unlisted.map((u) => u.id)).toContain('walk-in-77')
     await p.assistants.update(T, 'help', { settings: { customerKnowledge: false } })
   })
 })
