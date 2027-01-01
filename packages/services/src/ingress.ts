@@ -219,7 +219,7 @@ export class IngressService {
       )
       attachments.push({ filename: name, contentType: a.contentType, ref })
     }
-    const r = await this.accept({ tenantId, kind: 'email', ...to, payload: { messageId: m.messageId, from: m.from, to: m.to, subject: m.subject, body: m.body, attachments }, mail: m })
+    const r = await this.accept({ tenantId, kind: 'email', ...to, payload: { messageId: m.messageId, from: m.from, to: m.to, subject: m.subject, body: m.body, attachments, ...(m.date ? { date: m.date } : {}) }, mail: m })
     if (attachments.length) await this.root.forTenant(tenantId).query('update documents set run_id = $2 where key = any($1::text[]) and run_id is null', [attachments.map((x) => x.ref), r.runId])
     return r
   }
