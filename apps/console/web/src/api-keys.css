@@ -1,0 +1,11 @@
+/* API keys: the form to make one, and the one time a whole key is shown. */
+.ak-checks { display: flex; flex-direction: column; gap: var(--s2); }
+.ak-checks.in { padding-left: var(--s5); }
+.ak-group { margin: 0; padding: 0; border: 0; display: flex; flex-direction: column; gap: var(--s2); min-width: 0; }
+.ak-group legend { padding: 0; margin-bottom: var(--s1); font-weight: 600; font-size: var(--t-sm); }
+.ak-form { display: flex; flex-direction: column; gap: var(--s4); }
+.ak-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s3); align-items: start; }
+.ak-key { display: flex; flex-direction: column; gap: var(--s3); max-width: 78ch; }
+.ak-key > code { display: block; padding: var(--s3); background: var(--sunk); border-radius: var(--r1); font: var(--t-sm)/1.6 var(--fm); overflow-wrap: anywhere; user-select: all; }
+.ak-start { font-family: var(--fm); font-size: var(--t-xs); }
+@media (max-width: 640px) { .ak-two { grid-template-columns: minmax(0, 1fr); } }
