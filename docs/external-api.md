@@ -97,6 +97,8 @@ curl -X POST https://flows.example.test/v1/x/collections/help-center/documents \
   workspace.
 - A document is text (`data`), or a file: `{ "filename": "terms.pdf", "encoding": "base64", "data": "<base64>" }`.
   The kinds of file that can be read are listed in [knowledge.md](knowledge.md).
+- The `id` of a document is at most 80 letters, digits, dots, dashes and underscores, and not dots alone. Left out,
+  it is made from the file name or the title.
 - Sending an `id` that exists with other content makes a new version and keeps the earlier content. `PUT` does the
   same for a document that must already be there (`404` otherwise). Earlier versions are read and brought back in the
   console; the routes for other products do not list them.
@@ -199,7 +201,8 @@ While a turn is pending, a second message to the same conversation is refused wi
 **The turns of a day.** With `turnsPerDay` on the key, every call to `ask` that passes the checks above takes one
 turn, and the call after the last one answers `429` until midnight UTC. A message that is refused with `400`, `403`
 or `404`, or sent to a closed conversation, takes none. A message refused with `409` because the earlier one is
-still being answered does take one.
+still being answered does take one, and so does a turn that could not be started (the workflow of the assistant is
+not live, for example).
 
 ### The answer as a stream of events
 
@@ -238,6 +241,8 @@ data: {"status":"done"}
   piece in `answer`. The steps are there so a page can show that something is happening.
 - What is wrong with the call (`400`, `403`, `404`, `409`, `429`) is answered as plain JSON with that status, before
   any event.
+- A stream that ends without `done` was cut (the connection, or an error on the server). The turn is not lost: read
+  it later with the ids from `started`.
 - Where the API and the worker are one process (the desktop app, a server with no `DATABASE_URL`), the steps of a
   short turn can arrive close together, just before the answer.
 
@@ -276,7 +281,8 @@ workspace, within its lists.
   every collection in the assistant's `knowledge` setting is on the key's list. Otherwise a chat turn would read out
   what the collection routes refuse. The collections of the customer of a turn, which an assistant with
   `customerKnowledge` also searches, follow the customer and not the list. What an assistant looks up in tables or
-  through tools is set on the assistant and is not narrowed by a key.
+  through tools, and what a workflow of its own does when the assistant names one, is set in the console and is not
+  narrowed by a key.
 
 ## Where it works
 

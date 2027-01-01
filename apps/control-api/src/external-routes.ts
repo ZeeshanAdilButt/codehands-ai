@@ -24,6 +24,9 @@ const CollectionChange = z.object({
   title: z.string().max(200).optional(),
   settings: z.object({ chunk: Chunk.partial().strict().optional(), search: Search.omit({ rerank: true }).partial().strict().optional() }).strict().optional(),
 }).strict()
+// the id of a document is part of the place where its file is kept: one made of dots alone would point beside that place
+const DocumentId = z.string().max(80).regex(/^(?!\.+$)[\w.-]+$/, 'The id of a document may have letters, digits, dots, dashes and underscores, and not dots alone.')
+const AddDocument = NewDocument.extend({ id: DocumentId.optional() })
 const ReplaceDocument = NewDocument.omit({ id: true })
 // no settings of its own: a search from outside is the search the collection is set to
 const Question = z.object({ question: z.string().min(1).max(10_000), tags: Tags.optional(), take: z.number().int().min(1).max(20).optional() }).strict()
@@ -217,7 +220,7 @@ export function mountExternal<E extends { Variables: { tenant: string; role: str
 
   app.post('/v1/x/collections/:name/documents', async (c: Context<E>) => {
     const { name, view } = await collection(c, 'write')
-    const { encoding, data, ...b } = await k.json(c, NewDocument)
+    const { encoding, data, ...b } = await k.json(c, AddDocument)
     return c.json(documentFor(view, await s.add(k.t(c), name, { ...b, data: documentData({ data, encoding }) }, c.get('actor'))), 201)
   })
 
@@ -234,7 +237,7 @@ export function mountExternal<E extends { Variables: { tenant: string; role: str
   // other content under the same id: the content it takes the place of is kept as a version
   app.put('/v1/x/collections/:name/documents/:id', async (c: Context<E>) => {
     const { name, view } = await collection(c, 'write')
-    const id = q(c, 'id')
+    const id = DocumentId.parse(q(c, 'id'))
     const { encoding, data, ...b } = await k.json(c, ReplaceDocument)
     if (!(await s.documents(k.t(c), name)).some((d) => d.id === id)) throw new HttpError(404, `There is no document "${id}" in this collection.`)
     return c.json(documentFor(view, await s.add(k.t(c), name, { ...b, id, data: documentData({ data, encoding }) }, c.get('actor'))))

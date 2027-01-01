@@ -189,6 +189,12 @@ describe('collections of documents', () => {
     // PUT replaces what is there; a new document is made with POST
     expect((await call('customer', 'PUT', '/v1/x/collections/price-lists/documents/zq-nothing', { data: 'x' })).status).toBe(404)
     expect((await call('customer', 'POST', '/v1/x/collections/price-lists/documents', { data: '' })).status).toBe(400)
+    // an id becomes part of the place a file is kept, so it cannot be dots alone or hold a slash
+    for (const id of ['..', '.', '../other', 'a/b']) {
+      expect((await call('customer', 'POST', '/v1/x/collections/price-lists/documents', { id, filename: 'note.md', encoding: 'base64', data: Buffer.from('A note.').toString('base64') })).status, id).toBe(400)
+    }
+    expect((await request(app, 'customer', 'PUT', '/v1/x/collections/price-lists/documents/%2E%2E', { data: 'x' })).status).toBeGreaterThanOrEqual(400)
+    expect((await p.knowledge.documents(T, 'price-lists')).map((d) => d.id).sort()).toEqual(['zq-hours', 'zq-prices', 'zq-terms'])
     expect(await call('customer', 'DELETE', '/v1/x/collections/price-lists/documents/zq-terms')).toEqual({ status: 200, body: { ok: true } })
     expect((await call('customer', 'GET', '/v1/x/collections/price-lists/documents/zq-terms')).status).toBe(404)
     expect((await call('customer', 'DELETE', '/v1/x/collections/price-lists/documents/zq-terms')).status).toBe(404)
