@@ -53,7 +53,7 @@ export function createQuality(d: QualityDeps) {
   return {
     judges,
     learning: new LearningService(d.root, d.model, d.memory),
-    proposals: new ProposalService(d.root, d.model, d.replayer, d.prompts, d.deployments, d.clock, judges, d.executionKey),
+    proposals: new ProposalService(d.root, d.model, d.replayer, d.prompts, d.deployments, d.clock, judges, d.executionKey, judges),
     clusters: new ClusterService(d.root, d.clock),
     alerts: new AlertService(d.root, { deployments: d.deployments, costs, mailer, http: d.http, clock: d.clock, slackWebhook: d.slackWebhook, vault: d.vault }),
     schedules: new ScheduleService(d.root, d.starter, d.clock),
