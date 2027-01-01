@@ -116,6 +116,21 @@ describe('what an assistant may read', () => {
       assistants: [{ name: 'order-desk', title: 'Order desk', why: 'Staff ask it about open orders.', tools: ['no-such-tool'], show: { customer: 'none', admin: 'full' }, showWhy: 'Only staff use it.' }],
     })).toThrow(/no-such-tool|tool/)
   })
+
+  it('a tool that writes rows is refused for an assistant customers talk to, or the owner is told about it', () => {
+    // table-update is a tool of the platform that changes rows; the assistant box lets it through on the tables of the assistant
+    let spec: ProcessSpec | undefined
+    try {
+      spec = applyPatch(emptySpec(), {
+        ...base,
+        needs: { documents: false, assistant: true, api: true, why: 'Customers ask the shop site about their orders in their own words.' },
+        assistants: [{ name: 'order-desk', title: 'Order desk', why: 'Customers ask it about their orders.', tables: ['orders'], tools: ['table-update'], show: { customer: 'none', admin: 'full' }, showWhy: 'Rows are not shown as sources.', api: true, apiWhy: 'The shop site calls it.' }],
+      })
+    } catch {
+      return // refused with a reason: fine
+    }
+    expect(filesOf(spec)['README.md'], 'the README of the folder is where the owner reads what the assistant may do').toMatch(/table-update|change rows|write/i)
+  })
 })
 
 describe('an assistant with a table the workspace does not have yet (every new workspace)', () => {
