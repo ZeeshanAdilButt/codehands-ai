@@ -4,32 +4,35 @@ import { el, icon, still, whenSeen } from './draw.js'
 const $ = (id) => document.getElementById(id)
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms))
 
-/* ---- write down the job: the sentence is typed, and its steps follow on a line ---- */
+/* ---- write down the job: the sentence is typed, and each part of it adds a step to the line ---- */
 
 const KINDS = [['bot', 'AI'], ['code', 'Code'], ['user', 'You'], ['arrow', 'Code']]
 let writing = 0
 async function write(job) {
   const mine = ++writing
+  const all = job.say.join('')
   for (const b of $('pick-job').children) b.setAttribute('aria-pressed', String(b.job === job))
   const typed = el('span')
-  const rest = el('span', { className: 'unwritten', textContent: job.say })
+  const rest = el('span', { className: 'unwritten', textContent: all })
   $('sentence').replaceChildren(typed, rest)
   const steps = job.steps.map((label, i) => el('li', {}, el('span', { className: 'knot' }, icon(KINDS[i][0])), el('span', { textContent: label }), el('small', { textContent: KINDS[i][1] })))
   $('built').replaceChildren(...steps)
-  if (still) { typed.textContent = job.say; rest.textContent = ''; for (const s of steps) s.classList.add('on'); return }
+  if (still) { typed.textContent = all; rest.textContent = ''; for (const s of steps) s.classList.add('on'); return }
   await sleep(150)
-  for (let i = 0; i <= job.say.length; i += 2) {
+  let at = 0
+  for (const [i, part] of job.say.entries()) {
+    const end = at + part.length
+    while (at < end) {
+      at = Math.min(end, at + 2)
+      typed.textContent = all.slice(0, at)
+      rest.textContent = all.slice(at)
+      await sleep(30)
+      if (mine !== writing) return
+    }
+    // The step that this part asks for.
+    steps[i].classList.add('on')
+    await sleep(320)
     if (mine !== writing) return
-    typed.textContent = job.say.slice(0, i)
-    rest.textContent = job.say.slice(i)
-    await sleep(24)
-  }
-  typed.textContent = job.say
-  rest.textContent = ''
-  for (const s of steps) {
-    await sleep(330)
-    if (mine !== writing) return
-    s.classList.add('on')
   }
 }
 for (const job of JOBS) {
@@ -38,7 +41,7 @@ for (const job of JOBS) {
   $('pick-job').append(button)
 }
 // The sentence is there from the start, for the space it takes. It is typed when it comes into view.
-$('sentence').replaceChildren(el('span', { className: 'unwritten', textContent: JOBS[0].say }))
+$('sentence').replaceChildren(el('span', { className: 'unwritten', textContent: JOBS[0].say.join('') }))
 whenSeen($('sentence'), () => write(JOBS[0]), { margin: '0px 0px -18% 0px' })
 
 /* ---- try to break it: the same paper on two lines ---- */
@@ -63,7 +66,7 @@ function lane(name, stops, text) {
   const rail = el('div', { className: 'rail' }, el('ol', {}, ...points))
   const result = el('p', { className: 'outcome' }, icon(name === 'ours' ? 'check' : 'x'), el('span', { textContent: text }))
   const node = el('div', { className: `lane ${name}` }, el('h4', { textContent: name === 'ours' ? 'Code Hands AI' : 'An agent on its own' }), rail, result)
-  const spot = (i) => (i < 0 ? 0 : (i + 1) / stops.length * 100)
+  const spot = (i) => (i < 0 ? 0 : i === stops.length - 1 ? 100 : (i + 1) * 25) // the same stop at the same place on both lines
   return { node, points, rail, spot,
     add(paper, i = -1) { const s = sheet(paper); rail.append(s); s.style.left = `${spot(i)}%`; return s },
     note(i, words) { if (words) { points[i].firstChild.textContent = words; points[i].classList.add('noted') } },

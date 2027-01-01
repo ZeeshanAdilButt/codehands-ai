@@ -2,7 +2,8 @@ import { JOBS } from './jobs.js'
 import { el, icon, still, whenSeen } from './draw.js'
 
 // The line at the top of the page. Papers come in, AI reads them, code checks them, and most go straight on. A paper
-// that is not right turns off to the visitor, who decides. The others do not wait for it, as in the app.
+// that is not right turns off to the visitor, who decides. The others do not wait for it, as in the app. The page never
+// answers for the visitor: that is the whole point of the product.
 
 const stage = document.getElementById('line')
 const track = stage.querySelector('.track')
@@ -28,7 +29,7 @@ function layout() {
   if (wide) {
     const c = Math.min(W, 1240)
     const x = (part) => Math.round((W - c) / 2 + c * part)
-    const top = 56
+    const top = 60
     const low = top + 146
     const middle = x(0.6)
     const half = card.offsetWidth / 2
@@ -40,12 +41,12 @@ function layout() {
   } else {
     const x = 34
     const middle = Math.round((84 + W) / 2)
-    const you = 356
+    const you = 316
     const half = card.offsetHeight / 2
     straight = `M${x} 0V${H}`
-    turn = `M${x} 168C${x} 222 ${middle} 156 ${middle} 206V${you}`
+    turn = `M${x} 128C${x} 164 42 173 70 173H${middle - 20}C${middle - 6} 173 ${middle} 178 ${middle} 192V${you}`
     back = `M${middle} ${you}V${you + half}C${middle} ${you + half + 32} ${x} ${you + half + 8} ${x} ${you + half + 52}`
-    at = { read: [x, 46], check: [x, 138], you: [middle, you], done: [x, H - 104], odd: [x, 168], fork: [x, 168], join: [x, you + half + 52], hold: half + 42, along: 1 }
+    at = { read: [x, 30], check: [x, 112], you: [middle, you], done: [x, H - 92], odd: [x, 128], fork: [x, 128], join: [x, you + half + 52], hold: 143, along: 1 }
   }
   const start = wide ? -90 : 0
   const end = wide ? W + 90 : H
@@ -53,7 +54,7 @@ function layout() {
   const turnLength = path(turn).getTotalLength()
   const backLength = path(back).getTotalLength()
   const good = path(straight)
-  const ask = path(`${wide ? `M-90 56H${at.fork[0]}` : `M34 0V168`}${turn.replace(/^M\S+ \S+?(?=C)/, '')}${back.replace(/^M\S+ \S+?(?=[HV])/, '')}${wide ? `H${W + 90}` : `V${H}`}`)
+  const ask = path(`${wide ? `M-90 60H${at.fork[0]}` : `M34 0V128`}${turn.replace(/^M\S+ \S+?(?=C)/, '')}${back.replace(/^M\S+ \S+?(?=[HV])/, '')}${wide ? `H${W + 90}` : `V${H}`}`)
   const read = at.read[at.along] - start
   const check = at.check[at.along] - start
   road = {
@@ -79,7 +80,7 @@ function layout() {
 const papers = []
 let clock = 0
 let finished = 0
-let asked = 0
+let waiting = 0
 let nextGood = 0
 let nextAsk = 0
 let turnOf = 1
@@ -96,7 +97,7 @@ function place(p) {
   const { x, y } = road[p.way].line.getPointAtLength(p.s)
   p.node.style.transform = `translate(${x}px, ${y}px)`
   // On a phone the line starts and ends on the page, so a paper comes and goes softly.
-  p.node.style.setProperty('--there', road.soft ? Math.min(1, p.s / 42, (road[p.way].end - p.s) / 42) : 1)
+  p.node.style.setProperty('--there', road.soft ? Math.min(1, p.s / 26, (road[p.way].end - p.s) / 42) : 1)
 }
 const SPEED = 215
 function go(p, goal, then) {
@@ -124,14 +125,19 @@ function enter(job) {
       p.node.classList.replace('reading', 'read')
       go(p, 'check', () => wait(p, 0.5, () => {
         if (!job) { badge(p, 'check'); return leave(p) }
-        p.node.classList.add('odd')
-        badge(p, 'ask')
-        if (guest) go(p, 'hold', () => { p.holding = true; if (!guest) invite(p) })
-        else invite(p)
+        flag(p)
       }))
     })
   })
   return p
+}
+function flag(p) {
+  p.node.classList.add('odd')
+  badge(p, 'ask')
+  waiting += 1
+  tell()
+  if (guest) go(p, 'hold', () => { p.holding = true; if (!guest) invite(p) })
+  else invite(p)
 }
 function leave(p) {
   go(p, 'done', () => { finished += 1; tell(); go(p, 'end', () => remove(p)) })
@@ -145,33 +151,28 @@ function invite(p) {
 /* ---- the question ---- */
 
 let guest // the paper that is at the visitor, or on its way there
-let waitingSince
-let touched = false
-const pointer = stage.querySelector('.pointer')
 
 function open(p) {
   const { job } = p
-  asked += 1
-  tell()
   p.node.classList.add('away')
   card.replaceChildren(
     el('p', { className: 'from' }, el('span', { textContent: job.paper.title }), job.name),
     el('h2', { className: 'question', textContent: job.question }),
     el('p', { className: 'because', textContent: job.why }),
-    el('div', { className: 'choices' }, ...job.choices.map((c) => el('button', { type: 'button', className: 'app-btn', textContent: c.button, onclick: () => { touched = true; answer(p, c, true) } }))))
+    el('div', { className: 'choices' }, ...job.choices.map((c) => el('button', { type: 'button', className: 'app-btn', textContent: c.button, onclick: () => answer(p, c) }))))
   card.classList.add('open')
   card.inert = false
-  waitingSince = clock
 }
-function answer(p, choice, byVisitor) {
-  waitingSince = undefined
-  pointer.setAttribute('class', 'pointer')
+function answer(p, choice) {
   card.replaceChildren(
     el('p', { className: 'from' }, el('span', { textContent: p.job.paper.title }), p.job.name),
     el('h2', { className: 'question result' }, icon(choice.stops ? 'x' : 'check'), choice.done),
     el('p', { className: 'because', textContent: choice.short ?? choice.end }))
   if (still) card.append(el('div', { className: 'choices' }, el('button', { type: 'button', className: 'app-btn', textContent: 'Next paper', onclick: () => { remove(p); showStill() } })))
-  if (byVisitor) { card.focus({ preventScroll: true }); if (paused) setPaused(false) }
+  waiting -= 1
+  tell()
+  card.focus({ preventScroll: true })
+  if (paused) setPaused(false)
   if (still) return
   wait(p, 1.9, () => release(p, choice))
 }
@@ -198,10 +199,8 @@ function release(p, choice) {
   const next = papers.find((q) => q.holding)
   if (next) invite(next)
 }
-for (const type of ['pointerenter', 'pointerdown', 'focusin']) card.addEventListener(type, () => { touched = true; pointer.setAttribute('class', 'pointer') })
-
 const tally = document.getElementById('tally')
-function tell() { tally.replaceChildren(el('span', { textContent: String(finished) }), ' finished, ', el('span', { textContent: String(asked) }), asked === 1 ? ' question for you' : ' questions for you') }
+function tell() { tally.replaceChildren(el('span', { textContent: String(finished) }), ' finished, ', el('span', { textContent: String(waiting) }), waiting === 1 ? ' waits for you' : ' wait for you') }
 
 /* ---- time ---- */
 
@@ -231,13 +230,6 @@ function frame(now) {
     }
     if (part === 1 && p.then) { const { then } = p; p.then = undefined; then() }
   }
-  // Nobody answered: a pointer shows how it goes. It never comes back once the visitor has used the card.
-  if (waitingSince !== undefined && !touched) {
-    const since = clock - waitingSince
-    if (since > 5) pointer.classList.add('there')
-    if (since > 6.1) pointer.classList.add('press')
-    if (since > 6.4) answer(guest, guest.job.choices[0])
-  }
 }
 function setPaused(value) {
   paused = value
@@ -246,7 +238,7 @@ function setPaused(value) {
   stage.classList.toggle('paused', value)
 }
 
-/* ---- start with something to look at: a question is open, and papers are on their way ---- */
+/* ---- the start ---- */
 
 function put(job, goal, classes) {
   const p = makePaper(job)
@@ -261,25 +253,26 @@ function showStill() {
 }
 card.replaceChildren(el('p', { textContent: ' ' }))
 layout()
-const first = put(ASK[nextAsk++], 'you', ['read', 'odd'])
-badge(first, 'ask')
-guest = first
-open(first)
-layout()
 new ResizeObserver(layout).observe(stage)
 document.fonts?.ready.then(layout)
 stage.classList.add('ready')
 
 if (still) {
+  showStill()
   badge(put(undefined, 'done', ['read']), 'check')
   put(undefined, 'read', ['reading'])
   pauseButton.hidden = true
   tally.hidden = true
 } else {
+  // The fork comes first: one paper goes straight on, and the next one turns off to the visitor.
   const ahead = put(undefined, 'check', ['read'])
+  ahead.s += 150
   badge(ahead, 'check')
   leave(ahead)
-  nextEntry = 0.3
+  const odd = put(ASK[nextAsk++], 'check', ['read'])
+  wait(odd, 0.55, () => flag(odd))
+  tell()
+  nextEntry = 0.2
   whenSeen(stage, (value) => { seen = value }, { always: true })
   pauseButton.addEventListener('click', () => setPaused(!paused))
   setPaused(false)
