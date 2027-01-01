@@ -46,6 +46,21 @@ function read(dir: string, file: string): unknown {
   }
 }
 
+/**
+ * The names of the collections and assistants the folder's spec.json has. That file is what the owner was told the
+ * system has, so a setup makes nothing the spec does not ask for, whatever the two files say after a change by hand.
+ * Nothing when the folder has no spec.json or it cannot be read: then the files are all there is to go by.
+ */
+function askedBySpec(dir: string): { collections: string[]; assistants: string[] } | undefined {
+  const names = (list: unknown) => (Array.isArray(list) ? list.flatMap((x) => (typeof x?.name === 'string' ? [x.name as string] : [])) : [])
+  try {
+    const spec = JSON.parse(readFileSync(join(dir, 'spec.json'), 'utf8'))
+    return spec && typeof spec === 'object' ? { collections: names(spec.knowledge), assistants: names(spec.assistants) } : undefined
+  } catch {
+    return undefined
+  }
+}
+
 export interface SetUpChoices {
   /** Collections the folder's blueprint brings. They are there before the setup and are the folder's own. */
   known?: string[]
@@ -71,7 +86,7 @@ export async function setUpDocumentsChat(p: Platform, tenant: string, folder: st
   } catch {
     assistantBox = false
   }
-  const done = await applyDocumentsChat(p, tenant, { folder, files, assistantBox, by: 'console', ...o })
+  const done = await applyDocumentsChat(p, tenant, { folder, files, assistantBox, by: 'console', spec: askedBySpec(dir), ...o })
   return neither && !done.notes.length ? undefined : done
 }
 

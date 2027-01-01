@@ -182,6 +182,12 @@ export interface DocumentsChatOptions {
   known?: string[]
   /** Collections that were in the workspace before, which a person now says the assistants of this folder may read. */
   confirm?: string[]
+  /**
+   * The names the folder's spec.json has, which is what the owner was told the system has. An entry of a file that is
+   * not among them is not made: the file was changed by hand, or Generate kept it because it was. Left out when the
+   * folder has no spec.json, and then every entry counts.
+   */
+  spec?: { collections: string[]; assistants: string[] }
 }
 
 export async function applyDocumentsChat(p: Platform, tenantId: string, o: DocumentsChatOptions): Promise<DocumentsChatSetup> {
@@ -199,7 +205,16 @@ export async function applyDocumentsChat(p: Platform, tenantId: string, o: Docum
    */
   const strange = new Set<string>()
 
+  const asked = o.spec ? { collections: new Set(o.spec.collections), assistants: new Set(o.spec.assistants) } : undefined
+  const NOT_ASKED = 'the spec of this folder does not ask for it'
+
   for (const k of knowledge) {
+    if (asked && !asked.collections.has(k.name)) {
+      if (mine.collections.has(k.name)) continue
+      out.collections.notMade.push({ name: k.name, why: NOT_ASKED })
+      out.notes.push(`knowledge.yaml has the collection "${k.name}", and the spec of this folder has no collection of that name, so it was not made. The file was changed by hand, or the decision was changed after it and the file was kept because of a change by hand. Add the collection in Ask AI if it is wanted, or take it out of the file.`)
+      continue
+    }
     if (k.perCustomer) {
       out.collections.notMade.push({ name: k.name, why: 'each customer has one of their own' })
       out.notes.push(`The collection "${k.name}" is one per customer, so none was made here. Make it for a customer under Knowledge, with that customer chosen as its owner. An assistant reads it only in that customer's conversations.`)
@@ -249,6 +264,13 @@ export async function applyDocumentsChat(p: Platform, tenantId: string, o: Docum
   }
   for (const a of assistants) {
     const cur = have.get(a.name)
+    if (asked && !asked.assistants.has(a.name)) {
+      // one this folder made earlier is told about below, with the things its files no longer have
+      if (cur && mine.assistants.has(a.name)) continue
+      out.assistants.waiting.push({ name: a.name, why: NOT_ASKED })
+      out.notes.push(`assistants.yaml has the assistant "${a.name}", and the spec of this folder has no assistant of that name, so it was ${cur ? 'not looked at' : 'not made'}. The file was changed by hand, or the owner took the assistant out after that and the file was kept because of the change by hand. Add the assistant in Ask AI if it is wanted, or take it out of the file.`)
+      continue
+    }
     if (cur) {
       out.assistants.there.push(a.name)
       await follow(cur, entryOf(a))
@@ -273,17 +295,19 @@ export async function applyDocumentsChat(p: Platform, tenantId: string, o: Docum
 
   // what this folder made earlier and its files no longer have: nothing is removed here, because removing an
   // assistant takes its conversations with it and a collection its documents, so a person is told and decides
-  const inFile = { collections: new Set(knowledge.map((k) => k.name)), assistants: new Set(assistants.map((a) => a.name)) }
+  const wanted = (kind: 'collections' | 'assistants', names: string[]) => new Set(names.filter((n) => !asked || asked[kind].has(n)))
+  const inFile = { collections: wanted('collections', knowledge.map((k) => k.name)), assistants: wanted('assistants', assistants.map((a) => a.name)) }
+  const gone = (file: string, name: string, kind: 'collections' | 'assistants') => (asked && !asked[kind].has(name) ? 'the spec of this folder no longer has it' : `${file} no longer has it`)
   for (const name of mine.assistants.keys()) {
     const left = have.get(name)
     if (!left || inFile.assistants.has(name)) continue
-    out.notes.push(`The assistant "${name}" was made by this folder, and assistants.yaml no longer has it. It is still in the workspace, with its conversations${left.settings.api ? ', and other products can still reach it with a key' : ''}. Remove it under Assistants if it is not wanted any more.`)
+    out.notes.push(`The assistant "${name}" was made by this folder, and ${gone('assistants.yaml', name, 'assistants')}. It is still in the workspace, with its conversations${left.settings.api ? ', and other products can still reach it with a key' : ''}. Remove it under Assistants if it is not wanted any more.`)
   }
   const collections = mine.collections.size ? new Set((await p.knowledge.list(tenantId)).map((k) => k.name)) : new Set<string>()
   for (const [name, detail] of mine.collections) {
     // one a person confirmed was never this folder's to speak of
     if (detail.confirmed || !collections.has(name) || inFile.collections.has(name)) continue
-    out.notes.push(`The collection "${name}" was made by this folder, and knowledge.yaml no longer has it. It is still in the workspace, with the documents that were added to it. Remove it under Knowledge if it is not wanted any more.`)
+    out.notes.push(`The collection "${name}" was made by this folder, and ${gone('knowledge.yaml', name, 'collections')}. It is still in the workspace, with the documents that were added to it. Remove it under Knowledge if it is not wanted any more.`)
   }
   return out
 

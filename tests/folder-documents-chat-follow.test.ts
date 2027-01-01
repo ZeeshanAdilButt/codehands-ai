@@ -183,6 +183,42 @@ describe('a collection of the file that somebody else made under the same name',
   })
 })
 
+describe('a file that has what the spec of the folder does not ask for', () => {
+  const notes = { name: 'mail-notes', title: 'Mail notes', why: 'x' }
+  const extra = { name: 'mail-extra', title: 'Mail extra', why: 'x' }
+  const help = { assistants: [{ name: 'mail-help', title: 'Mail help', why: 'x', workflow: 'assistant-mail-help', settings: { knowledge: ['mail-notes'], api: true } }] }
+  const withSpec = (spec: { collections: string[]; assistants: string[] }, knowledge: unknown[] = [notes, extra]) => applyDocumentsChat(p, T, { folder: 'mail', files: { knowledge: { knowledge }, assistants: help }, spec })
+  const there = async () => ({ collections: (await p.knowledge.list(T)).map((k) => k.name).filter((n) => n.startsWith('mail-')), assistants: (await p.assistants.list(T)).map((a) => a.name).filter((n) => n.startsWith('mail-')) })
+
+  it('makes only what the spec has, and names the rest', async () => {
+    const r = await withSpec({ collections: ['mail-notes'], assistants: [] })
+    expect(r.collections).toEqual({ made: ['mail-notes'], there: [], notMade: [{ name: 'mail-extra', why: 'the spec of this folder does not ask for it' }] })
+    expect(r.assistants).toEqual({ made: [], there: [], waiting: [{ name: 'mail-help', why: 'the spec of this folder does not ask for it' }] })
+    expect(await there()).toEqual({ collections: ['mail-notes'], assistants: [] })
+    expect(r.notes.find((n) => n.includes('"mail-help"'))).toBe('assistants.yaml has the assistant "mail-help", and the spec of this folder has no assistant of that name, so it was not made. The file was changed by hand, or the owner took the assistant out after that and the file was kept because of the change by hand. Add the assistant in Ask AI if it is wanted, or take it out of the file.')
+    expect(r.notes.find((n) => n.includes('"mail-extra"'))).toContain('the spec of this folder has no collection of that name, so it was not made')
+  })
+
+  it('makes it once the spec asks for it, and without a spec every entry counts', async () => {
+    expect((await withSpec({ collections: ['mail-notes'], assistants: ['mail-help'] })).assistants.made).toEqual(['mail-help'])
+    const r = await applyDocumentsChat(p, T, { folder: 'mail', files: { knowledge: { knowledge: [notes, extra] }, assistants: help } })
+    expect(r.collections.made).toEqual(['mail-extra'])
+  })
+
+  it('what the folder made and the spec no longer has is told as still there, whatever the kept file says', async () => {
+    const r = await withSpec({ collections: ['mail-notes'], assistants: [] })
+    expect(r.assistants).toEqual({ made: [], there: [], waiting: [] })
+    expect(r.notes).toEqual([
+      'The assistant "mail-help" was made by this folder, and the spec of this folder no longer has it. It is still in the workspace, with its conversations, and other products can still reach it with a key. Remove it under Assistants if it is not wanted any more.',
+      'The collection "mail-extra" was made by this folder, and the spec of this folder no longer has it. It is still in the workspace, with the documents that were added to it. Remove it under Knowledge if it is not wanted any more.',
+    ])
+    // the kept file is not applied to it any more
+    const changed = { assistants: [{ ...help.assistants[0]!, settings: { knowledge: ['mail-notes'], api: false } }] }
+    await applyDocumentsChat(p, T, { folder: 'mail', files: { knowledge: { knowledge: [notes] }, assistants: changed }, spec: { collections: ['mail-notes'], assistants: [] } })
+    expect((await p.assistants.get(T, 'mail-help')).settings.api).toBe(true)
+  })
+})
+
 describe('an assistant another folder made', () => {
   it('is left as it is, and the setup says where it is not as this file says', async () => {
     const shared = (customer: string) => ({ assistants: [{ name: 'shared-help', title: 'Shared help', why: 'x', workflow: 'assistant-shared-help', settings: { show: { customer, admin: 'full' } } }] })
