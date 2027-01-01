@@ -11,6 +11,10 @@ For the Code Hands AI browser app, also set `VITE_PUBLIC_GTM_ID=GTM-WB3DC84X` at
 3. With both variables configured at build time, run `node apps/web/scripts/check-analytics.mjs` with Chrome installed. It tests consent, the isolated Google frame, a sample and Review, a mock Knowledge document and search, demo decisions and outbound links. Chrome requests to PostHog and Google are intercepted locally. Only the intercepted test bundle enables the SDK's automated browser option.
 4. For a release, serve the two **dist** folders on their respective hosts with their generated `_headers`. Publishing only `site/public` will omit the website integration. Verify the first visit before opting in, then check page views and actions in PostHog. Revoking consent should stop new events.
 
+## The privacy page
+
+While analytics is off, `site/public/privacy.html` says that the website has no analytics, because that is what is true. The text for the day analytics goes on is kept in `site/privacy-with-analytics.html`. Before the first release with a token, copy that file over `site/public/privacy.html`, then build. Never publish one without the other.
+
 ## Reading the numbers
 
 | Surface | Actions | Meaning |
