@@ -203,6 +203,7 @@ describe('a knowledge base', () => {
     expect(r.ways.find((w) => w.current)!.places).toEqual([1, 0])
     // a document that is off has no passages at all, and that is not what the warning is about
     await k.change('t1', 'fees', 'prices', { enabled: false }, 'me')
-    expect((await k.compare('t1', 'fees')).warnings).toEqual([])
+    // what is said then is another warning: the document that answers is not searched at all
+    expect((await k.compare('t1', 'fees')).warnings).toEqual([expect.stringMatching(/^2 questions are answered by a document that is switched off or was removed/)])
   })
 })
