@@ -1,6 +1,6 @@
 {
   "name": "@ap/desktop",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "description": "The Code Hands AI desktop app: an Electron shell around the console, the API, the workers and the schedules loop.",
