@@ -1,4 +1,5 @@
 import type { FromWorker } from '../worker/messages.ts'
+import { successfulPost } from './analytics.ts'
 
 type Answer = Extract<FromWorker, { kind: 'answer' }>
 const OURS = /^\/(v1|api|healthz|readyz)(\/|$)/
@@ -26,6 +27,7 @@ export function bridge(worker: Worker): void {
       waiting.set(id, ok)
       worker.postMessage({ id, url: url.href, method: req.method, headers: Object.fromEntries(req.headers), body }, body ? [body] : [])
     })
+    if (req.method === 'POST' && a.status >= 200 && a.status < 300) successfulPost(url.pathname)
     return new Response([101, 204, 205, 304].includes(a.status) ? null : a.body, { status: a.status, headers: a.headers })
   }
 }

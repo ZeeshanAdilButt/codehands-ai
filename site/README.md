@@ -1,6 +1,6 @@
 # The website, codehandsai.com
 
-Plain HTML, CSS and one script in `public/`. There is no build step, no tracking and nothing from another server.
+The plain HTML, CSS and scripts in `public/` work without a build or analytics. For the separate opt-in PostHog build, see [analytics setup](../docs/posthog.md). That version is served from `site/dist/`.
 
 - The page is one real run: a receipt with a hidden line goes through reading, rules, your decision and the record. The receipt stays beside the text and shows what each step does to it. On a phone it stands between the sections.
 - The receipt is text, not a picture, and the hidden line is white on white, as in `public/client-dinner.pdf`. Both come from the expense claims example.
