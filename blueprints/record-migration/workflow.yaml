@@ -133,7 +133,7 @@ nodes:
   sign:
     use: reviews/person
     label: Two people sign
-    config: { who: Owner of the data and migration lead, question: "The new system holds what was written to it, record by record, and the count and the total amount are those of the old export. This does not show that the mapping is right: look at what each code became and at the records side by side. Is the move complete, with what was left out? This says nothing about switching the old system off.", need: 2 }
+    config: { who: Owner of the data and migration lead, question: "The new system holds what was written to it, record by record, and the count and the total amount are those of the old export, together with what was left out. This does not show that the mapping is right: look at what each code became and at the records side by side. Is the move complete, with what was left out? This says nothing about switching the old system off.", need: 2 }
     in: { data: $.nodes.summary, why: $.nodes.final.notes }
 edges:
   - export -> file
