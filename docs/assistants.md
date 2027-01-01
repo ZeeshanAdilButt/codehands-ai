@@ -1,8 +1,9 @@
 # Assistants: a chat that answers from what it was given
 
 An **assistant** answers the questions of a customer from the collections of documents, the tables and the tools it
-was given, and from nothing else unless its settings say so. It names its sources, says so when nothing covers the
-question, and passes the conversation to a person when its rules say so.
+was given. Code decides what it may read and call. That the answer stays within what was found is something the
+model is told, and code enforces it in one case: when the search found nothing, the answer is the sentence from the
+settings and not the model's. It names its sources, and it passes the conversation to a person when its rules say so.
 
 An assistant is two things: a set of **settings**, and a **workflow** that runs one turn. Every message of a
 conversation is one recorded run of that workflow. So a turn can be opened on the Runs screen, replayed, priced and
@@ -69,8 +70,9 @@ with the default of that field.
 
 What the settings allow is checked in code on every call, whatever the model asks for: a collection or a table that
 is not on the list is never searched, a tool that is not named is never called, and the model is told so in its
-next step. A source the model cites that is not among the found ones is dropped. Whether anything was found and
-whether a person takes over are decided by code, not by the model.
+next step. A source the model cites that is not among the found ones is dropped. Code applies the rules for
+whether anything was found and whether a person takes over. It uses the result of the search, the message and
+what the model reports about its own answer, so a model that reports wrongly can still mislead those two rules.
 
 ### The rows of one customer
 
@@ -276,12 +278,13 @@ What this does not cover yet:
   with, which gives the person the whole reply, until it is deployed again: `PATCH /v1/assistants/:name` with
   `{ "workflow": null }`.
 - **The blueprints** `help-center-assistant`, `order-desk-assistant` and `staff-policy-assistant`, and a chat
-  workflow that the builder writes, still map the whole reply (`data: $.nodes.answer`) to the person box. Their
-  reviews hold the passages, the steps and the searched question as before. In a workflow of your own, map
-  `$.nodes.answer.forPerson`.
-- **The field `source` of a review** in the review queue is the input of the run. For a turn of a conversation that
-  is the message, the earlier turns and the settings of the assistant (its instructions and its model among them).
-  That was not changed here.
+  workflow that the builder writes, map `forPerson` to the person box too. A workspace that was set up from one of
+  them before this change keeps the workflow it was deployed with until it is deployed again. In a workflow of your
+  own, map `$.nodes.answer.forPerson`: nothing stops a workflow from mapping the whole reply.
+- **The field `source` of a review** in the review queue is the input of the run. For a turn of a conversation it is
+  cut to the message alone, in the list of open reviews and in the list of answered ones, so the settings of the
+  assistant and the earlier turns are not in it.
+
 ## The two views
 
 A stored turn holds everything: the passages, their scores, the steps, the cost. It never leaves the server as it
@@ -381,8 +384,6 @@ answer and says nothing about how a real model would do.
 - A turn in which a tool call failed cannot be replayed: the engine keeps no failed calls for a replay.
 - The check of the collections of an assistant runs when it is saved, not when a collection changes. Nothing tells
   the owner of an assistant that a collection it names was removed or shut since; the next turn fails with the reason.
-- The cut data of a handover review in the blueprints and in a chat workflow that the builder writes, and a cut of
-  the field `source` of a review (see "What the person is given").
 - A field for `tableCustomer` on the Assistants screen and in the builder. It is set through the API.
 - The handover rule `model` is in the type and is never given.
 - The phrases that mean "I want a person" and the match of topics are plain English words only.

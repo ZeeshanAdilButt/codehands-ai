@@ -59,3 +59,15 @@ Everything in this folder, grouped by what you want to do. If you are new, read 
 | [open-source.md](open-source.md) | Open source projects studied and what was taken from them |
 | [reading.md](reading.md) | A reading list of links, checked on 15 November 2026 |
 | [architecture.md](architecture.md) | The earlier design document. Section 17 of the root `architecture.md` lists where it differs from what was built |
+
+## Documents, assistants and keys: where each part works
+
+| Part | Desktop app | Browser version with no server | API process |
+| --- | --- | --- | --- |
+| Collections of documents, search, versions, test bench ([knowledge.md](knowledge.md)) | Yes | The same code runs in the tab. The parts added with assistants (versions, test bench, who may search) were not tried in a browser | Yes |
+| Assistants and conversations ([assistants.md](assistants.md)) | Yes | The same code runs in the tab. Not tried in a browser by the tests | Yes. With `DATABASE_URL` set a worker process has to run |
+| Keys and routes for other products ([external-api.md](external-api.md)) | Only for a program on the same computer | No: another product has no address to call | Yes. This is where they are meant to run |
+| Ask AI decides on documents, an assistant and routes ([builder.md](builder.md)) | Yes | Not tried | Through the console it serves |
+
+Everything in this table was tested with stand-in and scripted models and the embedded database. No screen of it was
+opened in a browser by a test, and no real model was asked.
