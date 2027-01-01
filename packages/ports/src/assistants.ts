@@ -109,20 +109,29 @@ export interface AssistantStep {
   found?: number
 }
 
+/**
+ * Why a turn went to a person. `asked`: the customer asked for one. `misses`: too many answers in a row found nothing.
+ * `topic`: the question is about a topic on the list. `model` is kept for a rule that is not built: the box never gives it.
+ */
 export const HANDOVER_RULES = ['asked', 'misses', 'topic', 'model'] as const
 export type HandoverRule = (typeof HANDOVER_RULES)[number]
 
 /** What the assistant box gives back for one turn. */
 export interface AssistantReply {
+  /**
+   * What the customer is told. With nothing found it is `nothingFound` of the settings. When the turn goes to a person it
+   * is the handover message of the settings (what the model wrote is then in its step, which only the admin view shows).
+   */
   answer: string
   /** False when nothing it may read covered the question. */
   found: boolean
   /** The full question that was searched (a follow-up rewritten, or the message as typed). */
   question: string
   sources: AssistantSource[]
-  /** The `n` of the sources the answer rests on. */
+  /** The `n` of the sources the answer rests on. Empty when the answer is not the model's own. */
   cites: number[]
   steps: AssistantStep[]
+  /** null, never left out, when the turn stays with the assistant. The reason is for the client's own people. */
   handover: null | { rule: HandoverRule; reason: string }
 }
 
