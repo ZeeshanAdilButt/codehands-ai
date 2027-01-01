@@ -94,7 +94,8 @@ try {
   step('the first visit shows Home')
   await main(page).getByRole('link', { name: 'Run a sample' }).click()
   await page.getByLabel('Sample').waitFor()
-  step('the first button goes to a sample that needs no key')
+  await page.waitForFunction(() => /waits/.test(document.querySelector('#run-test select')?.selectedOptions[0]?.label))
+  step('the first button goes to a sample that stops for a person')
 
   await open(page, '/workflow/order-intake')
   await sees(page, 'order-intake')
