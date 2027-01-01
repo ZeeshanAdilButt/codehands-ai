@@ -783,9 +783,9 @@ Making and revoking a key is written to the audit log (`api_key.created`, `api_k
 key may do, and nothing of the key itself.
 
 Not built: changing a key after it is made (make a new one and revoke the old one), deleting a revoked key from the
-list, and limits other than chat turns per day. The count of turns is kept by the key service and is tested; it is the
-route that takes a chat turn for another product that asks it, so a limit holds only where that route does so (see
-[external-api.md](external-api.md)).
+list, and limits other than chat turns per day. `POST /v1/x/assistants/:name/ask` takes one turn of the day for each
+message it accepts and answers `429` when the key has none left for today. A message that is refused gives its turn
+back (see [external-api.md](external-api.md)). No other route counts against the limit.
 
 ## Routes for other products
 
