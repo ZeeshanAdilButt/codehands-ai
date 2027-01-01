@@ -1,13 +1,13 @@
 import { z } from 'zod'
 import { defineComponent } from '@ap/components'
-import { convert, problemsOf } from './mapping.ts'
-import { groupsOf, MappingLine, OldRecord, Sheet, Target } from './schemas.ts'
+import { problemsOf, trial } from './mapping.ts'
+import { MappingLine, OldRecord, Sheet, Target } from './schemas.ts'
 
 /** Turns what the agent found into one line for each old field, and tries it on every record. What it did not finish is open. */
 export default defineComponent({
   kind: 'code',
   name: 'code/mapping-sheet',
-  description: 'Makes the table that the owner of the data agrees: one line for each old field, open where nothing usable was proposed. `why` says what is open, or how many records the proposal would move in a trial.',
+  description: 'Makes the table that the owner of the data agrees: one line for each old field, open where nothing usable was proposed. `why` says what is open, or what the proposal would do in a trial: how many records move as they are, and how many records each old code would turn into which new value.',
   config: z.object({}),
   input: z.object({
     facts: z.record(z.string(), z.any()),
@@ -24,8 +24,6 @@ export default defineComponent({
     const why = input.agent.status === 'done' ? [] : [`The agent stopped before it was finished: ${input.agent.detail ?? input.agent.reason ?? 'no reason given'}`]
     const problems = problemsOf(mapping, input.fields, input.targets)
     if (problems.length) return { sheet: { mapping }, why: [...why, ...problems] }
-    const { issues } = convert(input.records, mapping, input.targets)
-    const odd = new Set(issues.map((i) => i.number)).size
-    return { sheet: { mapping }, why: [...why, `In a trial ${input.records.length - odd} of ${input.records.length} records move as they are${odd ? ` and ${odd} need a decision: ${groupsOf(issues).map((g) => `${g.problem} (${g.count})`).join(', ')}` : ''}`] }
+    return { sheet: { mapping }, why: [...why, ...trial(input.records, mapping, input.targets)] }
   },
 })

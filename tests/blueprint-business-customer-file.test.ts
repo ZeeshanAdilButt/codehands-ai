@@ -86,6 +86,47 @@ describe('the file of a new business customer', () => {
   })
 })
 
+describe('a file without an owner', () => {
+  // the reader of case 1, with fields taken away: it is the shareholder list that gives no shareholder
+  const without: [string, string[], string[]][] = [
+    ['an empty list of shareholders', [], ['alone: owners from 25 percent', 'owners', 'shares: shareholders-two.pdf']],
+    ['no shareholders at all', ['owners'], ['alone: owners from 25 percent', 'owners', 'shares: shareholders-two.pdf']],
+    ['no shareholders, and nobody named on the application', ['owners', 'declared'], ['owners', 'shares: shareholders-two.pdf']],
+  ]
+  let taken: string[] | undefined
+  let other: Platform
+  let own: Record<string, any>
+
+  beforeAll(async () => {
+    other = await platformFor(blueprint, {
+      fakeModel: (req) => {
+        const a = blueprint.fakeModel(req) as { fields?: Record<string, unknown>; quotes?: Record<string, unknown> }
+        if (!taken || !a.fields || !a.quotes) return a
+        for (const part of [a.fields, a.quotes]) {
+          if ('owners' in part) part.owners = []
+          for (const name of taken) delete part[name]
+        }
+        return a
+      },
+    })
+    own = (await seedBlueprint(other, blueprint, T)).fakes
+  })
+  afterAll(() => other.close())
+
+  for (const [name, fields, points] of without) {
+    it(`is not stored after one yes when the reader gave ${name}`, async () => {
+      taken = fields
+      const r = await runBlueprintCase(other, blueprint, T, { ...caseOf('1 '), name: `no owner: ${name}` })
+      expect(r.path).not.toContain('store')
+      expect(r.path.at(-1)).toBe('analyst')
+      expect(own.customers.at('/business-customer-files')).toEqual([])
+      const open = (await other.services.runs.openReviews(T)).find((x) => x.runId === r.runId)!
+      expect(open.data.owners).toEqual([])
+      expect(open.data.open.map((o: any) => o.point).sort()).toEqual(points)
+    })
+  }
+})
+
 describe('what counts as the same', () => {
   it('two ways to write one thing are one, and two things are two', () => {
     expect(addressKey('14 Quay St., Tarnwick')).toBe(addressKey('14 Quay Street, Tarnwick'))
@@ -99,9 +140,9 @@ describe('what counts as the same', () => {
 describe('who owns the company', () => {
   const box = blueprint.components.find((c) => c.name === 'code/company-file')!
   const paper = (filename: string, fields: Record<string, unknown>) => ({
-    nodes: { text: { filename, text: '', readByAi: false }, read: { fields, quotes: { owners: ((fields.owners ?? []) as string[]).map((o) => o.replace(':', '')) }, doubts: [] } },
+    nodes: { text: { filename, text: '', readByAi: false }, read: { fields, quotes: Object.fromEntries(['owners', 'owner_kinds'].map((f) => [f, ((fields[f] ?? []) as string[]).map((o) => o.replace(':', ''))])), doubts: [] } },
   })
-  const list = (company: string, owners: string[], file = `${company}.pdf`) => paper(file, { kind: 'shareholder list', company, issued: '2026-12-01', owners })
+  const list = (company: string, owners: string[], file = `${company}.pdf`, owner_kinds: string[] = []) => paper(file, { kind: 'shareholder list', company, issued: '2026-12-01', owners, owner_kinds })
   const work = async (...documents: unknown[]) => box.run({
     input: { documents: [paper('application.pdf', { kind: 'application', company: 'A Ltd', number: '1', issued: '2026-12-07' }), ...documents] },
     config: box.config.parse({ papers: [{ kind: 'application' }] }), ctx: {} as any,
@@ -121,7 +162,7 @@ describe('who owns the company', () => {
   it('a company or a trust that nobody explains is a gap and not an owner', async () => {
     const r = await work(list('A Ltd', ['B Ltd: 40', 'The Example Trust: 60']))
     expect(r.file.owners).toEqual([])
-    expect(r.points.map((x: any) => x.point)).toEqual(['owner: B Ltd', 'trust: The Example Trust'])
+    expect(r.points.map((x: any) => x.point)).toEqual(['owner: B Ltd', 'trust: The Example Trust', 'owners'])
   })
 
   it('a number the quoted words do not hold is not used', async () => {
@@ -136,6 +177,63 @@ describe('who owns the company', () => {
     const thirds = ['Jo Example: 33.3', 'Kim Sample: 33.3', 'Lou Muster: 33.3']
     expect((await work(list('A Ltd', thirds))).points).toEqual([])
     expect((await work(list('A Ltd', thirds), list('A Ltd', ['Jo Example: 100'], 'newer.pdf'))).points.map((x: any) => x.point)).toEqual(['lists: A Ltd'])
+  })
+
+  it('takes no company for a person who owns, whatever its legal form and however it is written', async () => {
+    const names = ['Dunmarrow B.V.', 'Dunmarrow S.A.', 'Dunmarrow S.p.A.', 'Dunmarrow Partners LP', 'Dunmarrow Group', 'Dunmarrow Foundation', 'Stichting Dunmarrow', 'Dunmarrow Corp.', 'Dunmarrow Co', 'Dunmarrow Capital', 'Dunmarrow Pty', 'Dunmarrow UG', 'Dunmarrow GmbH & Co. KG', 'Dunmarrow Holding', 'Dunmarrow, Inc.', 'Dunmarrow Sp. z o.o.']
+    for (const name of names) {
+      const r = await work(list('A Ltd', ['Mara Ostrel: 60', `${name}: 40`]))
+      expect(r.file.owners.map((o: any) => o.name), name).toEqual(['Mara Ostrel'])
+      expect(r.points.map((x: any) => x.what), name).toEqual([expect.stringContaining(`${name} holds 40 percent`)])
+      expect(r.points[0].point, name).toMatch(/^(owner|kind): /)
+    }
+  })
+
+  it('goes by what the paper says a holder is, before it looks at the name', async () => {
+    const holders = ['Mara Ostrel: 60', 'Dunmarrow Maritime: 40']
+    const told = await work(list('A Ltd', holders, 'list.pdf', ['Mara Ostrel: person', 'Dunmarrow Maritime: company']))
+    expect(told.file.owners).toEqual([{ name: 'Mara Ostrel', percent: 60, how: '60 percent directly', person: 'the paper says so' }])
+    expect(told.points).toEqual([{ point: 'owner: Dunmarrow Maritime', what: 'Dunmarrow Maritime holds 40 percent, and no document shows who owns it' }])
+    expect(told.special).toEqual(['Dunmarrow Maritime holds 40 percent'])
+    // the limit of a rule that is this simple: a company named like a person, on a paper that says nothing
+    const silent = await work(list('A Ltd', holders))
+    expect(silent.file.owners.map((o: any) => [o.name, o.person])).toEqual([['Mara Ostrel', 'by the name only'], ['Dunmarrow Maritime', 'by the name only']])
+    // "person" ends a question, so the quoted words have to say it
+    const claimed = list('A Ltd', holders, 'list.pdf', ['Mara Ostrel: person'])
+    claimed.nodes.read.quotes.owner_kinds = ['Mara Ostrel 600 60 %']
+    expect((await work(claimed)).file.owners[0].person).toBe('by the name only')
+    const legal = list('A Ltd', holders, 'list.pdf', ['Dunmarrow Maritime: person'])
+    legal.nodes.read.quotes.owner_kinds = ['Dunmarrow Maritime legal person 40 %']
+    expect((await work(legal)).file.owners[1].person).toBe('by the name only')
+    // words that do not hold the name are not used, and the analyst sees the line
+    const elsewhere = list('A Ltd', holders, 'list.pdf', ['Dunmarrow Maritime: company'])
+    elsewhere.nodes.read.quotes.owner_kinds = ['company']
+    expect((await work(elsewhere)).points.map((x: any) => x.point)).toEqual(['kind: list.pdf'])
+  })
+
+  it('asks a person about every holder that is not clearly a person', async () => {
+    const unsure = async (name: string, kinds: string[] = []) => {
+      const r = await work(list('A Ltd', ['Mara Ostrel: 60', `${name}: 40`], 'list.pdf', kinds))
+      expect(r.file.owners.map((o: any) => o.name), name).toEqual(['Mara Ostrel'])
+      return r.points.map((x: any) => `${x.point} | ${x.what}`)
+    }
+    expect(await unsure('Dunmarrow')).toEqual(['kind: Dunmarrow | Dunmarrow holds 40 percent, and it is not certain whether it is a person or a company: its name is one word. It is not among the owners here'])
+    expect(await unsure('Unit 7 Traders')).toEqual([expect.stringMatching(/^kind: Unit 7 Traders \| .*its name has a number or a sign in it/)])
+    expect(await unsure('Ostrel & Verrin')).toEqual([expect.stringMatching(/^kind: Ostrel & Verrin \| /)])
+    expect(await unsure('Dunmarrow Group')).toEqual([expect.stringMatching(/^kind: Dunmarrow Group \| .*its name has the word "group"/)])
+    expect(await unsure('Jo Example Ltd', ['Jo Example Ltd: person'])).toEqual([expect.stringMatching(/^kind: Jo Example Ltd \| .*the paper calls it a person, and its name ends like the name of a company/)])
+  })
+
+  it('a paper dated after the application does not pass as fresh', async () => {
+    const aged = async (applied: string, ...bills: string[]) => ((await box.run({
+      input: { documents: [paper('application.pdf', { kind: 'application', company: 'A Ltd', number: '1', issued: applied }), list('A Ltd', ['Jo Example: 100']), ...bills.map((issued, i) => paper(`bill-${i + 1}.pdf`, { kind: 'proof of address', company: 'A Ltd', issued }))] },
+      config: box.config.parse({ papers: [{ kind: 'proof of address', days: 90 }] }), ctx: {} as any,
+    } as any)) as any).points.map((x: any) => x.what)
+    expect(await aged('2024-01-07', '2026-11-07')).toEqual(['bill-1.pdf is dated 2026-11-07, which is after the application of 2024-01-07, so its age cannot be checked'])
+    // one that is in time is enough, and an old one beside a later one is still old
+    expect(await aged('2026-12-07', '2026-12-20', '2026-11-18')).toEqual([])
+    expect(await aged('2026-12-07', '2026-12-20', '2026-03-02')).toEqual(['The proof of address was 280 days old on the day of the application, and 90 are allowed', 'bill-1.pdf is dated 2026-12-20, which is after the application of 2026-12-07, so its age cannot be checked'])
+    expect(await aged('2026-12-07', '2026-12-07')).toEqual([])
   })
 
   it('a document that could not be read is a point, so nobody thinks it was looked at', async () => {

@@ -5,6 +5,7 @@ import applyMapping from './components/apply-mapping.ts'
 import finalList from './components/final-list.ts'
 import loadRows from './components/load-rows.ts'
 import mappingSheet from './components/mapping-sheet.ts'
+import moveSummary from './components/move-summary.ts'
 
 /** What a careful reader of the manual in `knowledge/` proposes for each old field. */
 const PROPOSALS: Record<string, Record<string, string>> = {
@@ -82,7 +83,7 @@ const TABLES = `tables:
   migration_examples: { columns: { load: text, number: text, record: json }, key: [load, number] }`
 
 export default defineBlueprint(import.meta.url, {
-  components: [loadRows, mappingSheet, applyMapping, finalList],
+  components: [loadRows, mappingSheet, applyMapping, finalList, moveSummary],
   fakeModel: mappingModel,
   async setup(p, tenantId) {
     const folder = 'blueprint:record-migration'

@@ -29,7 +29,11 @@ export default defineComponent({
   }),
   output: z.object({
     batch: z.object({ load: z.string(), records: z.array(NewRecord) }),
-    /** What has to be in the new system, with the amounts as they were loaded. */
+    /**
+     * What has to be in the new system: the values as they are written, so after the mapping, with the number and the amount
+     * of each record as the export gave them. Comparing with it shows what the new system lost or changed, and that every old
+     * record and the whole amount are there. It cannot show that the mapping was right.
+     */
     expected: z.array(NewRecord),
     left_out: z.array(z.record(z.string(), z.union([z.string(), z.number()]))),
     ask: Ask, notes: z.array(z.string()),

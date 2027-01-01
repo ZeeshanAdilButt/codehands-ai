@@ -1,14 +1,15 @@
 # The exports are in `fixtures/`, made by packages/documents/scripts/make-old-system-exports.ts. All of it is invented.
 cases:
   - name: 1 two hundred records
-    description: All of them move. Status 9 is "closed" before 2016 and "on hold" after it. The new system is read back and agrees with the old one, and two people sign.
+    description: All of them move. Status 9 is "closed" before 2016 and "on hold" after it. The new system is read back and holds what was written, with the count and the total of the export. Two people sign, and see what each code became.
     input: { $file: fixtures/customers-200.csv, contentType: text/csv }
     answers: [{ decision: approved, by: owner }, { decision: approved, by: owner }, { decision: approved, by: lead }]
     expect:
       status: finished
-      path: [export, file, load, map, sheet, agree, convert, final, write, read_back, reconcile, changes, unchanged, sign]
+      path: [export, file, load, map, sheet, agree, convert, final, write, read_back, reconcile, changes, unchanged, summary, sign]
       outputs:
-        sheet.why: [In a trial 200 of 200 records move as they are]
+        sheet.why: [In a trial 200 of 200 records move as they are, "STAT 1: 185 records would become active", "STAT 9: 8 records would become closed", "STAT 9: 7 records would become on hold"]
+        summary.codes: ["STAT 1: 185 records became active", "STAT 9: 8 records became closed", "STAT 9: 7 records became on hold"]
         load.control.count: 200
         final.batch.records.12: { name: Nettleford Tools, status: closed, balance: 829.47, old_number: "7013", pays_through: "", status_since: "2011-04-18", customer_since: "2011-04-18" }
         final.batch.records.25.status: on hold
@@ -30,12 +31,18 @@ cases:
       - { decision: approved, by: lead }
     expect:
       status: finished
-      path: [export, file, load, map, sheet, agree, convert, odd, final, odd, final, write, read_back, reconcile, changes, unchanged, sign]
+      path: [export, file, load, map, sheet, agree, convert, odd, final, odd, final, write, read_back, reconcile, changes, unchanged, summary, sign]
       outputs:
         final.batch.records.2.customer_since: "2011-04-03"
         final.batch.records.6.customer_since: "2012-05-06"
         final.batch.records.8.customer_since: "2012-04-04"
         final.notes: ["7010 was left out by owner: A test customer, never used"]
+        sheet.why:
+          - "In a trial 9 of 12 records move as they are and 3 need a decision: ERFDAT can be read as day first or as month first (2), STAT is 7, which is not in the mapping (1)"
+          - "STAT 1: 11 records would become active"
+          - "STAT 7: 1 record needs a decision"
+        summary.codes: ["STAT 1: 11 records became active", "STAT 7: 1 record is not in the new system"]
+        summary.left_out: [{ by: owner, reason: "A test customer, never used", balance: 591.9, old_number: "7010" }]
         reconcile.counts: { actual: 11, leftOut: 1, matched: 11, expected: 12 }
 
   - name: 3 a record points to one that was left out
@@ -51,7 +58,7 @@ cases:
         changes: { groups: [{ problem: ERFDAT is no date, count: 1, records: 7002 (00/00/0000), decision: leave out, reason: Closed shop }, { problem: "pays_through points to 7002, which was left out", count: 1, records: "7005", decision: empty }] }
     expect:
       status: waiting
-      path: [export, file, load, map, sheet, agree, convert, odd, final, odd, final, write, read_back, reconcile, changes, unchanged, sign]
+      path: [export, file, load, map, sheet, agree, convert, odd, final, odd, final, write, read_back, reconcile, changes, unchanged, summary, sign]
       outputs: { final.batch.records.3.pays_through: "", "final.notes": ["7002 was left out by owner: Closed shop"], reconcile.balanced: true }
 
   - name: 4 the counts agree, and it is still wrong
@@ -91,7 +98,7 @@ cases:
       outputs: { reconcile.balanced: true, changes.body.count: 1, changes.body.changes.0.number: "7005" }
 
   - name: 8 the agent runs out of budget with three fields open
-    description: The owner says yes too early, and the conversion refuses. Then the owner fills in the three fields.
+    description: The owner says yes too early, and the conversion refuses. Then the owner fills in the three fields, sees what the changed mapping would do, and says yes to that.
     input: { $file: fixtures/customers-more-fields.csv, contentType: text/csv }
     answers:
       - { decision: approved, by: owner }
@@ -111,9 +118,10 @@ cases:
             - { from: TEL, to: phone, how: copy }
             - { from: ORT, to: town, how: copy }
             - { from: VKB, to: sales_area, how: copy }
+      - { decision: approved, by: owner }
     expect:
       status: waiting
-      path: [export, file, load, map, sheet, agree, convert, agree, convert, final, write, read_back, reconcile, changes, unchanged, sign]
+      path: [export, file, load, map, sheet, agree, convert, agree, convert, agree, convert, final, write, read_back, reconcile, changes, unchanged, summary, sign]
       outputs:
         map.reason: budget:turns
         sheet.why: ["The agent stopped before it was finished: 30 model calls used, the limit is 30", TEL is still open, ORT is still open, VKB is still open]

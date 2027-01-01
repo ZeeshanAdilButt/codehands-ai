@@ -1,5 +1,5 @@
 import { numberFrom } from '@ap/components'
-import type { Issue, MappingLine, NewRecord, OldRecord, Target } from './schemas.ts'
+import { groupsOf, type Issue, type MappingLine, type NewRecord, type OldRecord, type Target } from './schemas.ts'
 
 /** What an agreed mapping does, in plain code. The trial before the agreement and the real conversion use the same lines. */
 
@@ -99,6 +99,46 @@ export function convert(records: OldRecord[], mapping: MappingLine[], targets: T
     return { number: r.number, values }
   })
   return { rows, issues }
+}
+
+/** One old code, what it turned into, and how many records that is. `value` is undefined when there is no new value. */
+export interface CodeCount { field: string; code: string; value: string | undefined; count: number; example: string }
+
+/**
+ * What each old code turns into, counted. A mapping can be wrong and still fit: with "1 = closed" every record converts and
+ * every comparison after it agrees. Only a person who knows the customers sees that 185 of them are not closed.
+ */
+export function codeCounts(records: OldRecord[], mapping: MappingLine[], valueOf: (number: string, target: string) => unknown): CodeCount[] {
+  const out: CodeCount[] = []
+  for (const m of mapping.filter((x) => x.how === 'codes')) {
+    const counts = new Map<string, CodeCount>()
+    for (const r of records) {
+      const code = (r.fields[m.from] ?? '').trim() || 'empty'
+      const v = valueOf(r.number, m.to)
+      const value = v === undefined || v === null ? undefined : String(v) || 'empty'
+      const key = `${code}|${value ?? ''}|${value === undefined}`
+      const was = counts.get(key)
+      if (was) was.count++
+      else counts.set(key, { field: m.from, code, value, count: 1, example: r.number })
+    }
+    out.push(...[...counts.values()].sort((a, b) => a.code.localeCompare(b.code, 'en', { numeric: true }) || b.count - a.count))
+  }
+  return out
+}
+
+/** "STAT 1: 185 records became closed". `without` is said of the records that have no new value. */
+export const countLine = (c: CodeCount, verb: string, without: string) =>
+  `${c.field} ${c.code}: ${c.count} ${c.count === 1 ? 'record' : 'records'} ${c.value === undefined ? without : `${verb} ${c.value}`}`
+
+/** What a mapping that can be used would do to the records: how many move as they are, and what each code would become. */
+export function trial(records: OldRecord[], mapping: MappingLine[], targets: Target[]): string[] {
+  const { rows, issues } = convert(records, mapping, targets)
+  const odd = new Set(issues.map((i) => i.number)).size
+  const values = new Map(rows.map((r) => [r.number, r.values]))
+  return [
+    `In a trial ${records.length - odd} of ${records.length} records move as they are${odd ? ` and ${odd} need a decision: ${groupsOf(issues).map((g) => `${g.problem} (${g.count})`).join(', ')}` : ''}`,
+    ...codeCounts(records, mapping, (number, target) => values.get(number)?.[target]).map((c) => countLine(c, 'would become', c.count === 1 ? 'needs a decision' : 'need a decision')),
+  ]
 }
 
 /** What a person wrote for one value, in the form the new field needs. `undefined` when it does not fit. */
