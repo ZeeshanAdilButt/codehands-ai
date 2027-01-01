@@ -467,6 +467,13 @@ describe('each check in code', () => {
     expect(broken(collection({ api: true }))).toThrow(/needs\.api is false and the collection "help-articles" has "api": true/)
     expect(broken({ needs: { api: true }, ...assistant({ api: true }) })).toThrow(/has "api": true and no "apiWhy"\. Name the product, site or app that calls it/)
     expect(broken({ needs: { api: true }, ...assistant({ api: true, apiWhy: 'The web shop calls it.' }) })).not.toThrow()
+    // a collection that other products reach says who calls, as an assistant does
+    expect(broken({ needs: { api: true }, ...collection({ api: true }) })).toThrow(/The collection "help-articles" has "api": true and no "apiWhy"\. Name the product, site or app that reads it/)
+    const open = applyPatch(ok, { needs: { api: true }, ...collection({ api: true, apiWhy: 'The web shop shows the articles on its own pages.' }) })
+    const files = filesOf(open)
+    expect((parseYaml(files['knowledge.yaml']!) as { knowledge: Record<string, unknown>[] }).knowledge[0]).toMatchObject({ api: true, api_why: 'The web shop shows the articles on its own pages.' })
+    expect(files['README.md']).toContain('Other products may reach it with a key. The web shop shows the articles on its own pages.')
+    expect(entriesOf(files).knowledge?.[0]?.api).toBe(true)
   })
 
   it('the decision, every collection and every assistant has a why', () => {

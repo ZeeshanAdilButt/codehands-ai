@@ -102,7 +102,7 @@ Most processes need none of these. Ask AI decides it from what the owner describ
 
 **What it decides.** `needs: { documents, assistant, api, why }` is the decision, and two lists hold what follows from it:
 
-- `knowledge`: a collection of documents, with `name`, `title`, `holds` (which documents go in), `why`, `audience` (`customers` or `staff`: who the documents were written for), `chunk` and `search` (how they are cut and searched, where that differs from the defaults), `settingsWhy`, `perCustomer` and `api`.
+- `knowledge`: a collection of documents, with `name`, `title`, `holds` (which documents go in), `why`, `audience` (`customers` or `staff`: who the documents were written for), `chunk` and `search` (how they are cut and searched, where that differs from the defaults), `settingsWhy`, `perCustomer`, and `api` with `apiWhy`.
 - `assistants`: a chat assistant, with `name`, `title`, `why`, `instructions`, the collections (`knowledge`, `customerKnowledge`) and `tables` it may read, `tools`, `grounded`, `nothingFound`, `show: { customer, admin }` with `showWhy`, `handover`, and `api` with `apiWhy`.
 
 A patch adds, changes and removes a collection or an assistant by `name`, like the other lists. Of `needs`, `chunk`, `search`, `show` and `handover` a patch sends only the values that change, and a value sent as `null` is taken away. A list that becomes empty leaves the spec again. A collection that is removed leaves the lists of the assistants with it.
@@ -129,7 +129,7 @@ A patch adds, changes and removes a collection or an assistant by `name`, like t
 | The decision, every collection and every assistant has a `why` | `needsProblems` |
 | Settings hold only values the knowledge store accepts (the way of cutting, the ways of searching, the limits of every number, an overlap of at most half the size) | the patch schema and `needsProblems` |
 | A collection or an assistant holds only settings the builder knows. Another key is refused by its name, not dropped: a dropped `customer` would make for every customer a collection that was meant for one | the patch schema (`removableKnown` in `spec.ts`) |
-| Settings come with `settingsWhy`, what a customer sees with `showWhy`, an open route with `apiWhy` | `needsProblems` |
+| Settings come with `settingsWhy`, what a customer sees with `showWhy`, an open route with `apiWhy` (of an assistant and of a collection) | `needsProblems` |
 | An assistant names only collections the spec has, and may read something: a collection or a table. A tool is not something to read | `needsProblems` |
 | The `tools` of an assistant hold nothing but `search-knowledge` and `table-find`, which an assistant has anyway for its collections and tables and which only read. Any other name is refused: the assistant box would pass it on, and the platform has tools that change rows (`table-insert`, `table-update`, `table-claim`). A person hands those out under Assistants | `needsProblems` |
 | A customer is shown sources only when every shared collection of the assistant has `audience: customers` | `needsProblems` |

@@ -52,6 +52,8 @@ export const KnowledgeSpecSchema = z.object({
   perCustomer: z.boolean().optional(),
   /** The routes for other products may reach it. */
   api: z.boolean().optional(),
+  /** Which product, site or app calls in. Needed when `api` is on, as for an assistant. */
+  apiWhy: z.string().optional(),
 })
 export type KnowledgeSpec = z.infer<typeof KnowledgeSpecSchema>
 
@@ -160,6 +162,7 @@ export function needsProblems(spec: ProcessSpec): string[] {
     const size = chunk.size ?? DEFAULT_CUT.size
     const overlap = chunk.overlap ?? DEFAULT_CUT.overlap
     if (overlap > size / 2) out.push(`${what}: chunk.overlap (${overlap}) is more than half of chunk.size (${size}). A passage may repeat at most half of its size.`)
+    if (k.api && !said(k.apiWhy)) out.push(`${what} has "api": true and no "apiWhy". Name the product, site or app that reads it, or turn api off.`)
   }
 
   for (const a of assistants) {
@@ -307,6 +310,7 @@ export function knowledgeEntries(spec: ProcessSpec): Record<string, unknown>[] {
       ...(meaning ? { search_by_meaning: true } : {}),
       ...(k.perCustomer ? { per_customer: true } : {}),
       api: k.api === true,
+      ...(k.api && k.apiWhy?.trim() ? { api_why: k.apiWhy.trim() } : {}),
     }
   })
 }
@@ -362,7 +366,7 @@ export function documentsChatReadme(spec: ProcessSpec): string[] {
   const lines: string[] = ['## Documents and chat']
   if (spec.needs) lines.push(`Decided: ${needsText(spec.needs)}. ${spec.needs.why.trim()}`, '')
   for (const k of spec.knowledge ?? []) {
-    lines.push(`- Collection of documents \`${k.name}\` (${k.title?.trim() || k.name}): ${k.why?.trim() ?? ''}${k.holds?.trim() ? ` It holds: ${k.holds.trim()}` : ''}${k.settingsWhy?.trim() ? ` Settings: ${k.settingsWhy.trim()}` : ''}${k.perCustomer ? ' Each customer has one of their own.' : ''}${k.api ? ' Other products may reach it with a key.' : ''}`)
+    lines.push(`- Collection of documents \`${k.name}\` (${k.title?.trim() || k.name}): ${k.why?.trim() ?? ''}${k.holds?.trim() ? ` It holds: ${k.holds.trim()}` : ''}${k.settingsWhy?.trim() ? ` Settings: ${k.settingsWhy.trim()}` : ''}${k.perCustomer ? ' Each customer has one of their own.' : ''}${k.api ? ` Other products may reach it with a key.${k.apiWhy?.trim() ? ` ${k.apiWhy.trim()}` : ''}` : ''}`)
   }
   for (const a of spec.assistants ?? []) {
     lines.push(`- Assistant \`${a.name}\` (${a.title?.trim() || a.name}): ${a.why?.trim() ?? ''} Customers see ${a.show?.customer === 'quotes' ? 'the quoted passages' : a.show?.customer === 'titles' ? 'the titles of the sources' : 'no sources'}.${a.showWhy?.trim() ? ` ${a.showWhy.trim()}` : ''}${a.api ? ` Other products may reach it with a key.${a.apiWhy?.trim() ? ` ${a.apiWhy.trim()}` : ''}` : ''} It runs the workflow \`${assistantWorkflowName(spec, a.name)}\`.${readsText(a, own)}`)
