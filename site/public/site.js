@@ -890,7 +890,7 @@
         }
         dots.forEach(function (d, i) { d.className = !p && i === 4 ? 'off' : '' })
         count.textContent = p ? '5 of 5' : '4 of 5'
-        meta.textContent = p ? 'Passed: the article is named' : 'Failed again: the same prompt gives the same answer'
+        meta.textContent = p ? 'Passed. Article named.' : 'Failed again. Same reply, no article named.'
         theCase.textContent = p ? 'The reply must name the help article it used.' : 'The same test failed. The reply must name the help article it used.'
         box.setAttribute('data-state', 'done')
         save.disabled = !p
