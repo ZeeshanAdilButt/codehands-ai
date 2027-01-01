@@ -1,20 +1,9 @@
 import { JOBS } from './jobs.js'
+import { el, icon } from './draw.js'
+import './line.js'
+import './scenes.js'
 
 const $ = (id) => document.getElementById(id)
-
-function el(tag, props = {}, ...children) {
-  const node = Object.assign(document.createElement(tag), props)
-  node.append(...children.filter((c) => c !== null && c !== undefined))
-  return node
-}
-function icon(name) {
-  const node = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
-  const use = document.createElementNS('http://www.w3.org/2000/svg', 'use')
-  node.setAttribute('aria-hidden', 'true')
-  use.setAttribute('href', `#i-${name}`)
-  node.append(use)
-  return node
-}
 
 /* ---- the app window: every run in it stands still until the visitor decides ---- */
 
