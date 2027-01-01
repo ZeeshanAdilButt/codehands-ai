@@ -50,6 +50,11 @@ export interface AskInput {
   customer?: string
   /** Who sends the message: an account of the client, or a name the caller vouches for. */
   by: string
+  /**
+   * For this turn only, the collections it reads in place of what the settings say. A caller that may reach only some
+   * of a customer's collections names them here, and the turn then reads no others of that customer.
+   */
+  reads?: { knowledge: string[]; customerKnowledge: boolean }
 }
 /** `turn` is the turn of the assistant: still `pending` when the run took longer than `ask` waits. */
 export interface AskResult { conversation: Conversation; turn: ConversationTurn; settings: AssistantSettings }
@@ -222,6 +227,9 @@ export class AssistantService {
     // as a run does it: what the workspace never records is not kept in a conversation either
     const safe = await recording(db, tenantId)
     const given = a.customer?.trim() || undefined
+    // a conversation is kept under its customer key as the recording rules leave it. A key those rules change would be
+    // the same for everybody: two email addresses both become the same placeholder, and each could go on with the other's talk
+    if (given !== undefined && safe.text(given) !== given) throw new BadRequestError('This customer key is not kept as it is written by the recording rules of the workspace (it looks like an email address, a card number or another value that is never recorded). Use the id of the customer, not a personal detail.')
     let customer = given
     let conversation = a.conversation
     const made = !conversation
@@ -262,7 +270,7 @@ export class AssistantService {
     }
     // the settings as they are now go with the turn, so a replay of its run uses the settings of that day
     const input: AssistantTurnInput = {
-      assistant: name, settings: structuredClone(assistant.settings), conversation, message: a.message,
+      assistant: name, settings: { ...structuredClone(assistant.settings), ...(a.reads ? { knowledge: [...new Set(a.reads.knowledge)], customerKnowledge: a.reads.customerKnowledge } : {}) }, conversation, message: a.message,
       history: historyOf(before, assistant.settings.history), misses: missesInARow(before),
     }
     let runId: string
