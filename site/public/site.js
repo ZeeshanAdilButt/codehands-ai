@@ -999,3 +999,17 @@
     b.textContent = open ? 'Show three systems' : 'Show all seven systems'
   })
 })()
+
+// The first screen: three real screens of the app, one at a time.
+;(function () {
+  'use strict'
+  var box = document.getElementById('shots')
+  if (!box) return
+  var tabs = Array.prototype.slice.call(box.querySelectorAll('.shot-tab')), shots = Array.prototype.slice.call(box.querySelectorAll('.shot'))
+  tabs.forEach(function (t, i) {
+    t.addEventListener('click', function () {
+      tabs.forEach(function (o, k) { o.setAttribute('aria-pressed', k === i ? 'true' : 'false') })
+      shots.forEach(function (f, k) { f.classList.toggle('on', k === i) })
+    })
+  })
+})()

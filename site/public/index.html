@@ -90,9 +90,39 @@
       <a class="win-link for-phone" id="win-link" href="mailto:?subject=Code%20Hands%20AI&amp;body=https%3A%2F%2Fcodehandsai.com">Get the Windows app</a>
       <p class="win-hint for-phone" id="win-hint" role="status" hidden>This opens an email with the link, so you can send it to your computer.</p>
     </div>
-    <p class="fine"><span>It runs with your own Claude Code or Codex plan.</span> <a href="https://github.com/ZeeshanAdilButt/codehands-ai">See the code on GitHub</a></p>
   </div>
 
+  <div class="shots" id="shots">
+    <div class="shot-tabs" role="group" aria-label="Three screens of the app">
+      <button type="button" class="shot-tab" aria-pressed="true">Build</button>
+      <button type="button" class="shot-tab" aria-pressed="false">Decide</button>
+      <button type="button" class="shot-tab" aria-pressed="false">Record</button>
+    </div>
+    <div class="shot-frame">
+      <figure class="shot on">
+        <picture><source media="(max-width: 699px)" srcset="shots/app-wf-steps-main.webp" width="1464" height="972"><img src="shots/app-wf-steps.webp" width="2000" height="1125" alt="The Code Hands AI app with the workflow order-intake open on its Steps tab. Twelve steps are joined by arrows, from Email arrives through Read the order, Check against the ERP and Order desk looks at it to Create the order." fetchpriority="high" decoding="async"></picture>
+        <figcaption>The real app, in its dark theme. This workflow is one of the ready-made examples.</figcaption>
+      </figure>
+      <figure class="shot">
+        <picture><source media="(max-width: 699px)" srcset="shots/app-review-main.webp" width="1464" height="972"><img src="shots/app-review.webp" width="2000" height="1125" alt="The Review screen of the app. An order waits for a person. It says why it stopped: the product WIDGET-9 is not known. Below are the path so far, the email, the fields that were read, and the buttons Approve and Reject." loading="lazy" decoding="async"></picture>
+        <figcaption>The real app. A run stopped here, and a person approves or rejects it.</figcaption>
+      </figure>
+      <figure class="shot">
+        <picture><source media="(max-width: 699px)" srcset="shots/app-finished-main.webp" width="1464" height="972"><img src="shots/app-finished.webp" width="2000" height="1125" alt="A finished run in the app. Its ten steps stand in a row, from Email arrives to Create the order, with the time, the cost, the email and what each step read from it." loading="lazy" decoding="async"></picture>
+        <figcaption>The real app. Every finished run keeps its steps, its time and its cost.</figcaption>
+      </figure>
+    </div>
+  </div>
+    <p class="fine"><span>It runs with your own Claude Code or Codex plan.</span> <a href="https://github.com/ZeeshanAdilButt/codehands-ai">See the code on GitHub</a></p>
+</section>
+
+<!-- Decide one yourself -->
+<section class="sec play" id="decide" aria-labelledby="play-h">
+  <div class="wrap play-in">
+    <div class="play-head">
+      <h2 id="play-h">Now decide one yourself</h2>
+      <p>A hard case from the tests runs through its real steps and stops where a person must decide. Here, that is you.</p>
+    </div>
   <div class="stage">
     <div class="app" id="demo" data-state="idle">
       <div class="app-bar">
@@ -138,6 +168,7 @@
       </div>
     </div>
     <p class="note">The steps, the paths and the cases are the ones in the repository.</p>
+  </div>
   </div>
 </section>
 
