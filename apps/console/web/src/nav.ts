@@ -42,6 +42,7 @@ export const NAV: NavItem[] = [
   { path: '/prompts', label: 'Prompts', icon: 'file', group: 'Build', who: 'agency', go: 'm', keywords: 'text versions wording history preview pass rate' },
   { path: '/data', label: 'Data', icon: 'database', group: 'Build', who: 'agency', keywords: 'tables rows entities models schema database orders records erp' },
   { path: '/knowledge', label: 'Knowledge', icon: 'search', group: 'Build', who: 'agency', keywords: 'documents rag embedding vector chunk bm25 keyword search help articles policies pdf files faq' },
+  { path: '/assistants', label: 'Assistants', icon: 'send', group: 'Build', who: 'agency', keywords: 'chat conversation answer sources handover person test chat bot help desk' },
   { path: '/customers', label: 'Customers', icon: 'user', group: 'Build', who: 'agency', go: 'u', keywords: 'mail domain recognise tone values own workflow' },
   { path: '/deployments', label: 'Deployments', icon: 'rocket', group: 'Operate', who: 'agency', go: 'd', keywords: 'live draft staging labels rollback version' },
   { path: '/tests', label: 'Tests', icon: 'flask', group: 'Operate', who: 'agency', go: 't', keywords: 'cases score' },

@@ -5,6 +5,7 @@ import { Home } from './Home'
 import { People } from './People'
 import { AskInterview, AskList } from './screens/AskAI'
 import { Deployments, Memory, Models, Settings } from './screens/Admin'
+import { AssistantList, AssistantPage } from './screens/Assistants'
 import { Client } from './screens/Client'
 import { Blueprints } from './screens/Library'
 import { Connectors } from './screens/Connectors'
@@ -56,6 +57,7 @@ export function agencyRoute(path: string, role: RouteRole): { key: string; el: R
   if (a === 'playground') return { key: '/workflows', el: <PlaygroundMoved /> }
   if (a === 'prompts') return { key: '/prompts', el: <Prompts k={b && decoded(b)} /> }
   if (a === 'knowledge') return { key: '/knowledge', el: d ? <KnowledgeDocument key={`${b} ${d}`} base={decoded(b!)} id={decoded(d)} /> : b ? <KnowledgeBase key={b} name={decoded(b)} /> : <KnowledgeList /> }
+  if (a === 'assistants') return { key: '/assistants', el: b ? <AssistantPage key={b} name={decoded(b)} /> : <AssistantList /> }
   if (a === 'data') return { key: '/data', el: <Data /> }
   if (a === 'customers') return { key: '/customers', el: b ? <Customer key={b} id={decoded(b)} /> : <Customers /> }
   if (a === 'setup') return { key: '/setup', el: <Setup owner={role.owner} projects={role.projects?.info} /> }
