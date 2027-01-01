@@ -3,6 +3,7 @@ import { DEL, PUT, useGet } from '../api'
 import { budgetBody, dailyLimit, type LimitRow } from '../budget'
 import { Button, DataTable, Dialog, Field, IconButton, Input, LinkButton, PageHeader, Select } from '../ui'
 import { Async, BarChart, Confirm, EmptyState, ErrorState, HBars, Meter, ScrollTable, Section, Skeleton, StatusPill, num, plural, usd, useAct, useQuery, useStepNames } from '../operate-ui'
+import { ClientReport } from '../ClientReport'
 import { useWorkflowNames } from '../workflow-names'
 
 interface Dash {
@@ -21,7 +22,7 @@ const whose = (x: Budget, nameOf: (workflow: string) => string) => (x.scope === 
 
 const RANGES: [string, string, number][] = [['7', 'Last 7 days', 7], ['30', 'Last 30 days', 30], ['90', 'Last 90 days', 90]]
 
-export function Cost({ canEdit }: { canEdit: boolean }) {
+export function Cost({ canEdit, report }: { canEdit: boolean; /** The workspace, where the client report can be made. */ report?: string }) {
   const { nameOf } = useWorkflowNames()
   const Q = useQuery()
   const range = Q.get('days') || '30'
@@ -45,7 +46,7 @@ export function Cost({ canEdit }: { canEdit: boolean }) {
   const limits = <Limits budgets={b} canEdit={canEdit} workflows={base.data?.perWorkflow.map((w) => w.workflow) ?? []} customers={(base.data?.perClient ?? []).map((c) => c.client).filter((c) => c !== '(none)')} />
   return (
     <>
-      <PageHeader title="Cost" description={says ?? null} />
+      <PageHeader title="Cost" description={says ?? null} actions={report && <ClientReport workspace={report} />} />
       {tripped.length > 0 && (
         <div className={`notice ${tripped.some((x) => x.state === 'exceeded') ? 'bad' : 'warn'}`} role={tripped.some((x) => x.state === 'exceeded') ? 'alert' : 'status'}>
           <p><b>{tripped.some((x) => x.state === 'exceeded') ? 'A budget is used up.' : 'A budget is close to its limit.'}</b> {tripped.map((x) => `${whose(x, nameOf)} has spent ${usd(x.spentUsd)} of ${usd(x.maxCostUsd)} ${x.period === 'day' ? 'today' : 'this month'}.`).join(' ')}</p>

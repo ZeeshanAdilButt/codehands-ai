@@ -11,6 +11,7 @@ import { BuildManager, InterviewStore, ProjectRegistry, catalogOf, closeBoxes, c
 import { combinedFakeModel, createPlatform, createSealer, EnvVault, FileVault, LayeredVault, prepareGuest, registerDemoSystems, restoreStandIns, seedOrderIntake, type Platform } from '@ap/control-api'
 import type { FetchFn } from '@ap/connectors'
 import type { BlueprintRegistry } from '@ap/blueprints'
+import { Licence, type LicenceSeller } from './licence.ts'
 import { ProjectManager } from './projects.ts'
 import { chosenModel } from './run-with.ts'
 import { openOnChosenDatabase, type DatabaseUse, type PostgresAccess } from './database.ts'
@@ -38,6 +39,8 @@ export interface ConsoleContext {
   standInsDir?: string
   /** Which database this run is on, and where the choice for the next start is kept. */
   database: DatabaseUse
+  /** The paid licence of this computer. Only in the desktop app, and only when it was told who sells it. */
+  licence?: Licence
   /** The folder the workspaces live in: `<project>/clients` in the desktop app, the repository's `clients` otherwise. Throws NoProjectError when no project is open. */
   readonly clientsDir: string
   /** The project folder, and the app's per project data (interviews, builds, run index). */
@@ -86,6 +89,8 @@ export interface ConsoleOptions {
   tools?: { tsc?: { command: string; prefixArgs?: string[]; env?: NodeJS.ProcessEnv }; librarySrc?: string }
   /** The port the console will listen on, for the links in mail and Slack messages. Default: PORT, else 8788. */
   port?: number
+  /** Who sells the licence, and what to call this computer. Without it there is no Licence screen. */
+  licence?: { seller: LicenceSeller; computer: string; fetch?: typeof fetch; now?: () => number }
   /** Keep the database in memory (tests). */
   memory?: boolean
   /** How a Postgres from DATABASE_URL or the Database screen is reached and opened (tests pass stand-ins). */
@@ -267,7 +272,7 @@ export async function createConsoleContext(o: ConsoleOptions = {}): Promise<Cons
   void providers.readiness().catch(() => {}) // warm the readiness check so the first screen is quick
 
   return {
-    modelFetch: o.modelFetch, p, env, boxIsolation: isolate, vault, aiVault, savedKey: () => savedAnthropicKey(aiVault), tenant: DEMO_TENANT, repoRoot, dataDir, standInsDir: standIns, librarySrc, launcher: o.launcher ?? systemLauncher, settings, providers, local, projects, buildsFor, blueprints, catalog, baseCatalog, database: chosen.use, close: async () => { await p.close(); closeBoxes(); await chosen.close() },
+    modelFetch: o.modelFetch, p, env, boxIsolation: isolate, vault, aiVault, savedKey: () => savedAnthropicKey(aiVault), tenant: DEMO_TENANT, repoRoot, dataDir, standInsDir: standIns, librarySrc, launcher: o.launcher ?? systemLauncher, settings, providers, local, projects, buildsFor, blueprints, catalog, baseCatalog, database: chosen.use, licence: o.licence && new Licence({ ...o.licence, dataDir, passphrase: env.JIFFY_VAULT_KEY }), close: async () => { await p.close(); closeBoxes(); await chosen.close() },
     get clientsDir() { return projects.clientsDir() },
     get projectData() { return projects.dataDir() },
     get interviews() { return interviewsNow() },

@@ -86,6 +86,8 @@ They sit behind the same guard as `/v1`, one entry each in `apps/console/src/gat
 | `PUT /api/ai/settings` | `ai.configure` (agency owner) |
 | `GET /api/ai/run-with` (who answers the steps that name no real model, whether Claude Code and Codex are ready, what each live workflow runs with, and in `local` the names a step can use for them; `?offer=1` for Home, `?fresh=1` to check again) | `builder.use` |
 | `PUT /api/ai/run-with` (`{ model, live? }`; `model: null` is practice answers; `live: true` also moves live and canary; 409 when that choice is not ready) | `ai.configure` (agency owner) |
+| `GET /api/licence`, `POST /api/licence`, `POST /api/licence/check`, `DELETE /api/licence` | `licence.configure` (agency owner, no workspace). Desktop app only, see [Licence](desktop.md#licence-and-pro-off-by-default) |
+| `GET /api/report?days&brand&client&customer&costs` | `licence.configure`. The client report of one workspace as an HTML file. Needs an active licence |
 | `GET /api/database`, `POST /api/database/test`, `PUT /api/database`, `DELETE /api/database` | `database.configure` (agency owner, no workspace) |
 | interviews, `GET /api/clients...`, `POST /api/clients/:name/check`, `GET /api/clients/:name/rebuild-check`, `GET /api/interviews/:id/changes`, `PUT /api/interviews/:id/lock`, `POST /api/clients/:name/builds`, `GET /api/builds/:id`, `POST /api/builds/:id/reject`, `GET /api/clients/:name/samples` | `builder.use` |
 | `POST /api/clients/:name/continue` (`{ projectKey? }`; "Continue from files": starts a new interview from the saved plan and makes no model call; 409 when another project is open now, when the workflow was edited after it was generated, or when the files or the blueprint cannot be used) | `builder.use` |

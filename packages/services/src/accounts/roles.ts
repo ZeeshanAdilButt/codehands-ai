@@ -52,6 +52,7 @@ export const PERMISSIONS = {
   'ai.configure': OWNER,
   // which database the console runs on, and its saved connection string
   'database.configure': OWNER,
+  'licence.configure': OWNER,
   // running the SQL that makes or widens a workspace's own data tables
   'tables.apply': OWNER,
   // starting a program (Explorer, an editor, a coding assistant) on the computer the console runs on

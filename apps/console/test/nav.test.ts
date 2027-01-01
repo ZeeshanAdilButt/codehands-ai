@@ -7,7 +7,7 @@ describe('navigation', () => {
     expect(NAV.filter((n) => n.group === 'Home').map((n) => n.label)).toEqual(['Home', 'Runs', 'Review'])
     expect(NAV.filter((n) => n.group === 'Build').map((n) => n.label)).toEqual(['Projects', 'Ask AI', 'Blueprints', 'Workflows', 'Playground', 'Prompts', 'Data', 'Knowledge', 'Customers'])
     expect(NAV.filter((n) => n.group === 'Operate').map((n) => n.label)).toEqual(['Deployments', 'Tests', 'Quality', 'Schedules', 'Alerts', 'Cost'])
-    expect(NAV.filter((n) => n.group === 'Settings').map((n) => n.label)).toEqual(['Setup', 'Connections', 'Models', 'Memory', 'People', 'Security', 'Data retention', 'AI settings', 'Database'])
+    expect(NAV.filter((n) => n.group === 'Settings').map((n) => n.label)).toEqual(['Setup', 'Connections', 'Models', 'Memory', 'People', 'Security', 'Data retention', 'AI settings', 'Database', 'Licence'])
   })
   it('hides owner and desktop items from people who cannot use them', () => {
     const labels = (o: { owner: boolean; desktop: boolean }) => navFor(o).map((n) => n.label)
@@ -22,6 +22,13 @@ describe('navigation', () => {
     expect(labels({ owner: true, desktop: false, hosted: true })).toContain('Security')
     expect(labels({ owner: true, desktop: true })).not.toContain('Security')
     expect(labels({ owner: false, desktop: false })).not.toContain('Security')
+  })
+  it('shows Licence only to the owner of a desktop app that was told who sells it', () => {
+    const has = (o: { desktop: boolean; licence?: boolean; owner?: boolean }) => navFor({ owner: true, ...o }).some((n) => n.label === 'Licence')
+    expect(has({ desktop: true, licence: true })).toBe(true)
+    expect(has({ desktop: true })).toBe(false)
+    expect(has({ desktop: false, licence: true })).toBe(false)
+    expect(has({ desktop: true, licence: true, owner: false })).toBe(false)
   })
   it('hides what cannot work on a hosted server, which has no builder', () => {
     const labels = navFor({ owner: true, desktop: false, hosted: true }).map((n) => n.label)
