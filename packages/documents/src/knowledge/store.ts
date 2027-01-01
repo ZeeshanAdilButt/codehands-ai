@@ -350,6 +350,7 @@ export class KnowledgeStore {
    * Has the chosen model write a line of context for passages that have none of it, some at a time. Call again while `left`
    * is above 0, and make vectors afterwards: the line is part of what is embedded. Each line is kept as soon as it is there,
    * so a stop or an error half way loses nothing that was paid for. `empty` ones got no usable line and are not asked again.
+   * Nothing claims the passages: two requests at the same time both ask the model for the same ones, and both are paid.
    */
   async describe(tenantId: string, base: string, { signal, model = this.o.model?.(tenantId) }: { signal?: AbortSignal; model?: Model } = {}): Promise<{ done: number; empty: number; left: number; tokens: number; costUsd: number }> {
     const db = this.db(tenantId)
