@@ -151,6 +151,24 @@ export function costWords(c: TurnCost): string {
 /** Whether an answer is still being written, so the chat looks again and takes no second message. */
 export const answering = (turns: { status: Status }[] | undefined) => !!turns?.some((t) => t.status === 'pending')
 
+/** What `GET /v1/assistants/tools` gives: the tools that can be ticked, and the connections whose tools it does not know. */
+export interface ToolList { tools: { name: string; description: string; reads: boolean }[]; unlisted: string[] }
+
+/**
+ * The checkboxes of "Other tools". A name that is saved and not on the list stays one of them, so that saving the form
+ * does not drop it without a word.
+ */
+export function toolItems(list: ToolList | undefined, saved: string[]): { value: string; label: string; note?: string }[] {
+  const listed = (list?.tools ?? []).map((t) => {
+    // the first sentence is enough to know a tool by
+    const about = t.description.split(/(?<=\.)\s/)[0] ?? ''
+    const note = [t.reads ? 'Only reads.' : '', about, t.name.startsWith('table-') ? 'Only on the tables ticked above.' : ''].filter(Boolean).join(' ')
+    return { value: t.name, label: t.name, ...(note ? { note } : {}) }
+  })
+  const other = saved.filter((n) => !listed.some((t) => t.value === n)).map((n) => ({ value: n, label: n, ...(list ? { note: 'Saved for this assistant and not on the list of tools here.' } : {}) }))
+  return [...listed, ...other]
+}
+
 /** A chat assistant of a blueprint that was not made, and the reason the server gave. */
 export interface WaitingAssistant { name: string; why: string }
 
