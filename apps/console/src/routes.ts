@@ -1157,6 +1157,8 @@ export function builderRoutes(c: ConsoleContext) {
    * After a workflow went live: makes the chat assistants of its blueprint that were waiting for that, and says which
    * are still waiting and why. The move itself is the API's route, and the screens call this one right after it.
    * A workflow that came from no blueprint, or from one without assistants, has nothing to do here.
+   * An assistant that a person removed from this workspace is not made again, however often this is asked: it is
+   * named in `removed` (left out of the answer when there is none), and it is in neither of the other two lists.
    */
   api.post('/workflows/:name/assistants', async (ctx) => {
     const name = ctx.req.param('name')
@@ -1164,14 +1166,14 @@ export function builderRoutes(c: ConsoleContext) {
     const from = src.kind === 'blueprint' ? src.bp.meta.name : src.kind === 'folder' ? src.blueprint : undefined
     const bp = from ? c.blueprints.get(from) : undefined
     if (!bp?.assistants.length) return ctx.json({ made: [], waiting: [] })
-    const { made, waiting } = (await prepareFor(bp, name)).assistants
+    const { made, waiting, removed } = (await prepareFor(bp, name)).assistants
     // an assistant of the same name that answers with another workflow is left as it is, and that is said too
     const have = await c.p.assistants.list(TT())
     const elsewhere = blueprintUnder(bp, name).assistants.flatMap((a) => {
       const there = have.find((x) => x.name === a.name)
       return there && there.workflow !== a.workflow ? [{ name: a.name, why: `an assistant of that name is there already and answers with the workflow "${there.workflow}", so it was left as it is` }] : []
     })
-    return ctx.json({ made, waiting: [...waiting, ...elsewhere] })
+    return ctx.json({ made, waiting: [...waiting, ...elsewhere], ...(removed?.length ? { removed } : {}) })
   })
 
   /** What a run did, in plain words (the test result panel polls this). */

@@ -114,6 +114,29 @@ describe('a chat blueprint taken with Ask AI, which writes a client folder', () 
   }, 60_000)
 })
 
+describe('a chat assistant of a blueprint that a person removed', () => {
+  const GONE = 'chat-removed'
+
+  it('is not made again by a later move to live or test run, and the route says that it was removed', async () => {
+    await c.p.accounts.createWorkspace({ id: GONE, name: 'Removes the chat' }, 'test')
+    expect((await call('POST', `/api/workflows/${BP}/test-run`, {}, GONE)).status).toBe(202)
+    await c.p.worker.drain()
+    const draft = (await c.p.services.deployments.labels(GONE, BP)).draft!.bundleId
+    await call('POST', `/v1/workflows/${BP}/labels`, { label: 'live', bundleId: draft }, GONE)
+    expect((await call('POST', `/api/workflows/${BP}/assistants`, undefined, GONE)).body).toEqual({ made: ['help-chat'], waiting: [] })
+    expect((await call('DELETE', '/v1/assistants/help-chat', undefined, GONE)).status).toBe(200)
+
+    // the screens ask again after every move to live
+    expect((await call('POST', `/api/workflows/${BP}/assistants`, undefined, GONE)).body).toEqual({ made: [], waiting: [], removed: ['help-chat'] })
+    // a test run prepares the workspace too, and it is not waiting for anything
+    const run = await call('POST', `/api/workflows/${BP}/test-run`, {}, GONE)
+    expect(run.status).toBe(202)
+    expect(run.body.assistantsWaiting).toBeUndefined()
+    await c.p.worker.drain()
+    expect((await call('GET', '/v1/assistants', undefined, GONE)).body.assistants).toEqual([])
+  }, 60_000)
+})
+
 describe('a blueprint whose workflow runs under another name', () => {
   const bp = blueprints.find((b) => b.meta.name === BP)!
 

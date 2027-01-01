@@ -296,7 +296,8 @@ answer and says nothing about how a real model would do.
 - The retention rules of a workspace do not reach conversations. Turns stay until their assistant is removed,
   also after the data of their runs was purged.
 - Removing an assistant removes its conversations and turns. It does not take away its workflow, and it does not
-  cancel runs that still wait for a person: their reviews stay in the queue.
+  cancel runs that still wait for a person: their reviews stay in the queue. An assistant that came with a blueprint
+  and was removed is not made again when the console sets the workspace up the next time (see docs/blueprints.md).
 - The list of conversations is not brought up to date: a conversation shows `waiting-person` there until it is
   opened after the person answered.
 - A replay of a turn's run is a run like any other. It writes nothing into the conversation.
