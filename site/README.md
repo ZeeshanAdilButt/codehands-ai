@@ -24,6 +24,7 @@ Plain HTML, CSS and two scripts in `public/`. There is no build step, no trackin
 - Each section has one sentence under its title and one thing to press. More detail opens on request.
 - Little moves by itself: the three tabs of the first screen (two rounds, then they stop, and they stop for good when the visitor picks one), the loop, the limits picture and the row of coming connections. They move only while they are in view, each has a Pause button, and they stand still when the visitor asks for less motion. Other movement plays once when a section comes into view.
 - The page shows its finished state without scripts: all dots filled, all text there, the first picture shown. Script only adds the movement.
+- Wording: plain words, one idea in a sentence, one line under a title. The step names in the sample runs are the real ones from `blueprints/`, and the numbers and sentences of the receipt test are measured, so shorten around them and never reword them. A text that also stands in `site.js` must say the same in both places.
 - No red and no green. Right, wrong, passed and failed are told by an icon and a word, in white, grey and a little yellow.
 - Every feature tile in "What you can build" has one mark in `data-mark`: `now` (in the app today), `works` (being built, not in main) or `soon`. Change the mark when the code lands, never before.
 - The pins on the app pictures are placed in percent by classes in `site.css` (`pin-build-1` and so on), once for the wide picture and once for the phone crop. Check them again when a screenshot is taken again.
