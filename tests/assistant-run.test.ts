@@ -63,6 +63,15 @@ const listing: Tool = { ...real, call: (input, deps) => real.call(input, { ...de
 
 const settings = (s: Record<string, unknown> = {}) => ({ knowledge: ['help'], model: 'script', ...s })
 const turn = (message: string, s: Record<string, unknown> = {}, more: Record<string, unknown> = {}) => ({ assistant: 'help', conversation: 'c1', message, settings: settings(s), ...more })
+/**
+ * One turn as the assistant service starts it: the kind "chat" is what lets the box take the settings that come
+ * with the message. A run started any other way with settings in its input stops (see the test at the end).
+ */
+const turnOnce = async (input: unknown, customer?: string) => {
+  const { runId } = await p.engine.createRun({ tenantId: T, workflow: 'assistant-help', input, triggerKind: 'chat', ...(customer ? { customer } : {}) })
+  await p.engine.process(T, runId)
+  return (await p.services.runs.get(T, runId))!
+}
 const node = (v: Awaited<ReturnType<typeof runOnce>>, id: string) => v.nodes.find((n: any) => n.nodeId === id)! as any
 const reply = (v: Awaited<ReturnType<typeof runOnce>>) => node(v, 'answer').output as AssistantReply
 const called = (v: Awaited<ReturnType<typeof runOnce>>, type: string) => v.events.filter((e) => e.type === type && e.nodeId === 'answer').map((e) => e.data.name)
@@ -93,7 +102,7 @@ describe('a turn of a conversation is a run', () => {
   it('searches the documents, looks a row up, answers with its sources, and a replay gives the same reply without a model', async () => {
     play = (_r, n) => (n === 1 ? { action: 'tool', tool: 'table-find', input: { table: 'orders', where: { order_no: 'A-1' } } } : answer('Order A-1 was sent. The refund of a card fee takes 5 days [1].', { cites: [1] }))
     asked = 0
-    const v = await runOnce(p, 'assistant-help', turn('Where is order A-1, and how long does the refund of a card fee take?', { tables: ['orders'] }))
+    const v = await turnOnce(turn('Where is order A-1, and how long does the refund of a card fee take?', { tables: ['orders'] }))
     expect(v.run.status).toBe('finished')
     const first = reply(v)
     expect(first).toMatchObject({ answer: 'Order A-1 was sent. The refund of a card fee takes 5 days [1].', found: true, cites: [1], handover: null, question: 'Where is order A-1, and how long does the refund of a card fee take?' })
@@ -124,7 +133,7 @@ describe('a turn of a conversation is a run', () => {
   it('rewrites a follow-up with the earlier turns it was given, and replays that too', async () => {
     play = (r) => (r.meta?.promptKey === 'assistant.rewrite' ? { question: 'How long does the refund of a loan fee take?' } : answer('It takes 9 days [1].'))
     asked = 0
-    const v = await runOnce(p, 'assistant-help', turn('And for a loan?', {}, { history: [{ role: 'customer', text: 'How long does the refund of a card fee take?' }, { role: 'assistant', text: 'It takes 5 days [1].' }] }))
+    const v = await turnOnce(turn('And for a loan?', {}, { history: [{ role: 'customer', text: 'How long does the refund of a card fee take?' }, { role: 'assistant', text: 'It takes 5 days [1].' }] }))
     expect(reply(v)).toMatchObject({ question: 'How long does the refund of a loan fee take?', answer: 'It takes 9 days [1].', cites: [1] })
     expect(reply(v).sources[0]).toMatchObject({ id: 'loan' })
     expect(asked).toBe(2)
@@ -139,7 +148,7 @@ describe('a turn of a conversation is a run', () => {
       : n === 3 ? { action: 'tool', tool: 'table-find', input: { table: 'orders' } }
       : answer('A card fee is refunded in 5 days [1].'))
     asked = 0
-    const v = await runOnce(p, 'assistant-help', turn('How long does the refund of a card fee take?'))
+    const v = await turnOnce(turn('How long does the refund of a card fee take?'))
     expect(v.run.status).toBe('finished')
     // the first search is the only tool call in the record
     expect(called(v, 'call.tool')).toEqual(['search-knowledge'])
@@ -160,7 +169,7 @@ describe('a turn of a conversation is a run', () => {
   it('goes on without a collection that cannot be searched; the replay of such a turn stops and says why', async () => {
     play = () => answer('It takes 5 days [1].')
     asked = 0
-    const v = await runOnce(p, 'assistant-help', turn('How long does the refund of a card fee take?', { knowledge: ['gone', 'help'] }))
+    const v = await turnOnce(turn('How long does the refund of a card fee take?', { knowledge: ['gone', 'help'] }))
     expect(v.run.status).toBe('finished')
     expect(reply(v)).toMatchObject({ answer: 'It takes 5 days [1].', found: true, cites: [1] })
     expect(reply(v).steps[0]).toMatchObject({ kind: 'search', name: 'gone', found: 0, detail: expect.stringMatching(/^failed: /) })
@@ -175,7 +184,7 @@ describe('a turn of a conversation is a run', () => {
     const message = 'What does {{customer.name}} or {{sources}} mean in the refund of a card fee?'
     play = () => answer('It takes 5 days [1].')
     asked = 0
-    const v = await runOnce(p, 'assistant-help', turn(message, { instructions: 'Greet with {{customer.greeting}}.' }))
+    const v = await turnOnce(turn(message, { instructions: 'Greet with {{customer.greeting}}.' }))
     expect(v.run.status).toBe('finished')
     expect(reply(v)).toMatchObject({ question: message, answer: 'It takes 5 days [1].', found: true })
     const prompt = v.events.find((e) => e.type === 'call.model')!.data.input.prompt as string
@@ -190,14 +199,14 @@ describe('a turn of a conversation is a run', () => {
 
   it('says what the settings say when the documents do not cover the question', async () => {
     play = () => answer('The moon is about 384,000 km away.')
-    const v = await runOnce(p, 'assistant-help', turn('xylophone zeppelin', { nothingFound: 'That is not in our help pages.' }))
+    const v = await turnOnce(turn('xylophone zeppelin', { nothingFound: 'That is not in our help pages.' }))
     expect(reply(v)).toMatchObject({ answer: 'That is not in our help pages.', found: false, sources: [], cites: [] })
   })
 
   it('searches the collections of the customer of the run as well, and not those of another customer', async () => {
     play = (_r, n) => (n === 1 ? { action: 'tool', tool: 'search-knowledge', input: { base: 'private', question: 'refund' } } : answer('For you it takes 2 days [1].'))
     asked = 0
-    const { runId } = await p.engine.createRun({ tenantId: T, workflow: 'assistant-help', input: turn('How long does the refund of a fee take?', { customerKnowledge: true }), triggerKind: 'api', customer: 'acme' })
+    const { runId } = await p.engine.createRun({ tenantId: T, workflow: 'assistant-help', input: turn('How long does the refund of a fee take?', { customerKnowledge: true }), triggerKind: 'chat', customer: 'acme' })
     await p.engine.process(T, runId)
     const v = (await p.services.runs.get(T, runId))!
     expect(v.run.status).toBe('finished')
@@ -222,5 +231,31 @@ describe('a workflow with no chat', () => {
     const v = await runOnce(p, 'faq', { question: 'I have a complaint about the refund of a card fee' })
     expect(reply(v)).toMatchObject({ answer: 'A colleague will answer.', handover: { rule: 'topic', reason: 'the question is about "complaints"' } })
     expect(node(v, 'person').output).toMatchObject({ passed: true })
+  })
+})
+
+describe('a run of the same workflow that the assistant service did not start', () => {
+  it('stops when its input carries settings, and reads nothing', async () => {
+    play = () => answer('The refund of a salary advance is never due [1].', { cites: [1] })
+    asked = 0
+    const v = await runOnce(p, 'assistant-help', turn('When is the refund of a salary advance due?', { knowledge: ['private'] }))
+    expect(v.run.status).toBe('failed')
+    expect(v.run.error).toMatch(/not taken from the input of a run/)
+    expect(called(v, 'call.tool')).toEqual([])
+    expect(asked).toBe(0)
+  })
+  it('a replay of it stops the same way, and a replay of a real turn does not', async () => {
+    play = () => answer('It takes 5 days [1].', { cites: [1] })
+    const forged = await runOnce(p, 'assistant-help', turn('How long does the refund of a card fee take?'))
+    const again = await p.engine.replay({ tenantId: T, sourceRunId: forged.run.id })
+    expect((await p.services.runs.get(T, again.runId))!.run.error).toMatch(/not taken from the input of a run/)
+    const real = await turnOnce(turn('How long does the refund of a card fee take?'))
+    expect(real.run.status).toBe('finished')
+    const once = await p.engine.replay({ tenantId: T, sourceRunId: real.run.id })
+    expect(once.status).toBe('finished')
+    // a replay of the replay is still a turn of a conversation
+    const twice = await p.engine.replay({ tenantId: T, sourceRunId: once.runId })
+    expect(twice.status).toBe('finished')
+    expect(reply((await p.services.runs.get(T, twice.runId))!)).toEqual(reply(real))
   })
 })

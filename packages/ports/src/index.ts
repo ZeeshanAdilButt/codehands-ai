@@ -223,6 +223,12 @@ export interface ComponentContext {
   feedback: string[]
   customer?: string
   /**
+   * True when the run is a turn of a conversation that the assistant service started, or a replay of such a run.
+   * The engine sets it from how the run was started, never from the input, so a caller of the route that starts
+   * runs cannot claim it. Only then does the assistant box take the settings that came with the message.
+   */
+  chatTurn?: boolean
+  /**
    * Fires when this try is over: it took longer than the box's `timeout`, or the pass stopped. Every other member here
    * already refuses from then on; a box that waits on something of its own should watch it too.
    */

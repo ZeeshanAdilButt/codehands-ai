@@ -340,7 +340,7 @@ export class RunEngine {
       const reviewIds = Object.entries(compiled.ir.nodes).filter(([, n]) => registry.get(n.use)?.kind === 'review').map(([id]) => id)
       const waitsFor = Object.values(compiled.ir.nodes).filter((n) => registry.get(n.use)?.kind === 'wait' && isPath(n.in.sent)).map((n) => splitPath(n.in.sent as string)[1]!)
       const env: RunEnv = {
-        tenantId, runId, workflow: run.workflow, db, customer: run.customer ?? undefined, customerPin, strict: run.mode !== 'live', environment: STAGING_LABELS.includes(run.meta?.label ?? 'live') ? 'staging' : 'live',
+        tenantId, runId, workflow: run.workflow, db, customer: run.customer ?? undefined, chatTurn: run.trigger_kind === 'chat' || (run.mode === 'replay' && run.meta?.replay?.chatTurn === true), customerPin, strict: run.mode !== 'live', environment: STAGING_LABELS.includes(run.meta?.label ?? 'live') ? 'staging' : 'live',
         tuning: withTried(bundle.tuning, tried), triedPrompts: replay ? replay.promptTexts : tried?.prompts, tracker, broker, replay, reviewIds, asking: new Set(waitsFor), signal, checkCancelled,
       }
       const graph = buildGraph(compiled, registry, new Harness({ ...this.d, registry, sink, startCalled: (o) => this.startCalled(run as any, o) }), env, saver)
@@ -463,7 +463,8 @@ export class RunEngine {
       bundleId: o.bundleId ?? src.bundle_id ?? undefined, mode: 'replay', parentRunId: o.sourceRunId,
       // the versions the first run had, also for a prompt that is tried with another text
       customerPin: this.pinOf(o.tenantId, src as { id: string }), recognised: src.meta?.recognised,
-      meta: { replay: { sourceRunId: o.sourceRunId, promptTexts: o.promptTexts, useBundlePrompts: o.useBundlePrompts, allowLiveModel: o.allowLiveModel !== false }, ...(o.nodeConfig ? { try: { prompts: o.promptTexts, nodeConfig: o.nodeConfig } } : {}) },
+      // a replay of a turn of a conversation is one too, also a replay of that replay: the input is the recorded one
+      meta: { replay: { sourceRunId: o.sourceRunId, promptTexts: o.promptTexts, useBundlePrompts: o.useBundlePrompts, allowLiveModel: o.allowLiveModel !== false, ...(src.trigger_kind === 'chat' || src.meta?.replay?.chatTurn === true ? { chatTurn: true } : {}) }, ...(o.nodeConfig ? { try: { prompts: o.promptTexts, nodeConfig: o.nodeConfig } } : {}) },
     })
     const r = await this.process(o.tenantId, runId)
     return { runId, status: r.status }

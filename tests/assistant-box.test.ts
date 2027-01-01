@@ -12,11 +12,11 @@ import chat from '../packages/components/src/triggers/chat.ts'
  */
 type Script = (req: ModelRequest, key: string, n: number) => unknown
 
-function rig(script: Script, o: { tools?: Record<string, (input: any) => unknown>; customer?: string } = {}) {
+function rig(script: Script, o: { tools?: Record<string, (input: any) => unknown>; customer?: string; chatTurn?: boolean } = {}) {
   const calls: { key: string; prompt: string; model: string }[] = []
   const toolCalls: { name: string; input: any }[] = []
   const ctx: any = {
-    tenantId: 't', runId: 'r1', nodeId: 'answer', attempt: 1, feedback: [], dryRun: false, customer: o.customer,
+    tenantId: 't', runId: 'r1', nodeId: 'answer', attempt: 1, feedback: [], dryRun: false, customer: o.customer, chatTurn: o.chatTurn ?? true,
     prompt: async (key: string, vars: Record<string, unknown>) => ({ key, text: renderTemplate(assistantPrompts[key]!, vars), template: assistantPrompts[key]!, versions: [], memoryIds: [] }),
     model: {
       generate: async (req: ModelRequest) => {
@@ -442,5 +442,20 @@ describe('the collections of the customer', () => {
   it('the tool lists nothing when the knowledge service cannot list, and fails when there is none', async () => {
     expect(await listKnowledge.call({}, deps({ search: async () => NONE }))).toEqual({ bases: [] })
     await expect(listKnowledge.call({}, deps())).rejects.toThrow(/knowledge service/)
+  })
+})
+
+describe('settings that come with the input', () => {
+  it('stop the box in a run that is not a turn of a conversation, before anything is searched or asked', async () => {
+    const r = rig(() => answer('It takes 5 days [1].'), { tools: { 'search-knowledge': search({ help: HELP }) }, chatTurn: false })
+    await expect(r.turn({ message: 'How long does the refund of a card fee take?', settings: { knowledge: ['help'] } })).rejects.toThrow(/not taken from the input of a run/)
+    expect(r.toolCalls).toEqual([])
+    expect(r.calls).toEqual([])
+  })
+  it('are not needed there: the settings written in the workflow are used', async () => {
+    const r = rig(() => answer('It takes 5 days [1].', { cites: [1] }), { tools: { 'search-knowledge': search({ help: HELP }) }, chatTurn: false })
+    const reply = await r.turn({ message: 'How long does the refund of a card fee take?' }, { assistant: { knowledge: ['help'] } })
+    expect(reply.found).toBe(true)
+    expect(r.toolCalls.map((t) => t.input.base)).toEqual(['help'])
   })
 })
