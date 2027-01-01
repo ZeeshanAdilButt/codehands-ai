@@ -13,7 +13,7 @@ import { compileWorkflow } from '@ap/runtime'
 import { parseWorkflowYaml } from '@ap/core'
 import {
   ADMIN_SEES, ASSISTANT_TOOLS, CUSTOMER_SEES, CUT_WAYS, DEFAULT_CUT, KNOWLEDGE_TOOLS, ProcessSpecSchema, RERANK_WAYS, SEARCH_WAYS, STRICT_LEVELS, SYSTEM_PROMPT, TRIGGER_KINDS, WHEN_TO_USE,
-  applyPatch, applyReply, buildTurnPrompt, catalogOf, catalogText, diffSpecs, emptySpec, explainFile, generateClientFiles, madeUpInput, needsProblems, newInterview, parseReply, tablesToMake, takeTurn, workspaceProblems, writeClientFiles,
+  applyPatch, applyReply, buildTurnPrompt, catalogOf, catalogText, diffSpecs, emptySpec, explainError, explainFile, generateClientFiles, madeUpInput, needsProblems, newInterview, parseReply, tablesToMake, takeTurn, workspaceProblems, writeClientFiles,
   type InterviewState, type ProcessSpec, type WorkspaceFacts,
 } from '../src/index.ts'
 import { SCRIPT_REPLIES } from './fixture.ts'
@@ -534,6 +534,14 @@ describe('each check in code', () => {
 
   it('an assistant may read something', () => {
     expect(broken({ ...assistant({ knowledge: [] }) })).toThrow(/may read nothing/)
+  })
+
+  it('a setting of a collection or an assistant that the builder does not know is refused by its name, not dropped', () => {
+    const why = (patch: object) => { try { applyPatch(ok, patch); return 'accepted' } catch (e) { return explainError(e) } }
+    // the blueprint entry has "customer"; dropped here, the collection would be made for every customer
+    expect(why(collection({ customer: 'acme' }))).toMatch(/^knowledge\.0: "customer" is not a setting of a collection that the builder knows, so it would be lost\. For "customer": for a collection that each customer has for themselves send "perCustomer": true/)
+    expect(why(assistant({ model: 'a-model', temperature: 0 }))).toMatch(/^assistants\.0: "model", "temperature" are not a setting of an assistant that the builder knows/)
+    expect(why(collection({ title: 'Help centre' }))).toBe('accepted')
   })
 
   it('the tools of an assistant hold only what it has anyway, and a tool is not something to read', () => {

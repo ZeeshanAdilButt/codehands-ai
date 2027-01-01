@@ -128,6 +128,7 @@ A patch adds, changes and removes a collection or an assistant by `name`, like t
 | Once the spec has a decision, every box that uses `code/search-knowledge` names a collection of the spec in `config.base`, and not one that each customer has for themselves. So "no documents" cannot be said about a workflow that searches some | `needsProblems` |
 | The decision, every collection and every assistant has a `why` | `needsProblems` |
 | Settings hold only values the knowledge store accepts (the way of cutting, the ways of searching, the limits of every number, an overlap of at most half the size) | the patch schema and `needsProblems` |
+| A collection or an assistant holds only settings the builder knows. Another key is refused by its name, not dropped: a dropped `customer` would make for every customer a collection that was meant for one | the patch schema (`removableKnown` in `spec.ts`) |
 | Settings come with `settingsWhy`, what a customer sees with `showWhy`, an open route with `apiWhy` | `needsProblems` |
 | An assistant names only collections the spec has, and may read something: a collection or a table. A tool is not something to read | `needsProblems` |
 | The `tools` of an assistant hold nothing but `search-knowledge` and `table-find`, which an assistant has anyway for its collections and tables and which only read. Any other name is refused: the assistant box would pass it on, and the platform has tools that change rows (`table-insert`, `table-update`, `table-claim`). A person hands those out under Assistants | `needsProblems` |

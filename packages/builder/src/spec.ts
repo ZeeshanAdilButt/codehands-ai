@@ -144,6 +144,27 @@ export const emptySpec = (): ProcessSpec => ProcessSpecSchema.parse({})
 
 /** A patch: each array item says which one it changes by its key; `remove: true` deletes it. */
 const removable = <T extends z.ZodRawShape>(shape: T) => z.object({ ...shape, remove: z.boolean().optional() })
+
+/** What to send in place of a setting the builder does not know, where the model most likely meant something it does know. */
+const INSTEAD: Record<string, string> = {
+  customer: 'for a collection that each customer has for themselves send "perCustomer": true. A collection of one named customer is made by a person under Knowledge',
+  access: 'who may open a collection is set by a person under Knowledge',
+}
+
+/**
+ * A patch entry of a list that decides who reads what (collections, assistants). A setting the builder does not know
+ * is refused by its name and goes back to the model, where the other lists drop it: a dropped "customer" would make
+ * for every customer a collection that was meant for one.
+ */
+const removableKnown = <T extends z.ZodRawShape>(shape: T, what: string) =>
+  z.strictObject({ ...shape, remove: z.boolean().optional() }, {
+    error: (issue) => {
+      if (issue.code !== 'unrecognized_keys') return undefined
+      const keys = (issue as { keys?: string[] }).keys ?? []
+      const instead = keys.filter((k) => INSTEAD[k]).map((k) => ` For "${k}": ${INSTEAD[k]}.`).join('')
+      return `${keys.map((k) => `"${k}"`).join(', ')} ${keys.length === 1 ? 'is' : 'are'} not a setting of ${what} that the builder knows, so ${keys.length === 1 ? 'it' : 'they'} would be lost.${instead} It knows: ${Object.keys(shape).join(', ')}`
+    },
+  })
 export const SpecPatchSchema = z.object({
   name: ProcessSpecSchema.shape.name,
   title: z.string().optional(),
@@ -158,8 +179,8 @@ export const SpecPatchSchema = z.object({
   facts: FactsSchema.optional(),
   /** Only what changed of the decision. */
   needs: NeedsSchema.partial().optional(),
-  knowledge: z.array(removable({ ...KnowledgeSpecSchema.shape })).optional(),
-  assistants: z.array(removable({ ...AssistantSpecSchema.shape })).optional(),
+  knowledge: z.array(removableKnown({ ...KnowledgeSpecSchema.shape }, 'a collection')).optional(),
+  assistants: z.array(removableKnown({ ...AssistantSpecSchema.shape }, 'an assistant')).optional(),
 })
 export type SpecPatch = z.infer<typeof SpecPatchSchema>
 
