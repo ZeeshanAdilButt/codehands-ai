@@ -1,4 +1,5 @@
 import { useGet, when } from './api'
+import { browserShell } from './browser-shell'
 import type { Step } from './checklist'
 import { doStep, useSetup } from './Setup'
 import { RunWithOffer } from './RunWith'
@@ -16,7 +17,13 @@ const THREE: { title: string; says: string; ids: string[] }[] = [
   { title: 'Try it, then switch it on', says: 'Run it on one example, look at the result, and make it live when it is right.', ids: ['run', 'live'] },
 ]
 
-function StartHere({ next }: { next?: Step }) {
+/** In one browser tab there is no AI until the visitor has put in a key. The sample runs without one, so it comes first. */
+function sampleFirst(next: Step | undefined, sample?: boolean): Step | undefined {
+  return next?.id === 'ai' && sample ? { ...next, why: 'See a sample first: an order with an unknown product, which stops and asks you. To describe your own work, Ask AI needs an API key of yours. It stays in this browser.', href: '#/workflow/order-intake?test=1', cta: 'Run a sample' } : next
+}
+
+function StartHere({ next: first, sample }: { next?: Step; sample?: boolean }) {
+  const next = sampleFirst(first, sample)
   const at = next ? THREE.findIndex((g) => g.ids.includes(next.id)) : -1
   return (
     <section className="start" aria-label="Your first workflow">
@@ -24,7 +31,7 @@ function StartHere({ next }: { next?: Step }) {
         <div key={g.title} className={`start-step${i === at ? ' now' : ''}`} aria-current={i === at ? 'step' : undefined}>
           <h2><span>{i < at ? <Icon name="check" size={15} /> : i + 1}</span>{g.title}{i < at && <span className="sr"> (done)</span>}</h2>
           <p>{next && i === at && next.id !== g.ids[g.ids.length - 1] ? next.why : g.says}</p>
-          {!next && i === 0 && <Skeleton h={36} w={160} />}{next && i === at && <span className="row"><LinkButton variant="primary" href={next.href} onClick={doStep(next)}>{next.cta}</LinkButton>{i === 0 && <LinkButton variant="quiet" href="#/blueprints">Start from a blueprint</LinkButton>}</span>}
+          {!next && i === 0 && <Skeleton h={36} w={160} />}{next && i === at && <span className="row"><LinkButton variant="primary" href={next.href} onClick={doStep(next)}>{next.cta}</LinkButton>{i === 0 && (sample && first?.id === 'ai' ? <LinkButton variant="quiet" href={first.href}>{first.cta}</LinkButton> : <LinkButton variant="quiet" href="#/blueprints">Start from a blueprint</LinkButton>)}</span>}
         </div>
       ))}
     </section>
@@ -84,7 +91,8 @@ export function Home({ projects, owner }: { projects?: ProjectsInfo; owner: bool
   const line = !needsLoaded || !w ? (unread ? 'The numbers could not be loaded.' : 'Loading the numbers') : fresh ? 'Nothing has run here yet.' : `${waiting ? `${plural(waiting, 'review')} ${waiting === 1 ? 'waits' : 'wait'} for you.` : 'Nothing waits for you.'} ${w.total ? `${failed ? failed.toLocaleString() : 'None'} of ${plural(w.total, 'run')} failed this week.` : 'No runs this week.'}`
 
   // the rest of the setup is under Settings: Home shows the way only while there is nothing else to show
-  const setup = !fresh || !listed ? null : !stepsLoaded ? (builder ? <StartHere /> : <Skeleton h={64} />) : next && (builder ? <StartHere next={next} /> : (
+  const sample = !!browserShell() && !!workflows.data?.some((w) => w.name === 'order-intake')
+  const setup = !fresh || !listed ? null : !stepsLoaded ? (builder ? <StartHere /> : <Skeleton h={64} />) : next && (builder ? <StartHere next={next} sample={sample} /> : (
     <section className="next-step" aria-label="Next step">
       <div className="col" style={{ gap: 0 }}><b>{next.title}</b><p>{next.why}</p></div>
       <LinkButton variant="primary" href={next.href} onClick={doStep(next)}>{next.cta}</LinkButton>

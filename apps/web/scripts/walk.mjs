@@ -92,6 +92,9 @@ try {
   console.log(`    first start ${await took(page)} ms`)
   await picture(page, 'home')
   step('the first visit shows Home')
+  await main(page).getByRole('link', { name: 'Run a sample' }).click()
+  await page.getByLabel('Sample').waitFor()
+  step('the first button goes to a sample that needs no key')
 
   await open(page, '/workflow/order-intake')
   await sees(page, 'order-intake')
