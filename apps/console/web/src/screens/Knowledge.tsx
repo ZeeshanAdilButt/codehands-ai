@@ -1,39 +1,20 @@
 import { useEffect, useRef, useState } from 'react'
 import { DEL, PATCH, POST, go, useGet } from '../api'
 import { browserShell } from '../browser-shell'
-import { PassageText, Passages, WAY, under, type Answer } from '../Passages'
-import { Async, EmptyState, ScrollTable, Section, ago, exact, num, plural, useAct } from '../operate-ui'
+import { ModelSelect, useAskable } from '../KnowledgeModel'
+import { PassageText, Passages, under, type Answer } from '../Passages'
+import { modelLabel } from '../RunWith'
+import { CUTS, WAY, at, sortWork, wayNames, type Base, type Chunking, type Cut, type Doc, type Full, type Settings, type Way } from '../knowledge'
+import { Async, EmptyState, Section, ago, exact, num, plural, useAct } from '../operate-ui'
 import { Button, Chip, DataTable, Dialog, Fact, Facts, Field, Icon, IconButton, Input, Menu, Notice, PageHeader, Select, Tabs, Textarea, confirmDialog, toast } from '../ui'
 import { useWorkflowNames } from '../workflow-names'
+import { Compare } from './KnowledgeCompare'
 
-type Cut = 'headings' | 'paragraphs' | 'sentences' | 'size' | 'document'
-type Way = 'keyword' | 'fuzzy' | 'meaning'
-interface Chunking { by: Cut; size: number; overlap: number }
-interface Settings {
-  chunk: Chunking
-  search: { methods: Way[]; take: number; candidates: number; perDocument: number; strictness: 'loose' | 'normal' | 'strict' }
-  embedding: { provider: 'openai' | 'compatible'; model: string } | null
-}
-interface Base { name: string; title: string; settings: Settings; documents: number; passages: number; withoutVector: number; embeddedTokens: number; updatedAt: string }
-interface Doc { id: string; title: string; filename: string | null; tags: string[]; enabled: boolean; characters: number; passages: number; withoutVector: number; warnings: string[]; updatedAt: string }
-interface Full extends Base { documentList: Doc[]; usedBy: { workflow: string; label: string }[]; embeddings: { ready: { openai: boolean; compatible: boolean }; openai: { model: string; usdPerMTok: number }[] } }
-interface Question { id: number; question: string; documents: string[] }
-interface Compared { questions: Question[]; warnings: string[]; ways: { chunk: Chunking; methods: Way[]; current: boolean; passages: number; right: number; mrr: number; places: number[] }[] }
-
-const CUTS: Record<Cut, [string, string]> = {
-  headings: ['By heading', 'A passage never crosses a heading and keeps the headings above it. Best for policies, manuals and help articles.'],
-  paragraphs: ['By paragraph', 'Whole paragraphs, put together up to the size. Best for text without headings.'],
-  sentences: ['By sentence', 'Whole sentences, put together up to the size. Best for long running text.'],
-  size: ['By size only', 'Cut at the size, between two words. For text without any structure.'],
-  document: ['Not at all', 'One passage for each document. Best for short questions and answers.'],
-}
 const METHODS: Record<Way, string> = {
   keyword: 'Ranks by the words of the question, and rare words count more (BM25). Best for names, codes and exact terms.',
   fuzzy: 'The same, and a mistyped word counts as the closest word in your documents.',
   meaning: 'Finds passages that say the same in other words (embeddings). Needs a model below.',
 }
-const wayNames = (m: Way[]) => m.map((x, i) => (i ? WAY[x]!.toLowerCase() : WAY[x])).join(' + ')
-const at = (base: string, rest = '') => `/v1/knowledge/${encodeURIComponent(base)}${rest}`
 const link = (base: string, doc?: string) => `#/knowledge/${encodeURIComponent(base)}${doc ? `/${encodeURIComponent(doc)}` : ''}`
 const ACCEPT = '.pdf,.docx,.xlsx,.md,.txt,.csv,.html,.htm'
 
@@ -92,13 +73,22 @@ export function KnowledgeBase({ name }: { name: string }) {
   const d = b.data
   if (!d) return <><PageHeader title={b.error ? 'Knowledge base' : <span className="muted">Loading</span>} breadcrumbs={crumbs} /><Async state={b} what="the knowledge base" rows={8}>{() => null}</Async></>
 
-  /** Makes the vectors a few dozen passages at a time, so that a stop half way loses nothing. */
-  const vectors = async () => {
-    for (let left = 1; left > 0;) {
-      const r = await POST<{ left: number; done: number }>(at(name, '/vectors'))
-      left = r.done ? r.left : 0
-      if (left) setSending(`Preparing search by meaning, ${plural(left, 'passage')} to go`)
+  /** Some passages at a time, so that a stop half way loses nothing. The lines come first, because they are embedded too. */
+  const prepare = async (s: Settings) => {
+    for (const [on, path, what] of [[s.context, '/context', 'Writing the lines of context'], [s.embedding, '/vectors', 'Preparing search by meaning']] as const) {
+      if (!on) continue
+      setSending(what)
+      for (let left = 1; left > 0;) {
+        const r = await POST<{ left: number; done: number }>(at(name, path))
+        left = r.done ? r.left : 0
+        if (left) setSending(`${what}, ${plural(left, 'passage')} to go`)
+      }
     }
+  }
+  const prepared = async (s: Settings) => {
+    try { await prepare(s) } catch (e) { toast((e as Error).message, true) }
+    setSending(undefined)
+    b.reload()
   }
   const upload = async (files: FileList | null) => {
     const wrong: string[] = []
@@ -114,7 +104,7 @@ export function KnowledgeBase({ name }: { name: string }) {
         done++
       } catch (e) { const why = (e as Error).message; wrong.push(why.startsWith(f.name) ? why : `${f.name}: ${why}`) }
     }
-    try { if (done && d.settings.embedding) await vectors() } catch (e) { wrong.push((e as Error).message) }
+    try { if (done) await prepare(d.settings) } catch (e) { wrong.push((e as Error).message) }
     setSending(undefined)
     if (picker.current) picker.current.value = ''
     if (done) toast(`${plural(done, 'document')} added.`)
@@ -137,15 +127,15 @@ export function KnowledgeBase({ name }: { name: string }) {
         </>} />
       <input ref={picker} type="file" multiple accept={ACCEPT} hidden aria-label="Files to add" onChange={(e) => void upload(e.target.files)} />
       {sending && <Notice><span role="status">{sending}</span></Notice>}
-      {!sending && d.withoutVector > 0 && <Notice tone="warn" action={<Button size="sm" onClick={async () => { setSending('Preparing search by meaning'); try { await vectors() } catch (e) { toast((e as Error).message, true) } setSending(undefined); b.reload() }}>Prepare them</Button>}>{plural(d.withoutVector, 'passage')} cannot be found by meaning yet.</Notice>}
+      {!sending && d.withoutVector + d.withoutContext > 0 && <Notice tone="warn" action={<Button size="sm" onClick={() => void prepared(d.settings)}>Prepare them</Button>}>{[d.withoutContext && `${plural(d.withoutContext, 'passage')} without a line of context yet.`, d.withoutVector && `${plural(d.withoutVector, 'passage')} cannot be found by meaning yet.`].filter(Boolean).join(' ')}</Notice>}
       <Tabs<Tab> label="Knowledge base" value={tab} onChange={setTab} tabs={[['documents', 'Documents', d.documents], ['try', 'Try a question'], ['compare', 'Compare ways to search'], ['settings', 'Settings']]} />
       <div role="tabpanel" className="col" style={{ gap: 'var(--s5)' }}>
         {tab === 'documents' && <Documents d={d} busy={busy} act={act} />}
         {tab === 'try' && <Try d={d} />}
         {tab === 'compare' && <Compare d={d} />}
-        {tab === 'settings' && <SettingsForm key={JSON.stringify(d.settings)} d={d} saved={async (s) => { if (s.embedding && s.withoutVector) { setSending('Preparing search by meaning'); try { await vectors() } catch (e) { toast((e as Error).message, true) } setSending(undefined) } b.reload() }} />}
+        {tab === 'settings' && <SettingsForm key={JSON.stringify(d.settings)} d={d} saved={async (x) => { if (x.withoutVector + x.withoutContext > 0) await prepared(x.settings); else b.reload() }} />}
       </div>
-      {writing && <WriteText base={name} onClose={() => setWriting(false)} done={async () => { setWriting(false); if (d.settings.embedding) await vectors().catch((e) => toast((e as Error).message, true)); b.reload() }} />}
+      {writing && <WriteText base={name} onClose={() => setWriting(false)} done={async () => { setWriting(false); await prepared(d.settings) }} />}
     </>
   )
 }
@@ -197,18 +187,20 @@ function WriteText({ base, onClose, done }: { base: string; onClose: () => void;
 function Try({ d }: { d: Full }) {
   const [question, setQuestion] = useState('')
   const [methods, setMethods] = useState<Way[]>(d.settings.search.methods)
+  const model = d.settings.search.rerank
+  const [sort, setSort] = useState(true)
   const [answer, setAnswer] = useState<Answer>()
   const [busy, setBusy] = useState(false)
   const ask = async () => {
     if (!question.trim() || !methods.length || busy) return
     setBusy(true)
-    try { setAnswer(await POST<Answer>(at(d.name, '/search'), { question, settings: { methods } })) } catch (e) { toast((e as Error).message, true) } finally { setBusy(false) }
+    try { setAnswer(await POST<Answer>(at(d.name, '/search'), { question, settings: { methods, ...(model && !sort ? { rerank: null } : {}) } })) } catch (e) { toast((e as Error).message, true) } finally { setBusy(false) }
   }
   return (
     <>
       <form className="kn-ask" onSubmit={(e) => { e.preventDefault(); void ask() }}>
         <Field label="A question, or a message a customer could send"><Textarea rows={3} value={question} onChange={(e) => setQuestion(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void ask() } }} /></Field>
-        <div className="kn-ways" role="group" aria-label="Search by">{(['keyword', 'fuzzy', 'meaning'] as const).map((m) => <label key={m} className="check-row"><input type="checkbox" checked={methods.includes(m)} disabled={m === 'meaning' && !d.settings.embedding} onChange={(e) => setMethods(e.target.checked ? [...methods, m] : methods.filter((x) => x !== m))} /><span>{WAY[m]}</span></label>)}</div>
+        <div className="kn-ways" role="group" aria-label="Search by">{(['keyword', 'fuzzy', 'meaning'] as const).map((m) => <label key={m} className="check-row"><input type="checkbox" checked={methods.includes(m)} disabled={m === 'meaning' && !d.settings.embedding} onChange={(e) => setMethods(e.target.checked ? [...methods, m] : methods.filter((x) => x !== m))} /><span>{WAY[m]}</span></label>)}{model && <label className="check-row"><input type="checkbox" checked={sort} onChange={(e) => setSort(e.target.checked)} /><span>Sorted again by {modelLabel(model)}</span></label>}</div>
         <div><Button type="submit" variant="primary" loading={busy} disabled={!question.trim() || !methods.length}>Search</Button></div>
         {!d.settings.embedding && <p className="small muted">Search by meaning is off. Choose a model for it in Settings.</p>}
       </form>
@@ -217,56 +209,9 @@ function Try({ d }: { d: Full }) {
   )
 }
 
-function Compare({ d }: { d: Full }) {
-  const qs = useGet<Question[]>(at(d.name, '/questions'))
-  const [question, setQuestion] = useState('')
-  const [doc, setDoc] = useState('')
-  const [result, setResult] = useState<Compared>()
-  const { busy, act } = useAct(() => { setResult(undefined); qs.reload() })
-  const title = (id: string) => d.documentList.find((x) => x.id === id)?.title ?? id
-  const add = async () => { if (question.trim() && doc && (await act('add', () => POST(at(d.name, '/questions'), { question, documents: doc === '-' ? [] : [doc] })))) { setQuestion(''); setDoc('') } }
-  const run = async () => { try { setResult(await POST<Compared>(at(d.name, '/compare'))) } catch (e) { toast((e as Error).message, true) } }
-  const best = Math.max(0, ...(result?.ways ?? []).map((w) => w.right))
-  const now = result?.ways.find((w) => w.current)
-  const missed = now ? result!.questions.filter((_, i) => !now.places[i]) : []
-  return (
-    <>
-      <Section title="Questions with a known answer" hint="Write what customers really ask, and choose the document that answers it. Then see which way of cutting and searching finds the right one most often.">
-        <Async state={qs} what="the questions" rows={3}>{() => (
-          <div className="col">
-            {qs.data!.length > 0 && <div className="cu-rows">{qs.data!.map((x) => (
-              <div key={x.id}><span className="what"><b>{x.question}</b><span className="small muted">{x.documents.length ? x.documents.map(title).join(', ') : 'No document answers it'}</span></span><IconButton icon="trash" size="sm" label={`Remove the question ${x.question}`} disabled={!!busy} onClick={() => act('drop', () => DEL(at(d.name, `/questions/${x.id}`)))} /></div>
-            ))}</div>}
-            <form className="cu-form" onSubmit={(e) => { e.preventDefault(); void add() }}>
-              <Field label="Question"><Input value={question} onChange={(e) => setQuestion(e.target.value)} /></Field>
-              <Field label="Answered by"><Select value={doc} onChange={(e) => setDoc(e.target.value)}><option value="">Choose</option>{d.documentList.map((x) => <option key={x.id} value={x.id}>{x.title}</option>)}<option value="-">No document answers it</option></Select></Field>
-              <Button type="submit" loading={busy === 'add'} disabled={!question.trim() || !doc}>Add</Button>
-            </form>
-            <div><Button variant="primary" disabled={!qs.data!.length} onClick={run}>Compare</Button></div>
-          </div>
-        )}</Async>
-      </Section>
-      {result && (
-        <Section flush title="How each way did" hint="Nothing was changed. To use another way, choose it in Settings.">
-          {result.warnings.map((w) => <Notice key={w} tone="warn">{w}</Notice>)}
-          <ScrollTable label="How each way did">
-            <table className="op-table">
-              <thead><tr><th>Cut</th><th>Searched by</th><th>Passages</th><th>Right</th><th>Average place</th></tr></thead>
-              <tbody>{result.ways.map((w, i) => {
-                const placed = w.places.filter((p, j) => p && result.questions[j]!.documents.length)
-                return <tr key={i}><td>{CUTS[w.chunk.by][0]}{w.current && <> <Chip>in use</Chip></>}{w.right === best && now && best > now.right && <> <Chip tone="g">better</Chip></>}</td><td>{wayNames(w.methods)}</td><td>{num(w.passages)}</td><td>{w.right} of {w.places.length}</td><td>{placed.length ? (placed.reduce((a, b) => a + b, 0) / placed.length).toFixed(1) : '-'}</td></tr>
-              })}</tbody>
-            </table>
-          </ScrollTable>
-          {missed.length > 0 && <div className="kn-missed"><p>What is in use now got {missed.length === 1 ? 'this one' : 'these'} wrong:</p><ul>{missed.map((q) => <li key={q.id}>{q.question} <span className="muted">{q.documents.length ? `did not find ${q.documents.map(title).join(', ')}` : 'found something, and no document answers it'}</span></li>)}</ul></div>}
-        </Section>
-      )}
-    </>
-  )
-}
-
-function SettingsForm({ d, saved }: { d: Full; saved: (s: { embedding: boolean; withoutVector: number }) => Promise<void> }) {
+function SettingsForm({ d, saved }: { d: Full; saved: (b: Base) => Promise<void> }) {
   const [s, setS] = useState(d.settings)
+  const ask = useAskable()
   const [title, setTitle] = useState(d.title)
   const [busy, setBusy] = useState(false)
   const chunk = (c: Partial<Chunking>) => setS({ ...s, chunk: { ...s.chunk, ...c } })
@@ -280,7 +225,7 @@ function SettingsForm({ d, saved }: { d: Full; saved: (s: { embedding: boolean; 
   const wrong = !s.search.methods.length ? 'Choose at least one way to search.' : own && !s.embedding!.model.trim() ? 'Write the name of the embedding model.' : s.chunk.overlap > s.chunk.size / 2 ? 'A passage can repeat at most half of its size.' : undefined
   const save = async () => {
     setBusy(true)
-    try { const b = await PATCH<Base>(at(d.name), { title, settings: s }); toast('Saved. The next search uses it.'); await saved({ embedding: !!b.settings.embedding, withoutVector: b.withoutVector }) } catch (e) { toast((e as Error).message, true); setBusy(false) }
+    try { const b = await PATCH<Base>(at(d.name), { title, settings: s }); toast('Saved. The next search uses it.'); await saved(b) } catch (e) { toast((e as Error).message, true); setBusy(false) }
   }
   useEffect(() => setBusy(false), [d])
   return (
@@ -319,6 +264,20 @@ function SettingsForm({ d, saved }: { d: Full; saved: (s: { embedding: boolean; 
             </div>
           </div>
         </Fact>
+        <Fact title="Sort again with a model" hint="Off unless you choose one">
+          <div className="kn-set">
+            <Field label="Model that sorts" help={s.search.rerank ? `It reads the question and the best passages at every search, puts the most helpful first, and can say that none of them answers. One more call each time, ${ask.price(s.search.rerank, sortWork(d.documentList))} at most.` : 'The search alone decides the order. Compare ways to search tells if a model could help.'}>
+              <ModelSelect value={s.search.rerank ?? ''} names={ask.names} none="None" onChange={(v) => search({ rerank: v || null })} />
+            </Field>
+          </div>
+        </Fact>
+        <Fact title="A line of context" hint="Off unless you choose a model">
+          <div className="kn-set">
+            <Field label="Model that writes it" help={s.context ? `For each passage it writes a sentence that says where it belongs. Only the search reads it: no answer shows or cites it. Your documents are sent to it, now and when one is added or changed. All of them: ${plural(d.contextWork.calls, 'call')}, ${ask.price(s.context, d.contextWork)}.` : 'Helps when a passage leaves out what it is about, such as "the fee is 5" without saying which fee.'}>
+              <ModelSelect value={s.context ?? ''} names={ask.names} none="None" onChange={(v) => setS({ ...s, context: v || null })} />
+            </Field>
+          </div>
+        </Fact>
       </Facts>
       <div className="row" style={{ marginTop: 'var(--s4)' }}><Button type="submit" variant="primary" loading={busy} disabled={!dirty || !!wrong}>Save</Button>{wrong && <span className="small" style={{ color: 'var(--bad)' }}>{wrong}</span>}</div>
     </form>
@@ -327,7 +286,7 @@ function SettingsForm({ d, saved }: { d: Full; saved: (s: { embedding: boolean; 
 
 export function KnowledgeDocument({ base, id }: { base: string; id: string }) {
   const b = useGet<Base>(at(base))
-  const x = useGet<Doc & { text: string; chunks: { text: string; heading: string; lead: string; page: number }[] }>(at(base, `/documents/${encodeURIComponent(id)}`))
+  const x = useGet<Doc & { text: string; chunks: { text: string; heading: string; lead: string; page: number; context?: string }[] }>(at(base, `/documents/${encodeURIComponent(id)}`))
   const [editing, setEditing] = useState(false)
   const crumbs = [{ label: 'Knowledge', href: '#/knowledge' }, { label: b.data?.title ?? base, href: link(base) }]
   const d = x.data
@@ -338,7 +297,7 @@ export function KnowledgeDocument({ base, id }: { base: string; id: string }) {
       {d.warnings.map((w) => <Notice key={w} tone="warn">{w}</Notice>)}
       <Section title="How it is cut" hint="Each of these is found by itself. The way of cutting is in the settings of the knowledge base.">
         <ol className="kn-list">{d.chunks.map((c, i) => (
-          <li key={i}><div className="kn-head"><b>{under(d.title, c.heading) || (c.heading ? d.title : `Passage ${i + 1}`)}</b><span className="small muted">{num(c.text.length)} characters{c.page > 1 ? `, page ${c.page}` : ''}</span></div><PassageText text={[c.lead, c.text].filter(Boolean).join('\n')} /></li>
+          <li key={i}><div className="kn-head"><b>{under(d.title, c.heading) || (c.heading ? d.title : `Passage ${i + 1}`)}</b><span className="small muted">{num(c.text.length)} characters{c.page > 1 ? `, page ${c.page}` : ''}</span></div><PassageText text={[c.lead, c.text].filter(Boolean).join('\n')} />{c.context && <span className="small muted">Added by a model, only to find it: {c.context}</span>}</li>
         ))}</ol>
       </Section>
       {editing && <EditDocument base={base} d={d} onClose={() => setEditing(false)} done={() => { setEditing(false); x.reload() }} />}

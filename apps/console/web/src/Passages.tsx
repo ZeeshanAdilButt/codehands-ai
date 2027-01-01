@@ -1,12 +1,12 @@
 import { useState } from 'react'
 import { pct } from './operate-ui'
+import { WAY } from './knowledge'
 import { isObj } from './readable-value'
 import './knowledge.css'
 
 export interface Passage { id: string; document: string; title: string; heading?: string; page: number; text: string; match: number; by: Record<string, { rank: number; score: number }> }
-export interface Answer { found: boolean; passages: Passage[]; searched: string[]; warnings: string[] }
+export interface Answer { found: boolean; passages: Passage[]; searched: string[]; warnings: string[]; sorted?: { model: string; read: number; chosen: number } }
 
-export const WAY: Record<string, string> = { keyword: 'Words', fuzzy: 'Words with typing mistakes', meaning: 'Meaning' }
 const place = (n: number) => `${n}${n % 100 > 10 && n % 100 < 14 ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' } as Record<number, string>)[n % 10] ?? 'th'}`
 
 /** Whether this is what a search of documents gave, to draw it as passages and not as fields. */
@@ -54,6 +54,7 @@ export function Passages({ answer, base }: { answer: Answer; base?: string }) {
   return (
     <>
       {answer.warnings.map((w) => <p key={w} className="small" style={{ color: 'var(--warn)' }}>{w}</p>)}
+      {answer.sorted && answer.passages.length > 0 && <p className="small muted">{answer.sorted.model} read {answer.sorted.read === 1 ? 'one passage' : `${answer.sorted.read} passages`} and sorted them again. {answer.sorted.chosen < answer.passages.length ? `It named ${answer.sorted.chosen} of these as helpful, and the others follow in the order of the search.` : 'The most helpful comes first.'}</p>}
       {answer.passages.length ? <ol className="kn-list">{answer.passages.map((p) => <One key={p.id} p={p} base={base} />)}</ol>
         : <p className="muted">Nothing in the documents fits this well enough.</p>}
     </>

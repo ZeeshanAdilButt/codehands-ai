@@ -163,6 +163,7 @@ export const ROUTES: Record<string, Gate> = {
   'POST /v1/knowledge/:base/questions': P('build.write'),
   'DELETE /v1/knowledge/:base/questions/:id': P('build.write'),
   'POST /v1/knowledge/:base/compare': P('build.write'),
+  'POST /v1/knowledge/:base/context': P('build.write'),
 
   // ---- the agency: code, wiring, raw runs ----
   'GET /v1/components': P('platform.read'),

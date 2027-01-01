@@ -163,6 +163,27 @@ describe('a knowledge base', () => {
     expect(new Set(ways.map((w) => w.chunk.by)).size).toBe(5)
     expect(await k.get('t1', 'help-center')).toEqual(before)
   })
+  it('keeps finding, ordering and staying silent apart, with the number of questions behind each', async () => {
+    const words = async () => (await k.compare('t1', 'help-center')).ways.find((w) => w.chunk.by === 'headings' && w.methods.join() === 'keyword')!
+    const before = await words()
+    expect(before).toMatchObject({ answerable: 2, unanswerable: 1, recall: 0.5, ndcg: 0.5, mrr: 0.5, silent: 1, right: 2, reachable: [0, 1, 0] })
+    // one that no document answers, and words find something for: only `silent` may notice
+    await k.addQuestion('t1', 'help-center', { question: 'do you send goods to the moon', documents: [] })
+    expect(await words()).toMatchObject({ answerable: 2, unanswerable: 2, recall: 0.5, ndcg: 0.5, mrr: 0.5, silent: 0.5, right: 2 })
+    await k.dropQuestion('t1', 'help-center', 4)
+  })
+  it('asks for the passage with the sentence that answers, where one is given', async () => {
+    await expect(k.addQuestion('t1', 'help-center', { question: 'x', documents: ['returns'], quotes: [{ document: 'returns', text: 'We pay nothing.' }] })).rejects.toThrow(/not in returns/)
+    const [q] = (await k.addQuestion('t1', 'help-center', { question: 'goods back within days', documents: [], quotes: [{ document: 'returns', text: 'It takes  5 business days.' }] })).slice(-1)
+    expect(q).toMatchObject({ documents: ['returns'], quotes: [{ document: 'returns', text: 'It takes  5 business days.', grade: 2 }] })
+    await k.configure('t1', 'help-center', { settings: { search: { take: 1 } } }, 'me')
+    const r = (await k.compare('t1', 'help-center')).ways.find((w) => w.chunk.by === 'headings' && w.methods.join() === 'keyword')!
+    // the right document comes first, and the passage with the sentence third: not handed over, and a sort could bring it up
+    expect([r.places.at(-1), r.reachable.at(-1)]).toEqual([0, 3])
+    expect(r.reach! > r.recall!).toBe(true)
+    await k.configure('t1', 'help-center', { settings: { search: { take: 4 } } }, 'me')
+    await k.dropQuestion('t1', 'help-center', q!.id)
+  })
   it('cuts again with new settings, and removes everything it kept', async () => {
     await k.configure('t1', 'help-center', { settings: { chunk: { by: 'document' }, embedding: null } }, 'me')
     expect((await k.get('t1', 'help-center')).passages).toBe(2)

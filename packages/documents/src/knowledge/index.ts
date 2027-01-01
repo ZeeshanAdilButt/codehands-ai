@@ -1,5 +1,7 @@
 export * from './types.ts'
 export { chunkText, type SourceText } from './chunk.ts'
+export { contextWork } from './context.ts'
+export { SORT_MOST } from './rerank.ts'
 export { PassageIndex, rank, unit, wordsOf, LEAST, STRANGERS } from './search.ts'
 export { htmlToText } from './read.ts'
 export * from './store.ts'

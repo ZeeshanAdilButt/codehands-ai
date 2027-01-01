@@ -242,6 +242,7 @@ export const TABLE: Record<string, Entry> = {
   'PATCH /v1/knowledge/:base/documents/:id': w({ params: { ...base, id: () => 'shared-document' }, body: () => ({ tags: ['changed'] }) }),
   // no embedding model is chosen, so the control is told to choose one
   'POST /v1/knowledge/:base/vectors': w({ params: base, control: [400] }),
+  'POST /v1/knowledge/:base/context': w({ params: base, control: [400] }),
   'POST /v1/knowledge/:base/search': w({ params: base, body: () => ({ question: 'anything' }), reads: true }),
   'GET /v1/knowledge/:base/questions': w({ params: base }),
   'POST /v1/knowledge/:base/questions': w({ params: base, body: () => ({ question: 'another', documents: [] }) }),

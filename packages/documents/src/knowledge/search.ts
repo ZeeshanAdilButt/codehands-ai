@@ -174,9 +174,9 @@ const RRF = 60
 
 /**
  * Puts the lists of several methods together by rank, because their scores cannot be compared: BM25 has no upper end and a
- * cosine does. Then keeps the ones that fit well enough and not too many of one document.
+ * cosine does. Only passages that fit well enough are in it.
  */
-export function rank(index: PassageIndex, question: string, o: SearchSettings & { vector?: number[]; tags?: string[] }): Ranked[] {
+export function order(index: PassageIndex, question: string, o: SearchSettings & { vector?: number[]; tags?: string[] }): Ranked[] {
   const may = (at: number) => !o.tags?.length || index.passages[at]!.tags.some((t) => o.tags!.includes(t))
   const all = new Map<number, Ranked>()
   for (const method of new Set(o.methods)) {
@@ -191,11 +191,18 @@ export function rank(index: PassageIndex, question: string, o: SearchSettings & 
       all.set(f.at, r)
     }
   }
+  return [...all.values()].sort((a, b) => b.score - a.score || b.match - a.match || a.at - b.at)
+}
+
+/** The first ones of a list, and not too many of one document. */
+export function pick(index: PassageIndex, list: Ranked[], o: Pick<SearchSettings, 'take' | 'perDocument'>): Ranked[] {
   const per = new Map<string, number>()
-  return [...all.values()].sort((a, b) => b.score - a.score || b.match - a.match || a.at - b.at).filter((r) => {
+  return list.filter((r) => {
     const d = index.passages[r.at]!.document
     const n = (per.get(d) ?? 0) + 1
     per.set(d, n)
     return n <= o.perDocument
   }).slice(0, o.take)
 }
+
+export const rank = (index: PassageIndex, question: string, o: SearchSettings & { vector?: number[]; tags?: string[] }): Ranked[] => pick(index, order(index, question, o), o)
