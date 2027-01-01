@@ -113,7 +113,7 @@ describe('a chat blueprint taken with Ask AI, which writes a client folder', () 
     expect(r.after).toEqual({ made: [], waiting: [{ name: 'help-chat', why: `an assistant of that name is there already and answers with the workflow "${BP}", so it was left as it is` }] })
   }, 60_000)
 
-  it('gets its assistant from the next try in the Playground when the draft went live without the console', async () => {
+  it('is told by a try in the Playground that the assistant waits, and a try makes none, when the draft went live without the console', async () => {
     const W = 'chat-live-by-api'
     await c.p.accounts.createWorkspace({ id: W, name: 'Goes live by the API' }, 'test')
     const names = async () => (await call('GET', '/v1/assistants', undefined, W)).body.assistants.map((a: any) => a.name as string)
@@ -126,8 +126,21 @@ describe('a chat blueprint taken with Ask AI, which writes a client folder', () 
     expect(await names()).toEqual([])
     const tried = await call('POST', `/api/workflows/${workflow}/playground/run`, { input: { message: 'How long does standard delivery take?' } }, W)
     expect(tried.status).toBe(202)
+    expect(tried.body.assistantsWaiting).toEqual([{ name: 'help-chat', why: 'a test run makes no assistant' }])
     await c.p.worker.drain()
-    expect(await names()).toEqual(['help-chat'])
+    expect(await names()).toEqual([])
+    // a test run says the same and makes none either
+    const run = await call('POST', `/api/workflows/${workflow}/test-run`, { input: { message: 'How long does standard delivery take?' } }, W)
+    expect(run.body.assistantsWaiting).toEqual([{ name: 'help-chat', why: 'a test run makes no assistant' }])
+    await c.p.worker.drain()
+    expect(await names()).toEqual([])
+    // the screens' own route after a move to live makes it, and so does Deploy
+    expect((await call('POST', `/api/workflows/${workflow}/assistants`, undefined, W)).body).toEqual({ made: ['help-chat'], waiting: [] })
+  }, 60_000)
+
+  it('deploys with the reason at once when the assistant of that name answers with another workflow', async () => {
+    const dep = await call('POST', '/api/clients/second/deploy', undefined, FOLDERS)
+    expect(dep.body.assistantsWaiting).toEqual([{ name: 'help-chat', why: `an assistant of that name is there already and answers with the workflow "${BP}", so it was left as it is` }])
   }, 60_000)
 })
 

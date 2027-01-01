@@ -10,6 +10,7 @@ export const listKnowledge: Tool = {
   description: 'Lists the knowledge bases this step may read. No input. Answers {bases}; a base has its short name, its title and, when it belongs to one customer, that customer.',
   inputSchema: { type: 'object', properties: {} },
   standIn: { answer: { bases: [] }, read: true },
+  readOnly: true,
   async call(_input, { knowledge }) {
     if (!knowledge) throw new Error('list-knowledge needs the knowledge service, and this platform did not provide one')
     // a knowledge service that cannot list answers with none: nothing is guessed from names

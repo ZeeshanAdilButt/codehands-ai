@@ -92,7 +92,7 @@ export function Deployments({ name }: { name?: string }) {
     if (ok && !hosted && move.kind === 'label' && move.label === 'live') {
       const workflow = wf!
       setAssistants(undefined)
-      await POST<{ made: string[]; waiting: WaitingAssistant[] }>(`/api/workflows/${encodeURIComponent(workflow)}/assistants`)
+      await POST<{ made: string[]; waiting: WaitingAssistant[]; removed?: string[] }>(`/api/workflows/${encodeURIComponent(workflow)}/assistants`)
         .then((r) => { const text = liveWords(r); if (text) setAssistants({ workflow, text }) })
         .catch((e) => setAssistants({ workflow, text: `The assistants of the blueprint could not be made: ${(e as Error).message}` }))
     }

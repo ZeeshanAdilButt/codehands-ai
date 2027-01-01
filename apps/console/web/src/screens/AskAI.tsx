@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { ApiError, GET, POST, PUT, getTenant, go, useGet, when } from '../api'
 import { browserShell } from '../browser-shell'
+import { planWords } from '../setup-report'
 import { readDraft, writeDraft } from '../session-draft'
 import { AskWith } from '../AskWith'
 import { PhaseModels, usePhaseModels, type InterviewPhase } from '../PhaseModels'
@@ -15,7 +16,7 @@ interface Topic { id: string; label: string; required: boolean }
 interface Question { id: string; topic: string; text: string; why?: string; status: 'open' | 'answered' | 'skipped'; answer?: string }
 interface SpecChange { area: string; change: 'added' | 'removed' | 'changed'; id: string; fields?: string[]; text: string }
 interface Message { id: string; role: 'owner' | 'builder' | 'system'; text: string; at: string; questionIds?: string[]; changes?: SpecChange[]; held?: string[] }
-interface Changes { generatedBefore: boolean; changes: SpecChange[]; files: { path: string; status: 'new' | 'changed' | 'kept' }[]; rebuild: { id: string; label: string; files: string[] }[]; stale?: string[] }
+interface Changes { generatedBefore: boolean; changes: SpecChange[]; files: { path: string; status: 'new' | 'changed' | 'kept' | 'removed' }[]; rebuild: { id: string; label: string; files: string[] }[]; stale?: string[] }
 interface Interview {
   handoffRevision?: string
   id: string; client: string; title: string; phase: 'describe' | 'asking' | 'review' | 'generated'; messages: Message[]; questions: Question[]
@@ -471,7 +472,7 @@ export function AskInterview({ id }: { id: string }) {
               pending.changes.length || pending.files.length ? (
                 <div className="col" style={{ gap: 'var(--s1)' }}>
                   <ChangeList changes={pending.changes} summary={`${plural(pending.changes.length, 'change')} since it was written`} />
-                  {pending.files.length > 0 && <p className="small muted">This would write {pending.files.filter((f) => f.status !== 'kept').map((f) => f.path).join(', ') || 'nothing'}{pending.files.some((f) => f.status === 'kept') ? `, and keep your edits in ${pending.files.filter((f) => f.status === 'kept').map((f) => f.path).join(', ')}` : ''}. No other file changes.</p>}
+                  {pending.files.length > 0 && <p className="small muted">{planWords(pending.files)}</p>}
                 </div>
               ) : <p className="small muted">Nothing changed since it was written.</p>
             )}

@@ -100,6 +100,15 @@ describe('what is said about the assistants of a blueprint', () => {
     expect(draftWaitingWords(waiting)).toContain('The console tries again when this workflow is made live.')
     expect(draftWaitingWords(undefined)).toBeUndefined()
   })
+  it('promises no second try for a reason that a move to live does not mend', () => {
+    const left = [{ name: 'help-chat', why: 'an assistant of that name is there already and answers with the workflow "a", so it was left as it is' }]
+    expect(draftWaitingWords(left)).toBe(waitingWords(left))
+    expect(draftWaitingWords([...waiting, ...left])).not.toContain('tries again')
+    expect(draftWaitingWords([{ name: 'help-chat', why: 'a test run makes no assistant' }])).not.toContain('tries again')
+  })
+  it('says that a removed assistant was not made again', () => {
+    expect(liveWords({ made: [], waiting: [], removed: ['help-chat'] })).toBe('The chat assistant "help-chat" was removed from this workspace, so it was not made again. Add one under Assistants if you want it back.')
+  })
   it('says what a move to live made', () => {
     expect(liveWords({ made: [], waiting: [] })).toBeUndefined()
     expect(liveWords({ made: ['help-chat'], waiting: [] })).toBe('Made the chat assistant "help-chat". See Assistants.')

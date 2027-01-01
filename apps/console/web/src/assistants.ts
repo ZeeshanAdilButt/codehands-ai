@@ -177,16 +177,24 @@ export function waitingWords(waiting: WaitingAssistant[] | undefined): string | 
   return waiting?.length ? waiting.map((w) => `The chat assistant "${w.name}" was not made: ${w.why.replace(/[.\s]+$/, '')}.`).join(' ') : undefined
 }
 
-/** The same right after a deploy of a draft, where waiting for the move to live is what is expected. */
+/** Whether a move to live is all an assistant waits for. */
+export const waitsForLive = (w: WaitingAssistant) => /is not live in this workspace yet\.?$/.test(w.why)
+
+/**
+ * The same right after a deploy or a test of a draft. The console tries again at the move to live, which helps only
+ * the assistants that wait for that, so the sentence is said when all of them do.
+ */
 export function draftWaitingWords(waiting: WaitingAssistant[] | undefined): string | undefined {
   const said = waitingWords(waiting)
-  return said && `${said} The console tries again when this workflow is made live.`
+  return said && (waiting!.every(waitsForLive) ? `${said} The console tries again when this workflow is made live.` : said)
 }
 
+const removedWords = (removed: string[]) => removed.map((n) => `The chat assistant "${n}" was removed from this workspace, so it was not made again. Add one under Assistants if you want it back.`).join(' ')
+
 /** What a move to live did for the assistants of the blueprint the workflow came from. */
-export function liveWords(r: { made: string[]; waiting: WaitingAssistant[] }): string | undefined {
+export function liveWords(r: { made: string[]; waiting: WaitingAssistant[]; removed?: string[] }): string | undefined {
   const made = r.made.length ? `Made the chat ${r.made.length === 1 ? 'assistant' : 'assistants'} ${r.made.map((n) => `"${n}"`).join(', ')}. See Assistants.` : undefined
-  return [made, waitingWords(r.waiting)].filter(Boolean).join(' ') || undefined
+  return [made, waitingWords(r.waiting), removedWords(r.removed ?? [])].filter(Boolean).join(' ') || undefined
 }
 
 /** What an assistant may read, in a few words, for the list. */

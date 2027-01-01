@@ -103,6 +103,13 @@ describe('docs/blueprints.md: "A version made live another way (the API, a scrip
     const run = await call(T, 'POST', `/api/workflows/${workflow}/test-run`, { input: { message: 'How long does standard delivery take?' } })
     expect(run.status).toBe(202)
     await c.p.worker.drain()
+    // Changed by the integrator: the reviewer's line here wanted the test run to make the assistant. The rule was
+    // settled the other way (a test run makes nothing that a customer or another product can reach), so the run
+    // says what waits, and the route that a screen calls makes it.
+    expect(await assistants(T)).toEqual([])
+    expect(run.body.assistantsWaiting.map((w: { name: string }) => w.name)).toEqual(['help-chat'])
+    const made = await call(T, 'POST', `/api/workflows/${workflow}/assistants`)
+    expect(made.body.made).toEqual(['help-chat'])
     expect(await assistants(T)).toEqual(['help-chat'])
   }, 90_000)
 })

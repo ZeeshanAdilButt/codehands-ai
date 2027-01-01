@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { Hono } from 'hono'
@@ -5,7 +6,7 @@ import { parse as parseYaml } from 'yaml'
 import { z } from 'zod'
 import { parseWorkflowYaml } from '@ap/core'
 import { ASSISTANTS_FILE, KNOWLEDGE_FILE, clientSlug, type WorkspaceFacts } from '@ap/builder'
-import { applyDocumentsChat, embeddingReady, hasSetUp, setUpBy, type DocumentsChatSetup, type Env, type Platform } from '@ap/control-api'
+import { TEST_MAKES_NONE, applyDocumentsChat, collectionsNotOfFolder, embeddingReady, hasSetUp, readDocumentsChat, setUpBy, type DocumentsChatSetup, type Env, type Platform } from '@ap/control-api'
 import type { FolderTools } from './code-routes.ts'
 import type { ConsoleContext } from './context.ts'
 import { HttpError } from './errors.ts'
@@ -61,6 +62,60 @@ function askedBySpec(dir: string): { collections: string[]; assistants: string[]
   }
 }
 
+/**
+ * The assistants of a folder's `assistants.yaml` that are not in the workspace, with why, for a test run: it makes
+ * none, and says so. A file that cannot be read says nothing here, because Deploy is where that is told.
+ */
+export async function assistantsOfFolderNotMade(p: Platform, tenant: string, dir: string): Promise<{ name: string; why: string }[]> {
+  let wanted: { name: string; workflow?: string }[]
+  try {
+    const asked = askedBySpec(dir)
+    wanted = readDocumentsChat({ assistants: read(dir, ASSISTANTS_FILE) }).assistants.filter((a) => !asked || asked.assistants.includes(a.name))
+  } catch {
+    return []
+  }
+  const have = new Set(wanted.length ? (await p.assistants.list(tenant)).map((a) => a.name) : [])
+  const out: { name: string; why: string }[] = []
+  for (const a of wanted.filter((x) => !have.has(x.name))) {
+    const other = a.workflow && a.workflow !== `assistant-${a.name}` ? a.workflow : undefined
+    const notLive = other && !(await p.services.deployments.labels(tenant, other)).live
+    out.push({ name: a.name, why: notLive ? `the workflow "${other}" is not live in this workspace yet` : TEST_MAKES_NONE })
+  }
+  return out
+}
+
+/**
+ * The collections a step of the workflow searches by name that its folder asks for and did not make: they were in the
+ * workspace before, and nobody confirmed them. Their documents are what somebody else put there, so Deploy waits for
+ * a person, as an assistant of the folder does. A workflow that searches a collection its folder does not ask for at
+ * all, in `knowledge.yaml` and its spec both, is not looked at: whoever wrote that step named a collection that is there.
+ */
+export async function searchedWithoutConfirmation(p: Platform, tenant: string, folder: string, dir: string, nodes: { use: string; config?: Record<string, unknown> }[], known: string[] = []): Promise<string[]> {
+  const searched = new Set(nodes.flatMap((n) => (n.use === 'code/search-knowledge' && typeof n.config?.base === 'string' ? [n.config.base] : [])))
+  if (!searched.size) return []
+  // exactly the entries that the setup looks at, because only for those is a confirmation written down
+  const spec = askedBySpec(dir)
+  const asked = readDocumentsChat({ knowledge: read(dir, KNOWLEDGE_FILE) }).knowledge.filter((k) => !k.perCustomer && (!spec || spec.collections.includes(k.name))).map((k) => k.name)
+  return collectionsNotOfFolder(p, tenant, folder, asked.filter((n) => searched.has(n)), known)
+}
+
+/**
+ * What Generate would do to the two files it writes only when the spec asks for them, and that are in the folder while
+ * these new files have none: taken away when nobody edited it since the last Generate, else kept. The plan of the other
+ * files does not list them, so the preview asks here. It follows the rule of `writeClientFiles`.
+ */
+export function takenAway(dir: string, files: { path: string }[]): { path: string; status: 'removed' | 'kept' }[] {
+  const textOf = (file: string) => (existsSync(join(dir, file)) ? readFileSync(join(dir, file), 'utf8') : undefined)
+  const manifest: Record<string, string> = JSON.parse(textOf('.jiffy/manifest.json') ?? '{}')
+  const sha = (s: string) => createHash('sha256').update(s).digest('hex')
+  return [KNOWLEDGE_FILE, ASSISTANTS_FILE].flatMap((path) => {
+    const text = files.some((f) => f.path === path) ? undefined : textOf(path)
+    if (text === undefined) return []
+    const own = !!manifest[path] && [text, text.replace(/\r\n/g, '\n')].some((t) => sha(t) === manifest[path])
+    return [{ path, status: own ? ('removed' as const) : ('kept' as const) }]
+  })
+}
+
 export interface SetUpChoices {
   /** Collections the folder's blueprint brings. They are there before the setup and are the folder's own. */
   known?: string[]
@@ -76,7 +131,7 @@ export interface SetUpChoices {
  * its file now says. A folder with neither file that never set anything up gets nothing back, and nothing in the
  * workspace is touched.
  */
-export async function setUpDocumentsChat(p: Platform, tenant: string, folder: string, dir: string, o: SetUpChoices = {}): Promise<DocumentsChatSetup | undefined> {
+export async function setUpDocumentsChat(p: Platform, tenant: string, folder: string, dir: string, o: SetUpChoices = {}): Promise<(DocumentsChatSetup & { folder?: string }) | undefined> {
   const files = { knowledge: read(dir, KNOWLEDGE_FILE), assistants: read(dir, ASSISTANTS_FILE) }
   const neither = files.knowledge === undefined && files.assistants === undefined
   // a folder that set something up earlier is still looked at when both files are gone: what it made is still in the workspace
@@ -89,7 +144,9 @@ export async function setUpDocumentsChat(p: Platform, tenant: string, folder: st
     assistantBox = false
   }
   const done = await applyDocumentsChat(p, tenant, { folder, files, assistantBox, by: 'console', spec: askedBySpec(dir), ...o })
-  return neither && !done.notes.length ? undefined : done
+  if (neither && !done.notes.length) return undefined
+  // the screens confirm a collection through the route of this folder, so they need its name
+  return done.toConfirm ? { ...done, folder } : done
 }
 
 /**

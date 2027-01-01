@@ -166,9 +166,10 @@ export interface SeededAssistants {
  * collection of its list was removed or shut since) is named in `waiting` too and the call goes on; without it
  * the refusal is thrown. With `keepRemoved`, an assistant that a person removed from the workspace (one of this
  * name that answered with this workflow) is not made again: it is named in `removed`, and it does not wait for
- * anything. Making an assistant of that name by hand ends that.
+ * anything. Making an assistant of that name by hand ends that. With `leave` nothing is made or changed, for a
+ * test run: each one that would have been made is named in `waiting`.
  */
-export async function seedBlueprintAssistants(p: Platform, bp: Pick<Blueprint, 'assistants'>, tenantId: string, o: { update?: boolean; by?: string; soft?: boolean; keepRemoved?: boolean } = {}): Promise<SeededAssistants> {
+export async function seedBlueprintAssistants(p: Platform, bp: Pick<Blueprint, 'assistants'>, tenantId: string, o: { update?: boolean; by?: string; soft?: boolean; keepRemoved?: boolean; leave?: boolean } = {}): Promise<SeededAssistants> {
   const out: SeededAssistants = { made: [], updated: [], waiting: [] }
   if (!bp.assistants.length) return out
   const by = o.by ?? 'seed'
@@ -185,15 +186,22 @@ export async function seedBlueprintAssistants(p: Platform, bp: Pick<Blueprint, '
       continue
     }
     const cur = have.get(a.name)
+    if (o.leave) {
+      if (!cur) out.waiting.push({ name: a.name, why: TEST_MAKES_NONE })
+      continue
+    }
     if (!cur) {
       try {
         await p.assistants.create(tenantId, { name: a.name, title: a.title, settings: a.settings, workflow: a.workflow }, by)
         out.made.push(a.name)
       } catch (e) {
-        if (!o.soft || !['bad_request', 'conflict', 'not_found'].includes((e as { kind?: string })?.kind ?? '')) throw e
+        const kind = (e as { kind?: string })?.kind ?? ''
+        // another call made it a moment ago (two tabs, or two screens): it is there, so nothing waits for it
+        if (kind === 'conflict' && (await p.assistants.list(tenantId)).some((x) => x.name === a.name && x.workflow === a.workflow)) continue
+        if (!o.soft || !['bad_request', 'conflict', 'not_found'].includes(kind)) throw e
         out.waiting.push({ name: a.name, why: (e as Error).message })
       }
-    } else if (o.update && (cur.title !== a.title || cur.workflow !== a.workflow || !covers(cur.settings, a.settings))) {
+    } else if (o.update &&(cur.title !== a.title || cur.workflow !== a.workflow || !covers(cur.settings, a.settings))) {
       await p.assistants.update(tenantId, a.name, { title: a.title, settings: a.settings, ...(cur.workflow === a.workflow ? {} : { workflow: a.workflow }) }, by)
       out.updated.push(a.name)
     }
@@ -201,14 +209,18 @@ export async function seedBlueprintAssistants(p: Platform, bp: Pick<Blueprint, '
   return out
 }
 
+/** The words for an assistant that a test run did not make. */
+export const TEST_MAKES_NONE = 'a test run makes no assistant'
+
 /**
  * The chat assistants of a blueprint as the console makes them, by themselves: the ones the workspace does not have
  * and whose workflow is live. One that the service refuses waits with the reason, and one that a person removed
  * stays removed. `prepareWorkspaceForBlueprint` does this as its last step; a caller that must not set up anything
- * else of the blueprint again asks for this alone.
+ * else of the blueprint again asks for this alone. With `leave`, for a test run, none is made and the answer only
+ * says which are waiting.
  */
-export function prepareBlueprintAssistants(p: Platform, bp: Blueprint, tenantId: string): Promise<SeededAssistants> {
-  return seedBlueprintAssistants(p, bp, tenantId, { by: 'blueprint', soft: true, keepRemoved: true })
+export function prepareBlueprintAssistants(p: Platform, bp: Blueprint, tenantId: string, o: { leave?: boolean } = {}): Promise<SeededAssistants> {
+  return seedBlueprintAssistants(p, bp, tenantId, { by: 'blueprint', soft: true, keepRemoved: true, ...o })
 }
 
 /**
@@ -221,17 +233,20 @@ export function prepareBlueprintAssistants(p: Platform, bp: Blueprint, tenantId:
  * workflow is not live yet is not made by this call: it is made by the first call after the workflow went live.
  * `assistants.waiting` names the ones that were not made, with the reason; nothing is thrown for them.
  *
- * This call runs again and again without a person asking for it (every test run, deploy and move to live in the
- * console). So an assistant of the blueprint that a person removed from the workspace stays removed:
- * `assistants.removed` names it. `seedBlueprint`, which sets a workspace up when somebody asks for that, makes it again.
+ * This call runs again and again without a person asking for it (every test run and deploy in the console). So an
+ * assistant of the blueprint that a person removed from the workspace stays removed: `assistants.removed` names it.
+ * `seedBlueprint`, which sets a workspace up when somebody asks for that, makes it again.
+ *
+ * `assistants: 'leave'` is for a test run or a try: everything a run needs is set up and no assistant is made,
+ * because an assistant is something customers or another product can reach.
  */
-export async function prepareWorkspaceForBlueprint(p: Platform, bp: Blueprint, tenantId: string, o: { dataDir?: string } = {}): Promise<{ systems: string[]; assistants: SeededAssistants }> {
+export async function prepareWorkspaceForBlueprint(p: Platform, bp: Blueprint, tenantId: string, o: { dataDir?: string; assistants?: 'set-up' | 'leave' } = {}): Promise<{ systems: string[]; assistants: SeededAssistants }> {
   const s = p.services
   for (const m of bp.models) await s.admin.upsertModel(tenantId, m)
   if (!(await s.budgets.list(tenantId)).length) await s.budgets.set(tenantId, 'run', { maxCostUsd: 0.5, maxSteps: 400, maxSeconds: 300 })
   await seedBlueprintKnowledge(p, bp, tenantId)
   if (usesAssistantBox(bp)) await seedAssistantPrompts(p, bp, tenantId, 'blueprint')
-  const assistants = await prepareBlueprintAssistants(p, bp, tenantId)
+  const assistants = await prepareBlueprintAssistants(p, bp, tenantId, { leave: o.assistants === 'leave' })
   const have = new Set((await s.connections.list(tenantId)).map((c) => c.name))
   const wanted = bp.meta.systems.map((x) => x.name)
   if (!bp.setupAgain && wanted.length && wanted.every((n) => have.has(n))) return { systems: wanted, assistants }

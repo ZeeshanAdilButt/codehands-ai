@@ -12,6 +12,7 @@ export const searchKnowledge: Tool = {
     type: 'object', required: ['base', 'question'],
     properties: { base: { type: 'string' }, question: { type: 'string' }, take: { type: 'integer' }, tags: { type: 'array', items: { type: 'string' } } },
   },
+  readOnly: true,
   async call(input, { knowledge, signal, model }) {
     if (!knowledge) throw new Error('search-knowledge needs the knowledge service, and this platform did not provide one')
     const { base, question, take, tags } = input as { base: string; question: string; take?: number; tags?: string[] }

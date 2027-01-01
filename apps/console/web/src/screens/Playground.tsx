@@ -9,6 +9,11 @@ import { InputForm, type Input } from '../InputForm'
 import { Button, EmptyState, KIND_LABEL, KindIcon, Notice, Skeleton, Spinner, confirmDialog, toast } from '../ui'
 import { DraftBehind } from '../DraftBehind'
 import { liveWords, type WaitingAssistant } from '../assistants'
+import { ConfirmRefusal, SetupReport, refusedFor, type Refused } from '../SetupReport'
+import { testWaitingWords, type DocumentsChat } from '../setup-report'
+
+/** What an answer of the Playground may say about the setup of the folder and about assistants that wait. */
+type SaidSetup = { documentsAndChat?: DocumentsChat; assistantsWaiting?: WaitingAssistant[] }
 import type { Behind } from '../draft-behind'
 import { readChanges, writeChanges } from '../session-draft'
 import { startIsLate } from '../start-ready'
@@ -144,15 +149,23 @@ export function Bench({ workflow, owner, onSteps, onVersions }: { workflow: stri
   const [noDraft, setNoDraft] = useState<string>()
   const leftRef = useRef<HTMLElement>(null)
   const asking = useRef(false)
+  // what making the first draft set up besides the workflow, the assistants a try leaves waiting, and a refusal that a button can mend
+  const [said, setSaid] = useState<SaidSetup>({})
+  const [refused, setRefused] = useState<Refused>()
+  const saySetup = (r: SaidSetup) => {
+    setRefused(undefined)
+    setSaid((was) => ({ documentsAndChat: r.documentsAndChat ?? was.documentsAndChat, assistantsWaiting: r.assistantsWaiting }))
+  }
   const firstDraft = async () => {
     if (asking.current) return
     asking.current = true
     setNoDraft(undefined)
     try {
-      await POST(`${at}/draft`)
+      saySetup(await POST<SaidSetup>(`${at}/draft`))
       setup.reload()
       dep.reload()
     } catch (e) {
+      setRefused(refusedFor(e))
       setNoDraft((e as Error).message)
     } finally {
       asking.current = false
@@ -181,7 +194,7 @@ export function Bench({ workflow, owner, onSteps, onVersions }: { workflow: stri
   const run = async (allowStaging = false): Promise<void> => {
     setBusy('run')
     try {
-      const r = await POST<{ runId: string; bundleId: string }>(`${at}/run`, {
+      const r = await POST<{ runId: string; bundleId: string } & SaidSetup>(`${at}/run`, {
         ...(d?.run ? { run: d.run.id } : d?.sample ? { sample: d.sample.id } : {}), ...(d?.version ? { bundleId: d.version } : {}),
         ...(d?.run || d?.sample ? (input ? { input } : {}) : { input: filled(input ?? first, d?.blank.needed ?? []) }), prompts: changedTexts, models: changedModels, ...(record && !inputChanged ? { record } : {}), ...(allowStaging ? { allowStaging } : {}),
       })
@@ -190,12 +203,14 @@ export function Bench({ workflow, owner, onSteps, onVersions }: { workflow: stri
       setAgainst(ranFrom.current === start ? shown : d?.run?.id)
       ranFrom.current = start
       setShown(r.runId)
+      // only an answer that says something: a run that deployed nothing leaves what the first draft said on screen
+      if (r.documentsAndChat || r.assistantsWaiting) saySetup(r)
       if (!d?.version) { setup.reload(); dep.reload() }
       tries.reload()
       recent.reload()
     } catch (e) {
       const real: string[] | undefined = e instanceof ApiError && e.body?.refusal === 'real-system' ? e.body.systems : undefined
-      if (!real) return toast((e as Error).message, true)
+      if (!real) return refusedFor(e) ? setRefused(refusedFor(e)) : toast((e as Error).message, true)
       if (await confirmDialog({ title: 'Run on your test systems?', body: `This run calls the test connections of ${real.join(', ')} and can write there. Live connections are not used.${d?.run ? ' To call nothing at all, cancel and tick "Answer outside systems from this run".' : ''}`, confirmLabel: 'Run it once', tone: 'danger' })) return run(true)
     } finally {
       setBusy(undefined)
@@ -251,8 +266,8 @@ export function Bench({ workflow, owner, onSteps, onVersions }: { workflow: stri
       setKept(undefined)
       dep.reload()
       // an assistant of the blueprint can only be made once its workflow is live
-      await POST<{ made: string[]; waiting: WaitingAssistant[] }>(`/api/workflows/${encodeURIComponent(workflow)}/assistants`)
-        .then((r) => { const said = liveWords(r); if (said) toast(said, r.waiting.length > 0) })
+      await POST<{ made: string[]; waiting: WaitingAssistant[]; removed?: string[] }>(`/api/workflows/${encodeURIComponent(workflow)}/assistants`)
+        .then((r) => { const said = liveWords(r); if (said) toast(said, r.waiting.length > 0 || !!r.removed?.length) })
         .catch((e) => toast(`The assistants of the blueprint could not be made: ${(e as Error).message}`, true))
     } catch (e) {
       toast((e as Error).message, true)
@@ -303,6 +318,8 @@ export function Bench({ workflow, owner, onSteps, onVersions }: { workflow: stri
       {!!d?.missing.length && <Notice tone="warn" action={<a href="#/connections">Open Connections</a>}><b>{d.missing.length === 1 ? `The connection ${d.missing[0]} is not set up yet.` : `These connections are not set up yet: ${d.missing.join(', ')}.`}</b> A run stops at the step that uses {d.missing.length === 1 ? 'it' : 'them'}. Save {d.missing.length === 1 ? 'it' : 'each one'} under this name for drafts and tests.</Notice>}
       {late && setup.error && <Notice tone="bad" action={<Button size="sm" onClick={setup.reload}>Try again</Button>}>What you chose could not be read, so it cannot run yet. {setup.error}</Notice>}
       {blocked && <p className="small" style={{ color: 'var(--bad)' }}>{blocked}</p>}
+      {refused && <ConfirmRefusal refused={refused} onDone={() => { setRefused(undefined); if (needsDraft) void firstDraft() }} />}
+      <SetupReport setup={said.documentsAndChat} waiting={said.assistantsWaiting} folder={said.documentsAndChat?.folder} words={(rest) => testWaitingWords(rest, !!d?.fromFolder)} />
       {kept && <Notice tone="good"><b>Saved on the draft: {kept.words}.</b> {owner ? 'Run it once more, then make it live.' : 'The agency owner can make it live.'}{kept.models && kept.fromFolder ? ' The model is not written into the files of this workflow, so the next deploy from the files takes the old one again.' : ''}</Notice>}
 
       {setup.error && !d ? <ErrorState what="this workflow" error={setup.error} retry={setup.reload} /> : !d ? <Skeleton h={320} /> : (

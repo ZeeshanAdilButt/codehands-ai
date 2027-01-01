@@ -109,18 +109,25 @@ describe('the name of a collection is taken by one a person made', () => {
     expect(interview.messages.at(-1).text).toContain('This workspace already has a collection with the name "tariffs", which this system did not make.')
   })
 
-  it('Deploy leaves the collection alone and makes no assistant on it', async () => {
+  it('Deploy is refused while a step would search it, says how to confirm, and changes nothing', async () => {
     const dep = await call('POST', '/api/clients/tariff-mail/deploy')
-    expect(dep.status, JSON.stringify(dep.body)).toBe(201)
-    expect(dep.body.documentsAndChat.collections).toEqual({ made: [], there: ['tariffs'], notMade: [] })
-    expect(dep.body.documentsAndChat.assistants.waiting).toMatchObject([{ name: 'tariff-help' }])
+    expect(dep.status, JSON.stringify(dep.body)).toBe(409)
+    expect(dep.body).toMatchObject({ confirm: ['tariffs'], folder: 'tariff-mail' })
+    expect(dep.body.error).toContain('the collection "tariffs", which was in the workspace before this folder was set up')
+    expect(dep.body.error).toContain('POST /api/clients/tariff-mail/documents-chat')
+    expect(await c.p.services.deployments.labels(T, 'tariff-mail')).toEqual({})
     expect((await names()).assistants).not.toContain('tariff-help')
+    // a test run would deploy the draft, so it is refused the same way
+    const run = await call('POST', '/api/workflows/tariff-mail/test-run', { input })
+    expect(run.status).toBe(409)
+    expect(run.body).toMatchObject({ refusal: 'cannot-deploy', confirm: ['tariffs'], folder: 'tariff-mail' })
   })
 
   it('a person confirms the collection for this folder through the setup route, and the assistant is made', async () => {
     expect((await call('POST', '/api/clients/tariff-mail/documents-chat', { confirm: 'tariffs' })).status).toBe(400)
     const still = await call('POST', '/api/clients/tariff-mail/documents-chat')
     expect(still.body.assistants.waiting).toMatchObject([{ name: 'tariff-help' }])
+    expect(still.body).toMatchObject({ toConfirm: ['tariffs'], folder: 'tariff-mail' })
     const done = await call('POST', '/api/clients/tariff-mail/documents-chat', { confirm: ['tariffs'] })
     expect(done.status, JSON.stringify(done.body)).toBe(200)
     expect(done.body.assistants.made).toEqual(['tariff-help'])
