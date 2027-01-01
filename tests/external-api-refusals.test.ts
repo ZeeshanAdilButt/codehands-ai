@@ -287,7 +287,7 @@ describe('a message that fails after its turn of the day was taken', () => {
 
   it('gets it back as a stream too', async () => {
     const before = await taken()
-    const r = await withStarter(() => async () => { throw new Error('the queue is away') }, () => request(app, 'counted', 'POST', '/v1/x/assistants/desk/ask', { message: 'What is in the safe?' }, { accept: 'text/event-stream' }))
+    const r = await withStarter(() => async () => { throw new Error('the queue is away') }, async () => request(app, 'counted', 'POST', '/v1/x/assistants/desk/ask', { message: 'What is in the safe?' }, { accept: 'text/event-stream' }))
     await r.text()
     expect(r.status).toBe(500)
     expect(await taken()).toBe(before)
