@@ -50,7 +50,7 @@ Your list of referring practices is a data table, `referring_practices`, with a 
 
 ## Good to know
 
-- A reader can miss things, above all a note by hand on a scan. The page says when a scan was read by AI. The original opens from the review. Look at it.
+- A reader can miss things, above all a note by hand on a scan. The page says when a scan was read by AI. Look at the original too.
 - It looks for the patient's name and date of birth in the question before it is sent, as far as they were read from the letter. Other details are for the secretary to see.
 - The answer of a practice will often hold details of the patient. Use a mailbox that is meant for that.
 - Files that come with an answer are named and not read. Hand them in as letters of their own.

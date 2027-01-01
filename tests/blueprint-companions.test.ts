@@ -5,7 +5,7 @@ import { blueprintComponents, blueprints } from '../blueprints/index.ts'
 import claims from '../blueprints/claim-first-notice/index.ts'
 import letters from '../blueprints/referral-letters/index.ts'
 
-/** The way the console runs a sample: every blueprint is there, the workspace is prepared first, and the run is a draft. */
+/** Much like the console runs a sample: every blueprint is there, the workspace is prepared first, and the run is a draft. */
 const T = 'shop'
 let p: Platform
 beforeAll(async () => {

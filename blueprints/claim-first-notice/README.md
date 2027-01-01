@@ -64,6 +64,7 @@ For another kind of loss, copy one of the two specialist workflows and give it a
 - The words about injuries, promises and days are English. For another language they have to be added in `components/claim-facts.ts` and `components/schemas.ts`.
 - The search for injuries and promises is wide on purpose. A handler will now and then see a notice that did not need them.
 - The date of an email is what the sender's mail program says, and it can be wrong. That is why a day that was worked out is shown with the words and the date it came from.
+- An email carries no sign here that a program sent it. An automatic note that quotes a notice can be taken for one and get a confirmation. Keep such notes out with a rule in your mailbox.
 - Attached files are not opened here. A file whose name fits is named as a hint.
 - A policy number that a handler fills in is not looked up again, and the claim file says so.
 - A notice without a policy number or a day cannot be compared with earlier ones.

@@ -217,6 +217,6 @@ Nothing else changes: the blueprint calls the tool by name. On Windows a `claude
 | `tests/blueprint-document-intake.test.ts` | typed fields stored with the original kept, nothing stored with a gap, footer date found on the second look |
 | `tests/blueprint-referral-letters.test.ts` | nothing sent before a yes, the address only from the list, no patient in the question, out of office and a colleague's mail do not end the wait, queue and priority always start empty, one entry per letter |
 | `tests/blueprint-claim-first-notice.test.ts` | one fixed confirmation, also while the policy system is down, injuries the reader missed, repeats, a failing specialist, opened as not yet reviewed when nobody answers, how a day is worked out |
-| `tests/blueprint-companions.test.ts` | a draft run with every blueprint loaded, as the console does it, finds the draft of its specialist workflow |
+| `tests/blueprint-companions.test.ts` | a draft run with every blueprint loaded finds the draft of its specialist workflow |
 | `tests/blueprint-code-change.test.ts` | events streamed into the log, source repository untouched, one pull request with the patch, failure fed to the second try, replay starts no agent, copies removed |
 | `tests/runner.test.ts` | the runner against the fake executable: both flag sets, private copy, diff, tests, timeout, crash, env, event cap, parsers |
