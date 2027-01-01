@@ -18,9 +18,8 @@ import recordMigration from './record-migration/index.ts'
  * Every blueprint in the library. Add a new folder, then add it here.
  * `code-change` is not listed: no process starts a code runner, so it could not run.
  */
-export const blueprints = [orderIntake, invoiceMatching, supportTicketTriage, leadQualifying, documentIntake, nordlineIntake, wrongDelivery, referralLetters, claimFirstNotice, contractPlaybook, lessonReview]
 export const blueprints = [orderIntake, invoiceMatching, supportTicketTriage, leadQualifying, documentIntake, nordlineIntake, wrongDelivery,
-  businessCustomerFile, recordMigration]
+  referralLetters, claimFirstNotice, contractPlaybook, lessonReview, businessCustomerFile, recordMigration]
 
 /** The boxes of every blueprint, each once. The console, the API and the workers load the same ones, so a workflow runs on all of them. */
 export function blueprintComponents(): ComponentDef[] {
