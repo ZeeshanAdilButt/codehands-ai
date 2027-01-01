@@ -67,4 +67,13 @@ describe('a text with half of a character pair in it', () => {
       if (r.status >= 400) expect.soft(await state()).toBe(before)
     })
   }
+
+  it('in a chat message that is refused: the turn of the day that was taken for it is given back', async () => {
+    const taken = async () => (await p.apiKeys.list(W)).find((k) => k.name === 'all')!.turnsToday
+    const before = await taken()
+    const r = await call('POST', '/v1/x/assistants/desk/ask', `{"message":"Where is my parcel ${HALF}"}`)
+    // control: the message was not answered
+    expect(r.status).toBeGreaterThanOrEqual(400)
+    expect(await taken()).toBe(before)
+  })
 })
