@@ -1,3 +1,5 @@
+import { readFileSync, readdirSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { combinedFakeModel, platformFor, seedBlueprint, runBlueprintCase, type Platform } from '@ap/control-api'
 import type { ModelRequest } from '@ap/ports'
@@ -123,6 +125,19 @@ describe('three judges with different eyes', () => {
     expect(openCount).toBeGreaterThan(0)
     expect(view.reviews[0]!.question).toMatch(/Only one judge could tell/)
   }))
+})
+
+describe('an answer that does not count', () => {
+  it('is never a yes without words in the stand-in, so the samples do not depend on how such a yes is taken', () => {
+    const ids = ((bp.ir.nodes.teacher!.config as any).checks as { id: string }[]).map((c) => c.id)
+    for (const f of readdirSync(join(bp.dir, 'fixtures')).filter((x) => x.endsWith('.txt'))) {
+      const text = readFileSync(join(bp.dir, 'fixtures', f), 'utf8').replace(/\r\n/g, '\n')
+      for (const as of ['a teacher who has to give this lesson tomorrow', 'a learner who is new to the topic', 'an expert on the topic who checks every fact']) {
+        const { answers } = lessonModel({ prompt: `${ids.map((id) => `- ${id}: ?`).join('\n')}\n\n<text>\n${text}\n</text>`, system: `Read the text as ${as} would.`, meta: { promptKey: 'judge.checklist' } } as ModelRequest) as any
+        expect([f, as, answers.filter((a: any) => a.answer === 'yes' && !a.quote).map((a: any) => a.id)]).toEqual([f, as, []])
+      }
+    }
+  })
 })
 
 describe('the feedback', () => {
