@@ -1,7 +1,7 @@
 # One after another in one workspace: 11 finds the feedback that 1 gave.
 cases:
-  - name: 1 a good lesson, and the judges see it the same way
-    description: Nobody had to settle anything. The editor reads the feedback all the same before the author gets it.
+  - name: 1 a good lesson, and no judge sees it differently
+    description: Nobody had to settle anything. The learner cannot tell about the facts, and the editor reads that. The editor reads the feedback all the same before the author gets it.
     input: { $file: fixtures/moon-good.txt }
     answers: [{ decision: approved, by: Ines }]
     expect:
