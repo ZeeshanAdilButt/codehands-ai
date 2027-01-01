@@ -4,7 +4,7 @@ import { readVersion, type VersionInput } from '../../../packages/quality/src/ju
 import { readable } from '../../../packages/quality/src/judge-run.ts'
 import { MARK_REASONS } from '../../../packages/quality/src/marks.ts'
 import { trustThreshold } from '../../../packages/quality/src/agreement.ts'
-import { REASONS, answerLook, asRead, atPlace, changedWords, claimLook, longestText, kappaWords, needsReason, peopleWords, placeWords, proofNote, placesIn, quoteSpot, reasonWords, runsMissing, runsNamed, shown, trustOf, type Calibration, type Version } from '../web/src/judge-words.ts'
+import { REASONS, answerLook, asRead, atPlace, changedWords, claimLook, longestText, kappaWords, needsReason, peopleWords, placeWords, proofNote, placesIn, quoteSpot, reasonWords, refusedUse, runsMissing, runsNamed, shown, trustOf, type Calibration, type Version } from '../web/src/judge-words.ts'
 import { READY_LISTS, emptyForm, formOf, nextId, problemsOf, versionBody, withIds } from '../web/src/judge-lists.ts'
 
 const cal = (passes: [right: number, wrong: number], bads: [caught: number, missed: number], o: Partial<Calibration> = {}): Calibration => {
@@ -208,4 +208,11 @@ describe('versions in words', () => {
   })
   it('writes the answers in a reason like the ones in the list', () => expect(reasonWords('Is it short? no. It is long. Is it kind? cannot tell.')).toBe('Is it short? No. It is long. Is it kind? Not sure.'))
   it('finds the runs a refusal names', () => expect(runsNamed('question "q2", the only one that caught run_ab12, run_cd34. Nothing shows that it still fails run_ab12')).toEqual(['run_ab12', 'run_cd34']))
+  it('tells a question that lost its catch from one that was never tried on a bad run', () => {
+    const lost = 'version 2 no longer has questions "aa" and "bb", the only ones that caught run_ab12. Nothing shows that it still fails that run. Compare the versions, or give a reason to use it anyway.'
+    const untried = 'version 3 no longer has question "bb", which no version was tried with on the one marked bad run, so nothing shows what it catches. Check the judge against the marks first, or give a reason to use it anyway.'
+    expect(refusedUse(lost)).toEqual({ runs: ['run_ab12'], untried: false })
+    expect(refusedUse(untried)).toEqual({ runs: [], untried: true })
+    expect(refusedUse('judge j1 is being changed by somebody else')).toBeUndefined()
+  })
 })

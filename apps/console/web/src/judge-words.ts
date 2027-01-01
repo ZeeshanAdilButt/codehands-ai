@@ -248,3 +248,12 @@ export const reasonWords = (reason: string) => reason.replace(/\? (yes|no|does n
 
 /** The runs an answer of the server names, so a screen can link to them. */
 export const runsNamed = (message: string): string[] => [...new Set(message.match(/\brun_[A-Za-z0-9]+/g) ?? [])]
+
+/**
+ * Why the server would not put a version in use: the bad runs that lose every question that caught them, and whether a
+ * question goes that no version was tried with on a bad run. Undefined when it refused for another reason.
+ */
+export function refusedUse(message: string): { runs: string[]; untried: boolean } | undefined {
+  const [runs, untried] = [runsNamed(message), /no version was tried with/.test(message)]
+  return runs.length || untried ? { runs, untried } : undefined
+}
