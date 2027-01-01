@@ -286,7 +286,7 @@ A worked example from `pnpm demo`: one clean order cost 0.00114 USD with the sta
 
 **See it.** The Cost screen, and Models.
 
-**Limits.** Prompt caching for Claude calls only. No streaming or native tool-calling loop. No chunking of long inputs: a too-long input becomes a failed box. A new workspace has no budgets until the owner sets them. Workflow runs use API keys only; they never use a subscription.
+**Limits.** Prompt caching for Claude calls only. No streaming or native tool-calling loop. No chunking of long inputs: a too-long input becomes a failed box. A new workspace has no budgets until the owner sets them. A run that uses your Claude Code or Codex plan counts toward the limit of that plan and shows $0 on your plan.
 
 ---
 
