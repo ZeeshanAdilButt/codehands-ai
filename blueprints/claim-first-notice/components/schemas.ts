@@ -40,6 +40,9 @@ export const PolicyFacts = z.object({
   /** The same in sentences. */
   facts: z.array(z.string()),
   reasons: z.array(z.string()),
+  /** The first and the last day of the policy, so the day of the loss can be compared again when a person corrects it. */
+  starts: z.string().nullish(),
+  ends: z.string().nullish(),
 })
 
 /** The claim file. A person can change every field of it. */
@@ -72,6 +75,19 @@ const before = (day: string, days: number) => iso(new Date(at(day).getTime() - d
 /** 2026-09-11 as Friday 11 September 2026. */
 export const spoken = (day: string) => at(day).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }).replace(',', '')
 export const daysBetween = (a: string, b: string) => Math.round((at(b).getTime() - at(a).getTime()) / DAY)
+
+const days = (n: number) => `${n} day${n === 1 ? '' : 's'}`
+/** Whether a policy was in force on a day, and the sentence that says so. It states the days and nothing about the claim. */
+export function onTheDay(lossDate: string, starts: string, ends?: string | null): { inForce: boolean; fact: string } {
+  const inForce = lossDate >= starts && (!ends || lossDate <= ends)
+  const fact = lossDate < starts ? `The day of the loss is ${days(daysBetween(lossDate, starts))} before the policy began`
+    : inForce ? 'The policy was in force on the day of the loss' : `The day of the loss is ${days(daysBetween(ends!, lossDate))} after the policy ended`
+  return { inForce, fact }
+}
+/** A sentence that `onTheDay` wrote. */
+export const ABOUT_THE_DAY = /^The day of the loss is \d+ days? (before the policy began|after the policy ended)$|^The policy was in force on the day of the loss$/
+/** 2026-09-11 and a day of the calendar. */
+export const isDay = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s) && real(+s.slice(0, 4), +s.slice(5, 7), +s.slice(8)) === s
 
 /** Undefined for a day that is not in the calendar, such as 31 September. */
 function real(y: number, m: number, d: number): string | undefined {

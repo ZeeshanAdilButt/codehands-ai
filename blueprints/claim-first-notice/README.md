@@ -68,7 +68,9 @@ For another kind of loss, copy one of the two specialist workflows and give it a
 - The date of an email is what the sender's mail program says, and it can be wrong. That is why a day that was worked out is shown with the words and the date it came from.
 - An email carries no sign here that a program sent it. An automatic note that quotes a notice can be taken for one and get a confirmation. Keep such notes out with a rule in your mailbox.
 - Attached files are not opened here. A file whose name fits is named as a hint.
-- A policy number that a handler fills in is not looked up again, and the claim file says so.
+- A policy number that a handler fills in is not looked up again, and the claim file says so. What is written about the policy is then still for the number that was looked up, and the file says that too.
+- A day that a handler corrects is compared again, in code, with the first and last day of the policy that was looked up. The sentence about the old day is replaced. When that cannot be done (another policy number, words that are no date, a policy system that did not answer), the sentence is taken out and the open points say that the policy was not compared with the new day.
+- The check for an earlier notice uses the policy number and the day as the handler left them at the first question. A day that is changed at the second question, "Repeat or a second loss", is not checked again.
 - A notice without a policy number or a day cannot be compared with earlier ones.
 - Four hours are clock time. Nights and weekends count.
 

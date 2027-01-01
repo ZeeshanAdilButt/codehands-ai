@@ -4,6 +4,7 @@ import { platformFor, runBlueprintCase, seedBlueprint, type CaseResult, type Pla
 import type { ModelRequest, RawEmail } from '@ap/ports'
 import notices, { claimModel } from '../blueprints/claim-first-notice/index.ts'
 import { hurtIn } from '../blueprints/claim-first-notice/components/claim-facts.ts'
+import claimFile from '../blueprints/claim-first-notice/components/claim-file.ts'
 import { dayFrom } from '../blueprints/claim-first-notice/components/schemas.ts'
 
 const T = 'demo'
@@ -224,6 +225,38 @@ describe('the claim file', () => {
   it('says that a number a person filled in was not looked up', async () => {
     await run('8', { input: { date: '2026-09-20T09:10:00.000Z' } })
     expect(opened().at(-1)!.openPoints).toContain('The policy number was filled in by a person and has not been looked up')
+  })
+
+  it('compares the policy again with a day that the handler corrected', async () => {
+    await run('3', { answers: [{ decision: 'approved', by: 'claims handler', changes: { lossDate: '2026-09-12' } }] })
+    const file = opened().at(-1)!
+    expect(file).toMatchObject({ lossDate: '2026-09-12', status: 'reviewed', lossDay: 'Saturday 12 September 2026 was filled in by a person. Before: "11 September 2026" in the email' })
+    expect(file.policy).toEqual(['KM-M-20688 is a motor policy of Joel Brandt, from Saturday 12 September 2026 to Saturday 11 September 2027', 'The policy was in force on the day of the loss', 'The name in the notice is the name on the policy'])
+    expect(file.openPoints).toContain('The day of the loss was changed by a person, and the policy was compared again with the new day')
+  })
+
+  it('never keeps a sentence about the old day beside a new one', async () => {
+    const page = { policyNumber: 'KM-M-20688', lossDate: '2026-09-11', lossDay: '"11 September 2026" in the email', kind: 'motor', place: '', whatHappened: '', reportedBy: '', from: '', hurt: [], customerSays: [], details: {}, stillNeeded: [], openPoints: [], files: [], sources: {},
+      policy: ['KM-M-20688 is a motor policy of Joel Brandt, from Saturday 12 September 2026 to Saturday 11 September 2027', 'The day of the loss is 1 day before the policy began', 'The name in the notice is the name on the policy'] }
+    const policy = { known: true, inForce: false, fitsKind: true, sameName: true, facts: page.policy, reasons: [], starts: '2026-09-12', ends: '2027-09-11' }
+    const file = async (changes: object, more: object = {}) => (await claimFile.run({ input: { page: { ...page, ...changes }, lookedUp: 'KM-M-20688', day: '2026-09-11', dayWords: page.lossDay, policy, reasons: [], desk: 'approved', deskBy: 'claims handler', ...more }, config: {}, ctx: {} as never } as never) as { claim: Record<string, any> }).claim
+
+    // nothing changed: the file is what the handler saw
+    expect(await file({})).toMatchObject({ policy: page.policy, lossDay: page.lossDay, openPoints: [] })
+    // a new day that is outside the policy too: the new sentence, and an open point, because nobody was asked about it
+    const late = await file({ lossDate: '2027-09-14' })
+    expect(late.policy[1]).toBe('The day of the loss is 3 days after the policy ended')
+    expect(late.openPoints).toEqual(['The day of the loss was changed by a person, and the policy was compared again with the new day', 'The day of the loss is 3 days after the policy ended. Nobody was asked about this, because it came up after the day was changed'])
+    // words that are no day, a policy that is not known here, or another number: no sentence about any day stays
+    for (const [changes, more] of [[{ lossDate: 'early in September' }, {}], [{ lossDate: '' }, {}], [{ lossDate: '2026-09-12' }, { policy: null }], [{ lossDate: '2026-09-12', policyNumber: 'KM-M-20417' }, {}]] as const) {
+      const f = await file(changes, more)
+      expect(f.policy.join(' '), JSON.stringify(changes)).not.toMatch(/day of the loss/)
+      expect(f.openPoints, JSON.stringify(changes)).toContain('The day of the loss was changed by a person, and the policy was not compared with the new day')
+      expect(f.lossDay).toMatch(/^("early in September" was filled in by a person|A person took the day out|Saturday 12 September 2026 was filled in by a person)\. Before: "11 September 2026" in the email$/)
+    }
+    expect((await file({ lossDate: '2026-09-12', policyNumber: 'KM-M-20417' })).openPoints).toContain('What is written about the policy is for KM-M-20688, the number that was looked up')
+    // a person who wrote their own words about the day keeps them
+    expect((await file({ lossDate: '2026-09-12', lossDay: 'Joel said so on the phone' })).lossDay).toBe('Joel said so on the phone')
   })
 
   it('holds facts and where they come from, and no opinion', async () => {

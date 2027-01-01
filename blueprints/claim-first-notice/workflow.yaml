@@ -148,6 +148,9 @@ nodes:
     in:
       page: { first: [$.nodes.again.data, $.nodes.desk.data, $.nodes.page.page] }
       lookedUp: $.nodes.facts.policyNumber
+      day: $.nodes.facts.lossDate
+      dayWords: $.nodes.facts.lossDay
+      policy: $.nodes.policy
       reasons: $.nodes.page.reasons
       desk: $.nodes.desk.decision
       deskBy: $.nodes.desk.by
