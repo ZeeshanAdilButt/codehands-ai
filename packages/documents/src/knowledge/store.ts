@@ -292,6 +292,11 @@ export class KnowledgeStore {
     if (!b) throw new NotFoundError(`There is no knowledge base called "${name}".`)
     return b
   }
+  /** Whose a base is and who may reach it, without counting its documents. For a route that has to decide before it answers. */
+  async ownership(tenantId: string, name: string): Promise<Pick<KnowledgeBase, 'name' | 'title' | 'customer' | 'access' | 'details' | 'api'>> {
+    const b = await this.base(this.db(tenantId), name)
+    return { name: b.name, title: b.title, customer: b.customer ?? null, access: b.access, details: b.details, api: b.api === true }
+  }
 
   async create(tenantId: string, a: { title: string; name?: string } & KnowledgeOwnership, by: string): Promise<KnowledgeBase> {
     const title = a.title.trim()

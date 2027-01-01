@@ -645,7 +645,24 @@ Who is told, per workspace, when a run waits for a person. Test runs are not ann
 
 ## Knowledge: versions, access, bench
 
-See [knowledge.md](knowledge.md).
+These add to the calls under [Knowledge](#knowledge) above. What the parts mean: [knowledge.md](knowledge.md). For people a knowledge base is "a collection of documents".
+
+| Call | Role | What it does |
+| --- | --- | --- |
+| `GET /v1/knowledge/:base/documents/:id/versions` | agency | the contents this document has had, the newest first: `[{ version, current, title, filename, characters, sha256, addedBy, addedAt }]`. The one in use has `current: true`. The last 20 earlier ones are kept |
+| `GET /v1/knowledge/:base/documents/:id/versions/:n` | agency | one of them with its `text`. 404 when that version is not kept |
+| `POST /v1/knowledge/:base/documents/:id/versions/:n/restore` | agency | makes version `n` the content that is searched again. It becomes a new version, and the content it takes the place of is kept. Gives the document. 400 when `n` is the one in use |
+| `POST /v1/knowledge/:base/reindex` | agency | `{ document? }`: cuts one document, or every document, again and makes the lines of context and the vectors that are missing. Gives `{ documents, passages, changed, context, vectors, warnings }`; `context` and `vectors` are `null` when the collection has no model for them, else they say what was `done`, what is `left` and the `tokens`. A passage that did not change keeps its line and its vector. This can cost money. Call again while a `left` is above 0 |
+| `POST /v1/knowledge/:base/bench` | agency | `{ a, b, save? }`: asks the saved questions under two settings. A side is `{ chunk?, search? }`, and what it does not set is as the collection has it. Gives `{ id, at, by, a, b, questions, better }`. For each side: the complete `chunk` and `search` it ran with, `passages`, `recall`, `mrr`, `ndcg`, `nothing` (the share of questions that got no passage), `silent`, `ms: { average, slowest }` as measured, `modelCalls`, `modelFailed`, `modelTokens`, `costUsd`, `embeddedTokens`, `warnings`. For each question: `a.rank` and `b.rank` (the place of the first right passage among the ones handed over, 0 when none was, `null` when no document answers it) and `better` (`a`, `b` or `same`). Nothing of the collection is changed. A side with `search.rerank` asks that model once for each question, and a side that searches by meaning asks the embedding model; both can cost money. 400 when a side asks for meaning and the collection has no embedding model, and when there are no questions. With `save: true` the run is kept and has an `id`; the last 50 are kept |
+| `GET /v1/knowledge/:base/bench` | agency | the runs that were kept, the newest first |
+
+New fields on the calls above:
+
+- `POST /v1/knowledge` and `PATCH /v1/knowledge/:base` also take `customer` (the key of one customer of the client, or `null` for the client itself), `access: { workflows?, readers? }`, `details` (up to 30 short facts, each a name and a text) and `api` (whether other products may read it through the routes for other products). Each can be sent alone. `GET /v1/knowledge` and `GET /v1/knowledge/:base` give them back.
+- `access.workflows` is `null` for every workflow, or the list of workflows whose runs may search the collection. A collection with a `customer` is searched only by runs for that customer. A run that may not search it fails with a message that says why, and gets no content. This is checked where a run reads, not in these routes.
+- `access.readers` is `everyone` or `builders`. With `builders`, the calls that read the collection (`GET /v1/knowledge/:base`, a document, a preview, the questions, the versions, the kept bench runs) answer 403 to a role that may not build. With the roles of today every role that may read these routes may also build, so this refuses nobody yet.
+- `settings.search` also takes `least` (a number from 0 to 1: the lowest match that still counts; `null` takes it away and `strictness` decides again), `rerankMode` (`sort`, or `pick` to keep only the passages the model names), and the methods `exact` and `terms` beside `keyword`, `fuzzy` and `meaning`. The same goes for `settings` in `POST /v1/knowledge/:base/search`.
+- `POST /v1/knowledge/:base/documents` and `PATCH /v1/knowledge/:base/documents/:id` also take `details`. A document comes back with `version`, `details`, `sha256` (of its text as read) and `status`: `ready`, `off`, `empty`, `needs-context` or `needs-vectors`. Sending the same `id` with other content makes a new version; with the same content it makes none.
 
 ## Assistants
 
