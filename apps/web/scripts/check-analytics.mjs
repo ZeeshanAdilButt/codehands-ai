@@ -10,6 +10,7 @@ const app = await serve()
 async function check(server, surface) {
   const page = await browser.newPage({ serviceWorkers: 'block' })
   const events = []
+  let tags = 0
   const unexpected = []
   const errors = []
   page.on('pageerror', e => errors.push(e.name))
@@ -23,6 +24,11 @@ async function check(server, surface) {
     }
     if (req.url().startsWith(server.url)) return route.continue()
     const url = new URL(req.url())
+    if (url.origin === 'https://www.googletagmanager.com' && url.pathname === '/gtm.js') {
+      tags++
+      if (req.headers().referer || req.url().includes('SECRET')) errors.push('referrer sent to GTM')
+      return route.fulfill({ contentType: 'application/javascript', body: 'window.tagLoaded = true' })
+    }
     if (url.origin !== 'https://us.i.posthog.com' || !url.pathname.startsWith('/e/') && !url.pathname.startsWith('/i/v0/e/')) {
       unexpected.push(url.hostname)
       return route.abort()
@@ -57,11 +63,19 @@ async function check(server, surface) {
   await box.getByText('Decline').click()
   await page.reload()
   await settings.waitFor()
+  assert.equal(tags, 0)
   assert.equal(await box.isVisible(), false)
   assert.deepEqual(events, [])
   await settings.click()
   await box.getByText('Allow').click()
   await verify('$pageview')
+  if (surface === 'browser') {
+    const frame = page.frameLocator('iframe[title="Google Analytics"]')
+    await frame.locator('script[src*="googletagmanager"]').waitFor({ state: 'attached', timeout: 8000 })
+    assert.equal(await frame.locator('html').evaluate(() => {
+      try { return !!parent.document } catch { return false }
+    }), false)
+  }
   if (surface === 'site') {
     for (const [selector, action] of [['a[href^="https://app.codehandsai.com"]', 'browser_app_clicked'], ['a[href$=".zip"]', 'windows_download_clicked']]) {
       await page.locator(selector).first().evaluate(a => {
@@ -102,12 +116,14 @@ async function check(server, surface) {
   }
   await settings.click()
   await box.getByText('Decline').click()
+  assert.equal(await page.locator('iframe[title="Google Analytics"]').count(), 0)
   const count = events.length
   if (surface === 'site') await page.locator('#jobs button').first().click()
   else await open('/knowledge')
   await page.reload()
   await page.waitForTimeout(700)
   assert.equal(events.length, count)
+  assert.equal(tags, surface === 'browser' ? 1 : 0)
   assert.deepEqual(errors, [])
   assert.deepEqual(unexpected, [])
   console.log(surface, 'opt-in, event filtering and opt-out passed', events.join(', '))

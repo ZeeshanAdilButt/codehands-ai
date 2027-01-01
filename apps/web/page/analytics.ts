@@ -3,7 +3,8 @@ import { configured, ingestion } from '../csp.ts'
 import './analytics.css'
 
 const token = import.meta.env.VITE_PUBLIC_POSTHOG_TOKEN
-const preference = 'codehands-usage-analytics'
+const google = import.meta.env.VITE_PUBLIC_GTM_ID === 'GTM-WB3DC84X'
+const preference = 'codehands-usage-analytics-v2'
 const actions = [
   '$pageview', '$pageleave', 'demo_started', 'demo_replayed',
   'demo_approved', 'demo_rejected', 'example_selected', 'browser_app_clicked',
@@ -73,12 +74,30 @@ export function startAnalytics(surface: Surface) {
     if (import.meta.env.DEV) console.warn('VITE_PUBLIC_POSTHOG_TOKEN is missing or unconfigured. Optional analytics is disabled.')
     return
   }
-  function enable() {
+  let frame: HTMLIFrameElement | undefined
+  function sync() {
+    if (!allowed()) {
+      frame?.remove()
+      frame = undefined
+      return
+    }
+    if (surface === 'browser' && google && !frame) {
+      const template = document.querySelector<HTMLTemplateElement>('#usage-frame')
+      const el = template?.content.querySelector('iframe')?.cloneNode() as HTMLIFrameElement | undefined
+      if (el) {
+        frame = el
+        el.addEventListener('load', () => {
+          // An opaque origin requires "*". No identifiers or app data cross this boundary.
+          if (frame === el && allowed()) el.contentWindow?.postMessage('enable-usage', '*')
+        }, { once: true })
+        document.body.append(el)
+      }
+    }
     if (client) return
     client = connect(surface)
     capture('$pageview')
   }
-  if (allowed()) enable()
+  sync()
   if (surface === 'browser') {
     let last = page(surface)
     window.addEventListener('hashchange', () => {
@@ -97,7 +116,8 @@ export function startAnalytics(surface: Surface) {
   title.textContent = 'Help improve Code Hands AI?'
   const info = document.createElement('p')
   const scope = surface === 'site' ? 'page views and demo clicks' : 'screen views and feature usage'
-  info.textContent = `Share ${scope} with PostHog US. No recordings or work content. You can change this in ${surface === 'site' ? 'the footer' : 'AI settings'}. `
+  const providers = surface === 'browser' && google ? 'PostHog US and Google Analytics' : 'PostHog US'
+  info.textContent = `Share ${scope} with ${providers}. No recordings or work content. You can change this in ${surface === 'site' ? 'the footer' : 'AI settings'}. `
   const link = document.createElement('a')
   link.href = 'https://codehandsai.com/privacy'
   link.target = '_blank'
@@ -113,7 +133,7 @@ export function startAnalytics(surface: Surface) {
         info.textContent = 'Could not save your choice. Check your browser storage settings.'
         return
       }
-      if (allowed()) enable()
+      sync()
       dialog.close()
     }
     dialog.append(button)
@@ -122,7 +142,7 @@ export function startAnalytics(surface: Surface) {
   if (choice() === null) dialog.show()
   window.addEventListener('storage', e => {
     if (e.key !== preference && e.key !== null) return
-    if (allowed()) enable()
+    sync()
     dialog.close()
   })
   return { show() {

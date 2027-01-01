@@ -4,9 +4,11 @@ Open [Launch and usage](https://us.posthog.com/project/861914/dashboard/2589713)
 
 ## Build and verify
 
+For the Code Hands AI browser app, also set `VITE_PUBLIC_GTM_ID=GTM-WB3DC84X` at build time to enable the team's GA4 visit counter. Leave it empty on independent deployments. The container only loads after opt-in, in a sandboxed frame with no workspace access. Withdrawing consent removes the frame. The public website uses PostHog alone.
+
 1. Set `VITE_PUBLIC_POSTHOG_TOKEN` in `apps/web/.env.local` or the build environment to the US project's public `phc_` token. Never use a personal key. The token is visible in the built JavaScript. Without a configured token no prompt or collection starts.
 2. Run `pnpm --filter @ap/web build:site` to prepare `site/dist` and `pnpm --filter @ap/web build` for `apps/web/dist`. The original `site/public` works independently without analytics.
-3. Run `node apps/web/scripts/check-analytics.mjs` with Chrome installed. It tests consent, a sample and Review, a mock Knowledge document and search, demo decisions and outbound links. Chrome requests to PostHog are intercepted locally. Only the intercepted test bundle enables the SDK's automated browser option.
+3. With both variables configured at build time, run `node apps/web/scripts/check-analytics.mjs` with Chrome installed. It tests consent, the isolated Google frame, a sample and Review, a mock Knowledge document and search, demo decisions and outbound links. Chrome requests to PostHog and Google are intercepted locally. Only the intercepted test bundle enables the SDK's automated browser option.
 4. For a release, serve the two **dist** folders on their respective hosts with their generated `_headers`. Publishing only `site/public` will omit the website integration. Verify the first visit before opting in, then check page views and actions in PostHog. Revoking consent should stop new events.
 
 ## Reading the numbers

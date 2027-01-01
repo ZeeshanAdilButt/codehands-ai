@@ -88,7 +88,7 @@ const policy = (analytics: boolean): Plugin => ({
   apply: 'build',
   transformIndexHtml: () => [{ tag: 'meta', attrs: { 'http-equiv': 'Content-Security-Policy', content: csp({ meta: true, analytics }) }, injectTo: 'head-prepend' }],
   generateBundle() {
-    this.emitFile({ type: 'asset', fileName: '_headers', source: `/*\n  Content-Security-Policy: ${csp({ analytics })}\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: no-referrer\n  Permissions-Policy: camera=(), geolocation=()\n  Strict-Transport-Security: max-age=31536000\n/\n  Cache-Control: public, max-age=0, must-revalidate, no-transform\n/assets/*\n  Cache-Control: public, max-age=31536000, immutable\n/assets/*.data\n  Content-Type: text/plain\n` })
+    this.emitFile({ type: 'asset', fileName: '_headers', source: `/*\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: no-referrer\n  Permissions-Policy: camera=(), geolocation=()\n  Strict-Transport-Security: max-age=31536000\n/index.html\n  Content-Security-Policy: ${csp({ analytics })}\n/\n  Content-Security-Policy: ${csp({ analytics })}\n  Cache-Control: public, max-age=0, must-revalidate, no-transform\n/assets/*\n  Content-Security-Policy: ${csp()}\n  Cache-Control: public, max-age=31536000, immutable\n/assets/*.data\n  Content-Type: text/plain\n` })
   },
 })
 

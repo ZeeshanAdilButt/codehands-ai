@@ -14,7 +14,7 @@ export const csp = (o: { meta?: boolean; analytics?: boolean } = {}) => [
   "img-src 'self' data: blob:",
   "font-src 'self' data:",
   // an attached document is shown from memory
-  "frame-src blob:",
+  o.analytics ? "frame-src blob: 'self'" : "frame-src blob:",
   "base-uri 'none'",
   "form-action 'none'",
   // a meta tag may not say this one
