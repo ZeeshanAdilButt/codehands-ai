@@ -116,6 +116,60 @@ Check **Codex CLI** in AI settings. The app checks PATH, then the registered VS 
 
 **Switching while something runs**: work that was started in a project, such as an answer of Ask AI, is saved in that project, also when you open another one meanwhile. Open the first project again to see it.
 
+## Licence and Pro (off by default)
+
+The app can sell a licence through [Polar](https://polar.sh). What a licence adds is the **client report**: the button on the Cost screen that saves one page with your company name and the runs, results and decisions of a workspace. Everything that was free stays free. Without the settings below there is no Licence screen and no report button.
+
+| Variable | Value |
+| --- | --- |
+| `JIFFY_POLAR_ORGANIZATION` | The organization id from Polar, Settings, General |
+| `JIFFY_POLAR_SERVER` | `sandbox` (nothing costs money) or `production` |
+| `JIFFY_POLAR_BENEFIT` | The id of the License Keys benefit. A build for production needs it, or a key of any other product would work too |
+| `JIFFY_POLAR_CHECKOUT` | The checkout link, for the **Get a licence** button |
+
+None of them is a secret. Set when `pnpm desktop:package` runs, they are written into the app (`licence.json`), and the build stops at a wrong value. The app reads them from the environment only when it was built without them. There a wrong value leaves the screen out and is named in `server.log`.
+
+**Set up the sandbox once**
+
+1. In [sandbox.polar.sh](https://sandbox.polar.sh/start) open Catalog, Benefits and make a benefit of the type **License Keys**. Turn on **Limit Activations**, for example 2 computers; without it a key works on any number of them.
+2. **Make the benefit visible to customers, not private.** With a private benefit people pay and never see their key.
+3. Make a product and select the benefit under **Automated Benefits**.
+4. Make a checkout link under Catalog, Checkout Links, open it in a browser and pay with the test card `4242 4242 4242 4242`, any future date and any CVC.
+5. Copy the key from the order page. It is also under the benefit, **License Keys**. The link itself is not the key.
+
+**Try it in PowerShell**
+
+```powershell
+$env:JIFFY_POLAR_ORGANIZATION = "<organization id>"
+$env:JIFFY_POLAR_SERVER = "sandbox"
+pnpm desktop:package
+```
+
+Quit a running app in the tray, start the new one, open Settings, Licence, paste the key and press **Activate**.
+
+**How it works**
+
+- The app calls only the three addresses of Polar that need no access token (`activate`, `validate`, `deactivate`). Never put an access token in the app.
+- Polar gets the key, the name shown on the screen for this computer, and the organization id. Later checks send the key, the ids of the organization and the benefit, and the number Polar gave this computer.
+- The app asks again about once a day. Without internet the licence stays active for 14 days after the last yes, but not past the day it runs out.
+- Only Polar's own "no" ends a licence. No internet, a proxy or a fault at Polar does not.
+- **Remove the licence** gives the place back to the key, so it needs the internet.
+- The licence is in `licence.enc.json` in the data folder, encrypted with `licence.key` next to it. A backup holds both.
+- A licence of the sandbox does not count in an app that was built for `production`.
+- A new Pro feature calls `c.licence.requirePro('The name of it')` in its route. Use it only for what is new.
+
+**Before it is sold**
+
+1. Decide the price, one payment or a subscription, and who owns the live Polar account.
+2. In live Polar make the benefit, the product and the checkout link as above.
+3. Set the four variables in the GitHub repository (Settings, Secrets and variables, Actions, Variables) with `production`, then release. `release.yml` passes them to the build.
+4. Buy one licence for real and try it in the released app: activate, make a report, remove. Refund it.
+5. Only then put the live checkout link into `site/public/pro.js`. That shows the Pro section on the start page and the Polar paragraph on the privacy page. Change the date on the privacy page and publish the site.
+
+To stop selling, empty the link in `pro.js` and archive the checkout link in Polar. Licences that were sold keep working.
+
+Anyone can build this app without the check, because the source is open.
+
 ## How it is built
 
 | Part | Choice |

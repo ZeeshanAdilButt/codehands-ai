@@ -1,10 +1,11 @@
 import { errorMessage } from '@ap/console'
 import { createRequire } from 'node:module'
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { hostname } from 'node:os'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { serve } from '@hono/node-server'
-import { createConsoleApp, createConsoleContext, DatabaseStartError, defaultProjectsLocation, ensureFirstOwner, onOwnComputer, startTimers } from '@ap/console'
+import { createConsoleApp, createConsoleContext, DatabaseStartError, defaultProjectsLocation, ensureFirstOwner, licenceSeller, onOwnComputer, startTimers } from '@ap/console'
 import { positiveInt, RUN_QUEUE, workerConcurrency } from '@ap/services'
 import { BUSY_MARK, lockFolder, READY_MARK, STEP_MARK } from './shell-lib.ts'
 
@@ -50,11 +51,22 @@ writeFileSync(pidFile, String(process.pid))
 // the serve-static helper reads paths relative to the working folder: stay on the same drive as the web files
 process.chdir(dirname(staticDir))
 
+/** The seller that the build wrote into the app, else the one in the environment. A wrong setting leaves the licence out. It must not keep the app from starting. */
+const seller = (() => {
+  try {
+    const built = join(here, 'licence.json')
+    return licenceSeller(existsSync(built) ? JSON.parse(readFileSync(built, 'utf8')) : env)
+  } catch (e) {
+    console.error(`No Licence screen: ${errorMessage(e)}`)
+  }
+})()
+
 const tsc = env.JIFFY_TSC ? { command: env.JIFFY_TSC } : undefined
 const c = await createConsoleContext({
   repoRoot,
   dataDir,
   scriptFile: env.JIFFY_AI_SCRIPT,
+  licence: seller && { seller, computer: hostname() },
   port,
   keepCopyBeforeUpgrade: true,
   localPrograms: onOwnComputer(env),
@@ -74,6 +86,7 @@ const owner = await ensureFirstOwner(c, { desktop: true })
 if (c.database.source === 'builtin') await c.p.queue.releaseActive(RUN_QUEUE)
 const workers = c.p.worker.loop(300, workerConcurrency(env))
 const timers = startTimers(c.p)
+const stopLicence = c.licence?.watch()
 
 const server = serve({ fetch: createConsoleApp(c, { staticDir, desktop: { secret, port, ownerEmail: owner.email } }).fetch, port, hostname: '127.0.0.1' })
 await new Promise<void>((resolveListen) => {
@@ -86,6 +99,7 @@ const stop = async () => {
   if (stopping) return
   stopping = true
   try {
+    stopLicence?.()
     await timers.stop()
     // the shell kills this process 20 s after it asks it to stop, so jobs are handed back sooner than on a server
     await workers.stop(positiveInt(env.AP_WORKER_DRAIN_MS, 10_000))

@@ -7,6 +7,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync,
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { rewriteImportMetaUrl } from './import-meta-url.mjs'
+import { licenceForBuild } from './licence-build.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const desktop = resolve(here, '..')
@@ -17,6 +18,8 @@ const arg = (n) => {
 }
 const stage = resolve(arg('stage') ?? join(desktop, '.build', 'stage'))
 const fwd = (p) => p.replace(/\\/g, '/')
+
+const seller = licenceForBuild(process.env)
 
 const step = (m) => console.log(`\n== ${m}`)
 
@@ -105,6 +108,9 @@ writeFileSync(
   join(stage, 'package.json'),
   JSON.stringify({ name: 'jiffy-ai', productName: 'Code Hands AI', version: rootPkg.version, description: 'Code Hands AI desktop app', main: 'main.cjs', private: true, jiffy: { built: new Date().toISOString(), pnpm: rootPkg.packageManager } }, null, 2) + '\n',
 )
+
+if (seller) writeFileSync(join(stage, 'licence.json'), JSON.stringify(seller, null, 2) + '\n')
+console.log(seller ? `Licences are sold through Polar (${seller.JIFFY_POLAR_SERVER}).` : 'No licence is sold: JIFFY_POLAR_ORGANIZATION is not set.')
 
 const size = (d) => readdirSync(d, { withFileTypes: true }).reduce((n, e) => n + (e.isDirectory() ? size(join(d, e.name)) : statSync(join(d, e.name)).size), 0)
 console.log(`\nStage ready: ${stage} (${Math.round(size(stage) / 1e6)} MB)`)
