@@ -8,6 +8,7 @@ import { labelOf } from '../readable-value'
 import { InputForm, type Input } from '../InputForm'
 import { Button, EmptyState, KIND_LABEL, KindIcon, Notice, Skeleton, Spinner, confirmDialog, toast } from '../ui'
 import { DraftBehind } from '../DraftBehind'
+import { liveWords, type WaitingAssistant } from '../assistants'
 import type { Behind } from '../draft-behind'
 import { readChanges, writeChanges } from '../session-draft'
 import { startIsLate } from '../start-ready'
@@ -249,6 +250,10 @@ export function Bench({ workflow, owner, onSteps, onVersions }: { workflow: stri
       toast(`${nameOf(base.id)} is live.`)
       setKept(undefined)
       dep.reload()
+      // an assistant of the blueprint can only be made once its workflow is live
+      await POST<{ made: string[]; waiting: WaitingAssistant[] }>(`/api/workflows/${encodeURIComponent(workflow)}/assistants`)
+        .then((r) => { const said = liveWords(r); if (said) toast(said, r.waiting.length > 0) })
+        .catch((e) => toast(`The assistants of the blueprint could not be made: ${(e as Error).message}`, true))
     } catch (e) {
       toast((e as Error).message, true)
     } finally {

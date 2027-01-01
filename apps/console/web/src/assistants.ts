@@ -151,6 +151,26 @@ export function costWords(c: TurnCost): string {
 /** Whether an answer is still being written, so the chat looks again and takes no second message. */
 export const answering = (turns: { status: Status }[] | undefined) => !!turns?.some((t) => t.status === 'pending')
 
+/** A chat assistant of a blueprint that was not made, and the reason the server gave. */
+export interface WaitingAssistant { name: string; why: string }
+
+/** What a person is told about the assistants of a blueprint that were not made, or nothing when none is waiting. */
+export function waitingWords(waiting: WaitingAssistant[] | undefined): string | undefined {
+  return waiting?.length ? waiting.map((w) => `The chat assistant "${w.name}" was not made: ${w.why.replace(/[.\s]+$/, '')}.`).join(' ') : undefined
+}
+
+/** The same right after a deploy of a draft, where waiting for the move to live is what is expected. */
+export function draftWaitingWords(waiting: WaitingAssistant[] | undefined): string | undefined {
+  const said = waitingWords(waiting)
+  return said && `${said} The console tries again when this workflow is made live.`
+}
+
+/** What a move to live did for the assistants of the blueprint the workflow came from. */
+export function liveWords(r: { made: string[]; waiting: WaitingAssistant[] }): string | undefined {
+  const made = r.made.length ? `Made the chat ${r.made.length === 1 ? 'assistant' : 'assistants'} ${r.made.map((n) => `"${n}"`).join(', ')}. See Assistants.` : undefined
+  return [made, waitingWords(r.waiting)].filter(Boolean).join(' ') || undefined
+}
+
 /** What an assistant may read, in a few words, for the list. */
 export function readsWords(s: Pick<AssistantSettings, 'knowledge' | 'customerKnowledge' | 'tables' | 'tools'>): string {
   const parts = [
