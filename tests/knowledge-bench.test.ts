@@ -31,13 +31,13 @@ import type { DatabaseRoot, Model, ModelRequest } from '@ap/ports'
  *   Of the 4 questions with an answer 3 are found: recall 3/4, MRR 3/4, nDCG 3/4. 2 of 6 got nothing.
  *
  * Side B: not cut, plain share of words, at least 0.3, two passages.
- *   1  card then loan (both 2 of 2): the loan is in place 2
+ *   1  loan and card both have 2 of 2, and the word search puts the loan first, so it is first here too
  *   2  card (2 of 2), loan (1 of 2)            place 1
  *   3  card (3 of 3), loan (1 of 3 = 0.33)     place 1
  *   4  nothing               right
  *   5  hours (2 of 2), loan (1 of 2)           place 1
  *   6  card and loan have 1 of 3 = 0.33: two passages where nothing is right
- *   Recall 4/4. MRR (1/2 + 1 + 1 + 1) / 4 = 0.875. nDCG (1/log2(3) + 1 + 1 + 1) / 4. 1 of 6 got nothing, 1 of the 2 without an answer.
+ *   Recall 4/4. MRR 4/4. nDCG 4/4. 1 of 6 got nothing, 1 of the 2 without an answer.
  */
 const T = 't1'
 const CARD = '# Card\n\n## Fee\n\nThe card fee is 5 euro a month.\n\n## Limit\n\nThe card limit is 2000 euro.'
@@ -88,13 +88,12 @@ describe('the test bench of a collection', () => {
 
     expect(r.a).toMatchObject({ passages: 4, answerable: 4, unanswerable: 2, right: 5, recall: 0.75, mrr: 0.75, ndcg: 0.75, silent: 1 })
     expect(r.a.nothing).toBeCloseTo(2 / 6, 12)
-    expect(r.b).toMatchObject({ passages: 3, answerable: 4, unanswerable: 2, right: 5, recall: 1, mrr: 0.875, silent: 0.5 })
-    expect(r.b.ndcg).toBeCloseTo((1 / Math.log2(3) + 3) / 4, 12)
-    expect(r.b.ndcg).toBeCloseTo(0.9077324, 6)
+    expect(r.b).toMatchObject({ passages: 3, answerable: 4, unanswerable: 2, right: 5, recall: 1, mrr: 1, silent: 0.5 })
+    expect(r.b.ndcg).toBeCloseTo(1, 12)
     expect(r.b.nothing).toBeCloseTo(1 / 6, 12)
 
     expect(r.questions.map((q) => [q.id, q.answerable, q.a.rank, q.a.passages, q.b.rank, q.b.passages, q.better])).toEqual([
-      [1, true, 0, 1, 2, 2, 'b'],
+      [1, true, 0, 1, 1, 2, 'b'],
       [2, true, 1, 1, 1, 2, 'same'],
       [3, true, 1, 1, 1, 2, 'same'],
       [4, false, null, 0, null, 0, 'same'],
@@ -118,16 +117,16 @@ describe('the test bench of a collection', () => {
 
   it('counts the calls of a model that sorts, and what they cost', async () => {
     // It names the loan each time, and side B keeps only what it names. Question 1: the loan, right. Question 2: the loan,
-    // wrong. Question 3: the loan is not among card#2 and card#1, so its answer is no order of them and the search stands.
+    // wrong. Question 3: the loan is not among card#2 and card#1, so it named none of them, and nothing is handed over.
     // Question 5: the loan, wrong. Questions 4 and 6 found nothing, so nobody is asked.
     const sorted: BenchSettings = { search: { ...A.search, take: 1, rerank: 'sorter', rerankMode: 'pick' } }
     const r = await k.bench(T, 'bank', { a: A, b: sorted, by: 'ann' })
     expect(asked).toHaveLength(4)
     expect(r.a).toMatchObject({ modelCalls: 0, costUsd: 0 })
-    expect(r.b).toMatchObject({ modelCalls: 4, modelFailed: 1, modelTokens: 4000, recall: 0.5, mrr: 0.5, ndcg: 0.5 })
+    expect(r.b).toMatchObject({ modelCalls: 4, modelFailed: 0, modelTokens: 4000, recall: 0.25, mrr: 0.25, ndcg: 0.25 })
     expect(r.b.costUsd).toBeCloseTo(0.08, 10)
-    expect(r.b.warnings).toEqual(['For 1 of 4 questions sorter gave no usable answer, and the order of the search was kept: its answer was not an order of these passages'])
-    expect(r.questions.map((q) => [q.a.rank, q.b.rank, q.better])).toEqual([[0, 1, 'b'], [1, 0, 'a'], [1, 1, 'same'], [null, null, 'same'], [1, 0, 'a'], [null, null, 'same']])
+    expect(r.b.warnings).toEqual(['For 1 of 4 questions sorter named none of the passages that the search found. It is set to pick, so none was handed over.'])
+    expect(r.questions.map((q) => [q.a.rank, q.b.rank, q.better])).toEqual([[0, 1, 'b'], [1, 0, 'a'], [1, 0, 'a'], [null, null, 'same'], [1, 0, 'a'], [null, null, 'same']])
   })
 
   it('refuses a side that searches by meaning while the collection has no embedding model', async () => {

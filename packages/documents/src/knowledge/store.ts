@@ -252,13 +252,28 @@ const PLACED = `exists (select 1 from knowledge_documents d where d.tenant_id = 
 /** What is searched and embedded: a passage out of its place says too little without its title and headings. */
 const asFound = (title: string, c: Pick<Chunk, 'heading' | 'lead' | 'text'> & { context?: string | null }) => [headOf(title, c.heading), c.context, c.lead, c.text].filter(Boolean).join('\n')
 
+/** What writing lines of context did and cost. */
+interface Written { done: number; empty: number; tokens: number; costUsd: number }
+/** One side of the test bench before it is run. */
+interface BenchPlan { label: string; chunk: ChunkSettings; search: SearchSettings; meaning: boolean; sameCut: boolean; rows: PassageRow[]; warnings: string[] }
+/** What the two sides of a run share: the tokens sent to the embedding model so far, and the measured everyday sentences. */
+interface BenchSpent { tokens: number; strangers: number[][] | undefined }
 interface Held { revision: number; index: PassageIndex; rows: PassageRow[] }
-interface DocumentRow { key: string | null; title: string; filename: string | null; text: string; pages: unknown; headings: unknown; warnings: unknown; version: number; added_by: string | null; updated_at: string; sha256: string }
+interface DocumentRow { key: string | null; title: string; filename: string | null; text: string; pages: unknown; headings: unknown; warnings: unknown; version: number; content_by: string | null; content_at: string; sha256: string }
+/**
+ * Who added the content a document has, and when: not changed by a new tag or by the same content sent again. A document
+ * kept before these columns has its `added_by` and `updated_at` in them, and every statement that changes one of those
+ * two copies them over first.
+ */
+const CONTENT_BY = (d = '') => `coalesce(${d}content_by, ${d}added_by)`
+const CONTENT_AT = (d = '') => `coalesce(${d}content_at, ${d}updated_at)`
 interface PassageRow { document_id: string; n: number; heading: string; lead: string; text: string; page: number; title: string; tags: string[]; of: number; embedding: number[] | null; context: string | null; /** The detail `url` of its document, as it was written. */ url?: string | null }
 
 /** The documents a workspace answers from: kept, cut into passages, and searched. */
 export class KnowledgeStore {
   private held = new Map<string, Held>()
+  /** The last `reindex` of each collection that has not ended. */
+  private reindexing = new Map<string, Promise<unknown>>()
   constructor(private o: { root: DatabaseRoot; documents: Documents; reader: DocumentReader; embedder?: Embedder; /** For calls that belong to no run. */ model?: (tenantId: string) => Model }) {}
 
   private db(tenantId: string) {
@@ -472,12 +487,15 @@ export class KnowledgeStore {
       const same = old?.sha256 === sha
       if (old && !same) await this.keepVersion(tx, tenantId, base, id, old)
       await tx.query(
-        `insert into knowledge_documents (tenant_id, base, id, title, filename, content_type, key, tags, text, pages, headings, warnings, added_by, sha256, version, details)
-         values ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10::jsonb,$11::jsonb,$12::jsonb,$13,$14,$15,coalesce($16::jsonb, '{}'))
+        `insert into knowledge_documents (tenant_id, base, id, title, filename, content_type, key, tags, text, pages, headings, warnings, added_by, sha256, version, details, content_by, content_at)
+         values ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10::jsonb,$11::jsonb,$12::jsonb,$13,$14,$15,coalesce($16::jsonb, '{}'),$13,now())
          on conflict (tenant_id, base, id) do update set title = excluded.title, filename = excluded.filename, content_type = excluded.content_type, key = excluded.key, tags = excluded.tags,
-           text = excluded.text, pages = excluded.pages, headings = excluded.headings, warnings = excluded.warnings, added_by = excluded.added_by, updated_at = now(),
+           text = excluded.text, pages = excluded.pages, headings = excluded.headings, warnings = excluded.warnings, updated_at = now(),
+           added_by = case when $17 then knowledge_documents.added_by else excluded.added_by end,
+           content_by = case when $17 then ${CONTENT_BY('knowledge_documents.')} else excluded.content_by end,
+           content_at = case when $17 then ${CONTENT_AT('knowledge_documents.')} else excluded.content_at end,
            sha256 = excluded.sha256, version = excluded.version, details = coalesce($16::jsonb, knowledge_documents.details)`,
-        [tenantId, base, id, title, filename ?? null, a.contentType ?? null, key, JSON.stringify(tags), source.text, JSON.stringify(source.pages), JSON.stringify(source.headings), JSON.stringify(read.warnings), by, sha, old ? old.version + (same ? 0 : 1) : 1, details])
+        [tenantId, base, id, title, filename ?? null, a.contentType ?? null, key, JSON.stringify(tags), source.text, JSON.stringify(source.pages), JSON.stringify(source.headings), JSON.stringify(read.warnings), by, sha, old ? old.version + (same ? 0 : 1) : 1, details, same])
       // the same content again: what was made for its passages is still right, and the vectors too while the title is
       await this.cut(tx, tenantId, base, id, source, b.settings.chunk, same ? { vectors: old!.title === title } : undefined)
       await this.changed(tx, base, by, old ? 'knowledge.replace' : 'knowledge.add', { document: id })
@@ -490,7 +508,7 @@ export class KnowledgeStore {
   /** The row of a document as it is now. Nobody else changes it until the transaction ends. */
   private async rowOf(tx: Database, base: string, id: string): Promise<DocumentRow | undefined> {
     const [d] = await tx.query<DocumentRow>(
-      `select key, title, filename, text, pages, headings, warnings, version, added_by, updated_at, ${SHA()} as sha256 from knowledge_documents where base = $1 and id = $2 for update`, [base, id])
+      `select key, title, filename, text, pages, headings, warnings, version, ${CONTENT_BY()} as content_by, ${CONTENT_AT()} as content_at, ${SHA()} as sha256 from knowledge_documents where base = $1 and id = $2 for update`, [base, id])
     return d
   }
 
@@ -499,7 +517,7 @@ export class KnowledgeStore {
     await tx.query(
       `insert into knowledge_document_versions (tenant_id, base, document_id, version, title, filename, text, pages, headings, warnings, sha256, added_by, added_at)
        values ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9::jsonb,$10::jsonb,$11,$12,$13) on conflict do nothing`,
-      [tenantId, base, id, d.version, d.title, d.filename, d.text, JSON.stringify(d.pages), JSON.stringify(d.headings), JSON.stringify(d.warnings), d.sha256, d.added_by, d.updated_at])
+      [tenantId, base, id, d.version, d.title, d.filename, d.text, JSON.stringify(d.pages), JSON.stringify(d.headings), JSON.stringify(d.warnings), d.sha256, d.content_by, d.content_at])
     await tx.query(
       `delete from knowledge_document_versions where base = $1 and document_id = $2
          and version not in (select version from knowledge_document_versions where base = $1 and document_id = $2 order by version desc limit ${MOST_VERSIONS})`, [base, id])
@@ -510,7 +528,7 @@ export class KnowledgeStore {
     const db = this.db(tenantId)
     await this.base(db, base)
     const rows = await db.query(
-      `select version, true as current, title, filename, length(text)::int as characters, ${SHA()} as sha256, added_by, updated_at as added_at from knowledge_documents where base = $1 and id = $2
+      `select version, true as current, title, filename, length(text)::int as characters, ${SHA()} as sha256, ${CONTENT_BY()} as added_by, ${CONTENT_AT()} as added_at from knowledge_documents where base = $1 and id = $2
        union all
        select version, false, title, filename, length(text)::int, sha256, added_by, added_at from knowledge_document_versions where base = $1 and document_id = $2
        order by version desc`, [base, id])
@@ -545,7 +563,7 @@ export class KnowledgeStore {
       await this.keepVersion(tx, tenantId, base, id, now)
       await tx.query(
         `update knowledge_documents set title = $3, filename = $4, content_type = null, key = null, text = $5, pages = $6::jsonb, headings = $7::jsonb, warnings = $8::jsonb, sha256 = $9,
-           version = $10, added_by = $11, updated_at = now() where base = $1 and id = $2`,
+           version = $10, added_by = $11, content_by = $11, content_at = now(), updated_at = now() where base = $1 and id = $2`,
         [base, id, v.title, v.filename, v.text, JSON.stringify(v.pages), JSON.stringify(v.headings), JSON.stringify(v.warnings), v.sha256, now.version + 1, by])
       await this.cut(tx, tenantId, base, id, { text: v.text, pages: v.pages, headings: v.headings }, b.settings.chunk)
       await this.changed(tx, base, by, 'knowledge.restore', { document: id, from: n, version: now.version + 1 })
@@ -559,9 +577,25 @@ export class KnowledgeStore {
    * Cuts again from the text that is kept, one document or all of them. A passage that comes out as it was keeps its line
    * of context and its vector. Then, where the base uses them, the lines and the vectors that are missing are made, the
    * lines first because a line is part of what is embedded. That can cost money. A model that cannot be asked does not
-   * undo the cut: `warnings` says so and `left` says what still waits.
+   * undo the cut: `warnings` says so and `left` says what still waits. A passage that waits for its line gets no vector
+   * yet, because the line would empty it again. Calls for one collection run one after another in this process, or two at
+   * once would pay for the same lines.
    */
   async reindex(tenantId: string, base: string, o: { document?: string; signal?: AbortSignal } = {}, by = 'system'): Promise<Reindexed> {
+    const key = `${tenantId}/${base}`
+    const mine = (this.reindexing.get(key) ?? Promise.resolve()).catch(() => undefined).then(() => {
+      o.signal?.throwIfAborted()
+      return this.reindexNow(tenantId, base, o, by)
+    })
+    this.reindexing.set(key, mine)
+    try {
+      return await mine
+    } finally {
+      if (this.reindexing.get(key) === mine) this.reindexing.delete(key)
+    }
+  }
+
+  private async reindexNow(tenantId: string, base: string, o: { document?: string; signal?: AbortSignal }, by: string): Promise<Reindexed> {
     const db = this.db(tenantId)
     const b = await this.base(db, base)
     const out: Reindexed = { documents: 0, passages: 0, changed: 0, context: null, vectors: null, warnings: [] }
@@ -581,9 +615,10 @@ export class KnowledgeStore {
       const sum = { done: 0, empty: 0, left: 0, tokens: 0, costUsd: 0 }
       try {
         for (let round = 0; round < MOST_ROUNDS; round++) {
-          const r = await this.describe(tenantId, base, { signal: o.signal, document: o.document })
-          sum.done += r.done; sum.empty += r.empty; sum.tokens += r.tokens; sum.costUsd += r.costUsd; sum.left = r.left
-          if (!r.left || !r.done) break
+          const before = sum.done
+          const r = await this.describe(tenantId, base, { signal: o.signal, document: o.document, sum })
+          sum.left = r.left
+          if (!r.left || sum.done === before) break
         }
       } catch (e) {
         told('The lines of context were not all written', e)
@@ -595,9 +630,10 @@ export class KnowledgeStore {
       const sum = { done: 0, left: 0, tokens: 0 }
       try {
         for (let round = 0; round < MOST_ROUNDS; round++) {
-          const r = await this.embed(tenantId, base, o.signal, o.document)
-          sum.done += r.done; sum.tokens += r.tokens; sum.left = r.left
-          if (!r.left || !r.done) break
+          const before = sum.done
+          const r = await this.embed(tenantId, base, o.signal, o.document, { tally: sum, notWaiting: true })
+          sum.left = r.left
+          if (!r.left || sum.done === before) break
         }
       } catch (e) {
         told('The vectors were not all made', e)
@@ -611,7 +647,7 @@ export class KnowledgeStore {
   async change(tenantId: string, base: string, id: string, a: { title?: string; tags?: string[]; enabled?: boolean; details?: Record<string, string> }, by: string): Promise<void> {
     const db = this.db(tenantId)
     const done = await db.query(
-      `update knowledge_documents set title = coalesce($3, title), tags = coalesce($4::jsonb, tags), enabled = coalesce($5, enabled), details = coalesce($6::jsonb, details), updated_at = now() where base = $1 and id = $2 returning id`,
+      `update knowledge_documents set title = coalesce($3, title), tags = coalesce($4::jsonb, tags), enabled = coalesce($5, enabled), details = coalesce($6::jsonb, details), content_by = ${CONTENT_BY()}, content_at = ${CONTENT_AT()}, updated_at = now() where base = $1 and id = $2 returning id`,
       [base, id, a.title?.trim() || null, a.tags ? JSON.stringify([...new Set(a.tags.map((t) => t.trim().toLowerCase()).filter(Boolean))].slice(0, 20)) : null, a.enabled ?? null, a.details ? JSON.stringify(detailsOf(a.details)) : null])
     if (!done.length) throw new NotFoundError(`There is no document "${id}" in this knowledge base.`)
     // the title is part of what was embedded
@@ -633,7 +669,7 @@ export class KnowledgeStore {
   }
 
   /** Makes vectors for passages that have none of the chosen model, some at a time. Call again while `left` is above 0. `only`: the passages of that document. */
-  async embed(tenantId: string, base: string, signal?: AbortSignal, only?: string): Promise<{ done: number; left: number; tokens: number }> {
+  async embed(tenantId: string, base: string, signal?: AbortSignal, only?: string, { tally, notWaiting }: { /** Counted up as the work is done, so that it also holds what was done when a later part fails. */ tally?: { done: number; tokens: number }; /** Leaves out passages that still wait for their line of context. They stay counted in `left`. */ notWaiting?: boolean } = {}): Promise<{ done: number; left: number; tokens: number }> {
     const db = this.db(tenantId)
     const { settings } = await this.base(db, base)
     const choice = settings.embedding
@@ -646,12 +682,15 @@ export class KnowledgeStore {
       const r = await this.o.embedder.embed(choice, STRANGERS, signal)
       if (!good(r.vectors, STRANGERS.length)) throw new Error('The embedding model did not answer with one vector for each text.')
       extra = r.tokens
+      if (tally) tally.tokens += extra
       await db.query('update knowledge_bases set revision = revision + 1, embedded_tokens = embedded_tokens + $2, strangers = $3::jsonb where name = $1', [base, extra, JSON.stringify({ model, vectors: r.vectors.map((v) => unit(v).map((x) => Math.round(x * 1e5) / 1e5)) })])
     }
     const rows = await db.query(
       `select c.document_id, c.n, c.heading, c.lead, c.text, c.context, c.context_model, d.title from knowledge_chunks c join knowledge_documents d on d.tenant_id = c.tenant_id and d.base = c.base and d.id = c.document_id
-       where c.base = $1 and c.embedding_model is distinct from $2 and ($4::text is null or c.document_id = $4) order by c.document_id, c.n limit $3`, [base, model, AT_ONCE, only ?? null])
-    if (!rows.length) return { done: 0, left: 0, tokens: extra }
+       where c.base = $1 and c.embedding_model is distinct from $2 and ($4::text is null or c.document_id = $4)
+         and ($5::text is null or c.context_model is not distinct from $5 or not (${PLACED})) order by c.document_id, c.n limit $3`, [base, model, AT_ONCE, only ?? null, (notWaiting && settings.context) || null])
+    const remaining = async () => (await db.query<{ n: number }>('select count(*)::int as n from knowledge_chunks where base = $1 and embedding_model is distinct from $2 and ($3::text is null or document_id = $3)', [base, model, only ?? null]))[0]!.n
+    if (!rows.length) return { done: 0, left: await remaining(), tokens: extra }
     const { vectors, tokens } = await this.o.embedder.embed(choice, rows.map((r) => asFound(r.title, { ...(r as Chunk), context: settings.context && r.context_model === settings.context ? r.context : null })), signal)
     if (!good(vectors, rows.length)) throw new Error('The embedding model did not answer with one vector for each passage.')
     await db.transaction(async (tx) => {
@@ -663,8 +702,8 @@ export class KnowledgeStore {
         [base, model, JSON.stringify(rows.map((r, i) => ({ d: r.document_id, n: r.n, t: r.text, c: r.context, m: r.context_model, v: unit(vectors[i]!) }))), settings.context])
       await tx.query('update knowledge_bases set revision = revision + 1, embedded_tokens = embedded_tokens + $2 where name = $1', [base, tokens])
     })
-    const [left] = await db.query('select count(*)::int as n from knowledge_chunks where base = $1 and embedding_model is distinct from $2 and ($3::text is null or document_id = $3)', [base, model, only ?? null])
-    return { done: rows.length, left: left!.n, tokens: tokens + extra }
+    if (tally) { tally.done += rows.length; tally.tokens += tokens }
+    return { done: rows.length, left: await remaining(), tokens: tokens + extra }
   }
 
   /**
@@ -673,7 +712,7 @@ export class KnowledgeStore {
    * so a stop or an error half way loses nothing that was paid for. `empty` ones got no usable line and are not asked again.
    * Nothing claims the passages: two requests at the same time both ask the model for the same ones, and both are paid.
    */
-  async describe(tenantId: string, base: string, { signal, model = this.o.model?.(tenantId), document }: { signal?: AbortSignal; model?: Model; /** Only the passages of this document. */ document?: string } = {}): Promise<{ done: number; empty: number; left: number; tokens: number; costUsd: number }> {
+  async describe(tenantId: string, base: string, { signal, model = this.o.model?.(tenantId), document, sum = { done: 0, empty: 0, tokens: 0, costUsd: 0 } }: { signal?: AbortSignal; model?: Model; /** Only the passages of this document. */ document?: string; /** Counted up as the calls end, so that it also holds what was done when one fails. */ sum?: Written } = {}): Promise<Written & { left: number }> {
     const db = this.db(tenantId)
     const name = (await this.base(db, base)).settings.context
     if (!name || !model) throw new BadRequestError('Choose a model for the lines of context first.')
@@ -681,12 +720,15 @@ export class KnowledgeStore {
     const rows = await db.query<{ document_id: string; n: number; start_at: number; lead: string; text: string }>(
       `select c.document_id, c.n, c.start_at, c.lead, c.text from knowledge_chunks c where ${waiting} order by c.document_id, c.n limit $4`, [base, name, document ?? null, LINES])
     const documents = new Map((await db.query<{ id: string; title: string; text: string }>('select id, title, text from knowledge_documents where base = $1 and id = any($2::text[])', [base, [...new Set(rows.map((r) => r.document_id))]])).map((d) => [d.id, d]))
-    const sum = { done: 0, empty: 0, tokens: 0, costUsd: 0 }
     const write = async (r: (typeof rows)[number]) => {
       const a = await placeInWords(model, name, documents.get(r.document_id)!, { start_at: r.start_at, text: [r.lead, r.text].filter(Boolean).join('\n') }, signal).catch(async (e) => {
         // a call that was paid and then failed still cost money. The error of the call goes on, whatever happens to this note
         const paid = paidOf(e)
-        if (paid) await db.query('update knowledge_bases set context_tokens = context_tokens + $2, context_usd = context_usd + $3 where name = $1', [base, paid.tokensIn + paid.tokensOut, paid.costUsd]).catch(() => undefined)
+        if (paid) {
+          sum.tokens += paid.tokensIn + paid.tokensOut
+          sum.costUsd += paid.costUsd
+          await db.query('update knowledge_bases set context_tokens = context_tokens + $2, context_usd = context_usd + $3 where name = $1', [base, paid.tokensIn + paid.tokensOut, paid.costUsd]).catch(() => undefined)
+        }
         throw e
       })
       await db.transaction(async (tx) => {
@@ -745,11 +787,18 @@ export class KnowledgeStore {
     return unit(vectors[0])
   }
 
-  /** Has a model sort what a search found. An empty list: it said that none of them answers. With `pick`, what it did not name is left out. */
+  /**
+   * Has a model sort what a search found. An empty list: it said that none of them answers. With `pick`, what it did not
+   * name is left out, also when it named none of them without saying so. A model that cannot be asked, or whose answer is
+   * no list, leaves the order of the search.
+   */
   private async sorted(held: Pick<Held, 'rows'>, list: Ranked[], model: Model | undefined, name: string, question: string, signal?: AbortSignal, mode: RerankMode = 'sort'): Promise<{ list: Ranked[]; said: Sorted }> {
     const byId = new Map(list.map((r) => [passageId(held.rows[r.at]!), r]))
     const said = model ? await sortAgain(model, name, question, list.map((r) => passageOf(held.rows[r.at]!, r)), signal) : { problem: 'this platform has no model', spent: { tokens: 0, costUsd: 0 } }
-    if (said.problem !== undefined) return { list, said }
+    if (said.problem !== undefined) {
+      if (mode === 'pick' && said.unnamed) return { list: [], said: { order: [], chosen: 0, read: said.unnamed.read, spent: said.spent, namedNothing: true } }
+      return { list, said }
+    }
     // the ones it named come first in its answer, and the ones it left out or was not shown follow
     return { list: (mode === 'pick' ? said.order.slice(0, said.chosen) : said.order).map((id) => byId.get(id)!), said }
   }
@@ -791,7 +840,8 @@ export class KnowledgeStore {
         list = r.list
         named = new Set(list.slice(0, r.said.chosen))
         sorted = { model: s.rerank, read: r.said.read, chosen: 0 }
-        if (!list.length) warnings.push(`${s.rerank} read ${r.said.read === 1 ? 'the one passage' : `the best ${r.said.read} passages`} that the search found and said that ${r.said.read === 1 ? 'it does not answer' : 'none of them answers'} this.`)
+        if (r.said.namedNothing) warnings.push(`${s.rerank} is set to pick and named none of the passages that the search found, so none is handed over.`)
+        else if (!list.length) warnings.push(`${s.rerank} read ${r.said.read === 1 ? 'the one passage' : `the best ${r.said.read} passages`} that the search found and said that ${r.said.read === 1 ? 'it does not answer' : 'none of them answers'} this.`)
       }
     }
     const picked = pick(held.index, list, s)
@@ -875,15 +925,10 @@ export class KnowledgeStore {
       }
     }
     const docs = (await this.sources(db, base)).filter((d) => d.enabled)
-    const { right, gone } = rightOf(questions, docs)
+    const { right, gone, away } = rightOf(questions, docs)
     if (gone) warnings.push(goneWords(gone))
-    // a sentence that runs over the border of two passages is in the document, and no passage can be found for it
-    const quoted = right.flat().filter((x) => x.quote !== undefined)
-    const asCut = new Map<string, string[]>(quoted.map((x) => [x.document, []]))
-    for (const r of held.rows) asCut.get(r.document_id)?.push(flat(textOf(r)))
-    // a document that is off has no passages here, and that is not what this is about
-    const apart = quoted.filter((x) => asCut.get(x.document)!.length && !asCut.get(x.document)!.some((t) => t.includes(flat(x.quote!)))).length
-    if (apart) warnings.push(`${apart === 1 ? 'A sentence that answers a question is' : `${apart} sentences that answer a question are`} in no single passage as the documents are cut now, so no search can find ${apart === 1 ? 'it' : 'them'} and the scores count ${apart === 1 ? 'it' : 'them'} as not found. Give a shorter sentence, or look at another way of cutting.`)
+    if (away) warnings.push(awayWords(away))
+    warnings.push(...apartWords(held.rows, right, 'as the documents are cut now'))
     const listsOf = (held: Pick<Held, 'index'>, methods: SearchMethod[]) => questions.map((q, i) => order(held.index, q.question, { ...s.search, methods, vector: vectors?.[i] }))
     const score = (held: Pick<Held, 'index' | 'rows'>, chunk: ChunkSettings, methods: SearchMethod[], current: boolean): WayScore =>
       ({ chunk, methods, rerank: null, context: held.rows.some((r) => r.context), current, passages: held.rows.length, ...scoresOf(held, right, listsOf(held, methods), s.search) })
@@ -911,9 +956,10 @@ export class KnowledgeStore {
     const now = ways.find((w) => w.current)
     const methods = now?.methods ?? ['keyword', 'fuzzy']
     const lists = listsOf(held, methods)
-    const { again, asked, why } = await this.sortEach(tenantId, held, questions, lists, rerank, signal, s.search.rerankMode)
+    const { again, asked, why, none } = await this.sortEach(tenantId, held, questions, lists, rerank, signal, s.search.rerankMode)
     if (why && asked.failed === asked.calls) warnings.push(`${rerank} was not compared: ${why}`)
     else {
+      if (none) warnings.push(namedNothingWords(none, asked.calls, rerank))
       if (why) warnings.push(`For ${asked.failed} of ${asked.calls} questions ${rerank} gave no usable answer, and the order of the search was kept: ${why}`)
       const mine = rerank === s.search.rerank
       if (mine && now) now.current = false
@@ -928,6 +974,7 @@ export class KnowledgeStore {
     const again = [...lists]
     const asked = { model, calls: 0, failed: 0, tokens: 0, costUsd: 0 }
     let why = ''
+    let none = 0
     const todo = lists.flatMap((l, i) => (l.length ? [i] : []))
     // a model that answers none of the first ones will not answer the others either
     for (let at = 0; at < todo.length && (at === 0 || asked.failed < asked.calls); at += TOGETHER) {
@@ -942,9 +989,10 @@ export class KnowledgeStore {
         asked.tokens += r.said.spent.tokens
         asked.costUsd += r.said.spent.costUsd
         if (r.said.problem !== undefined) { asked.failed++; why = r.said.problem }
+        else if (r.said.namedNothing) none++
       }))
     }
-    return { again, asked, why }
+    return { again, asked, why, none }
   }
 
   // ---- the test bench: two complete settings side by side, with what each one found, took and cost ----
@@ -963,17 +1011,28 @@ export class KnowledgeStore {
     if (!questions.length) throw new BadRequestError('Write a few questions first, each with the document that answers it.')
     const held = await this.index(tenantId, db, base, b)
     const docs = (await this.sources(db, base)).filter((d) => d.enabled)
-    const { right, gone } = rightOf(questions, docs)
+    const { right, gone, away } = rightOf(questions, docs)
     const model = modelOf(b.settings.embedding)
     const [known] = model ? await db.query(`select strangers->'vectors' as vectors from knowledge_bases where name = $1 and strangers->>'model' = $2`, [base, model]) : []
-    const run = (label: string, given: BenchSettings) => this.benchSide(tenantId, b.settings, held, docs, questions, right, label, given, known?.vectors as number[][] | undefined, o.signal)
-    // one after the other, so that the time of one side is not the waiting for the other
-    const a = await run('A', o.a)
-    const bb = await run('B', o.b)
-    if (gone) for (const s of [a, bb]) s.side.warnings.push(goneWords(gone))
-    const tokens = a.side.embeddedTokens + bb.side.embeddedTokens
-    // what was sent to the embedding model was sent, whether the vectors are kept or not
-    if (tokens) await db.query('update knowledge_bases set embedded_tokens = embedded_tokens + $2 where name = $1', [base, tokens])
+    // both sides are checked and cut before either is run, so that nothing is paid for a run that is then refused
+    const planA = this.benchPlan(b.settings, held, docs, 'A', o.a)
+    const planB = this.benchPlan(b.settings, held, docs, 'B', o.b)
+    const spent: BenchSpent = { tokens: 0, strangers: known?.vectors as number[][] | undefined }
+    const run = (plan: BenchPlan) => this.benchSide(tenantId, b.settings, held, questions, right, plan, spent, o.signal)
+    let a: Awaited<ReturnType<typeof run>>
+    let bb: typeof a
+    try {
+      // one after the other, so that the time of one side is not the waiting for the other
+      a = await run(planA)
+      bb = await run(planB)
+    } finally {
+      // what was sent to the embedding model was sent, whether the vectors are kept or not, and also when the run stopped
+      if (spent.tokens) await db.query('update knowledge_bases set embedded_tokens = embedded_tokens + $2 where name = $1', [base, spent.tokens])
+    }
+    for (const s of [a, bb]) {
+      if (gone) s.side.warnings.push(goneWords(gone))
+      if (away) s.side.warnings.push(awayWords(away))
+    }
     const each = questions.map((q, i): BenchQuestion => {
       const answerable = right[i]!.length > 0
       const [pa, pb] = [a.handed[i]!, bb.handed[i]!]
@@ -997,7 +1056,8 @@ export class KnowledgeStore {
     return (await db.query('select n, by, result, created_at from knowledge_bench_runs where base = $1 order by n desc', [base])).map((r) => ({ id: r.n, at: iso(r.created_at), by: r.by ?? '', ...(r.result as Omit<BenchRun, 'id' | 'at' | 'by'>) }))
   }
 
-  private async benchSide(tenantId: string, now: KnowledgeSettings, held: Held, docs: { id: string; title: string; tags: string[]; source: SourceText }[], questions: KnowledgeQuestion[], right: RightSource[][], label: string, given: BenchSettings, strangers: number[][] | undefined, signal?: AbortSignal): Promise<{ side: BenchSide; places: number[]; handed: number[] }> {
+  /** The settings of one side, checked, and its passages. Asks no model. */
+  private benchPlan(now: KnowledgeSettings, held: Held, docs: { id: string; title: string; tags: string[]; source: SourceText }[], label: string, given: BenchSettings): BenchPlan {
     const set = <V extends object>(v: V | undefined) => Object.fromEntries(Object.entries(v ?? {}).filter(([, x]) => x !== undefined)) as Partial<V>
     const chunk: ChunkSettings = { ...now.chunk, ...set(given.chunk) }
     const search: SearchSettings = { ...now.search, ...set(given.search) }
@@ -1006,9 +1066,7 @@ export class KnowledgeStore {
     if (chunk.overlap > chunk.size / 2) throw new BadRequestError(`Side ${label}: passages may repeat at most half of their size.`)
     if (!search.methods.length) throw new BadRequestError(`Side ${label}: choose at least one way to search.`)
     const meaning = search.methods.includes('meaning')
-    const choice = now.embedding
-    const embedder = this.o.embedder
-    if (meaning && (!choice || !embedder)) throw new BadRequestError(`Side ${label} asks for search by meaning, and this collection has no embedding model. Choose one in its settings first, or take "meaning" out of this side.`)
+    if (meaning && (!now.embedding || !this.o.embedder)) throw new BadRequestError(`Side ${label} asks for search by meaning, and this collection has no embedding model. Choose one in its settings first, or take "meaning" out of this side.`)
     const warnings: string[] = []
     const sameCut = JSON.stringify(chunk) === JSON.stringify(now.chunk)
     let rows: PassageRow[] = held.rows
@@ -1017,24 +1075,48 @@ export class KnowledgeStore {
       if (rows.length > MOST_PASSAGES) throw new BadRequestError(`Side ${label} makes more than ${MOST_PASSAGES.toLocaleString('en-US')} passages. Use longer passages.`)
       if (held.rows.some((r) => r.context)) warnings.push('This side cuts another way, so it was tried without the lines of context: those belong to the passages as they are cut now.')
     }
+    return { label, chunk, search, meaning, sameCut, rows, warnings }
+  }
+
+  private async benchSide(tenantId: string, now: KnowledgeSettings, held: Held, questions: KnowledgeQuestion[], right: RightSource[][], plan: BenchPlan, spent: BenchSpent, signal?: AbortSignal): Promise<{ side: BenchSide; places: number[]; handed: number[] }> {
+    const { label, chunk, search, meaning, sameCut } = plan
+    const warnings = [...plan.warnings]
+    let rows = plan.rows
     let embeddedTokens = 0
+    const embed = async (texts: string[]): Promise<number[][]> => {
+      try {
+        const r = await this.o.embedder!.embed(now.embedding!, texts, signal)
+        spent.tokens += r.tokens
+        embeddedTokens += r.tokens
+        if (r.vectors.length !== texts.length || r.vectors.some((v) => !v?.length)) throw new Error('it did not answer with one vector for each text')
+        return r.vectors.map(unit)
+      } catch (e) {
+        signal?.throwIfAborted()
+        if (e instanceof BudgetExceeded) throw e
+        throw new BadRequestError(`Side ${label}: the embedding model could not be used, so the test was not run to its end: ${(e as Error).message}`)
+      }
+    }
+    // without these a side by meaning would count as found what the search will not count once the vectors are kept
+    const measure = meaning && !spent.strangers
+    if (measure) spent.strangers = await embed(STRANGERS)
     const lacking = meaning ? rows.filter((r) => !r.embedding) : []
     if (lacking.length) {
       // for this run only: nothing is kept, and the tokens are counted
       const made = new Map<PassageRow, number[]>()
       for (let i = 0; i < lacking.length; i += AT_ONCE) {
         const part = lacking.slice(i, i + AT_ONCE)
-        const r = await embedder!.embed(choice!, part.map((x) => asFound(x.title, x)), signal)
-        if (r.vectors.length !== part.length || r.vectors.some((v) => !v?.length)) throw new Error('The embedding model did not answer with one vector for each passage.')
-        embeddedTokens += r.tokens
-        for (const [j, x] of part.entries()) made.set(x, unit(r.vectors[j]!))
+        const vectors = await embed(part.map((x) => asFound(x.title, x)))
+        for (const [j, x] of part.entries()) made.set(x, vectors[j]!)
       }
       rows = rows.map((r) => (made.has(r) ? { ...r, embedding: made.get(r)! } : r))
       if (sameCut) warnings.push(`${lacking.length === 1 ? 'One passage had' : `${lacking.length} passages had`} no vector. ${lacking.length === 1 ? 'It got one' : 'They got one each'} for this run only.`)
     }
-    const index = rows === held.rows ? held.index : indexOf(rows, strangers)
+    warnings.push(...apartWords(rows, right, 'as this side cuts the documents'))
+    // the index in memory was made with the sentences that were measured before, when there were any
+    const index = rows === held.rows && !measure ? held.index : indexOf(rows, spent.strangers)
     const sorter = search.rerank ? this.o.model?.(tenantId) : undefined
-    const asked = { calls: 0, failed: 0, tokens: 0, costUsd: 0, why: '' }
+    if (search.rerank && !sorter) warnings.push(`${search.rerank} was not asked, and the order of the search was kept: this platform has no model`)
+    const asked = { calls: 0, failed: 0, none: 0, tokens: 0, costUsd: 0, why: '' }
     const lists: Ranked[][] = []
     const ms: number[] = []
     for (const q of questions) {
@@ -1042,23 +1124,24 @@ export class KnowledgeStore {
       const from = performance.now()
       let vector: number[] | undefined
       if (meaning) {
-        const r = await embedder!.embed(choice!, [text], signal)
-        if (!r.vectors[0]?.length) throw new Error('The embedding model gave no vector for a question.')
-        embeddedTokens += r.tokens
-        vector = unit(r.vectors[0])
+        vector = (await embed([text]))[0]
       }
       let list = order(index, text, { ...search, vector })
-      if (search.rerank && list.length) {
+      if (search.rerank && sorter && list.length) {
         asked.calls++
         const r = await this.sorted({ rows }, list, sorter, search.rerank, text, signal, search.rerankMode)
         asked.tokens += r.said.spent.tokens
         asked.costUsd += r.said.spent.costUsd
-        if (r.said.problem !== undefined) { asked.failed++; asked.why = r.said.problem } else list = r.list
+        if (r.said.problem !== undefined) { asked.failed++; asked.why = r.said.problem } else {
+          list = r.list
+          if (r.said.namedNothing) asked.none++
+        }
       }
       ms.push(performance.now() - from)
       lists.push(list)
     }
     if (asked.failed) warnings.push(`For ${asked.failed} of ${asked.calls} questions ${search.rerank} gave no usable answer, and the order of the search was kept: ${asked.why}`)
+    if (asked.none) warnings.push(namedNothingWords(asked.none, asked.calls, search.rerank!))
     const s = scoresOf({ index, rows }, right, lists, search)
     const handed = lists.map((l) => pick(index, l, search).length)
     return {
@@ -1074,19 +1157,33 @@ export class KnowledgeStore {
 }
 
 /** What answers each question: the sentences where some were given and are still in the document, else any passage of it. */
-function rightOf(questions: KnowledgeQuestion[], docs: { id: string; source: SourceText }[]): { right: RightSource[][]; gone: number } {
+function rightOf(questions: KnowledgeQuestion[], docs: { id: string; source: SourceText }[]): { right: RightSource[][]; gone: number; away: number } {
   const texts = new Map(docs.map((d) => [d.id, flat(d.source.text)]))
   let gone = 0
+  const away = questions.filter((q) => q.documents.some((d) => !texts.has(d))).length
   const right = questions.map((q) => q.documents.flatMap((document): RightSource[] => {
     const quotes = q.quotes.filter((x) => x.document === document)
     const there = quotes.filter((x) => texts.get(document)?.includes(flat(x.text)) ?? true)
     gone += quotes.length - there.length
     return there.length ? there.map((x) => ({ document, quote: x.text, grade: x.grade })) : [{ document, grade: 2 }]
   }))
-  return { right, gone }
+  return { right, gone, away }
+}
+const awayWords = (n: number) => `${n === 1 ? 'A question is' : `${n} questions are`} answered by a document that is switched off or was removed. It is not searched, so no setting can find it, and the scores count it as not found. Switch the document on, or change the question.`
+
+/** The warning for sentences that are in a document and in no one passage of it, which no search can then find. */
+function apartWords(rows: PassageRow[], right: RightSource[][], how: string): string[] {
+  const quoted = right.flat().filter((x) => x.quote !== undefined)
+  const asCut = new Map<string, string[]>(quoted.map((x) => [x.document, []]))
+  for (const r of rows) asCut.get(r.document_id)?.push(flat(textOf(r)))
+  // a document that is off has no passages here, and that is not what this is about
+  const n = quoted.filter((x) => asCut.get(x.document)!.length && !asCut.get(x.document)!.some((t) => t.includes(flat(x.quote!)))).length
+  const them = n === 1 ? 'it' : 'them'
+  return n ? [`${n === 1 ? 'A sentence that answers a question is' : `${n} sentences that answer a question are`} in no single passage ${how}, so no search can find ${them} and the scores count ${them} as not found. Give a shorter sentence, or look at another way of cutting.`] : []
 }
 const goneWords = (gone: number) => `${gone === 1 ? 'A sentence that answers a question is' : `${gone} sentences that answer a question are`} no longer in the document. Any passage of it counted instead.`
-const round2 = (n: number) => Math.round(n * 100) / 100
+const namedNothingWords = (n: number, of: number, model: string) => `For ${n} of ${of} questions ${model} named none of the passages that the search found. It is set to pick, so none was handed over.`
+const round2 =(n: number) => Math.round(n * 100) / 100
 
 /**
  * Why a run may not read a base, or undefined when it may. The words name the base as the box named it and nothing of
@@ -1124,13 +1221,16 @@ function scoresOf(held: Pick<Held, 'index' | 'rows'>, right: RightSource[][], li
 
 /**
  * The detail `url` of a document as a link that may be shown to a customer: an http or https address and nothing
- * else. A detail is free text that a person typed, so an address such as `javascript:` is never handed on.
+ * else. A detail is free text that a person typed, so an address such as `javascript:` is never handed on, and what is
+ * handed on is the address as a browser writes it, with quotation marks and angle brackets encoded. One with a control
+ * character or a mark that turns the reading direction is not handed on.
  */
 export function linkOf(url: string | null | undefined): string | undefined {
   const u = url?.trim()
-  if (!u || !/^https?:\/\/[^\s/]/i.test(u) || /\s/.test(u)) return undefined
+  if (!u || !/^https?:\/\/[^\s/]/i.test(u) || /[\s\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/.test(u)) return undefined
   try {
-    return ['http:', 'https:'].includes(new URL(u).protocol) ? u : undefined
+    const parsed = new URL(u)
+    return ['http:', 'https:'].includes(parsed.protocol) && !/["<>]/.test(parsed.href) ? parsed.href : undefined
   } catch {
     return undefined
   }

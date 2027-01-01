@@ -36,7 +36,8 @@ export function newOrder(ids: string[], answer: Record<string, unknown> | undefi
   return named.length ? { order: [...named, ...ids.filter((x) => !named.includes(x))], chosen: named.length } : undefined
 }
 
-export type Sorted = { spent: { tokens: number; costUsd: number } } & ({ order: string[]; chosen: number; read: number; problem?: undefined } | { problem: string })
+/** `unnamed`: the model answered with a list that holds none of the passages, after reading `read` of them. */
+export type Sorted = { spent: { tokens: number; costUsd: number } } & ({ order: string[]; chosen: number; read: number; problem?: undefined; /** With `pick`: its list held none of the passages, and it did not say that none helps. */ namedNothing?: boolean } |{ problem: string; unnamed?: { read: number } })
 
 /** Asks a model once to sort passages by how well they answer. Any failure but a stop or a reached budget is told, not thrown. */
 export async function sortAgain(model: Model, name: string, question: string, passages: Pick<KnowledgePassage, 'id' | 'title' | 'heading' | 'text'>[], signal?: AbortSignal): Promise<Sorted> {
@@ -54,8 +55,9 @@ export async function sortAgain(model: Model, name: string, question: string, pa
   try {
     const r = await model.generate({ model: name, system: SYSTEM, prompt, schema: SCHEMA, temperature: 0, timeoutMs: 45_000, signal, meta: { promptKey: 'knowledge:sort' } })
     const spent = { tokens: r.tokensIn + r.tokensOut, costUsd: r.costUsd }
-    const n = newOrder(ids, jsonOf(r))
-    if (!n) return { problem: 'its answer was not an order of these passages', spent }
+    const answer = jsonOf(r)
+    const n = newOrder(ids, answer)
+    if (!n) return { problem: 'its answer was not an order of these passages', spent, ...(answer?.none !== true && Array.isArray(answer?.order) ? { unnamed: { read: ids.length } } : {}) }
     // passages it was not shown stay behind the ones it was
     return { ...n, order: n.chosen ? [...n.order, ...passages.slice(ids.length).map((p) => p.id)] : [], read: ids.length, spent }
   } catch (e) {

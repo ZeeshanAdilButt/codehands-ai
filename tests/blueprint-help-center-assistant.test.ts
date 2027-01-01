@@ -38,7 +38,7 @@ describe('help center assistant blueprint: what a workspace gets', () => {
     // every section under a heading is one passage. Sorted here: the articles were all added in the same moment.
     const docs = await p.knowledge.documents(T, BASE)
     expect(docs.map((d) => [d.id, d.passages] as const).sort(([a], [b]) => a.localeCompare(b))).toEqual([['account', 2], ['delivery', 3], ['guarantee', 2], ['order-changes', 2], ['refunds', 2], ['returns', 3], ['subscription', 2]])
-    expect(await p.knowledge.questions(T, BASE)).toHaveLength(10)
+    expect(await p.knowledge.questions(T, BASE)).toHaveLength(11)
   })
 
   it('gives every article a web address a customer can be shown, on a domain that belongs to nobody', async () => {
@@ -60,7 +60,7 @@ describe('help center assistant blueprint: what a workspace gets', () => {
     expect(again.knowledge).toEqual([])
     expect(again.assistants).toEqual({ made: [], updated: [], waiting: [] })
     expect(await p.knowledge.documents(T, BASE)).toHaveLength(7)
-    expect(await p.knowledge.questions(T, BASE)).toHaveLength(10)
+    expect(await p.knowledge.questions(T, BASE)).toHaveLength(11)
     expect((await p.assistants.list(T)).map((a) => [a.name, a.revision])).toEqual([[CHAT, 1]])
   })
 
@@ -113,15 +113,15 @@ describe('help center assistant blueprint: what a workspace gets', () => {
 })
 
 describe('help center assistant blueprint: why the settings', () => {
-  it('finds the right article for all eight bench questions and stays silent on the two that no article answers, where the defaults do not', async () => {
+  it('finds the right article for all nine bench questions and stays silent on the two that no article answers, where the defaults do not', async () => {
     const defaults = { chunk: { by: 'headings' as const, size: 1200, overlap: 150 }, search: { methods: ['keyword' as const, 'fuzzy' as const], take: 4, strictness: 'normal' as const } }
     const r = await p.knowledge.bench(T, BASE, { a: {}, b: defaults, by: 'test' })
-    expect(r.a).toMatchObject({ answerable: 8, unanswerable: 2, recall: 1, mrr: 1, silent: 1, passages: 16 })
+    expect(r.a).toMatchObject({ answerable: 9, unanswerable: 2, recall: 1, mrr: 1, silent: 1, passages: 16 })
     // the defaults find the articles too, and hand over passages for both questions that nothing answers
     expect(r.b).toMatchObject({ recall: 1, mrr: 1, silent: 0 })
     const handed = (side: 'a' | 'b') => r.questions.reduce((n, q) => n + q[side].passages, 0)
     // fewer passages of other articles reach the model: less that a wrong answer could be made of
-    expect([handed('a'), handed('b')]).toEqual([15, 32])
+    expect([handed('a'), handed('b')]).toEqual([16, 33])
   })
 
   it('counts a word with a typing mistake as the word it is closest to', async () => {

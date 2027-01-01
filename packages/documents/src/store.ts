@@ -112,6 +112,14 @@ create table knowledge_bench_runs (
 );
 `,
   },
+  {
+    id: 318,
+    name: 'who added the content of a document of a knowledge base, and when',
+    tables: [],
+    // null: a document kept before this. Its updated_at and added_by are read in their place, and are copied here before
+    // anything changes them, because a migration of this list only adds and never updates rows
+    sql: `alter table knowledge_documents add column content_at timestamptz, add column content_by text;`,
+  },
 ]
 export const applyDocumentMigrations = (root: DatabaseRoot) => applyExtraMigrations(root, DOCUMENT_MIGRATIONS)
 

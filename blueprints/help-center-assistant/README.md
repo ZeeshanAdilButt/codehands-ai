@@ -40,7 +40,7 @@ What a customer sees of the sources is the setting `show.customer` of the assist
 
 ## What a workspace gets
 
-- The collection **Help articles** (`help-articles`) with seven sample articles, a web address for each, and ten questions for the test bench. Replace the articles with yours on the Knowledge screen.
+- The collection **Help articles** (`help-articles`) with seven sample articles, a web address for each, and eleven questions for the test bench. Replace the articles with yours on the Knowledge screen.
 - The assistant **Help center chat** (`help-chat`), which may read that collection and nothing else.
 - The workflow `help-center-assistant`: one message in, one answer out, and a person when the rules above say so.
 - Both the collection and the assistant have the switch for other products on. Nothing can call them until one of your own people makes a key.
@@ -131,17 +131,19 @@ curl -X POST https://flows.example.test/v1/x/collections/help-articles/documents
 | Setting | Value | Why |
 | --- | --- | --- |
 | Cut | by heading, passages up to 800 characters, no overlap | Each article has a heading for every question it answers. A passage is one section under its heading, so it never mixes two subjects, and the heading is shown to the customer with the passage. The sections are short, so nothing is cut in the middle and no overlap is needed |
-| Ways to search | words, and words with typing mistakes | Customers type fast. "I forgot my pasword" still finds the article on signing in |
-| What counts as found | strict | A passage has to cover most of the question. An answer made from the wrong article is worse than saying that nothing was found |
+| Ways to search | words, and words with typing mistakes | Customers type fast. The one word "pasword" finds the article on signing in only with typing mistakes allowed ("I forgot my pasword" is found by the word "forgot" too) |
+| What counts as found | strict | A passage has to cover almost half of the question or more. An answer made from the wrong article is worse than saying that nothing was found |
 | Passages handed over | at most 3 | One answer rests on one or two sections. Fewer passages leave less that a wrong answer could be made of |
 
-Measured on the ten bench questions of this folder, with the test bench (`tests/blueprint-help-center-assistant.test.ts` holds these numbers):
+What the bench questions show for each: the gain over the defaults comes from `strict`. Typing mistakes decide one question, "pasword". The limit of 3 instead of 4 hands over one passage less. The cut changes no number, so it is there for what it shows the customer, not for a score. `strict` still hands over a passage of the wrong article for "Can I still change my order?", next to the right one.
+
+Measured on the eleven bench questions of this folder, with the test bench (`tests/blueprint-help-center-assistant.test.ts` holds these numbers):
 
 | | These settings | The defaults (passages up to 1,200, normal, 4 passages) |
 | --- | --- | --- |
-| Right article first, of the 8 questions with an answer | 8 | 8 |
+| Right article first, of the 9 questions with an answer | 9 | 9 |
 | Nothing handed over, of the 2 questions that no article answers | 2 | 0 |
-| Passages handed over for all ten questions | 15 | 32 |
+| Passages handed over for all eleven questions | 16 | 33 |
 
 This is a small made-up set. It shows the direction, not how your articles will do. Put twenty real questions of your customers on the test bench before you change a setting.
 

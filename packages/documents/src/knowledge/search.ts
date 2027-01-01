@@ -5,6 +5,28 @@ const STOP = new Set('a an and are as at be been but by can could did do does fo
 /** Scripts written without spaces: every two characters are a word. */
 const NO_SPACES = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]/u
 
+/**
+ * Where `exact` does not ask for the edge of a word: scripts written without spaces, and Korean, which joins small words
+ * to the one before.
+ */
+const JOINED = /[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Thai}\p{scx=Lao}\p{scx=Khmer}\p{scx=Myanmar}\p{scx=Hangul}]/u
+const inWord = (c: string) => /[\p{L}\p{M}\p{N}]/u.test(c) && !JOINED.test(c)
+
+/** Whether what stands from `from` to `to` is there as a whole: not a piece of a longer word or number. */
+function whole(text: string, from: number, to: number): boolean {
+  const first = String.fromCodePoint(text.codePointAt(from)!)
+  const last = [...text.slice(Math.max(from, to - 2), to)].at(-1)!
+  const before = [...text.slice(Math.max(0, from - 2), from)].at(-1) ?? ''
+  const after = text.codePointAt(to) === undefined ? '' : String.fromCodePoint(text.codePointAt(to)!)
+  if ((inWord(first) && inWord(before)) || (inWord(last) && inWord(after))) return false
+  // 4.1 is not a piece of 4.1.2, of 3.4.1 or of 4,10
+  if (/\p{N}/u.test(first) && /\p{N}[.,/-]$/u.test(text.slice(Math.max(0, from - 3), from))) return false
+  return !(/\p{N}/u.test(last) && /^[.,/-]\p{N}/u.test(text.slice(to, to + 3)))
+}
+
+/** One apostrophe and one quotation mark for all the ways they are typed, then as `flat`. */
+const plainOf = (s: string) => flat(s.replace(/[\u2018\u2019\u201a\u201b\u2032\u00b4\u02bc\uff07`]/g, "'").replace(/[\u201c\u201d\u201e\u201f\u00ab\u00bb\u300c\u300d\u300e\u300f\uff02]/g, '"'))
+
 /** Word endings are taken off the same way in documents and questions, so `charged` finds `charges`. */
 function stem(w: string): string {
   if (!/^[a-z]+$/.test(w) || w.length < 4) return w
@@ -18,13 +40,15 @@ function stem(w: string): string {
   return s.length > 3 && s.endsWith('e') ? s.slice(0, -1) : s
 }
 
-export function wordsOf(text: string): string[] {
+/** `codes`: a name that ends in a number, such as WT-1, is one word and not also its parts. */
+export function wordsOf(text: string, codes = false): string[] {
   const out: string[] = []
   const plain = text.normalize('NFKD').replace(/(?<=\p{Script=Latin})\p{M}+/gu, '').toLowerCase()
   for (const [w] of plain.matchAll(/[\p{L}\p{N}][\p{L}\p{M}\p{N}]*(?:[-_./][\p{L}\p{M}\p{N}]+)*/gu)) {
     const parts = w.split(/[-_./]/)
     // a number such as SKU-1042 is found as it is written and without the dash
     if (parts.length > 1 && /\d/.test(w)) out.push(parts.join(''))
+    if (codes && parts.length > 1 && /\d$/.test(w)) continue
     for (const p of parts) {
       if (NO_SPACES.test(p) && [...p].length > 1) { const c = [...p]; for (let i = 0; i + 1 < c.length; i++) out.push(c[i]! + c[i + 1]!) }
       else if (p.length > 1 || /\d/.test(p) ? !STOP.has(p) : false) out.push(stem(p))
@@ -140,7 +164,7 @@ export class PassageIndex {
     const asked = phrasesOf(question)
     if (!asked.length) return []
     // a line break between the head and the words, which no phrase has, so that none is found across the two
-    this.plain ??= this.passages.map((p) => `${flat(p.head)}\n${flat(p.own ?? p.body)}`)
+    this.plain ??= this.passages.map((p) => `${plainOf(p.head)}\n${plainOf(p.own ?? p.body)}`)
     const out: Found[] = []
     for (const [at, text] of this.plain.entries()) {
       if (!may(at)) continue
@@ -148,7 +172,11 @@ export class PassageIndex {
       let times = 0
       for (const phrase of asked) {
         let n = 0
-        for (let i = text.indexOf(phrase); i >= 0; i = text.indexOf(phrase, i + phrase.length)) n++
+        for (let i = text.indexOf(phrase); i >= 0;) {
+          const here = whole(text, i, i + phrase.length)
+          if (here) n++
+          i = text.indexOf(phrase, i + (here ? phrase.length : 1))
+        }
         if (n) { got++; times += n }
       }
       if (got) out.push({ at, score: times, match: got / asked.length })
@@ -156,12 +184,16 @@ export class PassageIndex {
     return out.sort((a, b) => b.match - a.match || b.score - a.score || a.at - b.at)
   }
 
-  /** `terms`: the share of the question's words that a passage has. Every word counts the same, however rare it is. */
+  /**
+   * `terms`: the share of the question's words that a passage has. Every word counts the same, however rare it is. Of
+   * two with the same share, the one the word search puts first comes first.
+   */
   share(question: string, may: (at: number) => boolean): Found[] {
-    const asked = [...new Set(wordsOf(question))]
+    const asked = [...new Set(wordsOf(question, true))]
     const got = new Map<number, number>()
     for (const w of asked) for (const [i] of this.terms.get(w) ?? []) if (may(i)) got.set(i, (got.get(i) ?? 0) + 1)
-    return [...got].map(([at, n]) => ({ at, score: n / asked.length, match: n / asked.length })).sort((a, b) => b.score - a.score || a.at - b.at)
+    const tie = new Map(this.words(question, false, may).map((f) => [f.at, f.score]))
+    return [...got].map(([at, n]) => ({ at, score: n / asked.length, match: n / asked.length })).sort((a, b) => b.score - a.score || (tie.get(b.at) ?? 0) - (tie.get(a.at) ?? 0) || a.at - b.at)
   }
 
   meaning(vector: number[], may: (at: number) => boolean): Found[] {
@@ -177,13 +209,22 @@ export class PassageIndex {
 }
 
 /**
+ * The pairs of quotation marks. A straight one after a digit opens nothing, as it is the mark for inches. A single curly
+ * one closes only where no letter follows, as the same mark is the apostrophe.
+ */
+const QUOTED = /(?<!\p{N})"([^"]+)"|\u201e([^\u201c\u201d"]+)[\u201c\u201d"]|\u201c([^\u201d]+)\u201d|\u00ab([^\u00bb]+)\u00bb|\u2039([^\u203a]+)\u203a|\u2018(.+?)\u2019(?![\p{L}\p{N}])|\u201a(.+?)[\u2018\u2019](?![\p{L}\p{N}])|\u300c([^\u300d]+)\u300d|\u300e([^\u300f]+)\u300f/gu
+const trimmed = (s: string) => plainOf(s).replace(/^[\s.,;:!?"]+|[\s.,;:!?"]+$/g, '')
+
+/**
  * What `exact` looks for: the parts of a question between quotation marks, or all of it when it has none. Capital
- * letters, the amount of white space and a mark at either end (`fee?`) do not count.
+ * letters, the amount of white space, the kind of apostrophe or quotation mark, a mark at either end (`fee?`) and
+ * brackets around all of it do not count.
  */
 export function phrasesOf(question: string): string[] {
-  const quoted = [...question.matchAll(/"([^"]+)"|\u201c([^\u201d]+)\u201d|\u00ab([^\u00bb]+)\u00bb/g)].map((m) => m[1] ?? m[2] ?? m[3]!)
-  const clean = (s: string) => flat(s).replace(/^[\s.,;:!?"\u201c\u201d\u00ab\u00bb]+|[\s.,;:!?"\u201c\u201d\u00ab\u00bb]+$/g, '')
-  return [...new Set((quoted.length ? quoted : [question]).map(clean).filter(Boolean))]
+  const quoted = [...question.matchAll(QUOTED)].map((m) => trimmed(m.slice(1).find((g) => g !== undefined)!)).filter(Boolean)
+  if (quoted.length) return [...new Set(quoted)]
+  const all = trimmed(trimmed(question).replace(/^\(([^()]*)\)$|^\[([^[\]]*)\]$/, '$1$2'))
+  return all ? [all] : []
 }
 
 export function unit(v: number[]): number[] {

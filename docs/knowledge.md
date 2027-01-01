@@ -31,7 +31,7 @@ In the code and the API it is a "knowledge base". For people it is a collection 
 ## Versions, details and the state of a document
 
 **Versions.** A document starts at version 1. Sending other content under the same id makes the next version, and the content before
-it is kept: its text, title and file name, who added it and when. The last 20 earlier contents are kept, and the oldest goes when there are more.
+it is kept: its text, title and file name, who added it and when. Who and when belong to the content: a new tag, a switch off or on, or the same content sent again changes neither. The last 20 earlier contents are kept, and the oldest goes when there are more.
 Sending the same content again makes no version. "The same" means the same text as read from the file (its SHA-256, `sha256` in the API), so a file
 saved again without a change is not a new version, and a new title alone is none either.
 
@@ -39,7 +39,7 @@ An earlier version can be made the content in use again. That is a new version t
 version is kept, not the file that was sent, so a document that was brought back has its text and no file.
 
 **Details** are short facts you give a document or a collection, each a name and a text: the owner, a date it is valid from, a department.
-Up to 30, a name up to 60 characters and a text up to 2,000. They are kept and given back, and they are not searched. One detail of a document is used: `url`, when it is an `http` or `https` address, goes with every passage of that document as its `link`. A workflow gets it from the search box, and an assistant shows it to the customer as the link of a source (with the views `titles` and `quotes`). So put no internal address into `url`. No other detail is handed to a workflow or shown to a customer.
+Up to 30, a name up to 60 characters and a text up to 2,000. They are kept and given back, and they are not searched. One detail of a document is used: `url`, when it is an `http` or `https` address, goes with every passage of that document as its `link`. The link is the address as a browser writes it (a quotation mark becomes `%22`), and an address with a control character or a mark that turns the reading direction is not handed on. A workflow gets it from the search box, and an assistant shows it to the customer as the link of a source (with the views `titles` and `quotes`). So put no internal address into `url`. No other detail is handed to a workflow or shown to a customer.
 
 **The state** of a document is worked out each time it is read, not stored:
 
@@ -54,7 +54,11 @@ Up to 30, a name up to 60 characters and a text up to 2,000. They are kept and g
 **Index again** (`POST /v1/knowledge/:base/reindex`) cuts one document or every document again and then makes the lines of context
 and the vectors that are missing. A passage that comes out the same keeps its line and its vector, so doing it twice asks no model the second
 time. One call does a limited amount of work (up to 480 lines and 2,560 vectors) and says what is `left`; call again until nothing is.
-When a model cannot be reached, the call still answers, with what went wrong in `warnings`.
+When a model cannot be reached, the call still answers, with what went wrong in `warnings`, and it counts what was written and paid before the failure.
+A passage that still waits for its line gets no vector in this call, so that no vector is made twice. It is searched by
+words until then and is counted in what is `left`. If the model for the lines stays away, make the vectors with the call
+that only makes vectors (`POST /v1/knowledge/:base/vectors`).
+Calls to index one collection again run one after another on one server process, so a second click does not pay twice.
 
 ## Whose a collection is, and who may search it
 
@@ -98,12 +102,17 @@ one before, in whole sentences, so that an answer on a cut is not lost. Rows of 
 | Words | BM25: rare words count more, long passages less, the title and headings twice | names, codes, exact terms | other words for the same thing |
 | Words with typing mistakes | the same, and a word that no document has counts as the closest one, by groups of three letters | messages typed in a hurry | other words for the same thing |
 | Meaning | embeddings: a model turns text into numbers, and close numbers mean a close subject | a customer's own words | codes and numbers |
-| Exact (`exact`) | the question, or the parts of it between quotation marks, must stand in the passage letter for letter. Capital letters and the amount of white space do not count | a clause number, a product code, a fixed wording | any other wording, and a typing mistake |
+| Exact (`exact`) | the question, or the parts of it between quotation marks, must stand in the passage letter for letter, as whole words and numbers. Capital letters, the amount of white space and the kind of apostrophe or quotation mark do not count | a clause number, a product code, a fixed wording | any other wording, and a typing mistake |
 | Share of words (`terms`) | the share of the words of the question that the passage has. Every word counts the same, however rare | a number you can read and set a limit on | rare words do not count more, so long questions find less |
 
 Several ways together are joined by **rank**, not by score (reciprocal rank fusion), because a BM25 score and a cosine cannot be compared.
 
 Exact search looks at the title, the headings and the words of the document itself. It does not look at a line of context, because a model wrote that.
+
+"As whole words and numbers" means that `fee` is not found in "coffee", `WT-1` not in "WT-10", and `4.1` not in "14.1" or "4.1.2".
+Chinese, Japanese, Thai, Lao, Khmer, Burmese and Korean are matched anywhere, because their words are not set apart by spaces
+(Korean joins small words to the one before). In Arabic and Hebrew, where a small word can be written onto the next one, a word
+typed without it is not found by this way of searching. Share of words counts a name that ends in a number, such as `WT-1`, as one word.
 
 **What counts as found** keeps a weak passage out. For words it is the share of the question that the passage covers. For
 meaning there is no fixed number: an unrelated question scores about 0.1 with one model and 0.5 with another. So each base
@@ -139,7 +148,9 @@ that none of them answers. Only then the list is cut to the number you want.
   replay takes the passages of the record and asks no model. A question you try on the screen counts for the day's limit of the workspace.
 - `sorted` in the answer says which model read how many passages, and how many of the ones handed over it named itself.
 - With `rerankMode: 'pick'` only the passages the model named are handed over, in its order, and the ones it left out are dropped.
-  This gives fewer passages and trusts the model more. `sort`, the default, is what the points above describe.
+  This gives fewer passages and trusts the model more. An answer whose list holds none of the passages that the search found
+  hands over nothing, and `warnings` says so. A model that cannot be reached, or an answer that holds no list at all or
+  contradicts itself, still leaves the order of the search with every passage. `sort`, the default, is what the points above describe.
 
 It cannot bring up what the search did not find, and every search waits for one more call.
 
@@ -216,7 +227,13 @@ With a question that no document answers, the side that gave nothing did better.
 - A side that cuts another way is cut in memory for the run. It is tried without lines of context, and the result says so.
 - A side with a model that sorts asks that model once for each question that found something. That costs money, and the result says how much.
 - A side that searches by meaning has the vector of each question made, and a vector for each passage that has none, for this run only.
-  Those tokens are counted for the collection. A side that asks for meaning on a collection without an embedding model is refused with a message.
+  On a collection whose everyday sentences were not measured yet, those are made too, so that the numbers are the ones the search
+  will give once the vectors are kept. Those tokens are counted for the collection, also when the run stops half way.
+- Both sides are checked before either is run. A side that cannot run (a repeat of more than half of a passage, too many passages,
+  meaning without an embedding model) refuses the whole run with a message, and no model is asked.
+- Each side says when a sentence that answers a question is in no single passage as that side cuts the documents, and when the
+  document that answers a question is switched off or was removed.
+- A side that names a model to sort on a platform without one counts no call and says so.
 - The times are from one run on one computer, with everything in memory. They tell which side is slower, and little more. A model that sorts is most of the time where one is used.
 - With `save: true` the run is kept, with who ran it. The last 50 runs of a collection are kept (`GET /v1/knowledge/:base/bench`).
 
@@ -238,7 +255,8 @@ that writes the answer must be allowed to say "not in the documents", and "Very 
   what happens with an answer: the order, the cut, the cost, the record. They do not show that a real model sorts well. Try yours on your questions.
 - Nothing claims the passages while their lines of context are written. Two requests for the same knowledge base at the same
   time, for example from a second tab or a retry while the first still runs, both ask the model for the same passages, and both
-  calls are paid. Start it once and wait until it ends.
+  calls are paid. Start it once and wait until it ends. Index again is the exception: two such calls for one collection
+  wait for each other on one server process. Several processes on one database do not.
 - The prices on the screen are estimates at four characters a token. `contextUsd` and the cost of a run are what the calls really cost. A call that was paid and then failed is counted too, in `contextUsd` and in `asked` of a comparison.
 
 ### Versions, access and the test bench: what is built
