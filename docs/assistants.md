@@ -94,7 +94,7 @@ The customer sees no text.
 A document whose detail `url` is an `http` or `https` address gives that address to every passage of it, and the
 assistant box puts it on the source as `link`. Any other value (no scheme, `javascript:`, `ftp:`, spaces) gives no
 link. A customer gets the link only with `show.customer` `titles` or `quotes`, and only for a source the answer
-cites. The box `code/search-knowledge` does not hand the link on: its output has no field for it.
+cites. The box `code/search-knowledge` hands the same link on, as `link` of a passage.
 
 ## How a turn becomes a run
 
@@ -301,7 +301,6 @@ answer and says nothing about how a real model would do.
   opened after the person answered.
 - A replay of a turn's run is a run like any other. It writes nothing into the conversation.
 - A turn in which a tool call failed cannot be replayed: the engine keeps no failed calls for a replay.
-- The box `code/search-knowledge` does not give the link of a passage: only the assistant box does.
 - The check of the collections of an assistant runs when it is saved, not when a collection changes. Nothing tells
   the owner of an assistant that a collection it names was removed or shut since; the next turn fails with the reason.
 - The handover rule `model` is in the type and is never given.
