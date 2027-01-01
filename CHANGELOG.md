@@ -23,6 +23,8 @@ before runs has no number after the next upgrade: it is used, but the screen say
 - The support example answers from documents under Knowledge instead of a table of articles. A workflow that was deployed before keeps its table.
 - A website, codehandsai.com, in the folder `site`, and the first Windows app to download from the releases page.
 - `agents/read-file` reads any attachment, scans and photos too: files with text are read as before, and only pages without text go to a Claude model such as Haiku.
+- Two blueprints: `referral-letters` for medical practices (a letter is checked for gaps, the sender is asked once after a person agreed, and a person sets every queue and priority) and `claim-first-notice` for insurers (a loss reported by email is confirmed, compared with the policy and opened as a claim file, with a motor and a home specialist workflow). Tested with stand-in models and systems only.
+- `triggers/email` gives the `date` of the mail when it has one.
 - A second sample in `clients/demo-shop`: expense claims, from an emailed receipt to a row on the Data screen, with a script to show it to people.
 - The file of a sample, such as a PDF order, opens from Review and from its run. Before, it said that the run has no such document.
 - Every prompt that Ask AI writes says that what comes in is data, as the prompts of the examples do, so a note hidden in a document or an email is not followed.
@@ -85,6 +87,7 @@ before runs has no number after the next upgrade: it is used, but the screen say
 
 ### Fixed
 
+- `code/claim-once` named a changed line without a quantity as "undefined of ...". It now says only what the line is.
 - Try and change runs the sample that the list shows. On a slow computer, Run could start the one that was chosen before; it now waits until the new one is there.
 - A computer that is too busy to say who is signed in to Claude Code or Codex gets more time, and the message says that. Before, it said that you are not signed in.
 - An app that is already installed offers the newer version of an example, in Try and change and under Run a test. The button makes it the draft, with your prompts and models. Before, the old steps stayed and nothing said so.

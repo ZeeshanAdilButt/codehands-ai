@@ -15,6 +15,8 @@ Everything here runs in the demo engine with fakes. No blueprint calls a paid mo
 | `document-intake` | legal, property, insurance, hr, finance | Contracts and forms become typed records; missing required fields go to the back office | back office | 7 cases, passing |
 | `nordline-intake` | wholesale, distribution | The mixed mailbox of a made-up wholesaler. Orders as sheets, PDFs or typed into the email are read, checked line by line against the ERP and booked once. Packing lists are checked too | order desk | 15 cases, passing |
 | `wrong-delivery` | wholesale, distribution | From a complaint to a credit note. It asks the customer once for what is missing, waits days for the reply, works out the credit in code | one person, two above 500 | 7 cases, passing |
+| `referral-letters` | healthcare | Referral letters are read and compared with themselves, and the sending practice is asked once for what is missing. Office work only: no diagnosis, no medical advice, and no AI says how urgent something is | secretary before a question goes out; a person for the queue and priority of every letter | 11 cases, passing |
+| `claim-first-notice` | insurance | A loss reported by email is confirmed, read, laid beside the policy and handed to a motor or home specialist workflow that lists the papers still needed. Then a claim file is opened. It never says anything about cover, fault or money | claims handler for injuries, doubts and repeats | 11 cases, passing |
 
 Run them:
 
@@ -35,6 +37,7 @@ blueprints/invoice-matching/
   README.md           for a business owner: problem, what it does, where a person is asked, what to connect, what to tune
   components/         boxes this blueprint adds beside the shared library (a blueprint may have none)
   prompts/            first version of each prompt, as <key>.md
+  workflows/          optional: small workflows it starts, or that take mail which belongs to no run (see below)
   knowledge/<base>/   first documents of a knowledge base (.md, .txt, .csv, .html); the file name is the id that answers cite
   fixtures/           synthetic inputs (emails, invoices, documents)
   tests/cases.yaml    the test set: input, answers to reviews, what must have happened
@@ -45,6 +48,8 @@ Shared files:
 
 - `blueprints/index.ts` lists every blueprint. Add yours there.
 - `blueprints/_kit.ts` builds fake outside systems: an embedded database seeded with SQL, and a fake REST system that stores what is posted, honours idempotency keys and treats PUT as an upsert.
+- `blueprints/_sent-mail.ts` is a stand-in mailbox whose answer has the message id that `flow/wait` needs to find a reply.
+- `blueprints/_companions.ts` deploys the workflows in `workflows/`. Call `addCompanions` in `setup`. It puts each one on draft, staging and live, because a workflow starts another one on its own label, and it leaves a label alone that has a deployment. The test set runs them only as part of the blueprint's own workflow.
 
 ### blueprint.yaml
 
@@ -201,7 +206,7 @@ Nothing else changes: the blueprint calls the tool by name. On Windows a `claude
 
 ## Test status
 
-`pnpm test` runs every blueprint's test set plus a side-effect test file for each:
+`pnpm test` runs every blueprint's test set plus a side-effect test file for each. The models are played by stand-ins, so the tests show that the steps and checks work, not how well a real model reads or judges:
 
 | File | What it covers |
 | --- | --- |
@@ -210,5 +215,7 @@ Nothing else changes: the blueprint calls the tool by name. On Windows a `claude
 | `tests/blueprint-support-ticket-triage.test.ts` | only suggestions reach the help desk, senior edit is kept, invented articles rejected |
 | `tests/blueprint-lead-qualifying.test.ts` | hot lead message names the owner, one record per email, spam files nothing, label corrected |
 | `tests/blueprint-document-intake.test.ts` | typed fields stored with the original kept, nothing stored with a gap, footer date found on the second look |
+| `tests/blueprint-referral-letters.test.ts` | nothing sent before a yes, the address only from the list, no patient in the question, out of office and a colleague's mail do not end the wait, queue and priority always start empty, one entry per letter |
+| `tests/blueprint-claim-first-notice.test.ts` | one fixed confirmation, also while the policy system is down, injuries the reader missed, repeats, a failing specialist, opened as not yet reviewed when nobody answers, how a day is worked out |
 | `tests/blueprint-code-change.test.ts` | events streamed into the log, source repository untouched, one pull request with the patch, failure fed to the second try, replay starts no agent, copies removed |
 | `tests/runner.test.ts` | the runner against the fake executable: both flag sets, private copy, diff, tests, timeout, crash, env, event cap, parsers |
