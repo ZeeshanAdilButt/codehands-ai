@@ -342,10 +342,12 @@ export interface KnowledgeAnswer {
   /** The ways of searching that were used. */
   searched: string[]
   warnings: string[]
+  /** Set when a model sorted what the search found: how many passages it read, and how many of the ones here it named itself. */
+  sorted?: { model: string; read: number; chosen: number }
 }
 /** Searches the documents of the workspace (see packages/documents/src/knowledge). */
 export interface KnowledgeReader {
-  search(base: string, question: string, opts?: { take?: number; tags?: string[]; signal?: AbortSignal }): Promise<KnowledgeAnswer>
+  search(base: string, question: string, opts?: { take?: number; tags?: string[]; signal?: AbortSignal; /** The model of the box that asks, so that its run counts and keeps the call. */ model?: Model }): Promise<KnowledgeAnswer>
 }
 
 /**
@@ -369,6 +371,8 @@ export interface ToolDeps extends ToolServices {
   emit?: ToolEmit
   /** Fires when the box stops waiting for this call. A long tool stops its work. */
   signal?: AbortSignal
+  /** The model of the box that calls the tool: a call is recorded, limited and paid for like the box's own. */
+  model?: Model
 }
 
 export interface Tool {
