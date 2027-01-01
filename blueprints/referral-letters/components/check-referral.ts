@@ -2,7 +2,8 @@ import { z } from 'zod'
 import { defineComponent, steeringIn } from '@ap/components'
 import { birthDatesIn, Checked, datesIn, namesPatient, patientLines, people, ReadLetter, sameName, spoken } from './schemas.ts'
 
-const HOW_SOON = /\b(urgent(ly)?|urgency|routine(ly)?|priority|emergency|immediate(ly)?|expedited?|soon(er|est)?|asap|promptly|without delay|within \S+ (hours?|days?|weeks?|months?)|next available|no (hurry|rush))\b/i
+/** Words about how soon. The list only picks the sentences to show, and it does not know every way to say it. */
+const HOW_SOON = /\b(urgent(ly)?|urgency|routine(ly)?|priority|emergency|immediate(ly)?|expedited?|soon(er|est)?|asap|promptly|at once|straight away|right away|without delay|can ?not wait|can't wait|(should|must) not wait|today|tonight|tomorrow|same day|this (week|month)|next (week|month)|within \S+ (hours?|days?|weeks?|months?)|in the next \S+ (hours?|days?|weeks?)|next available|earliest|as early as possible|no (hurry|rush)|not in a (hurry|rush)|two[- ]week[- ]wait|two[- ]week rule|2 ?ww|fast[- ]track|rapid access|red flag|suspected cancer|cancer pathway|(must|should|needs? to) be seen)\b/i
 const ASK: Record<string, string> = {
   patientName: 'the full name of the patient',
   birthDate: 'the date of birth of the patient',
@@ -19,9 +20,10 @@ function sentences(text: string): string[] {
     .filter(Boolean)
 }
 
-/** "page 1 of 3" in the text: the pages that are spoken of and did not come. */
+/** "page 1 of 3", "Pages: 1 of 3", "P. 01/03", or "1 of 3" alone on a line: the pages that are spoken of and did not come. */
 function pagesMissing(text: string, inFile?: number): { missing: number[]; of: number } | undefined {
-  const found = [...text.matchAll(/\bpage\s+(\d{1,2})\s*(?:of|\/)\s*(\d{1,2})\b/gi)].map((m) => [Number(m[1]), Number(m[2])] as const)
+  const marks = [/\b(?:pages?|pg|p|sheets?)\b\.?:?\s*(\d{1,2})\s*(?:of|\/)\s*(\d{1,2})\b/gi, /^[ \t]*(\d{1,2})\s+of\s+(\d{1,2})[ \t]*$/gim]
+  const found = marks.flatMap((re) => [...text.matchAll(re)]).map((m) => [Number(m[1]), Number(m[2])] as const)
   const of = Math.max(0, ...found.map(([, n]) => n))
   if (!of || (inFile ?? 0) >= of) return undefined
   const came = new Set(found.map(([n]) => n))

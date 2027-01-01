@@ -56,6 +56,8 @@ Your list of referring practices is a data table, `referring_practices`, with a 
 - It looks for the patient's name and date of birth in the question before it is sent, as far as they were read from the letter. Other details are for the secretary to see.
 - The answer of a practice will often hold details of the patient. Use a mailbox that is meant for that.
 - Files that come with an answer are named and not read. Hand them in as letters of their own.
+- The sentences about how soon are picked by a list of words (urgent, routine, today, this week, cannot wait, two-week wait and more). When none is found the page says so and asks you to look in the letter. It never says that the letter has none.
+- A missing page is noticed when the page is marked as "page 1 of 3", "page 1/3", "Pages: 1 of 3", "P. 01/03", "Sheet 1 of 3", or "1 of 3" alone on a line.
 - It does not notice when the same letter comes twice.
 - Four hours and three days are clock time. Nights and weekends count.
 

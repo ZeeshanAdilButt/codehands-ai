@@ -32,7 +32,7 @@ export default defineComponent({
     }
     const inLetter = [...new Set(input.letter.match(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g) ?? [])].filter((a) => a.toLowerCase() !== row?.email.toLowerCase())
     if (inLetter.length) why.push(`The letter itself gives ${inLetter.join(' and ')}, which was not used. Check it before you use it`)
-    why.push(...(input.priorityWords.length ? [`The letter says: ${input.priorityWords.map((s) => `"${s}"`).join(' ')}`] : ['The text that was read says nothing about how soon']), ...input.notes)
+    why.push(...(input.priorityWords.length ? [`The letter says: ${input.priorityWords.map((s) => `"${s}"`).join(' ')}`] : ['No words about how soon were found in the text that was read. Please look in the letter']), ...input.notes)
     return { message: { to: row?.email ?? '', subject: input.subject, text: input.text }, known: !!row, why }
   },
 })

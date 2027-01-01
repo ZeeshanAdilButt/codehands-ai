@@ -98,7 +98,10 @@ describe('the question to the practice', () => {
   it('shows a scan to the secretary with the hint that a note by hand may be missing', async () => {
     const before = sent().length
     const r = await run('8')
-    expect((await review(r.runId)).question).toContain('a note by hand may be missing')
+    const question = (await review(r.runId)).question
+    expect(question).toContain('a note by hand may be missing')
+    // nothing was found is not the same as the letter says nothing
+    expect(question).toContain('No words about how soon were found in the text that was read. Please look in the letter')
     expect(sent()).toHaveLength(before)
   })
 })
@@ -247,6 +250,33 @@ describe('what code finds in the text when the reader gave less', () => {
   it('two greetings or two first pages, as a hint that the file may hold two letters', async () => {
     const text = 'Re: Owen Strake\n\nDear colleagues,\n\nWe ask for an appointment.\n\nDear Dr Pellow,\n\nthank you.'
     expect((await check(text, { patientName: ['Owen Strake'], birthDate: ['1988-02-02'] })).notes).toEqual(['The text has 2 greetings ("Dear ..."), so the file may hold more than one letter. Look whether all of it is about the same patient'])
+  })
+})
+
+describe('the words of a letter about how soon', () => {
+  const soon = async (sentence: string) => (await check(`Re: Owen Strake\n\nDear colleagues,\n\nMr Strake has a stiff wrist. ${sentence} We ask for an appointment.`, { patientName: ['Owen Strake'], birthDate: ['1988-02-02'] })).priorityWords
+
+  it('are found in more ways than "urgent" and "routine", and shown as whole sentences', async () => {
+    for (const s of ['Please see him today.', 'This cannot wait.', 'Two-week wait pathway, suspected cancer.', 'He must be seen this week.', 'Please see him as early as possible.', 'Referred under the 2WW rule.', 'There is no rush.', 'An appointment tomorrow would be best.']) expect(await soon(s), s).toEqual([s])
+    expect(await soon('He works as a driver.')).toEqual([])
+  })
+
+  it('are never called absent: the page says that none were found', async () => {
+    const r = await run('8', [{ decision: 'rejected', by: 'practice secretary' }])
+    const question = (await review(r.runId)).question
+    expect(question).toContain('No words about how soon were found in the text that was read. Please look in the letter')
+    expect(question).not.toContain('says nothing about how soon')
+  })
+})
+
+describe('pages that did not come', () => {
+  it('are noticed in the forms a fax writes them', async () => {
+    for (const mark of ['Page 1 of 3', 'page 1/3', 'Pages: 1 of 3', 'P. 01/03', 'Pg 1 of 3', 'Sheet 1 of 3', '1 of 3']) {
+      const c = await check(`Fennick Road Surgery\n${mark}\n\nRe: Owen Strake\n\nDear colleagues,\n\nWe ask for an appointment.`, { patientName: ['Owen Strake'], birthDate: ['1988-02-02'] })
+      expect(c.ask, mark).toEqual(['page 2 and 3 of 3, which did not reach us'])
+    }
+    // a count in a sentence is no page mark
+    expect((await check('Re: Owen Strake\n\nHe takes 1 of 3 tablets in the morning.', { patientName: ['Owen Strake'], birthDate: ['1988-02-02'] })).ask).toEqual([])
   })
 })
 
