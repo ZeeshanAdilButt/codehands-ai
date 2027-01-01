@@ -1,0 +1,264 @@
+# Assistants: a chat that answers from what it was given
+
+An **assistant** answers the questions of a customer from the collections of documents, the tables and the tools it
+was given, and from nothing else unless its settings say so. It names its sources, says so when nothing covers the
+question, and passes the conversation to a person when its rules say so.
+
+An assistant is two things: a set of **settings**, and a **workflow** that runs one turn. Every message of a
+conversation is one recorded run of that workflow. So a turn can be opened on the Runs screen, replayed, priced and
+checked like any other run, and the rules that hold for runs (budgets, recording, policies) hold for a chat too.
+
+Every part is optional. A workspace with no assistant has none of this, and a workflow with no chat can still use
+the box `agents/assistant` with its settings written in the workflow.
+
+This page says what is built, what was only tried with stand-in models, and what is not built. See the last section.
+
+## Use it
+
+1. Make a collection of documents on the **Knowledge** screen (see [knowledge.md](knowledge.md)).
+2. Make an assistant that may search it:
+
+```
+POST /v1/assistants
+{ "title": "Help desk", "settings": { "knowledge": ["help-center"] } }
+```
+
+   This stores the assistant as `help-desk` and deploys its workflow `assistant-help-desk` as live.
+
+3. Ask it:
+
+```
+POST /v1/assistants/help-desk/ask
+{ "message": "How long does a refund take?" }
+```
+
+   The answer holds the conversation and the turn of the assistant twice: as the client's own people see it
+   (`admin`) and as a customer would see it (`customer`). Send the next message with `"conversation": "<id>"`.
+
+The routes are in [api.md](api.md) under "Assistants". They are for the console and for the client's own people.
+The routes another product calls with a key of its own are a separate set (`/v1/x`).
+
+## The settings, one by one
+
+A change names only what it changes; what is not named keeps its value. Settings saved before a field existed load
+with the default of that field.
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `instructions` | empty | What the assistant is for and how it speaks. Put into the prompt as it is written. |
+| `model` | empty | The model that answers. Empty means the model the workflow falls back to: the stand-in `fake-fast`, which a deployment answers with what the workspace runs with when the console has set that. There is no other default model of a workspace. |
+| `knowledge` | none | The collections it may search. It searches every one of them with the full question before the model is asked. |
+| `customerKnowledge` | off | Also search the collections that belong to the customer of the conversation. Which those are is asked from the knowledge service for the customer of the run, never taken from the message. |
+| `tables` | none | The client's own tables it may look rows up in (`table-find`). |
+| `tools` | none | Other tools it may call, by name. A tool that writes is called only when it is named here. |
+| `grounded` | on | Answer only from what was found. With nothing found the answer is `nothingFound`. Off, the model may answer from what it knows where the sources say nothing. |
+| `nothingFound` | "I could not find this in what I am allowed to read." | What it says when nothing it may read covers the question. |
+| `followUps` | `rewrite` | `rewrite`: a follow-up such as "and for a loan?" is first made into a full question by one model call, and that question is searched. `as-is`: the message is searched as typed. |
+| `history` | 6 | How many earlier turns the model sees. |
+| `maxSteps` | 4 | How many model steps one turn may take (at most 12). |
+| `show.customer` | `titles` | What a customer sees of the sources: `none`, `titles` or `quotes`. See "The two views". |
+| `show.admin` | `full` | What the client's own people see: `full` or `none`. |
+| `handover.whenAsked` | on | Pass the conversation to a person when the customer asks for one. |
+| `handover.afterMisses` | 0 | Pass it on after this many answers in a row that found nothing. 0 means never. |
+| `handover.topics` | none | Pass it on when the question is about one of these topics, in plain words. |
+| `handover.to` | empty | Who is asked, in words, for example "the support lead". It is shown with the question and gives nobody rights. |
+| `handover.message` | "I have passed this to a person. They will answer here." | What the customer is told when the conversation goes to a person. |
+| `api` | off | Whether the routes for other products may reach this assistant. The console routes do not look at it. |
+
+What the settings allow is checked in code on every call, whatever the model asks for: a collection or a table that
+is not on the list is never searched, a tool that is not named is never called, and the model is told so in its
+next step. A source the model cites that is not among the found ones is dropped. Whether anything was found and
+whether a person takes over are decided by code, not by the model.
+
+## How a turn becomes a run
+
+`ask` does this, in this order:
+
+1. It stores the customer's message as a turn, and after it a turn of the assistant with the status `pending`.
+   The text is stored as the workspace records things (see [recording-privacy.md](recording-privacy.md)): an
+   address or a card number that a run would show as a marker is a marker in the conversation too. The run itself
+   works with the message as typed.
+2. It starts a run of the assistant's workflow. The run starts with the name of the assistant, a copy of its
+   settings as they are at that moment, the conversation, the message, the earlier turns the model may see, and how
+   many answers in a row found nothing. Because the settings travel with the run, a replay of the run answers with
+   the settings of that day, whatever the assistant was changed to later.
+3. It waits for the run: until it has ended, or until it waits for a person. With the embedded database (the desktop
+   app, the browser version, a server with no `DATABASE_URL`) the call runs the worker itself, one pass at a time.
+   With `DATABASE_URL` set, the worker process does the work and the call only looks again every 100 milliseconds.
+4. It writes what the run gave into the turn: the answer, the sources, the steps, the cost of the run and the status
+   `done`. This step is called **settle**. It reads everything from the run record, as the run record shows it.
+
+The hard cases:
+
+- **The run takes too long.** After 60 seconds (`AP_ASSISTANT_WAIT_MS`, in milliseconds) the call gives back the
+  turn as `pending` (the route answers 202). Nothing is lost: reading the conversation settles every turn whose run
+  has ended since.
+- **A second message while the first is still answered.** It is refused with 409 and a plain sentence. One message
+  of a conversation at a time.
+- **The same call twice.** The request id of the run is the id of the pending turn, so a repeated start gives the
+  same run. Turn numbers are unique in a conversation, and a run has one turn of the assistant, so two calls at the
+  same moment cannot both write.
+- **The run fails or is cancelled.** The turn is `failed`. The customer sees no text; the admin view has the error
+  of the run. The conversation goes on, and a failed turn is not among the earlier turns of the next one.
+- **The program stops between the turn and its run.** The next read looks for the run by its request id and goes
+  on with it. When there is none after 30 seconds, the turn is `failed` with "the run of this turn was never
+  started".
+- **The run cannot be started at all** (for example the workflow is not live). The two turns are taken away again,
+  the conversation is as it was, and the call answers with the error.
+
+Settle is safe to call any number of times and from two places at once: every write names the state it expects,
+so the second call finds nothing left to do.
+
+### The customer of a conversation
+
+`ask` may name a customer key. The run is started for that customer, as a webhook with a customer header is: the
+customer's own prompt texts, values and workflow apply, and with `customerKnowledge` on, the customer's own
+collections are searched. A key with no customer of that name on the Customers screen works too: the run carries
+the key, has no customer name and no customer texts, and `GET /v1/customers` reports the key under `unlisted`.
+
+The conversation keeps the key. Later messages need not name it again, and a message that names another key is
+answered as if the conversation did not exist.
+
+### What counts as a miss
+
+The count that `handover.afterMisses` looks at is the number of answers in a row that found nothing, counted back
+from the newest. An answer that found something ends the count. So does a turn that went to a person, and so does
+the answer of a person: after a handover the count starts again. A turn that failed or still waits is passed over.
+
+## The workflow of an assistant
+
+Making an assistant deploys this workflow as live, unless the assistant names another one:
+
+```yaml
+workflow: assistant-help-desk
+nodes:
+  message: { use: triggers/chat }
+  answer:
+    use: agents/assistant
+    in: { message: $.trigger.message, history: $.trigger.history, settings: $.trigger.settings, misses: $.trigger.misses }
+  handover: { use: decisions/rules, config: { rules: ["data.handover exists"] }, in: { data: $.nodes.answer } }
+  person:
+    use: reviews/person
+    config: { who: a person, question: "This conversation was passed to a person. ..." }
+    in: { data: $.nodes.answer, why: $.nodes.answer.handover.reason }
+edges:
+  - message -> answer
+  - answer -> handover
+  - handover.yes -> person
+```
+
+The settings travel with every message, so a change of settings needs no new deployment. Two things are written
+in the workflow itself: who is asked (`handover.to`), so the workflow is deployed again when that changes, and the
+prompt versions, which a deployment keeps as they were when it was made. To take up a prompt text that was changed
+since, send `PATCH /v1/assistants/:name` with `{ "workflow": null }`: that deploys the assistant's own workflow
+again.
+
+The prompts of the box (`assistant.answer`, `assistant.open`, `assistant.rewrite`) are put into the prompt store of
+a workspace the first time an assistant is made there. A prompt that already has a version is left alone.
+
+The name of this workflow, `assistant-<name>`, is the name a collection lists (`access.workflows`) when it limits
+which workflows may search it. That limit belongs to the collections ([knowledge.md](knowledge.md)); no test of
+this page ran an assistant against a collection with such a limit.
+
+**Another workflow.** An assistant may name a workflow of your own instead (`workflow` when it is made or
+changed). It has to be live and start with `triggers/chat`. The answer of a turn is then read from the box
+`agents/assistant` of that workflow, whatever the box is called there. A run in which no such box answered makes
+the turn `failed`.
+
+## Handover to a person
+
+When the box decides that a person takes over, its answer is the handover message, and the workflow asks a person
+through the review box. From there on:
+
+- The turn is `done` with the handover message. Both views say `handedOver: true`. Only the admin view says why.
+- The conversation is `waiting-person`. The question is in the review queue like any other review, and the people
+  who are told about reviews are told about this one ([review.md](review.md)).
+- The conversation still takes messages. Each is its own turn and its own run, and the open handover stays open.
+- The person answers the review. What the customer is told is the field `answer` when the person changed it, else
+  the person's comment.
+- When the run has gone on and ended, the next read of the conversation adds a turn with the role `person` and
+  those words, once, and the conversation is `open` again (when no other handover of it is still open).
+- A person who approves or rejects without changing the answer and without a comment said nothing to the customer:
+  the handover is closed and no turn is added. The same happens when the run is cancelled.
+
+The person's words are stored as the review keeps them, so the recording rules of the workspace apply to them too.
+
+## The two views
+
+A stored turn holds everything: the passages, their scores, the steps, the cost. It never leaves the server as it
+is. One function, `viewFor(settings, audience, turn)`, builds what an audience gets, field by field from a list of
+allowed fields. A field that is added to a stored turn later is in no view until it is written down there. Every
+route that gives out a turn calls it, with the settings of the assistant as they are now.
+
+**A customer** gets `{ id, n, role, text, at, status, handedOver, sources? }`:
+
+| `show.customer` | `text` | `sources` |
+| --- | --- | --- |
+| `none` | the marks such as `[1]` are taken out | not there |
+| `titles` | as stored | `{ n, title, link? }` of each source the answer cites |
+| `quotes` | as stored | adds `heading?`, `page` and `quote`, the passage |
+
+Only the sources the answer cites are shown. The other passages a search found stay on the server, also in a turn
+that went to a person or found nothing. A customer never gets: scores, which search found a passage, the steps,
+the cost, the run id, the ids of documents and passages, the name of a collection, the full question that was
+searched, the reason of a handover, the error of a failed turn, or who wrote a turn.
+
+**The client's own people** get the same fields, with `text` as it is stored (with the marks), and `runId`,
+`found`, `question`, `steps`, `cost`, `handover`, `handoverState`, `cites`, `by` and `error`. With `show.admin`
+`full` they also get `sources` with the passages, their scores and which search found them. With `none` they get
+no sources, and each step comes without its `detail`, because the detail of a step can repeat passages, rows of a
+table or the model's own words.
+
+What `show` governs is the answers of the assistant. The run record of a turn holds everything the run did, and it
+stays behind the permissions of runs: whoever may open runs can read it there.
+
+## Where it runs
+
+The service and the routes are the same server code everywhere, and they use nothing that only a server has.
+
+- **Desktop app:** everything, on your own computer. A call to `ask` runs the worker itself.
+- **Browser version with no server:** the same code runs inside the tab, on the embedded database. This was not
+  tried in a browser by the tests of this page.
+- **API process:** the same routes. With `DATABASE_URL` set, a worker process has to run, or every turn stays
+  `pending`.
+
+## What is built, what was only tried with stand-ins, what is not built
+
+**Built and tested**
+
+- The box `agents/assistant`, the trigger `triggers/chat` and the tool `list-knowledge`.
+- Assistants: make, list, read, change, remove, with a workflow of their own or one they name.
+- Conversations: `ask` and settle as described above, the earlier turns and the count of misses carried from turn
+  to turn, handover and the person's turn, the time limit, the refusal of a second message, the repair of a turn
+  whose run was lost.
+- The two views and the console routes.
+
+**Tried only with stand-in models**
+
+- Every test uses a scripted model that plays what the test tells it to. No real model has answered a turn. How
+  well a real model keeps to the JSON shape of the box, cites, and says that it found nothing is not measured.
+- Everything ran on the embedded database, in one process. Two calls at the very same moment on a real Postgres
+  with several processes are guarded by a row lock and two unique keys, and were not run there.
+- The customer's own collections (`customerKnowledge`) were tried with a stand-in list of collections, and through
+  a conversation only for a customer who has none.
+- The test chat was tried through the routes, not in a browser: there is no screen for it yet.
+
+**Not built**
+
+- No token by token streaming: the model port of the engine has none. The console routes do not stream at all.
+- No notice to the customer when a person has answered. The person's turn is there the next time the conversation
+  is read; nothing is pushed.
+- No way to close a conversation. The status `closed` exists and is refused by `ask`, but nothing sets it.
+- The retention rules of a workspace do not reach conversations. Turns stay until their assistant is removed,
+  also after the data of their runs was purged.
+- Removing an assistant removes its conversations and turns. It does not take away its workflow, and it does not
+  cancel runs that still wait for a person: their reviews stay in the queue.
+- The list of conversations is not brought up to date: a conversation shows `waiting-person` there until it is
+  opened after the person answered.
+- A replay of a turn's run is a run like any other. It writes nothing into the conversation.
+- A turn in which a tool call failed cannot be replayed: the engine keeps no failed calls for a replay.
+- The link of a source (`link`) is never set yet: a passage does not carry the `url` detail of its document.
+- The handover rule `model` is in the type and is never given.
+- The phrases that mean "I want a person" and the match of topics are plain English words only.
+- The messages of the test chat in the console are live runs: they count in the numbers and the cost of the
+  workspace.
