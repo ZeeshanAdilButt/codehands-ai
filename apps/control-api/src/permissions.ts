@@ -157,13 +157,13 @@ export const ROUTES: Record<string, Gate> = {
   'PATCH /v1/knowledge/:base/documents/:id': P('build.write'),
   'DELETE /v1/knowledge/:base/documents/:id': P('build.write'),
   'POST /v1/knowledge/:base/vectors': P('build.write'),
-  'POST /v1/knowledge/:base/context': P('build.write'),
   // a search or a comparison by meaning asks the embedding model, which costs a little
   'POST /v1/knowledge/:base/search': P('build.write'),
   'GET /v1/knowledge/:base/questions': P('platform.read'),
   'POST /v1/knowledge/:base/questions': P('build.write'),
   'DELETE /v1/knowledge/:base/questions/:id': P('build.write'),
   'POST /v1/knowledge/:base/compare': P('build.write'),
+  'POST /v1/knowledge/:base/context': P('build.write'),
 
   // ---- the agency: code, wiring, raw runs ----
   'GET /v1/components': P('platform.read'),

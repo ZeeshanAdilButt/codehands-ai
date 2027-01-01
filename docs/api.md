@@ -77,7 +77,7 @@ Documents that workflows answer from. What the settings mean: [knowledge.md](kno
 | `POST /v1/knowledge` | agency | `{ title, name? }`. The `name` is what a step gives as `base` |
 | `PATCH /v1/knowledge/:base`, `DELETE ...` | agency | `{ title?, settings?: { chunk?, search?, embedding?, context? } }`. `search.rerank` names the model that sorts again, `context` the one that writes the lines of context; `null` is off. Another `chunk` cuts every document again. Deleting takes the documents and files with it |
 | `POST /v1/knowledge/:base/documents` | agency | `{ id?, title?, tags?, filename?, contentType?, data, encoding?: 'base64' }`. The same `id` replaces the document |
-| `GET /v1/knowledge/:base/documents/:id`, `PATCH`, `DELETE` | agency | the text and its passages; `{ title?, tags?, enabled? }`; remove it |
+| `GET /v1/knowledge/:base/documents/:id`, `PATCH`, `DELETE` | agency | the text and its passages (`context` in a passage is the line a model wrote, not the document); `{ title?, tags?, enabled? }`; remove it |
 | `POST /v1/knowledge/:base/documents/:id/preview` | agency | `{ by, size, overlap }`: the passages another way of cutting would give. Nothing is changed |
 | `POST /v1/knowledge/:base/vectors` | agency | makes vectors for up to 64 passages with the chosen model: `{ done, left, tokens }`. Call again while `left` is above 0. This can cost money |
 | `POST /v1/knowledge/:base/context` | agency | has the chosen model write a line of context for up to 12 passages: `{ done, empty, left, tokens, costUsd }`. Call again while `left` is above 0, and make vectors afterwards. This can cost money |

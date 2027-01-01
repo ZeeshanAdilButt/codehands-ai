@@ -116,7 +116,9 @@ describe('knowledge over HTTP', () => {
     expect(saved.withoutContext).toBe(2)
     expect((await call('GET', at)).body.contextWork).toMatchObject({ calls: 2 })
     answer = { context: 'About courier trips.' }
+    const before = (await p.services.budgets.usageToday(T)).costUsd
     expect((await call('POST', `${at}/context`)).body).toMatchObject({ done: 2, left: 0, empty: 0 })
+    expect((await p.services.budgets.usageToday(T)).costUsd - before).toBeCloseTo(0.004, 10)
     const r = (await call('POST', `${at}/search`, { question: 'courier' })).body
     expect(r.passages).toHaveLength(2)
     expect(JSON.stringify(r)).not.toMatch(/courier/)
