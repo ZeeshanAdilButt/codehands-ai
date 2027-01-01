@@ -460,7 +460,8 @@ export class KnowledgeStore {
     const tags = [...new Set((a.tags ?? read.tags ?? []).map((t) => t.trim().toLowerCase()).filter(Boolean))].slice(0, 20)
     // the id is what a reply cites, so a file that is sent again keeps it
     const id = (a.id ?? (slug(filename?.replace(/\.\w+$/, '') ?? title) || createHash('sha256').update(data).digest('hex').slice(0, 12))).slice(0, 80)
-    if (!/^[\w.-]+$/.test(id)) throw new BadRequestError('The id of a document may have letters, digits, dots, dashes and underscores.')
+    // the id is part of the place where the file is kept: one made of dots alone would point beside that place
+    if (!/^(?!\.+$)[\w.-]+$/.test(id)) throw new BadRequestError('The id of a document may have letters, digits, dots, dashes and underscores, and not dots alone.')
     const key = filename ? `${tenantId}/knowledge/${base}/${id}/${filename.replace(/[^\w.-]+/g, '_').replace(/^\.+/, '_')}` : null
     const sha = sha256Of(source.text)
     const details = a.details ? JSON.stringify(detailsOf(a.details)) : null

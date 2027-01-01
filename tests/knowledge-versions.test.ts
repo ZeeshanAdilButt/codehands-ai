@@ -205,3 +205,13 @@ describe('the state of a document, and indexing again', () => {
     expect((await sql(`select action from audit_log where target = 'notes' order by id desc limit 1`))[0]!.action).toBe('knowledge.reindex')
   })
 })
+
+describe('the id of a document', () => {
+  it('is never dots alone, because it is part of the place where the file is kept', async () => {
+    const before = (await k.documents(T, 'notes')).length
+    for (const id of ['.', '..', '...']) await expect(k.add(T, 'notes', { id, title: 'Out', data: 'x' }, 'me')).rejects.toThrow('not dots alone')
+    expect((await k.documents(T, 'notes')).length).toBe(before)
+    // a dot inside a name is fine
+    expect((await k.add(T, 'notes', { id: 'v1.2-notes', title: 'Dotted', data: 'A dot inside a name is fine.' }, 'me')).id).toBe('v1.2-notes')
+  })
+})
