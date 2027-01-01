@@ -168,7 +168,7 @@ export class JudgeAsker {
     const open = unclaimedNumbers(text, claims).length
     const r = claimsResult(checked, open)
     const warnings = [
-      ...(open ? [`${open} of its sentences with a number were not taken up as a claim`] : []),
+      ...(open ? [`${open} of its sentences ${open === 1 ? 'holds' : 'hold'} a number that no claim repeats, so nobody held it against the passages`] : []),
       ...(madeUp ? [`${madeUp} claims were left out, because their words are not in the text`] : []),
     ]
     return { verdict: r.verdict, reason: r.reason, confidence: null, votes: [r.verdict], decidedBy: r.decidedBy, warnings, answers: checked }

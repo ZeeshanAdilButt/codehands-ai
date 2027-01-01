@@ -115,6 +115,9 @@ describe('claims against passages', () => {
     // the claim is from the same sentence, but from another part of it
     expect(unclaimedNumbers('You get 20 EUR back and we are open daily.', [{ id: 'c1', claim: 'Open daily', from: 'we are open daily' }])).toHaveLength(1)
     expect(unclaimedNumbers('1. Open the box.\n2. Press start.', [])).toEqual([])
+    // the claim is from the sentence, but leaves the number out, so the second call never reads it
+    expect(unclaimedNumbers('We refund you within 90 days.', [{ id: 'c1', claim: 'The company gives refunds.', from: 'We refund you within 90 days.' }])).toEqual(['We refund you within 90 days.'])
+    expect(unclaimedNumbers('We refund you within 90 days.', [{ id: 'c1', claim: 'Refunds are given within 90 days.', from: 'We refund you within 90 days.' }])).toEqual([])
     expect(claimsResult(read(answer({}), other()), 1)).toMatchObject({ verdict: 'unsure', reason: '1 sentence with a number was not checked.' })
   })
   it('leaves out a claim whose words are not in the text', () => {
