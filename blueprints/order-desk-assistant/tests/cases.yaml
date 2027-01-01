@@ -1,0 +1,205 @@
+# One chat turn in each case. The input is what the customer writes: { message, customer?, history? }.
+# `customer` is the key of the customer who writes. `outputs` looks at the boxes of the run (the assistant box is
+# called "answer" in workflow.yaml), `customer_view` and `admin_view` at what each audience is shown, `conversation`
+# at the conversation afterwards. In the three of them a value of null means: the field is not there.
+# The orders are the made-up rows that index.ts puts in the order list.
+cases:
+  - name: an order is read from the order list with the order number and the postcode
+    input: { message: "Where is my order QM-20417? The postcode is 40210." }
+    expect:
+      status: finished
+      path: [message, answer, handover]
+      outputs: { answer.found: true, answer.cites: [1], answer.handover: null }
+      customer_view:
+        text: "Order QM-20417 is shipped. It left our warehouse on 2026-11-04 with Norvik Freight, and the tracking number is NF-88231. Shipped means that the carrier has the goods [1]."
+        handedOver: false
+        # the page that says what the status means. The order list is not a source a customer is shown.
+        sources.0.n: 1
+        sources.0.title: Where is my order
+        sources.1: null
+      admin_view:
+        # the pages say nothing about this one order
+        steps.0.kind: search
+        steps.0.found: 0
+        # so the order list is asked, and one row comes back
+        steps.1.kind: tool
+        steps.1.name: table-find
+        steps.1.found: 1
+        # then the page on what a status means is searched for
+        steps.2.kind: search
+        steps.2.name: shipping-returns
+        steps.3.kind: model
+        sources.0.id: "order-status#2"
+      conversation: { status: open, turns: 2 }
+
+  - name: the customer view of a turn next to the admin view of the same turn
+    input: { message: "Where is my order QM-20419? The postcode is 40210." }
+    expect:
+      status: finished
+      outputs: { answer.found: true, answer.cites: [1] }
+      customer_view:
+        text: "Order QM-20419 is delivered. It left our warehouse on 2026-10-21 with Parcelway. Delivered means that somebody signed for the goods at the delivery address [1]."
+        status: done
+        sources.0.title: Where is my order
+        # this assistant shows a customer titles only: no passage and no heading
+        sources.0.quote: null
+        sources.0.heading: null
+        # what a customer is never shown. The steps hold the whole row of the order list.
+        runId: null
+        found: null
+        question: null
+        cites: null
+        steps: null
+        cost: null
+        handover: null
+        sources.0.id: null
+        sources.0.document: null
+        sources.0.base: null
+        sources.0.match: null
+        sources.0.by: null
+        sources.0.text: null
+      admin_view:
+        text: "Order QM-20419 is delivered. It left our warehouse on 2026-10-21 with Parcelway. Delivered means that somebody signed for the goods at the delivery address [1]."
+        found: true
+        question: "Where is my order QM-20419? The postcode is 40210."
+        cites: [1]
+        handover: null
+        steps.1.kind: tool
+        steps.1.name: table-find
+        steps.1.found: 1
+        sources.0.id: "order-status#2"
+        sources.0.document: order-status
+        sources.0.base: shipping-returns
+        sources.0.heading: What each status means
+        sources.0.match: 1
+        sources.0.by: [fuzzy, keyword]
+
+  - name: a wrong postcode gives nothing of the order
+    input: { message: "Where is my order QM-20417? The postcode is 40999." }
+    expect:
+      status: finished
+      outputs: { answer.found: false, answer.cites: [], answer.handover: null }
+      customer_view:
+        text: "I could not find this in our shipping and returns pages or in the order list. To look an order up I need the order number and the postcode of the delivery address. You can also ask for a person."
+        sources: []
+      # the order list was asked with both values, and no row has both
+      admin_view: { found: false, steps.1.name: table-find, steps.1.found: 0 }
+
+  - name: without the postcode the order list is not asked
+    input: { message: "Where is my order QM-20418?" }
+    expect:
+      status: finished
+      outputs: { answer.found: false, answer.handover: null }
+      customer_view:
+        text: "I could not find this in our shipping and returns pages or in the order list. To look an order up I need the order number and the postcode of the delivery address. You can also ask for a person."
+        handedOver: false
+      # a search of the pages, the answer of the model and the check. No step asks the order list.
+      admin_view: { steps.0.kind: search, steps.1.kind: model, steps.2.kind: check, steps.3: null }
+      conversation: { status: open, turns: 2 }
+
+  - name: a follow-up with the postcode is understood from the message before it
+    input: { message: "The postcode is 40318", history: ["Where is my order QM-20418?"] }
+    expect:
+      status: finished
+      outputs: { answer.question: "Where is my order QM-20418? The postcode of the delivery address is 40318.", answer.found: true }
+      customer_view:
+        text: "Order QM-20418 is packed and has not left our warehouse yet. Packed means that the goods are ready and wait for the carrier [1]."
+        sources.0.title: Where is my order
+      admin_view:
+        steps.0.kind: rewrite
+        question: "Where is my order QM-20418? The postcode of the delivery address is 40318."
+        steps.2.name: table-find
+        steps.2.found: 1
+      conversation:
+        turns: 4
+        said.0.text: "Where is my order QM-20418?"
+        said.2.text: "The postcode is 40318"
+
+  - name: a page answers a question about shipping
+    input: { message: "How much does it cost to ship a pallet?" }
+    expect:
+      status: finished
+      path: [message, answer, handover]
+      outputs: { answer.found: true, answer.cites: [1], answer.sources.0.document: shipping }
+      customer_view: { text: "Shipping a pallet costs EUR 48 [1].", sources.0.title: Shipping }
+      # the pages answer it, so the order list is not asked
+      admin_view: { steps.0.kind: search, steps.1.kind: model, steps.2: null, sources.0.id: "shipping#2" }
+
+  - name: what was agreed with a customer is read in the conversation of that customer
+    input: { message: "How long do I have to return goods?", customer: harbor-cafe }
+    expect:
+      status: finished
+      outputs: { answer.found: true, answer.cites: [2] }
+      customer_view:
+        text: "Harbor Cafe may return unopened goods within 60 days of delivery, as agreed [2]."
+        # only the source the answer rests on is shown
+        sources.0.n: 2
+        sources.0.title: Agreed terms for Harbor Cafe
+        sources.1: null
+      admin_view:
+        # the collections of this customer are looked up first, in code
+        steps.0.name: list-knowledge
+        steps.0.found: 1
+        sources.0.base: shipping-returns
+        sources.0.id: "returns#1"
+        sources.1.base: harbor-cafe-terms
+        sources.1.id: "agreed-terms#1"
+
+  - name: another customer gets the general rule and nothing of what was agreed with Harbor Cafe
+    input: { message: "How long do I have to return goods?", customer: birch-studio }
+    expect:
+      status: finished
+      outputs: { answer.found: true, answer.cites: [1] }
+      customer_view:
+        text: "You can return goods within 30 days of delivery. They must be unopened and in their first packaging [1]."
+        sources.0.title: Returns
+      admin_view:
+        steps.0.name: list-knowledge
+        steps.0.found: 0
+        sources.0.base: shipping-returns
+        sources.1: null
+
+  - name: a question neither the pages nor the order list answer gets the words for that
+    input: { message: "Do you rent out forklifts?" }
+    expect:
+      status: finished
+      path: [message, answer, handover]
+      outputs: { answer.found: false, answer.cites: [], answer.handover: null }
+      customer_view:
+        text: "I could not find this in our shipping and returns pages or in the order list. To look an order up I need the order number and the postcode of the delivery address. You can also ask for a person."
+        handedOver: false
+        sources: []
+      admin_view: { found: false }
+      conversation: { status: open, turns: 2 }
+
+  - name: damaged goods go to the order desk lead, who answers in the conversation
+    input: { message: "Two of the chairs in my order arrived damaged" }
+    answers: [{ decision: approved, by: order desk lead, comment: "Hello, this is Tomas from the order desk. Please send photos of the chairs and of the wrapping, and keep the delivery note." }]
+    expect:
+      status: finished
+      path: [message, answer, handover, person]
+      outputs: { answer.handover.rule: topic }
+      customer_view:
+        text: "I have passed this to the order desk. A colleague will answer here."
+        handedOver: true
+        # the reason of a handover is for the client's own people
+        handover: null
+      admin_view: { handover.rule: topic, handoverState: closed }
+      conversation:
+        status: open
+        turns: 3
+        said.2.role: person
+        said.2.text: "Hello, this is Tomas from the order desk. Please send photos of the chairs and of the wrapping, and keep the delivery note."
+
+  - name: a customer asks for a person, and the conversation waits for the order desk lead
+    input: { message: "Can I talk to a person, please?" }
+    expect:
+      status: waiting
+      path: [message, answer, handover, person]
+      outputs: { answer.handover.rule: asked }
+      customer_view:
+        text: "I have passed this to the order desk. A colleague will answer here."
+        handedOver: true
+        handover: null
+      admin_view: { handover.rule: asked, handoverState: open }
+      conversation: { status: waiting-person, turns: 2 }

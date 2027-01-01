@@ -7,6 +7,8 @@ import leadQualifying from './lead-qualifying/index.ts'
 import documentIntake from './document-intake/index.ts'
 import nordlineIntake from './nordline-intake/index.ts'
 import wrongDelivery from './wrong-delivery/index.ts'
+import helpCenterAssistant from './help-center-assistant/index.ts'
+import orderDeskAssistant from './order-desk-assistant/index.ts'
 import staffPolicyAssistant from './staff-policy-assistant/index.ts'
 import claimCheck from './claim-check/index.ts'
 
@@ -15,6 +17,8 @@ import claimCheck from './claim-check/index.ts'
  * `code-change` is not listed: no process starts a code runner, so it could not run.
  */
 export const blueprints = [orderIntake, invoiceMatching, supportTicketTriage, leadQualifying, documentIntake, nordlineIntake, wrongDelivery,
+  helpCenterAssistant,
+  orderDeskAssistant,
   staffPolicyAssistant,
   claimCheck,
 ]
