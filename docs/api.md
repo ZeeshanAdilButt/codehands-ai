@@ -569,7 +569,7 @@ session and no `AP_API_KEY` opens them (`401`). What a key reaches beyond its sc
 | `POST /v1/x/collections/:name/documents`, `PUT /v1/x/collections/:name/documents/:id`, `DELETE /v1/x/collections/:name/documents/:id`, `POST /v1/x/collections/:name/reindex` | `documents.write` | a key |
 | `GET /v1/x/collections/:name` | `settings.read` | a key |
 | `POST /v1/x/collections`, `PATCH /v1/x/collections/:name` | `settings.write` | a key |
-| `PATCH /v1/x/assistants/:name` | `settings.write` | a key with the `admin` view |
+| `PATCH /v1/x/assistants/:name` | `settings.write` | a key with the `admin` view that speaks for no one customer |
 | `GET /v1/x/assistants`, `GET /v1/x/assistants/:name`, `POST /v1/x/assistants/:name/ask`, `GET /v1/x/conversations/:id`, `GET /v1/x/conversations/:id/turns/:turn` | `chat` | a key |
 
 ## Quality, schedules and cost
@@ -785,13 +785,14 @@ rules in full and what is not built: [external-api.md](external-api.md).
 | `POST /v1/x/collections/:name/search` | `documents.read` | `{ question, tags?, take? }` | `{ found, passages }`, each passage `{ id, document, title, heading?, page, text, link? }`. An `admin` key also gets `match` and `by` for each passage, `searched`, `warnings` and `sorted` |
 | `GET /v1/x/assistants` | `chat` | | `{ assistants }`: each `{ name, title }`; for an `admin` key the whole assistant |
 | `GET /v1/x/assistants/:name` | `chat` | | `{ name, title }`; for an `admin` key the whole assistant with its settings |
-| `PATCH /v1/x/assistants/:name` | `settings.write`, and the `admin` view | `{ title?, settings? }`. Only `instructions`, `nothingFound`, `grounded`, `followUps`, `history`, `maxSteps`, `show` and, of `handover`, `whenAsked`, `afterMisses`, `topics` and `message` | the assistant. `403` for any other setting: what an assistant may read and call, its model, who takes over and the switch `api` are set in the console |
+| `PATCH /v1/x/assistants/:name` | `settings.write`, the `admin` view and no `customer` on the key | `{ title?, settings? }`. Only `instructions`, `nothingFound`, `grounded`, `followUps`, `history`, `maxSteps`, `show` and, of `handover`, `whenAsked`, `afterMisses`, `topics` and `message` | the assistant. `403` for any other setting: what an assistant may read and call, its model, who takes over and the switch `api` are set in the console |
 | `POST /v1/x/assistants/:name/ask` | `chat` | `{ message, conversation?, customer? }` | `{ conversation, turn }`, as the view of the key allows; `202` when the turn is still `pending`; `429` when the key has used its turns of the day. With `Accept: text/event-stream` the answer is a stream of events |
 | `GET /v1/x/conversations/:id` | `chat` | query `customer` | `{ conversation, turns }` |
 | `GET /v1/x/conversations/:id/turns/:turn` | `chat` | query `customer`. `:turn` is the id of a turn or its number | `{ conversation, turn }`. This is how a turn that was `pending` is read when it is done |
 
-A collection or an assistant whose switch `api` is off, one that is not on the key's list, and a collection or a
-conversation of another customer all answer `404` in the words of something that does not exist. A turn and a
+A collection or an assistant whose switch `api` is off, one that is not on the key's list, an assistant that is set
+to read a collection the key may not reach, and a collection or a conversation of another customer all answer `404`
+in the words of something that does not exist. A turn and a
 conversation have the two views described under "Assistants" above; which one a key gets is a field of the key.
 
 ## Gaps (not built, on purpose)

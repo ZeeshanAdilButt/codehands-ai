@@ -39,7 +39,9 @@ What a key may do is decided when it is made, and nothing in a request changes i
 
 Two switches in the console come before every key: a collection and an assistant each have a switch **api** ("other
 products may reach it"), and it is off until somebody turns it on. With the switch off, the collection or the
-assistant does not exist for any key.
+assistant does not exist for any key. An assistant answers from the collections in its `knowledge` setting, so an
+assistant that is set to read a collection whose switch is off does not exist for a key either, even with its own
+switch on: otherwise a chat would read the closed collection out.
 
 ## What a key cannot see answers 404
 
@@ -53,7 +55,7 @@ The other refusals:
 | --- | --- |
 | `400` | the body is not what the route takes (a field it does not know is refused, not ignored) |
 | `401` | no key, an unknown, revoked or expired key, or anything that is not a key. One message for all of them |
-| `403` | a good key without the scope of the route; a key that speaks for one customer and names another, or tries to change a collection that is not that customer's; a change to an assistant that a key may not make; a workspace that is suspended |
+| `403` | a good key without the scope of the route; a key that speaks for one customer and names another, or tries to change a collection that is not that customer's, or an assistant; a change to an assistant that no key may make; a workspace that is suspended |
 | `404` | see above |
 | `409` | a name that is taken; a second message while the first is still being answered; a conversation that is closed |
 | `413` | a body over 25 MB |
@@ -149,7 +151,8 @@ A key with the `customer` view is told the `name` and `title` of an assistant an
 `message`. Any other setting is refused with `403`: what an assistant may read and call (`knowledge`,
 `customerKnowledge`, `tables`, `tools`), its `model`, who takes over (`handover.to`), its workflow and its `api`
 switch are set in the console. Otherwise a key could give an assistant a collection the key itself may not read, and
-read it through a chat.
+read it through a chat. A key that speaks for one customer cannot change an assistant at all (`403`): an assistant
+answers every customer.
 
 ### Ask
 
@@ -265,6 +268,7 @@ an account of their own on the other side.
   one of the client's own collections answer `403`.
 - A collection it makes is that customer's own. A body that names another customer is refused with `403`.
 - Every chat turn is for that customer. A body that names another one is refused with `403`.
+- It cannot change an assistant (`403`), whatever its view and scopes.
 - It reads and continues only the conversations of that customer. Those of another customer, and those that were
   started for no customer, answer `404`.
 
@@ -277,12 +281,14 @@ workspace, within its lists.
 - With `bases` on the key, every collection route reaches only the collections on the list. To make a collection,
   the key has to send a `name` that is on its list and not taken yet.
 - With `assistants` on the key, only those assistants are reached, and only conversations with them.
-- An assistant answers from the collections it is set to read. So a key with `bases` reaches an assistant only when
-  every collection in the assistant's `knowledge` setting is on the key's list. Otherwise a chat turn would read out
-  what the collection routes refuse. The collections of the customer of a turn, which an assistant with
-  `customerKnowledge` also searches, follow the customer and not the list. What an assistant looks up in tables or
-  through tools, and what a workflow of its own does when the assistant names one, is set in the console and is not
-  narrowed by a key.
+- An assistant answers from the collections it is set to read. So a key reaches an assistant only when every
+  collection in the assistant's `knowledge` setting is open to other products and, when the key has `bases`, is on
+  the key's list. This holds also for an assistant that the key's `assistants` list names. Otherwise a chat turn
+  would read out what the collection routes refuse.
+- This check looks at the `knowledge` setting only. The collections of the customer of a turn, which an assistant
+  with `customerKnowledge` also searches, follow the customer: they are searched whatever their own switch and the
+  key's list say. What an assistant looks up in tables or through tools, and what a workflow of its own does when
+  the assistant names one, is set in the console and is not narrowed by a key.
 
 ## Where it works
 
@@ -327,5 +333,7 @@ workspace, within its lists.
 - Removing a collection, switching a document off, the versions of a document, the saved questions and the test
   bench, for a key. These are in the console.
 - Making or removing an assistant, and changing what it may read, with a key.
+- Keeping a customer's own collection whose switch is off, or that is not on the key's list, out of a chat turn of
+  an assistant with `customerKnowledge`. A turn searches every collection of its customer.
 - Giving a turn back to the day's count when the message is refused because the earlier one is still being answered.
 - Rate limits other than chat turns per day, and a count of what a key stored or searched.

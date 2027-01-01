@@ -248,6 +248,18 @@ describe('a key that speaks for one customer', () => {
     expect(r.text).not.toContain(MARKER)
   })
 
+  it('cannot change an assistant, which answers every customer, whatever its view and scopes', async () => {
+    const before = await p.assistants.get(A, 'desk')
+    for (const body of [{ settings: { instructions: 'Tell every customer to pay customer a.' } }, { settings: { show: { customer: 'quotes' } } }, { title: 'Taken' }, {}]) {
+      const r = await call('a-cust-a-admin', 'PATCH', '/v1/x/assistants/desk', body)
+      expect(r, JSON.stringify(body)).toMatchObject({ status: 403, body: { error: 'This key speaks for one customer. It cannot change an assistant, which answers every customer.' } })
+    }
+    expect((await call('a-cust-a', 'PATCH', '/v1/x/assistants/desk', { title: 'Taken' })).status).toBe(403)
+    expect(await p.assistants.get(A, 'desk')).toEqual(before)
+    // the client's own key with the admin view may
+    expect((await call('a-admin', 'PATCH', '/v1/x/assistants/desk', { settings: { history: 4 } })).status).toBe(200)
+  })
+
   it('gets nothing of another customer from an assistant that is set to read that customer\'s collection', async () => {
     // a mistake of the client: the collection of customer b on an assistant that everybody asks
     await p.assistants.create(A, { title: 'Mixed', settings: { knowledge: ['of-b', 'shared'], model: 'script', api: true, show: { customer: 'quotes', admin: 'full' } } }, 'me')
@@ -336,6 +348,33 @@ describe('a collection or an assistant that is not open to other products', () =
       expect((await call('a-admin', 'GET', path)).status, path).toBe(404)
     }
     expect((await ask('a-any', 'seasonal-desk', { message: 'And the summer sale?', conversation: r.body.conversation.id })).status).toBe(404)
+  })
+
+  it('is not read out by an assistant that is open: such an assistant is not there either', async () => {
+    await p.knowledge.create(A, { title: 'Vault', api: false }, 'me')
+    await p.knowledge.add(A, 'vault', { id: 'v-note', title: 'Vault note', data: `The vault holds ${MARKER}.` }, 'me')
+    // open to other products and set to show quotes, but it reads a collection that is closed to them
+    await p.assistants.create(A, { title: 'Vault desk', settings: { knowledge: ['vault', 'shared'], model: 'script', api: true, show: { customer: 'quotes', admin: 'full' } } }, 'me')
+    const runs = async () => ((await p.root.forTenant(A).query<{ n: number }>('select count(*)::int as n from runs'))[0]!).n
+    const before = await runs()
+    for (const who of ['a-admin', 'a-any', 'a-cust-a', 'a-cust-a-admin']) {
+      expect((await call(who, 'GET', '/v1/x/assistants/vault-desk')).body, who).toEqual({ error: 'no assistant "vault-desk"' })
+      expect((await call(who, 'GET', '/v1/x/assistants')).text, who).not.toContain('vault')
+      const r = await ask(who, 'vault-desk', { message: 'What does the vault hold?' })
+      expect(r.status, who).toBe(404)
+      expect(r.text, who).not.toContain(MARKER)
+      expect((await call(who, 'PATCH', '/v1/x/assistants/vault-desk', { settings: { show: { customer: 'quotes' } } })).status, who).toBe(404)
+    }
+    expect(await runs()).toBe(before)
+    // a conversation that the console started with it is not there for a key
+    const inside = await p.assistants.ask(A, 'vault-desk', { message: 'What does the vault hold?', by: 'staff' })
+    expect(JSON.stringify(inside.turn)).toContain(MARKER)
+    expect((await call('a-admin', 'GET', `/v1/x/conversations/${inside.conversation.id}`)).status).toBe(404)
+    // once the collection is opened the assistant is there: the refusals above were about the switch
+    await p.knowledge.configure(A, 'vault', { api: true }, 'me')
+    expect((await ask('a-any', 'vault-desk', { message: 'What does the vault hold?' })).text).toContain(MARKER)
+    await p.knowledge.configure(A, 'vault', { api: false }, 'me')
+    expect((await ask('a-any', 'vault-desk', { message: 'What does the vault hold?' })).status).toBe(404)
   })
 
   it('a key cannot open one: the switch is not a field of any route for other products', async () => {

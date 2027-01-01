@@ -124,15 +124,21 @@ export function mountExternal<E extends { Variables: { tenant: string; role: str
 
   const noAssistant = (name: string) => new HttpError(404, `no assistant "${name}"`)
   /**
-   * An assistant answers from the collections it is set to read. So a key with a list of collections reaches an
-   * assistant only when all of those are on its list: otherwise a chat turn would read to it what the collection
-   * routes refuse. (The collections of the customer of a turn, which `customerKnowledge` adds, follow the customer.)
+   * An assistant answers from the collections it is set to read, so a chat turn could read out what the collection
+   * routes refuse. A key therefore reaches an assistant only when every collection in its `knowledge` setting is open
+   * to other products and, when the key has a list of collections, is on that list. (The collections of the customer
+   * of a turn, which `customerKnowledge` adds, follow the customer and are not looked at here.)
    */
-  const reaches = (key: KeyCaller, a: Assistant) =>
-    a.settings.api === true && (key.assistants === null || key.assistants.includes(a.name)) && (key.bases === null || a.settings.knowledge.every((b) => key.bases!.includes(b)))
+  const reaches = async (tenant: string, key: KeyCaller, a: Assistant): Promise<boolean> => {
+    if (a.settings.api !== true || (key.assistants !== null && !key.assistants.includes(a.name))) return false
+    if (key.bases !== null && !a.settings.knowledge.every((b) => key.bases!.includes(b))) return false
+    // a name with no collection behind it reads nothing, so it closes nothing
+    const open = await Promise.all(a.settings.knowledge.map((b) => s.ownership(tenant, b).then((o) => o.api, (e) => { if (e instanceof NotFoundError) return true; throw e })))
+    return open.every(Boolean)
+  }
   const assistantOf = async (tenant: string, key: KeyCaller, name: string): Promise<Assistant | undefined> => {
     const a = await p.assistants.get(tenant, name).catch((e) => { if (e instanceof NotFoundError) return undefined; throw e })
-    return a && reaches(key, a) ? a : undefined
+    return a && (await reaches(tenant, key, a)) ? a : undefined
   }
   /** The assistant in the path, when it is open to other products and this key may reach it. */
   const assistant = async (c: Context<E>) => {
@@ -265,7 +271,9 @@ export function mountExternal<E extends { Variables: { tenant: string; role: str
 
   app.get('/v1/x/assistants', async (c: Context<E>) => {
     const key = keyOf(c)
-    return c.json({ assistants: (await p.assistants.list(k.t(c))).filter((a) => reaches(key, a)).map((a) => assistantFor(viewOf(key), a)) })
+    const all = await p.assistants.list(k.t(c))
+    const reached = await Promise.all(all.map((a) => reaches(k.t(c), key, a)))
+    return c.json({ assistants: all.filter((_, i) => reached[i]).map((a) => assistantFor(viewOf(key), a)) })
   })
 
   app.get('/v1/x/assistants/:name', async (c: Context<E>) => {
@@ -274,8 +282,10 @@ export function mountExternal<E extends { Variables: { tenant: string; role: str
   })
 
   app.patch('/v1/x/assistants/:name', async (c: Context<E>) => {
-    const { a, view } = await assistant(c)
+    const { key, a, view } = await assistant(c)
     if (view !== 'admin') throw new HttpError(403, 'Changing an assistant needs a key with the admin view.')
+    // an assistant is the client's own and talks to every customer, as a collection with no customer is read by all
+    if (key.customer !== null) throw new HttpError(403, 'This key speaks for one customer. It cannot change an assistant, which answers every customer.')
     const b = await k.json(c, AssistantChange)
     const given = b.settings ?? {}
     const handover = given.handover && typeof given.handover === 'object' && !Array.isArray(given.handover) ? Object.keys(given.handover) : []
