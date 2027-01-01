@@ -281,6 +281,9 @@ describe('a message that fails after its turn of the day was taken', () => {
     const before = await state()
     const r = await withStarter(() => async () => { throw new Error('the queue is away') }, () => call('counted', 'POST', '/v1/x/assistants/desk/ask', { message: 'What is in the safe?' }))
     expect(r.status).toBe(500)
+    // the key is told that it failed and under which id, not the words of the error of the server
+    expect(r.text).not.toContain('the queue is away')
+    expect(r.body).toMatchObject({ error: expect.stringMatching(/^The server could not do this/), requestId: expect.any(String) })
     // no conversation, no turn, no run, and the count of the day as it was
     expect(await state()).toBe(before)
   })

@@ -60,6 +60,7 @@ The other refusals:
 | `409` | a name that is taken by a collection the key can see, a second message while the first is still being answered, or a conversation that is closed |
 | `413` | a body over 25 MB |
 | `429` | the key has used its chat turns for today |
+| `500` | the server failed. The answer is a fixed sentence and a `requestId`, never the words of the error: those are in the log of the server under that id |
 
 An error is `{ "error": "<a plain sentence>" }`.
 
