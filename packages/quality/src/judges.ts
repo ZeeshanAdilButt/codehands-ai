@@ -1,4 +1,4 @@
-import { NotFoundError, newId, type CheckAnswerValue, type ChecklistVerdict, type JoinedAnswer } from '@ap/core'
+import { InputTooLarge, NotFoundError, newId, type CheckAnswerValue, type ChecklistVerdict, type JoinedAnswer } from '@ap/core'
 import type { Clock, Database, DatabaseRoot, Model } from '@ap/ports'
 import { questionTable, trustThreshold, type QuestionRow, type Trust } from './agreement.ts'
 import type { CheckedClaim } from './claims.ts'
@@ -310,7 +310,10 @@ export class JudgeService {
     return (await markedRuns(this.root.forTenant(tenantId), { workflow: judge.workflow, nodeId: judge.nodeId ?? judge.node_id, limit, open: (judge.kind ?? 'plain') !== 'plain' })).runs
   }
 
-  /** Grades runs with one version, and says which could not be judged instead of leaving them out in silence. */
+  /**
+   * Grades runs with one version, and says which could not be judged instead of leaving them out in silence. A model that
+   * does not answer at all stops it: numbers from an outage would look like a calibration. The verdicts so far are kept.
+   */
   private async gradeAll(tenantId: string, judgeId: string, version: number, runs: MarkedRun[]) {
     const graded = new Map<string, Graded>()
     const unread: { runId: string; why: string }[] = []
@@ -318,7 +321,8 @@ export class JudgeService {
       try {
         graded.set(r.runId, await this.grade(tenantId, judgeId, r.runId, { version }))
       } catch (e) {
-        unread.push({ runId: r.runId, why: (e as Error).message })
+        if (!(e instanceof QualityError || e instanceof InputTooLarge)) throw e
+        unread.push({ runId: r.runId, why: e.message })
       }
     }
     return { graded, unread }

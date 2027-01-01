@@ -1,11 +1,11 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeAll, beforeEach, afterAll } from 'vitest'
 import { z } from 'zod'
 import type { ModelRequest } from '@ap/ports'
 import { defineComponent, library } from '@ap/components'
 import { COMPARE_SYSTEM, CLAIMS_SYSTEM, migrateQuality } from '@ap/quality'
 import type { Platform } from '@ap/control-api'
 import { deploy, miniPlatform, T } from './helpers.ts'
-import { review } from './quality-helpers.ts'
+import { review, runMsg, triagePlatform } from './quality-helpers.ts'
 
 /**
  * Judges for texts with no single right answer. The model is scripted, so these tests show what the service does with an
@@ -31,13 +31,17 @@ let script: (req: ModelRequest, n: number) => unknown
 let asked: ModelRequest[]
 const judges = () => p.quality.judges
 
-beforeEach(async () => {
-  asked = []
+beforeAll(async () => {
   p = await miniPlatform([mail, write, library.find((c) => c.name === 'reviews/person')!], { fakeModel: (req) => { asked.push(req); return script(req, asked.length) } })
   await deploy(p, YAML)
+}, 60_000)
+// one platform for the file, and nothing of the test before
+beforeEach(async () => {
+  asked = []
   script = byWords
+  await p.root.exec('truncate runs, node_runs, reviews, test_cases, test_results, test_rules, audit_log, judges, judge_versions, judge_verdicts, judge_calibrations, judge_comparisons, human_labels, human_marks cascade')
 })
-afterEach(() => p.close())
+afterAll(() => p.close())
 
 const run = async (body: string, o: { question?: string; articles?: { id: string; text: string }[] } = {}) => {
   const { runId } = await p.engine.createRun({ tenantId: T, workflow: 'reply', input: { question: o.question ?? 'Can I return it?', body, articles: o.articles ?? [] }, triggerKind: 'api' })
@@ -150,6 +154,28 @@ describe('a judge that is not sure', () => {
     expect((await judges().get(T, id)).latest).toEqual(c)
   })
 
+  it('says from which share of the votes it can be trusted, when there are enough marks', async () => {
+    const id = await checklist({ votes: 2, minAgreement: 0.8 })
+    const r = await run('fine')
+    await judges().setHumanLabel(T, r, 'pass')
+    expect((await judges().calibrate(T, id)).details!.trust).toMatchObject({ from: null, note: expect.stringContaining('not enough marks') })
+    // ten more runs with the same words: 11 without a miss are enough for 80%
+    for (let i = 0; i < 10; i++) await judges().setHumanLabel(T, await run('fine'), 'pass')
+    expect((await judges().calibrate(T, id)).details!.trust).toMatchObject({ from: 1, runs: 11, wrong: 0 })
+  })
+
+  it('a model that does not answer stops a calibration and does not clear a warning', async () => {
+    const id = await checklist({ minSamples: 1 })
+    await judges().setHumanLabel(T, await run('no-polite'), 'pass')
+    expect((await judges().calibrate(T, id)).warning).toBe(true)
+    await judges().setHumanLabel(T, await run('another'), 'pass')
+    script = () => { throw new Error('the provider is down') }
+    await expect(judges().calibrate(T, id)).rejects.toThrow(/the provider is down/)
+    expect(await judges().warnings(T)).toMatchObject([{ judgeId: id }])
+    script = byWords
+    expect((await judges().calibrate(T, id)).samples).toBe(2)
+  })
+
   it('a field of a test that the judge is not sure about does not pass and is named for a person', async () => {
     const id = await checklist()
     await p.services.tests.setRules(T, 'reply', [{ path: 'nodes.write.body', type: 'judge', judgeId: id }])
@@ -224,6 +250,15 @@ describe('two texts in both orders', () => {
     const calls = asked.length
     expect(await judges().compare(T, id, short, await run('a reply'))).toMatchObject({ result: 'tie', answers: [] })
     expect(asked).toHaveLength(calls)
+  })
+
+  it('says when it judges a text that its own model wrote', async () => {
+    const t = await triagePlatform({ fakeModel: (req) => (req.meta?.promptKey === 'sort.main' ? { label: /refund/.test(req.prompt.split('Message:')[1]!) ? 'refund' : 'other' } : { reason: 'r', better: 'same' }) })
+    const judge = (model: string) => t.quality.judges.create(T, { workflow: 'triage', nodeId: 'sort', name: model, model, checks: [ANSWERS], text: 'output.label', about: null })
+    const [a, b] = [await runMsg(t, 'refund me'), await runMsg(t, 'hello')]
+    expect((await t.quality.judges.compare(T, await judge('fake-sort'), a, b)).warnings).toEqual(['fake-sort judges a text it wrote itself'])
+    expect((await t.quality.judges.compare(T, await judge('fake-other'), a, b)).warnings).toEqual([])
+    await t.close()
   })
 
   it('refuses answers to different questions, one run twice, and a judge without questions', async () => {
@@ -306,6 +341,16 @@ describe('examples from marks', () => {
     expect(await judges().compareVersions(T, id)).toMatchObject({ runs: 1, examplesLeftOut: 2, a: { version: 1 }, b: { version: 2 } })
   })
 
+  it('does not show a run that people are split on', async () => {
+    const [good, bad] = [await run('a fine reply'), await run('no-polite')]
+    await judges().setHumanLabel(T, good, 'pass', { by: 'ana' })
+    await judges().setHumanLabel(T, bad, 'pass', { by: 'ana' })
+    await judges().setHumanLabel(T, bad, 'fail', { by: 'ben' })
+    await expect(checklist({ examples: 2 })).rejects.toThrow(/marks of both kinds/)
+    await judges().setHumanLabel(T, bad, 'fail', { by: 'cem' })
+    expect((await judges().get(T, await checklist({ examples: 2 }))).versions[0]!.examples.map((e) => e.runId)).toEqual([good, bad])
+  })
+
   it('never shows a run whose data is gone, and does not go on without it', async () => {
     const [good, bad] = [await run('a fine reply'), await run('no-polite')]
     await judges().setHumanLabel(T, good, 'pass')
@@ -342,6 +387,10 @@ describe('changing the questions of a judge', () => {
     const j = await judges().get(T, id)
     expect(j).toMatchObject({ currentVersion: 2, latest: { version: 2, olderCriteria: false }, versions: [{ version: 2, draft: false, createdBy: 'ana', usedBy: 'ana' }, { version: 1 }] })
     expect((await judges().grade(T, id, r)).version).toBe(2)
+    // after the next change, until that version is calibrated, the numbers are of an earlier one, and it is said
+    await judges().addVersion(T, id, { checks: [POLITE], ...same })
+    await judges().useVersion(T, id, 3)
+    expect((await judges().get(T, id)).latest).toMatchObject({ version: 2, olderCriteria: true })
     expect((await row(`select actor, target, detail from audit_log where action = 'judge.version.used'`))[0]).toMatchObject({ actor: 'ana', target: id, detail: { version: 2, previous: 1 } })
   })
 
