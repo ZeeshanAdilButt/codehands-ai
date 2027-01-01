@@ -30,7 +30,7 @@ const REPLY = {
     steps: [
       { id: 'answer', label: 'Answer', kind: 'agent', use: 'agents/assistant', purpose: 'Answers from the help articles.' },
       { id: 'handover', label: 'Does a person take over?', kind: 'decision', use: 'decisions/rules', config: { rules: ['data.handover exists'] }, inputs: { data: '$.nodes.answer' } },
-      { id: 'person', label: 'A person answers', kind: 'review', use: 'reviews/person', inputs: { data: '$.nodes.answer', why: '$.nodes.answer.handover.reason' } },
+      { id: 'person', label: 'A person answers', kind: 'review', use: 'reviews/person', inputs: { data: '$.nodes.answer.forPerson', why: '$.nodes.answer.handover.reason' } },
     ],
     edges: ['answer -> handover', 'handover.yes -> person'],
     needs: { documents: true, assistant: true, api: false, why: 'Customers ask in their own words, and the answers are in the help articles.' },

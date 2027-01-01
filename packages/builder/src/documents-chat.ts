@@ -200,6 +200,14 @@ export function needsProblems(spec: ProcessSpec): string[] {
   const box = `The box ${boxes.join(', ')} uses ${ASSISTANT_BOX}`
   if (boxes.length && !isChat(spec)) out.push(`${box}, and the trigger is not the chat. That box answers one turn of a conversation with the settings the chat trigger hands it, and nowhere else. Take the box out (a process that reads documents uses ${SEARCH_BOX}), or make the workflow the chat itself with the trigger kind "chat" and its assistant under "assistants".`)
   else if (boxes.length && n && !assistants.length) out.push(`${box}, and the spec has no assistant whose settings it would answer with. Add the assistant under "assistants" and set needs.assistant to true, or take the box out.`)
+  // A person who takes a conversation over is given the cut reply. The whole reply holds the passages and every step,
+  // and everybody who may read reviews would read them.
+  const answerIds = new Set(spec.steps.filter((x) => x.use === ASSISTANT_BOX).map((x) => x.id))
+  for (const st of spec.steps) {
+    if (st.kind !== 'review') continue
+    const whole = Object.entries((st.inputs ?? {}) as Record<string, unknown>).filter(([, v]) => typeof v === 'string' && /^\$\.nodes\.[^.]+$/.test(v) && answerIds.has(v.slice('$.nodes.'.length)))
+    for (const [k, v] of whole) out.push(`The review "${st.id}" is given the whole reply of the assistant in "${k}" (${v}). That holds the passages that were found and every step. Give it ${v}.forPerson: the question, what the customer was told, the titles of the sources and why a person takes over.`)
+  }
   if (isChat(spec) && assistants.length && !boxes.length) out.push(`The trigger is the chat and no box uses ${ASSISTANT_BOX}, so nothing would answer a message. Add a box with "use": "${ASSISTANT_BOX}" right after the trigger, or use another trigger: the assistant then gets a workflow of its own.`)
   return out
 }

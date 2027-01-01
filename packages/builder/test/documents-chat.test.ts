@@ -69,7 +69,7 @@ const HELP_CHAT = {
     steps: [
       { id: 'answer', label: 'Answer', kind: 'agent', use: 'agents/assistant', purpose: 'Answers from the help articles.' },
       { id: 'handover', label: 'Does a person take over?', kind: 'decision', use: 'decisions/rules', config: { rules: ['data.handover exists'] }, inputs: { data: '$.nodes.answer' } },
-      { id: 'person', label: 'A person answers', kind: 'review', use: 'reviews/person', inputs: { data: '$.nodes.answer', why: '$.nodes.answer.handover.reason' } },
+      { id: 'person', label: 'A person answers', kind: 'review', use: 'reviews/person', inputs: { data: '$.nodes.answer.forPerson', why: '$.nodes.answer.handover.reason' } },
     ],
     edges: ['answer -> handover', 'handover.yes -> person'],
     needs: { documents: true, assistant: true, api: false, why: 'Customers ask in their own words and expect the answer in the same conversation, and the answers are in the help articles.' },
@@ -193,6 +193,16 @@ describe('the decision: an assistant with documents', () => {
     const spec = applyPatch(emptySpec(), { ...HELP_CHAT.spec_patch, steps: [{ ...HELP_CHAT.spec_patch.steps[0], inputs: { message: '$.nodes.rewrite.text', settings: { grounded: false } } }, ...HELP_CHAT.spec_patch.steps.slice(1)] })
     const ir = parseWorkflowYaml(filesOf(spec)['workflow.yaml'])
     expect(ir.nodes.answer.in).toEqual({ message: '$.nodes.rewrite.text', history: '$.trigger.history', settings: '$.trigger.settings', misses: '$.trigger.misses' })
+  })
+})
+
+describe('the review of a conversation a person takes over', () => {
+  it('is refused when it is given the whole reply of the assistant, and taken with the cut reply', async () => {
+    const whole = structuredClone(HELP_CHAT) as typeof HELP_CHAT
+    whole.spec_patch.steps[2]!.inputs = { data: '$.nodes.answer', why: '$.nodes.answer.handover.reason' }
+    // the patch is refused, and the sentence that goes back to the model says what to give the person
+    expect(() => applyPatch(emptySpec(), whole.spec_patch as never)).toThrow(/The review "person" is given the whole reply of the assistant.*\$\.nodes\.answer\.forPerson/)
+    expect(needsProblems(applyPatch(emptySpec(), HELP_CHAT.spec_patch as never)).filter((p) => p.startsWith('The review'))).toEqual([])
   })
 })
 
