@@ -5,7 +5,9 @@ import { RepeatScore } from './RepeatScore'
 import { PracticeNotice } from './PracticeNotice'
 import { envOfLabel } from './practice'
 import { DraftBehind } from './DraftBehind'
-import { draftWaitingWords, type WaitingAssistant } from './assistants'
+import { liveWords, type WaitingAssistant } from './assistants'
+import { ConfirmRefusal, SetupReport, refusedFor, type Refused } from './SetupReport'
+import { canMakeNow, testWaitingWords, type DocumentsChat } from './setup-report'
 import type { Behind } from './draft-behind'
 import { POLL_RETRY_MS, actionFor, afterPollError } from './test-follow'
 
@@ -37,7 +39,7 @@ type Phase =
   | { at: 'starting' }
   | { at: 'running'; runId: string; since: number }
   | { at: 'done'; outcome: Outcome }
-  | { at: 'refused'; message: string; refusal?: string; systems?: string[] }
+  | { at: 'refused'; message: string; refusal?: string; systems?: string[]; confirm?: Refused }
   | { at: 'timeout'; runId: string }
   | { at: 'broken'; message: string; runId?: string }
 
@@ -58,6 +60,8 @@ export function RunTest({ workflow, label: fixed, title = 'Run a test', onRan, c
   const [phase, setPhase] = useState<Phase>({ at: 'idle' })
   const [deployedNow, setDeployedNow] = useState(false)
   const [waiting, setWaiting] = useState<WaitingAssistant[]>()
+  const [setup, setSetup] = useState<DocumentsChat>()
+  const [making, setMaking] = useState(false)
   const [sample, setSample] = useState<Sample>()
   const [adding, setAdding] = useState(false)
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
@@ -109,13 +113,15 @@ export function RunTest({ workflow, label: fixed, title = 'Run a test', onRan, c
     setPhase({ at: 'starting' })
     setSample(s)
     try {
-      const r = await POST<{ runId: string; deployedNow: boolean; assistantsWaiting?: WaitingAssistant[] }>(`/api/workflows/${encodeURIComponent(workflow)}/test-run`, { ...(s ? { sample: s.id } : {}), ...(label ? { label } : {}), ...(allowStaging ? { allowStaging } : {}) })
+      const r = await POST<{ runId: string; deployedNow: boolean; assistantsWaiting?: WaitingAssistant[]; documentsAndChat?: DocumentsChat }>(`/api/workflows/${encodeURIComponent(workflow)}/test-run`, { ...(s ? { sample: s.id } : {}), ...(label ? { label } : {}), ...(allowStaging ? { allowStaging } : {}) })
       setDeployedNow(r.deployedNow)
       setWaiting(r.assistantsWaiting)
+      // a later run that deployed nothing says nothing of a setup, and what the first one said stays on screen
+      if (r.documentsAndChat) setSetup(r.documentsAndChat)
       info.reload()
       follow(r.runId, Date.now(), s?.id)
     } catch (e) {
-      if (e instanceof ApiError && e.status < 500) setPhase({ at: 'refused', message: e.message, refusal: e.body?.refusal, systems: e.body?.systems })
+      if (e instanceof ApiError && e.status < 500) setPhase({ at: 'refused', message: e.message, refusal: e.body?.refusal, systems: e.body?.systems, confirm: refusedFor(e) })
       else setPhase({ at: 'broken', message: (e as Error).message })
     }
   }
@@ -123,6 +129,21 @@ export function RunTest({ workflow, label: fixed, title = 'Run a test', onRan, c
   // asked every time: the run can write to the systems it names
   const runOnTestSystem = async (systems: string[]) => {
     if (await confirmDialog({ title: 'Run against your test system?', body: `This run calls the test connections of ${systems.join(', ')}, and can write there. Live connections are not used.`, confirmLabel: 'Run it once', tone: 'danger' })) await run(true)
+  }
+
+  // the workflow went live without a screen asking for its assistants, so the person asks here
+  const makeNow = async () => {
+    setMaking(true)
+    try {
+      const r = await POST<{ made: string[]; waiting: WaitingAssistant[]; removed?: string[] }>(`/api/workflows/${encodeURIComponent(workflow)}/assistants`)
+      setWaiting(r.waiting)
+      const said = liveWords(r)
+      if (said) toast(said, r.waiting.length > 0 || !!r.removed?.length)
+    } catch (e) {
+      toast((e as Error).message, true)
+    } finally {
+      setMaking(false)
+    }
   }
 
   const addSamples = async () => {
@@ -174,7 +195,9 @@ export function RunTest({ workflow, label: fixed, title = 'Run a test', onRan, c
             {(label ?? 'draft') === 'draft' && <DraftBehind workflow={workflow} behind={info.data.behind} deploy={deploy?.run} busy={busy || deploy?.busy} onDeployed={() => { info.reload(); onRan?.() }} />}
             {!info.data.labels.includes(label ?? 'draft') && (label ?? 'draft') === 'draft' && <p className="small muted">There is no draft yet. Running a test deploys one first.</p>}
             {phase.at === 'done' && <PracticeNotice workflow={workflow} label={label ?? 'draft'} env={envOfLabel(label ?? 'draft')} />}
-            {phase.at !== 'idle' && draftWaitingWords(waiting) && <Notice tone="warn">{draftWaitingWords(waiting)}</Notice>}
+            {phase.at !== 'idle' && <SetupReport setup={setup} waiting={waiting} folder={info.data.folder} words={(rest) => testWaitingWords(rest, info.data?.source === 'folder')} />}
+            {phase.at !== 'idle' && info.data.blueprint && info.data.labels.includes('live') && canMakeNow(waiting ?? []) && <div className="row"><Button size="sm" loading={making} disabled={making} onClick={() => void makeNow()}>Make the chat assistant now</Button><span className="small muted">The workflow is live, and a test makes no assistant.</span></div>}
+            {phase.at === 'refused' && phase.confirm && <ConfirmRefusal refused={phase.confirm} onDone={() => void run()} />}
             <Result phase={phase} deployedNow={deployedNow} sample={sample} again={() => void run()} keepWaiting={keepWaiting} onTestSystem={(label ?? 'draft') !== 'live' ? runOnTestSystem : undefined} />
           </div>
         )}
@@ -195,7 +218,8 @@ function Result({ phase, deployedNow, sample, again, keepWaiting, onTestSystem }
   if (phase.at === 'running') return <div className="col" aria-live="polite">{deployNote}<div className="row muted"><Spinner /> Running the sample... {Math.max(0, Math.round((now - phase.since) / 1000))} s</div></div>
   // the buttons go under the message: beside it they squeeze it to a letter a line on a phone
   const notice = (tone: 'warn' | 'bad', message: ReactNode, buttons: ReactNode) => <Notice tone={tone}>{message}<div className="row" style={{ marginTop: 8 }}>{buttons}</div></Notice>
-  if (phase.at === 'refused') return notice('warn', <><b>The test did not start.</b> {phase.message}</>, <>
+  // a refusal that a button can mend is drawn above, with that button
+  if (phase.at === 'refused') return phase.confirm ? null : notice('warn', <><b>The test did not start.</b> {phase.message}</>, <>
     {phase.refusal === 'real-system' && onTestSystem && phase.systems && <Button size="sm" onClick={() => void onTestSystem(phase.systems!)}>Run once against your test system</Button>}
     <Button size="sm" onClick={again}>Try again</Button>
   </>)

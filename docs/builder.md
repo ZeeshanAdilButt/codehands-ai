@@ -166,8 +166,8 @@ The console tells each turn what the workspace has (`WORKSPACE:` in the prompt):
 
 **What is not built.**
 
-- No screen shows `documentsAndChat` yet, and no screen calls the route above, so a collection that was there before can be confirmed only through the route. A person who makes the workflow live has to deploy once more for the assistant to be made. Until a screen shows it, the person reads this in the README of the folder and in the note at the top of `assistants.yaml`.
-- The setup removes nothing. When the owner takes an assistant out of the spec after it was made, the file goes, nothing new is made, and the assistant that exists stays until a person removes it. The setup says so in a note each time, and no screen shows that note yet.
+- The screens show `documentsAndChat` after Deploy as draft (the workflow page and the "draft is older" notice), after a test run that deployed and in the Playground: what was made, what was there, what changed, what waits and why, and the notes. A collection that was there before the folder has a button there that confirms it for the folder, also where Deploy was refused for it. The words are tested. The screens themselves have not been looked at in a browser. What the screen showed is not kept: after leaving the page the next deploy says it again. A person who makes the workflow live has to deploy once more for the assistant of the folder to be made.
+- The setup removes nothing. When the owner takes an assistant out of the spec after it was made, the file goes, nothing new is made, and the assistant that exists stays until a person removes it. The setup says so in a note each time, which the screens show after a deploy.
 - A collection that is there is never changed by the setup, also when `knowledge.yaml` was changed since.
 - The builder does not make tables. An assistant that names a table the workspace does not have waits at the setup until a person has applied that table.
 - Search by meaning is never turned on by the setup. The note says how a person does it.
