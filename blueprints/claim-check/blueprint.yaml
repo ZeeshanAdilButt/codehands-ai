@@ -10,8 +10,8 @@ knowledge:
     why: the rules that each claim is read against
     settings:
       chunk: { by: headings, size: 900, overlap: 0 }
-      search: { methods: [keyword, terms], take: 4 }
-    settings_why: Each rule has its own heading and number, so a passage is one rule and the person deciding can open it by that number. A claim is searched with its kind and what was bought, which are only a few words, so the search counts words and does not look for an exact sentence.
+      search: { methods: [keyword], take: 4 }
+    settings_why: Each rule has its own heading and number, so a passage is one rule and the person deciding can open it by that number. A claim is searched with its kind and what was bought, which are only a few words, so the search is the usual search by words and does not look for an exact sentence. The share of words beside it changed no score on the bench questions and handed over more passages (25 instead of 21), so it is left out.
     access: { workflows: [claim-check] }
     api: false
     # for the test bench: each question with the document that answers it; the last two are answered by none

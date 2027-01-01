@@ -41,7 +41,7 @@ Only the person who reviews, and whoever may open runs: they see the claim, the 
 ## Why it is set up this way
 
 - **Cut by headings.** Each rule has its own heading and number (`EX-3.1`), so a passage is one rule and the person can open it by that number.
-- **Two ways to search.** The usual word search (`keyword`) and the share of the question's words (`terms`). The question is only the kind of cost and the item, a few words, so no search for an exact sentence.
+- **One way to search.** The usual word search (`keyword`). The question is only the kind of cost and the item, a few words, so no search for an exact sentence. The share of the question's words (`terms`) next to it was measured too: it changed no score on the bench questions and handed over 25 passages instead of 21, so it is left out. The cut changes no score on these questions either.
 - **Measured:** on the nine bench questions, the seven with an answer find the right document among four passages, and the two without one find nothing. This is a small made-up set, not proof for other rules. A real claim worded unlike the rules can miss the rule that applies, and a word shared by chance can bring in a rule that does not. The person deciding has to know that.
 
 ## What you connect
