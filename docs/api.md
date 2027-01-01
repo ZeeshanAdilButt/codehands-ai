@@ -700,7 +700,51 @@ their `detail`. The run of a turn is read through the run routes (`GET /v1/runs/
 
 ## API keys
 
-Keys for other products, made and revoked by the client's own people.
+Keys for other products, made and revoked by the client's own people. A key lets another product (a shop, a portal, a
+help widget's server) call the routes under `/v1/x` for one workspace. These three routes are for people: they need the
+permission `members.manage`, which the agency owner and the client's admin hold (the same one that guards members and
+invitations), and the workspace comes from `x-tenant-id` as on every other route.
+
+| Call | Body | Answer |
+| --- | --- | --- |
+| `GET /v1/api-keys` | | `{ keys, scopes, views }`. Each key: `{ id, name, start, scopes, customer, view, assistants, bases, turnsPerDay, turnsToday, createdBy, createdAt, lastUsedAt, expiresAt, revokedAt }`, the newest first, revoked ones included. Never the key and never its hash. `scopes` and `views` are the values a key may have |
+| `POST /v1/api-keys` | `{ name, scopes, customer?, view?, assistants?, bases?, turnsPerDay?, expiresAt? }` | `201`, the same fields plus `key`: the whole key. This is the only time it is given; it cannot be read again. `400` with a plain message for a missing name, no scope, an unknown scope or a date that has passed |
+| `DELETE /v1/api-keys/:id` | | revokes the key and answers it with `revokedAt`. From then on it opens nothing. A second call changes nothing; `404` for a key that is not in this workspace |
+
+**The key.** `chk_<workspace>.<id>.<secret>`. The workspace in the key says which workspace's rows are read. Only a SHA-256
+hash of the key is stored, and it is compared in constant time. `start` is the key up to the first four characters of
+the secret, so that people can tell their keys apart. A key is a secret of the other product's server: a key that is
+safe to put in a browser page is not built.
+
+**What a key may do.**
+
+| Field | Meaning |
+| --- | --- |
+| `scopes` | one or more of `documents.read`, `documents.write`, `settings.read`, `settings.write`, `chat`. Each route under `/v1/x` names the one it needs |
+| `customer` | the id of one customer. The key then sees and changes only what belongs to that customer. Left out: the other product names the customer itself |
+| `view` | `customer` (the default) or `admin`: how much of an assistant's reply leaves the server. It is taken from the key, never from the request |
+| `assistants`, `bases` | lists of names that narrow the key. Left out: every assistant or collection that is open to other products |
+| `turnsPerDay` | chat turns the key may take in one day. The day is the date in UTC. Left out: no limit. `turnsToday` in the list is today's count |
+| `expiresAt` | a date and time after which the key stops working. Left out: it works until it is revoked |
+
+**How the guard treats a key.**
+
+- A key is sent as `Authorization: Bearer chk_...`. It is accepted only on routes made for other products (all under
+  `/v1/x`). On every other route it is refused with `401`, also when a session cookie comes with it.
+- Those routes accept nothing else: no session, no cookie and not `AP_API_KEY`.
+- The workspace is the one in the key. An `x-tenant-id` header is ignored, and so are `x-role` and `x-actor`: in the
+  audit log the caller is `key:<id>`.
+- An unknown, revoked, expired or badly written key gets `401` with one and the same message. The right key without
+  the scope of the route gets `403`. The key of a suspended workspace gets `403`.
+- `lastUsedAt` is written when a key is accepted, at most once a minute for each key.
+
+Making and revoking a key is written to the audit log (`api_key.created`, `api_key.revoked`) with who did it and what the
+key may do, and nothing of the key itself.
+
+Not built: changing a key after it is made (make a new one and revoke the old one), deleting a revoked key from the
+list, and limits other than chat turns per day. The count of turns is kept by the key service and is tested; it is the
+route that takes a chat turn for another product that asks it, so a limit holds only where that route does so (see
+[external-api.md](external-api.md)).
 
 ## Routes for other products
 
