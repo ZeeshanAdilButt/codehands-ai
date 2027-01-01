@@ -251,8 +251,8 @@ export function Bench({ workflow, owner, onSteps, onVersions }: { workflow: stri
       setKept(undefined)
       dep.reload()
       // an assistant of the blueprint can only be made once its workflow is live
-      await POST<{ made: string[]; waiting: WaitingAssistant[] }>(`/api/workflows/${encodeURIComponent(workflow)}/assistants`)
-        .then((r) => { const said = liveWords(r); if (said) toast(said, r.waiting.length > 0) })
+      await POST<{ made: string[]; waiting: WaitingAssistant[]; removed?: string[] }>(`/api/workflows/${encodeURIComponent(workflow)}/assistants`)
+        .then((r) => { const said = liveWords(r); if (said) toast(said, r.waiting.length > 0 || !!r.removed?.length) })
         .catch((e) => toast(`The assistants of the blueprint could not be made: ${(e as Error).message}`, true))
     } catch (e) {
       toast((e as Error).message, true)

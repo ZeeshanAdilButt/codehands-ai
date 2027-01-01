@@ -16,9 +16,12 @@ export interface PlaygroundDeps {
   /** What the menu calls a workflow. */
   titleOf: (workflow: string) => string
   /** Deploys a draft of a workflow that has none. `documentsAndChat` is what that set up besides the workflow, when it did. */
-  makeDraft: (workflow: string) => Promise<{ bundleId: string; documentsAndChat?: unknown }>
-  /** Gives the test systems of the workflow what a run needs. */
-  prepare: (workflow: string) => Promise<void>
+  makeDraft: (workflow: string) => Promise<{ bundleId: string; documentsAndChat?: unknown; assistantsWaiting?: { name: string; why: string }[] }>
+  /**
+   * Gives the test systems of the workflow what a run needs. No assistant is made: the ones that are not there are
+   * given back with why. `deployed` says that this request has just deployed the draft, and told of the folder's own.
+   */
+  prepare: (workflow: string, deployed: boolean) => Promise<{ name: string; why: string }[]>
   realSystemsUsed: (ir: unknown, label: string) => Promise<string[]>
   /** Connections the steps name that are not set up for a test. */
   missingSystems: (ir: { nodes: Record<string, { config?: Record<string, unknown> }> }) => Promise<string[]>
@@ -187,7 +190,7 @@ export function playgroundRoutes(api: Hono<Env>, c: ConsoleContext, d: Playgroun
     const bundle = await versionOf(name)
     if (bundle) return ctx.json({ bundleId: bundle.id })
     const made = await d.makeDraft(name)
-    return ctx.json({ bundleId: made.bundleId, ...(made.documentsAndChat ? { documentsAndChat: made.documentsAndChat } : {}) }, 201)
+    return ctx.json({ bundleId: made.bundleId, ...(made.documentsAndChat ? { documentsAndChat: made.documentsAndChat } : {}), ...(made.assistantsWaiting ? { assistantsWaiting: made.assistantsWaiting } : {}) }, 201)
   })
 
   /** The latest tries of a workflow, with what each of them changed. */
@@ -220,7 +223,13 @@ export function playgroundRoutes(api: Hono<Env>, c: ConsoleContext, d: Playgroun
     }).parse(await ctx.req.json().catch(() => ({})))
     const src = b.run ? await runRow(name, b.run) : undefined
     if (src?.meta?.purged) throw new HttpError(409, 'The data of that run was deleted by the retention rule. Start from a sample or another run.')
-    const bundle = await versionOf(name, b.bundleId ?? src?.bundle_id) ?? await versionOf(name, (await d.makeDraft(name)).bundleId)
+    let bundle = await versionOf(name, b.bundleId ?? src?.bundle_id)
+    // a try that finds no version deploys the draft first, and its answer says what that set up
+    let made: Awaited<ReturnType<typeof d.makeDraft>> | undefined
+    if (!bundle) {
+      made = await d.makeDraft(name)
+      bundle = await versionOf(name, made.bundleId)
+    }
     if (!bundle) throw new HttpError(409, 'This workflow has no version to run yet. Deploy it as a draft first.', { refusal: 'cannot-deploy' })
     await own(b.prompts, bundle)
     const nodeConfig = await known(b.models, bundle)
@@ -252,7 +261,8 @@ export function playgroundRoutes(api: Hono<Env>, c: ConsoleContext, d: Playgroun
       return ctx.json({ runId: r.runId, bundleId: bundle.id }, 202)
     }
     if (hasRedaction(input)) throw new HttpError(409, 'The input holds a value that was never kept, only a marker for it. Type a value where it says hidden.', { refusal: 'hidden-input' })
-    await d.prepare(name)
+    const waiting = await d.prepare(name, !!made)
+    const said = { ...(made?.documentsAndChat ? { documentsAndChat: made.documentsAndChat } : {}), ...(waiting.length ? { assistantsWaiting: waiting } : {}) }
     const real = await d.realSystemsUsed(bundle.ir, 'draft')
     if (real.length && !b.allowStaging) throw new HttpError(409, `A try does not call a real system unless you say so. This workflow's test connections are real: ${real.join(', ')}.`, { refusal: 'real-system', systems: real })
     const changes: Tried = { prompts: b.prompts, nodeConfig, ...(src ? {} : b.sample ? { sample: b.sample } : {}), ...(changed ? { input: true } : {}) }
@@ -260,7 +270,7 @@ export function playgroundRoutes(api: Hono<Env>, c: ConsoleContext, d: Playgroun
       label: 'draft', test: true, customer, requestId: `console-try-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       tried: { bundleId: bundle.id, parentRunId: src?.id as string | undefined, changes: { ...changes } },
     })
-    return ctx.json({ runId: r.runId, bundleId: bundle.id }, 202)
+    return ctx.json({ runId: r.runId, bundleId: bundle.id, ...said }, 202)
   })
 
   /** Keeps what was tried: each text becomes a version of its prompt, and a version of the workflow with them goes on draft. */

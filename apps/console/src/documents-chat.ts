@@ -5,7 +5,7 @@ import { parse as parseYaml } from 'yaml'
 import { z } from 'zod'
 import { parseWorkflowYaml } from '@ap/core'
 import { ASSISTANTS_FILE, KNOWLEDGE_FILE, clientSlug, type WorkspaceFacts } from '@ap/builder'
-import { applyDocumentsChat, embeddingReady, hasSetUp, setUpBy, type DocumentsChatSetup, type Env, type Platform } from '@ap/control-api'
+import { TEST_MAKES_NONE, applyDocumentsChat, embeddingReady, hasSetUp, readDocumentsChat, setUpBy, type DocumentsChatSetup, type Env, type Platform } from '@ap/control-api'
 import type { FolderTools } from './code-routes.ts'
 import type { ConsoleContext } from './context.ts'
 import { HttpError } from './errors.ts'
@@ -59,6 +59,28 @@ function askedBySpec(dir: string): { collections: string[]; assistants: string[]
   } catch {
     return undefined
   }
+}
+
+/**
+ * The assistants of a folder's `assistants.yaml` that are not in the workspace, with why, for a test run: it makes
+ * none, and says so. A file that cannot be read says nothing here, because Deploy is where that is told.
+ */
+export async function assistantsOfFolderNotMade(p: Platform, tenant: string, dir: string): Promise<{ name: string; why: string }[]> {
+  let wanted: { name: string; workflow?: string }[]
+  try {
+    const asked = askedBySpec(dir)
+    wanted = readDocumentsChat({ assistants: read(dir, ASSISTANTS_FILE) }).assistants.filter((a) => !asked || asked.assistants.includes(a.name))
+  } catch {
+    return []
+  }
+  const have = new Set(wanted.length ? (await p.assistants.list(tenant)).map((a) => a.name) : [])
+  const out: { name: string; why: string }[] = []
+  for (const a of wanted.filter((x) => !have.has(x.name))) {
+    const other = a.workflow && a.workflow !== `assistant-${a.name}` ? a.workflow : undefined
+    const notLive = other && !(await p.services.deployments.labels(tenant, other)).live
+    out.push({ name: a.name, why: notLive ? `the workflow "${other}" is not live in this workspace yet` : TEST_MAKES_NONE })
+  }
+  return out
 }
 
 export interface SetUpChoices {
