@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
-  claimsPrompt, claimsResult, comparePrompt, decideLabel, examplesPrompt, joinOrders, krippendorffAlpha, noPassages, pickExamples, questionTable, readBetter, readClaims, readPassages, readSupport, readVersion,
+  claimsPrompt, claimsResult, comparePrompt, confusionStats, decideLabel, examplesPrompt, joinOrders, krippendorffAlpha, noPassages, pickExamples, questionTable, readBetter, readClaims, readPassages, readSupport, readVersion,
   summarizePairs, supportPrompt, trustThreshold, unclaimedNumbers, type Mark,
 } from '@ap/quality'
 
@@ -140,6 +140,16 @@ describe('claims against passages', () => {
     expect(readPassages(null, 'p')).toEqual([])
     expect(() => readPassages('text', 'p')).toThrow(/not a list/)
     expect(() => readPassages([{ text: 'x' }], 'p')).toThrow(/entry 1/)
+  })
+})
+
+describe('agreement with luck taken out', () => {
+  it('has no number when every mark and every verdict is of one kind', () => {
+    // chance alone gives full agreement then, so nothing can be taken out of it
+    expect(confusionStats({ pass_pass: 9, pass_fail: 0, fail_pass: 0, fail_fail: 0 })).toEqual({ samples: 9, agreement: 1, kappa: null })
+    expect(confusionStats({ pass_pass: 0, pass_fail: 0, fail_pass: 0, fail_fail: 3 }).kappa).toBeNull()
+    expect(confusionStats({ pass_pass: 5, pass_fail: 0, fail_pass: 0, fail_fail: 5 }).kappa).toBe(1)
+    expect(confusionStats({ pass_pass: 2, pass_fail: 2, fail_pass: 0, fail_fail: 2 }).kappa).toBeCloseTo(0.4)
   })
 })
 
