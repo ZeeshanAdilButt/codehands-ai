@@ -1,0 +1,19 @@
+name: contract-playbook
+title: Incoming contract against your own playbook
+summary: Each clause of a contract that somebody sends you is held against the rules your company wrote for itself. You see what differs, with the words and the rule beside it, and which required topics no clause is about. A lawyer decides on every one. It gives no legal advice.
+problem: Every incoming contract is gone through from start to end to find the few clauses that differ from what we accept. A clause that is not there at all is the easiest to overlook.
+business_types: [legal, insurance, finance, software, services, property]
+tags: [clauses, playbook, negotiation, data protection, missing clause, legal review]
+systems:
+  - { name: contracts, kind: http, why: to file the review that the lawyer approved beside the contract }
+knowledge:
+  - { name: contract-playbook, title: Contract playbook, why: "what your company accepts on each topic, and the fallback it can live with" }
+people_in_the_loop:
+  - A lawyer, for every contract. Nothing is filed without them, and the contract itself is never approved, signed or refused here
+  - The same lawyer, when the file is a scan or has no numbered clauses
+interview:
+  - Which kinds of contract come in most often, and who goes through them today?
+  - Where are your rules written down, and is there more than one version?
+  - Which topics must every contract have a clause for?
+  - What is a fallback you accept, and who may accept more than that?
+  - Where should the finished review be kept?
