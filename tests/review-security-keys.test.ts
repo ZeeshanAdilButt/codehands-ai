@@ -161,7 +161,37 @@ describe('a message that the database cannot keep', () => {
     // a zero byte cannot be kept in a text of the database: that is the caller's mistake (400), not the server's (500)
     expect.soft(r.status).toBeLessThan(500)
     expect.soft(r.text).not.toMatch(/byte sequence|0x00|insert into|syntax/i)
-    expect((await p.root.forTenant(W).query<{ n: number }>('select count(*)::int as n from conversations'))[0]!.n).toBe(before)
+    expect.soft((await p.root.forTenant(W).query<{ n: number }>('select count(*)::int as n from conversations'))[0]!.n).toBe(before)
+    // the same for the name of a file that is sent as a document
+    const file = await call('cust-a', 'POST', '/v1/x/collections/of-a/documents', { id: 'zero', filename: 'a\u0000b.md', data: 'A note that was sent as a file.' })
+    expect.soft(file.status).toBeLessThan(500)
+  })
+})
+
+describe('ids, file names and collection names that try to leave their place', () => {
+  it('are refused or kept under the folder of their own collection', async () => {
+    const hostile = ['..', '../of-b/b-note', '..\\..\\of-b', 'a/../../b', '%2e%2e', 'of-b/b-note', '.', '...']
+    for (const id of hostile) {
+      const r = await call('cust-a', 'POST', '/v1/x/collections/of-a/documents', { id, data: 'Planted.' })
+      expect(r.status, `id ${id}`).toBe(400)
+    }
+    for (const filename of ['../../of-b/b-note.md', '..\\..\\of-b\\b-note.md', '..', '.env', '/etc/passwd', 'C:\\Windows\\win.ini']) {
+      const r = await call('cust-a', 'POST', '/v1/x/collections/of-a/documents', { id: 'upload', filename, data: 'A note that was sent as a file.' })
+      expect([201, 400], `filename ${filename}`).toContain(r.status)
+    }
+    for (const name of ['../of-b', 'of-b/../x', '..', 'Of-B', 'a b', 'of-b%2f']) {
+      const r = await call('any', 'POST', '/v1/x/collections', { title: 'Planted', name })
+      expect(r.status, `name ${name}`).toBe(400)
+    }
+    // every file that is kept is under the folder of the workspace, the collection and the document it belongs to
+    const kept = await p.root.forTenant(W).query<{ base: string; id: string; key: string | null }>('select base, id, key from knowledge_documents')
+    for (const d of kept.filter((x) => x.key)) {
+      expect(d.key!.startsWith(`${W}/knowledge/${d.base}/${d.id}/`), d.key!).toBe(true)
+      expect(d.key!.slice(`${W}/knowledge/${d.base}/${d.id}/`.length)).toMatch(/^[\w-][\w.-]*$/)
+    }
+    // and the document of the other customer is as it was
+    expect((await p.knowledge.document(W, 'of-b', 'b-note')).text).toBe(`Customer b keeps ${MARKER} in the safe.`)
+    expect((await p.knowledge.documents(W, 'of-b')).map((d) => d.id)).toEqual(['b-note'])
   })
 })
 

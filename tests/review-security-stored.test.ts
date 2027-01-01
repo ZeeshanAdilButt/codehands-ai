@@ -49,10 +49,13 @@ describe('the recording rules of the workspace, for everything a conversation ke
     expect(c.turns[0]!.text).not.toContain(ADDRESS)
     // the answer repeats the address, as a model does: the turn of the assistant is kept under the same rules
     expect(await kept(first.conversation.id)).not.toContain(ADDRESS)
+    // and not because nothing was kept: the answer is there, with the mark in the place of the address
+    expect(c.turns[1]!.text).toBe('I will write to [REDACTED_EMAIL]. A card fee is refunded in 5 days [1].')
     // a follow-up: the model writes the address into the full question, which is kept with the turn
     const next = await p.assistants.ask(W, 'help', { message: 'And how long for a loan fee?', conversation: first.conversation.id, by: 'staff' })
     expect(next.turn.status).toBe('done')
     expect(await kept(first.conversation.id)).not.toContain(ADDRESS)
+    expect(next.turn.reply!.question).toBe('How long does the refund of a card fee take for [REDACTED_EMAIL]?')
   })
 
   it('keep an address out of the words of the person who took over', async () => {
@@ -66,6 +69,7 @@ describe('the recording rules of the workspace, for everything a conversation ke
     expect(c.turns.at(-1)).toMatchObject({ role: 'person', status: 'done' })
     // the turn of the customer is kept without such a value, and the turn of the person is a turn of the same conversation
     expect(c.turns.at(-1)!.text).not.toContain(ADDRESS)
+    expect(c.turns.at(-1)!.text).toBe('This is Ana. I have written to [REDACTED_EMAIL] about the refund.')
   })
 })
 
@@ -103,11 +107,16 @@ describe('the run of a turn, for somebody who may not open conversations', () =>
     // control: the routes of conversations are closed to this role, and the assistant shows sources to nobody
     expect((await staff('GET', `/v1/conversations/${r.conversation.id}`)).status).toBe(403)
     expect((await staff('GET', `/v1/runs/${r.turn.runId}`)).status).toBe(403)
-    // the client view is open to every role, the guest included
-    const seen = await staff('GET', `/v1/client/runs/${r.turn.runId}`)
+    // the client view is open to every role. Its list gives the run of each turn, so nobody has to know an id
+    const listed = JSON.parse((await staff('GET', '/v1/client/runs?workflow=assistant-help')).text) as { id: string; customer: string | null }[]
+    const mine = listed.find((x) => x.customer === 'cust-9')
+    expect(mine?.id).toBe(r.turn.runId)
+    const seen = await staff('GET', `/v1/client/runs/${mine!.id}`)
     expect(seen.status).toBe(200)
-    expect(seen.text).not.toContain(PASSAGE)
-    expect(seen.text).not.toContain('zq-house-rule')
-    expect(seen.text).not.toContain('"steps":[{"kind"')
+    // the passage that was found, the steps, and the settings of the assistant with its instructions and its model
+    expect.soft(seen.text).not.toContain(PASSAGE)
+    expect.soft(seen.text).not.toContain('"steps":[{"kind"')
+    expect.soft(seen.text).not.toContain('zq-house-rule')
+    expect.soft(seen.text).not.toContain('"model":"script"')
   })
 })
