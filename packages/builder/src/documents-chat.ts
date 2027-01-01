@@ -391,6 +391,8 @@ export function documentsChatReadme(spec: ProcessSpec): string[] {
     ? 'To get the assistant: deploy, make the workflow live, then deploy once more. The first Deploy makes a draft, and an assistant is made only on a workflow that is live.'
     : 'Deploy makes each assistant, on a workflow of its own.')
   if (spec.assistants?.some((a) => a.tables?.length)) lines.push('An assistant that reads a table is made only once the workspace has that table. Deploy says which table it waits for.')
+  if (spec.assistants?.length) lines.push('A test run makes no assistant. When `assistants.yaml` changes after an assistant was made, the next Deploy changes that assistant to what the file says and tells what it changed.')
+  if (spec.knowledge?.length || spec.assistants?.length) lines.push('Deploy makes only what `spec.json` has, and it removes nothing: a collection or an assistant that is no longer wanted is removed by a person under Knowledge or Assistants. A collection that was in the workspace before under the same name is left as it is, and no assistant is put on it until a person has confirmed it.')
   lines.push('')
   return lines
 }
