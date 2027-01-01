@@ -1,0 +1,268 @@
+import { z } from 'zod'
+import type { ProcessSpec } from './spec.ts'
+
+/**
+ * Documents, chat assistants and routes for other products, as the builder decides them. A spec holds the decision
+ * (`needs`) and two lists (`knowledge`, `assistants`). This file has their shapes, the checks in code and what goes
+ * into `knowledge.yaml` and `assistants.yaml`. Most systems need none of it, and then nothing here is written.
+ */
+
+// The values the knowledge store and the assistant settings accept. This package may not import those packages, so the
+// lists are written again here; packages/builder/test/documents-chat.test.ts holds them against the real ones.
+export const CUT_WAYS = ['headings', 'paragraphs', 'sentences', 'size', 'document'] as const
+export const SEARCH_WAYS = ['keyword', 'fuzzy', 'meaning', 'exact', 'terms'] as const
+export const STRICT_LEVELS = ['loose', 'normal', 'strict'] as const
+export const RERANK_WAYS = ['sort', 'pick'] as const
+export const CUSTOMER_SEES = ['none', 'titles', 'quotes'] as const
+export const ADMIN_SEES = ['none', 'full'] as const
+/** What a collection is cut with when the spec says nothing (the defaults of the knowledge store). */
+export const DEFAULT_CUT = { size: 1200, overlap: 150 } as const
+
+/** A setting a patch sends as null is taken away again, so every value may be null on the way in. */
+const opt = <T extends z.ZodTypeAny>(s: T) => s.nullable().optional()
+
+export const ChunkSpecSchema = z.strictObject({
+  by: opt(z.enum(CUT_WAYS)),
+  size: opt(z.number().int().min(100).max(8000)),
+  overlap: opt(z.number().int().min(0).max(2000)),
+})
+export const SearchSpecSchema = z.strictObject({
+  methods: opt(z.array(z.enum(SEARCH_WAYS)).min(1)),
+  take: opt(z.number().int().min(1).max(20)),
+  candidates: opt(z.number().int().min(1).max(200)),
+  perDocument: opt(z.number().int().min(1).max(20)),
+  strictness: opt(z.enum(STRICT_LEVELS)),
+  least: opt(z.number().min(0).max(1)),
+  rerank: opt(z.string().trim().min(1).max(200)),
+  rerankMode: opt(z.enum(RERANK_WAYS)),
+})
+
+export const KnowledgeSpecSchema = z.object({
+  name: z.string().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, 'the name of a collection is lower case words joined by dashes').max(60),
+  title: z.string().optional(),
+  /** Which documents go in. */
+  holds: z.string().optional(),
+  why: z.string().optional(),
+  /** Who the documents were written for. Only documents for customers may be shown to a customer as a source. */
+  audience: z.enum(['customers', 'staff']).optional(),
+  chunk: ChunkSpecSchema.optional(),
+  search: SearchSpecSchema.optional(),
+  settingsWhy: z.string().optional(),
+  /** Each customer has a collection of their own, read only in that customer's conversations. */
+  perCustomer: z.boolean().optional(),
+  /** The routes for other products may reach it. */
+  api: z.boolean().optional(),
+})
+export type KnowledgeSpec = z.infer<typeof KnowledgeSpecSchema>
+
+export const AssistantSpecSchema = z.object({
+  name: z.string().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, 'the name of an assistant is lower case words joined by dashes').max(40),
+  title: z.string().optional(),
+  why: z.string().optional(),
+  /** What it is for and how it speaks. */
+  instructions: z.string().optional(),
+  knowledge: z.array(z.string()).optional(),
+  customerKnowledge: z.boolean().optional(),
+  tables: z.array(z.string()).optional(),
+  tools: z.array(z.string()).optional(),
+  grounded: z.boolean().optional(),
+  nothingFound: z.string().optional(),
+  show: z.strictObject({ customer: opt(z.enum(CUSTOMER_SEES)), admin: opt(z.enum(ADMIN_SEES)) }).optional(),
+  showWhy: z.string().optional(),
+  handover: z.strictObject({
+    whenAsked: opt(z.boolean()),
+    afterMisses: opt(z.number().int().min(0).max(20)),
+    topics: opt(z.array(z.string())),
+    to: opt(z.string()),
+    message: opt(z.string()),
+  }).optional(),
+  api: z.boolean().optional(),
+  apiWhy: z.string().optional(),
+})
+export type AssistantSpec = z.infer<typeof AssistantSpecSchema>
+
+export const NeedsSchema = z.object({ documents: z.boolean(), assistant: z.boolean(), api: z.boolean(), why: z.string() })
+export type Needs = z.infer<typeof NeedsSchema>
+
+/** A part with its null values taken out. */
+export const withoutNulls = <T extends Record<string, unknown>>(o: T | undefined | null): Partial<T> =>
+  Object.fromEntries(Object.entries(o ?? {}).filter(([, v]) => v !== null && v !== undefined)) as Partial<T>
+
+const yesNo = (b: boolean) => (b ? 'yes' : 'no')
+const said = (s: string | undefined) => !!s && s.trim().length >= 3
+
+/** The decision in a few words, for a list of changes. */
+export const needsText = (n: Needs): string => `documents ${yesNo(n.documents)}, chat assistant ${yesNo(n.assistant)}, routes for other products ${yesNo(n.api)}`
+
+/** The decision and its reason as the builder says it to the owner, who may correct it. */
+export function needsSentence(n: Needs): string {
+  const parts = [n.documents ? 'a collection of documents to answer from' : 'no collection of documents', n.assistant ? 'a chat assistant' : 'no chat assistant', n.api ? 'routes that another product can call' : 'no routes for other products']
+  const why = n.why.trim()
+  return `My decision: this system needs ${parts[0]}, ${parts[1]} and ${parts[2]}. ${why}${/[.!?]$/.test(why) ? '' : '.'} Tell me if that is not right.`
+}
+
+/** Whether a spec asks for a collection of documents or an assistant. */
+export const needsSomething = (s: Pick<ProcessSpec, 'knowledge' | 'assistants'>) => !!s.knowledge?.length || !!s.assistants?.length
+
+/** The trigger is the chat trigger: the workflow of the folder is one turn of a conversation. */
+export const isChat = (s: Pick<ProcessSpec, 'trigger'>) => s.trigger?.kind === 'chat'
+
+/**
+ * What is wrong with the decision and the two lists, one plain sentence each, written for the model that sent them.
+ * Nothing here asks for a decision: a spec without `needs` and without the lists has no problem.
+ */
+export function needsProblems(spec: ProcessSpec): string[] {
+  const out: string[] = []
+  const knowledge = spec.knowledge ?? []
+  const assistants = spec.assistants ?? []
+  const byName = new Map(knowledge.map((k) => [k.name, k]))
+  const apiOn = [...knowledge.filter((k) => k.api).map((k) => `the collection "${k.name}"`), ...assistants.filter((a) => a.api).map((a) => `the assistant "${a.name}"`)]
+
+  const n = spec.needs
+  if (!n && (knowledge.length || assistants.length)) out.push('The spec has a collection of documents or an assistant and no decision. Send "needs" with documents, assistant, api and why in the same patch.')
+  if (n) {
+    if (!said(n.why)) out.push('needs.why is empty. Say in one or two plain sentences why the system needs this, or why it needs none of it.')
+    if (n.documents !== knowledge.length > 0) out.push(n.documents ? 'needs.documents is true and "knowledge" has no collection. Add the collection, or set needs.documents to false.' : `needs.documents is false and "knowledge" has ${knowledge.length === 1 ? 'a collection' : 'collections'} (${knowledge.map((k) => k.name).join(', ')}). Set needs.documents to true, or remove ${knowledge.length === 1 ? 'it' : 'them'} with "remove": true.`)
+    if (n.assistant !== assistants.length > 0) out.push(n.assistant ? 'needs.assistant is true and "assistants" is empty. Add the assistant, or set needs.assistant to false.' : `needs.assistant is false and "assistants" has ${assistants.map((a) => a.name).join(', ')}. Set needs.assistant to true, or remove ${assistants.length === 1 ? 'it' : 'them'} with "remove": true.`)
+    if (n.api !== apiOn.length > 0) out.push(n.api ? 'needs.api is true and nothing has "api": true. Turn it on for the collection or assistant that another product calls, or set needs.api to false.' : `needs.api is false and ${apiOn.join(' and ')} ${apiOn.length === 1 ? 'has' : 'have'} "api": true. needs.api is true exactly when something has api on.`)
+  }
+
+  for (const k of knowledge) {
+    const what = `The collection "${k.name}"`
+    if (!said(k.why)) out.push(`${what} has no "why". Say what rests on these documents.`)
+    const chunk = withoutNulls(k.chunk)
+    const search = withoutNulls(k.search)
+    if ((Object.keys(chunk).length || Object.keys(search).length) && !said(k.settingsWhy)) out.push(`${what} has settings and no "settingsWhy". Say why its documents are cut and searched this way.`)
+    const size = chunk.size ?? DEFAULT_CUT.size
+    const overlap = chunk.overlap ?? DEFAULT_CUT.overlap
+    if (overlap > size / 2) out.push(`${what}: chunk.overlap (${overlap}) is more than half of chunk.size (${size}). A passage may repeat at most half of its size.`)
+  }
+
+  for (const a of assistants) {
+    const what = `The assistant "${a.name}"`
+    if (!said(a.why)) out.push(`${what} has no "why". Say who asks it and what for.`)
+    const named = a.knowledge ?? []
+    const unknown = named.filter((x) => !byName.has(x))
+    if (unknown.length) out.push(`${what} names ${unknown.map((x) => `"${x}"`).join(', ')} under "knowledge", and the spec has no collection of that name${knowledge.length ? ` (it has ${knowledge.map((k) => k.name).join(', ')})` : ''}. Add the collection under "knowledge", or take the name out.`)
+    const own = named.some((x) => byName.get(x)?.perCustomer)
+    if (a.customerKnowledge && !own && !knowledge.some((k) => k.perCustomer)) out.push(`${what} has customerKnowledge on and the spec has no collection with "perCustomer": true. Add that collection, or turn customerKnowledge off.`)
+    if (!named.length && !a.customerKnowledge && !a.tables?.length && !a.tools?.length) out.push(`${what} may read nothing: give it a collection under "knowledge", a table under "tables" or a tool under "tools".`)
+    if (!a.show?.customer || !a.show?.admin) out.push(`${what} does not say what each audience sees. Send "show" with customer (none, titles or quotes) and admin (full or none).`)
+    else {
+      if (!said(a.showWhy)) out.push(`${what} has no "showWhy". Say why customers see ${a.show.customer === 'none' ? 'no sources' : a.show.customer}.`)
+      // a customer's own collection is the customer's to see; only the shared ones have to be written for customers
+      const staff = named.filter((x) => byName.has(x) && !byName.get(x)!.perCustomer && byName.get(x)!.audience !== 'customers')
+      if (a.show.customer !== 'none' && staff.length) out.push(`${what} shows customers ${a.show.customer}, and ${staff.map((x) => `"${x}"`).join(', ')} ${staff.length === 1 ? 'is' : 'are'} not marked as written for customers. Set show.customer to "none", or set "audience": "customers" on the collection when its documents are meant for customers.`)
+    }
+    if (a.api && !said(a.apiWhy)) out.push(`${what} has "api": true and no "apiWhy". Name the product, site or app that calls it, or turn api off.`)
+  }
+
+  if (isChat(spec) && !assistants.length) out.push('The trigger kind is "chat" and the spec has no assistant. A chat trigger goes with an assistant: add it under "assistants" in the same patch, or use another trigger.')
+  return out
+}
+
+/** What the builder is told about the workspace, so it names only what is there. */
+export interface WorkspaceFacts {
+  /** The client's own tables the workspace has. An assistant may read only these. */
+  tables?: string[]
+  /** Whether a model that turns text into vectors can be used, which search by meaning needs. */
+  embedding?: boolean
+}
+
+/** What the workspace does not have that the lists ask for. Unknown counts as not there. */
+export function workspaceProblems(spec: ProcessSpec, facts: WorkspaceFacts = {}): string[] {
+  const out: string[] = []
+  const tables = new Set(facts.tables ?? [])
+  for (const a of spec.assistants ?? []) {
+    const missing = (a.tables ?? []).filter((t) => !tables.has(t))
+    if (missing.length) out.push(`The assistant "${a.name}" names the table ${missing.map((t) => `"${t}"`).join(', ')}, which the workspace does not have (${tables.size ? `it has ${[...tables].join(', ')}` : 'it has no table yet'}). An assistant reads only tables that are there. Take the name out and write into facts.notes that the owner has to make the table first.`)
+  }
+  for (const k of spec.knowledge ?? []) {
+    if (!k.search?.methods?.includes('meaning')) continue
+    if (!facts.embedding) out.push(`The collection "${k.name}" asks for search by meaning, and the workspace has no embedding model. Take "meaning" out of search.methods and say in settingsWhy that it can be added when the owner has chosen one.`)
+    else if (!/embedding|meaning/i.test(k.settingsWhy ?? '')) out.push(`The collection "${k.name}" searches by meaning, and its settingsWhy does not say so. Say that the workspace has an embedding model and why the questions need it.`)
+  }
+  return out
+}
+
+/** A question that asks the owner whether they want a chat or a collection of documents. The builder decides that itself. */
+const ASKS_THE_DECISION = /\bchat ?bots?\b|\b(chat|ai) assistants?\b|\bknowledge base\b|\bcollections? of documents\b/i
+export const asksTheDecision = (question: string) => ASKS_THE_DECISION.test(question)
+
+// ---- knowledge.yaml and assistants.yaml: the entries, in the shapes blueprint.yaml has ----
+
+export const KNOWLEDGE_FILE = 'knowledge.yaml'
+export const ASSISTANTS_FILE = 'assistants.yaml'
+export const KNOWLEDGE_NOTE = 'Collections of documents this system answers from. Each is made empty when the workflow is deployed; add the documents under Knowledge. No document is written here.'
+export const ASSISTANTS_NOTE = 'Chat assistants of this system. Each is made when the workflow is deployed, or as soon as the workflow it names is live.'
+
+/** The entries of `knowledge.yaml`. Search by meaning needs an embedding model the workspace chooses, so it stands beside the settings, not in them. */
+export function knowledgeEntries(spec: ProcessSpec): Record<string, unknown>[] {
+  return (spec.knowledge ?? []).map((k) => {
+    const chunk = withoutNulls(k.chunk)
+    const all = withoutNulls(k.search)
+    const meaning = !!all.methods?.includes('meaning')
+    const methods = all.methods?.filter((m) => m !== 'meaning')
+    const search = { ...(methods?.length ? { methods } : {}), ...Object.fromEntries(Object.entries(all).filter(([key]) => key !== 'methods')) }
+    const settings = { ...(Object.keys(chunk).length ? { chunk } : {}), ...(Object.keys(search).length ? { search } : {}) }
+    return {
+      name: k.name,
+      title: k.title?.trim() || k.name,
+      why: k.why?.trim() ?? '',
+      ...(k.holds?.trim() ? { holds: k.holds.trim() } : {}),
+      ...(k.audience ? { audience: k.audience } : {}),
+      ...(Object.keys(settings).length ? { settings } : {}),
+      ...(k.settingsWhy?.trim() ? { settings_why: k.settingsWhy.trim() } : {}),
+      ...(meaning ? { search_by_meaning: true } : {}),
+      ...(k.perCustomer ? { per_customer: true } : {}),
+      api: k.api === true,
+    }
+  })
+}
+
+/** The workflow that runs one turn of an assistant: the one of the folder when that is the chat, else the assistant's own. */
+export const assistantWorkflowName = (spec: ProcessSpec, assistant: string) => (isChat(spec) ? (spec.name ?? 'new-workflow') : `assistant-${assistant}`)
+
+/** The entries of `assistants.yaml`. A collection that each customer has for themselves is read through `customerKnowledge`, never by name. */
+export function assistantEntries(spec: ProcessSpec): Record<string, unknown>[] {
+  const own = new Set((spec.knowledge ?? []).filter((k) => k.perCustomer).map((k) => k.name))
+  return (spec.assistants ?? []).map((a) => {
+    const named = a.knowledge ?? []
+    const handover = withoutNulls(a.handover)
+    return {
+      name: a.name,
+      title: a.title?.trim() || a.name,
+      why: a.why?.trim() ?? '',
+      workflow: assistantWorkflowName(spec, a.name),
+      settings: {
+        ...(a.instructions?.trim() ? { instructions: a.instructions.trim() } : {}),
+        knowledge: named.filter((x) => !own.has(x)),
+        ...(a.customerKnowledge || named.some((x) => own.has(x)) ? { customerKnowledge: true } : {}),
+        ...(a.tables?.length ? { tables: a.tables } : {}),
+        ...(a.tools?.length ? { tools: a.tools } : {}),
+        ...(a.grounded === undefined ? {} : { grounded: a.grounded }),
+        ...(a.nothingFound?.trim() ? { nothingFound: a.nothingFound.trim() } : {}),
+        show: { customer: a.show?.customer ?? 'none', admin: a.show?.admin ?? 'full' },
+        ...(Object.keys(handover).length ? { handover } : {}),
+        api: a.api === true,
+      },
+      ...(a.showWhy?.trim() ? { show_why: a.showWhy.trim() } : {}),
+      ...(a.apiWhy?.trim() ? { api_why: a.apiWhy.trim() } : {}),
+    }
+  })
+}
+
+/** The part of the folder's README about documents and chat. Empty for a system that needs neither. */
+export function documentsChatReadme(spec: ProcessSpec): string[] {
+  if (!needsSomething(spec)) return []
+  const lines: string[] = ['## Documents and chat']
+  if (spec.needs) lines.push(`Decided: ${needsText(spec.needs)}. ${spec.needs.why.trim()}`, '')
+  for (const k of spec.knowledge ?? []) {
+    lines.push(`- Collection of documents \`${k.name}\` (${k.title?.trim() || k.name}): ${k.why?.trim() ?? ''}${k.holds?.trim() ? ` It holds: ${k.holds.trim()}` : ''}${k.settingsWhy?.trim() ? ` Settings: ${k.settingsWhy.trim()}` : ''}${k.perCustomer ? ' Each customer has one of their own.' : ''}${k.api ? ' Other products may reach it with a key.' : ''}`)
+  }
+  for (const a of spec.assistants ?? []) {
+    lines.push(`- Assistant \`${a.name}\` (${a.title?.trim() || a.name}): ${a.why?.trim() ?? ''} Customers see ${a.show?.customer === 'quotes' ? 'the quoted passages' : a.show?.customer === 'titles' ? 'the titles of the sources' : 'no sources'}.${a.showWhy?.trim() ? ` ${a.showWhy.trim()}` : ''}${a.api ? ` Other products may reach it with a key.${a.apiWhy?.trim() ? ` ${a.apiWhy.trim()}` : ''}` : ''} It runs the workflow \`${assistantWorkflowName(spec, a.name)}\`.`)
+  }
+  lines.push('')
+  return lines
+}
