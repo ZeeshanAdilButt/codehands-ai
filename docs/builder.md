@@ -149,17 +149,22 @@ The console tells each turn what the workspace has (`WORKSPACE:` in the prompt):
 - A collection with `perCustomer` is read through `customerKnowledge`, never by name, and is marked `per_customer` in the file.
 - `meaning` is never written into the settings of the file. It is marked beside them (`search_by_meaning`), because the embedding model it needs is chosen per collection by a person.
 
-**Setting it up.** Deploy applies the two files to the workspace before the bundle is made (`applyDocumentsChat` in `apps/control-api/src/folder-setup.ts`, called from `apps/console/src/documents-chat.ts`), through the functions a blueprint is set up with. Nothing is made twice, and what is there is left as a person set it.
+**Setting it up.** Deploy applies the two files to the workspace before the bundle is made (`applyDocumentsChat` in `apps/control-api/src/folder-setup.ts`, called from `apps/console/src/documents-chat.ts`), through the functions a blueprint is set up with. Nothing is made twice.
 
-- Each collection is made once, empty, with its settings. The owner adds the documents under Knowledge.
+- Each collection is made once, empty, with its settings. The owner adds the documents under Knowledge. A collection that is there is never changed.
 - Each assistant is made through the assistant service, so every rule of that service holds. One with its own workflow is made at once. One that runs the folder's workflow is made only when that workflow is live, and Deploy makes a draft, so on the first deploy it waits. One that names a table the workspace does not have waits too.
-- The answer of Deploy carries `documentsAndChat`: what was made, what was there, what waits and why, and `notes`, plain sentences about what a person still has to do (add the documents, make the workflow live, choose an embedding model, make a per customer collection for a customer).
+- The setup writes down what it made: one row in the audit log of the workspace for each collection (`knowledge.folder-setup`) and each assistant (`assistant.folder-setup`, with the entry of the file as it was applied), under the name of the folder. That log is the workspace's own and is never thinned out. A thing that was made again since (a person removed it and made one of the same name) is no longer the folder's (`setUpBy`).
+- An assistant this folder made follows its file. When the owner corrects a decision (customers see no sources, no other product calls in) and Generate writes it into `assistants.yaml`, the next setup puts what the file changed since the last setup into the workspace and names each changed value in a note (`assistants.changed`). Only that: a value a person set on the screen and the file did not touch stays, and a value the file no longer names goes back to its default. A change the assistant service refuses is told in a note and tried again at the next setup.
+- An assistant that somebody else made (a person, or another folder) is left as it is. Where it is not as the file says, a note names each value that differs.
+- Nothing is removed. Removing an assistant takes its conversations with it and removing a collection its documents, so when a file no longer has a thing this folder made, a note says that it is still in the workspace (and that other products still reach it, when they do) and where a person removes it. This is said at every setup until the thing is gone, also when both files are gone.
+- The answer of Deploy carries `documentsAndChat`: what was made, what was there, what was changed, what waits and why, and `notes`, plain sentences about what a person has to know or still has to do (add the documents, make the workflow live, choose an embedding model, make a per customer collection for a customer).
 - `POST /api/clients/NAME/documents-chat` does the same without a deploy, for after the workflow went live or a table was applied. The next deploy does it too.
 
 **What is not built.**
 
 - No screen shows `documentsAndChat` yet, and no screen calls the route above. A person who makes the workflow live has to deploy once more for the assistant to be made. Until a screen shows it, the person reads this in the README of the folder and in the note at the top of `assistants.yaml`.
-- A collection or an assistant that is already in the workspace is never changed or removed by the setup. When the owner takes an assistant out of the spec after it was made, the file goes and nothing new is made, but the assistant that exists stays until a person removes it.
+- The setup removes nothing. When the owner takes an assistant out of the spec after it was made, the file goes, nothing new is made, and the assistant that exists stays until a person removes it. The setup says so in a note each time, and no screen shows that note yet.
+- A collection that is there is never changed by the setup, also when `knowledge.yaml` was changed since.
 - The builder does not make tables. An assistant that names a table the workspace does not have waits at the setup until a person has applied that table.
 - Search by meaning is never turned on by the setup. The note says how a person does it.
 - A per customer collection is not made by the setup, because no customer is known there.

@@ -4,7 +4,7 @@ import { Hono } from 'hono'
 import { parse as parseYaml } from 'yaml'
 import { parseWorkflowYaml } from '@ap/core'
 import { ASSISTANTS_FILE, KNOWLEDGE_FILE, clientSlug, type WorkspaceFacts } from '@ap/builder'
-import { applyDocumentsChat, embeddingReady, type DocumentsChatSetup, type Env, type Platform } from '@ap/control-api'
+import { applyDocumentsChat, embeddingReady, hasSetUp, type DocumentsChatSetup, type Env, type Platform } from '@ap/control-api'
 import type { FolderTools } from './code-routes.ts'
 import type { ConsoleContext } from './context.ts'
 import { HttpError } from './errors.ts'
@@ -32,12 +32,15 @@ function read(dir: string, file: string): unknown {
 
 /**
  * Makes the collections and assistants a client folder asks for, through the same services a blueprint is set up
- * with. Nothing is made twice, so it runs on every deploy. A folder with neither file gets nothing back, and nothing
- * in the workspace is touched.
+ * with. Nothing is made twice, so it runs on every deploy. An assistant this folder made earlier is brought to what
+ * its file now says. A folder with neither file that never set anything up gets nothing back, and nothing in the
+ * workspace is touched.
  */
 export async function setUpDocumentsChat(p: Platform, tenant: string, folder: string, dir: string): Promise<DocumentsChatSetup | undefined> {
   const files = { knowledge: read(dir, KNOWLEDGE_FILE), assistants: read(dir, ASSISTANTS_FILE) }
-  if (files.knowledge === undefined && files.assistants === undefined) return undefined
+  const neither = files.knowledge === undefined && files.assistants === undefined
+  // a folder that set something up earlier is still looked at when both files are gone: what it made is still in the workspace
+  if (neither && !(await hasSetUp(p, tenant, folder))) return undefined
   // a workflow that is the chat itself needs the prompts of the assistant box before it is deployed
   let assistantBox = false
   try {
@@ -45,7 +48,8 @@ export async function setUpDocumentsChat(p: Platform, tenant: string, folder: st
   } catch {
     assistantBox = false
   }
-  return applyDocumentsChat(p, tenant, { folder, files, assistantBox, by: 'console' })
+  const done = await applyDocumentsChat(p, tenant, { folder, files, assistantBox, by: 'console' })
+  return neither && !done.notes.length ? undefined : done
 }
 
 /** Setting the two files up again without a deploy: after the workflow went live, or after a table was applied. */

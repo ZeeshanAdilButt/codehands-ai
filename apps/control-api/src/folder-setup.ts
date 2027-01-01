@@ -1,6 +1,7 @@
 import { z } from 'zod'
-import { BadRequestError } from '@ap/core'
+import { BadRequestError, stableStringify } from '@ap/core'
 import { blueprintMetaSchema } from '@ap/blueprints'
+import { DEFAULT_ASSISTANT_SETTINGS, type Assistant } from '@ap/ports'
 import { seedAssistantPrompts, seedBlueprintAssistants, seedBlueprintKnowledge } from './blueprints.ts'
 import type { Platform } from './platform.ts'
 
@@ -8,7 +9,11 @@ import type { Platform } from './platform.ts'
  * What a built system sets up besides its workflow: the collections of documents of its `knowledge.yaml` and the chat
  * assistants of its `assistants.yaml`. Both files have the entries a blueprint.yaml has, and they go through the same
  * functions a blueprint is set up with: a collection is made once, empty, with its settings; an assistant is made
- * through the assistant service; what is there already is left as a person set it.
+ * through the assistant service.
+ *
+ * The setup writes down what it made (see `setUpBy`). An assistant this folder made follows its file: what the file
+ * changed since the last setup is put into the workspace, and the setup says so. What a person made is left as the
+ * person set it, and where it is not as the file says, the setup says that too.
  */
 
 /** What the two files add to the entries of a blueprint: each is a fact the setup has to tell a person about. */
@@ -32,11 +37,14 @@ export interface DocumentsChatSetup {
   }
   assistants: {
     made: string[]
+    /** In the workspace already. One of them that this call changed is named under `changed` too. */
     there: string[]
     /** Not made yet, with the reason. The next setup makes them once the reason is gone. */
     waiting: { name: string; why: string }[]
+    /** Made by this folder earlier and changed by this call to what the file now says. Left out when there is none. */
+    changed?: string[]
   }
-  /** What a person still has to do, in plain sentences. */
+  /** What a person has to know or still has to do, in plain sentences. */
   notes: string[]
 }
 
@@ -66,6 +74,98 @@ export async function embeddingReady(p: Platform): Promise<boolean> {
 }
 
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [])
+const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
+const same = (a: unknown, b: unknown) => stableStringify(a) === stableStringify(b)
+const shown = (v: unknown) => {
+  const text = JSON.stringify(v) ?? 'nothing'
+  return text.length > 80 ? `${text.slice(0, 77)}...` : text
+}
+
+// ---- what a folder set up ----
+
+/** The rows the setup writes, and the rows the stores write when a thing is made. */
+const SET_UP = { collection: 'knowledge.folder-setup', assistant: 'assistant.folder-setup' } as const
+const MADE = { collection: 'knowledge.create', assistant: 'assistant.created' } as const
+type Kind = keyof typeof SET_UP
+
+/**
+ * What a folder set up in a workspace, by name: the collections or the assistants it made, each with what was written
+ * down the last time (for an assistant, the entry of the file as it was applied). The setup writes one row into the
+ * audit log of the workspace whenever it makes or changes a thing. That log is never thinned out, and it is the
+ * workspace's own, so a folder that is copied to another computer claims nothing there. A thing that was made again
+ * since (a person removed it and made one of the same name, or another folder did) is no longer this folder's.
+ */
+export async function setUpBy(p: Platform, tenantId: string, kind: Kind, folder: string): Promise<Map<string, Record<string, unknown>>> {
+  const db = p.root.forTenant(tenantId)
+  const rows = await db.query<{ target: string; id: number; detail: Record<string, unknown> }>(`select distinct on (target) target, id, detail from audit_log where action = $1 and detail->>'folder' = $2 order by target, id desc`, [SET_UP[kind], folder])
+  if (!rows.length) return new Map()
+  const made = new Map((await db.query<{ target: string; id: number }>('select target, max(id) as id from audit_log where action = $1 group by target', [MADE[kind]])).map((r) => [r.target, Number(r.id)]))
+  return new Map(rows.filter((r) => (made.get(r.target) ?? 0) < Number(r.id)).map((r) => [r.target, r.detail ?? {}]))
+}
+
+/** Whether a folder ever set anything up here. A folder that did not is not looked at any further when it has neither file. */
+export async function hasSetUp(p: Platform, tenantId: string, folder: string): Promise<boolean> {
+  const rows = await p.root.forTenant(tenantId).query(`select 1 from audit_log where action = any($1::text[]) and detail->>'folder' = $2 limit 1`, [Object.values(SET_UP), folder])
+  return rows.length > 0
+}
+
+async function writeDown(p: Platform, tenantId: string, kind: Kind, folder: string, name: string, by: string, detail: Record<string, unknown> = {}) {
+  await p.root.forTenant(tenantId).query('insert into audit_log (tenant_id, actor, action, target, detail) values ($1,$2,$3,$4,$5::jsonb)', [tenantId, by, SET_UP[kind], name, JSON.stringify({ folder, ...detail })])
+}
+
+// ---- an assistant and its entry in the file ----
+
+/** An assistant as its file entry says it. */
+interface Entry { title: string; workflow: string; settings: Record<string, unknown> }
+/** The settings the assistant service lays over the saved ones value by value. Every other setting is replaced whole. */
+const PARTS = ['show', 'handover']
+
+/** Each value an entry names, by its place: `title`, `workflow`, `api`, `show.customer`. */
+function valuesOf(e: Entry): Map<string, unknown> {
+  const out = new Map<string, unknown>([['title', e.title], ['workflow', e.workflow]])
+  for (const [key, value] of Object.entries(e.settings)) {
+    if (PARTS.includes(key) && isObject(value)) for (const [sub, v] of Object.entries(value)) out.set(`${key}.${sub}`, v)
+    else out.set(key, value)
+  }
+  return out
+}
+
+const at = (o: unknown, place: string): unknown => place.split('.').reduce<unknown>((v, k) => (isObject(v) ? v[k] : undefined), o)
+const savedAt = (a: Assistant, place: string) => (place === 'title' || place === 'workflow' ? a[place] : at(a.settings, place))
+
+/** Where an assistant in the workspace is not what the entry says, in words: `show.customer is "quotes" (the file says "none")`. */
+function differences(cur: Assistant, want: Entry): string[] {
+  return [...valuesOf(want)].filter(([place, value]) => !same(savedAt(cur, place), value)).map(([place, value]) => `${place} is ${shown(savedAt(cur, place))} (the file says ${shown(value)})`)
+}
+
+/**
+ * What the file changed since this folder last applied it, as a change for the assistant service. Only that is put
+ * into the workspace: a setting a person changed on the screen and the file did not touch stays as the person set it.
+ * A setting the file no longer names goes back to its default, because the service lays a change over what is saved.
+ * What is saved as the file says already is left out.
+ */
+function changeSince(last: Entry, want: Entry, cur: Assistant): { change: { title?: string; workflow?: string; settings?: Record<string, unknown> }; places: string[] } {
+  const before = valuesOf(last)
+  const now = valuesOf(want)
+  const change: { title?: string; workflow?: string; settings?: Record<string, unknown> } = {}
+  const places: string[] = []
+  for (const place of new Set([...before.keys(), ...now.keys()])) {
+    if (same(before.get(place), now.get(place))) continue
+    const value = now.has(place) ? now.get(place) : at(DEFAULT_ASSISTANT_SETTINGS, place)
+    if (value === undefined || same(savedAt(cur, place), value)) continue
+    places.push(place)
+    if (place === 'title' || place === 'workflow') change[place] = value as string
+    else {
+      const [key, sub] = place.split('.') as [string, string | undefined]
+      change.settings ??= {}
+      if (sub) change.settings[key] = { ...(change.settings[key] as Record<string, unknown> | undefined), [sub]: value }
+      else change.settings[key] = value
+    }
+  }
+  return { change, places }
+}
+
+const soft = (e: unknown) => ['bad_request', 'conflict', 'not_found'].includes((e as { kind?: string })?.kind ?? '')
 
 /**
  * Sets up the collections and assistants of a client folder in a workspace. Safe to run again: nothing is made twice.
@@ -77,6 +177,7 @@ export async function applyDocumentsChat(p: Platform, tenantId: string, o: { fol
   const { knowledge, assistants } = readDocumentsChat(o.files)
   const out: DocumentsChatSetup = { collections: { made: [], there: [], notMade: [] }, assistants: { made: [], there: [], waiting: [] }, notes: [] }
   const named = { meta: { name: o.folder } }
+  const mine = { collections: await setUpBy(p, tenantId, 'collection', o.folder), assistants: await setUpBy(p, tenantId, 'assistant', o.folder) }
 
   for (const k of knowledge) {
     if (k.perCustomer) {
@@ -93,6 +194,7 @@ export async function applyDocumentsChat(p: Platform, tenantId: string, o: { fol
       throw e
     }
     if (made.length) {
+      await writeDown(p, tenantId, 'collection', o.folder, k.name, by)
       out.collections.made.push(k.name)
       out.notes.push(`The collection "${k.name}" is made and empty. Add its documents under Knowledge.`)
     } else out.collections.there.push(k.name)
@@ -104,12 +206,15 @@ export async function applyDocumentsChat(p: Platform, tenantId: string, o: { fol
 
   if (assistants.length || o.assistantBox) await seedAssistantPrompts(p, { ...named, prompts: {} }, tenantId, by)
 
-  const have = new Set((await p.assistants.list(tenantId)).map((a) => a.name))
+  const have = new Map((await p.assistants.list(tenantId)).map((a) => [a.name, a]))
   const tables = new Set((await p.services.clientTables.applied(tenantId)).map((t) => t.name))
+  const entryOf = (a: (typeof assistants)[number]): Entry => ({ title: a.title, workflow: a.workflow ?? `assistant-${a.name}`, settings: a.settings })
   const ready: typeof assistants = []
   for (const a of assistants) {
-    if (have.has(a.name)) {
+    const cur = have.get(a.name)
+    if (cur) {
       out.assistants.there.push(a.name)
+      await follow(cur, entryOf(a))
       continue
     }
     const missing = strings(a.settings.tables).filter((t) => !tables.has(t))
@@ -119,9 +224,48 @@ export async function applyDocumentsChat(p: Platform, tenantId: string, o: { fol
     }
     ready.push(a)
   }
-  const seeded = await seedBlueprintAssistants(p, { assistants: ready.map((a) => ({ name: a.name, title: a.title, workflow: a.workflow ?? `assistant-${a.name}`, settings: a.settings })) }, tenantId, { by, soft: true })
+  const seeded = await seedBlueprintAssistants(p, { assistants: ready.map((a) => ({ name: a.name, ...entryOf(a) })) }, tenantId, { by, soft: true })
+  for (const name of seeded.made) await writeDown(p, tenantId, 'assistant', o.folder, name, by, { entry: entryOf(assistants.find((a) => a.name === name)!) })
   out.assistants.made.push(...seeded.made)
   out.assistants.waiting.push(...seeded.waiting)
   for (const w of out.assistants.waiting) out.notes.push(`The assistant "${w.name}" is not made yet: ${w.why}. It is made the next time this folder is set up after that.`)
+
+  // what this folder made earlier and its files no longer have: nothing is removed here, because removing an
+  // assistant takes its conversations with it and a collection its documents, so a person is told and decides
+  const inFile = { collections: new Set(knowledge.map((k) => k.name)), assistants: new Set(assistants.map((a) => a.name)) }
+  for (const name of mine.assistants.keys()) {
+    const left = have.get(name)
+    if (!left || inFile.assistants.has(name)) continue
+    out.notes.push(`The assistant "${name}" was made by this folder, and assistants.yaml no longer has it. It is still in the workspace, with its conversations${left.settings.api ? ', and other products can still reach it with a key' : ''}. Remove it under Assistants if it is not wanted any more.`)
+  }
+  const collections = mine.collections.size ? new Set((await p.knowledge.list(tenantId)).map((k) => k.name)) : new Set<string>()
+  for (const name of mine.collections.keys()) {
+    if (!collections.has(name) || inFile.collections.has(name)) continue
+    out.notes.push(`The collection "${name}" was made by this folder, and knowledge.yaml no longer has it. It is still in the workspace, with the documents that were added to it. Remove it under Knowledge if it is not wanted any more.`)
+  }
   return out
+
+  /** An assistant that is there: brought to what the file now says when this folder made it, else left and told about. */
+  async function follow(cur: Assistant, want: Entry) {
+    const last = mine.assistants.get(cur.name)?.entry as Entry | undefined
+    if (!last) {
+      const differs = differences(cur, want)
+      if (differs.length) out.notes.push(`The assistant "${cur.name}" was in the workspace before this folder set it up, so it was left as it is. It is not as assistants.yaml says: ${differs.join('; ')}. Change it under Assistants, or remove it there and set this folder up again.`)
+      return
+    }
+    if (same(last, want)) return
+    const { change, places } = changeSince(last, want, cur)
+    if (places.length) {
+      try {
+        await p.assistants.update(tenantId, cur.name, change, by)
+      } catch (e) {
+        if (!soft(e)) throw e
+        out.notes.push(`The assistant "${cur.name}" could not be changed to what assistants.yaml now says (${places.join(', ')}): ${(e as Error).message} It is still as it was.`)
+        return
+      }
+      ;(out.assistants.changed ??= []).push(cur.name)
+      out.notes.push(`The assistant "${cur.name}" was changed to what assistants.yaml now says: ${places.map((place) => `${place} is now ${shown(place === 'title' || place === 'workflow' ? change[place] : at(change.settings, place))}`).join('; ')}.`)
+    }
+    await writeDown(p, tenantId, 'assistant', o.folder, cur.name, by, { entry: want })
+  }
 }
