@@ -16,7 +16,25 @@ export const blueprintMetaSchema = z.object({
   /** Outside systems the client has to connect, by connection name. */
   systems: z.array(z.object({ name: z.string(), kind: z.string(), why: z.string() })).default([]),
   /** Documents it answers from, as files in `knowledge/<name>/`. A workspace gets them as a knowledge base of that name. */
-  knowledge: z.array(z.object({ name: z.string(), title: z.string(), why: z.string() })).default([]),
+  knowledge: z.array(z.object({
+    name: z.string(), title: z.string(), why: z.string(),
+    /** How its documents are cut and searched, where that differs from the defaults. The knowledge store checks it when the blueprint is set up. */
+    settings: z.record(z.string(), z.unknown()).optional(),
+    /** Why these settings, in plain words. */
+    settings_why: z.string().optional(),
+    /** Questions with the document that answers each, for the test bench. */
+    questions: z.array(z.object({ question: z.string(), document: z.string() })).default([]),
+    /** Which workflows may search it, and who may open it. Left out, every workflow of the workspace may. */
+    access: z.object({ workflows: z.array(z.string()).nullable().optional(), readers: z.enum(['everyone', 'builders']).optional() }).optional(),
+  })).default([]),
+  /** Chat assistants it sets up. Left out, the blueprint has no chat. */
+  assistants: z.array(z.object({
+    name: z.string().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/), title: z.string(), why: z.string(),
+    /** The workflow that runs one turn. Left out, it is the blueprint's own workflow. */
+    workflow: z.string().optional(),
+    /** Its settings, where they differ from the defaults (see `AssistantSettings` in @ap/ports). */
+    settings: z.record(z.string(), z.unknown()).default({}),
+  })).default([]),
   /** Where a person is asked, in plain words. */
   people_in_the_loop: z.array(z.string()).default([]),
   /** Questions the builder's interview should ask the owner to tune this blueprint. */
@@ -71,7 +89,16 @@ export interface Blueprint {
    */
   setup?: (platform: any, tenantId: string, o?: { dataDir?: string }) => Promise<Record<string, any>>
   /** The first documents of its knowledge bases, read from `knowledge/<name>/`. */
-  knowledge: { name: string; title: string; documents: { id: string; filename: string; data: string }[] }[]
+  knowledge: {
+    name: string
+    title: string
+    documents: { id: string; filename: string; data: string }[]
+    settings?: Record<string, unknown>
+    questions: { question: string; document: string }[]
+    access?: { workflows?: string[] | null; readers?: 'everyone' | 'builders' }
+  }[]
+  /** The chat assistants it sets up, each with the workflow that runs one turn. */
+  assistants: { name: string; title: string; workflow: string; settings: Record<string, unknown> }[]
   /** Stand-in systems it no longer asks for, which workflows deployed earlier still use. `setup` makes them again after a restart. */
   oldSystems?: string[]
   /** `setup` adds what is missing and leaves the rest alone, so it runs even when the connections are there already. */

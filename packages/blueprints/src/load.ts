@@ -41,13 +41,17 @@ export function defineBlueprint(from: string, parts: BlueprintParts): Blueprint 
   const casesFile = join(dir, 'tests', 'cases.yaml')
   const cases = existsSync(casesFile) ? z.object({ cases: z.array(caseSchema) }).parse(parseYaml(readFileSync(casesFile, 'utf8'))).cases : []
   const componentsUsed = [...new Set(Object.values(ir.nodes).map((n) => n.use))].sort()
-  const knowledge = meta.knowledge.map(({ name, title }) => ({
-    name, title,
+  const knowledge = meta.knowledge.map(({ name, title, settings, questions, access }) => ({
+    name, title, questions,
+    ...(settings ? { settings } : {}),
+    ...(access ? { access } : {}),
     documents: readdirSync(join(dir, 'knowledge', name)).filter((f) => /\.(md|txt|csv|html)$/.test(f)).sort()
       .map((f) => ({ id: f.replace(/\.\w+$/, ''), filename: f, data: readFileSync(join(dir, 'knowledge', name, f), 'utf8').replace(/\r\n/g, '\n') })),
   }))
+  const assistants = meta.assistants.map((a) => ({ name: a.name, title: a.title, workflow: a.workflow ?? meta.name, settings: a.settings }))
   return {
     knowledge,
+    assistants,
     meta, dir, workflowYaml, ir, prompts, cases, componentsUsed,
     components: parts.components ?? [],
     models: parts.models ?? defaultModels,
