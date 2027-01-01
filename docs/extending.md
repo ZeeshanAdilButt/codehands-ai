@@ -209,7 +209,8 @@ that proves what each step does with an answer, not how well a model reads or ju
 **`agents/extract-fields`** takes named fields out of a text, each with a type, and names the required ones it did not find.
 A field with `list: true` takes several plain values (not records with fields of their own). With `quotes: true` each value
 comes with the words it was read from, and code looks for those words in the text: a value without them is asked for again,
-then left out and listed in `doubts`. That shows the words are there, not that the value reads them right.
+then left out and listed in `doubts`. That shows the words are there, not that the value reads them right. The one exception is a date:
+a date that is another day than its quoted words give is asked for again too. A date that can be read two ways, such as 03/05/2019, passes in either reading.
 
 **`code/fill-letter`** puts values into a letter a person wrote, with `{{name}}` where a value goes. No model is asked, and a
 value that is missing stops the step, so no letter goes out with a gap. It answers the subject in `re`, or takes `subject`.
