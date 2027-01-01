@@ -36,13 +36,13 @@ function pagesMissing(text: string, inFile?: number): { missing: number[]; of: n
  * how soon. It never says how urgent something is.
  *
  * Code looks in the text itself for three things a reader can leave out: a date after "born", "DOB" or "date of birth",
- * a second line "Re:" or "Patient:" with another name, and a second greeting or a second "page 1". A second patient who
- * is written in another way is only noticed when the reader names both.
+ * a second line "Re:" or "Patient:" whose first words look like another name, and a second greeting or a second "page 1".
+ * A second patient who is written in another way is only noticed when the reader names both.
  */
 export default defineComponent({
   kind: 'code',
   name: 'code/check-referral',
-  description: 'Compares what was read from a referral letter with the letter: two patients in one file, two dates of birth, pages that did not come, what is missing. It also looks in the text itself for a date after "born", "DOB" or "date of birth" and for a second line "Re:" or "Patient:" with another name, and adds what the reader left out. `ask` is what can be asked by email, `priorityWords` are the whole sentences of the letter about how soon, and `notes` is what a person has to look at.',
+  description: 'Compares what was read from a referral letter with the letter: two patients in one file, two dates of birth, pages that did not come, what is missing. It also looks in the text itself for a date after "born", "DOB" or "date of birth" and for a second line "Re:" or "Patient:" whose first words look like another name, and adds what the reader left out. `ask` is what can be asked by email, `priorityWords` are the whole sentences of the letter about how soon, and `notes` is what a person has to look at.',
   config: z.object({}),
   input: z.object({
     letter: ReadLetter,
@@ -74,8 +74,10 @@ export default defineComponent({
     // dates of birth: what the reader gave, and what stands after "born", "DOB" or "date of birth" in the text
     const read = [...new Set((f.birthDate ?? []) as string[])]
     const unread = birthDatesIn(text).filter((w) => !w.days.some((d) => read.includes(d)))
-    const birthDates = [...new Set([...read, ...unread.flatMap((w) => w.days)])]
     const unreadWords = [...new Set(unread.map((w) => w.words))]
+    // one date that can be read in two ways, and no other: that is one date nobody can take, and not two dates
+    const alone = !read.length && unreadWords.length === 1 && unread[0]!.days.length > 1
+    const birthDates = alone ? [] : [...new Set([...read, ...unread.flatMap((w) => w.days)])]
     if (unreadWords.length) notes.push(`The text gives ${unreadWords.map((w) => `"${w}"`).join(' and ')} as a date of birth, and the reader did not give it`)
     for (const w of unread) if (w.days.length > 1 && !notes.includes(`"${w.words}" can be ${or(w.days)}`)) notes.push(`"${w.words}" can be ${or(w.days)}`)
     const readFrom = (letter.quotes?.birthDate ?? []) as unknown[]
@@ -89,7 +91,9 @@ export default defineComponent({
     if (several) notes.push(`${patients.length} patients are named in this file: ${patients.join(' and ')}. It may hold more than one letter, and each needs a line of its own`)
     else {
       // a date of birth that code found in the text is not asked for
-      for (const name of letter.missing) if (ASK[name] && !(name === 'birthDate' && birthDates.length)) ask.push(ASK[name]!)
+      for (const name of letter.missing) if (ASK[name] && !(name === 'birthDate' && (birthDates.length || alone))) ask.push(ASK[name]!)
+      // the digits stay out of the email: they are the patient's
+      if (alone) ask.push('the date of birth of the patient with the month written as a word, because the one in the letter can be read in two ways')
       if (birthDates.length > 1) ask.push('the right date of birth of the patient, because the letter gives two')
       const pages = pagesMissing(text, input.pages)
       if (pages) {

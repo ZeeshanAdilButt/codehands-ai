@@ -105,15 +105,20 @@ export const birthDatesIn = (text: string): Written[] => found(text, new RegExp(
 
 const NOT_A_NAME = new Set(['referral', 'letter', 'appointment', 'your', 'our', 'my', 'the', 'clinic', 'request', 'urgent', 'routine', 'follow', 'review', 'report', 'results', 'result', 'discharge', 'summary', 'assessment', 'surgery', 'practice', 'hospital', 'patient', 'telephone', 'fax', 'page', 'pain', 'new', 'second', 'opinion'])
 /**
- * The lines of a letter that say who it is about: "Re: Owen Strake, date of birth ..." and "Patient: Owen Strake". Only a line
- * whose first part looks like a name is taken, so "Re: your letter of 3 May" is not a patient.
+ * The lines of a letter that say who it is about: "Re: Owen Strake, date of birth ...", "Patient: Strake, Owen" and
+ * "Re: Mrs Strake". Only a line whose first part looks like a name is taken, so "Re: your letter of 3 May" is not a patient:
+ * a first name and a family name in either order, or a title and a family name, each with a capital letter.
  */
 export function patientLines(text: string): { re: boolean; name: string; line: string }[] {
   const out: { re: boolean; name: string; line: string }[] = []
   for (const m of text.matchAll(/^[ \t]*(re|patient(?: name)?|name of (?:the )?patient)[ \t]*:[ \t]*(.+)$/gim)) {
-    const name = m[2]!.split(/[,(;]| - | date of birth\b| dob\b| d\.o\.b| born\b| nhs\b/i)[0]!.trim()
-    const parts = name.split(/\s+/).filter((w, i) => !(i === 0 && TITLES.test(w.toLowerCase().replace(/\.$/, ''))))
-    const looksLikeOne = parts.length >= 2 && parts.length <= 4 && parts.every((w) => /^\p{Lu}[\p{L}'’-]*\.?$/u.test(w)) && !parts.some((w) => NOT_A_NAME.has(w.toLowerCase()))
+    const rest = m[2]!.split(/[(;]| - | date of birth\b| dob\b| d\.o\.b| born\b| nhs\b/i)[0]!.trim()
+    // "Strake, Owen" is one name with the family name first. Any other comma ends the name
+    const familyFirst = /^(\p{Lu}[\p{L}'’-]+),\s*(\p{Lu}[\p{L}'’-]*\.?(?: \p{Lu}[\p{L}'’-]*\.?)?)\s*(?:,|$)/u.exec(rest)
+    const name = familyFirst ? `${familyFirst[1]}, ${familyFirst[2]}` : rest.split(',')[0]!.trim()
+    const all = name.split(/[\s,]+/).filter(Boolean)
+    const parts = all.filter((w, i) => !(i === 0 && TITLES.test(w.toLowerCase().replace(/\.$/, ''))))
+    const looksLikeOne = parts.length >= (parts.length < all.length ? 1 : 2) && parts.length <= 4 && parts.every((w) => /^\p{Lu}[\p{L}'’-]*\.?$/u.test(w)) && !parts.some((w) => NOT_A_NAME.has(w.toLowerCase()))
     if (looksLikeOne) out.push({ re: m[1]!.toLowerCase() === 're', name, line: m[0]!.replace(/\s+/g, ' ').trim() })
   }
   return out
