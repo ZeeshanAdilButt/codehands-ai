@@ -113,9 +113,11 @@ When it is set up (`seedBlueprint`, and the console when a workspace takes a blu
 | What | First time | Again |
 | --- | --- | --- |
 | A collection | made with its settings, access, customer, documents and questions | left as it is: a person may have changed it. No document or question is added twice |
-| The prompts of the assistant box (`assistant.answer`, `assistant.open`, `assistant.rewrite`) | first version, labelled live, when the blueprint has an assistant or uses `agents/assistant` | left alone |
+| The prompts of the assistant box (`assistant.answer`, `assistant.open`, `assistant.rewrite`) | first version, labelled live, when the blueprint has an assistant or uses `agents/assistant`: the text from the blueprint's `prompts/` folder, else the one of the platform | by the console: left alone. By `seedBlueprint`: a new version of each prompt the blueprint brings, as for all its prompts |
 | An assistant, by `seedBlueprint` | made through the assistant service, after the workflow is live | put back to the blueprint where the title, the workflow or a setting the blueprint names differs. Settings the blueprint does not name stay |
 | An assistant, by the console | made once the workflow it names is live in the workspace (a draft is not enough); until then it is skipped | left as it is |
+
+The console only makes drafts of a blueprint's workflow. So an assistant that runs the blueprint's own workflow (no `workflow` in blueprint.yaml) is not there after the console took the blueprint: it is made by the first setup call after a person moved the draft to live on the Deployments screen, and the console does not say so yet. An assistant with `workflow: assistant-<name>` is there at once, because the assistant service deploys that workflow itself. For that form, `access.workflows` of its collections has to list `assistant-<name>`, and a handover is the one of the standard workflow.
 
 ### tests/cases.yaml
 
@@ -139,7 +141,7 @@ A blueprint with an assistant starts its cases with `chatStart` from `blueprints
 ```yaml
 cases:
   - name: a question the help pages answer comes back with the quote and the link of the page
-    input: { message: "How long may I take to send a parcel back?", customer: acme }   # customer is optional
+    input: { message: "How long may I take to send a parcel back?" }   # add `customer: acme` for a conversation of that customer
     expect:
       status: finished
       path: [message, answer, handover]
@@ -184,7 +186,7 @@ import { chatAnswer, chatModel, chatNothing, chatStart, type ChatScript } from '
 
 const script: ChatScript = (turn) => {
   // a follow-up: give the full question as plain words, or nothing to leave the message as typed
-  if (turn.kind === 'rewrite') return /saturday/i.test(turn.message) ? 'When is the shop open on Saturday?' : undefined
+  if (turn.kind === 'rewrite') return /saturday/i.test(turn.message) && /shop open/i.test(turn.history) ? 'When is the shop open on Saturday?' : undefined
   // a turn of another assistant: decline it
   if (!turn.collections.includes('shop-help')) return undefined
   if (/talk to a person/i.test(turn.message)) return chatAnswer('I will ask a colleague to help you.', { askedForPerson: true })
@@ -199,9 +201,12 @@ export default defineBlueprint(import.meta.url, { fakeModel: chatModel(script), 
 - `turn` has `kind` (`answer`, `open` or `rewrite`), `message`, `question` (the full question after a follow-up was rewritten), `history`, `sources` (`{ n, title, text }`, numbered as the model must cite them), `collections` and `tables` the turn may search, `seen` (what tools gave back) and `instructions`.
 - `chatAnswer(words, { cites?, found?, askedForPerson?, topic? })` answers. A mark such as `[1]` in the words counts as a cite. `chatNothing()` says that nothing covers the question. `chatTool(name, input)` calls a tool, and what came back is in `turn.seen` at the next step.
 - Take the number of a source from `turn.sources`, not from memory: with a customer's own collection the order changes.
-- **Decline every turn that is not yours** by giving back nothing. All assistants of a workspace ask with the same prompt keys, and the console and `pnpm blueprints` host every blueprint with one combined stand-in model, so your script is also shown the turns of other blueprints. Check `turn.collections` (or `turn.tables`) first.
+- **Decline every turn that is not yours** by giving back nothing. All assistants of a workspace ask with the same prompt keys, and the console and `pnpm blueprints` host every blueprint with one combined stand-in model, so your script is also shown the turns of other blueprints. For `answer` and `open`, check `turn.collections` (or `turn.tables`) first.
+- **A follow-up (`rewrite`) cannot be told apart that way.** Its prompt has only the conversation and the new message: no collections, and the request does not name the assistant or the workflow. Answer a follow-up only when both the message and `turn.history` are the ones of your own case, as above, and decline every other one. A loose rule here would rewrite the follow-ups of another blueprint on a server that hosts both.
 - A turn nobody plays gets the practice answer of the stand-in model: "Practice answer, not from a real model. ..." with the first source, or that nothing was found. It is there so a new assistant answers something in a demo. It is not a real answer.
 - `chatModel(script, other)`: `other` plays the prompts of the blueprint's other boxes.
+
+**The prompts of the assistant box belong in the folder.** `tests/blueprints.test.ts` asks every blueprint for a seed of each prompt its boxes use, and for the words "is data." in each. A workflow with `agents/assistant` uses `assistant.answer`, `assistant.open` and `assistant.rewrite`, so the folder needs `prompts/assistant.answer.md`, `prompts/assistant.open.md` and `prompts/assistant.rewrite.md`. Copy the three from `tests/e2e/chat-sample/prompts/`. Keep the lines that end in a colon and the `{{...}}` values as they are: `chatModel` and the practice answers read a turn by those lines, and a prompt without them gets no scripted answer. These keys are shared by every assistant of a workspace, so what is special to one assistant goes into its `instructions`, not into these files. A workspace that has the keys already keeps its own text.
 
 What this does not do: a case cannot check a turn that is still being answered (the start waits for the answer), and `history` cannot put words of the assistant or of a person into the past, only messages of the customer.
 

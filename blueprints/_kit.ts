@@ -59,8 +59,13 @@ export type ChatScript = (turn: AssistantPromptParts, req: ModelRequest) => unkn
  *
  * Decline every turn that is not this blueprint's own. Every assistant of a workspace asks with the same prompt keys,
  * so on a server that hosts all blueprints this script is also shown the turns of other assistants: begin it with a
- * line such as `if (turn.kind !== 'rewrite' && !turn.collections.includes('help-articles')) return undefined`. A turn
- * that nobody plays gets the practice answer of the stand-in model, which says that it is practice.
+ * line such as `if (turn.kind !== 'rewrite' && !turn.collections.includes('help-articles')) return undefined`. A
+ * follow-up (`rewrite`) names no collection and no assistant, so answer one only when both `turn.message` and
+ * `turn.history` are those of your own case, and decline every other. A turn that nobody plays gets the practice
+ * answer of the stand-in model, which says that it is practice.
+ *
+ * The script reads a turn by the labelled lines of the prompts of the assistant box ("Sources:", "The full question:"
+ * and so on). A workspace whose prompts no longer have those lines gets no scripted answer.
  *
  * `other` plays the prompts that are not of the assistant box (the blueprint's other boxes).
  */
