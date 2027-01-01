@@ -530,6 +530,7 @@ pre {
 .line.upright { height: 37.5rem; width: calc(100% - 2.25rem); margin: 2.75rem auto 0; overflow: visible; }
 .upright .station span { top: 0; left: 2.875rem; transform: translateY(-50%); }
 .upright .side-note { display: none; }
+.upright [data-stop='check'] span { top: -0.9375rem; } /* clear of a paper that waits on the turn */
 .upright .sheet { scale: 0.86; }
 .upright .ask-card { width: calc(100% - 4.75rem); min-height: 13.25rem; padding: 1rem; }
 .upright .ask-card .question { font-size: 1rem; }
