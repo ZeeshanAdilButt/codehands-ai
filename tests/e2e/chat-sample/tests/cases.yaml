@@ -1,0 +1,95 @@
+# One chat turn in each case. The input is what the customer writes: { message, customer?, history? }.
+# `outputs` looks at the boxes of the run (the assistant box is called "answer" in workflow.yaml),
+# `customer_view` and `admin_view` at what each audience is shown, `conversation` at the conversation afterwards.
+# In the three of them a value of null means: the field is not there.
+cases:
+  - name: a question the help pages answer comes back with the quote and the link of the page
+    input: { message: "How long may I take to send a parcel back?" }
+    expect:
+      status: finished
+      path: [message, answer, handover]
+      outputs: { answer.found: true, answer.cites: [1], answer.handover: null }
+      customer_view:
+        text: "You can send it back within 30 days [1]."
+        handedOver: false
+        sources.0.title: Returns
+        sources.0.link: "https://shop.example.test/help/returns"
+        sources.1: null
+        # what a customer is never shown
+        runId: null
+        found: null
+        steps: null
+        cost: null
+        sources.0.match: null
+        sources.0.document: null
+      admin_view:
+        found: true
+        question: "How long may I take to send a parcel back?"
+        cites: [1]
+        sources.0.document: returns
+        sources.0.base: shop-help
+        handover: null
+      conversation: { status: open, turns: 2 }
+
+  - name: the notes of one customer are read in that customer's conversation
+    input: { message: "How long may I take to send a parcel back?", customer: acme }
+    expect:
+      status: finished
+      outputs: { answer.found: true, answer.cites: [2], answer.sources.1.base: acme-notes }
+      customer_view:
+        text: "You have 60 days, as agreed with you [2]."
+        sources.0.title: Agreement with Acme
+        # this document has no link
+        sources.0.link: null
+
+  - name: another customer gets the general page, and nothing of the notes
+    input: { message: "How long may I take to send a parcel back?", customer: birch }
+    expect:
+      status: finished
+      outputs: { answer.cites: [1], answer.sources.0.base: shop-help }
+      customer_view: { text: "You can send it back within 30 days [1].", sources.0.title: Returns }
+
+  - name: a follow-up is understood from the message before it
+    input: { message: "And on Saturday?", history: ["When is the shop open?"] }
+    expect:
+      status: finished
+      outputs: { answer.question: "When is the shop open on Saturday?", answer.found: true }
+      customer_view: { text: "On Saturday the shop is open from 10 to 14 [1]." }
+      conversation:
+        turns: 4
+        said.0.text: "When is the shop open?"
+        said.1.text: "The shop is open from 9 to 17 on weekdays [1]."
+        said.2.text: "And on Saturday?"
+
+  - name: a question nothing covers gets the words for that, and no source
+    input: { message: "Do you sell boats?" }
+    expect:
+      status: finished
+      outputs: { answer.found: false, answer.cites: [] }
+      customer_view: { text: "I could not find this in what I am allowed to read.", sources: [] }
+      admin_view: { found: false }
+
+  - name: a customer asks for a person, and the shop lead answers in the conversation
+    input: { message: "Can I talk to a person about my order?" }
+    answers: [{ decision: approved, by: shop lead, comment: "Hello, this is the shop. Which order is it about?" }]
+    expect:
+      status: finished
+      path: [message, answer, handover, person]
+      outputs: { answer.handover.rule: asked }
+      customer_view:
+        text: "I have passed this to a colleague. They will answer here."
+        handedOver: true
+        # the reason of a handover is for the client's own people
+        handover: null
+      admin_view: { handover.rule: asked, handoverState: closed }
+      conversation:
+        status: open
+        turns: 3
+        said.2.role: person
+        said.2.text: "Hello, this is the shop. Which order is it about?"
+
+  - name: a turn that nobody scripted gets the practice answer of the stand-in model
+    input: { message: "How fast is the money paid back?" }
+    expect:
+      status: finished
+      outputs: { answer.found: true, answer.cites: [1] }

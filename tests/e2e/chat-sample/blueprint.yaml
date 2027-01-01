@@ -1,0 +1,42 @@
+name: chat-sample
+title: Shop desk chat (a sample for tests)
+summary: Customers of a small shop ask about returns and opening hours in a chat. The assistant answers from the shop's help pages and from the notes kept for one customer, and passes the conversation to a person when it is asked to.
+problem: The same questions come in all day, and the answers are already written down.
+business_types: [retail]
+tags: [chat, assistant, help pages]
+knowledge:
+  - name: shop-help
+    title: Shop help pages
+    why: the pages the assistant answers from
+    # how the documents are cut and searched, where that differs from the defaults
+    settings:
+      chunk: { by: paragraphs, size: 600, overlap: 0 }
+      search: { methods: [keyword, terms], take: 3 }
+    settings_why: The pages are short and each paragraph answers one question, so a passage is one paragraph. Customers use the words of the pages, so the plain share of words is searched next to the weighted one.
+    # only this workflow may search it
+    access: { workflows: [chat-sample] }
+    # for the test bench: each question with the document that answers it; a question with none is one that nothing answers
+    questions:
+      - { question: How long may I take to send a parcel back?, document: returns }
+      - { question: When is the shop open?, document: opening-hours }
+      - { question: Do you sell boats? }
+    # the link a customer is shown with a source, by the id of the document (the file name without its ending)
+    document_details:
+      returns: { url: "https://shop.example.test/help/returns" }
+  - name: acme-notes
+    title: Notes for Acme
+    why: what was agreed with one customer; it is read in that customer's conversations only
+    customer: acme
+assistants:
+  - name: shop-desk
+    title: Shop desk
+    why: answers the questions of customers in the chat
+    # left out: workflow. The assistant then runs the blueprint's own workflow, which starts with triggers/chat.
+    settings:
+      instructions: You answer customers of the shop. Be short and friendly.
+      knowledge: [shop-help]
+      customerKnowledge: true
+      show: { customer: quotes }
+      handover: { whenAsked: true, to: the shop lead, message: "I have passed this to a colleague. They will answer here." }
+people_in_the_loop:
+  - The shop lead, when a customer asks for a person
