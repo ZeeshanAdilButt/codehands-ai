@@ -3,6 +3,7 @@ import { allMigrations } from '@ap/adapters'
 import { CONNECTOR_MIGRATIONS, rlsFor } from '@ap/connectors'
 import { DOCUMENT_MIGRATIONS } from '@ap/documents'
 import { QUALITY_MIGRATIONS } from '@ap/quality'
+import { ASSISTANT_MIGRATIONS, KEY_MIGRATIONS } from '@ap/services'
 
 /**
  * Migrations only add, so an older version still runs on a newer database and an upgrade can be undone by going back.
@@ -21,6 +22,8 @@ const lists = {
   quality: QUALITY_MIGRATIONS.map((m) => ({ id: m.id, name: m.name, sql: m.sql() })),
   connector: CONNECTOR_MIGRATIONS.map((m) => ({ id: m.id, name: m.name, sql: m.sql + '\n' + rlsFor(m.tables) })),
   document: DOCUMENT_MIGRATIONS.map((m) => ({ id: m.id, name: m.name, sql: m.sql + '\n' + rlsFor(m.tables) })),
+  assistant: ASSISTANT_MIGRATIONS.map((m) => ({ id: m.id, name: m.name, sql: m.sql + '\n' + rlsFor(m.tables) })),
+  key: KEY_MIGRATIONS.map((m) => ({ id: m.id, name: m.name, sql: m.sql + '\n' + rlsFor(m.tables) })),
 }
 
 /** What the SQL does that an older version could not live with. */

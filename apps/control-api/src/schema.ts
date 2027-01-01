@@ -2,6 +2,7 @@ import { allMigrations } from '@ap/adapters'
 import { CONNECTOR_MIGRATIONS } from '@ap/connectors'
 import { DOCUMENT_MIGRATIONS } from '@ap/documents'
 import { QUALITY_MIGRATIONS } from '@ap/quality'
+import { ASSISTANT_MIGRATIONS, KEY_MIGRATIONS } from '@ap/services'
 import type { Database } from '@ap/ports'
 import { APP_VERSION } from './version.ts'
 
@@ -35,7 +36,7 @@ async function recorded(db: Database, table: 'schema_migrations' | 'quality_migr
 
 /** Every migration of this version, by the table it is recorded in. */
 export const knownMigrations = () => ({
-  core: [...allMigrations(), ...CONNECTOR_MIGRATIONS, ...DOCUMENT_MIGRATIONS].map((m) => ({ id: m.id, name: m.name })),
+  core: [...allMigrations(), ...CONNECTOR_MIGRATIONS, ...DOCUMENT_MIGRATIONS, ...ASSISTANT_MIGRATIONS, ...KEY_MIGRATIONS].map((m) => ({ id: m.id, name: m.name })),
   quality: QUALITY_MIGRATIONS.map((m) => ({ id: m.id, name: m.name })),
 })
 
