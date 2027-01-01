@@ -165,6 +165,13 @@ prompt, without votes and examples. It reads a stored "unsure" as not passed. Ma
   without a value before a text goes live. Prompts that run today keep running: every text saved before this upgrade goes on
   as it did, also after "Label live", until its text is saved as a new version. Tests and replays stop for those as before.
 
+## [0.2.0]
+
+The number of the Windows download of 31 December 2026, which added Knowledge: your own documents and the search over them.
+The app, the API and the desktop app carry one number again. What came after it is under Unreleased.
+
+Rollback: install the 0.1.0 download again. That version has no Knowledge, so what you stored there cannot be used until you go forward again.
+
 ## [0.1.0]
 
 The first numbered release.
