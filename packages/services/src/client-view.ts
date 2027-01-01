@@ -85,6 +85,13 @@ export class ClientViewService {
     if (!r) return undefined
     const bundle = r.bundle_id ? (await db.query('select ir from bundles where id = $1', [r.bundle_id]))[0] : undefined
     const label = (id: string) => String(bundle?.ir?.nodes?.[id]?.label ?? id)
+    // A turn of a conversation with an assistant: this view gives the answer and nothing of how it was made. The
+    // passages, the steps, the searched question and the settings of the assistant (its instructions and model) are in
+    // the output of the run, and they stay behind the permissions of conversations and of runs.
+    const boxes = Object.entries((bundle?.ir?.nodes ?? {}) as Record<string, { use?: string }>)
+    const chat = boxes.some(([, n]) => n.use === 'triggers/chat')
+    const answers = boxes.filter(([, n]) => n.use === 'agents/assistant').map(([id]) => r.output?.nodes?.[id]?.answer).filter((a): a is string => typeof a === 'string')
+    const result = chat ? { answer: answers.at(-1) ?? null } : (r.output ?? null)
     const nodes = await db.query('select node_id, visit, status, started_at, finished_at from node_runs where run_id = $1 order by started_at, visit', [runId])
     const reviews = await db.query('select id, node_id, status, question, data, private_data, answer, answered_by, asked_at, answered_at, due_at, escalated_at, escalate_to, need from reviews where run_id = $1 order by asked_at', [runId])
     const votes = await votesFor(db, reviews)
@@ -97,7 +104,7 @@ export class ClientViewService {
       note: r.status === 'failed' ? 'This run could not finish. Contact your agency if you need it looked at.' : null,
       support: this.support,
       steps: nodes.map((n) => ({ name: label(n.node_id), state: nodeState(n.status, n.node_id), startedAt: iso(n.started_at), finishedAt: iso(n.finished_at) })),
-      result: r.status === 'finished' ? (r.output ?? null) : null,
+      result: r.status === 'finished' ? result : null,
       reviews: reviews.map((x) => ({ id: x.id as string, step: label(x.node_id), state: x.status === 'asked' ? 'open' : x.status === 'expired' ? 'expired' : 'answered', question: x.question as string | null, data: x.status === 'asked' ? workingValue([tenantId, x.id, 'data'], x.data, x.private_data, this.executionKey) : x.data, answer: x.answer, answeredBy: (x.answered_by ?? null) as string | null, askedAt: iso(x.asked_at)!, answeredAt: iso(x.answered_at), ...reviewTerms(x, votes) })),
     }
   }

@@ -109,7 +109,12 @@ cites. The box `code/search-knowledge` hands the same link on, as `link` of a pa
 2. It starts a run of the assistant's workflow. The run starts with the name of the assistant, a copy of its
    settings as they are at that moment, the conversation, the message, the earlier turns the model may see, and how
    many answers in a row found nothing. Because the settings travel with the run, a replay of the run answers with
-   the settings of that day, whatever the assistant was changed to later.
+   the settings of that day, whatever the assistant was changed to later. The box takes settings from the input
+   only in a run that this service started as a turn of a conversation, or in a replay of such a run. The engine
+   knows how a run was started and the input cannot claim it. A run of the same workflow that somebody started
+   through the route that starts runs, a schedule, a webhook or another workflow stops at the box when its input
+   carries settings, before anything is searched or asked. Without settings in the input such a run uses the
+   settings written in the workflow, and a workflow made for a chat has none, so it reads nothing.
 3. It waits for the run: until it has ended, or until it waits for a person. With the embedded database (the desktop
    app, the browser version, a server with no `DATABASE_URL`) the call runs the worker itself, one pass at a time.
    With `DATABASE_URL` set, the worker process does the work and the call only looks again every 100 milliseconds.
@@ -239,7 +244,10 @@ no sources, and each step comes without its `detail`, because the detail of a st
 table or the model's own words.
 
 What `show` governs is the answers of the assistant. The run record of a turn holds everything the run did, and it
-stays behind the permissions of runs: whoever may open runs can read it there.
+stays behind the permissions of runs: whoever may open runs can read it there. The client view of runs
+(`GET /v1/client/runs/:id`, which every role may read) gives for a turn of a conversation the answer text and the
+names and states of the steps, and nothing else of the run: no passages, no step details, no searched question and
+no settings of the assistant.
 
 ## Where it runs
 
