@@ -131,12 +131,13 @@ A patch adds, changes and removes a collection or an assistant by `name`, like t
 | Settings come with `settingsWhy`, what a customer sees with `showWhy`, an open route with `apiWhy` | `needsProblems` |
 | An assistant names only collections the spec has, and may read something: a collection or a table. A tool is not something to read | `needsProblems` |
 | The `tools` of an assistant hold nothing but `search-knowledge` and `table-find`, which an assistant has anyway for its collections and tables and which only read. Any other name is refused: the assistant box would pass it on, and the platform has tools that change rows (`table-insert`, `table-update`, `table-claim`). A person hands those out under Assistants | `needsProblems` |
-| An assistant names only tables the workspace has | `workspaceProblems` |
 | A customer is shown sources only when every shared collection of the assistant has `audience: customers` | `needsProblems` |
 | `meaning` only when the workspace has an embedding model, and the reason says so | `workspaceProblems` |
 | A chat trigger goes with an assistant. For a trigger that names `triggers/chat` under another kind this holds once the spec has a decision: a system started from a ready-made chat has no decision yet, and its assistant comes with the ready-made system | `needsProblems` |
 | A box that uses `agents/assistant` stands only in a workflow that starts with the chat trigger (anywhere else it would answer with the default settings, which show customers the titles of the sources), and once the spec has a decision it needs an assistant in the list | `needsProblems` |
 | A chat with an assistant has a box that uses `agents/assistant`, or nothing would answer | `needsProblems` |
+
+A table is not among the checks. The builder makes no tables and a new workspace has none, so an assistant may name a table the workspace does not have yet. The name stays in the spec, code adds a sentence to the builder's message that tells the owner to make the table first (`tablesToMake`), the README says it, and the setup waits with that assistant until the table is applied. An earlier check refused such a table and told the model to take the name out, which another check then refused ("may read nothing"), so an assistant with a table and no documents could not be reached in a new workspace. A name that is only mistyped is not told apart from a table that is still to be made: the sentence to the owner lists the tables the workspace has, so the owner can see it.
 
 The console tells each turn what the workspace has (`WORKSPACE:` in the prompt): the names of its own tables, and whether a provider that can make embeddings is set up. The lists of accepted values are written again in the builder, which may not import the documents package; `packages/builder/test/documents-chat.test.ts` holds them against the real ones.
 
@@ -158,7 +159,7 @@ The console tells each turn what the workspace has (`WORKSPACE:` in the prompt):
 
 - No screen shows `documentsAndChat` yet, and no screen calls the route above. A person who makes the workflow live has to deploy once more for the assistant to be made. Until a screen shows it, the person reads this in the README of the folder and in the note at the top of `assistants.yaml`.
 - A collection or an assistant that is already in the workspace is never changed or removed by the setup. When the owner takes an assistant out of the spec after it was made, the file goes and nothing new is made, but the assistant that exists stays until a person removes it.
-- The builder does not make tables. An assistant may name only tables the workspace has already.
+- The builder does not make tables. An assistant that names a table the workspace does not have waits at the setup until a person has applied that table.
 - Search by meaning is never turned on by the setup. The note says how a person does it.
 - A per customer collection is not made by the setup, because no customer is known there.
 - "Get the code" of a ready-made system writes neither file: a blueprint sets its own documents and assistants up through `blueprint.json`.

@@ -144,12 +144,18 @@ describe('an assistant with a table the workspace does not have yet (every new w
 
   it('a model that does what the check tells it is not refused by another check', async () => {
     const first = { say: 'Staff can ask about open orders.', spec_patch: { ...intake, assistants: [{ ...desk, tables: ['orders'] }] } }
-    // what the first refusal asks for, to the letter: the name taken out, and a note that the owner makes the table first
+    // what the refusal used to ask for, to the letter: the name taken out, and a note that the owner makes the table first
     const second = { say: 'Staff can ask about open orders once the orders table is made.', spec_patch: { ...intake, assistants: [desk], facts: { notes: ['The owner has to make the table "orders" first. Then the assistant "order-desk" can read it.'] } } }
     const provider = new ScriptedProvider([first, second])
     const s = await takeTurn(fresh(), { text: 'Orders come in by email. Staff also want to ask which orders are open.' }, { provider, catalog, now: at, facts: { tables: [] } }).catch((e: Error) => e)
-    expect(provider.calls[1]!.prompt).toContain('Take the name out and write into facts.notes that the owner has to make the table first')
-    expect(s instanceof Error ? s.message : 'taken', 'the reply that follows the instruction').toBe('taken')
+    // The fix took the circle away at its start: a table that is not there yet is no longer refused, so no check tells
+    // the model to take the name out (this line held the old sentence of that refusal, which is gone). The first reply
+    // is taken, the table stays in the spec for the setup to wait for, and the owner is told to make it.
+    expect(s instanceof Error ? s.message : 'taken', 'the reply that names the table').toBe('taken')
+    expect(provider.calls).toHaveLength(1)
+    const state = s as InterviewState
+    expect(state.spec.assistants?.[0]?.tables).toEqual(['orders'])
+    expect(state.messages.at(-1)!.text).toContain('The assistant "order-desk" reads the table "orders", which this workspace does not have yet')
   })
 })
 

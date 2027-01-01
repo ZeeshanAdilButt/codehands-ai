@@ -201,22 +201,34 @@ export function needsProblems(spec: ProcessSpec): string[] {
   return out
 }
 
-/** What the builder is told about the workspace, so it names only what is there. */
+/** What the builder is told about the workspace, so it knows what is there. */
 export interface WorkspaceFacts {
-  /** The client's own tables the workspace has. An assistant may read only these. */
+  /** The client's own tables the workspace has. An assistant that names another one waits for it. Left out: not known. */
   tables?: string[]
   /** Whether a model that turns text into vectors can be used, which search by meaning needs. */
   embedding?: boolean
 }
 
-/** What the workspace does not have that the lists ask for. Unknown counts as not there. */
+/**
+ * The tables the assistants name that the workspace does not have yet, one plain sentence per assistant, written for
+ * the owner. Such a table is no mistake: the builder makes no tables, a new workspace has none, and the setup waits
+ * with the assistant until the table is there. So the name stays in the spec and the owner is told. Nothing when the
+ * tables of the workspace are not known.
+ */
+export function tablesToMake(spec: ProcessSpec, facts: WorkspaceFacts = {}): string[] {
+  if (!facts.tables) return []
+  const tables = new Set(facts.tables)
+  return (spec.assistants ?? []).flatMap((a) => {
+    const missing = (a.tables ?? []).filter((t) => !tables.has(t))
+    if (!missing.length) return []
+    const one = missing.length === 1
+    return [`The assistant "${a.name}" reads the table${one ? '' : 's'} ${missing.map((t) => `"${t}"`).join(', ')}, which this workspace does not have yet (${tables.size ? `it has ${[...tables].join(', ')}` : 'it has no table yet'}). Make ${one ? 'that table' : 'those tables'} first: Deploy makes the assistant only once ${one ? 'it is' : 'they are'} there.`]
+  })
+}
+
+/** What the workspace does not have that the lists ask for and that the model has to change. Unknown counts as not there. */
 export function workspaceProblems(spec: ProcessSpec, facts: WorkspaceFacts = {}): string[] {
   const out: string[] = []
-  const tables = new Set(facts.tables ?? [])
-  for (const a of spec.assistants ?? []) {
-    const missing = (a.tables ?? []).filter((t) => !tables.has(t))
-    if (missing.length) out.push(`The assistant "${a.name}" names the table ${missing.map((t) => `"${t}"`).join(', ')}, which the workspace does not have (${tables.size ? `it has ${[...tables].join(', ')}` : 'it has no table yet'}). An assistant reads only tables that are there. Take the name out and write into facts.notes that the owner has to make the table first.`)
-  }
   for (const k of spec.knowledge ?? []) {
     if (!k.search?.methods?.includes('meaning')) continue
     if (!facts.embedding) out.push(`The collection "${k.name}" asks for search by meaning, and the workspace has no embedding model. Take "meaning" out of search.methods and say in settingsWhy that it can be added when the owner has chosen one.`)
@@ -320,6 +332,7 @@ export function documentsChatReadme(spec: ProcessSpec): string[] {
   if (spec.assistants?.length) lines.push('', isChat(spec)
     ? 'To get the assistant: deploy, make the workflow live, then deploy once more. The first Deploy makes a draft, and an assistant is made only on a workflow that is live.'
     : 'Deploy makes each assistant, on a workflow of its own.')
+  if (spec.assistants?.some((a) => a.tables?.length)) lines.push('An assistant that reads a table is made only once the workspace has that table. Deploy says which table it waits for.')
   lines.push('')
   return lines
 }

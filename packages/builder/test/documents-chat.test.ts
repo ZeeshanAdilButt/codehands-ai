@@ -13,7 +13,7 @@ import { compileWorkflow } from '@ap/runtime'
 import { parseWorkflowYaml } from '@ap/core'
 import {
   ADMIN_SEES, ASSISTANT_TOOLS, CUSTOMER_SEES, CUT_WAYS, DEFAULT_CUT, KNOWLEDGE_TOOLS, ProcessSpecSchema, RERANK_WAYS, SEARCH_WAYS, STRICT_LEVELS, SYSTEM_PROMPT, TRIGGER_KINDS, WHEN_TO_USE,
-  applyPatch, applyReply, buildTurnPrompt, catalogOf, catalogText, diffSpecs, emptySpec, explainFile, generateClientFiles, madeUpInput, needsProblems, newInterview, parseReply, takeTurn, workspaceProblems, writeClientFiles,
+  applyPatch, applyReply, buildTurnPrompt, catalogOf, catalogText, diffSpecs, emptySpec, explainFile, generateClientFiles, madeUpInput, needsProblems, newInterview, parseReply, tablesToMake, takeTurn, workspaceProblems, writeClientFiles,
   type InterviewState, type ProcessSpec, type WorkspaceFacts,
 } from '../src/index.ts'
 import { SCRIPT_REPLIES } from './fixture.ts'
@@ -430,11 +430,24 @@ describe('each check in code', () => {
     expect(broken(assistant({ knowledge: ['price-list'] }))).toThrow(/names "price-list" under "knowledge", and the spec has no collection of that name/)
   })
 
-  it('an assistant names only tables the workspace has', () => {
+  it('an assistant may name a table the workspace does not have yet: the name stays, and the owner is told to make the table first', () => {
     const reply = parseReply(JSON.stringify(ORDER_DESK))
-    expect(() => applyReply(fresh(), reply, at(), [], { tables: ['customers'] })).toThrow(/names the table "orders", which the workspace does not have \(it has customers\)/)
-    expect(() => applyReply(fresh(), reply, at(), [], {})).toThrow(/it has no table yet/)
-    expect(() => applyReply(fresh(), reply, at(), [], { tables: ['orders'] })).not.toThrow()
+    const told = (facts: WorkspaceFacts) => {
+      const s = applyReply(fresh(), reply, at(), [], facts)
+      expect(s.spec.assistants?.[0]?.tables).toEqual(['orders'])
+      return lastMessage(s).text
+    }
+    expect(told({ tables: ['customers'] })).toContain('The assistant "order-desk" reads the table "orders", which this workspace does not have yet (it has customers). Make that table first: Deploy makes the assistant only once it is there.')
+    expect(told({ tables: [] })).toContain('which this workspace does not have yet (it has no table yet)')
+    expect(told({ tables: ['orders'] })).not.toContain('does not have yet')
+    // what the workspace has is not known: nothing is said about it
+    expect(told({})).not.toContain('does not have yet')
+    // a later turn that does not touch the assistants does not repeat it
+    const first = applyReply(fresh(), reply, at(), [], { tables: [] })
+    const later = applyReply(first, parseReply(JSON.stringify({ say: 'Noted.', spec_patch: { title: 'Orders' } })), at(), [], { tables: [] })
+    expect(lastMessage(later).text).toBe('Noted.')
+    expect(tablesToMake(first.spec, { tables: [] })).toHaveLength(1)
+    expect(filesOf(first.spec)['README.md']).toContain('An assistant that reads a table is made only once the workspace has that table.')
   })
 
   it('needs agrees with the two lists', () => {
