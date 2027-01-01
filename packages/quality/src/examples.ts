@@ -1,3 +1,4 @@
+import { inTag } from '@ap/core'
 import type { Verdict } from './judges.ts'
 
 /** Runs a person marked, shown to a judge so that it sees what good means here. Part of a judge version, by run id. */
@@ -22,7 +23,8 @@ export function pickExamples(marked: { runId: string; label: Verdict; source: 'h
   return { examples: Array.from({ length: each }, (_, i) => [good[i]!, bad[i]!]).flat().map((m) => ({ runId: m.runId, label: m.label, reason: m.reason?.trim() || null })) }
 }
 
-const cut = (s: string, most: number) => (s.length > most ? `${s.slice(0, most)} [cut]` : s)
+/** Cut to a length, and unable to end the tag it stands in. */
+const cut = (s: string, most: number) => inTag(s.length > most ? `${s.slice(0, most)} [cut]` : s)
 
 /** The block in front of the question. Long texts are cut; the judge is told not to quote from here, and code would not find it. */
 export function examplesPrompt(examples: (JudgeExample & { text: string; about?: string })[]): string {

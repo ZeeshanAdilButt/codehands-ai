@@ -1,4 +1,4 @@
-import { quoteInText, type ChecklistVerdict } from '@ap/core'
+import { inTag, quoteFound, type ChecklistVerdict } from '@ap/core'
 import { QualityError } from './util.ts'
 
 /**
@@ -54,9 +54,9 @@ const listOf = (name: string, properties: Record<string, unknown>) => ({
 export const CLAIMS_SCHEMA = listOf('claims', { from: text, claim: text })
 export const SUPPORT_SCHEMA = listOf('answers', { id: text, passage: text, quote: text, reason: text, answer: { type: 'string', enum: [...CLAIM_ANSWERS] } })
 
-export const claimsPrompt = (body: string) => ['The text:', '<text>', body, '</text>'].join('\n')
+export const claimsPrompt = (body: string) => ['The text:', '<text>', inTag(body), '</text>'].join('\n')
 export const supportPrompt = (claims: Claim[], passages: Passage[]) => [
-  'Passages:', ...passages.flatMap((p) => [`<passage id=${JSON.stringify(p.id)}>`, p.text, '</passage>']), '',
+  'Passages:', ...passages.flatMap((p) => [`<passage id=${inTag(JSON.stringify(p.id))}>`, inTag(p.text), '</passage>']), '',
   'Claims:', ...claims.map((c) => `- ${c.id}: ${c.claim}`),
 ].join('\n')
 
@@ -81,7 +81,7 @@ const word = (v: unknown) => (typeof v === 'string' ? v.trim() : typeof v === 'n
 /** The claims whose words are in the text. `madeUp` are the others: they are not the text's, so they are not checked. */
 export function readClaims(raw: unknown, body: string): { claims: Claim[]; madeUp: number } {
   const all = listIn(raw, 'claims').map((c) => ({ claim: word(c.claim), from: word(c.from) })).filter((c) => c.claim)
-  const real = all.filter((c) => quoteInText(c.from, body))
+  const real = all.filter((c) => quoteFound(c.from, body))
   return { claims: real.map((c, i) => ({ id: `c${i + 1}`, ...c })), madeUp: all.length - real.length }
 }
 
@@ -110,9 +110,9 @@ export function readSupport(claims: Claim[], passages: Passage[], raw: unknown):
     if (byId.has(claim.id)) refuse(`claim "${claim.id}" was answered twice`)
     const answer = CLAIM_ANSWERS.find((x) => x === word(a.answer).toLowerCase().replace(/[_-]+/g, ' ')) ?? refuse(`"${word(a.answer)}" is not an answer to claim "${claim.id}"`)
     const [passage, quote] = [word(a.passage), word(a.quote)]
-    const named = passages.filter((p) => p.id === passage)
+    const named = passages.filter((p) => p.id === passage || inTag(p.id) === passage)
     if (passage && !named.length) refuse(`there is no passage "${passage}"`)
-    const proof = !quote ? 'none' : named.some((p) => quoteInText(quote, p.text)) ? 'found' : 'not in the passage'
+    const proof = !quote ? 'none' : named.some((p) => quoteFound(quote, p.text)) ? 'found' : 'not in the passage'
     byId.set(claim.id, { ...claim, answer, passage, quote, reason: word(a.reason), proof, supported: answer === 'supported' && proof === 'found' })
   }
   const open = claims.filter((c) => !byId.has(c.id))

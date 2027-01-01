@@ -1,3 +1,4 @@
+import { inTag } from '@ap/core'
 import { QualityError } from './util.ts'
 
 /** Which of two texts is better, asked in both orders, because many models lean towards one place and towards length. */
@@ -18,8 +19,8 @@ export const COMPARE_SCHEMA = {
 export function comparePrompt(o: { checks: { question: string }[]; about?: string; first: string; second: string }): string {
   return [
     'Questions:', ...o.checks.map((c) => `- ${c.question}`),
-    ...(o.about?.trim() ? ['', 'What both texts are about:', '<about>', o.about, '</about>'] : []),
-    '', '<first>', o.first, '</first>', '', '<second>', o.second, '</second>',
+    ...(o.about?.trim() ? ['', 'What both texts are about:', '<about>', inTag(o.about), '</about>'] : []),
+    '', '<first>', inTag(o.first), '</first>', '', '<second>', inTag(o.second), '</second>',
   ].join('\n')
 }
 
