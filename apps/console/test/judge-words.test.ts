@@ -4,7 +4,7 @@ import { readVersion, type VersionInput } from '../../../packages/quality/src/ju
 import { readable } from '../../../packages/quality/src/judge-run.ts'
 import { MARK_REASONS } from '../../../packages/quality/src/marks.ts'
 import { trustThreshold } from '../../../packages/quality/src/agreement.ts'
-import { REASONS, answerLook, asRead, atPlace, changedWords, claimLook, longestText, peopleWords, placeWords, placesIn, quoteSpot, runsMissing, runsNamed, shown, trustOf, type Calibration, type Version } from '../web/src/judge-words.ts'
+import { REASONS, answerLook, asRead, atPlace, changedWords, claimLook, longestText, peopleWords, placeWords, placesIn, quoteSpot, reasonWords, runsMissing, runsNamed, shown, trustOf, type Calibration, type Version } from '../web/src/judge-words.ts'
 import { READY_LISTS, emptyForm, formOf, nextId, problemsOf, versionBody, withIds } from '../web/src/judge-lists.ts'
 
 const cal = (passes: [right: number, wrong: number], bads: [caught: number, missed: number], o: Partial<Calibration> = {}): Calibration => {
@@ -63,7 +63,7 @@ describe('how far to trust a judge, in words', () => {
 describe('how well people agree, in words', () => {
   const p = (o: object) => ({ alpha: null, people: 2, sharedRuns: 0, sameMark: 0, cannotTell: 0, note: '', ...o })
   it('says what is not known', () => {
-    expect(peopleWords(p({ people: 0 })).says).toBe('Nobody has marked a run yet.')
+    expect(peopleWords(p({ people: 0 })).says).toBe('There are no marks to compare yet.')
     expect(peopleWords(p({ people: 1 })).says).toContain('One person')
     expect(peopleWords(p({})).says).toContain('never the same one')
     expect(peopleWords(p({ sharedRuns: 2, sameMark: 2, alpha: 1 })).says).toContain('too few to say much')
@@ -155,5 +155,6 @@ describe('versions in words', () => {
       .toBe('1 question added, 1 question reworded, 1 question counts differently, asks 3 times')
     expect(changedWords(was, version())).toBe('Nothing changed')
   })
+  it('writes the answers in a reason like the ones in the list', () => expect(reasonWords('Is it short? no. It is long. Is it kind? cannot tell.')).toBe('Is it short? No. It is long. Is it kind? Not sure.'))
   it('finds the runs a refusal names', () => expect(runsNamed('question "q2", the only one that caught run_ab12, run_cd34. Nothing shows that it still fails run_ab12')).toEqual(['run_ab12', 'run_cd34']))
 })

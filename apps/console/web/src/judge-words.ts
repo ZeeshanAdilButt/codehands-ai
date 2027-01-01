@@ -1,12 +1,13 @@
 import { isObj, labelOf } from './readable-value'
 import type { Spot } from './review-fields'
-import type { IconName } from './icons'
 
 /** What judges and people say about a run, in the words of the screens. No component and no request, so it can be tested alone. */
 
 export type Verdict = 'pass' | 'fail' | 'unsure'
 export type Mark = 'pass' | 'fail' | 'cannot tell'
-export interface Look { word: string; icon: IconName; tone?: 'bad' | 'warn' }
+/** Names of icons.tsx, which this file does not load. */
+type Sign = 'checkCircle' | 'xCircle' | 'help' | 'minus' | 'alertTriangle'
+export interface Look { word: string; icon: Sign; tone?: 'bad' | 'warn' }
 
 /** Good work gets no colour, as everywhere in the console: trouble is the first thing seen. */
 export const SAID: Record<Verdict | Mark, Look> = {
@@ -81,7 +82,7 @@ export function runsMissing(wrong: number, n: number, j: Pick<Judged, 'minAgreem
 const runs = (n: number, kind = '') => `${n.toLocaleString()} ${kind ? `${kind} ` : ''}${n === 1 ? 'run' : 'runs'}`
 
 /** `yes`: it can be relied on. `few`: nobody can know yet. `no`: the marks speak against it. */
-export interface TrustWords { level: 'yes' | 'few' | 'no'; word: string; icon: IconName; says: string; next?: string }
+export interface TrustWords { level: 'yes' | 'few' | 'no'; word: string; icon: Sign; says: string; next?: string }
 export function trustOf(j: Judged): TrustWords {
   const few = (word: string, says: string, next?: string): TrustWords => ({ level: 'few', word, icon: 'help', says, next })
   const no = (word: string, says: string, next?: string): TrustWords => ({ level: 'no', word, icon: 'alertTriangle', says, next })
@@ -109,7 +110,7 @@ const FEWEST_SHARED = 5
 
 /** How well people agree with each other. `low` is a reason to talk before the judge is blamed. */
 export function peopleWords(p: People): { says: string; low?: boolean } {
-  if (!p.people) return { says: 'Nobody has marked a run yet.' }
+  if (!p.people) return { says: 'There are no marks to compare yet.' }
   if (p.people === 1) return { says: 'One person marked these runs, so whether others would agree is not known. Ask a second person to mark some of the same runs.' }
   if (!p.sharedRuns) return { says: `${p.people} people marked runs, but never the same one. Mark some of the same runs to see whether you agree.` }
   const same = `${p.people} people gave the same mark on ${p.sameMark} of ${runs(p.sharedRuns)} that two or more of them marked.`
@@ -207,6 +208,9 @@ export function changedWords(was: Version | undefined, is: Version): string {
   const line = parts.join(', ')
   return line ? line[0]!.toUpperCase() + line.slice(1) : 'Nothing changed'
 }
+
+/** The reason of a checklist judge, in which the server writes each answer small after its question. */
+export const reasonWords = (reason: string) => reason.replace(/\? (yes|no|does not apply|cannot tell)\./g, (_, a: string) => `? ${a === 'cannot tell' ? 'Not sure' : a[0]!.toUpperCase() + a.slice(1)}.`)
 
 /** The runs an answer of the server names, so a screen can link to them. */
 export const runsNamed = (message: string): string[] => [...new Set(message.match(/\brun_[A-Za-z0-9]+/g) ?? [])]
