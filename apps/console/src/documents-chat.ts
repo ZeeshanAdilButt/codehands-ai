@@ -88,12 +88,14 @@ export async function assistantsOfFolderNotMade(p: Platform, tenant: string, dir
  * The collections a step of the workflow searches by name that its folder asks for and did not make: they were in the
  * workspace before, and nobody confirmed them. Their documents are what somebody else put there, so Deploy waits for
  * a person, as an assistant of the folder does. A workflow that searches a collection its folder does not ask for at
- * all is not looked at: whoever wrote that step named a collection that is there.
+ * all, in `knowledge.yaml` and its spec both, is not looked at: whoever wrote that step named a collection that is there.
  */
 export async function searchedWithoutConfirmation(p: Platform, tenant: string, folder: string, dir: string, nodes: { use: string; config?: Record<string, unknown> }[], known: string[] = []): Promise<string[]> {
   const searched = new Set(nodes.flatMap((n) => (n.use === 'code/search-knowledge' && typeof n.config?.base === 'string' ? [n.config.base] : [])))
   if (!searched.size) return []
-  const asked = [...readDocumentsChat({ knowledge: read(dir, KNOWLEDGE_FILE) }).knowledge.map((k) => k.name), ...(askedBySpec(dir)?.collections ?? [])]
+  // exactly the entries that the setup looks at, because only for those is a confirmation written down
+  const spec = askedBySpec(dir)
+  const asked = readDocumentsChat({ knowledge: read(dir, KNOWLEDGE_FILE) }).knowledge.filter((k) => !k.perCustomer && (!spec || spec.collections.includes(k.name))).map((k) => k.name)
   return collectionsNotOfFolder(p, tenant, folder, asked.filter((n) => searched.has(n)), known)
 }
 

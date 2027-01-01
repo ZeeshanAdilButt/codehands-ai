@@ -196,7 +196,7 @@ export function RunTest({ workflow, label: fixed, title = 'Run a test', onRan, c
             {!info.data.labels.includes(label ?? 'draft') && (label ?? 'draft') === 'draft' && <p className="small muted">There is no draft yet. Running a test deploys one first.</p>}
             {phase.at === 'done' && <PracticeNotice workflow={workflow} label={label ?? 'draft'} env={envOfLabel(label ?? 'draft')} />}
             {phase.at !== 'idle' && <SetupReport setup={setup} waiting={waiting} folder={info.data.folder} words={(rest) => testWaitingWords(rest, info.data?.source === 'folder')} />}
-            {phase.at !== 'idle' && info.data.blueprint && info.data.labels.includes('live') && canMakeNow(waiting ?? []) && <div className="row"><Button size="sm" loading={making} disabled={making} onClick={() => void makeNow()}>Make the chat assistant now</Button><span className="small muted">The workflow is live, and a test makes no assistant.</span></div>}
+            {phase.at !== 'idle' && info.data.source === 'blueprint' && info.data.labels.includes('live') && canMakeNow(waiting ?? []) && <div className="row"><Button size="sm" loading={making} disabled={making} onClick={() => void makeNow()}>Make the chat assistant now</Button><span className="small muted">The workflow is live, and a test makes no assistant.</span></div>}
             {phase.at === 'refused' && phase.confirm && <ConfirmRefusal refused={phase.confirm} onDone={() => void run()} />}
             <Result phase={phase} deployedNow={deployedNow} sample={sample} again={() => void run()} keepWaiting={keepWaiting} onTestSystem={(label ?? 'draft') !== 'live' ? runOnTestSystem : undefined} />
           </div>
