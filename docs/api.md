@@ -173,9 +173,9 @@ The answer that counts is written to the audit log as `review.answered` with the
 | `text` | the text is the same ignoring case and all spaces |
 | `contains` | the output text contains the expected text, ignoring case and with runs of spaces counted as one. An empty expected text only matches an empty one |
 | `unordered` | the list holds the same items in any order; rules on the items still apply |
-| `judge` | with `judgeId`: the text is exactly the same, or the workflow's judge passes the replay. The judge reads the input and the whole output of its box (it does not see the expected text), so the field must be under `nodes.<box>.` and not inside a list. A judge that fails to answer does not pass the field. Each such field whose text differs costs a model call |
+| `judge` | with `judgeId`: the text is exactly the same, or the workflow's judge passes the replay. The judge reads the input and the whole output of its box (it does not see the expected text), so the field must be under `nodes.<box>.` and not inside a list. A judge that fails to answer does not pass the field, and neither does one that is not sure: such a field is also listed in `needsPerson` of the result. Each such field whose text differs costs a model call |
 
-A rule whose type does not fit the expected value (a tolerance on a text) is compared exactly. When there are rules, each result also has `reasons`, one sentence per missed field. Prompt proposals score with the same rules. A new version of a judge's prompt does not remove earlier results; score again to apply it.
+A rule whose type does not fit the expected value (a tolerance on a text) is compared exactly. When there are rules, each result also has `reasons`, one sentence per missed field. Prompt proposals score with the same rules. A new version of a judge does not remove earlier results; score again to apply it.
 
 **Cases with no recording.** A case written by hand or imported has no run to replay. It is run on its input with an empty record: models are called (for real, on every box, unless the model is a stand-in) and a write by an Action box gets a stand-in answer. When the run needs any other outside answer (a database, an HTTP read, a tool) or a person, the case scores 0 with status `needs_recording` and says which box, even if the box caught the error and finished. Its results carry `recorded: false`. To cover such a path, mark a finished run correct. Prompt proposals and cost estimates use only cases that have a recorded run.
 
@@ -536,8 +536,8 @@ Three rules sit on top: only an owner may put a bundle on the `live` or `canary`
 | `PUT /v1/budgets/:scope` | `budgets.write` | owner |
 | `GET /v1/retention`, `PUT /v1/retention`, `POST /v1/retention/purge` | `retention.purge` | owner |
 | `GET /v1/recording-policy`, `PUT /v1/recording-policy` | `recording.write` | owner |
-| `GET /v1/judges`, `GET /v1/judges/warnings`, `GET /v1/judges/:id`, `GET /v1/judges/:id/calibrations` | `quality.read` | owner, builder, client admin |
-| `POST /v1/judges`, `POST /v1/judges/:id/versions`, `POST /v1/judges/:id/grade`, `POST /v1/judges/:id/calibrate` | `quality.write` | owner, builder, client admin |
+| `GET /v1/judges`, `GET /v1/judges/warnings`, `GET /v1/judges/:id`, `GET /v1/judges/:id/calibrations`, `GET /v1/judges/:id/verdicts`, `GET /v1/judges/:id/people` | `quality.read` | owner, builder, client admin |
+| `POST /v1/judges`, `POST /v1/judges/:id/versions`, `POST /v1/judges/:id/versions/:version/use`, `POST /v1/judges/:id/grade`, `POST /v1/judges/:id/calibrate`, `POST /v1/judges/:id/compare-versions`, `POST /v1/judges/:id/compare-runs` | `quality.write` | owner, builder, client admin |
 | `PUT /v1/runs/:id/human-label` | `review.answer` | all roles |
 | `GET /v1/runs/:id/human-label` | `review.read` | owner, builder, client admin, client staff |
 | `POST /v1/workflows/:name/prompt-proposals`, `POST /v1/prompt-proposals/:id/approve`, `POST /v1/prompt-proposals/:id/reject` | `prompts.write` | owner, builder, client admin (when the workspace allows prompts) |
@@ -563,20 +563,37 @@ What these routes do is explained in [quality.md](quality.md). Who may call them
 | --- | --- | --- | --- |
 | `GET /v1/judges?workflow=` | any | | judges with their latest calibration |
 | `GET /v1/judges/warnings` | any | | judges whose latest calibration is below their minimum agreement |
-| `POST /v1/judges` | admin | `workflow, nodeId, name, model, prompt, minAgreement?, minSamples?` | `201 {id}`; the prompt must contain `{{output}}` |
-| `GET /v1/judges/:id` | any | | judge, all prompt versions, latest calibration |
-| `POST /v1/judges/:id/versions` | admin | `prompt` | `201 {version}` |
-| `POST /v1/judges/:id/grade` | admin | `runId, version?, force?` | `{verdict, reason, cached, version}` |
-| `POST /v1/judges/:id/calibrate` | admin | `version?, limit?` | `{samples, agreement, kappa, confusion, warning, disagreements}` |
+| `POST /v1/judges` | admin | `workflow, nodeId, name, model, minAgreement?, minSamples?` and a version, see below | `201 {id}`; the first version is in use at once |
+| `GET /v1/judges/:id` | any | | judge, all versions, latest calibration of the version in use (`olderCriteria: true` when there is only one of an earlier version) |
+| `POST /v1/judges/:id/versions` | admin | a version, `model?`, `draft?` | `201 {version, draft}`. A draft changes nothing until it is used. Only a new `prompt` for a judge that is only a prompt is in use at once |
+| `POST /v1/judges/:id/versions/:version/use` | admin | `reason?` | `{version, previous, warnings[]}`; 409 with the run ids when a question is lost that alone caught a bad run, unless a `reason` is given |
+| `POST /v1/judges/:id/grade` | admin | `runId, version?, force?` | `{verdict, reason, cached, version, confidence, votes[], decidedBy[], warnings[], answers[]}`. `verdict` is `pass`, `fail` or `unsure`; `confidence` is the share of the votes, `null` with one vote; `answers` is `null` for a plain judge. Costs the version's votes in model calls |
+| `POST /v1/judges/:id/calibrate` | admin | `version?, limit?` | `{samples, agreement, kappa, confusion, warning, disagreements, unsure, coverage, unread, details}`. `samples` and the agreement are the decided runs. `details`: `unsureRuns, unreadRuns, examplesLeftOut, askWhy, questions, people, trust` |
+| `POST /v1/judges/:id/compare-versions` | admin | `a?, b?, limit?` (the version in use and the newest) | `{runs, examplesLeftOut, a, b, flips[], unreadRuns[]}` on the same marked runs; only verdicts that are missing cost a call |
+| `POST /v1/judges/:id/compare-runs` | admin | `runA, runB, version?` | `{result: "a", "b" or "tie", answers, lengthA, lengthB, warnings[], cached}`; two model calls; needs a version with `checks`, and runs that answer the same thing |
+| `GET /v1/judges/:id/verdicts?runId=&version=&limit=` | any | | stored verdicts with their answers, newest first; no model call |
+| `GET /v1/judges/:id/people` | any | | `{alpha, people, sharedRuns, sameMark, cannotTell, note}`: how far people agree with each other |
 | `GET /v1/judges/:id/calibrations` | any | | history, newest first |
-| `PUT /v1/runs/:id/human-label` | any | `label: pass or fail, nodeId?, note?` | `{ok}` |
-| `GET /v1/runs/:id/human-label` | any | | `{label, note, savedAt}`; all three are `null` when nobody has rated the run; 404 for an unknown run |
+| `PUT /v1/runs/:id/human-label` | any | `label: pass, fail or cannot tell, nodeId?, note?, reasons?` (`wrong fact, missing point, tone, unsafe, only my taste`) | `{ok}`; one mark for each person, and more than half decides |
+| `GET /v1/runs/:id/human-label?nodeId=` | any | | `{label, note, savedAt, mine, people, others}`; the first three are `null` when nobody has rated the run; `others` is `null` until you have a mark; 404 for an unknown run |
+
+A **version** has exactly one of these, and the settings that go with it:
+
+| Given | The judge | Settings |
+| --- | --- | --- |
+| `prompt` | answers pass or fail; the prompt must contain `{{output}}` | `votes?, otherModels?, minConfidence?, examples?` |
+| `checks: [{id, question, must?, origin?}]` | answers each question; code works out the result | the same, and `text?` (default `output`), `about?` (default `input`, `null` for none), `as?` (whose eyes) |
+| `passages` | checks each claim of `text` against the passages at that place | `text?` |
+
+A place is `input`, `output` or `nodes.<step>`, with a path: `output.body`. `text` is in `output`. `votes` is 1 to 5, `examples` an even number up to 10, `minConfidence` a share of the votes.
+
+A person is told apart by who is signed in. With an API key, send `x-actor`; without it all callers of one role are one person.
 
 ### Prompt proposals
 
 | Route | Role | Body or query | Result |
 | --- | --- | --- | --- |
-| `POST /v1/workflows/:name/prompt-proposals` | admin | `key, model, bundleId?, maxFailures?, pick?` | `201` the proposal: `candidateText, baselineScore, candidateScore, scoreDiff, details[]` (replays the test set twice) |
+| `POST /v1/workflows/:name/prompt-proposals` | admin | `key, model, bundleId?, maxFailures?, pick?` | `201` the proposal: `candidateText, baselineScore, candidateScore, scoreDiff, details[], comparison[]` (replays the test set twice). `comparison` has wins, ties, losses and the change in length for each field scored by a judge with `checks`, at two more calls per case |
 | `GET /v1/prompt-proposals?workflow=&status=` | any | | list |
 | `GET /v1/prompt-proposals/:id` | any | | one proposal |
 | `POST /v1/prompt-proposals/:id/approve` | admin | `note?` | `{version, versionId, label: "proposed"}`; no label other than `proposed` moves; 409 if already decided |
