@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { readFileSync, readdirSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parse as parseYaml } from 'yaml'
@@ -12,7 +13,7 @@ import { compileWorkflow } from '@ap/runtime'
 import { parseWorkflowYaml } from '@ap/core'
 import {
   ADMIN_SEES, CUSTOMER_SEES, CUT_WAYS, DEFAULT_CUT, KNOWLEDGE_TOOLS, ProcessSpecSchema, RERANK_WAYS, SEARCH_WAYS, STRICT_LEVELS, SYSTEM_PROMPT, TRIGGER_KINDS, WHEN_TO_USE,
-  applyPatch, applyReply, buildTurnPrompt, catalogOf, catalogText, diffSpecs, emptySpec, explainFile, generateClientFiles, madeUpInput, needsProblems, newInterview, parseReply, takeTurn, workspaceProblems,
+  applyPatch, applyReply, buildTurnPrompt, catalogOf, catalogText, diffSpecs, emptySpec, explainFile, generateClientFiles, madeUpInput, needsProblems, newInterview, parseReply, takeTurn, workspaceProblems, writeClientFiles,
   type InterviewState, type ProcessSpec, type WorkspaceFacts,
 } from '../src/index.ts'
 import { SCRIPT_REPLIES } from './fixture.ts'
@@ -336,6 +337,62 @@ describe('the decision can be corrected by the owner', () => {
     const files = filesOf(s.spec)
     expect(Object.keys(files)).toContain('knowledge.yaml')
     expect(Object.keys(files)).not.toContain('assistants.yaml')
+  })
+})
+
+describe('a folder that was generated before the correction', () => {
+  const withChat = applyPatch(emptySpec(), HELP_CHAT.spec_patch)
+  const noChat = applyPatch(withChat, {
+    trigger: { kind: 'email', description: 'A question arrives by email' },
+    steps: [{ id: 'answer', remove: true }, { id: 'handover', remove: true }, { id: 'person', remove: true }, { id: 'find_articles', label: 'Find the articles', kind: 'code', use: 'code/search-knowledge', config: { base: 'help-articles' }, inputs: { question: '$.trigger.body' } }],
+    needs: { assistant: false }, assistants: [{ name: 'help-desk', remove: true }],
+  })
+  const scratch = () => mkdtempSync(join(tmpdir(), 'dc-'))
+
+  it('loses the file the spec no longer asks for, so a deploy cannot set up what was taken out', () => {
+    const root = scratch()
+    try {
+      expect(writeClientFiles(root, 'help', generateClientFiles(withChat, catalog).files)).not.toHaveProperty('removed')
+      expect(existsSync(join(root, 'help', 'assistants.yaml'))).toBe(true)
+      const second = writeClientFiles(root, 'help', generateClientFiles(noChat, catalog).files)
+      expect(second.removed).toEqual(['assistants.yaml'])
+      expect(second.kept).toEqual([])
+      expect(existsSync(join(root, 'help', 'assistants.yaml'))).toBe(false)
+      expect(existsSync(join(root, 'help', 'knowledge.yaml'))).toBe(true)
+      // and it comes back when the owner wants the chat after all
+      expect(writeClientFiles(root, 'help', generateClientFiles(withChat, catalog).files).written).toContain('assistants.yaml')
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps a file the owner changed by hand, and names it', () => {
+    const root = scratch()
+    try {
+      writeClientFiles(root, 'help', generateClientFiles(withChat, catalog).files)
+      const file = join(root, 'help', 'assistants.yaml')
+      writeFileSync(file, readFileSync(file, 'utf8').replace('Help desk', 'Front desk'))
+      const second = writeClientFiles(root, 'help', generateClientFiles(noChat, catalog).files)
+      expect(second).not.toHaveProperty('removed')
+      expect(second.kept).toEqual(['assistants.yaml'])
+      expect(readFileSync(file, 'utf8')).toContain('Front desk')
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('touches no other file that Generate stopped writing', () => {
+    const root = scratch()
+    try {
+      writeClientFiles(root, 'help', generateClientFiles(applyPatch(emptySpec(), CLAIMS.spec_patch), catalog).files)
+      const contract = join(root, 'help', 'components', 'code', 'decide', 'contract.ts')
+      expect(existsSync(contract)).toBe(true)
+      const without = applyPatch(applyPatch(emptySpec(), CLAIMS.spec_patch), { steps: [{ id: 'decide', remove: true }] })
+      expect(writeClientFiles(root, 'help', generateClientFiles(without, catalog).files)).not.toHaveProperty('removed')
+      expect(existsSync(contract)).toBe(true)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 })
 

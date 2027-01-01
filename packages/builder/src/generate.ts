@@ -356,7 +356,7 @@ export function renderReadme(spec: ProcessSpec, boxes: BoxInfo[], openNotes: str
     '- `prompts/`: first versions of the prompts. The live text is kept in the prompt store.',
     '- `connections.yaml`: connection names only.',
     ...(spec.knowledge?.length ? [`- \`${KNOWLEDGE_FILE}\`: the collections of documents, with how they are cut and searched. They are made empty when the workflow is deployed.`] : []),
-    ...(spec.assistants?.length ? [`- \`${ASSISTANTS_FILE}\`: the chat assistants and their settings. They are made when the workflow is deployed, or once the workflow they name is live.`] : []),
+    ...(spec.assistants?.length ? [`- \`${ASSISTANTS_FILE}\`: the chat assistants and their settings. Deploy makes each one whose workflow is live.`] : []),
     '- `spec.json`: what the interview learned. Everything above is generated from it.',
     '',
   ].join('\n')

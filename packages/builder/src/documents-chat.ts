@@ -194,7 +194,7 @@ export const asksTheDecision = (question: string) => ASKS_THE_DECISION.test(ques
 export const KNOWLEDGE_FILE = 'knowledge.yaml'
 export const ASSISTANTS_FILE = 'assistants.yaml'
 export const KNOWLEDGE_NOTE = 'Collections of documents this system answers from. Each is made empty when the workflow is deployed; add the documents under Knowledge. No document is written here.'
-export const ASSISTANTS_NOTE = 'Chat assistants of this system. Each is made when the workflow is deployed, or as soon as the workflow it names is live.'
+export const ASSISTANTS_NOTE = 'Chat assistants of this system. Deploy makes each one whose workflow is live. One that runs the workflow of this folder is not made by the first Deploy, which makes a draft: make the workflow live, then deploy once more.'
 
 /** The entries of `knowledge.yaml`. Search by meaning needs an embedding model the workspace chooses, so it stands beside the settings, not in them. */
 export function knowledgeEntries(spec: ProcessSpec): Record<string, unknown>[] {
@@ -263,6 +263,10 @@ export function documentsChatReadme(spec: ProcessSpec): string[] {
   for (const a of spec.assistants ?? []) {
     lines.push(`- Assistant \`${a.name}\` (${a.title?.trim() || a.name}): ${a.why?.trim() ?? ''} Customers see ${a.show?.customer === 'quotes' ? 'the quoted passages' : a.show?.customer === 'titles' ? 'the titles of the sources' : 'no sources'}.${a.showWhy?.trim() ? ` ${a.showWhy.trim()}` : ''}${a.api ? ` Other products may reach it with a key.${a.apiWhy?.trim() ? ` ${a.apiWhy.trim()}` : ''}` : ''} It runs the workflow \`${assistantWorkflowName(spec, a.name)}\`.`)
   }
+  if (spec.knowledge?.some((k) => !k.perCustomer)) lines.push('', 'Deploy makes each collection empty. Add its documents under Knowledge.')
+  if (spec.assistants?.length) lines.push('', isChat(spec)
+    ? 'To get the assistant: deploy, make the workflow live, then deploy once more. The first Deploy makes a draft, and an assistant is made only on a workflow that is live.'
+    : 'Deploy makes each assistant, on a workflow of its own.')
   lines.push('')
   return lines
 }

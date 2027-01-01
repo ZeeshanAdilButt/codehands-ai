@@ -39,10 +39,27 @@ const REPLY = {
   },
 }
 
+/** A process that answers questions by mail, with an assistant beside it that the owner then does not want. */
+const MAIL = {
+  say: 'Questions that come by mail are answered from the articles. Staff can also ask an assistant.',
+  spec_patch: {
+    name: 'faq-mail', title: 'Questions by mail', summary: 'Answers questions that come by mail from the articles.',
+    trigger: { kind: 'email', description: 'A question arrives by email' },
+    steps: [{ id: 'find_articles', label: 'Find the articles', kind: 'code', use: 'code/search-knowledge', config: { base: 'faq-articles' }, inputs: { question: '$.trigger.subject' } }],
+    needs: { documents: true, assistant: true, api: false, why: 'The answers are in the articles, and staff also want to ask in their own words.' },
+    knowledge: [{ name: 'faq-articles', title: 'Articles', why: 'Every answer comes from them.', audience: 'staff' }],
+    assistants: [{ name: 'mail-desk', title: 'Mail desk', why: 'Staff ask it what the articles say.', knowledge: ['faq-articles'], show: { customer: 'none', admin: 'full' }, showWhy: 'Only staff use it.' }],
+  },
+}
+const NO_CHAT = {
+  say: 'No assistant then. The questions are answered by mail only.',
+  spec_patch: { needs: { assistant: false, why: 'The questions come by mail and are answered by mail, so nobody chats. The answers are in the articles.' }, assistants: [{ name: 'mail-desk', remove: true }] },
+}
+
 beforeAll(async () => {
   mkdirSync(join(repoRoot, '.data'), { recursive: true })
   scratch = mkdtempSync(join(repoRoot, '.data', 'cdc-'))
-  scripted = new ScriptedProvider([REPLY])
+  scripted = new ScriptedProvider([REPLY, MAIL, NO_CHAT])
   c = await createConsoleContext({ repoRoot, dataDir: join(scratch, 'data'), clientsDir: join(scratch, 'clients'), memory: true, env: { PATH: process.env.PATH }, extraProviders: [scripted], modelFetch: async () => Response.json({ data: [] }) })
   app = createConsoleApp(c)
   await c.p.accounts.createUser({ email: 'owner@test.local', password: 'a long test passphrase', role: 'agency-owner' })
@@ -110,5 +127,33 @@ describe('a chat system with documents, built in the console', () => {
 
   it('a folder that does not exist is not set up', async () => {
     expect((await call('POST', '/api/clients/no-such-folder/documents-chat')).status).toBe(404)
+  })
+})
+
+describe('a decision the owner corrects after Generate', () => {
+  const dir = () => join(scratch, 'clients', T, 'faq-mail')
+
+  it('takes assistants.yaml away again, so the next Deploy does not make the assistant the owner took out', async () => {
+    const first = await call('POST', '/api/interviews', { client: 'Faq Mail', provider: 'scripted', blueprint: 'none', text: 'Questions come by mail and we answer them from our articles. Staff could also ask an assistant.' })
+    expect(first.status).toBe(200)
+    const id = first.body.interview.id
+    expect((await call('POST', `/api/interviews/${id}/generate`)).status).toBe(200)
+    expect(existsSync(join(dir(), 'assistants.yaml'))).toBe(true)
+
+    const corrected = await call('POST', `/api/interviews/${id}/turn`, { provider: 'scripted', text: 'No, we do not want an assistant. Mail only.' })
+    expect(corrected.status).toBe(200)
+    expect(corrected.body.interview.messages.at(-1).text).toContain('My decision: this system needs a collection of documents to answer from, no chat assistant')
+    const again = await call('POST', `/api/interviews/${id}/generate`)
+    expect(again.status).toBe(200)
+    expect(again.body.report.removed).toEqual(['assistants.yaml'])
+    expect(again.body.changes.map((x: { text: string }) => x.text)).toContain('Removed the assistant "Mail desk" (mail-desk)')
+    expect(existsSync(join(dir(), 'assistants.yaml'))).toBe(false)
+    expect(existsSync(join(dir(), 'knowledge.yaml'))).toBe(true)
+    expect((await call('GET', '/api/clients/faq-mail/rebuild-check')).body).toMatchObject({ ok: true, differs: [] })
+
+    const dep = await call('POST', '/api/clients/faq-mail/deploy')
+    expect(dep.status).toBe(201)
+    expect(dep.body.documentsAndChat).toMatchObject({ collections: { made: ['faq-articles'] }, assistants: { made: [], there: [], waiting: [] } })
+    expect((await c.p.assistants.list(T)).map((a) => a.name)).not.toContain('mail-desk')
   })
 })

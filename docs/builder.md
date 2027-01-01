@@ -152,7 +152,8 @@ The console tells each turn what the workspace has (`WORKSPACE:` in the prompt):
 
 **What is not built.**
 
-- No screen shows `documentsAndChat` yet, and no screen calls the route above. A person who makes the workflow live has to deploy once more for the assistant to be made.
+- No screen shows `documentsAndChat` yet, and no screen calls the route above. A person who makes the workflow live has to deploy once more for the assistant to be made. Until a screen shows it, the person reads this in the README of the folder and in the note at the top of `assistants.yaml`.
+- A collection or an assistant that is already in the workspace is never changed or removed by the setup. When the owner takes an assistant out of the spec after it was made, the file goes and nothing new is made, but the assistant that exists stays until a person removes it.
 - The builder does not make tables. An assistant may name only tables the workspace has already.
 - Search by meaning is never turned on by the setup. The note says how a person does it.
 - A per customer collection is not made by the setup, because no customer is known there.
@@ -184,7 +185,7 @@ A workflow test the interview gives with a path (`expect: { status, path, text }
 
 The compiler check also checks a box that still needs code against its generated contract (`packages/builder/src/contracts.ts`), so a mapping its code could never accept shows up at Generate, not at deploy. A `contract.ts` edited by hand is trusted and skipped.
 
-Regenerating overwrites a file only if it still matches what was written last time. A file you edited is kept and listed.
+Regenerating overwrites a file only if it still matches what was written last time. A file you edited is kept and listed. Generate removes nothing, with one exception: `knowledge.yaml` and `assistants.yaml` are taken away when the spec no longer asks for them and they are still as Generate wrote them (the answer lists them under `removed`), because Deploy sets a workspace up from them when they are there. One that was edited by hand stays and is listed as kept.
 
 ## Choose models by phase
 

@@ -452,7 +452,7 @@ export function builderRoutes(c: ConsoleContext) {
     await loadOwn(s.client)
     c.interviews.save({ ...s, phase: 'generated', generatedAt: new Date().toISOString(), spec,
       ...(s.handoffRevision ? { handoffRevision: handoffRevision(clientDir(s.client)) } : {}) })
-    return ctx.json({ report: { dir: `clients/${TT()}/${clientSlug(s.client)}`, written: report.written, kept: report.kept }, changes, rebuild: hits.map((h) => ({ id: h.id, label: h.label })), check: checkClient(cdir(), s.client, componentsOf(s.client)), boxes: g.boxes })
+    return ctx.json({ report: { dir: `clients/${TT()}/${clientSlug(s.client)}`, written: report.written, kept: report.kept, ...(report.removed ? { removed: report.removed } : {}) }, changes, rebuild: hits.map((h) => ({ id: h.id, label: h.label })), check: checkClient(cdir(), s.client, componentsOf(s.client)), boxes: g.boxes })
   })
 
   api.delete('/interviews/:id', (ctx) => {
