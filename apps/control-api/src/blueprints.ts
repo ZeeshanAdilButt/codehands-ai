@@ -199,6 +199,16 @@ export async function seedBlueprintAssistants(p: Platform, bp: Blueprint, tenant
 }
 
 /**
+ * The chat assistants of a blueprint as the console makes them, by themselves: the ones the workspace does not have
+ * and whose workflow is live. One that the service refuses waits with the reason, and one that a person removed
+ * stays removed. `prepareWorkspaceForBlueprint` does this as its last step; a caller that must not set up anything
+ * else of the blueprint again asks for this alone.
+ */
+export function prepareBlueprintAssistants(p: Platform, bp: Blueprint, tenantId: string): Promise<SeededAssistants> {
+  return seedBlueprintAssistants(p, bp, tenantId, { by: 'blueprint', soft: true, keepRemoved: true })
+}
+
+/**
  * Gives a workspace what a blueprint needs to run its sample cases: the models it uses, run budgets, its documents, and its stand-in
  * systems (fake databases and web services that live in this process). Safe to call again: it does nothing when the
  * workspace already has the blueprint's connections, except for a blueprint that shares them with another one and adds
@@ -218,7 +228,7 @@ export async function prepareWorkspaceForBlueprint(p: Platform, bp: Blueprint, t
   if (!(await s.budgets.list(tenantId)).length) await s.budgets.set(tenantId, 'run', { maxCostUsd: 0.5, maxSteps: 400, maxSeconds: 300 })
   await seedBlueprintKnowledge(p, bp, tenantId)
   if (usesAssistantBox(bp)) await seedAssistantPrompts(p, bp, tenantId, 'blueprint')
-  const assistants = await seedBlueprintAssistants(p, bp, tenantId, { by: 'blueprint', soft: true, keepRemoved: true })
+  const assistants = await prepareBlueprintAssistants(p, bp, tenantId)
   const have = new Set((await s.connections.list(tenantId)).map((c) => c.name))
   const wanted = bp.meta.systems.map((x) => x.name)
   if (!bp.setupAgain && wanted.length && wanted.every((n) => have.has(n))) return { systems: wanted, assistants }

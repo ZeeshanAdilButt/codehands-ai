@@ -21,7 +21,7 @@ import { HARNESS_SETTINGS, isStandInModel, modelsInSpec, modelSpecSchema, parseC
 import { safeFileName } from '@ap/services'
 import { scopedDocuments, workingValue } from '@ap/ports'
 import { readEvents } from '@ap/runtime'
-import { loadEmails, prepareWorkspaceForBlueprint, resolveFiles, connectorLibraryText, kindOf, saveConnection, replaceConnectionSecret, removeConnectionSecret, needsOf, withFallbacks } from '@ap/control-api'
+import { loadEmails, prepareBlueprintAssistants, prepareWorkspaceForBlueprint, resolveFiles, connectorLibraryText, kindOf, saveConnection, replaceConnectionSecret, removeConnectionSecret, needsOf, withFallbacks } from '@ap/control-api'
 import { firstLoginPending, savedAnthropicKey, type ConsoleContext } from './context.ts'
 import { HttpError } from './errors.ts'
 import { NoProjectError } from './projects.ts'
@@ -782,7 +782,7 @@ export function builderRoutes(c: ConsoleContext) {
    */
   const prepareFor = (bp: NonNullable<ReturnType<ConsoleContext['blueprints']['get']>>, workflow = bp.ir.workflow) =>
     prepareWorkspaceForBlueprint(c.p, blueprintUnder(bp, workflow), TT(), { dataDir: c.standInsDir })
-  const stillWaiting = (x: Awaited<ReturnType<typeof prepareFor>> | undefined) => (x?.assistants.waiting.length ? { assistantsWaiting: x.assistants.waiting } : {})
+  const stillWaiting = (x: Pick<Awaited<ReturnType<typeof prepareFor>>, 'assistants'> | undefined) => (x?.assistants.waiting.length ? { assistantsWaiting: x.assistants.waiting } : {})
 
   /** Deploys a client folder as the draft: the check, the prompts, the stand-in systems and a bundle labelled draft. Used by Deploy and by a test run that finds no draft. */
   const deployFolder = async (name: string, choices: PromptChoices = {}) => {
@@ -878,6 +878,17 @@ export function builderRoutes(c: ConsoleContext) {
     }
     const bp = c.blueprints.get(workflow)
     return bp ? { kind: 'blueprint', bp, dir: bp.dir } : { kind: 'deployed' }
+  }
+  /**
+   * What a test of a workflow sets up before its run. The example of a blueprint gets everything the blueprint brings,
+   * each time. A folder that was made from a blueprint got that when it was deployed, and a person may have changed it
+   * since, so a test only asks again for the chat assistants of the blueprint that are not made yet: a workflow that
+   * went live without the console (the API, a script, a rollback) has its assistant from the next test on.
+   */
+  const prepareTest = async (src: Source, workflow: string): Promise<Pick<Awaited<ReturnType<typeof prepareFor>>, 'assistants'> | undefined> => {
+    if (src.kind === 'blueprint') return prepareFor(src.bp)
+    const bp = src.kind === 'folder' && src.blueprint ? c.blueprints.get(src.blueprint) : undefined
+    return bp?.assistants.length ? { assistants: await prepareBlueprintAssistants(c.p, blueprintUnder(bp, workflow), TT()) } : undefined
   }
   /** The version of an example that a test starts from, when it was made from the example that comes with Code Hands AI (`local` is the first start). */
   const exampleInUse = async (bp: Blueprint) => {
@@ -1139,7 +1150,7 @@ export function builderRoutes(c: ConsoleContext) {
       if (label !== 'draft') throw new HttpError(409, `There is no ${label} deployment of this workflow yet. Run the test on the draft, or move the draft to ${label} on the Deployments screen first.`, { refusal: 'not-deployed' })
       deployed = await makeDraft(src)
     }
-    const prepared = src.kind === 'blueprint' ? await prepareFor(src.bp) : undefined
+    const prepared = await prepareTest(src, name)
     if (label !== 'live') await stagingCopies()
     const bundleId = deployed?.bundleId ?? (await c.p.services.deployments.labels(TT(), name))[label]?.bundleId
     const bundle = bundleId ? await c.p.services.deployments.get(TT(), bundleId) : undefined
@@ -1244,8 +1255,7 @@ export function builderRoutes(c: ConsoleContext) {
     samples: async (name) => samplesOf(sourceOf(name)),
     makeDraft: async (name) => makeDraft(sourceOf(name)),
     prepare: async (name) => {
-      const src = sourceOf(name)
-      if (src.kind === 'blueprint') await prepareFor(src.bp)
+      await prepareTest(sourceOf(name), name)
       await stagingCopies()
     },
     fromFolder: (name) => sourceOf(name).kind === 'folder',

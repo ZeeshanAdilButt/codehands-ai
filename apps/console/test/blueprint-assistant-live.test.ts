@@ -32,7 +32,7 @@ beforeAll(async () => {
   scratch = mkdtempSync(join(repoRoot, '.data', 'ba-'))
   // the builder's turns are scripted: it keeps what the blueprint gave
   const reply = { say: 'ok', spec_patch: {}, checklist: {}, questions: [], ready: true }
-  c = await createConsoleContext({ repoRoot, dataDir: join(scratch, 'data'), clientsDir: join(scratch, 'clients'), memory: true, env: { PATH: process.env.PATH }, extraProviders: [new ScriptedProvider([reply, reply])] })
+  c = await createConsoleContext({ repoRoot, dataDir: join(scratch, 'data'), clientsDir: join(scratch, 'clients'), memory: true, env: { PATH: process.env.PATH }, extraProviders: [new ScriptedProvider([reply, reply, reply])] })
   app = createConsoleApp(c)
   await ensureFirstOwner(c, { email: 'owner@test.local', password: PASS })
   await c.p.accounts.createWorkspace({ id: T, name: 'Takes a chat' }, 'test')
@@ -111,6 +111,23 @@ describe('a chat blueprint taken with Ask AI, which writes a client folder', () 
     const r = await take('second')
     expect(r.workflow).not.toBe(BP)
     expect(r.after).toEqual({ made: [], waiting: [{ name: 'help-chat', why: `an assistant of that name is there already and answers with the workflow "${BP}", so it was left as it is` }] })
+  }, 60_000)
+
+  it('gets its assistant from the next try in the Playground when the draft went live without the console', async () => {
+    const W = 'chat-live-by-api'
+    await c.p.accounts.createWorkspace({ id: W, name: 'Goes live by the API' }, 'test')
+    const names = async () => (await call('GET', '/v1/assistants', undefined, W)).body.assistants.map((a: any) => a.name as string)
+    const first = await call('POST', '/api/interviews', { client: 'tryout', provider: 'scripted', text: 'customers ask us questions', blueprint: BP }, W)
+    await call('POST', `/api/interviews/${first.body.interview.id}/generate`, undefined, W)
+    const { workflow, bundleId, assistantsWaiting } = (await call('POST', '/api/clients/tryout/deploy', undefined, W)).body
+    expect(assistantsWaiting).toHaveLength(1)
+    // the API's own route: no screen asked for the assistants afterwards
+    expect((await call('POST', `/v1/workflows/${workflow}/labels`, { label: 'live', bundleId }, W)).status).toBe(200)
+    expect(await names()).toEqual([])
+    const tried = await call('POST', `/api/workflows/${workflow}/playground/run`, { input: { message: 'How long does standard delivery take?' } }, W)
+    expect(tried.status).toBe(202)
+    await c.p.worker.drain()
+    expect(await names()).toEqual(['help-chat'])
   }, 60_000)
 })
 
