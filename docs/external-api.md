@@ -105,9 +105,9 @@ curl -X POST https://flows.example.test/v1/x/collections/help-center/documents \
   same for a document that must already be there (`404` otherwise). Earlier versions are read and brought back in the
   console; the routes for other products do not list them.
 - `details` are short facts about a document, such as its `url` or its owner: up to 30, each a name and a text.
-- A passage of a search and a source of an answer are passed on with a `link` when the search gives them one. Today
-  it gives none (a passage does not carry the `url` detail of its document yet, see [assistants.md](assistants.md)),
-  so keep the address of a document on the other product's side, under the document's `id`.
+- A passage of a search and a source of an answer carry a `link` when the document has a detail called `url` that
+  is an `http` or `https` address. A customer key gets the link of a source with the views `titles` and `quotes`,
+  so put no internal address into `url`.
 
 Search:
 

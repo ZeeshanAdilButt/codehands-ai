@@ -53,7 +53,7 @@ export function KnowledgeDocument({ base, id }: { base: string; id: string }) {
       {busy && <Notice><span role="status">{busy}</span></Notice>}
       {!busy && waits && <Notice tone="warn" action={<Button size="sm" onClick={() => void again()}>Index again</Button>}>{STATE[d.status][1]}</Notice>}
       {d.warnings.map((w) => <Notice key={w} tone="warn">{w}</Notice>)}
-      <Section title="Details" hint="Short facts you give it, such as its owner or the date it is valid from. They are kept and given back, not searched, and an assistant does not show them to a customer.">
+      <Section title="Details" hint="Short facts you give it, such as its owner or the date it is valid from. They are kept and given back, and not searched. One is shown to customers: a detail called url that holds a web address becomes the link of a source in an answer. Put no internal address there.">
         {details.length ? <dl className="kn-details">{details.map(([k, v]) => <div key={k} style={{ display: 'contents' }}><dt>{k}</dt><dd>{v}</dd></div>)}</dl> : <p className="muted small">No details yet.</p>}
       </Section>
       <Section title="Versions" hint="Each time other content is sent under the same id, the content before it is kept, the last 20 of them. Bringing one back makes a new version, so nothing is lost by it.">

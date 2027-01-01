@@ -39,7 +39,7 @@ An earlier version can be made the content in use again. That is a new version t
 version is kept, not the file that was sent, so a document that was brought back has its text and no file.
 
 **Details** are short facts you give a document or a collection, each a name and a text: the owner, a date it is valid from, a department.
-Up to 30, a name up to 60 characters and a text up to 2,000. They are kept and given back. They are not searched and not handed to a workflow.
+Up to 30, a name up to 60 characters and a text up to 2,000. They are kept and given back, and they are not searched. One detail of a document is used: `url`, when it is an `http` or `https` address, goes with every passage of that document as its `link`. A workflow gets it from the search box, and an assistant shows it to the customer as the link of a source (with the views `titles` and `quotes`). So put no internal address into `url`. No other detail is handed to a workflow or shown to a customer.
 
 **The state** of a document is worked out each time it is read, not stored:
 
