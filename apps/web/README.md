@@ -15,6 +15,8 @@ The same console and the same engine as the desktop app, without a server. `pnpm
 - Files must be served with their right type (`.wasm` as `application/wasm`) and compressed, or the download is about twice as large.
 - It needs https, or localhost.
 
+- Ours is https://app.codehandsai.com, a Worker of its own, so that people's keys are kept apart from the website. To publish it (needs `cf` 1.4 or newer, signed in to the Cloudflare account of the domain): build it, then run `cf deploy ./dist` in `apps/web`. The page is sent with `no-transform`, so that Cloudflare adds no script of its own.
+
 ## Checks
 
 - `node apps/web/scripts/serve.mjs 8790` serves the build on this computer.

@@ -17,3 +17,4 @@ preview.html
 
 # what cf writes when the website is published
 site/.cloudflare/
+apps/web/.cloudflare/

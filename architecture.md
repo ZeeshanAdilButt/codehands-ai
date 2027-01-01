@@ -218,6 +218,7 @@ The layer rule (`tools/check-layers.ts`, table `ALLOWED`): a package may import 
 | `control-api` | The Hono API (`app.ts`), the guard (`auth.ts`) and the table of who may call what (`permissions.ts`), `createPlatform` that wires every layer together (`platform.ts`), quality routes, account routes, review-channel routes, demo seed | `apps/control-api/src/index.ts` |
 | `console` | The local server (`src/`) and the React web app (`web/src/`, built to `dist/`): routes for Ask AI, client folders, builds, deploy, test runs, projects, vault | `apps/console/src/main.ts` |
 | `desktop` | Electron shell, packaging scripts and a verification script | `apps/desktop/src/main.ts` |
+| `web` | The console and the engine in one browser tab: a worker, stand-ins for Node's modules | `apps/web/page/main.ts` |
 | `cli` | `pnpm demo`, `pnpm api` (`main.ts`) and `pnpm ops` (`ops.ts`: `migrate`, `api`, `worker`, `create-owner`, `reset-link`, `outbox`, `backup`, `restore`, `export-workflow`, `import-workflow`) | `apps/cli/src/main.ts`, `apps/cli/src/ops.ts` |
 | `mcp` | Code Hands AI as an MCP server for outside agents (`pnpm mcp`) | `apps/mcp/src/main.ts` |
 
@@ -727,6 +728,7 @@ A connection has a `live` and a `staging` row (Connections screen). A run on the
 | Mode | What it is | State |
 | --- | --- | --- |
 | Local | One process, embedded database (section 2) | Works; walked in a real browser and, for the desktop app, driven by `pnpm desktop:verify` (40 of 40 checks, with stand-ins) |
+| One browser tab | `apps/web`: the same console and engine in a web worker, the database and the files in the browser's storage, model calls straight from the browser with the visitor's key. Practice systems only | Walked in Chrome by `apps/web/scripts/walk.mjs` with a stand-in for the AI provider; never with a real key, and in no other browser |
 | Docker Compose | `docker-compose.yml`: `postgres` (16.4), `migrate` (one-off `pnpm ops migrate`), `api` (`pnpm ops api`, port 8787 inside the network, runs nothing), `worker` (`pnpm ops worker`, scale with `--scale worker=3`, health on 8788), `ingress` (Caddy on 80 and 443, certificates by itself when `SITE_ADDRESS` is a domain), `backup` (`pg_dump` every 24 h, keeps 14 days). Env templates: `deploy/env/agency-cloud.env.example`, `client-cloud.env.example`. `api` and `worker` refuse to start while a setting still says `CHANGE` | Compose file validates in CI and the image builds in CI (pnpm is installed with npm, not corepack, since the corepack signature check broke); the stack has never been started with Docker (`docs/deploy.md`) |
 | Client's cloud | Same image and commands on their infrastructure, their Postgres 14+ with TLS (`?sslmode=require`), their secret manager injecting the environment, files on a shared volume | Instructions only. Object storage and a cloud secret-manager adapter are not written |
 

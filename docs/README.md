@@ -16,6 +16,7 @@ Everything in this folder, grouped by what you want to do. If you are new, read 
 | --- | --- |
 | [demo.md](demo.md) | A script for showing it to somebody in fifteen minutes |
 | [console.md](console.md) | The local web console: every screen and what it is for |
+| [../apps/web](../apps/web/README.md) | The version that runs in one browser tab, at app.codehandsai.com: how it works and what it leaves out |
 | [desktop.md](desktop.md) | The Windows desktop app: projects, data folder, start with Windows |
 | [builder.md](builder.md) | Ask AI, the interview, generated files, Build it, Accept |
 | [blueprints.md](blueprints.md) | The ready-made workflows and how to start from one |
