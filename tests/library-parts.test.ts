@@ -92,6 +92,11 @@ describe('agents/extract-fields', () => {
     expect(asked[0].prompt).not.toContain('"list"')
   })
 
+  it('reads a number that was written with its currency, and does not guess at 12,50 or n/a', async () => {
+    const bill = (v: unknown) => { answer({ fields: { total: v } }); return one('plain', '{ use: agents/extract-fields, config: { model: fake-reader, docType: bill, fields: [{ name: total, type: number }] }, in: { text: $.trigger.text } }', { text }).then((r) => r.output.fields.total) }
+    for (const [given, want] of [['EUR 24,000.50', 24000.5], ['-3', -3], ['12,50', null], ['n/a', null]] as const) expect(await bill(given), given).toBe(want)
+  })
+
   it('lets a later step count on `doubtCount` only where it is always given', () => {
     const flow = (more: string) => yamlOf('later', box(more), '  ok: { use: decisions/rules, config: { rules: [data == 0] }, in: { data: $.nodes.box.doubtCount } }\n  say: { use: code/fill-letter, config: { text: hi }, in: { re: x, data: $.nodes.box.quotes } }\nedges:\n  - start -> box\n  - box -> ok\n  - ok.yes -> say\n')
     expect(problems(flow(', quotes: true'))).toEqual([])

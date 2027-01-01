@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { modelRequestTarget, modelSpecSchema, quoteInText } from '@ap/core'
 import { defineComponent } from '../define.ts'
+import { numberFrom } from '../text.ts'
 
 const FieldSpec = z.object({
   name: z.string().regex(/^[A-Za-z][A-Za-z0-9_]*$/, 'is one word, such as effectiveDate').meta({ title: 'Name' }),
@@ -33,10 +34,9 @@ const WithDoubts = Extraction.required({ quotes: true, doubts: true, doubtCount:
 function coerce(spec: FieldSpec, v: unknown): unknown {
   if (v === null || v === undefined || (typeof v === 'string' && v.trim() === '')) return undefined
   switch (spec.type) {
-    case 'number': {
-      const n = typeof v === 'number' ? v : Number(String(v).replace(/[^\d.-]/g, ''))
-      return Number.isFinite(n) ? n : undefined
-    }
+    // the prompt asks for plain numbers, so "12,50" is not read as 1250 and "n/a" is not zero: both are asked for again
+    case 'number':
+      return typeof v === 'number' ? (Number.isFinite(v) ? v : undefined) : numberFrom(String(v), '.')
     case 'boolean': {
       if (typeof v === 'boolean') return v
       const s = String(v).trim().toLowerCase()
