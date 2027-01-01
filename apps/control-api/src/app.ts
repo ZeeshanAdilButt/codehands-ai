@@ -143,6 +143,8 @@ export function createApp(p: Platform, o: AppOptions = {}) {
     const msg = String((e as Error).message ?? e)
     c.set('logged', true)
     p.log.error('request failed', requestFields(c, e, 500))
+    // another product's key is not told the words of an error of the server: they are in the log under this id
+    if (new URL(c.req.url).pathname.startsWith('/v1/x/')) return c.json({ error: 'The server could not do this. Give the request id to the people who run it.', requestId: c.get('requestId') }, 500)
     return c.json({ error: msg, requestId: c.get('requestId') }, 500)
   })
 
