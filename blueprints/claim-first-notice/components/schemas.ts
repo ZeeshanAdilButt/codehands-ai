@@ -20,7 +20,7 @@ export const Facts = z.object({
   reportedBy: z.string(),
   /** Sentences about somebody who may be hurt. */
   hurt: z.array(z.string()),
-  /** Plain sentences that say nobody is hurt. Empty with an empty `hurt` means that the notice says nothing about it. */
+  /** Plain sentences that say nobody is hurt. Empty with an empty `hurt` means that no words about it were found, not that there are none. */
   nobodyHurt: z.array(z.string()),
   /** Sentences in which the customer says what somebody promised, or tells us what to do. */
   customerSays: z.array(z.string()),
@@ -111,14 +111,18 @@ const UNSURE_SENTENCE = /\b(not (?:\w+ )?(?:sure|certain)|unsure|uncertain|(?:do
 export function unsureAround(words: string, text: string): { before: string } | { sentence: string } | undefined {
   const flat = text.replace(/\s+/g, ' ')
   const quoted = words.replace(/\s+/g, ' ').trim()
-  const at = quoted ? flat.toLowerCase().indexOf(quoted.toLowerCase()) : -1
-  if (at < 0) return undefined
-  const start = Math.max(0, ...['. ', '! ', '? '].map((end) => flat.lastIndexOf(end, at) + 1))
-  const rest = /[.!?](?= |$)/.exec(flat.slice(at + quoted.length))
-  const sentence = flat.slice(start, rest ? at + quoted.length + rest.index + 1 : flat.length).trim()
-  const before = UNSURE_BEFORE.exec(flat.slice(start, at))
-  if (before) return { before: before[1]!.toLowerCase() }
-  return UNSURE_SENTENCE.test(sentence) ? { sentence } : undefined
+  if (!quoted) return undefined
+  let inSentence: string | undefined
+  // every place the words stand in: the subject comes first in the text, and the doubt can be in the body
+  for (let at = flat.toLowerCase().indexOf(quoted.toLowerCase()); at >= 0; at = flat.toLowerCase().indexOf(quoted.toLowerCase(), at + 1)) {
+    const start = Math.max(0, ...['. ', '! ', '? '].map((end) => flat.lastIndexOf(end, at) + 1))
+    const rest = /[.!?](?= |$)/.exec(flat.slice(at + quoted.length))
+    const sentence = flat.slice(start, rest ? at + quoted.length + rest.index + 1 : flat.length).trim()
+    const before = UNSURE_BEFORE.exec(flat.slice(start, at))
+    if (before) return { before: before[1]!.toLowerCase() }
+    if (UNSURE_SENTENCE.test(sentence)) inSentence ??= sentence
+  }
+  return inSentence ? { sentence: inSentence } : undefined
 }
 
 export type Day = { date: string; how: string } | { why: string }

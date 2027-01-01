@@ -40,8 +40,8 @@ export default defineComponent({
       // a wrong name is no reason to stop: a partner or a parent often writes
       ...(policy?.sameName === false ? [`${facts.reportedBy} is not the name on the policy`] : []),
       ...(input.receipt == null ? ['No confirmation was sent'] : []),
-      // an empty list of injuries is not the same as "nobody was hurt"
-      ...(facts.hurt.length || facts.nobodyHurt.length ? [] : ['The notice does not say whether anybody was hurt']),
+      // an empty list of injuries is not the same as "nobody was hurt", and the word list does not know every way to say either
+      ...(facts.hurt.length || facts.nobodyHurt.length ? [] : ['No words about anybody being hurt or not hurt were found. Please look in the notice']),
     ]
     return {
       page: {

@@ -200,12 +200,12 @@ describe('somebody who may be hurt', () => {
     expect(hurtIn('A van ran into my car.', 'my son, elbow').hurt).toEqual(['my son, elbow'])
   })
 
-  it('writes in the claim file that a notice says nothing about injuries, so an empty list is not read as nobody', async () => {
+  it('writes in the claim file when no words about injuries were found, so an empty list is not read as nobody', async () => {
     const silent = await run('1', { input: { body: first.replace('11 September', '1 September').replace('Nobody was hurt. ', '') } })
     expect((await boxes(silent.runId)).at(-1)).toBe('open')
-    expect(opened().at(-1)!.openPoints).toContain('The notice does not say whether anybody was hurt')
+    expect(opened().at(-1)!.openPoints).toContain('No words about anybody being hurt or not hurt were found. Please look in the notice')
     await run('1', { input: { body: first.replace('11 September', '2 September') } })
-    expect(opened().at(-1)!.openPoints).not.toContain('The notice does not say whether anybody was hurt')
+    expect(opened().at(-1)!.openPoints).not.toContain('No words about anybody being hurt or not hurt were found. Please look in the notice')
   })
 })
 
@@ -323,6 +323,8 @@ describe('the day of the loss', () => {
     expect(unsureAround('Friday', 'I think it was Friday.')).toEqual({ before: 'i think' })
     expect(unsureAround('11 September 2026', 'It was the 10 or 11 September 2026.')).toEqual({ before: 'or' })
     expect(unsureAround('20 July 2026', 'It was 20 July 2026, but I am not sure of the day.')).toEqual({ sentence: 'It was 20 July 2026, but I am not sure of the day.' })
+    // the subject comes first in the text, and the doubt can stand where the date is written a second time
+    expect(unsureAround('11 September 2026', 'Accident 11 September 2026\n\nHello,\n\nit was around 11 September 2026.')).toEqual({ before: 'around' })
     for (const text of [first, 'I am not sure about the garage. On 11 September 2026 a van ran into my car. I think the driver was in a hurry.', 'My car or the van was parked badly on 11 September 2026.', 'Hello,\n\non 11 September 2026 a question about my car came up.']) expect(unsureAround('11 September 2026', text), text).toBeUndefined()
 
     // a doubt somewhere in the sentence keeps the day and asks a person. A doubt right before the date leaves the day open
