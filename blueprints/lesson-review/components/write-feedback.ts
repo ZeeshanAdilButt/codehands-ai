@@ -20,6 +20,8 @@ export default defineComponent({
     model: modelSpecSchema,
     prompt: z.string().default('write-feedback.main'),
     suggestions: z.number().int().min(1).max(10).default(5).meta({ title: 'Suggestions at most' }),
+    /** The question that cannot be answered without a document on the topic. */
+    facts: z.string().default('facts').meta({ title: 'Id of the question about the facts' }),
     tries: z.number().int().min(1).default(3),
     timeout: z.number().default(120),
   }),
@@ -32,6 +34,8 @@ export default defineComponent({
     settled: OpenPoints,
     /** Passages of the school's own documents. */
     school: z.array(z.any()),
+    /** False when none of them is about the topic of this lesson. */
+    goalsFound: z.boolean().default(true),
   }),
   output: z.object({
     feedback: Feedback,
@@ -42,11 +46,13 @@ export default defineComponent({
   }),
   async run({ input, config, ctx }) {
     const school = input.school as { title?: string; text?: string }[]
-    const agreed = input.agreed.map((p) => ({ ...p, decision: p.judges.find((j) => j.answer !== 'cannot tell')?.answer as string | undefined }))
+    // three judges who had nothing to hold the facts against only agree that the text sounds right
+    const unfounded = input.goalsFound ? [] : input.agreed.filter((p) => p.id === config.facts)
+    const agreed = input.agreed.filter((p) => !unfounded.includes(p)).map((p) => ({ ...p, decision: p.judges.find((j) => j.answer !== 'cannot tell')?.answer as string | undefined }))
     const settled = input.settled.points.map((p) => ({ ...p, decision: said(input.settled.settled[p.id]) }))
     const decided = [...agreed, ...settled].filter((p) => p.decision === 'yes' || p.decision === 'no')
     const toChange = decided.filter((p) => p.decision === 'no')
-    const leftOpen = settled.filter((p) => !p.decision).map((p) => p.question)
+    const leftOpen = [...settled.filter((p) => !p.decision), ...unfounded].map((p) => p.question)
 
     let works: Remark[] = []
     let suggestions: Remark[] = []
@@ -80,8 +86,9 @@ export default defineComponent({
         differed: settled.map((p) => ({ question: p.question, judges: p.judges, settled: p.decision ?? 'left open' })), leftOpen,
       },
       why: [
-        `The judges saw ${input.agreed.length} of ${input.agreed.length + settled.length} points the same way. That is no proof: please read the lesson yourself${sources ? ` and hold it against: ${sources}` : '. None of your own documents was found for it'}`,
-        ...leftOpen.map((q) => `Nobody settled this, so the feedback does not mention it: ${q}`),
+        `The judges saw ${input.agreed.length} of ${input.agreed.length + settled.length} points the same way. That is no proof: please read the lesson yourself${sources ? ` and hold it against: ${sources}` : ''}`,
+        ...(input.goalsFound ? [] : ['Your documents say nothing about this topic, so nobody checked the facts']),
+        ...leftOpen.map((q) => `This is not settled, so the feedback does not mention it: ${q}`),
         ...problems.map((x) => `Left out or not complete: ${x}`),
       ],
       mark: `lesson ${stableHash(input.text.replace(/\s+/g, ' ').trim()).slice(0, 12)}`,

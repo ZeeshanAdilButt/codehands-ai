@@ -106,6 +106,7 @@ nodes:
       agreed: $.nodes.points.agreed
       settled: { first: [$.nodes.settle.data, $.nodes.points.open] }
       school: $.nodes.school.list
+      goalsFound: $.nodes.goals.found
   editor:
     use: reviews/person
     label: Editor approves

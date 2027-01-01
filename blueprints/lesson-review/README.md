@@ -21,7 +21,7 @@ The differences are kept in the feedback with what the editor made of them, so n
 
 ## Why agreement is not enough
 
-Three judges can be wrong together. One of the made-up lessons says that the Moon is 200,000 kilometres away, and it is about [384,400](https://science.nasa.gov/moon/facts/). The school guide says nothing about the distance, so all three judges are content. That is why the editor reads the lesson when they agree, too, and sees which of your documents it was held against.
+Three judges can be wrong together. One of the made-up lessons says that the Moon is 200,000 kilometres away, and it is about 384,400. The school guide says nothing about the distance, so all three judges are content. That is why the editor reads the lesson when they agree, too, and sees which of your documents it was held against.
 
 ## Where a person is asked
 
@@ -30,7 +30,7 @@ Three judges can be wrong together. One of the made-up lessons says that the Moo
 | The judges see a question differently, or cannot answer it | editor | yes, no or does not apply, for each of them |
 | The feedback is written | editor | whether the author gets it; they can change every word |
 | The file has no text, as a photo | editor | they read it themselves |
-| The school has no document on the topic | editor | whether it is judged all the same |
+| The school has no document on the topic | editor | whether it is judged all the same; the question about the facts then stays out of the feedback |
 | The very same text got feedback before | editor | whether it gets a second one |
 
 ## What it never does

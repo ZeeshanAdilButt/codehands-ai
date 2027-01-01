@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
-import { platformFor, seedBlueprint, runBlueprintCase, type Platform } from '@ap/control-api'
+import { combinedFakeModel, platformFor, seedBlueprint, runBlueprintCase, type Platform } from '@ap/control-api'
 import type { ModelRequest } from '@ap/ports'
+import { blueprints } from '../blueprints/index.ts'
 import bp, { lessonModel } from '../blueprints/lesson-review/index.ts'
 
 const T = 'demo'
@@ -19,7 +20,7 @@ async function withModel(name: string, answers: unknown[], answer: (req: ModelRe
     check(await viewOf(p, r.runId), asked, fakes.courses.records)
   } finally { await p.close() }
 }
-const yes = { decision: 'approved', by: 'Ines' }
+const yes = { decision: 'approved' as const, by: 'Ines' }
 
 describe('lesson review blueprint', () => {
   let p: Platform
@@ -50,6 +51,26 @@ describe('lesson review blueprint', () => {
     expect(fakes.courses.records).toHaveLength(before)
   })
 
+  it('gives a second feedback when the editor wants one, and none when they do not', async () => {
+    const before = fakes.courses.records.length
+    const again = (name: string, last: 'approved' | 'rejected') => runBlueprintCase(p, bp, T, { ...caseOf('1 '), name, answers: [yes, { ...yes, decision: last }] })
+    const no = await again('a repeat', 'rejected')
+    expect([no.status, no.path.at(-1)]).toEqual(['finished', 'again'])
+    expect(fakes.courses.records).toHaveLength(before)
+    expect((await again('a second one', 'approved')).path.slice(-3)).toEqual(['seen', 'again', 'store'])
+    expect(fakes.courses.records).toHaveLength(before + 1)
+  })
+
+  it('does not praise the facts of a topic the school has no document for', async () => {
+    const r = await runBlueprintCase(p, bp, T, { ...caseOf('9 '), name: 'judged without goals', answers: [yes] })
+    const view = await viewOf(p, r.runId)
+    expect(r.path.at(-1)).toBe('editor')
+    const { feedback } = outputOf(view, 'notes')
+    expect(feedback.leftOpen).toEqual(["Does what it says agree with the school's own documents?"])
+    expect(feedback.works.map((x: any) => x.point)).not.toContain('facts')
+    expect(view.reviews.at(-1)!.question).toContain('say nothing about this topic, so nobody checked the facts')
+  })
+
   it('keeps in the feedback who saw it differently and what the editor made of it', async () => {
     await run('2 ')
     const { body } = fakes.courses.records.at(-1)
@@ -65,6 +86,10 @@ describe('lesson review blueprint', () => {
     expect(lessonModel({ prompt: '- polite: Is it polite?\n\n<text>\nHi\n</text>', system: 'Read the text as a teacher would.', meta: { promptKey: 'judge.checklist' } } as ModelRequest)).toHaveProperty('error')
   })
 })
+
+it('gets its own stand-in also where all blueprints run together, as in the console', () => withModel('2 ', [], combinedFakeModel(blueprints.map((b) => b.fakeModel)), (view) => {
+  expect(outputOf(view, 'points').open.points.map((x: any) => x.id)).toEqual(['facts'])
+}))
 
 describe('three judges with different eyes', () => {
   it('get the same questions, and every exit of a judge leads on', () => {
@@ -106,7 +131,7 @@ describe('the feedback', () => {
     expect(feedback.leftOpen).toEqual(["Does what it says agree with the school's own documents?"])
     expect(feedback.differed[0].settled).toBe('left open')
     expect([...feedback.works, ...feedback.suggestions].map((x: any) => x.point)).not.toContain('facts')
-    expect(why.join('\n')).toMatch(/Nobody settled this/)
+    expect(why.join('\n')).toMatch(/This is not settled/)
     expect(sent).toEqual([])
   }))
 
