@@ -1,3 +1,4 @@
+import { flat } from './scores.ts'
 import type { SearchMethod, SearchSettings, Strictness } from './types.ts'
 
 const STOP = new Set('a an and are as at be been but by can could did do does for from had has have he her his how i if in into is it its me my no not of on or our she so than that the their them then there these they this to us was we were what when where which who why will with would you your please hi hello thanks thank dear regards'.split(' '))
@@ -42,6 +43,8 @@ export interface IndexedPassage {
   /** Title and headings: a word in them counts twice. */
   head: string
   body: string
+  /** The words of the document alone, without what a model wrote about the passage. `exact` looks only here and in the head. Missing: the body. */
+  own?: string
   /** Of length 1, so that a product of two is their cosine. */
   vector?: number[] | null
 }
@@ -66,6 +69,7 @@ export class PassageIndex {
   private lengths: number[] = []
   private mean = 1
   private shapes: [string, Set<string>][] | undefined
+  private plain: string[] | undefined
   /** The best score of questions that have nothing to do with the documents. */
   readonly noise: { middle: number; spread: number } | undefined
   /** `strangers`: the vectors of `STRANGERS` by the same model. With them the index knows what an unrelated question scores here. */
@@ -128,6 +132,38 @@ export class PassageIndex {
     return [...score].map(([at, s]) => ({ at, score: s.score, match: Math.min(1, s.got / need) })).sort((a, b) => b.score - a.score || a.at - b.at)
   }
 
+  /**
+   * `exact`: the passages that hold the phrases of the question word for word. The score is how often they stand there,
+   * the match the share of the phrases that do.
+   */
+  phrases(question: string, may: (at: number) => boolean): Found[] {
+    const asked = phrasesOf(question)
+    if (!asked.length) return []
+    // a line break between the head and the words, which no phrase has, so that none is found across the two
+    this.plain ??= this.passages.map((p) => `${flat(p.head)}\n${flat(p.own ?? p.body)}`)
+    const out: Found[] = []
+    for (const [at, text] of this.plain.entries()) {
+      if (!may(at)) continue
+      let got = 0
+      let times = 0
+      for (const phrase of asked) {
+        let n = 0
+        for (let i = text.indexOf(phrase); i >= 0; i = text.indexOf(phrase, i + phrase.length)) n++
+        if (n) { got++; times += n }
+      }
+      if (got) out.push({ at, score: times, match: got / asked.length })
+    }
+    return out.sort((a, b) => b.match - a.match || b.score - a.score || a.at - b.at)
+  }
+
+  /** `terms`: the share of the question's words that a passage has. Every word counts the same, however rare it is. */
+  share(question: string, may: (at: number) => boolean): Found[] {
+    const asked = [...new Set(wordsOf(question))]
+    const got = new Map<number, number>()
+    for (const w of asked) for (const [i] of this.terms.get(w) ?? []) if (may(i)) got.set(i, (got.get(i) ?? 0) + 1)
+    return [...got].map(([at, n]) => ({ at, score: n / asked.length, match: n / asked.length })).sort((a, b) => b.score - a.score || a.at - b.at)
+  }
+
   meaning(vector: number[], may: (at: number) => boolean): Found[] {
     const out: Found[] = []
     for (const [at, p] of this.passages.entries()) {
@@ -138,6 +174,16 @@ export class PassageIndex {
     }
     return out.sort((a, b) => b.score - a.score || a.at - b.at)
   }
+}
+
+/**
+ * What `exact` looks for: the parts of a question between quotation marks, or all of it when it has none. Capital
+ * letters, the amount of white space and a mark at either end (`fee?`) do not count.
+ */
+export function phrasesOf(question: string): string[] {
+  const quoted = [...question.matchAll(/"([^"]+)"|\u201c([^\u201d]+)\u201d|\u00ab([^\u00bb]+)\u00bb/g)].map((m) => m[1] ?? m[2] ?? m[3]!)
+  const clean = (s: string) => flat(s).replace(/^[\s.,;:!?"\u201c\u201d\u00ab\u00bb]+|[\s.,;:!?"\u201c\u201d\u00ab\u00bb]+$/g, '')
+  return [...new Set((quoted.length ? quoted : [question]).map(clean).filter(Boolean))]
 }
 
 export function unit(v: number[]): number[] {
@@ -181,8 +227,9 @@ export function order(index: PassageIndex, question: string, o: SearchSettings &
   const all = new Map<number, Ranked>()
   for (const method of new Set(o.methods)) {
     if (method === 'meaning' && !o.vector) continue
-    const found = method === 'meaning' ? index.meaning(o.vector!, may) : index.words(question, method === 'fuzzy', may)
-    const least = method !== 'meaning' ? LEAST[o.strictness].words : index.noise ? index.noise.middle + ABOVE[o.strictness] * index.noise.spread : LEAST[o.strictness].meaning
+    const found = method === 'meaning' ? index.meaning(o.vector!, may) : method === 'exact' ? index.phrases(question, may) : method === 'terms' ? index.share(question, may) : index.words(question, method === 'fuzzy', may)
+    // a number that a person set counts for every method; without one, the level does, as it always did
+    const least = typeof o.least === 'number' ? o.least : method !== 'meaning' ? LEAST[o.strictness].words : index.noise ? index.noise.middle + ABOVE[o.strictness] * index.noise.spread : LEAST[o.strictness].meaning
     for (const [i, f] of found.filter((x) => x.match >= least && x.score > 0).slice(0, o.candidates).entries()) {
       const r = all.get(f.at) ?? { at: f.at, score: 0, match: 0, by: {} }
       r.score += 1 / (RRF + i + 1)

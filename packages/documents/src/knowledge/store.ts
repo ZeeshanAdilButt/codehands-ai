@@ -8,7 +8,7 @@ import { readForKnowledge } from './read.ts'
 import { sortAgain, type Sorted } from './rerank.ts'
 import { flat, mean, ndcgAt, placeOf, recallAt, type RightSource } from './scores.ts'
 import { STRANGERS, PassageIndex, order, pick, unit, type Ranked } from './search.ts'
-import { CHUNK_WAYS, DEFAULT_SETTINGS, SEARCH_METHODS, type Chunk, type ChunkSettings, type Embedder, type EmbeddingChoice, type KnowledgeSettings, type SearchMethod, type SearchSettings } from './types.ts'
+import { CHUNK_WAYS, DEFAULT_SETTINGS, SEARCH_METHODS, type Chunk, type ChunkSettings, type Embedder, type EmbeddingChoice, type KnowledgeSettings, type RerankMode, type SearchMethod, type SearchSettings } from './types.ts'
 
 export interface KnowledgeDocument {
   id: string
@@ -417,11 +417,13 @@ export class KnowledgeStore {
     return unit(vectors[0])
   }
 
-  /** Has a model sort what a search found. An empty list: it said that none of them answers. */
-  private async sorted(held: Held, list: Ranked[], model: Model | undefined, name: string, question: string, signal?: AbortSignal): Promise<{ list: Ranked[]; said: Sorted }> {
+  /** Has a model sort what a search found. An empty list: it said that none of them answers. With `pick`, what it did not name is left out. */
+  private async sorted(held: Pick<Held, 'rows'>, list: Ranked[], model: Model | undefined, name: string, question: string, signal?: AbortSignal, mode: RerankMode = 'sort'): Promise<{ list: Ranked[]; said: Sorted }> {
     const byId = new Map(list.map((r) => [passageId(held.rows[r.at]!), r]))
     const said = model ? await sortAgain(model, name, question, list.map((r) => passageOf(held.rows[r.at]!, r)), signal) : { problem: 'this platform has no model', spent: { tokens: 0, costUsd: 0 } }
-    return { list: said.problem === undefined ? said.order.map((id) => byId.get(id)!) : list, said }
+    if (said.problem !== undefined) return { list, said }
+    // the ones it named come first in its answer, and the ones it left out or was not shown follow
+    return { list: (mode === 'pick' ? said.order.slice(0, said.chosen) : said.order).map((id) => byId.get(id)!), said }
   }
 
   /** The passages that fit a question best, with what each way of searching made of them. */
@@ -455,7 +457,7 @@ export class KnowledgeStore {
     let sorted: KnowledgeAnswer['sorted']
     let named = new Set<Ranked>()
     if (s.rerank && list.length) {
-      const r = await this.sorted(held, list, model, s.rerank, q, signal)
+      const r = await this.sorted(held, list, model, s.rerank, q, signal, s.rerankMode)
       if (r.said.problem !== undefined) warnings.push(`Not sorted again by ${s.rerank}, so the order is that of the search: ${r.said.problem}`)
       else {
         list = r.list
@@ -566,7 +568,7 @@ export class KnowledgeStore {
     const now = ways.find((w) => w.current)
     const methods = now?.methods ?? ['keyword', 'fuzzy']
     const lists = listsOf(held, methods)
-    const { again, asked, why } = await this.sortEach(tenantId, held, questions, lists, rerank, signal)
+    const { again, asked, why } = await this.sortEach(tenantId, held, questions, lists, rerank, signal, s.search.rerankMode)
     if (why && asked.failed === asked.calls) warnings.push(`${rerank} was not compared: ${why}`)
     else {
       if (why) warnings.push(`For ${asked.failed} of ${asked.calls} questions ${rerank} gave no usable answer, and the order of the search was kept: ${why}`)
@@ -579,7 +581,7 @@ export class KnowledgeStore {
   }
 
   /** Has a model sort the list of every question, a few at a time. `why` is the last thing that went wrong. */
-  private async sortEach(tenantId: string, held: Held, questions: KnowledgeQuestion[], lists: Ranked[][], model: string, signal?: AbortSignal) {
+  private async sortEach(tenantId: string, held: Held, questions: KnowledgeQuestion[], lists: Ranked[][], model: string, signal?: AbortSignal, mode?: RerankMode) {
     const again = [...lists]
     const asked = { model, calls: 0, failed: 0, tokens: 0, costUsd: 0 }
     let why = ''
@@ -588,7 +590,7 @@ export class KnowledgeStore {
     for (let at = 0; at < todo.length && (at === 0 || asked.failed < asked.calls); at += TOGETHER) {
       await Promise.all(todo.slice(at, at + TOGETHER).map(async (i) => {
         asked.calls++
-        const r = await this.sorted(held, lists[i]!, this.o.model?.(tenantId), model, questions[i]!.question, signal).catch((e) => {
+        const r = await this.sorted(held, lists[i]!, this.o.model?.(tenantId), model, questions[i]!.question, signal, mode).catch((e) => {
           // the free scores are still worth showing when the limit of the day is reached
           if (!(e instanceof BudgetExceeded)) throw e
           return { list: lists[i]!, said: { problem: e.message, spent: { tokens: 0, costUsd: 0 } } }
@@ -604,7 +606,7 @@ export class KnowledgeStore {
 }
 
 const passageId = (r: Pick<PassageRow, 'document_id' | 'n' | 'of'>) => (r.of > 1 ? `${r.document_id}#${r.n}` : r.document_id)
-const indexOf = (rows: PassageRow[], strangers?: number[][]) => new PassageIndex(rows.map((r) => ({ id: passageId(r), document: r.document_id, tags: r.tags, head: headOf(r.title, r.heading), body: [r.context, textOf(r)].filter(Boolean).join('\n'), vector: r.embedding })), strangers)
+const indexOf = (rows: PassageRow[], strangers?: number[][]) => new PassageIndex(rows.map((r) => ({ id: passageId(r), document: r.document_id, tags: r.tags, head: headOf(r.title, r.heading), body: [r.context, textOf(r)].filter(Boolean).join('\n'), own: textOf(r), vector: r.embedding })), strangers)
 
 /** What is handed over and cited: the words of the document, never the line of context. */
 const textOf = (r: PassageRow) => [r.lead, r.text].filter(Boolean).join('\n')
