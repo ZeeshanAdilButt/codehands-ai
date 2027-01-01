@@ -379,6 +379,10 @@ class Turn {
         cites = []
       }
     }
-    return { answer, found, question, sources: this.sources, cites, steps: this.steps, handover }
+    // `forPerson` is the data of the review when a person takes over: what was asked, what the customer was told and
+    // which documents were found, by title. The passages, the steps and the settings stay in the turn, which has views
+    // of its own. It is in every reply, because a workflow can only give the review box a value that is always there.
+    const forPerson = { question, answer, sources: [...new Set(this.sources.map((x) => x.title))] }
+    return { answer, found, question, sources: this.sources, cites, steps: this.steps, handover, forPerson }
   }
 }

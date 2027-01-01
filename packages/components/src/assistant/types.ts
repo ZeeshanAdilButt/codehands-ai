@@ -86,4 +86,7 @@ export const AssistantReplySchema = z.object({
   cites: z.array(z.number().int()),
   steps: z.array(AssistantStepSchema),
   handover: z.object({ rule: z.enum(HANDOVER_RULES), reason: z.string() }).nullable(),
+  // The data of the review of a handover: titles of documents, and nothing of what was read in them. Always there,
+  // because a workflow may only map a value to the review box that cannot be missing.
+  forPerson: z.object({ question: z.string(), answer: z.string(), sources: z.array(z.string()) }),
 }) satisfies z.ZodType<AssistantReply>

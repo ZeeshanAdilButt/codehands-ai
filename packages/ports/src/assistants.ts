@@ -141,6 +141,14 @@ export interface AssistantReply {
   steps: AssistantStep[]
   /** null, never left out, when the turn stays with the assistant. The reason is for the client's own people. */
   handover: null | { rule: HandoverRule; reason: string }
+  /**
+   * What the person who takes over is given in the review: the full question, what the customer was told, and the
+   * titles of the documents the search found. No passage, no step and no setting: a review is read by everybody who
+   * may read reviews, and they are not all allowed the admin view of a turn. The box puts it in every reply, and it is
+   * used only when `handover` is not null. A reply that was kept before this field was added has none. The person
+   * writes the words for the customer into `answer`.
+   */
+  forPerson?: { question: string; answer: string; sources: string[] }
 }
 
 /** An earlier turn, as the model is shown it. */

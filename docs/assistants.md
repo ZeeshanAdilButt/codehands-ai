@@ -208,12 +208,14 @@ nodes:
   person:
     use: reviews/person
     config: { who: a person, question: "This conversation was passed to a person. ..." }
-    in: { data: $.nodes.answer, why: $.nodes.answer.handover.reason }
+    in: { data: $.nodes.answer.forPerson, why: $.nodes.answer.handover.reason }
 edges:
   - message -> answer
   - answer -> handover
   - handover.yes -> person
 ```
+
+The person box is given `forPerson` of the reply and not the whole reply: see "What the person is given" below.
 
 The settings travel with every message, so a change of settings needs no new deployment. Two things are written
 in the workflow itself: who is asked (`handover.to`), so the workflow is deployed again when that changes, and the
@@ -252,6 +254,34 @@ through the review box. From there on:
 
 The person's words are stored as the review keeps them, so the recording rules of the workspace apply to them too.
 
+### What the person is given
+
+A review is read by everybody in the workspace who may read reviews, and not all of them may have the admin view
+of a turn. So the data of the review of a handover is cut down to three things, which the box writes into every
+reply as `forPerson`:
+
+| Field | What it is |
+| --- | --- |
+| `question` | The full question of the turn: the message as typed, or the follow-up as it was rewritten. |
+| `answer` | What the customer was told (the handover message). The person writes the words for the customer here. |
+| `sources` | The titles of the documents the search found. |
+
+It holds no passage, no step, no score and no setting. A person who needs those opens the conversation on the
+Assistants screen, which shows the admin view of the turn to those who may have it.
+
+What this does not cover yet:
+
+- **The workflow an assistant gets by itself** (above) is wired this way, and that is tested
+  (`tests/assistant-chat.test.ts`). An assistant that was made before this change keeps the workflow it was deployed
+  with, which gives the person the whole reply, until it is deployed again: `PATCH /v1/assistants/:name` with
+  `{ "workflow": null }`.
+- **The blueprints** `help-center-assistant`, `order-desk-assistant` and `staff-policy-assistant`, and a chat
+  workflow that the builder writes, still map the whole reply (`data: $.nodes.answer`) to the person box. Their
+  reviews hold the passages, the steps and the searched question as before. In a workflow of your own, map
+  `$.nodes.answer.forPerson`.
+- **The field `source` of a review** in the review queue is the input of the run. For a turn of a conversation that
+  is the message, the earlier turns and the settings of the assistant (its instructions and its model among them).
+  That was not changed here.
 ## The two views
 
 A stored turn holds everything: the passages, their scores, the steps, the cost. It never leaves the server as it
@@ -310,6 +340,10 @@ The service and the routes are the same server code everywhere, and they use not
   conversation with no customer. Each reads its own and nothing of the other.
 - Assistants that a blueprint sets up, and chat turns as test cases of a blueprint (see
   [blueprints.md](blueprints.md)).
+- The rows of one customer in the tables of an assistant, for the four table tools, a table with another column, a
+  shared table and a table with no column for the customer (`tests/assistant-customer-rows.test.ts`).
+- The data of the review of a handover, for the workflow an assistant gets by itself
+  (`tests/assistant-chat.test.ts`).
 
 **Practice answers**
 
@@ -347,6 +381,9 @@ answer and says nothing about how a real model would do.
 - A turn in which a tool call failed cannot be replayed: the engine keeps no failed calls for a replay.
 - The check of the collections of an assistant runs when it is saved, not when a collection changes. Nothing tells
   the owner of an assistant that a collection it names was removed or shut since; the next turn fails with the reason.
+- The cut data of a handover review in the blueprints and in a chat workflow that the builder writes, and a cut of
+  the field `source` of a review (see "What the person is given").
+- A field for `tableCustomer` on the Assistants screen and in the builder. It is set through the API.
 - The handover rule `model` is in the type and is never given.
 - The phrases that mean "I want a person" and the match of topics are plain English words only.
 - The messages of the test chat in the console are live runs: they count in the numbers and the cost of the
