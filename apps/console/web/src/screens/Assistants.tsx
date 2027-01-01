@@ -201,7 +201,7 @@ function SettingsForm({ d, saved }: { d: Assistant; saved: () => void }) {
             </Field>
           </div>
         </Fact>
-        <Fact title="When a person takes over" hint="Decided by these rules in code, not by the model">
+        <Fact title="When a person takes over" hint="Code applies these rules. It uses the message and what the model reports about its own answer">
           <div className="kn-set">
             <label className="check-row"><input type="checkbox" checked={s.handover.whenAsked} onChange={(e) => hand({ whenAsked: e.target.checked })} /><span>When the customer asks for a person<br /><span className="small muted">The phrases it knows are plain English only.</span></span></label>
             <Field label="After answers in a row that found nothing" help="0 means never."><Input type="number" min={0} value={s.handover.afterMisses} onChange={(e) => hand({ afterMisses: Number(e.target.value) })} /></Field>

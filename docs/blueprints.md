@@ -99,7 +99,7 @@ knowledge:
   - name: acme-notes
     title: Notes for Acme
     customer: acme                  # belongs to one customer: read only in that customer's conversations
-    api: false                      # whether the knowledge API may read it (optional)
+    api: false                      # whether the routes for other products may reach it (optional)
 assistants:
   - name: shop-desk
     title: Shop desk
