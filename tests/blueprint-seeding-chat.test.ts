@@ -195,7 +195,8 @@ describe('a case that is one turn of a chat', () => {
     const plain: Blueprint = { ...sample, start: undefined }
     const input = { assistant: 'shop-desk', message: 'How long may I take to send a parcel back?', settings: (await p.assistants.get(T, 'shop-desk')).settings }
     const bare = await runBlueprintCase(p, plain, T, { name: 'no chat', input, answers: [], expect: { status: 'finished', outputs: {}, customer_view: { text: 'x' } } })
-    expect(bare.problems).toEqual([expect.stringMatching(/its run is not a turn of a conversation/)])
+    // a plain run may not bring the settings of an assistant, so it fails too, and both things are said
+    expect(bare.problems).toEqual([expect.stringMatching(/settings of an assistant are not taken from the input of a run/), expect.stringMatching(/its run is not a turn of a conversation/)])
     await expect(runBlueprintCase(p, sample, T, { ...c, input: { customer: 'acme' } })).rejects.toThrow(/needs a "message"/)
   })
 
