@@ -148,7 +148,9 @@ that none of them answers. Only then the list is cut to the number you want.
   replay takes the passages of the record and asks no model. A question you try on the screen counts for the day's limit of the workspace.
 - `sorted` in the answer says which model read how many passages, and how many of the ones handed over it named itself.
 - With `rerankMode: 'pick'` only the passages the model named are handed over, in its order, and the ones it left out are dropped.
-  This gives fewer passages and trusts the model more. `sort`, the default, is what the points above describe.
+  This gives fewer passages and trusts the model more. An answer whose list holds none of the passages that the search found
+  hands over nothing, and `warnings` says so. A model that cannot be reached, or an answer that holds no list at all or
+  contradicts itself, still leaves the order of the search with every passage. `sort`, the default, is what the points above describe.
 
 It cannot bring up what the search did not find, and every search waits for one more call.
 

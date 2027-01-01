@@ -787,11 +787,18 @@ export class KnowledgeStore {
     return unit(vectors[0])
   }
 
-  /** Has a model sort what a search found. An empty list: it said that none of them answers. With `pick`, what it did not name is left out. */
+  /**
+   * Has a model sort what a search found. An empty list: it said that none of them answers. With `pick`, what it did not
+   * name is left out, also when it named none of them without saying so. A model that cannot be asked, or whose answer is
+   * no list, leaves the order of the search.
+   */
   private async sorted(held: Pick<Held, 'rows'>, list: Ranked[], model: Model | undefined, name: string, question: string, signal?: AbortSignal, mode: RerankMode = 'sort'): Promise<{ list: Ranked[]; said: Sorted }> {
     const byId = new Map(list.map((r) => [passageId(held.rows[r.at]!), r]))
     const said = model ? await sortAgain(model, name, question, list.map((r) => passageOf(held.rows[r.at]!, r)), signal) : { problem: 'this platform has no model', spent: { tokens: 0, costUsd: 0 } }
-    if (said.problem !== undefined) return { list, said }
+    if (said.problem !== undefined) {
+      if (mode === 'pick' && said.unnamed) return { list: [], said: { order: [], chosen: 0, read: said.unnamed.read, spent: said.spent, namedNothing: true } }
+      return { list, said }
+    }
     // the ones it named come first in its answer, and the ones it left out or was not shown follow
     return { list: (mode === 'pick' ? said.order.slice(0, said.chosen) : said.order).map((id) => byId.get(id)!), said }
   }
@@ -833,7 +840,8 @@ export class KnowledgeStore {
         list = r.list
         named = new Set(list.slice(0, r.said.chosen))
         sorted = { model: s.rerank, read: r.said.read, chosen: 0 }
-        if (!list.length) warnings.push(`${s.rerank} read ${r.said.read === 1 ? 'the one passage' : `the best ${r.said.read} passages`} that the search found and said that ${r.said.read === 1 ? 'it does not answer' : 'none of them answers'} this.`)
+        if (r.said.namedNothing) warnings.push(`${s.rerank} is set to pick and named none of the passages that the search found, so none is handed over.`)
+        else if (!list.length) warnings.push(`${s.rerank} read ${r.said.read === 1 ? 'the one passage' : `the best ${r.said.read} passages`} that the search found and said that ${r.said.read === 1 ? 'it does not answer' : 'none of them answers'} this.`)
       }
     }
     const picked = pick(held.index, list, s)
@@ -948,9 +956,10 @@ export class KnowledgeStore {
     const now = ways.find((w) => w.current)
     const methods = now?.methods ?? ['keyword', 'fuzzy']
     const lists = listsOf(held, methods)
-    const { again, asked, why } = await this.sortEach(tenantId, held, questions, lists, rerank, signal, s.search.rerankMode)
+    const { again, asked, why, none } = await this.sortEach(tenantId, held, questions, lists, rerank, signal, s.search.rerankMode)
     if (why && asked.failed === asked.calls) warnings.push(`${rerank} was not compared: ${why}`)
     else {
+      if (none) warnings.push(namedNothingWords(none, asked.calls, rerank))
       if (why) warnings.push(`For ${asked.failed} of ${asked.calls} questions ${rerank} gave no usable answer, and the order of the search was kept: ${why}`)
       const mine = rerank === s.search.rerank
       if (mine && now) now.current = false
@@ -965,6 +974,7 @@ export class KnowledgeStore {
     const again = [...lists]
     const asked = { model, calls: 0, failed: 0, tokens: 0, costUsd: 0 }
     let why = ''
+    let none = 0
     const todo = lists.flatMap((l, i) => (l.length ? [i] : []))
     // a model that answers none of the first ones will not answer the others either
     for (let at = 0; at < todo.length && (at === 0 || asked.failed < asked.calls); at += TOGETHER) {
@@ -979,9 +989,10 @@ export class KnowledgeStore {
         asked.tokens += r.said.spent.tokens
         asked.costUsd += r.said.spent.costUsd
         if (r.said.problem !== undefined) { asked.failed++; why = r.said.problem }
+        else if (r.said.namedNothing) none++
       }))
     }
-    return { again, asked, why }
+    return { again, asked, why, none }
   }
 
   // ---- the test bench: two complete settings side by side, with what each one found, took and cost ----
@@ -1105,7 +1116,7 @@ export class KnowledgeStore {
     const index = rows === held.rows && !measure ? held.index : indexOf(rows, spent.strangers)
     const sorter = search.rerank ? this.o.model?.(tenantId) : undefined
     if (search.rerank && !sorter) warnings.push(`${search.rerank} was not asked, and the order of the search was kept: this platform has no model`)
-    const asked = { calls: 0, failed: 0, tokens: 0, costUsd: 0, why: '' }
+    const asked = { calls: 0, failed: 0, none: 0, tokens: 0, costUsd: 0, why: '' }
     const lists: Ranked[][] = []
     const ms: number[] = []
     for (const q of questions) {
@@ -1121,12 +1132,16 @@ export class KnowledgeStore {
         const r = await this.sorted({ rows }, list, sorter, search.rerank, text, signal, search.rerankMode)
         asked.tokens += r.said.spent.tokens
         asked.costUsd += r.said.spent.costUsd
-        if (r.said.problem !== undefined) { asked.failed++; asked.why = r.said.problem } else list = r.list
+        if (r.said.problem !== undefined) { asked.failed++; asked.why = r.said.problem } else {
+          list = r.list
+          if (r.said.namedNothing) asked.none++
+        }
       }
       ms.push(performance.now() - from)
       lists.push(list)
     }
     if (asked.failed) warnings.push(`For ${asked.failed} of ${asked.calls} questions ${search.rerank} gave no usable answer, and the order of the search was kept: ${asked.why}`)
+    if (asked.none) warnings.push(namedNothingWords(asked.none, asked.calls, search.rerank!))
     const s = scoresOf({ index, rows }, right, lists, search)
     const handed = lists.map((l) => pick(index, l, search).length)
     return {
@@ -1167,7 +1182,8 @@ function apartWords(rows: PassageRow[], right: RightSource[][], how: string): st
   return n ? [`${n === 1 ? 'A sentence that answers a question is' : `${n} sentences that answer a question are`} in no single passage ${how}, so no search can find ${them} and the scores count ${them} as not found. Give a shorter sentence, or look at another way of cutting.`] : []
 }
 const goneWords = (gone: number) => `${gone === 1 ? 'A sentence that answers a question is' : `${gone} sentences that answer a question are`} no longer in the document. Any passage of it counted instead.`
-const round2 = (n: number) => Math.round(n * 100) / 100
+const namedNothingWords = (n: number, of: number, model: string) => `For ${n} of ${of} questions ${model} named none of the passages that the search found. It is set to pick, so none was handed over.`
+const round2 =(n: number) => Math.round(n * 100) / 100
 
 /**
  * Why a run may not read a base, or undefined when it may. The words name the base as the box named it and nothing of
