@@ -240,7 +240,7 @@ cases:
           - "owners from 25 percent: only application.pdf says Mara Ostrel, Jonas Verrin, and nothing else confirms it"
 
   - name: 13 the list says what each shareholder is
-    description: Vantor Maritime has no legal form in its name. The list calls it a company, so it is not taken for a person, and the analyst is asked who owns it.
+    description: Dunmarrow Maritime has no legal form in its name. The list calls it a company, so it is not taken for a person, and the analyst is asked who owns it.
     input:
       messageId: <f13@quillmere.example>
       from: Petra Lundh <petra@quillmere.example>
@@ -256,10 +256,10 @@ cases:
       path: [application, documents, text, readable, read, text, readable, read, text, readable, read, company, register, line_up, compare, open_points, analyst]
       outputs:
         company.file.owners: [{ how: 60 percent directly, name: Mara Ostrel, person: the paper says so, percent: 60 }]
-        open_points.why: ["Vantor Maritime holds 40 percent, and no document shows who owns it"]
+        open_points.why: ["Dunmarrow Maritime holds 40 percent, and no document shows who owns it"]
 
   - name: 14 a legal form with dots, and a name that could be either
-    description: The list says nothing about what its shareholders are. "B.V." is read as a legal form. "Vantor Capital" is not clearly a person, so the analyst is asked and it is not put among the owners.
+    description: The list says nothing about what its shareholders are. "B.V." is read as a legal form. "Dunmarrow Capital" is not clearly a person, so the analyst is asked and it is not put among the owners.
     input:
       messageId: <f14@quillmere.example>
       from: Petra Lundh <petra@quillmere.example>
@@ -276,5 +276,5 @@ cases:
       outputs:
         company.file.owners: [{ how: 60 percent directly, name: Mara Ostrel, person: by the name only, percent: 60 }]
         open_points.why:
-          - Vantor B.V. holds 25 percent, and no document shows who owns it
-          - 'Vantor Capital holds 15 percent, and it is not certain whether it is a person or a company: its name has the word "capital". It is not among the owners here'
+          - Dunmarrow B.V. holds 25 percent, and no document shows who owns it
+          - 'Dunmarrow Capital holds 15 percent, and it is not certain whether it is a person or a company: its name has the word "capital". It is not among the owners here'

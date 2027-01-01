@@ -180,7 +180,7 @@ describe('who owns the company', () => {
   })
 
   it('takes no company for a person who owns, whatever its legal form and however it is written', async () => {
-    const names = ['Vantor B.V.', 'Vantor S.A.', 'Vantor S.p.A.', 'Vantor Partners LP', 'Vantor Group', 'Vantor Foundation', 'Stichting Vantor', 'Vantor Corp.', 'Vantor Co', 'Vantor Capital', 'Vantor Pty', 'Vantor UG', 'Vantor GmbH & Co. KG', 'Vantor Holding', 'Vantor, Inc.', 'Vantor Sp. z o.o.']
+    const names = ['Dunmarrow B.V.', 'Dunmarrow S.A.', 'Dunmarrow S.p.A.', 'Dunmarrow Partners LP', 'Dunmarrow Group', 'Dunmarrow Foundation', 'Stichting Dunmarrow', 'Dunmarrow Corp.', 'Dunmarrow Co', 'Dunmarrow Capital', 'Dunmarrow Pty', 'Dunmarrow UG', 'Dunmarrow GmbH & Co. KG', 'Dunmarrow Holding', 'Dunmarrow, Inc.', 'Dunmarrow Sp. z o.o.']
     for (const name of names) {
       const r = await work(list('A Ltd', ['Mara Ostrel: 60', `${name}: 40`]))
       expect(r.file.owners.map((o: any) => o.name), name).toEqual(['Mara Ostrel'])
@@ -190,23 +190,23 @@ describe('who owns the company', () => {
   })
 
   it('goes by what the paper says a holder is, before it looks at the name', async () => {
-    const holders = ['Mara Ostrel: 60', 'Vantor Maritime: 40']
-    const told = await work(list('A Ltd', holders, 'list.pdf', ['Mara Ostrel: person', 'Vantor Maritime: company']))
+    const holders = ['Mara Ostrel: 60', 'Dunmarrow Maritime: 40']
+    const told = await work(list('A Ltd', holders, 'list.pdf', ['Mara Ostrel: person', 'Dunmarrow Maritime: company']))
     expect(told.file.owners).toEqual([{ name: 'Mara Ostrel', percent: 60, how: '60 percent directly', person: 'the paper says so' }])
-    expect(told.points).toEqual([{ point: 'owner: Vantor Maritime', what: 'Vantor Maritime holds 40 percent, and no document shows who owns it' }])
-    expect(told.special).toEqual(['Vantor Maritime holds 40 percent'])
+    expect(told.points).toEqual([{ point: 'owner: Dunmarrow Maritime', what: 'Dunmarrow Maritime holds 40 percent, and no document shows who owns it' }])
+    expect(told.special).toEqual(['Dunmarrow Maritime holds 40 percent'])
     // the limit of a rule that is this simple: a company named like a person, on a paper that says nothing
     const silent = await work(list('A Ltd', holders))
-    expect(silent.file.owners.map((o: any) => [o.name, o.person])).toEqual([['Mara Ostrel', 'by the name only'], ['Vantor Maritime', 'by the name only']])
+    expect(silent.file.owners.map((o: any) => [o.name, o.person])).toEqual([['Mara Ostrel', 'by the name only'], ['Dunmarrow Maritime', 'by the name only']])
     // "person" ends a question, so the quoted words have to say it
     const claimed = list('A Ltd', holders, 'list.pdf', ['Mara Ostrel: person'])
     claimed.nodes.read.quotes.owner_kinds = ['Mara Ostrel 600 60 %']
     expect((await work(claimed)).file.owners[0].person).toBe('by the name only')
-    const legal = list('A Ltd', holders, 'list.pdf', ['Vantor Maritime: person'])
-    legal.nodes.read.quotes.owner_kinds = ['Vantor Maritime legal person 40 %']
+    const legal = list('A Ltd', holders, 'list.pdf', ['Dunmarrow Maritime: person'])
+    legal.nodes.read.quotes.owner_kinds = ['Dunmarrow Maritime legal person 40 %']
     expect((await work(legal)).file.owners[1].person).toBe('by the name only')
     // words that do not hold the name are not used, and the analyst sees the line
-    const elsewhere = list('A Ltd', holders, 'list.pdf', ['Vantor Maritime: company'])
+    const elsewhere = list('A Ltd', holders, 'list.pdf', ['Dunmarrow Maritime: company'])
     elsewhere.nodes.read.quotes.owner_kinds = ['company']
     expect((await work(elsewhere)).points.map((x: any) => x.point)).toEqual(['kind: list.pdf'])
   })
@@ -217,10 +217,10 @@ describe('who owns the company', () => {
       expect(r.file.owners.map((o: any) => o.name), name).toEqual(['Mara Ostrel'])
       return r.points.map((x: any) => `${x.point} | ${x.what}`)
     }
-    expect(await unsure('Vantor')).toEqual(['kind: Vantor | Vantor holds 40 percent, and it is not certain whether it is a person or a company: its name is one word. It is not among the owners here'])
+    expect(await unsure('Dunmarrow')).toEqual(['kind: Dunmarrow | Dunmarrow holds 40 percent, and it is not certain whether it is a person or a company: its name is one word. It is not among the owners here'])
     expect(await unsure('Unit 7 Traders')).toEqual([expect.stringMatching(/^kind: Unit 7 Traders \| .*its name has a number or a sign in it/)])
     expect(await unsure('Ostrel & Verrin')).toEqual([expect.stringMatching(/^kind: Ostrel & Verrin \| /)])
-    expect(await unsure('Vantor Group')).toEqual([expect.stringMatching(/^kind: Vantor Group \| .*its name has the word "group"/)])
+    expect(await unsure('Dunmarrow Group')).toEqual([expect.stringMatching(/^kind: Dunmarrow Group \| .*its name has the word "group"/)])
     expect(await unsure('Jo Example Ltd', ['Jo Example Ltd: person'])).toEqual([expect.stringMatching(/^kind: Jo Example Ltd \| .*the paper calls it a person, and its name ends like the name of a company/)])
   })
 

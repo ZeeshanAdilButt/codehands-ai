@@ -5,4 +5,4 @@ Date                    1 December 2026
 
 Shareholder             Kind              Shares    Part
 Mara Ostrel             natural person    600       60 %
-Vantor Maritime         company           400       40 %
+Dunmarrow Maritime      company           400       40 %

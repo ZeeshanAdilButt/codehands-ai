@@ -43,7 +43,7 @@ The rule is a simple one, and it can be wrong.
 
 What this cannot do:
 
-- A company with a name like a person's, such as "Vantor Maritime", on a paper that does not say what it is, is taken for a person. It shows in the file as `by the name only`. If your papers do not say what a shareholder is, have the analyst look at each of these.
+- A company with a name like a person's, such as "Dunmarrow Maritime", on a paper that does not say what it is, is taken for a person. It shows in the file as `by the name only`. If your papers do not say what a shareholder is, have the analyst look at each of these.
 - A person whose last name is also a legal form, such as "Co" or "Se", is taken for a company. The analyst is asked who owns it and has to say that it is a person.
 - The list of legal forms is not complete, and the model that reads the paper can miss what the paper says.
 
