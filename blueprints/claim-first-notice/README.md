@@ -17,7 +17,7 @@ It is an example to start from. It does not claim to meet any law or standard fo
 ## What this does
 
 1. An email arrives. An AI sorts it: a vehicle, a home, unclear, or no claim at all.
-2. The customer gets a fixed confirmation that their message is here. No AI writes it, and it promises nothing.
+2. The customer gets a fixed confirmation that their message is here. No AI writes it, and it promises nothing, also not that somebody will write again.
 3. An AI takes out the policy number, the day, the place and what happened, each with the words it was read from. A value whose words are not in the email is not taken.
 4. Code goes over the email a second time. It works out the day from the date of the email ("last Friday"), and looks for words about somebody who may be hurt. Only a plain sentence such as "Nobody was hurt." counts as nobody. "Nobody else was hurt" and "nobody was hurt except my wife" go to the handler.
 5. The policy is looked up. Plain facts are written down: known or not, in force on that day or not, the same name or not.
@@ -51,7 +51,7 @@ The notices already taken in are kept in a data table, `claim_notices_seen`. In 
 
 ## What you can tune
 
-- The confirmation: a fixed text on the step `receipt`. Your legal department may want to read it.
+- The confirmation: a fixed text on the step `receipt`. Your legal department may want to read it. When you add a promise to it, such as "we will write to you", add the step that keeps it.
 - The papers for each kind of loss: the setting `papers` in `workflows/claim-motor.yaml` and `workflows/claim-home.yaml`.
 - The times on `desk`, `again` and `no_loss`, and how long the policy system is tried again, on `policy`.
 - Whose day counts for "yesterday": `timezone` on the step `facts`.
@@ -67,6 +67,7 @@ For another kind of loss, copy one of the two specialist workflows and give it a
 - A notice that says nothing about injuries is opened without a question. Its claim file then has the open point "The notice does not say whether anybody was hurt", so an empty list is not read as nobody.
 - The date of an email is what the sender's mail program says, and it can be wrong. That is why a day that was worked out is shown with the words and the date it came from.
 - An email carries no sign here that a program sent it. An automatic note that quotes a notice can be taken for one and get a confirmation. Keep such notes out with a rule in your mailbox.
+- Nothing here writes to the customer a second time. The papers that are still needed stand in the claim file, and a person has to ask the customer for them.
 - Attached files are not opened here. A file whose name fits is named as a hint.
 - A policy number that a handler fills in is not looked up again, and the claim file says so. What is written about the policy is then still for the number that was looked up, and the file says that too.
 - A day that a handler corrects is compared again, in code, with the first and last day of the policy that was looked up. The sentence about the old day is replaced. When that cannot be done (another policy number, words that are no date, a policy system that did not answer), the sentence is taken out and the open points say that the policy was not compared with the new day.

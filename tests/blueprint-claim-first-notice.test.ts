@@ -69,6 +69,13 @@ describe('the confirmation', () => {
     expect(sent().at(-1)!.inReplyTo).toBe(`<again-${n}@post.example>`)
   })
 
+  it('promises nothing, because no step writes to the customer a second time', () => {
+    const text = /\n {2}receipt:\n[\s\S]*?\n {6}text: \|\n([\s\S]*?)\n\n {2}mail:/.exec(notices.workflowYaml)![1]!
+    expect(text).toContain('only confirms that your message is here')
+    expect(text).not.toMatch(/\b(we will|we'll|we shall|you will|next|soon|shortly|within|in touch|get back)\b/i)
+    expect(notices.workflowYaml.match(/use: actions\/send-email/g)).toHaveLength(1)
+  })
+
   it('is out once while the policy system is down, and the run goes on when that is back', async () => {
     const before = sent().length
     let id = ''
