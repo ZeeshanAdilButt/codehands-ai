@@ -1,11 +1,12 @@
 import { createHash } from 'node:crypto'
-import { BadRequestError, ConflictError, NotFoundError } from '@ap/core'
-import type { Database, DatabaseRoot, Documents, KnowledgeAnswer, KnowledgePassage, KnowledgeReader, ToolScope } from '@ap/ports'
+import { BadRequestError, BudgetExceeded, ConflictError, NotFoundError } from '@ap/core'
+import type { Database, DatabaseRoot, Documents, KnowledgeAnswer, KnowledgePassage, KnowledgeReader, Model, ToolScope } from '@ap/ports'
 import type { DocumentReader } from '../types.ts'
 import { chunkText, type SourceText } from './chunk.ts'
 import { readForKnowledge } from './read.ts'
+import { sortAgain, type Sorted } from './rerank.ts'
 import { flat, mean, ndcgAt, placeOf, recallAt, type RightSource } from './scores.ts'
-import { STRANGERS, PassageIndex, order, pick, rank, unit, type Ranked } from './search.ts'
+import { STRANGERS, PassageIndex, order, pick, unit, type Ranked } from './search.ts'
 import { CHUNK_WAYS, DEFAULT_SETTINGS, SEARCH_METHODS, type Chunk, type ChunkSettings, type Embedder, type EmbeddingChoice, type KnowledgeSettings, type SearchMethod, type SearchSettings } from './types.ts'
 
 export interface KnowledgeDocument {
@@ -48,6 +49,8 @@ export interface KnowledgeQuestion { id: number; question: string; documents: st
 export interface WayScore {
   chunk: ChunkSettings
   methods: SearchMethod[]
+  /** The model that sorted the passages again, when one was asked. */
+  rerank: string | null
   /** The way the knowledge base is set to now. */
   current: boolean
   passages: number
@@ -71,6 +74,13 @@ export interface WayScore {
   /** The same among the first `REACH` passages, and 0 where nothing is right. */
   reachable: number[]
 }
+export interface Comparison {
+  questions: KnowledgeQuestion[]
+  ways: WayScore[]
+  warnings: string[]
+  /** What it took to ask a model to sort. `failed`: the questions it gave no usable answer for. */
+  asked?: { model: string; calls: number; failed: number; tokens: number; costUsd: number }
+}
 
 const NAME = /^[a-z0-9][a-z0-9-]{0,59}$/
 const MOST_CHARACTERS = 2_000_000
@@ -80,6 +90,8 @@ const MOST_QUESTIONS = 200
 const LONGEST_QUESTION = 4000
 const AT_ONCE = 64
 const MOST_QUOTES = 10
+/** Questions a model is asked about at the same time. */
+const TOGETHER = 4
 /** How far down the list a right passage is looked for to say whether sorting again could help. */
 export const REACH = 30
 
@@ -96,7 +108,7 @@ interface PassageRow { document_id: string; n: number; heading: string; lead: st
 /** The documents a workspace answers from: kept, cut into passages, and searched. */
 export class KnowledgeStore {
   private held = new Map<string, Held>()
-  constructor(private o: { root: DatabaseRoot; documents: Documents; reader: DocumentReader; embedder?: Embedder }) {}
+  constructor(private o: { root: DatabaseRoot; documents: Documents; reader: DocumentReader; embedder?: Embedder; /** For calls that belong to no run. */ model?: (tenantId: string) => Model }) {}
 
   private db(tenantId: string) {
     return this.o.root.forTenant(tenantId)
@@ -343,11 +355,18 @@ export class KnowledgeStore {
     return unit(vectors[0])
   }
 
+  /** Has a model sort what a search found. An empty list: it said that none of them answers. */
+  private async sorted(held: Held, list: Ranked[], model: Model | undefined, name: string, question: string, signal?: AbortSignal): Promise<{ list: Ranked[]; said: Sorted }> {
+    const byId = new Map(list.map((r) => [passageId(held.rows[r.at]!), r]))
+    const said = model ? await sortAgain(model, name, question, list.map((r) => passageOf(held.rows[r.at]!, r)), signal) : { problem: 'this platform has no model', spent: { tokens: 0, costUsd: 0 } }
+    return { list: said.problem === undefined ? said.order.map((id) => byId.get(id)!) : list, said }
+  }
+
   /** The passages that fit a question best, with what each way of searching made of them. */
-  async search(tenantId: string, base: string, question: string, o: Partial<SearchSettings> & { tags?: string[]; signal?: AbortSignal } = {}): Promise<KnowledgeAnswer> {
+  async search(tenantId: string, base: string, question: string, o: Partial<SearchSettings> & { tags?: string[]; signal?: AbortSignal; model?: Model } = {}): Promise<KnowledgeAnswer> {
     const db = this.db(tenantId)
     const b = await this.base(db, base)
-    const { tags, signal, ...own } = o
+    const { tags, signal, model = this.o.model?.(tenantId), ...own } = o
     const s: SearchSettings = { ...b.settings.search, ...Object.fromEntries(Object.entries(own).filter(([, v]) => v !== undefined)) }
     const q = question.trim().slice(0, LONGEST_QUESTION)
     const warnings: string[] = []
@@ -370,8 +389,22 @@ export class KnowledgeStore {
         warnings.push(`Not searched by meaning: ${(e as Error).message}`)
       }
     }
-    const passages = rank(held.index, q, { ...s, methods, vector, tags }).map((r) => passageOf(held.rows[r.at]!, r))
-    return { found: passages.length > 0, passages, searched: methods, warnings }
+    let list = order(held.index, q, { ...s, methods, vector, tags })
+    let sorted: KnowledgeAnswer['sorted']
+    let named = new Set<Ranked>()
+    if (s.rerank && list.length) {
+      const r = await this.sorted(held, list, model, s.rerank, q, signal)
+      if (r.said.problem !== undefined) warnings.push(`Not sorted again by ${s.rerank}, so the order is that of the search: ${r.said.problem}`)
+      else {
+        list = r.list
+        named = new Set(list.slice(0, r.said.chosen))
+        sorted = { model: s.rerank, read: r.said.read, chosen: 0 }
+        if (!list.length) warnings.push(`${s.rerank} read ${r.said.read === 1 ? 'the one passage' : `the best ${r.said.read} passages`} that the search found and said that ${r.said.read === 1 ? 'it does not answer' : 'none of them answers'} this.`)
+      }
+    }
+    const picked = pick(held.index, list, s)
+    if (sorted) sorted.chosen = picked.filter((r) => named.has(r)).length
+    return { found: picked.length > 0, passages: picked.map((r) => passageOf(held.rows[r.at]!, r)), searched: methods, warnings, ...(sorted ? { sorted } : {}) }
   }
 
   reader(scope: ToolScope): KnowledgeReader {
@@ -412,9 +445,10 @@ export class KnowledgeStore {
 
   /**
    * How each way of cutting and searching does on the questions. Other ways of cutting are tried in memory, so nothing
-   * is changed; by meaning only the passages as they are now can be tried, because others have no vectors.
+   * is changed; by meaning only the passages as they are now can be tried, because others have no vectors. A model that
+   * sorts again is asked only when `rerank` names it, once for each question, because that costs money.
    */
-  async compare(tenantId: string, base: string, signal?: AbortSignal): Promise<{ questions: KnowledgeQuestion[]; ways: WayScore[]; warnings: string[] }> {
+  async compare(tenantId: string, base: string, { signal, rerank }: { signal?: AbortSignal; rerank?: string } = {}): Promise<Comparison> {
     const db = this.db(tenantId)
     const b = await this.base(db, base)
     const questions = await this.questions(tenantId, base)
@@ -443,10 +477,9 @@ export class KnowledgeStore {
       return there.length ? there.map((x) => ({ document, quote: x.text, grade: x.grade })) : [{ document, grade: 2 }]
     }))
     if (gone) warnings.push(`${gone === 1 ? 'A sentence that answers a question is' : `${gone} sentences that answer a question are`} no longer in the document. Any passage of it counted instead.`)
-    const score = (held: Pick<Held, 'index' | 'rows'>, chunk: ChunkSettings, methods: SearchMethod[], current: boolean): WayScore => {
-      const lists = questions.map((q, i) => order(held.index, q.question, { ...s.search, methods, vector: vectors?.[i] }))
-      return { chunk, methods, current, passages: held.rows.length, ...scoresOf(held, right, lists, s.search) }
-    }
+    const listsOf = (held: Pick<Held, 'index'>, methods: SearchMethod[]) => questions.map((q, i) => order(held.index, q.question, { ...s.search, methods, vector: vectors?.[i] }))
+    const score = (held: Pick<Held, 'index' | 'rows'>, chunk: ChunkSettings, methods: SearchMethod[], current: boolean): WayScore =>
+      ({ chunk, methods, rerank: null, current, passages: held.rows.length, ...scoresOf(held, right, listsOf(held, methods), s.search) })
     const same = (a: SearchMethod[]) => [...a].sort().join() === [...s.search.methods].sort().join()
     const wordWays: SearchMethod[][] = [['keyword'], ['keyword', 'fuzzy']]
     const allWays: SearchMethod[][] = [...wordWays, ...(vectors ? ([['meaning'], ['keyword', 'fuzzy', 'meaning']] as SearchMethod[][]) : [])]
@@ -458,7 +491,47 @@ export class KnowledgeStore {
       const rows = docs.flatMap((d) => chunkText(d.source, chunk).map((c, i) => ({ ...c, document_id: d.id, n: i + 1, title: d.title, tags: d.tags, of: 1, embedding: null })))
       if (rows.length <= MOST_PASSAGES) ways.push(score({ rows, index: indexOf(rows) }, chunk, words.length ? words : ['keyword', 'fuzzy'], false))
     }
-    return { questions, ways, warnings }
+    if (!rerank) {
+      if (s.search.rerank) warnings.push(`${s.search.rerank} was not asked here, because that costs money. These are the scores before it sorts.`)
+      return { questions, ways, warnings }
+    }
+    const now = ways.find((w) => w.current)
+    const methods = now?.methods ?? ['keyword', 'fuzzy']
+    const lists = listsOf(held, methods)
+    const { again, asked, why } = await this.sortEach(tenantId, held, questions, lists, rerank, signal)
+    if (why && asked.failed === asked.calls) warnings.push(`${rerank} was not compared: ${why}`)
+    else {
+      if (why) warnings.push(`For ${asked.failed} of ${asked.calls} questions ${rerank} gave no usable answer, and the order of the search was kept: ${why}`)
+      const mine = rerank === s.search.rerank
+      if (mine && now) now.current = false
+      const { reach, reachable } = scoresOf(held, right, lists, s.search)
+      ways.push({ chunk: s.chunk, methods, rerank, current: mine, passages: held.rows.length, ...scoresOf(held, right, again, s.search), reach, reachable })
+    }
+    return { questions, ways, warnings, asked }
+  }
+
+  /** Has a model sort the list of every question, a few at a time. `why` is the last thing that went wrong. */
+  private async sortEach(tenantId: string, held: Held, questions: KnowledgeQuestion[], lists: Ranked[][], model: string, signal?: AbortSignal) {
+    const again = [...lists]
+    const asked = { model, calls: 0, failed: 0, tokens: 0, costUsd: 0 }
+    let why = ''
+    const todo = lists.flatMap((l, i) => (l.length ? [i] : []))
+    // a model that answers none of the first ones will not answer the others either
+    for (let at = 0; at < todo.length && (at === 0 || asked.failed < asked.calls); at += TOGETHER) {
+      await Promise.all(todo.slice(at, at + TOGETHER).map(async (i) => {
+        asked.calls++
+        const r = await this.sorted(held, lists[i]!, this.o.model?.(tenantId), model, questions[i]!.question, signal).catch((e) => {
+          // the free scores are still worth showing when the limit of the day is reached
+          if (!(e instanceof BudgetExceeded)) throw e
+          return { list: lists[i]!, said: { problem: e.message, spent: { tokens: 0, costUsd: 0 } } }
+        })
+        again[i] = r.list
+        asked.tokens += r.said.spent.tokens
+        asked.costUsd += r.said.spent.costUsd
+        if (r.said.problem !== undefined) { asked.failed++; why = r.said.problem }
+      }))
+    }
+    return { again, asked, why }
   }
 }
 
@@ -468,7 +541,7 @@ const indexOf = (rows: PassageRow[], strangers?: number[][]) => new PassageIndex
 const textOf = (r: PassageRow) => [r.lead, r.text].filter(Boolean).join('\n')
 
 /** What the lists a way of searching gave are worth, one list for each question. */
-function scoresOf(held: Pick<Held, 'index' | 'rows'>, right: RightSource[][], lists: Ranked[][], o: SearchSettings): Omit<WayScore, 'chunk' | 'methods' | 'current' | 'passages'> {
+function scoresOf(held: Pick<Held, 'index' | 'rows'>, right: RightSource[][], lists: Ranked[][], o: SearchSettings): Omit<WayScore, 'chunk' | 'methods' | 'rerank' | 'current' | 'passages'> {
   const handed = (list: Ranked[]) => list.map((r) => ({ document: held.rows[r.at]!.document_id, text: textOf(held.rows[r.at]!) }))
   const each = lists.map((list, i) => {
     const sources = right[i]!

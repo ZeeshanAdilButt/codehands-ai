@@ -31,6 +31,8 @@ export interface SearchSettings {
   perDocument: number
   /** How well a passage must fit before it counts as found. */
   strictness: Strictness
+  /** The model that sorts the best passages again and may say that none of them answers. Null: the search decides alone, for free. */
+  rerank: string | null
 }
 
 export const EMBEDDING_PROVIDERS = ['openai', 'compatible'] as const
@@ -49,7 +51,7 @@ export interface KnowledgeSettings {
 
 export const DEFAULT_SETTINGS: KnowledgeSettings = {
   chunk: { by: 'headings', size: 1200, overlap: 150 },
-  search: { methods: ['keyword', 'fuzzy'], take: 4, candidates: 30, perDocument: 2, strictness: 'normal' },
+  search: { methods: ['keyword', 'fuzzy'], take: 4, candidates: 30, perDocument: 2, strictness: 'normal', rerank: null },
   embedding: null,
 }
 

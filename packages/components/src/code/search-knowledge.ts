@@ -28,6 +28,7 @@ export default defineComponent({
     })),
     searched: z.array(z.string()),
     warnings: z.array(z.string()),
+    sorted: z.object({ model: z.string(), read: z.number(), chosen: z.number() }).optional(),
   }),
   async run({ input, config, ctx }) {
     const question = [input.question, input.more].filter((x) => x?.trim()).join('\n')

@@ -7,7 +7,8 @@ import type { Platform } from './platform.ts'
 import type { RouteKit } from './quality-routes.ts'
 
 const Chunk = z.object({ by: z.enum(CHUNK_WAYS), size: z.number().int().min(100).max(8000), overlap: z.number().int().min(0).max(2000) })
-const Search = z.object({ methods: z.array(z.enum(SEARCH_METHODS)).min(1), take: z.number().int().min(1).max(20), candidates: z.number().int().min(1).max(200), perDocument: z.number().int().min(1).max(20), strictness: z.enum(STRICTNESS) })
+const ModelName = z.string().trim().min(1).max(200)
+const Search = z.object({ methods: z.array(z.enum(SEARCH_METHODS)).min(1), take: z.number().int().min(1).max(20), candidates: z.number().int().min(1).max(200), perDocument: z.number().int().min(1).max(20), strictness: z.enum(STRICTNESS), rerank: ModelName.nullable() })
 const Embedding = z.object({ provider: z.enum(EMBEDDING_PROVIDERS), model: z.string().trim().min(1).max(200) })
 const Quote = z.object({ document: z.string().max(80), text: z.string().min(1).max(2000), grade: z.union([z.literal(1), z.literal(2)]).optional() })
 const Tags = z.array(z.string().max(60)).max(20)
@@ -76,5 +77,5 @@ export function mountKnowledge<E extends { Variables: { tenant: string; role: st
   app.get(`${at}/questions`, async (c: Context<E>) => c.json(await s.questions(k.t(c), q(c, 'base'))))
   app.post(`${at}/questions`, async (c: Context<E>) => c.json(await s.addQuestion(k.t(c), q(c, 'base'), await k.json(c, z.object({ question: z.string().min(1).max(4000), documents: z.array(z.string()).max(50), quotes: z.array(Quote).max(10).optional() }))), 201))
   app.delete(`${at}/questions/:id`, async (c: Context<E>) => c.json(await s.dropQuestion(k.t(c), q(c, 'base'), Number(q(c, 'id')) || 0)))
-  app.post(`${at}/compare`, async (c: Context<E>) => c.json(await s.compare(k.t(c), q(c, 'base'), c.req.raw.signal)))
+  app.post(`${at}/compare`, async (c: Context<E>) => c.json(await s.compare(k.t(c), q(c, 'base'), { ...(await k.json(c, z.object({ rerank: ModelName.optional() }))), signal: c.req.raw.signal })))
 }
