@@ -337,5 +337,5 @@ workspace, within its lists.
 - Removing a collection, switching a document off, the versions of a document, the saved questions and the test
   bench, for a key. These are in the console.
 - Making or removing an assistant, and changing what it may read, with a key.
-- Giving a turn back to the day's count when the message is refused because the earlier one is still being answered.
+- An API keys page in the client view. The agency console has one.
 - Rate limits other than chat turns per day, and a count of what a key stored or searched.

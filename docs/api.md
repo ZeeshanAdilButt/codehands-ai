@@ -739,7 +739,9 @@ their `detail`. The run of a turn is read through the run routes (`GET /v1/runs/
 Keys for other products, made and revoked by the client's own people. A key lets another product (a shop, a portal, a
 help widget's server) call the routes under `/v1/x` for one workspace. These three routes are for people: they need the
 permission `members.manage`, which the agency owner and the client's admin hold (the same one that guards members and
-invitations), and the workspace comes from `x-tenant-id` as on every other route.
+invitations), and the workspace comes from `x-tenant-id` as on every other route. In the console they are on the API
+keys page, under Settings, which the agency owner sees. The client view has no such page yet: a client's admin makes a
+key through these routes.
 
 | Call | Body | Answer |
 | --- | --- | --- |

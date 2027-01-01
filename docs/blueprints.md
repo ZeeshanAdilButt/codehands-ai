@@ -21,6 +21,10 @@ Everything here runs in the demo engine with fakes. No blueprint calls a paid mo
 | `lesson-review` | education, training, publishing | A lesson draft is judged by three judges with the same questions and different eyes. Where they differ is shown and settled by a person, then the author gets a few suggestions | an editor, for every draft | 11 cases, passing |
 | `business-customer-file` | banking, payments, leasing | The papers of a new business customer are read, held against each other and the company register, and the owners worked out through other companies and trusts. It opens no account, gives no risk score and is not a compliance product | analyst, and a second person for the unusual files | 14 cases, passing |
 | `record-migration` | modernization, software, wholesale | An export of an old system moves to a new one. A long-running agent only proposes what the old fields mean, code converts, and the new system is read back and compared with what was written. The old system is only read | owner of the data, and two people sign | 9 cases, passing |
+| `help-center-assistant` | online shops, software, any team with a help center | A chat that answers from help articles, with the passage and the link of each source | the support team, on request and after two answers in a row that found nothing | 7 cases, passing |
+| `order-desk-assistant` | wholesale, distribution, suppliers | A chat that reads the order list, answers from the shipping and returns pages, and reads what was agreed with a customer only in that customer's conversations | the order desk lead, on request and for damaged goods or complaints | 11 cases, passing |
+| `staff-policy-assistant` | any company | A chat for staff that answers from internal policies and shows the asker no sources | the office manager, on the rules in the blueprint | 7 cases, passing |
+| `claim-check` | any company that approves expense claims | A claim is laid beside the rule documents, with the words of each rule quoted. It approves and refuses nothing | the finance lead, for every claim | 4 cases, passing |
 
 Run them:
 
@@ -126,7 +130,11 @@ When it is set up (`seedBlueprint`, and the console when a workspace takes a blu
 | An assistant, by `seedBlueprint` | made through the assistant service, after the workflow is live | put back to the blueprint where the title, the workflow or a setting the blueprint names differs. Settings the blueprint does not name stay |
 | An assistant, by the console | made once the workflow it names is live in the workspace (a draft is not enough); until then it is skipped | left as it is |
 
-The console only makes drafts of a blueprint's workflow. So an assistant that runs the blueprint's own workflow (no `workflow` in blueprint.yaml) is not there after the console took the blueprint: it is made by the first setup call after a person moved the draft to live on the Deployments screen, and the console does not say so yet. An assistant with `workflow: assistant-<name>` is there at once, because the assistant service deploys that workflow itself. For that form, `access.workflows` of its collections has to list `assistant-<name>`, and a handover is the one of the standard workflow.
+The console only makes drafts of a blueprint's workflow. So an assistant that runs the blueprint's own workflow (no `workflow` in blueprint.yaml) is not there right after the console took the blueprint. The console says which assistants are waiting and why. When the draft is moved to live on the Deployments screen or in the Playground, it asks for them again (`POST /api/workflows/:name/assistants`), and says what it made. A version made live another way (the API, a script, a rollback) does not ask; the next test run of the example or of the folder does. An assistant with `workflow: assistant-<name>` is there at once, because the assistant service deploys that workflow itself. For that form, `access.workflows` of its collections has to list `assistant-<name>`, and a handover is the one of the standard workflow.
+
+A second workflow made from the same chat blueprint, under another name, gets no assistant of its own: the assistant of that name exists and answers with the first workflow, and the console says so. Add one under Assistants if the second workflow needs it.
+
+Two things to know when `seedBlueprint` is run again: it adds a new version of each prompt the blueprint brings, every time, and it puts an assistant back to what the blueprint names.
 
 ### tests/cases.yaml
 
@@ -350,6 +358,10 @@ Nothing else changes: the blueprint calls the tool by name. On Windows a `claude
 | `tests/blueprint-invoice-matching.test.ts` | nothing posted until a person approves, one bill per invoice, exact reasons in the review, retry on a decimal comma |
 | `tests/blueprint-support-ticket-triage.test.ts` | only suggestions reach the help desk, senior edit is kept, invented articles rejected |
 | `tests/blueprint-seeding-chat.test.ts` | the sample in `tests/e2e/chat-sample`: settings, access, customer and questions of a collection applied; set up twice; wrong settings refused; an assistant on the blueprint's workflow and on one of its own; chat cases with both views; practice answers; two chat models combined; the console path |
+| `tests/blueprint-help-center-assistant.test.ts` | what setup makes, the search settings measured against the defaults, what a customer is shown and never shown, the count of misses, the scripted model leaves other blueprints' turns alone |
+| `tests/blueprint-order-desk-assistant.test.ts` | what setup makes, the order list asked with number and postcode, what of an order a customer is shown, one customer's collection read only in that customer's conversations, handover by topic in code |
+| `tests/blueprint-staff-policy-assistant.test.ts` | its own cases, the bench questions, the collection kept to its workflow and closed to other products, no source or score shown to the asker |
+| `tests/blueprint-claim-check.test.ts` | its own cases, no assistant made, every claim waits for a person, quotes come from passages that were found, no model asked when no rule was found |
 | `tests/blueprint-lead-qualifying.test.ts` | hot lead message names the owner, one record per email, spam files nothing, label corrected |
 | `tests/blueprint-document-intake.test.ts` | typed fields stored with the original kept, nothing stored with a gap, footer date found on the second look |
 | `tests/blueprint-referral-letters.test.ts` | nothing sent before a yes, the address only from the list, no patient in the question, out of office and a colleague's mail do not end the wait, queue and priority always start empty, one entry per letter |
