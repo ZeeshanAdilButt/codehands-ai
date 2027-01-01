@@ -21,7 +21,7 @@ const LOOKS: Look[] = [
   { topic: 'Instructions', words: /The Provider handles Personal Data only on the written instructions of the Customer/, rate: fine('Only on written instructions, as the rule asks.') },
   { topic: 'Confidentiality', words: /Everyone who works with Personal Data is bound to confidentiality in writing/, rate: fine('Everyone is bound in writing.') },
   { topic: 'Security', words: /The Provider keeps the security measures listed in Annex A for all systems/, rate: (_f, attached) => {
-    const left = inAttached(attached, /Clause 3\.1 does not\s+apply to the test systems/)
+    const left = inAttached(attached, /(?:Clause|Section) 3\.1 does not\s+apply to the test systems/)
     return left ? { rating: 'not accepted', reason: 'An annex leaves out the test systems, and the rule wants all systems.', quote: left } : { rating: 'standard', reason: 'The measures are in an annex and count for all systems.' }
   } },
   { topic: 'Breach notice', words: /tells the Customer about a breach of Personal Data within (\d+) hours/, rate: (f) => (Number(f[1]) <= 24 ? { rating: 'standard', reason: `${f[1]} hours are within the rule.` } : Number(f[1]) <= 48 ? { rating: 'accepted fallback', reason: `${f[1]} hours are the fallback.` } : { rating: 'not accepted', reason: `${f[1]} hours are too long.` }) },

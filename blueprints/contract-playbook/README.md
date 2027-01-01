@@ -13,7 +13,7 @@ Somebody goes through every incoming contract from start to end to find the few 
 ## What this does
 
 1. A contract arrives as a file. Its text is read exactly as it is.
-2. **Code cuts it at the clause numbers and annexes.** Each clause gets what changes its meaning: the definitions it uses, the clauses it refers to, and the places that refer to it, such as "clause 3.1 does not apply to annex B".
+2. **Code cuts it at the clause numbers and annexes.** Each clause gets what changes its meaning: the definitions it uses, the clauses it refers to, and the places that refer to it, such as "clause 3.1 does not apply to annex B". A reference is read when it is written as clause, section, article, paragraph, cl. or § with a number, in capitals or not. A number with a dot that could not be tied to a clause is named to the lawyer.
 3. For each clause the workflow **finds your rules** that may fit in the playbook.
 4. A model compares the clause with them: standard, accepted fallback, not accepted, or not covered. One clause can hold several duties, and each gets a finding of its own.
 5. **Code checks every finding.** The quoted words must be in the contract, and the rule must be one that was found. If not, the model is asked again. If it never works out, the lawyer is told to read that clause.
@@ -58,6 +58,7 @@ Your rules go into the knowledge base **Contract playbook** on the Knowledge scr
 - A quote proves that the words are there. It does not prove that the model read them right, and it does not find what the model overlooked.
 - The search finds your rules by their words. A rule that uses quite other words than the contract can be missed, and its clause is then "not covered". If the topic is a required one, it also shows as missing.
 - Definitions are found when they are written like `"Fees" means ...`. Contracts without clause numbers go to the lawyer.
+- A reference that is written in another way, such as "item 3.1" or "3.1 above", is not read, and nothing is attached because of it. The lawyer gets a warning when such a number is the number of a clause. A whole number, as in "item 3", gives no warning. "Article 28 of the GDPR" is taken for the law and not for clause 28 of the contract.
 - A sentence that speaks to an AI reader is shown to the lawyer when it is written in one of the usual ways. Any other is still in the list as text of its clause.
 
 ## How we test it
