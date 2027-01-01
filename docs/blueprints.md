@@ -15,6 +15,8 @@ Everything here runs in the demo engine with fakes. No blueprint calls a paid mo
 | `document-intake` | legal, property, insurance, hr, finance | Contracts and forms become typed records; missing required fields go to the back office | back office | 7 cases, passing |
 | `nordline-intake` | wholesale, distribution | The mixed mailbox of a made-up wholesaler. Orders as sheets, PDFs or typed into the email are read, checked line by line against the ERP and booked once. Packing lists are checked too | order desk | 15 cases, passing |
 | `wrong-delivery` | wholesale, distribution | From a complaint to a credit note. It asks the customer once for what is missing, waits days for the reply, works out the credit in code | one person, two above 500 | 7 cases, passing |
+| `contract-playbook` | legal, insurance, finance, services | Each clause of an incoming contract is held against your own playbook, with the words and the rule beside it. Required topics that no clause is about are named. No legal advice | a lawyer, for every contract | 12 cases, passing |
+| `lesson-review` | education, training, publishing | A lesson draft is judged by three judges with the same questions and different eyes. Where they differ is shown and settled by a person, then the author gets a few suggestions | an editor, for every draft | 11 cases, passing |
 
 Run them:
 
@@ -211,4 +213,6 @@ Nothing else changes: the blueprint calls the tool by name. On Windows a `claude
 | `tests/blueprint-lead-qualifying.test.ts` | hot lead message names the owner, one record per email, spam files nothing, label corrected |
 | `tests/blueprint-document-intake.test.ts` | typed fields stored with the original kept, nothing stored with a gap, footer date found on the second look |
 | `tests/blueprint-code-change.test.ts` | events streamed into the log, source repository untouched, one pull request with the patch, failure fed to the second try, replay starts no agent, copies removed |
+| `tests/blueprint-contract-playbook.test.ts` | nothing filed until the lawyer approves, also when the lawyer step is removed, no text filed twice, a missing topic with its rule, invented quotes and rules refused, no word lost when the contract is cut |
+| `tests/blueprint-lesson-review.test.ts` | nothing reaches the author until the editor approves, the three judges get the same questions and do not see each other, differences are kept, unsettled points stay out, praise and suggestions fit what was decided |
 | `tests/runner.test.ts` | the runner against the fake executable: both flag sets, private copy, diff, tests, timeout, crash, env, event cap, parsers |
