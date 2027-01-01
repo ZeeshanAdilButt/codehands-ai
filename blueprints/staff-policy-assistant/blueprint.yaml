@@ -10,8 +10,8 @@ knowledge:
     why: the internal policies the assistant answers from
     settings:
       chunk: { by: headings, size: 900, overlap: 0 }
-      search: { methods: [keyword, exact, terms], take: 4 }
-    settings_why: Each clause of a policy has its own heading and number, so a passage is one clause. Staff quote clauses by number, so besides the usual word search there is one that finds quoted words exactly as written and one that counts how many of the words of a question are there.
+      search: { methods: [keyword, exact], take: 4 }
+    settings_why: Each clause of a policy has its own heading and number, so a passage is one clause. Besides the usual word search there is one that finds quoted words exactly as written, and the bench question about "stays with them" gets the right clause first only with it. Typing mistakes are left out, because with them a bench question that no document answers got a passage. The share of words was tried too. It changed no score on the bench questions and handed over more passages, so it is left out.
     access: { workflows: [staff-policy-assistant] }
     # internal documents: no other product reaches them
     api: false
@@ -27,6 +27,8 @@ knowledge:
         document: devices
       - question: 'What does "WT-3" say?'
         document: work-trips
+      - question: 'Which clause says "stays with them"?'
+        document: visitors
       - question: What is the hotel limit per night in the capital?
         document: work-trips
       - question: Who has to approve a new subscription?

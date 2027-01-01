@@ -24,7 +24,7 @@ describe('staff policy assistant blueprint', () => {
 
   it('finds the right document for every bench question it can answer, and nothing for the two it cannot', async () => {
     const r = await p.knowledge.bench(T, 'staff-policies', { a: {}, b: {}, by: 'test' })
-    expect(r.a).toMatchObject({ answerable: 8, unanswerable: 2, recall: 1 })
+    expect(r.a).toMatchObject({ answerable: 9, unanswerable: 2, recall: 1, mrr: 1 })
     const none = staff.knowledge[0]!.questions.filter((q) => !q.documents.length)
     for (const q of none) {
       expect((await search(q.question)).passages, q.question).toEqual([])
