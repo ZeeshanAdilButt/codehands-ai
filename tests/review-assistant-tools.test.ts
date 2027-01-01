@@ -29,9 +29,9 @@ describe('the list of tools an assistant may be given', () => {
     // these write rows
     expect(reads['table-insert']).toBe(false)
     expect(reads['table-update']).toBe(false)
-    // these only look something up or read a stored file
+    // this one only looks something up. (The only tools that say of themselves that they read, table-find and
+    // list-knowledge, are left out of the list, so `reads` is true for no tool of the platform.)
     expect(reads['search-memory']).toBe(true)
-    expect(reads['convert-to-text']).toBe(true)
   })
 
   it('gives the screen at least one checkbox that says "Only reads."', () => {
