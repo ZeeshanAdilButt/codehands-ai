@@ -361,7 +361,7 @@ export async function createPlatform(o: PlatformOptions = {}) {
   // ---- assistants: end ----
 
   // ---- api keys: begin (this block belongs to the keys lane) ----
-  const apiKeys = new ApiKeyService({ root })
+  const apiKeys = new ApiKeyService({ root, clock: o.clock })
   // ---- api keys: end ----
 
   const defaultMailboxFactory = async (tenantId: string, src: { name: string; settings: Record<string, any> }): Promise<Mailbox | undefined> => {
