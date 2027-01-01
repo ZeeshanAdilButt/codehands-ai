@@ -2,7 +2,17 @@ import { workingValue } from '@ap/ports'
 import { NotFoundError, newId } from '@ap/core'
 import type { Clock, DatabaseRoot, Model, Replayer } from '@ap/ports'
 import { scoreRun, testRules, type BoxJudge, type DeploymentService, type FieldRule, type PromptService } from '@ap/services'
+import type { JudgeService } from './judges.ts'
+import { joinOrders, summarizePairs, type PairSummary } from './pairwise.ts'
 import { QualityError, iso, parseModelJson, pickPath } from './util.ts'
+
+/** The new texts of a box beside the old ones, for a field that a judge with questions scores. */
+export interface TextComparison extends PairSummary {
+  path: string
+  judgeId: string
+  /** Cases where the two texts could not be compared, such as a replay that did not finish. */
+  notCompared: number
+}
 
 export interface CaseDelta {
   caseId: string
@@ -26,6 +36,8 @@ export interface PromptProposal {
   candidateScore: number | null
   scoreDiff: number | null
   details: CaseDelta[]
+  /** Old against new text, asked in both orders. Empty when no judge with questions is among the scoring rules. */
+  comparison: TextComparison[]
   createdVersion: number | null
   createdBy: string | null
   decidedBy: string | null
@@ -59,7 +71,28 @@ export class ProposalService {
     private clock: Clock = { now: () => new Date() },
     private judge?: BoxJudge,
     private executionKey?: Buffer,
+    private texts?: Pick<JudgeService, 'list' | 'compare'>,
   ) {}
+
+  /** A better score says that more texts passed; this says whether the new ones read better, and whether they only got longer. */
+  private async compareTexts(tenantId: string, workflow: string, rules: FieldRule[], cases: { id: string }[], before: Map<string, { runId?: string }>, after: Map<string, { runId?: string }>): Promise<TextComparison[]> {
+    if (!this.texts) return []
+    const withQuestions = new Set((await this.texts.list(tenantId, workflow)).filter((j) => j.kind === 'checklist').map((j) => j.id))
+    const out: TextComparison[] = []
+    for (const r of rules) {
+      if (r.type !== 'judge' || !withQuestions.has(r.judgeId)) continue
+      const pairs = []
+      for (const c of cases) {
+        const [a, b] = [before.get(c.id)?.runId, after.get(c.id)?.runId]
+        const got = a && b ? await this.texts.compare(tenantId, r.judgeId, a, b).catch(() => undefined) : undefined
+        // two answers with the same place: the order decided. Equal texts are not asked about and have no answers
+        const order = got?.answers.length === 2 && joinOrders(got.answers[0]!.better, got.answers[1]!.better).order
+        if (got) pairs.push({ result: got.result === 'tie' ? 'tie' as const : got.result === 'b' ? 'better' as const : 'worse' as const, oldLength: got.lengthA, newLength: got.lengthB, order })
+      }
+      out.push({ path: r.path, judgeId: r.judgeId, ...summarizePairs(pairs), notCompared: cases.length - pairs.length })
+    }
+    return out
+  }
 
   /** What went wrong lately: test cases that miss on the baseline replay, and failed live runs. */
   private async evidence(tenantId: string, workflow: string, misses: { name: string; input: unknown; expected: unknown; score: number; misses: string[] }[], max: number) {
@@ -73,9 +106,9 @@ export class ProposalService {
   /** Replays the test set on a bundle, with one prompt's text replaced when `candidate` is given. */
   private async scoreSet(tenantId: string, cases: any[], rules: FieldRule[], bundleId: string, key: string, candidate: string | undefined, pick?: string) {
     const db = this.root.forTenant(tenantId)
-    const scores = new Map<string, { score: number; misses: string[] }>()
+    const scores = new Map<string, { score: number; misses: string[]; runId?: string }>()
     for (const c of cases) {
-      let r = { score: 0, misses: ['replay did not finish'] }
+      let r: { score: number; misses: string[]; runId?: string } = { score: 0, misses: ['replay did not finish'] }
       try {
         const rep = await this.replayer.replay({ tenantId, sourceRunId: c.source_run_id, bundleId, useBundlePrompts: true, promptTexts: candidate === undefined ? undefined : { [key]: candidate }, allowLiveModel: true })
         if (rep.status === 'finished') {
@@ -83,7 +116,7 @@ export class ProposalService {
           const out = workingValue([tenantId, rep.runId, 'output'], row.output, row.private_output, this.executionKey)
           const expected = workingValue([tenantId, c.id, 'expected'], c.expected, c.private_expected, this.executionKey)
           const s = await scoreRun({ tenantId, runId: rep.runId, expected, actual: pickPath(out, pick), rules, judge: this.judge })
-          r = { score: s.score, misses: s.misses }
+          r = { score: s.score, misses: s.misses, runId: rep.runId }
         } else r.misses = [`replay ended as ${rep.status}`]
       } catch (e) {
         r.misses = [String((e as Error).message)]
@@ -125,14 +158,15 @@ export class ProposalService {
 
     const after = await this.scoreSet(tenantId, cases, rules, bundleId, o.key, candidate, o.pick)
     const details: CaseDelta[] = cases.map((c) => ({ caseId: c.id, name: c.name, baseline: before.get(c.id)?.score ?? 0, candidate: after.get(c.id)?.score ?? 0, diff: (after.get(c.id)?.score ?? 0) - (before.get(c.id)?.score ?? 0) }))
+    const comparison = await this.compareTexts(tenantId, o.workflow, rules, cases as { id: string }[], before, after)
     const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length
     const baselineScore = mean(details.map((d) => d.baseline))
     const candidateScore = mean(details.map((d) => d.candidate))
     const id = newId('pp')
     await db.query(
-      `insert into prompt_proposals (tenant_id, id, workflow, prompt_key, bundle_id, base_version_id, base_text, candidate_text, rationale, cases, baseline_score, candidate_score, score_diff, details, created_by, created_at)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::jsonb,$15,$16)`,
-      [tenantId, id, o.workflow, o.key, bundleId, base.id, base.text, candidate, typeof parsed?.rationale === 'string' ? parsed.rationale : null, cases.length, baselineScore, candidateScore, candidateScore - baselineScore, JSON.stringify(details), o.by ?? null, this.clock.now().toISOString()],
+      `insert into prompt_proposals (tenant_id, id, workflow, prompt_key, bundle_id, base_version_id, base_text, candidate_text, rationale, cases, baseline_score, candidate_score, score_diff, details, created_by, created_at, comparison)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::jsonb,$15,$16,$17::jsonb)`,
+      [tenantId, id, o.workflow, o.key, bundleId, base.id, base.text, candidate, typeof parsed?.rationale === 'string' ? parsed.rationale : null, cases.length, baselineScore, candidateScore, candidateScore - baselineScore, JSON.stringify(details), o.by ?? null, this.clock.now().toISOString(), JSON.stringify(comparison)],
     )
     return (await this.get(tenantId, id))!
   }
@@ -140,7 +174,7 @@ export class ProposalService {
   private toProposal(r: any): PromptProposal {
     return {
       id: r.id, workflow: r.workflow, promptKey: r.prompt_key, bundleId: r.bundle_id, status: r.status, baseText: r.base_text, candidateText: r.candidate_text, rationale: r.rationale,
-      cases: r.cases, baselineScore: r.baseline_score, candidateScore: r.candidate_score, scoreDiff: r.score_diff, details: r.details, createdVersion: r.created_version,
+      cases: r.cases, baselineScore: r.baseline_score, candidateScore: r.candidate_score, scoreDiff: r.score_diff, details: r.details, comparison: r.comparison ?? [], createdVersion: r.created_version,
       createdBy: r.created_by, decidedBy: r.decided_by, createdAt: iso(r.created_at)!, decidedAt: iso(r.decided_at),
     }
   }

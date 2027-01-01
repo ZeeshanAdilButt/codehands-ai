@@ -26,6 +26,7 @@ import { ACCEPT_NEW_KEY, checkExecutionKey, keyFromFile } from './execution-key.
 import { DeployedComponents } from './deployed-components.ts'
 import { embedderFrom } from './embeddings.ts'
 import { chatApis, type ChatApiId, type SavedChatKey } from './chat-apis.ts'
+import { meteredModel } from './metered-model.ts'
 
 export interface PlatformOptions {
   /** Real Postgres. Without it, embedded PGlite is used (in memory, or in `dataDir`). */
@@ -217,7 +218,7 @@ export async function createPlatform(o: PlatformOptions = {}) {
   // documents: convert-to-text now reads PDF, Word, Excel (and scans with Docling) and keeps the pages
   const reader = o.reader ?? ReaderChain.fromEnv(env)
   const documentStore = new DocumentStore({ root, documents, reader })
-  const knowledge = new KnowledgeStore({ root, documents, reader, embedder: o.embedder ?? embedderFrom(chatProviders, o.modelFetch) })
+  const knowledge = new KnowledgeStore({ root, documents, reader, embedder: o.embedder ?? embedderFrom(chatProviders, o.modelFetch), model: (tenantId) => meteredModel(model, budgets, tenantId) })
   const mcp = o.mcpSources?.length ? await connectMcpSources(o.mcpSources, vault) : undefined
   const ALLOWED_STDIO_ENV = new Set(['SLACK_BOT_TOKEN', 'SLACK_TEAM_ID'])
   const mcpConnector: McpConnector =

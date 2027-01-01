@@ -6,7 +6,8 @@ from the library, or makes bundles that an older version cannot run, says so.
 
 ## [Unreleased]
 
-Rollback: a workflow with a `flow/wait`, `agents/read-file` or `flow/run-workflow` box does not run on an older version. Cancel its waiting runs first. An
+Rollback: a workflow with a `flow/wait`, `agents/read-file` or `flow/run-workflow` box does not run on an older version. Nor does one with `code/gather`,
+`code/compare-answers`, `agents/judge`, `code/reconcile`, or the quotes, lists and subject of `agents/extract-fields` and `code/fill-letter`. Cancel its waiting runs first. An
 older version does not know `due_in` and `need` of `reviews/person`: it waits without an end, and takes one yes where two
 are asked for, so answer those reviews first. The database change only adds, so an older version can use the database.
 
@@ -15,14 +16,21 @@ The Customers part of it: the version before is meant to read this database (not
 the version before, so if it is delivered a second time it starts a second run; and a customer text saved while the version
 before runs has no number after the next upgrade: it is used, but the screen says "not in use" until it is saved again.
 
+The judges part of it (not tried with an old build): the version before asks a judge with questions or passages with one plain
+prompt, without votes and examples. It reads a stored "unsure" as not passed. Marks of several people show as the one they decided.
+
 ### Added
 
 - A Licence screen in the desktop app for a key sold through Polar: activate, check and remove. A licence adds the client report on the Cost screen: one page with your company name and the runs, results and decisions of a workspace. Everything else stays free. Both are off until the app is built with `JIFFY_POLAR_ORGANIZATION`. See `docs/desktop.md`.
 - **In your browser**: app.codehandsai.com runs the console and the engine in one browser tab, without a server. Workflows, runs, documents and your own API key are stored in that browser. It uses practice systems; real connections, your own code, Claude Code and Codex need the desktop app or a server. See `apps/web/README.md`.
 - **Knowledge**: documents that workflows answer from. Add PDF, Word, Excel, Markdown, text, CSV or web page files, see how they are cut into passages, try a question, and compare ways to search on your own questions. Search by words (BM25), words with typing mistakes, and meaning (embeddings from OpenAI or a server of your own such as Ollama). The step is `code/search-knowledge`; the run page shows the passages it found. See `docs/knowledge.md`.
+- **Knowledge, better search**: Compare ways to search says in words which way is better, with separate scores for finding, for the order and for staying silent, and the number of questions behind each. A question can name the sentence that answers it. Two things you can switch on with a model of your choice, both off by default: a model that sorts the best passages again and may say that none of them answers, and a line of context for each passage that only the search reads. Two migrations (312, 313) add columns to the knowledge tables and change no data.
 - The support example answers from documents under Knowledge instead of a table of articles. A workflow that was deployed before keeps its table.
 - A website, codehandsai.com, in the folder `site`, and the first Windows app to download from the releases page.
 - `agents/read-file` reads any attachment, scans and photos too: files with text are read as before, and only pages without text go to a Claude model such as Haiku.
+- Two blueprints: `referral-letters` for medical practices (a letter is checked for gaps, the sender is asked once after a person agreed, and a person sets every queue and priority) and `claim-first-notice` for insurers (a loss reported by email is confirmed, compared with the policy and opened as a claim file, with a motor and a home specialist workflow). Each has a second look in code for what a reader can miss: another patient line or date of birth in a letter, and words about an injury in a notice. Tested with stand-in models and systems only.
+- With `quotes`, `agents/extract-fields` does not take a date that is another day than the words it was read from give. It goes to `doubts`, as a value without words does. A workflow without `quotes` reads as before.
+- `triggers/email` gives the `date` of the mail when it has one.
 - A second sample in `clients/demo-shop`: expense claims, from an emailed receipt to a row on the Data screen, with a script to show it to people.
 - The file of a sample, such as a PDF order, opens from Review and from its run. Before, it said that the run has no such document.
 - Every prompt that Ask AI writes says that what comes in is data, as the prompts of the examples do, so a note hidden in a document or an email is not followed.
@@ -80,9 +88,23 @@ before runs has no number after the next upgrade: it is used, but the screen say
   what is live are marked. Versions shows the files each version runs with.
 - Workflows can run with the Claude Code or Codex on your own computer, without an API key: **Run workflows with** in AI
   settings, or one click on Home. A run says who answered. Existing deployments keep practice answers until you change them.
+- Steps for any trade: `code/gather` (one list out of a loop, and what is missing from it), `code/compare-answers` (where sources agree and differ), `agents/judge` (rates a text against your questions; the cases it cannot tell go to a person) and `code/reconcile` (what should be there against what is there). `agents/extract-fields` and `code/fill-letter` moved from two blueprints into the library. Extract fields can check in code that the words of each value are in the text, and take lists. A client folder with a component of its own under one of the four new names has to rename it. See "Parts for any trade" in `docs/extending.md`.
+- The settings of these steps are fields on the canvas, such as the questions of a judge, instead of JSON.
+- Judges for texts with no single right answer, under Quality and through the API: small questions instead of one verdict, several votes with "not sure" for a person to decide, every claim checked against the passages the run kept, two texts compared in both orders, and examples from people's marks. Each person has a mark of their own, with reasons, and a calibration says how far people agree with each other. A changed judge is a draft until a person uses it, and two versions are compared on the same runs. Judges from before keep working. Under Quality you start from a ready checklist (lesson, customer reply, report, summary), try the judge on a run, mark runs one after the other, and read in words how far the judge can be relied on, or that there are too few marks to say. A question can ask that its yes is shown (`needsQuote: true`): a yes without words of the text then counts as "cannot tell". Without it a yes counts as before, and the judge step and the judge screen say of every yes that quoted nothing that nothing shows it. A judge does not pass what it did not check: a number that its claim leaves out, a claim whose words are not in the text and a contradiction without words of the passage go to a person. An example is left out when the run to judge is a replay of it or has the same text. Using a version is refused without a reason when a marked bad run is left with no question of a person that caught it, or when such a question goes that was never tried on a bad run. A text cannot end the tag it is shown in. Judge calls are outside the daily limit of the workspace. See `docs/quality.md` and `docs/operate-screens.md`.
+- A ready-made workflow for incoming contracts, `contract-playbook`: each clause is held against your own playbook, with the words of the contract and
+  the rule beside it, and required topics that no clause is about are named. A lawyer decides on every contract. It gives no legal advice.
+  The lawyer is told about a number it could not tie to a clause, and where the clause numbers start again.
+- A ready-made workflow for lesson drafts, `lesson-review`: three judges answer the same questions as a teacher, a learner and an expert, a person
+  settles what they see differently, and the author gets a few suggestions after an editor approved them. The editor reads how many points every
+  judge answered, and which judge could not tell or said yes without words of the lesson.
+- Two more samples, tested with a scripted model only: `business-customer-file` (the papers of a new business customer, held
+  against each other and a company register; it opens no account and claims no compliance) and `record-migration` (from an
+  old system to a new one: an agent proposes the mapping, code converts, and what the new system holds is compared with what
+  was written and with the count and the total of the export; the people who agree and sign see what each old code became).
 
 ### Fixed
 
+- `code/claim-once` named a changed line without a quantity as "undefined of ...". It now says only what the line is.
 - Try and change runs the sample that the list shows. On a slow computer, Run could start the one that was chosen before; it now waits until the new one is there.
 - A computer that is too busy to say who is signed in to Claude Code or Codex gets more time, and the message says that. Before, it said that you are not signed in.
 - An app that is already installed offers the newer version of an example, in Try and change and under Run a test. The button makes it the draft, with your prompts and models. Before, the old steps stayed and nothing said so.
@@ -143,6 +165,13 @@ before runs has no number after the next upgrade: it is used, but the screen say
   sent to the model as written. `{{customer.x|friendly}}` says what to use instead. The Prompts screen names the customers
   without a value before a text goes live. Prompts that run today keep running: every text saved before this upgrade goes on
   as it did, also after "Label live", until its text is saved as a new version. Tests and replays stop for those as before.
+
+## [0.2.0]
+
+The number of the Windows download of 31 December 2026, which added Knowledge: your own documents and the search over them.
+The app, the API and the desktop app carry one number again. What came after it is under Unreleased.
+
+Rollback: install the 0.1.0 download again. That version has no Knowledge, so what you stored there cannot be used until you go forward again.
 
 ## [0.1.0]
 

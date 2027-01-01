@@ -31,6 +31,8 @@ export interface SearchSettings {
   perDocument: number
   /** How well a passage must fit before it counts as found. */
   strictness: Strictness
+  /** The model that sorts the best passages again and may say that none of them answers. Null: the search decides alone, for free. */
+  rerank: string | null
 }
 
 export const EMBEDDING_PROVIDERS = ['openai', 'compatible'] as const
@@ -45,12 +47,15 @@ export interface KnowledgeSettings {
   search: SearchSettings
   /** Null: no text leaves the workspace, and search by meaning is off. */
   embedding: EmbeddingChoice | null
+  /** The model that writes a line for each passage which says where it belongs. It is searched, and never handed over. Null: none. */
+  context: string | null
 }
 
 export const DEFAULT_SETTINGS: KnowledgeSettings = {
   chunk: { by: 'headings', size: 1200, overlap: 150 },
-  search: { methods: ['keyword', 'fuzzy'], take: 4, candidates: 30, perDocument: 2, strictness: 'normal' },
+  search: { methods: ['keyword', 'fuzzy'], take: 4, candidates: 30, perDocument: 2, strictness: 'normal', rerank: null },
   embedding: null,
+  context: null,
 }
 
 /** Turns texts into vectors, all of one model. */

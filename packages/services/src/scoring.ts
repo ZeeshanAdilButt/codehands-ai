@@ -19,15 +19,17 @@ export interface Score {
   misses: string[]
   /** Why each miss is one. Only when there are rules. */
   reasons?: Record<string, string>
+  /** Those of the misses where the judge was not sure. They do not pass, and only a person can say whether they should. */
+  needsPerson?: string[]
 }
 
 /** What a judge said about one field whose text is not exactly the expected one. */
-export interface Judged { pass: boolean; reason: string }
+export interface Judged { pass: boolean; reason: string; unsure?: boolean }
 
 /** The part of the judge service that scoring uses: a judge grades one box of one run. */
 export interface BoxJudge {
   list(tenantId: string, workflow: string): Promise<{ id: string; nodeId: string }[]>
-  grade(tenantId: string, judgeId: string, runId: string): Promise<{ verdict: 'pass' | 'fail'; reason: string | null }>
+  grade(tenantId: string, judgeId: string, runId: string): Promise<{ verdict: 'pass' | 'fail' | 'unsure'; reason: string | null }>
 }
 
 interface Tally { matched: number; total: number; misses: string[]; reasons: Record<string, string> }
@@ -166,12 +168,15 @@ export async function scoreRun(o: { tenantId: string; runId: string; expected: u
     try {
       if (!o.judge) throw new Error('no judge is set up')
       const g = await o.judge.grade(o.tenantId, r.judgeId, o.runId)
-      judged[r.path] = { pass: g.verdict === 'pass', reason: `the judge said no: ${g.reason ?? 'no reason given'}` }
+      const unsure = g.verdict === 'unsure'
+      judged[r.path] = { pass: g.verdict === 'pass', unsure, reason: `${unsure ? 'needs a person, the judge is not sure' : 'the judge said no'}: ${g.reason ?? 'no reason given'}` }
     } catch (err) {
       judged[r.path] = { pass: false, reason: `the judge could not answer: ${(err as Error).message}` }
     }
   }
-  return scoreOutput(o.expected, o.actual, o.rules, judged)
+  const score = scoreOutput(o.expected, o.actual, o.rules, judged)
+  const needsPerson = score.misses.filter((m) => judged[m]?.unsure)
+  return { ...score, ...(needsPerson.length ? { needsPerson } : {}) }
 }
 
 /** The rules of one workflow's test set. */

@@ -15,6 +15,11 @@
 .kn-set { display: flex; flex-direction: column; gap: var(--s3); max-width: 60ch; }
 .kn-set .input { max-width: 360px; }
 .kn-two { display: grid; grid-template-columns: repeat(2, minmax(0, 180px)); gap: var(--s3); align-items: start; }
-.kn-missed { padding: var(--s4); font-size: var(--t-sm); }
-.kn-missed p { margin: 0 0 var(--s1); }
-.kn-missed ul { margin: 0; padding-left: 1.2em; }
+.kn-say { max-width: 78ch; overflow-wrap: anywhere; }
+.kn-say p { margin: 0 0 var(--s2); }
+.kn-say b { font-weight: 600; }
+.kn-say ul { margin: 0 0 var(--s2); padding-left: 1.2em; }
+.cu-form > .fieldset.kn-wide { flex-basis: 100%; }
+.kn-try .input { max-width: 320px; }
+.kn-ways-table th:first-child { min-width: 150px; }
+.kn-legend { margin: 0; padding: var(--s3) var(--s4); max-width: 78ch; }

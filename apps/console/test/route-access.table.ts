@@ -242,6 +242,7 @@ export const TABLE: Record<string, Entry> = {
   'PATCH /v1/knowledge/:base/documents/:id': w({ params: { ...base, id: () => 'shared-document' }, body: () => ({ tags: ['changed'] }) }),
   // no embedding model is chosen, so the control is told to choose one
   'POST /v1/knowledge/:base/vectors': w({ params: base, control: [400] }),
+  'POST /v1/knowledge/:base/context': w({ params: base, control: [400] }),
   'POST /v1/knowledge/:base/search': w({ params: base, body: () => ({ question: 'anything' }), reads: true }),
   'GET /v1/knowledge/:base/questions': w({ params: base }),
   'POST /v1/knowledge/:base/questions': w({ params: base, body: () => ({ question: 'another', documents: [] }) }),
@@ -449,4 +450,11 @@ export const TABLE: Record<string, Entry> = {
   'GET /api/workflows/:name/graph': w({ params: wf }),
   'GET /api/components/source': w({ query: () => 'name=code/own-box' }),
   'PUT /api/components/source': w({ body: () => ({ name: 'code/own-box', content: 'export default {}\n' }), control: [200, 400], reads: true }),
+
+  // ---- judges for open texts ----
+  'GET /v1/judges/:id/verdicts': w({ params: judge, same: 'no verdict without a model call' }),
+  'GET /v1/judges/:id/people': w({ params: judge, same: 'nobody has marked a run of the judge' }),
+  'POST /v1/judges/:id/versions/:version/use': w({ params: { ...judge, version: () => '1' }, body: () => ({}), reads: true }),
+  'POST /v1/judges/:id/compare-versions': w({ params: judge, body: () => ({}), control: [200, 400], reads: true }),
+  'POST /v1/judges/:id/compare-runs': w({ params: judge, body: (f) => ({ runA: f.run, runB: f.liveRun }), control: [400], reads: true }),
 }

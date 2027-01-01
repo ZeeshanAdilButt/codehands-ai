@@ -27,6 +27,8 @@ The console is a workshop ledger: work comes in, goes through steps and goes out
 | customer | tenant | `customer` |
 | note (under Memory) | memory, rule, fact | `memory` |
 | workspace | tenant | `tenant` |
+| good, bad, not sure (of a run); yes, no (of a question) | pass, fail, unsure | `pass`, `fail`, `unsure` |
+| mark | label, verdict of a person | `human-label` |
 
 ## Principles
 

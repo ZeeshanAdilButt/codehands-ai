@@ -1,0 +1,14 @@
+workflow: referral-mail
+description: Mail to the referral mailbox that answers no open question, such as an answer from a colleague at another address. A person looks at it. The run is linked to the letter it is about, when it is known.
+nodes:
+  mail:
+    use: triggers/email
+    label: Mail arrives
+    config: { mailbox: referrals }
+  look:
+    use: reviews/person
+    label: A person reads it
+    config: { who: practice secretary, question: "This mail answers no open question of ours, or it comes from another address than the one we asked. Please see what it is about. A letter in it has to be handed in as a file." }
+    in: { data: $.trigger }
+edges:
+  - mail -> look

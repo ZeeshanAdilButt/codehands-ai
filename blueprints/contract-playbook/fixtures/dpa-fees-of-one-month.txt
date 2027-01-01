@@ -1,0 +1,47 @@
+DATA PROCESSING AGREEMENT
+
+between Quillhaven Payroll Ltd (the "Customer")
+and Brackenmoor Hosting Ltd (the "Provider")
+
+Agreement number BM-2042
+
+1. Definitions
+1.1 "Services" means the hosting services described in Annex A.
+1.2 "Personal Data" means the data about people that the Provider holds for the Customer.
+1.3 "Fees" means the fees paid for the last full month before the event that led to the claim.
+
+2. Instructions and confidentiality
+2.1 The Provider handles Personal Data only on the written instructions of the Customer.
+2.2 Everyone who works with Personal Data is bound to confidentiality in writing, also after
+the end of this agreement.
+
+3. Security and breaches
+3.1 The Provider keeps the security measures listed in Annex A for all systems that hold
+Personal Data.
+3.2 The Provider tells the Customer about a breach of Personal Data within 24 hours after
+finding it.
+
+4. Subprocessors
+4.1 The Provider uses a new subprocessor only after the prior written consent of the Customer,
+and binds it to the same duties.
+
+5. Requests from people
+5.1 The Provider helps the Customer to answer requests from people about their Personal Data
+within 5 working days.
+
+6. Audit
+6.1 The Customer may audit the Provider once a year and after every breach, with 10 working
+days of notice.
+
+7. End of the agreement
+7.1 At the end the Provider returns or deletes all Personal Data within 30 days and confirms it
+in writing.
+
+8. Liability
+8.1 The liability of each party under this agreement is limited to 100% of the Fees.
+
+Annex A
+Services and security measures
+
+Hosting of the payroll system of the Customer in two data centres. All Personal Data is
+encrypted, on disk and on its way. An outside company does a penetration test every year.

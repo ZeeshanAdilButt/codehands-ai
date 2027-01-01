@@ -1,7 +1,6 @@
 import type { ModelRequest } from '@ap/ports'
 import { defineBlueprint } from '@ap/blueprints'
 import { addFakeApi } from '../_kit.ts'
-import extractFields from './components/extract-fields.ts'
 import storeRecord from './components/store-record.ts'
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -38,7 +37,7 @@ export function documentModel(req: ModelRequest): unknown {
 }
 
 export default defineBlueprint(import.meta.url, {
-  components: [extractFields, storeRecord],
+  components: [storeRecord],
   fakeModel: documentModel,
   async setup(p, tenantId) {
     const records = await addFakeApi(p, tenantId, 'records', 'REC')

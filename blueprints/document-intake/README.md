@@ -47,7 +47,7 @@ This version reads text, CSV and HTML files. A scanned PDF or an image needs a r
 | --- | --- |
 | `blueprint.yaml` | title, business types, systems needed, interview questions |
 | `workflow.yaml` | the boxes and arrows, including the field lists |
-| `components/` | extract fields, store record |
+| `components/` | store record (the box that extracts the fields is in the shared library) |
 | `prompts/` | first versions of the two prompts |
 | `fixtures/` | synthetic documents |
 | `tests/cases.yaml` | the test set |

@@ -3,7 +3,6 @@ import { addClaimTable, defineBlueprint } from '@ap/blueprints'
 import { addNordline, restoreNordline } from '../_nordline.ts'
 import checkClaim from './components/check-claim.ts'
 import createCreditNote from './components/create-credit-note.ts'
-import fillLetter from './components/fill-letter.ts'
 import readComplaint from './components/read-complaint.ts'
 
 /** Plays the model of this sample, so it runs without a key and costs nothing. It copies what an email says, no more. */
@@ -34,7 +33,7 @@ async function setup(p: any, tenantId: string, o: { dataDir?: string } = {}) {
 }
 
 export default defineBlueprint(import.meta.url, {
-  components: [readComplaint, fillLetter, checkClaim, createCreditNote],
+  components: [readComplaint, checkClaim, createCreditNote],
   fakeModel: complaintModel,
   setup,
   setupAgain: true,

@@ -6,7 +6,7 @@ import type { RawEmail } from '@ap/ports'
  * (architecture.md, "How a run travels"). A message with no Message-ID gets a stable one made from `fallbackId`,
  * so the same message still deduplicates.
  */
-export async function parseMime(source: Uint8Array | Buffer | string, fallbackId: string): Promise<RawEmail & { date?: string }> {
+export async function parseMime(source: Uint8Array | Buffer | string, fallbackId: string): Promise<RawEmail> {
   const m = await simpleParser(Buffer.from(source as any))
   const messageId = m.messageId ?? `<${fallbackId}@no-message-id.invalid>`
   const text = m.text ?? (typeof m.html === 'string' ? m.html.replace(/<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>/g, ' ').replace(/<[^>]+>/g, ' ').replace(/[ \t]+/g, ' ').trim() : '')

@@ -4,6 +4,8 @@ import type { UndoStack } from '../history'
 import { Button, Dialog, Field, IconButton, Input, KIND_LABEL, Loading, Select, Textarea, toast, useDialog } from '../ui'
 import { modelLabel, useLocalModels } from '../RunWith'
 import { ModelPolicyEditor, type ModelSpecUI } from './ModelPolicyEditor'
+import { plainFields, savedSettings, splitSettings, type PlainField } from '../plain-settings'
+import { PlainSettings } from '../workflow/PlainSettings'
 
 export type Edit =
   | { op: 'add-box'; use: string; label?: string }
@@ -114,11 +116,12 @@ function formatValueText(v: unknown): string {
 const COMMON_PATHS = ['$.trigger.subject', '$.trigger.body', '$.trigger.from', '$.trigger.attachments', '$.item']
 const ROLES = ['plan', 'step', 'subagent', 'compact', 'replan'] as const
 
-interface Form { label: string; tries: string; timeout: string; onFail: string; model?: ModelSpecUI; roles: Record<string, ModelSpecUI>; more: string; over: string; rows: { k: string; v: string }[] }
-function formOf(node: any): Form {
-  const { tries, timeout, on_fail, model, models, ...more } = node.config ?? {}
+interface Form { label: string; tries: string; timeout: string; onFail: string; model?: ModelSpecUI; roles: Record<string, ModelSpecUI>; shown: PlainField[]; plain: Record<string, unknown>; more: string; over: string; rows: { k: string; v: string }[] }
+function formOf(node: any, fields: PlainField[] = []): Form {
+  const { tries, timeout, on_fail, model, models, ...others } = node.config ?? {}
+  const { shown, plain, rest: more } = splitSettings(fields, others)
   return {
-    label: node.label ?? '', tries: tries === undefined ? '' : String(tries), timeout: timeout === undefined ? '' : String(timeout), onFail: on_fail ?? '', model, roles: models ?? {},
+    label: node.label ?? '', tries: tries === undefined ? '' : String(tries), timeout: timeout === undefined ? '' : String(timeout), onFail: on_fail ?? '', model, roles: models ?? {}, shown, plain,
     more: Object.keys(more).length ? JSON.stringify(more, null, 2) : '', over: node.over ?? '',
     rows: Object.entries(node.in ?? {}).map(([k, v]) => ({ k, v: formatValueText(v) })),
   }
@@ -131,6 +134,7 @@ function configOf(f: Form): Record<string, unknown> | string {
     if (!more || typeof more !== 'object' || Array.isArray(more)) return 'The other settings must be a JSON object.'
   }
   const cfg: Record<string, unknown> = { ...(more as Record<string, unknown>) }
+  try { Object.assign(cfg, savedSettings(f.shown, f.plain)) } catch (e) { return (e as Error).message }
   if (f.tries.trim()) {
     const n = Number(f.tries)
     if (!Number.isInteger(n) || n < 1) return 'Tries must be a whole number of 1 or more.'
@@ -153,12 +157,14 @@ export function StepSettings({ id, graph, ir, ed, onDelete }: { id: string; grap
   const node = ir.nodes[id]
   const g = nodes.find((n) => n.id === id)
   const saved = JSON.stringify(node)
-  const [f, setF] = useState<Form>(() => formOf(node))
-  useEffect(() => setF(formOf(node)), [id, saved])
+  const part = (useGet<any[]>('/v1/components').data ?? []).find((c) => c.name === node.use)
+  const fields = plainFields(part?.config)
+  const [f, setF] = useState<Form>(() => formOf(node, fields))
+  useEffect(() => setF(formOf(node, fields)), [id, saved, !!part])
   const models = [...useLocalModels(), ...(useGet<{ name: string }[]>('/v1/models').data ?? []).map((m) => m.name)]
   const set = (patch: Partial<Form>) => setF((x) => ({ ...x, ...patch }))
   const row = (i: number, patch: Partial<{ k: string; v: string }>) => set({ rows: f.rows.map((r, j) => (j === i ? { ...r, ...patch } : r)) })
-  const was = formOf(node)
+  const was = formOf(node, fields)
   const { rows, over, ...rest } = f
   const { rows: wasRows, over: wasOver, ...wasRest } = was
   const configChanged = JSON.stringify(rest) !== JSON.stringify(wasRest)
@@ -192,6 +198,7 @@ export function StepSettings({ id, graph, ir, ed, onDelete }: { id: string; grap
             ))}
           </details>
         )}
+        <PlainSettings fields={f.shown} values={f.plain} onChange={(plain) => set({ plain })} />
         {g?.kind !== 'trigger' && (
           <fieldset className="wf-set">
             <legend>What it receives</legend>

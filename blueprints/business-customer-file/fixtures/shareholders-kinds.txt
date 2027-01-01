@@ -1,0 +1,8 @@
+Quillmere Trading Ltd
+List of shareholders
+Company name            Quillmere Trading Ltd
+Date                    1 December 2026
+
+Shareholder             Kind              Shares    Part
+Mara Ostrel             natural person    600       60 %
+Dunmarrow Maritime      company           400       40 %

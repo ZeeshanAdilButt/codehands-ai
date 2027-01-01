@@ -86,10 +86,43 @@ function rls(): string {
   return parts.join('\n')
 }
 
+/** Tables that came later bring their own row level security, because migration 2 has run already. */
+const own = (table: string) => `
+alter table ${table} enable row level security;
+create policy tenant_isolation on ${table} using (tenant_id = current_setting('app.tenant_id', true)) with check (tenant_id = current_setting('app.tenant_id', true));
+grant select, insert, update, delete on ${table} to ap_app;`
+
+const q4 = `
+alter table judge_versions add column if not exists kind text not null default 'plain', add column if not exists checks jsonb,
+  add column if not exists model text, add column if not exists asks jsonb, add column if not exists settings jsonb,
+  add column if not exists examples jsonb, add column if not exists draft boolean not null default false,
+  add column if not exists used_by text, add column if not exists used_at timestamptz;
+alter table judge_verdicts add column if not exists confidence double precision, add column if not exists votes jsonb,
+  add column if not exists decided_by jsonb, add column if not exists warnings jsonb, add column if not exists answers jsonb;
+alter table judge_calibrations add column if not exists unsure int not null default 0, add column if not exists unread int not null default 0,
+  add column if not exists coverage double precision, add column if not exists details jsonb;
+alter table prompt_proposals add column if not exists comparison jsonb;
+
+create table human_marks (
+  tenant_id text not null, run_id text not null, node_id text not null default '', by text not null default '', label text not null,
+  reasons jsonb not null default '[]', note text, created_at timestamptz not null default now(), primary key (tenant_id, run_id, node_id, by)
+);
+insert into human_marks (tenant_id, run_id, node_id, by, label, note, created_at) select tenant_id, run_id, node_id, coalesce(by, ''), label, note, created_at from human_labels;
+${own('human_marks')}
+
+create table judge_comparisons (
+  tenant_id text not null, judge_id text not null, version int not null, run_a text not null, run_b text not null,
+  result text not null, answers jsonb not null, length_a int not null, length_b int not null, warnings jsonb not null default '[]',
+  cost_usd double precision not null default 0, created_at timestamptz not null default now(), primary key (tenant_id, judge_id, version, run_a, run_b)
+);
+${own('judge_comparisons')}
+`
+
 export const QUALITY_MIGRATIONS: { id: number; name: string; sql: () => string }[] = [
   { id: 1, name: 'quality tables', sql: () => q1 },
   { id: 2, name: 'quality row level security', sql: rls },
   { id: 3, name: 'alerts newest first', sql: () => 'create index if not exists alerts_recent on alerts (tenant_id, fired_at desc);' },
+  { id: 4, name: 'judges for open texts, a mark for each person, comparisons', sql: () => q4 },
 ]
 
 /** Own migration list so the core one stays untouched. Run after the core `migrate`. */
