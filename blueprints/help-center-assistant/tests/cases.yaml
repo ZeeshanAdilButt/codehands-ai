@@ -1,0 +1,134 @@
+# One chat turn in each case. The input is what the customer writes: { message, customer?, history? }.
+# `outputs` looks at the boxes of the run (the assistant box is called "answer" in workflow.yaml),
+# `customer_view` and `admin_view` at what each audience is shown, `conversation` at the conversation afterwards.
+# In the three of them a value of null means: the field is not there.
+cases:
+  - name: a question an article answers comes back with the passage and the link of the article
+    input: { message: "How many days do I have to send an item back?" }
+    expect:
+      status: finished
+      path: [message, answer, handover]
+      outputs: { answer.found: true, answer.cites: [1], answer.handover: null }
+      customer_view:
+        text: "You can send an item back within 30 days of the day it arrived. It must be unused and in its box [1]."
+        handedOver: false
+        sources.0.n: 1
+        sources.0.title: Sending an item back
+        sources.0.heading: How long you have
+        sources.0.quote: "You can send an item back within 30 days of the day it arrived. It must be unused and in its box."
+        sources.0.link: "https://help.fernhollow.example/returns"
+        # the search found a second passage. The answer does not rest on it, so the customer is not shown it.
+        sources.1: null
+      admin_view: { sources.1.id: "returns#2" }
+      conversation: { status: open, turns: 2 }
+
+  - name: the customer view of a turn next to the admin view of the same turn
+    input: { message: "How long is the guarantee on a grinder?" }
+    expect:
+      status: finished
+      outputs: { answer.found: true, answer.cites: [1] }
+      customer_view:
+        text: "Every grinder and brewer has a Fernhollow guarantee of 24 months from the day of delivery [1]."
+        status: done
+        sources.0.title: The Fernhollow guarantee and repairs
+        sources.0.link: "https://help.fernhollow.example/guarantee"
+        # what a customer is never shown
+        runId: null
+        found: null
+        question: null
+        cites: null
+        steps: null
+        cost: null
+        handover: null
+        sources.0.id: null
+        sources.0.document: null
+        sources.0.base: null
+        sources.0.match: null
+        sources.0.by: null
+        sources.0.text: null
+      admin_view:
+        text: "Every grinder and brewer has a Fernhollow guarantee of 24 months from the day of delivery [1]."
+        found: true
+        question: "How long is the guarantee on a grinder?"
+        cites: [1]
+        handover: null
+        steps.0.kind: search
+        steps.0.name: help-articles
+        steps.1.kind: model
+        sources.0.id: "guarantee#1"
+        sources.0.document: guarantee
+        sources.0.base: help-articles
+        sources.0.by: [fuzzy, keyword]
+        sources.0.link: "https://help.fernhollow.example/guarantee"
+
+  - name: a follow-up is understood from the message before it
+    input: { message: "And express?", history: ["How long does standard delivery take?"] }
+    expect:
+      status: finished
+      outputs: { answer.question: "How long does express delivery take?", answer.found: true }
+      customer_view: { text: "Express delivery arrives on the next working day [1].", sources.0.heading: How long delivery takes }
+      admin_view: { steps.0.kind: rewrite, question: "How long does express delivery take?" }
+      conversation:
+        turns: 4
+        said.0.text: "How long does standard delivery take?"
+        said.1.text: "Standard delivery takes 2 to 4 working days [1]."
+        said.2.text: "And express?"
+
+  - name: a typing mistake still finds the article
+    input: { message: "I forgot my pasword" }
+    expect:
+      status: finished
+      outputs: { answer.found: true, answer.cites: [1], answer.sources.0.document: account }
+      customer_view:
+        text: "Select Forgot password on the sign in page. A link to set a new one arrives within a few minutes [1]."
+        sources.0.link: "https://help.fernhollow.example/account"
+
+  - name: a question no article covers gets the words for that, no source, and no person yet
+    input: { message: "Do you sell gift cards?" }
+    expect:
+      status: finished
+      path: [message, answer, handover]
+      outputs: { answer.found: false, answer.cites: [], answer.handover: null }
+      customer_view:
+        text: "I could not find this in our help articles. You can ask for a person, and the support team will answer here."
+        handedOver: false
+        sources: []
+      admin_view: { found: false }
+      conversation: { status: open, turns: 2 }
+
+  - name: a customer asks for a person, and the support team answers in the conversation
+    input: { message: "Can I talk to a person about my grinder?" }
+    answers: [{ decision: approved, by: support team, comment: "Hello, this is Mira from the support team. What is wrong with the grinder?" }]
+    expect:
+      status: finished
+      path: [message, answer, handover, person]
+      outputs: { answer.handover.rule: asked }
+      customer_view:
+        text: "I have passed this to the support team. They will answer here."
+        handedOver: true
+        # the reason of a handover is for the client's own people
+        handover: null
+      admin_view: { handover.rule: asked, handoverState: closed }
+      conversation:
+        status: open
+        turns: 3
+        said.2.role: person
+        said.2.text: "Hello, this is Mira from the support team. What is wrong with the grinder?"
+
+  - name: the second answer in a row that found nothing goes to the support team and waits for them
+    input: { message: "Do you deliver on a Saturday?", history: ["Do you sell gift cards?"] }
+    expect:
+      status: waiting
+      path: [message, answer, handover, person]
+      outputs: { answer.found: false, answer.handover.rule: misses, answer.handover.reason: 2 answers in a row found nothing }
+      customer_view:
+        text: "I have passed this to the support team. They will answer here."
+        handedOver: true
+        handover: null
+      admin_view: { found: false, handover.rule: misses }
+      conversation:
+        status: waiting-person
+        turns: 4
+        # the first miss was answered with the words for that, by the assistant
+        said.1.role: assistant
+        said.1.handedOver: false
