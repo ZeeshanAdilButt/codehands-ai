@@ -360,7 +360,7 @@
         foot.appendChild(el('p', 'dc-wait-l', 'Waiting for your decision'))
         var row = el('div', 'dc-btns'), not = el('button', 'dc-no', 'Reject' + thing), ok = el('button', 'dc-yes', 'Approve' + thing)
         ok.type = not.type = 'button'
-        row.appendChild(not); row.appendChild(ok)
+        row.appendChild(ok); row.appendChild(not)
         foot.appendChild(row)
         var decide = function (approved) {
           var to = approved ? yes : no
@@ -526,7 +526,13 @@
     tick()
   }
   tabs.forEach(function (t, i) { t.addEventListener('click', function () { show(i); setPlaying(false) }) })
-  function decide(how) { decided = true; ask.setAttribute('data-ask', how); setPlaying(false) }
+  function decide(how) {
+    decided = true
+    ask.setAttribute('data-ask', how)
+    document.getElementById('lp-yes').setAttribute('aria-pressed', how === 'ok' ? 'true' : 'false')
+    document.getElementById('lp-no').setAttribute('aria-pressed', how === 'no' ? 'true' : 'false')
+    setPlaying(false)
+  }
   document.getElementById('lp-yes').addEventListener('click', function () { decide('ok') })
   document.getElementById('lp-no').addEventListener('click', function () { decide('no') })
   pause.addEventListener('click', function () { setPlaying(!playing) })
@@ -1118,4 +1124,22 @@ var SHOTS_AUTOPLAY = true
     requestAnimationFrame(step)
   }, { threshold: 0.6 })
   io.observe(box)
+})()
+
+// The phone menu closes when the visitor scrolls, taps outside it, follows one of its links or presses Escape.
+;(function () {
+  'use strict'
+  var menu = document.querySelector('.menu')
+  if (!menu) return
+  var from = 0
+  function close() { menu.open = false }
+  menu.addEventListener('toggle', function () { if (menu.open) from = window.scrollY })
+  window.addEventListener('scroll', function () { if (menu.open && Math.abs(window.scrollY - from) > 8) close() }, { passive: true })
+  document.addEventListener('pointerdown', function (e) { if (menu.open && !menu.contains(e.target)) close() })
+  menu.addEventListener('click', function (e) { if (e.target.closest('a')) close() })
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Escape' || !menu.open) return
+    close()
+    menu.querySelector('summary').focus()
+  })
 })()
