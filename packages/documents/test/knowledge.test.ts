@@ -192,4 +192,17 @@ describe('a knowledge base', () => {
     expect(await files.list('t1/')).toEqual([])
     expect(await root.forTenant('t1').query('select 1 from knowledge_chunks')).toEqual([])
   })
+  it('says when a sentence that answers runs over two passages, because then no passage can hold it', async () => {
+    await k.create('t1', { title: 'Fees' }, 'me')
+    await k.add('t1', 'fees', { title: 'Prices', data: '# Prices\n\n## Card\n\nThe card fee is 5.\n\n## Loan\n\nThe loan fee is 9.' }, 'me')
+    await k.addQuestion('t1', 'fees', { question: 'card fee', documents: [], quotes: [{ document: 'prices', text: 'The card fee is 5.' }] })
+    expect((await k.compare('t1', 'fees')).warnings).toEqual([])
+    await k.addQuestion('t1', 'fees', { question: 'fee', documents: [], quotes: [{ document: 'prices', text: 'The card fee is 5.\n\n## Loan\n\nThe loan fee is 9.' }] })
+    const r = await k.compare('t1', 'fees')
+    expect(r.warnings).toEqual([expect.stringMatching(/^A sentence that answers a question is in no single passage/)])
+    expect(r.ways.find((w) => w.current)!.places).toEqual([1, 0])
+    // a document that is off has no passages at all, and that is not what the warning is about
+    await k.change('t1', 'fees', 'prices', { enabled: false }, 'me')
+    expect((await k.compare('t1', 'fees')).warnings).toEqual([])
+  })
 })

@@ -39,6 +39,32 @@ describe('scores of one ranking', () => {
     const both: RightSource[] = [{ document: 'a', quote: 'one', grade: 2 }, { document: 'a', quote: 'two', grade: 2 }]
     expect(ndcgAt(both, [p('a', 'one two')], 4)).toBe(1)
   })
+  it('a passage with several of the sentences scores by its place, like a passage with one', () => {
+    const sentences = (n: number): RightSource[] => Array.from({ length: n }, (_, i) => ({ document: 'a', quote: `Sentence ${i + 1} is here.`, grade: 2 as const }))
+    const all = (n: number) => p('a', sentences(n).map((s) => s.quote).join(' '))
+    const wrong = p('b', 'Something else.')
+    expect(ndcgAt(sentences(1), [wrong, all(1)], 2)).toBeCloseTo(1 / Math.log2(3), 10)
+    expect(ndcgAt(sentences(3), [wrong, all(3)], 2)).toBeCloseTo(1 / Math.log2(3), 10)
+    expect(ndcgAt(sentences(5), [wrong, all(5)], 4)).toBeCloseTo(1 / Math.log2(3), 10)
+    expect(ndcgAt(sentences(5), [wrong, wrong, all(5)], 4)).toBeCloseTo(0.5, 10)
+    expect(ndcgAt(sentences(5), [all(5), wrong], 4)).toBe(1)
+    // the passage with more of the answer belongs first
+    const s = sentences(3)
+    const two = p('a', `${s[0]!.quote} ${s[1]!.quote}`)
+    const one = p('a', s[2]!.quote!)
+    expect(ndcgAt(s, [two, one], 4)).toBe(1)
+    expect(ndcgAt(s, [one, two], 4)).toBeCloseTo((2 + 4 / Math.log2(3)) / (4 + 2 / Math.log2(3)), 10)
+  })
+  it('a source that was not handed over lowers the score', () => {
+    const s = [doc('a'), doc('b')]
+    expect(ndcgAt(s, [p('a')], 4)).toBeCloseTo(2 / (2 + 2 / Math.log2(3)), 10)
+    const both: RightSource[] = [{ document: 'a', quote: 'one', grade: 2 }, { document: 'a', quote: 'two', grade: 2 }, { document: 'c', grade: 2 }]
+    expect(ndcgAt(both, [p('a', 'one two'), p('b')], 2)).toBeCloseTo(4 / (4 + 2 / Math.log2(3)), 10)
+  })
+  it('stays at 1 where two passages hold the same sentence and the given order beats the one looked for', () => {
+    const s: RightSource[] = [{ document: 'a', quote: 'one', grade: 2 }, { document: 'a', quote: 'two', grade: 2 }, { document: 'a', quote: 'three', grade: 1 }, { document: 'a', quote: 'four', grade: 1 }]
+    expect(ndcgAt(s, [p('a', 'one three'), p('a', 'two four'), p('a', 'one two')], 2)).toBe(1)
+  })
   it('has no mean without a question', () => {
     expect([mean([]), mean([0, 1])]).toEqual([null, 0.5])
   })

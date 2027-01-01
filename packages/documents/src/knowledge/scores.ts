@@ -25,15 +25,39 @@ export const placeOf = (sources: RightSource[], passages: Handed[]): number => n
 export const recallAt = (sources: RightSource[], passages: Handed[], k: number): number =>
   sources.length ? news(sources, passages, k).flat().length / sources.length : 0
 
+const gain = (sources: RightSource[]) => sources.reduce((a, s) => a + s.grade, 0)
+
 /**
- * nDCG at k: 1 when the best sources come first, less for each place they come later. The grade is the gain, divided by
- * log2(place + 1), and the sum is compared with the best order there could be (Jarvelin and Kekalainen, 2002). One passage
- * with two sources can beat an order that gives each a place of its own, so the score stops at 1.
+ * The gains of the best order there could be, the highest first. It is made of the passages there are: at each place the
+ * passage that has the most of what no passage before it had. A source that none of them holds could at best have had a
+ * passage of its own, so it counts as one.
+ */
+function bestGains(sources: RightSource[], passages: Handed[]): number[] {
+  const left = new Set(sources)
+  const rest = passages.map((p) => sources.filter((s) => holds(p, s))).filter((held) => held.length)
+  const gains: number[] = []
+  while (left.size && rest.length) {
+    const fresh = rest.map((held) => gain(held.filter((s) => left.has(s))))
+    const top = fresh.indexOf(Math.max(...fresh))
+    if (!fresh[top]) break
+    gains.push(fresh[top]!)
+    for (const s of rest.splice(top, 1)[0]!) left.delete(s)
+  }
+  return [...gains, ...[...left].map((s) => s.grade)].sort((a, b) => b - a)
+}
+
+/**
+ * nDCG at k: 1 when the passages with the most of the answer come first, less for each place they come later, and less
+ * when a source is not among them. The gain of a passage is the sum of the grades of the sources that no passage before
+ * it had, divided by log2(place + 1), and the sum is compared with the best order there could be (Jarvelin and
+ * Kekalainen, 2002). A passage with three sources in second place scores like a passage with one in second place.
+ * The best order is looked for one place at a time. Where two passages hold the same sentence, a given order can be a
+ * little better than that, and only then the score is stopped at 1.
  */
 export function ndcgAt(sources: RightSource[], passages: Handed[], k: number): number {
   const worth = (gains: number[]) => gains.reduce((sum, g, i) => sum + g / Math.log2(i + 2), 0)
-  const best = worth(sources.map((s) => s.grade).sort((a, b) => b - a).slice(0, k))
-  return best ? Math.min(1, worth(news(sources, passages, k).map((n) => n.reduce((a, s) => a + s.grade, 0))) / best) : 0
+  const best = worth(bestGains(sources, passages).slice(0, k))
+  return best ? Math.min(1, worth(news(sources, passages, k).map(gain)) / best) : 0
 }
 
 /** The mean, or null when there is nothing behind it: a score of no question is not 0. */

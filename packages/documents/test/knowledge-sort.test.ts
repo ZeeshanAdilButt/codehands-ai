@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { MemoryDocuments, createPgliteDatabase, migrate } from '@ap/adapters'
-import { BudgetExceeded } from '@ap/core'
+import { BudgetExceeded, withPaid } from '@ap/core'
 import { DEFAULT_SETTINGS, KnowledgeStore, PureJsReader, SORT_MOST, applyDocumentMigrations } from '@ap/documents'
 import type { DatabaseRoot, Model, ModelRequest } from '@ap/ports'
 import { newOrder, sortAgain } from '../src/knowledge/rerank.ts'
@@ -133,5 +133,12 @@ describe('a search that a model sorts again', () => {
   it('asks nobody when the search found nothing', async () => {
     expect((await k.search('t1', 'help', 'hackathons')).found).toBe(false)
     expect(calls).toEqual([])
+  })
+  it('counts the money of a call that was paid and then failed', async () => {
+    const paid = () => { throw withPaid(new Error('the judge gave no answer'), { costUsd: 0.5, tokensIn: 700, tokensOut: 30 }) }
+    expect(await sortAgain({ generate: async () => paid() }, 'm', 'q', [{ id: 'a', title: 'T', text: 'text' }])).toEqual({ problem: 'the judge gave no answer', spent: { tokens: 730, costUsd: 0.5 } })
+    answer = (x) => (x.prompt.includes('cost') ? paid() : { none: false, order: ['fees#3'] })
+    const r = await k.compare('t1', 'help', { rerank: 'other' })
+    expect(r.asked).toEqual({ model: 'other', calls: 2, failed: 1, tokens: 840, costUsd: 0.51 })
   })
 })

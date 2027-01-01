@@ -76,7 +76,7 @@ that none of them answers. Only then the list is cut to the number you want.
 - "None of them answers" gives `found: false` and no passages, with a sentence in `warnings`. Send that to a person: the model can be wrong.
 - Only ids that the search gave count, each once. Passages that the model left out stay behind the others in their old order.
 - When the answer makes no sense or the model cannot be reached, the order of the search stays and `warnings` says so. The step does not fail.
-- Text inside a passage is shown to the model as data, and it can only change the order of passages that were found anyway.
+- Text inside a passage is shown to the model as data, but a model can still follow it. Such text cannot bring in a passage that the search did not find. It can change the order, push other passages out of what is handed over, or make the model say that nothing answers.
 - In a run it is a call of the box that searches: its cost is in the run and under its limit, and it is in the run's record. A
   replay takes the passages of the record and asks no model. A question you try on the screen counts for the day's limit of the workspace.
 - `sorted` in the answer says which model read how many passages, and how many of the ones handed over it named itself.
@@ -104,19 +104,23 @@ headings gains less. Look at the scores first: it can only help with passages th
 **Compare ways to search** takes questions with a known answer, also some that no document answers, and says in words if another way
 of cutting or searching is clearly better. Nothing is changed by it. A question can also have the sentence that answers it;
 then only a passage with that sentence counts as right, and not any passage of the document. The sentence is kept and not the
-number of the passage, because numbers change when a document is cut again.
+number of the passage, because numbers change when a document is cut again. A sentence that runs over the border of two
+passages is in no passage as the documents are cut now: it counts as not found, and the comparison says so in `warnings`.
 
 | Score | What it says | Over which questions |
 | --- | --- | --- |
 | Right | at least one right passage was handed over, or nothing where no document answers | all |
 | Found (recall at k) | the share of the right sources that is among the passages handed over | those with an answer |
-| Near the top (nDCG at k) | 100% when the best passages come first, less for each place they come later. A source that only helps (grade 1, through the API) counts half of one that answers (grade 2) | those with an answer |
+| Near the top (nDCG at k) | 100% when the passages with the most of the answer come first, less for each place they come later, and less when a right source is not handed over. A passage that holds several of the sentences counts for all of them, in the one place it has. A source that only helps (grade 1, through the API) counts half of one that answers (grade 2) | those with an answer |
 | Silent | how often nothing was given | those without an answer |
 
 `k` is the number of passages you want at most. The screen shows the number of questions behind each score, and "-" where there is
 none. They are kept apart on purpose: a change can find more and at the same time stop being silent when it should be. The
 API also gives `mrr` (1 divided by the place of the first right passage, on average, over questions with an answer) and
 `reach` (recall among the first 30 passages, before the cut).
+
+For "Near the top", the best order is worked out one place at a time from the passages that were handed over. Where two
+passages hold the same sentence, as with an overlap, that is close and not always exact, so 100% can then be a little too kind.
 
 **What is better.** One question more or less is no winner: the screen names another way only when it got at least two more right.
 With 20 questions, one question is 5 points, and below 20 it says that the result is a hint. Twenty real questions tell more
@@ -144,7 +148,10 @@ that writes the answer must be allowed to say "not in the documents", and "Very 
 - Documents are added by hand or through the API. There is no sync with a website, Drive or SharePoint yet.
 - The model that sorts again and the one that writes the lines of context were tried only with a scripted stand-in. Our tests show
   what happens with an answer: the order, the cut, the cost, the record. They do not show that a real model sorts well. Try yours on your questions.
-- The prices on the screen are estimates at four characters a token. `contextUsd` and the cost of a run are what the calls really cost.
+- Nothing claims the passages while their lines of context are written. Two requests for the same knowledge base at the same
+  time, for example from a second tab or a retry while the first still runs, both ask the model for the same passages, and both
+  calls are paid. Start it once and wait until it ends.
+- The prices on the screen are estimates at four characters a token. `contextUsd` and the cost of a run are what the calls really cost. A call that was paid and then failed is counted too, in `contextUsd` and in `asked` of a comparison.
 
 ## Where the ideas come from
 

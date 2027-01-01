@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { BadRequestError, BudgetExceeded, ConflictError, NotFoundError } from '@ap/core'
+import { BadRequestError, BudgetExceeded, ConflictError, NotFoundError, paidOf } from '@ap/core'
 import type { Database, DatabaseRoot, Documents, KnowledgeAnswer, KnowledgePassage, KnowledgeReader, Model, ToolScope } from '@ap/ports'
 import type { DocumentReader } from '../types.ts'
 import { chunkText, type SourceText } from './chunk.ts'
@@ -69,7 +69,7 @@ export interface WayScore {
   unanswerable: number
   /** Of the right sources of a question, the share that was handed over. */
   recall: number | null
-  /** 1 when the best sources come first, less for each place they come later. */
+  /** 1 when the passages with the most of the answer come first, less for each place they come later or when a source is missing. */
   ndcg: number | null
   /** Of the questions that no document answers, the share that got nothing. */
   silent: number | null
@@ -350,6 +350,7 @@ export class KnowledgeStore {
    * Has the chosen model write a line of context for passages that have none of it, some at a time. Call again while `left`
    * is above 0, and make vectors afterwards: the line is part of what is embedded. Each line is kept as soon as it is there,
    * so a stop or an error half way loses nothing that was paid for. `empty` ones got no usable line and are not asked again.
+   * Nothing claims the passages: two requests at the same time both ask the model for the same ones, and both are paid.
    */
   async describe(tenantId: string, base: string, { signal, model = this.o.model?.(tenantId) }: { signal?: AbortSignal; model?: Model } = {}): Promise<{ done: number; empty: number; left: number; tokens: number; costUsd: number }> {
     const db = this.db(tenantId)
@@ -361,7 +362,12 @@ export class KnowledgeStore {
     const documents = new Map((await db.query<{ id: string; title: string; text: string }>('select id, title, text from knowledge_documents where base = $1 and id = any($2::text[])', [base, [...new Set(rows.map((r) => r.document_id))]])).map((d) => [d.id, d]))
     const sum = { done: 0, empty: 0, tokens: 0, costUsd: 0 }
     const write = async (r: (typeof rows)[number]) => {
-      const a = await placeInWords(model, name, documents.get(r.document_id)!, { start_at: r.start_at, text: [r.lead, r.text].filter(Boolean).join('\n') }, signal)
+      const a = await placeInWords(model, name, documents.get(r.document_id)!, { start_at: r.start_at, text: [r.lead, r.text].filter(Boolean).join('\n') }, signal).catch(async (e) => {
+        // a call that was paid and then failed still cost money. The error of the call goes on, whatever happens to this note
+        const paid = paidOf(e)
+        if (paid) await db.query('update knowledge_bases set context_tokens = context_tokens + $2, context_usd = context_usd + $3 where name = $1', [base, paid.tokensIn + paid.tokensOut, paid.costUsd]).catch(() => undefined)
+        throw e
+      })
       await db.transaction(async (tx) => {
         // a passage that was cut again in the meantime has another text, and stays without a line
         const kept = await tx.query(
@@ -539,6 +545,13 @@ export class KnowledgeStore {
       return there.length ? there.map((x) => ({ document, quote: x.text, grade: x.grade })) : [{ document, grade: 2 }]
     }))
     if (gone) warnings.push(`${gone === 1 ? 'A sentence that answers a question is' : `${gone} sentences that answer a question are`} no longer in the document. Any passage of it counted instead.`)
+    // a sentence that runs over the border of two passages is in the document, and no passage can be found for it
+    const quoted = right.flat().filter((x) => x.quote !== undefined)
+    const asCut = new Map<string, string[]>(quoted.map((x) => [x.document, []]))
+    for (const r of held.rows) asCut.get(r.document_id)?.push(flat(textOf(r)))
+    // a document that is off has no passages here, and that is not what this is about
+    const apart = quoted.filter((x) => asCut.get(x.document)!.length && !asCut.get(x.document)!.some((t) => t.includes(flat(x.quote!)))).length
+    if (apart) warnings.push(`${apart === 1 ? 'A sentence that answers a question is' : `${apart} sentences that answer a question are`} in no single passage as the documents are cut now, so no search can find ${apart === 1 ? 'it' : 'them'} and the scores count ${apart === 1 ? 'it' : 'them'} as not found. Give a shorter sentence, or look at another way of cutting.`)
     const listsOf = (held: Pick<Held, 'index'>, methods: SearchMethod[]) => questions.map((q, i) => order(held.index, q.question, { ...s.search, methods, vector: vectors?.[i] }))
     const score = (held: Pick<Held, 'index' | 'rows'>, chunk: ChunkSettings, methods: SearchMethod[], current: boolean): WayScore =>
       ({ chunk, methods, rerank: null, context: held.rows.some((r) => r.context), current, passages: held.rows.length, ...scoresOf(held, right, listsOf(held, methods), s.search) })
