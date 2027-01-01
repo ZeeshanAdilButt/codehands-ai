@@ -134,10 +134,13 @@ function covers(have: unknown, want: unknown): boolean {
 
 const usesAssistantBox = (bp: Blueprint) => bp.assistants.length > 0 || bp.componentsUsed.includes('agents/assistant')
 
-/** The first version of each prompt of the assistant box, for a workspace that has none. A key that has versions is left alone. */
-async function seedAssistantPrompts(p: Platform, tenantId: string, by: string) {
+/**
+ * The first version of each prompt of the assistant box, for a workspace that has none: the text the blueprint
+ * brings in its `prompts/` folder, else the one of the platform. A key that has versions is left alone.
+ */
+async function seedAssistantPrompts(p: Platform, bp: Blueprint, tenantId: string, by: string) {
   for (const [key, text] of Object.entries(assistantPrompts)) {
-    if (!(await p.services.prompts.versions(tenantId, key)).length) await p.services.prompts.addVersion(tenantId, key, text, { by, note: 'first version', label: 'live' })
+    if (!(await p.services.prompts.versions(tenantId, key)).length) await p.services.prompts.addVersion(tenantId, key, bp.prompts[key] ?? text, { by, note: bp.prompts[key] ? `from the ${bp.meta.name} blueprint` : 'first version', label: 'live' })
   }
 }
 
@@ -145,7 +148,7 @@ export interface SeededAssistants {
   made: string[]
   /** Only with `update`: the ones whose title, workflow or named settings were put back to what the blueprint says. */
   updated: string[]
-  /** Not made yet, with the reason: the workflow it names is not live in this workspace. */
+  /** Not made, with the reason: the workflow it names is not live in this workspace yet, or (with `soft`) the assistant service refused it. */
   waiting: { name: string; why: string }[]
 }
 
@@ -154,9 +157,11 @@ export interface SeededAssistants {
  * name, the collections it may be saved with, the workflow that has to be live). Safe to run again: an assistant
  * that is there is left alone, or, with `update`, put back to what the blueprint says where it differs (only the
  * settings the blueprint names; the others stay as a person set them). One whose workflow is not live yet is not
- * made and is named in `waiting`: the next call makes it.
+ * made and is named in `waiting`: the next call makes it. With `soft`, an assistant that the service refuses (a
+ * collection of its list was removed or shut since) is named in `waiting` too and the call goes on; without it
+ * the refusal is thrown.
  */
-export async function seedBlueprintAssistants(p: Platform, bp: Blueprint, tenantId: string, o: { update?: boolean; by?: string } = {}): Promise<SeededAssistants> {
+export async function seedBlueprintAssistants(p: Platform, bp: Blueprint, tenantId: string, o: { update?: boolean; by?: string; soft?: boolean } = {}): Promise<SeededAssistants> {
   const out: SeededAssistants = { made: [], updated: [], waiting: [] }
   if (!bp.assistants.length) return out
   const by = o.by ?? 'seed'
@@ -169,8 +174,13 @@ export async function seedBlueprintAssistants(p: Platform, bp: Blueprint, tenant
     }
     const cur = have.get(a.name)
     if (!cur) {
-      await p.assistants.create(tenantId, { name: a.name, title: a.title, settings: a.settings, workflow: a.workflow }, by)
-      out.made.push(a.name)
+      try {
+        await p.assistants.create(tenantId, { name: a.name, title: a.title, settings: a.settings, workflow: a.workflow }, by)
+        out.made.push(a.name)
+      } catch (e) {
+        if (!o.soft || !['bad_request', 'conflict', 'not_found'].includes((e as { kind?: string })?.kind ?? '')) throw e
+        out.waiting.push({ name: a.name, why: (e as Error).message })
+      }
     } else if (o.update && (cur.title !== a.title || cur.workflow !== a.workflow || !covers(cur.settings, a.settings))) {
       await p.assistants.update(tenantId, a.name, { title: a.title, settings: a.settings, ...(cur.workflow === a.workflow ? {} : { workflow: a.workflow }) }, by)
       out.updated.push(a.name)
@@ -187,19 +197,20 @@ export async function seedBlueprintAssistants(p: Platform, bp: Blueprint, tenant
  *
  * A collection of documents or a chat assistant that the workspace has already is left as it is. An assistant whose
  * workflow is not live yet is not made by this call: it is made by the first call after the workflow went live.
+ * `assistants.waiting` names the ones that were not made, with the reason; nothing is thrown for them.
  */
-export async function prepareWorkspaceForBlueprint(p: Platform, bp: Blueprint, tenantId: string, o: { dataDir?: string } = {}): Promise<{ systems: string[] }> {
+export async function prepareWorkspaceForBlueprint(p: Platform, bp: Blueprint, tenantId: string, o: { dataDir?: string } = {}): Promise<{ systems: string[]; assistants: SeededAssistants }> {
   const s = p.services
   for (const m of bp.models) await s.admin.upsertModel(tenantId, m)
   if (!(await s.budgets.list(tenantId)).length) await s.budgets.set(tenantId, 'run', { maxCostUsd: 0.5, maxSteps: 400, maxSeconds: 300 })
   await seedBlueprintKnowledge(p, bp, tenantId)
-  if (usesAssistantBox(bp)) await seedAssistantPrompts(p, tenantId, 'blueprint')
-  await seedBlueprintAssistants(p, bp, tenantId, { by: 'blueprint' })
+  if (usesAssistantBox(bp)) await seedAssistantPrompts(p, bp, tenantId, 'blueprint')
+  const assistants = await seedBlueprintAssistants(p, bp, tenantId, { by: 'blueprint', soft: true })
   const have = new Set((await s.connections.list(tenantId)).map((c) => c.name))
   const wanted = bp.meta.systems.map((x) => x.name)
-  if (!bp.setupAgain && wanted.length && wanted.every((n) => have.has(n))) return { systems: wanted }
+  if (!bp.setupAgain && wanted.length && wanted.every((n) => have.has(n))) return { systems: wanted, assistants }
   await bp.setup?.(p, tenantId, o)
-  return { systems: wanted }
+  return { systems: wanted, assistants }
 }
 
 /**
@@ -235,7 +246,7 @@ export async function seedBlueprint(p: Platform, bp: Blueprint, tenantId = 'demo
   await s.admin.ensureTenant(tenantId, `${bp.meta.title} (demo)`)
   for (const [key, text] of Object.entries(bp.prompts)) await s.prompts.addVersion(tenantId, key, text, { by: 'seed', note: 'first version', label: 'live' })
   // before the workflow is deployed: a deployment keeps the prompt versions it was made with
-  if (usesAssistantBox(bp)) await seedAssistantPrompts(p, tenantId, 'seed')
+  if (usesAssistantBox(bp)) await seedAssistantPrompts(p, bp, tenantId, 'seed')
   for (const m of bp.models) await s.admin.upsertModel(tenantId, m)
   await s.budgets.set(tenantId, 'run', { maxCostUsd: 0.5, maxSteps: 400, maxSeconds: 300 })
   await s.budgets.set(tenantId, 'tenant-day', { maxCostUsd: 5 })
