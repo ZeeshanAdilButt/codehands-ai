@@ -297,6 +297,8 @@ export function madeUpInput(spec: ProcessSpec): Record<string, unknown> {
   if (spec.trigger?.kind === 'email' || spec.trigger?.use === 'triggers/email') {
     return { messageId: '<made-up-1@example.test>', from: 'Sample Sender <sender@example.test>', subject: 'Made up sample message', body: 'This message was made up for a test run. It is not a real email.' }
   }
+  // a chat trigger takes one message of a conversation
+  if (spec.trigger?.kind === 'chat') return { message: 'This question was made up for a test run. What can you help me with?' }
   const fields = spec.trigger?.outputFields
   if (fields?.length) return Object.fromEntries(fields.map((f) => [f.name, fieldValue(f)]))
   const out: Record<string, unknown> = {}
