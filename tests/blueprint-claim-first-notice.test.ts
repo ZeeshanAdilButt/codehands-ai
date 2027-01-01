@@ -3,9 +3,9 @@ import { FakeMailbox } from '@ap/adapters'
 import { platformFor, runBlueprintCase, seedBlueprint, type CaseResult, type Platform } from '@ap/control-api'
 import type { ModelRequest, RawEmail } from '@ap/ports'
 import notices, { claimModel } from '../blueprints/claim-first-notice/index.ts'
-import { hurtIn } from '../blueprints/claim-first-notice/components/claim-facts.ts'
+import claimFacts, { hurtIn } from '../blueprints/claim-first-notice/components/claim-facts.ts'
 import claimFile from '../blueprints/claim-first-notice/components/claim-file.ts'
-import { dayFrom } from '../blueprints/claim-first-notice/components/schemas.ts'
+import { dayFrom, unsureAround, type Facts } from '../blueprints/claim-first-notice/components/schemas.ts'
 
 const T = 'demo'
 const HOUR = 3_600_000
@@ -306,6 +306,32 @@ describe('mail from a real mailbox', () => {
 
 describe('the day of the loss', () => {
   const monday = '2026-09-14'
+  const facts = async (text: string, words: string) =>
+    (await claimFacts.run({ input: { notice: { fields: { lossDay: words, whatHappened: 'a van ran into my car' }, missing: [], quotes: { lossDay: words } }, text, kind: 'motor', date: '2026-09-14T08:12:00.000Z' }, config: { timezone: 'Europe/London' }, ctx: {} as never } as never)) as Facts
+
+  it('is not taken as certain when the reader quotes only the date and the customer wrote that they are not sure', async () => {
+    const r = await run('1', { input: { body: first.replace('On 11 September 2026', 'Around 20 July 2026, I am not sure of the day,') } })
+    const f = (await view(r.runId)).nodes.find((x) => x.nodeId === 'facts')!.output as Facts
+    expect(f).toMatchObject({ lossDate: '', lossDay: '"20 July 2026" comes after "around" in the email, so it can mean more than one day' })
+    expect((await boxes(r.runId)).at(-1)).toBe('desk')
+    expect((await review(r.runId)).question).toContain('The day is not certain: "20 July 2026" comes after "around"')
+  })
+
+  it('looks at the words around the quoted date, in the same sentence only', async () => {
+    expect(unsureAround('20 July 2026', 'Around 20 July 2026 a van ran into my car.')).toEqual({ before: 'around' })
+    expect(unsureAround('11 September', 'It was on or about\n11 September.')).toEqual({ before: 'about' })
+    expect(unsureAround('Friday', 'I think it was Friday.')).toEqual({ before: 'i think' })
+    expect(unsureAround('11 September 2026', 'It was the 10 or 11 September 2026.')).toEqual({ before: 'or' })
+    expect(unsureAround('20 July 2026', 'It was 20 July 2026, but I am not sure of the day.')).toEqual({ sentence: 'It was 20 July 2026, but I am not sure of the day.' })
+    for (const text of [first, 'I am not sure about the garage. On 11 September 2026 a van ran into my car. I think the driver was in a hurry.', 'My car or the van was parked badly on 11 September 2026.', 'Hello,\n\non 11 September 2026 a question about my car came up.']) expect(unsureAround('11 September 2026', text), text).toBeUndefined()
+
+    // a doubt somewhere in the sentence keeps the day and asks a person. A doubt right before the date leaves the day open
+    const kept = await facts('It happened on 20 July 2026, though I cannot remember it well.', '20 July 2026')
+    expect(kept).toMatchObject({ lossDate: '2026-07-20', reasons: ['The customer may not be sure of the day: "It happened on 20 July 2026, though I cannot remember it well."'] })
+    expect(await facts('It happened around 20 July 2026.', '20 July 2026')).toMatchObject({ lossDate: '', reasonCount: 1 })
+    expect(await facts('On 20 July 2026 a van ran into my car. Nobody was hurt.', '20 July 2026')).toMatchObject({ lossDate: '2026-07-20', reasons: [] })
+  })
+
   it('is worked out where only one day can be meant', () => {
     const days: [string, string][] = [
       ['11 September 2026', '2026-09-11'], ['September 11th, 2026', '2026-09-11'], ['2026-09-11', '2026-09-11'], ['11.09.2026', '2026-09-11'], ['25/08/2026', '2026-08-25'],

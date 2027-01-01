@@ -65,6 +65,7 @@ For another kind of loss, copy one of the two specialist workflows and give it a
 - The search for injuries and promises is wide on purpose. A handler will now and then see a notice that did not need them.
 - The search for injuries is a list of words. It knows many ways to say it ("broke her arm", "taken to A&E", "in intensive care") and not all of them. A good reader is the first net, and this list is the second.
 - A notice that says nothing about injuries is opened without a question. Its claim file then has the open point "The notice does not say whether anybody was hurt", so an empty list is not read as nobody.
+- A day counts as not certain when a word of doubt stands in the quoted words or right before them ("around 20 July"). The day then stays open. A doubt elsewhere in the same sentence ("I cannot remember it well") keeps the day and asks the handler. A doubt in another sentence is not seen.
 - The date of an email is what the sender's mail program says, and it can be wrong. That is why a day that was worked out is shown with the words and the date it came from.
 - An email carries no sign here that a program sent it. An automatic note that quotes a notice can be taken for one and get a confirmation. Keep such notes out with a rule in your mailbox.
 - Nothing here writes to the customer a second time. The papers that are still needed stand in the claim file, and a person has to ask the customer for them.

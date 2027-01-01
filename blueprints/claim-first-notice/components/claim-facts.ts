@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { defineComponent, steeringIn } from '@ap/components'
-import { dayFrom, Facts, ReadNotice } from './schemas.ts'
+import { dayFrom, Facts, ReadNotice, unsureAround, type Day } from './schemas.ts'
 
 /** Parts of the body, for "broke her arm" and "cut his head". "Back" is left out here: a back window is not a person. */
 const BODY = '(?:arms?|legs?|wrists?|hands?|fingers?|thumbs?|elbows?|shoulders?|collarbones?|necks?|spine|hips?|pelvis|knees?|ankles?|foot|feet|toes?|ribs?|nose|jaw|tooth|teeth|skull|heads?|face|eyes?|chest|lips?|foreheads?)'
@@ -83,8 +83,12 @@ export default defineComponent({
 
     const sent = input.date ? new Date(input.date) : undefined
     const mailDay = sent && !Number.isNaN(sent.getTime()) ? sent.toLocaleDateString('en-CA', { timeZone: config.timezone }) : undefined
-    const day = f.lossDay ? dayFrom(quote('lossDay') || String(f.lossDay), mailDay) : undefined
+    let day: Day | undefined = f.lossDay ? dayFrom(quote('lossDay') || String(f.lossDay), mailDay) : undefined
+    // the reader may have quoted the date alone, out of "around 20 July, I am not sure of the day"
+    const doubt = day && 'date' in day && quote('lossDay') ? unsureAround(quote('lossDay'), text) : undefined
+    if (doubt && 'before' in doubt) day = { why: `"${quote('lossDay').trim()}" comes after "${doubt.before}" in the email, so it can mean more than one day` }
     if (day && 'why' in day) reasons.push(`The day is not certain: ${day.why}`)
+    if (doubt && 'sentence' in doubt) reasons.push(`The customer may not be sure of the day: "${doubt.sentence}"`)
 
     const all = sentences(text)
     const { hurt, nobody } = hurtIn(text, quote('hurt'))
