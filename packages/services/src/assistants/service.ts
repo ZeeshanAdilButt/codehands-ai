@@ -179,7 +179,7 @@ export class AssistantService {
   /**
    * Whether the last thing that happened to the name in this workspace was that somebody removed an assistant which
    * answered with this workflow. Read from the audit log, which nothing clears. Setting a workspace up from a
-   * blueprint asks this, so an assistant that a person removed is not made again behind their back. Making an
+   * blueprint asks this, so an assistant that a person removed is not made again without anybody asking for it. Making an
    * assistant of that name again, by hand or otherwise, ends it: then the last entry is that one.
    */
   async wasRemoved(tenantId: string, name: string, workflow: string): Promise<boolean> {
