@@ -67,7 +67,11 @@ export function RunTest({ workflow, label: fixed, title = 'Run a test', onRan, c
   useEffect(() => { stop(); setPhase({ at: 'idle' }) }, [workflow, label, pick])
   // arriving from the Home checklist (?test=1): bring the card into view
   useEffect(() => {
-    if (info.data && /[?&]test=1/.test(location.hash)) document.getElementById('run-test')?.scrollIntoView({ block: 'center' })
+    if (!info.data || !/[?&]test=1\b/.test(location.hash)) return
+    // &stops=1: Home of the browser version shows a sample that waits for a person
+    const stops = /[?&]stops=1\b/.test(location.hash) && info.data.samples.find((s) => s.expectedStatus === 'waiting')
+    if (stops) setPick((p) => p || stops.id)
+    document.getElementById('run-test')?.scrollIntoView({ block: 'center' })
   }, [!!info.data])
 
   const follow = (runId: string, since: number, from = sample?.id) => {

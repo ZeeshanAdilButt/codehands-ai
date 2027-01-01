@@ -19,7 +19,7 @@ const THREE: { title: string; says: string; ids: string[] }[] = [
 
 /** In one browser tab there is no AI until the visitor has put in a key. The sample runs without one, so it comes first. */
 function sampleFirst(next: Step | undefined, sample?: boolean): Step | undefined {
-  return next?.id === 'ai' && sample ? { ...next, why: 'See a sample first: an order with an unknown product, which stops and asks you. To describe your own work, Ask AI needs an API key of yours. It stays in this browser.', href: '#/workflow/order-intake?test=1', cta: 'Run a sample' } : next
+  return next?.id === 'ai' && sample ? { ...next, why: 'See a sample first: an order that stops and asks you. To describe your own work, Ask AI needs an API key of yours. It stays in this browser.', href: '#/workflow/order-intake?test=1&stops=1', cta: 'Run a sample' } : next
 }
 
 function StartHere({ next: first, sample }: { next?: Step; sample?: boolean }) {
