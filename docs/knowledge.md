@@ -76,7 +76,7 @@ that none of them answers. Only then the list is cut to the number you want.
 - "None of them answers" gives `found: false` and no passages, with a sentence in `warnings`. Send that to a person: the model can be wrong.
 - Only ids that the search gave count, each once. Passages that the model left out stay behind the others in their old order.
 - When the answer makes no sense or the model cannot be reached, the order of the search stays and `warnings` says so. The step does not fail.
-- Text inside a passage is shown to the model as data, and it can only change the order of passages that were found anyway.
+- Text inside a passage is shown to the model as data, but a model can still follow it. Such text cannot bring in a passage that the search did not find. It can change the order, push other passages out of what is handed over, or make the model say that nothing answers.
 - In a run it is a call of the box that searches: its cost is in the run and under its limit, and it is in the run's record. A
   replay takes the passages of the record and asks no model. A question you try on the screen counts for the day's limit of the workspace.
 - `sorted` in the answer says which model read how many passages, and how many of the ones handed over it named itself.
