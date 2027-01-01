@@ -359,6 +359,7 @@ export const TABLE: Record<string, Entry> = {
   'POST /api/licence': local('the licence of this machine'),
   'POST /api/licence/check': local('the licence of this machine'),
   'DELETE /api/licence': local('the licence of this machine'),
+  'GET /api/report': local('closed here, as no licence is sold; licence.test.ts checks that it holds one workspace only'),
   'GET /api/vault': local('how secrets are stored on this machine, and how many; no names'),
   'GET /api/projects': local(projects),
   'POST /api/projects/inspect': local(projects),

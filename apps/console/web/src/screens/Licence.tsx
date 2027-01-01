@@ -1,12 +1,13 @@
 import { useState } from 'react'
 import { DEL, POST, useGet, when } from '../api'
-import { Button, ErrorBox, Fact, Facts, Field, Input, Loading, Notice, PageHeader, StatusText, confirmDialog, toast } from '../ui'
+import { Button, ErrorBox, Fact, Facts, Field, Input, LinkButton, Loading, Notice, PageHeader, StatusText, confirmDialog, toast } from '../ui'
 
 interface View {
   sandbox: boolean
   state: 'none' | 'active' | 'unchecked' | 'refused'
   computer: string
   offlineDays: number
+  checkout?: string
   licence?: { displayKey: string; computer: string; activatedAt: string; checkedAt: string; expiresAt: string | null; activeUntil: string }
   error?: string
 }
@@ -95,6 +96,7 @@ export function Licence() {
                 </form>
               </Fact>
             )}
+            <Fact title="What Pro adds" actions={!l && d.checkout ? <LinkButton size="sm" href={d.checkout}>Get a licence</LinkButton> : undefined}><p><b>Client report.</b> One page with your company name and the runs, results and decisions of a workspace, to send to a client or print. Make one on the <a href="#/cost">Cost</a> screen. Everything else in the app is free and stays free.</p></Fact>
             <Fact title="What is sent"><p>The app asks Polar about once a day whether the key is still good. It sends the key and the number Polar gave this computer, and nothing about your work. Without internet the licence stays active for {d.offlineDays} days.</p></Fact>
           </Facts>
         </>

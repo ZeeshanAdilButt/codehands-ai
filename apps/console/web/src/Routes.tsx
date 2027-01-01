@@ -25,7 +25,7 @@ import { Builder, Workflows } from './screens/Workflows'
 import { Projects, type ProjectsInfo } from './screens/Projects'
 import { Card, EmptyState, LinkButton } from './ui'
 
-export interface RouteRole { owner: boolean; tenant: string; projects?: { info: ProjectsInfo; reload: () => void } }
+export interface RouteRole { owner: boolean; tenant: string; /** The name of the workspace, in an app that sells Pro. */ pro?: string; projects?: { info: ProjectsInfo; reload: () => void } }
 
 const OwnerOnly = ({ what }: { what: string }) => <Card flush><EmptyState icon="lock" title="Owner only">{what}</EmptyState></Card>
 
@@ -51,7 +51,7 @@ export function agencyRoute(path: string, role: RouteRole): { key: string; el: R
   if (a === 'deployments') return { key: '/deployments', el: <Deployments name={b} /> }
   if (a === 'schedules') return { key: '/schedules', el: <Schedules /> }
   if (a === 'alerts') return { key: '/alerts', el: <Alerts canEdit={role.owner} /> }
-  if (a === 'cost') return { key: '/cost', el: <Cost canEdit={role.owner} /> }
+  if (a === 'cost') return { key: '/cost', el: <Cost canEdit={role.owner} report={role.owner ? role.pro : undefined} /> }
   if (a === 'judges') return { key: '/judges', el: <Judges /> }
   if (a === 'proposals') return { key: '/judges', el: <Proposals /> }
   if (a === 'playground') return { key: '/workflows', el: <PlaygroundMoved /> }

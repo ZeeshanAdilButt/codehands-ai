@@ -12,6 +12,7 @@ const DAY = 24 * 3600_000
 /** A stand-in for Polar: one key, its limit and the computers on it. Answers as in the API reference of 2026-10. */
 class FakePolar {
   limit: number | null = 2
+  benefit = '99999999-2222-4333-8444-555555555555'
   good = true
   expires: string | null = null
   computers = new Map<string, string>()
@@ -27,7 +28,7 @@ class FakePolar {
     this.calls.push({ url, body, headers: new Headers(init.headers) })
     if (this.instead) return this.instead()
     const no = (status: number, error: string) => Response.json({ error, detail: 'said by Polar' }, { status })
-    const key = { display_key: '****-SECRET', expires_at: this.expires, limit_activations: this.limit, status: 'granted' }
+    const key = { benefit_id: this.benefit, display_key: '****-SECRET', expires_at: this.expires, limit_activations: this.limit, status: 'granted' }
     if (body.key !== KEY || body.organization_id !== ORG) return no(404, 'ResourceNotFound')
     if (url.endsWith('/activate')) {
       if (!this.good || this.limit === null || this.computers.size >= this.limit) return no(403, 'NotPermitted')
@@ -120,6 +121,29 @@ describe('activating', () => {
     ;(l as any).vault.set = () => Promise.reject(new Error('disk full'))
     await expect(l.activate(KEY)).rejects.toThrow('disk full')
     expect(polar.computers.size).toBe(0)
+  })
+})
+
+describe('what is sold', () => {
+  it('takes only a key of the Pro product, and gives the place on another one back', async () => {
+    const l = open({ ...SANDBOX, benefit: 'aaaaaaaa-2222-4333-8444-555555555555' })
+    await expect(l.activate(KEY)).rejects.toMatchObject({ status: 400, message: 'This key is for another product.' })
+    expect(polar.computers.size).toBe(0)
+    const right = open({ ...SANDBOX, benefit: polar.benefit })
+    await right.activate(KEY)
+    await right.check()
+    expect(polar.calls.at(-1)!.body.benefit_id).toBe(polar.benefit)
+  })
+  it('sees a pasted link and a shortened key without asking Polar', async () => {
+    await expect(open().activate('https://sandbox-api.polar.sh/v1/checkout-links/x')).rejects.toMatchObject({ status: 400, message: expect.stringMatching(/a link, not a licence key/) })
+    await expect(open().activate('****-6EAD09')).rejects.toMatchObject({ status: 400, message: expect.stringMatching(/whole key/) })
+    expect(polar.calls).toEqual([])
+  })
+  it('takes the product and the checkout from the settings, and only an address of Polar', () => {
+    const env = { JIFFY_POLAR_ORGANIZATION: ORG, JIFFY_POLAR_BENEFIT: polar.benefit, JIFFY_POLAR_CHECKOUT: 'https://buy.polar.sh/polar_cl_x' }
+    expect(licenceSeller(env)).toEqual({ ...SANDBOX, benefit: polar.benefit, checkout: env.JIFFY_POLAR_CHECKOUT })
+    expect(() => licenceSeller({ ...env, JIFFY_POLAR_CHECKOUT: 'https://polar.sh.evil.example/x' })).toThrow(/polar\.sh/)
+    expect(() => licenceSeller({ ...env, JIFFY_POLAR_BENEFIT: 'pro' })).toThrow(/benefit/)
   })
 })
 
@@ -226,7 +250,8 @@ describe('the routes', () => {
     const call = async (method: string, path: string, body?: unknown, who = 'owner') => {
       const { token } = await c.p.accounts.login(`${who}@test.local`, PASS)
       const r = await app.request(path, { method, headers: { 'content-type': 'application/json', 'x-tenant-id': 'demo-shop', authorization: `Bearer ${token}` }, body: body === undefined ? undefined : JSON.stringify(body) })
-      return { status: r.status, body: await r.json() }
+      const text = await r.text()
+      return { status: r.status, text, body: r.headers.get('content-type')?.includes('json') ? JSON.parse(text) : null, headers: r.headers }
     }
     return { c, call }
   }
@@ -246,10 +271,45 @@ describe('the routes', () => {
       await c.close()
     }
   })
+  it('make the client report with a licence only, for one workspace, with every name escaped', async () => {
+    const { c, call } = await start({ licence: { seller: SANDBOX, computer: 'DESK-1', fetch: polar.fetch, now: () => now } })
+    try {
+      await c.p.accounts.createWorkspace({ id: 'other', name: 'Other' }, 'test')
+      const run = (id: string, tenant: string, status: string, customer: string | null, mode = 'live') =>
+        c.p.root.query(`insert into runs (id, tenant_id, workflow, bundle_id, status, mode, customer, cost_usd) values ($1,$2,$3,'b',$4,$5,$6,0.5)`, [id, tenant, tenant === 'other' ? 'secret-flow' : 'order-intake', status, mode, customer])
+      await run('r1', 'demo-shop', 'finished', 'Acme')
+      await run('r2', 'demo-shop', 'finished', null)
+      await run('r3', 'demo-shop', 'failed', null)
+      await run('r4', 'demo-shop', 'waiting', null)
+      await run('r5', 'demo-shop', 'finished', null, 'replay')
+      await run('r6', 'other', 'finished', null)
+      const path = '/api/report?days=30&costs=true&client=Shop&brand=' + encodeURIComponent('<script>x</script>')
+      const refused = await call('GET', path)
+      expect(refused).toMatchObject({ status: 403, body: { needsLicence: true } })
+      await call('POST', '/api/licence', { key: KEY })
+      const r = await call('GET', path)
+      expect(r.status).toBe(200)
+      expect(r.headers.get('content-disposition')).toMatch(/^attachment/)
+      expect(r.text).not.toContain('<script>')
+      expect(r.text).not.toContain('ecret flow')
+      expect(r.text).toContain('<tr><th scope="row">Order intake</th><td>4</td><td>2</td><td>1</td><td>0</td><td>1</td><td>$2.00</td></tr>')
+      expect(r.text).toContain('<b>66%</b>')
+      const one = await call('GET', path.replace('costs=true', 'costs=false') + '&customer=Acme')
+      expect(one.text).toContain('<td>1</td><td>1</td><td>0</td><td>0</td><td>0</td></tr>')
+      expect(one.text).not.toContain('$')
+      expect((await call('GET', path.replace('days=30', 'days=9999'))).status).toBe(400)
+      expect((await call('GET', path, undefined, 'builder')).status).toBe(403)
+      now += 15 * DAY
+      expect((await call('GET', path)).body.error).toMatch(/Check now/)
+    } finally {
+      await c.close()
+    }
+  })
   it('are closed when nobody sells a licence', async () => {
     const { c, call } = await start()
     try {
       expect((await call('GET', '/api/licence')).status).toBe(404)
+      expect((await call('GET', '/api/report')).status).toBe(404)
       expect((await call('GET', '/api/about')).body.licence).toBe(false)
     } finally {
       await c.close()

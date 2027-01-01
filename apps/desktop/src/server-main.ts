@@ -1,7 +1,7 @@
 import { errorMessage } from '@ap/console'
 import { createRequire } from 'node:module'
 import { hostname } from 'node:os'
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { serve } from '@hono/node-server'
@@ -51,10 +51,11 @@ writeFileSync(pidFile, String(process.pid))
 // the serve-static helper reads paths relative to the working folder: stay on the same drive as the web files
 process.chdir(dirname(staticDir))
 
-/** A wrong setting leaves the licence out. It must not keep the app from starting. */
+/** The seller that the build wrote into the app, else the one in the environment. A wrong setting leaves the licence out. It must not keep the app from starting. */
 const seller = (() => {
   try {
-    return licenceSeller(env)
+    const built = join(here, 'licence.json')
+    return licenceSeller(existsSync(built) ? JSON.parse(readFileSync(built, 'utf8')) : env)
   } catch (e) {
     console.error(`No Licence screen: ${errorMessage(e)}`)
   }

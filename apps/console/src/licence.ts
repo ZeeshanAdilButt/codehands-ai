@@ -8,6 +8,10 @@ import { HttpError } from './errors.ts'
 export interface LicenceSeller {
   server: 'sandbox' | 'production'
   organization: string
+  /** The License Keys benefit of Pro. Without it, a key of any product of the organization works. */
+  benefit?: string
+  /** Where a licence is bought. */
+  checkout?: string
 }
 
 /** The seller from the environment. Without an organization there is no licence screen at all. */
@@ -17,7 +21,11 @@ export function licenceSeller(env: NodeJS.ProcessEnv): LicenceSeller | undefined
   if (!z.guid().safeParse(organization).success) throw new Error('JIFFY_POLAR_ORGANIZATION must be the organization id from Polar, Settings, General.')
   const server = env.JIFFY_POLAR_SERVER?.trim() || 'sandbox'
   if (server !== 'sandbox' && server !== 'production') throw new Error('JIFFY_POLAR_SERVER must be sandbox or production.')
-  return { server, organization }
+  const benefit = env.JIFFY_POLAR_BENEFIT?.trim().toLowerCase() || undefined
+  if (benefit && !z.guid().safeParse(benefit).success) throw new Error('JIFFY_POLAR_BENEFIT must be the id of the License Keys benefit.')
+  const checkout = env.JIFFY_POLAR_CHECKOUT?.trim() || undefined
+  if (checkout && !/^https:\/\/([a-z0-9-]+\.)*polar\.sh\//.test(checkout)) throw new Error('JIFFY_POLAR_CHECKOUT must be an https address of polar.sh.')
+  return { server, organization, ...(benefit ? { benefit } : {}), ...(checkout ? { checkout } : {}) }
 }
 
 const API = { sandbox: 'https://sandbox-api.polar.sh', production: 'https://api.polar.sh' }
@@ -26,7 +34,7 @@ const DAY = 24 * 3600_000
 export const OFFLINE_DAYS = 14
 const WAIT_MS = 15_000
 
-const Key = z.object({ display_key: z.string(), expires_at: z.string().nullable(), limit_activations: z.number().nullable() })
+const Key = z.object({ benefit_id: z.string(), display_key: z.string(), expires_at: z.string().nullable(), limit_activations: z.number().nullable() })
 const Activated = z.object({ id: z.string().min(1), license_key: Key })
 
 const Saved = z.object({
@@ -57,6 +65,7 @@ export interface LicenceView {
   /** What to call this computer when nothing else is typed. */
   computer: string
   offlineDays: number
+  checkout?: string
   licence?: { displayKey: string; computer: string; activatedAt: string; checkedAt: string; expiresAt: string | null; activeUntil: string }
   error?: string
 }
@@ -80,7 +89,7 @@ function stateOf(s: Saved | undefined, now: number): LicenceState {
 
 /**
  * The licence of this computer, sold through Polar. It uses only the addresses of Polar that need no access token, because
- * a token inside an app that people download is not a secret. No part of the app asks for a licence yet.
+ * a token inside an app that people download is not a secret. Only what is new in Pro asks for it (`requirePro`).
  */
 export class Licence {
   readonly file: string
@@ -149,7 +158,7 @@ export class Licence {
   }
 
   async view(): Promise<LicenceView> {
-    const base = { enabled: true as const, sandbox: this.o.seller.server === 'sandbox', computer: this.o.computer, offlineDays: OFFLINE_DAYS }
+    const base = { enabled: true as const, sandbox: this.o.seller.server === 'sandbox', computer: this.o.computer, offlineDays: OFFLINE_DAYS, ...(this.o.seller.checkout ? { checkout: this.o.seller.checkout } : {}) }
     let s: Saved | undefined
     try {
       s = await this.load()
@@ -164,8 +173,23 @@ export class Licence {
     }
   }
 
+  /** What can be seen without asking Polar. */
+  private looksWrong(key: string): string | undefined {
+    if (key.includes('://')) return 'This is a link, not a licence key. Open the link in your browser to buy. The key is on the order page after that.'
+    if (key.includes('*')) return 'This is the shortened key. Copy the whole key from your order.'
+  }
+
+  /** Throws unless this computer has an active licence. Only for what is new in Pro: what was free stays free. */
+  async requirePro(what: string): Promise<void> {
+    const { state } = await this.view()
+    if (state === 'active') return
+    throw new HttpError(403, state === 'unchecked' ? `${what} needs a licence that Polar confirmed lately. Open Settings, Licence and press Check now.` : `${what} is part of Pro. Enter a licence under Settings, Licence.`, { needsLicence: true })
+  }
+
   activate(key: string, computer = this.o.computer): Promise<LicenceView> {
     return this.inTurn(async () => {
+      const wrong = this.looksWrong(key)
+      if (wrong) throw new HttpError(400, wrong)
       if (await this.load()) throw new HttpError(409, 'This computer already has a licence. Remove it first.')
       let activationId: string | undefined
       let got: z.infer<typeof Key>
@@ -178,12 +202,19 @@ export class Licence {
         if (e.status === 404) throw new HttpError(400, 'Polar does not know this key. Check that all of it was copied.')
         got = await this.withoutCount(key, e)
       }
+      const giveBack = async () => {
+        if (activationId) await this.ask('deactivate', { key, activation_id: activationId }).catch(() => undefined)
+      }
+      if (this.o.seller.benefit && got.benefit_id !== this.o.seller.benefit) {
+        await giveBack()
+        throw new HttpError(400, 'This key is for another product.')
+      }
       const now = this.now()
       try {
-        await this.save({ ...this.o.seller, key, displayKey: got.display_key, activationId, computer, activatedAt: now, checkedAt: now, expiresAt: got.expires_at })
+        await this.save({ server: this.o.seller.server, organization: this.o.seller.organization, key, displayKey: got.display_key, activationId, computer, activatedAt: now, checkedAt: now, expiresAt: got.expires_at })
       } catch (e) {
         // give the place back, or the key would count a computer that does not have it
-        if (activationId) await this.ask('deactivate', { key, activation_id: activationId }).catch(() => undefined)
+        await giveBack()
         throw e
       }
       return this.view()
@@ -207,7 +238,7 @@ export class Licence {
       const s = await this.load()
       if (!s) throw new HttpError(409, 'There is no licence on this computer.')
       try {
-        const k = this.read(Key, await this.ask('validate', { key: s.key, ...(s.activationId ? { activation_id: s.activationId } : {}) }))
+        const k = this.read(Key, await this.ask('validate', { key: s.key, ...(this.o.seller.benefit ? { benefit_id: this.o.seller.benefit } : {}), ...(s.activationId ? { activation_id: s.activationId } : {}) }))
         await this.save({ ...s, displayKey: k.display_key, expiresAt: k.expires_at, checkedAt: this.now(), refusedAt: undefined })
       } catch (e) {
         if (!(e instanceof Refused)) throw e

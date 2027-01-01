@@ -17,7 +17,7 @@ before runs has no number after the next upgrade: it is used, but the screen say
 
 ### Added
 
-- A Licence screen in the desktop app for a key sold through Polar: activate, check and remove. It is off until `JIFFY_POLAR_ORGANIZATION` is set, and no part of the app needs a licence. See `docs/desktop.md`.
+- A Licence screen in the desktop app for a key sold through Polar: activate, check and remove. A licence adds the client report on the Cost screen: one page with your company name and the runs, results and decisions of a workspace. Everything else stays free. Both are off until the app is built with `JIFFY_POLAR_ORGANIZATION`. See `docs/desktop.md`.
 - **In your browser**: app.codehandsai.com runs the console and the engine in one browser tab, without a server. Workflows, runs, documents and your own API key are stored in that browser. It uses practice systems; real connections, your own code, Claude Code and Codex need the desktop app or a server. See `apps/web/README.md`.
 - **Knowledge**: documents that workflows answer from. Add PDF, Word, Excel, Markdown, text, CSV or web page files, see how they are cut into passages, try a question, and compare ways to search on your own questions. Search by words (BM25), words with typing mistakes, and meaning (embeddings from OpenAI or a server of your own such as Ollama). The step is `code/search-knowledge`; the run page shows the passages it found. See `docs/knowledge.md`.
 - The support example answers from documents under Knowledge instead of a table of articles. A workflow that was deployed before keeps its table.

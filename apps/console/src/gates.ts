@@ -26,6 +26,7 @@ export const CONSOLE_ROUTES: Record<string, Gate> = {
   'POST /api/licence': { perm: 'licence.configure', tenantless: true },
   'POST /api/licence/check': { perm: 'licence.configure', tenantless: true },
   'DELETE /api/licence': { perm: 'licence.configure', tenantless: true },
+  'GET /api/report': { perm: 'licence.configure' },
   'GET /api/interviews': { perm: 'builder.use' },
   'POST /api/interviews': { perm: 'builder.use' },
   'GET /api/interviews/:id': { perm: 'builder.use' },
