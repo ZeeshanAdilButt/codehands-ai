@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { platformFor, runBlueprintCase, runBlueprintTests, seedBlueprint, type Platform } from '@ap/control-api'
+import { combinedFakeModel, platformFor, runBlueprintCase, runBlueprintTests, seedBlueprint, type Platform } from '@ap/control-api'
 import staff from '../blueprints/staff-policy-assistant/index.ts'
+import { blueprints } from '../blueprints/index.ts'
 
 let p: Platform
 const T = 'demo'
@@ -42,6 +43,18 @@ describe('staff policy assistant blueprint', () => {
     expect((await p.assistants.get(T, 'policy-desk')).settings).toMatchObject({ api: false, show: { customer: 'none', admin: 'full' } })
     await expect(search('leave', 'another-workflow')).rejects.toThrow()
   })
+
+  it('plays its own turns beside the models of every other blueprint, as the console hosts them', async () => {
+    const all = await platformFor(staff, { fakeModel: combinedFakeModel(blueprints.map((b) => b.fakeModel)) })
+    try {
+      await seedBlueprint(all, staff, T)
+      const bad: string[] = []
+      for (const c of staff.cases) bad.push(...(await runBlueprintCase(all, staff, T, c)).problems.map((x) => `${c.name}: ${x}`))
+      expect(bad).toEqual([])
+    } finally {
+      await all.close()
+    }
+  }, 120000)
 
   it('shows the asker no source, mark or score, while the admin view of the same turn has them', async () => {
     const r = await run('a question the policies answer')

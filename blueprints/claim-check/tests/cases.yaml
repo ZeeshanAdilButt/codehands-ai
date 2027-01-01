@@ -4,7 +4,8 @@ cases:
     expect:
       status: waiting
       path: [claim, find, check, decide]
-      outputs: { find.found: true, check.covered: true }
+      # the first point names the rule on meals of a trip
+      outputs: { find.found: true, check.covered: true, check.points.0.passage: "meals#1" }
 
   - name: a train fare with a receipt is approved by the finance lead
     input: { claimId: C-102, claimant: Tomas Reid, category: train fare, item: standard class return to the Dunmore site, amount: 28, spentOn: "2026-11-03", submittedOn: "2026-11-04", receipt: true }

@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { platformFor, runBlueprintCase, runBlueprintTests, seedBlueprint, type Platform } from '@ap/control-api'
+import { combinedFakeModel, platformFor, runBlueprintCase, runBlueprintTests, seedBlueprint, type Platform } from '@ap/control-api'
 import claims from '../blueprints/claim-check/index.ts'
+import { blueprints } from '../blueprints/index.ts'
 
 let p: Platform
 const T = 'demo'
@@ -59,6 +60,18 @@ describe('claim check blueprint', () => {
     expect(String(view.events.find((e) => e.type === 'node.retried' && e.nodeId === 'check')?.data.error)).toMatch(/is not in the passage/)
     expect(JSON.stringify((await checked(r.runId)).points)).not.toContain('without a limit')
   })
+
+  it('plays its own prompt beside the models of every other blueprint, as the console hosts them', async () => {
+    const all = await platformFor(claims, { fakeModel: combinedFakeModel(blueprints.map((b) => b.fakeModel)) })
+    try {
+      await seedBlueprint(all, claims, T)
+      const bad: string[] = []
+      for (const c of claims.cases) bad.push(...(await runBlueprintCase(all, claims, T, c)).problems.map((x) => `${c.name}: ${x}`))
+      expect(bad).toEqual([])
+    } finally {
+      await all.close()
+    }
+  }, 120000)
 
   it('does not ask a model when no rule was found', async () => {
     const before = p.fake.calls.length

@@ -23,7 +23,7 @@ When nothing covers a question it says "I could not find this in the staff polic
 
 Run the sample questions: `pnpm vitest run tests/blueprint-staff-policy-assistant.test.ts`.
 
-In the running product, set the blueprint up, make its workflow live, set it up once more so the assistant is made, then open **Assistants**, pick **Policy desk** and ask:
+In the running product the steps below are what is meant to work. **They were not tried:** only the tests above were run. Set the blueprint up, make its workflow live, set it up once more so the assistant is made, then open **Assistants**, pick **Policy desk** and ask:
 
 - How much notice do I give before taking leave?
 - What does "WT-3" say?
@@ -47,7 +47,7 @@ Only the workflow `staff-policy-assistant` may search the collection. The switch
 
 - **Cut by headings.** Each clause has its own heading and number (`LV-1`, `WT-3`), so a passage is one clause and carries that number.
 - **Three ways to search.** The usual word search (`keyword`), the share of the question's words (`terms`), and `exact`, which finds words in quotation marks exactly as written. `exact` helps only with a quoted question: without quotes it looks for the whole question word for word.
-- **Measured:** on the ten bench questions, the eight with an answer find the right document among four passages, and the two without one find nothing. This is a small made-up set, not proof for other documents.
+- **Measured:** on the ten bench questions, the eight with an answer find the right document among four passages, and the two without one find nothing. With `exact` and `terms` alone the right documents are still found, but not always in the first place, which is why `keyword` stays. This is a small made-up set, not proof for other documents: a word shared by chance can bring in passages for a question nothing answers.
 
 ## What you connect
 

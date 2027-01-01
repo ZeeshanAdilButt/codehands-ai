@@ -5,7 +5,7 @@ cases:
     expect:
       status: finished
       path: [message, answer, handover]
-      outputs: { answer.found: true, answer.handover: null }
+      outputs: { answer.found: true, answer.cites: [1], answer.handover: null }
       customer_view:
         text: "Ask at least 10 working days ahead, or 3 for a single day (LV-1)."
         handedOver: false
@@ -19,6 +19,8 @@ cases:
         question: "How much notice do I give before taking leave?"
         sources.0.base: staff-policies
         sources.0.document: leave
+        sources.0.heading: "Booking leave > LV-1 How much notice to give"
+        cites: [1]
       conversation: { status: open, turns: 2 }
 
   - name: a clause asked for by its number is found by the exact words

@@ -28,7 +28,7 @@ Two checks are made in code, whatever the model says:
 
 Run the sample claims: `pnpm vitest run tests/blueprint-claim-check.test.ts`.
 
-In the running product, set the blueprint up, run the workflow `claim-check` with an input like this, and open the review:
+In the running product the steps are meant to be these. **They were not tried:** only the tests were run. Set the blueprint up, run the workflow `claim-check` with an input like this, and open the review:
 
 ```json
 { "claimId": "C-101", "claimant": "Rosa Imani", "category": "meal on a work trip", "item": "dinner on the way to the Dunmore site", "amount": 52, "spentOn": "2026-11-02", "submittedOn": "2026-11-06", "receipt": true }
