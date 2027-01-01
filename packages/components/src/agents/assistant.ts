@@ -30,7 +30,8 @@ export default defineComponent({
     rewritePrompt: z.string().default('assistant.rewrite'),
     // one try: a second one would ask the model again and call again the tools the first one called
     tries: z.number().int().min(1).default(1),
-    timeout: z.number().default(120),
+    // a turn is several model calls, not one
+    timeout: z.number().default(300),
   }),
   // the tools it may call are the ones its settings allow, so the component allows any name and the turn checks each call
   tools: ['*'],
