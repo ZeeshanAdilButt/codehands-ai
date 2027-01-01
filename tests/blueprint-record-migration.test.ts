@@ -60,7 +60,7 @@ describe('moving records to a new system', () => {
     await p.services.runs.answerReview(T, (await openReview(r.runId)).id, yes('lead'), { voter: 'lead' })
     await p.worker.drain()
     const after = await view(r.runId)
-    expect(after.nodes.map((n) => n.nodeId).slice(-5)).toEqual(['read_back', 'reconcile', 'changes', 'unchanged', 'sign'])
+    expect(after.nodes.map((n) => n.nodeId).slice(-6)).toEqual(['read_back', 'reconcile', 'changes', 'unchanged', 'summary', 'sign'])
     expect(after.nodes.filter((n) => n.nodeId === 'write').length).toBe(1)
   })
 
@@ -97,6 +97,60 @@ describe('moving records to a new system', () => {
     expect(studied).toBe(25)
     expect(asked.length).toBe(studied)
     expect(new Set(asked.map((a) => a.meta?.promptKey))).toEqual(new Set(['map-fields.plan', 'map-fields.step']))
+  })
+})
+
+describe('a mapping that is wrong and still fits', () => {
+  it('shows the owner and the signers what each code became, and claims no more than was compared', async () => {
+    // the agent has the two codes the wrong way round. Every record converts, and the new system holds what was written
+    const other = await platformFor(blueprint, {
+      fakeModel: (req) => {
+        const a = blueprint.fakeModel(req) as { facts?: Record<string, unknown> }
+        if (a.facts?.STAT) a.facts.STAT = { to: 'status', how: 'codes', codes: '1 = closed, 9 = active' }
+        return a
+      },
+    })
+    try {
+      await seedBlueprint(other, blueprint, T)
+      const reviewOf = async (runId: string) => (await other.services.runs.openReviews(T)).find((x) => x.runId === runId)!
+      const r = await run('1 ', [], other)
+      const agree = await reviewOf(r.runId)
+      expect(agree.question).toContain('In a trial 200 of 200 records move as they are; STAT 1: 185 records would become closed; STAT 9: 15 records would become active')
+      await other.services.runs.answerReview(T, agree.id, yes('owner'), { voter: 'owner' })
+      await other.worker.drain()
+      expect((await view(r.runId, other)).nodes.map((n) => n.nodeId).slice(-3)).toEqual(['unchanged', 'summary', 'sign'])
+      expect((await last(r.runId, 'reconcile', other)).balanced).toBe(true)
+      const sign = await reviewOf(r.runId)
+      expect(sign.question).not.toMatch(/Old and new agree/)
+      expect(sign.question).toMatch(/This does not show that the mapping is right/)
+      expect(sign.data.compared.join(' ')).toMatch(/with what was written to it/)
+      expect(sign.data.codes).toEqual(['STAT 1: 185 records became closed', 'STAT 9: 15 records became active'])
+      expect(sign.data.examples.map((e: any) => [e.number, e.old.STAT, e.new.status])).toEqual([['7001', '1', 'closed'], ['7013', '9', 'active'], ['7034', '1', 'closed']])
+      expect(sign.data.examples[0]).toMatchObject({ old: { KNR: '7001', NAME1: 'Brookford Tools', SALDO: '-120,81' }, new: { old_number: '7001', name: 'Brookford Tools', balance: -120.81 } })
+      expect(sign.data.counts).toEqual({ expected: 200, actual: 200, leftOut: 0, matched: 200 })
+    } finally {
+      await other.close()
+    }
+  })
+
+  it('shows the counts again when the owner changes the mapping, before anything is written', async () => {
+    const before = writes()
+    const r = await run('1 ', [])
+    const first = await openReview(r.runId)
+    expect(first.question).toContain('STAT 1: 185 records would become active; STAT 9: 8 records would become closed; STAT 9: 7 records would become on hold')
+    const mapping = first.data.mapping.map((m: any) => (m.from === 'STAT' ? { ...m, codes: '1 = closed, 9 = active', codes_before: '', changed_on: '', changed_by: '' } : m))
+    await p.services.runs.answerReview(T, first.id, { ...yes('owner'), changes: { mapping } }, { voter: 'owner' })
+    await p.worker.drain()
+    expect((await view(r.runId)).nodes.at(-1)!.nodeId).toBe('agree')
+    const again = await openReview(r.runId)
+    expect(again.question).toContain('You changed the mapping')
+    expect(again.question).toContain('STAT 1: 185 records would become closed; STAT 9: 15 records would become active')
+    expect(writes()).toBe(before)
+    // the same table once more is the yes
+    await p.services.runs.answerReview(T, again.id, yes('owner'), { voter: 'owner' })
+    await p.worker.drain()
+    expect((await view(r.runId)).nodes.at(-1)!.nodeId).toBe('sign')
+    expect((await openReview(r.runId)).data.codes).toEqual(['STAT 1: 185 records became closed', 'STAT 9: 15 records became active'])
   })
 })
 

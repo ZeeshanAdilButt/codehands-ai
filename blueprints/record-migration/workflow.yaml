@@ -1,5 +1,5 @@
 workflow: record-migration
-description: Moves one export of an old system into a new one. An agent only proposes the mapping, code converts, and the result is compared record by record. The old system is only read.
+description: Moves one export of an old system into a new one. An agent only proposes the mapping, code converts, and what the new system holds is compared with what was written, record by record, and with the count and the total of the export. The old system is only read.
 nodes:
   export:
     use: triggers/document
@@ -56,12 +56,18 @@ nodes:
   agree:
     use: reviews/person
     label: Agree the mapping
-    config: { who: Owner of the data, question: "Is this what the old fields mean, and where they should go? Please correct it and fill in what is open. Your yes starts the move. Reject it to end here with nothing moved." }
+    config: { who: Owner of the data, question: "Is this what the old fields mean, and where they should go? Look at what each code would become: nothing after this step can tell that a code was mapped wrongly. Please correct it and fill in what is open. Your yes starts the move, and after a change you are asked once more. Reject it to end here with nothing moved." }
     in: { data: { first: [$.nodes.convert.sheet, $.nodes.sheet.sheet] }, why: { first: [$.nodes.convert.why, $.nodes.sheet.why] } }
   convert:
     use: code/apply-mapping
     label: Convert the records
-    in: { sheet: $.nodes.agree.data, fields: $.nodes.load.fields, records: $.nodes.load.records, targets: $.nodes.load.targets }
+    in:
+      sheet: $.nodes.agree.data
+      fields: $.nodes.load.fields
+      records: $.nodes.load.records
+      targets: $.nodes.load.targets
+      # what the owner saw with its trial: the proposal, or the table as it came back from here
+      shown: { first: [$.nodes.convert.sheet, $.nodes.sheet.sheet] }
 
   # one question for the whole list of groups, so that 40 records with one cause are one line
   odd:
@@ -94,7 +100,7 @@ nodes:
     in: { params: $.nodes.load.place_in_new }
   reconcile:
     use: code/reconcile
-    label: Compare old and new
+    label: Compare what was written with what is there
     config: { key: [old_number], totals: [balance], within: 0.005 }
     in: { expected: $.nodes.final.expected, actual: $.nodes.read_back.body.records, left_out: $.nodes.final.left_out }
   difference:
@@ -119,11 +125,16 @@ nodes:
     label: Records changed since
     config: { who: Migration lead, question: "These records changed in the old system after the export, so the move is not complete. Please make a new export and start again. The records keep their numbers, so nothing is doubled." }
     in: { data: $.nodes.changes.body, why: $.nodes.unchanged.failed }
+  # the comparison cannot know whether the mapping was right, so the signers see what a person can judge
+  summary:
+    use: code/move-summary
+    label: Lay out what moved
+    in: { loaded: $.nodes.load.records, sheet: $.nodes.convert.sheet, actual: $.nodes.read_back.body.records, result: $.nodes.reconcile, left_out: $.nodes.final.left_out }
   sign:
     use: reviews/person
     label: Two people sign
-    config: { who: Owner of the data and migration lead, question: "Old and new agree, record by record and in total. Is the move complete, with what was left out? This says nothing about switching the old system off.", need: 2 }
-    in: { data: $.nodes.reconcile, why: $.nodes.final.notes }
+    config: { who: Owner of the data and migration lead, question: "The new system holds what was written to it, record by record, and the count and the total amount are those of the old export. This does not show that the mapping is right: look at what each code became and at the records side by side. Is the move complete, with what was left out? This says nothing about switching the old system off.", need: 2 }
+    in: { data: $.nodes.summary, why: $.nodes.final.notes }
 edges:
   - export -> file
   - file -> load
@@ -135,6 +146,8 @@ edges:
   - sheet -> agree
   - agree.approved -> convert
   - convert.refused -> agree
+  # a mapping the owner changed is shown once more, with what it would do
+  - convert.changed -> agree
   - convert -> final
   - convert.odd -> odd
   - odd.approved -> final
@@ -147,4 +160,5 @@ edges:
   - reconcile.balanced -> changes
   - changes -> unchanged
   - unchanged.no -> changed
-  - unchanged.yes -> sign
+  - unchanged.yes -> summary
+  - summary -> sign
