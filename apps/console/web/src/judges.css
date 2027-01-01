@@ -74,12 +74,13 @@
   .jd-read { grid-template-columns: minmax(0, 1fr); gap: var(--s5); }
   .jd-text { max-height: none; }
 }
+/* where the list has one column: the name is the link, a button under it would only take room */
+@media (max-width: 760px) { .jd-open { display: none; } }
 @media (max-width: 560px) {
   .jd-facts { grid-template-columns: minmax(0, 1fr); gap: 0; } .jd-facts dd { margin-bottom: var(--s3); }
   .jd-mark-row > span:first-child { flex: 1 1 100%; }
   .jd-mark-row > button { flex: 1 1 0; }
   .jd-edit > li { grid-template-columns: minmax(0, 1fr) auto; } .jd-edit > li > textarea { grid-column: 1 / -1; }
   .jd-lists { grid-template-columns: minmax(0, 1fr); }
-  .jd-rows > li > .jd-open { display: none; }
   .jd-questions > li { flex-direction: column; gap: 0; }
 }
