@@ -212,6 +212,22 @@ describe('what code finds in the text when the reader gave less', () => {
     }
   })
 
+  it('a date of birth that the reader turned round is not put on the page, and the one in the text is', async () => {
+    reader = (req) => {
+      const r = referralModel(req) as { fields?: Record<string, unknown> }
+      if (Array.isArray(r.fields?.birthDate)) r.fields!.birthDate = ['1974-11-12']
+      return r
+    }
+    try {
+      const asked = await review((await run('2')).runId)
+      expect(asked.data).toMatchObject({ patient: 'Tomas Kelde', birthDate: '1974-11-21' })
+      expect(asked.question).toContain('For the date of birth the reader gave "1974-11-12" and it was not taken: the words it was read from give another day: 1974-11-21')
+      expect(asked.question).toContain('The text gives "21 November 1974" as a date of birth, and the reader did not give it')
+    } finally {
+      reader = referralModel
+    }
+  })
+
   it('another name in a second line that says who it is about', async () => {
     const c = await check(fixture('two-letters-one-scan.txt'), { patientName: ['Owen Strake'], birthDate: ['1988-02-02'] })
     expect(c).toMatchObject({ patients: ['Owen Strake', 'Ines Farrow'], birthDates: ['1988-02-02', '1961-05-03'], ask: [] })

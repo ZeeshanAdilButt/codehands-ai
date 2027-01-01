@@ -18,7 +18,7 @@ It is an example to start from. It does not claim to meet any law or standard fo
 
 1. A letter arrives as a file. Each letter is its own run, so one that waits never holds up another.
 2. The text is taken out. A PDF with text is read exactly. Only a scanned page goes to an AI, which copies it.
-3. An AI takes out who it is about, who sent it, what is asked, and the letter's own words about how soon. Each value comes with the words it was read from. A value whose words are not in the letter is not taken.
+3. An AI takes out who it is about, who sent it, what is asked, and the letter's own words about how soon. Each value comes with the words it was read from. A value whose words are not in the letter is not taken, and neither is a date that is another day than its words say.
 4. Code compares this with the letter: two patients in one file, two dates of birth, "page 1 of 3" when one page came. For two things it also looks in the text itself, so a reader that left one out does not hide it: a date right after "born", "DOB" or "date of birth", and a second line "Re:" or "Patient:" with another name.
 5. When something is missing, a fixed question is filled in. It names the letter by its reference, and not the patient. The address comes from your own list of practices.
 6. The secretary looks at the letter and the question. Only after a yes is it sent, and the run waits up to three days for the answer.
