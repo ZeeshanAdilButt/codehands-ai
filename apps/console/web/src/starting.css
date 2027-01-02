@@ -1,0 +1,15 @@
+/*
+ * The loader: a run line with work passing along it. Shared by the console and the page that starts the browser version, which
+ * shows it before styles.css is there, so every token has a fallback. apps/desktop/status.html keeps its own copy, because
+ * that page may load nothing. Ink only: blue means you are needed, red means something failed, and loading is neither.
+ */
+.starting { box-sizing: border-box; min-height: 100vh; min-height: 100dvh; display: grid; place-content: center; justify-items: center; gap: 20px; padding: 16px; text-align: center; color: var(--ink, #1b1e23); }
+/* most starts are over before this, so the mark does not flash by */
+.starting.late { animation: starting-in 140ms 150ms backwards; }
+.starting-mark { width: 44px; height: 44px; }
+.starting-line { display: flex; align-items: flex-end; gap: 6px; height: 28px; border-bottom: 1px solid var(--line, #dde0e3); }
+.starting-line i { width: 4px; height: 100%; background: currentColor; opacity: 0.3; transform: scaleY(0.3); transform-origin: bottom; animation: starting-pass 1.6s calc(var(--i) * 90ms) infinite; }
+.starting-words { margin: 0; max-width: 46ch; min-height: 40px; font-size: 13px; line-height: 20px; color: var(--muted, #5b626b); overflow-wrap: anywhere; }
+@keyframes starting-pass { 0%, 45%, 100% { opacity: 0.3; transform: scaleY(0.3); } 18% { opacity: 1; transform: scaleY(0.9); } }
+@keyframes starting-in { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .starting.late, .starting-line i { animation: none; } }

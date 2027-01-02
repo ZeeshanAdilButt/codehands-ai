@@ -1,4 +1,6 @@
+import '../../console/web/src/starting.css'
 import './splash.css'
+import { getTheme, showTheme } from '../../console/web/src/theme.ts'
 import { bridge } from './bridge.ts'
 import { startAnalytics } from './analytics.ts'
 import { askStartOver, startOverIfAsked } from './start-over.ts'
@@ -25,6 +27,19 @@ function show(title: string, text: string, button?: { label: string; run: () => 
   }
   root.replaceChildren(box)
 }
+/** The loader of the console (Starting in ui.tsx), here before React is. A new step only changes the words, so the line keeps moving. */
+function working(text: string): void {
+  if (!root.querySelector('.starting')) {
+    const box = document.createElement('div')
+    box.className = 'splash starting'
+    box.setAttribute('role', 'status')
+    box.setAttribute('aria-busy', 'true')
+    box.innerHTML = `<svg class="starting-mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="var(--ink)"/><path d="M18 5L8 18h7l-1 9 10-13h-7z" fill="var(--bg)"/></svg>
+      <span class="starting-line" aria-hidden="true">${Array.from({ length: 9 }, (_, i) => `<i style="--i:${i}"></i>`).join('')}</span><p class="starting-words"></p>`
+    root.replaceChildren(box)
+  }
+  root.querySelector('.starting-words')!.textContent = text
+}
 const again = { label: 'Try again', run: () => location.reload() }
 
 /** One tab at a time: two would write over each other's copy of the database. The lock goes when the tab does. */
@@ -44,10 +59,11 @@ async function lockSoon(): Promise<boolean> {
 }
 
 async function begin(): Promise<void> {
+  showTheme(getTheme())
   if (!navigator.locks || !window.indexedDB || !window.Worker || !window.WebAssembly) {
     return show('This browser cannot run Code Hands AI', 'Open this page over https in an up to date Chrome, Edge, Firefox or Safari.')
   }
-  show('Code Hands AI', 'Starting.')
+  working('Opening Code Hands AI')
   if (!(await lockSoon())) {
     return show('Code Hands AI is open in another tab', 'Your work is stored in this browser, and only one tab at a time can use it. Go to the other tab, or close it and try again here.', again)
   }
@@ -59,7 +75,7 @@ async function begin(): Promise<void> {
   bridge(worker)
   const ready = new Promise<void>((ok, no) => {
     worker.addEventListener('message', ({ data }: MessageEvent<FromWorker>) => {
-      if (data.kind === 'progress') show('Code Hands AI', `${data.step}. The first start takes a little longer.`)
+      if (data.kind === 'progress') working(`${data.step}. The first start takes a little longer.`)
       if (data.kind === 'ready') ok()
       if (data.kind === 'failed') no(new Error(data.message))
       if (data.kind === 'trouble') alert(data.message)
@@ -70,7 +86,7 @@ async function begin(): Promise<void> {
   // Keep speech off outside servers.
   for (const name of ['SpeechRecognition', 'webkitSpeechRecognition']) Object.defineProperty(window, name, { value: undefined, configurable: true })
   ;(window as unknown as { codehandsBrowser: unknown }).codehandsBrowser = { startOver: askStartOver, usage: startAnalytics('browser') }
-  root.replaceChildren()
+  // the loader stays until the console draws over it
   await import('../../console/web/src/main.tsx')
   performance.mark('codehands-ready')
 }

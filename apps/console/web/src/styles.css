@@ -98,8 +98,18 @@ button[data-loading] .btn-label { opacity: 0.85; }
 button.linklike { all: unset; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: color-mix(in srgb, var(--ink) 35%, transparent); font-weight: 500; }
 button.linklike:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .ico { flex: none; }
-.spin { width: 14px; height: 14px; border: 2px solid color-mix(in srgb, currentColor 22%, transparent); border-top-color: currentColor; border-radius: 50%; animation: spin 0.8s linear infinite; display: inline-block; flex: none; }
-@keyframes spin { to { transform: rotate(360deg); } }
+/* the loader of starting.css in 14 px: four ticks of a run line, each rising in turn. Painted, so it stays one element */
+.spin {
+  --tick: linear-gradient(currentColor, currentColor) no-repeat; --low: 2px 35%; display: inline-block; flex: none; width: 14px; height: 14px; vertical-align: -2px;
+  background: var(--tick) 0 100%, var(--tick) 4px 100%, var(--tick) 8px 100%, var(--tick) 12px 100%; background-size: var(--low), var(--low), var(--low), var(--low); animation: spin 1s linear infinite;
+}
+@keyframes spin {
+  0%, 100% { background-size: var(--low), var(--low), var(--low), var(--low); }
+  20% { background-size: 2px 100%, var(--low), var(--low), var(--low); }
+  40% { background-size: var(--low), 2px 100%, var(--low), var(--low); }
+  60% { background-size: var(--low), var(--low), 2px 100%, var(--low); }
+  80% { background-size: var(--low), var(--low), var(--low), 2px 100%; }
+}
 
 .input, input[type='text'], input[type='email'], input[type='password'], input[type='number'], input[type='search'], input[type='url'], select, textarea {
   width: 100%; min-height: 36px; padding: var(--s2) var(--s3); border-radius: var(--r1); border: 1px solid var(--line); background: var(--surface); font-size: var(--t-md);
@@ -255,6 +265,8 @@ a.list-item > .ico:last-child { color: var(--faint); }
 .crumbs span { display: inline-flex; align-items: center; gap: var(--s1); }
 .crumbs a { color: var(--muted); text-decoration: none; }
 .crumbs a:hover { color: var(--ink); text-decoration: underline; }
+/* on a touch screen the way back is a target a finger can hit */
+@media (pointer: coarse), (max-width: 720px) { .crumbs a { display: inline-flex; align-items: center; min-height: 44px; padding-right: var(--s2); font-size: var(--t-md, 15px); } }
 
 /* ================= tables ================= */
 table { width: 100%; border-collapse: collapse; }
@@ -687,6 +699,7 @@ button.pick.on { border-color: var(--accent); background: var(--accent-soft); bo
 .file-chips .row { flex-wrap: nowrap; padding: 2px 0; font-size: var(--t-sm); }
 
 /* ================= design page ================= */
+.ds-starting .starting { min-height: 220px; }
 .ds-section { display: flex; flex-direction: column; gap: var(--s3); scroll-margin-top: var(--s5); }
 .ds-demo { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s3); padding: var(--s4); border: 1px solid var(--line); border-radius: var(--r2); background: var(--surface); }
 .ds-swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: var(--s2); width: 100%; }

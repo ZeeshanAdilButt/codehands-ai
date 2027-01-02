@@ -76,7 +76,7 @@ export function PromptText({ k, versions, reload, beside }: { k: string; version
         <Field label={`Text for everyone, version ${draft.version}`} help="A new version is used once the workflow is deployed again."><Textarea className="mono" rows={beside ? 16 : 12} value={text} onChange={(e) => setMine({ text: e.target.value })} /></Field>
         {dirty && <Field label="What changed" optional><Input value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} /></Field>}
         <div className="row">
-          <Button variant="primary" disabled={!dirty || !text.trim()} loading={busy} onClick={save}>Save as a new version</Button>
+          <Button variant="primary" disabled={busy || !dirty || !text.trim()} onClick={save}>Save as a new version</Button>
           {dirty ? <Button disabled={busy} onClick={() => setMine()}>Discard my changes</Button>
             : !draft.labels.includes('live') && <Button disabled={busy} onClick={live}>Label version {draft.version} live</Button>}
         </div>
@@ -133,7 +133,7 @@ export function PromptHistory({ k, versions, reload }: { k: string; versions: Ve
       return `The text of version ${v.version} is now the draft, as version ${n.version}.`
     })
   }
-  return <History rows={rows} base={rows.find((r) => r.id === draft.id)} back={(v) => v.id !== draft.id && v.text !== draft.text && <Button size="sm" disabled={busy} onClick={() => void goBack(v)}>Go back to this</Button>} />
+  return <History rows={rows} base={rows.find((r) => r.id === draft.id)} back={(v) => v.id !== draft.id && v.text !== draft.text && <Button size="sm" disabled={busy} onClick={() => goBack(v)}>Go back to this</Button>} />
 }
 
 // ---- the text of one customer -----------------------------------------------------------------------------------------
@@ -181,11 +181,11 @@ export function CustomerTextEditor({ k, customer, name, own, reload, beside }: {
         <div className="row">
           {dirty || !from ? (
             <>
-              <Button variant="primary" loading={busy} disabled={!dirty || !text.trim()} onClick={() => save(false)}>Save as a draft</Button>
+              <Button variant="primary" disabled={busy || !dirty || !text.trim()} onClick={() => save(false)}>Save as a draft</Button>
               <Button disabled={busy || !dirty || !text.trim()} onClick={saveLive}>Save and make live</Button>
               {mine && <Button variant="quiet" disabled={busy} onClick={() => setMine()}>Discard</Button>}
             </>
-          ) : from.draft && from.version !== null && <Button variant="primary" loading={busy} onClick={makeLive}>Make version {from.version} live</Button>}
+          ) : from.draft && from.version !== null && <Button variant="primary" disabled={busy} onClick={makeLive}>Make version {from.version} live</Button>}
           {!dirty && own?.versions.some((v) => v.live) && <Button disabled={busy} onClick={stop}>Stop using their text</Button>}
         </div>
       </div>
@@ -202,7 +202,7 @@ export function CustomerTextHistory({ k, customer, name, own, reload }: { k: str
       await run(() => PUT(`${customerTextUrl(k, customer)}/labels/live`, { version: v.version }).then(() => `Version ${v.version} is live for ${name}.`))
   }
   const current = own.versions.find((v) => v.live) ?? editedText(own)
-  return <History rows={rows} base={rows.find((r) => r.id === current?.id)} back={(v) => v.version !== null && !own.versions.find((x) => x.id === v.id)!.live && <Button size="sm" disabled={busy} onClick={() => void goBack(v)}>Make live</Button>} />
+  return <History rows={rows} base={rows.find((r) => r.id === current?.id)} back={(v) => v.version !== null && !own.versions.find((x) => x.id === v.id)!.live && <Button size="sm" disabled={busy} onClick={() => goBack(v)}>Make live</Button>} />
 }
 
 // ---- what the model sees ----------------------------------------------------------------------------------------------

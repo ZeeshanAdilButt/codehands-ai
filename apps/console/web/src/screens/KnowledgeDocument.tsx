@@ -61,7 +61,7 @@ export function KnowledgeDocument({ base, id }: { base: string; id: string }) {
           <div className="cu-rows kn-versions">{versions.data!.map((v) => (
             <div key={v.version}>
               <span className="what"><b>Version {v.version}{v.current && <> <Chip tone="g">in use</Chip></>}</b><span className="small muted" title={exact(v.addedAt)}>{v.title}{v.filename ? `, ${v.filename}` : ''}, {num(v.characters)} characters, {v.addedBy ? `added by ${v.addedBy} ` : 'added '}{ago(v.addedAt)}</span></span>
-              <span className="row"><Button size="sm" variant="quiet" aria-label={`Read version ${v.version}`} onClick={() => setReading(v)}>Read</Button>{!v.current && <Button size="sm" disabled={!!busy} aria-label={`Bring back version ${v.version}`} onClick={() => void restore(v)}>Bring back</Button>}</span>
+              <span className="row"><Button size="sm" variant="quiet" aria-label={`Read version ${v.version}`} onClick={() => setReading(v)}>Read</Button>{!v.current && <Button size="sm" disabled={!!busy} aria-label={`Bring back version ${v.version}`} onClick={() => restore(v)}>Bring back</Button>}</span>
             </div>
           ))}</div>
         )}</Async>
