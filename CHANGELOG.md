@@ -178,6 +178,19 @@ and the keys for other products open nothing there (not tried with an old build)
   without a value before a text goes live. Prompts that run today keep running: every text saved before this upgrade goes on
   as it did, also after "Label live", until its text is saved as a new version. Tests and replays stop for those as before.
 
+## [0.4.0]
+
+The number of the Windows download of 2 January 2027. New in it since 0.3.0: collections of documents with versions and a
+test bench, chat assistants that answer with their sources and pass a conversation to a person by your rules, keys and
+routes for your own products, four ready-made systems, Ask AI deciding whether a system needs documents or an assistant,
+one loader across the app, and plain system names on the Blueprints screen. It holds everything listed under Unreleased up
+to that day; that list is not split by release.
+
+Rollback: install the 0.3.0 download again, your projects and runs stay. Tried on 2 January 2027 with one project, one
+finished run, one run waiting for a person, one collection with a document and one search: 0.4.0 opened the data of 0.3.0,
+and 0.3.0 opened it again afterwards. Not carried back: 0.3.0 has no Assistants or API keys screen, and a workflow of an
+assistant (the boxes `triggers/chat` and `agents/assistant`) does not run there. Back up your data before you upgrade.
+
 ## [0.3.0]
 
 The number of the Windows download of 1 January 2027. New in it since 0.2.0: judges for texts that have no single right
