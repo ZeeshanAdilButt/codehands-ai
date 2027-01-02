@@ -1143,3 +1143,16 @@ var SHOTS_AUTOPLAY = true
     menu.querySelector('summary').focus()
   })
 })()
+
+/* The chat example: the same turns as the customer sees them, or as the team does */
+;(function () {
+  var box = document.getElementById('chat-ex'), who = document.getElementById('chat-ex-who')
+  if (!box || !who) return
+  var tabs = [].slice.call(who.querySelectorAll('.seg-b'))
+  tabs.forEach(function (b, i) {
+    b.addEventListener('click', function () {
+      tabs.forEach(function (o) { o.setAttribute('aria-pressed', o === b ? 'true' : 'false') })
+      box.classList.toggle('is-team', i === 1)
+    })
+  })
+})()
