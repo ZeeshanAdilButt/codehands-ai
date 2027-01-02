@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { appendFileSync, existsSync as fileExists, mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, session, shell, Tray, type IpcMainInvokeEvent, type MenuItemConstructorOptions, type MessageBoxOptions } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, session, shell, Tray, type IpcMainInvokeEvent, type MenuItemConstructorOptions, type MessageBoxOptions } from 'electron'
 import { backupData, findFreePort, healthy, LOGIN_ITEM, loginItemOn as isLoginItem, mintSession, rotate, ServerProcess, setLoginItem, SettingsFile, storeDataDir, useBuiltInDatabase } from './shell-lib.ts'
 import { toggleVoiceTyping } from './voice-typing.ts'
 
@@ -128,7 +128,7 @@ function createWindow() {
     minHeight: 560,
     show: false,
     title: 'Code Hands AI',
-    backgroundColor: '#f7f7f5',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#17191c' : '#ffffff',
     autoHideMenuBar: true,
     icon: join(appDir, 'icon.png'),
     webPreferences: { preload: join(appDir, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true, spellcheck: false },

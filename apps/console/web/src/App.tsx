@@ -4,7 +4,7 @@ import { AcceptInvite, Forgot, ResetPassword, SignIn, TwoStepLink } from './Auth
 import { authScreen } from './auth-screen'
 import { desktopShell } from './desktop-shell'
 import type { Shell } from './Shell'
-import { Button, ConfirmHost, EmptyState, Skeleton, Toaster } from './ui'
+import { Button, ConfirmHost, EmptyState, Starting, Toaster } from './ui'
 
 interface Me {
   guest?: boolean
@@ -75,9 +75,9 @@ export function App() {
   if (path === '/reset-password' && token) return <><ResetPassword token={token} onDone={leaveLink} />{overlays}</>
   // only while nothing is shown yet: a signed-in screen stays up and its own loads say what failed
   if (down && !me) return <div className="auth"><EmptyState icon="alertTriangle" title="Code Hands AI is not answering" action={<Button variant="primary" onClick={() => { setDown(false); void load() }}>Try again</Button>}>Check that the server is running, then try again.</EmptyState></div>
-  if (me === undefined) return <div className="auth" role="status" aria-busy="true"><span className="sr">Loading</span><Skeleton w={220} h={16} /></div>
+  if (me === undefined) return <Starting />
   if (me === null) return <>{hash.startsWith('/two-step') ? <TwoStepLink onDone={() => void load()} /> : hash.startsWith('/forgot') ? <Forgot /> : <SignIn onDone={() => void load()} {...auth} />}{overlays}</>
   if (Console) return <Console me={me} reloadMe={load} />
   if (missing) return <div className="auth"><EmptyState icon="alertTriangle" title="The console did not load" action={<Button variant="primary" onClick={() => location.reload()}>Reload the page</Button>}>The connection may have dropped, or Code Hands AI was just updated.</EmptyState></div>
-  return <div className="auth" role="status" aria-busy="true"><span className="sr">Loading</span><Skeleton w={220} h={16} /></div>
+  return <Starting />
 }

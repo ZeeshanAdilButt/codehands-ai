@@ -1,10 +1,13 @@
-.splash { max-width: 26rem; margin: 22vh auto 0; padding: 0 1.25rem; font: 15px/1.5 system-ui, sans-serif; color: #1b1e23; text-align: center; }
+/* The page before the console is there. The colours are those of the console (apps/console/web/src/styles.css). */
+.splash { --bg: #ffffff; --ink: #1b1e23; --muted: #5b626b; --line: #dde0e3; font: 15px/1.5 'Segoe UI Variable Text', 'Segoe UI', -apple-system, BlinkMacSystemFont, system-ui, Roboto, sans-serif; color: var(--ink); text-align: center; }
+.splash:not(.starting) { max-width: 26rem; margin: 22vh auto 0; padding: 0 1.25rem; }
 .splash h1 { font-size: 1.25rem; margin: 0 0 .5rem; }
-.splash p { margin: 0 0 1rem; color: #555b66; }
-.splash button { font: inherit; padding: .5rem 1rem; border: 1px solid #1b1e23; border-radius: 8px; background: #1b1e23; color: #fff; cursor: pointer; }
+.splash:not(.starting) p { margin: 0 0 1rem; color: var(--muted); }
+.splash button { font: inherit; padding: .5rem 1rem; border: 1px solid var(--ink); border-radius: 6px; background: var(--ink); color: var(--bg); cursor: pointer; }
+body:has(> #root > .splash) { margin: 0; }
+html[data-theme='dark']:has(.splash) { background: #17191c; }
+html[data-theme='dark'] .splash { --bg: #17191c; --ink: #e6e8eb; --muted: #a3a9b1; --line: #33373d; }
 @media (prefers-color-scheme: dark) {
-  html:has(.splash) { background: #14161a; }
-  .splash { color: #eceef1; }
-  .splash p { color: #a3a9b4; }
-  .splash button { background: #eceef1; color: #14161a; }
+  html:not([data-theme='light']):has(.splash) { background: #17191c; }
+  html:not([data-theme='light']) .splash { --bg: #17191c; --ink: #e6e8eb; --muted: #a3a9b1; --line: #33373d; }
 }

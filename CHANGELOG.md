@@ -146,6 +146,7 @@ and the keys for other products open nothing there (not tried with an old build)
 
 ### Changed
 
+- **One loader everywhere**: while the app opens, the console, the browser version and the desktop window show the mark and a run line with work passing along it, and the spinner in a button is the same line, smaller. The loader follows the theme a person chose.
 - Ask with starts on a program that is signed in with your plan. Before, an API key found on the computer came first and every answer cost money.
 - `pnpm start` a second time says that the console is already running. Before, both opened the built-in database, which can
   damage it.

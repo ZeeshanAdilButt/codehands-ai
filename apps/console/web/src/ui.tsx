@@ -1,6 +1,7 @@
 import {
   Children, Component, cloneElement, isValidElement, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
   type ButtonHTMLAttributes, type AnchorHTMLAttributes, type InputHTMLAttributes, type ReactElement, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes,
+  type CSSProperties,
 } from 'react'
 import { createPortal } from 'react-dom'
 import { loadFailures } from './api'
@@ -116,6 +117,7 @@ export function StatusText({ tone, children }: { tone?: Tone; children: ReactNod
   return <span className="status-text"><Dot tone={tone} />{children}</span>
 }
 
+/** Work in progress inside a control: the run line of Starting at 14 px. */
 export const Spinner = ({ label = 'Working' }: { label?: string }) => <span className="spin" role="status" aria-label={label} />
 
 export function Avatar({ name, size = 28 }: { name: string; size?: number }) {
@@ -171,11 +173,23 @@ const look = ({ variant = 'secondary', size = 'md', block }: ButtonLook) => cx(V
 
 /**
  * The button. `variant` says how important it is (one primary per screen area), `loading` blocks a second press and shows a
- * spinner in place of the icon without changing the button's width.
+ * spinner in place of the icon without changing the button's width. Buttons that share one `disabled={busy}` need no `loading`:
+ * give `onClick` the promise of its work, and the one that was pressed shows the spinner while it is disabled.
  */
-export function Button({ variant, size, icon, iconRight, block, loading, children, className, disabled, type = 'button', ...rest }: ButtonLook & { loading?: boolean } & ButtonHTMLAttributes<HTMLButtonElement>) {
+export function Button({ variant, size, icon, iconRight, block, loading: asked, children, className, disabled, type = 'button', onClick, ...rest }: ButtonLook & { loading?: boolean } & ButtonHTMLAttributes<HTMLButtonElement>) {
+  const [pressed, setPressed] = useState(false)
+  const press = onClick && ((e: React.MouseEvent<HTMLButtonElement>) => {
+    const work: unknown = onClick(e)
+    if (!(work instanceof Promise)) return
+    setPressed(true)
+    const over = () => setPressed(false)
+    work.then(over, over)
+    return work
+  })
+  // not before it is disabled: until then the work may still be asking the person to confirm
+  const loading = asked || (pressed && !!disabled)
   return (
-    <button type={type} className={cx(look({ variant, size, block }), className)} disabled={disabled || loading} aria-busy={loading || undefined} data-loading={loading || undefined} {...rest}>
+    <button type={type} className={cx(look({ variant, size, block }), className)} disabled={disabled || loading} aria-busy={loading || undefined} data-loading={loading || undefined} onClick={press} {...rest}>
       {loading ? <span className="spin" aria-hidden="true" /> : icon && <Icon name={icon} />}
       {children != null && <span className="btn-label">{children}</span>}
       {iconRight && !loading && <Icon name={iconRight} />}
@@ -427,6 +441,23 @@ export function Loading({ what }: { what?: string }) {
     <div className="loading" role="status" aria-busy="true">
       <span className="sr">{what ? `Loading ${what}` : 'Loading'}</span>
       <SkeletonLines n={4} />
+    </div>
+  )
+}
+
+export const Logo = () => (
+  <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="var(--ink)" /><path d="M18 5L8 18h7l-1 9 10-13h-7z" fill="var(--bg)" /></svg>
+)
+
+/** The whole page while the app opens: the mark and a run line with work passing along it. Inside a screen use Loading. */
+export function Starting({ what = 'Opening Code Hands AI' }: { what?: string }) {
+  // the browser version already shows the same thing when this takes over: then it must not fade in again
+  const [late] = useState(() => !document.querySelector('.starting'))
+  return (
+    <div className={cx('starting', late && 'late')} role="status" aria-busy="true">
+      <span className="starting-mark"><Logo /></span>
+      <span className="starting-line" aria-hidden="true">{Array.from({ length: 9 }, (_, i) => <i key={i} style={{ '--i': i } as CSSProperties} />)}</span>
+      <p className="starting-words">{what}</p>
     </div>
   )
 }

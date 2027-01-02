@@ -63,7 +63,7 @@ export function RunWithCard({ atOnce, save }: { atOnce?: number; save: (patch: R
             {api && <Field label="Model"><Select value={api} disabled={busy} onChange={(e) => void set(e.target.value)}>{[...new Set([api, ...d.models])].map((m) => <option key={m}>{m}</option>)}</Select></Field>}
             {row('practice', !d.model, 'Practice answers', 'Free and made up, for trying things out.', () => void set(null))}
           </div>
-          {other.length > 0 && <div className="row"><span className="small">Live workflows keep what they were published with: {other.map((x) => `${nameOf(x.workflow)} (${x.model ? answerName(x.model) : 'practice answers'})`).join(', ')}.</span><Button size="sm" disabled={busy} onClick={() => void moveLive()}>{other.length === 1 ? 'Change it too' : 'Change them too'}</Button></div>}
+          {other.length > 0 && <div className="row"><span className="small">Live workflows keep what they were published with: {other.map((x) => `${nameOf(x.workflow)} (${x.model ? answerName(x.model) : 'practice answers'})`).join(', ')}.</span><Button size="sm" disabled={busy} onClick={() => moveLive()}>{other.length === 1 ? 'Change it too' : 'Change them too'}</Button></div>}
           {d.programs.length > 0 && (
             <Field label="Steps at the same time" help="For Claude Code and Codex. The others wait in line.">
               <Select style={{ width: 'auto' }} value={String(atOnce)} onChange={(e) => void save({ localAtOnce: Number(e.target.value) })}>{[1, 2, 3, 4, 6, 8].map((n) => <option key={n}>{n}</option>)}</Select>
@@ -99,7 +99,7 @@ export function RunWithOffer() {
     )
   }
   return (
-    <Notice tone="good" action={<span className="row">{ready.map((p) => <Button key={p.model} size="sm" disabled={busy} onClick={() => void set(p.model)}>Use {p.label.replace(' on this computer', '')}</Button>)}{no}</span>}>
+    <Notice tone="good" action={<span className="row">{ready.map((p) => <Button key={p.model} size="sm" disabled={busy} onClick={() => set(p.model)}>Use {p.label.replace(' on this computer', '')}</Button>)}{no}</span>}>
       <b>Run your workflows with {ready.map((p) => p.label.replace(' on this computer', '')).join(' or ')} on this computer.</b> It uses the plan you already have, without an API key.{d.live.length > 0 && ` This also changes what is live now: ${d.live.map((x) => nameOf(x.workflow)).join(', ')}.`}
     </Notice>
   )
