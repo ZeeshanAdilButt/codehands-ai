@@ -41,6 +41,10 @@ describe('cron in a time zone', () => {
     expect(() => parseCron('61 * * * *')).toThrow(/outside/)
     expect(() => parseCron('a * * * *')).toThrow(/cannot read/)
     expect(() => parseCron('*/0 * * * *')).toThrow(/step/)
+    expect(() => parseCron('*/5/2 * * * *')).toThrow(/step/)
+    expect(() => parseCron('1-2-3 * * * *')).toThrow(/range/)
+    expect(() => parseCron('0,1-5/2/ * * * *')).toThrow(/step/)
+    expect(() => parseCron('0 0 * * mon-fri-')).toThrow(/range/)
   })
 })
 
