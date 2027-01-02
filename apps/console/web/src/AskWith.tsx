@@ -72,7 +72,7 @@ export function AskWith({ value, onChange, compact }: { value: string | null; on
     return (
       <details className="askwith compact" open={!cur}>
         <summary>
-          <span className="muted" id="askwith-label">Ask with</span> <b>{cur?.label ?? 'nothing ready'}</b>
+          <span className="provider-choice"><span id="askwith-label">Ask with</span> <b>{cur?.label ?? 'nothing ready'}</b></span>{' '}
           {cur?.login && <> <Chip status={cur.login.billing === 'api-key' ? 'warning' : cur.login.billing === 'subscription' ? 'success' : undefined}>{cur.login.billing === 'api-key' ? 'API key' : cur.login.billing === 'subscription' ? 'Subscription' : 'Unknown'}</Chip> <span className="muted">{cur.login.summary}</span></>}
           {!cur?.login && cur && <span className="muted"> {cur.detail}</span>}
         </summary>

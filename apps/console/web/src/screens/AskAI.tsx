@@ -142,7 +142,7 @@ export function AskList() {
           )}
           {stuck && into && <Notice tone="warn" action={<LinkButton size="sm" href={`#/clients/${encodeURIComponent(into.name)}?tab=canvas`}>Open its steps</LinkButton>}>{stuck}</Notice>}
           <div className="ask-what"><label htmlFor="ask-what">{into ? 'What should change?' : 'What work should run by itself?'}</label>
-            <SpokenTextarea id="ask-what" rows={6} value={text} onText={(v) => set({ text: v })} busy={busy} placeholder={into ? 'For example: when the total is above 5,000, ask the sales manager before the order is created.' : 'Say what comes in, what happens to it today, which systems are used and who decides.'} />
+            <SpokenTextarea end={into ? <PhaseModels choices={choices} phase={phase} short /> : undefined} id="ask-what" rows={6} value={text} onText={(v) => set({ text: v })} busy={busy} placeholder={into ? 'For example: when the total is above 5,000, ask the sales manager before the order is created.' : 'Say what comes in, what happens to it today, which systems are used and who decides.'} />
           </div>
           {!text.trim() && !into && (
             <div className="ask-try"><span className="small muted">For example</span>{EXAMPLES.map(([name, says]) => <button key={name} type="button" className="sm" onClick={() => set({ text: says })}>{name}</button>)}</div>
@@ -161,7 +161,7 @@ export function AskList() {
               </Field>
             </div>
           )}
-          <PhaseModels choices={choices} phase={phase} short />
+          {!into && <PhaseModels choices={choices} phase={phase} short />}
           {!choices.routes[phase]?.provider && <AskWith value={fallback} onChange={setProvider} compact />}
           {error && <Notice tone="bad" action={<Button size="sm" onClick={() => void start()}>Try again</Button>}>{error}</Notice>}
           <div className="row">

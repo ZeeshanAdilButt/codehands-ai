@@ -7,7 +7,7 @@ import { Passages, type Answer } from '../Passages'
 import { modelLabel } from '../RunWith'
 import { CUTS, STATE, WAY, WAYS, at, changedOwnership, detailsFrom, detailsText, reindexLeft, reindexWords, sortWork, tidySettings, wayNames, type Base, type Chunking, type Cut, type Doc, type Full, type Ownership, type Reindexed, type Settings, type Way } from '../knowledge'
 import { Async, EmptyState, Section, ago, exact, num, plural, useAct } from '../operate-ui'
-import { Button, Chip, DataTable, Dialog, Fact, Facts, Field, Icon, IconButton, Input, Menu, Notice, PageHeader, Select, Tabs, Textarea, confirmDialog, toast } from '../ui'
+import { Button, Chip, DataTable, Dialog, EnabledSwitch, Fact, Facts, Field, Icon, IconButton, Input, Menu, Notice, PageHeader, Select, Tabs, Textarea, confirmDialog, toast } from '../ui'
 import { useWorkflowNames } from '../workflow-names'
 import { Bench } from './KnowledgeBench'
 import { Compare } from './KnowledgeCompare'
@@ -176,10 +176,7 @@ function Documents({ d, busy, act }: { d: Full; busy?: string; act: ReturnType<t
     <Section flush>
       <DataTable<Doc> caption="Documents" rows={d.documentList} rowKey={(x) => x.id} rowHref={(x) => link(d.name, x.id)}
         empty={<EmptyState title="No documents yet">Add PDF, Word, Excel, Markdown, text, CSV or web page files, or write a text.</EmptyState>}
-        actions={(x) => <>
-          <Button size="sm" variant="quiet" disabled={!!busy} aria-label={`Switch ${x.title} ${x.enabled ? 'off' : 'on'}`} onClick={() => act(x.id, () => PATCH(at(d.name, `/documents/${encodeURIComponent(x.id)}`), { enabled: !x.enabled }), x.enabled ? `${x.title} is not found any more.` : `${x.title} can be found again.`)}>{x.enabled ? 'Switch off' : 'Switch on'}</Button>
-          <IconButton icon="trash" size="sm" label={`Remove ${x.title}`} disabled={!!busy} onClick={() => drop(x)} />
-        </>}
+        actions={(x) => <IconButton data-document-delete="" icon="trash" size="sm" label={`Remove ${x.title}`} disabled={!!busy} onClick={() => drop(x)} />}
         columns={[
           { key: 'title', header: 'Document', primary: true, sort: (x) => x.title, cell: (x) => <>{x.title}{x.warnings.length > 0 && <> <Chip tone="w">look at it</Chip></>}</> },
           { key: 'state', header: 'State', sort: (x) => x.status, cell: (x) => (x.status === 'ready' ? <span className="muted" title={STATE.ready[1]}>{STATE.ready[0]}</span> : <span title={STATE[x.status][1]}><Chip tone={x.status === 'off' ? undefined : 'w'}>{STATE[x.status][0]}</Chip></span>) },
@@ -188,6 +185,10 @@ function Documents({ d, busy, act }: { d: Full; busy?: string; act: ReturnType<t
           { key: 'version', header: 'Version', align: 'right', secondary: true, sort: (x) => x.version, cell: (x) => num(x.version) },
           { key: 'n', header: 'Passages', align: 'right', sort: (x) => x.passages, cell: (x) => num(x.passages) },
           { key: 'at', header: 'Changed', sort: (x) => x.updatedAt, cell: (x) => <span className="muted" title={exact(x.updatedAt)}>{ago(x.updatedAt)}</span> },
+          { key: 'enabled', header: 'Searchable', cell: (x) => (
+            <EnabledSwitch enabled={x.enabled} label={`Include ${x.title} in search`} title={x.enabled ? 'Exclude from search' : 'Include in search'} disabled={!!busy}
+              onClick={() => act(x.id, () => PATCH(at(d.name, `/documents/${encodeURIComponent(x.id)}`), { enabled: !x.enabled }), x.enabled ? `${x.title} is not found any more.` : `${x.title} can be found again.`)} />
+          ) },
         ]} />
     </Section>
   )

@@ -57,7 +57,7 @@ export function SpokenTextarea({ value, onText, busy, end, ...rest }: Props) {
       <Textarea {...rest} value={value} onChange={(e) => onText(e.target.value)} />
       {(way !== 'none' || end) && (
         <div className="spoken-row">
-          {way !== 'none' && <Button size="sm" variant="quiet" type="button" icon={on ? 'stop' : 'mic'} disabled={busy} aria-pressed={on} onClick={press}>{on ? 'Stop' : 'Speak'}</Button>}
+          {way !== 'none' && <Button size="sm" className="ai-action" type="button" icon={on ? 'stop' : 'mic'} disabled={busy} aria-pressed={on} onClick={press}>{on ? 'Stop' : 'Speak'}</Button>}
           <span className="small muted" role="status">{on ? hearing || 'Listening. Your browser may send the sound to its own speech service.' : note}</span>
           {end}
         </div>

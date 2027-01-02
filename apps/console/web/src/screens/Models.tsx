@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { PUT, useGet } from '../api'
-import { DataTable, PageHead, Spinner, type Column } from '../ui'
+import { DataTable, EnabledSwitch, PageHead, Spinner, type Column } from '../ui'
 import { Async, EmptyState, Section, Tag, num, useAct, usd } from '../operate-ui'
 
 const ALL_CAPS = ['json', 'vision', 'tools', 'long_context'] as const
@@ -16,7 +16,7 @@ export function Models() {
   const cols: Column<Model>[] = [
     { key: 'name', header: 'Model', primary: true, sort: (x) => x.name, cell: (x) => <><b style={{ whiteSpace: 'nowrap' }}>{x.name}</b><div className="small muted">{x.provider}</div></> },
     { key: 'kind', header: 'Kind', cell: (x) => (standIn(x) ? <Tag tone="g">Stand-in, free</Tag> : <Tag tone="w">Real, billed</Tag>) },
-    { key: 'on', header: 'State', cell: (x) => <button className="sm" aria-pressed={x.enabled} disabled={busy === x.name} onClick={() => act(x.name, () => PUT(`/v1/models/${encodeURIComponent(x.name)}`, { provider: x.provider, inputPerMTok: x.inputPerMTok, outputPerMTok: x.outputPerMTok, enabled: !x.enabled, capabilities: x.capabilities ?? [], ...(x.fallback ? { fallback: x.fallback } : {}), ...(x.contextWindow ? { contextWindow: x.contextWindow } : {}) }), x.enabled ? 'Switched off. Boxes that name it fall back or fail.' : 'Switched on.')}>{x.enabled ? 'On' : 'Off'}</button> },
+    { key: 'on', header: 'Enabled', cell: (x) => <EnabledSwitch enabled={x.enabled} label={`Enable ${x.name}`} disabled={busy === x.name} onClick={() => act(x.name, () => PUT(`/v1/models/${encodeURIComponent(x.name)}`, { provider: x.provider, inputPerMTok: x.inputPerMTok, outputPerMTok: x.outputPerMTok, enabled: !x.enabled, capabilities: x.capabilities ?? [], ...(x.fallback ? { fallback: x.fallback } : {}), ...(x.contextWindow ? { contextWindow: x.contextWindow } : {}) }), x.enabled ? 'Switched off. Boxes that name it fall back or fail.' : 'Switched on.')} /> },
     { key: 'caps', header: 'Capabilities', secondary: true, cell: (x) => (x.capabilities?.length ? <span className="row">{x.capabilities.map((c) => <Tag key={c}>{c}</Tag>)}</span> : <span className="muted small">Any</span>) },
     { key: 'in', header: 'Reading, per 1M', align: 'right', sort: (x) => x.inputPerMTok, cell: (x) => <span className="op-num">${x.inputPerMTok}</span> },
     { key: 'out', header: 'Writing, per 1M', align: 'right', sort: (x) => x.outputPerMTok, cell: (x) => <span className="op-num">${x.outputPerMTok}</span> },

@@ -740,7 +740,44 @@ button.pick.on { border-color: var(--accent); background: var(--accent-soft); bo
 .wb-side > .col { min-height: 260px; }
 ul.rail { margin: 0; padding: 0; }
 .field-help, .field-error { font-weight: 400; }
-details.askwith.compact > summary { cursor: pointer; font-size: var(--t-xs); line-height: 1.5; }
+button.sm.enabled-switch { padding: 0 6px; min-height: 32px; }
+.switch-track {
+  display: flex; align-items: center; width: 32px; height: 18px; padding: 3px;
+  box-sizing: border-box; border-radius: 10px; background: var(--bad);
+}
+.switch-track::before { content: ""; width: 12px; height: 12px; border-radius: 50%; background: var(--surface); }
+.enabled-switch[aria-checked="true"] .switch-track { justify-content: flex-end; background: var(--good); }
+@media (forced-colors: active) {
+  .switch-track { outline: 1px solid ButtonText; }
+  .switch-track::before { background: ButtonText; }
+}
+
+button.enabled-switch .btn-label { display: inline-flex; align-items: center; gap: 8px; }
+button.quiet.enabled-switch:hover:not(:disabled) { background: transparent; }
+.enabled-switch:hover:not(:disabled) .switch-track {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--bad) 15%, transparent);
+}
+.enabled-switch[aria-checked="true"]:hover:not(:disabled) .switch-track {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--good) 15%, transparent);
+}
+button.icon-btn[data-document-delete] {
+  width: 30px; height: 30px; padding: 0; border-radius: 8px;
+  color: var(--bad); background: transparent; border: 1px solid transparent;
+}
+button.icon-btn[data-document-delete]:is(:hover, :focus-visible):not(:disabled) {
+  color: var(--bad); background: var(--bad-soft);
+  border-color: color-mix(in srgb, var(--bad) 28%, transparent);
+}
+button.sm.ai-action[aria-pressed="true"] { color: var(--bad); background: var(--bad-soft); }
+.prompt-actions { border-top: 1px solid var(--line); padding-top: var(--s2); }
+.prompt-actions button[aria-expanded] { color: var(--accent); background: var(--accent-soft); }
+.prompt-actions button[aria-expanded]:hover { border-color: currentColor; }
+button.sm:is(.edit-action, .ai-action):not(:disabled, :active) { box-shadow: 0 1px 3px rgb(0 0 0 / 10%); }
+.spoken-row [role="status"]:empty { display: none; }
+details.askwith.compact > summary { cursor: pointer; font-size: var(--t-sm); line-height: 1.8; }
+.provider-choice { margin-right: var(--s1); }
+details.askwith.compact > summary:hover .provider-choice { text-decoration: underline; }
+details.askwith.compact > summary .muted { font-size: var(--t-xs); }
 details.askwith.compact[open] > summary { margin-bottom: 0; }
 .drawer .dbody > *, .dialog-body > * { flex-shrink: 0; }
 
