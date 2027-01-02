@@ -60,6 +60,7 @@ export const CONSOLE_ROUTES: Record<string, Gate> = {
   'POST /api/clients/:name/documents-chat': { perm: 'build.write' },
   'GET /api/clients/:name/rebuild-check': { perm: 'builder.use' },
   'POST /api/clients/:name/continue': { perm: 'builder.use' },
+  'POST /api/clients/:name/remove': { perm: 'workflow.remove' },
   'POST /api/clients/:name/edit': { perm: 'build.write' },
   'POST /api/clients/:name/builds': { perm: 'builder.use' },
   'GET /api/builds/:id': { perm: 'builder.use' },

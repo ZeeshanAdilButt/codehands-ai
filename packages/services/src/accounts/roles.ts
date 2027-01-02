@@ -37,6 +37,7 @@ export const PERMISSIONS = {
   // the agency
   'platform.read': AGENCY,
   'build.write': AGENCY,
+  'workflow.remove': OWNER,
   'connections.write': AGENCY,
   // the console's Ask AI builder: interviews, client folders, Build it, sample runs
   'builder.use': AGENCY,

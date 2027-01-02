@@ -255,6 +255,7 @@ export function createApp(p: Platform, o: AppOptions = {}) {
     const out = []
     for (const name of names) {
       const labels = await s.deployments.labels(t(c), name)
+      if (!Object.keys(labels).length) continue // historical bundles remain after workflow removal
       out.push({ name, labels, bundles: bundles.filter((b) => b.workflow === name).length, summary: await s.monitoring.workflowSummary(t(c), name) })
     }
     return c.json(out)

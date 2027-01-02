@@ -147,7 +147,7 @@ export function WorkflowPage({ folder, workflow, owner }: { folder?: string; wor
         <div className="row"><Button size="sm" icon="chevronLeft" onClick={() => goTo('versions')}>All versions</Button></div>
         {wf.data ? stored : <Loading what="the files" />}
       </> : <VersionsTab workflow={name} deployed={!!wf.data} refresh={deploys} onOpen={(v) => goTo('versions', v)} />)}
-      {tab === 'settings' && <SettingsTab folder={folder} d={d} owner={owner} blocked={blocked} />}
+      {tab === 'settings' && <SettingsTab workflow={name} folder={folder} d={d} owner={owner} blocked={blocked} />}
       {conflicts.length > 0 && <PromptConflicts conflicts={conflicts} busy={busy} onClose={() => { setConflicts([]); setAnswers({}) }} onChoose={(picked) => void deploy({ ...answers, ...picked })} />}
     </>
   )

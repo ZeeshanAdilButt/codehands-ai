@@ -488,6 +488,7 @@ export const TABLE: Record<string, Entry> = {
   // the folder of the fixtures has neither knowledge.yaml nor assistants.yaml, so nothing is made
   'POST /api/clients/:name/documents-chat': w({ params: client, reads: true }),
   'GET /api/clients/:name/rebuild-check': w({ params: client }),
+  'POST /api/clients/:name/remove': w({ params: client, body: () => ({}), reads: true }),
   'POST /api/clients/:name/edit': w({ params: client, body: (f) => ({ edit: { op: 'set-model', id: f.box, model: 'fake-reader' } }) }),
   'POST /api/clients/:name/builds': w({ params: client, body: () => ({ provider: 'scripted', boxes: ['no-such-box'] }), control: [400], reads: true }),
   'GET /api/builds/:id': w({ params: build }),
