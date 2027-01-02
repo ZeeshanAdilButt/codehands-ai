@@ -565,6 +565,6 @@ fieldset.rule { margin: 0; padding: 0 0 var(--s4); border: 0; border-bottom: 1px
 .pl-tries ul { list-style: none; margin: var(--s2) 0 0; padding: 0; }
 .pl-tries li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); border-top: 1px solid var(--line); padding: var(--s1) 0; }
 .pl-tries li[data-on] { background: var(--sunk); }
-.pl-try { flex: 1 1 220px; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 0; border: 0; background: none; text-align: left; padding: var(--s1) var(--s2); height: auto; }
+.pl-try { flex: 1 1 220px; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 0; border: 0; background: none; text-align: left; padding: var(--s1) var(--s2); height: auto; white-space: normal; overflow-wrap: anywhere; }
 @media (max-width: 1000px) { .pl-grid { grid-template-columns: minmax(0, 1fr); } .pl-bar { position: static; } }
 @media (max-width: 640px) { .pl-two { grid-template-columns: minmax(0, 1fr); } .pl-bar .field, .pl-bar select, .pl-bar .pl-from select { width: 100%; max-width: none; } }
