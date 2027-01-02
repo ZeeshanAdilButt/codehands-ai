@@ -22,4 +22,5 @@ regexes = [
   '''ws/acme/records/live''',
   '''sk-proj-secret1234567890abcdef''',
   '''xoxb-1234567890-abcdef''',
+     '''cho_1234567890ab''',
 ]
