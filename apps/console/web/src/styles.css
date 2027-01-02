@@ -95,7 +95,8 @@ button.icon-btn.sm { width: 30px; min-width: 30px; }
 button[data-loading] { cursor: progress; }
 button[data-loading] .btn-label { opacity: 0.85; }
 .btn-label { min-width: 0; }
-button.linklike { all: unset; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: color-mix(in srgb, var(--ink) 35%, transparent); font-weight: 500; }
+/* 24px to press, in a line that stays as high as its text */
+button.linklike { all: unset; padding: 2px 0; margin: -2px 0; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: color-mix(in srgb, var(--ink) 35%, transparent); font-weight: 500; }
 button.linklike:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .ico { flex: none; }
 /* the loader of starting.css in 14 px: four ticks of a run line, each rising in turn. Painted, so it stays one element */
