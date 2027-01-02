@@ -4,6 +4,14 @@ import { resumeBlueprint, type Resume, type SavedInterview } from '../resume'
 import { Button, LinkButton, PageHeader, Select } from '../ui'
 import { Async, EmptyState, ErrorState, SearchBox, Skeleton, plural, useNarrow, useQuery } from '../operate-ui'
 
+const SHORT = new Set(['erp', 'crm', 'api', 'hr', 'sql', 'pdf'])
+/** The name of a system as a person reads it: "company-register" is shown as "Company register". The value stays the name. */
+export const plainName = (name: string) => {
+  const words = name.split(/[-_]+/).filter(Boolean).map((w) => (SHORT.has(w.toLowerCase()) ? w.toUpperCase() : w))
+  const text = words.join(' ')
+  return text ? text[0]!.toUpperCase() + text.slice(1) : name
+}
+
 interface Bp {
   name: string; title: string; summary: string; problem: string; businessTypes: string[]; tags: string[]; componentsUsed: string[]
   systems: { name: string }[]; peopleInTheLoop: string[]; interview: string[]; cases: number; score?: number; why?: string[]
@@ -38,7 +46,7 @@ export function Blueprints() {
         <div className="op-filters" role="search" aria-label="Find a blueprint">
           <SearchBox label="Search blueprints" value={q} onChange={(v) => Q.set({ q: v })} placeholder="Search, for example match invoices to orders" />
           <Select aria-label="Kind of business" value={type} onChange={(e) => Q.set({ type: e.target.value })}><option value="">Any business</option>{types.map((t) => <option key={t}>{t}</option>)}</Select>
-          <Select aria-label="Works with" value={needs} onChange={(e) => Q.set({ needs: e.target.value })}><option value="">Any system</option>{systems.map((t) => <option key={t}>{t}</option>)}</Select>
+          <Select aria-label="Works with" value={needs} onChange={(e) => Q.set({ needs: e.target.value })}><option value="">Any system</option>{systems.map((t) => <option key={t} value={t}>{plainName(t)}</option>)}</Select>
           {filtered && <Button variant="quiet" onClick={clear}>Clear filters</Button>}
         </div>
       )}
@@ -76,7 +84,7 @@ function Detail({ b, searched, resume }: { b: Bp; searched: boolean; resume?: Re
       <p className="bp-lead">{b.problem}</p>
       <p>{b.summary}</p>
       <dl className="bp-facts">
-        <dt>Works with</dt><dd>{b.systems.map((s) => s.name).join(', ') || 'No outside system needed'}</dd>
+        <dt>Works with</dt><dd>{b.systems.map((s) => plainName(s.name)).join(', ') || 'No outside system needed'}</dd>
         <dt>Asks a person</dt><dd>{b.peopleInTheLoop.length ? <ul>{b.peopleInTheLoop.map((x) => <li key={x}>{x}</li>)}</ul> : 'Nobody'}</dd>
         <dt>Made for</dt><dd>{b.businessTypes.join(', ')}</dd>
         <dt>Tested on</dt><dd>{plural(b.cases, 'sample case')}</dd>
