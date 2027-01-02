@@ -115,6 +115,7 @@ and the keys for other products open nothing there (not tried with an old build)
 ### Fixed
 - "Run a test" and a try in the Playground failed on every workflow that is the chat of an assistant (the three chat blueprints and folders made from them), with "The settings of an assistant are not taken from the input of a run". The server now reads the settings of the assistant itself and runs the sample as one turn. Settings in the request are still refused. A test still makes no assistant.
 
+- Menus no longer close by themselves just after they open, and Esc and the arrow keys work in the first menu opened after the page loads. Links inside a sentence are easier to press.
 - `code/claim-once` named a changed line without a quantity as "undefined of ...". It now says only what the line is.
 - Try and change runs the sample that the list shows. On a slow computer, Run could start the one that was chosen before; it now waits until the new one is there.
 - A computer that is too busy to say who is signed in to Claude Code or Codex gets more time, and the message says that. Before, it said that you are not signed in.

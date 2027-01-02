@@ -291,9 +291,10 @@ async function walkInteractions(browser: Browser, combo: Combo, creds: { owner: 
   await step('connections: confirm before a test', async () => { await go('/connections'); await page.click('button:has-text("Test") >> nth=0'); await page.waitForSelector('.modal'); await page.keyboard.press('Escape'); await needClosed('the confirm dialog', '.modal') })
 
   // the client folder: drawer, code, files
-  await step('client box drawer', async () => { await go('/clients/demo-orders?tab=canvas'); await page.click(`.react-flow__node >> nth=${phone ? 1 : 4}`); await page.waitForSelector('.drawer') })
-  await step('client drawer code tab', async () => { await page.click('.drawer [role=tab]:has-text("Code")'); await page.waitForTimeout(600) })
-  await step('client drawer closes', async () => { await page.keyboard.press('Escape'); await needClosed('the drawer', '.drawer') })
+  const openBox = async () => { await go('/clients/demo-orders?tab=canvas'); await page.click(`.react-flow__node >> nth=${phone ? 1 : 4}`); await page.waitForSelector('.drawer') }
+  await step('client box drawer', openBox)
+  await step('client drawer closes', async () => { await page.keyboard.press('Escape'); await page.waitForTimeout(300); await needClosed('the drawer', '.drawer') })
+  await step('client drawer goes to the code of its step', async () => { await openBox(); await page.click('.drawer .dhead button:has-text("Code")'); await page.waitForFunction(() => location.hash.includes('tab=code')); await page.waitForSelector('.wf-text') })
   // a test run must always end in something a person can read: press Run a test and fail if no result panel appears
   const pressRunTest = async (what: string, pick?: RegExp) => {
     await page.waitForSelector('#run-test [data-testid=run-a-test]', { timeout: 20_000 })
@@ -312,7 +313,11 @@ async function walkInteractions(browser: Browser, combo: Combo, creds: { owner: 
   await step('workflow page: Run a test finishes a clean order', async () => { await go('/workflow/order-intake?tab=tests'); const t = await pressRunTest('order-intake', /clean order/); if (!/Finished/.test(t)) throw new Error(`the clean order did not finish: ${t.slice(0, 200)}`) })
   await step('workflow page: the unknown product waits for a person', async () => { await go('/workflow/order-intake?tab=tests'); const t = await pressRunTest('order-intake unknown product', /unknown product goes/); if (!/Waiting for a person/.test(t) || !(await page.locator('#run-test a:has-text("Open Review")').count())) throw new Error(`expected a wait with a link to Review: ${t.slice(0, 200)}`) })
   await step('client folder: Run a test shows a result', async () => { await go('/clients/demo-orders?tab=tests'); await pressRunTest('demo-orders') })
-  await step('client file view', async () => { await page.click('.list button.list-item >> nth=0'); await page.waitForSelector('.drawer'); await page.waitForTimeout(400); await page.keyboard.press('Escape') })
+  await step('client file view', async () => {
+    await go('/clients/demo-orders?tab=code'); await page.click('.wf-files .wf-row:has-text("workflow.yaml")')
+    await page.waitForSelector('.wf-text[aria-label="workflow.yaml"]')
+    if (!(await page.locator('.wf-text').innerText()).trim()) throw new Error('the file is shown empty')
+  })
   // forms
   await step('ask ai new interview form', async () => { await go('/ask'); await page.waitForSelector('textarea') })
   await step('schedules form', async () => { await go('/schedules') })
