@@ -137,7 +137,7 @@ class IntroleeAdapterTests(unittest.TestCase):
         self.assertEqual(job["status"], "ok")
         self.assertEqual(job["name"], "Handle order for [REDACTED_EMAIL]")
         self.assertEqual(job["input"]["user_email"], "[REDACTED_EMAIL]")
-        self.assertEqual(job["input"]["user_name"], "[REDACTED_PII]")
+        self.assertEqual(job["input"]["user_name"], "[REDACTED_NAME]")
         self.assertEqual(job["input"]["phone"], "[REDACTED_PHONE]")
         self.assertEqual(job["input"]["api_key"], "[REDACTED_SECRET]")
         self.assertEqual(job["input"]["input_tokens"], 120)
@@ -192,6 +192,73 @@ class IntroleeAdapterTests(unittest.TestCase):
         self.assertEqual(attempts, 2)
         self.assertEqual(len(delivered), 1)
         self.assertEqual(len(delivered[0]["spans"]), 1)
+
+    def test_redacts_personal_names_across_text_nested_objects_and_tool_io_while_preserving_tech_terms(self) -> None:
+        delivered: list[dict] = []
+
+        def capture_transport(url, payload, headers, timeout_s):
+            delivered.extend(payload["spans"])
+            return 200, '{"received": 1}'
+
+        sender = CodeHandsSender(
+            CodeHandsConfig(
+                endpoint="http://127.0.0.1:9999",
+                api_key="cho_1234567890ab." + "a" * 64,
+                enabled=True,
+                flush_interval_s=0.02,
+            ),
+            transport=capture_transport,
+        )
+        sender.open_step(
+            {
+                "id": "tool-1",
+                "job_id": "job-names",
+                "kind": "tool",
+                "name": "lookup_order",
+                "started_at": "2027-01-02T12:00:00Z",
+                "input": {
+                    "message": "Hi, I am Sara Khan and my email is sara@example.com",
+                    "customer": {"name": "Sara Khan", "full_name": "Sara Khan"},
+                    "tool_name": "lookup_order",
+                    "technical_note": "PostgreSQL 16 HTTP 503 retryable",
+                },
+                "meta": {"source": "introlee", "caller_name": "Sara Khan", "shared": "from_meta"},
+                "metadata": {"shared": "from_metadata", "extra": "kept"},
+            }
+        )
+        sender.close_step(
+            "tool-1",
+            {
+                "status": "done",
+                "ended_at": "2027-01-02T12:00:01Z",
+                "output": "Hello, I'm Ali Raza. Order 4500012345 processed with max_tokens=4000.",
+            },
+        )
+        sender.open_step(
+            {
+                "id": "step-null-meta",
+                "job_id": "job-names",
+                "kind": "step",
+                "name": "null_meta_step",
+                "started_at": "2027-01-02T12:00:02Z",
+                "meta": None,
+                "metadata": {"only": "legacy"},
+            }
+        )
+        sender.close(timeout_s=5.0)
+
+        by_id = {s["id"]: s for s in delivered}
+        tool = by_id["tool-1"]
+        self.assertEqual(tool["input"]["message"], "Hi, I am [REDACTED_NAME] and my email is [REDACTED_EMAIL]")
+        self.assertEqual(tool["input"]["customer"], {"name": "[REDACTED_NAME]", "full_name": "[REDACTED_NAME]"})
+        self.assertEqual(tool["input"]["tool_name"], "lookup_order")
+        self.assertEqual(tool["input"]["technical_note"], "PostgreSQL 16 HTTP 503 retryable")
+        self.assertEqual(tool["output"], "Hello, I'm [REDACTED_NAME]. Order 4500012345 processed with max_tokens=4000.")
+        self.assertEqual(
+            tool["metadata"],
+            {"source": "introlee", "caller_name": "[REDACTED_NAME]", "shared": "from_meta", "extra": "kept"},
+        )
+        self.assertEqual(by_id["step-null-meta"]["metadata"], {"only": "legacy"})
 
     def test_unreachable_server_never_blocks_or_raises(self) -> None:
         def dead_transport(url, payload, headers, timeout_s):

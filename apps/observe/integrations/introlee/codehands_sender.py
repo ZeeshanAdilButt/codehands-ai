@@ -43,7 +43,21 @@ _SENSITIVE_KEY_RE = re.compile(
     r"^(?:.*[_-])?(?:password|passwd|pwd|secret|api_?key|access_?token|refresh_?token|auth(?:orization)?|cookie|private_?key|client_?secret|ssn|credit_?card|card_?number|cvv)$",
     re.IGNORECASE,
 )
-_PII_NAME_KEY_RE = re.compile(r"^(?:user_?name|full_?name|customer_?name|user_?email|email)$", re.IGNORECASE)
+_PII_NAME_KEY_RE = re.compile(
+    r"^(?:user_?name|full_?name|customer_?name|first_?name|last_?name|contact_?name|person_?name|caller_?name|sender_?name|recipient_?name|employee_?name|author_?name|user_?email|email)$",
+    re.IGNORECASE,
+)
+_HUMAN_NAME_VALUE_RE = re.compile(r"^[A-Z][a-z]{1,24}(?:\s+[A-Z][a-z]{1,24}){1,2}$")
+_INTRO_NAME_RE = re.compile(
+    r"\b([Hh]i|[Hh]ello|[Hh]ey)(,?\s+(?:[Ii]\s+am|[Ii]'m|[Tt]his\s+is)\s+)([A-Z][a-z]{1,24}(?:\s+[A-Z][a-z]{1,24}){0,2})\b"
+)
+_SELF_NAME_RE = re.compile(
+    r"\b([Mm]y\s+name\s+is|[Ii]\s+am|[Ii]'m|[Cc]all\s+me)(\s+)([A-Z][a-z]{1,24}(?:\s+[A-Z][a-z]{1,24}){0,2})\b"
+)
+_LABELED_NAME_RE = re.compile(
+    r"""\b((?:full|user|customer|contact|sender|recipient|person)[_ ]?name\s*[:=]\s*)(?:"([^"\r\n]{2,60})"|'([^'\r\n]{2,60})'|([A-Z][a-z]{1,24}(?:\s+[A-Z][a-z]{1,24}){0,2}))""",
+    re.IGNORECASE,
+)
 _TOKEN_COUNT_KEY_RE = re.compile(
     r"^(?:max_?tokens?|input_?tokens|output_?tokens|tokens?_?(?:in|out|count|used|limit|usage))$",
     re.IGNORECASE,
@@ -68,6 +82,17 @@ def redact_text(text: str) -> str:
     text = _KV_SECRET_RE.sub(_replace_kv, text)
     text = _EMAIL_RE.sub("[REDACTED_EMAIL]", text)
     text = _PHONE_RE.sub("[REDACTED_PHONE]", text)
+    text = _INTRO_NAME_RE.sub(r"\1\2[REDACTED_NAME]", text)
+    text = _SELF_NAME_RE.sub(r"\1\2[REDACTED_NAME]", text)
+
+    def _replace_labeled_name(m: re.Match[str]) -> str:
+        val = m.group(2) or m.group(3) or m.group(4) or ""
+        if not val or val.startswith("[REDACTED_"):
+            return m.group(0)
+        quote = '"' if m.group(2) is not None else "'" if m.group(3) is not None else ""
+        return f"{m.group(1)}{quote}[REDACTED_NAME]{quote}"
+
+    text = _LABELED_NAME_RE.sub(_replace_labeled_name, text)
     return text
 
 
@@ -81,7 +106,9 @@ def redact_value(value: Any, key_hint: str | None = None, _seen: set[int] | None
             if _SENSITIVE_KEY_RE.match(key_hint) and not _TOKEN_COUNT_KEY_RE.match(key_hint):
                 return "[REDACTED_SECRET]" if value else value
             if _PII_NAME_KEY_RE.match(key_hint):
-                return "[REDACTED_EMAIL]" if "@" in value else "[REDACTED_PII]" if value else value
+                return "[REDACTED_EMAIL]" if "@" in value else "[REDACTED_NAME]" if value else value
+            if key_hint.lower() == "name" and _HUMAN_NAME_VALUE_RE.match(value.strip()):
+                return "[REDACTED_NAME]"
         return redact_text(value)
     if isinstance(value, Decimal):
         return float(value)
@@ -195,6 +222,20 @@ class CodeHandsConfig:
         )
 
 
+def _extract_metadata(row: dict[str, Any]) -> dict[str, Any]:
+    """Read Introlee's `meta` (preferred) and legacy `metadata` with clear precedence."""
+    out: dict[str, Any] = {}
+    for key in ("metadata", "meta"):
+        raw = row.get(key)
+        if raw is None:
+            continue
+        if isinstance(raw, dict):
+            out.update(raw)
+        else:
+            out[key] = raw
+    return out
+
+
 class CodeHandsSender:
     """Non-blocking, bounded, PII-redacting sender for Introlee observability events."""
 
@@ -268,7 +309,7 @@ class CodeHandsSender:
         error_text = redact_text(str(error)) if error is not None else None
         status = _map_status(row.get("status"), ended_at, error_text)
 
-        metadata = dict(row.get("metadata") or {})
+        metadata = _extract_metadata(row)
         if original_kind:
             metadata["introlee_kind"] = original_kind
 
@@ -321,7 +362,7 @@ class CodeHandsSender:
         user_id = row.get("user_id")
         safe_user_id = redact_text(str(user_id)) if user_id is not None else None
 
-        metadata = dict(row.get("metadata") or {})
+        metadata = _extract_metadata(row)
         if raw_status != "ok":
             metadata["introlee_call_status"] = raw_status
 

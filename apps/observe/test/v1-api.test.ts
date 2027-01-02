@@ -171,6 +171,9 @@ describe('/v1 ingestion, validation, redaction, and dashboard integration', () =
             slackToken: 'xoxb-1234567890-abcdef',
             max_token: 4000,
             orderId: '4500012345',
+            greeting: 'Hi, I am Sara Khan',
+            customer: { name: 'Sara Khan', user_name: 'Sara Khan' },
+            tool_name: 'lookup_order',
           },
           output: 'Called +1 415-555-0199 with cho_1234567890ab.' + 'f'.repeat(64),
           metadata: {
@@ -196,6 +199,9 @@ describe('/v1 ingestion, validation, redaction, and dashboard integration', () =
       slackToken: '[REDACTED_KEY]',
       max_token: 4000,
       orderId: '4500012345',
+      greeting: 'Hi, I am [REDACTED_NAME]',
+      customer: { name: '[REDACTED_NAME]', user_name: '[REDACTED_NAME]' },
+      tool_name: 'lookup_order',
     })
     expect(span.output).toBe('Called [REDACTED_PHONE] with [REDACTED_KEY]')
     expect(span.metadata).toEqual({

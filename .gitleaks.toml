@@ -20,4 +20,6 @@ regexes = [
   '''correct-horse-battery-staple''',
   '''ci-owner-passphrase-1''',
   '''ws/acme/records/live''',
+  '''sk-proj-secret1234567890abcdef''',
+  '''xoxb-1234567890-abcdef''',
 ]
