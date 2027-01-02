@@ -255,6 +255,8 @@ a.list-item > .ico:last-child { color: var(--faint); }
 .crumbs span { display: inline-flex; align-items: center; gap: var(--s1); }
 .crumbs a { color: var(--muted); text-decoration: none; }
 .crumbs a:hover { color: var(--ink); text-decoration: underline; }
+/* on a touch screen the way back is a target a finger can hit */
+@media (pointer: coarse), (max-width: 720px) { .crumbs a { display: inline-flex; align-items: center; min-height: 44px; padding-right: var(--s2); font-size: var(--t-md, 15px); } }
 
 /* ================= tables ================= */
 table { width: 100%; border-collapse: collapse; }
