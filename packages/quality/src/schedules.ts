@@ -63,16 +63,18 @@ export class ScheduleService {
 
   async create(tenantId: string, s: ScheduleInput): Promise<{ id: string; nextRunAt: string }> {
     const kind = this.validate(s)
-    if (!(await this.root.forTenant(tenantId).query('select 1 as x from bundles where workflow = $1 limit 1', [s.workflow])).length) throw new NotFoundError(`workflow ${s.workflow} has no deployment`)
     const id = newId('sch')
     const now = this.clock.now()
     const row = { kind, cron: s.cron ?? null, interval_seconds: s.intervalSeconds ?? null, timezone: s.timezone ?? 'UTC', anchor: now }
     const next = nextFire(row, now)
-    await this.root.forTenant(tenantId).query(
-      `insert into schedules (tenant_id, id, workflow, name, kind, cron, interval_seconds, timezone, input, customer, missed_policy, max_catch_up, anchor, next_run_at, created_by)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,$11,$12,$13,$14,$15)`,
-      [tenantId, id, s.workflow, s.name, kind, row.cron, row.interval_seconds, row.timezone, JSON.stringify(s.input ?? null), s.customer ?? null, s.missedPolicy ?? 'run_one', s.maxCatchUp ?? 10, now.toISOString(), next.toISOString(), s.by ?? null],
-    )
+    await this.root.forTenant(tenantId).transaction(async (tx) => {
+      if (!(await tx.query('select 1 as x from bundle_labels where workflow = $1 limit 1 for share', [s.workflow])).length) throw new NotFoundError(`workflow ${s.workflow} has no deployment`)
+      await tx.query(
+        `insert into schedules (tenant_id, id, workflow, name, kind, cron, interval_seconds, timezone, input, customer, missed_policy, max_catch_up, anchor, next_run_at, created_by)
+         values ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,$11,$12,$13,$14,$15)`,
+        [tenantId, id, s.workflow, s.name, kind, row.cron, row.interval_seconds, row.timezone, JSON.stringify(s.input ?? null), s.customer ?? null, s.missedPolicy ?? 'run_one', s.maxCatchUp ?? 10, now.toISOString(), next.toISOString(), s.by ?? null],
+      )
+    })
     return { id, nextRunAt: next.toISOString() }
   }
 

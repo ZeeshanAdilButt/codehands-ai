@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { Hono } from 'hono'
 import { CHAT_APIS, chatBaseUrl, requestFields, type DocumentsChatSetup, type Env } from '@ap/control-api'
@@ -510,6 +510,70 @@ export function builderRoutes(c: ConsoleContext) {
         : [],
     ),
   )
+
+  // An empty request previews the impact. Recheck all dependencies on confirmation.
+  api.post('/clients/:name/remove', async (ctx) => {
+    const name = ctx.req.param('name')
+    if (name !== clientSlug(name)) throw new HttpError(400, 'Invalid workflow folder.')
+    needClient(name)
+    const dir = clientDir(name)
+    if (lstatSync(dir).isSymbolicLink()) throw new HttpError(409, 'Cannot remove a linked folder.')
+    const request = await body(ctx, z.object({ confirm: z.string().optional(), revision: z.string().optional() }))
+    const workflow = readClientIr(cdir(), name).workflow
+    const file = join(dir, 'workflow.yaml')
+    const revision = () => createHash('sha256').update(dir).update(readFileSync(file)).digest('hex')
+    const before = revision()
+    let backup: string | undefined
+    try {
+      const result = await c.p.root.forTenant(TT()).transaction(async (tx) => {
+        const labels = await tx.query('select label, bundle_id from bundle_labels where workflow = $1 order by label for update', [workflow])
+        const revisionId = createHash('sha256').update(before).update(JSON.stringify(labels)).digest('hex')
+        const blockers: string[] = []
+        for (const s of await tx.query('select name, paused from schedules where workflow = $1', [workflow])) {
+          blockers.push(`Remove the ${s.paused ? 'paused' : 'active'} schedule "${s.name}" under Schedules first.`)
+        }
+        for (const a of await tx.query('select name from assistants where workflow = $1', [workflow])) blockers.push(`Disconnect assistant "${a.name}" first.`)
+        if ((await tx.query("select 1 from runs where workflow = $1 and status not in ('finished','failed','cancelled') limit 1", [workflow])).length) blockers.push('Finish or cancel pending runs first.')
+        if (scope().builds.list(name).some((b) => b.status === 'running')) blockers.push('Wait for the build to finish.')
+        for (const row of await tx.query('select id, workflows from client_customers')) {
+          const routes = (row.workflows ?? {}) as Record<string, string>
+          if (Object.hasOwn(routes, workflow) || Object.values(routes).includes(workflow)) blockers.push(`Remove the workflow routing for customer ${row.id} first.`)
+        }
+        const callers = await tx.query(`select distinct l.workflow from bundle_labels l join bundles b on b.id = l.bundle_id
+          where l.workflow <> $1 and exists (select 1 from jsonb_each(b.ir->'nodes') n
+            where n.value->>'use' = 'flow/run-workflow' and n.value->'config'->>'workflow' = $1)`, [workflow])
+        for (const row of callers) blockers.push(`Workflow "${row.workflow}" calls this workflow.`)
+        for (const other of readdirSync(cdir())) {
+          if (other === name || !existsSync(join(cdir(), other, 'workflow.yaml'))) continue
+          if (other !== clientSlug(other)) continue
+          try {
+            const ir = readClientIr(cdir(), other)
+            if (ir.workflow === workflow) blockers.push(`Folder "${other}" also uses this workflow name.`)
+            if (Object.values(ir.nodes).some((n) => n.use === 'flow/run-workflow' && n.config?.workflow === workflow)) {
+              blockers.push(`Folder "${other}" calls this workflow.`)
+            }
+          } catch {
+            // A broken local draft cannot run. Deployed references are checked separately above.
+          }
+        }
+        if (request.confirm === undefined) return { workflow, revision: revisionId, labels: labels.map((l) => l.label), blockers }
+        if (request.confirm !== name || request.revision !== revisionId || revision() !== before) throw new HttpError(409, 'Workflow changed or confirmation did not match. Reopen the dialog.')
+        if (blockers.length) throw new HttpError(409, blockers.join(' '))
+        await tx.query('delete from bundle_labels where workflow = $1', [workflow])
+        const archive = join(cdir(), '.removed')
+        mkdirSync(archive, { recursive: true })
+        if (lstatSync(archive).isSymbolicLink()) throw new HttpError(409, 'Cannot use a linked archive.')
+        const target = join(archive, name + '-' + randomUUID())
+        renameSync(dir, target)
+        backup = target
+        return { removed: true }
+      })
+      return ctx.json(result)
+    } catch (error) {
+      if (backup && !existsSync(dir)) renameSync(backup, dir)
+      throw error
+    }
+  })
 
   api.get('/clients/:name', async (ctx) => {
     const name = ctx.req.param('name')

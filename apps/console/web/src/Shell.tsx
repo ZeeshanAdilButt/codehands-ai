@@ -90,7 +90,7 @@ const MAX_LISTED = 6
 function Folders({ path, onRead }: { path: string; onRead: (folders: any[] | undefined) => void }) {
   const folders = useGet<any[]>('/api/clients', { every: 20000 })
   // one that was just written is there as soon as its page is opened
-  useEffect(() => { if (/^\/(clients|workflow)\//.test(path)) folders.reload() }, [path])
+  useEffect(() => { if (path === '/workflows' || /^\/(clients|workflow)\//.test(path)) folders.reload() }, [path])
   useEffect(() => onRead(folders.data ?? (folders.error ? [] : undefined)), [folders.data, folders.error])
   useEffect(() => () => onRead(undefined), [])
   return null
@@ -102,7 +102,7 @@ function MyWorkflows({ hosted, hash, tenant, folders }: { hosted: boolean; hash:
   // both are of one workspace and the server refuses them without one, so they wait until the choice is made (right after sign-in it is not yet)
   const deployed = useGet<any[]>(tenant ? '/v1/workflows' : null, { every: 20000 })
   // one that was just written is there as soon as its page is opened
-  useEffect(() => { if (/^\/(clients|workflow)\//.test(path)) { deployed.reload() } }, [path])
+  useEffect(() => { if (path === '/workflows' || /^\/(clients|workflow)\//.test(path)) { deployed.reload() } }, [path])
   if (!deployed.data || (!hosted && !folders)) return null
   const all = workflowRows(deployed.data, folders ?? [])
   const here = (w: (typeof all)[number]) => path === w.href.slice(1) || path === `/workflow/${encodeURIComponent(w.workflow)}`

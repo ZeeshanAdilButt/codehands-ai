@@ -1,11 +1,11 @@
 import { Suspense, lazy, useState } from 'react'
-import { useGet } from '../api'
+import { POST, useGet } from '../api'
 import { DataTables } from '../DataTables'
 import { StatusPill, Tag, ago, dur, exact, usd, verOf } from '../operate-ui'
 import { PromptEditor } from '../PromptEditor'
 import { RunTest } from '../RunTest'
 import { DownloadForServer } from '../ServerMove'
-import { Button, Chip, DataTable, EmptyState, ErrorBox, KindIcon, LinkButton, Loading, type Column } from '../ui'
+import { Button, Chip, Dialog, Field, Input, toast, DataTable, EmptyState, ErrorBox, KindIcon, LinkButton, Loading, type Column } from '../ui'
 import { CaseDialog, Expected } from './cases'
 import type { VersionRow } from './VersionFiles'
 
@@ -135,6 +135,50 @@ export function VersionsTab({ workflow, deployed, refresh, onOpen }: { workflow?
 
 /* ---------- settings ---------- */
 
+type Removal = { workflow: string; labels: string[]; blockers: string[]; revision: string }
+
+function DeleteWorkflow({ folder }: { folder: string }) {
+  const [preview, setPreview] = useState<Removal>()
+  const [name, setName] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const url = `/api/clients/${encodeURIComponent(folder)}/remove`
+  const close = () => { setPreview(undefined); setName(''); setError('') }
+  const remove = async () => {
+    setBusy(true)
+    setError('')
+    try {
+      if (!preview) setPreview(await POST<Removal>(url))
+      else {
+        await POST(url, { confirm: name, revision: preview.revision })
+        toast('Workflow removed.')
+        location.hash = '#/workflows'
+      }
+    } catch (e) { setError((e as Error).message) }
+    finally { setBusy(false) }
+  }
+  return (
+    <section className="col">
+      <div className="wf-line">
+        <div><h2>Delete workflow</h2><p className="small muted">Check schedules and dependencies before removing this workflow.</p></div>
+        <Button variant="danger" disabled={busy} onClick={remove}>Delete workflow</Button>
+      </div>
+      {!preview && error && <ErrorBox error={error} />}
+      {preview && <Dialog title={`Delete "${folder}"?`} busy={busy} onClose={close}
+        footer={<><Button autoFocus onClick={close}>Cancel</Button>
+          <Button variant="danger" className="solid" disabled={!!preview.blockers.length || name !== folder} loading={busy} onClick={remove}>Delete workflow</Button></>}>
+        <div className="col">
+          <p>The files move to the hidden .removed folder in this workspace. Past runs, versions and shared data stay available.</p>
+          {!!preview.labels.length && <p role="alert">This takes {preview.workflow} offline ({preview.labels.join(', ')}). External callers will stop working.</p>}
+          {preview.blockers.length ? <div role="alert"><b>Resolve these dependencies first</b><ul>{preview.blockers.map((reason, i) => <li key={i}>{reason}</li>)}</ul></div> :
+            <Field label={`Type ${folder} to confirm`}><Input value={name} onChange={(e) => setName(e.target.value)} /></Field>}
+          {error && <ErrorBox error={error} />}
+        </div>
+      </Dialog>}
+    </section>
+  )
+}
+
 export function SettingsTab({ folder, d, owner, blocked }: { folder?: string; d: any; owner: boolean; blocked?: string }) {
   if (!folder) return <EmptyState icon="settings" title="Nothing to set here until the workflow has files on this computer" />
   const cannot = d.files.includes('tables.yaml') ? 'Its own data tables cannot be created on a server yet' : blocked
@@ -151,6 +195,7 @@ export function SettingsTab({ folder, d, owner, blocked }: { folder?: string; d:
         <section className="col" aria-labelledby="wf-warn"><h2 id="wf-warn">Worth a look</h2><ul className="wf-problems">{d.check.warnings.map((e: any, i: number) => <li key={i}>{e.text}</li>)}</ul></section>
       )}
       {d.workflow && <section className="wf-line"><div><h2>Move it to your server</h2><span className="small muted">One file with the workflow, its prompts and its code. Import it on the server's Deployments page.</span></div><DownloadForServer name={folder} disabled={cannot} /></section>}
+      {owner && <DeleteWorkflow key={folder} folder={folder} />}
     </div>
   )
 }
