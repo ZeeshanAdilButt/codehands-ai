@@ -168,6 +168,7 @@ Use **Run it again** only when you want one more execution. Real models can char
 | `apps/control-api` | The control API and the server wiring |
 | `apps/desktop` | The Windows app |
 | `apps/web` | The same app in one browser tab, without a server |
+| `apps/observe` | Observability: traces of AI agents built anywhere. A Cloudflare Worker with its own database and page |
 | `site` | The website codehandsai.com, plain files with no build |
 | `blueprints/` | The ready-made workflows |
 | `clients/` | Client workflows and components, written by the builder. Git ignores everything here except the samples `demo-shop/northwind-supplies` and `demo-shop/expense-claims` |
