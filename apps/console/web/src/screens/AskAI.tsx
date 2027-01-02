@@ -142,27 +142,30 @@ export function AskList() {
           )}
           {stuck && into && <Notice tone="warn" action={<LinkButton size="sm" href={`#/clients/${encodeURIComponent(into.name)}?tab=canvas`}>Open its steps</LinkButton>}>{stuck}</Notice>}
           <div className="ask-what"><label htmlFor="ask-what">{into ? 'What should change?' : 'What work should run by itself?'}</label>
-            <SpokenTextarea end={into ? <PhaseModels choices={choices} phase={phase} short /> : undefined} id="ask-what" rows={6} value={text} onText={(v) => set({ text: v })} busy={busy} placeholder={into ? 'For example: when the total is above 5,000, ask the sales manager before the order is created.' : 'Say what comes in, what happens to it today, which systems are used and who decides.'} />
+            <SpokenTextarea
+              end={into ? <PhaseModels choices={choices} phase={phase} short /> : !text.trim() && (
+                <div className="ask-try"><span className="small muted">Try an example</span>{EXAMPLES.map(([name, says]) => <button key={name} type="button" className="sm" onClick={() => set({ text: says })}>{name}</button>)}</div>
+              )}
+              id="ask-what" rows={6} value={text} onText={(v) => set({ text: v })} busy={busy} placeholder={into ? 'For example: when the total is above 5,000, ask the sales manager before the order is created.' : 'Say what comes in, what happens to it today, which systems are used and who decides.'} />
           </div>
-          {!text.trim() && !into && (
-            <div className="ask-try"><span className="small muted">For example</span>{EXAMPLES.map(([name, says]) => <button key={name} type="button" className="sm" onClick={() => set({ text: says })}>{name}</button>)}</div>
-          )}
           {!into && (
             <div className="ask-facts">
-              <Field label="Start from" help={picked ? picked.summary : blueprint === 'none' ? 'Every step is worked out from your description.' : text.trim().length > 12 && near.data ? 'No ready-made workflow is close, so every step is worked out from your description.' : 'The closest ready-made workflow is picked once you describe the work.'}>
+              <Field label="Start from" help={picked ? picked.summary : blueprint === 'none' ? 'Every step is worked out from your description.' : text.trim().length > 12 && near.data ? 'No ready-made workflow is close, so every step is worked out from your description.' : 'We will suggest a match from your description.'}>
                 <Select value={blueprint} onChange={(e) => setBlueprint(e.target.value)}>
                   <option value="auto">{closest ? `Best match: ${closest.title}` : 'Best match for my description'}</option>
                   <option value="none">None, a blank start</option>
                   <optgroup label="Ready-made workflows">{(bps.data ?? []).map((b) => <option key={b.name} value={b.name}>{b.title}</option>)}</optgroup>
                 </Select>
               </Field>
-              <Field label="Name" error={problem} help={text.trim() || client.trim() || picked ? <>Saved as <code>{folderOf(name)}</code>{where ? <> in the project {where}</> : null}{about.data ? <>, for {about.data.workspace}</> : null}.</> : 'Left empty, it gets a name from your description.'}>
-                <Input type="text" value={client} onChange={(e) => set({ client: e.target.value })} placeholder={text.trim() || picked ? name : 'For example Orders by email'} />
+              <Field label="Name" error={problem} help={text.trim() || client.trim() || picked ? <>Saved as <code>{folderOf(name)}</code>{where ? <> in the project {where}</> : null}{about.data ? <>, for {about.data.workspace}</> : null}.</> : 'Leave blank to generate a name.'}>
+                <Input type="text" value={client} onChange={(e) => set({ client: e.target.value })} placeholder={text.trim() || picked ? name : 'Orders by email'} />
               </Field>
             </div>
           )}
-          {!into && <PhaseModels choices={choices} phase={phase} short />}
-          {!choices.routes[phase]?.provider && <AskWith value={fallback} onChange={setProvider} compact />}
+          <div className="ask-models">
+            {!into && <PhaseModels choices={choices} phase={phase} short />}
+            {!choices.routes[phase]?.provider && <AskWith value={fallback} onChange={setProvider} compact />}
+          </div>
           {error && <Notice tone="bad" action={<Button size="sm" onClick={() => void start()}>Try again</Button>}>{error}</Notice>}
           <div className="row">
             <Button variant="primary" size="lg" type="submit" loading={busy} disabled={!!why}>{busy ? 'Starting' : into ? 'Ask for this change' : 'Start'}</Button>
