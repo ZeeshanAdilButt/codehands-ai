@@ -9,7 +9,8 @@ export const MOST_SPANS = 500
 export const LONGEST_TEXT = 400_000
 const LONGEST_META = 50_000
 
-const Id = z.string().min(1).max(200)
+const SafeString = z.string().refine((v) => !v.includes('\u0000'), 'Must not contain null bytes.')
+const Id = SafeString.min(1).max(200)
 const When = z.union([z.iso.datetime({ offset: true }), z.number().int().min(0).max(8.64e15)]).transform((t) => (typeof t === 'number' ? t : Date.parse(t)))
 const Count = z.number().int().min(0).max(1e12)
 
@@ -17,24 +18,27 @@ const SpanIn = z.object({
   id: Id,
   traceId: Id,
   parentId: Id.nullish(),
-  name: z.string().min(1).max(300),
+  name: SafeString.min(1).max(300),
   kind: z.enum(KINDS).default('step'),
   status: z.enum(STATUSES).optional(),
   startedAt: When,
   endedAt: When.nullish(),
-  provider: z.string().max(100).nullish(),
-  model: z.string().max(200).nullish(),
+  provider: SafeString.max(100).nullish(),
+  model: SafeString.max(200).nullish(),
   tokensIn: Count.nullish(),
   tokensOut: Count.nullish(),
   /** Of this step alone. The steps of a run are added up, so a parent must not repeat what its children cost. */
   costUsd: z.number().min(0).max(1e6).nullish(),
-  error: z.string().nullish(),
+  error: SafeString.nullish(),
   input: z.unknown().optional(),
   output: z.unknown().optional(),
-  metadata: z.record(z.string(), z.unknown()).nullish(),
+  metadata: z.record(SafeString, z.unknown()).nullish(),
   userId: Id.nullish(),
   sessionId: Id.nullish(),
-}).strict()
+}).strict().refine((s) => s.parentId == null || s.parentId !== s.id, {
+  message: 'parentId cannot equal id',
+  path: ['parentId'],
+})
 
 export const SpansIn = z.object({ spans: z.array(SpanIn).min(1).max(MOST_SPANS) }).strict()
 export type NewSpan = z.input<typeof SpanIn>

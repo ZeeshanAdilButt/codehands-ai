@@ -1,0 +1,218 @@
+from decimal import Decimal
+import http.server
+import json
+import sys
+import threading
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from codehands_sender import CodeHandsConfig, CodeHandsSender  # noqa: E402
+
+
+class IntroleeAdapterTests(unittest.TestCase):
+    def test_disabled_by_default_is_noop(self) -> None:
+        calls: list[dict] = []
+
+        def fake_transport(url, payload, headers, timeout_s):
+            calls.append(payload)
+            return 200, '{"received": 1}'
+
+        sender = CodeHandsSender(CodeHandsConfig(), transport=fake_transport)
+        sender.open_step({"id": "s1", "job_id": "j1", "kind": "job", "name": "Run"})
+        sender.close_step("s1", {"status": "done"})
+        sender.call({"id": "c1", "status": "ok"})
+        sender.close()
+        self.assertEqual(calls, [])
+
+    def test_maps_steps_approvals_and_model_calls_with_redaction(self) -> None:
+        sent_batches: list[list[dict]] = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                body = json.loads(self.rfile.read(length).decode("utf-8"))
+                sent_batches.append(body["spans"])
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(json.dumps({"received": len(body["spans"])}).encode("utf-8"))
+
+            def log_message(self, format, *args):
+                return
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            endpoint = f"http://127.0.0.1:{server.server_address[1]}"
+            sender = CodeHandsSender(
+                CodeHandsConfig(
+                    endpoint=endpoint,
+                    api_key="cho_1234567890ab." + "c" * 64,
+                    enabled=True,
+                    batch_size=20,
+                    flush_interval_s=0.05,
+                )
+            )
+            sender.open_step(
+                {
+                    "id": "step-job",
+                    "job_id": "job-1",
+                    "kind": "job",
+                    "name": "Handle order for alice@example.com",
+                    "started_at": "2027-01-02T12:00:00Z",
+                    "user_id": "user-1",
+                    "thread_id": "thread-1",
+                    "input": {
+                        "user_email": "alice@example.com",
+                        "user_name": "Alice",
+                        "phone": "415-555-0123",
+                        "api_key": "sk-proj-secret1234567890abcdef",
+                        "input_tokens": 120,
+                    },
+                }
+            )
+            sender.open_step(
+                {
+                    "id": "step-approval",
+                    "job_id": "job-1",
+                    "parent_id": "step-job",
+                    "kind": "approval",
+                    "name": "Manager approval",
+                    "started_at": "2027-01-02T12:00:01Z",
+                }
+            )
+            sender.close_step(
+                "step-approval",
+                {
+                    "status": "done",
+                    "ended_at": "2027-01-02T12:00:02Z",
+                    "output": {"approved": True},
+                },
+            )
+            sender.call(
+                {
+                    "id": "call-1",
+                    "job_id": "job-1",
+                    "step_id": "step-job",
+                    "model": "gpt-5",
+                    "provider": "openai",
+                    "status": "ok",
+                    "created_at": "2027-01-02T12:00:03Z",
+                    "latency_ms": 250,
+                    "input_tokens": 100,
+                    "output_tokens": 50,
+                    "cost_usd": Decimal("0.0125"),
+                }
+            )
+            sender.call(
+                {
+                    "id": "call-blocked",
+                    "status": "rate_limited",
+                    "error_class": "RateLimitError",
+                    "created_at": "2027-01-02T12:00:04Z",
+                }
+            )
+            sender.close_step(
+                "step-job",
+                {
+                    "status": "done",
+                    "ended_at": "2027-01-02T12:00:05Z",
+                    "output": "Contact +1 415-555-0199",
+                },
+            )
+            sender.close(timeout_s=5.0)
+        finally:
+            server.shutdown()
+            server.server_close()
+
+        spans = [s for batch in sent_batches for s in batch]
+        by_id = {s["id"]: s for s in spans}
+
+        job = by_id["step-job"]
+        self.assertEqual(job["traceId"], "job-1")
+        self.assertEqual(job["kind"], "agent")
+        self.assertEqual(job["status"], "ok")
+        self.assertEqual(job["name"], "Handle order for [REDACTED_EMAIL]")
+        self.assertEqual(job["input"]["user_email"], "[REDACTED_EMAIL]")
+        self.assertEqual(job["input"]["user_name"], "[REDACTED_PII]")
+        self.assertEqual(job["input"]["phone"], "[REDACTED_PHONE]")
+        self.assertEqual(job["input"]["api_key"], "[REDACTED_SECRET]")
+        self.assertEqual(job["input"]["input_tokens"], 120)
+        self.assertEqual(job["output"], "Contact [REDACTED_PHONE]")
+        self.assertEqual(job["userId"], "user-1")
+        self.assertEqual(job["sessionId"], "thread-1")
+
+        approval = by_id["step-approval"]
+        self.assertEqual(approval["kind"], "step")
+        self.assertEqual(approval["parentId"], "step-job")
+        self.assertEqual(approval["metadata"]["introlee_kind"], "approval")
+
+        model_call = by_id["call-1"]
+        self.assertEqual(model_call["kind"], "model")
+        self.assertEqual(model_call["name"], "gpt-5")
+        self.assertEqual(model_call["parentId"], "step-job")
+        self.assertEqual(model_call["endedAt"] - model_call["startedAt"], 250)
+        self.assertAlmostEqual(model_call["costUsd"], 0.0125)
+
+        blocked = by_id["call-blocked"]
+        self.assertEqual(blocked["traceId"], "call-blocked")
+        self.assertEqual(blocked["name"], "blocked model call")
+        self.assertEqual(blocked["status"], "error")
+        self.assertIn("rate_limited", blocked["error"])
+        self.assertIn("RateLimitError", blocked["error"])
+
+    def test_retries_transient_error_without_duplicating_and_never_raises(self) -> None:
+        attempts = 0
+        delivered: list[dict] = []
+
+        def flaky_transport(url, payload, headers, timeout_s):
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                return 503, "unavailable"
+            delivered.append(payload)
+            return 200, '{"received": 1}'
+
+        sender = CodeHandsSender(
+            CodeHandsConfig(
+                endpoint="http://127.0.0.1:9999",
+                api_key="cho_1234567890ab." + "d" * 64,
+                enabled=True,
+                flush_interval_s=0.02,
+                max_retries=2,
+                retry_backoff_s=0.01,
+            ),
+            transport=flaky_transport,
+        )
+        sender.open_step({"id": "s1", "job_id": "j1", "kind": "tool", "name": "lookup"})
+        sender.close(timeout_s=5.0)
+        self.assertEqual(attempts, 2)
+        self.assertEqual(len(delivered), 1)
+        self.assertEqual(len(delivered[0]["spans"]), 1)
+
+    def test_unreachable_server_never_blocks_or_raises(self) -> None:
+        def dead_transport(url, payload, headers, timeout_s):
+            raise ConnectionRefusedError("connection refused")
+
+        sender = CodeHandsSender(
+            CodeHandsConfig(
+                endpoint="http://127.0.0.1:1",
+                api_key="cho_1234567890ab." + "e" * 64,
+                enabled=True,
+                flush_interval_s=0.02,
+                max_retries=1,
+                retry_backoff_s=0.01,
+                max_queue_size=2,
+            ),
+            transport=dead_transport,
+        )
+        for i in range(5):
+            sender.call({"id": f"c-{i}", "status": "ok"})
+        sender.close(timeout_s=5.0)
+
+
+if __name__ == "__main__":
+    unittest.main()

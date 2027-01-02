@@ -68,7 +68,7 @@ Every function takes the project first, and the project comes from the key, neve
 
 ## The routes
 
-For other products, with `Authorization: Bearer cho_...`. Drafted in `src/app.ts`:
+For other products, with `Authorization: Bearer cho_...` in `src/app.ts`:
 
 | Route | Right of the key | Answer |
 | --- | --- | --- |
@@ -78,6 +78,28 @@ For other products, with `Authorization: Bearer cho_...`. Drafted in `src/app.ts
 | `GET /v1/stats?range=` | `read` | the numbers |
 | `DELETE /v1/users/:id` | `erase` | `{ "removed": 3 }` |
 
+Example `POST /v1/traces` payload:
+
+```json
+{
+  "spans": [
+    {
+      "id": "step-1",
+      "traceId": "run-123",
+      "name": "order-agent",
+      "kind": "agent",
+      "startedAt": "2027-01-02T12:00:00Z",
+      "endedAt": "2027-01-02T12:00:01Z",
+      "tokensIn": 120,
+      "tokensOut": 45,
+      "costUsd": 0.004
+    }
+  ]
+}
+```
+
+Keys (`cho_<id>.<secret>`) are scoped to one project and stored as SHA-256 hashes; full secrets are shown only at creation time. Before persistence, `src/redact.ts` redacts emails, phone numbers, Bearer/Basic tokens, API keys (`sk-`, `cho_`, `xox*`, `gh*`, `AIza`, `AKIA`), JWTs, and sensitive key-value secrets in `name`, `error`, `input`, `output`, `metadata`, and PII-shaped `userId` values.
+
 Errors are `{ "error": "..." }`: 400 wrong body, 401 no working key, 403 the key lacks the right, 404, 413 too large, 500.
 
 The dashboard calls `/api/...` and needs these to keep their shape: `keys()`, `makeKey()` and `revokeKey()` in `src/keys.ts`, used by the Connect page.
@@ -86,7 +108,7 @@ Not built for `/v1` yet: a limit on how often a key may call, and OpenTelemetry 
 
 ## Connecting Introlee
 
-Read from the public code of `introlee-agents` on 2 January 2027. Not built or tried yet.
+Read from the public code of `introlee-agents` on 2 January 2027. A synthetic-tested Python adapter lives in `apps/observe/integrations/introlee/codehands_sender.py` (`CodeHandsConfig`, `CodeHandsSender`), disabled by default (`enabled=False`) so nothing forwards live data without explicit Introlee team approval and configuration (`CODEHANDS_OBSERVE_URL`, `CODEHANDS_OBSERVE_KEY`, `CODEHANDS_OBSERVE_ENABLED=true`).
 
 Every record goes through one object, `writer` in `app/observability/writer.py`, with three calls: `open_step(row)`, `close_step(id, fields)` and `call(row)` for a model call. A second sender can take the same calls. Their words and ours:
 
