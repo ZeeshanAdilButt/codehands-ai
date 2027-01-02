@@ -10,7 +10,7 @@
   },
   "scripts": {
     "test": "vitest run",
-    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p apps/console/web/tsconfig.json && tsc --noEmit -p apps/web/tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p apps/console/web/tsconfig.json && tsc --noEmit -p apps/web/tsconfig.json && tsc --noEmit -p apps/observe/tsconfig.json",
     "lint:layers": "tsx tools/check-layers.ts",
     "verify:models": "tsx tools/verify-live-models.ts",
     "verify:mcp": "tsx tools/verify-live-mcp.ts",
@@ -27,6 +27,7 @@
     "console:dev": "pnpm --filter @ap/console dev",
     "console": "tsx apps/console/src/main.ts",
     "console:walk": "tsx tools/console-walk.ts",
+    "observe": "pnpm --filter @ap/observe build && tsx apps/observe/scripts/local.ts",
     "desktop:package": "node apps/desktop/scripts/package.mjs",
     "desktop:store": "node apps/desktop/scripts/store.mjs",
     "desktop:verify": "tsx apps/desktop/scripts/verify.ts --exe \"apps/desktop/.build/out/Code Hands AI-win32-x64/Code Hands AI.exe\""
