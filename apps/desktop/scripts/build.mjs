@@ -75,6 +75,7 @@ const copy = (from, to, filter) => cpSync(from, join(stage, to), { recursive: tr
 copy(join(root, 'apps', 'console', 'dist'), 'web')
 copy(join(desktop, 'status.html'), 'status.html')
 copy(join(desktop, 'assets', 'icon.png'), 'icon.png')
+copy(join(desktop, 'assets', 'tray.png'), 'tray.png')
 // the same layout as the repository, for the files the code reads at run time
 const notModules = (p) => !/[\\/](node_modules|\.data|dist)([\\/]|$)/.test(p)
 for (const d of ['blueprints', 'fixtures', 'packages/components/src', 'packages/core/src', 'packages/ports/src', 'packages/documents/python']) copy(join(root, d), join('repo', d), notModules)

@@ -325,7 +325,7 @@ void app.whenReady().then(async () => {
   if (!app.hasSingleInstanceLock()) return
   // nothing from a web page may use the camera, location and so on
   session.defaultSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false))
-  tray = new Tray(nativeImage.createFromPath(join(appDir, 'icon.png')).resize({ width: 16, height: 16 }))
+  tray = new Tray(nativeImage.createFromPath(join(appDir, 'tray.png')).resize({ width: 16, height: 16 }))
   tray.on('click', () => showWindow())
   updateTray()
   Menu.setApplicationMenu(
