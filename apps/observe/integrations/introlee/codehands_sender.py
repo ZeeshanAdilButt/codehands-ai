@@ -1,8 +1,9 @@
 """Synthetic-ready CodeHands Observe sender for Introlee's observability writer.
 
 Maps Introlee's `open_step(row)`, `close_step(id, fields)`, and `call(row)` events
-into CodeHands `/v1/traces` spans with local PII/secret redaction, bounded
-non-blocking background batching, timeouts, and idempotent retries.
+into CodeHands `/v1/traces` spans with Introlee's identity-aware PII redaction
+(`private.py` + `langsmith_write.py`), secret redaction, bounded non-blocking
+background batching, timeouts, and idempotent retries.
 """
 
 from __future__ import annotations
@@ -24,7 +25,24 @@ import urllib.request
 
 logger = logging.getLogger("codehands.observe.introlee")
 
-_EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
+# Introlee private.py markers & constants
+NAME, EMAIL, PHONE = "[name]", "[email]", "[phone]"
+NOT_KNOWN = "[left out: the person's name was not known]"
+MIN_NAME = 3
+_LABELS = {"role", "type"}
+
+_EMAIL_RE = re.compile(r"(?<![\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+_PHONE_RE = re.compile(
+    r"(?<![\w+])\+\d[\d ().-]{7,}\d"
+    r"|(?<![\w+.,/$#-])(?:"
+    r"\(\d{3}\)[ .-]?\d{3}[ .-]\d{4}"
+    r"|\d{3}([.-])\d{3}\1\d{4}"
+    r"|0(?=[1-9])(?:[ -]?\d){9,10}"
+    r")(?![\w-]|[.,]\d)"
+)
+_CODE_RE = re.compile(r"[\w.]+(: [\w.]+)?")
+
+# Secret & token patterns
 _AUTH_HEADER_RE = re.compile(r"\b(Bearer|Basic)\s+([A-Za-z0-9._~+/=-]{8,})", re.IGNORECASE)
 _CHO_KEY_RE = re.compile(r"\bcho_[A-Za-z0-9]{8,}\.[A-Za-z0-9]{16,}\b")
 _API_KEY_RE = re.compile(
@@ -35,36 +53,84 @@ _KV_SECRET_RE = re.compile(
     r"""\b(api[_-]?key|client[_-]?secret|access[_-]?token|refresh[_-]?token|private[_-]?key|secret|password|passwd|pwd|authorization)\b(\s*[:=]\s*)(?:"([^"\r\n]{4,})"|'([^'\r\n]{4,})'|([^\s,;'"&}\r\n]{4,}))""",
     re.IGNORECASE,
 )
-_PHONE_RE = re.compile(
-    r"(?<!\w)(?:\+\d{1,3}[-.\s()]*)?(?:\(?\d{3}\)?[-.\s]+\d{3}[-.\s]+\d{4}|\+\d{1,3}[-.\s]?\d{2,4}[-.\s]?\d{3,4}[-.\s]?\d{3,4}|03\d{2}[-.\s]?\d{7})(?!\w)"
-)
-
 _SENSITIVE_KEY_RE = re.compile(
     r"^(?:.*[_-])?(?:password|passwd|pwd|secret|api_?key|access_?token|refresh_?token|auth(?:orization)?|cookie|private_?key|client_?secret|ssn|credit_?card|card_?number|cvv)$",
     re.IGNORECASE,
 )
-_PII_NAME_KEY_RE = re.compile(
-    r"^(?:user_?name|full_?name|customer_?name|first_?name|last_?name|contact_?name|person_?name|caller_?name|sender_?name|recipient_?name|employee_?name|author_?name|user_?email|email)$",
-    re.IGNORECASE,
-)
-_HUMAN_NAME_VALUE_RE = re.compile(r"^[A-Z][a-z]{1,24}(?:\s+[A-Z][a-z]{1,24}){1,2}$")
-_INTRO_NAME_RE = re.compile(
-    r"\b([Hh]i|[Hh]ello|[Hh]ey)(,?\s+(?:[Ii]\s+am|[Ii]'m|[Tt]his\s+is)\s+)([A-Z][a-z]{1,24}(?:\s+[A-Z][a-z]{1,24}){0,2})\b"
-)
-_SELF_NAME_RE = re.compile(
-    r"\b([Mm]y\s+name\s+is|[Ii]\s+am|[Ii]'m|[Cc]all\s+me)(\s+)([A-Z][a-z]{1,24}(?:\s+[A-Z][a-z]{1,24}){0,2})\b"
-)
-_LABELED_NAME_RE = re.compile(
-    r"""\b((?:full|user|customer|contact|sender|recipient|person)[_ ]?name\s*[:=]\s*)(?:"([^"\r\n]{2,60})"|'([^'\r\n]{2,60})'|([A-Z][a-z]{1,24}(?:\s+[A-Z][a-z]{1,24}){0,2}))""",
-    re.IGNORECASE,
-)
 _TOKEN_COUNT_KEY_RE = re.compile(
-    r"^(?:max_?tokens?|input_?tokens|output_?tokens|tokens?_?(?:in|out|count|used|limit|usage))$",
+    r"^(?:max_?tokens?|input_?tokens|output_?tokens|cached_?tokens|reasoning_?tokens|token_?usage|tokens?_?(?:in|out|count|used|limit|usage))$",
     re.IGNORECASE,
 )
 
 
-def redact_text(text: str) -> str:
+def person_pattern(name: str | None, email: str | None) -> re.Pattern[str] | None:
+    """Build regex matching the person's email, full name, and name parts (>= MIN_NAME)."""
+    options = [rf"(?i:{re.escape(email)})"] if email else []
+    names = name.split() if name else []
+    if len(names) > 1:
+        options.append(rf"(?i:{r'\s+'.join(map(re.escape, names))})")
+    for part in sorted({n for n in names if len(n) >= MIN_NAME}, key=len, reverse=True):
+        forms = {part, part.title(), part.upper()}
+        options += [re.escape(form) for form in sorted(forms)]
+    return re.compile(rf"(?<!\w)(?:{'|'.join(options)})(?!\w)") if options else None
+
+
+def without_person(value: Any, name: str | None, email: str | None) -> Any:
+    """Redact known person's name and email across nested structures."""
+    pattern = person_pattern(name, email)
+    return _replace_person(value, pattern) if pattern else value
+
+
+def _replace_person(value: Any, pattern: re.Pattern[str], _seen: set[int] | None = None) -> Any:
+    if isinstance(value, str):
+        return pattern.sub(lambda m: EMAIL if "@" in m.group() else NAME, value)
+    if isinstance(value, Decimal):
+        return float(value)
+    if value is None or isinstance(value, (int, float, bool)):
+        return value
+    if _seen is None:
+        _seen = set()
+    obj_id = id(value)
+    if obj_id in _seen:
+        return "[Circular]"
+    if isinstance(value, dict):
+        _seen.add(obj_id)
+        return {
+            k: v if k in _LABELS else _replace_person(v, pattern, _seen)
+            for k, v in value.items()
+        }
+    if isinstance(value, (list, tuple)):
+        _seen.add(obj_id)
+        return [_replace_person(v, pattern, _seen) for v in value]
+    return value
+
+
+def without_contacts(value: Any, _seen: set[int] | None = None) -> Any:
+    """Redact every email and phone number across nested strings, dicts, and lists."""
+    if isinstance(value, str):
+        return _PHONE_RE.sub(PHONE, _EMAIL_RE.sub(EMAIL, value))
+    if isinstance(value, Decimal):
+        return float(value)
+    if value is None or isinstance(value, (int, float, bool)):
+        return value
+    if _seen is None:
+        _seen = set()
+    obj_id = id(value)
+    if obj_id in _seen:
+        return "[Circular]"
+    if isinstance(value, dict):
+        _seen.add(obj_id)
+        return {
+            without_contacts(k, _seen): without_contacts(v, _seen)
+            for k, v in value.items()
+        }
+    if isinstance(value, (list, tuple)):
+        _seen.add(obj_id)
+        return [without_contacts(v, _seen) for v in value]
+    return value
+
+
+def redact_secrets_text(text: str) -> str:
     if not text:
         return text
     text = _AUTH_HEADER_RE.sub(lambda m: f"{m.group(1)} [REDACTED_TOKEN]", text)
@@ -79,37 +145,18 @@ def redact_text(text: str) -> str:
         quote = '"' if m.group(3) is not None else "'" if m.group(4) is not None else ""
         return f"{m.group(1)}{m.group(2)}{quote}[REDACTED_SECRET]{quote}"
 
-    text = _KV_SECRET_RE.sub(_replace_kv, text)
-    text = _EMAIL_RE.sub("[REDACTED_EMAIL]", text)
-    text = _PHONE_RE.sub("[REDACTED_PHONE]", text)
-    text = _INTRO_NAME_RE.sub(r"\1\2[REDACTED_NAME]", text)
-    text = _SELF_NAME_RE.sub(r"\1\2[REDACTED_NAME]", text)
-
-    def _replace_labeled_name(m: re.Match[str]) -> str:
-        val = m.group(2) or m.group(3) or m.group(4) or ""
-        if not val or val.startswith("[REDACTED_"):
-            return m.group(0)
-        quote = '"' if m.group(2) is not None else "'" if m.group(3) is not None else ""
-        return f"{m.group(1)}{quote}[REDACTED_NAME]{quote}"
-
-    text = _LABELED_NAME_RE.sub(_replace_labeled_name, text)
-    return text
+    return _KV_SECRET_RE.sub(_replace_kv, text)
 
 
-def redact_value(value: Any, key_hint: str | None = None, _seen: set[int] | None = None) -> Any:
+def redact_secrets_value(value: Any, key_hint: str | None = None, _seen: set[int] | None = None) -> Any:
     if value is None:
         return None
     if isinstance(value, str):
-        if value.startswith("[REDACTED_"):
+        if value.startswith("[REDACTED_") or value in {NAME, EMAIL, PHONE, NOT_KNOWN}:
             return value
-        if key_hint:
-            if _SENSITIVE_KEY_RE.match(key_hint) and not _TOKEN_COUNT_KEY_RE.match(key_hint):
-                return "[REDACTED_SECRET]" if value else value
-            if _PII_NAME_KEY_RE.match(key_hint):
-                return "[REDACTED_EMAIL]" if "@" in value else "[REDACTED_NAME]" if value else value
-            if key_hint.lower() == "name" and _HUMAN_NAME_VALUE_RE.match(value.strip()):
-                return "[REDACTED_NAME]"
-        return redact_text(value)
+        if key_hint and _SENSITIVE_KEY_RE.match(key_hint) and not _TOKEN_COUNT_KEY_RE.match(key_hint):
+            return "[REDACTED_SECRET]" if value else value
+        return redact_secrets_text(value)
     if isinstance(value, Decimal):
         return float(value)
     if isinstance(value, (int, float, bool)):
@@ -121,20 +168,25 @@ def redact_value(value: Any, key_hint: str | None = None, _seen: set[int] | None
         return "[Circular]"
     if isinstance(value, dict):
         _seen.add(obj_id)
-        return {str(k): redact_value(v, str(k), _seen) for k, v in value.items()}
+        return {str(k): redact_secrets_value(v, str(k), _seen) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
         _seen.add(obj_id)
-        return [redact_value(item, None, _seen) for item in value]
-    return redact_text(str(value))
+        return [redact_secrets_value(item, None, _seen) for item in value]
+    return redact_secrets_text(str(value))
+
+
+def redact_text(text: str, *, name: str | None = None, email: str | None = None) -> str:
+    return redact_secrets_text(without_contacts(without_person(text, name, email)))
+
+
+def redact_value(value: Any, *, name: str | None = None, email: str | None = None) -> Any:
+    return redact_secrets_value(without_contacts(without_person(value, name, email)))
 
 
 def _to_epoch_ms(value: Any) -> int | None:
-    if value is None:
-        return None
-    if isinstance(value, bool):
+    if value is None or isinstance(value, bool):
         return None
     if isinstance(value, (int, float)):
-        # Heuristic: seconds vs milliseconds
         return int(value * 1000) if 0 < value < 1e11 else int(value)
     if isinstance(value, datetime):
         dt = value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
@@ -237,16 +289,18 @@ def _extract_metadata(row: dict[str, Any]) -> dict[str, Any]:
 
 
 class CodeHandsSender:
-    """Non-blocking, bounded, PII-redacting sender for Introlee observability events."""
+    """Non-blocking, bounded, identity-aware PII-redacting sender for Introlee events."""
 
     def __init__(
         self,
         config: CodeHandsConfig,
         *,
         transport: Callable[[str, dict[str, Any], dict[str, str], float], tuple[int, str]] | None = None,
+        identity_resolver: Callable[[Any], tuple[str | None, str | None]] | None = None,
     ) -> None:
         self._config = config
         self._transport = transport or self._default_http_post
+        self._identity_resolver = identity_resolver
         self._queue: queue.Queue[dict[str, Any]] = queue.Queue(maxsize=max(1, config.max_queue_size))
         self._open_steps: dict[str, dict[str, Any]] = {}
         self._lock = threading.Lock()
@@ -259,6 +313,63 @@ class CodeHandsSender:
 
     def _is_active(self) -> bool:
         return bool(self._config.enabled and self._config.endpoint and self._config.api_key)
+
+    def _names(self, row: dict[str, Any]) -> tuple[str | None, str | None]:
+        user_id = row.get("user_id")
+        resolved_name: str | None = None
+        resolved_email: str | None = None
+        if user_id is not None and self._identity_resolver is not None:
+            resolved_name, resolved_email = self._identity_resolver(user_id)
+        if resolved_email is None and isinstance(user_id, str) and _EMAIL_RE.fullmatch(user_id.strip()):
+            resolved_email = user_id.strip()
+        name = row.get("user_name") or resolved_name
+        email = row.get("user_email") or resolved_email
+        return (str(name) if name else None, str(email) if email else None)
+
+    def _may_send(self, row: dict[str, Any]) -> bool:
+        user_id = row.get("user_id")
+        name, email = self._names(row)
+        if user_id is None:
+            return row.get("job_kind") == "planner_eval" or bool(name or email)
+        return bool(name or email)
+
+    def _withheld(self, row: dict[str, Any]) -> dict[str, Any]:
+        if self._may_send(row):
+            return row
+        out = dict(row)
+        for side in ("input", "output"):
+            if out.get(side) is not None:
+                out[side] = {"left_out": NOT_KNOWN}
+        if out.get("goal_title"):
+            out["goal_title"] = NOT_KNOWN
+        out["meta"] = None
+        out["metadata"] = None
+        if out.get("error") and not _CODE_RE.fullmatch(str(out["error"])):
+            out["error"] = NOT_KNOWN
+        return out
+
+    def _withheld_call(self, row: dict[str, Any]) -> dict[str, Any]:
+        if self._may_send(row):
+            return row
+        out = dict(row)
+        if out.get("input") is not None:
+            out["input"] = {"left_out": NOT_KNOWN}
+        if out.get("output") is not None:
+            out["output"] = {"left_out": NOT_KNOWN}
+        out["tools"] = None
+        out["meta"] = None
+        out["metadata"] = None
+        if out.get("error") and not _CODE_RE.fullmatch(str(out["error"])):
+            out["error"] = NOT_KNOWN
+        return out
+
+    def _clean(self, row: dict[str, Any], value: Any) -> Any:
+        name, email = self._names(row)
+        return redact_value(value, name=name, email=email)
+
+    def _clean_text(self, row: dict[str, Any], text: str) -> str:
+        name, email = self._names(row)
+        return redact_text(text, name=name, email=email)
 
     def open_step(self, row: dict[str, Any]) -> None:
         if not self._is_active():
@@ -274,7 +385,7 @@ class CodeHandsSender:
             span = self._map_step(copied, is_open=True)
             self._enqueue(span)
         except Exception as exc:
-            logger.warning("codehands observe open_step failed: %s", redact_text(str(exc)))
+            logger.warning("codehands observe open_step failed: %s", redact_secrets_text(str(exc)))
 
     def close_step(self, step_id: str, fields: dict[str, Any] | None = None) -> None:
         if not self._is_active():
@@ -286,7 +397,7 @@ class CodeHandsSender:
             span = self._map_step(merged, is_open=False)
             self._enqueue(span)
         except Exception as exc:
-            logger.warning("codehands observe close_step failed: %s", redact_text(str(exc)))
+            logger.warning("codehands observe close_step failed: %s", redact_secrets_text(str(exc)))
 
     def call(self, row: dict[str, Any]) -> None:
         if not self._is_active():
@@ -295,97 +406,100 @@ class CodeHandsSender:
             span = self._map_call(row)
             self._enqueue(span)
         except Exception as exc:
-            logger.warning("codehands observe call failed: %s", redact_text(str(exc)))
+            logger.warning("codehands observe call failed: %s", redact_secrets_text(str(exc)))
 
     def _map_step(self, row: dict[str, Any], *, is_open: bool) -> dict[str, Any]:
-        step_id = str(row["id"])
-        trace_id = str(row.get("job_id") or step_id)
-        kind, original_kind = _map_kind(row.get("kind"))
-        started_at = _to_epoch_ms(row.get("started_at") or row.get("created_at")) or int(time.time() * 1000)
-        ended_at = None if is_open and row.get("ended_at") is None else _to_epoch_ms(row.get("ended_at"))
+        shown = self._withheld(row)
+        step_id = str(shown["id"])
+        trace_id = str(shown.get("job_id") or step_id)
+        kind, original_kind = _map_kind(shown.get("kind"))
+        started_at = _to_epoch_ms(shown.get("started_at") or shown.get("created_at")) or int(time.time() * 1000)
+        ended_at = None if is_open and shown.get("ended_at") is None else _to_epoch_ms(shown.get("ended_at"))
         if not is_open and ended_at is None:
             ended_at = int(time.time() * 1000)
-        error = row.get("error")
-        error_text = redact_text(str(error)) if error is not None else None
-        status = _map_status(row.get("status"), ended_at, error_text)
 
-        metadata = _extract_metadata(row)
+        error = shown.get("error")
+        error_text = self._clean_text(row, str(error)) if error is not None else None
+        status = _map_status(shown.get("status"), ended_at, error_text)
+
+        metadata = _extract_metadata(shown)
         if original_kind:
             metadata["introlee_kind"] = original_kind
 
-        user_id = row.get("user_id")
-        safe_user_id = redact_text(str(user_id)) if user_id is not None else None
+        user_id = shown.get("user_id")
+        safe_user_id = self._clean_text(row, str(user_id)) if user_id is not None else None
 
         span: dict[str, Any] = {
             "id": step_id,
             "traceId": trace_id,
-            "parentId": str(row["parent_id"]) if row.get("parent_id") is not None else None,
-            "name": redact_text(str(row.get("name") or original_kind or kind)),
+            "parentId": str(shown["parent_id"]) if shown.get("parent_id") is not None else None,
+            "name": self._clean_text(row, str(shown.get("name") or original_kind or kind)),
             "kind": kind,
             "status": status,
             "startedAt": started_at,
             "endedAt": ended_at,
-            "provider": str(row["provider"]) if row.get("provider") is not None else None,
-            "model": str(row["model"]) if row.get("model") is not None else None,
-            "tokensIn": _to_int(row.get("input_tokens")),
-            "tokensOut": _to_int(row.get("output_tokens")),
-            "costUsd": _to_float(row.get("cost_usd")),
+            "provider": str(shown["provider"]) if shown.get("provider") is not None else None,
+            "model": str(shown["model"]) if shown.get("model") is not None else None,
+            "tokensIn": _to_int(shown.get("input_tokens")),
+            "tokensOut": _to_int(shown.get("output_tokens")),
+            "costUsd": _to_float(shown.get("cost_usd")),
             "error": error_text,
-            "input": redact_value(row.get("input")),
-            "output": redact_value(row.get("output")),
-            "metadata": redact_value(metadata) if metadata else None,
+            "input": self._clean(row, shown.get("input")),
+            "output": self._clean(row, shown.get("output")),
+            "metadata": self._clean(row, metadata) if metadata else None,
             "userId": safe_user_id,
-            "sessionId": str(row["thread_id"]) if row.get("thread_id") is not None else None,
+            "sessionId": str(shown["thread_id"]) if shown.get("thread_id") is not None else None,
         }
         return {k: v for k, v in span.items() if v is not None}
 
     def _map_call(self, row: dict[str, Any]) -> dict[str, Any]:
-        call_id = str(row["id"])
-        trace_id = str(row.get("job_id") or call_id)
-        started_at = _to_epoch_ms(row.get("created_at") or row.get("started_at")) or int(time.time() * 1000)
-        latency_ms = _to_int(row.get("latency_ms"))
-        ended_at = _to_epoch_ms(row.get("ended_at"))
+        shown = self._withheld_call(row)
+        call_id = str(shown["id"])
+        trace_id = str(shown.get("job_id") or call_id)
+        started_at = _to_epoch_ms(shown.get("created_at") or shown.get("started_at")) or int(time.time() * 1000)
+        latency_ms = _to_int(shown.get("latency_ms"))
+        ended_at = _to_epoch_ms(shown.get("ended_at"))
         if ended_at is None and latency_ms is not None:
             ended_at = started_at + latency_ms
 
-        raw_status = str(row.get("status") or "ok").strip().lower()
+        raw_status = str(shown.get("status") or "ok").strip().lower()
         error_parts = []
         if raw_status != "ok":
             error_parts.append(raw_status)
-        if row.get("error_class"):
-            error_parts.append(str(row["error_class"]))
-        if row.get("error"):
-            error_parts.append(str(row["error"]))
-        error_text = redact_text(": ".join(error_parts)) if error_parts else None
+        if shown.get("error_class"):
+            error_parts.append(str(shown["error_class"]))
+        if shown.get("error"):
+            error_parts.append(str(shown["error"]))
+        error_text = self._clean_text(row, ": ".join(error_parts)) if error_parts else None
         status = "ok" if raw_status == "ok" else "error"
 
-        user_id = row.get("user_id")
-        safe_user_id = redact_text(str(user_id)) if user_id is not None else None
+        user_id = shown.get("user_id")
+        safe_user_id = self._clean_text(row, str(user_id)) if user_id is not None else None
 
-        metadata = _extract_metadata(row)
+        metadata = _extract_metadata(shown)
         if raw_status != "ok":
             metadata["introlee_call_status"] = raw_status
 
         span: dict[str, Any] = {
             "id": call_id,
             "traceId": trace_id,
-            "parentId": str(row["step_id"]) if row.get("step_id") is not None else None,
-            "name": str(row.get("model") or "blocked model call"),
+            "parentId": str(shown["step_id"]) if shown.get("step_id") is not None else None,
+            "name": str(shown.get("model") or "blocked model call"),
             "kind": "model",
             "status": status,
             "startedAt": started_at,
             "endedAt": ended_at if ended_at is not None else started_at,
-            "provider": str(row["provider"]) if row.get("provider") is not None else None,
-            "model": str(row["model"]) if row.get("model") is not None else None,
-            "tokensIn": _to_int(row.get("input_tokens")),
-            "tokensOut": _to_int(row.get("output_tokens")),
-            "costUsd": _to_float(row.get("cost_usd")),
+            "provider": str(shown["provider"]) if shown.get("provider") is not None else None,
+            "model": str(shown["model"]) if shown.get("model") is not None else None,
+            "tokensIn": _to_int(shown.get("input_tokens")),
+            "tokensOut": _to_int(shown.get("output_tokens")),
+            "costUsd": _to_float(shown.get("cost_usd")),
             "error": error_text,
-            "input": redact_value(row.get("input")),
-            "output": redact_value(row.get("output")),
-            "metadata": redact_value(metadata) if metadata else None,
+            "input": self._clean(row, shown.get("input")),
+            "output": self._clean(row, shown.get("output")),
+            "metadata": self._clean(row, metadata) if metadata else None,
             "userId": safe_user_id,
-            "sessionId": str(row["thread_id"]) if row.get("thread_id") is not None else None,
+            "sessionId": str(shown["thread_id"]) if shown.get("thread_id") is not None else None,
         }
         return {k: v for k, v in span.items() if v is not None}
 
@@ -393,7 +507,6 @@ class CodeHandsSender:
         try:
             self._queue.put_nowait(span)
         except queue.Full:
-            # Bounded queue: drop oldest queued item so Introlee never blocks or OOMs.
             try:
                 self._queue.get_nowait()
                 self._queue.put_nowait(span)
@@ -441,7 +554,6 @@ class CodeHandsSender:
             if prev is None:
                 merged[key] = span
             else:
-                # Preserve earlier input/name/startedAt if the later update omitted them.
                 combined = {**prev, **span}
                 if "input" in prev and "input" not in span:
                     combined["input"] = prev["input"]
@@ -462,11 +574,11 @@ class CodeHandsSender:
                 if 200 <= status < 300:
                     return
                 if status in {400, 401, 403, 404, 413}:
-                    logger.warning("codehands observe rejected batch (%s): %s", status, redact_text(body[:300]))
+                    logger.warning("codehands observe rejected batch (%s): %s", status, redact_secrets_text(body[:300]))
                     return
                 logger.warning("codehands observe transient status %s on attempt %s", status, attempt + 1)
             except Exception as exc:
-                logger.warning("codehands observe send error on attempt %s: %s", attempt + 1, redact_text(str(exc)))
+                logger.warning("codehands observe send error on attempt %s: %s", attempt + 1, redact_secrets_text(str(exc)))
             if attempt + 1 < attempts:
                 time.sleep(self._config.retry_backoff_s * (2**attempt))
 
