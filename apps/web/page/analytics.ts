@@ -3,7 +3,7 @@ import { configured, ingestion } from '../csp.ts'
 import './analytics.css'
 
 const token = import.meta.env.VITE_PUBLIC_POSTHOG_TOKEN
-const google = import.meta.env.VITE_PUBLIC_GTM_ID === 'GTM-WB3DC84X'
+const google = import.meta.env.VITE_PUBLIC_GTM_ID === 'GTM-55GFNFS8'
 const preference = 'codehands-usage-analytics-v2'
 const actions = [
   '$pageview', '$pageleave', 'demo_started', 'demo_replayed',

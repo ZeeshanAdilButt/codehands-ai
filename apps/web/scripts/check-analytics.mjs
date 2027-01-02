@@ -26,6 +26,7 @@ async function check(server, surface) {
     const url = new URL(req.url())
     if (url.origin === 'https://www.googletagmanager.com' && url.pathname === '/gtm.js') {
       tags++
+      if (url.searchParams.get('id') !== 'GTM-55GFNFS8') errors.push('unexpected GTM container')
       if (req.headers().referer || req.url().includes('SECRET')) errors.push('referrer sent to GTM')
       return route.fulfill({ contentType: 'application/javascript', body: 'window.tagLoaded = true' })
     }
@@ -92,6 +93,7 @@ async function check(server, surface) {
     await verify('demo_replayed')
     await page.locator('#runout .dc-no').click()
     await verify('demo_rejected')
+    await page.locator('#sys-btn').click()
     await page.locator('#jobs button').last().click()
     await verify('example_selected')
   } else {
@@ -118,8 +120,10 @@ async function check(server, surface) {
   await box.getByText('Decline').click()
   assert.equal(await page.locator('iframe[title="Google Analytics"]').count(), 0)
   const count = events.length
-  if (surface === 'site') await page.locator('#jobs button').first().click()
-  else await open('/knowledge')
+  if (surface === 'site') {
+    await page.locator('#sys-btn').click()
+    await page.locator('#jobs button').first().click()
+  } else await open('/knowledge')
   await page.reload()
   await page.waitForTimeout(700)
   assert.equal(events.length, count)

@@ -12,7 +12,7 @@ if (window.parent !== window && window.origin === 'null') {
     window.dataLayer.push({ 'gtm.start': Date.now(), event: 'gtm.js' })
     const tag = document.createElement('script')
     tag.async = true
-    tag.src = 'https://www.googletagmanager.com/gtm.js?id=GTM-WB3DC84X'
+    tag.src = 'https://www.googletagmanager.com/gtm.js?id=GTM-55GFNFS8'
     document.head.append(tag)
   })
 }

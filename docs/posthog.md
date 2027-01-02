@@ -4,7 +4,9 @@ Open [Launch and usage](https://us.posthog.com/project/861914/dashboard/2589713)
 
 ## Build and verify
 
-For the Code Hands AI browser app, also set `VITE_PUBLIC_GTM_ID=GTM-WB3DC84X` at build time to enable the team's GA4 visit counter. Leave it empty on independent deployments. The container only loads after opt-in, in a sandboxed frame with no workspace access. Withdrawing consent removes the frame. The public website uses PostHog alone.
+For the Code Hands AI browser app, also set `VITE_PUBLIC_GTM_ID=GTM-55GFNFS8` at build time to load the team's Google Tag Manager container after opt-in. Leave it empty on independent deployments. The container runs in a sandboxed frame with no workspace access. Withdrawing consent removes the frame. The public website uses PostHog alone.
+
+Before enabling GA4, verify the container's administrators and confirm the Google tag targets the intended browser app data stream. The local check intercepts the container request and cannot verify the published tag or GA4 delivery.
 
 1. Set `VITE_PUBLIC_POSTHOG_TOKEN` in `apps/web/.env.local` or the build environment to the US project's public `phc_` token. Never use a personal key. The token is visible in the built JavaScript. Without a configured token no prompt or collection starts.
 2. Run `pnpm --filter @ap/web build:site` to prepare `site/dist` and `pnpm --filter @ap/web build` for `apps/web/dist`. The original `site/public` works independently without analytics.
