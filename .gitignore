@@ -18,3 +18,7 @@ preview.html
 # what cf writes when the website is published
 site/.cloudflare/
 apps/web/.cloudflare/
+
+# what wrangler writes when the observability module is tried or published
+.wrangler/
+__pycache__/

@@ -122,10 +122,9 @@ Cloudflare Access signs people in on `observe.codehandsai.com`, and the Worker c
 
 ## Publishing it
 
-Not done yet. It needs the Cloudflare account of codehandsai.com.
+Live since 2 January 2027 at `api.codehandsai.com` and `observe.codehandsai.com`, in the Cloudflare account of codehandsai.com. The database is made and its id is in `wrangler.jsonc`. The dashboard is still locked (503): step 1 is not done yet.
 
-1. `npx wrangler@4 d1 create codehandsai-observe`, and put the id it prints into `wrangler.jsonc`.
-2. In Cloudflare Zero Trust, make an Access application for `observe.codehandsai.com` and choose who may sign in. Put the team address (`<team>.cloudflareaccess.com`) and the audience tag into `ACCESS_TEAM` and `ACCESS_AUD` in `wrangler.jsonc`.
-3. In this folder: `pnpm build`, then `npx wrangler@4 d1 migrations apply codehandsai-observe --remote`, then `npx wrangler@4 deploy`.
+1. Once: in Cloudflare Zero Trust, make an Access application for `observe.codehandsai.com` only and choose who may sign in. Put the team address (`<team>.cloudflareaccess.com`) and the audience tag into `ACCESS_TEAM` and `ACCESS_AUD` in `wrangler.jsonc`, then publish again.
+2. To publish, in this folder: `pnpm build`, then `npx wrangler@4 d1 migrations apply codehandsai-observe --remote`, then `npx wrangler@4 deploy`.
 
 Runs older than `RETENTION_DAYS` (90) are removed every night.
