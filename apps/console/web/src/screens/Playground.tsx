@@ -354,7 +354,7 @@ export function Bench({ workflow, owner, onSteps, onVersions }: { workflow: stri
                         <span>{changedWords(t, (id) => steps.find((s) => s.id === id)?.label ?? id)}</span>
                         <span className="small muted">{ago(t.createdAt)}, {dur(t.ms)}, {usd(t.costUsd)}{bundles.length ? `, ${nameOf(t.version)}` : ''}</span>
                       </button>
-                      <StatusPill status={t.status} />
+                      <StatusPill status={t.status} highlightSuccess />
                       {t.id !== shown && <button type="button" className="sm quiet" aria-pressed={t.id === against} onClick={() => setAgainst(t.id === against ? undefined : t.id)}>{t.id === against ? 'Compared' : 'Compare'}</button>}
                       <button type="button" className="sm quiet" title="Takes its input, prompts and models" onClick={() => { setTexts({}); setModels({}); setShown(t.id); setAgainst(undefined); Q.set({ run: t.id, sample: undefined, version: t.version }) }}>Go on from this</button>
                     </li>
