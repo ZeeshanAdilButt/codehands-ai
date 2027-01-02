@@ -114,6 +114,7 @@ and the keys for other products open nothing there (not tried with an old build)
 
 ### Fixed
 
+- Menus no longer close by themselves just after they open, and Esc and the arrow keys work in the first menu opened after the page loads. Links inside a sentence are easier to press.
 - `code/claim-once` named a changed line without a quantity as "undefined of ...". It now says only what the line is.
 - Try and change runs the sample that the list shows. On a slow computer, Run could start the one that was chosen before; it now waits until the new one is there.
 - A computer that is too busy to say who is signed in to Claude Code or Codex gets more time, and the message says that. Before, it said that you are not signed in.

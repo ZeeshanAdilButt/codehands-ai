@@ -674,18 +674,22 @@ export function Menu({ trigger, items, label, align = 'start', className, trigge
   const root = useOverlayRoot()
   const close = useCallback((back = true) => { setOpen(false); if (back) btn.current?.focus() }, [])
   useLayoutEffect(() => { if (open && btn.current) setRect(btn.current.getBoundingClientRect()) }, [open])
+  // the first time, the menu is hidden until its place is known, and what is hidden cannot take the focus
+  const placed = !!rect
   useEffect(() => {
-    if (!open) return
+    if (!open || !placed) return
     const first = list.current?.querySelector<HTMLElement>('[role^=menuitem]:not([aria-disabled=true])')
     ;(list.current?.querySelector<HTMLElement>('[aria-checked=true]') ?? first)?.focus()
     const down = (e: MouseEvent) => { if (!list.current?.contains(e.target as Node) && !btn.current?.contains(e.target as Node)) close(false) }
-    // scrolling a long menu itself is not going away from it
-    const away = (e: Event) => { if (!list.current?.contains(e.target as Node)) close(false) }
+    const away = () => close(false)
+    // only a scroll that moves the button leaves the menu behind: the browser also reports a scroll from just before the click, after the menu is open
+    const from = btn.current?.getBoundingClientRect()
+    const scrolled = () => { const now = btn.current?.getBoundingClientRect(); if (!from || !now || Math.abs(now.top - from.top) > 1 || Math.abs(now.left - from.left) > 1) close(false) }
     document.addEventListener('mousedown', down)
     addEventListener('resize', away)
-    addEventListener('scroll', away, true)
-    return () => { document.removeEventListener('mousedown', down); removeEventListener('resize', away); removeEventListener('scroll', away, true) }
-  }, [open, close])
+    addEventListener('scroll', scrolled, true)
+    return () => { document.removeEventListener('mousedown', down); removeEventListener('resize', away); removeEventListener('scroll', scrolled, true) }
+  }, [open, placed, close])
   const key = (e: React.KeyboardEvent) => {
     const els = [...(list.current?.querySelectorAll<HTMLElement>('[role^=menuitem]:not([aria-disabled=true])') ?? [])]
     const i = els.indexOf(document.activeElement as HTMLElement)

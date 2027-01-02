@@ -223,7 +223,7 @@ kbd { font: 600 11.5px var(--fm); padding: 1px 6px; border: 1px solid var(--line
 .wf-name > svg, .wf-name > .ico { flex: none; color: var(--muted); }
 .wf-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 3ch; }
 .wf-row[aria-selected='true'] .wf-label { font-weight: 600; }
-.wf-id { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 400 11.5px var(--fm); color: var(--muted); }
+.wf-id { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 400 var(--t-xs) var(--fm); color: var(--muted); }
 .wf-fold { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 22px; min-height: 20px; color: var(--muted); }
 .wf-note { flex: none; font-size: 12px; color: var(--muted); }
 .wf-bad { color: var(--bad); font-weight: 500; }
