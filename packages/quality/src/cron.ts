@@ -29,13 +29,15 @@ function field(src: string, min: number, max: number, names?: string[], nameBase
     return n
   }
   for (const part of src.split(',')) {
-    const [rangePart, stepPart] = part.split('/')
+    const [rangePart, stepPart, extraStep] = part.split('/')
+    if (extraStep !== undefined) throw new QualityError(400, `cron: bad step in "${part}"`)
     const step = stepPart === undefined ? 1 : Number(stepPart)
     if (!Number.isInteger(step) || step < 1) throw new QualityError(400, `cron: bad step in "${part}"`)
     let lo = min
     let hi = max
     if (rangePart !== '*') {
-      const [a, b] = rangePart.split('-')
+      const [a, b, extraBound] = rangePart.split('-')
+      if (extraBound !== undefined) throw new QualityError(400, `cron: bad range in "${part}"`)
       lo = num(a)
       hi = b === undefined ? (stepPart === undefined ? lo : max) : num(b)
     }
