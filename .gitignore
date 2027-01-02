@@ -18,3 +18,7 @@ preview.html
 # what cf writes when the website is published
 site/.cloudflare/
 apps/web/.cloudflare/
+
+# Python cache
+__pycache__/
+*.py[cod]

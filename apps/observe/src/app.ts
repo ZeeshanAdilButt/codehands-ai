@@ -5,6 +5,7 @@ import { z } from 'zod'
 import { signedIn } from './access.ts'
 import type { Database } from './d1.ts'
 import { SCOPES, checkKey, keys, makeKey, revokeKey, type Scope } from './keys.ts'
+import { redactText, sanitizeRawSpan } from './redact.ts'
 import { sampleProject } from './sample.ts'
 import { STATUSES, SpansIn, toRow } from './span.ts'
 import { RANGES, addProject, forgetUser, getTrace, listTraces, project, projects, putSpans, setFlag, stats, type Project, type Range } from './store.ts'
@@ -31,6 +32,7 @@ const ListIn = z.object({
   limit: z.coerce.number().int().min(1).max(200).optional(),
 })
 const RangeIn = z.object({ range: z.enum(Object.keys(RANGES) as [Range, ...Range[]]).default('7d') })
+const ParamId = z.string().min(1).max(200).refine((v) => !v.includes('\u0000'), 'Must not contain null bytes.')
 
 /** The first thing that is wrong, and where: "spans.3.startedAt: ...". */
 function check<T extends z.ZodType>(schema: T, value: unknown): z.output<T> {
@@ -49,8 +51,8 @@ export function createApp(o: { now?: () => number; fetch?: typeof fetch } = {}) 
   const app = new Hono<Ctx>()
 
   app.onError((e, c) => {
-    if (e instanceof HTTPException) return c.json({ error: e.message || 'The request was refused.' }, e.status)
-    console.error(JSON.stringify({ event: 'request.failed', path: c.req.routePath, error: e instanceof Error ? e.message : String(e) }))
+    if (e instanceof HTTPException) return c.json({ error: redactText(e.message) || 'The request was refused.' }, e.status)
+    console.error(JSON.stringify({ event: 'request.failed', path: c.req.routePath, error: redactText(e instanceof Error ? e.message : String(e)) }))
     return c.json({ error: 'Something went wrong on our side. Try again.' }, 500)
   })
   app.notFound((c) => c.json({ error: 'There is nothing at this address.' }, 404))
@@ -59,11 +61,12 @@ export function createApp(o: { now?: () => number; fetch?: typeof fetch } = {}) 
 
   const take = async (c: Context<Ctx>, to: string) => {
     const { spans } = await body(c, SpansIn)
-    await putSpans(c.env.DB, to, spans.map(toRow), now())
+    await putSpans(c.env.DB, to, spans.map((s) => toRow(sanitizeRawSpan(s))), now())
     return c.json({ received: spans.length })
   }
   const one = async (c: Context<Ctx>, of: string) => {
-    const t = await getTrace(c.env.DB, of, c.req.param('id')!)
+    const id = check(ParamId, c.req.param('id'))
+    const t = await getTrace(c.env.DB, of, id)
     if (!t) throw no(404, 'There is no trace with this id.')
     return c.json(t)
   }
@@ -85,7 +88,11 @@ export function createApp(o: { now?: () => number; fetch?: typeof fetch } = {}) 
   app.get('/v1/traces', (c) => { may(c, 'read'); return list(c, c.get('project')) })
   app.get('/v1/traces/:id', (c) => { may(c, 'read'); return one(c, c.get('project')) })
   app.get('/v1/stats', (c) => { may(c, 'read'); return numbers(c, c.get('project')) })
-  app.delete('/v1/users/:id', async (c) => { may(c, 'erase'); return c.json({ removed: await forgetUser(c.env.DB, c.get('project'), c.req.param('id')) }) })
+  app.delete('/v1/users/:id', async (c) => {
+    may(c, 'erase')
+    const id = check(ParamId, c.req.param('id'))
+    return c.json({ removed: await forgetUser(c.env.DB, c.get('project'), id) })
+  })
 
   // ---- /api: our own page, for people who signed in through Cloudflare Access ----
 
