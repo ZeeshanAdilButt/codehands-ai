@@ -1629,6 +1629,7 @@ html:not(.js) .shot + .shot { margin-top: 28px; }
   .shot-frame::-webkit-scrollbar { display: none; }
   .shot picture { width: 700px; aspect-ratio: 1464 / 972; border-radius: 14px; }
   .shot figcaption { position: sticky; left: 0; max-width: calc(100vw - 2 * var(--pad)); }
+  .shot figcaption::after { content: "Swipe the picture to see more."; display: block; color: var(--text); }
   .shot-tab { padding: 0 16px; }
 }
 @media (min-width: 700px) {
