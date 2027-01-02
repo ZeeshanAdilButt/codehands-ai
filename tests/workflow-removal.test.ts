@@ -32,6 +32,22 @@ afterAll(async () => {
 })
 
 describe('workflow removal', () => {
+  it('protects an assistant workflow until disconnected and removes only the deployment', async () => {
+    const { body: assistant } = await call('POST', '/v1/assistants', { title: 'Help desk' })
+    expect(assistant.workflow).toBe('assistant-help-desk')
+    const url = `/api/clients/${assistant.workflow}/remove`
+    const mode = { deployedOnly: true }
+    const preview = await call('POST', url, mode)
+    expect(preview.body.blockers).toContain('Disconnect assistant "help-desk" first.')
+    const confirm = { ...mode, confirm: assistant.workflow, revision: preview.body.revision }
+    expect((await call('POST', url, confirm)).status).toBe(409)
+    await call('DELETE', '/v1/assistants/help-desk')
+    expect((await call('POST', url, mode)).body.blockers).toEqual([])
+    expect((await call('POST', url, confirm)).body).toEqual({ removed: true })
+    expect((await call('POST', url, mode)).status).toBe(404)
+  })
+
+
   it('rechecks schedules on confirmation and preserves the deployed version', async () => {
     const dir = join(scratch, 'clients', T, 'sample')
     mkdirSync(dir, { recursive: true })

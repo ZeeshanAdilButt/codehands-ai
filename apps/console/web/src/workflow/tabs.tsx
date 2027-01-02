@@ -137,20 +137,20 @@ export function VersionsTab({ workflow, deployed, refresh, onOpen }: { workflow?
 
 type Removal = { workflow: string; labels: string[]; blockers: string[]; revision: string }
 
-function DeleteWorkflow({ folder }: { folder: string }) {
+function DeleteWorkflow({ target, deployedOnly = false }: { target: string; deployedOnly?: boolean }) {
   const [preview, setPreview] = useState<Removal>()
   const [name, setName] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const url = `/api/clients/${encodeURIComponent(folder)}/remove`
+  const url = `/api/clients/${encodeURIComponent(target)}/remove`
   const close = () => { setPreview(undefined); setName(''); setError('') }
   const remove = async () => {
     setBusy(true)
     setError('')
     try {
-      if (!preview) setPreview(await POST<Removal>(url))
+      if (!preview) setPreview(await POST<Removal>(url, { deployedOnly }))
       else {
-        await POST(url, { confirm: name, revision: preview.revision })
+        await POST(url, { deployedOnly, confirm: name, revision: preview.revision })
         toast('Workflow removed.')
         location.hash = '#/workflows'
       }
@@ -164,14 +164,14 @@ function DeleteWorkflow({ folder }: { folder: string }) {
         <Button variant="danger" disabled={busy} onClick={remove}>Delete workflow</Button>
       </div>
       {!preview && error && <ErrorBox error={error} />}
-      {preview && <Dialog title={`Delete "${folder}"?`} busy={busy} onClose={close}
+      {preview && <Dialog title={`Delete "${target}"?`} busy={busy} onClose={close}
         footer={<><Button autoFocus onClick={close}>Cancel</Button>
-          <Button variant="danger" className="solid" disabled={!!preview.blockers.length || name !== folder} loading={busy} onClick={remove}>Delete workflow</Button></>}>
+          <Button variant="danger" className="solid" disabled={!!preview.blockers.length || name !== target} loading={busy} onClick={remove}>Delete workflow</Button></>}>
         <div className="col">
-          <p>The files move to the hidden .removed folder in this workspace. Past runs, versions and shared data stay available.</p>
+          <p>Past runs, versions and shared data are retained.{!deployedOnly && ' Files move to the .removed folder in this workspace.'}</p>
           {!!preview.labels.length && <p role="alert">This takes {preview.workflow} offline ({preview.labels.join(', ')}). External callers will stop working.</p>}
           {preview.blockers.length ? <div role="alert"><b>Resolve these dependencies first</b><ul>{preview.blockers.map((reason, i) => <li key={i}>{reason}</li>)}</ul></div> :
-            <Field label={`Type ${folder} to confirm`}><Input value={name} onChange={(e) => setName(e.target.value)} /></Field>}
+            <Field label={`Type ${target} to confirm`}><Input value={name} onChange={(e) => setName(e.target.value)} /></Field>}
           {error && <ErrorBox error={error} />}
         </div>
       </Dialog>}
@@ -179,7 +179,8 @@ function DeleteWorkflow({ folder }: { folder: string }) {
   )
 }
 
-export function SettingsTab({ folder, d, owner, blocked }: { folder?: string; d: any; owner: boolean; blocked?: string }) {
+export function SettingsTab({ workflow, folder, d, owner, blocked }: { workflow?: string; folder?: string; d: any; owner: boolean; blocked?: string }) {
+  if (!folder && workflow && owner) return <DeleteWorkflow key={workflow} target={workflow} deployedOnly />
   if (!folder) return <EmptyState icon="settings" title="Nothing to set here until the workflow has files on this computer" />
   const cannot = d.files.includes('tables.yaml') ? 'Its own data tables cannot be created on a server yet' : blocked
   return (
@@ -195,7 +196,7 @@ export function SettingsTab({ folder, d, owner, blocked }: { folder?: string; d:
         <section className="col" aria-labelledby="wf-warn"><h2 id="wf-warn">Worth a look</h2><ul className="wf-problems">{d.check.warnings.map((e: any, i: number) => <li key={i}>{e.text}</li>)}</ul></section>
       )}
       {d.workflow && <section className="wf-line"><div><h2>Move it to your server</h2><span className="small muted">One file with the workflow, its prompts and its code. Import it on the server's Deployments page.</span></div><DownloadForServer name={folder} disabled={cannot} /></section>}
-      {owner && <DeleteWorkflow key={folder} folder={folder} />}
+      {owner && <DeleteWorkflow key={folder} target={folder} />}
     </div>
   )
 }

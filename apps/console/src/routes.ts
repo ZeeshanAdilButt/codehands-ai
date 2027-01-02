@@ -514,19 +514,23 @@ export function builderRoutes(c: ConsoleContext) {
   // An empty request previews the impact. Recheck all dependencies on confirmation.
   api.post('/clients/:name/remove', async (ctx) => {
     const name = ctx.req.param('name')
-    if (name !== clientSlug(name)) throw new HttpError(400, 'Invalid workflow folder.')
-    needClient(name)
-    const dir = clientDir(name)
-    if (lstatSync(dir).isSymbolicLink()) throw new HttpError(409, 'Cannot remove a linked folder.')
-    const request = await body(ctx, z.object({ confirm: z.string().optional(), revision: z.string().optional() }))
-    const workflow = readClientIr(cdir(), name).workflow
-    const file = join(dir, 'workflow.yaml')
-    const revision = () => createHash('sha256').update(dir).update(readFileSync(file)).digest('hex')
+    const request = await body(ctx, z.object({ deployedOnly: z.boolean().default(false), confirm: z.string().optional(), revision: z.string().optional() }))
+    const dir = request.deployedOnly ? undefined : clientDir(name)
+    if (dir) {
+      if (name !== clientSlug(name)) throw new HttpError(400, 'Invalid workflow folder.')
+      needClient(name)
+      if (lstatSync(dir).isSymbolicLink()) throw new HttpError(409, 'Cannot remove a linked folder.')
+    }
+    const workflow = dir ? readClientIr(cdir(), name).workflow : name
+    const revision = () => dir
+      ? createHash('sha256').update(dir).update(readFileSync(join(dir, 'workflow.yaml'))).digest('hex')
+      : JSON.stringify([TT(), workflow, 'deployed'])
     const before = revision()
     let backup: string | undefined
     try {
       const result = await c.p.root.forTenant(TT()).transaction(async (tx) => {
         const labels = await tx.query('select label, bundle_id from bundle_labels where workflow = $1 order by label for update', [workflow])
+        if (!dir && !labels.length) throw new HttpError(404, 'This workflow is no longer deployed.')
         const revisionId = createHash('sha256').update(before).update(JSON.stringify(labels)).digest('hex')
         const blockers: string[] = []
         for (const s of await tx.query('select name, paused from schedules where workflow = $1', [workflow])) {
@@ -534,7 +538,7 @@ export function builderRoutes(c: ConsoleContext) {
         }
         for (const a of await tx.query('select name from assistants where workflow = $1', [workflow])) blockers.push(`Disconnect assistant "${a.name}" first.`)
         if ((await tx.query("select 1 from runs where workflow = $1 and status not in ('finished','failed','cancelled') limit 1", [workflow])).length) blockers.push('Finish or cancel pending runs first.')
-        if (scope().builds.list(name).some((b) => b.status === 'running')) blockers.push('Wait for the build to finish.')
+        if (dir && scope().builds.list(name).some((b) => b.status === 'running')) blockers.push('Wait for the build to finish.')
         for (const row of await tx.query('select id, workflows from client_customers')) {
           const routes = (row.workflows ?? {}) as Record<string, string>
           if (Object.hasOwn(routes, workflow) || Object.values(routes).includes(workflow)) blockers.push(`Remove the workflow routing for customer ${row.id} first.`)
@@ -544,7 +548,7 @@ export function builderRoutes(c: ConsoleContext) {
             where n.value->>'use' = 'flow/run-workflow' and n.value->'config'->>'workflow' = $1)`, [workflow])
         for (const row of callers) blockers.push(`Workflow "${row.workflow}" calls this workflow.`)
         for (const other of readdirSync(cdir())) {
-          if (other === name || !existsSync(join(cdir(), other, 'workflow.yaml'))) continue
+          if ((dir && other === name) || !existsSync(join(cdir(), other, 'workflow.yaml'))) continue
           if (other !== clientSlug(other)) continue
           try {
             const ir = readClientIr(cdir(), other)
@@ -560,6 +564,7 @@ export function builderRoutes(c: ConsoleContext) {
         if (request.confirm !== name || request.revision !== revisionId || revision() !== before) throw new HttpError(409, 'Workflow changed or confirmation did not match. Reopen the dialog.')
         if (blockers.length) throw new HttpError(409, blockers.join(' '))
         await tx.query('delete from bundle_labels where workflow = $1', [workflow])
+        if (!dir) return { removed: true }
         const archive = join(cdir(), '.removed')
         mkdirSync(archive, { recursive: true })
         if (lstatSync(archive).isSymbolicLink()) throw new HttpError(409, 'Cannot use a linked archive.')
@@ -570,7 +575,7 @@ export function builderRoutes(c: ConsoleContext) {
       })
       return ctx.json(result)
     } catch (error) {
-      if (backup && !existsSync(dir)) renameSync(backup, dir)
+      if (dir && backup && !existsSync(dir)) renameSync(backup, dir)
       throw error
     }
   })
