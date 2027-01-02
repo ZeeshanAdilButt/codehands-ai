@@ -12,10 +12,10 @@
     { "pattern": "observe.codehandsai.com", "custom_domain": true }
   ],
   "assets": { "directory": "./dist", "run_worker_first": ["/api/*", "/v1/*"] },
-  // database_id: replace with the id that `wrangler d1 create` prints
-  "d1_databases": [{ "binding": "DB", "database_name": "codehandsai-observe", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "migrations" }],
-  // Both empty: the dashboard answers 503 until Cloudflare Access is set up
-  "vars": { "ACCESS_TEAM": "", "ACCESS_AUD": "", "RETENTION_DAYS": "90" },
+  // The id is not a secret: it only works for somebody signed in to the Cloudflare account
+  "d1_databases": [{ "binding": "DB", "database_name": "codehandsai-observe", "database_id": "e3877cb2-ff59-4633-8e98-2ed488273d57", "migrations_dir": "migrations" }],
+  // The Cloudflare Access application that signs people in. Neither is a secret. Empty: the dashboard answers 503
+  "vars": { "ACCESS_TEAM": "wandering-tree-0644.cloudflareaccess.com", "ACCESS_AUD": "8590cdfb3d8ccac5bfe552fd6e56e2638f797aee704c86b598c2406eadcfb6f0", "RETENTION_DAYS": "90" },
   "triggers": { "crons": ["17 3 * * *"] },
   "observability": { "enabled": true }
 }
