@@ -84,6 +84,15 @@ export async function assistantsOfFolderNotMade(p: Platform, tenant: string, dir
   return out
 }
 
+/** The entries of a folder's `assistants.yaml` that answer with this workflow, as the file has them. A file that cannot be read gives none. */
+export function assistantsOfFolderFor(dir: string, workflow: string): { name: string; settings: Record<string, unknown> }[] {
+  try {
+    return readDocumentsChat({ assistants: read(dir, ASSISTANTS_FILE) }).assistants.filter((a) => a.workflow === workflow).map((a) => ({ name: a.name, settings: a.settings }))
+  } catch {
+    return []
+  }
+}
+
 /**
  * The collections a step of the workflow searches by name that its folder asks for and did not make: they were in the
  * workspace before, and nobody confirmed them. Their documents are what somebody else put there, so Deploy waits for

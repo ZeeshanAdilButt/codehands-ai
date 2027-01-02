@@ -29,9 +29,10 @@ import { projectRoutes } from './project-routes.ts'
 import { focus, ModelChoice, phaseProvider, PlanningPhase, readTotals, reviewRequest, usageFile, type Choice, type Phase } from './phases.ts'
 import { codeRoutes } from './code-routes.ts'
 import { blueprintUnder } from './blueprint-assistants.ts'
+import type { ChatTry } from './playground-routes.ts'
 import { platformStep, STEP_NAME } from './step-source.ts'
 import { databaseRoutes } from './database-routes.ts'
-import { assistantsOfFolderNotMade, documentsChatRoutes, searchedWithoutConfirmation, setUpDocumentsChat, takenAway, workspaceFacts } from './documents-chat.ts'
+import { assistantsOfFolderFor, assistantsOfFolderNotMade, documentsChatRoutes, searchedWithoutConfirmation, setUpDocumentsChat, takenAway, workspaceFacts } from './documents-chat.ts'
 import { licenceRoutes } from './licence-routes.ts'
 import { clientReport } from './report.ts'
 import { playgroundRoutes } from './playground-routes.ts'
@@ -877,8 +878,8 @@ export function builderRoutes(c: ConsoleContext) {
     }
     return input
   }
-  const startRun = async (workflow: string, input: Record<string, unknown>, label: string, client?: string, test = false) => {
-    const r = await c.p.services.ingress.api(TT(), workflow, await stageInput(input), { label, test, requestId: `console-${test ? 'test-' : ''}${Date.now()}-${Math.random().toString(36).slice(2, 6)}` })
+  const startRun = async (workflow: string, input: Record<string, unknown>, label: string, client?: string, test = false, turn: { customer?: string; kind?: 'chat' } = {}) => {
+    const r = await c.p.services.ingress.api(TT(), workflow, await stageInput(input), { label, test, ...turn, requestId: `console-${test ? 'test-' : ''}${Date.now()}-${Math.random().toString(36).slice(2, 6)}` })
     c.projects.recordRun({ kind: 'run', client: client ?? workflow, workspace: TT(), workflow, runId: (r as any)?.runId ?? (r as any)?.id })
     return r as { runId: string }
   }
@@ -928,6 +929,39 @@ export function builderRoutes(c: ConsoleContext) {
       : []
     const ofFolder = deployed ? [] : await assistantsOfFolderNotMade(c.p, TT(), src.dir)
     return oneEach([...ofFolder, ...ofBlueprint])
+  }
+  /**
+   * A test run or a try of a workflow that is the chat of an assistant: what it is started with. The request gives the
+   * message (and a customer key, and earlier messages of the customer). The settings of the assistant are read here, by
+   * the server, and never from the request: from the assistant of this workspace that answers with the workflow, else
+   * from `assistants.yaml` of its folder, else from its blueprint. The run is then started as a turn of a conversation,
+   * which is the only way the assistant box takes settings. No assistant and no conversation is made.
+   * A workflow that does not start with the chat gives nothing back, and is run as before.
+   */
+  const chatTurnOf = async (workflow: string, ir: { nodes: Record<string, { use: string }> }, given: Record<string, unknown>): Promise<ChatTry | undefined> => {
+    if (!Object.values(ir.nodes).some((n) => n.use === 'triggers/chat')) return undefined
+    if (given.settings !== undefined) throw new HttpError(400, 'The settings of an assistant are not taken from a request. Send the message only: the test answers with the settings of the assistant of this workflow.', { refusal: 'settings-in-input' })
+    if (typeof given.message !== 'string' || !given.message.trim()) throw new HttpError(400, 'A test of a chat needs a "message": what the customer writes.', { refusal: 'no-message' })
+    const src = sourceOf(workflow)
+    const bp = src.kind === 'blueprint' ? src.bp : src.kind === 'folder' && src.blueprint ? c.blueprints.get(src.blueprint) : undefined
+    const places: [ChatTry['settingsFrom'], { name: string; settings: Record<string, unknown> }[]][] = [
+      ['workspace', (await c.p.assistants.list(TT())).filter((a) => a.workflow === workflow).map((a) => ({ name: a.name, settings: a.settings as unknown as Record<string, unknown> }))],
+      ['folder', src.kind === 'folder' ? assistantsOfFolderFor(src.dir, workflow) : []],
+      ['blueprint', bp ? blueprintUnder(bp, workflow).assistants.filter((a) => a.workflow === workflow).map((a) => ({ name: a.name, settings: a.settings })) : []],
+    ]
+    const [from, found] = places.find(([, list]) => list.length) ?? ['workspace', []]
+    if (!found.length) throw new HttpError(409, 'This workflow is the chat of an assistant, and no assistant answers with it: none in this workspace, in the files of its folder or in its blueprint. Add the assistant first.', { refusal: 'no-assistant' })
+    if (found.length > 1) throw new HttpError(409, `More than one assistant answers with this workflow (${found.map((a) => a.name).join(', ')}), each with settings of its own. Try the one you mean in its test chat on the Assistants screen.`, { refusal: 'several-assistants' })
+    let settings: Record<string, unknown>
+    try {
+      settings = c.p.assistants.deps.settings(found[0]!.settings) as unknown as Record<string, unknown>
+    } catch (e) {
+      throw new HttpError(409, `The settings of the assistant "${found[0]!.name}" are not right: ${(e as Error).message}`, { refusal: 'assistant-settings' })
+    }
+    // earlier messages of the customer, as a sample writes them, or turns as a run keeps them
+    const history = (Array.isArray(given.history) ? given.history : []).flatMap((h) => (typeof h === 'string' ? [{ role: 'customer', text: h }] : h && typeof h === 'object' ? [h] : []))
+    const customer = typeof given.customer === 'string' && given.customer.trim() ? given.customer.trim() : undefined
+    return { input: { assistant: found[0]!.name, settings, conversation: '', message: given.message, history, misses: 0 }, ...(customer ? { customer } : {}), assistant: found[0]!.name, settingsFrom: from }
   }
   /** The version of an example that a test starts from, when it was made from the example that comes with Code Hands AI (`local` is the first start). */
   const exampleInUse = async (bp: Blueprint) => {
@@ -1202,9 +1236,11 @@ export function builderRoutes(c: ConsoleContext) {
       throw new HttpError(409, label === 'live'
         ? `A test run never calls a real system, and this workflow is connected to ${real.join(', ')}. Run the test on the draft instead.`
         : `A test run does not call a real system unless you say so. This workflow's test connections are real: ${real.join(', ')}.`, { refusal: 'real-system', systems: real })
-    const r = await startRun(name, input, label, src.kind === 'folder' ? src.name : undefined, true)
+    // the chat of an assistant is run as one turn, with the settings the server reads for it
+    const turn = bundle ? await chatTurnOf(name, bundle.ir, input) : undefined
+    const r = await startRun(name, turn?.input ?? input, label, src.kind === 'folder' ? src.name : undefined, true, turn ? { kind: 'chat', ...(turn.customer ? { customer: turn.customer } : {}) } : {})
     // what the deploy of this test set up besides the workflow, so nothing appears in the workspace without a word
-    return ctx.json({ runId: r.runId, label, deployedNow: !!deployed, promptsSeeded: deployed?.promptsSeeded ?? [], ...(deployed?.documentsAndChat ? { documentsAndChat: deployed.documentsAndChat } : {}), sample: picked ? { id: picked.id, label: picked.label, expectedStatus: picked.expectedStatus ?? null, expected: picked.expected, madeUp: picked.madeUp } : null, ...(waiting.length ? { assistantsWaiting: waiting } : {}) }, 202)
+    return ctx.json({ runId: r.runId, label, ...(turn ? { chat: { assistant: turn.assistant, settingsFrom: turn.settingsFrom } } : {}), deployedNow: !!deployed, promptsSeeded: deployed?.promptsSeeded ?? [], ...(deployed?.documentsAndChat ? { documentsAndChat: deployed.documentsAndChat } : {}), sample: picked ? { id: picked.id, label: picked.label, expectedStatus: picked.expectedStatus ?? null, expected: picked.expected, madeUp: picked.madeUp } : null, ...(waiting.length ? { assistantsWaiting: waiting } : {}) }, 202)
   })
 
   /**
@@ -1294,7 +1330,7 @@ export function builderRoutes(c: ConsoleContext) {
   })
 
   playgroundRoutes(api, c, {
-    TT, models: stepModels, realSystemsUsed, missingSystems, stageInput,
+    TT, models: stepModels, realSystemsUsed, missingSystems, stageInput, chatTurnOf,
     samples: async (name) => samplesOf(sourceOf(name)),
     makeDraft: async (name) => makeDraft(sourceOf(name)),
     prepare: async (name, deployed) => {

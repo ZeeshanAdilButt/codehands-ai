@@ -150,8 +150,21 @@ cites. The box `code/search-knowledge` hands the same link on, as `link` of a pa
    only in a run that this service started as a turn of a conversation, or in a replay of such a run. The engine
    knows how a run was started and the input cannot claim it. A run of the same workflow that somebody started
    through the route that starts runs, a schedule, a webhook or another workflow stops at the box when its input
-   carries settings, before anything is searched or asked. Without settings in the input such a run uses the
-   settings written in the workflow, and a workflow made for a chat has none, so it reads nothing.
+   carries settings, before anything is searched or asked. A run of a chat workflow that was started that way with
+   the message only stops at the box too, with the same words: the chat trigger fills in the default settings when
+   none came, so the box cannot tell the two apart. Ask the assistant instead (`POST /v1/assistants/:name/ask`, or
+   its test chat). The settings written in a workflow under `assistant` are used only by a workflow that does not
+   hand `$.trigger.settings` to the box.
+
+   **Run a test** and a try in the Playground are the other way to run a chat workflow. The request gives the
+   message (a sample may also give a `customer` key and earlier messages of the customer), and settings in the
+   request are refused with `400` before any run. The server reads the settings itself: from the assistant of the
+   workspace that answers with the workflow, else from `assistants.yaml` of its folder, else from its blueprint, and
+   the answer of the call says which (`chat.settingsFrom`). The run is then started as one turn of a conversation.
+   It makes no assistant and no conversation, so earlier messages of a sample are given to the model as what the
+   customer wrote, without the answers they got. When no assistant answers with the workflow, or more than one
+   does, the call answers `409` in plain words and starts nothing. A try that starts from a real turn keeps the
+   settings that turn was kept with.
 3. It waits for the run: until it has ended, or until it waits for a person. With the embedded database (the desktop
    app, the browser version, a server with no `DATABASE_URL`) the call runs the worker itself, one pass at a time.
    With `DATABASE_URL` set, the worker process does the work and the call only looks again every 100 milliseconds.

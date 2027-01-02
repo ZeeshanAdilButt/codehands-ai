@@ -26,10 +26,21 @@ export interface PlaygroundDeps {
   /** Connections the steps name that are not set up for a test. */
   missingSystems: (ir: { nodes: Record<string, { config?: Record<string, unknown> }> }) => Promise<string[]>
   stageInput: (input: Record<string, unknown>) => Promise<Record<string, unknown>>
+  /** For a workflow that is the chat of an assistant: the turn to start, with settings the server read. Nothing for any other workflow. Refuses settings in the request. */
+  chatTurnOf: (workflow: string, ir: { nodes: Record<string, { use: string }> }, given: Record<string, unknown>) => Promise<ChatTry | undefined>
   /** Its files are on this computer, so the next deploy takes them. */
   fromFolder: (workflow: string) => boolean
   /** The files that hold changes the draft does not have. */
   draftBehind: (workflow: string) => Promise<{ example?: boolean; folder: string; bundleId: string; files: string[]; models: string[] } | null>
+}
+
+/** What a test or a try of a chat workflow is started with: one turn, with the settings the server read for it. */
+export interface ChatTry {
+  input: Record<string, unknown>
+  customer?: string
+  assistant: string
+  /** Where the settings were read: the assistant of the workspace, `assistants.yaml` of the folder, or the blueprint. */
+  settingsFrom: 'workspace' | 'folder' | 'blueprint'
 }
 
 const Texts = z.record(z.string(), z.string().min(1, 'A prompt cannot be empty.').max(60000))
@@ -46,7 +57,7 @@ export function playgroundRoutes(api: Hono<Env>, c: ConsoleContext, d: Playgroun
   const deployments = c.p.services.deployments
 
   const runRow = async (workflow: string, id: string) => {
-    const [row] = await db().query('select id, workflow, bundle_id, status, mode, input, customer, private_input, meta from runs where id = $1', [id])
+    const [row] = await db().query('select id, workflow, bundle_id, status, mode, trigger_kind, input, customer, private_input, meta from runs where id = $1', [id])
     if (!row || row.workflow !== workflow) throw new HttpError(404, 'That run was not found in this workflow.')
     return row
   }
@@ -237,12 +248,21 @@ export function playgroundRoutes(api: Hono<Env>, c: ConsoleContext, d: Playgroun
     let input: Record<string, unknown>
     let customer: string | undefined
     let changed = false
+    // a try that starts from a turn of a conversation answers with the settings that turn was kept with, never with ones from the request
+    let kept: { settings: unknown; assistant: unknown } | undefined
     if (src) {
       const shown = { input: src.input, customer: src.customer }
       const real = workingValue([d.TT(), src.id as string, 'input'], shown, src.private_input as string | null, c.p.engineDeps.executionKey)
       input = (b.input ? keepHidden(b.input, shown.input, real.input) : real.input) as Record<string, unknown>
       changed = !!b.input && JSON.stringify(b.input) !== JSON.stringify(shown.input)
       customer = hasRedaction(real.customer ?? null) ? undefined : real.customer ?? undefined
+      const wasTurn = src.trigger_kind === 'chat' || (src.mode === 'replay' && src.meta?.replay?.chatTurn === true)
+      if (wasTurn) {
+        const stored = real.input as { settings?: unknown; assistant?: unknown }
+        if (b.input && b.input.settings !== undefined && JSON.stringify(b.input.settings) !== JSON.stringify((shown.input as { settings?: unknown })?.settings))
+          throw new HttpError(400, 'The settings of an assistant are not taken from a request. Change the message only: the try answers with the settings that turn was kept with.', { refusal: 'settings-in-input' })
+        kept = { settings: stored.settings, assistant: stored.assistant }
+      }
     } else {
       const all = await d.samples(name)
       const s = b.sample ? all.find((x) => x.id === b.sample) : all[0]
@@ -266,11 +286,14 @@ export function playgroundRoutes(api: Hono<Env>, c: ConsoleContext, d: Playgroun
     const real = await d.realSystemsUsed(bundle.ir, 'draft')
     if (real.length && !b.allowStaging) throw new HttpError(409, `A try does not call a real system unless you say so. This workflow's test connections are real: ${real.join(', ')}.`, { refusal: 'real-system', systems: real })
     const changes: Tried = { prompts: b.prompts, nodeConfig, ...(src ? {} : b.sample ? { sample: b.sample } : {}), ...(changed ? { input: true } : {}) }
+    const turn = kept ? undefined : await d.chatTurnOf(name, bundle.ir, input)
+    if (turn) { input = turn.input; customer = turn.customer ?? customer }
+    else if (kept) input = { ...input, settings: kept.settings, assistant: kept.assistant }
     const r = await c.p.services.ingress.api(d.TT(), name, await d.stageInput(input), {
-      label: 'draft', test: true, customer, requestId: `console-try-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      label: 'draft', test: true, customer, ...(turn || kept ? { kind: 'chat' as const } : {}), requestId: `console-try-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       tried: { bundleId: bundle.id, parentRunId: src?.id as string | undefined, changes: { ...changes } },
     })
-    return ctx.json({ runId: r.runId, bundleId: bundle.id, ...said }, 202)
+    return ctx.json({ runId: r.runId, bundleId: bundle.id, ...(turn ? { chat: { assistant: turn.assistant, settingsFrom: turn.settingsFrom } } : {}), ...said }, 202)
   })
 
   /** Keeps what was tried: each text becomes a version of its prompt, and a version of the workflow with them goes on draft. */
