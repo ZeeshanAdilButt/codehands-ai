@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import {
   Avatar, Badge, Button, Card, Chip, DataTable, Dialog, EmptyState, Field, Icon, IconButton, InlineError, Input, KeyHint, LinkButton, Menu, Notice, PageHeader, ProgressBar,
-  SegmentedControl, Select, Skeleton, SkeletonLines, Spinner, Starting, Stat, StatusText, Tabs, Textarea, Toolbar, Tooltip, confirmDialog, toast, type Column,
+  SegmentedControl, Select, Skeleton, SkeletonLines, Starting, Stat, StatusText, Tabs, Textarea, Toolbar, Tooltip, confirmDialog, toast, type Column,
 } from './ui'
 import { ICON_SET, type IconName } from './icons'
 
@@ -34,6 +34,7 @@ function Showcase({ theme }: { theme: 'light' | 'dark' }) {
   const [name, setName] = useState('')
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [starting, setStarting] = useState(false)
   const bad = name.trim().length > 0 && name.trim().length < 3
   return (
     <div className={`ds-frame ds-theme-${theme}`} aria-label={`${theme} theme`}>
@@ -101,8 +102,8 @@ function Showcase({ theme }: { theme: 'light' | 'dark' }) {
           <Card title="Failed to load" flush><InlineError message="The server answered 500." onRetry={() => toast('Trying again')} /></Card>
         </div>
         <div className="row"><Skeleton w={120} /><Skeleton w={64} h={28} round /> <span className="muted small">Skeleton blocks, for a screen that loads. The spinner is for work inside a control (press the loading button above).</span></div>
-        <div className="row"><Spinner /> <span className="muted small">Running the sample</span></div>
-        <div className="ds-starting"><Starting /></div>
+        <div className="row"><Button disabled={starting} onClick={() => { setStarting(true); setTimeout(() => setStarting(false), 4000) }}>Show the start screen</Button> <span className="muted small">The whole page while the app opens. It shows here for four seconds.</span></div>
+        {starting && <div className="ds-starting"><Starting /></div>}
       </div>
 
       <div className="col" style={{ gap: 'var(--s2)' }}>
