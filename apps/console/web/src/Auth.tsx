@@ -3,11 +3,7 @@ import { GET, POST } from './api'
 import { PROVIDER_NAMES, oauthError, providerUrl, withoutOauthError } from './oauth-links'
 import { confirmEnrol, errorCode, landing, linkStep, needsNewSignIn, secondStepOf, startEnrol, verifyStep, type SecondStep, type Secret, restartWords } from './two-factor'
 import { RecoveryCodes, SetupForm, useForm } from './TwoFactorSetup'
-import { Button, ErrorBox, LinkButton, Field as FormField, Input, Notice, Skeleton } from './ui'
-
-const Logo = () => (
-  <svg viewBox="0 0 32 32" aria-hidden="true" width="32" height="32"><rect width="32" height="32" rx="8" fill="var(--ink)" /><path d="M18 5L8 18h7l-1 9 10-13h-7z" fill="var(--bg)" /></svg>
-)
+import { Button, ErrorBox, LinkButton, Field as FormField, Input, Logo, Notice, Skeleton } from './ui'
 
 /** What the ticks of a run line mean, shown once before a person meets them on the first screen. */
 const LINE = 'ffffwffffffffbfffffffwffffffff'

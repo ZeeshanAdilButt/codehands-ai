@@ -4,7 +4,7 @@ import { CONVERSATION, ROLE, RULE, STAND_IN, answering, assistantAt, conversatio
 import { PassageText } from '../Passages'
 import { modelLabel } from '../RunWith'
 import { Section, ago, exact, pct, plural } from '../operate-ui'
-import { Button, Chip, Field, Notice, Select, Textarea, toast } from '../ui'
+import { Button, Chip, Field, Notice, Select, Spinner, Textarea, toast } from '../ui'
 import '../assistants.css'
 
 const isWebLink = (link?: string) => !!link && /^https?:\/\//i.test(link)
@@ -143,7 +143,7 @@ export function TestChat({ a, conversation, onConversation }: { a: Assistant; co
           <Field label="Message" help="Ctrl and Enter sends it.">
             <Textarea rows={3} value={message} onChange={(e) => setMessage(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void send() } }} />
           </Field>
-          <div className="row"><Button type="submit" variant="primary" loading={busy} disabled={!message.trim() || pending || state?.status === 'closed'}>Send</Button>{(busy || pending) && <span className="small muted" role="status">The assistant is answering. One message of a conversation at a time.</span>}</div>
+          <div className="row"><Button type="submit" variant="primary" loading={busy} disabled={!message.trim() || pending || state?.status === 'closed'}>Send</Button>{(busy || pending) && <span className="small muted" role="status"><Spinner /> The assistant is answering. One message of a conversation at a time.</span>}</div>
         </form>
       </Section>
     </>

@@ -10,7 +10,8 @@ import { CLIENT_NAV, GROUPS, TABS, activeItem, navFor, needsBuilder, worksWithou
 import { Palette, navCommands, type Command } from './Palette'
 import { agencyRoute } from './Routes'
 import { Projects, ProjectHeader, type ProjectsInfo } from './screens/Projects'
-import { Avatar, Button, ConfirmHost, confirmDialog, Dialog, EmptyState, Card, ErrorBox, Field, Icon, IconButton, Loading, Input, KeyHint, Menu, ScreenError, Toaster, Tooltip, toast, useMedia, usePersisted, useScrollHints, type IconName, type MenuItem } from './ui'
+import { Avatar, Button, ConfirmHost, confirmDialog, Dialog, EmptyState, Card, ErrorBox, Field, Icon, IconButton, Loading, Logo, Input, KeyHint, Menu, ScreenError, Toaster, Tooltip, toast, useMedia, usePersisted, useScrollHints, type IconName, type MenuItem } from './ui'
+import { getTheme, showTheme, type Theme } from './theme'
 import { WorkflowFolders } from './workflow-names'
 
 interface Me {
@@ -18,20 +19,6 @@ interface Me {
   user: { id: string; email: string; name: string }
   memberships: { id: string; role: string; tenantId: string | null; workspace?: { id: string; name: string } }[]
   version?: string
-}
-
-export const Logo = () => (
-  <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="var(--ink)" /><path d="M18 5L8 18h7l-1 9 10-13h-7z" fill="var(--bg)" /></svg>
-)
-
-type Theme = 'light' | 'dark' | 'auto'
-function getTheme(): Theme {
-  try {
-    const t = localStorage.getItem('jiffy-theme')
-    return t === 'light' || t === 'dark' ? t : 'auto'
-  } catch {
-    return 'auto'
-  }
 }
 
 /** The version that runs in one browser tab: there is nobody to sign out, and everything it holds can be deleted at once. */
@@ -190,9 +177,7 @@ export function Shell({ me, reloadMe }: { me: Me; reloadMe: () => Promise<void> 
   }
 
   useEffect(() => {
-    const r = document.documentElement
-    if (theme === 'auto') r.removeAttribute('data-theme')
-    else r.setAttribute('data-theme', theme)
+    showTheme(theme)
     try {
       theme === 'auto' ? localStorage.removeItem('jiffy-theme') : localStorage.setItem('jiffy-theme', theme)
     } catch {
@@ -226,7 +211,7 @@ export function Shell({ me, reloadMe }: { me: Me; reloadMe: () => Promise<void> 
   // until the workspace of a link is the current one, its screen is not shown: it would ask the wrong workspace
   const view = isAgency && !features.data ? (features.error ? <ErrorBox error={features.error} onRetry={features.reload} /> : <Loading what="the console" />)
     : needProject ? <Projects info={projectsGet.data!} reload={projects!.reload} wanted={activeItem(items.filter((n) => n.path !== '/' && n.path !== '/projects'), hash)?.label} /> : wanted && wanted !== tenant && options.length ? (
-    <Card flush><EmptyState icon="users" title="Another workspace">{options.some((o) => o.id === wanted) ? 'Opening it...' : 'This link is for a workspace your account has no seat in.'}</EmptyState></Card>
+    options.some((o) => o.id === wanted) ? <Loading what="the workspace" /> : <Card flush><EmptyState icon="users" title="Another workspace">This link is for a workspace your account has no seat in.</EmptyState></Card>
   ) : !tenant ? (
     <Card flush><EmptyState icon="users" title="No workspace yet">{isAgency ? 'Create the first client workspace with the New client workspace button in the sidebar.' : 'Your account has no workspace yet. Ask your agency.'}</EmptyState></Card>
   ) : isAgency ? (notInBrowser(hash) ? <Card flush><EmptyState icon="monitor" title="Not in the browser version">This part needs the desktop app or your own server.</EmptyState></Card> : hosted && needsBuilder(hash) ? <Card flush><EmptyState icon="monitor" title="This is done on your own machine">Building happens in the console on your own machine. This server runs the workflows and takes the reviews. Start the console there to open this screen.</EmptyState></Card> : routed!.el) : <ClientHome tab={first ?? 'overview'} id={second} admin={me.memberships.some((m) => m.role === 'client-admin' && m.tenantId === tenant)} workspace={tenant} />

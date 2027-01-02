@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { getTenant, useGet } from './api'
 import { useAi } from './AskWith'
-import { Button, Dialog, Field, Input, Notice, Select, usePersisted } from './ui'
+import { Button, Dialog, Field, Input, Loading, Notice, Select, usePersisted } from './ui'
 
 const names = { understand: 'Understand', plan: 'Plan', analyze: 'Analyze', implement: 'Implement', review: 'Review' }
 type Phase = keyof typeof names
@@ -85,7 +85,7 @@ function PhaseDialog({ choices, client, close }: { choices: Choices; client?: st
     {client && <>
       <h3>Usage for this workflow</h3>
       <p className="small muted">Includes retries. Provider figures can be estimates for subscriptions. Missing prices are unknown. Costs exclude any calls made outside the builder.</p>
-      {usage.error ? <Notice tone="warn">Could not load usage.</Notice> : !usage.data ? <p>Loading usage…</p> : !usage.data.length ? <p>No calls recorded yet.</p> :
+      {usage.error ? <Notice tone="warn">Could not load usage.</Notice> : !usage.data ? <Loading what="usage" /> : !usage.data.length ? <p>No calls recorded yet.</p> :
         phases.flatMap(phase => usage.data!.filter(row => row.phase === phase).map(row => (
           <div className="col" style={{ overflowWrap: 'anywhere' }} key={JSON.stringify([phase, row.provider, row.model])}>
             <b>{names[phase]} · {row.provider} / {row.model}</b>

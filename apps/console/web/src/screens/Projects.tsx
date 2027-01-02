@@ -150,7 +150,7 @@ function OpenProject({ info, reload }: { info: ProjectsInfo; reload: () => void 
             <li key={p.root} className="row" style={{ justifyContent: 'space-between', flexWrap: 'nowrap' }}>
               <span style={{ minWidth: 0 }}><b>{p.name}</b><br /><span className="small muted" style={{ overflowWrap: 'anywhere' }}>{p.root}</span><br /><span className="small muted">{when(p.lastOpened)}</span></span>
               <span className="row" style={{ flexWrap: 'nowrap' }}>
-                <Button size="sm" disabled={busy} onClick={() => void open(p.root)}>Open</Button>
+                <Button size="sm" disabled={busy} onClick={() => open(p.root)}>Open</Button>
                 <Button size="sm" variant="quiet" aria-label={`Remove ${p.name} from the recent list`} onClick={() => void forget(p)}>Remove</Button>
               </span>
             </li>
@@ -259,9 +259,9 @@ export function ProjectButtons() {
   }
   return (
     <>
-      <Button disabled={!!busy} icon="terminal" onClick={() => void run('open-claude')}>Open in Claude Code</Button>
-      <Button disabled={!!busy} icon="terminal" onClick={() => void run('open-codex')}>Open in Codex</Button>
-      <Button disabled={!!busy} icon="folder" onClick={() => void run('open-folder')}>Open folder</Button>
+      <Button disabled={!!busy} icon="terminal" onClick={() => run('open-claude')}>Open in Claude Code</Button>
+      <Button disabled={!!busy} icon="terminal" onClick={() => run('open-codex')}>Open in Codex</Button>
+      <Button disabled={!!busy} icon="folder" onClick={() => run('open-folder')}>Open folder</Button>
     </>
   )
 }

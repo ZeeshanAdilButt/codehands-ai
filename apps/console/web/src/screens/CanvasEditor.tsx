@@ -63,7 +63,7 @@ export function useEditor(client: string, done: (r: any) => void, history?: Undo
 const failIfMissing = (r: unknown) => { if (!r) throw new Error('The change was refused.') }
 
 /** The library of boxes, with a search. Used by the Add a step dialog. */
-function Library({ onAdd, busy }: { onAdd: (use: string) => void; busy: boolean }) {
+function Library({ onAdd, busy }: { onAdd: (use: string) => unknown; busy: boolean }) {
   const comps = useGet<any[]>('/v1/components')
   const [q, setQ] = useState('')
   const shown = (comps.data ?? []).filter((c) => !q.trim() || `${c.name} ${c.description} ${c.kind}`.toLowerCase().includes(q.trim().toLowerCase()))
@@ -95,7 +95,7 @@ function Library({ onAdd, busy }: { onAdd: (use: string) => void; busy: boolean 
 export function AddBoxDialog({ ed, onClose }: { ed: ReturnType<typeof useEditor>; onClose: () => void }) {
   return (
     <Dialog title="Add a step" description="It is added to the workflow. You draw its arrows next." size="lg" onClose={onClose} footer={<Button onClick={onClose}>Done</Button>}>
-      <Library busy={ed.busy} onAdd={(use) => void ed.run({ op: 'add-box', use })} />
+      <Library busy={ed.busy} onAdd={(use) => ed.run({ op: 'add-box', use })} />
     </Dialog>
   )
 }

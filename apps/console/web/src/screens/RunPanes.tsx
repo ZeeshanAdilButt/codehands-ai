@@ -1,7 +1,7 @@
 /** The details beside the list of a run: the whole run, a box, an item of a for-each, a call or a wait. */
 import { Fragment, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { GET, Hosted, useGet } from '../api'
-import { KIND_LABEL, KindIcon, Notice, Tabs } from '../ui'
+import { KIND_LABEL, KindIcon, Notice, Spinner, Tabs } from '../ui'
 import { ChangeList, Code, ErrorState, Skeleton, StatusPill, ago, diffJson, dur, exact, num, plural, short, usd } from '../operate-ui'
 import { Icon } from '../icons'
 import { Original } from '../Original'
@@ -236,7 +236,7 @@ export function BoxPane({ ctx, node, visit, span, attempt, initialTab, onTab }: 
       {at === 'model' && <Conversation step={st.data} calls={models} order={ctx.boxes[node]?.out} />}
       {at === 'calls' && <CallList ctx={ctx} calls={calls} />}
       {at === 'log' && <Log events={events} start={run.startedAt ?? run.createdAt} />}
-      {['model', 'calls', 'log'].includes(at) && more.left > 0 && <button type="button" className="sm" disabled={more.busy} onClick={more.load}>{more.busy ? 'Loading' : `Load the next ${Math.min(more.left, 100)} of ${num(more.left)} events`}</button>}
+      {['model', 'calls', 'log'].includes(at) && more.left > 0 && <button type="button" className="sm" disabled={more.busy} onClick={more.load}>{more.busy ? <><Spinner /> Loading</> : `Load the next ${Math.min(more.left, 100)} of ${num(more.left)} events`}</button>}
     </div>
   )
 }

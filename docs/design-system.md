@@ -75,12 +75,15 @@ Colours are tokens at the top of `styles.css` (`--bg`, `--surface`, `--sunk`, `-
 | `Dialog` | A modal task | `title`, `description`, `footer`, `size`, `as="form"` with `onSubmit`, `busy`. Esc closes, Tab stays inside, focus returns |
 | `confirmDialog(options)` | Before anything that cannot be taken back. Returns a promise | `title`, `body` (say what will happen and whether it can be undone), `confirmLabel`, `tone` |
 | `toast(text, bad?)` | A short result | `toast('Saved.')`, `toast('Failed.', true)`, `toast('Deleted.', { action: { label: 'Undo', onClick } })` |
-| `Spinner` | Work in progress inside a control | |
+| `Starting` | The whole page while the app opens, and nowhere else | `what` |
+| `Spinner` | Work in progress inside a control: the same run line at 14 px | |
 
 ## Rules
 
 - Never call the browser's `confirm()`, `alert()` or `prompt()`. Use `confirmDialog` or a `Dialog`. The confirm text names the thing and says if it can be undone.
 - A list or screen with nothing in it uses `EmptyState`: what this is, why it is empty, the one next action.
+- **The loader is the run line with work passing along it**, in ink only: blue means a person is needed and red means a failure. `starting.css` draws it for the console and for the start of the browser version; `apps/desktop/status.html` has a copy, so change both. With less motion asked for, the ticks stand still and the words say what happens.
+- A button that starts work shows the spinner. When buttons share one `disabled={busy}`, `onClick` returns the promise of its work (not `void work()`), and only the pressed one spins.
 - A screen that loads shows `Loading` (skeleton), never a bare spinner, and a failed load shows `InlineError` with Try again.
 - A form field has a visible label. Help text says why the field is needed. A validation message says what to do, next to the field, and the button stays available so the message can be read.
 - Secrets are typed into password fields, cleared after sending and never shown again.
