@@ -34,7 +34,7 @@ function working(text: string): void {
     box.className = 'splash starting'
     box.setAttribute('role', 'status')
     box.setAttribute('aria-busy', 'true')
-    box.innerHTML = `<svg class="starting-mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="var(--ink)"/><path d="M18 5L8 18h7l-1 9 10-13h-7z" fill="var(--bg)"/></svg>
+    box.innerHTML = `<svg class="starting-mark" viewBox="0 0 256 256" aria-hidden="true"><rect width="256" height="256" rx="56" fill="#ffe45c"/><path transform="translate(17.92 18.35) scale(0.86)" fill="#0b0b0c" fill-rule="evenodd" d="M34 207V131A83 83 0 0 1 117 48H139A83 83 0 0 1 222 131V187A20 20 0 0 1 182 187V163A13 13 0 0 0 156 163V207H115V184A20 20 0 0 0 75 184V207z M152 80H96A56 56 0 0 0 152 136z"/></svg>
       <span class="starting-line" aria-hidden="true">${Array.from({ length: 9 }, (_, i) => `<i style="--i:${i}"></i>`).join('')}</span><p class="starting-words"></p>`
     root.replaceChildren(box)
   }
