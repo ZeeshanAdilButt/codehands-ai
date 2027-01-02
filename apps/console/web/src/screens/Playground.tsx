@@ -333,7 +333,7 @@ export function Bench({ workflow, owner, onSteps, onVersions }: { workflow: stri
               <StepEditor key={step.id} runWith={d.runWith} step={step} all={d.models} shared={d.shared} texts={texts} model={changedModels[step.id]} onText={(k, t) => setTexts(t === undefined ? without(texts, k) : { ...texts, [k]: t })} onModel={(m) => setModels(m === undefined ? without(models, step.id) : { ...models, [step.id]: m })} />
             </> : <p className="muted">No step of this workflow uses a prompt or a model, so only the input can change.</p>}
 
-            <div className="pl-head"><h2>Input</h2>{inputChanged && <button type="button" className="sm quiet" onClick={() => { setInput(undefined); setBadInput([]) }}>Undo</button>}</div>
+            <div className="pl-head"><h2>Input</h2>{inputChanged && <button type="button" className="sm edit-action" onClick={() => { setInput(undefined); setBadInput([]) }}>Undo</button>}</div>
             {!d.samples.length && !from && d.fromFolder && <ReadySamples workflow={d.workflow} onAdded={setup.reload} />}
             <InputForm key={start} value={first} onChange={setInput} onBad={setBadInput} fresh={!input} />
             {d.run && !going(d.run.status) && !inputChanged && <label className="row small"><input type="checkbox" checked={record} onChange={(e) => setRecord(e.target.checked)} />Answer outside systems from this run</label>}
@@ -354,7 +354,7 @@ export function Bench({ workflow, owner, onSteps, onVersions }: { workflow: stri
                         <span>{changedWords(t, (id) => steps.find((s) => s.id === id)?.label ?? id)}</span>
                         <span className="small muted">{ago(t.createdAt)}, {dur(t.ms)}, {usd(t.costUsd)}{bundles.length ? `, ${nameOf(t.version)}` : ''}</span>
                       </button>
-                      <StatusPill status={t.status} />
+                      <StatusPill status={t.status} highlightSuccess />
                       {t.id !== shown && <button type="button" className="sm quiet" aria-pressed={t.id === against} onClick={() => setAgainst(t.id === against ? undefined : t.id)}>{t.id === against ? 'Compared' : 'Compare'}</button>}
                       <button type="button" className="sm quiet" title="Takes its input, prompts and models" onClick={() => { setTexts({}); setModels({}); setShown(t.id); setAgainst(undefined); Q.set({ run: t.id, sample: undefined, version: t.version }) }}>Go on from this</button>
                     </li>
@@ -444,7 +444,7 @@ function PromptField({ p, shared, text, onText }: { p: Step['prompts'][number]; 
       </div>
       <textarea id={`pl-${p.key}`} className="mono" rows={Math.min(18, Math.max(7, now.split('\n').length + 1))} value={now} onChange={(e) => onText(e.target.value)} />
       {!!shared?.length && <span className="small muted">Also used by {shared.join(', ')}. A saved change reaches {shared.length === 1 ? 'it' : 'them'} at the next deploy.</span>}
-      {now !== p.text && <div className="row"><button type="button" className="sm quiet" aria-expanded={diff} onClick={() => setDiff(!diff)}>{diff ? 'Hide the difference' : `Show the difference with version ${p.version}`}</button><button type="button" className="sm quiet" onClick={() => onText(p.text)}>Undo</button></div>}
+      {now !== p.text && <div className="row prompt-actions"><button type="button" className="sm edit-action" aria-expanded={diff} onClick={() => setDiff(!diff)}>{diff ? 'Hide the difference' : `Show the difference with version ${p.version}`}</button><button type="button" className="sm edit-action" onClick={() => onText(p.text)}>Undo</button></div>}
       {diff && now !== p.text && <TextDiff a={p.text} b={now} />}
     </div>
   )

@@ -197,6 +197,17 @@ export function Button({ variant, size, icon, iconRight, block, loading: asked, 
   )
 }
 
+export function EnabledSwitch({ enabled, label, ...props }: {
+  enabled: boolean
+  label: string
+} & Pick<ButtonHTMLAttributes<HTMLButtonElement>, 'disabled' | 'onClick' | 'title'>) {
+  return (
+    <Button size="sm" variant="quiet" className="enabled-switch" role="switch" aria-checked={enabled} aria-label={label} {...props}>
+      <span className="switch-track" aria-hidden="true" />
+    </Button>
+  )
+}
+
 /** A link that looks like a button, for moving to another screen (a button inside a link is not valid HTML). */
 export function LinkButton({ variant, size, icon, iconRight, block, children, className, ...rest }: ButtonLook & AnchorHTMLAttributes<HTMLAnchorElement>) {
   return (

@@ -169,9 +169,9 @@ const STATUS: Record<string, { tone?: 'g' | 'w' | 'b' | 'a'; label: string; icon
 export const statusLabel = (s: string) => STATUS[s]?.label ?? s
 
 /** A status in a word. What went as planned is quiet; trouble and what waits for you stand out. */
-export function StatusPill({ status, label }: { status: string; label?: string }) {
+export function StatusPill({ status, label, highlightSuccess }: { status: string; label?: string; highlightSuccess?: boolean }) {
   const s = STATUS[status] ?? { label: status, icon: 'minus' as IconName }
-  if (!s.tone || s.tone === 'g') return <span className="op-quiet">{label ?? s.label}</span>
+  if (!s.tone || (s.tone === 'g' && !highlightSuccess)) return <span className="op-quiet">{label ?? s.label}</span>
   return <Chip tone={s.tone} icon={s.icon}>{label ?? s.label}</Chip>
 }
 

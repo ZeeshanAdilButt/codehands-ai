@@ -42,7 +42,7 @@ export function PhaseModels({ choices, phase, client, short }: { choices: Choice
   const route = choices.routes[phase]
   return <>
     <div className="row">
-      <Button size="sm" icon="settings" onClick={() => setOpen(true)}>Phase models &amp; cost</Button>
+      <Button size="sm" className="ai-action" icon="settings" onClick={() => setOpen(true)}>Phase models &amp; cost</Button>
       {(!short || route?.provider) && <span className="small muted">{names[phase]} · {route?.provider ? `${route.provider} / ${route.model || 'configured model'}` : 'Ask with'}</span>}
     </div>
     {open && <PhaseDialog choices={choices} client={client} close={() => setOpen(false)} />}
